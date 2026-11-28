@@ -36,7 +36,7 @@ base_client = read("web/frontend/api/client-api.js")
 genre_client = read("web/frontend/api/genre-client-api.js")
 remote_client = read("web/frontend/api/live-remote-client-api.js")
 
-base_operations = set(re.findall(r"function\s+((?:fetchClient|fetchPublicSearchTimer|mutatePublicSearchTimer|fetchPublicRecordingAction|fetchPublicHomeMovies|fetchPublicHomeNew|fetchPublicRecordingFolder)[A-Za-z0-9_]*)\s*\(", base_client))
+base_operations = set(re.findall(r"function\s+((?:fetchClient|fetchPublicNativeTimer|fetchPublicManualTimer|fetchPublicSearchTimer|mutatePublicSearchTimer|fetchPublicRecordingAction|fetchPublicHomeMovies|fetchPublicHomeNew|fetchPublicRecordingFolder)[A-Za-z0-9_]*)\s*\(", base_client))
 genre_operations = set(re.findall(r"function\s+((?:fetchClient|fetchPublicRecordingGenres|fetchPublicGenreRecordings)[A-Za-z0-9_]*)\s*\(", genre_client))
 remote_operations = set(re.findall(r"function\s+(fetchClient[A-Za-z0-9_]+)\s*\(", remote_client))
 require("function createClientLiveUpdateSource()" in remote_client, "Live Remote update-source operation disappeared")
@@ -45,12 +45,12 @@ require("function createClientOperationUpdateSource(operationId)" in remote_clie
         "Media-Tools Operation SSE client disappeared")
 remote_operations.add("createClientOperationUpdateSource")
 
-require(len(base_operations) == 70, f"expected 70 base client operations, found {len(base_operations)}")
+require(len(base_operations) == 68, f"expected 68 base client operations, found {len(base_operations)}")
 require(len(genre_operations) == 6, f"expected 6 Genre client operations, found {len(genre_operations)}")
 require(len(remote_operations) == 4, f"expected 4 Live Remote operations, found {len(remote_operations)}")
 
 discovered_operations = base_operations | genre_operations | remote_operations
-require(len(discovered_operations) == 80, f"expected 80 classified browser Client API operations, found {len(discovered_operations)}")
+require(len(discovered_operations) == 78, f"expected 78 classified browser Client API operations, found {len(discovered_operations)}")
 
 classified = []
 groups = matrix.get("browserClientGroups", [])
@@ -345,7 +345,7 @@ require(
 timer_group = next((g for g in groups if g.get("domain") == "timers"), None)
 channel_group = next((g for g in groups if g.get("domain") == "channels"), None)
 cap_group = next((g for g in groups if g.get("domain") == "vdr-capabilities-runtime"), None)
-require(timer_group and timer_group.get("publicV1Relation") == "partial-non-equivalent", "Timer non-equivalence classification drifted")
+require(timer_group and timer_group.get("publicV1Relation") == "scoped-public-v1", "Native Timer Public-v1 classification drifted")
 require(channel_group and channel_group.get("publicV1Relation") == "partial-non-equivalent", "Channel non-equivalence classification drifted")
 require(cap_group and cap_group.get("publicV1Relation") == "non-equivalent", "capability non-equivalence classification drifted")
 
@@ -455,6 +455,6 @@ test_groups = read("mk/test-groups.mk")
 require("test-phase69f-client-contract-matrix" in test_groups, "fast CI must include client-contract matrix")
 
 print("Phase 69.F client-contract matrix guard passed.")
-print("Classified browser Client API operations: 80 exactly once (including recording actions, trailer, Genre membership and public folder/movies/new reads).")
+print("Classified browser Client API operations: 78 exactly once (including native Timer reads/writers, recording actions, trailer, Genre membership and public folder/movies/new reads).")
 print("Public-v1 method/resource contracts: 9 accepted, 2 scoped read-only candidates (Recording R2 and SearchTimer).")
 print("Nine accepted reference-client contracts retained; Recording R2 and SearchTimer post-69 candidates explicitly inventoried.")

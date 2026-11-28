@@ -380,7 +380,7 @@ recording_action_start = client_api.index(
     'function fetchClientRecordingActionValidation(options)'
 )
 recording_action_end = client_api.index(
-    'function fetchClientSearchTimers(options)',
+    'function fetchClientSearchTimerPreviewCacheRefresh(options)',
     recording_action_start,
 )
 recording_action_client = client_api[recording_action_start:recording_action_end]

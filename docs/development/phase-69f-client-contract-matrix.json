@@ -87,16 +87,23 @@
   "browserClientGroups": [
     {
       "domain": "timers",
-      "classification": "pre-v1-transition",
-      "publicV1Relation": "partial-non-equivalent",
+      "classification": "bounded-domain-plane",
+      "publicV1Relation": "scoped-public-v1",
       "exports": [
         "fetchClientTimers",
         "fetchClientTimerConflicts",
-        "fetchClientTimerCreateAction",
-        "fetchClientTimerUpdateAction",
-        "fetchClientTimerDeleteAction"
+        "fetchPublicNativeTimerPage",
+        "fetchPublicNativeTimerDetail",
+        "fetchPublicNativeTimerAux",
+        "fetchPublicNativeTimerModify",
+        "fetchPublicNativeTimerOperation",
+        "fetchPublicNativeTimerDelete",
+        "fetchPublicNativeTimerDirectCreate",
+        "fetchPublicNativeTimerDirectUpdate",
+        "fetchPublicNativeTimerDirectDelete",
+        "fetchPublicManualTimerCreate"
       ],
-      "note": "Native Timer browser semantics are not equivalent to TimerAssignment resources. The active editor and live/conflict readers now use Public-v1 native Timer contracts, while retained legacy mutation wrappers await final caller inventory and removal."
+      "note": "Native Timer browser reads and mutations use the existing scoped Public-v1 Native Timer contracts, including Remote REC stop. Native timers are not TimerAssignment resources. Private browser mutation wrappers were removed; legacy server routes remain for compatibility."
     },
     {
       "domain": "channels",
@@ -232,31 +239,13 @@
       "note": "Scoped Public-v1 recording action validate/execute, backend-scoped metadata trailer and Home movie, newly-recorded and mixed folder offset read wrappers. Source candidates, not new accepted compatibility promises."
     },
     {
-      "domain": "search-timers",
-      "classification": "pre-v1-transition",
-      "publicV1Relation": "missing-public-v1",
-      "exports": [
-        "fetchClientSearchTimers",
-        "fetchClientSearchTimerDiscovery",
-        "fetchClientSearchTimerPreview",
-        "fetchClientSearchTimerPlan",
-        "fetchClientSearchTimerValidate",
-        "fetchClientSearchTimerExecute",
-        "fetchClientSearchTimerRealTest",
-        "fetchClientSearchTimerCreateAction",
-        "fetchClientSearchTimerUpdateAction",
-        "fetchClientSearchTimerDeleteAction"
-      ],
-      "note": "Retained legacy wrappers remain pre-v1; the active Browser SearchTimer editor now uses the scoped Public-v1 reads, previews and writes."
-    },
-    {
       "domain": "search-timer-cache",
-      "classification": "first-party-private",
-      "publicV1Relation": "private-support",
+      "classification": "bounded-domain-plane",
+      "publicV1Relation": "scoped-public-v1",
       "exports": [
         "fetchClientSearchTimerPreviewCacheRefresh"
       ],
-      "note": "Historical first-party cache maintenance classification. The active Browser wrapper now uses POST /api/v1/search-timers/preview-cache/refresh with the existing permission and cache service; legacy server aliases remain transition surfaces. Final acceptance pending."
+      "note": "The Browser uses POST /api/v1/search-timers/preview-cache/refresh with the existing permission and cache service; legacy server aliases remain transition surfaces. Final acceptance pending."
     },
     {
       "domain": "genre-extension",
@@ -288,6 +277,7 @@
       "classification": "bounded-domain-plane",
       "publicV1Relation": "scoped-public-v1",
       "exports": [
+        "fetchClientSearchTimerCreateAction",
         "fetchClientSearchTimerCreateStaged",
         "fetchClientSearchTimerOperation",
         "fetchPublicSearchTimerPage",
@@ -298,7 +288,7 @@
         "fetchPublicSearchTimerDraftPreview",
         "mutatePublicSearchTimer"
       ],
-      "note": "Browser sessions use scoped Public-v1 SearchTimer reads, saved and draft EPG previews, CREATE, and version-fenced native mutations with existing CSRF, idempotency and actor-owned Operation GET/SSE. Legacy mutation wrappers remain transition-only and are no longer used by the SearchTimer cards."
+      "note": "Browser sessions use scoped Public-v1 SearchTimer reads, saved and draft EPG previews, CREATE, and version-fenced native mutations with existing CSRF, idempotency and actor-owned Operation GET/SSE. Unused private browser wrappers are removed; server legacy routes remain."
     },
     {
       "domain": "epg-timer-create",
