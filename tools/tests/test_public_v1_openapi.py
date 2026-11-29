@@ -70,6 +70,17 @@ class OpenApiDriftTests(unittest.TestCase):
         changed["paths"][path]["post"]["security"] = [{"browserSession": []}]
         self.assert_rejected(changed, reason="existing administrator Browser authentication drifted")
 
+    def test_image_gallery_existing_contracts(self):
+        changed = copy.deepcopy(self.document)
+        del changed["paths"]["/api/v1/addons/image/preview"]
+        self.assert_rejected(changed, reason="audited path inventory changed")
+        changed = copy.deepcopy(self.document)
+        changed["paths"]["/api/v1/addons/image/sources"]["post"]["security"] = [{"browserSession": []}]
+        self.assert_rejected(changed, reason="existing administrator Browser authentication drifted")
+        changed = copy.deepcopy(self.document)
+        changed["paths"]["/api/v1/addons/image/photo"]["get"]["security"] = []
+        self.assert_rejected(changed, reason="Image Gallery actor authentication drifted")
+
     def test_missing_path(self):
         changed = copy.deepcopy(self.document)
         del changed["paths"]["/api/v1/backends"]

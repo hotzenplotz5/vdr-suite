@@ -1,5 +1,11 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – Media Tools und Image-Vertragsinventur (29.11.2026)
+
+- `ad9ceadb42c4bbebf4077dc2fe9deecda6d3d27a`: TMDb-Kandidatensuche, Staffeln und Episoden einschließlich gruppiertem Batch über vorhandene Public-v1-Routen; unveränderte Grants und CSRF, keine weiteren Provider-Requests.
+- `752145188799f90b4ab8bac03ed9fe12ae5646b2`: explizite TMDb-Zuordnung vorhandener Importaufnahmen über Public-v1 `manual`/`assign` mit `rec_`-ID und aktuellem Revisionsread. Exakter Folder-Read liefert aktuelle IDs direkt, native Alt-Karten benötigen höchstens einen gezielten Identitätsread; kein Inventarscan. Durable v2-Importzuordnung bleibt alleiniger serverseitiger Writer. Isolierte JS-Prüfungen PASS; volle CI/Real-VDR offen. Interner Importzielread und Kandidatenbilder bleiben zu bewerten.
+- Image Gallery: sechs vorhandene versionierte Pfade (acht Methoden) in zentralem OpenAPI und bestehendem Drift-Check ergänzt; keine Runtime-, Grant- oder Aktivierungsänderung. Referenzclient enthält Gallery-Reads bereits. Vollständiger OpenAPI-Guard und reale Abnahme bleiben getrennt nachzuweisen.
+
 ## Browser-Migration – exakte historische Aufnahmeidentität (29.11.2026)
 
 Der alte interaktive native-ID-Resolver paginierte den Recording-Query-Bestand. Der private bestehende Folder-Owner erhält eine `view=identity`-Projektion: exakter backend-/native-gebundener Cache-Read über den ergänzten SQLite-Index, bestehender PublicRecordingIdentityRepository-Owner, ausschließlich `backendId` und `recordingId` als Antwort. Keine neue Public-v1-Route, kein neuer Grant und kein Bestandsread für aktuelle kanonische Karten. Nur ein tatsächlicher Ordner-Response eines älteren Daemons ermöglicht die bisherige interaktive Kompatibilitätsauflösung. Fehler und inkonsistente Identitäten werden nicht durch eine Bestandsabfrage umgangen. Der Home-native Metadatenread bleibt bis zum Nachweis der bestehenden Browser-Grant-Parität offen; keine Inventurscans je Metadatenaufgabe. Router-, Cache-Queryplan-, Client- und Resolver-Regressionen ergänzt. Kandidaten-CI und Real-VDR-Abnahme offen.

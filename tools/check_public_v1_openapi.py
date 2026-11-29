@@ -25,6 +25,14 @@ DEVICE_GATE = ROOT / "core/security/include/SecurityHttpGate.h"
 # Method-specific bounds prevent mistaking a POST 405 fallback for a real route.
 # This explicit inventory must be reviewed when already-audited routes move.
 ADDON_ADMIN_AUDITED = {
+    "/api/v1/addons/image/activation": {
+        "get": ("imageActivationLookup_", "isAddonActivationRead"),
+        "post": ("imageActivationMutation_", "isAddonActivationMutation"),
+    },
+    "/api/v1/addons/image/sources": {
+        "get": ("imageGalleryLookup_", "isAddonSourceRead"),
+        "post": ("imageSourcesMutation_", "isAddonSourceMutation"),
+    },
     "/api/v1/addons/rectools/activation": {
         "get": ("addonActivationLookup_", "isAddonActivationRead"),
         "post": ("addonActivationMutation_", "isAddonActivationMutation"),
@@ -37,6 +45,11 @@ ADDON_ADMIN_AUDITED = {
         "get": ("local_encoding_admin::read(", "isAddonEncodingRead"),
         "post": ("local_encoding_admin::save(", "isAddonEncodingMutation"),
     },
+}
+
+IMAGE_GALLERY_AUDITED = {
+    "/api/v1/addons/image/" + resource: {"get": "imageGalleryLookup_"}
+    for resource in ("library", "browse", "photo", "preview")
 }
 
 MEDIA_TRANSPORT_AUDITED = {
@@ -533,7 +546,7 @@ def validate(
     paths = spec.get("paths")
     if not isinstance(paths, dict):
         return errors + ["OpenAPI paths must be an object"]
-    expected_paths = set(AUDITED) | set(DEVICE_AUDITED) | set(RECORDING_ACTION_AUDITED) | set(RECORDING_NATIVE_EDITING_AUDITED) | set(EPG_ARTWORK_AUDITED) | set(SSE_AUDITED) | set(DEVICE_PLAYBACK_ACCOUNT_ADMIN_AUDITED) | set(RECORDING_METADATA_AUDITED) | set(MEDIA_PROCESSING_AUDITED) | set(MEDIA_TRANSPORT_AUDITED) | set(ADDON_ADMIN_AUDITED) | set(BROWSER_PLAYBACK_AUDITED)
+    expected_paths = set(AUDITED) | set(DEVICE_AUDITED) | set(RECORDING_ACTION_AUDITED) | set(RECORDING_NATIVE_EDITING_AUDITED) | set(EPG_ARTWORK_AUDITED) | set(SSE_AUDITED) | set(DEVICE_PLAYBACK_ACCOUNT_ADMIN_AUDITED) | set(RECORDING_METADATA_AUDITED) | set(MEDIA_PROCESSING_AUDITED) | set(MEDIA_TRANSPORT_AUDITED) | set(ADDON_ADMIN_AUDITED) | set(IMAGE_GALLERY_AUDITED) | set(BROWSER_PLAYBACK_AUDITED)
     if set(paths) != expected_paths:
         missing = sorted(expected_paths - set(paths))
         extra = sorted(set(paths) - expected_paths)
@@ -573,7 +586,7 @@ def validate(
         **AUDITED, **DEVICE_AUDITED, **RECORDING_ACTION_AUDITED,
         **RECORDING_NATIVE_EDITING_AUDITED,
         **EPG_ARTWORK_AUDITED, **SSE_AUDITED, **DEVICE_PLAYBACK_ACCOUNT_ADMIN_AUDITED,
-        **RECORDING_METADATA_AUDITED, **MEDIA_PROCESSING_AUDITED, **MEDIA_TRANSPORT_AUDITED, **ADDON_ADMIN_AUDITED, **BROWSER_PLAYBACK_AUDITED
+        **RECORDING_METADATA_AUDITED, **MEDIA_PROCESSING_AUDITED, **MEDIA_TRANSPORT_AUDITED, **ADDON_ADMIN_AUDITED, **IMAGE_GALLERY_AUDITED, **BROWSER_PLAYBACK_AUDITED
     }.items():
         data = paths.get(path)
         if not isinstance(data, dict):
@@ -623,6 +636,18 @@ def validate(
                                      if method == "post" else [{"browserSession": []}])
                 if data.get(method, {}).get("security") != expected_security:
                     errors.append(f"{where}: existing administrator Browser authentication drifted")
+            elif path in IMAGE_GALLERY_AUDITED:
+                gallery = (ROOT / "modules/image/ImageGalleryApi.cpp").read_text(encoding="utf-8")
+                if (path not in epg_artwork_http_source or marker not in epg_artwork_http_source or
+                    path not in gallery or path not in security_source or
+                    "isImageGalleryRead" not in security_source or
+                    'if (isPublicRecordingRead || isImageGalleryRead)' not in security_source or
+                    '"metadata.recording.assign" : "recordings.view"' not in security_source):
+                    errors.append(f"{where}: existing Image Gallery route/owner/security anchor missing")
+                if data.get(method, {}).get("security") != [
+                    {"browserSession": []}, {"deviceCredential": []}, {"managedBasic": []}
+                ]:
+                    errors.append(f"{where}: Image Gallery actor authentication drifted")
             elif path in MEDIA_TRANSPORT_AUDITED:
                 gateway = (ROOT / "core/http/src/MediaGatewayHttpServer.cpp").read_text(encoding="utf-8")
                 if (marker not in gateway or
@@ -853,7 +878,7 @@ def main() -> int:
         return 1
     paths = {**AUDITED, **DEVICE_AUDITED, **RECORDING_ACTION_AUDITED,
              **RECORDING_NATIVE_EDITING_AUDITED, **EPG_ARTWORK_AUDITED, **SSE_AUDITED,
-             **DEVICE_PLAYBACK_ACCOUNT_ADMIN_AUDITED, **RECORDING_METADATA_AUDITED, **MEDIA_PROCESSING_AUDITED, **MEDIA_TRANSPORT_AUDITED, **ADDON_ADMIN_AUDITED, **BROWSER_PLAYBACK_AUDITED}
+             **DEVICE_PLAYBACK_ACCOUNT_ADMIN_AUDITED, **RECORDING_METADATA_AUDITED, **MEDIA_PROCESSING_AUDITED, **MEDIA_TRANSPORT_AUDITED, **ADDON_ADMIN_AUDITED, **IMAGE_GALLERY_AUDITED, **BROWSER_PLAYBACK_AUDITED}
     print(f"OPENAPI_DRIFT=PASS paths={len(paths)} methods={sum(len(v) for v in paths.values())} scope=audited-partial")
     return 0
 

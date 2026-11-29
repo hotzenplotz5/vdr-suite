@@ -88,6 +88,10 @@
       "description": "Verified Device MediaSession, revocable live tuning/streaming and owner-only status/stop"
     },
     {
+      "name": "Image Gallery",
+      "description": "Existing local image gallery and administrator source settings"
+    },
+    {
       "name": "Media Tools",
       "description": "Existing backend-scoped media import and processing contracts"
     },
@@ -97,6 +101,856 @@
     }
   ],
   "paths": {
+    "/api/v1/addons/image/activation": {
+      "get": {
+        "tags": [
+          "Image Gallery"
+        ],
+        "operationId": "getPublicImageGalleryActivation",
+        "summary": "Read image gallery activation intent",
+        "description": "Existing Add-on administration owner; desired enablement and installed payload are distinct.",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Verified Human administrator Browser Session with global role.admin@*."
+        },
+        "parameters": [
+          {
+            "name": "backendId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current desired state and payload observation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "moduleId": {
+                      "type": "string",
+                      "const": "image"
+                    },
+                    "backendId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "desiredEnabled": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installationState": {
+                      "type": "string",
+                      "enum": [
+                        "present",
+                        "absent"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "moduleId",
+                    "backendId",
+                    "desiredEnabled",
+                    "revision",
+                    "installationState"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Existing scoped grant, administrator or CSRF denied."
+          },
+          "422": {
+            "description": "Invalid activation or source settings."
+          },
+          "503": {
+            "description": "Existing configuration, preview or runtime unavailable."
+          }
+        },
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "browserAdminRead"
+      },
+      "post": {
+        "tags": [
+          "Image Gallery"
+        ],
+        "operationId": "setPublicImageGalleryActivation",
+        "summary": "Save image gallery activation intent",
+        "description": "Existing revision-fenced owner. Compact JSON field order backendId, desiredEnabled, expectedRevision; does not install package.",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Verified Human administrator Browser Session with global role.admin@*; Browser CSRF required."
+        },
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Saved desired state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "moduleId": {
+                      "type": "string",
+                      "const": "image"
+                    },
+                    "backendId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "desiredEnabled": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "installationState": {
+                      "type": "string",
+                      "enum": [
+                        "present",
+                        "absent"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "moduleId",
+                    "backendId",
+                    "desiredEnabled",
+                    "revision",
+                    "installationState"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Existing scoped grant, administrator or CSRF denied."
+          },
+          "409": {
+            "description": "Activation revision or eligibility conflict."
+          },
+          "422": {
+            "description": "Invalid activation or source settings."
+          },
+          "503": {
+            "description": "Existing configuration, preview or runtime unavailable."
+          }
+        },
+        "security": [
+          {
+            "browserSession": [],
+            "browserCsrf": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "browserAdminWrite",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "backendId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                  },
+                  "desiredEnabled": {
+                    "type": "boolean"
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "backendId",
+                  "desiredEnabled",
+                  "expectedRevision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/addons/image/sources": {
+      "get": {
+        "tags": [
+          "Image Gallery"
+        ],
+        "operationId": "getPublicImageGallerySources",
+        "summary": "Read local image source settings",
+        "description": "Administrator-only response includes configured absolute roots; available with gallery disabled.",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Verified Human administrator Browser Session with global role.admin@*."
+        },
+        "parameters": [
+          {
+            "name": "backendId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "backendId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "root": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title",
+                          "root"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "backendId",
+                    "enabled",
+                    "sources"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or backend scope."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Existing scoped grant, administrator or CSRF denied."
+          },
+          "404": {
+            "description": "Local gallery, source or requested resource unavailable or disabled."
+          },
+          "503": {
+            "description": "Existing configuration, preview or runtime unavailable."
+          }
+        },
+        "security": [
+          {
+            "browserSession": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "browserAdminRead"
+      },
+      "post": {
+        "tags": [
+          "Image Gallery"
+        ],
+        "operationId": "setPublicImageGallerySources",
+        "summary": "Save local image source settings",
+        "description": "Existing full snapshot; exact compact JSON field order backendId, entries. entries is percent-encoded tab-separated id/title/absolute-root rows, one per line; empty string clears sources.",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Verified Human administrator Browser Session with global role.admin@*; Browser CSRF required."
+        },
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Saved source snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "backendId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "root": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title",
+                          "root"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "backendId",
+                    "sources"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Existing scoped grant, administrator or CSRF denied."
+          },
+          "404": {
+            "description": "Local gallery, source or requested resource unavailable or disabled."
+          },
+          "422": {
+            "description": "Invalid activation or source settings."
+          },
+          "503": {
+            "description": "Existing configuration, preview or runtime unavailable."
+          }
+        },
+        "security": [
+          {
+            "browserSession": [],
+            "browserCsrf": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "browserAdminWrite",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "backendId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_.:-]+$"
+                  },
+                  "entries": {
+                    "type": "string",
+                    "maxLength": 32000
+                  }
+                },
+                "required": [
+                  "backendId",
+                  "entries"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/addons/image/library": {
+      "get": {
+        "tags": [
+          "Image Gallery"
+        ],
+        "operationId": "getPublicImageGalleryLibrary",
+        "summary": "Read image library and optional sample",
+        "description": "Local gallery; no absolute roots in reader response. Disabled gallery returns enabled:false and empty sources (and sample if requested), without backendId. Sample contains at most nine photos.",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Authenticated actor with recordings.view on the requested backend; existing credential and backend scope checks apply."
+        },
+        "parameters": [
+          {
+            "name": "backendId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          },
+          {
+            "name": "sample",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Library state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "backendId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_.:-]+$"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title"
+                        ]
+                      }
+                    },
+                    "sample": {
+                      "type": "array",
+                      "maxItems": 9,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "sourceId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "relativePath": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "sourceId",
+                          "name",
+                          "relativePath"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "sources"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or backend scope."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Existing scoped grant, administrator or CSRF denied."
+          },
+          "404": {
+            "description": "Local gallery, source or requested resource unavailable or disabled."
+          },
+          "503": {
+            "description": "Existing configuration, preview or runtime unavailable."
+          }
+        },
+        "security": [
+          {
+            "browserSession": []
+          },
+          {
+            "deviceCredential": []
+          },
+          {
+            "managedBasic": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "actor"
+      }
+    },
+    "/api/v1/addons/image/browse": {
+      "get": {
+        "tags": [
+          "Image Gallery"
+        ],
+        "operationId": "getPublicImageGalleryFolder",
+        "summary": "Browse configured image source",
+        "description": "Existing source-confined directory provider; entries use source-relative paths and cover references.",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Authenticated actor with recordings.view on the requested backend; existing credential and backend scope checks apply."
+        },
+        "parameters": [
+          {
+            "name": "backendId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          },
+          {
+            "name": "sourceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Source-relative path; empty selects the browse root. No absolute host path."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Directory entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "relativePath": {
+                            "type": "string"
+                          },
+                          "directory": {
+                            "type": "boolean"
+                          },
+                          "cover": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "relativePath",
+                          "directory",
+                          "cover"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "entries"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or backend scope."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Existing scoped grant, administrator or CSRF denied."
+          },
+          "404": {
+            "description": "Local gallery, source or requested resource unavailable or disabled."
+          },
+          "503": {
+            "description": "Existing configuration, preview or runtime unavailable."
+          }
+        },
+        "security": [
+          {
+            "browserSession": []
+          },
+          {
+            "deviceCredential": []
+          },
+          {
+            "managedBasic": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "actor"
+      }
+    },
+    "/api/v1/addons/image/photo": {
+      "get": {
+        "tags": [
+          "Image Gallery"
+        ],
+        "operationId": "getPublicImageGalleryPhoto",
+        "summary": "Read original image bytes",
+        "description": "Existing source-confined provider; original input bounded to 64 MiB, no-store response.",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Authenticated actor with recordings.view on the requested backend; existing credential and backend scope checks apply."
+        },
+        "parameters": [
+          {
+            "name": "backendId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          },
+          {
+            "name": "sourceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Source-relative path; empty selects the browse root. No absolute host path."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original supported image.",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/bmp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or backend scope."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Existing scoped grant, administrator or CSRF denied."
+          },
+          "404": {
+            "description": "Local gallery, source or requested resource unavailable or disabled."
+          },
+          "413": {
+            "description": "Original photo exceeds the 64 MiB byte budget."
+          },
+          "415": {
+            "description": "Unsupported photo format."
+          },
+          "503": {
+            "description": "Existing configuration, preview or runtime unavailable."
+          }
+        },
+        "security": [
+          {
+            "browserSession": []
+          },
+          {
+            "deviceCredential": []
+          },
+          {
+            "managedBasic": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "actor"
+      }
+    },
+    "/api/v1/addons/image/preview": {
+      "get": {
+        "tags": [
+          "Image Gallery"
+        ],
+        "operationId": "getPublicImageGalleryPreview",
+        "summary": "Read JPEG image preview",
+        "description": "Existing source-confined provider; original input bounded to 64 MiB, no-store response.",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Authenticated actor with recordings.view on the requested backend; existing credential and backend scope checks apply."
+        },
+        "parameters": [
+          {
+            "name": "backendId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          },
+          {
+            "name": "sourceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Source-relative path; empty selects the browse root. No absolute host path."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JPEG preview bytes.",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or backend scope."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Existing scoped grant, administrator or CSRF denied."
+          },
+          "404": {
+            "description": "Local gallery, source or requested resource unavailable or disabled."
+          },
+          "413": {
+            "description": "Original photo exceeds the 64 MiB byte budget."
+          },
+          "415": {
+            "description": "Unsupported photo format."
+          },
+          "503": {
+            "description": "Existing configuration, preview or runtime unavailable."
+          }
+        },
+        "security": [
+          {
+            "browserSession": []
+          },
+          {
+            "deviceCredential": []
+          },
+          {
+            "managedBasic": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "actor"
+      }
+    },
     "/api/v1/addons/rectools/activation": {
       "get": {
         "tags": [
@@ -26604,5 +27458,5 @@
       }
     }
   },
-  "x-vdr-suite-authentication-coverage": "API.V1.F2: Explicit supported transport schemes on the 75 currently documented operations. Partial reference only. SecurityHttpGate retains final actor, grant, CSRF and backend authority; managed Basic is deployment-conditional."
+  "x-vdr-suite-authentication-coverage": "API.V1.F2: Explicit supported transport schemes on the 141 currently documented operations. Partial reference only. SecurityHttpGate retains final actor, grant, CSRF and backend authority; managed Basic is deployment-conditional."
 }
