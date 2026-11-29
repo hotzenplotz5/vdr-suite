@@ -116,11 +116,23 @@ for route in (
 for route in (
     "'/api/v1/search'",
     "'/api/v1/recordings/' + recordingId + '/artwork/' + artworkId",
-    "'/api/v1/epg/artwork?backendId='",
 ):
     require(browser_client.count(route) == 1,
             "reviewed Browser search route missing or duplicated: " + route)
     browser_client = browser_client.replace(route, "'reviewed-global-search-route'")
+# The already-reviewed EPG window adds a second artwork URL projection.
+epg_artwork = "'/api/v1/epg/artwork?backendId='"
+epg_window = "'/api/v1/epg/window'"
+require(browser_client.count(epg_artwork) == 2 and
+        "const url = item.artworkAvailable ? " + epg_artwork in browser_client and
+        "if (artwork.available) artwork.url = " + epg_artwork in browser_client,
+        "reviewed Browser EPG search/window artwork routes drifted")
+require(browser_client.count(epg_window) == 1 and
+        "data = await requestJson(" + epg_window in browser_client and
+        "query:{backendId,channelId,fromTime,untilTime,limit:192,cursor}" in browser_client,
+        "reviewed Browser single-channel EPG window read drifted")
+browser_client = browser_client.replace(epg_artwork, "'reviewed-epg-artwork'")
+browser_client = browser_client.replace(epg_window, "'reviewed-epg-window'")
 # Reviewed recording-person search: one exact public route, person-only mode.
 person_route = "'/api/v1/search/recordings'"
 require(browser_client.count(person_route) == 1 and "match:'person'" in browser_client,

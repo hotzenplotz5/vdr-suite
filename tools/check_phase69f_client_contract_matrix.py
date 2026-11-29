@@ -120,10 +120,24 @@ for source_name, source in (
         for route in (
             "'/api/v1/search'",
             "'/api/v1/recordings/' + recordingId + '/artwork/' + artworkId",
-            "'/api/v1/epg/artwork?backendId='",
         ):
             require(source.count(route) == 1, "reviewed search route drifted: " + route)
             source = source.replace(route, "'approved-global-search-route'")
+        # The existing single-channel paginated EPG window also projects the
+        # same public artwork resource. Keep both exact callers and the
+        # bounded, scoped read; do not allow arbitrary public EPG routes.
+        epg_artwork = "'/api/v1/epg/artwork?backendId='"
+        epg_window = "'/api/v1/epg/window'"
+        require(source.count(epg_artwork) == 2 and
+                "const url = item.artworkAvailable ? " + epg_artwork in source and
+                "if (artwork.available) artwork.url = " + epg_artwork in source,
+                "reviewed EPG search/window artwork routes drifted")
+        require(source.count(epg_window) == 1 and
+                "data = await requestJson(" + epg_window in source and
+                "query:{backendId,channelId,fromTime,untilTime,limit:192,cursor}" in source,
+                "reviewed single-channel EPG window read drifted")
+        source = source.replace(epg_artwork, "'approved-epg-artwork'")
+        source = source.replace(epg_window, "'approved-epg-window'")
         # Cast search uses the same reviewed Recording search resource.
         person_route = "'/api/v1/search/recordings'"
         require(source.count(person_route) == 1,
