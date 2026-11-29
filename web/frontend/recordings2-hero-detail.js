@@ -1373,13 +1373,13 @@
 
   function renderGenreRelated(root, recording, backendId, metadata, api, generation) {
     if (!root || !relatedGenerationCurrent(root, generation)) return Promise.resolve(false);
-    if (!api || typeof api.fetchClientGenres !== 'function' ||
-        typeof api.fetchClientGenreRecordings !== 'function') {
+    if (!api || typeof api.fetchPublicRecordingGenres !== 'function' ||
+        typeof api.fetchPublicGenreRecordings !== 'function') {
       return Promise.resolve(false);
     }
     if (!genreLabels(metadata).length) return Promise.resolve(false);
 
-    return Promise.resolve(api.fetchClientGenres({
+    return Promise.resolve(api.fetchPublicRecordingGenres({
       backendId: backendId,
       scope: 'recordings',
       cache: 'no-store',
@@ -1388,7 +1388,7 @@
       if (!relatedGenerationCurrent(root, generation)) return false;
       const genre = matchingGenre(overview, metadata);
       if (!genre || !text(genre.id)) return false;
-      return api.fetchClientGenreRecordings({
+      return api.fetchPublicGenreRecordings({
         backendId: backendId,
         genreId: genre.id,
         limit: 20,
@@ -1399,7 +1399,7 @@
         if (!relatedGenerationCurrent(root, generation)) return false;
         if (!root.isConnected && typeof root.isConnected === 'boolean') return false;
         const matches = (result && Array.isArray(result.items) ? result.items : [])
-          .filter(Boolean)
+          .filter(candidate => shared.isPublicRecording(candidate) && candidate.backendId === backendId)
           .filter(function (candidate) { return !sameRecording(candidate, recording); })
           .slice(0, 12);
         return appendRelatedSection(
@@ -1562,6 +1562,7 @@
       releaseDate,
       genreLabels,
       matchingGenre,
+      renderGenreRelated,
       trailerIdentity,
       validYoutubeVideoId,
       mediaCheckSummary,

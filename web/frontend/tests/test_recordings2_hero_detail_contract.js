@@ -171,10 +171,10 @@ assert(source.includes("entry.orientation === 'landscape' || entry.orientation =
   'hero backdrop must prefer landscape/banner metadata artwork');
 assert(source.includes('personOwner.findRecordings(actor, backendId, 20)'),
   'related rail must reuse the canonical Person Search owner first');
-assert(source.includes('fetchClientGenres'),
-  'related rail must be able to discover recording genres as fallback');
-assert(source.includes('fetchClientGenreRecordings'),
-  'related rail must load same-genre recordings as fallback');
+assert(source.includes('fetchPublicRecordingGenres'),
+  'related rail must discover canonical public recording genres');
+assert(source.includes('fetchPublicGenreRecordings') && !source.includes('fetchClientGenreRecordings'),
+  'related rail must load same-genre recordings without a private fallback');
 assert(source.includes("scope: 'recordings'"),
   'genre fallback must stay scoped to local recordings');
 assert(source.includes("'Mehr aus ' + text(genre.label || genre.id)"),
@@ -328,6 +328,51 @@ trailerContext.window.VdrSuiteClientApi = {
     title: 'Original', publicRecordingId: publicId}], totalCount: 1}];
   await assert.rejects(trailerRuntime.resolvePublicRecordingId(legacyRecording, 'default'),
     /Kanonische Aufnahme-ID/);
+
+  // Execute the actual rail renderer, using the real shared card/ID owner.
+  function element(tag) {
+    return {tag, className:'', children:[], listeners:{},
+      appendChild(child) { this.children.push(child); child.parentNode=this; return child; },
+      replaceChildren(...children) { this.children=[]; children.forEach(child=>this.appendChild(child)); },
+      querySelector(selector) { return this.children.find(child=>'.'+child.className===selector) || null; },
+      addEventListener(name,callback) { this.listeners[name]=callback; },
+      setAttribute() {}, remove() {}};
+  }
+  trailerContext.document={createElement:element};
+  const relatedRoot=element('article'); relatedRoot.isConnected=true;
+  relatedRoot.__vdrSuiteHeroRelatedGeneration=1;
+  const artworkId='b'.repeat(32);
+  const member={recordingId:'rec_'+'c'.repeat(32),backendId:'default',recordedAt:'2026-11-28T10:00:00Z',
+    title:'Andere Aufnahme',preferredArtworkId:artworkId};
+  const current={...member,recordingId:publicId,title:'Aktuelle Aufnahme'};
+  const wrongBackend={...member,backendId:'other'};
+  const calls=[];
+  const genreApi={
+    fetchPublicRecordingGenres(options) {calls.push(['overview',options]); return Promise.resolve({genres:[{id:'drama',label:'Drama'}]});},
+    fetchPublicGenreRecordings(options) {calls.push(['membership',options]);return Promise.resolve({items:[current,wrongBackend,{backendNativeId:'/private/old.rec'},member]});},
+    fetchClientGenreRecordings(){throw Error('legacy genre read');},
+    requestJson(){throw Error('no per-card detail requests');}
+  };
+  const opened=[];
+  trailerContext.window.VdrSuiteRecordings2={openRecording(value,options){opened.push({value,options});}};
+  assert.strictEqual(await trailerRuntime.__test.renderGenreRelated(relatedRoot,current,'default',{genres:['Drama']},genreApi,1),true);
+  assert.deepStrictEqual(calls.map(call=>call[0]),['overview','membership']);
+  assert.strictEqual(calls[1][1].genreId,'drama');
+  assert.strictEqual(calls[1][1].backendId,'default');
+  assert.strictEqual(calls[1][1].limit,20);
+  const relatedRail=relatedRoot.children[0].children[1];
+  assert.strictEqual(relatedRail.children.length,1,'exclude current, noncanonical and other-backend cards');
+  const relatedCard=relatedRail.children[0];
+  assert.strictEqual(relatedCard.children[0].children[0].src,
+    '/api/v1/recordings/'+member.recordingId+'/artwork/'+artworkId+'?backendId=default');
+  relatedCard.listeners.click();
+  assert.strictEqual(opened[0].value,member);
+  assert.strictEqual(opened[0].options.backendId,'default');
+  opened[0].options.onClose();
+  assert.strictEqual(opened[1].value,current);
+  assert.strictEqual(await trailerRuntime.__test.renderGenreRelated(relatedRoot,current,'default',{genres:['Drama']},genreApi,0),false);
+  assert.strictEqual(calls.length,2,'stale related render must not dispatch');
+  console.log('recordings2 related genre public membership, artwork and navigation ok');
   console.log('recordings2 hero public identity binding contract ok');
 })().catch(function (error) {
   console.error(error);
