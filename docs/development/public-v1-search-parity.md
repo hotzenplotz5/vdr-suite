@@ -61,6 +61,8 @@ Do not alter permissions or SQLite grants directly during the parity test.
 | Scenario | Expected parity |
 | --- | --- |
 | Standard dialog query (24 hits per domain) | One shared search, independent recording/EPG counts and order |
+| Explicit combined limit up to 50 per domain | One bounded Public-v1 request; split endpoint limit remains 30 |
+| Explicit EPG epoch window (`from`, `until`) | Shared Web window normalization, maximum 31 days; no separate EPG query |
 | Manual/native artwork | Existing opaque preferred artwork ID, no extra detail fetch per result |
 | Person matched only in EPG | Existing cached portrait if available, only with both existing read grants |
 | One-domain grant only | Split endpoint remains available; combined endpoint rejects |
