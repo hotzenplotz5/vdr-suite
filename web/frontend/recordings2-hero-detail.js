@@ -1399,7 +1399,8 @@
         if (!relatedGenerationCurrent(root, generation)) return false;
         if (!root.isConnected && typeof root.isConnected === 'boolean') return false;
         const matches = (result && Array.isArray(result.items) ? result.items : [])
-          .filter(candidate => shared.isPublicRecording(candidate) && candidate.backendId === backendId)
+          .filter(candidate => candidate && candidate.backendId === backendId &&
+            candidate.recordingId && shared.publicRecordingId(candidate) === candidate.recordingId)
           .filter(function (candidate) { return !sameRecording(candidate, recording); })
           .slice(0, 12);
         return appendRelatedSection(

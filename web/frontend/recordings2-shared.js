@@ -370,7 +370,6 @@
     first,
     normalizePath,
     publicRecordingId,
-    isPublicRecording,
     resolvePublicRecordingId,
     decodeDisplayText,
     folderList,
