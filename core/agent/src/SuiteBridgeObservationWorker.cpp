@@ -7,8 +7,10 @@ namespace vdrsuite::agent
 
 SuiteBridgeObservationWorker::SuiteBridgeObservationWorker(
     ISuiteBridgeLocalTransport& transport,
-    SuiteBridgeObservationConfig config)
+    SuiteBridgeObservationConfig config,
+    std::function<void()> onRecordingHintsChanged)
     : service_(transport, std::move(config)),
+      onRecordingHintsChanged_(std::move(onRecordingHintsChanged)),
       publishedSnapshot_(service_.snapshot())
 {
 }
@@ -132,8 +134,18 @@ void SuiteBridgeObservationWorker::runLoop()
 void SuiteBridgeObservationWorker::publishSnapshot()
 {
     const SuiteBridgeObservationSnapshot current = service_.snapshot();
-    std::lock_guard<std::mutex> lock(mutex_);
-    publishedSnapshot_ = current;
+    bool changed;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        changed = current.recordingHintsDiffer(publishedSnapshot_);
+        publishedSnapshot_ = current;
+    }
+    // Notification is only a hint; the Core owner reads the accepted snapshot.
+    // Do not call it under the snapshot mutex.
+    if (changed && onRecordingHintsChanged_) {
+        try { onRecordingHintsChanged_(); }
+        catch (...) { /* Regular Core polling remains the recovery path. */ }
+    }
 }
 
 }

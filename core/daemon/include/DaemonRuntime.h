@@ -204,6 +204,11 @@ public:
 private:
     static void handleSignal(int signalNumber);
     void pollVdrAndUpdateChangeFeed();
+    void collectSuiteBridgeRecordingChanges(
+        BackendRuntimeContext& backendRuntimeContext,
+        const vdrsuite::agent::SuiteBridgeObservationSnapshot& observation,
+        std::vector<VdrChangeEvent>& readyChanges);
+    void publishPendingSuiteBridgeRecordingHints();
     void pollScheduledMediaImport();
     void progressDurableMediaImportBatches();
     // Continue only Stage operations with explicit durable autoPublish=true.
@@ -249,6 +254,7 @@ private:
     bool initialized_;
     std::atomic<bool> externalVdrChangeHint_;
     std::atomic<bool> hbbtvPresentationChangedHint_{false};
+    std::atomic<bool> suiteBridgeRecordingHint_{false};
     std::string hbbtvPresentationChangedBackendId_;
     std::atomic<bool> epgCacheWarmupStopRequested_;
     std::atomic<bool> epgCacheDirtyHint_;

@@ -5,6 +5,7 @@
 #include "SuiteBridgeObservationWorker.h"
 #include "SuiteBridgeSvdrpTransport.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -17,6 +18,7 @@ struct SuiteBridgeEmbeddedAgentConfig
     bool enabled = false;
     SuiteBridgeSvdrpTransportConfig transport;
     SuiteBridgeObservationConfig observation;
+    std::function<void()> onRecordingHintsChanged;
 };
 
 struct SuiteBridgeEmbeddedAgentHealth

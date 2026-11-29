@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <thread>
 
@@ -16,7 +17,8 @@ class SuiteBridgeObservationWorker
 public:
     explicit SuiteBridgeObservationWorker(
         ISuiteBridgeLocalTransport& transport,
-        SuiteBridgeObservationConfig config = {});
+        SuiteBridgeObservationConfig config = {},
+        std::function<void()> onRecordingHintsChanged = {});
 
     ~SuiteBridgeObservationWorker();
 
@@ -31,6 +33,7 @@ private:
     void publishSnapshot();
 
     SuiteBridgeObservationService service_;
+    const std::function<void()> onRecordingHintsChanged_;
 
     mutable std::mutex mutex_;
     std::condition_variable wakeCondition_;

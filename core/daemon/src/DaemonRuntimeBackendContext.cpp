@@ -640,6 +640,9 @@ std::unique_ptr<BackendRuntimeContext> DaemonRuntime::createBackendRuntimeContex
         vdrsuite::agent::SuiteBridgeEmbeddedAgentConfig embeddedConfig;
         embeddedConfig.backendId = context->backendId;
         embeddedConfig.enabled = true;
+        embeddedConfig.onRecordingHintsChanged = [this] {
+            recordingCompletionWakeup_.notifyPending(suiteBridgeRecordingHint_);
+        };
         embeddedConfig.transport.host = suiteBridgeConfig.host;
         embeddedConfig.transport.port = suiteBridgeConfig.port;
         embeddedConfig.transport.connectTimeout =

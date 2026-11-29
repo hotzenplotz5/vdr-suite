@@ -111,7 +111,8 @@ void SuiteBridgeEmbeddedAgentRuntime::initializeWorker()
 
     worker_ = std::make_unique<SuiteBridgeObservationWorker>(
         *transport_,
-        config_.observation);
+        config_.observation,
+        config_.onRecordingHintsChanged);
 }
 
 }

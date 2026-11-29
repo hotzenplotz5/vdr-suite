@@ -19,6 +19,60 @@
 #include <set>
 #include <string>
 
+void DaemonRuntime::collectSuiteBridgeRecordingChanges(
+    BackendRuntimeContext& backendRuntimeContext,
+    const vdrsuite::agent::SuiteBridgeObservationSnapshot& observation,
+    std::vector<VdrChangeEvent>& readyChanges)
+{
+    if (!observation.hasBaseline) return;
+    const bool snapshotCurrent =
+        observation.state == vdrsuite::agent::SuiteBridgeObservationState::SnapshotCurrent;
+
+    if (backendRuntimeContext.recordingListChangeTracker.observe(
+            observation.baseline.counterEpoch,
+            observation.baseline.recordingList,
+            snapshotCurrent,
+            observation.baseline.counterOverflow)) {
+        // SuiteBridge is an additional native dirty hint only.
+        // Cache completion remains the sole publication authority.
+        recordingCacheRefreshQueue_.request(backendRuntimeContext.backendId);
+    }
+
+    if (backendRuntimeContext.recordingMarksChangeTracker.observe(
+            observation.baseline.counterEpoch,
+            observation.baseline.marksModified,
+            snapshotCurrent,
+            observation.baseline.counterOverflow)) {
+        readyChanges.emplace_back(VdrChangeType::RecordingMarksChanged);
+    }
+}
+
+void DaemonRuntime::publishPendingSuiteBridgeRecordingHints()
+{
+    if (!suiteBridgeRecordingHint_.exchange(false) ||
+        !snapshotChangeFeed_ || !snapshotChangeFeedService_ ||
+        !snapshotCacheService_ || !liveTransportService_) return;
+
+    // Same Core thread, same trackers and feed, no additional VDR poll.
+    for (const auto& backendRuntimeContext : backendRuntimeContexts_) {
+        if (!backendRuntimeContext->suiteBridgeAgentRuntime) continue;
+        std::vector<VdrChangeEvent> readyChanges;
+        const auto health = backendRuntimeContext->suiteBridgeAgentRuntime->health();
+        collectSuiteBridgeRecordingChanges(
+            *backendRuntimeContext, health.observation, readyChanges);
+        if (readyChanges.empty()) continue;
+        const int previousLatestSequenceNumber =
+            snapshotChangeFeed_->latestSequenceNumber();
+        snapshotChangeFeedService_->appendChanges(
+            *snapshotChangeFeed_, snapshotCacheService_->generation(),
+            readyChanges, backendRuntimeContext->backendId);
+        for (const auto& entry : snapshotChangeFeed_->entries()) {
+            if (entry.sequenceNumber() > previousLatestSequenceNumber)
+                liveTransportService_->publishChangeFeedEntry(entry);
+        }
+    }
+}
+
 void DaemonRuntime::pollVdrAndUpdateChangeFeed()
 {
     // Keep the existing single-owner polling path. Report which phase held
@@ -544,32 +598,8 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
                     lifecycleNow);
             }
 
-            if (observation.hasBaseline) {
-                const bool snapshotCurrent =
-                    observation.state ==
-                    vdrsuite::agent::SuiteBridgeObservationState::SnapshotCurrent;
-
-                if (backendRuntimeContext->recordingListChangeTracker.observe(
-                        observation.baseline.counterEpoch,
-                        observation.baseline.recordingList,
-                        snapshotCurrent,
-                        observation.baseline.counterOverflow)) {
-                    // SuiteBridge is an additional native dirty hint only.
-                    // The cache worker remains the sole inventory reader/writer,
-                    // and completion is published only after a successful commit.
-                    recordingCacheRefreshQueue_.request(
-                        backendRuntimeContext->backendId);
-                }
-
-                if (backendRuntimeContext->recordingMarksChangeTracker.observe(
-                        observation.baseline.counterEpoch,
-                        observation.baseline.marksModified,
-                        snapshotCurrent,
-                        observation.baseline.counterOverflow)) {
-                    readyChanges.emplace_back(
-                        VdrChangeType::RecordingMarksChanged);
-                }
-            }
+            collectSuiteBridgeRecordingChanges(
+                *backendRuntimeContext, observation, readyChanges);
         }
 
         if (refreshedNativeTimerBackends.count(

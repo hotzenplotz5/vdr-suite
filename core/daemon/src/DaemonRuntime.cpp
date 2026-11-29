@@ -193,6 +193,7 @@ int DaemonRuntime::run()
                 }
             }
             publishPendingHbbtvPresentationChanges();
+            publishPendingSuiteBridgeRecordingHints();
             const bool externalHint = externalVdrChangeHint_.exchange(false);
 
             if (!externalHint &&
