@@ -764,6 +764,11 @@ struct PublicEpgNowNextItem
     // Appended to preserve earlier aggregate field positions.
     // Never fabricate an ID from programme title or timestamps.
     std::string eventId;
+    // Window presentation only; compact Now/Next stays unchanged.
+    std::string description;
+    int parentalRating = 0;
+    int artworkWidth = 0;
+    int artworkHeight = 0;
 };
 
 struct PublicEpgNowNextResult

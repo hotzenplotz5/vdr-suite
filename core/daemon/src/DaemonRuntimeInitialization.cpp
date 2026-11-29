@@ -5941,6 +5941,17 @@ bool DaemonRuntime::initialize()
                 result.nextStartTime = events[request.limit - 1U].startTime;
                 result.nextCacheEventId = events[request.limit - 1U].id;
             }
+            // The same persistent artwork owner as Web, once per bounded
+            // page. No per-event artwork lookup or scraper/provider work.
+            std::vector<std::pair<std::string, std::string>> artworkKeys;
+            for (std::size_t i = 0U; i < events.size() && i < request.limit; ++i)
+                if (!events[i].id.empty())
+                    artworkKeys.emplace_back(request.channelId, events[i].id);
+            std::map<std::string, std::pair<int, int>> artworkSizes;
+            if (epgArtworkRepository_ && !artworkKeys.empty())
+                for (const auto& artwork : epgArtworkRepository_->findMany(request.backendId, artworkKeys))
+                    if (artwork.backendId == request.backendId && artwork.channelId == request.channelId && artwork.valid())
+                        artworkSizes.emplace(artwork.eventId, std::make_pair(artwork.width, artwork.height));
             for (std::size_t i = 0U;
                  i < events.size() && i < request.limit; ++i)
             {
@@ -5963,6 +5974,15 @@ bool DaemonRuntime::initialize()
                 item.startTime = event.startTime;
                 item.endTime = event.endTime;
                 item.durationSeconds = event.durationSeconds;
+                item.description = event.description;
+                item.parentalRating = event.parentalRating;
+                // Do not promote a generated cache key to a public native
+                // EventID merely because a cached image exists.
+                const auto artwork = artworkSizes.find(item.eventId);
+                if (artwork != artworkSizes.end()) {
+                    item.artworkWidth = artwork->second.first;
+                    item.artworkHeight = artwork->second.second;
+                }
                 result.events.push_back(std::move(item));
             }
             result.status = PublicEpgNowNextStatus::ok;

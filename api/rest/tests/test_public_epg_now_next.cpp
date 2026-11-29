@@ -67,6 +67,8 @@ int main()
     assert(ok.body.find("\"durationSeconds\":3600") != std::string::npos);
     assert(ok.body.find("\"hasMore\":false") != std::string::npos);
     assert(ok.body.find("\"nativePath\"") == std::string::npos);
+    assert(ok.body.find("\"cardPresentation\"") == std::string::npos);
+    assert(ok.body.find("\"artwork\"") == std::string::npos);
     assert(ok.headers.at("Cache-Control") == "no-store");
 
     runtime.registerEpgNowNextLookup([](const PublicEpgNowNextRequest& request) {
@@ -122,6 +124,10 @@ int main()
                 PublicEpgNowNextItem event;
                 event.channelId = request.channelId;
                 event.title = "Programm " + std::to_string(i);
+                event.description = "Beschreibung & \"Zitat\"";
+                event.parentalRating = 12;
+                event.artworkWidth = 640;
+                event.artworkHeight = 360;
                 if (i == 0) event.eventId = "native-event:1234";
                 if (i == 1) event.eventId = std::string(161U, 'x');
                 if (i == 2) event.eventId = std::string(160U, 'n');
@@ -136,6 +142,11 @@ int main()
     const auto windowOk = read(epgWindow,"actor",{"home"});
     assert(windowOk.statusCode == 200);
     assert(windowOk.body.find("Programm 2") != std::string::npos);
+    assert(windowOk.body.find("\"description\":\"Beschreibung & \\\"Zitat\\\"\"") != std::string::npos);
+    assert(windowOk.body.find("\"parentalRating\":12") != std::string::npos);
+    assert(windowOk.body.find("\"artwork\":{\"available\":true,\"width\":640,\"height\":360}") != std::string::npos);
+    assert(windowOk.body.find("\"artwork\":{\"available\":false}") != std::string::npos);
+    assert(windowOk.body.find("\"cardPresentation\":1") != std::string::npos);
     assert(windowOk.body.find("\"eventId\":\"native-event:1234\"")
         != std::string::npos);
     assert(windowOk.body.find(std::string(161U, 'x')) ==

@@ -7014,12 +7014,20 @@ bool PublicApiRuntime::tryHandleEpgReadGet(
                         jsonEscape(event.subtitle) + "\",\"startTime\":\"" +
                         jsonEscape(event.startTime) + "\",\"endTime\":\"" +
                         jsonEscape(event.endTime) + "\",\"durationSeconds\":" +
-                        std::to_string(event.durationSeconds);
+                        std::to_string(event.durationSeconds) +
+                        ",\"description\":\"" + jsonEscape(event.description) +
+                        "\",\"parentalRating\":" + std::to_string(event.parentalRating);
                     if (!event.eventId.empty() &&
                         event.eventId.size() <= 160U)
                         body += ",\"eventId\":\"" +
                             jsonEscape(event.eventId) + "\"";
-                    body += "}";
+                    const bool hasArtwork = !event.eventId.empty() && event.eventId.size() <= 160U &&
+                        event.artworkWidth > 0 && event.artworkHeight > 0;
+                    body += ",\"artwork\":{\"available\":" + std::string(hasArtwork ? "true" : "false");
+                    if (hasArtwork)
+                        body += ",\"width\":" + std::to_string(event.artworkWidth) +
+                            ",\"height\":" + std::to_string(event.artworkHeight);
+                    body += "}}";
                 }
                 const std::string nextCursor =
                     publicEpgWindowCursor(query, found);
@@ -7035,7 +7043,7 @@ bool PublicApiRuntime::tryHandleEpgReadGet(
                     ",\"nextCursor\":" +
                     (nextCursor.empty() ? std::string("null") :
                         "\"" + jsonEscape(nextCursor) + "\"") +
-                    "},\"meta\":{\"partial\":false}}";
+                    "},\"meta\":{\"partial\":false,\"cardPresentation\":1}}";
                 response = jsonResponse(body, requestId, correlationId);
                 return true;
             }

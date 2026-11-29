@@ -8738,7 +8738,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Backend-scoped events and page {limit,hasMore,nextCursor}; null nextCursor at the last page, meta {partial:false}",
+            "description": "Backend-scoped events and page {limit,hasMore,nextCursor}; null nextCursor at the last page, meta {partial:false,cardPresentation:1}; items additionally include cached description, parentalRating and advisory artwork {available,width?,height?} for source-provenanced events",
             "content": {
               "application/json": {
                 "schema": {
