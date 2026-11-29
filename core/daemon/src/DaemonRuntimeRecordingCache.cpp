@@ -390,6 +390,7 @@ void DaemonRuntime::startRecordingCacheWarmupWorker()
 void DaemonRuntime::stopRecordingCacheWarmupWorker()
 {
     recordingCacheWarmupStopRequested_.store(true);
+    recordingCacheRefreshQueue_.notifyStop();
 
     if (recordingCacheWarmupThread_.joinable()) {
         recordingCacheWarmupThread_.join();
@@ -507,19 +508,21 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
         refreshRecordingCacheForAllBackends("startup", "", scheduleInventory);
 
         auto lastMetadataRefresh = std::chrono::steady_clock::now();
+        auto nextMaintenance = lastMetadataRefresh + std::chrono::seconds(1);
 
         while (!recordingCacheWarmupStopRequested_.load()) {
-            if (waitForStop(1)) {
-                return;
-            }
+            recordingCacheRefreshQueue_.waitUntil(
+                nextMaintenance, recordingCacheWarmupStopRequested_);
+            if (recordingCacheWarmupStopRequested_.load()) return;
 
             const auto metadataNow = std::chrono::steady_clock::now();
+            const bool maintenanceDue = metadataNow >= nextMaintenance;
 
             const auto secondsSinceMetadataRefresh =
                 std::chrono::duration_cast<std::chrono::seconds>(
                     metadataNow - lastMetadataRefresh).count();
 
-            if (secondsSinceMetadataRefresh >= metadataRefreshSeconds &&
+            if (maintenanceDue && secondsSinceMetadataRefresh >= metadataRefreshSeconds &&
                 vdrRecordingCacheRepository_) {
                 auto refreshLease =
                     DaemonCacheRefreshExecutionGate::acquire();
@@ -571,14 +574,19 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
                 lastMetadataRefresh = metadataNow;
             }
 
-            for (const auto& backendId : recordingCacheRefreshQueue_.takePending()) {
+            for (const auto& backendId : recordingCacheRefreshQueue_.takePending(
+                     std::chrono::steady_clock::now(), !maintenanceDue)) {
                 refreshRecordingCacheForAllBackends(
                     "event-stream-dirty-hint", backendId, scheduleInventory);
             }
 
-            // One optional conversion per existing worker iteration, after
-            // authoritative refreshes. The converter is bounded and niced.
-            warmOneArtwork();
+            // Fresh hints must not accelerate scheduled readback retries
+            // or the existing optional artwork conversion cadence.
+            if (maintenanceDue) {
+                warmOneArtwork();
+                nextMaintenance = std::chrono::steady_clock::now() +
+                    std::chrono::seconds(1);
+            }
         }
     }
     catch (const std::exception& error) {
