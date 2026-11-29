@@ -345,7 +345,9 @@ require(
 timer_group = next((g for g in groups if g.get("domain") == "timers"), None)
 channel_group = next((g for g in groups if g.get("domain") == "channels"), None)
 cap_group = next((g for g in groups if g.get("domain") == "vdr-capabilities-runtime"), None)
-require(timer_group and timer_group.get("publicV1Relation") == "scoped-public-v1", "Native Timer Public-v1 classification drifted")
+require(timer_group and timer_group.get("publicV1Relation") == "scoped-public-v1"
+        and timer_group.get("timerAssignmentRelation") == "non-equivalent",
+        "Native Timer Public-v1 classification or TimerAssignment separation drifted")
 require(channel_group and channel_group.get("publicV1Relation") == "partial-non-equivalent", "Channel non-equivalence classification drifted")
 require(cap_group and cap_group.get("publicV1Relation") == "non-equivalent", "capability non-equivalence classification drifted")
 

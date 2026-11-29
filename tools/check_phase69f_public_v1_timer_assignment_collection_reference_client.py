@@ -53,8 +53,9 @@ timer_group = next(
     None,
 )
 require(
-    timer_group and timer_group.get("publicV1Relation") == "partial-non-equivalent",
-    "browser/native Timer public non-equivalence drifted",
+    timer_group and timer_group.get("publicV1Relation") == "scoped-public-v1"
+    and timer_group.get("timerAssignmentRelation") == "non-equivalent",
+    "native Timer Public-v1 migration must preserve TimerAssignment non-equivalence",
 )
 reference = next(
     (

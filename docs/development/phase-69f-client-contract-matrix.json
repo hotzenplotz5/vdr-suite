@@ -103,7 +103,8 @@
         "fetchPublicNativeTimerDirectDelete",
         "fetchPublicManualTimerCreate"
       ],
-      "note": "Native Timer browser reads and mutations use the existing scoped Public-v1 Native Timer contracts, including Remote REC stop. Native timers are not TimerAssignment resources. Private browser mutation wrappers were removed; legacy server routes remain for compatibility."
+      "note": "Native Timer browser reads and mutations use the existing scoped Public-v1 Native Timer contracts, including Remote REC stop. Native timers are not TimerAssignment resources. Private browser mutation wrappers were removed; legacy server routes remain for compatibility.",
+      "timerAssignmentRelation": "non-equivalent"
     },
     {
       "domain": "channels",
