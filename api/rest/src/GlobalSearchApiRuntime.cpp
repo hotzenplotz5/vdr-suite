@@ -174,8 +174,9 @@ std::optional<GlobalSearchResult> GlobalSearchApiRuntime::searchPublic(
     int limit, int offset, bool includeRecordingPortraits, bool personOnly) const
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!service_ || limit < 1 || limit > 30 ||
+    if (!service_ || limit < 1 || limit > 50 ||
         offset < 0 || offset > 1000000) return std::nullopt;
+    GlobalSearchService::normalizeWindow(from, until);
     auto result = service_->search(backendId, query, from, until, limit, offset, personOnly);
     // Recording and combined search callers use the existing bulk portrait
     // owner. EPG-only authorization never requests recording image references.

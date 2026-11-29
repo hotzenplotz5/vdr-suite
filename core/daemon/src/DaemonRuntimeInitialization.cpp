@@ -3343,7 +3343,7 @@ bool DaemonRuntime::initialize()
             PublicSearchResult unavailable;
             if (!backendRegistryService_ || !publicRecordingIdentities_ ||
                 !vdrSnapshotReadService_ || request.backendId.empty() ||
-                request.limit == 0U || request.limit > 30U)
+                request.limit == 0U || request.limit > (request.combined ? 50U : 30U))
             {
                 std::cerr << "Public-v1 search unavailable: runtime dependency"
                           << std::endl;
@@ -3368,11 +3368,9 @@ bool DaemonRuntime::initialize()
                 return unavailable;
             }
 
-            const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-                std::chrono::system_clock::now().time_since_epoch()).count();
             const auto searched = GlobalSearchApiRuntime::instance().searchPublic(
                 request.backendId, request.query,
-                now - 6 * 3600, now + 14 * 24 * 3600,
+                request.epgFrom, request.epgUntil,
                 static_cast<int>(request.limit),
                 static_cast<int>(request.offset), !request.epg, request.personOnly);
             if (!searched || searched->status != "ready")

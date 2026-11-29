@@ -1113,6 +1113,7 @@ struct PublicSearchQuery {
     std::string backendId, query;
     std::size_t limit = 30U, offset = 0U;
     bool personOnly = false;
+    std::int64_t epgFrom = -1, epgUntil = -1;
 };
 bool decodePublicSearchText(const std::string& raw, std::string& text,
     std::size_t minimum = 2U, std::size_t maximum = 240U,
@@ -1282,11 +1283,13 @@ bool parsePublicSearchTimerDraftPreviewQuery(
         !authorizedBackendId.empty();
 }
 
-bool parsePublicSearchQuery(const std::string& target, PublicSearchQuery& out)
+bool parsePublicSearchQuery(const std::string& target, PublicSearchQuery& out,
+    bool combined)
 {
     const std::string raw = requestQueryString(target);
-    if (raw.empty() || raw.size() > 600U) return false;
+    if (raw.empty() || raw.size() > (combined ? 660U : 600U)) return false;
     bool backend = false, query = false, limit = false, offset = false;
+    bool fromSeen = false, untilSeen = false;
     std::size_t pos = 0U;
     while (pos <= raw.size()) {
         const auto end = raw.find('&', pos);
@@ -1310,12 +1313,20 @@ bool parsePublicSearchQuery(const std::string& target, PublicSearchQuery& out)
             out.personOnly = true;
         } else if (key == "limit") {
             if (limit || !decimalSize(value, out.limit) ||
-                out.limit == 0U || out.limit > 30U) return false;
+                out.limit == 0U || out.limit > (combined ? 50U : 30U)) return false;
             limit = true;
         } else if (key == "offset") {
             if (offset || !decimalSize(value, out.offset) ||
                 out.offset > 1000000U) return false;
             offset = true;
+        } else if (combined && (key == "from" || key == "until")) {
+            bool& seen = key == "from" ? fromSeen : untilSeen;
+            if (seen || value.empty() || value.size() > 12U ||
+                !std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+                    return ch >= '0' && ch <= '9';
+                })) return false;
+            seen = true;
+            (key == "from" ? out.epgFrom : out.epgUntil) = std::stoll(value);
         } else return false;
         if (end == std::string::npos) break;
         pos = end + 1U;
@@ -8363,7 +8374,7 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
             return true;
         }
         PublicSearchQuery query;
-        if (!parsePublicSearchQuery(requestTarget, query) ||
+        if (!parsePublicSearchQuery(requestTarget, query, path == PublicSearchCombinedPath) ||
             (query.personOnly && path != PublicSearchRecordingPath) ||
             authorizedBackendIds.size() != 1U ||
             authorizedBackendIds.front() != query.backendId)
@@ -8379,6 +8390,8 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
         request.epg = path == PublicSearchEpgPath;
         request.combined = path == PublicSearchCombinedPath;
         request.personOnly = query.personOnly;
+        request.epgFrom = query.epgFrom;
+        request.epgUntil = query.epgUntil;
         request.limit = query.limit;
         request.offset = query.offset;
         const auto result = lookupSearch(request);

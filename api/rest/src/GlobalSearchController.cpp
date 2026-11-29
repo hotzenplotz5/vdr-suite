@@ -6,7 +6,6 @@
 #include "GlobalSearchService.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <iomanip>
 #include <map>
@@ -19,9 +18,6 @@ namespace
 constexpr int MinimumQueryLength = 2;
 constexpr int DefaultLimit = 20;
 constexpr int MaximumLimit = 50;
-constexpr std::int64_t EpgHistorySeconds = 6 * 60 * 60;
-constexpr std::int64_t DefaultEpgFutureSeconds = 14 * 24 * 60 * 60;
-constexpr std::int64_t MaximumEpgWindowSeconds = 31 * 24 * 60 * 60;
 
 struct PersonPortraitHandle
 {
@@ -48,12 +44,6 @@ std::size_t utf8CodePointCount(const std::string& value)
         if ((byte & 0xc0U) != 0x80U) ++count;
     }
     return count;
-}
-
-std::int64_t nowEpochSeconds()
-{
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
 void appendJsonString(std::ostringstream& json, const std::string& value)
@@ -117,14 +107,6 @@ ApiResponse jsonError(int statusCode, const std::string& message)
     appendJsonString(json, message);
     json << '}';
     return jsonResponse(statusCode, json.str());
-}
-
-void normalizeWindow(std::int64_t& from, std::int64_t& until)
-{
-    const std::int64_t now = nowEpochSeconds();
-    if (from <= 0) from = now - EpgHistorySeconds;
-    if (until <= from) until = now + DefaultEpgFutureSeconds;
-    if (until > from + MaximumEpgWindowSeconds) until = from + MaximumEpgWindowSeconds;
 }
 
 std::string recordingArtworkUrl(const GlobalSearchRecording& item)
@@ -345,7 +327,7 @@ ApiResponse GlobalSearchController::search(
     const int effectiveLimit = limit == 0
         ? DefaultLimit
         : std::min(limit, MaximumLimit);
-    normalizeWindow(epgFrom, epgUntil);
+    GlobalSearchService::normalizeWindow(epgFrom, epgUntil);
 
     const std::string normalizedQuery = trimQuery(query);
     GlobalSearchResult result;

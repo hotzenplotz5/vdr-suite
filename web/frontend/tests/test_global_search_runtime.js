@@ -199,6 +199,15 @@ assert.strictEqual(missing,1);
   assert.strictEqual(actual.recordings[0].metadata.subtitle,'Folge');
   assert.strictEqual(actual.recordings[0].preferredArtworkId,artworkId);
   assert.strictEqual(actual.recordings[0].backendNativeId,undefined);
+  requests.length = 0;
+  replies = [{status:200,data:payload}];
+  await api.fetchClientGlobalSearch({...options,query:{query:'Hobbit',limit:50,offset:0,from:1791565200,until:1791572400}});
+  assert.strictEqual(requests.length,1);
+  const wide = new URL(requests[0].url,'https://vdr-suite.test');
+  assert.strictEqual(wide.pathname,'/api/v1/search');
+  assert.strictEqual(wide.searchParams.get('limit'),'50');
+  assert.strictEqual(wide.searchParams.get('from'),'1791565200');
+  assert.strictEqual(wide.searchParams.get('until'),'1791572400');
   // Open through the real public HTTP adapter and existing detail owner.
   const opened = [];
   window.VdrSuiteClientApi = api;

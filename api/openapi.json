@@ -19507,7 +19507,7 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 30,
+              "maximum": 50,
               "default": 30
             }
           },
@@ -19520,6 +19520,28 @@
               "minimum": 0,
               "maximum": 1000000,
               "default": 0
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "Optional EPG epoch seconds; the existing Web search window normalization applies (maximum 31 days).",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999999999999
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "description": "Optional EPG epoch seconds; the existing Web search window normalization applies (maximum 31 days).",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 999999999999
             }
           }
         ],
@@ -19548,7 +19570,7 @@
                         },
                         "items": {
                           "type": "array",
-                          "maxItems": 30,
+                          "maxItems": 50,
                           "items": {
                             "type": "object",
                             "properties": {
@@ -19645,7 +19667,7 @@
                             },
                             "limit": {
                               "type": "integer",
-                              "maximum": 30
+                              "maximum": 50
                             },
                             "totalCount": {
                               "type": "integer",
@@ -19671,7 +19693,7 @@
                         },
                         "items": {
                           "type": "array",
-                          "maxItems": 30,
+                          "maxItems": 50,
                           "items": {
                             "type": "object",
                             "properties": {
@@ -19771,7 +19793,7 @@
                             },
                             "limit": {
                               "type": "integer",
-                              "maximum": 30
+                              "maximum": 50
                             },
                             "totalCount": {
                               "type": "integer",

@@ -300,6 +300,10 @@ int main()
     runtime.registerSearchLookup([&combinedLookups, &personLookups](const PublicSearchRequest& request) {
         PublicSearchResult result;
         if (request.combined) ++combinedLookups;
+        if (request.limit == 50U) {
+            assert(request.combined);
+            assert(request.epgFrom == 1791565200 && request.epgUntil == 1791572400);
+        }
         if (request.personOnly) ++personLookups;
         result.status = PublicSearchStatus::ok;
         result.totalCount = 1U;
@@ -401,7 +405,20 @@ int main()
         "/api/v1/search?backendId=backend-a&query=Hobbit",
         "actor:tv", "combined-scope", "", wrongCombinedScope, "", "", {"backend-b"}));
     assert(wrongCombinedScope.statusCode == 400 && combinedLookups == 1);
+    ApiResponse wideCombined;
+    assert(runtime.tryHandleGet(
+        "/api/v1/search?backendId=backend-a&query=Hobbit&limit=50&from=1791565200&until=1791572400",
+        "actor:tv", "combined-wide", "", wideCombined, "", "", {"backend-a"}));
+    assert(wideCombined.statusCode == 200 && combinedLookups == 2);
+    for (const std::string& invalid : {"limit=51", "from=abc", "from=1&from=2", "until=1234567890123"}) {
+        ApiResponse response;
+        assert(runtime.tryHandleGet(
+            "/api/v1/search?backendId=backend-a&query=Hobbit&" + invalid,
+            "actor:tv", "invalid-combined", "", response, "", "", {"backend-a"}));
+        assert(response.statusCode == 400 && combinedLookups == 2);
+    }
     for (const std::string& invalid : {
+        "backendId=backend-a&query=Hobbit&from=1791565200",
         "backendId=backend-a&query=%GG",
         "backendId=backend-a&query=a",
         "backendId=backend-a&query=Hobbit&limit=31",

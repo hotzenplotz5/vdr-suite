@@ -555,6 +555,7 @@ struct PublicSearchRequest {
     std::size_t limit = 30U, offset = 0U;
     bool combined = false;
     bool personOnly = false;
+    std::int64_t epgFrom = -1, epgUntil = -1;
 };
 struct PublicSearchItem {
     std::string backendId, recordingId, channelId, eventId;

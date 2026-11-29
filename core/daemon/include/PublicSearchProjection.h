@@ -48,7 +48,7 @@ inline PublicSearchResult projectPage(
         request.epg ? searched.epg.size() : searched.recordings.size();
     if (searched.status != "ready" ||
         searched.backendId != request.backendId ||
-        request.limit == 0U || request.limit > 30U ||
+        request.limit == 0U || request.limit > (request.combined ? 50U : 30U) ||
         pageCount > request.limit)
         return result;
 

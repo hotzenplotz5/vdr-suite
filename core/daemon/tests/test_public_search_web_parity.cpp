@@ -220,7 +220,11 @@ int main()
     assert(combined.epgItems.front().personPortraitRecordingId == SecondId);
     assert(combined.epgItems.front().personPortraitArtworkId ==
         "0123456789abcdef0123456789abcdef");
+    request.limit = 50;
+    assert(PublicSearchProjection::project(request, epg, snapshot, lookup, portraitId).status == PublicSearchStatus::ok);
     request.combined = false;
+    assert(PublicSearchProjection::project(request, epg, snapshot, lookup, portraitId).status == PublicSearchStatus::unavailable);
+    request.limit = 30;
 
     // Never allow an item from another backend through the public adapter.
     web.status = "ready";

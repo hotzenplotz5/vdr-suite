@@ -867,15 +867,21 @@
     const searchText = query.query || query.text || '';
     const limit = query.limit === undefined ? 20 : Number(query.limit);
     const offset = query.offset === undefined ? 0 : Number(query.offset);
-    // Keep the established Browser route for its existing wider query
-    // options; the dialog uses the common 24-hit/default-window contract.
+    const publicQuery = {backendId,query:searchText,limit,offset};
+    // Explicit epoch windows share the same server-side Web normalization.
+    for (const key of ['from','until']) {
+      if (query[key] === undefined) continue;
+      if (!/^\d{1,12}$/.test(String(query[key]))) return legacy();
+      publicQuery[key] = query[key];
+    }
+    // Non-contract legacy inputs retain the existing browser compatibility.
     if (typeof searchText !== 'string' || searchText.trim().length < 2 ||
         searchText.length > 240 || !Number.isInteger(limit) || limit < 1 ||
-        limit > 30 || !Number.isInteger(offset) || offset < 0 || offset > 1000000 ||
-        Object.keys(query).some(key => !['backend','query','text','limit','offset','_'].includes(key)))
+        limit > 50 || !Number.isInteger(offset) || offset < 0 || offset > 1000000 ||
+        Object.keys(query).some(key => !['backend','query','text','limit','offset','from','until','_'].includes(key)))
       return legacy();
     return requestJson('/api/v1/search', {
-      query:{backendId,query:searchText,limit,offset},
+      query:publicQuery,
       cache:input.cache || 'no-store', credentials:input.credentials || 'same-origin',
       signal:input.signal
     }).then(payload => globalSearchBrowserView(payload, backendId, searchText))

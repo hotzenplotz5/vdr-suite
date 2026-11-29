@@ -108,5 +108,10 @@ change to either split endpoint. The combined EPG page may also contain a
 cached Recording portrait reference for an EPG-only person, because the same
 caller already has Recording read access. The split EPG page still cannot.
 Public Recording IDs and the existing opaque artwork IDs are used throughout.
+The combined endpoint accepts `limit` from 1 to 50 (default 30) and optional
+`from`/`until` epoch seconds for the EPG page. The existing Web search owner
+normalizes both default and explicit windows (maximum 31 days). Split search
+endpoints retain their 30-result limit and default EPG window. No additional
+search, inventory fetch or grant is introduced.
 The old authenticated browser route remains available for existing legacy
 browser compatibility; it is not a fallback inside the public runtime.

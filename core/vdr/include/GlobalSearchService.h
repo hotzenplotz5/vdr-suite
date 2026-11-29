@@ -12,6 +12,8 @@ class GlobalSearchService
 public:
     explicit GlobalSearchService(GlobalSearchRepository& repository);
 
+    static void normalizeWindow(std::int64_t& from, std::int64_t& until);
+
     GlobalSearchResult search(
         const std::string& backendId,
         const std::string& query,
