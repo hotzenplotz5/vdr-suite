@@ -181,8 +181,9 @@ hierarchy; no recording is split or moved. The same
 `metadata.recording.assign` backend grant and Browser CSRF apply. Public
 responses identify the recording by `recordingId`, never its internal key.
 The existing metadata error envelope is retained. The browser uses this
-route for canonical public cards; old native-only cached cards retain their
-existing compatibility path until their identity migration is complete.
+route for canonical public cards and resolves older native-only cached cards
+through the existing backend-qualified Recording identity resolver before
+writing. No private hierarchy mutation is dispatched.
 Public readback is the existing collection's `seriesHierarchyOverride`
 projection; no per-recording polling or extra read endpoint is introduced.
 Reference JS: `setRecordingSeriesHierarchy({backendId, payload, headers})`.

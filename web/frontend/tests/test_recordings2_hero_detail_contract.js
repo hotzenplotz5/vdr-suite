@@ -9,6 +9,24 @@ const visibility = fs.readFileSync('web/frontend/recordings2-hero-visibility.js'
 const metadataDetail = fs.readFileSync('web/frontend/recordings2-metadata-detail.js', 'utf8');
 const packaging = fs.readFileSync('mk/recordings2.mk', 'utf8');
 
+// Public metadata settlement is additive and independent of availability.
+// Older servers omit it; do not turn that into an invented terminal result.
+const metadataWindow = {};
+vm.runInNewContext(fs.readFileSync('web/frontend/platform/helpers.js', 'utf8'),
+  {window: metadataWindow});
+const adaptMetadata = metadataWindow.VdrSuiteFrontendHelpers.publicRecordingMetadataView;
+for (const settled of [true, false, undefined]) {
+  const metadata = {state: 'absent'};
+  if (settled !== undefined) metadata.settled = settled;
+  const view = adaptMetadata({metadata});
+  assert.strictEqual(view.available, false);
+  assert.strictEqual(view.settled, settled);
+  assert.strictEqual(Object.hasOwn(view, 'settled'), settled !== undefined);
+}
+const readyMetadata = adaptMetadata({metadata: {state: 'available', settled: true}});
+assert.strictEqual(readyMetadata.available, true);
+assert.strictEqual(readyMetadata.settled, true);
+
 assert(source.includes('global.VdrSuiteRecordings2HeroDetail = Object.freeze'),
   'hero detail runtime must export a stable owner');
 assert(source.includes('position:fixed;inset:0;z-index:1200'),
