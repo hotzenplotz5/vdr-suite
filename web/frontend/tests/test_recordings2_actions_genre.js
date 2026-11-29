@@ -166,6 +166,32 @@ async function main() {
   assert.strictEqual(resolved.recordings.length, 1);
   assert.strictEqual(resolved.recordings[0].recordingId, 'default:1340');
 
+  // The canonical server's explicit negative classification is authoritative.
+  // Older responses without that field retain the existing lookup.
+  const realFolder = {name: 'Nested', path: 'Nested', recordingCount: 1, singleRecordingLeaf: false};
+  const legacyFolder = {name: 'Legacy', path: 'Legacy', recordingCount: 1};
+  const lookupPaths = [];
+  const classified = await genre.resolveLeaves({
+    recordingFolder: true, folders: [realFolder, legacyFolder], recordings: []
+  }, path => {
+    lookupPaths.push(path);
+    return Promise.resolve({recordingFolder: true, folders: [], recordings: [promotedRecording]});
+  });
+  assert.deepStrictEqual(lookupPaths, ['Legacy']);
+  assert.strictEqual(classified.folders[0], realFolder);
+  assert.strictEqual(classified.recordings[0], promotedRecording);
+  const seriesLookups = [];
+  const classifiedSeries = await genre.resolveLeaves({
+    recordingFolder: true, path: 'Serien', folders: [
+      {name: 'Nested', path: 'Serien/Nested', recordingCount: 2, singleRecordingLeaf: false}
+    ], recordings: []
+  }, path => {
+    seriesLookups.push(path);
+    return Promise.resolve({recordingFolder: true, folders: [], recordings: [promotedRecording]});
+  });
+  assert.deepStrictEqual(seriesLookups, ['Serien/Nested']);
+  assert.strictEqual(classifiedSeries.folders[0].representativeRecording, promotedRecording);
+
   let embeddedLoaderCalls = 0;
   const embeddedRecording = {
     recordingId: 'default:4712',

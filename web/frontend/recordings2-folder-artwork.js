@@ -152,6 +152,9 @@
         return;
       }
       if (!path) return;
+      // The canonical folder response already classifies non-leaves.
+      // Series still need representative artwork; legacy responses still probe.
+      if (!seriesFolderPage && folder.singleRecordingLeaf === false) return;
       const tryLeaf = shared.number(folder.recordingCount, 0) === 1;
       if (tryLeaf || seriesFolderPage) candidates.push({folderIndex, path, tryLeaf, tryRepresentative: seriesFolderPage});
     });
