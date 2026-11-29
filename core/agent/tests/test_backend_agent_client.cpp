@@ -1,4 +1,5 @@
 #include "BackendAgentClient.h"
+#include "BackendAgentPhaseTiming.h"
 #include "BackendAgentCurlProxyCompatibility.h"
 #include "BackendAgentBasicAuthorization.h"
 #include "BackendAgentCommandJson.h"
@@ -1223,9 +1224,10 @@ void test_slow_command_poll_does_not_starve_heartbeat()
         200, "{\"hasAssignment\":false,"
              "\"reasonCode\":\"no_command_available\"}"));
 
+    std::vector<std::string> logs;
     BackendAgentClientRuntime runtime(
         config, transport, [](int) { assert(false); },
-        [](const std::string&) {}, [](int milliseconds) {
+        [&](const std::string& message) { logs.push_back(message); }, [](int milliseconds) {
             assert(milliseconds > 0 && milliseconds <= 10);
         });
     assert(runtime.synchronize(reason));
@@ -1255,6 +1257,13 @@ void test_slow_command_poll_does_not_starve_heartbeat()
     assert(transport.paths[before + 2] ==
            "/api/agent/v1/observations/backend-health");
     assert(transport.paths[before + 3] == "/api/agent/v1/commands/poll");
+    const auto hasPhase = [&](const std::string& phase) {
+        return std::any_of(logs.begin(), logs.end(), [&](const std::string& line) {
+            return line.find("AGENT_PERF phase=" + phase + " duration_us=") == 0;
+        });
+    };
+    assert(hasPhase("poll_transport"));
+    assert(hasPhase("fast_poll_total"));
     assert(transport.responses.empty());
     removeTree(root);
 }
@@ -1660,6 +1669,17 @@ void test_shrink_requires_explicit_trusted_executor()
 
 int main()
 {
+    {
+        using Timing = vdrsuite::agent::BackendAgentPhaseTiming;
+        std::vector<std::string> lines;
+        const Timing::Log log = [&](const std::string& line) { lines.push_back(line); };
+        Timing::report(log, "poll_transport", std::chrono::microseconds(249999), false);
+        assert(lines.empty());
+        Timing::report(log, "poll_transport", std::chrono::microseconds(250000), false);
+        assert(lines.back() == "AGENT_PERF phase=poll_transport duration_us=250000");
+        Timing::report(log, "receipt_transport", std::chrono::microseconds(13), true);
+        assert(lines.back() == "AGENT_PERF phase=receipt_transport duration_us=13");
+    }
     test_curl_proxy_disable_option_without_proxy_support();
     test_mld_basic_authorization_without_curl_httpauth();
     test_protected_url_and_configuration();

@@ -1,6 +1,7 @@
 #include "BackendAgentCommandClient.h"
 
 #include "BackendAgentClient.h"
+#include "BackendAgentPhaseTiming.h"
 #include "BackendAgentCommandJson.h"
 #include "BackendAgentCommandStateStore.h"
 #include "BackendAgentNativeProbeCommandHandler.h"
@@ -32,6 +33,7 @@
 
 namespace
 {
+using vdrsuite::agent::measureBackendAgentPhase;
 using vdrsuite::agent::commandstate::LocalState;
 using vdrsuite::agent::commandstate::load;
 using vdrsuite::agent::commandstate::persist;
@@ -69,17 +71,22 @@ bool sendReceipt(
     LocalState& state,
     std::string& reason)
 {
-    const auto response = transport.postAuthenticated(
-        context.agentId, context.credentialSecret,
-        "/api/agent/v1/commands/receipt",
-        serializeBackendAgentCommandReceiptJson(state.receipt));
+    const auto response = measureBackendAgentPhase(
+        config.performanceLog, "receipt_transport", [&] {
+            return transport.postAuthenticated(
+                context.agentId, context.credentialSecret,
+                "/api/agent/v1/commands/receipt",
+                serializeBackendAgentCommandReceiptJson(state.receipt));
+        });
     if (!response.transportSucceeded || response.statusCode != 200)
     {
         reason = responseCode(response);
         return false;
     }
     state.receiptAcknowledged = true;
-    return persist(config.statePath, state, reason);
+    return measureBackendAgentPhase(config.performanceLog, "receipt_persist", [&] {
+        return persist(config.statePath, state, reason);
+    });
 }
 
 bool sendResult(
@@ -89,17 +96,22 @@ bool sendResult(
     LocalState& state,
     std::string& reason)
 {
-    const auto response = transport.postAuthenticated(
-        context.agentId, context.credentialSecret,
-        "/api/agent/v1/commands/result",
-        serializeBackendAgentCommandResultJson(state.result));
+    const auto response = measureBackendAgentPhase(
+        config.performanceLog, "result_transport", [&] {
+            return transport.postAuthenticated(
+                context.agentId, context.credentialSecret,
+                "/api/agent/v1/commands/result",
+                serializeBackendAgentCommandResultJson(state.result));
+        });
     if (!response.transportSucceeded || response.statusCode != 200)
     {
         reason = responseCode(response);
         return false;
     }
     state.resultAcknowledged = true;
-    return persist(config.statePath, state, reason);
+    return measureBackendAgentPhase(config.performanceLog, "result_persist", [&] {
+        return persist(config.statePath, state, reason);
+    });
 }
 
 void createResult(
@@ -1532,9 +1544,9 @@ bool pollBackendAgentCommandWithAvailability(
         reason = "command_delivery_disabled";
         return true;
     }
-    if (!reconcileBackendAgentCommandState(
-            config, context, transport, reason) &&
-        reason != "no_local_command") {
+    if (!measureBackendAgentPhase(config.performanceLog, "poll_reconcile", [&] {
+            return reconcileBackendAgentCommandState(config, context, transport, reason);
+        }) && reason != "no_local_command") {
         if (reason != "local_command_generation_fenced") return false;
         // Quarantine the old unacknowledged command without discarding its
         // evidence, polling for a replacement or executing any native action.
@@ -1554,10 +1566,13 @@ bool pollBackendAgentCommandWithAvailability(
         request.supportedCommandTypes = availability.commandTypes;
         request.localProviders = availability.localProviders;
     }
-    const auto response = transport.postAuthenticated(
-        context.agentId, context.credentialSecret,
-        "/api/agent/v1/commands/poll",
-        serializeBackendAgentCommandPollRequestJson(request));
+    const auto response = measureBackendAgentPhase(
+        config.performanceLog, "poll_transport", [&] {
+            return transport.postAuthenticated(
+                context.agentId, context.credentialSecret,
+                "/api/agent/v1/commands/poll",
+                serializeBackendAgentCommandPollRequestJson(request));
+        });
     if (!response.transportSucceeded || response.statusCode != 200)
     {
         reason = responseCode(response);
@@ -1623,8 +1638,12 @@ bool pollBackendAgentCommandWithAvailability(
     receipt.receiptCategory = "accepted";
     receipt.receivedAt = nowSeconds();
     receipt.reasonCode = "durably_recorded";
-    if (!persist(config.statePath, state, reason)) return false;
-    return reconcileBackendAgentCommandState(config, context, transport, reason);
+    if (!measureBackendAgentPhase(config.performanceLog, "assignment_persist", [&] {
+            return persist(config.statePath, state, reason);
+        })) return false;
+    return measureBackendAgentPhase(config.performanceLog, "assignment_dispatch", [&] {
+        return reconcileBackendAgentCommandState(config, context, transport, reason);
+    });
 }
 
 bool pollBackendAgentCommand(

@@ -7,6 +7,7 @@
 #include "BackendAgentChannelObservation.h"
 #include "BackendAgentChannelObservationJson.h"
 #include "BackendAgentCommandClient.h"
+#include "BackendAgentPhaseTiming.h"
 #include "BackendAgentLifecycle.h"
 #include "BackendAgentNativeTimerCreate.h"
 #include "BackendAgentNativeTimerDelete.h"
@@ -2132,12 +2133,14 @@ BackendAgentClientRuntime::commandClientConfig() const
     command.legacyOsdInputTransport = config_.legacyOsdInputTransport;
     command.mediaImportExecutor = config_.mediaImportExecutor;
     command.mediaShrinkExecutor = config_.mediaShrinkExecutor;
+    command.performanceLog = log_;
     return command;
 }
 
 bool BackendAgentClientRuntime::pollCommands(
     std::string& reasonCode)
 {
+    vdrsuite::agent::BackendAgentPhaseTiming timing(log_, "fast_poll_total");
     if (!synchronized_ ||
         state_.backendGeneration == 0 ||
         state_.capabilityRevision == 0)
@@ -2415,6 +2418,8 @@ bool BackendAgentClientRuntime::renewLeaseDuringMediaImport(
 
 bool BackendAgentClientRuntime::heartbeat(std::string& reasonCode)
 {
+    using vdrsuite::agent::measureBackendAgentPhase;
+    vdrsuite::agent::BackendAgentPhaseTiming timing(log_, "heartbeat_total");
     if (!synchronized_ || state_.backendGeneration == 0 || state_.capabilityRevision == 0)
     {
         reasonCode = "agent_not_synchronized";
@@ -2424,7 +2429,9 @@ bool BackendAgentClientRuntime::heartbeat(std::string& reasonCode)
         commandClientConfig();
     const BackendAgentCommandClientContext commandContext =
         currentCommandContext(state_, agentInstanceId_);
-    if (!reconcileBackendAgentCommandState(commandConfig, commandContext, transport_, reasonCode))
+    if (!measureBackendAgentPhase(log_, "heartbeat_reconcile", [&] {
+            return reconcileBackendAgentCommandState(commandConfig, commandContext, transport_, reasonCode);
+        }))
     {
         // An unacknowledged assignment from an older Agent generation must
         // remain durable and must never be replayed under this generation.
@@ -2437,7 +2444,9 @@ bool BackendAgentClientRuntime::heartbeat(std::string& reasonCode)
         log("Old-generation local command retained; command delivery paused");
     }
     if (!state_.pendingObservationKind.empty() &&
-        !publishBackendHealthObservation(reasonCode))
+        !measureBackendAgentPhase(log_, "pending_health_observation", [&] {
+            return publishBackendHealthObservation(reasonCode);
+        }))
     {
         synchronized_ = false;
         return false;
@@ -2447,7 +2456,9 @@ bool BackendAgentClientRuntime::heartbeat(std::string& reasonCode)
         lstat(pendingChannelObservationPath().c_str(), &pendingChannelStatus);
     if (pendingChannelStat == 0)
     {
-        if (!submitPendingChannelObservation(reasonCode))
+        if (!measureBackendAgentPhase(log_, "pending_channel_observation", [&] {
+                return submitPendingChannelObservation(reasonCode);
+            }))
         {
             synchronized_ = false;
             return false;
@@ -2459,37 +2470,46 @@ bool BackendAgentClientRuntime::heartbeat(std::string& reasonCode)
         reasonCode = "channel_observation_pending_stat_failed";
         return false;
     }
-    if (!renewLeaseDuringMediaImport(reasonCode))
+    if (!measureBackendAgentPhase(log_, "lease_renewal", [&] {
+            return renewLeaseDuringMediaImport(reasonCode);
+        }))
     {
         synchronized_ = false;
         return false;
     }
-    if (!publishBackendHealthObservation(reasonCode))
+    if (!measureBackendAgentPhase(log_, "health_observation", [&] {
+            return publishBackendHealthObservation(reasonCode);
+        }))
     {
         synchronized_ = false;
         return false;
     }
-    if (!publishChannelObservation(reasonCode))
+    if (!measureBackendAgentPhase(log_, "channel_observation", [&] {
+            return publishChannelObservation(reasonCode);
+        }))
     {
         synchronized_ = false;
         return false;
     }
-    publishOsdObservation();
+    measureBackendAgentPhase(log_, "osd_observation", [&] { publishOsdObservation(); });
     // Read-only and strictly opt-in: a failure to publish inventory must
     // never bypass the existing command receipt/grant gate, nor prevent
     // unrelated VDR heartbeats and native commands.
     if (config_.mediaImportExecutor)
     {
         std::string ignoredReason;
-        if (!publishMediaImportSourceObservation(ignoredReason))
+        if (!measureBackendAgentPhase(log_, "media_inventory", [&] {
+                return publishMediaImportSourceObservation(ignoredReason);
+            }))
             log("Media Import inventory observation unavailable");
     }
 
     // Capability discovery remains on the normal heartbeat cadence. Fast
     // interactive polls below reuse this complete snapshot instead of
     // re-probing local providers and replacing advertisements four times/sec.
-    commandAvailability_ =
-        discoverBackendAgentCommandAvailability(commandConfig);
+    commandAvailability_ = measureBackendAgentPhase(log_, "capability_discovery", [&] {
+        return discoverBackendAgentCommandAvailability(commandConfig);
+    });
     commandAvailabilityReady_ = true;
 
     if (!pollBackendAgentCommandWithAvailability(
