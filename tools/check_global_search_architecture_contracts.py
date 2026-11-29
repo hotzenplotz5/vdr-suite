@@ -48,7 +48,25 @@ require("writerRepository->ensureSchema()" in runtime, "search index bootstrap i
 require("GlobalSearchService" in service and "repository_.search" in service, "dedicated search service is missing")
 require("backendRegistryService_.getBackend" in controller, "backend registry validation is missing")
 require("minimumQueryLength" in controller and '"too-short"' in controller, "short-query validation is missing")
-require("MaximumLimit" in controller and "DefaultEpgFutureSeconds" in controller, "bounded limit or EPG window is missing")
+# Both transports now normalize the EPG window in the existing domain service.
+require("constexpr int MaximumLimit = 50;" in controller and
+        "std::min(limit, MaximumLimit)" in controller,
+        "legacy search limit must remain bounded")
+require("limit < 1 || limit > 50" in runtime and
+        "offset < 0 || offset > 1000000" in runtime,
+        "public search limit or offset is unbounded")
+require("GlobalSearchService::normalizeWindow(epgFrom, epgUntil);" in controller and
+        "GlobalSearchService::normalizeWindow(from, until);" in runtime,
+        "Web and Public-v1 search must share EPG window normalization")
+for token in (
+    "history = 6 * 60 * 60;",
+    "future = 14 * 24 * 60 * 60;",
+    "maximum = 31 * 24 * 60 * 60;",
+    "if (from <= 0) from = now - history;",
+    "if (until <= from) until = now + future;",
+    "if (until > from && until - from > maximum) until = from + maximum;",
+):
+    require(token in service, "shared EPG window bound drifted: " + token)
 
 for required in (
     "vdr_recording_cache",
@@ -69,7 +87,10 @@ require("replaceMetadataPeople" in epg_repository and "replaceMetadataPeople" in
 require("GlobalSearchApiRuntime::instance().configure" in backend_context, "daemon search runtime configuration is missing")
 require("GlobalSearchApiRuntime::instance().reset()" in shutdown, "daemon search runtime reset is missing")
 
-require("fetchClientGlobalSearch" in client_api and "requestJson('/api/search'" in client_api, "client API search method is missing")
+require("fetchClientGlobalSearch" in client_api and
+        "requestJson('/api/v1/search'" in client_api and
+        "const legacy = () => requestJson('/api/search'" in client_api,
+        "public browser search or retained compatibility route is missing")
 require("fetchClientGlobalSearch" in frontend, "frontend does not use VdrSuiteClientApi")
 require("fetch(" not in frontend, "frontend search contains a direct fetch")
 for forbidden in (
