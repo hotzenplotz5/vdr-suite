@@ -213,7 +213,27 @@ async function testLiveUpdates() {
   assert(source.closed, 'deactivation releases subscription');
 }
 
+async function testHintDuringInitialRead() {
+  const h = makeHarness();
+  h.api.activate();
+  const source = h.sources[0];
+  assert(source && !source.closed, 'SSE must subscribe before the initial folder read completes');
+  assert.strictEqual(h.requests.length, 1);
+  source.onopen();
+  source.emit(1, 'default', ['recordings']);
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 1, 'no competing read while initial read is pending');
+  await h.respond(0, h.page('', [{id: 'old'}]));
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 2, 'hint during initial read triggers immediate canonical readback');
+  await h.respond(1, h.page('', [{id: 'new'}]));
+  assert.strictEqual(h.owner().getState().serverRecordings[0].id, 'new');
+  h.api.deactivate();
+  assert(source.closed);
+}
+
 async function run() {
+  await testHintDuringInitialRead();
   await testLiveUpdates();
   const h = makeHarness();
   const {api, requests, renders} = h;
