@@ -269,6 +269,26 @@ int main()
                 : std::string{};
         });
     const auto publicId = "rec_0123456789abcdef0123456789abcdef";
+    const std::string historicalNativeId = "/srv/vdr/video/2026-07-03.20.15.1-0.rec";
+    // Verify the exact query uses the index rather than scanning the catalog.
+    sqlite3_stmt* plan = nullptr;
+    assert(sqlite3_prepare_v2(database.handle(),
+        "EXPLAIN QUERY PLAN SELECT recording_id, backend_id, backend_native_id, "
+        "title, path, start_time, duration_seconds, size_mb, metadata_payload, "
+        "recording_duration_known FROM vdr_recording_cache "
+        "WHERE backend_id = ? AND backend_native_id = ? LIMIT 1;",
+        -1, &plan, nullptr) == SQLITE_OK);
+    assert(sqlite3_step(plan) == SQLITE_ROW);
+    const char* planText = reinterpret_cast<const char*>(sqlite3_column_text(plan, 3));
+    assert(planText && std::strstr(planText, "idx_vdr_recording_cache_backend_native"));
+    sqlite3_finalize(plan);
+    const auto identity = controller.getPublicIdentityForBrowser("default", historicalNativeId);
+    assert(identity.statusCode == 200);
+    assert(identity.body == "{\"backendId\":\"default\",\"recordingId\":\"rec_0123456789abcdef0123456789abcdef\"}");
+    assert(manualLookupCalls == 0 && manualBatchLookupCalls == 0 && nativeLookupCalls == 0);
+    assert(controller.getPublicIdentityForBrowser("other", historicalNativeId).statusCode == 404);
+    assert(controller.getPublicIdentityForBrowser("default", "/missing.rec").statusCode == 404);
+    assert(controller.getPublicIdentityForBrowser("default", "").statusCode == 400);
     const auto browserDetail = controller.getRecordingForBrowser("default", publicId);
     assert(browserDetail.statusCode == 200);
     assert(contains(browserDetail.body, "\"publicRecordingId\":\"rec_0123456789abcdef0123456789abcdef\""));

@@ -827,6 +827,14 @@ ApiResponse ApiRouter::handleGet(
             return vdrRecordingFolderController_->getRecordingForBrowser(
                 normalizeBackendId(queryParameters.get("backend")), publicId);
         }
+        // Native identities stay inside the established private Web route.
+        // No inventory page, metadata lookup or new authorization boundary.
+        if (queryParameters.get("view") == "identity")
+        {
+            return vdrRecordingFolderController_->getPublicIdentityForBrowser(
+                normalizeBackendId(queryParameters.get("backend")),
+                queryParameters.get("backendNativeId"));
+        }
         return vdrRecordingFolderController_->getFolder(
             normalizeBackendId(queryParameters.get("backend")),
             queryParameters.get("path"),

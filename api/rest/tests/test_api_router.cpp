@@ -58,6 +58,8 @@
 #include "VdrRecordingQueryService.h"
 #include "VdrRecordingQueryResultJsonSerializer.h"
 #include "VdrRecordingQueryController.h"
+#include "VdrRecordingCacheRepository.h"
+#include "VdrRecordingFolderController.h"
 #include "VdrTimerActionController.h"
 #include "VdrTimerActionExecutionService.h"
 #include "VdrTimerActionExecutorAdapterRegistry.h"
@@ -712,6 +714,20 @@ int main()
     vdrTimerActionExecutorAdapterRegistry.registerAdapter(routerTimerAdapter);
     vdrTimerActionExecutorAdapterRegistry.registerAdapter(readOnlyTimerAdapter);
 
+    VdrRecordingCacheRepository identityCache(db);
+    VdrRecording historicalRecording;
+    historicalRecording.id = "legacy-router-recording";
+    historicalRecording.backendNativeId = "/legacy/recording.rec";
+    historicalRecording.path = historicalRecording.backendNativeId;
+    historicalRecording.title = "Legacy Recording";
+    assert(identityCache.replaceRecordingsForBackend("default", {historicalRecording}));
+    VdrRecordingFolderController identityController(identityCache, {}, {}, {}, {});
+    identityController.setPublicRecordingIdLookup(
+        [](const std::string& backendId, const std::string& nativeId) {
+            return backendId == "default" && nativeId == "/legacy/recording.rec"
+                ? std::string("rec_0123456789abcdef0123456789abcdef") : std::string{};
+        });
+
     ApiRouter router(
         dashboardController,
         jobsController,
@@ -738,7 +754,20 @@ int main()
         nullptr,
         &nativeFuzzyOperatorRefreshController,
         &searchTimerDiscoveryController,
-        &searchTimerAutomationPreviewController);
+        &searchTimerAutomationPreviewController,
+        nullptr, nullptr, nullptr, &identityController);
+
+    const auto identity = router.handleGet(
+        "/api/vdr/recordings/folder?backend=default&view=identity&backendNativeId=%2Flegacy%2Frecording.rec&limit=1");
+    assert(identity.statusCode == 200);
+    assert(identity.body ==
+        "{\"backendId\":\"default\",\"recordingId\":\"rec_0123456789abcdef0123456789abcdef\"}");
+    assert(router.handleGet(
+        "/api/vdr/recordings/folder?backend=other&view=identity&backendNativeId=%2Flegacy%2Frecording.rec").statusCode == 404);
+    assert(router.handleGet(
+        "/api/vdr/recordings/folder?backend=default&view=identity").statusCode == 400);
+    assert(router.handleGet(
+        "/api/vdr/recordings/folder?backend=default&view=identity&backendNativeId=%2Flegacy%2Fmissing.rec").statusCode == 404);
 
     ApiResponse automationPreviewResponse =
         router.handleGet(

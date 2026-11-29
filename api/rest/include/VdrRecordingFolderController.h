@@ -100,6 +100,10 @@ public:
     {
         publicRecordingIdLookup_ = std::move(lookup);
     }
+    // Private exact identity projection for native-only historical browser cards.
+    ApiResponse getPublicIdentityForBrowser(
+        const std::string& backendId,
+        const std::string& backendNativeId) const;
     ApiResponse getRecordingForBrowser(
         const std::string& backendId,
         const std::string& publicRecordingId) const;

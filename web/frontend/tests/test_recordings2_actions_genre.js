@@ -275,6 +275,28 @@ async function main() {
       ? [Object.assign({}, oldCard, {backendId:'other', publicRecordingId:'rec_' + 'c'.repeat(32)})]
       : [Object.assign({}, oldCard, {publicRecordingId:legacyPublicId})]});
   }};
+  const exactCalls = [];
+  const exactApi = {
+    fetchClientRecordingIdentity(options) {
+      exactCalls.push(options);
+      return Promise.resolve(legacyPublicId);
+    },
+    fetchClientRecordings() { throw new Error('inventory scan must not occur'); }
+  };
+  assert.strictEqual(await shared.resolvePublicRecordingId(oldCard, 'default', exactApi), legacyPublicId);
+  assert.strictEqual(exactCalls.length, 1);
+  assert.strictEqual(exactCalls[0].backendId, 'default');
+  assert.strictEqual(exactCalls[0].nativeId, oldCard.backendNativeId);
+  assert.strictEqual(await shared.resolvePublicRecordingId(
+    Object.assign({}, oldCard, {publicRecordingId:legacyPublicId}), 'default', exactApi), legacyPublicId);
+  assert.strictEqual(exactCalls.length, 1, 'canonical cards require no identity read');
+  await assert.rejects(shared.resolvePublicRecordingId(oldCard, 'default', {
+    fetchClientRecordingIdentity() { return Promise.reject(new Error('denied')); },
+    fetchClientRecordings() { throw new Error('inventory scan must not occur'); }
+  }), /denied/);
+  assert.strictEqual(await shared.resolvePublicRecordingId(oldCard, 'default',
+    Object.assign({}, identityApi, {fetchClientRecordingIdentity: () => Promise.resolve(null)})), legacyPublicId);
+  identityCalls.length = 0;
   assert.strictEqual(await shared.resolvePublicRecordingId(oldCard, 'default', identityApi), legacyPublicId);
   assert.deepStrictEqual(identityCalls.map(call => call.query.offset), [0, 1]);
   assert(identityCalls.every(call => call.query.backend === 'default'));

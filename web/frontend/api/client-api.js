@@ -1146,6 +1146,27 @@
     return requestJson('/api/vdr/recordings/folder', backendQueryOptions(options));
   }
 
+  // Exact private lookup for native-only historical cards. An older daemon
+  // ignores the view and returns its ordinary folder projection instead.
+  async function fetchClientRecordingIdentity(options) {
+    const input = normalizeOptions(options);
+    const backendId = input.backendId;
+    const nativeId = input.nativeId;
+    if (!backendId || typeof nativeId !== 'string' || !nativeId)
+      throw new Error('Kanonische Aufnahme-ID nicht verfügbar.');
+    const data = await fetchClientRecordingFolder({
+      query: {backend:backendId, view:'identity', backendNativeId:nativeId, limit:1},
+      cache:'no-store', credentials:'same-origin', signal:input.signal
+    });
+    if (data && data.recordingFolder === true &&
+        Array.isArray(data.folders) && Array.isArray(data.recordings) &&
+        data.recordingId === undefined) return null;
+    if (!data || data.backendId !== backendId ||
+        !/^rec_[0-9a-f]{32}$/.test(data.recordingId || ''))
+      throw new Error('Ungültige kanonische Aufnahme-ID.');
+    return data.recordingId;
+  }
+
   // Mixed public browse pages are already promoted and enriched by the
   // server. Adapt the transport only; do not manufacture native paths.
   async function fetchPublicRecordingFolder(options) {
@@ -1456,6 +1477,7 @@
     fetchPublicHomeMovies: fetchPublicHomeMovies,
     fetchPublicHomeNew: fetchPublicHomeNew,
     fetchClientRecordingFolder: fetchClientRecordingFolder,
+    fetchClientRecordingIdentity: fetchClientRecordingIdentity,
     fetchPublicRecordingFolder: fetchPublicRecordingFolder,
     fetchPublicRecordingAction: fetchPublicRecordingAction,
     fetchClientSearchTimerPreviewCacheRefresh: fetchClientSearchTimerPreviewCacheRefresh,

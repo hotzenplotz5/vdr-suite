@@ -1,5 +1,9 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – exakte historische Aufnahmeidentität (29.11.2026)
+
+Der alte interaktive native-ID-Resolver paginierte den Recording-Query-Bestand. Der private bestehende Folder-Owner erhält eine `view=identity`-Projektion: exakter backend-/native-gebundener Cache-Read über den ergänzten SQLite-Index, bestehender PublicRecordingIdentityRepository-Owner, ausschließlich `backendId` und `recordingId` als Antwort. Keine neue Public-v1-Route, kein neuer Grant und kein Bestandsread für aktuelle kanonische Karten. Nur ein tatsächlicher Ordner-Response eines älteren Daemons ermöglicht die bisherige interaktive Kompatibilitätsauflösung. Fehler und inkonsistente Identitäten werden nicht durch eine Bestandsabfrage umgangen. Der Home-native Metadatenread bleibt bis zum Nachweis der bestehenden Browser-Grant-Parität offen; keine Inventurscans je Metadatenaufgabe. Router-, Cache-Queryplan-, Client- und Resolver-Regressionen ergänzt. Kandidaten-CI und Real-VDR-Abnahme offen.
+
 ## Browser-Migration – abgelöster Aufnahmebrowser (29.11.2026)
 
 Auf Basis `05166e0847d62c92c05bd296eccf06c53f03e897` (alle sieben PR-Workflows PASS) wurden alle 95 produktiven JS-/HTML-Dateien unter `web/frontend` auf die alten Recording-Browser-Aufrufer geprüft. Nur `app.js` enthielt die alte Action-/Folder-Ladeverkabelung; `epg-cache.js` enthielt zusätzlich den alten Refresh-Aufruf. Beide Pfade und die zwei privaten Browser-Action-Wrapper entfallen. Recordings 2 bleibt produktiver Owner für Public-v1-Aktionen, Ordnernavigation und SSE-Reconciliation. Serverkompatibilität, native-only Folder-Fallback und Berechtigungen bleiben unverändert. Die verbleibende Aufrufermigration, Kandidaten-CI und F8 sind offen.

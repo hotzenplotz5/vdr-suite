@@ -208,9 +208,10 @@
       "classification": "first-party-private",
       "publicV1Relation": "private-support",
       "exports": [
-        "fetchClientRecordingFolder"
+        "fetchClientRecordingFolder",
+        "fetchClientRecordingIdentity"
       ],
-      "note": "Cache/folder helpers remain first-party support surfaces, not public compatibility promises. The unused opaque-to-private Browser detail helper has been removed."
+      "note": "Cache/folder helpers and exact native-to-canonical identity lookup for historical Browser cards remain first-party support surfaces, not public compatibility promises. The identity lookup is one indexed backend/native cache read; canonical cards bypass it. Only older-daemon folder responses retain the previous interactive compatibility path."
     },
     {
       "domain": "recording-public-candidates",

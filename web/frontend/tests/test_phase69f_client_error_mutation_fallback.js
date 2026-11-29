@@ -264,7 +264,37 @@ async function verifyPublicHomeInventoryCount() {
   assert.strictEqual(result.recordingCountUnavailable,true,'permission denial is not an empty catalog');
 }
 
+async function verifyExactRecordingIdentity() {
+  const id = 'rec_' + 'a'.repeat(32);
+  const nativeId = '/legacy/A & B.rec';
+  const read = () => api.fetchClientRecordingIdentity({backendId:'default', nativeId});
+  requests.length = 0;
+  responseFactory = function (url, options) {
+    assert.strictEqual(url.split('?')[0], '/api/vdr/recordings/folder');
+    const query = new URLSearchParams(url.split('?')[1]);
+    assert.strictEqual(query.get('backend'), 'default');
+    assert.strictEqual(query.get('view'), 'identity');
+    assert.strictEqual(query.get('backendNativeId'), nativeId);
+    assert.strictEqual(query.get('limit'), '1');
+    assert.strictEqual(options.cache, 'no-store');
+    return jsonResponse(200, {backendId:'default', recordingId:id});
+  };
+  assert.strictEqual(await read(), id);
+  assert.strictEqual(requests.length, 1);
+  responseFactory = () => jsonResponse(200, {recordingFolder:true, folders:[], recordings:[]});
+  assert.strictEqual(await read(), null);
+  responseFactory = () => jsonResponse(200, {backendId:'other', recordingId:id});
+  await captureFailure(read);
+  for (const status of [403, 404, 503]) {
+    requests.length = 0;
+    responseFactory = () => jsonResponse(status, {error:'identity unavailable'});
+    assert.strictEqual((await captureFailure(read)).status, status);
+    assert.strictEqual(requests.length, 1);
+  }
+}
+
 async function run() {
+  await verifyExactRecordingIdentity();
   await verifyPublicHomeInventoryCount();
   await verifyStagedSearchTimerCreate();
   await verifyProblemDetailsError();

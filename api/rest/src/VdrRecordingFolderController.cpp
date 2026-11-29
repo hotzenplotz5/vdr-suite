@@ -51,6 +51,14 @@ void appendJsonString(
     json << '"';
 }
 
+bool validPublicRecordingId(const std::string& id)
+{
+    return id.size() == 36U && id.compare(0, 4, "rec_") == 0 &&
+        std::all_of(id.begin() + 4, id.end(), [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        });
+}
+
 ApiResponse jsonResponse(const std::string& body)
 {
     ApiResponse response;
@@ -975,15 +983,39 @@ ApiResponse VdrRecordingFolderController::getFolder(
     return jsonResponse(json.str());
 }
 
+ApiResponse VdrRecordingFolderController::getPublicIdentityForBrowser(
+    const std::string& backendId,
+    const std::string& backendNativeId) const
+{
+    if (backendNativeId.empty() || backendNativeId.size() > 4096)
+        return jsonError(400, "backendNativeId is required");
+    if (!publicRecordingIdLookup_)
+        return jsonError(503, "recording identity unavailable");
+
+    VdrRecording recording;
+    if (!repository_.findByBackendNativeId(backendId, backendNativeId, recording) ||
+        recording.backendId != backendId ||
+        recording.backendNativeId != backendNativeId)
+        return jsonError(404, "recording not found");
+
+    const auto publicId = publicRecordingIdLookup_(backendId, backendNativeId);
+    if (!validPublicRecordingId(publicId))
+        return jsonError(503, "recording identity unavailable");
+
+    std::ostringstream json;
+    json << "{\"backendId\":";
+    appendJsonString(json, backendId);
+    json << ",\"recordingId\":";
+    appendJsonString(json, publicId);
+    json << "}";
+    return jsonResponse(json.str());
+}
+
 ApiResponse VdrRecordingFolderController::getRecordingForBrowser(
     const std::string& backendId,
     const std::string& publicRecordingId) const
 {
-    if (publicRecordingId.size() != 36U ||
-        publicRecordingId.compare(0, 4, "rec_") != 0 ||
-        !std::all_of(publicRecordingId.begin() + 4, publicRecordingId.end(),
-            [](char c) { return (c >= '0' && c <= '9') ||
-                                 (c >= 'a' && c <= 'f'); }))
+    if (!validPublicRecordingId(publicRecordingId))
         return jsonError(400, "invalid recordingId");
     if (!publicRecordingNativeLookup_)
         return jsonError(503, "recording identity unavailable");

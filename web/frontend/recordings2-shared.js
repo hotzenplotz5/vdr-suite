@@ -121,7 +121,7 @@
         return page(offset + rows.length);
       });
     }
-    const resolved = page(0);
+    const resolved = typeof client.fetchClientRecordingIdentity === 'function' ? Promise.resolve(client.fetchClientRecordingIdentity({backendId:backend,nativeId:native})).then(id => id === null ? page(0) : (publicRecordingId({recordingId:id}) || Promise.reject(unavailable()))) : page(0);
     if (!action) return resolved;
     return resolved.then(id => Promise.resolve(action(id)).then(result => {
       refreshedRecordingIds.set(recording, {backend, native, id});

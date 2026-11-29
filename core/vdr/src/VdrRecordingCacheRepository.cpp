@@ -291,6 +291,8 @@ bool VdrRecordingCacheRepository::ensureSchema()
             "ON vdr_recording_cache (backend_id, start_time);"
             "CREATE INDEX IF NOT EXISTS idx_vdr_recording_cache_backend_path "
             "ON vdr_recording_cache (backend_id, path);"
+            "CREATE INDEX IF NOT EXISTS idx_vdr_recording_cache_backend_native "
+            "ON vdr_recording_cache (backend_id, backend_native_id);"
             "CREATE TABLE IF NOT EXISTS vdr_recording_cache_status ("
             "backend_id TEXT PRIMARY KEY,"
             "state TEXT NOT NULL DEFAULT 'empty',"
