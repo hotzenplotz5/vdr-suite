@@ -552,6 +552,11 @@ const onlineRequests = [];
 const metadataAssignments = [];
 let metadataFolderOverride = null;
 let nativeAssignmentAck = false;
+const importRecordingId = 'rec_' + 'a'.repeat(32);
+let metadataRevision = 0;
+let metadataReadOverride = null;
+let metadataIdentityReads = 0;
+const metadataReads = [];
 let onlineMode = 'ready';
 let batchAndorMetaFixture = false;
 let batchFoundationYearFixture = false;
@@ -597,13 +602,27 @@ context.VdrSuiteClientApi = {
     return Promise.resolve(metadataFolderOverride || {
       path: path, cacheReady: true, recordingCount: 1,
       recordings: [{
-        title: 'Andor S01E01',
+        title: 'Andor S01E01', backendId: 'backend-a', publicRecordingId: importRecordingId,
         backendNativeId: '/srv/vdr/video.00/' + path + '/2026-10-28.17.06.1-0.rec'
       }]
     });
   },
+  fetchClientRecordingIdentity(options) {
+    ++metadataIdentityReads;
+    assert.strictEqual(options.backendId, 'backend-a');
+    assert(options.nativeId.endsWith('.rec'));
+    return Promise.resolve(importRecordingId);
+  },
   requestJson(route, options) {
+    if (route.includes('/recordings/metadata/manual?')) {
+      assert.strictEqual(route, '/api/v1/backends/backend-a/recordings/metadata/manual?recordingId=' + importRecordingId);
+      assert.strictEqual(options.method, 'GET');
+      metadataReads.push(route);
+      return Promise.resolve(metadataReadOverride || {backendId:'backend-a', recordingId:importRecordingId,
+        found: metadataRevision > 0, revision: metadataRevision});
+    }
     if (route.endsWith('/recordings/metadata/assign')) {
+      assert.strictEqual(route, '/api/v1/backends/backend-a/recordings/metadata/assign');
       metadataAssignments.push({route, options});
       return Promise.resolve({assigned: true, nativeInfoUpdated: nativeAssignmentAck});
     }
@@ -795,8 +814,11 @@ async function verifyMeta6Handoff() {
   assert.strictEqual(data.externalId, '221');
   assert.strictEqual(data.seriesTitle, 'Andor');
   assert.strictEqual(data.posterReference, '/series-poster.jpg');
-  assert.strictEqual(data.resourceKey,
-    '/srv/vdr/video.00/Serien/Andor/Andor S01E01/2026-10-28.17.06.1-0.rec');
+  assert.strictEqual(data.resourceKey, undefined);
+  assert.strictEqual(data.recordingId, importRecordingId);
+  assert.strictEqual(data.expectedRevision, 0);
+  assert.strictEqual(metadataReads.length, 1);
+  assert.strictEqual(metadataIdentityReads, 0, 'canonical folder rows need no identity request');
   assert.strictEqual(assignment.options.headers['X-CSRF-Token'], 'test-csrf');
   const existingSnapshot = context.__meta6Contract.frozenImportMetadata(metaView, selected);
   assert.strictEqual(decodeURIComponent(existingSnapshot.split('|')[9]),
@@ -812,11 +834,27 @@ async function verifyMeta6Handoff() {
     'ambiguous target may not create an assignment against an unrelated recording');
   metadataFolderOverride = null;
   nativeAssignmentAck = true;
+  metadataRevision = 7;
   const confirmedNative = {metadataSelection: selected, metadataFeedback:''};
   await context.__meta6Contract.applyImportedMetadata(targetView, confirmedNative);
   assert(confirmedNative.metadataFeedback.includes('native VDR-info aktualisiert') &&
     metadataAssignments.length === 2,
     'one existing authenticated assignment can confirm real native info readback');
+  assert.strictEqual(JSON.parse(metadataAssignments[1].options.body).expectedRevision, 7);
+  metadataReadOverride = {backendId:'other', recordingId:importRecordingId, found:true, revision:7};
+  const wrongScope = {metadataSelection:selected, metadataFeedback:''};
+  await context.__meta6Contract.applyImportedMetadata(targetView, wrongScope);
+  assert.strictEqual(metadataAssignments.length, 2, 'mismatched revision scope must not write');
+  metadataReadOverride = null;
+  metadataFolderOverride = {path:selected.folder,cacheReady:true,recordingCount:1,
+    recordings:[{backendId:'backend-a',backendNativeId:'/old.rec'}]};
+  const historical = {metadataSelection:selected, metadataFeedback:''};
+  await context.__meta6Contract.applyImportedMetadata(targetView, historical);
+  assert.strictEqual(metadataIdentityReads, 1, 'native row uses one exact identity lookup');
+  assert.strictEqual(metadataAssignments.length, 3);
+  assert.strictEqual(JSON.parse(metadataAssignments[2].options.body).recordingId, importRecordingId);
+  metadataFolderOverride = null;
+  metadataRevision = 0;
   nativeAssignmentAck = false;
   // MT.META6: the inventory-backed duplicate card has no targetFolder.
   // Only an explicit metadata action may resolve it using the existing

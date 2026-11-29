@@ -2395,14 +2395,42 @@
       const browser = global.VdrSuiteBrowserSession;
       if (!browser || typeof browser.csrfHeaders !== 'function')
         throw new Error('Missing existing browser session');
-      return api.requestJson('/api/backends/' +
-          encodeURIComponent(view.backendId) + '/recordings/metadata/assign', {
-        method: 'POST',
-        headers: Object.assign({'Content-Type': 'application/json'},
-          browser.csrfHeaders()),
-        body: JSON.stringify(Object.assign({resourceKey: recording.backendNativeId},
-          selection.candidate)),
-        cache: 'no-store', credentials: 'same-origin'
+      // The current folder projection already supplies the opaque identity.
+      // Historical native-only rows use the existing exact indexed resolver,
+      // never an inventory scan or a guessed title match.
+      const canonical = /^rec_[0-9a-f]{32}$/;
+      if ((folder.backendId && folder.backendId !== view.backendId) ||
+          (recording.backendId && recording.backendId !== view.backendId))
+        throw new Error('Recording backend did not match import');
+      const direct = [recording.publicRecordingId, recording.recordingId, recording.id]
+        .find(function (id) { return typeof id === 'string' && canonical.test(id); });
+      const identity = direct || (typeof api.fetchClientRecordingIdentity === 'function'
+        ? api.fetchClientRecordingIdentity({
+          backendId: view.backendId, nativeId: recording.backendNativeId
+        }) : null);
+      const endpoint = '/api/v1/backends/' + encodeURIComponent(view.backendId) +
+        '/recordings/metadata/';
+      return Promise.resolve(identity).then(function (recordingId) {
+        if (typeof recordingId !== 'string' || !canonical.test(recordingId))
+          throw new Error('Canonical recording identity unavailable');
+        return api.requestJson(endpoint + 'manual?recordingId=' + recordingId, {
+          method: 'GET', cache: 'no-store', credentials: 'same-origin'
+        }).then(function (current) {
+          if (!current || current.backendId !== view.backendId ||
+              current.recordingId !== recordingId ||
+              (current.found !== true && current.found !== false) ||
+              (current.found && (!Number.isSafeInteger(current.revision) || current.revision < 1)))
+            throw new Error('Recording metadata revision unavailable');
+          return api.requestJson(endpoint + 'assign', {
+            method: 'POST',
+            headers: Object.assign({'Content-Type': 'application/json'},
+              browser.csrfHeaders()),
+            body: JSON.stringify(Object.assign({}, selection.candidate, {
+              recordingId: recordingId, expectedRevision: current.found ? current.revision : 0
+            })),
+            cache: 'no-store', credentials: 'same-origin'
+          });
+        });
       });
     }).then(function (response) {
       attempt.metadataFeedback = response && response.nativeInfoUpdated === true
