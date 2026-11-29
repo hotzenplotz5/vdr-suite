@@ -63,7 +63,10 @@
     const payload = {backendId, recordingId: publicRecordingId(recording),
       action, dryRun: extra.dryRun !== false};
     if (action === 'RENAME') payload.newName = extra.newName;
-    if (action === 'MOVE') payload.targetFolder = extra.targetPath;
+    if (action === 'MOVE') {
+      if (extra.targetFolderId) payload.targetFolderId = extra.targetFolderId;
+      else payload.targetFolder = extra.targetPath;
+    }
     if (action === 'DELETE' && !payload.dryRun) payload.confirmDelete = true;
     return payload;
   }
@@ -118,8 +121,20 @@
       });
     }
 
-    function requestBrowsableFolder(path) {
-      return requestFolder(path).then(function (data) {
+    function requestBrowsableFolder(target, backendId, offset) {
+      const api = clientApi();
+      const opaque = target && typeof target === 'object';
+      const start = offset || 0;
+      if (opaque && api && typeof api.fetchPublicRecordingFolder === 'function') {
+        return api.fetchPublicRecordingFolder({
+          query:{backend:backendId,folderId:target.folderId,limit:shared.PAGE_SIZE,offset:start},
+          legacyPath:target.legacyPath, cache:'no-store', credentials:'same-origin'
+        });
+      }
+      const path = opaque ? target.legacyPath : target;
+      if (opaque && target.folderId && typeof path !== 'string')
+        return Promise.reject(new Error('Die öffentliche Ordnerschnittstelle ist nicht verfügbar.'));
+      return requestFolder(path, backendId).then(function (data) {
         if (!folderArtwork || typeof folderArtwork.resolveLeaves !== 'function') return data;
         return folderArtwork.resolveLeaves(data, requestFolder).then(function (result) {
           return Object.assign({}, data, {
@@ -319,35 +334,55 @@
       return ui.details;
     }
 
-    function renderFolderBrowser(holder, input, status, path) {
+    function renderFolderBrowser(holder, input, status, target, backendId, chooseTarget, offset, previous) {
       setStatus(status, 'pending', 'Zielordner werden geladen …');
-      requestBrowsableFolder(path).then(function (data) {
-        const currentPath = targetFolderPath(shared.first(data, ['path'], path));
+      requestBrowsableFolder(target, backendId, offset).then(function (data) {
+        const publicPage = data.publicFolder === true;
+        const currentPath = publicPage
+          ? data.breadcrumbs.map(crumb => crumb.name).join('/')
+          : targetFolderPath(shared.first(data, ['path'], typeof target === 'string' ? target : ''));
+        const visibleFolders = (previous || []).concat(shared.folderList(data));
         holder.replaceChildren();
         holder.appendChild(shared.node('strong', '', currentPath
-          ? shared.decodeDisplayText(currentPath) : 'Hauptordner'));
+          ? (publicPage ? currentPath : shared.decodeDisplayText(currentPath)) : 'Hauptordner'));
         const controls = document.createElement('div');
         controls.className = 'recordings2-action-buttons';
         controls.appendChild(shared.createButton('Diesen Ordner wählen', function () {
-          input.value = currentPath || '/';
+          chooseTarget(currentPath || '/', publicPage ? data.folderId : '');
           setStatus(status, '', 'Ziel ausgewählt – bitte prüfen.');
           holder.hidden = true;
         }));
         if (currentPath) {
           controls.appendChild(shared.createButton('Eine Ebene zurück', function () {
-            renderFolderBrowser(holder, input, status, shared.first(data, ['parentPath'], ''));
+            const parent = publicPage ? {folderId:data.parentFolderId,
+              legacyPath:data.breadcrumbs.slice(0,-1).map(crumb => crumb.name).join('/')}
+              : shared.first(data, ['parentPath'], '');
+            renderFolderBrowser(holder, input, status, parent, backendId, chooseTarget);
           }));
         }
         holder.appendChild(controls);
         const folders = document.createElement('div');
         folders.className = 'recordings2-folder-browser-buttons';
-        shared.folderList(data).forEach(function (folder) {
+        visibleFolders.forEach(function (folder) {
           folders.appendChild(shared.createButton(
-            shared.decodeDisplayText(shared.first(folder, ['name'], 'Ordner')),
-            function () { renderFolderBrowser(holder, input, status, shared.first(folder, ['path'], '')); }
+            publicPage ? folder.name : shared.decodeDisplayText(shared.first(folder, ['name'], 'Ordner')),
+            function () {
+              const next = publicPage ? {folderId:folder.folderId,
+                legacyPath:[currentPath,folder.name].filter(Boolean).join('/')}
+                : shared.first(folder, ['path'], '');
+              renderFolderBrowser(holder, input, status, next, backendId, chooseTarget);
+            }
           ));
         });
-        if (!shared.folderList(data).length) {
+        // Public mixed pages put folders before recording cards. Load another
+        // bounded page only when it can still contain selectable folders.
+        if (publicPage && data.hasMore && visibleFolders.length < data.folderCount) {
+          folders.appendChild(shared.createButton('Weitere Ordner laden', function () {
+            renderFolderBrowser(holder, input, status, target, backendId, chooseTarget,
+              data.nextOffset, visibleFolders);
+          }));
+        }
+        if (!visibleFolders.length) {
           folders.appendChild(shared.node('span', 'recordings2-action-copy', 'Keine Unterordner.'));
         }
         holder.appendChild(folders);

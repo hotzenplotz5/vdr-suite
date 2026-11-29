@@ -33,6 +33,7 @@ function element() {
       contains(value) { return this.values.has(value); }
     },
     setAttribute() {},
+    replaceChildren(...children) { this.children = children; },
     appendChild(child) { this.children.push(child); return child; },
     append() { this.children.push(...arguments); },
     addEventListener(name, fn) { this.handlers[name] = fn; }
@@ -368,12 +369,21 @@ async function main() {
   const publicId = 'rec_' + 'a'.repeat(32);
   const publicRecording = {backendId:'default', publicRecordingId:publicId,
     id:'native-7', backendNativeId:'/native/7.rec', title:'Tatort'};
-  const publicCalls = [];
+  const publicCalls = [], folderCalls = [];
+  const folderId = 'fld1_' + 'b'.repeat(32);
   let publicCompleted = 0, tag = '"revision-1"', failExecution = false;
   shared.clientApi = () => ({
     fetchClientRecordingActionValidation() { throw new Error('legacy validation called'); },
     fetchClientRecordingActionExecution() { throw new Error('legacy execution called'); },
     fetchClientRecordingFolder() { throw new Error('legacy readback called'); },
+    fetchPublicRecordingFolder(options) {
+      folderCalls.push(options);
+      const selected = options.query.folderId === folderId;
+      return Promise.resolve({publicFolder:true, folderId:selected ? folderId : '', parentFolderId:'',
+        breadcrumbs:selected ? [{folderId,name:'Filme'}] : [],
+        folders:selected ? [] : [{folderId,name:'Filme'}], folderCount:selected ? 0 : 1,
+        hasMore:false});
+    },
     fetchPublicRecordingAction(options) {
       publicCalls.push(options);
       if (!options.execute) return Promise.resolve({etag:tag,
@@ -414,7 +424,7 @@ async function main() {
   const moveInputs = moveBody.children.filter(child => child.tagName === 'LABEL');
   const moveInput = moveInputs[0].children[1];
   const newFolderInput = moveInputs[1].children[1];
-  const [, , , checkMove, applyMove] = moveBody.children.at(-1).children;
+  const [, browseMove, , checkMove, applyMove] = moveBody.children.at(-1).children;
   moveInput.value = 'Filme';
   newFolderInput.value = 'Klassiker';
   checkMove.click(); await flush();
@@ -425,11 +435,28 @@ async function main() {
   assert.strictEqual(publicCalls.at(-1).headers['If-Match'], '"revision-2"');
   assert.strictEqual(publicCompleted, 3);
   assert(publicCalls.every(c => !('targetPath' in c.payload)));
+  browseMove.click(); await flush();
+  const browser = moveBody.children.find(child => child.className === 'recordings2-folder-browser');
+  browser.children.at(-1).children[0].click(); await flush();
+  browser.children[1].children[0].click();
+  assert(applyMove.disabled);
+  checkMove.click(); await flush();
+  assert.strictEqual(publicCalls.at(-1).payload.targetFolderId, folderId);
+  assert.strictEqual(publicCalls.at(-1).payload.targetFolder, undefined);
+  assert.strictEqual(folderCalls.length, 2);
+  assert(folderCalls.every(c => c.query.backend === 'default'));
+  applyMove.click(); await flush();
+  assert.strictEqual(publicCalls.at(-1).payload.targetFolderId, folderId);
+  assert.strictEqual(publicCompleted, 4);
+  moveInput.value = 'Andere Filme'; moveInput.handlers.input();
+  checkMove.click(); await flush();
+  assert.strictEqual(publicCalls.at(-1).payload.targetFolder, 'Andere Filme');
+  assert.strictEqual(publicCalls.at(-1).payload.targetFolderId, undefined);
   failExecution = true;
   checkRename.click(); await flush(); applyRename.click(); await flush();
   assert(applyRename.disabled);
-  assert.strictEqual(publicCompleted, 3);
-  assert.strictEqual(publicCalls.filter(c => c.execute).length, 4, 'no automatic retry');
+  assert.strictEqual(publicCompleted, 4);
+  assert.strictEqual(publicCalls.filter(c => c.execute).length, 5, 'no automatic retry');
 
   console.log('recordings2 actions, genre and leaf resolution runtime ok');
 }
