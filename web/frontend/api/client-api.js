@@ -908,8 +908,73 @@
     return requestJson('/api/epg/cache/now-next-artwork', options);
   }
 
-  function fetchClientEpgCacheWindow(options) {
-    return requestJson('/api/epg/cache/window', options);
+  async function fetchClientEpgCacheWindow(options) {
+    const input = normalizeOptions(options);
+    const query = copyQuery(input.query);
+    const legacy = () => requestJson('/api/epg/cache/window', options);
+    const backendId = input.backendId || query.backendId || query.backend;
+    const channelId = query.channelId;
+    const fromTime = String(query.fromTime || '');
+    const untilTime = String(query.untilTime || '');
+    // The public window is deliberately single-channel. Keep the existing
+    // bulk guide read; a request per channel would regress Live-TV.
+    if (!backendId || typeof channelId !== 'string' ||
+        !/^[A-Za-z0-9._-]+$/.test(channelId) ||
+        !/^[1-9][0-9]{9,11}$/.test(fromTime) ||
+        !/^[1-9][0-9]{9,11}$/.test(untilTime) ||
+        Number(untilTime) <= Number(fromTime) ||
+        String(query.limit) !== '0' ||
+        Object.keys(query).some(key => !['backend','backendId','channelId','fromTime','untilTime','limit','_'].includes(key)))
+      return legacy();
+
+    const events = [], seen = new Set();
+    let cursor;
+    do {
+      let data;
+      try {
+        data = await requestJson('/api/v1/epg/window', {
+          query:{backendId,channelId,fromTime,untilTime,limit:192,cursor},
+          cache:input.cache || 'no-store', credentials:input.credentials || 'same-origin',
+          signal:input.signal
+        });
+      } catch (error) {
+        // Preserve the established authenticated browser-only read where
+        // the server predates the window contract or its scope/readiness
+        // differs. Do not retry auth loss or revoked actors.
+        if (!cursor && error && ([404,405,501,503].includes(error.status) ||
+            (error.status === 403 && ['permission_denied','backend_scope_denied'].includes(error.code))))
+          return legacy();
+        throw error;
+      }
+      if (!cursor && data && data.meta && data.meta.cardPresentation === undefined)
+        return legacy();
+      const page = data && data.page;
+      if (!data || data.backendId !== backendId || data.channelId !== channelId ||
+          !data.meta || data.meta.partial !== false || data.meta.cardPresentation !== 1 ||
+          !Array.isArray(data.items) || data.items.length > 192 || !page ||
+          page.limit !== 192 || typeof page.hasMore !== 'boolean' ||
+          (page.hasMore ? typeof page.nextCursor !== 'string' ||
+            !page.nextCursor.startsWith('ew1_') || !data.items.length || seen.has(page.nextCursor)
+            : page.nextCursor !== null))
+        throw new Error('Ungültige öffentliche EPG-Fensterantwort.');
+      for (const item of data.items) {
+        if (!item || item.channelId !== channelId || typeof item.title !== 'string' ||
+            typeof item.description !== 'string' || !Number.isInteger(item.parentalRating) ||
+            !item.artwork || typeof item.artwork.available !== 'boolean')
+          throw new Error('Ungültige öffentliche EPG-Karte.');
+        // Legacy cache-only rows still need their existing detail/artwork
+        // references. Never manufacture an EventID from a cache position.
+        if (typeof item.eventId !== 'string' || !item.eventId) return legacy();
+        const artwork = Object.assign({}, item.artwork);
+        if (artwork.available) artwork.url = '/api/v1/epg/artwork?backendId=' +
+          encodeURIComponent(backendId) + '&channelId=' +
+          encodeURIComponent(channelId) + '&eventId=' + encodeURIComponent(item.eventId);
+        events.push(Object.assign({}, item, {id:item.eventId,backendId,artwork,publicEpgWindow:true}));
+      }
+      cursor = page.hasMore ? page.nextCursor : null;
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    return {backendId,eventCount:events.length,events};
   }
 
   function fetchClientEpgCacheRefresh(options) {

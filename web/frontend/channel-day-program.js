@@ -98,7 +98,7 @@
 
   function resolvePublicArtworkUrl(value) {
     const url = text(value);
-    if (!url || !url.startsWith('/api/epg/cache/')) return url;
+    if (!url || (!url.startsWith('/api/epg/cache/') && !url.startsWith('/api/v1/epg/'))) return url;
 
     const publicUrl = global.VdrSuitePublicUrl;
     if (!publicUrl || typeof publicUrl.resolvePath !== 'function') return url;
