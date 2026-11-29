@@ -2100,24 +2100,34 @@
       );
     }
 
-    const payload = Object.assign({}, mutation || {}, publicId
-      ? {recordingId: publicId} : {resourceKey: resourceKey});
+    // Current cards already have a Public-v1 identity. Older cards use the
+    // established exact-backend/native-identity resolver before any write.
+    const identity = publicId ? Promise.resolve(publicId) :
+      Promise.resolve(global.VdrSuiteRecordings2Shared || ensureRecordings2()).then(function () {
+        const shared = global.VdrSuiteRecordings2Shared;
+        if (!shared || typeof shared.resolvePublicRecordingId !== 'function')
+          throw new Error('Kanonische Aufnahme-ID nicht verfügbar.');
+        return shared.resolvePublicRecordingId(recording, backendId, client);
+      });
 
-    return client.requestJson(
-      (publicId ? '/api/v1/backends/' : '/api/backends/') +
-        encodeURIComponent(text(backendId) || 'default') +
-        '/recordings/series-hierarchy',
-      {
-        method: 'POST',
-        headers: Object.assign(
-          {'Content-Type': 'application/json'},
-          seriesHierarchyCsrfHeaders()
-        ),
-        body: JSON.stringify(payload),
-        cache: 'no-store',
-        credentials: 'same-origin'
-      }
-    );
+    return identity.then(function (id) {
+      const payload = Object.assign({}, mutation || {}, {recordingId: id});
+      return client.requestJson(
+        '/api/v1/backends/' +
+          encodeURIComponent(text(backendId) || 'default') +
+          '/recordings/series-hierarchy',
+        {
+          method: 'POST',
+          headers: Object.assign(
+            {'Content-Type': 'application/json'},
+            seriesHierarchyCsrfHeaders()
+          ),
+          body: JSON.stringify(payload),
+          cache: 'no-store',
+          credentials: 'same-origin'
+        }
+      );
+    });
   }
 
   function ensureSeriesHierarchyStyles() {
