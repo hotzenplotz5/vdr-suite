@@ -229,11 +229,7 @@ function cachedEpgRefreshVisibleModuleForChanges(entries) {
     return;
   }
 
-  if (selectedModule === 'recordings' && domains.has('recordings') && typeof loadRecordings === 'function') {
-    loadRecordings();
-    return;
-  }
-
+  // Recordings 2 owns its backend-scoped SSE refresh independently.
   if (selectedModule === 'overview') {
     const hero = typeof window !== 'undefined'
       ? window.VdrSuiteHomeLiveHero

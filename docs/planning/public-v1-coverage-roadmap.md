@@ -1,5 +1,9 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – abgelöster Aufnahmebrowser (29.11.2026)
+
+Auf Basis `05166e0847d62c92c05bd296eccf06c53f03e897` (alle sieben PR-Workflows PASS) wurden alle 95 produktiven JS-/HTML-Dateien unter `web/frontend` auf die alten Recording-Browser-Aufrufer geprüft. Nur `app.js` enthielt die alte Action-/Folder-Ladeverkabelung; `epg-cache.js` enthielt zusätzlich den alten Refresh-Aufruf. Beide Pfade und die zwei privaten Browser-Action-Wrapper entfallen. Recordings 2 bleibt produktiver Owner für Public-v1-Aktionen, Ordnernavigation und SSE-Reconciliation. Serverkompatibilität, native-only Folder-Fallback und Berechtigungen bleiben unverändert. Die verbleibende Aufrufermigration, Kandidaten-CI und F8 sind offen.
+
 ## Browser-Migration – Serienhierarchie und Suchinventur (29.11.2026)
 
 Draft PR #563, bestehender Branch `work/api-v1-finalisierung-f2-f8`.

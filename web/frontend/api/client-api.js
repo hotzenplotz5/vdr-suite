@@ -1259,20 +1259,6 @@
       });
   }
 
-  function fetchClientRecordingActionValidation(options) {
-    return requestJson(
-      '/api/vdr/recordings/actions/validate',
-      jsonPostOptions(options)
-    );
-  }
-
-  function fetchClientRecordingActionExecution(options) {
-    return requestJson(
-      '/api/vdr/recordings/actions/execute',
-      jsonPostOptions(options)
-    );
-  }
-
   function fetchClientSearchTimerPreviewCacheRefresh(options) {
     const input = normalizeOptions(options);
     const query = copyQuery(input.query);
@@ -1472,8 +1458,6 @@
     fetchClientRecordingFolder: fetchClientRecordingFolder,
     fetchPublicRecordingFolder: fetchPublicRecordingFolder,
     fetchPublicRecordingAction: fetchPublicRecordingAction,
-    fetchClientRecordingActionValidation: fetchClientRecordingActionValidation,
-    fetchClientRecordingActionExecution: fetchClientRecordingActionExecution,
     fetchClientSearchTimerPreviewCacheRefresh: fetchClientSearchTimerPreviewCacheRefresh,
     fetchClientSearchTimerCreateAction: fetchClientSearchTimerCreateAction,
     fetchClientSearchTimerCreateStaged: fetchClientSearchTimerCreateStaged,

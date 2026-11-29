@@ -123,8 +123,7 @@ Recordings:
 - `fetchClientRecordings` — Recent Movies requests `sort=movieReleaseDate&order=desc` with the existing movie release-year bounds and limit/offset; matching server orders effective metadata before paging, first 12 items then near-end pages.
 - `fetchClientRecordingFolder`
 - `fetchClientRecordingTrailer`
-- `fetchClientRecordingActionValidation`
-- `fetchClientRecordingActionExecution`
+- `fetchPublicRecordingAction` — Recordings 2 uses Public-v1 validation and execution with the existing ETag, CSRF and backend-scoped action contract. The retired private Browser action wrappers are removed; server aliases remain for compatibility.
 
 Recording trailer contract:
 

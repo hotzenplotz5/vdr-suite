@@ -199,11 +199,9 @@
       "classification": "pre-v1-transition",
       "publicV1Relation": "missing-public-v1",
       "exports": [
-        "fetchClientRecordings",
-        "fetchClientRecordingActionValidation",
-        "fetchClientRecordingActionExecution"
+        "fetchClientRecordings"
       ],
-      "note": "Legacy recording collection/action wrappers remain transition surfaces; the scoped public action wrapper is inventoried separately."
+      "note": "Legacy recording collection read remains a transition surface. Recordings 2 uses the scoped public action wrapper; obsolete private Browser action wrappers were removed, with server compatibility retained."
     },
     {
       "domain": "recording-support",

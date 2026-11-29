@@ -137,6 +137,20 @@ async function run() {
   assert.ok(window.VdrSuiteRecordings2);
   assert.strictEqual(modules.get('recordings2'), window.VdrSuiteRecordings2);
   assert.strictEqual(window.VdrSuiteRecordingBrowser, undefined);
+  // The shipped shell must not retain the retired private Recording owner.
+  const appSource = fs.readFileSync('web/frontend/app.js', 'utf8');
+  const cacheSource = fs.readFileSync('web/frontend/epg-cache.js', 'utf8');
+  const clientSource = fs.readFileSync('web/frontend/api/client-api.js', 'utf8');
+  const shellSource = fs.readFileSync('web/frontend/index.html', 'utf8');
+  assert.ok(shellSource.includes('data-module="recordings2"'));
+  assert.ok(!shellSource.includes('data-module="recordings"'));
+  for (const source of [appSource, cacheSource, clientSource]) {
+    assert.ok(!source.includes('loadRecordings()'));
+    assert.ok(!source.includes('fetchClientRecordingActionValidation'));
+    assert.ok(!source.includes('fetchClientRecordingActionExecution'));
+  }
+  assert.ok(!appSource.includes('VdrSuiteRecordingBrowser'));
+  assert.ok(clientSource.includes('function fetchPublicRecordingAction(options)'));
 
   const test = window.VdrSuiteRecordings2.__test;
   await test.ensurePlaybackRuntime();

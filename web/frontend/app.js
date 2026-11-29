@@ -273,9 +273,6 @@ let currentEvents = null;
 let currentTimers = null;
 let currentTimerConflicts = null;
 let currentSearchTimers = null;
-let currentRecordings = null;
-let currentRecordingsBackendId = '';
-let recordingsLoadSequence = 0;
 let epgChannelOffset = 0;
 let epgTimelineMode = 'time';
 let epgWarmCacheInFlight = false;
@@ -3672,179 +3669,6 @@ function loadSearchTimers() {
     });
 }
 
-function renderRecordingsThroughModule(data) {
-  const recordingBrowser = frontendPlatformModule('recordings', window.VdrSuiteRecordingBrowser);
-
-  if (!recordingBrowser ||
-      typeof recordingBrowser.configureMountTarget !== 'function' ||
-      typeof recordingBrowser.renderList !== 'function') {
-    throw new Error('Recording browser module API is not available');
-  }
-
-  recordingBrowser.configureMountTarget(frontendPlatformMountTarget('recordings', detailDataElement));
-
-  if (typeof recordingBrowser.configureFolderLoader === 'function') {
-    const clientApi = frontendPlatformClientApi();
-
-    recordingBrowser.configureFolderLoader(function(path, offset) {
-      if (!clientApi || typeof clientApi.fetchClientRecordingFolder !== 'function') {
-        return Promise.reject(new Error('Recording folder API wrapper is not available'));
-      }
-
-      return clientApi.fetchClientRecordingFolder({
-        query: {
-          backend: selectedEpgBackendId(),
-          path: path || '',
-          limit: 50,
-          offset: Number(offset) || 0,
-          _: String(Date.now())
-        },
-        cache: 'no-store',
-        credentials: 'same-origin'
-      });
-    });
-  }
-
-  if (typeof recordingBrowser.configureActionRunner === 'function') {
-    const clientApi = frontendPlatformClientApi();
-
-    recordingBrowser.configureActionRunner(function(actionRequest) {
-      const request = actionRequest && typeof actionRequest === 'object' ? actionRequest : {};
-      const payload = Object.assign({}, request.payload || {});
-      payload.backendId = selectedEpgBackendId();
-
-      if (!clientApi) {
-        return Promise.reject(new Error('Recording action API wrapper is not available'));
-      }
-
-      if (request.mode === 'execute') {
-        if (typeof clientApi.fetchClientRecordingActionExecution !== 'function') {
-          return Promise.reject(new Error('Recording action execution API wrapper is not available'));
-        }
-
-        return clientApi.fetchClientRecordingActionExecution({
-          payload: payload,
-          cache: 'no-store',
-          credentials: 'same-origin'
-        });
-      }
-
-      if (typeof clientApi.fetchClientRecordingActionValidation !== 'function') {
-        return Promise.reject(new Error('Recording action validation API wrapper is not available'));
-      }
-
-      return clientApi.fetchClientRecordingActionValidation({
-        payload: payload,
-        cache: 'no-store',
-        credentials: 'same-origin'
-      });
-    });
-  }
-
-  return recordingBrowser.renderList(data);
-}
-
-function renderInitialRecordingFolderLoading(message) {
-  renderModuleLoading(
-    'Aufnahmen',
-    String(message || 'Aufnahmeordner wird geladen...')
-  );
-
-  const loadingBox = detailDataElement.querySelector('.module-placeholder');
-
-  if (!loadingBox) {
-    return;
-  }
-
-  const progress = document.createElement('progress');
-  progress.className = 'recording-folder-refresh-progress';
-  progress.setAttribute('aria-label', 'Aufnahmeordner wird geladen');
-  loadingBox.appendChild(progress);
-}
-
-function recordingRootRefreshView(data) {
-  if (Array.isArray(data)) {
-    return {
-      recordingFolder: true,
-      path: '',
-      recordings: data.slice(),
-      refreshPending: true
-    };
-  }
-
-  return Object.assign({}, data || {}, { refreshPending: true });
-}
-
-function loadRecordings() {
-  const loadingText =
-    'Lade Aufnahmeordner aus dem lokalen Recording-Cache...';
-  const clientApi = frontendPlatformClientApi();
-  const backendId = selectedEpgBackendId();
-  const loadSequence = ++recordingsLoadSequence;
-  const hasCachedRoot =
-    currentRecordings !== null &&
-    currentRecordingsBackendId === backendId;
-
-  if (hasCachedRoot) {
-    renderRecordingsThroughModule(
-      recordingRootRefreshView(currentRecordings)
-    );
-  } else {
-    renderInitialRecordingFolderLoading(loadingText);
-  }
-
-  if (!clientApi || typeof clientApi.fetchClientRecordingFolder !== 'function') {
-    if (!hasCachedRoot) {
-      currentRecordings = null;
-      currentRecordingsBackendId = '';
-      renderModuleError(
-        'Aufnahmen konnten nicht geladen werden',
-        new Error('Recording folder API wrapper is not available')
-      );
-    }
-    return;
-  }
-
-  clientApi.fetchClientRecordingFolder({
-    query: {
-      backend: backendId,
-      path: '',
-      limit: 50,
-      offset: 0,
-      _: String(Date.now())
-    },
-    cache: 'no-store',
-    credentials: 'same-origin'
-  })
-    .then(data => {
-      if (loadSequence !== recordingsLoadSequence) {
-        return;
-      }
-
-      currentRecordings = data;
-      currentRecordingsBackendId = backendId;
-
-      if (selectedModule === 'recordings') {
-        renderRecordingsThroughModule(data);
-      }
-    })
-    .catch(error => {
-      if (loadSequence !== recordingsLoadSequence ||
-          selectedModule !== 'recordings') {
-        return;
-      }
-
-      if (hasCachedRoot) {
-        renderRecordingsThroughModule(currentRecordings);
-        return;
-      }
-
-      currentRecordings = null;
-      currentRecordingsBackendId = '';
-      renderModuleError('Aufnahmen konnten nicht geladen werden', error);
-    });
-}
-
 function appendSettingsLine(parent, label, value) {
   const row = document.createElement('div');
   row.className = 'settings-line';
@@ -4449,11 +4273,6 @@ function renderSelectedModule(data) {
     return;
   }
 
-  if (selectedModule === 'recordings') {
-    loadRecordings();
-    return;
-  }
-
   if (selectedModule === 'searchtimers') {
     loadSearchTimers();
     return;
@@ -4808,11 +4627,6 @@ refreshDetailButton.addEventListener('click', () => {
     return;
   }
 
-  if (selectedModule === 'recordings') {
-    loadRecordings();
-    return;
-  }
-
   if (selectedModule === 'searchtimers') {
     loadSearchTimers();
     return;
@@ -4876,8 +4690,6 @@ function renderAuthenticationRequiredFrontend() {
   currentTimers = null;
   currentTimerConflicts = null;
   currentSearchTimers = null;
-  currentRecordings = null;
-  currentRecordingsBackendId = '';
 
   backendsElement.replaceChildren();
   refreshDetailButton.disabled = true;
