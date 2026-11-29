@@ -1,5 +1,11 @@
 # BAS.1 – Backend-Agent call-chain findings
 
+## Abschlussstatus – 29.11.2026
+
+**BAS.1–BAS.10: MERGED / vereinbarte Quellarbeit abgeschlossen.** [PR #564](https://github.com/hotzenplotz5/vdr-suite/pull/564) ist seit 23.11.2026 geschlossen und gemergt: `79e9f5503a82c6ff7b7d359de941cee0e5809580`. Finaler PR-Head `fa57d594071e15aba91c02370ba289ddfd9348ce`: [Final-head CI 45129579206](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45129579206) **PASS**. Post-Merge auf dem Merge-Commit: [Merge-CI 45131510847](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510847), [Addon-CI 45131510678](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510678), [R2 Candidate 45131510629](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510629), [R2 Public-v1 Recording + Genre 45131510649](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510649) und [VIDAA focused CI 45131510646](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510646) **PASS**. [Experimental SuiteBridge package 45131510661](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510661) **FAIL** im Job [Ubuntu 24.04 disposable package install/reinstall/remove/purge](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510661/job/137553243424), Schritt Install against Seahawk VDR 2.8.3 and verify package metadata; die übrigen Paketjobs in diesem Run waren erfolgreich. Die Ursache ist hier nicht untersucht; weder pauschales Paket-PASS noch BAS-Kausalität wird behauptet.
+
+Der frühere BAS-Branch ist nicht mehr in der Remote-Branchliste enthalten. Der Merge ist im am 29.11.2026 geprüften `main` enthalten. Der zuvor rote MU.9E-Frontend-Check wurde laut PR durch die freigegebene UI-Korrektur `bfa23c6` und den fokussierten Test `fa57d59` aufgelöst; das finale CI ist grün. Reales yaVDR: Die unten belegte Agent-only-Abnahme des Kandidaten `da29777ab4074ba05ccb4bb0644c68f364ca3050` bleibt gültig. Kein nachträglicher Installationsnachweis des Merge-SHA. OSD-Live-Frame-Readback, bewusst nicht ausgeführte native Timer-/Marks-/Cut-Mutationen und separater DB-Lease-Performancebefund bleiben als eigenständige Restbefunde dokumentiert, nicht als neu gestartete BAS-Entwicklung. Die nachfolgenden zeitgebundenen Draft-/CI-/Branch-Aussagen sind historische Evidenz und werden durch diesen Abschlussstatus überholt.
+
 Source baseline: `main@c8c971b7cfa01032acc4511be0cc370bfb9f9650`.
 BAS branch: `work/bas-simplification`. Analysis is source-only; no runtime measurements or yaVDR acceptance are implied. Media Tools' outstanding MT.META7 and real acceptance are unchanged.
 
@@ -363,8 +369,4 @@ not a proven BAS.7–9 regression. The full frontend aggregate still
 has the unrelated pre-existing MU.9E `role.admin` failure. Do not
 weaken that check or claim all CI green.
 
-**BAS.10 status:** critical delivered Agent and durable observation
-acceptance **PASS**, OSD live-frame confirmation **OPEN**, and PR #564
-remains **Draft** pending explicit maintainer merge authorization.
-`main` and the API-v1 branch stay untouched. No extra refactor,
-deployment or retesting of already accepted cases is required.
+**BAS.10 status at the 23.11.2026 runtime checkpoint (historical):** critical delivered Agent and durable observation acceptance **PASS**, OSD live-frame confirmation **OPEN**; the PR was still Draft at that checkpoint. The final CI and subsequent merge are recorded in the Abschlussstatus above. No extra refactor, deployment or retesting of already accepted cases is required for the documentation closeout.
