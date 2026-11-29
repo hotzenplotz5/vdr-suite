@@ -3564,8 +3564,13 @@ function renderHevcHomeActivity() {}
   assert(manualCover && manualCover.src === 'data:image/jpeg;base64,/9j/2Q==' &&
     manualStill && manualStill.src.includes('externalNamespace=tv-episode'),
     'manual episode selection preserves local poster and separates episode image');
-  assert(onlineRequests.some(x => x.route.endsWith('/seasons')) &&
-    onlineRequests.some(x => x.route.endsWith('/episodes')));
+  for (const operation of ['search', 'seasons', 'episodes']) {
+    assert(onlineRequests.some(x => x.route ===
+      '/api/v1/backends/backend-a/recordings/metadata/' + operation),
+      'manual metadata browsing uses the canonical public ' + operation + ' route');
+  }
+  assert(!onlineRequests.some(x => /^\/api\/backends\/[^/]+\/recordings\/metadata\/(search|seasons|episodes)$/.test(x.route)),
+    'manual and cached metadata candidate browsing must not use private routes');
 
   // Online outage preserves the original NFO and local image without a
   // misleading selected identity, and does not block import preview.
@@ -4379,7 +4384,7 @@ function renderHevcHomeActivity() {}
     'Wer weiss noch davon',
     'initial Core resolver receives the first source episode title');
   const batchEpisodeReads = providerReads.filter(function (req) {
-    return req.route.endsWith('/recordings/metadata/episodes');
+    return req.route === '/api/v1/backends/backend-a/recordings/metadata/episodes';
   }).map(function (req) { return JSON.parse(req.options.body); });
   assert.deepStrictEqual(batchEpisodeReads, [{
     seriesExternalId: '1399', seasonNumber: 2, limit: 100

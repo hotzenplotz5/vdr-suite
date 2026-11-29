@@ -1308,7 +1308,7 @@
       };
       if (cachedSeries) {
         return Promise.resolve(api.requestJson(
-          '/api/backends/' + encodeURIComponent(view.backendId) +
+          '/api/v1/backends/' + encodeURIComponent(view.backendId) +
           '/recordings/metadata/episodes', {
             method: 'POST',
             headers: Object.assign({'Content-Type':'application/json'},
@@ -2725,7 +2725,7 @@
     const session = global.VdrSuiteBrowserSession;
     const csrf = session && typeof session.csrfHeaders === 'function'
       ? session.csrfHeaders() : {};
-    const route = '/api/backends/' + encodeURIComponent(view.backendId) +
+    const route = '/api/v1/backends/' + encodeURIComponent(view.backendId) +
       '/recordings/metadata/' + endpoint;
     return Promise.resolve().then(function () {
       const api = global.VdrSuiteClientApi;
