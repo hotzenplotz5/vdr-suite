@@ -24754,6 +24754,10 @@
               "available"
             ]
           },
+          "settled": {
+            "type": "boolean",
+            "description": "True for a selected manual assignment, usable cached or persisted metadata, or a persisted terminal not-found result. False when no such evidence exists. Not a promise of future availability and does not trigger enrichment."
+          },
           "source": {
             "type": "string",
             "enum": [

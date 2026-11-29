@@ -8230,6 +8230,7 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
             ",\"metadata\":{\"state\":\"" + item.metadataState +
             "\",\"source\":\"" + item.metadataSource +
             "\",\"contentKind\":\"" + item.contentKind + "\"";
+        body += ",\"settled\":" + std::string(item.metadataSettled ? "true" : "false");
         const auto appendText = [&body](
             const char* key, const std::string& value) {
             if (!value.empty())

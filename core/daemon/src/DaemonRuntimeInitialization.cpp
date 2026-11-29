@@ -3855,6 +3855,7 @@ bool DaemonRuntime::initialize()
                 }
             }
             out.metadataState = source.metadataState;
+            out.metadataSettled = source.metadataSettled;
             out.metadataSource = source.metadataSource;
             out.contentKind = source.contentKind;
             out.epgTitle = source.epgTitle;

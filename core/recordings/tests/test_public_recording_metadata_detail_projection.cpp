@@ -38,6 +38,22 @@ int main()
         "backend-a", publicRecording.recordingId, original, publicRecording);
     assert(result.has_value());
     assert(result->metadataState == "absent");
+    assert(!result->metadataSettled);
+    VdrRecordingNativeMetadataRecord pending;
+    pending.backendId = original.backendId;
+    pending.backendNativeId = original.backendNativeId;
+    pending.recordingKey = "private-recording-key";
+    pending.metadata.availability = VdrRecordingNativeMetadataAvailability::TransportError;
+    PublicRecordingMetadataDetailProjection::applyNativeDetails(original, pending, *result);
+    assert(!result->metadataSettled);
+    pending.metadata.availability = VdrRecordingNativeMetadataAvailability::NotFound;
+    pending.backendId = "backend-b";
+    PublicRecordingMetadataDetailProjection::applyNativeDetails(original, pending, *result);
+    assert(!result->metadataSettled);
+    pending.backendId = original.backendId;
+    PublicRecordingMetadataDetailProjection::applyNativeDetails(original, pending, *result);
+    assert(result->metadataSettled);
+    assert(result->metadataState == "absent");
     assert(result->metadataSource == "none");
     assert(result->contentKind == "unknown");
     assert(result->recording.recordingId == publicRecording.recordingId);
@@ -49,6 +65,7 @@ int main()
     result = PublicRecordingMetadataDetailProjection::project(
         "backend-a", publicRecording.recordingId, original, publicRecording);
     assert(result && result->metadataState == "partial");
+    assert(result->metadataSettled);
     assert(result->subtitle == "Native subtitle");
     assert(result->epgTitle == "Native Event");
     assert(result->epgDescription == "Native synopsis");
@@ -200,6 +217,7 @@ int main()
         "backend-a", manual, *manualDetail));
     assert(manualDetail->metadataSource == "manual");
     assert(manualDetail->metadataState == "available");
+    assert(manualDetail->metadataSettled);
     assert(manualDetail->contentKind == "series-episode");
     assert(manualDetail->providerTitle == "Manual Episode");
     assert(manualDetail->originalTitle == "Manuell Original");

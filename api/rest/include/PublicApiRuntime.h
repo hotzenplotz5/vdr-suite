@@ -461,6 +461,7 @@ struct PublicRecordingDetailItem
     PublicRecordingCollectionItem recording;
     std::string nativeMatchProof;
     std::string metadataState;
+    bool metadataSettled = false;
     std::string metadataSource;
     std::string contentKind;
     std::string epgTitle;

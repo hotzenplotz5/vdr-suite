@@ -159,6 +159,17 @@ image ID does not resolve to a different image. Trailer identity and Web
 read-adapter migration remain separate work; this extension alone does not
 establish full Web parity.
 
+## Metadata settlement (Web parity successor)
+
+The additive `metadata.settled` boolean describes current persisted evidence.
+A selected manual assignment, usable cached metadata (including native EPG
+text or artwork), persisted found result or persisted terminal not-found
+result is settled. A missing native row or technical/provider failure with
+no usable cached evidence is unsettled. No enrichment request, new cache,
+provider access or polling is introduced. This is distinct from the
+`state` (absent/partial/available) display classification and does not
+guarantee future metadata availability. Older responses may omit the field.
+
 ## Series hierarchy correction (public recording cards)
 
 `POST /api/v1/backends/{backendId}/recordings/series-hierarchy` uses the

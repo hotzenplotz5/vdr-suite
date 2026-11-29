@@ -21,6 +21,7 @@ struct PublicRecordingMetadataDetail
 {
     PublicRecordingReadItem recording;
     std::string metadataState; // absent, partial, available
+    bool metadataSettled = false; // same terminal/cache evidence as the existing Web read
     std::string metadataSource; // native VDR data remains separate
     std::string contentKind;    // unknown, movie, series-episode
     std::string epgTitle;
@@ -134,6 +135,8 @@ public:
             provider.rating > 0.0 && provider.rating <= 10.0)
             item.voteAverage = provider.rating;
         const bool hasNative = native.hasText();
+        // Preserve the existing Web cached-metadata fallback semantics.
+        item.metadataSettled = hasProvider || hasNative || source.metadata.hasArtwork();
         const bool hasUsefulProvider = hasProvider &&
             (!item.providerTitle.empty() || !item.originalTitle.empty() ||
              !provider.overview.empty() || !item.seriesTitle.empty() ||
@@ -155,9 +158,18 @@ public:
         PublicRecordingMetadataDetail& item)
     {
         if (item.metadataSource == "manual" || !native.exists() ||
-            !native.metadata.found || native.backendId != source.backendId ||
+            native.backendId != source.backendId ||
             native.backendNativeId != source.backendNativeId)
             return;
+        if (!native.metadata.found)
+        {
+            // Provider errors and missing rows are not a terminal negative.
+            if (native.metadata.availability ==
+                VdrRecordingNativeMetadataAvailability::NotFound)
+                item.metadataSettled = true;
+            return;
+        }
+        item.metadataSettled = true;
         const auto& value = native.metadata;
         // The existing Web detail prefers the persisted native detail over
         // the compact Recording cache. Preserve the separate VDR EPG facts.
@@ -225,6 +237,7 @@ public:
         // external IDs, image paths, people or editing actor identity.
         item.metadataState = "available";
         item.metadataSource = "manual";
+        item.metadataSettled = true;
         item.contentKind = manual.mediaType == "episode"
             ? "series-episode" : manual.mediaType;
         item.manualAssignmentId = manual.metadataAssignmentId;

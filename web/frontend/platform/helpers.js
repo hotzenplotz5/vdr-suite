@@ -106,6 +106,7 @@
       normalizedText(data.genreText).split(/[|,;]/).map(normalizedText).filter(Boolean);
     return {
       available: data.state !== 'absent' || artwork.available === true || images.length > 0,
+      ...(typeof data.settled === 'boolean' ? {settled: data.settled} : {}),
       recordingId: detail.recordingId, backendId: detail.backendId,
       provider: manual ? 'manual' : (data.source === 'restfulapi-scraper-bridge' ? 'tvscraper' : 'recording-cache'),
       mediaType: data.contentKind === 'series-episode' ? 'episode' : data.contentKind,

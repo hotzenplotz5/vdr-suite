@@ -546,6 +546,7 @@ int main()
             result.item.recording = recording(
                 "rec_00000000000000000000000000000001");
             result.item.metadataState = "available";
+            result.item.metadataSettled = true;
             result.item.metadataSource = "restfulapi-scraper-bridge";
             result.item.contentKind = "series-episode";
             result.item.subtitle = "VDR: Untertitel";
@@ -582,6 +583,7 @@ int main()
     assert(detail.statusCode == 200);
     assert(detail.body.find("\"metadata\":{\"state\":\"available\"") !=
         std::string::npos);
+    assert(detail.body.find("\"settled\":true") != std::string::npos);
     assert(detail.body.find("\"seasonNumber\":3") != std::string::npos);
     assert(detail.body.find("\"providerTitle\":\"Scraped title\"") !=
         std::string::npos);
