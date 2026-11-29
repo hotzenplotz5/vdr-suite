@@ -1,5 +1,17 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – Serienhierarchie und Suchinventur (29.11.2026)
+
+Draft PR #563, bestehender Branch `work/api-v1-finalisierung-f2-f8`.
+
+- `5b8757569dbcbee21e4c9a02ad47c4b235353a42`: fehlende RecentlyWatched-Link-Abhängigkeiten im SearchTimer-Refresh-Integrationstest ergänzt; beide Fast-CI-Läufe erreichten danach den späteren Browser-Timer-Test ([CI](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46236305577), [R2](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46236305537)).
+- `aabcf686c605586472c94c473dd9b0e21eabda5f`: veraltete Erwartung privater Timer-Writer an den bereits migrierten produktiven Vertrag angepasst; Public-v1-Direct-Actions, CSRF, AUX und fehlende Capability ohne doppelten Writer werden geprüft.
+- `be8ea45fb5691533e14bbfef6e6ef8942347a0e1`: Home-Serienhierarchie schreibt ausschließlich Public-v1. Alte Karten verwenden den vorhandenen backendgenauen Identitätsresolver, aktuelle Karten benötigen keinen zusätzlichen Read. Set/Clear, Revision, Specials und Doppelfolgen bleiben erhalten. Fokussierte Regression in isolierter V8-Ausführung PASS; vollständige Node-/CI- und Real-VDR-Abnahme offen.
+- Die vollständige Aufruferinventur der 95 produktiven JS/HTML-Dateien unter `web/frontend` auf `be8ea45f` fand keinen Aufrufer von `fetchClientEpgSearch` außerhalb seiner Definition und seines Exports. Browser-Wrapper, Export und lebende Vertragsinventur bereinigt; Serverroute bleibt erhalten. Zwei produktive Cast-Suchaufrufer nutzen bereits den Public-v1-`match=person`-Pfad.
+- Globale Suche: produktiver Dialog nutzt 24 Treffer pro Domäne, Offset 0, ausgewähltes Backend und den bestehenden AbortController. Der Public-v1-Standardpfad ist vorhanden. Der alte Browser-Fallback bleibt noch erforderlich, da das bestehende Public-v1-GET beide Backend-Read-Grants verlangt und der historische Browser-Read anders autorisiert ist; zusätzlich unterscheiden sich alte Query-Grenzen/Zeitraumparameter. Weder neue Berechtigung/Sperre noch Aufweichung des bestehenden Device-Vertrags wird eigenmächtig eingeführt. Die Paritätslücke bleibt offen. Private Serien-Metadaten-Reads für native Alt-Karten sowie Settings-Artwork sind separat zu bewerten.
+
+Kein neuer Branch, kein Merge, keine Installation. Die Gesamtmigration ist offen.
+
 ## Browser-Migration – CI und PWA-Cache-Restabgleich (28.11.2026)
 
 Draft PR #563, bestehender Branch `work/api-v1-finalisierung-f2-f8`.

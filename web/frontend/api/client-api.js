@@ -914,10 +914,6 @@
       });
   }
 
-  function fetchClientEpgSearch(options) {
-    return requestJson('/api/epg/search', backendQueryOptions(options));
-  }
-
   function fetchClientEpgCacheStatus(options) {
     return requestJson('/api/epg/cache/status', options);
   }
@@ -1436,7 +1432,6 @@
     fetchClientBackendSnapshot: fetchClientBackendSnapshot,
     fetchClientEpgWindow: fetchClientEpgWindow,
     fetchClientGlobalSearch: fetchClientGlobalSearch,
-    fetchClientEpgSearch: fetchClientEpgSearch,
     fetchClientEpgCacheStatus: fetchClientEpgCacheStatus,
     fetchClientEpgCacheNowNext: fetchClientEpgCacheNowNext,
     fetchClientEpgCacheNowNextArtwork: fetchClientEpgCacheNowNextArtwork,

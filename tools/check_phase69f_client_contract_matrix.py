@@ -45,12 +45,12 @@ require("function createClientOperationUpdateSource(operationId)" in remote_clie
         "Media-Tools Operation SSE client disappeared")
 remote_operations.add("createClientOperationUpdateSource")
 
-require(len(base_operations) == 68, f"expected 68 base client operations, found {len(base_operations)}")
+require(len(base_operations) == 67, f"expected 67 base client operations, found {len(base_operations)}")
 require(len(genre_operations) == 5, f"expected 5 Genre client operations, found {len(genre_operations)}")
 require(len(remote_operations) == 4, f"expected 4 Live Remote operations, found {len(remote_operations)}")
 
 discovered_operations = base_operations | genre_operations | remote_operations
-require(len(discovered_operations) == 77, f"expected 77 classified browser Client API operations, found {len(discovered_operations)}")
+require(len(discovered_operations) == 76, f"expected 76 classified browser Client API operations, found {len(discovered_operations)}")
 
 classified = []
 groups = matrix.get("browserClientGroups", [])

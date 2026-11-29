@@ -2205,7 +2205,6 @@ def check_client_api_contract():
         "fetchClientDefaultBackend",
         "fetchClientBackendSnapshot",
         "fetchClientEpgWindow",
-        "fetchClientEpgSearch",
         "fetchClientEpgCacheStatus",
         "fetchClientEpgCacheWindow",
         "fetchClientEpgCacheRefresh",
@@ -2346,10 +2345,6 @@ def check_client_api_contract():
     require(
         "backendQueryOptions(options)" in client_api,
         "client-api.js must provide backendQueryOptions(options)"
-    )
-    require(
-        "requestJson(" + chr(39) + "/api/epg/search" + chr(39) in client_api,
-        "fetchClientEpgSearch() must own /api/epg/search access"
     )
     require(
         "function requestJsonWithFallbacks(paths, options)" not in client_api,

@@ -164,7 +164,6 @@
       "publicV1Relation": "missing-public-v1",
       "exports": [
         "fetchClientEpgWindow",
-        "fetchClientEpgSearch",
         "fetchClientEpgNowNext",
         "fetchClientEpgTimeWindow",
         "fetchClientEpgChannelWindow"
@@ -178,7 +177,7 @@
       "exports": [
         "fetchClientGlobalSearch"
       ],
-      "note": "Combined Public-v1 search and existing public Recording/EPG artwork are source candidates. The existing authenticated browser route remains a narrow compatibility path; recording detail opens through the existing opaque-to-private bridge. Historical accepted reference inventory is unchanged."
+      "note": "Combined Public-v1 search and existing public Recording/EPG artwork are source candidates. The existing authenticated browser route remains a narrow compatibility path; canonical public Recording cards open through the public detail owner; legacy hits retain their existing compatibility path. Historical accepted reference inventory is unchanged."
     },
     {
       "domain": "epg-cache",

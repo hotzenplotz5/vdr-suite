@@ -1,6 +1,6 @@
 # Phase 69.F — Client Contract Matrix and Stable Integration Boundary
 
-**2026-11-29 browser inventory reconciliation:** 77 classified operations (68 base, five Genre, four Live Remote). The unused opaque-to-private Genre detail wrapper has also been removed. Twelve unused private timer/SearchTimer wrappers removed and ten existing public Native/Manual Timer wrappers newly included in the inventory. Browser Timer and SearchTimer operations use scoped Public-v1 contracts; legacy server routes remain for compatibility. Final CI and hardware acceptance pending.
+**2026-11-29 browser inventory reconciliation:** 76 classified operations (67 base, five Genre, four Live Remote). The exact-head audit of 95 production frontend JS/HTML files found no caller of the private EPGSearch browser wrapper; its implementation/export and corresponding historical live inventory requirements are removed. The unused opaque-to-private Genre detail wrapper has also been removed. Twelve unused private timer/SearchTimer wrappers removed and ten existing public Native/Manual Timer wrappers newly included in the inventory. Browser Timer and SearchTimer operations use scoped Public-v1 contracts; legacy server routes remain for compatibility. Final CI and hardware acceptance pending.
 
 **2026-11-27 browser inventory reconciliation:** 80 classified operations (70 base, six Genre, four Live Remote). Home movie and newly-recorded reads use the existing `view=movies` and `view=new` Public-v1 contracts. Their explicit older-daemon compatibility branches are read-only and never retry on authorization/provider failure. The new-recordings view uses compact cached card metadata and event-driven page reconciliation, preserving the previous card DOM and public-ID cache provenance. Recordings2 folder navigation consumes the public mixed page with opaque breadcrumbs, retains the current selected-detail compatibility bridge and keeps its MOVE target editor as a separately private workflow.
 
@@ -408,4 +408,4 @@ this is a source candidate until exact-head CI and deployed parity are proven.
 The old authenticated browser route is retained for unsupported legacy query
 shapes, older daemons, and explicitly typed browser-only permission cases;
 no retry on authentication loss, revoked actors, transport or server failures.
-Recording detail continues through the existing opaque-ID private bridge.
+Canonical Recording hits now open through the Public-v1 detail owner. Legacy hits retain their existing compatibility path.

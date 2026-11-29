@@ -101,7 +101,6 @@ Backend selection:
 EPG:
 
 - `fetchClientEpgWindow`
-- `fetchClientEpgSearch`
 - `fetchClientEpgCacheStatus`
 - `fetchClientEpgCacheNowNext`
 - `fetchClientEpgCacheNowNextArtwork`
@@ -174,8 +173,8 @@ Remote actions use the Suite-owned `/api/vdr/remote/actions` route; overlay read
 
 Global Search contract:
 
-- `fetchClientGlobalSearch` uses the canonical `/api/search` route;
-- selected `backendId` is mapped to the route's `backend` parameter;
+- `fetchClientGlobalSearch` uses the combined `/api/v1/search` route for its standard query, mapping `backendId` to the versioned scope;
+- the legacy `/api/search` route remains a narrowly scoped compatibility read for unsupported query shapes, older daemons and the documented existing browser-only grant difference;
 - abort signals support stale-response protection and the mobile timeout;
 - persisted EPG people are searched through this provider-free read path rather than a second browser/provider route.
 
