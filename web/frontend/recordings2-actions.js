@@ -125,24 +125,22 @@
       const api = clientApi();
       const opaque = target && typeof target === 'object';
       const start = offset || 0;
+      function legacyLeaves(data) {
+        if (data.publicFolder === true || !folderArtwork || typeof folderArtwork.resolveLeaves !== 'function') return data;
+        return folderArtwork.resolveLeaves(data, path => requestFolder(path, backendId)).then(function (result) {
+          return Object.assign({}, data, {folders:result.folders, folderCount:result.folders.length});
+        });
+      }
       if (opaque && api && typeof api.fetchPublicRecordingFolder === 'function') {
         return api.fetchPublicRecordingFolder({
           query:{backend:backendId,folderId:target.folderId,limit:shared.PAGE_SIZE,offset:start},
           legacyPath:target.legacyPath, cache:'no-store', credentials:'same-origin'
-        });
+        }).then(legacyLeaves);
       }
       const path = opaque ? target.legacyPath : target;
       if (opaque && target.folderId && typeof path !== 'string')
         return Promise.reject(new Error('Die öffentliche Ordnerschnittstelle ist nicht verfügbar.'));
-      return requestFolder(path, backendId).then(function (data) {
-        if (!folderArtwork || typeof folderArtwork.resolveLeaves !== 'function') return data;
-        return folderArtwork.resolveLeaves(data, requestFolder).then(function (result) {
-          return Object.assign({}, data, {
-            folders: result.folders,
-            folderCount: result.folders.length
-          });
-        });
-      });
+      return requestFolder(path, backendId).then(legacyLeaves);
     }
 
     function setStatus(node, type, message) {
@@ -354,8 +352,7 @@
         }));
         if (currentPath) {
           controls.appendChild(shared.createButton('Eine Ebene zurück', function () {
-            const parent = publicPage ? {folderId:data.parentFolderId,
-              legacyPath:data.breadcrumbs.slice(0,-1).map(crumb => crumb.name).join('/')}
+            const parent = publicPage ? {folderId:data.parentFolderId}
               : shared.first(data, ['parentPath'], '');
             renderFolderBrowser(holder, input, status, parent, backendId, chooseTarget);
           }));
@@ -367,8 +364,7 @@
           folders.appendChild(shared.createButton(
             publicPage ? folder.name : shared.decodeDisplayText(shared.first(folder, ['name'], 'Ordner')),
             function () {
-              const next = publicPage ? {folderId:folder.folderId,
-                legacyPath:[currentPath,folder.name].filter(Boolean).join('/')}
+              const next = publicPage ? {folderId:folder.folderId}
                 : shared.first(folder, ['path'], '');
               renderFolderBrowser(holder, input, status, next, backendId, chooseTarget);
             }

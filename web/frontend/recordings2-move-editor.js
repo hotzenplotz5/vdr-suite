@@ -88,6 +88,8 @@
       const base = typeof current.folderId === 'string'
         ? (current.breadcrumbs || []).map(crumb => crumb.name).join('/')
         : current.path;
+      if (selectedFolder && selectedFolder.path === input.value && !String(newFolder.value || '').trim())
+        return selectedFolder.path;
       const targetPath = resolveMoveTarget(input.value, newFolder.value, base);
       if (!targetPath) return '';
       if (String(newFolder.value || '').trim()) {
@@ -105,7 +107,7 @@
 
     function moveExtra(targetPath) {
       return selectedFolder && selectedFolder.path === input.value &&
-        normalizeFolderPath(selectedFolder.path) === targetPath
+        selectedFolder.path === targetPath
         ? {targetPath, targetFolderId:selectedFolder.folderId} : {targetPath};
     }
 
