@@ -103,6 +103,6 @@ Die [Media-Tools-Roadmap](ROADMAP.md) hält die Einzelheiten und Nachweisgrenzen
 
 ## Projektstatus und Lizenz
 
-Die [Media-Tools-Roadmap](ROADMAP.md) führt die aktuelle lokale Statusübersicht mit historischen Implementierungsprotokollen. Der übergreifende operative VDR-Suite-Status steht in [CURRENT.md](../../docs/CURRENT.md); für reale Installationen gilt weiterhin der separat geprüfte Runtime-Stand. Nach Abschluss von Media Tools ist [Backend-Agent Simplification (BAS)](ROADMAP.md) als eigenständige nächste Wartungsphase vorgesehen, nicht bereits gestartet.
+Die [Media-Tools-Roadmap](ROADMAP.md) führt die aktuelle lokale Statusübersicht mit historischen Implementierungsprotokollen. Der übergreifende operative VDR-Suite-Status steht in [CURRENT.md](../../docs/CURRENT.md); für reale Installationen gilt weiterhin der separat geprüfte Runtime-Stand. [Backend-Agent Simplification (BAS)](../../docs/development/bas-backend-agent-simplification.md) ist seit 23.11.2026 über PR #564 in `main` integriert; die vereinbarte Quellarbeit und belegte Agent-Kernabnahme sind abgeschlossen. Separate Restbefunde und noch offene Media-Tools-Abnahmen bleiben im jeweiligen Nachweis dokumentiert.
 
 Für Lizenz und Rechteklärung des VDR-Suite-Codes gelten [LICENSE](../../LICENSE) und die [Provenienz-/GPL-Dokumentation](../../docs/gplv3-compatibility-audit.md).
