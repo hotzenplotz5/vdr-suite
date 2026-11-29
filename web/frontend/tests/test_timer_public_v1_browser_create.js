@@ -316,14 +316,6 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
           status: 200, ok: true, headers: {get() {return null;}},
           text: async () => JSON.stringify({success: true})
         });
-      if (String(url) === '/api/vdr/timers/actions/update' ||
-          String(url) === '/api/vdr/timers/actions/delete' ||
-          String(url) === 'https://suite.example/api/vdr/timers/actions/update' ||
-          String(url) === 'https://suite.example/api/vdr/timers/actions/delete')
-        return Promise.resolve({
-          status: 200, ok: true, headers: {get() {return null;}},
-          text: async () => JSON.stringify({success: true})
-        });
       if (String(url) === 'https://suite.example/api/v1/operations/op_manual_f56')
         return Promise.resolve({
           status: 200, ok: true,
@@ -338,9 +330,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   };
   let nativeBindingState = 'verified';
   let nativeDirectAvailable = false;
-  // External and unbound native Timer reads retain the established writer.
-  // Verify that the REAL browser/reference client routes their actions
-  // through the existing authorized VDR endpoint, not a false v1 Operation.
+  // External and unbound native Timers use the public direct writer when
+  // advertised; absent capability must not dispatch a private mutation.
     // A browser's window and globalThis are the same object (unlike
   // separately constructed Node VM objects). Keep UMD and client-api aligned.
   httpContext.location = productionWindow.location;
@@ -449,9 +440,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(auxRequests[2].url,
     'https://suite.example/api/v1/operations/op_native_f56');
   assert.equal(directCreates.length, 1, 'Aux edit may not launch a second writer');
-  // Slice 3: a native VDR Timer created outside Suite is not a managed
-  // TimerAssignment. Browser -> real client-api -> HTTP must remain usable
-  // without inventing a binding ETag or issuing a duplicate native write.
+  // External Timers are not TimerAssignments. Without the direct-action
+  // capability, report the missing public contract without a private write.
   nativeBindingState = 'adoption_required';
   browser.renderList({timers: [{
     timerId: '17', channelId: 'C-1', title: 'External news',
@@ -465,21 +455,12 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   externalToggle.listeners.click();
   await tick();
   const externalCalls = httpRequests.slice(beforeExternal);
-  assert.equal(externalCalls.length, 2, 'one detail read and one existing VDR update');
+  assert.equal(externalCalls.length, 1, 'missing capability never dispatches a private update');
   assert.equal(externalCalls[0].url,
     'https://suite.example/api/v1/native-timers/17?backendId=living-room');
-  assert.equal(externalCalls[1].url,
-    '/api/vdr/timers/actions/update');
-  assert.equal(externalCalls[1].options.method, 'POST');
-  assert.equal(externalCalls[1].options.credentials, 'same-origin');
-  // Existing private VDR timer client does not auto-attach browser CSRF.
-  // Do not invent a stricter legacy transport contract in a Slice-3 test.
-  assert.equal(externalCalls[1].options.headers['X-CSRF-Token'], undefined);
-  const externalBody = JSON.parse(externalCalls[1].options.body);
-  assert.equal(externalBody.backendId, 'living-room');
-  assert.equal(externalBody.timerId, '17');
-  assert.equal(externalBody.aux, '<epgsearch/>');
-  assert.equal(externalBody.active, false);
+  assert(find(root, item => String(item.textContent || '').includes(
+    'Public API v1 für externe Timer ist nicht verfügbar.')));
+  assert.equal(externalToggle.disabled, false);
 
   nativeBindingState = 'binding_required';
   browser.renderList({timers: [{
@@ -494,16 +475,13 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   unboundDelete.listeners.click();
   await tick();
   const unboundCalls = httpRequests.slice(beforeUnbound);
-  assert.equal(unboundCalls.length, 2, 'unbound delete uses one existing writer');
+  assert.equal(unboundCalls.length, 1, 'missing capability never dispatches a private delete');
   assert.equal(unboundCalls[0].url,
     'https://suite.example/api/v1/native-timers/17?backendId=living-room');
-  assert.equal(unboundCalls[1].url,
-    '/api/vdr/timers/actions/delete');
-  assert.deepStrictEqual(JSON.parse(unboundCalls[1].options.body),
-    {backendId: 'living-room', timerId: '17'});
-  assert.equal(unboundCalls[1].options.headers['X-CSRF-Token'], undefined);
-    // The capability advertised by the new daemon switches the same browser
-  // to Public-v1 direct actions without ever dispatching legacy as well.
+  assert(find(root, item => String(item.textContent || '').includes(
+    'Public API v1 für externe Timer ist nicht verfügbar.')));
+  assert.equal(unboundDelete.disabled, false);
+  // The advertised direct-action capability uses Public v1 exclusively.
   nativeBindingState = 'adoption_required';
   nativeDirectAvailable = true;
   browser.renderList({timers: [{
@@ -523,7 +501,11 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     'https://suite.example/api/v1/native-timers/17/direct-update?backendId=living-room');
   assert.equal(newExternalCalls[1].options.method,'POST');
   assert.equal(newExternalCalls[1].options.headers['X-CSRF-Token'],'composition-csrf');
-  assert.equal(JSON.parse(newExternalCalls[1].options.body).aux,'<epgsearch/>');
+  const externalBody = JSON.parse(newExternalCalls[1].options.body);
+  assert.equal(externalBody.backendId, 'living-room');
+  assert.equal(externalBody.timerId, '17');
+  assert.equal(externalBody.aux, '<epgsearch/>');
+  assert.equal(externalBody.active, false);
   nativeBindingState = 'binding_required';
   browser.renderList({timers: [{
     timerId: '17', channelId: 'C-1', title: 'Unbound Public news',
