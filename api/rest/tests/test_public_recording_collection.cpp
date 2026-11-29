@@ -610,31 +610,6 @@ int main()
     assert(detail.body.find("poster.jpg") == std::string::npos);
     assert(detail.headers.at("Cache-Control") == "no-store");
 
-    // An absent detail is still a successful Recording read. Preserve the
-    // explicit retryable/terminal distinction, without changing its state.
-    for (const bool settled : {false, true})
-    {
-        runtime.registerRecordingDetailLookup(
-            [settled](const PublicRecordingDetailRequest&) {
-                PublicRecordingDetailResult absent;
-                absent.status = PublicRecordingDetailStatus::ok;
-                absent.item.recording =
-                    recording("rec_00000000000000000000000000000001");
-                absent.item.metadataState = "absent";
-                absent.item.metadataSource = "none";
-                absent.item.contentKind = "unknown";
-                absent.item.metadataSettled = settled;
-                return absent;
-            });
-        ApiResponse absentDetail;
-        assert(runtime.tryHandleGet(detailPath, "actor:tv", "meta-absent",
-            "", absentDetail, "", "", {"backend-a"}));
-        assert(absentDetail.statusCode == 200);
-        assert(absentDetail.body.find("\"state\":\"absent\"") != std::string::npos);
-        assert(absentDetail.body.find(settled ? "\"settled\":true" : "\"settled\":false")
-            != std::string::npos);
-    }
-
     ApiResponse malformed;
     assert(runtime.tryHandleGet(
         "/api/v1/recordings/rec_bad?backendId=backend-a",
@@ -667,6 +642,31 @@ int main()
         "?backendId=backend-down", "actor:tv", "meta-down", "",
         unavailableDetail, "", "", {"backend-down"}));
     assert(unavailableDetail.statusCode == 503);
+
+    // An absent detail is still a successful Recording read. Preserve the
+    // explicit retryable/terminal distinction, without changing its state.
+    for (const bool settled : {false, true})
+    {
+        runtime.registerRecordingDetailLookup(
+            [settled](const PublicRecordingDetailRequest&) {
+                PublicRecordingDetailResult absent;
+                absent.status = PublicRecordingDetailStatus::ok;
+                absent.item.recording =
+                    recording("rec_00000000000000000000000000000001");
+                absent.item.metadataState = "absent";
+                absent.item.metadataSource = "none";
+                absent.item.contentKind = "unknown";
+                absent.item.metadataSettled = settled;
+                return absent;
+            });
+        ApiResponse absentDetail;
+        assert(runtime.tryHandleGet(detailPath, "actor:tv", "meta-absent",
+            "", absentDetail, "", "", {"backend-a"}));
+        assert(absentDetail.statusCode == 200);
+        assert(absentDetail.body.find("\"state\":\"absent\"") != std::string::npos);
+        assert(absentDetail.body.find(settled ? "\"settled\":true" : "\"settled\":false")
+            != std::string::npos);
+    }
 
     runtime.registerRecordingDetailLookup(
         [](const PublicRecordingDetailRequest&) {
