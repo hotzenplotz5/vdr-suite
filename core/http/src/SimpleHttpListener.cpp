@@ -425,16 +425,17 @@ bool hasCompleteBody(
     return request.body.size() >= expectedContentLength;
 }
 
-bool writeAll(int socketFd, const char* data, std::size_t size)
+bool writeAll(int socketFd, const char* data, std::size_t size,
+              const HttpListenerWakeup* wakeup = nullptr,
+              const std::function<void()>& onWake = {})
 {
     std::size_t offset = 0;
 
     while (offset < size) {
-        const ssize_t written = send(
-            socketFd,
-            data + offset,
-            size - offset,
-            noSignalSendFlags());
+        const ssize_t written = wakeup && onWake
+            ? wakeup->send(socketFd, data + offset, size - offset,
+                           noSignalSendFlags(), onWake)
+            : send(socketFd, data + offset, size - offset, noSignalSendFlags());
 
         if (written < 0 && errno == EINTR) continue;
         if (written <= 0) return false;
@@ -443,9 +444,11 @@ bool writeAll(int socketFd, const char* data, std::size_t size)
     return true;
 }
 
-bool writeAll(int socketFd, const std::string& data)
+bool writeAll(int socketFd, const std::string& data,
+              const HttpListenerWakeup* wakeup = nullptr,
+              const std::function<void()>& onWake = {})
 {
-    return writeAll(socketFd, data.data(), data.size());
+    return writeAll(socketFd, data.data(), data.size(), wakeup, onWake);
 }
 
 std::string imageQueueBusyResponse()
@@ -1095,6 +1098,10 @@ int SimpleHttpListener::runUntilStopped()
             }
         }
         configureClientSocketTimeouts(clientSocket, clientIoTimeout_);
+        const auto writeClientResponse = [&](const std::string& response) {
+            return writeAll(clientSocket, response, lifecycleWakeup_,
+                            [this] { runLifecycleTick(); });
+        };
 
         std::string rawResponse;
         bool imageResponse = false;
@@ -1121,7 +1128,7 @@ int SimpleHttpListener::runUntilStopped()
                     clientSocket, std::move(rawResponse),
                     std::move(deviceEvents))) continue;
             // No SSE headers were written: fail closed with an ordinary 503.
-            writeAll(clientSocket, streamQueueBusyResponse());
+            writeClientResponse(streamQueueBusyResponse());
             close(clientSocket);
             continue;
         }
@@ -1130,7 +1137,7 @@ int SimpleHttpListener::runUntilStopped()
             if (browserEventWriters.enqueue(
                     clientSocket, std::move(rawResponse),
                     std::move(browserEvents))) continue;
-            writeAll(clientSocket, streamQueueBusyResponse());
+            writeClientResponse(streamQueueBusyResponse());
             close(clientSocket);
             continue;
         }
@@ -1142,7 +1149,7 @@ int SimpleHttpListener::runUntilStopped()
                     std::move(streamBodyPath))) {
                 continue;
             }
-            writeAll(clientSocket, streamQueueBusyResponse());
+            writeClientResponse(streamQueueBusyResponse());
             close(clientSocket);
             continue;
         }
@@ -1154,12 +1161,12 @@ int SimpleHttpListener::runUntilStopped()
                     std::move(deferredImageResponse))) {
                 continue;
             }
-            writeAll(clientSocket, imageQueueBusyResponse());
+            writeClientResponse(imageQueueBusyResponse());
             close(clientSocket);
             continue;
         }
 
-        writeAll(clientSocket, rawResponse);
+        writeClientResponse(rawResponse);
         close(clientSocket);
     }
 

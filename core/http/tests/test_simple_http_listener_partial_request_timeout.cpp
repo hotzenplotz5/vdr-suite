@@ -51,6 +51,20 @@ private:
     mutable std::atomic<int> handledRequests_{0};
 };
 
+class LargeOrdinaryResponseServer : public IHttpServer {
+public:
+    static constexpr std::size_t PayloadBytes = 16U * 1024U * 1024U;
+
+    HttpServerResponse handleRequest(const HttpServerRequest&) const override
+    {
+        HttpServerResponse response;
+        response.statusCode = 200;
+        response.headers["Content-Type"] = "text/plain";
+        response.body.assign(PayloadBytes, 'x');
+        return response;
+    }
+};
+
 class StreamingResponseServer : public IHttpServer {
 public:
     explicit StreamingResponseServer(std::string streamPath)
@@ -491,6 +505,68 @@ void testSlowTickIsDiagnosedWithoutChangingHttpResponses()
         "HTTP_LISTENER_STALL phase=tick duration_ms=") != std::string::npos);
 }
 
+void testWorkerWakeDuringOrdinaryResponseBackpressure()
+{
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stopRequested(false);
+    LargeOrdinaryResponseServer server;
+    HttpListenerWakeup wakeup;
+    assert(wakeup.available());
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool pending = false;
+    bool published = false;
+
+    SimpleHttpListener listener(
+        "127.0.0.1", port, server,
+        [&] { return stopRequested.load(); },
+        [&] {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (pending) {
+                pending = false;
+                published = true;
+                condition.notify_one();
+            }
+        },
+        std::chrono::milliseconds(5000));
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread listenerThread([&] { assert(listener.runUntilStopped() == 0); });
+
+    const int client = connectWithRetry(port, 4096);
+    sendAll(client, "GET /large HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                    "Connection: close\r\n\r\n");
+    // The first response byte proves the handler completed. The large
+    // remaining body cannot fit in the deliberately small receive window.
+    timeval timeout{5, 0};
+    assert(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+    char first;
+    assert(recv(client, &first, 1, 0) == 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        pending = true;
+        wakeup.notify();
+    }
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(condition.wait_for(lock, std::chrono::milliseconds(2000),
+                                  [&] { return published; }));
+    }
+    std::string response(1, first);
+    response += receiveAll(client);
+    close(client);
+    stopRequested.store(true);
+    wakeup.notify();
+    listenerThread.join();
+
+    assert(response.find("HTTP/1.1 200 OK") == 0);
+    const auto headerEnd = response.find("\r\n\r\n");
+    assert(headerEnd != std::string::npos);
+    assert(response.size() - headerEnd - 4 == LargeOrdinaryResponseServer::PayloadBytes);
+    assert(std::all_of(response.begin() + headerEnd + 4, response.end(),
+                       [](char value) { return value == 'x'; }));
+}
+
 void testStreamingBackpressureSurvivesSocketSendTimeout()
 {
     constexpr std::size_t PayloadBytes = 16U * 1024U * 1024U;
@@ -701,6 +777,7 @@ int main()
     testWorkerWakeDuringPartialRequest(false);
     testWorkerWakeDuringPartialRequest(true);
     testSlowTickIsDiagnosedWithoutChangingHttpResponses();
+    testWorkerWakeDuringOrdinaryResponseBackpressure();
     testStreamingBackpressureSurvivesSocketSendTimeout();
     testDeferredArtworkDoesNotStarveOrdinaryRequests();
     return 0;

@@ -101,6 +101,51 @@ public:
         }
     }
 
+    // The response is already serialized and authorized. Service lifecycle
+    // notifications while waiting for socket capacity, not during API dispatch.
+    template <typename OnWake>
+    ssize_t send(int client, const void* buffer, std::size_t size, int flags,
+                 OnWake onWake) const
+    {
+        timeval timeout{};
+        socklen_t length = sizeof(timeout);
+        if (!available() || client < 0 || client >= FD_SETSIZE ||
+            ::getsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, &length) != 0)
+            return ::send(client, buffer, size, flags);
+
+        using Clock = std::chrono::steady_clock;
+        const bool bounded = timeout.tv_sec != 0 || timeout.tv_usec != 0;
+        const auto deadline = Clock::now() + std::chrono::seconds(timeout.tv_sec) +
+            std::chrono::microseconds(timeout.tv_usec);
+        for (;;) {
+            const auto written = ::send(client, buffer, size, flags | MSG_DONTWAIT);
+            if (written >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
+                return written;
+            fd_set reads, writes;
+            FD_ZERO(&reads);
+            FD_ZERO(&writes);
+            FD_SET(client, &writes);
+            const int maxFd = includeIn(reads, client);
+            timeval remaining{};
+            if (bounded) {
+                const auto now = Clock::now();
+                if (now >= deadline) return -1;
+                const auto micros = std::chrono::ceil<std::chrono::microseconds>(
+                    deadline - now).count();
+                remaining.tv_sec = micros / 1000000;
+                remaining.tv_usec = micros % 1000000;
+            }
+            const int ready = ::select(maxFd + 1, &reads, &writes, nullptr,
+                                       bounded ? &remaining : nullptr);
+            if (ready < 0) return -1;
+            if (ready == 0) {
+                errno = EAGAIN;
+                return -1;
+            }
+            if (consumeIfReady(reads)) onWake();
+        }
+    }
+
 private:
     int fd_;
 };
