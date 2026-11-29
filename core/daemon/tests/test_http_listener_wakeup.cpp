@@ -2,6 +2,7 @@
 #include "RecordingCacheRefreshQueue.h"
 #include "RecordingPresentationChangeQueue.h"
 
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <thread>
@@ -16,6 +17,37 @@ int waitForWake(const HttpListenerWakeup& wake, long microseconds)
     const int ready = ::select(maxFd + 1, &reads, nullptr, nullptr, &timeout);
     if (ready > 0) wake.consumeIfReady(reads);
     return ready;
+}
+
+void testAtomicPresentationHintWakeup()
+{
+    HttpListenerWakeup wake;
+    assert(wake.available());
+    std::atomic<bool> pending{false};
+
+    std::thread worker([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        wake.notifyPending(pending);
+        wake.notifyPending(pending);
+    });
+    assert(waitForWake(wake, 1000000) == 1);
+    worker.join();
+    assert(waitForWake(wake, 0) == 0);
+    assert(pending.exchange(false));
+
+    wake.notifyPending(pending);
+    assert(waitForWake(wake, 0) == 1);
+    assert(pending.exchange(false));
+    assert(waitForWake(wake, 0) == 0);
+
+    std::vector<std::thread> producers;
+    for (int i = 0; i < 8; ++i) {
+        producers.emplace_back([&] { wake.notifyPending(pending); });
+    }
+    for (auto& producer : producers) producer.join();
+    assert(waitForWake(wake, 0) == 1);
+    assert(pending.exchange(false));
+    assert(waitForWake(wake, 0) == 0);
 }
 
 void testPresentationWakeup()
@@ -56,6 +88,7 @@ void testPresentationWakeup()
 
 int main()
 {
+    testAtomicPresentationHintWakeup();
     testPresentationWakeup();
     HttpListenerWakeup wake;
     assert(wake.available());

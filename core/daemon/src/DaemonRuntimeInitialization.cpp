@@ -6668,7 +6668,8 @@ bool DaemonRuntime::initialize()
             backendRuntimeContext->hbbtvLocalControlTransport
                 ->startHbbtvPresentationEvents(
                     [this](const std::string&, std::uint64_t) {
-                        hbbtvPresentationChangedHint_.store(true);
+                        recordingCompletionWakeup_.notifyPending(
+                            hbbtvPresentationChangedHint_);
                     });
         }
     }

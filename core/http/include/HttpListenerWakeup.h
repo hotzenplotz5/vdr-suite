@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
@@ -33,6 +34,13 @@ public:
         const std::uint64_t one = 1;
         // EAGAIN means a wake-up is already pending. Never block the producer.
         while (::write(fd_, &one, sizeof(one)) < 0 && errno == EINTR) {}
+    }
+
+    // The canonical flag remains the work owner; wake only on its first
+    // pending transition. A new hint after the owner drains it wakes again.
+    void notifyPending(std::atomic<bool>& pending) const noexcept
+    {
+        if (!pending.exchange(true)) notify();
     }
 
     int includeIn(fd_set& readSet, int maxDescriptor) const noexcept
