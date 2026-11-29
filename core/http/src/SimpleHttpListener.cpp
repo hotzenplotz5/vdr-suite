@@ -1017,12 +1017,16 @@ int SimpleHttpListener::runUntilStopped()
         << port_
         << std::endl;
 
-    while (!shouldStop_()) {
+    const auto runTick = [this]() {
         if (onTick_) {
             const auto started = std::chrono::steady_clock::now();
             onTick_();
             reportSlowListenerPhase("tick", started);
         }
+    };
+
+    while (!shouldStop_()) {
+        runTick();
 
         fd_set readSet;
         FD_ZERO(&readSet);
@@ -1052,11 +1056,20 @@ int SimpleHttpListener::runUntilStopped()
             continue;
         }
         if (ready == 0) continue;
-        if (lifecycleWakeup_) lifecycleWakeup_->consumeIfReady(readSet);
+        const bool workerReady =
+            lifecycleWakeup_ && lifecycleWakeup_->consumeIfReady(readSet);
         // A worker-only wake-up returns directly to the existing lifecycle
         // tick; accept() is valid only for a ready listening socket.
         if (!FD_ISSET(listenSocket, &readSet) &&
             !(localSocket >= 0 && FD_ISSET(localSocket, &readSet))) continue;
+
+        // If both are ready, drain committed worker results before starting
+        // another potentially blocking request. Still accept one ready client
+        // in this iteration, even if another worker notification arrives.
+        if (workerReady) {
+            runTick();
+            if (shouldStop_()) break;
+        }
 
         const bool useLocal = localSocket >= 0 && FD_ISSET(localSocket,&readSet) &&
             (preferLocal || !FD_ISSET(listenSocket,&readSet));

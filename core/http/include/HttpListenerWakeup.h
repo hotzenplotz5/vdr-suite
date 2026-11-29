@@ -40,11 +40,15 @@ public:
         return fd_ > maxDescriptor ? fd_ : maxDescriptor;
     }
 
-    void consumeIfReady(const fd_set& readSet) const noexcept
+    bool consumeIfReady(const fd_set& readSet) const noexcept
     {
-        if (!available() || !FD_ISSET(fd_, &readSet)) return;
+        if (!available() || !FD_ISSET(fd_, &readSet)) return false;
         std::uint64_t pending = 0;
-        while (::read(fd_, &pending, sizeof(pending)) < 0 && errno == EINTR) {}
+        ssize_t result;
+        do {
+            result = ::read(fd_, &pending, sizeof(pending));
+        } while (result < 0 && errno == EINTR);
+        return result == sizeof(pending);
     }
 
 private:

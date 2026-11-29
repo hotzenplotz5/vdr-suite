@@ -1,4 +1,5 @@
 #include "SimpleHttpListener.h"
+#include "HttpListenerWakeup.h"
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -6,6 +7,8 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
@@ -324,6 +327,69 @@ void testPartialRequestTimeout()
     listenerThread.join();
 }
 
+void testWorkerWakePrecedesSimultaneouslyReadyClient()
+{
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stopRequested(false);
+    FixedResponseServer server;
+    HttpListenerWakeup wakeup;
+    assert(wakeup.available());
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool firstTickEntered = false;
+    bool releaseFirstTick = false;
+    bool pending = false;
+    bool publishedBeforeRequest = false;
+
+    SimpleHttpListener listener(
+        "127.0.0.1", port, server,
+        [&] { return stopRequested.load(); },
+        [&] {
+            std::unique_lock<std::mutex> lock(mutex);
+            if (!firstTickEntered) {
+                firstTickEntered = true;
+                condition.notify_one();
+                condition.wait(lock, [&] { return releaseFirstTick; });
+                return;
+            }
+            if (pending) {
+                publishedBeforeRequest = server.handledRequests() == 0;
+                pending = false;
+            }
+        });
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread listenerThread([&] { assert(listener.runUntilStopped() == 0); });
+
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(condition.wait_for(lock, std::chrono::seconds(5),
+                                  [&] { return firstTickEntered; }));
+    }
+    // Both descriptors are ready before the first select. The first tick
+    // cannot consume the pending publication because it is held above.
+    const int client = connectWithRetry(port);
+    sendAll(client,
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+        "Connection: close\r\n\r\n");
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        pending = true;
+        wakeup.notify();
+        releaseFirstTick = true;
+    }
+    condition.notify_one();
+    const std::string reply = receiveAll(client);
+    close(client);
+    stopRequested.store(true);
+    wakeup.notify();
+    listenerThread.join();
+
+    assert(reply.find("HTTP/1.1 200 OK") == 0);
+    assert(server.handledRequests() == 1);
+    assert(publishedBeforeRequest);
+    assert(!pending);
+}
+
 void testSlowTickIsDiagnosedWithoutChangingHttpResponses()
 {
     const int port = reserveAvailablePort();
@@ -571,6 +637,7 @@ int main()
     ::signal(SIGPIPE, SIG_IGN);
     testNativeOsdPeerTransport();
     testPartialRequestTimeout();
+    testWorkerWakePrecedesSimultaneouslyReadyClient();
     testSlowTickIsDiagnosedWithoutChangingHttpResponses();
     testStreamingBackpressureSurvivesSocketSendTimeout();
     testDeferredArtworkDoesNotStarveOrdinaryRequests();
