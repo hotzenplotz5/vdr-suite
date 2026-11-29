@@ -193,14 +193,9 @@
     });
   }
 
+  // Preserve the older browser method name without a private transport.
   function fetchClientGenreRecordings(options) {
-    const normalized = normalizeOptions(options);
-    return base.requestJson('/api/metadata/genres/recordings', withQuery(normalized, {
-      backend: normalized.backendId,
-      genre: normalized.genreId,
-      limit: normalized.limit,
-      offset: normalized.offset
-    }));
+    return fetchPublicGenreRecordings(options);
   }
 
   function fetchLegacyGenreEpg(normalized) {

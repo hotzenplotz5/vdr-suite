@@ -247,7 +247,7 @@
         "fetchClientGenreEpg",
         "fetchPublicGenreRecordings"
       ],
-      "note": "Recording overview/membership and EPG overview/result cards use Public v1. The public result includes the persisted sender, description and canonical portrait selection; the 48-card Web page and exact time window are preserved. Explicit older-daemon/independently authorized browser compatibility reads remain; the selected-recording identity bridge is separately classified."
+      "note": "Recording overview/membership and EPG overview/result cards use Public v1. The former private Recording membership method name delegates exclusively to the public membership owner; no browser private membership request remains. The public result includes the persisted sender, description and canonical portrait selection; the 48-card Web page and exact time window are preserved. Explicit older-daemon/independently authorized browser compatibility reads remain; the selected-recording identity bridge is separately classified."
     },
     {
       "domain": "live-remote-extension",

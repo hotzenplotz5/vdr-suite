@@ -10,6 +10,8 @@ Draft PR #563, bestehender Branch `work/api-v1-finalisierung-f2-f8`.
 - Die vollständige Aufruferinventur der 95 produktiven JS/HTML-Dateien unter `web/frontend` auf `be8ea45f` fand keinen Aufrufer von `fetchClientEpgSearch` außerhalb seiner Definition und seines Exports. Browser-Wrapper, Export und lebende Vertragsinventur bereinigt; Serverroute bleibt erhalten. Zwei produktive Cast-Suchaufrufer nutzen bereits den Public-v1-`match=person`-Pfad.
 - Globale Suche: produktiver Dialog nutzt 24 Treffer pro Domäne, Offset 0, ausgewähltes Backend und den bestehenden AbortController. Der Public-v1-Standardpfad ist vorhanden. Der alte Browser-Fallback bleibt noch erforderlich, da das bestehende Public-v1-GET beide Backend-Read-Grants verlangt und der historische Browser-Read anders autorisiert ist; zusätzlich unterscheiden sich alte Query-Grenzen/Zeitraumparameter. Weder neue Berechtigung/Sperre noch Aufweichung des bestehenden Device-Vertrags wird eigenmächtig eingeführt. Die Paritätslücke bleibt offen. Private Serien-Metadaten-Reads für native Alt-Karten sowie Settings-Artwork sind separat zu bewerten.
 
+- Der bisher private Genre-Mitgliedschafts-Wrapper delegiert jetzt ausschließlich an den vorhandenen Public-v1-Owner. Auch ein Aufruf über den alten Methodennamen sendet keinen privaten Request; Serverkompatibilität bleibt unverändert. Regression für den alten Namen und 403 ohne Zweitrequest ergänzt.
+
 Kein neuer Branch, kein Merge, keine Installation. Die Gesamtmigration ist offen.
 
 ## Browser-Migration – CI und PWA-Cache-Restabgleich (28.11.2026)

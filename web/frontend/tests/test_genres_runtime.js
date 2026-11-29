@@ -108,6 +108,11 @@ async function testPublicMembershipPage() {
   await assert.rejects(api.fetchPublicGenreRecordings({backendId:'default', genreId:'series'}),
     e => e === error);
   assert.strictEqual(requests.length, 3, '403 must not trigger a legacy fallback');
+  // The remaining compatibility method name is Public-v1 only as well.
+  await assert.rejects(api.fetchClientGenreRecordings({backendId:'default', genreId:'series'}),
+    e => e === error);
+  assert.strictEqual(requests.length, 4);
+  assert.strictEqual(requests[3].route, '/api/v1/genres/recordings');
   assert.strictEqual(typeof api.fetchClientRecordingForPublicId, 'undefined', 'retired native identity bridge must not be exported');
 }
 
