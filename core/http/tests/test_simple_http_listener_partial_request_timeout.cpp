@@ -390,6 +390,66 @@ void testWorkerWakePrecedesSimultaneouslyReadyClient()
     assert(!pending);
 }
 
+void testWorkerWakeDuringPartialRequest(bool partialBody)
+{
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stopRequested(false);
+    FixedResponseServer server;
+    HttpListenerWakeup wakeup;
+    assert(wakeup.available());
+    std::mutex mutex;
+    std::condition_variable condition;
+    bool pending = false;
+    bool published = false;
+
+    SimpleHttpListener listener(
+        "127.0.0.1", port, server,
+        [&] { return stopRequested.load(); },
+        [&] {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (pending) {
+                pending = false;
+                published = true;
+                condition.notify_one();
+            }
+        },
+        std::chrono::milliseconds(2500));
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread listenerThread([&] { assert(listener.runUntilStopped() == 0); });
+
+    const int client = connectWithRetry(port);
+    if (partialBody) {
+        sendAll(client,
+            "POST /health HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            "Content-Length: 2\r\nConnection: close\r\n\r\n{");
+    } else {
+        sendAll(client, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+    }
+    // Leave the accepted request incomplete, while the worker signals.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        pending = true;
+        wakeup.notify();
+    }
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(condition.wait_for(lock, std::chrono::milliseconds(1200),
+                                  [&] { return published; }));
+    }
+    assert(server.handledRequests() == 0);
+    // Publication must not consume, reject or dispatch the partial request.
+    sendAll(client, partialBody ? "}" : "Connection: close\r\n\r\n");
+    const auto reply = receiveAll(client);
+    close(client);
+    stopRequested.store(true);
+    wakeup.notify();
+    listenerThread.join();
+    assert(reply.find("HTTP/1.1 200 OK") == 0);
+    assert(reply.find("healthy") != std::string::npos);
+    assert(server.handledRequests() == 1);
+}
+
 void testSlowTickIsDiagnosedWithoutChangingHttpResponses()
 {
     const int port = reserveAvailablePort();
@@ -638,6 +698,8 @@ int main()
     testNativeOsdPeerTransport();
     testPartialRequestTimeout();
     testWorkerWakePrecedesSimultaneouslyReadyClient();
+    testWorkerWakeDuringPartialRequest(false);
+    testWorkerWakeDuringPartialRequest(true);
     testSlowTickIsDiagnosedWithoutChangingHttpResponses();
     testStreamingBackpressureSurvivesSocketSendTimeout();
     testDeferredArtworkDoesNotStarveOrdinaryRequests();

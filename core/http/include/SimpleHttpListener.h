@@ -58,6 +58,7 @@ private:
     uid_t localOsdUid_ = 0;
     int createLocalOsdSocket() const;
     int createListeningSocket() const;
+    void runLifecycleTick() const;
     bool prepareClientResponse(
         int clientSocket,
         bool localOsdPeer,

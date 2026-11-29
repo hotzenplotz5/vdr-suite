@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <sys/eventfd.h>
 #include <sys/select.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 // One coalescing, nonblocking wake-up owned by the daemon, not a work queue.
@@ -49,6 +51,54 @@ public:
             result = ::read(fd_, &pending, sizeof(pending));
         } while (result < 0 && errno == EINTR);
         return result == sizeof(pending);
+    }
+
+    // Only used before request dispatch, while the lifecycle owner waits for
+    // raw socket bytes. Preserve the actual socket's per-read timeout, including
+    // an unlimited timeout. No concurrent handler or new polling interval.
+    template <typename OnWake>
+    ssize_t receive(int client, void* buffer, std::size_t size, OnWake onWake) const
+    {
+        timeval timeout{};
+        socklen_t length = sizeof(timeout);
+        if (!available() || client < 0 || client >= FD_SETSIZE ||
+            ::getsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, &length) != 0)
+            return ::recv(client, buffer, size, 0);
+
+        using Clock = std::chrono::steady_clock;
+        const bool bounded = timeout.tv_sec != 0 || timeout.tv_usec != 0;
+        const auto deadline = Clock::now() + std::chrono::seconds(timeout.tv_sec) +
+            std::chrono::microseconds(timeout.tv_usec);
+        for (;;) {
+            fd_set reads;
+            FD_ZERO(&reads);
+            FD_SET(client, &reads);
+            const int maxFd = includeIn(reads, client);
+            timeval remaining{};
+            if (bounded && Clock::now() < deadline) {
+                const auto micros = std::chrono::ceil<std::chrono::microseconds>(
+                    deadline - Clock::now()).count();
+                if (micros > 0) {
+                    remaining.tv_sec = micros / 1000000;
+                    remaining.tv_usec = micros % 1000000;
+                }
+            }
+            const int ready = ::select(maxFd + 1, &reads, nullptr, nullptr,
+                                       bounded ? &remaining : nullptr);
+            if (ready < 0) return -1;
+            if (ready > 0) {
+                if (consumeIfReady(reads)) onWake();
+                // The client may also have become readable during the tick.
+                // Never enter another blocking recv after consuming a wake.
+                const auto received = ::recv(client, buffer, size, MSG_DONTWAIT);
+                if (received >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
+                    return received;
+            }
+            if (ready == 0 || (bounded && Clock::now() >= deadline)) {
+                errno = EAGAIN;
+                return -1;
+            }
+        }
     }
 
 private:

@@ -991,6 +991,15 @@ void SimpleHttpListener::configureLifecycleWakeup(const HttpListenerWakeup& wake
         std::cerr << "Lifecycle wake-up unavailable; retaining timed tick" << std::endl;
 }
 
+void SimpleHttpListener::runLifecycleTick() const
+{
+    if (onTick_) {
+        const auto started = std::chrono::steady_clock::now();
+        onTick_();
+        reportSlowListenerPhase("tick", started);
+    }
+}
+
 int SimpleHttpListener::runUntilStopped()
 {
     const int listenSocket = createListeningSocket();
@@ -1017,16 +1026,8 @@ int SimpleHttpListener::runUntilStopped()
         << port_
         << std::endl;
 
-    const auto runTick = [this]() {
-        if (onTick_) {
-            const auto started = std::chrono::steady_clock::now();
-            onTick_();
-            reportSlowListenerPhase("tick", started);
-        }
-    };
-
     while (!shouldStop_()) {
-        runTick();
+        runLifecycleTick();
 
         fd_set readSet;
         FD_ZERO(&readSet);
@@ -1067,7 +1068,7 @@ int SimpleHttpListener::runUntilStopped()
         // another potentially blocking request. Still accept one ready client
         // in this iteration, even if another worker notification arrives.
         if (workerReady) {
-            runTick();
+            runLifecycleTick();
             if (shouldStop_()) break;
         }
 
@@ -1259,13 +1260,15 @@ bool SimpleHttpListener::prepareClientResponse(
 {
     std::string rawRequest;
     char buffer[4096];
+    const auto receive = [&]() {
+        if (lifecycleWakeup_)
+            return lifecycleWakeup_->receive(clientSocket, buffer, sizeof(buffer),
+                [this] { runLifecycleTick(); });
+        return recv(clientSocket, buffer, sizeof(buffer), 0);
+    };
 
     while (!hasCompleteHeaders(rawRequest)) {
-        const ssize_t received = recv(
-            clientSocket,
-            buffer,
-            sizeof(buffer),
-            0);
+        const ssize_t received = receive();
         if (received <= 0) return false;
         rawRequest.append(buffer, static_cast<std::size_t>(received));
     }
@@ -1274,11 +1277,7 @@ bool SimpleHttpListener::prepareClientResponse(
     const std::size_t expectedContentLength = contentLength(request);
 
     while (!hasCompleteBody(request, expectedContentLength)) {
-        const ssize_t received = recv(
-            clientSocket,
-            buffer,
-            sizeof(buffer),
-            0);
+        const ssize_t received = receive();
         if (received <= 0) return false;
         rawRequest.append(buffer, static_cast<std::size_t>(received));
         request = parseRequest(rawRequest);
