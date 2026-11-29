@@ -87,6 +87,16 @@ Implementation order and acceptance: [PWA plan](../development/pwa-local-first-f
 
 ---
 
+## PERF-E2E — Event-driven end-to-end latency (active, 29.11.2026)
+
+**PERF-E2E.0/1 — first bounded Core slice:** recording cache completion now wakes the existing HTTP lifecycle owner via a nonblocking eventfd (commit `82bc9b8572f7c40782f42b318400c4ee2b149626`, [Core CI](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46299312144), [daemon build and regression](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46299312174)). All five workflows / fourteen jobs passed on that exact source; real VDR/browser latency acceptance remains open. No API, grants, database or Agent transport changes.
+
+**Next bounded Core slice — Recording presentation:** background metadata enrichment queues backend/native-Recording invalidations after commit; the same lifecycle thread used to consume them at the next timed tick. Reuse the existing eventfd when the presentation queue transitions from empty to nonempty, preserving broad-hint dominance and deduplication. The extended existing wake-up regression passed locally against the exact changed queue/test source (Linux C++17). Isolated A/B using the same candidate queue, notification off/on, ten samples per mode, one-second idle select, no HTTP requests; elapsed from producer request start to queue drain: median **501.102 / 0.072 ms**, nearest-rank p95 **951.422 / 0.308 ms**, max **951.422 / 0.308 ms**. Not full-daemon, SSE-delivery or browser measurements. CI and real integration for this successor slice still open at authoring.
+
+**Remaining:** measure actual listener/HTTP head-of-line stalls, worker-to-SSE and browser latency with production composition, assess other asynchronous invalidations and Backend-Agent command delivery against BAS, then SuiteBridge and frontend paths. Preserve scheduled tasks and the existing authorization and change-feed ownership. No additional polling, no shortened global timers, no speculative parallel handler, no production installation as part of this source work. API-v1 work remains separate.
+
+---
+
 ## Completed maintenance/refactoring workstream: BAS — Backend-Agent Simplification
 
 **Aktueller Abschluss (29.11.2026, nachträglicher Evidenzabgleich):** BAS.1–BAS.10 sind seit dem 23.11.2026 über [PR #564](https://github.com/hotzenplotz5/vdr-suite/pull/564) in `main` integriert (`79e9f5503a82c6ff7b7d359de941cee0e5809580`). [Final-head CI 45129579206](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45129579206), [Merge-CI 45131510847](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510847) und [Addon-CI 45131510678](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510678): **PASS**. Reale Agent-/Health-/Channel-/Media-Import-Abnahme am 23.11. für `da29777ab` belegt; OSD-Live-Frame-Readback und nicht ausgeführte Hardwaremutationen bleiben separat offen. [Experimental SuiteBridge package 45131510661](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510661): Noble-Installationsjob FAIL; keine vollständige Paketfreigabe abgeleitet. Die folgenden datierten Einträge sind historische Zwischenstände, keine laufenden BAS-Aufträge. Media-Tools-Restarbeiten und API v1 bleiben eigenständig; Phase 70 wird nicht gestartet. [Abschlussnachweis](../development/bas-backend-agent-simplification.md).

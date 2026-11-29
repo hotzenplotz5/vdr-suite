@@ -23,7 +23,8 @@ DaemonRuntime::DaemonRuntime()
       externalVdrChangeHint_(false),
       epgCacheWarmupStopRequested_(false),
       epgCacheDirtyHint_(false),
-      recordingCacheWarmupStopRequested_(false)
+      recordingCacheWarmupStopRequested_(false),
+      recordingPresentationChangeQueue_([this] { recordingCompletionWakeup_.notify(); })
 {
 }
 

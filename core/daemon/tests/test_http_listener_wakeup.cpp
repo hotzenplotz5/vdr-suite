@@ -1,5 +1,6 @@
 #include "HttpListenerWakeup.h"
 #include "RecordingCacheRefreshQueue.h"
+#include "RecordingPresentationChangeQueue.h"
 
 #include <cassert>
 #include <chrono>
@@ -16,10 +17,46 @@ int waitForWake(const HttpListenerWakeup& wake, long microseconds)
     if (ready > 0) wake.consumeIfReady(reads);
     return ready;
 }
+
+void testPresentationWakeup()
+{
+    HttpListenerWakeup wake;
+    assert(wake.available());
+    int notifications = 0;
+    RecordingPresentationChangeQueue queue([&] { ++notifications; wake.notify(); });
+    queue.request("");
+    assert(waitForWake(wake, 0) == 0);
+    std::thread worker([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        queue.request("A", "native-1");
+        queue.request("A", "native-2");
+        queue.request("A", "native-1");
+        queue.request("B", "native-3");
+        queue.request("B");
+        queue.request("B", "native-4");
+    });
+    const int ready = waitForWake(wake, 1000000);
+    worker.join();
+    assert(ready == 1);
+    assert(notifications == 1);
+    const auto changes = queue.takePendingChanges();
+    assert(changes.size() == 2);
+    assert(changes[0].backendId == "A");
+    assert((changes[0].recordingNativeIds == std::vector<std::string>{"native-1", "native-2"}));
+    assert(changes[1].backendId == "B");
+    assert(changes[1].recordingNativeIds.empty());
+    assert(waitForWake(wake, 0) == 0);
+    queue.request("A", "native-3");
+    assert(notifications == 2);
+    assert(waitForWake(wake, 0) == 1);
+    assert(queue.takePending() == std::set<std::string>{"A"});
+    assert(waitForWake(wake, 0) == 0);
+}
 }
 
 int main()
 {
+    testPresentationWakeup();
     HttpListenerWakeup wake;
     assert(wake.available());
     RecordingCacheRefreshQueue queue([&] { wake.notify(); });
