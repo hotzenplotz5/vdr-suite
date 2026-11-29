@@ -1,6 +1,6 @@
 # Phase 69.F — Client Contract Matrix and Stable Integration Boundary
 
-**2026-11-29 browser inventory reconciliation:** 76 classified operations (67 base, five Genre, four Live Remote). The exact-head audit of 95 production frontend JS/HTML files found no caller of the private EPGSearch browser wrapper; its implementation/export and corresponding historical live inventory requirements are removed. The unused opaque-to-private Genre detail wrapper has also been removed. Twelve unused private timer/SearchTimer wrappers removed and ten existing public Native/Manual Timer wrappers newly included in the inventory. Browser Timer and SearchTimer operations use scoped Public-v1 contracts; legacy server routes remain for compatibility. Final CI and hardware acceptance pending.
+**2026-11-29 browser inventory reconciliation:** 66 classified operations (57 base, five Genre, four Live Remote). Ten further caller-free private browser read wrappers (runtime/capabilities, default backend, EPG, metadata and recording cache status) were removed after a complete 95-file production inventory; server routes remain unchanged. The exact-head audit of 95 production frontend JS/HTML files found no caller of the private EPGSearch browser wrapper; its implementation/export and corresponding historical live inventory requirements are removed. The unused opaque-to-private Genre detail wrapper has also been removed. Twelve unused private timer/SearchTimer wrappers removed and ten existing public Native/Manual Timer wrappers newly included in the inventory. Browser Timer and SearchTimer operations use scoped Public-v1 contracts; legacy server routes remain for compatibility. Final CI and hardware acceptance pending.
 
 **2026-11-27 browser inventory reconciliation:** 80 classified operations (70 base, six Genre, four Live Remote). Home movie and newly-recorded reads use the existing `view=movies` and `view=new` Public-v1 contracts. Their explicit older-daemon compatibility branches are read-only and never retry on authorization/provider failure. The new-recordings view uses compact cached card metadata and event-driven page reconciliation, preserving the previous card DOM and public-ID cache provenance. Recordings2 folder navigation consumes the public mixed page with opaque breadcrumbs, retains the current selected-detail compatibility bridge and keeps its MOVE target editor as a separately private workflow.
 
@@ -95,7 +95,7 @@ same resource model.
 
 ### Capabilities
 
-`fetchClientCapabilities()` reads the VDR/backend capability report.
+The former `fetchClientCapabilities()` wrapper read the VDR/backend capability report; it had no remaining production caller and was removed.
 `GET /api/v1/capabilities` describes the public API contract and compatibility
 policy. Replacing one with the other would destroy semantics rather than migrate
 a route.
@@ -109,7 +109,7 @@ actor-filtered discovery. It intentionally exposes only `backendId`, `name`,
 The bundled browser still consumes the richer pre-v1 `/api/backends` shape,
 including selector/write/capability presentation data and separate default/
 snapshot helpers. Therefore `fetchClientBackends()`,
-`fetchClientDefaultBackend()` and `fetchClientBackendSnapshot()` are **not**
+and `fetchClientBackendSnapshot()` are **not**
 drop-in migrated merely because public Backend discovery now exists.
 
 Therefore the current browser can legitimately keep transition routes while

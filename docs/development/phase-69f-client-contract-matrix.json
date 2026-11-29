@@ -138,12 +138,8 @@
       "classification": "pre-v1-transition",
       "publicV1Relation": "non-equivalent",
       "exports": [
-        "fetchClientCapabilities",
         "fetchClientVdrOverview",
-        "fetchClientVdrStatus",
-        "fetchClientVdrHealth",
-        "fetchClientVdrSnapshotSummary",
-        "fetchClientVdrSnapshots"
+        "fetchClientVdrStatus"
       ],
       "note": "Public /api/v1/capabilities describes the public API contract; it is not the VDR/backend capability report."
     },
@@ -153,7 +149,6 @@
       "publicV1Relation": "partial-non-equivalent",
       "exports": [
         "fetchClientBackends",
-        "fetchClientDefaultBackend",
         "fetchClientBackendSnapshot"
       ],
       "note": "Public /api/v1/backends provides minimal actor-filtered discovery (backendId/name/enabled/online). The bundled browser still consumes richer pre-v1 selection/snapshot semantics, so its wrappers are not migrated by route substitution."
@@ -163,9 +158,6 @@
       "classification": "pre-v1-transition",
       "publicV1Relation": "missing-public-v1",
       "exports": [
-        "fetchClientEpgWindow",
-        "fetchClientEpgNowNext",
-        "fetchClientEpgTimeWindow",
         "fetchClientEpgChannelWindow"
       ],
       "note": "ProgramEvent/EPG public resource semantics are not yet stabilized."
@@ -197,7 +189,6 @@
       "classification": "pre-v1-transition",
       "publicV1Relation": "partial-non-equivalent",
       "exports": [
-        "fetchClientMetadata",
         "fetchClientPersons",
         "fetchClientRecordingPersons"
       ],
@@ -219,7 +210,6 @@
       "classification": "first-party-private",
       "publicV1Relation": "private-support",
       "exports": [
-        "fetchClientRecordingCacheStatus",
         "fetchClientRecordingFolder"
       ],
       "note": "Cache/folder helpers remain first-party support surfaces, not public compatibility promises. The unused opaque-to-private Browser detail helper has been removed."

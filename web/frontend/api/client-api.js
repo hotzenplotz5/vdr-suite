@@ -739,10 +739,6 @@
     return requestJson('/api/vdr/channels/move', jsonPostOptions(options));
   }
 
-  function fetchClientCapabilities(options) {
-    return requestJson('/api/vdr/capabilities', options);
-  }
-
   function fetchClientVdrOverview(options) {
     return requestJson('/api/vdr/overview', options);
   }
@@ -751,24 +747,8 @@
     return requestJson('/api/vdr/status', options);
   }
 
-  function fetchClientVdrHealth(options) {
-    return requestJson('/api/vdr/health', options);
-  }
-
-  function fetchClientVdrSnapshotSummary(options) {
-    return requestJson('/api/vdr/snapshot', options);
-  }
-
-  function fetchClientVdrSnapshots(options) {
-    return requestJson('/api/vdr/snapshots', options);
-  }
-
   function fetchClientBackends(options) {
     return requestJson('/api/backends', options);
-  }
-
-  function fetchClientDefaultBackend(options) {
-    return requestJson('/api/backends/default', options);
   }
 
   function fetchClientBackendSnapshot(backendId, options, onSnapshot) {
@@ -812,10 +792,6 @@
           recordingCountUnavailable: false
         });
       });
-  }
-
-  function fetchClientEpgWindow(options) {
-    return requestJson('/api/vdr/events/live', options);
   }
 
   function globalSearchArtworkUrl(backendId, recordingId, artworkId) {
@@ -936,20 +912,8 @@
     );
   }
 
-  function fetchClientEpgNowNext(options) {
-    return requestJson('/api/epg/now-next', options);
-  }
-
-  function fetchClientEpgTimeWindow(options) {
-    return requestJson('/api/epg/time-window', options);
-  }
-
   function fetchClientEpgChannelWindow(options) {
     return requestJson('/api/epg/channel-window', options);
-  }
-
-  function fetchClientMetadata(options) {
-    return requestJson('/api/metadata', options);
   }
 
   function fetchClientPersons(options) {
@@ -1105,10 +1069,6 @@
     }
     if (typeof input.onPage === 'function') input.onPage(payload);
     return {recordings: items, totalCount: page.totalCount, publicView: 'new'};
-  }
-
-  function fetchClientRecordingCacheStatus(options) {
-    return requestJson('/api/vdr/recordings/cache/status', backendQueryOptions(options));
   }
 
   function fetchClientRecordingFolder(options) {
@@ -1421,33 +1381,23 @@
     mutateClientHbbtvMedia: mutateClientHbbtvMedia,
     fetchClientHbbtvPresentation: fetchClientHbbtvPresentation,
     fetchClientChannelMoveAction: fetchClientChannelMoveAction,
-    fetchClientCapabilities: fetchClientCapabilities,
     fetchClientVdrOverview: fetchClientVdrOverview,
     fetchClientVdrStatus: fetchClientVdrStatus,
-    fetchClientVdrHealth: fetchClientVdrHealth,
-    fetchClientVdrSnapshotSummary: fetchClientVdrSnapshotSummary,
-    fetchClientVdrSnapshots: fetchClientVdrSnapshots,
     fetchClientBackends: fetchClientBackends,
-    fetchClientDefaultBackend: fetchClientDefaultBackend,
     fetchClientBackendSnapshot: fetchClientBackendSnapshot,
-    fetchClientEpgWindow: fetchClientEpgWindow,
     fetchClientGlobalSearch: fetchClientGlobalSearch,
     fetchClientEpgCacheStatus: fetchClientEpgCacheStatus,
     fetchClientEpgCacheNowNext: fetchClientEpgCacheNowNext,
     fetchClientEpgCacheNowNextArtwork: fetchClientEpgCacheNowNextArtwork,
     fetchClientEpgCacheWindow: fetchClientEpgCacheWindow,
     fetchClientEpgCacheRefresh: fetchClientEpgCacheRefresh,
-    fetchClientEpgNowNext: fetchClientEpgNowNext,
-    fetchClientEpgTimeWindow: fetchClientEpgTimeWindow,
     fetchClientEpgChannelWindow: fetchClientEpgChannelWindow,
-    fetchClientMetadata: fetchClientMetadata,
     fetchClientPersons: fetchClientPersons,
     fetchClientRecordingPersons: fetchClientRecordingPersons,
     fetchClientRecordingTrailer: fetchClientRecordingTrailer,
     fetchClientRecordings: fetchClientRecordings,
     fetchPublicHomeMovies: fetchPublicHomeMovies,
     fetchPublicHomeNew: fetchPublicHomeNew,
-    fetchClientRecordingCacheStatus: fetchClientRecordingCacheStatus,
     fetchClientRecordingFolder: fetchClientRecordingFolder,
     fetchPublicRecordingFolder: fetchPublicRecordingFolder,
     fetchPublicRecordingAction: fetchPublicRecordingAction,

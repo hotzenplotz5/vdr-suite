@@ -2195,23 +2195,14 @@ def check_client_api_contract():
         "fetchClientTimerConflicts",
         "fetchClientChannels",
         "fetchClientChannelMoveAction",
-        "fetchClientCapabilities",
         "fetchClientVdrOverview",
         "fetchClientVdrStatus",
-        "fetchClientVdrHealth",
-        "fetchClientVdrSnapshotSummary",
-        "fetchClientVdrSnapshots",
         "fetchClientBackends",
-        "fetchClientDefaultBackend",
         "fetchClientBackendSnapshot",
-        "fetchClientEpgWindow",
         "fetchClientEpgCacheStatus",
         "fetchClientEpgCacheWindow",
         "fetchClientEpgCacheRefresh",
-        "fetchClientEpgNowNext",
-        "fetchClientEpgTimeWindow",
         "fetchClientEpgChannelWindow",
-        "fetchClientMetadata",
         "fetchClientPersons",
         "fetchClientRecordingPersons",
         "fetchClientRecordingTrailer",
@@ -2268,17 +2259,10 @@ def check_client_api_contract():
         and "jsonPostOptions(options)" in client_api,
         "fetchClientChannelMoveAction() must own /api/vdr/channels/move access"
     )
-    require(
-        "requestJson(" + chr(39) + "/api/vdr/capabilities" + chr(39) in client_api,
-        "fetchClientCapabilities() must own /api/vdr/capabilities access"
-    )
 
     vdr_runtime_state_routes = {
         "fetchClientVdrOverview": ("/api/vdr/overview",),
         "fetchClientVdrStatus": ("/api/vdr/status",),
-        "fetchClientVdrHealth": ("/api/vdr/health",),
-        "fetchClientVdrSnapshotSummary": ("/api/vdr/snapshot",),
-        "fetchClientVdrSnapshots": ("/api/vdr/snapshots",),
     }
 
     for function_name, routes in vdr_runtime_state_routes.items():
@@ -2294,10 +2278,6 @@ def check_client_api_contract():
     require(
         "requestJson(" + chr(39) + "/api/backends" + chr(39) in client_api,
         "fetchClientBackends() must own /api/backends access"
-    )
-    require(
-        "requestJson(" + chr(39) + "/api/backends/default" + chr(39) in client_api,
-        "fetchClientDefaultBackend() must own /api/backends/default access"
     )
     # PWA.13.3 added an optional early snapshot callback without moving
     # HTTP ownership. Scope the route assertion to the actual wrapper.
@@ -2429,10 +2409,7 @@ def check_client_api_contract():
     )
 
     read_route_checks = {
-        "fetchClientEpgNowNext": ("/api/epg/now-next",),
-        "fetchClientEpgTimeWindow": ("/api/epg/time-window",),
         "fetchClientEpgChannelWindow": ("/api/epg/channel-window",),
-        "fetchClientMetadata": ("/api/metadata",),
         "fetchClientPersons": ("/api/vdr/persons",),
         "fetchClientRecordingPersons": (
             "/api/v1/search/recordings",
