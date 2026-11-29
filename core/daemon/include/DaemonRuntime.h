@@ -241,6 +241,8 @@ private:
         const RecordingArtworkWarmHints& artworkWarmHints);
     void publishCompletedRecordingRefreshes();
     void publishRecordingPresentationChanges();
+    std::string resolveContinueWatchingPreferredArtwork(
+        const VdrRecording& recording, const ManualRecordingMetadataAssignment& manual);
     void publishPendingHbbtvPresentationChanges();
     std::unique_ptr<BackendRuntimeContext> createBackendRuntimeContext(
         const BackendNode& backend);

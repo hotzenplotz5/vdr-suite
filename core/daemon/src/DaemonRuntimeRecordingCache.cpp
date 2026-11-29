@@ -1061,3 +1061,22 @@ void DaemonRuntime::publishRecordingPresentationChanges()
             snapshotChangeFeed_->entries().back());
     }
 }
+
+std::string DaemonRuntime::resolveContinueWatchingPreferredArtwork(
+    const VdrRecording& recording, const ManualRecordingMetadataAssignment& manual)
+{
+    // Same preferred-artwork identity as the public metadata
+    // and binary image owner, not a second artwork store.
+    const bool selected = manual.found && manual.relationshipLocked;
+    auto id = VdrRecordingFolderController::publicSearchPreferredArtworkId(
+        recording, selected ? manual.posterReference : std::string{},
+        0, 0, selected, manual.revision);
+    if (!id.empty() || selected || !vdrRecordingFolderController_)
+        return id;
+    const auto native = vdrRecordingFolderController_->findNativeMetadata(
+        recording.backendId, recording.backendNativeId);
+    for (const auto& image : VdrRecordingFolderController::publicMetadataArtwork(
+            recording, manual, native))
+        if (image.kind == "preferred") return image.artworkId;
+    return std::string{};
+}
