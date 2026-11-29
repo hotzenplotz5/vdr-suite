@@ -202,7 +202,7 @@ int DaemonRuntime::run()
 
             lastVdrPoll = now;
             pollVdrAndUpdateChangeFeed();
-        });
+        }, recordingCompletionWakeup_);
     } catch (...) {
         mediaShrinkRecoveryStopRequested_.store(true);
         if (mediaShrinkRecoveryThread_.joinable())

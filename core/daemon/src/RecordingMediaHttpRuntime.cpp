@@ -79,7 +79,8 @@ int runRecordingMediaHttpRuntime(
     const std::string& listenHost,
     int listenPort,
     std::function<bool()> shouldStop,
-    std::function<void()> onTick)
+    std::function<void()> onTick,
+    const HttpListenerWakeup& lifecycleWakeup)
 {
     MediaSessionRepository mediaSessionRepository(database);
     if (!mediaSessionRepository.ensureSchema()) {
@@ -871,6 +872,7 @@ int runRecordingMediaHttpRuntime(
         *httpServer,
         std::move(shouldStop),
         std::move(mediaRuntimeTick));
+    httpListener->configureLifecycleWakeup(lifecycleWakeup);
 
     std::cout << "MediaSession persistence and restart recovery initialized" << std::endl;
     std::cout << "Media Gateway runtime initialized" << std::endl;

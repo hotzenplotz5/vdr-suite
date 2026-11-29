@@ -1,4 +1,5 @@
 #include "SimpleHttpListener.h"
+#include "HttpListenerWakeup.h"
 
 #include "HttpServerRequest.h"
 #include "HttpServerResponse.h"
@@ -983,6 +984,13 @@ int SimpleHttpListener::createLocalOsdSocket() const
     return fd;
 }
 
+void SimpleHttpListener::configureLifecycleWakeup(const HttpListenerWakeup& wakeup)
+{
+    lifecycleWakeup_ = &wakeup;
+    if (!wakeup.available())
+        std::cerr << "Lifecycle wake-up unavailable; retaining timed tick" << std::endl;
+}
+
 int SimpleHttpListener::runUntilStopped()
 {
     const int listenSocket = createListeningSocket();
@@ -1020,13 +1028,16 @@ int SimpleHttpListener::runUntilStopped()
         FD_ZERO(&readSet);
         FD_SET(listenSocket, &readSet);
         if (localSocket >= 0) FD_SET(localSocket, &readSet);
+        int maxDescriptor = std::max(listenSocket, localSocket);
+        if (lifecycleWakeup_)
+            maxDescriptor = lifecycleWakeup_->includeIn(readSet, maxDescriptor);
 
         timeval timeout{};
         timeout.tv_sec = 1;
         timeout.tv_usec = 0;
 
         const int ready = select(
-            std::max(listenSocket,localSocket) + 1,
+            maxDescriptor + 1,
             &readSet,
             nullptr,
             nullptr,
@@ -1041,6 +1052,11 @@ int SimpleHttpListener::runUntilStopped()
             continue;
         }
         if (ready == 0) continue;
+        if (lifecycleWakeup_) lifecycleWakeup_->consumeIfReady(readSet);
+        // A worker-only wake-up returns directly to the existing lifecycle
+        // tick; accept() is valid only for a ready listening socket.
+        if (!FD_ISSET(listenSocket, &readSet) &&
+            !(localSocket >= 0 && FD_ISSET(localSocket, &readSet))) continue;
 
         const bool useLocal = localSocket >= 0 && FD_ISSET(localSocket,&readSet) &&
             (preferLocal || !FD_ISSET(listenSocket,&readSet));

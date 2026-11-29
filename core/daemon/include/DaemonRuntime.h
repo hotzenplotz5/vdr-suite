@@ -173,6 +173,7 @@
 #include "VdrService.h"
 #include "VdrSnapshotBuilder.h"
 #include "SimpleHttpListener.h"
+#include "HttpListenerWakeup.h"
 #include "MediaImportOperationFence.h"
 #include "MediaShrinkOperationFence.h"
 #include "BackendAgentMediaImportCatalog.h"
@@ -253,7 +254,9 @@ private:
     std::atomic<bool> epgCacheDirtyHint_;
     std::atomic<bool> recordingCacheWarmupStopRequested_;
     std::atomic<bool> mediaShrinkRecoveryStopRequested_{false};
-    RecordingCacheRefreshQueue recordingCacheRefreshQueue_;
+    HttpListenerWakeup recordingCompletionWakeup_;
+    RecordingCacheRefreshQueue recordingCacheRefreshQueue_{
+        [this] { recordingCompletionWakeup_.notify(); }};
     RecordingPresentationChangeQueue recordingPresentationChangeQueue_;
     std::thread epgCacheWarmupThread_;
     std::thread recordingCacheWarmupThread_;

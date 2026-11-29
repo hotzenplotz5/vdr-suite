@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Hints are coalesced per backend. Taking work never consumes hints arriving
@@ -14,6 +16,9 @@ class RecordingCacheRefreshQueue
 {
 public:
     using Clock = std::chrono::steady_clock;
+
+    explicit RecordingCacheRefreshQueue(std::function<void()> onCompleted = {})
+        : onCompleted_(std::move(onCompleted)) {}
 
     void request(const std::string& backendId, int attempts = 1)
     {
@@ -55,9 +60,14 @@ public:
 
     void completed(const std::string& backendId)
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        retries_.erase(backendId);
-        completed_.insert(backendId);
+        bool inserted;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            retries_.erase(backendId);
+            inserted = completed_.insert(backendId).second;
+        }
+        // Publish from the lifecycle owner, never from this worker callback.
+        if (inserted && onCompleted_) onCompleted_();
     }
 
     std::set<std::string> takeCompleted()
@@ -73,6 +83,7 @@ private:
         int delaySeconds = 0;
         Clock::time_point due;
     };
+    const std::function<void()> onCompleted_;
     std::mutex mutex_;
     std::map<std::string, Retry> retries_;
     std::map<std::string, int> pending_;
