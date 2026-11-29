@@ -62,4 +62,5 @@ test-phase66-recording-discovery-install-staging:
 	grep -F '/frontend/home-recording-discovery.js' /tmp/vdr-suite-phase66-recording-discovery-pkgroot/usr/share/vdr-suite/web/frontend/home-recording-discovery-bootstrap.js >/dev/null
 	grep -F '/api/vdr/recordings/query' web/frontend/api/client-api.js >/dev/null
 	grep -F '/api/vdr/recordings/folder' web/frontend/api/client-api.js >/dev/null
-	grep -F '/api/metadata/genres/recordings' web/frontend/api/genre-client-api.js >/dev/null
+	grep -F '/api/v1/genres/recordings' web/frontend/api/genre-client-api.js >/dev/null
+	! grep -F '/api/metadata/genres/recordings' web/frontend/api/genre-client-api.js >/dev/null
