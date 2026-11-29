@@ -46,11 +46,11 @@ require("function createClientOperationUpdateSource(operationId)" in remote_clie
 remote_operations.add("createClientOperationUpdateSource")
 
 require(len(base_operations) == 68, f"expected 68 base client operations, found {len(base_operations)}")
-require(len(genre_operations) == 6, f"expected 6 Genre client operations, found {len(genre_operations)}")
+require(len(genre_operations) == 5, f"expected 5 Genre client operations, found {len(genre_operations)}")
 require(len(remote_operations) == 4, f"expected 4 Live Remote operations, found {len(remote_operations)}")
 
 discovered_operations = base_operations | genre_operations | remote_operations
-require(len(discovered_operations) == 78, f"expected 78 classified browser Client API operations, found {len(discovered_operations)}")
+require(len(discovered_operations) == 77, f"expected 77 classified browser Client API operations, found {len(discovered_operations)}")
 
 classified = []
 groups = matrix.get("browserClientGroups", [])
@@ -141,6 +141,8 @@ for source_name, source in (
                     "Home recording view must be exact: " + view)
         source = source.replace(home_route, "'approved-home-recording-view'")
     if source_name == "genre":
+        require("fetchClientRecordingForPublicId" not in source,
+                "retired opaque-to-private browser detail bridge returned")
         # Reviewed recording facet/membership and EPG overview/card reads.
         for route in ("'/api/v1/genres/epg/events'", "'/api/v1/epg/artwork'", "'/api/v1/epg/preferred-artwork'"):
             require(source.count(route) == 1, "EPG Genre result/artwork route must be exact: " + route)
@@ -457,6 +459,6 @@ test_groups = read("mk/test-groups.mk")
 require("test-phase69f-client-contract-matrix" in test_groups, "fast CI must include client-contract matrix")
 
 print("Phase 69.F client-contract matrix guard passed.")
-print("Classified browser Client API operations: 78 exactly once (including native Timer reads/writers, recording actions, trailer, Genre membership and public folder/movies/new reads).")
+print("Classified browser Client API operations: 77 exactly once (including native Timer reads/writers, recording actions, trailer, Genre membership and public folder/movies/new reads).")
 print("Public-v1 method/resource contracts: 9 accepted, 2 scoped read-only candidates (Recording R2 and SearchTimer).")
 print("Nine accepted reference-client contracts retained; Recording R2 and SearchTimer post-69 candidates explicitly inventoried.")

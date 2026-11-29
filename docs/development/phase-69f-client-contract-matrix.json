@@ -221,10 +221,9 @@
       "publicV1Relation": "private-support",
       "exports": [
         "fetchClientRecordingCacheStatus",
-        "fetchClientRecordingFolder",
-        "fetchClientRecordingForPublicId"
+        "fetchClientRecordingFolder"
       ],
-      "note": "Cache/folder and opaque-to-private recording detail helpers remain first-party support surfaces, not public compatibility promises."
+      "note": "Cache/folder helpers remain first-party support surfaces, not public compatibility promises. The unused opaque-to-private Browser detail helper has been removed."
     },
     {
       "domain": "recording-public-candidates",

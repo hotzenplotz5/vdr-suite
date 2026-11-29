@@ -108,23 +108,7 @@ async function testPublicMembershipPage() {
   await assert.rejects(api.fetchPublicGenreRecordings({backendId:'default', genreId:'series'}),
     e => e === error);
   assert.strictEqual(requests.length, 3, '403 must not trigger a legacy fallback');
-  const native = {id:'native-list-id', backendId:'default', backendNativeId:'/video/exact.rec'};
-  const bridgeRequests = [];
-  const bridgeWindow = {VdrSuiteClientApi:{requestJson(route, options) {
-    bridgeRequests.push({route, options});
-    return Promise.resolve({publicRecordingId:id, recording:native, metadataDetail:{available:true}});
-  }}};
-  vm.runInNewContext(fs.readFileSync(path.join(frontendRoot, 'api', 'genre-client-api.js'), 'utf8'), {window:bridgeWindow, console});
-  const detail = await bridgeWindow.VdrSuiteClientApi.fetchClientRecordingForPublicId({backendId:'default', recordingId:id});
-  assert.strictEqual(bridgeRequests[0].route, '/api/vdr/recordings/folder');
-  assert.strictEqual(bridgeRequests[0].options.query.recordingId, id);
-  assert.strictEqual(detail.recording.backendNativeId, native.backendNativeId);
-  assert.strictEqual(detail.recording.id, native.id);
-  assert.strictEqual(detail.recording.publicRecordingId, id);
-  await assert.rejects(bridgeWindow.VdrSuiteClientApi.fetchClientRecordingForPublicId({
-    backendId:'other', recordingId:id
-  }), e => /Aufnahmeidentität/.test(e.message));
-  assert.strictEqual(bridgeRequests.length, 2);
+  assert.strictEqual(typeof api.fetchClientRecordingForPublicId, 'undefined', 'retired native identity bridge must not be exported');
 }
 
 
