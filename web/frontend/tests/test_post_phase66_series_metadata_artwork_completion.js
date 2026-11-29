@@ -126,7 +126,7 @@ function seriesRecording(backendId) {
   };
 }
 
-function createHarness(firstMetadata, embeddedRecordings) {
+function createHarness(firstMetadata, embeddedRecordings, expectedPublicId) {
   const host = new FakeElement('div');
   const timers = [];
   let timerId = 0;
@@ -189,10 +189,17 @@ function createHarness(firstMetadata, embeddedRecordings) {
         });
       }
 
-      assert.strictEqual(route, '/api/vdr/recordings/metadata');
-      assert.strictEqual(request.query.backend, backendId);
       metadataCalls += 1;
-      return Promise.resolve(metadataResponse);
+      if (expectedPublicId) {
+        assert.strictEqual(route, '/api/v1/recordings/' + expectedPublicId);
+        assert.strictEqual(request.query.backendId, backendId);
+        assert.strictEqual(request.query.backendNativeId, undefined);
+      } else {
+        assert.strictEqual(route, '/api/vdr/recordings/metadata');
+        assert.strictEqual(request.query.backend, backendId);
+      }
+      return metadataResponse instanceof Error
+        ? Promise.reject(metadataResponse) : Promise.resolve(metadataResponse);
     }
   };
 
@@ -255,6 +262,8 @@ function createHarness(firstMetadata, embeddedRecordings) {
   };
 
   vm.createContext(context);
+  if (expectedPublicId) vm.runInContext(fs.readFileSync(
+    path.join(__dirname, '..', 'platform', 'helpers.js'), 'utf8'), context);
   vm.runInContext(source, context, {
     filename: 'post-phase66-series-metadata-artwork-completion.js'
   });
@@ -363,10 +372,39 @@ async function proveInitialHomeDefersNativeMetadata() {
     null,
     'missing Rich Metadata artwork must not block the Recording-only Series rail'
   );
+  return harness;
 }
 
 (async function () {
-  await proveInitialHomeDefersNativeMetadata();
+  const baseline = await proveInitialHomeDefersNativeMetadata();
+  const publicId = 'rec_' + 'a'.repeat(32);
+  const publicArtwork = '/api/v1/recordings/' + publicId + '/artwork/' +
+    'b'.repeat(32) + '?backendId=default';
+  const legacyCard = Object.assign(seriesRecording('default'), {publicRecordingId: publicId});
+  const publicDetail = {
+    recordingId: publicId, backendId: 'default', title: 'Pilot',
+    metadata: {
+      state: 'available', settled: true, source: 'restfulapi-scraper-bridge',
+      contentKind: 'series-episode', seriesTitle: 'Testserie',
+      episodeTitle: 'Kanonischer Pilot', seasonNumber: 1, episodeNumber: 1,
+      preferredArtwork: {available: true, url: publicArtwork}
+    }
+  };
+  const canonical = createHarness(publicDetail, [legacyCard], publicId);
+  assert.strictEqual(await canonical.api.refreshForHome(), true);
+  await flush();
+  assert.strictEqual(canonical.metadataCalls(), 1);
+  assert.strictEqual(canonical.recordingCalls(), baseline.recordingCalls(), 'no identity inventory lookup');
+  const canonicalCard = findElement(canonical.host, element => Boolean(element.__vdrSuiteSeries));
+  assert(canonicalCard);
+  assert.strictEqual(canonicalCard.__vdrSuiteSeries.episodes[0].episodeTitle, 'Kanonischer Pilot');
+  assert.strictEqual(canonicalCard.__vdrSuiteSeries.nativeMetadataAvailable, true);
+  assert.strictEqual(seriesImage(canonical).src, publicArtwork + '&variant=home');
+  const denied = createHarness(Object.assign(new Error('forbidden'), {status: 403}), [legacyCard], publicId);
+  assert.strictEqual(await denied.api.refreshForHome(), true);
+  await flush();
+  assert.strictEqual(denied.metadataCalls(), 1, 'no native retry after Public-v1 rejection');
+  assert.strictEqual(denied.pendingRetryTimers().length, 0);
   const embedded = [1, 2, 2].map((season, index) => Object.assign(seriesRecording('default'), {
     recordingId: 'episode-' + index,
     backendNativeId: 'native-' + index,

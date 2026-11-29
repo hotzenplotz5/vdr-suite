@@ -70,17 +70,21 @@ assert(!source.includes('seriesCatalog'));
 assert(!source.includes('SERIES_MEMBER_LIMIT'));
 assert(!source.includes('SERIES_LIMIT'));
 
-// Persisted Native Recording Metadata enriches canonical members only, via backendNativeId,
-// a shared backend/generation-scoped request cache and the established concurrency ceiling.
+// Persisted metadata enriches canonical members through the existing scoped
+// queue. A projected Public-v1 ID uses the public detail; native-only old
+// cards still have the historical compatibility branch.
+assert(source.includes("client.requestJson('/api/v1/recordings/' + publicId"));
+assert(source.includes('readFreshRecordingMetadata(task.client, cache.backendId, task.nativeId, task.recording)'));
 assert(source.includes("client.requestJson('/api/vdr/recordings/metadata'"));
-assert(source.includes('backendNativeId: task.nativeId'));
+assert(source.includes('backendNativeId: nativeId'));
 assert(source.includes("cache: 'no-store'"));
 assert(source.includes("credentials: 'same-origin'"));
 assert(source.includes('const SERIES_METADATA_CONCURRENCY = 4'));
 assert(source.includes('const SERIES_METADATA_TOTAL_CONCURRENCY = SERIES_METADATA_CONCURRENCY'));
 assert(source.includes('cache.active < SERIES_METADATA_TOTAL_CONCURRENCY'));
 assert(source.includes('cache.inflight.has(nativeId)'));
-assert(source.includes('requestSeriesRecordingMetadata(client, backendId, nativeId, generation)'));
+assert(source.includes('requestSeriesRecordingMetadata(client, backendId, nativeId, generation,'));
+assert(source.includes('recording: recordingsByNativeId.get(nativeId)'));
 assert(source.includes('richProviderId !== 0'));
 assert(source.includes('rich.get(nativeId) || null'));
 assert(!source.includes('fetch("https://'));

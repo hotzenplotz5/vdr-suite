@@ -1912,7 +1912,9 @@
     const richProviderId = Number.isFinite(parsedProviderId) ? parsedProviderId : 0;
     const nativeMetadataAvailable = rich.available === true &&
       (richMediaType === 'episode' || richMediaType === 'series') &&
-      Boolean(richProvider && richProviderId !== 0);
+      Boolean(richProvider && (richProviderId !== 0 ||
+        ((richProvider === 'manual' || richProvider === 'tvscraper') &&
+          /^rec_[0-9a-f]{32}$/.test(text(rich.recordingId)))));
     let key = '';
     if (manualEpisode && folderPath) {
       key = 'folder:' + folderPath.toLowerCase();
@@ -4418,13 +4420,17 @@
   function waitForSeriesRepresentatives(client, recordings, backendId, generation) {
     const cache = seriesMetadataCache(generation, backendId);
     const representativeNativeIds = new Map();
+    const recordingsByNativeId = new Map();
     (recordings || []).forEach(function (recording) {
       const key = seriesMetadataPriorityKey(recording, backendId);
       if (!key) return;
       if (!representativeNativeIds.has(key)) representativeNativeIds.set(key, []);
       const nativeId = recordingBackendNativeId(recording);
       const nativeIds = representativeNativeIds.get(key);
-      if (nativeId && nativeIds.indexOf(nativeId) < 0) nativeIds.push(nativeId);
+      if (nativeId && nativeIds.indexOf(nativeId) < 0) {
+        nativeIds.push(nativeId);
+        recordingsByNativeId.set(nativeId, recording);
+      }
     });
 
     const pending = [];
@@ -4443,7 +4449,7 @@
           backendId,
           nativeIds[0],
           generation,
-          {priority: true, seriesKey: seriesKey}
+          {priority: true, seriesKey: seriesKey, recording: recordingsByNativeId.get(nativeIds[0])}
         );
         cache.representativePromises.set(seriesKey, promise);
       }
@@ -4461,7 +4467,7 @@
           backendId,
           fallbackNativeId,
           generation,
-          {priority: true, seriesKey: seriesKey}
+          {priority: true, seriesKey: seriesKey, recording: recordingsByNativeId.get(fallbackNativeId)}
         );
         pending.push(Promise.race([promise, fallback]));
         return;
@@ -4484,14 +4490,7 @@
         ? cache.priorityQueue.shift()
         : cache.queue.shift();
       cache.active += 1;
-      Promise.resolve(task.client.requestJson('/api/vdr/recordings/metadata', {
-        query: {
-          backend: cache.backendId,
-          backendNativeId: task.nativeId
-        },
-        cache: 'no-store',
-        credentials: 'same-origin'
-      })).then(function (value) {
+      readFreshRecordingMetadata(task.client, cache.backendId, task.nativeId, task.recording).then(function (value) {
         const active = current(cache.generation, cache.backendId) &&
           task.seriesRevision === seriesRefreshRevision;
         if (!active) { task.resolve(null); return; }
@@ -4577,6 +4576,7 @@
     const task = {
       client: client,
       nativeId: nativeId,
+      recording: config.recording,
       seriesKey: config.priority === true ? seriesKey : '',
       foreground: config.foreground === true,
       seriesRevision: seriesRefreshRevision,
@@ -4630,7 +4630,7 @@
         backendId,
         nativeId,
         generation,
-        {priority: true, seriesKey: seriesKey}
+        {priority: true, seriesKey: seriesKey, recording: recording}
       ).then(function (value) {
         if (typeof onResolved === 'function' && current(generation, backendId)) {
           onResolved(value, nativeId);
@@ -4660,7 +4660,7 @@
         backendId,
         nativeId,
         generation,
-        {priority: priority, seriesKey: priority ? seriesKey : ''}
+        {priority: priority, seriesKey: priority ? seriesKey : '', recording: recording}
       ).then(function (value) {
         if (typeof onResolved === 'function' && current(generation, backendId)) {
           onResolved(value, nativeId);
@@ -4762,14 +4762,14 @@
       return Promise.resolve(false);
     }
 
-    const recordingNativeIds = new Set();
+    const recordingsByNativeId = new Map();
     (recordings || []).forEach(function (recording) {
       if (recordingBackendId(recording, backendId) !== backendId) return;
       const nativeId = recordingBackendNativeId(recording);
-      if (nativeId) recordingNativeIds.add(nativeId);
+      if (nativeId) recordingsByNativeId.set(nativeId, recording);
     });
     const retryNativeIds = Array.from(cache.unsettledNativeIds).filter(function (nativeId) {
-      return recordingNativeIds.has(nativeId);
+      return recordingsByNativeId.has(nativeId);
     }).slice(0, SERIES_METADATA_RETRY_BATCH);
 
     if (!retryNativeIds.length) {
@@ -4781,7 +4781,8 @@
       cache.unsettledNativeIds.delete(nativeId);
       cache.failedNativeIds.delete(nativeId);
       cache.resolved.delete(nativeId);
-      return requestSeriesRecordingMetadata(client, backendId, nativeId, generation);
+      return requestSeriesRecordingMetadata(client, backendId, nativeId, generation,
+        {recording: recordingsByNativeId.get(nativeId)});
     });
 
     return Promise.allSettled(pending).then(function () {
@@ -5058,7 +5059,7 @@
         backendId,
         nativeId,
         generation,
-        requestOptions
+        Object.assign({}, requestOptions, {recording: recording})
       ).then(function (value) {
         if (current(generation, backendId) && value && value.available === true) {
           resolved.set(nativeId, value);
@@ -5554,14 +5555,14 @@
               // Fresh member: reuse the bounded existing metadata queue.
               return requestSeriesRecordingMetadata(
                 client, backendId, nativeId, generation,
-                {priority: true, seriesKey: seriesMetadataPriorityKey(recording, backendId)}
+                {priority: true, seriesKey: seriesMetadataPriorityKey(recording, backendId), recording: recording}
               );
             }
             // Known metadata mutation: bypass cached native presentation.
             const readChangedMetadata = typeof config.readChangedMetadata === 'function'
               ? config.readChangedMetadata
-              : function (id) { return readFreshRecordingMetadata(client, backendId, id); };
-            return readChangedMetadata(nativeId).then(function (metadata) {
+              : function (id, item) { return readFreshRecordingMetadata(client, backendId, id, item); };
+            return readChangedMetadata(nativeId, recording).then(function (metadata) {
               if (!seriesCurrent() || !metadata || metadata.available !== true) return false;
               const cache = seriesMetadataCache(generation, backendId);
               cache.resolved.set(nativeId, metadata);
@@ -5874,9 +5875,9 @@
       // Share only this SSE batch's fresh read promises. A later event gets a
       // new batch, never a cached result from an earlier metadata correction.
       const reads = new Map();
-      function readChangedMetadata(nativeId) {
+      function readChangedMetadata(nativeId, recording) {
         if (!reads.has(nativeId)) {
-          reads.set(nativeId, readFreshRecordingMetadata(client, backendId, nativeId));
+          reads.set(nativeId, readFreshRecordingMetadata(client, backendId, nativeId, recording));
         }
         return reads.get(nativeId);
       }
@@ -5904,8 +5905,32 @@
     return directChildWithClass(section, 'media-home-discovery-rail');
   }
 
-  function readFreshRecordingMetadata(client, backendId, nativeId) {
+  function readFreshRecordingMetadata(client, backendId, nativeId, recording) {
     if (!client || typeof client.requestJson !== 'function') return Promise.resolve(null);
+    // Reuse the canonical ID already projected by the Recording query/folder
+    // owner. Never scan the inventory per metadata task or retry a denied
+    // Public-v1 detail through the native compatibility transport.
+    const publicId = recording && recordingBackendId(recording) === backendId &&
+      recordingBackendNativeId(recording) === nativeId &&
+      [recording.publicRecordingId, recording.recordingId, recording.id].map(text).find(function (id) {
+        return /^rec_[0-9a-f]{32}$/.test(id);
+      });
+    if (publicId) {
+      return Promise.resolve().then(function () {
+        return client.requestJson('/api/v1/recordings/' + publicId, {
+          query: {backendId: backendId}, cache: 'no-store', credentials: 'same-origin'
+        });
+      }).then(function (detail) {
+        const helpers = global.VdrSuiteFrontendHelpers;
+        if (!detail || detail.recordingId !== publicId || detail.backendId !== backendId ||
+            !helpers || typeof helpers.publicRecordingMetadataView !== 'function')
+          throw new Error('Ungültige öffentliche Aufnahme-Metadaten.');
+        return helpers.publicRecordingMetadataView(detail);
+      });
+    }
+    // Native-only historical cards still need the existing compatibility
+    // transport until their identity has been reconciled. No new fallback
+    // is introduced for a failed Public-v1 request.
     return Promise.resolve().then(function () {
       return client.requestJson('/api/vdr/recordings/metadata', {
         query: {backend: backendId, backendNativeId: nativeId},
@@ -5929,8 +5954,8 @@
     const revision = (recordingTileRevisions.get(revisionKey) || 0) + 1;
     recordingTileRevisions.set(revisionKey, revision);
     const read = typeof readChangedMetadata === 'function'
-      ? readChangedMetadata(nativeId)
-      : readFreshRecordingMetadata(client, backendId, nativeId);
+      ? readChangedMetadata(nativeId, card.__vdrSuiteRecording)
+      : readFreshRecordingMetadata(client, backendId, nativeId, card.__vdrSuiteRecording);
     return read.then(function (rich) {
       if (!current(expectedGeneration, backendId) ||
           recordingTileRevisions.get(revisionKey) !== revision ||

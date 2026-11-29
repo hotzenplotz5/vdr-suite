@@ -111,7 +111,7 @@
       provider: manual ? 'manual' : (data.source === 'restfulapi-scraper-bridge' ? 'tvscraper' : 'recording-cache'),
       mediaType: data.contentKind === 'series-episode' ? 'episode' : data.contentKind,
       title: data.providerTitle || data.seriesTitle || data.epgTitle || detail.title,
-      originalTitle: data.originalTitle, episodeName: data.episodeTitle,
+      originalTitle: data.originalTitle, seriesTitle: data.seriesTitle, episodeName: data.episodeTitle,
       overview: data.overview || detail.description || data.epgDescription,
       tagline: data.tagline, releaseDate: data.releaseDate, firstAired: data.firstAired,
       seasonNumber: data.seasonNumber, episodeNumber: data.episodeNumber,
