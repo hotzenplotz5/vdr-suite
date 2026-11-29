@@ -369,32 +369,40 @@ for token in required_backend_tokens:
 
 for token in (
     'fetchClientRecordingFolder',
-    'fetchClientRecordingActionValidation',
-    'fetchClientRecordingActionExecution',
+    'fetchPublicRecordingAction',
     'requestJson: requestJson',
 ):
     if token not in client_api:
         raise SystemExit(f'missing Web Client API recording contract: {token}')
 
 recording_action_start = client_api.index(
-    'function fetchClientRecordingActionValidation(options)'
+    'function fetchPublicRecordingAction(options)'
 )
 recording_action_end = client_api.index(
     'function fetchClientSearchTimerPreviewCacheRefresh(options)',
     recording_action_start,
 )
 recording_action_client = client_api[recording_action_start:recording_action_end]
-if 'requestJsonWithFallback' in recording_action_client:
-    raise SystemExit(
-        'Recording action mutations must not use speculative route fallback'
-    )
-for canonical_path in (
-    "'/api/vdr/recordings/actions/validate'",
-    "'/api/vdr/recordings/actions/execute'",
+for forbidden in (
+    'requestJsonWithFallback',
+    '/api/vdr/recordings/actions/',
+    'fetchClientRecordingActionValidation',
+    'fetchClientRecordingActionExecution',
 ):
-    if canonical_path not in recording_action_client:
+    if forbidden in recording_action_client or (
+        forbidden.startswith('fetchClientRecordingAction') and forbidden in client_api
+    ):
+        raise SystemExit(f'Recording action client must not restore private fallback: {forbidden}')
+for canonical_token in (
+    "'/api/v1/recordings/actions/'",
+    "(input.execute === true ? 'execute' : 'validate')",
+    'queryMutationOptions(jsonPostOptions(input))',
+    'if (!response.ok) throw createClientError(path, response.status, data)',
+    "response.headers.get('ETag')",
+):
+    if canonical_token not in recording_action_client:
         raise SystemExit(
-            f'missing canonical Recording action client route: {canonical_path}'
+            f'missing canonical Recording action client contract: {canonical_token}'
         )
 
 for token in ('findByBackendNativeId(', 'recordingMetadataRepository'):
