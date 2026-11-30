@@ -14,6 +14,8 @@ const fallbackSource = fs.readFileSync(
   'utf8'
 );
 
+const lifecycleSource = fs.readFileSync(path.join(__dirname, '..', 'api', 'playback-owner-lifecycle.js'), 'utf8');
+
 const observers = [];
 
 function descendants(root) {
@@ -158,11 +160,21 @@ function flush() {
 
 const requests = [];
 let createSequence = 0;
+let indexReady = false;
+const indexSources = [], timers = [];
 const document = {createElement: element};
 const window = {
   document, MutationObserver, console, Object, Number, String, Math, Promise, Error, Array,
   VdrSuiteBrowserSession: {csrfHeaders() { return {'X-CSRF-Token': 'csrf-test'}; }},
   VdrSuiteClientApi: {
+    createClientLiveUpdateSource() {
+      const source = {closed: false, handlers: {},
+        addEventListener(name, fn) { this.handlers[name] = fn; },
+        close() { this.closed = true; },
+        emit() { this.handlers.update({data: JSON.stringify({backendId: 'default', changedDomains: ['recordingIndex']})}); }};
+      indexSources.push(source);
+      return source;
+    },
     requestJson(requestPath, options) {
       const body = JSON.parse(options.body);
       requests.push({path: requestPath, body});
@@ -172,9 +184,9 @@ const window = {
           state: 'ready',
           playback: {
             positionSeconds: 0,
-            durationSeconds: 7134,
+            durationSeconds: indexReady ? 7134 : null,
             seek: {supported: false, preparing: false},
-            resume: {supported: true, preparing: false}
+            resume: {supported: indexReady, preparing: !indexReady}
           }
         }});
       }
@@ -187,14 +199,14 @@ const window = {
         mediaPath: '/api/media/sessions/hls-session-' + createSequence + '/hls/master.m3u8',
         playback: {
           positionSeconds: start,
-          durationSeconds: 7134,
+          durationSeconds: indexReady ? 7134 : null,
           seek: {supported: false, preparing: false},
-          resume: {supported: true, preparing: false}
+          resume: {supported: indexReady, preparing: !indexReady}
         }
       }});
     }
   },
-  setTimeout() { return 1; },
+  setTimeout(callback, delay) { timers.push({callback, delay}); return timers.length; },
   clearTimeout() {}
 };
 window.window = window;
@@ -209,6 +221,7 @@ Object.defineProperty(window, 'VdrSuiteRecordings2Playback', {
 const context = vm.createContext({
   window, document, MutationObserver, console, Object, Number, String, Math, Promise, Error, Array
 });
+vm.runInContext(lifecycleSource, context, {filename: 'playback-owner-lifecycle.js'});
 vm.runInContext(restartSeekSource, context, {filename: 'recording-fallback-restart-seek.js'});
 vm.runInContext(fallbackSource, context, {filename: 'recording-fallback-controls.js'});
 
@@ -286,6 +299,14 @@ window.VdrSuiteRecordings2Playback = {
     'decorated HLS prewarm must not begin playback before the user presses Play'
   );
   await flush();
+  assert.strictEqual(playback.canResume(), false);
+  assert.strictEqual(timeline.disabled, true);
+  assert.strictEqual(indexSources.length, 1);
+  assert.strictEqual(timers.length, 0, 'waiting for index creates no capability timers');
+  indexReady = true;
+  indexSources[0].emit();
+  await flush();
+  assert.strictEqual(indexSources[0].closed, true);
   assert.strictEqual(playback.canResume(), true);
   assert.strictEqual(playback.duration(), 7134);
   assert.strictEqual(timeline.disabled, false, 'indexed HLS restart-seek must enable the timeline');
