@@ -78,7 +78,7 @@ async function testLegacyEpgConsumer() {
   const listeners = {};
   const document = {hidden: false, getElementById: () => status,
     addEventListener(type, callback) { listeners[type] = callback; }};
-  const genreHints = [];
+  const genreHints = [], epgHints = [];
   window.VdrSuiteGenres = {invalidateLive(backend, domains) { genreHints.push([backend, [...domains]]); }};
   window.VdrSuiteHomeLiveHero = {
     refresh() { calls.push('channels'); },
@@ -86,7 +86,8 @@ async function testLegacyEpgConsumer() {
   };
   const ctx = vm.createContext({window, document, Promise, Set,
     selectedModule: 'overview', frontendSelectedBackendId: () => backend,
-    loadTimers: () => calls.push('timers'), loadRecordings: () => calls.push('recordings')});
+    loadTimers: () => calls.push('timers'), loadRecordings: () => calls.push('recordings'),
+    refreshEpgTimelineFromLive: domains => epgHints.push([...domains])});
   const before = physical.length;
   vm.runInContext(epgSection, ctx);
   assert.strictEqual(physical.length, before, 'no unauthorized connection');
@@ -111,6 +112,8 @@ async function testLegacyEpgConsumer() {
   assert.strictEqual(genreHints.length, 2);
   assert.strictEqual(genreHints[1][0], 'default');
   assert(genreHints[1][1].includes('events'));
+  assert.strictEqual(epgHints.length, 2);
+  assert(epgHints[1].includes('events'));
   source.emit('error'); source.emit('open');
   await Promise.resolve();
   assert.deepStrictEqual(calls, [], 'normal reconnect with no changes');

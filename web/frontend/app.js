@@ -287,6 +287,9 @@ let epgWarmCacheLastStartedAt = 0;
 let epgWarmCacheLastBackendId = '';
 let epgWarmCacheStatus = 'EPG-Cache wird vom Daemon im Hintergrund vorbereitet.';
 let epgLoadedBackendId = '';
+let epgTimelineRead = null;
+let epgTimelinePendingDomains = new Set();
+let epgTimelinePreserveSidebar = false;
 let epgTimeAxisMode = 'horizontal';
 let epgTimeWindowPageOffset = 0;
 let epgProgramView = 'horizontal';
@@ -1914,6 +1917,7 @@ function renderMobileEpgInlineDetail(event, channel, sourceElement) {
     selectedEpgDetail = null;
     clearMobileEpgInlineDetails(sourceElement);
     renderEpgSideDetail();
+    resumeEpgTimelineLive();
   });
 
   inline.appendChild(back);
@@ -2593,6 +2597,13 @@ function renderEpgSidebar(channelData, eventData) {
 }
 
 function renderEpgWorkbench(list, channelData, eventData) {
+  if (epgTimelinePreserveSidebar) {
+    const main = detailDataElement.querySelector('.epg-workbench-main');
+    if (main) {
+      main.replaceChildren(list);
+      return;
+    }
+  }
   const workbench = document.createElement('section');
   workbench.className = 'epg-workbench';
 
@@ -2791,7 +2802,7 @@ function renderEpgTimeView(channelData, eventData) {
     bounds
   );
 
-  detailDataElement.replaceChildren();
+  if (!epgTimelinePreserveSidebar) detailDataElement.replaceChildren();
 
   const list = document.createElement('section');
   list.className = 'list epg-timeline-module';
@@ -3380,14 +3391,14 @@ function fetchCachedOrLiveEpgWindow(channelData) {
 
   return Promise.all([fetchVisibleCachedEpgWindow(channelData), statusRequest])
     .then(([data, status]) => {
-      const events = listEventsFromEpgResponse(data);
       data.__cacheStatus = status;
-
-      epgWarmCacheStatus = describeEpgCacheStatus(status, events.length);
-      updateEpgWarmCacheStatusText();
-
       return data;
     });
+}
+
+function applyEpgWindowStatus(data) {
+  epgWarmCacheStatus = describeEpgCacheStatus(data.__cacheStatus, listEventsFromEpgResponse(data).length);
+  updateEpgWarmCacheStatusText();
 }
 
 function epgChannelPageOffset(channelCount, requestedOffset, limit) {
@@ -3406,52 +3417,100 @@ function visibleEpgChannelsFromData(channelData) {
 }
 
 function loadEpgTimeline() {
-  renderEpgTimelineLoading();
+  epgTimelinePendingDomains.clear();
+  return readEpgTimeline(false, true);
+}
 
-  const clientApi = frontendPlatformClientApi();
-
-  if (!clientApi || typeof clientApi.fetchClientChannels !== 'function') {
-    currentChannels = null;
-    currentEvents = null;
-    if (typeof epgLoadedBackendId !== 'undefined') {
-      epgLoadedBackendId = '';
-    }
-    renderModuleError(
-      'EPG Zeitleiste konnte nicht geladen werden',
-      new Error('Client API wrapper is not available')
-    );
+function refreshEpgTimelineFromLive(domains) {
+  if (!domains.has('events') && !domains.has('channels')) return;
+  if (selectedModule !== 'epg') {
+    // The next entry must not reuse a cache invalidated while another view
+    // owns the mount.
+    epgLoadedBackendId = '';
     return;
   }
+  if (domains.has('channels')) epgTimelinePendingDomains.add('channels');
+  epgTimelinePendingDomains.add('events');
+  resumeEpgTimelineLive();
+}
 
-  const channelsRequest = clientApi.fetchClientChannels({
-    cache: 'no-store'
-  });
+function resumeEpgTimelineLive() {
+  if (!epgTimelinePendingDomains.size || epgTimelineRead ||
+      !browserSessionFrontendActive || selectedModule !== 'epg' || document.hidden ||
+      detailDataElement.querySelector('[data-epg-inline-detail="true"]')) return;
+  const reloadChannels = epgTimelinePendingDomains.has('channels');
+  epgTimelinePendingDomains.clear();
+  return readEpgTimeline(true, reloadChannels);
+}
 
-  channelsRequest
-    .then(channelData => fetchCachedOrLiveEpgWindow(channelData)
-      .then(eventData => [channelData, eventData]))
-    .then(([channelData, eventData]) => {
-      currentChannels = channelData;
-      currentEvents = eventData;
-      if (typeof epgLoadedBackendId !== 'undefined') {
-        epgLoadedBackendId = selectedEpgBackendId();
-      }
-
-      if (epgTimelineMode === 'timeline') {
-        renderEpgTimelineModePlaceholder();
-        return;
-      }
-
-      renderEpgTimeView(channelData, eventData);
-    })
-    .catch(error => {
+function readEpgTimeline(background, reloadChannels) {
+  const backend = selectedEpgBackendId();
+  const retained = background && epgLoadedBackendId === backend && currentChannels &&
+    currentEvents && detailDataElement.querySelector('.epg-workbench-main');
+  const request = {};
+  epgTimelineRead = request;
+  const current = () => epgTimelineRead === request && browserSessionFrontendActive &&
+    selectedModule === 'epg' && selectedEpgBackendId() === backend;
+  const deferred = () => background && (document.hidden ||
+    detailDataElement.querySelector('[data-epg-inline-detail="true"]'));
+  const retainHint = () => {
+    if (reloadChannels) epgTimelinePendingDomains.add('channels');
+    epgTimelinePendingDomains.add('events');
+  };
+  if (!retained) renderEpgTimelineLoading();
+  const clientApi = frontendPlatformClientApi();
+  const readChannels = reloadChannels || epgLoadedBackendId !== backend || !currentChannels;
+  return Promise.resolve().then(() => {
+    if (!current()) return null;
+    if (!readChannels) return currentChannels;
+    if (!clientApi || typeof clientApi.fetchClientChannels !== 'function')
+      throw new Error('Client API wrapper is not available');
+    return clientApi.fetchClientChannels({query:{backend}, cache: 'no-store'});
+  }).then(channelData => {
+    if (!channelData || !current()) return null;
+    if (deferred()) { retainHint(); return null; }
+    return fetchCachedOrLiveEpgWindow(channelData)
+      .then(eventData => [channelData,eventData]);
+  }).then(result => {
+    if (!result || !current()) return;
+    if (deferred()) { retainHint(); return; }
+    const [channelData,eventData] = result;
+    const changed = !retained ||
+      JSON.stringify(listFromResponse(currentChannels,'channels')) !== JSON.stringify(listFromResponse(channelData,'channels')) ||
+      JSON.stringify(listEventsFromEpgResponse(currentEvents)) !== JSON.stringify(listEventsFromEpgResponse(eventData));
+    currentChannels = channelData;
+    currentEvents = eventData;
+    epgLoadedBackendId = backend;
+    applyEpgWindowStatus(eventData);
+    if (!changed) return;
+    if (epgTimelineMode === 'timeline') {
+      renderEpgTimelineModePlaceholder();
+      return;
+    }
+    epgTimelinePreserveSidebar = Boolean(retained);
+    try { renderEpgTimeView(channelData,eventData); }
+    finally { epgTimelinePreserveSidebar = false; }
+  }).catch(error => {
+    if (!current()) return;
+    if (retained) {
+      epgWarmCacheStatus = 'EPG-Aktualisierung fehlgeschlagen · zuletzt geladener Stand: ' + error.message;
+      updateEpgWarmCacheStatusText();
+    } else {
       currentChannels = null;
       currentEvents = null;
-      if (typeof epgLoadedBackendId !== 'undefined') {
-        epgLoadedBackendId = '';
-      }
+      epgLoadedBackendId = '';
       renderModuleError('EPG Zeitleiste konnte nicht geladen werden', error);
-    });
+    }
+  }).finally(() => {
+    if (epgTimelineRead !== request) return;
+    epgTimelineRead = null;
+    if (currentBackendEpgView(backend)) resumeEpgTimelineLive();
+  });
+}
+
+function currentBackendEpgView(backend) {
+  return browserSessionFrontendActive && selectedModule === 'epg' &&
+    selectedEpgBackendId() === backend;
 }
 
 function renderEpgTimelinePlaceholder(data) {
@@ -3546,9 +3605,10 @@ function loadChannels() {
         .then(eventData => {
           currentEvents = eventData;
 
-          if (selectedModule !== 'channels') {
+          if (selectedModule !== 'channels' || selectedEpgBackendId() !== backendId) {
             return;
           }
+          applyEpgWindowStatus(eventData);
 
           const enrichedChannelData = Array.isArray(channelData)
             ? { channels: channelData }
@@ -4900,6 +4960,10 @@ let browserSessionFrontendActive = false;
 let browserSessionFrontendBound = false;
 
 function renderAuthenticationRequiredFrontend() {
+  epgTimelineRead = null;
+  epgTimelinePendingDomains.clear();
+  epgLoadedBackendId = '';
+  selectedEpgDetail = null;
   epgTimerDetailSyncInFlight = null;
   epgTimerDetailSyncPending = false;
   epgLiveTimerCache = [];

@@ -205,6 +205,7 @@ function cachedEpgRefreshVisibleModuleForChanges(domains) {
   const genres = window.VdrSuiteGenres;
   if (genres && typeof genres.invalidateLive === 'function')
     genres.invalidateLive(frontendSelectedBackendId(), domains);
+  if (typeof refreshEpgTimelineFromLive === 'function') refreshEpgTimelineFromLive(domains);
   // EPG detail cards can also be mounted from Home and Genres.
   if (domains.has('timers') && typeof syncEpgTimerDetailStatesSoon === 'function')
     syncEpgTimerDetailStatesSoon();
@@ -315,6 +316,7 @@ if (cachedEpgSession && typeof cachedEpgSession.subscribe === 'function') {
 }
 document.addEventListener('visibilitychange', function () {
   cachedEpgScheduleChangeRefresh();
+  if (!document.hidden && typeof resumeEpgTimelineLive === 'function') resumeEpgTimelineLive();
   if (!document.hidden && cachedEpgChangeSource &&
       typeof syncEpgTimerDetailStatesSoon === 'function') syncEpgTimerDetailStatesSoon();
 });

@@ -121,6 +121,10 @@ var selectedBackend = {backendId: 'default'};
 var currentSnapshot = {recordingCount: 1};
 var currentChannels = {channels: [1]};
 var currentEvents = {events: [1]};
+var epgTimelineRead = {};
+var epgTimelinePendingDomains = new Set(['events']);
+var epgLoadedBackendId = 'default';
+var selectedEpgDetail = {};
 var currentTimers = {timers: [1]};
 var currentTimersBackendId = 'default';
 var timerLoadSequence = 0;
@@ -168,6 +172,10 @@ async function flush() {
   assert.strictEqual(context.epgTimerDetailSyncInFlight, null);
   assert.strictEqual(context.epgTimerDetailSyncPending, false);
   assert.strictEqual(context.epgLiveTimerCache.length, 0);
+  assert.strictEqual(context.epgTimelineRead, null);
+  assert.strictEqual(context.epgTimelinePendingDomains.size, 0);
+  assert.strictEqual(context.epgLoadedBackendId, '');
+  assert.strictEqual(context.selectedEpgDetail, null);
 
   sessionListener({authenticated: true, expiresAt: '2099-01-01T00:00:00Z', reason: ''});
   await flush();

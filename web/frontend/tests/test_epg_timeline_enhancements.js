@@ -502,3 +502,61 @@ Promise.resolve().then(() => {
   assert.strictEqual(channelBrand.children[1].textContent,'Das Erste HD');
   console.log('test_epg_timeline_enhancements passed');
 }).catch(error => { console.error(error); process.exitCode = 1; });
+
+
+// Actual timeline read owner: no duplicate channel read for EPG-only hints,
+// no repaint of stale requests and no loss of work during a mounted detail.
+async function testTimelineLiveOwner() {
+  const channels = [], windows = [], renders = [];
+  let backend = 'default', inline = false, mounted = false, loading = 0;
+  const ctx = vm.createContext({Promise, Set, JSON,
+    browserSessionFrontendActive:true, selectedModule:'epg', epgTimelineMode:'time',
+    epgWarmCacheStatus:'', document:{hidden:false}, selectedEpgBackendId:()=>backend,
+    detailDataElement:{querySelector(selector) {
+      return selector.includes('inline-detail') ? (inline ? {} : null) : (mounted ? {} : null);
+    }},
+    frontendPlatformClientApi:()=>({fetchClientChannels(options) {
+      assert.strictEqual(options.query.backend,backend);
+      return new Promise(resolve=>channels.push(resolve));
+    }}),
+    fetchCachedOrLiveEpgWindow: data=>new Promise(resolve=>windows.push({data,resolve})),
+    listFromResponse:(data,key)=>data[key], listEventsFromEpgResponse:data=>data.events,
+    renderEpgTimelineLoading(){loading++;mounted=false;},
+    applyEpgWindowStatus(){}, updateEpgWarmCacheStatusText(){},
+    renderEpgTimelineModePlaceholder(){throw new Error('unexpected placeholder');},
+    renderEpgTimeView(c,e){renders.push(e);mounted=true;},
+    renderModuleError(title,error){throw error;}
+  });
+  vm.runInContext("let currentChannels=null,currentEvents=null,epgLoadedBackendId='',epgTimelineRead=null,epgTimelinePendingDomains=new Set(),epgTimelinePreserveSidebar=false;"+
+    functionSlice('loadEpgTimeline','renderEpgTimelinePlaceholder'),ctx);
+  const run=code=>vm.runInContext(code,ctx);
+  const flush=async()=>{for(let i=0;i<16;i++) await Promise.resolve();};
+  run('loadEpgTimeline()'); await flush();
+  assert.strictEqual(channels.length,1); channels[0]({channels:[{id:'a'}]}); await flush();
+  windows[0].resolve({events:[{id:'one'}]}); await flush();
+  assert.strictEqual(renders.length,1);
+  run("refreshEpgTimelineFromLive(new Set(['events']))"); await flush();
+  assert.strictEqual(channels.length,1); assert.strictEqual(windows.length,2);
+  run("refreshEpgTimelineFromLive(new Set(['events']))");
+  run("refreshEpgTimelineFromLive(new Set(['events']))"); await flush();
+  assert.strictEqual(windows.length,2);
+  windows[1].resolve({events:[{id:'one'}]}); await flush();
+  assert.strictEqual(renders.length,1); assert.strictEqual(windows.length,3);
+  inline=true; windows[2].resolve({events:[{id:'two'}]}); await flush();
+  assert.strictEqual(renders.length,1); assert.strictEqual(windows.length,3);
+  inline=false; run('resumeEpgTimelineLive()'); await flush();
+  windows[3].resolve({events:[{id:'two'}]}); await flush();
+  assert.strictEqual(renders.length,2); assert.strictEqual(loading,1);
+  run("refreshEpgTimelineFromLive(new Set(['channels']))"); await flush();
+  assert.strictEqual(channels.length,2);
+  backend='other'; run('loadEpgTimeline()'); await flush();
+  channels[1]({channels:[{id:'stale'}]}); await flush();
+  assert.strictEqual(windows.length,4,'stale catalog cannot start window request');
+  channels[2]({channels:[{id:'b'}]}); await flush();
+  windows[4].resolve({events:[{id:'new'}]}); await flush();
+  assert.strictEqual(renders.length,3);
+  ctx.selectedModule='overview'; run("refreshEpgTimelineFromLive(new Set(['events']))");
+  assert.strictEqual(run('epgLoadedBackendId'),'');
+}
+
+testTimelineLiveOwner().then(()=>console.log('EPG timeline SSE read owner passed')).catch(error=>{console.error(error);process.exitCode=1;});
