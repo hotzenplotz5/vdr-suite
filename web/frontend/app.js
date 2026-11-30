@@ -3697,7 +3697,7 @@ function loadTimerList(background) {
     if (!current()) return;
     if (retained) notice(error);
     else {
-      if (selectedModule !== 'timers' || selectedEpgBackendId() !== timerBackendId) return;
+      if (selectedModule !== 'timers' || selectedEpgBackendId() !== backend) return;
       currentTimers = null;
       currentTimersBackendId = '';
       renderModuleError('Timer konnten nicht geladen werden', error);
