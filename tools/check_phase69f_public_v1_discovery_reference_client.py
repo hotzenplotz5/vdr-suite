@@ -146,6 +146,13 @@ for view in ("movies", "new", "folders"):
     require(browser_client.count("query: {backendId, view: '" + view + "', limit, offset") == 1,
             "reviewed Home recording view missing or duplicated: " + view)
 browser_client = browser_client.replace(home_route, "'reviewed-home-recording-view'")
+# Reviewed native Channel Move uses the existing permission and exact scope.
+channel_move = "'/api/v1/channels/actions/move'"
+require(browser_client.count(channel_move) == 1 and
+        "return requestJson(" + channel_move in browser_client and
+        "query: {backendId: payload.backendId}, body, method: 'POST'" in browser_client,
+        "reviewed Channel Move transport drifted")
+browser_client = browser_client.replace(channel_move, "'reviewed-channel-move'")
 require("/api/v1" not in browser_client,
         "non-equivalent bundled browser was silently migrated to public-v1")
 
