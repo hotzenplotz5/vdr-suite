@@ -375,6 +375,10 @@ public:
     {
         ApiResponse response;
 
+        if (isBrowserEventStreamTarget(requestTarget))
+            return handleBrowserEventStream(requestTarget, actorRef, lastEventId,
+                requestRef, correlationRef, "GET");
+
         if (isBrowserBackendSelectorTarget(requestTarget))
             return handleBrowserBackendSelector(requestTarget, actorRef,
                 requestRef, correlationRef, "GET");
@@ -522,6 +526,8 @@ public:
         const std::string& backendId)
     {
         ApiResponse response;
+        if (isBrowserEventStreamTarget(target))
+            return handleBrowserEventStream(target, "", "", requestId, correlationId, "DELETE");
         if (isBrowserBackendSelectorTarget(target))
             return handleBrowserBackendSelector(target, "", requestId, correlationId, "DELETE");
         if (PublicApiRuntime::instance().tryHandleDelete(
@@ -539,6 +545,10 @@ public:
         const std::string& correlationRef = "")
     {
         ApiResponse response;
+
+        if (isBrowserEventStreamTarget(requestTarget))
+            return handleBrowserEventStream(requestTarget, "", "",
+                requestRef, correlationRef, method);
 
         if (isBrowserBackendSelectorTarget(requestTarget))
             return handleBrowserBackendSelector(requestTarget, "",
@@ -578,6 +588,10 @@ public:
         const std::string& pairingToken = "")
     {
         ApiResponse response;
+
+        if (isBrowserEventStreamTarget(requestTarget))
+            return handleBrowserEventStream(requestTarget, "", "",
+                requestRef, correlationRef, "POST");
 
         if (isBrowserBackendSelectorTarget(requestTarget))
             return handleBrowserBackendSelector(requestTarget, "",
@@ -760,6 +774,11 @@ public:
     }
 
 private:
+    static bool isBrowserEventStreamTarget(const std::string& requestTarget);
+    ApiResponse handleBrowserEventStream(
+        const std::string& requestTarget, const std::string& actorRef,
+        const std::string& lastEventId, const std::string& requestId,
+        const std::string& correlationId, const std::string& method);
     static bool isBrowserBackendSelectorTarget(const std::string& requestTarget);
     ApiResponse handleBrowserBackendSelector(
         const std::string& requestTarget, const std::string& actorRef,

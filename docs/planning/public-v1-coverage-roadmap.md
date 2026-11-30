@@ -1,5 +1,18 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – SSE (30.11.2026)
+
+Quellkandidat: `GET /api/v1/browser/events` versioniert den vorhandenen
+Browser-EventSource mit demselben LiveTransportController, Replay, Last-Event-ID,
+Subscriber und Writer. Alle Browser-Module teilen weiterhin eine Verbindung.
+Device-Eventvertrag `GET /api/v1/events` bleibt getrennt und unverändert.
+Die Browser-Authentifizierung bleibt wie bei den Legacy-Reads; Device-
+Credentials dürfen weder den neuen Browser-Stream noch die versionierte
+Browser-Selector-Projektion öffnen (Paritätskorrektur).
+Kein Polling, keine neue Eventquelle, kein neuer Grant und kein zusätzlicher
+Provider-Read. HTTP-Replay-/Device-Authentifizierungs- und Browser-
+Lifecycle-Regressionen angepasst; vollständige CI und Real-VDR-Abnahme offen.
+
 ## Browser-Migration – ungenutzte Status-/Overview-Wrapper (30.11.2026)
 
 Exact-head-Inventur aller 95 produktiven JS-/HTML-Dateien auf
@@ -155,10 +168,8 @@ Regressionen ergänzt; finaler CI-/Hardware-Nachweis offen.
 
 - Backend-Selector und Snapshot sind als Quellkandidaten umgesetzt; exakte
   CI-/Real-VDR-Parität bleibt nachzuweisen. Generische Discovery bleibt getrennt.
-- `GET /api/v1/events` ist laut OpenAPI und Device-Live-Events-Vertrag
-  derzeit Device-only. Browser-SSE weiter benutzen, bis bestehender
-  Browser-Session-/Grant-Kontext und Ereignisparität nachgewiesen sind;
-  kein Polling und keine zweite Eventquelle hinzufügen.
+- Device-SSE bleibt Device-only. Browser-SSE ist separat versionierter
+  Quellkandidat; CI und reale Transportparität bleiben nachzuweisen.
 - Private Serien-Metadaten-/Artwork-Kompatibilität, native ID-Adapter und
   Legacy-Fallbacks sind nicht vollständig entfernt. Produktive Aufrufer
   einschließlich Live-TV, EPG, Kanalbearbeitung, HbbTV, Teletext und Addons

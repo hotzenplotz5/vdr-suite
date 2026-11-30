@@ -2558,7 +2558,8 @@ HttpServerResponse TestHttpServer::handleRequest(
     // have both authorized the request. Replay is queued on subscription,
     // then the writer streams future events from that same feed.
     if (request.method == "GET" &&
-        pathWithoutQuery(request.path) == "/api/vdr/live" &&
+        (pathWithoutQuery(request.path) == "/api/vdr/live" ||
+         pathWithoutQuery(request.path) == "/api/v1/browser/events") &&
         response.statusCode == 200 &&
         apiResponse.contentType == "text/event-stream") {
         response.browserEventSubscription = apiRouter_.subscribeBrowserLive(

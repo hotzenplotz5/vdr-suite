@@ -830,12 +830,16 @@ int main()
     const auto rejectedLive = server.handleRequest(unauthenticatedLive);
     assert(rejectedLive.statusCode != 200);
     assert(!rejectedLive.browserEventSubscription);
+    unauthenticatedLive.path = "/api/v1/browser/events";
+    const auto rejectedVersionedLive = server.handleRequest(unauthenticatedLive);
+    assert(rejectedVersionedLive.statusCode == 401);
+    assert(!rejectedVersionedLive.browserEventSubscription);
 
     liveTransport.publish(LiveUpdateEvent(1, 1, {"recordings"}, "default"));
     liveTransport.publish(LiveUpdateEvent(2, 2, {"timers"}, "secondary"));
     HttpServerRequest authenticatedLive;
     authenticatedLive.method = "GET";
-    authenticatedLive.path = "/api/vdr/live";
+    authenticatedLive.path = "/api/v1/browser/events";
     authorize(authenticatedLive);
     authenticatedLive.headers["last-event-id"] =
         liveTransport.daemonEpoch() + ":1";
@@ -852,6 +856,20 @@ int main()
            std::string::npos);
     assert(browserFrame.find("id: " + liveTransport.daemonEpoch() + ":2\n") !=
            std::string::npos);
+    auto legacyLive = authenticatedLive;
+    legacyLive.path = "/api/vdr/live";
+    const auto legacyReplay = server.handleRequest(legacyLive);
+    assert(legacyReplay.statusCode == 200 && legacyReplay.browserEventSubscription);
+    std::string legacyFrame;
+    assert(legacyReplay.browserEventSubscription->next(
+        legacyFrame, std::chrono::milliseconds(10)));
+    assert(legacyFrame == browserFrame);
+    legacyReplay.browserEventSubscription->close();
+    auto invalidMethod = authenticatedLive;
+    invalidMethod.method = "POST";
+    const auto rejectedMethod = server.handleRequest(invalidMethod);
+    assert(rejectedMethod.statusCode == 405);
+    assert(!rejectedMethod.browserEventSubscription);
     liveTransport.publish(LiveUpdateEvent(3, 3, {"continueWatching"}, "default"));
     assert(replay.browserEventSubscription->next(
         browserFrame, std::chrono::milliseconds(10)));

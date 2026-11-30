@@ -193,6 +193,12 @@ for source_name, source in (
                 "recording Genre membership route must be exact")
         source = source.replace(membership_route, "'approved-recording-genre-membership'")
     if source_name == "live-remote":
+        browser_events = "'/api/v1/browser/events'"
+        require(source.count(browser_events) == 1 and
+                "new global.EventSource(" + browser_events + ", {withCredentials: true})" in source and
+                "'/api/vdr/live'" not in source,
+                "versioned first-party SSE must retain one physical EventSource")
+        source = source.replace(browser_events, "'approved-browser-events'")
         # MT.EVENT: explicitly reviewed actor-owned, read-only Operation SSE.
         # Does not add a general browser public-v1 client migration.
         route = "'/api/v1/operations/' + encodeURIComponent(operationId) + '/events'"

@@ -202,7 +202,7 @@
     },
     {
       "id": "first-party-support",
-      "prefixes": [],
+      "prefixes": ["/api/v1/browser/events"],
       "browserGroups": [
         "epg-cache",
         "recording-support",

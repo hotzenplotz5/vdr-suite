@@ -42,7 +42,7 @@ assert(!source.includes('/api/vdr/remote/actions'));
 assert(!source.includes('/api/vdr/live/overlay'));
 assert(clientSource.includes("'/api/vdr/remote/actions'"));
 assert(clientSource.includes("'/api/vdr/live/overlay'"));
-assert(clientSource.includes("'/api/vdr/live'"));
+assert(clientSource.includes("'/api/v1/browser/events'"));
 assert(clientSource.includes('if (!sessionApi.isAuthenticated())'));
 assert(deferredSource.includes("String(payload.error.code || '') !== 'role_read_only'"));
 assert(deferredSource.includes('Dieses Konto hat für dieses Backend nur Lesezugriff.'));

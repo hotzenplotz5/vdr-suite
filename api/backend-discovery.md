@@ -44,6 +44,8 @@ There is no collection ETag. Success responses use `Cache-Control: no-store`. Di
 projection, registry order and configured access/capability flags without
 additional provider reads. Flags are not actor mutation grants. Generic
 grant-scoped discovery remains unchanged; the legacy selector is retained.
+Device credentials are not accepted by this first-party selector, matching
+the original legacy authentication boundary.
 
 ## Authentication and authorization
 
