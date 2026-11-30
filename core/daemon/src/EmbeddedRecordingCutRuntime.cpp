@@ -143,9 +143,12 @@ std::string EmbeddedRecordingCutRuntime::operationState(
                     record.editedRecordingKey,
                     native))
             {
-                record.state = "verified";
-                if (!repository_.update(record))
-                    return "journal_unavailable";
+                if (record.state != "verified")
+                {
+                    record.state = "verified";
+                    if (!repository_.update(record))
+                        return "journal_unavailable";
+                }
                 terminalState = "verified";
                 continue;
             }
@@ -513,11 +516,13 @@ RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
                 editedRecordingKey,
                 native))
         {
-            state = "verified";
-
-            if (!persist())
-                return failure(
-                    "recording_cut_journal_unavailable");
+            if (state != "verified")
+            {
+                state = "verified";
+                if (!persist())
+                    return failure(
+                        "recording_cut_journal_unavailable");
+            }
         }
         else if (state == "verified" &&
                  daemonRecordingCutVerifiedResultWasRemoved(

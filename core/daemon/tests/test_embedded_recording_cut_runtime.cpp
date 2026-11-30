@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <iostream>
 #include <map>
+#include <sqlite3.h>
 
 using namespace vdrsuite::agent;
 
@@ -236,6 +237,16 @@ int main()
     assert(result.replayed);
     assert(result.verified);
     assert(result.editedRecordingKey == editedKey);
+    assert(transport.calls == 1);
+
+    // A confirmed and unchanged cut is a read, not a journal mutation.
+    // Both the canonical state route and exact operation replay must retain
+    // native readback without rewriting the same persisted terminal state.
+    const int verifiedChanges = sqlite3_total_changes(database.handle());
+    assert(runtime.operationState(sourceKey) == "verified");
+    assert(runtime.dispatch(cut).verified);
+    assert(runtime.deleteBlockReason(sourceKey).empty());
+    assert(sqlite3_total_changes(database.handle()) == verifiedChanges);
     assert(transport.calls == 1);
 
     // Deleting the already verified derived Recording later must not resurrect
