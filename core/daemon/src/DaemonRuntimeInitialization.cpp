@@ -5999,6 +5999,9 @@ bool DaemonRuntime::initialize()
                 request.backendIds.size() > 16U ||
                 request.limit == 0U ||
                 request.limit > 100U ||
+                (request.fullCatalog &&
+                 (request.backendIds.size() != 1U || !request.nativeChannelOrder ||
+                  !request.afterBackendId.empty() || !request.relativeToChannelId.empty())) ||
                 (request.afterBackendId.empty() !=
                  request.afterChannelId.empty()) ||
                 request.afterChannelNumber < 0 ||
@@ -6149,6 +6152,14 @@ bool DaemonRuntime::initialize()
                         return lhs.backendId < rhs.backendId;
                     return lhs.channelId < rhs.channelId;
                 });
+
+            if (request.fullCatalog)
+            {
+                // The existing snapshot projection is already complete and
+                // sorted; no second traversal, cursor or provider request.
+                result.status = PublicChannelCollectionStatus::ok;
+                return result;
+            }
 
             std::vector<PublicChannelCollectionItem> eligible;
             eligible.reserve(result.channels.size());

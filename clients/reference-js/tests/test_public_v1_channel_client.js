@@ -80,6 +80,9 @@ async function run() {
   assert.strictEqual(requests[1].url,
     'https://suite.example/api/v1/channels?backendId=backend-a&limit=20&cursor=ch2_sample&sort=backendId,channelNumber,channelId&order=asc');
 
+  await client.getChannels({query:{backendIds:['backend-a'],view:'catalog'}});
+  assert.strictEqual(requests[2].url, 'https://suite.example/api/v1/channels?backendId=backend-a&view=catalog');
+
   const beforeInvalid = requests.length;
   for (const invalidQuery of [
     {},
@@ -88,6 +91,9 @@ async function run() {
     {backendIds: ['backend-a'], limit: 0},
     {backendIds: ['backend-a'], sort: 'channelId'},
     {backendIds: ['backend-a'], order: 'desc'},
+    {backendIds: ['backend-a'], view: 'catalog', limit: 100},
+    {backendIds: ['backend-a', 'backend-b'], view: 'catalog'},
+    {backendIds: ['backend-a'], view: 'other'},
     {backendIds: ['backend-a'], offset: 1}
   ]) {
     assert.throws(() => client.getChannels({query: invalidQuery}));

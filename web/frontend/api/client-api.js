@@ -656,8 +656,46 @@
     return {channels: items};
   }
 
+  // Complete browser catalog: one backend-scoped snapshot. Legacy read
+  // remains independently authenticated for existing browser users/old daemons.
+  async function fetchFullChannelCatalog(input) {
+    const backendId = input.query && input.query.backend;
+    const factory = window.VdrSuitePublicV1Client;
+    if (!backendId || !factory || typeof factory.createClient !== 'function')
+      return requestJson('/api/vdr/channels', input);
+    let page;
+    try {
+      page = await publicNativeTimerClient().getChannels({
+        query: {backendIds: [backendId], view: 'catalog'},
+        cache: input.cache, credentials: input.credentials || 'same-origin',
+        signal: input.signal
+      });
+    } catch (error) {
+      if (error && ((error.status === 403 &&
+          ['forbidden','permission_denied','backend_scope_denied'].includes(error.code)) ||
+          (error.status === 400 && error.code === 'invalid_request') ||
+          error.status === 404 || error.status === 501 ||
+          (error.status === 503 && error.code === 'backend_unavailable')))
+        return requestJson('/api/vdr/channels', input);
+      throw error;
+    }
+    if (!page || !Array.isArray(page.items) || !page.page ||
+        page.page.hasMore !== false || page.page.nextCursor !== null ||
+        !page.meta || page.meta.partial !== false ||
+        !Array.isArray(page.meta.sources) || page.meta.sources.length !== 1 ||
+        !page.meta.sources[0] || page.meta.sources[0].backendId !== backendId || page.meta.sources[0].state !== 'ok' ||
+        !page.items.every(channel => channel && channel.backendId === backendId &&
+          typeof channel.channelId === 'string' && channel.channelId))
+      throw new Error('Ungültiger öffentlicher Kanalkatalog.');
+    // Preserve browser fields without any per-channel request or second cache.
+    return {channels: page.items.map(channel => Object.assign({}, channel, {
+      id: channel.channelId, number: channel.channelNumber, group: channel.groupName
+    }))};
+  }
+
   function fetchClientChannels(options) {
     const input = normalizeOptions(options);
+    if (input.fullCatalog === true) return fetchFullChannelCatalog(input);
     if (input.editorCatalog === true || input.compactCatalog === true)
       return fetchCompactChannelCatalog(input);
     return requestJson('/api/vdr/channels', input);

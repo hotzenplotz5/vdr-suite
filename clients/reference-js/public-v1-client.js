@@ -213,7 +213,7 @@
       throw new Error('channel query must be an object');
     }
 
-    const allowed = new Set(['backendIds', 'limit', 'cursor', 'sort', 'order']);
+    const allowed = new Set(['backendIds', 'limit', 'cursor', 'sort', 'order', 'view']);
     Object.keys(query).forEach(function (key) {
       if (!allowed.has(key)) {
         throw new Error('unsupported channel query field: ' + key);
@@ -233,6 +233,14 @@
       }
       parts.push('backendId=' + encodeURIComponent(backendId));
     });
+
+    if (query.view !== undefined) {
+      if (query.view !== 'catalog' || query.backendIds.length !== 1 ||
+          ['limit','cursor','sort','order'].some(key => query[key] !== undefined)) {
+        throw new Error('Channel catalog requires one backend and no paging or sorting options');
+      }
+      return '?' + parts.concat('view=catalog').join('&');
+    }
 
     if (query.limit !== undefined) {
       if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 100) {

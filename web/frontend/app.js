@@ -3533,6 +3533,7 @@ function loadChannels() {
 
   clientApi.fetchClientChannels({
     query: channelQuery,
+    fullCatalog: true,
     cache: 'no-store',
     credentials: 'same-origin'
   })

@@ -725,6 +725,8 @@ struct PublicChannelCollectionRequest
     std::string relativeToChannelId;
     std::string direction;
     std::size_t limit = 50U;
+    // Single-backend complete native catalog, without keyset paging.
+    bool fullCatalog = false;
 };
 
 struct PublicChannelCollectionResult

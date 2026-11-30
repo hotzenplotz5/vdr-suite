@@ -1781,6 +1781,7 @@ struct PublicChannelCollectionQuery
     std::size_t backendCount = 0U;
     std::string cursor;
     bool nativeChannelOrder = false;
+    bool fullCatalog = false;
     std::string relativeToChannelId;
     std::string direction;
 };
@@ -1820,6 +1821,11 @@ bool parsePublicChannelCollectionQuery(
             if (value.empty() ||
                 ++query.backendCount > PublicChannelMaximumSources)
                 return false;
+        }
+        else if (key == "view")
+        {
+            if (query.fullCatalog || value != "catalog") return false;
+            query.fullCatalog = true;
         }
         else if (key == "limit")
         {
@@ -1884,6 +1890,13 @@ bool parsePublicChannelCollectionQuery(
         position = separator + 1U;
     }
 
+    // Full catalogs use one explicit source and native ordering, not paging.
+    if (query.fullCatalog)
+    {
+        if (query.backendCount != 1U || limitSeen || cursorSeen ||
+            sortSeen || orderSeen || relativeSeen || directionSeen) return false;
+        query.nativeChannelOrder = true;
+    }
     // Old ch1_ listing stays intact. Neighbor reads never use that cursor.
     if (relativeSeen != directionSeen) return false;
     if (relativeSeen && (query.backendCount != 1U ||
@@ -6149,6 +6162,8 @@ ApiResponse publicChannelCollectionResponse(
             correlationId);
 
     const std::string self =
+        query.fullCatalog ? std::string(PublicChannelCollectionPath) +
+            "?backendId=" + backendIds.front() + "&view=catalog" :
         query.relativeToChannelId.empty() ?
             publicChannelCollectionTarget(
                 backendIds, query.limit, query.cursor,
@@ -6186,7 +6201,7 @@ ApiResponse publicChannelCollectionResponse(
     }
 
     body += "],\"page\":{\"limit\":" +
-        std::to_string(query.limit) + ",\"nextCursor\":";
+        std::to_string(query.fullCatalog ? std::max<std::size_t>(1U, page.channels.size()) : query.limit) + ",\"nextCursor\":";
     body += nextCursor.empty()
         ? "null"
         : "\"" + jsonEscape(nextCursor) + "\"";
@@ -6739,6 +6754,7 @@ bool PublicApiRuntime::tryHandleChannelCollectionGet(
         request.relativeToChannelId = query.relativeToChannelId;
         request.direction = query.direction;
         request.limit = query.limit;
+        request.fullCatalog = query.fullCatalog;
 
         const PublicChannelCollectionResult page =
             lookupChannelCollection(request);
@@ -6747,9 +6763,9 @@ bool PublicApiRuntime::tryHandleChannelCollectionGet(
         {
             case PublicChannelCollectionStatus::ok:
             {
-                if (page.channels.size() > query.limit ||
-                    (page.hasMore &&
-                     page.channels.size() != query.limit) ||
+                if ((query.fullCatalog ? page.hasMore :
+                     (page.channels.size() > query.limit ||
+                      (page.hasMore && page.channels.size() != query.limit))) ||
                     page.sources.size() != normalizedBackends.size())
                 {
                     response = serviceUnavailableProblem(

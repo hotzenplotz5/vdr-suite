@@ -1,5 +1,9 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – vollständiger Channel-Katalog (30.11.2026)
+
+Source-Kandidat: additive Ein-Backend-Projektion `GET /api/v1/channels?backendId=…&view=catalog` im vorhandenen Public-v1- und Snapshot-Owner. Die vollständige Senderansicht benötigt damit einen Request, keine wiederholten paginierten Bestandsprojektionen und keine zusätzlichen Provider-Reads. Native Kanalnummer, ID, Gruppe und bisherige Anzeigefelder bleiben erhalten. Bestehende paginierte TV-/Device-Verträge und Grants bleiben unverändert; der unabhängig authentifizierte Legacy-Browser-Read bleibt bei älterem Daemon oder fehlendem Public-Read-Grant als Kompatibilität bestehen. Referenzclient, OpenAPI sowie Runtime-, Security- und Browser-Regressionen ergänzt. CI und Real-VDR-Abnahme offen. EPG-Zeitleiste, kompakte Editor-Kataloge und Channel-Move-Schreibvertrag sind noch separat abzugleichen.
+
 ## Browser-Migration – Media Tools und Image-Vertragsinventur (29.11.2026)
 
 - `ad9ceadb42c4bbebf4077dc2fe9deecda6d3d27a`: TMDb-Kandidatensuche, Staffeln und Episoden einschließlich gruppiertem Batch über vorhandene Public-v1-Routen; unveränderte Grants und CSRF, keine weiteren Provider-Requests.

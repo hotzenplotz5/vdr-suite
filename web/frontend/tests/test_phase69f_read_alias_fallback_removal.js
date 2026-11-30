@@ -139,6 +139,37 @@ async function run() {
   assert.strictEqual(found.matches[0].recording.description,'Synopsis');
   assert.strictEqual(found.matches[0].recording.preferredArtworkId,'d'.repeat(32));
   assert.strictEqual(found.matches[0].person.originalName,'Ada');
+  const catalogItems = Array.from({length:151}, (_, i) => ({backendId:'living-room',
+    channelId:'channel-'+i,channelNumber:i+1,name:'Sender '+i,provider:'P',groupName:'Gruppe',
+    radio:false,encrypted:false,enabled:true}));
+  const fullQuery = {query:{backend:'living-room'},fullCatalog:true,cache:'no-store'};
+  let catalogCalls = 0;
+  let catalogError;
+  context.VdrSuitePublicV1Client = {createClient(){return {async getChannels(input){
+    ++catalogCalls;
+    assert.strictEqual(input.query.backendIds[0],'living-room');
+    assert.strictEqual(input.query.view,'catalog');
+    if(catalogError) throw catalogError;
+    return {items:catalogItems,page:{limit:151,hasMore:false,nextCursor:null},
+      meta:{partial:false,sources:[{backendId:'living-room',state:'ok'}]}};
+  }};}};
+  const beforeCatalog = requests.length;
+  const catalog = await api.fetchClientChannels(fullQuery);
+  assert.strictEqual(catalogCalls,1);
+  assert.strictEqual(requests.length,beforeCatalog);
+  assert.strictEqual(catalog.channels.length,151);
+  assert.strictEqual(catalog.channels[150].id,'channel-150');
+  assert.strictEqual(catalog.channels[150].number,151);
+  assert.strictEqual(catalog.channels[150].group,'Gruppe');
+  context.fetch = (url,options) => {requests.push({url:String(url),options});
+    return Promise.resolve(response(200,{channels:[{id:'legacy',number:1}]}));};
+  catalogError = {status:403,code:'forbidden'};
+  assert.strictEqual((await api.fetchClientChannels(fullQuery)).channels[0].id,'legacy');
+  assert.strictEqual(requests.length,beforeCatalog+1);
+  assert.ok(requests[beforeCatalog].url.startsWith('/api/vdr/channels?'));
+  catalogError = {status:401,code:'unauthorized'};
+  assert.strictEqual(await captureFailure(()=>api.fetchClientChannels(fullQuery)),catalogError);
+  assert.strictEqual(requests.length,beforeCatalog+1);
   console.log('test_phase69f_read_alias_fallback_removal passed');
 }
 
