@@ -133,7 +133,7 @@ async function testLegacyEpgConsumer() {
   ctx.selectedModule = 'recordings';
   emit(3,'other',['recordings']);
   await Promise.resolve();
-  assert.deepStrictEqual(calls.splice(0), ['recordings']);
+  assert.deepStrictEqual(calls, [], 'retired legacy Recordings owner must not be called');
   await session.logout();
   assert(source.closed);
   rail.close();
