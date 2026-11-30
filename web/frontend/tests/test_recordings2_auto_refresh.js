@@ -22,6 +22,7 @@ function makeHarness() {
   let backend = 'default';
   let owner;
   let failLeaves = false;
+  const leafReads = [];
   const timers = new Map();
   const listeners = {};
   const requests = [];
@@ -98,7 +99,8 @@ function makeHarness() {
     clearTimeout(id) { timers.delete(id); },
     VdrSuiteRecordings2Shared: shared,
     VdrSuiteRecordings2FolderArtwork: {
-      resolveLeaves(data) {
+      resolveLeaves(data, loader, current) {
+        leafReads.push({loader, current});
         if (failLeaves) { failLeaves = false; return Promise.reject(new Error('leaf unavailable')); }
         return Promise.resolve({folders: data.folders, recordings: []});
       }
@@ -147,7 +149,7 @@ function makeHarness() {
     await flush();
   }
   return {sources, api, owner: () => owner, requests, renders, timers, document, listeners,
-    marksNotifications, metadataRefreshes, detailRoot, advance, page, respond, failNextLeaves() { failLeaves = true; },
+    marksNotifications, metadataRefreshes, detailRoot, advance, page, respond, leafReads, failNextLeaves() { failLeaves = true; },
     setBackend(value) { backend = value; }};
 }
 
@@ -232,7 +234,23 @@ async function testHintDuringInitialRead() {
   assert(source.closed);
 }
 
+async function testLeafScopeAfterBackendSwitch() {
+  const h = makeHarness();
+  h.api.activate();
+  await h.respond(0, h.page('', [{id: 'old'}]));
+  const old = h.leafReads[0];
+  assert(old.current());
+  h.setBackend('other');
+  h.api.activate();
+  assert(!old.current(), 'old resolver must stop after backend switch');
+  await h.respond(1, h.page('', [{id: 'new'}]));
+  assert(h.leafReads[1].current());
+  h.api.deactivate();
+  assert(!h.leafReads[1].current());
+}
+
 async function run() {
+  await testLeafScopeAfterBackendSwitch();
   await testHintDuringInitialRead();
   await testLiveUpdates();
   const h = makeHarness();

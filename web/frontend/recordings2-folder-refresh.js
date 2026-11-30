@@ -136,8 +136,10 @@
       if (!resolver || typeof resolver.resolveLeaves !== 'function') {
         return Promise.resolve();
       }
-      return resolver.resolveLeaves(data, requestFolder).then(function (result) {
-        if (typeof guard === 'function' && !guard()) return;
+      const backendId = state().backendId;
+      const current = () => state().backendId === backendId && (!guard || guard());
+      return resolver.resolveLeaves(data, (path, offset) => requestFolder(path, offset, undefined, backendId), current).then(function (result) {
+        if (!current()) return;
         const value = state();
         value.promotedRecordings = result && Array.isArray(result.recordings)
           ? options.normalizeRecordings(result.recordings) : [];
@@ -148,14 +150,12 @@
         updatePresentedFolderState();
       });
     }
-
     function cancelTimer() {
       if (timer !== null) {
         global.clearTimeout(timer);
         timer = null;
       }
     }
-
     function stop() {
       cancelTimer();
       if (source) { source.close(); source = null; }
