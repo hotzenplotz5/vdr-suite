@@ -32,6 +32,10 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
                 plan.markRecordingsRefresh();
             }
             break;
+        case VdrChangeType::EpgMetadataChanged:
+            // Materialized detail data is a narrow presentation invalidation.
+            // It never refreshes VDR snapshot domains.
+            break;
         case VdrChangeType::MediaImportSourcesChanged:
             // Narrow invalidation for the authorized Media Import catalog.
             // Never schedule a VDR snapshot refresh for filesystem sources.

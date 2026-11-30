@@ -199,7 +199,7 @@
       return Promise.reject(new Error('EPG-Metadaten-Client ist nicht verfügbar.'));
     }
 
-    const request = client.requestJson('/api/epg/cache/metadata', {
+    const request = client.requestJson('/api/v1/browser/epg/metadata', {
       query: {backend: backendId, channelId: channelId, eventId: nativeEventId},
       cache: 'no-store',
       credentials: 'same-origin'
@@ -767,39 +767,39 @@
       inFlight = true;
       dirty = false;
       fetchMetadata(backendId, channelId, nativeEventId).then(function (metadata) {
-      inFlight = false;
-      if (stopped || detached()) { stop(); return; }
-      pending = Boolean(metadata && metadata.status === 'pending');
-      if (!metadata || metadata.available !== true) {
-        if (metadata && metadata.status === 'pending') {
-          status.textContent = source
-            ? 'TVScraper-Metadaten werden aufbereitet …'
-            : 'TVScraper-Metadaten sind noch nicht materialisiert. Bitte die Sendung erneut öffnen.';
-          if (source && dirty) read();
+        inFlight = false;
+        if (stopped || detached()) { stop(); return; }
+        pending = Boolean(metadata && metadata.status === 'pending');
+        if (!metadata || metadata.available !== true) {
+          if (metadata && metadata.status === 'pending') {
+            status.textContent = source
+              ? 'TVScraper-Metadaten werden aufbereitet …'
+              : 'TVScraper-Metadaten sind noch nicht materialisiert. Bitte die Sendung erneut öffnen.';
+            if (source && dirty) read();
+            return;
+          } else if (metadata && metadata.status === 'stale-event') {
+            status.textContent = 'Diese EPG-Version wurde inzwischen durch eine aktuelle Sendungs-ID ersetzt.';
+          } else if (metadata && metadata.status === 'transport-failure') {
+            status.textContent = 'TVScraper ist momentan nicht erreichbar. Bitte später erneut öffnen.';
+          } else if (metadata && metadata.status === 'unavailable') {
+            status.textContent = 'TVScraper-Aufbereitung momentan nicht verfügbar.';
+          } else {
+            status.textContent = 'Für diese Sendung sind keine erweiterten TVScraper-Daten verfügbar.';
+          }
+          stop();
           return;
-        } else if (metadata && metadata.status === 'stale-event') {
-          status.textContent = 'Diese EPG-Version wurde inzwischen durch eine aktuelle Sendungs-ID ersetzt.';
-        } else if (metadata && metadata.status === 'transport-failure') {
-          status.textContent = 'TVScraper ist momentan nicht erreichbar. Bitte später erneut öffnen.';
-        } else if (metadata && metadata.status === 'unavailable') {
-          status.textContent = 'TVScraper-Aufbereitung momentan nicht verfügbar.';
-        } else {
-          status.textContent = 'Für diese Sendung sind keine erweiterten TVScraper-Daten verfügbar.';
         }
-        stop();
-        return;
-      }
 
-      stop();
-      status.remove();
-      ensureDetailArtwork(detail, metadata);
-      renderScraper(panels.scraper, metadata);
-      renderCast(panels.cast, metadata, backendId);
-      renderGallery(panels.images, metadata);
-      buttons.scraper.disabled = false;
-      buttons.cast.disabled = !(Array.isArray(metadata.people) && metadata.people.length);
-      buttons.images.disabled = !(Array.isArray(metadata.images) && metadata.images.length);
-      detail.dataset.epgMetadataAvailable = 'true';
+        stop();
+        status.remove();
+        ensureDetailArtwork(detail, metadata);
+        renderScraper(panels.scraper, metadata);
+        renderCast(panels.cast, metadata, backendId);
+        renderGallery(panels.images, metadata);
+        buttons.scraper.disabled = false;
+        buttons.cast.disabled = !(Array.isArray(metadata.people) && metadata.people.length);
+        buttons.images.disabled = !(Array.isArray(metadata.images) && metadata.images.length);
+        detail.dataset.epgMetadataAvailable = 'true';
       }).catch(function (error) {
         inFlight = false;
         if (stopped || detached()) { stop(); return; }

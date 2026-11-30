@@ -611,6 +611,14 @@ int main()
     }
     assert(fakeEpgCacheController.windowCalls == 3);
 
+    const std::string metadataQuery = "?backend=batch-vdr&channelId=channel-1&eventId=17";
+    const auto oldMetadata = router.handleGet("/api/epg/cache/metadata" + metadataQuery);
+    const auto newMetadata = router.handleClientGet("/api/v1/browser/epg/metadata" + metadataQuery, "browser-actor");
+    assert(newMetadata.statusCode == oldMetadata.statusCode);
+    assert(newMetadata.body == oldMetadata.body);
+    assert(router.handleClientGet("/api/v1/browser/epg/metadata" + metadataQuery).statusCode == 401);
+    assert(router.handleClientPost("/api/v1/browser/epg/metadata" + metadataQuery, "").statusCode == 405);
+
     std::cout << "test_api_router_epg_cache_routes passed" << std::endl;
     return 0;
 }

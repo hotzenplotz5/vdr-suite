@@ -418,7 +418,8 @@ int main()
             "/api/epg/cache/now-next-artwork?backend=default&channelIds=C-1",
             "/api/v1/browser/epg/now-next?backend=default&channelIds=C-1",
             "/api/v1/browser/epg/now-next-artwork?backend=default&channelIds=C-1",
-            "/api/v1/browser/epg/window?backend=default&channelIds=C-1&fromTime=1000&untilTime=2000&limit=0"}) {
+            "/api/v1/browser/epg/window?backend=default&channelIds=C-1&fromTime=1000&untilTime=2000&limit=0",
+            "/api/v1/browser/epg/metadata?backend=default&channelId=C-1&eventId=42"}) {
             request.path = read;
             response = HttpServerResponse{};
             vdrsuite::http::addHomeCacheScope(request, response, context, true, {});

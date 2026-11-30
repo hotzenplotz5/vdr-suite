@@ -141,7 +141,8 @@ public:
             path == "/api/v1/browser/epg/now-next" ||
             path == "/api/v1/browser/epg/now-next-artwork" ||
             path == "/api/v1/browser/epg/window" ||
-            path == "/api/v1/browser/epg/channel-window";
+            path == "/api/v1/browser/epg/channel-window" ||
+            path == "/api/v1/browser/epg/metadata";
         const bool isPrivateLegacyApiRead =
             request.method == "GET" &&
             path.rfind("/api/", 0) == 0 &&
@@ -4371,7 +4372,8 @@ private:
                 path == "/api/v1/browser/epg/now-next" ||
                 path == "/api/v1/browser/epg/now-next-artwork" ||
                 path == "/api/v1/browser/epg/window" ||
-                path == "/api/v1/browser/epg/channel-window")
+                path == "/api/v1/browser/epg/channel-window" ||
+                path == "/api/v1/browser/epg/metadata")
             {
                 result.context.requestId = requestId;
                 result.context.correlationId = correlationId;

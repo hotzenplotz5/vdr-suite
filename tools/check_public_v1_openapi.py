@@ -293,7 +293,7 @@ RECORDING_METADATA_AUDITED[BROWSER_BACKEND_SELECTOR_PATH] = {
 }
 
 BROWSER_EPG_CACHE_PATHS = ("/api/v1/browser/epg/now-next", "/api/v1/browser/epg/now-next-artwork",
-                           "/api/v1/browser/epg/window", "/api/v1/browser/epg/channel-window")
+                           "/api/v1/browser/epg/window", "/api/v1/browser/epg/channel-window", "/api/v1/browser/epg/metadata")
 for browser_epg_path in BROWSER_EPG_CACHE_PATHS:
     RECORDING_METADATA_AUDITED[browser_epg_path] = {"get": "handleGet(legacy + requestTarget.substr(path.size()))"}
 

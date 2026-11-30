@@ -215,7 +215,8 @@ int main()
         assert(!denied.allowed && denied.rejection.statusCode == 401);
     }
     for (const auto& pair : {std::vector<std::string>{"/api/epg/cache/window", "/api/v1/browser/epg/window"},
-                             std::vector<std::string>{"/api/epg/channel-window", "/api/v1/browser/epg/channel-window"}})
+                             std::vector<std::string>{"/api/epg/channel-window", "/api/v1/browser/epg/channel-window"},
+                             std::vector<std::string>{"/api/epg/cache/metadata", "/api/v1/browser/epg/metadata"}})
     {
         SecurityHttpGateBrowserTestFixture fixture;
         const auto oldRead = fixture.gate.evaluate(browserRead(fixture, pair[0]));

@@ -98,6 +98,7 @@ EPG:
 - `fetchClientEpgCacheWindow` — Public-v1 single-channel window, versioned first-party `/api/v1/browser/epg/window` for batch/cache compatibility.
 - `fetchClientEpgCacheRefresh`
 - `fetchClientEpgChannelWindow` — versioned first-party `/api/v1/browser/epg/channel-window` with unchanged query semantics.
+- `epg-metadata-detail.js` — versioned first-party `/api/v1/browser/epg/metadata` via the existing JSON client; pending reads reconcile on the shared `epgMetadata` SSE domain, not timer retries. Existing binary Artwork identities remain compatible.
 
 Home H2/H2.1 EPG contract:
 

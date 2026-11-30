@@ -341,7 +341,7 @@ async function run() {
 
   assert.ok(metadataRequest);
   assert.strictEqual(metadataRequestCount, 3);
-  assert.strictEqual(metadataRequest.pathName, '/api/epg/cache/metadata');
+  assert.strictEqual(metadataRequest.pathName, '/api/v1/browser/epg/metadata');
   assert.strictEqual(metadataRequest.options.query.backend, 'default');
   assert.strictEqual(metadataRequest.options.query.eventId, '18829');
   assert.strictEqual(detail.dataset.epgMetadataAvailable, 'true');
@@ -408,7 +408,7 @@ async function run() {
   assert.ok(source.includes("addTab('scraper', 'Scraper', true)"));
   assert.ok(source.includes("addTab('cast', 'Besetzung', true)"));
   assert.ok(source.includes("addTab('images', 'Bilder', true)"));
-  assert.ok(source.includes("'/api/epg/cache/metadata'"));
+  assert.ok(source.includes("'/api/v1/browser/epg/metadata'"));
   assert.ok(source.includes('resolvePublicImageUrl'));
   assert.ok(!source.includes("if (detail.querySelector('.epg-detail-artwork')) return;"));
   assert.ok(ownerSource.includes('resolvePublicUrl'));

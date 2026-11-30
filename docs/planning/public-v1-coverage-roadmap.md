@@ -1,5 +1,9 @@
 # Public API v1 coverage and client migration roadmap
 
+## TVScraper-Metadaten – versionierter Browser-Read (30.11.2026)
+
+`GET /api/v1/browser/epg/metadata` nutzt denselben SQLite-/Demand-Queue-Controller und dieselben Backend-/Channel-/Event-IDs. OpenAPI, Authentifizierungsparität, PWA-Proof und Router-Inventar sind angepasst. Fehlgeschlagene SQLite-Materialisierungen melden keine falsche Fertigstellung. Die binären Artwork-URLs bleiben bewusst kompatibel; ihre Migration ist ein separates Slice. Vollständige C++-/CI-/Real-VDR-Abnahme ausstehend.
+
 ## TVScraper-Materialisierung – Browser-SSE (30.11.2026)
 
 Die bestehende Demand-Queue meldet abgeschlossene Materialisierungen pro Backend an den vorhandenen HTTP-Lifecycle-Owner; dieser publiziert `epgMetadata` über denselben Snapshot-Change-Feed/SSE. Keine EPG-/Live-TV-Gesamtinvalidierung, keine neue physische Browser-Verbindung und keine zeitgesteuerten Metadaten-GETs. Pending, NotFound und TransportFailure nutzen die bisherigen Queue-/Backoff-Zustände; offene Detailkarten reagieren auf passende Backend-Events und Resync. Device-Domains unverändert. C++-/CI-/Real-VDR-Abnahme ausstehend.
