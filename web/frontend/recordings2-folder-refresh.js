@@ -3,9 +3,7 @@
   'use strict';
   function create(options) {
     const state = options.getState;
-    let timer = null;
-    let busy = null;
-    let retry = false;
+    let timer = null, busy = null, retry = false;
     let source = null, disconnected = false;
     let pending = false, measurement = null;
     let lastSequence = 0;
