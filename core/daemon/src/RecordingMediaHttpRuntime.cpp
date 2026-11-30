@@ -16,6 +16,7 @@
 #include "LiveMediaSessionController.h"
 #include "LiveMediaSessionRequestParser.h"
 #include "HbbtvApiRuntime.h"
+#include "HttpListenerWakeup.h"
 #include "HbbtvMediaSessionController.h"
 #include "MediaAccessGrantAuthenticator.h"
 #include "MediaGatewayHttpServer.h"
