@@ -166,8 +166,7 @@ function ensureCachedEpgDetailStyles() {
 
 ensureCachedEpgDetailStyles();
 
-let cachedEpgLastChangeSequence = null;
-let cachedEpgChangeFeedTimer = null;
+let cachedEpgLiveSource = null;
 
 function cachedEpgEnsureLiveStatusBox() {
   let box = document.getElementById('vdr-suite-live-status');
@@ -246,78 +245,66 @@ function cachedEpgRefreshVisibleModuleForChanges(entries) {
   }
 }
 
-function cachedEpgPollChangeFeedOnce() {
-  return fetchJsonOrThrow('/api/vdr/changes')
-    .then(data => {
-      const sequence = Number(data.latestSequenceNumber || 0);
-      const generation = Number(data.latestSnapshotGeneration || 0);
-      const entries = listFromResponse(data, 'entries');
-
-      if (cachedEpgLastChangeSequence === null) {
-        cachedEpgLastChangeSequence = sequence;
-        cachedEpgSetLiveStatus(
-          'Live-Status: verbunden · Snapshot ' + String(generation) +
-            ' · Sequenz ' + String(sequence),
-          false
-        );
-        return;
-      }
-
-      if (sequence > cachedEpgLastChangeSequence) {
-        const changedEntries = entries.filter(entry =>
-          entry && Number(entry.sequenceNumber || 0) > cachedEpgLastChangeSequence
-        );
-
-        cachedEpgLastChangeSequence = sequence;
-
-        const last = changedEntries.length > 0
-          ? changedEntries[changedEntries.length - 1]
-          : entries.length > 0
-            ? entries[entries.length - 1]
-            : null;
-
-        const backend = last && last.backendId ? String(last.backendId) : 'default';
-        const domains = last && Array.isArray(last.changedDomains)
-          ? last.changedDomains.join(', ')
-          : 'Snapshot';
-
-        cachedEpgSetLiveStatus(
-          'Live-Status: Änderung erkannt · Backend ' + backend +
-            ' · ' + domains +
-            ' · Sequenz ' + String(sequence),
-          false
-        );
-
-        cachedEpgRefreshVisibleModuleForChanges(changedEntries.length > 0 ? changedEntries : entries);
-        return;
-      }
-
-      cachedEpgSetLiveStatus(
-        'Live-Status: verbunden · Snapshot ' + String(generation) +
-          ' · Sequenz ' + String(sequence),
-        false
-      );
-    })
-    .catch(error => {
-      cachedEpgSetLiveStatus(
-        'Live-Status: Change-Feed nicht erreichbar · ' + error.message,
-        true
-      );
-    });
-}
-
-function cachedEpgStartChangeFeedPolling() {
-  if (cachedEpgChangeFeedTimer) {
+// Use the authenticated, shared browser EventSource; this legacy bundle
+// must never start a second transport or periodically read the change feed.
+function cachedEpgSyncLiveSubscription(state) {
+  if (!state || !state.authenticated) {
+    if (cachedEpgLiveSource) {
+      cachedEpgLiveSource.close();
+      cachedEpgLiveSource = null;
+      cachedEpgSetLiveStatus('Live-Status: nicht angemeldet', false);
+    }
     return;
   }
-
-  cachedEpgPollChangeFeedOnce();
-  cachedEpgChangeFeedTimer = setInterval(cachedEpgPollChangeFeedOnce, 5000);
+  if (cachedEpgLiveSource) return;
+  const client = window.VdrSuiteClientApi;
+  const source = client && typeof client.createClientLiveUpdateSource === 'function'
+    ? client.createClientLiveUpdateSource() : null;
+  if (!source) return;
+  cachedEpgLiveSource = source;
+  let reconnecting = false;
+  let lastSequence = 0;
+  const refresh = () => cachedEpgRefreshVisibleModuleForChanges([
+    {changedDomains: ['channels', 'events', 'timers']}
+  ]);
+  cachedEpgSetLiveStatus('Live-Status: Ereignisse abonniert', false);
+  source.onopen = () => {
+    if (cachedEpgLiveSource !== source) return;
+    cachedEpgSetLiveStatus('Live-Status: verbunden', false);
+    if (reconnecting) {
+      reconnecting = false;
+      refresh();
+    }
+  };
+  source.onerror = () => {
+    if (cachedEpgLiveSource !== source) return;
+    reconnecting = true;
+    cachedEpgSetLiveStatus('Live-Status: Verbindung wird wiederhergestellt', true);
+  };
+  source.addEventListener('update', event => {
+    if (cachedEpgLiveSource !== source) return;
+    let data;
+    try { data = JSON.parse(event.data); } catch (_) { return; }
+    if (!data || !Array.isArray(data.changedDomains)) return;
+    const sequence = Number(data.sequenceNumber);
+    if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence <= lastSequence) return;
+    lastSequence = sequence;
+    if (String(data.backendId || 'default') !== frontendSelectedBackendId()) return;
+    cachedEpgSetLiveStatus('Live-Status: verbunden · Sequenz ' + String(sequence), false);
+    cachedEpgRefreshVisibleModuleForChanges([data]);
+  });
+  source.addEventListener('resync', () => {
+    if (cachedEpgLiveSource !== source) return;
+    lastSequence = 0;
+    reconnecting = false;
+    refresh();
+  });
 }
 
-cachedEpgStartChangeFeedPolling();
-
-
+if (typeof window !== 'undefined' && window.VdrSuiteBrowserSession &&
+    typeof window.VdrSuiteBrowserSession.subscribe === 'function') {
+  window.VdrSuiteBrowserSession.subscribe(cachedEpgSyncLiveSubscription);
+}
 
 function frontendSelectedBackendId() {
   if (selectedBackendId && String(selectedBackendId).trim() !== '') {
