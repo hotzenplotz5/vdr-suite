@@ -162,6 +162,20 @@ require(browser_client.count(selector_route) == 1
         and "return requestJson(" + selector_route + ", options);" in browser_client,
         "browser backend selector must use its exact versioned route")
 browser_client = browser_client.replace(selector_route, "'reviewed-browser-backend-selector'")
+# The versioned first-party Browser EPG routes retain the existing cache
+# semantics (web-client-api-contract-snapshot.md). They are not discovery
+# routes; permit only the documented exact call sites.
+for suffix, call in (
+    ("now-next", "return requestJson("),
+    ("now-next-artwork", "return requestJson("),
+    ("window", "const legacy = () => requestJson("),
+    ("channel-window", "return requestJson("),
+):
+    route = "'/api/v1/browser/epg/" + suffix + "'"
+    require(browser_client.count(route) == 1 and
+            call + route + ", options);" in browser_client,
+            "reviewed Browser EPG cache route drifted: " + route)
+    browser_client = browser_client.replace(route, "'reviewed-browser-epg-cache'")
 require("/api/v1" not in browser_client,
         "non-equivalent bundled browser was silently migrated to public-v1")
 
