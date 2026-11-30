@@ -37,6 +37,54 @@ vm.runInNewContext(clientSource,context,{filename:'client-api.js'});
 const client=window.VdrSuiteClientApi;
 const identity={backendId:'home',channelId:'C-1',eventId:'81234'};
 
+
+// Existing app owner, with actual one-shot scheduling and in-flight handling.
+async function testEventDrivenDetailTimerReadback() {
+  const declarations = appSource.slice(appSource.indexOf('let epgTimerDetailSyncInFlight = null;'),
+    appSource.indexOf('function epgTimerDetailCards()'));
+  const begin = appSource.indexOf('function syncEpgTimerDetailStates()');
+  const end = appSource.indexOf('function buildEpgTimerCreatePayload(', begin);
+  assert(begin >= 0 && end > begin);
+  assert(!appSource.includes('EPG_TIMER_DETAIL_SYNC_INTERVAL_MS'));
+  const reads = [], applied = [];
+  let backend = 'home';
+  let cards = [];
+  const document = {hidden: false};
+  const scope = vm.createContext({Promise, document,
+    browserSessionFrontendActive: true, selectedEpgBackendId: () => backend,
+    epgTimerDetailCards: () => cards, epgTimerFromResponse: data => data.timers,
+    syncEpgTimerDetailWithTimers: (detail,timers) => applied.push([detail,timers]),
+    window: {VdrSuiteClientApi: {fetchClientTimers(options) {
+      assert.strictEqual(options.cache, 'no-store');
+      return new Promise((resolve,reject) => reads.push({resolve,reject}));
+    }}}});
+  vm.runInContext(declarations + appSource.slice(begin,end),scope);
+  const hint = () => vm.runInContext('syncEpgTimerDetailStatesSoon()',scope);
+  const flush = async () => { for (let i=0;i<8;i++) await Promise.resolve(); };
+  hint(); await flush(); assert.strictEqual(reads.length,0,'no mounted detail');
+  const first = {dataset:{epgTimerBackendId:'home'}};
+  hint(); cards=[first]; hint(); await flush();
+  assert.strictEqual(reads.length,1,'two mount hints coalesce');
+  hint(); hint(); await flush();
+  assert.strictEqual(reads.length,1,'no competing read');
+  reads[0].resolve({timers:[{id:'1'}]}); await flush();
+  assert.strictEqual(reads.length,2,'in-flight hints retained');
+  assert.strictEqual(applied[0][0],first);
+  backend='other'; const second={dataset:{epgTimerBackendId:'other'}};
+  cards=[second]; hint(); await flush();
+  reads[1].resolve({timers:[{id:'old'}]}); await flush();
+  assert.strictEqual(applied.length,1,'old backend cannot modify new detail');
+  assert.strictEqual(reads.length,3);
+  reads[2].resolve({timers:[{id:'new'}]}); await flush();
+  assert.strictEqual(applied[1][0],second);
+  assert.strictEqual(applied[1][1][0].id,'new');
+  document.hidden=true; hint(); await flush(); assert.strictEqual(reads.length,3);
+  document.hidden=false; hint(); await flush(); assert.strictEqual(reads.length,4);
+  reads[3].reject(new Error('offline')); await flush();
+  assert.strictEqual(reads.length,4,'failed read has no retry timer');
+  cards=[]; hint(); await flush(); assert.strictEqual(reads.length,4);
+}
+
 (async()=>{
   const result=await client.fetchClientEpgTimerIntentCreate(identity);
   assert.strictEqual(result.operation.state,'accepted');
@@ -90,5 +138,6 @@ const identity={backendId:'home',channelId:'C-1',eventId:'81234'};
   assert.ok(!channelSource.includes('client.fetchClientTimerCreateAction({payload: timerPayload('));
   assert.ok(appSource.includes('Timerauftrag angenommen'));
   assert.ok(channelSource.includes('Auftrag prüfen'));
+  await testEventDrivenDetailTimerReadback();
   console.log('EPG browser public-v1 GET/ETag/POST contract passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -1188,9 +1188,9 @@ function formatEpgTimerClockValue(epochSeconds) {
   );
 }
 
-const EPG_TIMER_DETAIL_SYNC_INTERVAL_MS = 3500;
-let epgTimerDetailSyncIntervalId = null;
-let epgTimerDetailSyncInFlight = false;
+let epgTimerDetailSyncInFlight = null;
+let epgTimerDetailSyncPending = false;
+let epgTimerDetailSyncScheduled = false;
 let epgLiveTimerCache = [];
 
 function epgTimerDetailCards() {
@@ -1333,48 +1333,54 @@ function syncEpgTimerDetailWithTimers(detail, timers) {
 }
 
 function syncEpgTimerDetailStates() {
-  const details = epgTimerDetailCards();
-  if (details.length === 0) {
-    if (epgTimerDetailSyncIntervalId !== null) {
-      window.clearInterval(epgTimerDetailSyncIntervalId);
-      epgTimerDetailSyncIntervalId = null;
-    }
+  if (!browserSessionFrontendActive || document.hidden) return;
+  const backendId = selectedEpgBackendId();
+  const scopedDetails = () => epgTimerDetailCards().filter(detail =>
+    detail.dataset.epgTimerBackendId === backendId);
+  if (!scopedDetails().length) {
+    epgTimerDetailSyncPending = false;
     return;
   }
-
   if (epgTimerDetailSyncInFlight) {
+    epgTimerDetailSyncPending = true;
     return;
   }
 
-  epgTimerDetailSyncInFlight = true;
-
+  const request = {};
+  epgTimerDetailSyncInFlight = request;
+  epgTimerDetailSyncPending = false;
+  const current = () => epgTimerDetailSyncInFlight === request &&
+    browserSessionFrontendActive && selectedEpgBackendId() === backendId;
   window.VdrSuiteClientApi.fetchClientTimers({ cache: 'no-store' })
     .then(data => {
+      if (!current()) return;
       epgLiveTimerCache = epgTimerFromResponse(data);
-      epgTimerDetailCards().forEach(detail => {
+      scopedDetails().forEach(detail => {
         syncEpgTimerDetailWithTimers(detail, epgLiveTimerCache);
       });
     })
     .catch(() => {
-      /* Live-Sync ist Komfort. Bei Fehler bleibt die lokale Anzeige unverändert. */
+      /* Keep the existing state on failure; the next hint or opening reads again. */
     })
     .finally(() => {
-      epgTimerDetailSyncInFlight = false;
+      if (epgTimerDetailSyncInFlight !== request) return;
+      epgTimerDetailSyncInFlight = null;
+      if (epgTimerDetailSyncPending) startEpgTimerDetailSync();
     });
 }
 
 function startEpgTimerDetailSync() {
-  if (epgTimerDetailSyncIntervalId === null) {
-    epgTimerDetailSyncIntervalId = window.setInterval(
-      syncEpgTimerDetailStates,
-      EPG_TIMER_DETAIL_SYNC_INTERVAL_MS
-    );
-  }
+  if (epgTimerDetailSyncScheduled) return;
+  epgTimerDetailSyncScheduled = true;
+  // Card creation and mount occur in the same turn; no fixed 250-ms delay.
+  Promise.resolve().then(() => {
+    epgTimerDetailSyncScheduled = false;
+    syncEpgTimerDetailStates();
+  });
 }
 
 function syncEpgTimerDetailStatesSoon() {
   startEpgTimerDetailSync();
-  window.setTimeout(syncEpgTimerDetailStates, 250);
 }
 
 function buildEpgTimerCreatePayload(event, channel) {
@@ -1690,6 +1696,7 @@ function createEpgEventDetailCard(event, channel) {
   const syncChannelId = frontendEventChannelId(event) || frontendChannelId(channel);
 
   detail.dataset.epgTimerSync = 'true';
+  detail.dataset.epgTimerBackendId = selectedEpgBackendId();
   detail.dataset.epgTimerState = 'unknown';
   detail.dataset.epgTimerEventId = syncEventId;
   detail.dataset.epgTimerChannelId = syncChannelId;
@@ -4857,6 +4864,9 @@ let browserSessionFrontendActive = false;
 let browserSessionFrontendBound = false;
 
 function renderAuthenticationRequiredFrontend() {
+  epgTimerDetailSyncInFlight = null;
+  epgTimerDetailSyncPending = false;
+  epgLiveTimerCache = [];
   closeHomeHevcStream();
   resetMediaImportVisibility(true);
   resetImageGalleryVisibility();

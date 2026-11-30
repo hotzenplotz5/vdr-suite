@@ -202,6 +202,9 @@ function cachedEpgSetLiveStatus(text, error) {
 }
 
 function cachedEpgRefreshVisibleModuleForChanges(domains) {
+  // EPG detail cards can also be mounted from Home and Genres.
+  if (domains.has('timers') && typeof syncEpgTimerDetailStatesSoon === 'function')
+    syncEpgTimerDetailStatesSoon();
   if (typeof selectedModule === 'undefined') return;
   if (selectedModule === 'timers' && domains.has('timers') && typeof loadTimers === 'function') {
     loadTimers();
@@ -304,7 +307,11 @@ if (cachedEpgSession && typeof cachedEpgSession.subscribe === 'function') {
     else cachedEpgStopChangeFeed();
   });
 }
-document.addEventListener('visibilitychange', cachedEpgScheduleChangeRefresh);
+document.addEventListener('visibilitychange', function () {
+  cachedEpgScheduleChangeRefresh();
+  if (!document.hidden && cachedEpgChangeSource &&
+      typeof syncEpgTimerDetailStatesSoon === 'function') syncEpgTimerDetailStatesSoon();
+});
 
 function frontendSelectedBackendId() {
   if (selectedBackendId && String(selectedBackendId).trim() !== '') {
