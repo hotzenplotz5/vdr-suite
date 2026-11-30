@@ -383,6 +383,10 @@ public:
             return handleBrowserBackendSelector(requestTarget, actorRef,
                 requestRef, correlationRef, "GET");
 
+        if (isBrowserEpgCacheTarget(requestTarget))
+            return handleBrowserEpgCacheRead(requestTarget, actorRef,
+                requestRef, correlationRef, "GET");
+
         if (isPublicBackendSnapshotTarget(requestTarget))
             return handlePublicBackendSnapshot(requestTarget, actorRef,
                 authorizedBackendRefs, requestRef, correlationRef, "GET");
@@ -530,6 +534,10 @@ public:
             return handleBrowserEventStream(target, "", "", requestId, correlationId, "DELETE");
         if (isBrowserBackendSelectorTarget(target))
             return handleBrowserBackendSelector(target, "", requestId, correlationId, "DELETE");
+
+        if (isBrowserEpgCacheTarget(target))
+            return handleBrowserEpgCacheRead(target, "",
+                requestId, correlationId, "DELETE");
         if (PublicApiRuntime::instance().tryHandleDelete(
                 target, actorRef, requestId, correlationId,
                 ifMatch, idempotencyKey, backendId, response))
@@ -552,6 +560,10 @@ public:
 
         if (isBrowserBackendSelectorTarget(requestTarget))
             return handleBrowserBackendSelector(requestTarget, "",
+                requestRef, correlationRef, method);
+
+        if (isBrowserEpgCacheTarget(requestTarget))
+            return handleBrowserEpgCacheRead(requestTarget, "",
                 requestRef, correlationRef, method);
 
         if (isPublicBackendSnapshotTarget(requestTarget))
@@ -595,6 +607,10 @@ public:
 
         if (isBrowserBackendSelectorTarget(requestTarget))
             return handleBrowserBackendSelector(requestTarget, "",
+                requestRef, correlationRef, "POST");
+
+        if (isBrowserEpgCacheTarget(requestTarget))
+            return handleBrowserEpgCacheRead(requestTarget, "",
                 requestRef, correlationRef, "POST");
 
         if (isPublicBackendSnapshotTarget(requestTarget))
@@ -781,6 +797,11 @@ private:
         const std::string& correlationId, const std::string& method);
     static bool isBrowserBackendSelectorTarget(const std::string& requestTarget);
     ApiResponse handleBrowserBackendSelector(
+        const std::string& requestTarget, const std::string& actorRef,
+        const std::string& requestId, const std::string& correlationId,
+        const std::string& method);
+    static bool isBrowserEpgCacheTarget(const std::string& requestTarget);
+    ApiResponse handleBrowserEpgCacheRead(
         const std::string& requestTarget, const std::string& actorRef,
         const std::string& requestId, const std::string& correlationId,
         const std::string& method);

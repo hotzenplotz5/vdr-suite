@@ -951,11 +951,11 @@
   }
 
   function fetchClientEpgCacheNowNext(options) {
-    return requestJson('/api/epg/cache/now-next', options);
+    return requestJson('/api/v1/browser/epg/now-next', options);
   }
 
   function fetchClientEpgCacheNowNextArtwork(options) {
-    return requestJson('/api/epg/cache/now-next-artwork', options);
+    return requestJson('/api/v1/browser/epg/now-next-artwork', options);
   }
 
   async function fetchClientEpgCacheWindow(options) {

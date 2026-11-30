@@ -2359,8 +2359,8 @@ def check_client_api_contract():
 
     require(
         "function fetchClientEpgCacheNowNextArtwork(options)" in client_api
-        and "/api/epg/cache/now-next-artwork" in client_api,
-        "fetchClientEpgCacheNowNextArtwork() must own /api/epg/cache/now-next-artwork access"
+        and "/api/v1/browser/epg/now-next-artwork" in client_api,
+        "fetchClientEpgCacheNowNextArtwork() must own /api/v1/browser/epg/now-next-artwork access"
     )
 
     require(

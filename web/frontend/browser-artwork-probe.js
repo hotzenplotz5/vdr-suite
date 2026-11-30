@@ -23,7 +23,8 @@
       if (/^\/channel-logos(?:\/|$)/.test(path)) return 'channel-logo';
       if (publicRecordingArtworkPath(path) || /^\/recording-artwork(?:\/|$)/.test(path)) return 'recording-artwork';
       if (/^\/api\/backends\/[^/]+\/settings\/series-artwork\/image$/.test(path)) return 'series-artwork';
-      if (/^\/api\/epg\/cache(?:\/|$)/.test(path)) return 'epg-cache-api';
+      if (/^\/api\/epg\/cache(?:\/|$)/.test(path) ||
+          path === '/api/v1/browser/epg/now-next' || path === '/api/v1/browser/epg/now-next-artwork') return 'epg-cache-api';
       if (/^\/api\/(?:vdr\/|v1\/)?recordings(?:\/|$)/.test(path) ||
           path === '/api/v1/search/recordings' ||
           /^\/api\/v1\/backends\/[^/]+\/recordings\/metadata(?:\/|$)/.test(path)) return 'recordings-api';

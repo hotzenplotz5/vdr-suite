@@ -1,5 +1,23 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – EPG Now/Next und Artwork-Manifest (30.11.2026)
+
+Zwei versionierte **first-party-private** GET-Verträge (`/api/v1/browser/epg/now-next`,
+`/api/v1/browser/epg/now-next-artwork`) delegieren an dieselben EPG-Cache-Controller wie bisher.
+Home lädt weiterhin einen kompakten Request für eine Senderseite, danach
+optional genau ein Manifest für dieselbe Seite und denselben `fromTime`.
+Der historische Voll-Read behält seinen bisherigen Query-/Response-Vertrag.
+Keine Einzelanfragen je Sender, kein Provider-Refresh, kein Polling.
+Browser-/Managed-Basic-Authentifizierung und bestehende Cache-Scope-Nachweise
+bleiben erhalten; Device-Verträge/Grants und Legacy-Serverrouten unverändert.
+Die Bild-URLs behalten absichtlich ihre bisherige Identität und Autorisierung;
+eine Umstellung auf die striktere öffentliche Artwork-Route ist nicht Bestandteil
+dieses Slices. Verglichen mit bestehender Home-Ansicht bleibt die Darstellung
+identisch; eine externe Kodi/Plex-Latenzmessung ist nicht verifiziert.
+Router-/Security-/PWA-/Browser-Regressionen und OpenAPI angepasst; vollständige
+C++-/CI- und Real-VDR-Abnahme ausstehend.
+
+
 ## Browser-Migration – Legacy-Aufrufer-Inventur (30.11.2026)
 
 Statische Exact-HEAD-Inventur aller 95 produktiven JS-/HTML-Dateien auf

@@ -24321,6 +24321,420 @@
         }
       }
     },
+    "/api/v1/browser/epg/now-next": {
+      "get": {
+        "tags": [
+          "EPG"
+        ],
+        "operationId": "getBrowserEpgNowNext",
+        "summary": "Read cached Browser Now/Next programme page",
+        "description": "Existing cache projection: positive perChannelLimit selects the compact per-channel page; otherwise the historical limit selects the full projection. No provider refresh; native cache event identity is preserved. This is not the single-channel public Device contract.",
+        "security": [
+          {
+            "browserSession": []
+          },
+          {
+            "managedBasic": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "actor",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Existing authenticated first-party legacy read policy; Device credentials are not accepted."
+        },
+        "x-vdr-suite-contract-visibility": "first-party-private",
+        "parameters": [
+          {
+            "name": "backend",
+            "in": "query",
+            "required": false,
+            "description": "Selected legacy Browser backend.",
+            "schema": {
+              "type": "string",
+              "default": "default"
+            }
+          },
+          {
+            "name": "channelIds",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated channel identities.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "channelId",
+            "in": "query",
+            "required": false,
+            "description": "Single channel identity when channelIds is absent.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fromTime",
+            "in": "query",
+            "required": false,
+            "description": "Existing cache time selector.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "perChannelLimit",
+            "in": "query",
+            "required": false,
+            "description": "Per-channel event count.",
+            "schema": {
+              "type": "integer",
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Existing full-projection event limit.",
+            "schema": {
+              "type": "integer",
+              "default": 50
+            }
+          },
+          {
+            "name": "_",
+            "in": "query",
+            "required": false,
+            "description": "Existing Browser cache-busting parameter.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Existing cached programme projection",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "backendId": {
+                      "type": "string"
+                    },
+                    "eventCount": {
+                      "type": "integer"
+                    },
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "channelId": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "subtitle": {
+                            "type": "string"
+                          },
+                          "startTime": {
+                            "type": "string"
+                          },
+                          "endTime": {
+                            "type": "string"
+                          },
+                          "durationSeconds": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "channelId",
+                          "title",
+                          "subtitle",
+                          "startTime",
+                          "endTime",
+                          "durationSeconds"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "backendId",
+                    "eventCount",
+                    "events"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Existing cache backend not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Existing cache controller or security persistence unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/browser/epg/now-next-artwork": {
+      "get": {
+        "tags": [
+          "EPG"
+        ],
+        "operationId": "getBrowserEpgNowNextArtwork",
+        "summary": "Read batched Browser EPG artwork manifest",
+        "description": "Existing page-scoped artwork lookup, independently loaded after programmes. Preserves cache identity and the existing image URLs; no provider refresh.",
+        "security": [
+          {
+            "browserSession": []
+          },
+          {
+            "managedBasic": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "actor",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Existing authenticated first-party legacy read policy; Device credentials are not accepted."
+        },
+        "x-vdr-suite-contract-visibility": "first-party-private",
+        "parameters": [
+          {
+            "name": "backend",
+            "in": "query",
+            "required": false,
+            "description": "Selected legacy Browser backend.",
+            "schema": {
+              "type": "string",
+              "default": "default"
+            }
+          },
+          {
+            "name": "channelIds",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated channel identities.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "channelId",
+            "in": "query",
+            "required": false,
+            "description": "Single channel identity when channelIds is absent.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fromTime",
+            "in": "query",
+            "required": false,
+            "description": "Existing cache time selector.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "perChannelLimit",
+            "in": "query",
+            "required": false,
+            "description": "Per-channel event count.",
+            "schema": {
+              "type": "integer",
+              "default": 2
+            }
+          },
+          {
+            "name": "_",
+            "in": "query",
+            "required": false,
+            "description": "Existing Browser cache-busting parameter.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Existing batched artwork manifest",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "backendId": {
+                      "type": "string"
+                    },
+                    "eventCount": {
+                      "type": "integer"
+                    },
+                    "artworkCount": {
+                      "type": "integer"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "channelId": {
+                            "type": "string"
+                          },
+                          "eventId": {
+                            "type": "string"
+                          },
+                          "artwork": {
+                            "type": "object",
+                            "properties": {
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "provider": {
+                                "type": "string"
+                              },
+                              "width": {
+                                "type": "integer"
+                              },
+                              "height": {
+                                "type": "integer"
+                              },
+                              "url": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "available"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "channelId",
+                          "eventId",
+                          "artwork"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "backendId",
+                    "eventCount",
+                    "artworkCount",
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Existing cache backend not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Existing cache controller or security persistence unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/browser/backends": {
       "get": {
         "tags": [

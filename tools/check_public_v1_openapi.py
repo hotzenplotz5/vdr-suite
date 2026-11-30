@@ -292,6 +292,10 @@ RECORDING_METADATA_AUDITED[BROWSER_BACKEND_SELECTOR_PATH] = {
     "get": "backendRegistryController_.getBackends()",
 }
 
+BROWSER_EPG_CACHE_PATHS = ("/api/v1/browser/epg/now-next", "/api/v1/browser/epg/now-next-artwork")
+for browser_epg_path in BROWSER_EPG_CACHE_PATHS:
+    RECORDING_METADATA_AUDITED[browser_epg_path] = {"get": "handleGet(legacy + requestTarget.substr(path.size()))"}
+
 BACKEND_SNAPSHOT_PATH = "/api/v1/backends/{backendId}/snapshot"
 RECORDING_METADATA_AUDITED[BACKEND_SNAPSHOT_PATH] = {
     "get": "vdrController_.getSnapshotSummaryForBackend(backendId)",
@@ -709,6 +713,14 @@ def validate(
                 if (data.get(method, {}).get("x-vdr-suite-contract-visibility") != "first-party-private" or
                     data.get(method, {}).get("security") != [{"browserSession": []}, {"managedBasic": []}]):
                     errors.append(f"{where}: first-party selector visibility/authentication drifted")
+            elif path in BROWSER_EPG_CACHE_PATHS:
+                if ("isBrowserEpgCacheTarget(requestTarget)" not in native_router_source or
+                    path not in recording_router_source or marker not in recording_router_source or
+                    path not in security_source or "isBrowserEpgCacheRead" not in security_source):
+                    errors.append(f"{where}: existing EPG cache owner or authenticated read policy missing")
+                if (data.get(method, {}).get("x-vdr-suite-contract-visibility") != "first-party-private" or
+                    data.get(method, {}).get("security") != [{"browserSession": []}, {"managedBasic": []}]):
+                    errors.append(f"{where}: first-party EPG cache authentication drifted")
             elif path == BACKEND_SNAPSHOT_PATH:
                 if ("isPublicBackendSnapshotTarget(requestTarget)" not in native_router_source or
                     marker not in recording_router_source or

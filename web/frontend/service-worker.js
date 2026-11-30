@@ -165,7 +165,7 @@ async function handleLogo(event) {
 const recordingArtworkRoutes = new Set(['/api/vdr/recordings/metadata/image', '/api/recordings/metadata/image']);
 const recordingProofRoutes = new Set(['/api/vdr/recordings/query', '/api/vdr/recordings/folder', '/api/metadata/genres', '/api/metadata/genres/recordings']);
 const publicRecordingProofRoutes = new Set(['/api/v1/recordings', '/api/v1/genres', '/api/v1/genres/recordings']);
-const epgProofRoutes = new Set(['/api/epg/cache/now-next-artwork', '/api/epg/cache/now-next', '/api/epg/cache/window', '/api/epg/cache/metadata']);
+const epgProofRoutes = new Set(['/api/v1/browser/epg/now-next-artwork', '/api/v1/browser/epg/now-next', '/api/epg/cache/now-next-artwork', '/api/epg/cache/now-next', '/api/epg/cache/window', '/api/epg/cache/metadata']);
 // Artwork-only window starts on receipt of existing server authorization.
 // Expiry falls back to the original network path, not a new UI gate.
 const artworkFreshMs = 5 * 60 * 1000;

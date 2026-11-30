@@ -179,6 +179,18 @@ async function run() {
   catalogError = {status:401,code:'unauthorized'};
   assert.strictEqual(await captureFailure(()=>api.fetchClientChannels(fullQuery)),catalogError);
   assert.strictEqual(requests.length,beforeCatalog+1);
+  for (const [name, route] of [
+    ['fetchClientEpgCacheNowNext', '/api/v1/browser/epg/now-next'],
+    ['fetchClientEpgCacheNowNextArtwork', '/api/v1/browser/epg/now-next-artwork']
+  ]) {
+    const parsed = await verifyOneShot(name, route, {query: {
+      backend:'living-room', channelIds:'C-1,C-2', fromTime:'1791565200', perChannelLimit:'2'
+    }});
+    assert.strictEqual(parsed.searchParams.get('backend'), 'living-room');
+    assert.strictEqual(parsed.searchParams.get('channelIds'), 'C-1,C-2');
+    assert.strictEqual(parsed.searchParams.get('fromTime'), '1791565200');
+    assert.strictEqual(parsed.searchParams.get('perChannelLimit'), '2');
+  }
   console.log('test_phase69f_read_alias_fallback_removal passed');
 }
 

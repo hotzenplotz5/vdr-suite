@@ -137,6 +137,9 @@ public:
             path == "/api/v1/browser/events";
         const bool isBrowserBackendSelector =
             path == "/api/v1/browser/backends";
+        const bool isBrowserEpgCacheRead =
+            path == "/api/v1/browser/epg/now-next" ||
+            path == "/api/v1/browser/epg/now-next-artwork";
         const bool isPrivateLegacyApiRead =
             request.method == "GET" &&
             path.rfind("/api/", 0) == 0 &&
@@ -1371,7 +1374,7 @@ public:
             (path == "/api/v1" ||
              path == "/api/v1/capabilities" ||
              isPublicBackendCollection || isPublicBackendSnapshot ||
-             isBrowserBackendSelector || isBrowserEventStream ||
+             isBrowserBackendSelector || isBrowserEventStream || isBrowserEpgCacheRead ||
              path == "/api/v1/devices" ||
              isPublicMediaImportCapabilityResource ||
              isPublicMediaImportSourcesResource ||
@@ -2835,7 +2838,7 @@ public:
 
         // Versioned first-party reads retain the authenticated legacy policy.
         if ((isPrivateLegacyApiRead ||
-             ((isBrowserBackendSelector || isBrowserEventStream) &&
+             ((isBrowserBackendSelector || isBrowserEventStream || isBrowserEpgCacheRead) &&
               request.method == "GET")) &&
             !gate.context.authenticated())
         {
@@ -4358,11 +4361,13 @@ private:
             // Device credentials are a Public-v1 identity proof only. Never
             // silently grant access to legacy unversioned HTTP surfaces.
             const std::string path = requestPath(request.path);
-            // These two versioned first-party reads retain their legacy
+            // These versioned first-party reads retain their legacy
             // authentication boundary; Device grants are not a substitute.
             if ((path != "/api/v1" && path.rfind("/api/v1/", 0U) != 0U) ||
                 path == "/api/v1/browser/backends" ||
-                path == "/api/v1/browser/events")
+                path == "/api/v1/browser/events" ||
+                path == "/api/v1/browser/epg/now-next" ||
+                path == "/api/v1/browser/epg/now-next-artwork")
             {
                 result.context.requestId = requestId;
                 result.context.correlationId = correlationId;

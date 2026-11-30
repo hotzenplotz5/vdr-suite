@@ -44,7 +44,7 @@ async function run(prefix) {
       return new Response(null, {status:204});
     }
     const requestPath = new URL(request.url).pathname;
-    if (requestPath.endsWith('/snapshot') || requestPath.endsWith('/now-next-artwork') ||
+    if (requestPath.endsWith('/snapshot') || requestPath.endsWith('/now-next-artwork') || requestPath.endsWith('/now-next') ||
         ['/api/v1/recordings', '/api/v1/genres', '/api/v1/genres/recordings'].some(path => requestPath === prefix + path)) {
       proofReads++;
       clock += proofDelay;
@@ -383,7 +383,10 @@ async function run(prefix) {
   clock+=30001;
   assert.equal((await image(epg,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local',
     'EPG artwork also has no short-lived extra proof');
-  await proof('tab-a','https://suite.test'+prefix+'/api/epg/cache/now-next-artwork?backend=default&channelIds=C-1');
+  for (const route of ['/api/epg/cache/now-next-artwork', '/api/v1/browser/epg/now-next', '/api/v1/browser/epg/now-next-artwork']) {
+    await proof('tab-a','https://suite.test'+prefix+route+'?backend=default&channelIds=C-1');
+    assert.equal((await image(epg,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  }
   assert.equal((await image(epg,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
   clock+=5*60*1000+1;
   await proof();

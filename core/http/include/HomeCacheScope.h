@@ -321,6 +321,7 @@ inline void addHomeCacheScope(const HttpServerRequest& request, HttpServerRespon
         recording = true;
     } else if (request.method == "GET" && at != std::string::npos &&
         (path == "/api/epg/cache/now-next-artwork" || path == "/api/epg/cache/now-next" ||
+         path == "/api/v1/browser/epg/now-next-artwork" || path == "/api/v1/browser/epg/now-next" ||
          path == "/api/epg/cache/window" || path == "/api/epg/cache/metadata")) {
         backend = canonicalHomeCacheBackend(request.path.substr(at + 1));
         if (backend.empty()) return;

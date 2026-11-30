@@ -343,7 +343,7 @@ function loadCachedNowNextEvents(backendId) {
   const nowSeconds = Math.floor(Date.now() / 1000);
 
   return fetchJsonOrThrow(
-    '/api/epg/cache/now-next?backend=' + encodedBackendId +
+    '/api/v1/browser/epg/now-next?backend=' + encodedBackendId +
       '&fromTime=' + String(nowSeconds) +
       '&limit=1000'
   )
@@ -365,7 +365,7 @@ function loadCachedChannelEvents(backendId, channelId) {
     { method: 'POST' }
   )
     .then(() => fetchJsonOrThrow(
-      '/api/epg/cache/now-next?backend=' + encodedBackendId +
+      '/api/v1/browser/epg/now-next?backend=' + encodedBackendId +
         '&channelId=' + encodedChannelId +
         '&fromTime=' + String(nowSeconds) +
         '&limit=10'

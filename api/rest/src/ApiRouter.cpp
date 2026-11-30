@@ -456,6 +456,45 @@ ApiResponse ApiRouter::handleBrowserBackendSelector(
     return response;
 }
 
+bool ApiRouter::isBrowserEpgCacheTarget(const std::string& requestTarget)
+{
+    const auto path = requestPath(requestTarget);
+    return path == "/api/v1/browser/epg/now-next" ||
+           path == "/api/v1/browser/epg/now-next-artwork";
+}
+
+ApiResponse ApiRouter::handleBrowserEpgCacheRead(
+    const std::string& requestTarget, const std::string& actorRef,
+    const std::string& requestId, const std::string& correlationId,
+    const std::string& method)
+{
+    const auto path = requestPath(requestTarget);
+    if (method != "GET" || actorRef.empty())
+    {
+        PublicProblemDetails issue;
+        issue.statusCode = method != "GET" ? 405 : 401;
+        issue.code = method != "GET" ? "method_not_allowed" : "authentication_required";
+        issue.detail = method != "GET" ? "Browser EPG cache reads support GET only." :
+            "An authenticated actor is required.";
+        issue.instance = path;
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = issue.statusCode;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        if (method != "GET") response.headers["Allow"] = "GET";
+        response.body = issue.serialize();
+        return response;
+    }
+    // Same query parser and cache owner; no additional provider or channel reads.
+    const std::string legacy = path == "/api/v1/browser/epg/now-next-artwork"
+        ? "/api/epg/cache/now-next-artwork" : "/api/epg/cache/now-next";
+    auto response = handleGet(legacy + requestTarget.substr(path.size()));
+    response.headers["Cache-Control"] = "no-store";
+    return response;
+}
+
 bool ApiRouter::isPublicBackendSnapshotTarget(const std::string& requestTarget)
 {
     const std::string path = requestPath(requestTarget);
