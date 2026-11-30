@@ -21,8 +21,12 @@ require(len(owner.splitlines()) <= 330, 'Recordings 2 owner exceeds its modulari
 require(len(refresh.splitlines()) <= 240, 'Recording folder refresh module is too large')
 for token in (
     'global.VdrSuiteRecordings2FolderRefresh = Object.freeze({create})',
-    'if (delay !== undefined) pending = true;',
-    'if (!pending || busy || state().loading || state().loadingMore ||',
+    'if (delay === 0) pending = true;',
+    'if (blocked(value)) return;',
+    'if (!pending) return;',
+    'return busy || value.loading || value.loadingMore || value.selectedRecording ||',
+    'if (busy !== request) return;',
+    "source.addEventListener('resync'",
     'timer = global.setTimeout(function () { timer = null; refresh(); }, 0);',
     'global.VdrSuiteRecordings2FolderPage.create(options',
     'requestSequence',
