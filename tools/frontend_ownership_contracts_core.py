@@ -2188,7 +2188,6 @@ def check_client_api_contract():
         "fetchClientEpgCacheWindow",
         "fetchClientEpgCacheRefresh",
         "fetchClientEpgChannelWindow",
-        "fetchClientPersons",
         "fetchClientRecordingPersons",
         "fetchClientRecordingTrailer",
         "fetchClientRecordings",
@@ -2377,7 +2376,6 @@ def check_client_api_contract():
 
     read_route_checks = {
         "fetchClientEpgChannelWindow": ("/api/epg/channel-window",),
-        "fetchClientPersons": ("/api/vdr/persons",),
         "fetchClientRecordingPersons": (
             "/api/v1/search/recordings",
         ),

@@ -108,7 +108,6 @@ Home H2/H2.1 EPG contract:
 
 Metadata and persons:
 
-- `fetchClientPersons`
 - `fetchClientRecordingPersons`
 
 Global search:

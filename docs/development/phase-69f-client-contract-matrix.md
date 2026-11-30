@@ -1,5 +1,7 @@
 # Phase 69.F — Client Contract Matrix and Stable Integration Boundary
 
+**2026-11-30 SSE and remaining callers:** 62 classified operations (53 base, five Genre, four Live Remote). The existing shared Browser SSE is versioned at `/api/v1/browser/events`; Device SSE remains separate. An exact-head inventory of 95 productive JS/HTML files found no consumer of the general Persons wrapper. It is retired; the recording-person search remains active on Public v1. Legacy server routes remain compatible. CI/hardware acceptance pending.
+
 **2026-11-30 runtime-wrapper retirement:** 63 classified operations (54 base, five Genre, four Live Remote). An exact-head inventory of all 95 production frontend JS/HTML files found no caller of the old Overview or Status wrappers outside their own definitions/exports. Retired both wrappers without adding a public route, changing legacy diagnostic responses, or touching the active versioned selector/snapshot. Full CI and real VDR acceptance remain pending.
 
 **2026-11-29 historical Recording identity:** 65 classified operations (56 base, five Genre, four Live Remote). The private existing folder route has a bounded `view=identity` projection for native-only historical cards. It reuses the backend-scoped recording cache and existing PublicRecordingIdentityRepository owner with a backend/native index. Native identities remain outside Public v1, no inventory page is read on current daemons, and canonical cards need no lookup. An older daemon returning its ordinary folder contract retains the interactive fallback. Errors do not trigger a retry. Browser metadata-read authorization parity remains open.
@@ -49,7 +51,7 @@ The first three 69.F slices removed unsafe fallback behavior from the bundled
 browser. That does **not** make the remaining browser HTTP surface a stable API
 for TV, mobile, desktop or Kodi clients.
 
-The live repository currently contains 54 base `fetchClient*` wrappers plus
+The live repository currently contains 53 base `fetchClient*` wrappers plus
 the Genre and Live Remote Client API extensions. Their routes span several
 different contract classes:
 
