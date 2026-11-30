@@ -216,9 +216,6 @@ function cachedEpgRefreshVisibleModuleForChanges(domains) {
   } else if (selectedModule === 'searchtimers' && domains.has('searchtimers') &&
       typeof refreshSearchTimersFromLive === 'function') {
     refreshSearchTimersFromLive();
-  } else if (selectedModule === 'recordings' && domains.has('recordings') &&
-      typeof loadRecordings === 'function') {
-    loadRecordings();
   } else if (selectedModule === 'overview') {
     const hero = window.VdrSuiteHomeLiveHero;
     if (hero && typeof hero.invalidateLive === 'function') {

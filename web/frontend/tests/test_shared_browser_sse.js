@@ -144,7 +144,7 @@ async function testLegacyEpgConsumer() {
   ctx.selectedModule = 'recordings';
   emit(3,'other',['recordings']);
   await Promise.resolve();
-  assert.deepStrictEqual(calls.splice(0), ['recordings']);
+  assert.deepStrictEqual(calls, [], 'retired recording owner is not reloaded');
   ctx.selectedModule = 'searchtimers';
   emit(4,'other',['searchtimers']);
   await Promise.resolve();

@@ -51,6 +51,8 @@ test-api-router: prepare-test-db
 		$(VDR_SRC) \
 		$(RUNTIME_SRC) \
 		$(REST_ROUTER_SRC) \
+		api/rest/src/TeletextApiRuntime.cpp \
+		core/daemon/src/TeletextControlPlaneReadService.cpp \
 		api/rest/src/HbbtvApiRuntime.cpp \
 		core/daemon/src/HbbtvApplicationSessionService.cpp \
 		api/rest/src/LegacyOsdApiRuntime.cpp \
