@@ -287,15 +287,24 @@ int main()
         BackendAgentMediaImportCatalog::Preview firstReport{
             first, "ready", "Film 11", "Film 11", "h264",
             1000, 8000000000ULL, 5000000000ULL, false, {}, {}, {}, {}, {}, 0, {}, {}};
+        assert(idle.takeChangedPreviewBackends().empty());
+        assert(idle.takeChangedSourceBackends() == std::vector<std::string>{"backend"});
         assert(idle.acceptPreview(live, "backend", 100, firstReport));
+        assert(idle.takeChangedPreviewBackends() == std::vector<std::string>{"backend"});
+        assert(idle.takeChangedPreviewBackends().empty());
+        assert(idle.takeChangedSourceBackends().empty());
         assert(idle.nextPreviewRequest(live, "backend", 100) ==
             "source_00000000012");
         BackendAgentMediaImportCatalog::Preview staleReport = firstReport;
         assert(!idle.acceptPreview(live, "backend", 100, staleReport));
+        assert(idle.takeChangedPreviewBackends().empty());
         BackendAgentMediaImportCatalog::Preview secondReport = firstReport;
         secondReport.sourceId = "source_00000000012";
         secondReport.title = "Film 12";
         assert(idle.acceptPreview(live, "backend", 100, secondReport));
+        assert(!idle.acceptPreview(live, "backend", 100, secondReport));
+        assert(idle.takeChangedPreviewBackends() == std::vector<std::string>{"backend"});
+        assert(idle.takeChangedPreviewBackends().empty());
         assert(idle.nextPreviewRequest(live, "backend", 100).empty());
         BackendAgentMediaImportCatalog::Preview cached;
         assert(idle.requestPreview(live, "backend", 140, first, cached) ==
@@ -461,7 +470,10 @@ int main()
     unavailable.status = "unavailable";
     unavailable.videoCodec.clear();
     unavailable.failureCode = "ffprobe_failed";
+    assert(catalog.takeChangedPreviewBackends() == std::vector<std::string>{"backend"});
     assert(catalog.acceptPreview(live, "backend", 140, unavailable));
+    assert(catalog.takeChangedPreviewBackends() == std::vector<std::string>{"backend"});
+    assert(catalog.takeChangedPreviewBackends().empty());
     assert(catalog.requestPreview(live, "backend", 140, diagnosticSource, observed) ==
         BackendAgentMediaImportCatalog::PreviewState::ready);
     assert(observed.status == "unavailable" &&

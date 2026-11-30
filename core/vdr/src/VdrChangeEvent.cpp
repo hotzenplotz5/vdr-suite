@@ -25,6 +25,8 @@ std::string VdrChangeEvent::typeName() const
         return "ContinueWatchingChanged";
     case VdrChangeType::RecordingIndexChanged:
         return "RecordingIndexChanged";
+    case VdrChangeType::MediaImportPreviewChanged:
+        return "MediaImportPreviewChanged";
     case VdrChangeType::MediaImportSourcesChanged:
         return "MediaImportSourcesChanged";
     case VdrChangeType::TimersChanged:

@@ -272,6 +272,8 @@ public:
         checked_[backendId][data.sourceId] = {now, data};
         if (data.status == "ready" || data.status == "insufficient")
             rememberPreview(backendId, data);
+        // Only an accepted current-slot observation changes preview readiness.
+        changedPreviewBackends_.insert(backendId);
         return true;
     }
 
@@ -427,6 +429,15 @@ public:
         std::vector<std::string> result(
             changedSourceBackends_.begin(), changedSourceBackends_.end());
         changedSourceBackends_.clear();
+        return result;
+    }
+
+    std::vector<std::string> takeChangedPreviewBackends()
+    {
+        std::lock_guard<std::mutex> guard(mutex_);
+        std::vector<std::string> result(
+            changedPreviewBackends_.begin(), changedPreviewBackends_.end());
+        changedPreviewBackends_.clear();
         return result;
     }
 
@@ -789,6 +800,7 @@ private:
     mutable std::mutex mutex_;
     std::map<std::string, Snapshot> snapshots_;
     std::set<std::string> changedSourceBackends_;
+    std::set<std::string> changedPreviewBackends_;
     std::map<std::string, PreviewSlot> previews_;
     // Successfully checked file content survives without an expiry.
     // Failures, capacity observations and duplicates may become outdated;

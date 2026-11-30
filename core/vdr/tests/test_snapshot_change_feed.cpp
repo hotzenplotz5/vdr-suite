@@ -123,6 +123,18 @@ static void test_recording_index_change_uses_narrow_backend_domain()
     assertDomains(entry, {"recordingIndex"});
 }
 
+static void test_media_import_preview_change_uses_narrow_backend_domain()
+{
+    SnapshotChangeFeedService service;
+    const auto entry = service.createEntry(
+        23, 48, {VdrChangeEvent(VdrChangeType::MediaImportPreviewChanged)},
+        "backend-a");
+    assert(entry.hasChanges());
+    assert(entry.backendId() == "backend-a");
+    assert(entry.recordingNativeIds().empty());
+    assertDomains(entry, {"mediaImportPreview"});
+}
+
 static void test_media_import_sources_change_uses_narrow_backend_domain()
 {
     SnapshotChangeFeedService service;
@@ -351,6 +363,7 @@ int main()
     test_change_feed_service_preserves_backend_id();
     test_continue_watching_change_uses_narrow_backend_domain();
     test_media_import_sources_change_uses_narrow_backend_domain();
+    test_media_import_preview_change_uses_narrow_backend_domain();
     test_recording_index_change_uses_narrow_backend_domain();
     test_recording_marks_change_uses_narrow_domain();
     test_append_changes_adds_next_sequence_number();

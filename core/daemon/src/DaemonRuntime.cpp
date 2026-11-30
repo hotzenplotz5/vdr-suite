@@ -163,6 +163,18 @@ int DaemonRuntime::run()
                     liveTransportService_->publishChangeFeedEntry(
                         snapshotChangeFeed_->entries().back());
                 }
+                // Preview completion is independent of source inventory.
+                // Keep the existing authenticated readback as the authority.
+                for (const auto& backendId :
+                     mediaImportCatalog_->takeChangedPreviewBackends()) {
+                    snapshotChangeFeedService_->appendChanges(
+                        *snapshotChangeFeed_,
+                        snapshotCacheService_->generation(),
+                        {VdrChangeEvent(VdrChangeType::MediaImportPreviewChanged)},
+                        backendId);
+                    liveTransportService_->publishChangeFeedEntry(
+                        snapshotChangeFeed_->entries().back());
+                }
             }
             const auto now = std::chrono::steady_clock::now();
             // Core owns continuation of already-confirmed, durably reserved
