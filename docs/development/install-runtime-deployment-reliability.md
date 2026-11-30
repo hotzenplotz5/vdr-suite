@@ -74,8 +74,19 @@ Existing files and directories below `/etc` are preserved, matching the reposito
 
 The staged frontend tree at
 `/usr/share/vdr-suite/web/frontend` is deployed as one complete replacement
-tree. Stale live-only files are removed by that replacement. This prevents the
+tree. Stale live-only base files are removed by that replacement. This prevents the
 known half-upgraded state where only selected frontend files were copied.
+
+An explicitly separate optional frontend asset, currently only
+`modules/image-gallery.js` from `stage-image-gallery-runtime`, is preserved
+if already present as a regular file and not owned by the sealed base stage.
+The replacement links that existing file into the candidate before swapping
+trees, retaining its bytes, mode and ownership. Both full and frontend-only
+deployment use the same rule. No package or manifest is required for an
+existing manually installed file; no missing add-on is installed or activated.
+The base stage remains independent of optional packages and authoritative for
+every path it owns. Unknown extras and symlinks are not preserved. Updating
+the optional asset itself remains the responsibility of its separate installer.
 
 ## Required runtime acceptance
 
@@ -94,8 +105,10 @@ The check compares the sealed install-runtime manifest with the live
 installation. Existing shared ancestor directory modes are intentionally
 excluded from stage-mode comparison, since they are host-owned and must be
 preserved; private runtime directories and the managed frontend tree are still
-mode-checked. For the frontend it additionally requires an exact file-set match,
-so missing, stale and extra frontend artifacts fail the check.
+mode-checked. For the frontend it additionally requires an exact base file-set
+match, except for the explicit regular optional asset above when not part of
+the sealed stage. Its content/version is outside base acceptance. Missing or
+changed base files, unknown extras, and symlinks still fail the check.
 
 Do not use `find web/frontend` versus the live frontend as deployment evidence.
 That comparison mixes source-only and composed runtime artifacts and is not an
@@ -121,6 +134,9 @@ acceptance remain separately governed by the changed slice.
 The guard proves that the pre-deployment check fails, deployment from the sealed
 stage repairs the live tree, the post-deployment check passes, existing
 configuration remains unchanged, and any post-seal staging mutation is rejected.
+It also verifies both deployment paths preserve the installed gallery inode,
+bytes and mode while removing unknown extras, do not install an absent
+gallery, reject symlinks as drift, and respect sealed stage ownership.
 
 The guard is part of `test-ci-packaging`.
 
@@ -160,6 +176,6 @@ write /etc, alter daemon/agent state, modify existing directory permissions,
 or restart any service. `check-frontend` verifies the full staged frontend
 file set, contents and modes and prints `FRONTEND_DEPLOYMENT_MATCH=YES`.
 
-The original full `deploy` and `check` remain unchanged. The partial
+Full and frontend-only deployment share the same optional-file preservation rule. The partial
 frontend check does not claim `RUNTIME_DEPLOYMENT_MATCH=YES` and must
 not substitute for full runtime acceptance when binaries change.
