@@ -95,9 +95,9 @@ EPG:
 - `fetchClientEpgCacheStatus`
 - `fetchClientEpgCacheNowNext`
 - `fetchClientEpgCacheNowNextArtwork`
-- `fetchClientEpgCacheWindow`
+- `fetchClientEpgCacheWindow` — Public-v1 single-channel window, versioned first-party `/api/v1/browser/epg/window` for batch/cache compatibility.
 - `fetchClientEpgCacheRefresh`
-- `fetchClientEpgChannelWindow`
+- `fetchClientEpgChannelWindow` — versioned first-party `/api/v1/browser/epg/channel-window` with unchanged query semantics.
 
 Home H2/H2.1 EPG contract:
 

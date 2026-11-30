@@ -170,11 +170,17 @@ for source_name, source in (
                 and "return requestJson(" + selector_route + ", options);" in source,
                 "browser backend selector must use its exact versioned route")
         source = source.replace(selector_route, "'approved-browser-backend-selector'")
-        for route in ("'/api/v1/browser/epg/now-next'", "'/api/v1/browser/epg/now-next-artwork'"):
+        for route in ("'/api/v1/browser/epg/now-next'", "'/api/v1/browser/epg/now-next-artwork'",
+                      "'/api/v1/browser/epg/channel-window'"):
             require(source.count(route) == 1 and
                     "return requestJson(" + route + ", options);" in source,
                     "browser EPG batch contract drifted: " + route)
             source = source.replace(route, "'approved-browser-epg-cache'")
+        browser_window = "'/api/v1/browser/epg/window'"
+        require(source.count(browser_window) == 1 and
+                "const legacy = () => requestJson(" + browser_window + ", options);" in source,
+                "browser EPG window compatibility owner drifted")
+        source = source.replace(browser_window, "'approved-browser-epg-window'")
 
     if source_name == "genre":
         require("fetchClientRecordingForPublicId" not in source,

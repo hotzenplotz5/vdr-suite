@@ -202,7 +202,7 @@
     },
     {
       "id": "first-party-support",
-      "prefixes": ["/api/v1/browser/events", "/api/v1/browser/epg/now-next", "/api/v1/browser/epg/now-next-artwork"],
+      "prefixes": ["/api/v1/browser/events", "/api/v1/browser/epg/now-next", "/api/v1/browser/epg/now-next-artwork", "/api/v1/browser/epg/window", "/api/v1/browser/epg/channel-window"],
       "browserGroups": [
         "epg-cache",
         "recording-support",

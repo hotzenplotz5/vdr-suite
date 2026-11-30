@@ -460,7 +460,9 @@ bool ApiRouter::isBrowserEpgCacheTarget(const std::string& requestTarget)
 {
     const auto path = requestPath(requestTarget);
     return path == "/api/v1/browser/epg/now-next" ||
-           path == "/api/v1/browser/epg/now-next-artwork";
+           path == "/api/v1/browser/epg/now-next-artwork" ||
+           path == "/api/v1/browser/epg/window" ||
+           path == "/api/v1/browser/epg/channel-window";
 }
 
 ApiResponse ApiRouter::handleBrowserEpgCacheRead(
@@ -488,8 +490,11 @@ ApiResponse ApiRouter::handleBrowserEpgCacheRead(
         return response;
     }
     // Same query parser and cache owner; no additional provider or channel reads.
-    const std::string legacy = path == "/api/v1/browser/epg/now-next-artwork"
-        ? "/api/epg/cache/now-next-artwork" : "/api/epg/cache/now-next";
+    const std::string legacy =
+        path == "/api/v1/browser/epg/window" ? "/api/epg/cache/window" :
+        path == "/api/v1/browser/epg/channel-window" ? "/api/epg/channel-window" :
+        path == "/api/v1/browser/epg/now-next-artwork" ? "/api/epg/cache/now-next-artwork" :
+        "/api/epg/cache/now-next";
     auto response = handleGet(legacy + requestTarget.substr(path.size()));
     response.headers["Cache-Control"] = "no-store";
     return response;

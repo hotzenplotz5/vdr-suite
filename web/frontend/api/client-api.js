@@ -961,7 +961,7 @@
   async function fetchClientEpgCacheWindow(options) {
     const input = normalizeOptions(options);
     const query = copyQuery(input.query);
-    const legacy = () => requestJson('/api/epg/cache/window', options);
+    const legacy = () => requestJson('/api/v1/browser/epg/window', options);
     const backendId = input.backendId || query.backendId || query.backend;
     const channelId = query.channelId;
     const fromTime = String(query.fromTime || '');
@@ -1034,7 +1034,7 @@
   }
 
   function fetchClientEpgChannelWindow(options) {
-    return requestJson('/api/epg/channel-window', options);
+    return requestJson('/api/v1/browser/epg/channel-window', options);
   }
 
   function fetchClientRecordingPersons(options) {

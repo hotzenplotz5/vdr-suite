@@ -1,5 +1,9 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – EPG-Fenster (30.11.2026)
+
+Public-v1-Einzelkanal-Fenster bleiben unverändert. Die bisherigen Browser-Sammel- und Kompatibilitätswege verwenden jetzt `/api/v1/browser/epg/window` und `/api/v1/browser/epg/channel-window`. Derselbe Controller, dieselben Parameter, keine Requests pro Kanal zusätzlich, kein neuer Polling-Pfad. Die bestehende Artwork-Identität und PWA-Cache-Proof-Regeln werden erhalten. Bild- und Metadaten-Endpunkte bleiben separat zu prüfen; vollständige C++-/CI-/Real-VDR-Abnahme ausstehend.
+
 ## Browser-Migration – EPG Now/Next und Artwork-Manifest (30.11.2026)
 
 Zwei versionierte **first-party-private** GET-Verträge (`/api/v1/browser/epg/now-next`,
