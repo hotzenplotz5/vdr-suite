@@ -1,4 +1,5 @@
 #include "BackendAgentClient.h"
+#include "BackendAgentCommandHintParser.h"
 #include "BackendAgentPhaseTiming.h"
 #include "BackendAgentCurlProxyCompatibility.h"
 #include "BackendAgentBasicAuthorization.h"
@@ -13,6 +14,7 @@
 #include "ISuiteBridgeLegacyOsdInputTransport.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cassert>
 #include <cstdio>
@@ -1030,6 +1032,104 @@ void test_permissions_and_bounded_backoff()
     removeTree(root);
 }
 
+void test_command_hint_parser()
+{
+    vdrsuite::agent::BackendAgentCommandHintParser parser;
+    int hints = 0;
+    const auto receive = [&] { ++hints; };
+    const std::string first = "event: command-ready\r\ndata: {}\r\n\r\n";
+    for (char byte : first) assert(parser.feed(&byte, 1, receive));
+    assert(hints == 1);
+    const std::string burst = ": keepalive\n\nevent: ignored\ndata: {}\n\n"
+        "event: command-ready\ndata: {}\n\nevent: command-ready\ndata: {}\n\n";
+    assert(parser.feed(burst.data(), burst.size(), receive));
+    assert(hints == 3);
+    const std::string malformed(4097, 'x');
+    assert(!parser.feed(malformed.data(), malformed.size(), receive));
+    assert(hints == 3);
+}
+
+class HintTransport final : public FakeTransport
+{
+public:
+    std::atomic<int> pollCount{0};
+    std::atomic<int> streams{0};
+    bool reconnect = false;
+    bool supportsCommandHints() const override { return true; }
+
+    BackendAgentTransportResponse postAuthenticated(
+        const std::string& agentId, const std::string& secret,
+        const std::string& path, const std::string& body) override
+    {
+        auto response = FakeTransport::postAuthenticated(agentId,secret,path,body);
+        if (path == "/api/agent/v1/commands/poll") ++pollCount;
+        return response;
+    }
+
+    int readCommandHints(const BackendAgentCommandClientContext& context,
+        const std::function<void()>& onHint, const std::function<bool()>& cancelled) override
+    {
+        assert(context.backendId == "default" && context.backendGeneration == 1);
+        assert(context.agentId == "agt_client" && context.credentialSecret == Secret);
+        const int connection = ++streams;
+        onHint(); // initial canonical inbox read
+        while (!cancelled() && pollCount.load() < 2)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (reconnect && connection == 1) return 200;
+        if (!reconnect) {
+            const auto idleUntil = std::chrono::steady_clock::now() +
+                std::chrono::milliseconds(650);
+            while (!cancelled() && std::chrono::steady_clock::now() < idleUntil)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if (!cancelled()) onHint();
+        }
+        while (!cancelled()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return 200;
+    }
+};
+
+void test_healthy_command_stream_has_no_idle_polls(bool reconnect)
+{
+    const std::string root = "/tmp/vdr-suite-agent-client-command-hints";
+    removeTree(root);
+    assert(mkdir(root.c_str(), 0700) == 0);
+    auto config = configFor(root);
+    config.commandTypes = {"probe.noop"};
+    // Reconnect fixture preserves the historical heartbeat-only fallback.
+    config.commandPollIntervalMilliseconds = reconnect ? 0 : 250;
+    BackendAgentClientState state;
+    state.agentId = "agt_client"; state.backendId = "default";
+    state.credentialId = "agc_client"; state.credentialSecret = Secret;
+    state.credentialGeneration = 1;
+    std::string reason;
+    assert(BackendAgentClientRuntime::writeIdentityAtomically(config.identityPath,state,reason));
+    HintTransport transport;
+    transport.reconnect = reconnect;
+    transport.responses.push_back(success(200,
+        "{\"agentId\":\"agt_client\",\"backendId\":\"default\","
+        "\"backendGeneration\":1,\"credentialGeneration\":1,\"heartbeatSequence\":0,"
+        "\"capabilityRevision\":0,\"leaseDurationSeconds\":90,\"disposition\":\"replace\"}"));
+    transport.responses.push_back(success(200,"{\"capabilityRevision\":1,\"duplicate\":false}"));
+    transport.responses.push_back(success(200,
+        "{\"heartbeatSequence\":1,\"leaseExpiresAt\":123,\"duplicate\":false}"));
+    transport.responses.push_back(observationSuccess(1,1));
+    for (int i = 0; i < 3; ++i)
+        transport.responses.push_back(success(200,
+            "{\"hasAssignment\":false,\"reasonCode\":\"no_command_available\"}"));
+    BackendAgentClientRuntime runtime(config,transport);
+    assert(runtime.synchronize(reason));
+    const auto start = std::chrono::steady_clock::now();
+    assert(runtime.run([&] {
+        return std::chrono::steady_clock::now() - start >=
+            std::chrono::milliseconds(reconnect ? 2500 : 1500);
+    }) == 0);
+    assert(transport.streams.load() == (reconnect ? 2 : 1));
+    assert(transport.pollCount.load() == 3); // heartbeat, initial, change or reconnect
+    assert(runtime.state().heartbeatSequence == 1);
+    assert(transport.responses.empty());
+    removeTree(root);
+}
+
 void test_low_latency_command_poll_between_heartbeats()
 {
     const std::string root =
@@ -1692,6 +1792,9 @@ int main()
     test_channel_observation_publication_change_and_pending_retry();
     test_malformed_control_plane_numbers_fail_closed();
     test_permissions_and_bounded_backoff();
+    test_command_hint_parser();
+    test_healthy_command_stream_has_no_idle_polls(false);
+    test_healthy_command_stream_has_no_idle_polls(true);
     test_low_latency_command_poll_between_heartbeats();
     test_slow_command_poll_does_not_starve_heartbeat();
     test_media_import_actual_agent_runtime_no_double_dispatch();

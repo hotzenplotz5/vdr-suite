@@ -1074,7 +1074,7 @@ void test_http_protocol_and_redaction()
     commandEvents.body =
         "{\"protocolVersion\":\"vdr-suite-agent/1\",\"backendId\":\"default\","
         "\"agentInstanceId\":\"http-instance\",\"backendGeneration\":1,"
-        "\"refreshCapabilities\":false,\"supportedCommandTypes\":[]}";
+        "\"refreshCapabilities\":false,\"supportedCommandTypes\":[],\"localProviders\":[]}";
     const auto events = server.handleRequest(commandEvents);
     assert(events.statusCode == 200 && events.browserEventSubscription);
     assert(events.headers.at("Content-Type") == "text/event-stream");

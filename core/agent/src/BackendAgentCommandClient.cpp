@@ -1537,8 +1537,10 @@ bool pollBackendAgentCommandWithAvailability(
     IBackendAgentControlPlaneTransport& transport,
     const BackendAgentCommandAvailabilitySnapshot& availability,
     bool refreshCapabilities,
-    std::string& reason)
+    std::string& reason,
+    bool* assignmentRead)
 {
+    if (assignmentRead) *assignmentRead = false;
     if (config.commandTypes.empty())
     {
         reason = "command_delivery_disabled";
@@ -1587,6 +1589,7 @@ bool pollBackendAgentCommandWithAvailability(
             ? "native_capability_unavailable" : "no_command_available";
         return true;
     }
+    if (assignmentRead) *assignmentRead = true;
     if (!sameContext(result.assignment, context))
     {
         reason = "command_assignment_context_mismatch";

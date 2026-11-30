@@ -1147,13 +1147,11 @@ BackendAgentCommandResultAck BackendAgentCommandRepository::acceptResult(const B
 
 bool BackendAgentCommandRepository::requestReplay(const std::string& backendId,const std::string& commandId)
 {
-    auto lease = database_.acquireTransactionLease();
     sqlite3_stmt* s=nullptr; const char* sql="UPDATE backend_agent_commands SET replay_requested=1 WHERE backend_id=? AND command_id=?;";
     const bool updated = sqlite3_prepare_v2(database_.handle(),sql,-1,&s,nullptr)==SQLITE_OK&&bindText(s,1,backendId)&&bindText(s,2,commandId)&&done(s)&&sqlite3_changes(database_.handle())==1;
     if (updated && !database_.transactionActive()) {
         try {
             const auto assignment = findAssignment(commandId);
-            lease.unlock();
             if (assignment) publishCommandHint(*assignment);
         } catch (...) { /* Durable replay remains available through normal readback. */ }
     }

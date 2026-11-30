@@ -76,7 +76,8 @@ bool pollBackendAgentCommandWithAvailability(
     IBackendAgentControlPlaneTransport& transport,
     const BackendAgentCommandAvailabilitySnapshot& availability,
     bool refreshCapabilities,
-    std::string& reasonCode);
+    std::string& reasonCode,
+    bool* assignmentRead = nullptr);
 
 bool pollBackendAgentCommand(
     const BackendAgentCommandClientConfig& config,

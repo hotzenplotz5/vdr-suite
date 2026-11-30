@@ -7,6 +7,8 @@
 #include "BackendAgentChannelObservation.h"
 #include "BackendAgentChannelObservationJson.h"
 #include "BackendAgentCommandClient.h"
+#include "BackendAgentCommandHintParser.h"
+#include "BackendAgentCommandJson.h"
 #include "BackendAgentPhaseTiming.h"
 #include "BackendAgentLifecycle.h"
 #include "BackendAgentNativeTimerCreate.h"
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cctype>
 #include <climits>
 #include <cstdio>
@@ -501,6 +504,143 @@ std::size_t curlWrite(char* data, std::size_t size, std::size_t count, void* use
     return bytes;
 }
 
+struct CurlCommandHintState
+{
+    const std::function<void()>* onHint;
+    const std::function<bool()>* cancelled;
+    vdrsuite::agent::BackendAgentCommandHintParser parser;
+    bool statusOk = false;
+    bool eventStream = false;
+    bool accepted = false;
+};
+
+std::size_t curlHintHeader(char* data, std::size_t size, std::size_t count, void* opaque)
+{
+    if (size != 0 && count > SIZE_MAX / size) return 0;
+    const auto bytes = size * count;
+    auto& state = *static_cast<CurlCommandHintState*>(opaque);
+    try {
+        std::string line(data, bytes);
+        if (line.rfind("HTTP/", 0) == 0) {
+            const auto space = line.find(' ');
+            state.statusOk = space != std::string::npos &&
+                line.compare(space + 1, 3, "200") == 0;
+            state.eventStream = state.accepted = false;
+        } else if (line == "\r\n" || line == "\n") {
+            state.accepted = state.statusOk && state.eventStream;
+        } else {
+            std::transform(line.begin(), line.end(), line.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (line.rfind("content-type:", 0) == 0) {
+                const auto value = line.substr(13);
+                state.eventStream = trim(value.substr(0, value.find(';'))) == "text/event-stream";
+            }
+        }
+    } catch (...) { return 0; }
+    return bytes;
+}
+
+std::size_t curlHintWrite(char* data, std::size_t size, std::size_t count, void* opaque)
+{
+    if (size != 0 && count > SIZE_MAX / size) return 0;
+    const auto bytes = size * count;
+    auto& state = *static_cast<CurlCommandHintState*>(opaque);
+    try {
+        if (state.accepted && !state.parser.feed(data, bytes, *state.onHint))
+            return 0;
+    } catch (...) { return 0; }
+    return bytes;
+}
+
+int curlHintProgress(void* opaque, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+    try {
+        return (*static_cast<CurlCommandHintState*>(opaque)->cancelled)() ? 1 : 0;
+    } catch (...) { return 1; }
+}
+
+// One outbound reader per synchronized Agent. It never reads or writes the
+// durable local inbox or runtime state after taking its context copy.
+class CommandHintReceiver
+{
+public:
+    ~CommandHintReceiver() { stop(); }
+    bool started() const { return thread_.joinable(); }
+
+    bool start(IBackendAgentControlPlaneTransport& transport,
+        BackendAgentCommandClientContext context, int initialSeconds, int maximumSeconds)
+    {
+        if (started()) return true;
+        stopping_.store(false);
+        try {
+            thread_ = std::thread([this, &transport, context = std::move(context),
+                initialSeconds, maximumSeconds] {
+                int delay = initialSeconds;
+                while (!stopping_.load()) {
+                    int status = 0;
+                    try {
+                        status = transport.readCommandHints(context, [this] {
+                            std::lock_guard<std::mutex> lock(mutex_);
+                            connected_ = pending_ = true;
+                            changed_.notify_all();
+                        }, [this] { return stopping_.load(); });
+                    } catch (...) { /* Existing command path remains available. */ }
+                    std::unique_lock<std::mutex> lock(mutex_);
+                    const bool wasConnected = connected_;
+                    connected_ = false;
+                    changed_.notify_all();
+                    if (status == 404 || status == 405) return; // older Core
+                    if (wasConnected) delay = initialSeconds;
+                    changed_.wait_for(lock, std::chrono::seconds(delay),
+                        [this] { return stopping_.load(); });
+                    if (!wasConnected)
+                        delay = std::min(maximumSeconds,
+                            delay > maximumSeconds / 2 ? maximumSeconds : delay * 2);
+                }
+            });
+        } catch (...) { return false; }
+        return true;
+    }
+
+    void stop()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_.store(true);
+        }
+        changed_.notify_all();
+        if (thread_.joinable()) thread_.join();
+        std::lock_guard<std::mutex> lock(mutex_);
+        connected_ = pending_ = false;
+    }
+
+    void request()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        pending_ = true;
+        changed_.notify_all();
+    }
+
+    bool wait(int milliseconds, bool legacyFastPoll)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        changed_.wait_for(lock, std::chrono::milliseconds(milliseconds),
+            [this] { return pending_ || stopping_.load(); });
+        if (pending_) { pending_ = false; return true; }
+        // Timed network reads are only the already-existing fallback when
+        // the optional event stream has not supplied its initial hint.
+        return legacyFastPoll && !connected_ && !stopping_.load();
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::atomic<bool> stopping_{false};
+    bool connected_ = false;
+    bool pending_ = false;
+    std::thread thread_;
+};
+
 bool safeProtocolPath(const std::string& path)
 {
     return path.rfind("/api/agent/v1/", 0) == 0 && path.size() <= 128 &&
@@ -575,13 +715,31 @@ BackendAgentTransportResponse CurlBackendAgentControlPlaneTransport::postAuthent
     return perform(path, body, {}, agentId, credentialSecret);
 }
 
+int CurlBackendAgentControlPlaneTransport::readCommandHints(
+    const BackendAgentCommandClientContext& context,
+    const std::function<void()>& onHint,
+    const std::function<bool()>& cancelled)
+{
+    BackendAgentCommandPollRequest scope;
+    scope.backendId = context.backendId;
+    scope.agentInstanceId = context.agentInstanceId;
+    scope.backendGeneration = context.backendGeneration;
+    scope.refreshCapabilities = false;
+    return perform("/api/agent/v1/commands/events",
+        serializeBackendAgentCommandPollRequestJson(scope), {},
+        context.agentId, context.credentialSecret, &onHint, &cancelled).statusCode;
+}
+
 BackendAgentTransportResponse CurlBackendAgentControlPlaneTransport::perform(
     const std::string& path,
     const std::string& body,
     const std::string& enrollmentAuthorization,
     const std::string& basicLogin,
-    const std::string& basicSecret)
+    const std::string& basicSecret,
+    const std::function<void()>* onHint,
+    const std::function<bool()>* cancelled)
 {
+    const bool streaming = onHint && cancelled;
     BackendAgentTransportResponse response;
     const std::size_t maximumRequestBytes =
         path == "/api/agent/v1/observations/channels"
@@ -616,7 +774,8 @@ BackendAgentTransportResponse CurlBackendAgentControlPlaneTransport::perform(
     const std::string url = config_.controlPlaneUrl + path;
     curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, "Content-Type: application/json");
-    headers = curl_slist_append(headers, "Accept: application/json");
+    headers = curl_slist_append(headers, streaming
+        ? "Accept: text/event-stream" : "Accept: application/json");
     if (!enrollmentAuthorization.empty())
     {
         const std::string authorization = "Authorization: " + enrollmentAuthorization;
@@ -633,6 +792,7 @@ BackendAgentTransportResponse CurlBackendAgentControlPlaneTransport::perform(
     }
 
     CurlWriteState writeState{&response.body};
+    CurlCommandHintState hintState{onHint, cancelled, {}, false, false, false};
     bool configured = headers != nullptr;
     const char* failedOption = configured ? "none" : "headers";
     CURLcode setupError = configured ? CURLE_OK : CURLE_OUT_OF_MEMORY;
@@ -683,20 +843,35 @@ BackendAgentTransportResponse CurlBackendAgentControlPlaneTransport::perform(
               localLoopback ? "http" : "https");
     // Preserve main's fast command poll while using the MLD-compatible transport.
     const bool fastCommandPoll = path == "/api/agent/v1/commands/poll";
-    const long requestTimeout = fastCommandPoll
+    // Match the existing two-minute SSE admission lifetime; a bounded
+    // transport timeout also repairs broken intermediaries.
+    const long requestTimeout = streaming ? 125000L : fastCommandPoll
         ? std::min(config_.requestTimeoutMilliseconds, 2000L)
         : config_.requestTimeoutMilliseconds;
     const long connectTimeout =
         std::min(config_.connectTimeoutMilliseconds, requestTimeout);
     setOption("connecttimeout", CURLOPT_CONNECTTIMEOUT_MS, connectTimeout);
     setOption("timeout", CURLOPT_TIMEOUT_MS, requestTimeout);
-    setOption("writefunction", CURLOPT_WRITEFUNCTION, curlWrite);
-    setOption("writedata", CURLOPT_WRITEDATA, &writeState);
+    if (streaming) {
+        setOption("writefunction", CURLOPT_WRITEFUNCTION, curlHintWrite);
+        setOption("writedata", CURLOPT_WRITEDATA, &hintState);
+        setOption("headerfunction", CURLOPT_HEADERFUNCTION, curlHintHeader);
+        setOption("headerdata", CURLOPT_HEADERDATA, &hintState);
+        setOption("noprogress", CURLOPT_NOPROGRESS, 0L);
+        setOption("xferinfofunction", CURLOPT_XFERINFOFUNCTION, curlHintProgress);
+        setOption("xferinfodata", CURLOPT_XFERINFODATA, &hintState);
+        setOption("low_speed_limit", CURLOPT_LOW_SPEED_LIMIT, 1L);
+        setOption("low_speed_time", CURLOPT_LOW_SPEED_TIME, 30L);
+    } else {
+        setOption("writefunction", CURLOPT_WRITEFUNCTION, curlWrite);
+        setOption("writedata", CURLOPT_WRITEDATA, &writeState);
+    }
     if (!config_.caCertificatePath.empty())
         setOption("cainfo", CURLOPT_CAINFO, config_.caCertificatePath.c_str());
     const CURLcode result = configured ? curl_easy_perform(handle) : CURLE_FAILED_INIT;
     long status = 0;
-    if (result != CURLE_OK)
+    if (result != CURLE_OK && !(streaming &&
+            (result == CURLE_ABORTED_BY_CALLBACK || result == CURLE_OPERATION_TIMEDOUT)))
     {
         const curl_version_info_data* runtime = curl_version_info(CURLVERSION_NOW);
         const char* curlVersion =
@@ -715,7 +890,8 @@ BackendAgentTransportResponse CurlBackendAgentControlPlaneTransport::perform(
                 static_cast<int>(result), curlVersion);
         }
     }
-    if (result == CURLE_OK) curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+    if (result == CURLE_OK || streaming)
+        curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
     curl_slist_free_all(headers);
     curl_easy_cleanup(handle);
 
@@ -2138,7 +2314,7 @@ BackendAgentClientRuntime::commandClientConfig() const
 }
 
 bool BackendAgentClientRuntime::pollCommands(
-    std::string& reasonCode)
+    std::string& reasonCode, bool* assignmentRead)
 {
     vdrsuite::agent::BackendAgentPhaseTiming timing(log_, "fast_poll_total");
     if (!synchronized_ ||
@@ -2168,7 +2344,7 @@ bool BackendAgentClientRuntime::pollCommands(
             transport_,
             commandAvailability_,
             false,
-            reasonCode))
+            reasonCode, assignmentRead))
     {
         if (commandPollFailureRequiresResynchronization(reasonCode))
             synchronized_ = false;
@@ -2416,7 +2592,7 @@ bool BackendAgentClientRuntime::renewLeaseDuringMediaImport(
     return true;
 }
 
-bool BackendAgentClientRuntime::heartbeat(std::string& reasonCode)
+bool BackendAgentClientRuntime::heartbeat(std::string& reasonCode, bool* assignmentRead)
 {
     using vdrsuite::agent::measureBackendAgentPhase;
     vdrsuite::agent::BackendAgentPhaseTiming timing(log_, "heartbeat_total");
@@ -2518,7 +2694,7 @@ bool BackendAgentClientRuntime::heartbeat(std::string& reasonCode)
             transport_,
             commandAvailability_,
             true,
-            reasonCode))
+            reasonCode, assignmentRead))
     {
         if (commandPollFailureRequiresResynchronization(reasonCode))
             synchronized_ = false;
@@ -2585,16 +2761,23 @@ int BackendAgentClientRuntime::run(const std::function<bool()>& stopRequested)
     const int heartbeatIntervalMilliseconds =
         config_.heartbeatIntervalSeconds * 1000;
     int millisecondsSinceHeartbeat = 0;
+    auto nextHeartbeat = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(heartbeatIntervalMilliseconds);
+    CommandHintReceiver hints;
+    bool useHints = transport_.supportsCommandHints() && !config_.commandTypes.empty();
 
     while (!stopRequested())
     {
         std::string reason;
         if (!synchronized_)
         {
+            hints.stop();
             if (synchronize(reason))
             {
                 reconnectDelay = config_.reconnectInitialSeconds;
                 millisecondsSinceHeartbeat = 0;
+                nextHeartbeat = std::chrono::steady_clock::now() +
+                    std::chrono::milliseconds(heartbeatIntervalMilliseconds);
                 log("Backend Agent synchronized");
             }
             else
@@ -2608,6 +2791,44 @@ int BackendAgentClientRuntime::run(const std::function<bool()>& stopRequested)
                         : reconnectDelay * 2);
                 continue;
             }
+        }
+
+        if (useHints && !hints.started())
+            useHints = hints.start(transport_, currentCommandContext(state_, agentInstanceId_),
+                config_.reconnectInitialSeconds, config_.reconnectMaximumSeconds);
+
+        if (useHints)
+        {
+            using Clock = std::chrono::steady_clock;
+            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                nextHeartbeat - Clock::now()).count();
+            const bool fastFallback = config_.commandPollIntervalMilliseconds > 0;
+            const int waitMs = static_cast<int>(std::max<std::int64_t>(1,
+                std::min<std::int64_t>(remaining,
+                    fastFallback ? config_.commandPollIntervalMilliseconds : 250)));
+            const bool wake = hints.wait(waitMs, fastFallback);
+            if (stopRequested()) break;
+            bool renew = Clock::now() >= nextHeartbeat;
+            if (renew && wake) hints.request(); // heartbeat takes priority, preserve burst
+            if (!renew && wake) {
+                bool assignmentRead = false;
+                const bool ok = pollCommands(reason, &assignmentRead);
+                if (!ok) log("Backend Agent command poll failed: " + reason);
+                // A coalesced burst can contain more than one durable command.
+                // Read again after a successful assignment until the inbox is
+                // empty; no second executor and no periodic healthy read.
+                if (ok && assignmentRead) hints.request();
+                renew = !ok && reason == "protected_transport_failed";
+            }
+            if (renew) {
+                bool assignmentRead = false;
+                if (!heartbeat(reason, &assignmentRead))
+                    log("Backend Agent heartbeat failed: " + reason);
+                else if (assignmentRead) hints.request();
+                nextHeartbeat = Clock::now() +
+                    std::chrono::milliseconds(heartbeatIntervalMilliseconds);
+            }
+            continue;
         }
 
         if (config_.commandPollIntervalMilliseconds > 0)

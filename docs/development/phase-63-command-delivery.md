@@ -581,4 +581,14 @@ The stream carries no assignment, credentials, receipt or result; all actual
 poll/receipt/result requests retain their full existing checks and durability.
 Direct database writers in other processes cannot notify this in-process
 subscriber; the existing heartbeat reconciliation/readback remains required.
-This server-side slice is not yet an Agent-side push replacement.
+The Agent now consumes the stream on a dedicated outbound reader. It wakes the
+same executor, drains assigned commands until empty, and preserves heartbeat
+priority. The existing fast interval is used only when the optional stream
+has not connected or has disconnected (older Core / transport failure); a
+configuration without fast polling still falls back to its normal heartbeat.
+SSE registration and reconnection each trigger a fresh canonical read. An
+older Core's 404/405 leaves existing behavior intact. The curl request uses
+the same protected URL, TLS, proxy and Basic header handling as ordinary Agent
+requests. A two-minute server-side subscription lifetime and bounded curl
+read/stop behavior are retained; no new lease or execution rule.
+Source implemented; full native CI and real local/remote acceptance pending.
