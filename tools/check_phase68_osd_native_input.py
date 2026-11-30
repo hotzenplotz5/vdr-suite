@@ -150,7 +150,7 @@ for token in (
 for token in (
     "commandPollIntervalMilliseconds = 0",
     "SleepMilliseconds",
-    "pollCommands(std::string& reasonCode)",
+    "pollCommands(std::string& reasonCode, bool* assignmentRead = nullptr)",
     "sleepMilliseconds_(waitMilliseconds)",
     "commandAvailabilityReady_",
     "discoverBackendAgentCommandAvailability(commandConfig)",
@@ -162,11 +162,19 @@ for token in (
     )
 require(
     "config.commandPollIntervalMilliseconds = 250" in agent_main,
-    "Legacy OSD input must activate bounded 250ms command polling",
+    "Legacy OSD input must retain bounded 250ms compatibility polling",
 )
 require(
     "test_low_latency_command_poll_between_heartbeats" in agent_test,
     "low-latency command polling must be covered by the Agent client test",
+)
+require(
+    "transport_.supportsCommandHints()" in agent_runtime and
+    "hints.wait(waitMs, fastFallback)" in agent_runtime and
+    "pollCommands(reason, &assignmentRead)" in agent_runtime and
+    "test_healthy_command_stream_has_no_idle_polls(false)" in agent_test and
+    "test_healthy_command_stream_has_no_idle_polls(true)" in agent_test,
+    "command SSE must wake the existing executor and cover healthy idle/reconnect",
 )
 require(
     "osdTransport.discoveryCalls == 1" in agent_test,
