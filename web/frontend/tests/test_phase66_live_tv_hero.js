@@ -45,14 +45,17 @@ const channelLoadSequence = heroSource.slice(
   channelRequestStart,
   heroSource.indexOf('}).catch(error =>', channelRequestStart)
 );
-assert(channelLoadSequence.includes(
-  'applyChannels(data);\n      state.loadingChannels = false;\n      return loadPrograms(sequence, {'
-));
-assert(channelLoadSequence.includes(
-  'retainVisible: retainVisible'
-));
-assert(!channelLoadSequence.includes(
-  'state.loadingChannels = false;\n      render();\n      return loadPrograms(sequence'
+const applyChannelsAt = channelLoadSequence.indexOf('applyChannels(data);');
+const loadingFinishedAt = channelLoadSequence.indexOf('state.loadingChannels = false;');
+const programmeLoadAt = channelLoadSequence.indexOf('return loadPrograms(sequence, {');
+assert(applyChannelsAt >= 0 && loadingFinishedAt > applyChannelsAt &&
+  programmeLoadAt > loadingFinishedAt,
+  'channel data must be applied before starting the programme read');
+assert(!/\brender\s*\(/.test(channelLoadSequence.slice(applyChannelsAt, programmeLoadAt)),
+  'channel response must not render a partial Hero before loading programmes');
+assert(channelLoadSequence.slice(programmeLoadAt).includes('retainVisible: retainVisible'));
+assert(channelLoadSequence.slice(programmeLoadAt).includes(
+  'revalidateLoadedPages: config.revalidateLoadedPages === true'
 ));
 
 function createClassList(initial) {
