@@ -32,6 +32,9 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
                 plan.markRecordingsRefresh();
             }
             break;
+        case VdrChangeType::EpgMetadataChanged:
+            // Demand metadata readback is independent of the EPG snapshot.
+            break;
         case VdrChangeType::RecordingIndexChanged:
             // Playback index readiness is an independent narrow readback.
             break;

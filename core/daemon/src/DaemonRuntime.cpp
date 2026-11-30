@@ -127,6 +127,7 @@ int DaemonRuntime::run()
         [this, lastVdrPoll, lastMediaImportPoll,
          lastDurableBatchProgress]() mutable {
             publishCompletedRecordingRefreshes();
+            publishCompletedEpgMetadata();
             publishRecordingPresentationChanges();
             // Continue Watching lives in actor-scoped SQLite state, not the
             // VDR snapshot. Emit only backend-scoped invalidation after a

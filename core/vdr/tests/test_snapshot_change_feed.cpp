@@ -1,4 +1,5 @@
 #include "RecordingMarksChangeTracker.h"
+#include "EpgMetadataMaterializationQueue.h"
 #include "SnapshotChangeFeed.h"
 #include "SnapshotChangeFeedService.h"
 #include "VdrChangeEvent.h"
@@ -133,6 +134,34 @@ static void test_media_import_preview_change_uses_narrow_backend_domain()
     assert(entry.backendId() == "backend-a");
     assert(entry.recordingNativeIds().empty());
     assertDomains(entry, {"mediaImportPreview"});
+}
+
+static void test_epg_metadata_completion_uses_narrow_backend_domain()
+{
+    auto& queue = EpgMetadataMaterializationQueue::instance();
+    queue.reset();
+    assert(queue.request("backend-a", "channel", "one"));
+    assert(queue.request("backend-a", "channel", "two"));
+    assert(queue.request("backend-b", "channel", "three"));
+    const auto requests = queue.take(4);
+    assert(requests.size() == 3);
+    assert(queue.takeCompletedBackends().empty());
+    queue.complete(requests[0], EpgMetadataMaterializationOutcome::Success);
+    queue.complete(requests[1], EpgMetadataMaterializationOutcome::NotFound);
+    queue.complete(requests[2], EpgMetadataMaterializationOutcome::TransportFailure);
+    const auto backends = queue.takeCompletedBackends();
+    assert(backends.size() == 2);
+    assert(backends.count("backend-a") == 1 && backends.count("backend-b") == 1);
+    assert(queue.takeCompletedBackends().empty());
+    assert(!queue.request("backend-a", "channel", "two"));
+    assert(!queue.request("backend-b", "channel", "three"));
+    SnapshotChangeFeedService service;
+    const auto entry = service.createEntry(
+        24, 48, {VdrChangeEvent(VdrChangeType::EpgMetadataChanged)}, "backend-a");
+    assert(entry.backendId() == "backend-a");
+    assert(entry.recordingNativeIds().empty());
+    assertDomains(entry, {"epgMetadata"});
+    queue.reset();
 }
 
 static void test_media_import_sources_change_uses_narrow_backend_domain()
@@ -364,6 +393,7 @@ int main()
     test_continue_watching_change_uses_narrow_backend_domain();
     test_media_import_sources_change_uses_narrow_backend_domain();
     test_media_import_preview_change_uses_narrow_backend_domain();
+    test_epg_metadata_completion_uses_narrow_backend_domain();
     test_recording_index_change_uses_narrow_backend_domain();
     test_recording_marks_change_uses_narrow_domain();
     test_append_changes_adds_next_sequence_number();

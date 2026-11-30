@@ -3,7 +3,7 @@
 (function (global) {
   const STYLE_ID = 'vdr-suite-epg-metadata-detail-style';
   const requestCache = new Map();
-  const pendingRetryDelaysMs = Object.freeze([250, 500, 750, 1000, 1500, 2000]);
+  const pendingDeadlineMs = 6000;
   const roleLabels = Object.freeze({
     actor: 'Schauspiel',
     director: 'Regie',
@@ -190,9 +190,8 @@
     document.head.appendChild(style);
   }
 
-  function fetchMetadata(backendId, channelId, nativeEventId, attempt) {
+  function fetchMetadata(backendId, channelId, nativeEventId) {
     const key = backendId + '\n' + channelId + '\n' + nativeEventId;
-    const retryAttempt = Number.isInteger(attempt) && attempt >= 0 ? attempt : 0;
     if (requestCache.has(key)) return requestCache.get(key);
 
     const client = global.VdrSuiteClientApi;
@@ -200,31 +199,59 @@
       return Promise.reject(new Error('EPG-Metadaten-Client ist nicht verfügbar.'));
     }
 
-    const request = client.requestJson('/api/epg/cache/metadata', {
-      query: {backend: backendId, channelId: channelId, eventId: nativeEventId},
-      cache: 'no-store',
-      credentials: 'same-origin'
-    }).then(function (metadata) {
-      requestCache.delete(key);
-      if (metadata && metadata.available === true) {
-        const ready = Promise.resolve(metadata);
-        requestCache.set(key, ready);
-        return metadata;
+    const request = new Promise(function (resolve, reject) {
+      const source = typeof client.createClientLiveUpdateSource === 'function'
+        ? client.createClientLiveUpdateSource() : null;
+      let done = false, reading = false, pending = false, scheduled = false;
+      let deadline = null;
+      function finish(metadata, error) {
+        if (done) return;
+        done = true;
+        if (deadline !== null && typeof global.clearTimeout === 'function') global.clearTimeout(deadline);
+        if (source && typeof source.close === 'function') source.close();
+        if (error) reject(error); else resolve(metadata);
       }
-      if (metadata && metadata.status === 'pending' &&
-          retryAttempt < pendingRetryDelaysMs.length &&
-          typeof global.setTimeout === 'function') {
-        return new Promise(function (resolve) {
-          global.setTimeout(resolve, pendingRetryDelaysMs[retryAttempt]);
-        }).then(function () {
-          return fetchMetadata(
-            backendId,
-            channelId,
-            nativeEventId,
-            retryAttempt + 1
-          );
+      function kick() {
+        if (done) return;
+        pending = true;
+        if (reading || scheduled) return;
+        scheduled = true;
+        Promise.resolve().then(function () {
+          scheduled = false;
+          if (done || reading || !pending) return;
+          pending = false; reading = true;
+          return client.requestJson('/api/epg/cache/metadata', {
+            query: {backend: backendId, channelId: channelId, eventId: nativeEventId},
+            cache: 'no-store',
+            credentials: 'same-origin'
+          }).then(function (metadata) {
+            if (done) return;
+            if (!metadata || metadata.status !== 'pending' || metadata.available === true) {
+              finish(metadata);
+            } else if (deadline === null) {
+              if (typeof global.setTimeout !== 'function') finish(metadata);
+              else deadline = global.setTimeout(function () { finish(metadata); }, pendingDeadlineMs);
+            }
+          }).catch(function (error) { finish(null, error); }).finally(function () {
+            reading = false;
+            if (pending) kick();
+          });
         });
       }
+      if (source && typeof source.addEventListener === 'function') {
+        source.onopen = kick;
+        source.addEventListener('resync', kick);
+        source.addEventListener('update', function (event) {
+          let data;
+          try { data = JSON.parse(event.data); } catch (_) { return; }
+          if (data && data.backendId === backendId && Array.isArray(data.changedDomains) &&
+              data.changedDomains.includes('epgMetadata')) kick();
+        });
+      }
+      // Subscribe before the first read; completion may race the pending response.
+      kick();
+    }).then(function (metadata) {
+      if (!metadata || metadata.available !== true) requestCache.delete(key);
       return metadata;
     }).catch(function (error) {
       requestCache.delete(key);

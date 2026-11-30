@@ -154,6 +154,7 @@ const document = {
 let metadataRequest = null;
 let metadataRequestCount = 0;
 const scheduledTimeouts = [];
+const metadataSources = [];
 const resolvedPublicPaths = [];
 let recordingSearch = null;
 const metadata = {
@@ -232,6 +233,16 @@ const window = {
     }
   },
   VdrSuiteClientApi: {
+    createClientLiveUpdateSource() {
+      const source = {closed: false, handlers: {},
+        addEventListener(name, fn) { this.handlers[name] = fn; },
+        close() { this.closed = true; },
+        emit(backendId, changedDomains) {
+          this.handlers.update({data: JSON.stringify({backendId, changedDomains})});
+        }};
+      metadataSources.push(source);
+      return source;
+    },
     requestJson(pathName, options) {
       metadataRequest = {pathName, options};
       metadataRequestCount += 1;
@@ -307,15 +318,23 @@ async function run() {
     {id: 'C-61441-10014-10355'}
   );
 
-  for (let attempt = 0;
-       attempt < 20 && detail.dataset.epgMetadataAvailable !== 'true';
-       attempt += 1) {
-    while (scheduledTimeouts.length) {
-      scheduledTimeouts.shift()();
-    }
-    await Promise.resolve();
-    await Promise.resolve();
-  }
+  const flush = async () => { for (let i = 0; i < 20; ++i) await Promise.resolve(); };
+  await flush();
+  assert.strictEqual(metadataRequestCount, 1, 'one initial metadata read');
+  assert.strictEqual(scheduledTimeouts.length, 1, 'only a terminal deadline');
+  const metadataSource = metadataSources[0];
+  metadataSource.emit('other', ['epgMetadata']);
+  metadataSource.emit('default', ['events']);
+  await flush();
+  assert.strictEqual(metadataRequestCount, 1, 'idle and foreign events do not poll');
+  metadataSource.emit('default', ['epgMetadata']);
+  metadataSource.emit('default', ['epgMetadata']);
+  await flush();
+  assert.strictEqual(metadataRequestCount, 2, 'coalesced completion read');
+  metadataSource.handlers.resync({});
+  metadataSource.onopen();
+  await flush();
+  assert.strictEqual(metadataSource.closed, true, 'terminal metadata releases source');
 
   assert.ok(metadataRequest);
   assert.strictEqual(metadataRequestCount, 3);

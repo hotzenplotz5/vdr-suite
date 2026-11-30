@@ -33,6 +33,8 @@ std::string VdrChangeEvent::typeName() const
         return "TimersChanged";
     case VdrChangeType::SearchTimersChanged:
         return "SearchTimersChanged";
+    case VdrChangeType::EpgMetadataChanged:
+        return "EpgMetadataChanged";
     case VdrChangeType::EventsChanged:
         return "EventsChanged";
     case VdrChangeType::LiveOverlayChanged:

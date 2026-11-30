@@ -2,6 +2,7 @@
 
 #include "DaemonCacheRefreshExecutionGate.h"
 #include "GenreBrowserApiRuntime.h"
+#include "EpgMetadataMaterializationQueue.h"
 #include "VdrChannelCacheRepository.h"
 #include "VdrEventQuery.h"
 
@@ -289,6 +290,7 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
                 const int processed = GenreBrowserApiRuntime::instance()
                     .processRequestedEpgMetadata(4);
                 if (processed > 0) {
+                    recordingCompletionWakeup_.notify();
                     std::cout
                         << "EPG metadata demand materialization finished: requests="
                         << processed
@@ -589,5 +591,19 @@ void DaemonRuntime::refreshEpgCacheForAllBackends(const std::string& reason)
             << ", genreIndexed="
             << (genreIndexed ? "true" : "false")
             << std::endl;
+    }
+}
+
+void DaemonRuntime::publishCompletedEpgMetadata()
+{
+    if (!snapshotChangeFeed_ || !snapshotChangeFeedService_ ||
+        !liveTransportService_ || !snapshotCacheService_) return;
+    for (const auto& backendId :
+         EpgMetadataMaterializationQueue::instance().takeCompletedBackends()) {
+        snapshotChangeFeedService_->appendChanges(
+            *snapshotChangeFeed_, snapshotCacheService_->generation(),
+            {VdrChangeEvent(VdrChangeType::EpgMetadataChanged)}, backendId);
+        liveTransportService_->publishChangeFeedEntry(
+            snapshotChangeFeed_->entries().back());
     }
 }

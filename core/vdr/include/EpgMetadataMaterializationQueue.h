@@ -89,11 +89,13 @@ public:
     }
 
     void complete(
-        const std::string& key,
+        const EpgMetadataMaterializationRequest& request,
         EpgMetadataMaterializationOutcome outcome)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        pendingKeys_.erase(key);
+        const auto& key = request.key;
+        if (pendingKeys_.erase(key) == 0) return;
+        completedBackends_.insert(request.backendId);
 
         if (outcome == EpgMetadataMaterializationOutcome::Success)
         {
@@ -107,6 +109,14 @@ public:
                 : MetadataTransportBackoff);
     }
 
+    std::set<std::string> takeCompletedBackends()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::set<std::string> result;
+        result.swap(completedBackends_);
+        return result;
+    }
+
     std::size_t pendingCount() const
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -118,6 +128,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         requests_.clear();
         pendingKeys_.clear();
+        completedBackends_.clear();
         suppressedUntilByKey_.clear();
     }
 
@@ -141,5 +152,6 @@ private:
     mutable std::mutex mutex_;
     std::deque<EpgMetadataMaterializationRequest> requests_;
     std::set<std::string> pendingKeys_;
+    std::set<std::string> completedBackends_;
     std::map<std::string, Clock::time_point> suppressedUntilByKey_;
 };

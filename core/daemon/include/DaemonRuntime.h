@@ -226,6 +226,7 @@ private:
                                    std::int64_t now) const;
     std::string trustedMediaToolsHandlerDigest(const std::string& backendId,
                                                std::int64_t now) const;
+    void publishCompletedEpgMetadata();
     void startEpgCacheWarmupWorker();
     void stopEpgCacheWarmupWorker();
     void runEpgCacheWarmupWorker();

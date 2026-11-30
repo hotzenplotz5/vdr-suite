@@ -27,6 +27,8 @@ static std::string domainNameForChangeType(VdrChangeType type)
         return "timers";
     case VdrChangeType::SearchTimersChanged:
         return "searchtimers";
+    case VdrChangeType::EpgMetadataChanged:
+        return "epgMetadata";
     case VdrChangeType::EventsChanged:
         return "events";
     case VdrChangeType::LiveOverlayChanged:
