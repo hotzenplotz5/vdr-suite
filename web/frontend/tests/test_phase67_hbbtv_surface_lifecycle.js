@@ -18,6 +18,8 @@ let width = 640;
 let frameRevision = 1;
 let frameAvailable = true;
 let mediaActive = false;
+let mediaReadCount = 0;
+let pendingMedia = null;
 let sessionNumber = 0;
 let session;
 let pendingInput = null;
@@ -229,8 +231,12 @@ const client = {
       bytes: qoiFullFrame()
     });
   },
-  fetchClientHbbtvMedia() { return Promise.resolve({sessionId: session.sessionId, backendId: 'default',
-    available: mediaActive, state: mediaActive ? 'streaming' : 'none', mediaRevision: 1, fullscreen: true}); },
+  fetchClientHbbtvMedia() {
+    mediaReadCount++;
+    const response = {sessionId: session.sessionId, backendId: 'default',
+      available: mediaActive, state: mediaActive ? 'streaming' : 'none', mediaRevision: 1, fullscreen: true};
+    return pendingMedia ? pendingMedia.then(() => response) : Promise.resolve(response);
+  },
   mutateClientHbbtvMedia({payload}) {
     requests.push({kind: 'hbbtv-media', payload});
     return Promise.resolve({mediaSession: {id: 'hbbtv_media_test', resourceKind: 'hbbtv-media',
@@ -299,7 +305,20 @@ async function run() {
   assert.strictEqual(canvas.pixels[3], 255, 'pre-media application frame is deliberately opaque');
   assert.strictEqual(workerInstances.length, 1, 'QOI worker is created once for the active Live-TV view');
   assert(workerInstances[0].decodeCount > 0, 'first frame is decoded through the worker');
-  mediaActive = true; await tick();
+  mediaActive = true;
+  let finishMedia;
+  pendingMedia = new Promise(resolve => { finishMedia = resolve; });
+  const readsBeforeSlowMedia = mediaReadCount;
+  await tick();
+  assert.strictEqual(mediaReadCount, readsBeforeSlowMedia + 1);
+  // Several session STATUS ticks must not restart the in-flight MEDIA read.
+  await tick(); await tick(); await tick();
+  assert.strictEqual(mediaReadCount, readsBeforeSlowMedia + 1,
+    'slow media status remains single-flight despite active session status');
+  assert(!video.src.includes('hbbtv_media_test'));
+  pendingMedia = null;
+  finishMedia();
+  await flush();
   assert(video.src.includes('hbbtv_media_test'), 'actual canonical owner attached the external stream');
   assert.strictEqual(video.videoWidth, 0, 'external attach reset intrinsic metadata again');
   assert.strictEqual(canvas.style.height, '360px');

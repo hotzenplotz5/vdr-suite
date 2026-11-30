@@ -47,6 +47,7 @@
     hbbtvPresentationResyncEpoch: 0,
     hbbtvStatusTimer: null,
     hbbtvMediaTimer: null,
+    hbbtvMediaReadSequence: null,
     hbbtvFrameRevision: 0,
     hbbtvPresentationError: '',
     hbbtvMediaError: '',
@@ -1512,13 +1513,16 @@
         !hbbtvSessionId() || typeof global.setTimeout !== 'function') return;
 
     state.hbbtvMediaTimer = global.setTimeout(function() {
+      state.hbbtvMediaTimer = null;
       pollHbbtvMedia(sequence);
     }, Math.max(0, Number(delay) || 0));
   }
 
   function pollHbbtvMedia(sequence) {
     if (!state.active || sequence !== state.hbbtvSessionSequence ||
-        !hbbtvSessionId()) return Promise.resolve(null);
+        !hbbtvSessionId() || state.hbbtvMediaReadSequence === sequence) {
+      return Promise.resolve(null);
+    }
 
     const client = clientApi();
     if (!client || typeof client.fetchClientHbbtvMedia !== 'function') {
@@ -1530,13 +1534,16 @@
     const expectedSessionId = hbbtvSessionId();
     const expectedBackendId = hbbtvSessionBackendId();
 
-    return client.fetchClientHbbtvMedia({
-      query: {
-        backend: expectedBackendId,
-        session: expectedSessionId
-      },
-      cache: 'no-store',
-      credentials: 'same-origin'
+    state.hbbtvMediaReadSequence = sequence;
+    return Promise.resolve().then(function() {
+      return client.fetchClientHbbtvMedia({
+        query: {
+          backend: expectedBackendId,
+          session: expectedSessionId
+        },
+        cache: 'no-store',
+        credentials: 'same-origin'
+      });
     }).then(function(media) {
       if (!state.active || sequence !== state.hbbtvSessionSequence) return null;
       if (!media ||
@@ -1589,16 +1596,18 @@
 
       scheduleHbbtvMedia(sequence, 1000);
       return null;
+    }).finally(function() {
+      if (state.hbbtvMediaReadSequence === sequence) {
+        state.hbbtvMediaReadSequence = null;
+      }
     });
   }
 
   function startHbbtvMediaPolling(sequence) {
-    clearHbbtvTimer('hbbtvMediaTimer');
-    if (!hbbtvSessionId()) return;
-    scheduleHbbtvMedia(
-      sequence === undefined ? state.hbbtvSessionSequence : sequence,
-      0
-    );
+    const current = sequence === undefined ? state.hbbtvSessionSequence : sequence;
+    if (!state.active || current !== state.hbbtvSessionSequence || !hbbtvSessionId() ||
+        state.hbbtvMediaTimer !== null || state.hbbtvMediaReadSequence === current) return;
+    scheduleHbbtvMedia(current, 0);
   }
 
   function scheduleHbbtvStatus(sequence, delay) {
