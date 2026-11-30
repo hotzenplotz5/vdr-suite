@@ -592,7 +592,7 @@ function createRuntime(options) {
   // backend using the same normalized backend identity as the HTTP API.
   const recovery = createRuntime({indexPreparing: true, immediateTimers: true, indexReadyAfterStatusCalls: 3});
   const recoveryPlayback = recovery.window.VdrSuiteRecordings2Playback.createPanel(
-    {id: 'recording-default-index'}
+    {id: 'rec_dddddddddddddddddddddddddddddddd'}
   );
   await recoveryPlayback.start();
   await flush(); await flush();
@@ -613,7 +613,7 @@ function createRuntime(options) {
 
   const cancelledIndex = createRuntime({indexPreparing: true, immediateTimers: true, indexReadyAfterStatusCalls: 2});
   const cancelledPlayback = cancelledIndex.window.VdrSuiteRecordings2Playback.createPanel(
-    {id: 'recording-index-stop'}, 'living-room'
+    {id: 'rec_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'}, 'living-room'
   );
   await cancelledPlayback.start();
   await flush(); await flush();
