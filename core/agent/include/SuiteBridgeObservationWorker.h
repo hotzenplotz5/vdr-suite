@@ -24,6 +24,7 @@ public:
 
     void start();
     void stop();
+    void requestRefresh();
 
     bool running() const;
     SuiteBridgeObservationSnapshot snapshot() const;
@@ -40,6 +41,7 @@ private:
     std::thread thread_;
     std::atomic<bool> running_{false};
     bool stopRequested_ = false;
+    bool hintPending_ = false;
     SuiteBridgeObservationSnapshot publishedSnapshot_;
 };
 

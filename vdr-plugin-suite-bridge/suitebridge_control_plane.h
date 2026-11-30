@@ -25,7 +25,7 @@ public:
       Operation, const std::string &)>;
   using Logger = std::function<void(const std::string &)>;
 
-  static constexpr std::size_t OperationCount = 24;
+  static constexpr std::size_t OperationCount = 25;
   static constexpr std::size_t ServiceClassCount = 4;
 
   struct Metrics final {
@@ -59,6 +59,8 @@ public:
   bool PublishHbbtvPresentationChanged(
       const std::string &sessionId,
       std::uint64_t frameRevision);
+  // Main-thread handoff: no wait, serialization or socket I/O.
+  bool TryPublishStatusChanged();
   Metrics SnapshotMetrics() const;
   const std::string &SocketPath() const { return socketPath_; }
 
@@ -72,6 +74,7 @@ private:
   struct PresentationEventSubscriber final {
     int fd = -1;
     std::uint64_t requestId = 0;
+    Operation operation = Operation::HbbtvPresentationSubscribe;
   };
 
   static std::size_t operationIndex(Operation operation);
@@ -116,6 +119,7 @@ private:
   std::string latestPresentationSessionId_;
   std::uint64_t latestPresentationFrameRevision_ = 0;
   bool presentationEventDirty_ = false;
+  bool statusEventDirty_ = false;
   mutable std::mutex queueMutex_;
   std::array<std::condition_variable, ServiceClassCount> queueChanged_;
   std::array<std::deque<Pending>, ServiceClassCount> queues_;

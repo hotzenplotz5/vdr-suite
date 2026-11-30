@@ -30,6 +30,7 @@ void SuiteBridgeObservationWorker::start()
     }
 
     stopRequested_ = false;
+    hintPending_ = false;
     service_.start(SuiteBridgeObservationClock::now());
     publishedSnapshot_ = service_.snapshot();
     running_.store(true);
@@ -56,6 +57,16 @@ void SuiteBridgeObservationWorker::stop()
     thread_.join();
 }
 
+void SuiteBridgeObservationWorker::requestRefresh()
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!running_.load() || stopRequested_) return;
+        hintPending_ = true;
+    }
+    wakeCondition_.notify_one();
+}
+
 bool SuiteBridgeObservationWorker::running() const
 {
     return running_.load();
@@ -72,6 +83,7 @@ void SuiteBridgeObservationWorker::runLoop()
 {
     while (true)
     {
+        bool hinted = false;
         {
             std::lock_guard<std::mutex> lock(mutex_);
 
@@ -79,11 +91,13 @@ void SuiteBridgeObservationWorker::runLoop()
             {
                 break;
             }
+            hinted = std::exchange(hintPending_, false);
         }
 
         const SuiteBridgeObservationTimePoint now =
             SuiteBridgeObservationClock::now();
 
+        if (hinted) service_.requestRefresh(now);
         service_.refresh(now);
 
         if (service_.attemptDue(now))
@@ -113,7 +127,7 @@ void SuiteBridgeObservationWorker::runLoop()
                 lock,
                 *nextWake,
                 [this]() {
-                    return stopRequested_;
+                    return stopRequested_ || hintPending_;
                 });
         }
         else
@@ -121,7 +135,7 @@ void SuiteBridgeObservationWorker::runLoop()
             wakeCondition_.wait(
                 lock,
                 [this]() {
-                    return stopRequested_;
+                    return stopRequested_ || hintPending_;
                 });
         }
     }

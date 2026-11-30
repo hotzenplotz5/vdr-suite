@@ -44,14 +44,22 @@ SuiteBridgeEmbeddedAgentRuntime::~SuiteBridgeEmbeddedAgentRuntime()
 
 void SuiteBridgeEmbeddedAgentRuntime::start()
 {
-    if (worker_)
+    if (worker_ && !worker_->running())
     {
         worker_->start();
+        if (config_.startStatusEvents && config_.stopStatusEvents)
+            statusEventsStarted_ = config_.startStatusEvents(
+                [this] { worker_->requestRefresh(); });
     }
 }
 
 void SuiteBridgeEmbeddedAgentRuntime::stop()
 {
+    if (statusEventsStarted_)
+    {
+        config_.stopStatusEvents();
+        statusEventsStarted_ = false;
+    }
     if (worker_)
     {
         worker_->stop();

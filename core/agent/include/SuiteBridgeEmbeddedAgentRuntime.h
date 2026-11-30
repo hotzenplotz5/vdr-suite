@@ -19,6 +19,8 @@ struct SuiteBridgeEmbeddedAgentConfig
     SuiteBridgeSvdrpTransportConfig transport;
     SuiteBridgeObservationConfig observation;
     std::function<void()> onRecordingHintsChanged;
+    std::function<bool(std::function<void()>)> startStatusEvents;
+    std::function<void()> stopStatusEvents;
 };
 
 struct SuiteBridgeEmbeddedAgentHealth
@@ -56,6 +58,7 @@ private:
     SuiteBridgeEmbeddedAgentConfig config_;
     std::unique_ptr<ISuiteBridgeLocalTransport> transport_;
     std::unique_ptr<SuiteBridgeObservationWorker> worker_;
+    bool statusEventsStarted_ = false;
 };
 
 }
