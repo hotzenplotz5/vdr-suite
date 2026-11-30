@@ -1,6 +1,7 @@
 #include "AccountabilityEventRepository.h"
 #include "BackendAgentCommandDelivery.h"
 #include "BackendAgentPhaseTiming.h"
+#include "BrowserLiveEventSubscription.h"
 #include "BackendAgentLifecycle.h"
 #include "BackendAgentNativeTimerModifyExecutor.h"
 #include "BackendAgentNativeTimerModifyLocalState.h"
@@ -54,13 +55,35 @@ int main()
     BackendAgentCommandDeliveryService service(commands,agents,accountability);std::string reason;
     auto unsupported=service.assignProbe(context(ActorType::System,"system_admin"),"default",100,500,reason);assert(!unsupported.has_value()&&reason=="command_capability_required");
     BackendAgentCommandPollRequest poll;poll.backendId="default";poll.agentInstanceId="inst_test";poll.backendGeneration=7;poll.supportedCommandTypes={"probe.noop"};auto capabilityPoll=service.poll(context(ActorType::Agent,"actor_agent"),poll,101);assert(capabilityPoll.accepted&&!capabilityPoll.assignment.present);
+    auto stream=service.subscribeCommandHints(context(ActorType::Agent,"actor_agent"),poll,101,reason);
+    assert(stream);
+    std::string hint;
+    const auto noWait=std::chrono::milliseconds(0);
+    assert(stream->next(hint,noWait)&&hint=="event: command-ready\ndata: {}\n\n");
+    auto wrongScope=poll; wrongScope.backendGeneration=6;
+    assert(!service.subscribeCommandHints(context(ActorType::Agent,"actor_agent"),wrongScope,101,reason));
+    assert(!service.subscribeCommandHints(context(ActorType::System,"system_admin"),poll,101,reason));
+    assert(!service.subscribeCommandHints(context(ActorType::Agent,"actor_agent"),poll,1001,reason));
+    // Repository fan-out is isolated even if a previous generation's stream
+    // is still draining; only the exact assignment scope receives the hint.
+    auto oldStream=commands.subscribeCommandHints(wrongScope,"agt_test");
+    assert(oldStream->next(hint,noWait)&&!hint.empty());
     auto assignment=service.assignProbe(context(ActorType::System,"system_admin"),"default",102,500,reason);assert(assignment.has_value());assert(assignment->requestFingerprint==backendAgentCommandFingerprint(*assignment));
+    assert(stream->next(hint,noWait)&&hint=="event: command-ready\ndata: {}\n\n");
+    assert(commands.findAssignment(assignment->commandId).has_value());
+    assert(oldStream->next(hint,noWait)&&hint.empty());
+    auto reconnect=service.subscribeCommandHints(context(ActorType::Agent,"actor_agent"),poll,102,reason);
+    assert(reconnect&&reconnect->next(hint,noWait)&&!hint.empty());
     auto polled=service.poll(context(ActorType::Agent,"actor_agent"),poll,103);assert(polled.accepted&&polled.assignment.present&&polled.assignment.commandId==assignment->commandId);
     auto duplicatePoll=service.poll(context(ActorType::Agent,"actor_agent"),poll,102);assert(duplicatePoll.assignment.present&&duplicatePoll.assignment.commandId==assignment->commandId);
     BackendAgentCommandReceipt receipt;receipt.commandId=assignment->commandId;receipt.requestFingerprint=assignment->requestFingerprint;receipt.jobId=assignment->jobId;receipt.attemptId=assignment->attemptId;receipt.claimEpoch=1;receipt.backendId="default";receipt.agentId="agt_test";receipt.agentInstanceId="inst_test";receipt.backendGeneration=7;receipt.receiptCategory="accepted";receipt.receivedAt=103;receipt.reasonCode="durably_recorded";auto receiptResult=service.receipt(context(ActorType::Agent,"actor_agent"),receipt,103);assert(receiptResult.accepted&&!receiptResult.replayed);auto receiptReplay=service.receipt(context(ActorType::Agent,"actor_agent"),receipt,104);assert(receiptReplay.accepted&&receiptReplay.replayed);
     BackendAgentCommandResult result;result.commandId=assignment->commandId;result.requestFingerprint=assignment->requestFingerprint;result.jobId=assignment->jobId;result.attemptId=assignment->attemptId;result.claimEpoch=1;result.backendId="default";result.agentId="agt_test";result.agentInstanceId="inst_test";result.backendGeneration=7;result.dispatchState="effect_reported";result.verificationState="not_required";result.resultCategory="succeeded";result.errorCategory="none";result.retryClassification="none";result.boundedDiagnostics="probe.noop completed without native side effect";result.completedAt=105;auto resultAck=service.result(context(ActorType::Agent,"actor_agent"),result,105);assert(resultAck.accepted&&!resultAck.replayed);auto resultReplay=service.result(context(ActorType::Agent,"actor_agent"),result,106);assert(resultReplay.accepted&&resultReplay.replayed);
     auto summary=service.summaryForBackend("default");assert(summary.present&&summary.state=="completed"&&summary.resultCategory=="succeeded"&&summary.deliveryCount==2&&summary.receiptReplayCount==1&&summary.resultReplayCount==1);
-    assert(service.requestReplay(context(ActorType::System,"system_admin"),"default",assignment->commandId,107,reason));auto replayPoll=service.poll(context(ActorType::Agent,"actor_agent"),poll,108);assert(replayPoll.assignment.present&&replayPoll.assignment.commandId==assignment->commandId);summary=service.summaryForBackend("default");assert(summary.deliveryCount==3);
+    assert(stream->next(hint,noWait)&&hint.empty());
+    assert(service.requestReplay(context(ActorType::System,"system_admin"),"default",assignment->commandId,107,reason));
+    assert(stream->next(hint,noWait)&&!hint.empty());
+    assert(oldStream->next(hint,noWait)&&hint.empty());
+    auto replayPoll=service.poll(context(ActorType::Agent,"actor_agent"),poll,108);assert(replayPoll.assignment.present&&replayPoll.assignment.commandId==assignment->commandId);summary=service.summaryForBackend("default");assert(summary.deliveryCount==3);
     // Exact threshold and phase names, without logging request data.
     std::ostringstream phaseLog;
     const auto phaseNow = std::chrono::steady_clock::now();

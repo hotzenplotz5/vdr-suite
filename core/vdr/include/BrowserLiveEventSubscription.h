@@ -20,12 +20,14 @@ public:
     {
         if (!initial.empty() && initial.size() <= maxPendingBytes) {
             pendingBytes_ = initial.size();
-            pending_.push_back(std::move(initial));
+            pending_.push_back({std::move(initial), Clock::now()});
         }
     }
 
-    bool next(std::string& frame, std::chrono::milliseconds timeout)
+    bool next(std::string& frame, std::chrono::milliseconds timeout,
+              std::chrono::microseconds* queueAge = nullptr)
     {
+        if (queueAge) *queueAge = std::chrono::microseconds::zero();
         std::unique_lock<std::mutex> lock(mutex_);
         condition_.wait_for(lock, timeout, [this]() {
             return closed_ || !pending_.empty();
@@ -39,7 +41,9 @@ public:
             frame.clear();
             return !closed_;
         }
-        frame = std::move(pending_.front());
+        if (queueAge) *queueAge = std::chrono::duration_cast<std::chrono::microseconds>(
+            Clock::now() - pending_.front().queuedAt);
+        frame = std::move(pending_.front().frame);
         pendingBytes_ -= frame.size();
         pending_.pop_front();
         return true;
@@ -56,7 +60,7 @@ public:
             return;
         }
         pendingBytes_ += frame.size();
-        pending_.push_back(frame);
+        pending_.push_back({frame, Clock::now()});
         condition_.notify_one();
     }
 
@@ -83,7 +87,7 @@ private:
         pendingBytes_ = 0;
         if (frame.size() <= maxPendingBytes) {
             pendingBytes_ = frame.size();
-            pending_.push_back(frame);
+            pending_.push_back({frame, Clock::now()});
         }
         closed_ = true;
         condition_.notify_one();
@@ -92,7 +96,12 @@ private:
     std::chrono::steady_clock::time_point expires_;
     std::mutex mutex_;
     std::condition_variable condition_;
-    std::deque<std::string> pending_;
+    using Clock = std::chrono::steady_clock;
+    struct PendingFrame {
+        std::string frame;
+        Clock::time_point queuedAt;
+    };
+    std::deque<PendingFrame> pending_;
     std::size_t pendingBytes_ = 0;
     bool closed_ = false;
 };

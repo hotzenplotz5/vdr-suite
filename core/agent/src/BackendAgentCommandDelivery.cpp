@@ -1,5 +1,6 @@
 #include "BackendAgentCommandDelivery.h"
 #include "BackendAgentPhaseTiming.h"
+#include "BrowserLiveEventSubscription.h"
 
 #include "AccountabilityEvent.h"
 #include "AccountabilityEventRepository.h"
@@ -183,6 +184,51 @@ bool BackendAgentCommandRepository::ensureSchema()
         "ADD COLUMN result_evidence TEXT NOT NULL DEFAULT '';");
 }
 
+namespace {
+constexpr const char* CommandReadyHint = "event: command-ready\ndata: {}\n\n";
+}
+
+std::shared_ptr<BrowserLiveEventSubscription>
+BackendAgentCommandRepository::subscribeCommandHints(
+    const BackendAgentCommandPollRequest& request, const std::string& agentId)
+{
+    // Initial/reconnect hint makes subscription registration independent of
+    // the ordering of prior assignment commits. No assignment data is sent.
+    auto stream = std::make_shared<BrowserLiveEventSubscription>(CommandReadyHint);
+    std::lock_guard<std::mutex> lock(commandHintMutex_);
+    commandHintSubscribers_.erase(
+        std::remove_if(commandHintSubscribers_.begin(), commandHintSubscribers_.end(),
+            [](const auto& subscriber) { return subscriber.stream.expired(); }),
+        commandHintSubscribers_.end());
+    BackendAgentCommandPollRequest scope;
+    scope.backendId = request.backendId;
+    scope.agentInstanceId = request.agentInstanceId;
+    scope.backendGeneration = request.backendGeneration;
+    commandHintSubscribers_.push_back({std::move(scope), agentId, stream});
+    return stream;
+}
+
+void BackendAgentCommandRepository::publishCommandHint(
+    const BackendAgentCommandAssignment& assignment) noexcept
+{
+    // A disposable transport hint must never turn a durable commit into a
+    // reported failure. The existing heartbeat/readback repairs missed hints.
+    try {
+        std::lock_guard<std::mutex> lock(commandHintMutex_);
+        for (auto it = commandHintSubscribers_.begin();
+             it != commandHintSubscribers_.end();) {
+            auto stream = it->stream.lock();
+            if (!stream) { it = commandHintSubscribers_.erase(it); continue; }
+            if (it->agentId == assignment.agentId &&
+                it->scope.backendId == assignment.backendId &&
+                it->scope.agentInstanceId == assignment.agentInstanceId &&
+                it->scope.backendGeneration == assignment.backendGeneration)
+                stream->deliver(CommandReadyHint, CommandReadyHint);
+            ++it;
+        }
+    } catch (...) { /* Best effort, never a second delivery authority. */ }
+}
+
 bool BackendAgentCommandRepository::insertAssignment(
     const BackendAgentCommandAssignment& a,
     const vdrsuite::agent::BackendAgentLocalProviderSelection* selection)
@@ -216,6 +262,8 @@ bool BackendAgentCommandRepository::insertAssignment(
             bindText(selected,11,selection->requiredCapability)&&done(selected);
     }
     if(!ok||!database_.execute("COMMIT;")){database_.execute("ROLLBACK;");return false;}
+    transactionLease.unlock();
+    publishCommandHint(a);
     return true;
 }
 
@@ -1103,7 +1151,14 @@ BackendAgentCommandResultAck BackendAgentCommandRepository::acceptResult(const B
 bool BackendAgentCommandRepository::requestReplay(const std::string& backendId,const std::string& commandId)
 {
     sqlite3_stmt* s=nullptr; const char* sql="UPDATE backend_agent_commands SET replay_requested=1 WHERE backend_id=? AND command_id=?;";
-    return sqlite3_prepare_v2(database_.handle(),sql,-1,&s,nullptr)==SQLITE_OK&&bindText(s,1,backendId)&&bindText(s,2,commandId)&&done(s)&&sqlite3_changes(database_.handle())==1;
+    const bool updated = sqlite3_prepare_v2(database_.handle(),sql,-1,&s,nullptr)==SQLITE_OK&&bindText(s,1,backendId)&&bindText(s,2,commandId)&&done(s)&&sqlite3_changes(database_.handle())==1;
+    if (updated && !database_.transactionActive()) {
+        try {
+            const auto assignment = findAssignment(commandId);
+            if (assignment) publishCommandHint(*assignment);
+        } catch (...) { /* Durable replay remains available through normal readback. */ }
+    }
+    return updated;
 }
 bool BackendAgentCommandRepository::armFault(const std::string& backendId,const std::string& kind)
 {
@@ -1162,6 +1217,20 @@ bool BackendAgentCommandDeliveryService::agentContextMatches(const RequestSecuri
     if(requireLease&&agent->leaseExpiresAt<now){reason="command_lease_expired";return false;} reason="agent_context_accepted";return true;
 }
 
+std::shared_ptr<BrowserLiveEventSubscription>
+BackendAgentCommandDeliveryService::subscribeCommandHints(
+    const RequestSecurityContext& context,
+    const BackendAgentCommandPollRequest& request,
+    std::int64_t now, std::string& reason)
+{
+    const auto agent = agentRepository_.findAgentForBackend(request.backendId);
+    if (!agent) { reason = "agent_binding_unavailable"; return {}; }
+    if (!agentContextMatches(context, request.backendId, agent->agentId,
+            request.agentInstanceId, request.backendGeneration, true, now, reason))
+        return {};
+    return commandRepository_.subscribeCommandHints(request, agent->agentId);
+}
+
 BackendAgentCommandPollResult BackendAgentCommandDeliveryService::poll(const RequestSecurityContext& context,const BackendAgentCommandPollRequest& request,std::int64_t now)
 {
     BackendAgentCommandPollResult result;
@@ -1182,7 +1251,9 @@ BackendAgentCommandPollResult BackendAgentCommandDeliveryService::poll(const Req
         result.reasonCode = reason.empty() ? "agent_binding_unavailable" : reason;
         return result;
     }
+    const auto repositoryStarted = std::chrono::steady_clock::now();
     result = pollRepository_->poll(request, agent->agentId, now);
+    reportSlowBackendAgentPhase("command_poll.repository", repositoryStarted);
     return result;
 }
 void BackendAgentCommandDeliveryService::setReceiptFenceCheck(

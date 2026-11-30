@@ -106,3 +106,16 @@ idempotency, no blind retry and authoritative absence readback. Pending
 Timers and unrelated native flag changes remain excluded. The real VDR
 stop/readback requires a separate operator-authorized test with a disposable
 recording; no such live write is implied by a successful build.
+
+
+## Native status change hints (PERF-E2E.3)
+
+Private local control operation 25 (StatusSubscribe) has no request payload.
+Acknowledgement and change hints use reply 900 with `status-changed-v1`.
+It shares the existing event dispatcher, not the HbbTV presentation contract.
+Native callbacks increment their existing counters and set one atomic dirty bit.
+MainThreadHook transfers it with try-lock; a contended dispatcher retains the
+bit for the next native main-thread hook. Socket writes remain in the control
+plane, never in callbacks or the hook. The full SNAP is still authoritative;
+subscription/reconnect triggers a readback, and old/remote plugins retain the
+existing health cadence and backoff. No native mutation operation changed.

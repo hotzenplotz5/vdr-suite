@@ -93,6 +93,16 @@ void SuiteBridgeObservationService::refresh(
     updateFreshness(now);
 }
 
+void SuiteBridgeObservationService::requestRefresh(
+    const SuiteBridgeObservationTimePoint now)
+{
+    // Push accelerates a healthy baseline. It must not bypass scheduled
+    // discovery/reconnect backoff after a failed authoritative read.
+    if (snapshot_.started && snapshot_.hasBaseline &&
+        snapshot_.consecutiveFailures == 0 && !rediscoveryRequired_)
+        snapshot_.nextAttemptAt = now;
+}
+
 void SuiteBridgeObservationService::attempt(
     const SuiteBridgeObservationTimePoint now)
 {

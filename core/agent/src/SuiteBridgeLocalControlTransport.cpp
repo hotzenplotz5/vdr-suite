@@ -134,57 +134,16 @@ SuiteBridgeLocalControlTransport::SuiteBridgeLocalControlTransport(SuiteBridgeLo
 
 SuiteBridgeLocalControlTransport::~SuiteBridgeLocalControlTransport()
 {
-    stopHbbtvPresentationEvents();
+    stopEventStream();
 }
 
 bool SuiteBridgeLocalControlTransport::startHbbtvPresentationEvents(
     HbbtvPresentationEventHandler handler)
 {
-    if (!handler || config_.socketPath.empty() ||
-        config_.socketPath.size() >= sizeof(sockaddr_un{}.sun_path))
-        return false;
-
-    bool expected = false;
-    if (!hbbtvPresentationEventsRunning_.compare_exchange_strong(
-            expected, true))
-        return false;
-
-    hbbtvPresentationEventHandler_ = std::move(handler);
-    try {
-        hbbtvPresentationEventThread_ = std::thread(
-            &SuiteBridgeLocalControlTransport::runHbbtvPresentationEventLoop,
-            this);
-    }
-    catch (...) {
-        hbbtvPresentationEventsRunning_.store(false);
-        hbbtvPresentationEventHandler_ = {};
-        throw;
-    }
-    return true;
-}
-
-void SuiteBridgeLocalControlTransport::stopHbbtvPresentationEvents()
-{
-    hbbtvPresentationEventsRunning_.store(false);
-    {
-        std::lock_guard<std::mutex> guard(
-            hbbtvPresentationEventSocketMutex_);
-        if (hbbtvPresentationEventSocketFd_ >= 0)
-            shutdown(hbbtvPresentationEventSocketFd_, SHUT_RDWR);
-    }
-
-    if (hbbtvPresentationEventThread_.joinable())
-        hbbtvPresentationEventThread_.join();
-    hbbtvPresentationEventHandler_ = {};
-}
-
-void SuiteBridgeLocalControlTransport::runHbbtvPresentationEventLoop()
-{
-    std::string lastSessionId;
-    std::uint64_t lastFrameRevision = 0;
-
-    const auto deliverPayload = [this, &lastSessionId, &lastFrameRevision](
-        const std::string& payload) -> bool {
+    if (!handler) return false;
+    return startEventStream(control::Operation::HbbtvPresentationSubscribe,
+        [handler = std::move(handler), lastSessionId = std::string(),
+         lastFrameRevision = std::uint64_t{0}](const std::string& payload) mutable {
         if (payload.empty())
             return true;
 
@@ -214,26 +173,75 @@ void SuiteBridgeLocalControlTransport::runHbbtvPresentationEventLoop()
 
         lastSessionId = sessionId;
         lastFrameRevision = frameRevision;
-        if (hbbtvPresentationEventHandler_) {
-            try {
-                hbbtvPresentationEventHandler_(sessionId, frameRevision);
-            }
-            catch (...) {
-                // Event hints are best-effort; the next frame/reconnect
-                // remains an independent opportunity to resynchronize.
-            }
-        }
+        try { handler(sessionId, frameRevision); }
+        catch (...) { /* Best-effort notification; next frame/reconnect recovers. */ }
         return true;
-    };
+    });
+}
 
+bool SuiteBridgeLocalControlTransport::startStatusEvents(std::function<void()> handler)
+{
+    if (!handler) return false;
+    return startEventStream(control::Operation::StatusSubscribe,
+        [handler = std::move(handler)](const std::string& payload) {
+            if (payload != control::StatusChangedHint) return false;
+            try { handler(); }
+            catch (...) { /* Existing periodic health/readback recovers. */ }
+            return true;
+        });
+}
+
+void SuiteBridgeLocalControlTransport::stopHbbtvPresentationEvents()
+{
+    stopEventStream();
+}
+
+void SuiteBridgeLocalControlTransport::stopStatusEvents()
+{
+    stopEventStream();
+}
+
+bool SuiteBridgeLocalControlTransport::startEventStream(
+    control::Operation operation, EventPayloadHandler handler)
+{
+    if (eventThread_.joinable() || config_.socketPath.empty() ||
+        config_.socketPath.size() >= sizeof(sockaddr_un{}.sun_path))
+        return false;
+    bool expected = false;
+    if (!eventsRunning_.compare_exchange_strong(expected, true))
+        return false;
+    try {
+        eventThread_ = std::thread(&SuiteBridgeLocalControlTransport::runEventStream,
+            this, operation, std::move(handler));
+    }
+    catch (...) {
+        eventsRunning_.store(false);
+        throw;
+    }
+    return true;
+}
+
+void SuiteBridgeLocalControlTransport::stopEventStream()
+{
+    eventsRunning_.store(false);
+    {
+        std::lock_guard<std::mutex> guard(eventSocketMutex_);
+        if (eventSocketFd_ >= 0) shutdown(eventSocketFd_, SHUT_RDWR);
+    }
+    if (eventThread_.joinable()) eventThread_.join();
+}
+
+void SuiteBridgeLocalControlTransport::runEventStream(
+    control::Operation operation, EventPayloadHandler deliverPayload)
+{
     const auto clearEventSocket = [this](int fd) {
         std::lock_guard<std::mutex> guard(
-            hbbtvPresentationEventSocketMutex_);
-        if (hbbtvPresentationEventSocketFd_ == fd)
-            hbbtvPresentationEventSocketFd_ = -1;
+            eventSocketMutex_);
+        if (eventSocketFd_ == fd)
+            eventSocketFd_ = -1;
     };
 
-    while (hbbtvPresentationEventsRunning_.load()) {
+    while (eventsRunning_.load()) {
         ScopedFd socketFd(::socket(
             AF_UNIX,
             SOCK_SEQPACKET | SOCK_CLOEXEC,
@@ -291,17 +299,17 @@ void SuiteBridgeLocalControlTransport::runHbbtvPresentationEventLoop()
 
         {
             std::lock_guard<std::mutex> guard(
-                hbbtvPresentationEventSocketMutex_);
-            if (!hbbtvPresentationEventsRunning_.load())
+                eventSocketMutex_);
+            if (!eventsRunning_.load())
                 break;
-            hbbtvPresentationEventSocketFd_ = socketFd.get();
+            eventSocketFd_ = socketFd.get();
         }
 
         control::Request request;
         request.requestId = nextRequestId_.fetch_add(1);
         if (request.requestId == 0)
             request.requestId = nextRequestId_.fetch_add(1);
-        request.operation = control::Operation::HbbtvPresentationSubscribe;
+        request.operation = operation;
         request.deadlineNanoseconds =
             control::monotonicNowNanoseconds() +
             static_cast<std::uint64_t>(
@@ -362,12 +370,12 @@ void SuiteBridgeLocalControlTransport::runHbbtvPresentationEventLoop()
         }
 
         if (response.result == control::Result::ProtocolMismatch) {
-            hbbtvPresentationEventsRunning_.store(false);
+            eventsRunning_.store(false);
         }
         else if (response.result == control::Result::Success &&
                  response.replyCode == 900 &&
                  deliverPayload(response.payload)) {
-            while (hbbtvPresentationEventsRunning_.load()) {
+            while (eventsRunning_.load()) {
                 pollfd descriptor{};
                 descriptor.fd = socketFd.get();
                 descriptor.events = POLLIN;
@@ -381,7 +389,7 @@ void SuiteBridgeLocalControlTransport::runHbbtvPresentationEventLoop()
                 if (!receiveResponse(socketFd.get(), event))
                     break;
                 if (event.result == control::Result::ProtocolMismatch) {
-                    hbbtvPresentationEventsRunning_.store(false);
+                    eventsRunning_.store(false);
                     break;
                 }
                 if (event.result != control::Result::Success ||
@@ -392,7 +400,7 @@ void SuiteBridgeLocalControlTransport::runHbbtvPresentationEventLoop()
         }
 
         clearEventSocket(socketFd.get());
-        if (hbbtvPresentationEventsRunning_.load())
+        if (eventsRunning_.load())
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }
 }

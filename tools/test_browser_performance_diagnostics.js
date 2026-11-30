@@ -405,6 +405,26 @@ async function main() {
         }
       }
     };
+    const timingProbe = createProbe({
+      document: {documentElement: {}, querySelectorAll() { return []; }},
+      performance: {now() { return cohortNow; }},
+      location: cohortEnv.location,
+      requestAnimationFrame(fn) { cohortFrames.push(fn); }
+    });
+    assert.equal(timingProbe.beginRecordingRefresh(), null);
+    timingProbe.start('recording-sse');
+    const first = timingProbe.beginRecordingRefresh();
+    cohortNow = 12; first(() => true);
+    cohortNow = 20; cohortFrames.splice(0).forEach(fn => fn());
+    const discarded = timingProbe.beginRecordingRefresh();
+    discarded(() => false);
+    const recordingTiming = timingProbe.stop().metrics.recordingSseRefresh;
+    assert.equal(recordingTiming.started, 2);
+    assert.equal(recordingTiming.completed, 1);
+    assert.equal(recordingTiming.render.medianMs, 12);
+    assert.equal(recordingTiming.render.p95Ms, 12);
+    assert.equal(recordingTiming.nextFrame.maxMs, 20);
+    cohortNow = 0;
     const cohortProbe = createProbe(cohortEnv);
     cohortProbe.start('first-viewport', {buffered:false});
     assert.equal(cohortFrames.length,1);

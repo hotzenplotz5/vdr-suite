@@ -1,11 +1,15 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Hints are coalesced per backend. Taking work never consumes hints arriving
@@ -15,24 +19,59 @@ class RecordingCacheRefreshQueue
 public:
     using Clock = std::chrono::steady_clock;
 
+    explicit RecordingCacheRefreshQueue(std::function<void()> onCompleted = {})
+        : onCompleted_(std::move(onCompleted)) {}
+
     void request(const std::string& backendId, int attempts = 1)
     {
         if (backendId.empty() || attempts < 1) return;
-        std::lock_guard<std::mutex> lock(mutex_);
-        pending_[backendId] = std::max(pending_[backendId], attempts);
+        bool wake = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto [it, inserted] = pending_.try_emplace(backendId, attempts);
+            it->second = std::max(it->second, attempts);
+            // Only fresh single-pass hints bypass the periodic maintenance
+            // wait. Multi-pass readback and failure retry cadence stay intact.
+            if (it->second != 1) immediate_.erase(backendId);
+            else if (inserted && retries_.count(backendId) == 0)
+                wake = immediate_.insert(backendId).second;
+        }
+        if (wake) changed_.notify_one();
     }
 
-    std::vector<std::string> takePending(Clock::time_point now = Clock::now())
+    void waitUntil(Clock::time_point deadline, const std::atomic<bool>& stop)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        changed_.wait_until(lock, deadline, [&] {
+            return stop.load() || !immediate_.empty();
+        });
+    }
+
+    void notifyStop()
+    {
+        // Synchronize with the predicate-to-wait transition; the owner sets
+        // the existing stop flag before notifying and joining the worker.
+        std::lock_guard<std::mutex> lock(mutex_);
+        changed_.notify_all();
+    }
+
+    std::vector<std::string> takePending(Clock::time_point now = Clock::now(),
+                                         bool immediateOnly = false)
     {
         std::lock_guard<std::mutex> lock(mutex_);
         std::vector<std::string> result;
         for (auto it = pending_.begin(); it != pending_.end();) {
+            if (immediateOnly && !immediate_.count(it->first)) {
+                ++it;
+                continue;
+            }
             const auto retry = retries_.find(it->first);
             if (retry != retries_.end() && now < retry->second.due) {
                 ++it;
                 continue;
             }
             result.push_back(it->first);
+            immediate_.erase(it->first);
             if (--it->second == 0) it = pending_.erase(it);
             else ++it;
         }
@@ -46,6 +85,7 @@ public:
     {
         if (backendId.empty()) return;
         std::lock_guard<std::mutex> lock(mutex_);
+        immediate_.erase(backendId);
         auto& retry = retries_[backendId];
         retry.delaySeconds = retry.delaySeconds == 0
             ? 5 : std::min(60, retry.delaySeconds * 2);
@@ -55,9 +95,14 @@ public:
 
     void completed(const std::string& backendId)
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        retries_.erase(backendId);
-        completed_.insert(backendId);
+        bool inserted;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            retries_.erase(backendId);
+            inserted = completed_.insert(backendId).second;
+        }
+        // Publish from the lifecycle owner, never from this worker callback.
+        if (inserted && onCompleted_) onCompleted_();
     }
 
     std::set<std::string> takeCompleted()
@@ -73,7 +118,10 @@ private:
         int delaySeconds = 0;
         Clock::time_point due;
     };
+    const std::function<void()> onCompleted_;
     std::mutex mutex_;
+    std::condition_variable changed_;
+    std::set<std::string> immediate_;
     std::map<std::string, Retry> retries_;
     std::map<std::string, int> pending_;
     std::set<std::string> completed_;

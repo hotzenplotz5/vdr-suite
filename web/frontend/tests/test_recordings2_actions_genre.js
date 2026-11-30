@@ -173,6 +173,55 @@ async function main() {
   assert.strictEqual(resolved.recordings.length, 1);
   assert.strictEqual(resolved.recordings[0].recordingId, 'default:1340');
 
+  // The canonical server's explicit negative classification is authoritative.
+  // Older responses without that field retain the existing lookup.
+  const realFolder = {name: 'Nested', path: 'Nested', recordingCount: 1, singleRecordingLeaf: false};
+  const legacyFolder = {name: 'Legacy', path: 'Legacy', recordingCount: 1};
+  const lookupPaths = [];
+  const classified = await genre.resolveLeaves({
+    recordingFolder: true, folders: [realFolder, legacyFolder], recordings: []
+  }, path => {
+    lookupPaths.push(path);
+    return Promise.resolve({recordingFolder: true, folders: [], recordings: [promotedRecording]});
+  });
+  assert.deepStrictEqual(lookupPaths, ['Legacy']);
+  assert.strictEqual(classified.folders[0], realFolder);
+  assert.strictEqual(classified.recordings[0], promotedRecording);
+  const seriesLookups = [];
+  const classifiedSeries = await genre.resolveLeaves({
+    recordingFolder: true, path: 'Serien', folders: [
+      {name: 'Nested', path: 'Serien/Nested', recordingCount: 2, singleRecordingLeaf: false}
+    ], recordings: []
+  }, path => {
+    seriesLookups.push(path);
+    return Promise.resolve({recordingFolder: true, folders: [], recordings: [promotedRecording]});
+  });
+  assert.deepStrictEqual(seriesLookups, ['Serien/Nested']);
+  assert.strictEqual(classifiedSeries.folders[0].representativeRecording, promotedRecording);
+
+  // Navigation invalidates both queued sibling reads and recursive descent.
+  const queuedPaths = [], completeReads = [];
+  let currentFolder = true;
+  const abandoned = genre.resolveLeaves({
+    recordingFolder: true, path: 'Serien',
+    folders: Array.from({length: 24}, (_, index) => ({
+      path: 'Serien/' + index, recordingCount: 2, singleRecordingLeaf: false
+    })), recordings: []
+  }, path => {
+    queuedPaths.push(path);
+    if (!currentFolder) return Promise.resolve({folders: [], recordings: []});
+    return new Promise(resolve => completeReads.push(resolve));
+  }, () => currentFolder);
+  assert.strictEqual(queuedPaths.length, 4);
+  currentFolder = false;
+  completeReads.forEach(resolve => resolve({
+    recordingFolder: true, folders: [{path: 'obsolete/child'}], recordings: []
+  }));
+  const abandonedResult = await abandoned;
+  assert.strictEqual(queuedPaths.length, 4, 'obsolete searches must not dispatch more reads');
+  assert.strictEqual(abandonedResult.folders.length, 24);
+  assert.strictEqual(abandonedResult.recordings.length, 0);
+
   let embeddedLoaderCalls = 0;
   const embeddedRecording = {
     recordingId: 'default:4712',

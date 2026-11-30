@@ -12,6 +12,7 @@ namespace vdrsuite::agent::control
 constexpr std::uint32_t Magic = 0x56534350U;
 constexpr std::uint16_t ProtocolMajor = 1;
 constexpr std::uint16_t ProtocolMinor = 0;
+constexpr const char* StatusChangedHint = "status-changed-v1";
 constexpr std::size_t RequestHeaderBytes = 32;
 constexpr std::size_t ResponseHeaderBytes = 32;
 // Preserve the 2048-byte limit for existing operations; only the new
@@ -50,6 +51,7 @@ enum class Operation : std::uint16_t
     SearchTimerCasObserve = 22,
     SearchTimerCasExecute = 23,
     HbbtvPresentationSubscribe = 24,
+    StatusSubscribe = 25,
 };
 
 enum class ServiceClass : std::uint16_t
@@ -121,6 +123,7 @@ inline const char* operationName(Operation operation)
         case Operation::SearchTimerCasObserve: return "searchtimer-cas-observe";
         case Operation::SearchTimerCasExecute: return "searchtimer-cas-execute";
         case Operation::HbbtvPresentationSubscribe: return "hbbtv-presentation-subscribe";
+        case Operation::StatusSubscribe: return "status-subscribe";
     }
     return "unknown";
 }
@@ -128,7 +131,7 @@ inline const char* operationName(Operation operation)
 inline bool knownOperation(Operation operation)
 {
     const auto value = static_cast<std::uint16_t>(operation);
-    return value >= 1 && value <= 24;
+    return value >= 1 && value <= 25;
 }
 
 inline ServiceClass serviceClass(Operation operation)
@@ -136,6 +139,7 @@ inline ServiceClass serviceClass(Operation operation)
     switch (operation)
     {
         case Operation::CapabilityDiscovery:
+        case Operation::StatusSubscribe:
         case Operation::OsdSnapshot:
         case Operation::OsdInput:
         case Operation::SearchTimerCasCapability:
@@ -161,7 +165,8 @@ inline ServiceClass serviceClass(Operation operation)
 
 inline std::size_t requestPayloadLimit(Operation operation)
 {
-    if (operation == Operation::HbbtvPresentationSubscribe)
+    if (operation == Operation::HbbtvPresentationSubscribe ||
+        operation == Operation::StatusSubscribe)
         return 0;
     return operation == Operation::SearchTimerCasExecute
         ? MaximumRequestPayloadBytes

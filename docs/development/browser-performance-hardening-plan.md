@@ -223,3 +223,7 @@ browser or server. Keep real Home acceptance open. The maintainer now
 prioritizes [PWA/local-first Webfrontend](pwa-local-first-frontend-plan.md)
 as the next frontend workstream; caching is not a substitute for cold
 artwork and missing-image correctness.
+
+### PERF-E2E.4 — retire global change-feed polling
+
+The installed deferred legacy EPG runtime now uses the shared authenticated browser SSE owner instead of a five-second `/api/vdr/changes` timer. Keep the legacy Timer/Recording and Home programme refresh paths, scope hints to the selected backend, coalesce pending domains and retain hidden-tab work. Existing dedicated Recording2 and Home recording rail subscriptions remain independent logical consumers of the same socket. The shared-SSE regression exercises logout, initial/gap resync, normal reconnect, backend and visibility changes. Twelve periodic reads per minute per idle document are removed by construction; actual resource and latency evidence remains a field acceptance task.

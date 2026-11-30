@@ -21,6 +21,7 @@ public:
     void stop(SuiteBridgeObservationTimePoint now);
 
     void refresh(SuiteBridgeObservationTimePoint now);
+    void requestRefresh(SuiteBridgeObservationTimePoint now);
     void attempt(SuiteBridgeObservationTimePoint now);
 
     bool attemptDue(SuiteBridgeObservationTimePoint now) const;

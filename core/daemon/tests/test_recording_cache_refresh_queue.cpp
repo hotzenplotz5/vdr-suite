@@ -1,11 +1,70 @@
 #include "RecordingCacheRefreshQueue.h"
 #include "RecordingPresentationChangeQueue.h"
 
+#include <atomic>
 #include <cassert>
+#include <chrono>
 #include <thread>
+
+namespace {
+void testImmediateSinglePassHints()
+{
+    using Clock = RecordingCacheRefreshQueue::Clock;
+    using namespace std::chrono;
+    RecordingCacheRefreshQueue queue;
+    std::atomic<bool> stop{false};
+    queue.request("multi", 3);
+    queue.failed("failed");
+    queue.request("failed");
+    queue.request("fresh");
+    queue.waitUntil(Clock::now() + seconds(1), stop);
+    assert(queue.takePending(Clock::now(), true) ==
+        std::vector<std::string>{"fresh"});
+    assert(queue.takePending(Clock::now(), true).empty());
+    assert(queue.takePending() == std::vector<std::string>{"multi"});
+    assert(queue.takePending(Clock::now(), true).empty());
+    queue.request("upgrade");
+    queue.request("upgrade", 2);
+    assert(queue.takePending(Clock::now(), true).empty());
+
+    // A new hint arriving during an earlier read can wake the next pass.
+    queue.request("fresh");
+    assert(queue.takePending(Clock::now(), true) ==
+        std::vector<std::string>{"fresh"});
+    queue.request("failure-during-read");
+    queue.failed("failure-during-read");
+    assert(queue.takePending(Clock::now(), true).empty());
+
+    const auto before = Clock::now();
+    queue.waitUntil(before + milliseconds(30), stop);
+    assert(Clock::now() - before >= milliseconds(25));
+
+    std::thread producer([&] {
+        std::this_thread::sleep_for(milliseconds(20));
+        queue.request("async");
+    });
+    const auto deadline = Clock::now() + seconds(2);
+    queue.waitUntil(deadline, stop);
+    producer.join();
+    assert(Clock::now() < deadline);
+    assert(queue.takePending(Clock::now(), true) ==
+        std::vector<std::string>{"async"});
+
+    std::thread stopper([&] {
+        std::this_thread::sleep_for(milliseconds(20));
+        stop.store(true);
+        queue.notifyStop();
+    });
+    const auto shutdownDeadline = Clock::now() + seconds(2);
+    queue.waitUntil(shutdownDeadline, stop);
+    stopper.join();
+    assert(stop.load() && Clock::now() < shutdownDeadline);
+}
+}
 
 int main()
 {
+    testImmediateSinglePassHints();
     RecordingCacheRefreshQueue queue;
     queue.request("A");
     queue.request("A");

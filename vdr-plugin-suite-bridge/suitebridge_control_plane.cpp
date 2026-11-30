@@ -106,6 +106,7 @@ bool SuiteBridgeControlPlane::Start(Handler handler, Logger logger)
     latestPresentationSessionId_.clear();
     latestPresentationFrameRevision_ = 0;
     presentationEventDirty_ = false;
+    statusEventDirty_ = false;
   }
 
   listenFd_ = socket(
@@ -218,6 +219,20 @@ bool SuiteBridgeControlPlane::PublishHbbtvPresentationChanged(
     presentationEventDirty_ = true;
   }
 
+  presentationEventChanged_.notify_one();
+  return true;
+}
+
+bool SuiteBridgeControlPlane::TryPublishStatusChanged()
+{
+  if (!running_.load())
+    return false;
+  {
+    std::unique_lock<std::mutex> guard(presentationEventMutex_, std::try_to_lock);
+    if (!guard.owns_lock())
+      return false;
+    statusEventDirty_ = true;
+  }
   presentationEventChanged_.notify_one();
   return true;
 }
@@ -439,14 +454,17 @@ void SuiteBridgeControlPlane::acceptLoop()
       continue;
     }
 
-    if (request.operation == Operation::HbbtvPresentationSubscribe) {
+    if (request.operation == Operation::HbbtvPresentationSubscribe ||
+        request.operation == Operation::StatusSubscribe) {
       ++admittedByOperation_[operationIndex(request.operation)];
       {
         std::lock_guard<std::mutex> guard(presentationEventMutex_);
         presentationEventSubscribers_.push_back(
-            PresentationEventSubscriber{client, request.requestId});
+            PresentationEventSubscriber{client, request.requestId, request.operation});
         const std::string payload =
-            latestPresentationSessionId_.empty() ||
+            request.operation == Operation::StatusSubscribe
+                ? std::string(StatusChangedHint)
+                : latestPresentationSessionId_.empty() ||
                     latestPresentationFrameRevision_ == 0
                 ? std::string()
                 : latestPresentationSessionId_ + "\n" +
@@ -463,7 +481,8 @@ void SuiteBridgeControlPlane::acceptLoop()
             Result::Success,
             900,
             payload,
-            "hbbtv_presentation_subscribed");
+            request.operation == Operation::StatusSubscribe
+                ? "status_subscribed" : "hbbtv_presentation_subscribed");
       }
       continue;
     }
@@ -520,20 +539,23 @@ void SuiteBridgeControlPlane::presentationEventLoop()
     {
       std::unique_lock<std::mutex> lock(presentationEventMutex_);
       presentationEventChanged_.wait(lock, [this] {
-        return stopRequested_.load() || presentationEventDirty_;
+        return stopRequested_.load() || presentationEventDirty_ || statusEventDirty_;
       });
 
       if (stopRequested_.load())
         break;
 
+      if (presentationEventDirty_ && !latestPresentationSessionId_.empty() &&
+          latestPresentationFrameRevision_ != 0)
+        payload = latestPresentationSessionId_ + "\n" +
+            std::to_string(latestPresentationFrameRevision_);
+      for (const auto &subscriber : presentationEventSubscribers_) {
+        if (subscriber.operation == Operation::StatusSubscribe
+                ? statusEventDirty_ : !payload.empty())
+          subscribers.push_back(subscriber);
+      }
       presentationEventDirty_ = false;
-      if (latestPresentationSessionId_.empty() ||
-          latestPresentationFrameRevision_ == 0)
-        continue;
-
-      payload = latestPresentationSessionId_ + "\n" +
-          std::to_string(latestPresentationFrameRevision_);
-      subscribers = presentationEventSubscribers_;
+      statusEventDirty_ = false;
     }
 
     if (subscribers.empty())
@@ -545,7 +567,8 @@ void SuiteBridgeControlPlane::presentationEventLoop()
       response.result = Result::Success;
       response.requestId = subscriber.requestId;
       response.replyCode = 900;
-      response.payload = payload;
+      response.payload = subscriber.operation == Operation::StatusSubscribe
+          ? StatusChangedHint : payload;
 
       std::vector<std::uint8_t> frame;
       if (!encodeResponse(response, frame)) {

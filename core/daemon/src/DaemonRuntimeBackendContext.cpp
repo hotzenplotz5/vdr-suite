@@ -650,6 +650,18 @@ std::unique_ptr<BackendRuntimeContext> DaemonRuntime::createBackendRuntimeContex
         vdrsuite::agent::SuiteBridgeEmbeddedAgentConfig embeddedConfig;
         embeddedConfig.backendId = context->backendId;
         embeddedConfig.enabled = true;
+        embeddedConfig.onRecordingHintsChanged = [this] {
+            recordingCompletionWakeup_.notifyPending(suiteBridgeRecordingHint_);
+        };
+        // The Unix socket belongs to this host, not a remote SVDRP backend.
+        if (suiteBridgeConfig.host == "127.0.0.1" ||
+            suiteBridgeConfig.host == "localhost" || suiteBridgeConfig.host == "::1") {
+            auto* local = context->providerLocalControlTransport.get();
+            embeddedConfig.startStatusEvents = [local](std::function<void()> hint) {
+                return local->startStatusEvents(std::move(hint));
+            };
+            embeddedConfig.stopStatusEvents = [local] { local->stopStatusEvents(); };
+        }
         embeddedConfig.transport.host = suiteBridgeConfig.host;
         embeddedConfig.transport.port = suiteBridgeConfig.port;
         embeddedConfig.transport.connectTimeout =

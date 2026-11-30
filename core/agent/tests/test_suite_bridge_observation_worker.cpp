@@ -167,6 +167,88 @@ void testStartStopAndSuccessfulPublication()
            SuiteBridgeObservationState::Offline);
 }
 
+void testRecordingHintPublication()
+{
+    std::string changed = snapshot();
+    for (const std::string key : {"\"recording_list\":0", "\"total\":0"}) {
+        const auto pos = changed.find(key);
+        assert(pos != std::string::npos);
+        changed[pos + key.size() - 1] = '1';
+    }
+    ThreadSafeFakeTransport transport({
+        reply(900, discovery()),
+        reply(900, snapshot()),
+        reply(900, snapshot()), // unchanged snapshot must not notify
+        reply(900, changed)
+    });
+    SuiteBridgeObservationConfig config = fastConfig();
+    config.pollInterval = 100ms;
+    config.staleAfter = 2s;
+    config.offlineAfter = 4s;
+    std::mutex mutex;
+    std::condition_variable condition;
+    std::vector<std::uint64_t> hints;
+    SuiteBridgeObservationWorker* view = nullptr;
+    SuiteBridgeObservationWorker worker(transport, config, [&] {
+        const auto published = view->snapshot(); // callback outside snapshot lock
+        if (published.state != SuiteBridgeObservationState::SnapshotCurrent) return;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            hints.push_back(published.baseline.recordingList);
+        }
+        condition.notify_one();
+    });
+    view = &worker;
+    worker.start();
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(condition.wait_for(lock, 2s, [&] { return hints.size() >= 2; }));
+        assert((hints == std::vector<std::uint64_t>{0, 1}));
+    }
+    worker.stop();
+}
+
+void testNativeHintWakesBeforeHealthDeadline()
+{
+    std::string changed = snapshot();
+    for (const std::string key : {"\"recording_list\":0", "\"total\":0"}) {
+        const auto pos = changed.find(key);
+        assert(pos != std::string::npos);
+        changed[pos + key.size() - 1] = '1';
+    }
+    ThreadSafeFakeTransport transport({
+        reply(900, discovery()), reply(900, snapshot()), reply(900, changed)
+    });
+    auto config = fastConfig();
+    config.pollInterval = 5s;
+    config.staleAfter = 15s;
+    config.offlineAfter = 60s;
+    std::mutex mutex;
+    std::condition_variable condition;
+    std::vector<std::uint64_t> hints;
+    SuiteBridgeObservationWorker* view = nullptr;
+    SuiteBridgeObservationWorker worker(transport, config, [&] {
+        const auto published = view->snapshot();
+        if (published.state != SuiteBridgeObservationState::SnapshotCurrent) return;
+        std::lock_guard<std::mutex> lock(mutex);
+        hints.push_back(published.baseline.recordingList);
+        condition.notify_one();
+    });
+    view = &worker;
+    worker.start();
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(condition.wait_for(lock, 1s, [&] { return !hints.empty(); }));
+    }
+    worker.requestRefresh();
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(condition.wait_for(lock, 1s, [&] { return hints.size() >= 2; }));
+        assert((hints == std::vector<std::uint64_t>{0, 1}));
+    }
+    worker.stop();
+}
+
 void testStopInterruptsReconnectWait()
 {
     ThreadSafeFakeTransport transport({failure()});
@@ -196,6 +278,8 @@ void testStopInterruptsReconnectWait()
 int main()
 {
     testStartStopAndSuccessfulPublication();
+    testRecordingHintPublication();
+    testNativeHintWakesBeforeHealthDeadline();
     testStopInterruptsReconnectWait();
 
     std::cout

@@ -70,6 +70,20 @@ struct SuiteBridgeObservationSnapshot
     std::optional<SuiteBridgeObservationTimePoint> lastStateChangeAt;
     std::optional<SuiteBridgeObservationTimePoint> nextAttemptAt;
     bool mutationsEnabled = false;
+
+    // Only transitions relevant to the existing recording counter trackers.
+    // Unchanged periodic snapshots and unrelated counters need no Core wake.
+    bool recordingHintsDiffer(const SuiteBridgeObservationSnapshot& previous) const
+    {
+        if (hasBaseline != previous.hasBaseline) return true;
+        if (!hasBaseline) return false;
+        return (state == SuiteBridgeObservationState::SnapshotCurrent) !=
+                   (previous.state == SuiteBridgeObservationState::SnapshotCurrent) ||
+            baseline.counterEpoch != previous.baseline.counterEpoch ||
+            baseline.counterOverflow != previous.baseline.counterOverflow ||
+            baseline.recordingList != previous.baseline.recordingList ||
+            baseline.marksModified != previous.baseline.marksModified;
+    }
 };
 
 }

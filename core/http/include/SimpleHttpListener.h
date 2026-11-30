@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 
+class HttpListenerWakeup;
 class DeviceLiveEventSubscription;
 class BrowserLiveEventSubscription;
 #include <string>
@@ -41,6 +42,7 @@ public:
         std::chrono::milliseconds clientIoTimeout);
 
     void configureLocalOsdSocket(std::string path, uid_t uid);
+    void configureLifecycleWakeup(const HttpListenerWakeup& wakeup);
     int runUntilStopped();
 
 private:
@@ -50,11 +52,13 @@ private:
     std::function<bool()> shouldStop_;
     std::function<void()> onTick_;
     std::chrono::milliseconds clientIoTimeout_;
+    const HttpListenerWakeup* lifecycleWakeup_ = nullptr;
 
     std::string localOsdPath_;
     uid_t localOsdUid_ = 0;
     int createLocalOsdSocket() const;
     int createListeningSocket() const;
+    void runLifecycleTick() const;
     bool prepareClientResponse(
         int clientSocket,
         bool localOsdPeer,
@@ -63,7 +67,8 @@ private:
         std::function<std::string()>& deferredImageResponse,
         std::string& streamBodyPath,
         std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
-        std::shared_ptr<BrowserLiveEventSubscription>& browserEvents) const;
+        std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
+        std::shared_ptr<BrowserLiveEventSubscription>& agentCommandEvents) const;
 };
 
 #endif

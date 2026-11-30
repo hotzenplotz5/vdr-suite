@@ -63,7 +63,9 @@
 
   function createRepresentativeArtwork(folder) {
     const recording = representativeRecording(folder);
-    const url = recording && typeof shared.recordingPosterUrl === 'function' ? shared.recordingPosterUrl(recording) : '';
+    const url = typeof folder?.representativePosterUrl === 'string'
+      ? folder.representativePosterUrl
+      : (recording && typeof shared.recordingPosterUrl === 'function' ? shared.recordingPosterUrl(recording) : '');
     if (!url) return null;
     installStyles();
     const artwork = document.createElement('span');
@@ -120,25 +122,26 @@
     return name === 'serien' || name === 'serie' || name === 'series';
   }
 
-  function findRepresentative(page, loader, depth, visited) {
+  function findRepresentative(page, loader, depth, visited, current = () => true) {
+    if (!current()) return Promise.resolve(null);
     const recordings = shared.recordingList(page);
     if (recordings.length) return Promise.resolve(recordings[0]);
     if (depth <= 0 || typeof loader !== 'function') return Promise.resolve(null);
     const folders = shared.folderList(page);
     let index = 0;
     function nextFolder() {
-      if (index >= folders.length) return Promise.resolve(null);
+      if (!current() || index >= folders.length) return Promise.resolve(null);
       const path = shared.normalizePath(shared.first(folders[index++], ['path'], ''));
       if (!path || visited.has(path)) return nextFolder();
       visited.add(path);
       return Promise.resolve(loader(path, 0)).then(function (childPage) {
-        return findRepresentative(childPage, loader, depth - 1, visited);
+        return findRepresentative(childPage, loader, depth - 1, visited, current);
       }).catch(function () { return null; }).then(function (recording) { return recording || nextFolder(); });
     }
     return nextFolder();
   }
 
-  function resolveLeaves(data, loader) {
+  function resolveLeaves(data, loader, current = () => true) {
     const folders = shared.folderList(data).slice();
     const resolved = new Array(folders.length);
     const representatives = new Array(folders.length);
@@ -152,8 +155,11 @@
         return;
       }
       if (!path) return;
-      const tryLeaf = shared.number(folder.recordingCount, 0) === 1;
-      if (tryLeaf || seriesFolderPage) candidates.push({folderIndex, path, tryLeaf, tryRepresentative: seriesFolderPage});
+      // An empty canonical cover is a resolved result, not a reason to probe.
+      // Older servers omit the field and retain their existing traversal.
+      const tryLeaf = folder.singleRecordingLeaf !== false && shared.number(folder.recordingCount, 0) === 1;
+      const tryRepresentative = seriesFolderPage && typeof folder.representativePosterUrl !== 'string';
+      if (tryLeaf || tryRepresentative) candidates.push({folderIndex, path, tryLeaf, tryRepresentative});
     });
 
     function result() {
@@ -172,17 +178,19 @@
 
     let cursor = 0;
     function worker() {
+      if (!current()) return Promise.resolve();
       const candidateIndex = cursor++;
       if (candidateIndex >= candidates.length) return Promise.resolve();
       const candidate = candidates[candidateIndex];
       return Promise.resolve(loader(candidate.path, 0)).then(function (page) {
+        if (!current()) return null;
         if (candidate.tryLeaf && isSingleRecordingLeaf(page)) {
           resolved[candidate.folderIndex] = {path: candidate.path, recording: shared.recordingList(page)[0]};
           return null;
         }
         if (!candidate.tryRepresentative) return null;
-        return findRepresentative(page, loader, REPRESENTATIVE_DEPTH, new Set([candidate.path])).then(function (recording) {
-          if (recording) representatives[candidate.folderIndex] = recording;
+        return findRepresentative(page, loader, REPRESENTATIVE_DEPTH, new Set([candidate.path]), current).then(function (recording) {
+          if (current() && recording) representatives[candidate.folderIndex] = recording;
         });
       }).catch(function (error) {
         console.warn('Recordings 2 folder could not be resolved:', candidate.path, error);

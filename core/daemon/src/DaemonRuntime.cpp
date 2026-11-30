@@ -23,7 +23,8 @@ DaemonRuntime::DaemonRuntime()
       externalVdrChangeHint_(false),
       epgCacheWarmupStopRequested_(false),
       epgCacheDirtyHint_(false),
-      recordingCacheWarmupStopRequested_(false)
+      recordingCacheWarmupStopRequested_(false),
+      recordingPresentationChangeQueue_([this] { recordingCompletionWakeup_.notify(); })
 {
 }
 
@@ -202,6 +203,7 @@ int DaemonRuntime::run()
                 }
             }
             publishPendingHbbtvPresentationChanges();
+            publishPendingSuiteBridgeRecordingHints();
             const bool externalHint = externalVdrChangeHint_.exchange(false);
 
             if (!externalHint &&
@@ -212,7 +214,7 @@ int DaemonRuntime::run()
 
             lastVdrPoll = now;
             pollVdrAndUpdateChangeFeed();
-        });
+        }, recordingCompletionWakeup_);
     } catch (...) {
         mediaShrinkRecoveryStopRequested_.store(true);
         if (mediaShrinkRecoveryThread_.joinable())

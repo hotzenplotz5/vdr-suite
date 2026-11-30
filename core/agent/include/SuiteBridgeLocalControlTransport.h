@@ -52,6 +52,8 @@ public:
         std::function<void(const std::string&, std::uint64_t)>;
     bool startHbbtvPresentationEvents(HbbtvPresentationEventHandler handler);
     void stopHbbtvPresentationEvents();
+    bool startStatusEvents(std::function<void()> handler);
+    void stopStatusEvents();
 
     SuiteBridgeCommandReply execute(
         SuiteBridgeLocalCommand command) override;
@@ -122,15 +124,17 @@ private:
     SuiteBridgeCommandReply executeOperation(
         control::Operation,
         const std::string&);
-    void runHbbtvPresentationEventLoop();
+    using EventPayloadHandler = std::function<bool(const std::string&)>;
+    bool startEventStream(control::Operation, EventPayloadHandler);
+    void stopEventStream();
+    void runEventStream(control::Operation, EventPayloadHandler);
 
     SuiteBridgeLocalControlTransportConfig config_;
     std::atomic<std::uint64_t> nextRequestId_{1};
-    std::atomic<bool> hbbtvPresentationEventsRunning_{false};
-    std::mutex hbbtvPresentationEventSocketMutex_;
-    int hbbtvPresentationEventSocketFd_ = -1;
-    std::thread hbbtvPresentationEventThread_;
-    HbbtvPresentationEventHandler hbbtvPresentationEventHandler_;
+    std::atomic<bool> eventsRunning_{false};
+    std::mutex eventSocketMutex_;
+    int eventSocketFd_ = -1;
+    std::thread eventThread_;
 };
 
 class SuiteBridgePrioritizedLocalTransport final :

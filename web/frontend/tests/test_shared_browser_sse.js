@@ -60,6 +60,88 @@ vm.runInNewContext(code, {window, console, Promise, Date, setTimeout, clearTimeo
 const client = window.VdrSuiteClientApi;
 const session = window.VdrSuiteBrowserSession;
 
+
+// Exercise the actual legacy EPG subscription in the existing shared
+// physical EventSource/session composition, not a separate event mock.
+const epgSource = fs.readFileSync(path.join(__dirname, '..', 'epg-cache.js'), 'utf8');
+const epgStart = epgSource.indexOf('let cachedEpgChangeSource = null;');
+const epgEnd = epgSource.indexOf('function frontendSelectedBackendId()', epgStart);
+assert(epgStart >= 0 && epgEnd > epgStart);
+assert(!epgSource.includes('cachedEpgPollChangeFeedOnce'));
+assert(!epgSource.includes("fetchJsonOrThrow('/api/vdr/changes')"));
+const epgSection = epgSource.slice(epgStart, epgEnd);
+
+async function testLegacyEpgConsumer() {
+  const calls = [];
+  let backend = 'default';
+  const status = {className: '', textContent: ''};
+  const listeners = {};
+  const document = {hidden: false, getElementById: () => status,
+    addEventListener(type, callback) { listeners[type] = callback; }};
+  window.VdrSuiteHomeLiveHero = {
+    refresh() { calls.push('channels'); },
+    refreshPrograms() { calls.push('events'); }
+  };
+  const ctx = vm.createContext({window, document, Promise, Set,
+    selectedModule: 'overview', frontendSelectedBackendId: () => backend,
+    loadTimers: () => calls.push('timers'), loadRecordings: () => calls.push('recordings')});
+  const before = physical.length;
+  vm.runInContext(epgSection, ctx);
+  assert.strictEqual(physical.length, before, 'no unauthorized connection');
+  await session.restore();
+  assert.strictEqual(physical.length, before + 1);
+  const source = physical.at(-1);
+  const rail = client.createClientLiveUpdateSource();
+  assert.strictEqual(physical.length, before + 1, 'EPG shares the rail socket');
+  const emit = (sequenceNumber, backendId, changedDomains) => source.emit('update',
+    {data: JSON.stringify({sequenceNumber, backendId, changedDomains})});
+  source.emit('open');
+  source.emit('resync', {data:'{"reason":"initial","latestSequenceNumber":5}'});
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['channels']);
+  emit(6,'other',['channels']);
+  emit(7,'default',['recordings']);
+  emit(8,'default',['events']);
+  emit(9,'default',['channels']);
+  emit(9,'default',['channels']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['channels'], 'burst and backend filtering');
+  source.emit('error'); source.emit('open');
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, [], 'normal reconnect with no changes');
+  ctx.selectedModule = 'timers';
+  document.hidden = true;
+  emit(10,'default',['timers']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, []);
+  document.hidden = false; listeners.visibilitychange();
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['timers']);
+  document.hidden = true;
+  emit(11,'default',['timers']);
+  backend = 'other';
+  document.hidden = false; listeners.visibilitychange();
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, [], 'old backend cannot refresh new view');
+  source.emit('resync', {data:'{"reason":"epoch_changed","latestSequenceNumber":1}'});
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['timers']);
+  ctx.selectedModule = 'recordings2';
+  emit(2,'other',['recordings']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, [], 'dedicated owner is not reloaded');
+  ctx.selectedModule = 'recordings';
+  emit(3,'other',['recordings']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['recordings']);
+  await session.logout();
+  assert(source.closed);
+  rail.close();
+  emit(4,'other',['recordings']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, [], 'logout discards old source');
+}
+
 (async function () {
   await session.restore();
   const before = checks;
@@ -128,5 +210,6 @@ const session = window.VdrSuiteBrowserSession;
   assert(physical[2].closed);
   three.close();
   four.close();
+  await testLegacyEpgConsumer();
   console.log('test_shared_browser_sse passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
