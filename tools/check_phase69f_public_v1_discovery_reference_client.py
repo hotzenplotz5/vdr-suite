@@ -153,6 +153,10 @@ require(browser_client.count(channel_move) == 1 and
         "query: {backendId: payload.backendId}, body, method: 'POST'" in browser_client,
         "reviewed Channel Move transport drifted")
 browser_client = browser_client.replace(channel_move, "'reviewed-channel-move'")
+snapshot_route = "'/api/v1/backends/' + encodeURIComponent(id) + '/snapshot'"
+require(browser_client.count(snapshot_route) == 1,
+        "reviewed backend snapshot read missing or duplicated")
+browser_client = browser_client.replace(snapshot_route, "'reviewed-backend-snapshot'")
 require("/api/v1" not in browser_client,
         "non-equivalent bundled browser was silently migrated to public-v1")
 

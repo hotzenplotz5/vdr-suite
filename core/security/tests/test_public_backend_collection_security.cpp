@@ -26,6 +26,25 @@ int main()
     {
         SecurityHttpGateBrowserTestFixture fixture;
         assert(fixture.grantRepository.ensureGrant(
+            fixture.actorId, "channels.view", "backend-a"));
+        auto request = browserGet(fixture);
+        request.path = "/api/v1/backends/backend-a/snapshot";
+        const auto allowed = fixture.gate.evaluate(request);
+        assert(allowed.allowed && !allowed.protectedMutation);
+        assert(allowed.authorizationDecision.backendId == "backend-a");
+        assert(allowed.authorizedBackendIds == std::vector<std::string>{"backend-a"});
+        request.path = "/api/v1/backends/backend-b/snapshot";
+        const auto denied = fixture.gate.evaluate(request);
+        assert(!denied.allowed && denied.rejection.statusCode == 403);
+        HttpServerRequest anonymous;
+        anonymous.method = "GET";
+        anonymous.path = "/api/v1/backends/backend-a/snapshot";
+        assert(fixture.gate.evaluate(anonymous).rejection.statusCode == 401);
+    }
+
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+        assert(fixture.grantRepository.ensureGrant(
             fixture.actorId, "channels.view", "backend-b"));
         assert(fixture.grantRepository.ensureGrant(
             fixture.actorId, "timers.view", "backend-a"));

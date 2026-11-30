@@ -9,8 +9,21 @@
 #include "VdrStatus.h"
 #include "VdrTimer.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
+
+// Value-only projection: no inventory vectors copied out of the snapshot owner.
+struct VdrSnapshotSummary
+{
+    bool available = false;
+    std::size_t channelCount = 0;
+    std::size_t eventCount = 0;
+    std::size_t timerCount = 0;
+    std::size_t recordingCount = 0;
+    std::int64_t diskFreeMb = -1;
+};
 
 class VdrSnapshotReadService
 {
@@ -21,6 +34,9 @@ public:
     bool hasSnapshot() const;
     bool hasSnapshotForBackend(const std::string& backendId) const;
     std::vector<VdrSnapshot> getSnapshots() const;
+
+    VdrSnapshotSummary getSummary() const;
+    VdrSnapshotSummary getSummaryForBackend(const std::string& backendId) const;
 
     VdrStatus getStatus() const;
     VdrStatus getStatusForBackend(const std::string& backendId) const;

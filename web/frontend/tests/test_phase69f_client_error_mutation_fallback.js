@@ -219,7 +219,7 @@ async function verifyPublicHomeInventoryCount() {
   let state = 'ready', catalogTotalCount = 347, status = 200;
   const snapshot = {recordingCount: 0, timerCount: 4, diskFreeMb: 12345};
   responseFactory = function (url) {
-    if (url === '/api/backends/' + backendId + '/snapshot')
+    if (url === '/api/v1/backends/' + backendId + '/snapshot')
       return jsonResponse(200, snapshot);
     const query = new URL(url, 'https://suite.invalid').searchParams;
     assert.strictEqual(url.split('?')[0], '/api/v1/recordings');

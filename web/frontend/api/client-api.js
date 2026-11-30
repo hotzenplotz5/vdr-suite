@@ -268,7 +268,7 @@
     const url = path + buildQueryString(query);
 
     const homeCache = window.VdrSuiteHomeCache;
-    const snapshot = path.match(/^\/api\/backends\/([A-Za-z0-9_.-]+)\/snapshot$/);
+    const snapshot = path.match(/^\/api\/(?:v1\/)?backends\/([A-Za-z0-9_.-]+)\/snapshot$/);
     const stamp = homeCache && (normalized.method || 'GET') === 'GET' &&
       (path !== '/api/metadata/genres' || query.scope === 'recordings') &&
       (path !== '/api/v1/recordings' || query.view === 'movies' || query.view === 'new')
@@ -812,7 +812,7 @@
   function fetchClientBackendSnapshot(backendId, options, onSnapshot) {
     const id = backendId ? String(backendId) : 'default';
     const snapshotRequest = requestJson(
-      '/api/backends/' + encodeURIComponent(id) + '/snapshot',
+      '/api/v1/backends/' + encodeURIComponent(id) + '/snapshot',
       options
     ).then(function (snapshot) {
       // Optional early delivery; the returned Promise retains count composition.

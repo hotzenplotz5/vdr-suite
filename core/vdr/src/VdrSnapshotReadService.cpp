@@ -22,6 +22,28 @@ bool VdrSnapshotReadService::hasSnapshotForBackend(
     return snapshotAccessService_.hasSnapshotForBackend(backendId);
 }
 
+namespace
+{
+VdrSnapshotSummary summarize(const VdrSnapshot* snapshot)
+{
+    if (!snapshot) return {};
+    return {true, snapshot->channels.size(), snapshot->events.size(),
+            snapshot->timers.size(), snapshot->recordings.size(),
+            snapshot->status.diskFreeMb};
+}
+}
+
+VdrSnapshotSummary VdrSnapshotReadService::getSummary() const
+{
+    return summarize(snapshotAccessService_.snapshot());
+}
+
+VdrSnapshotSummary VdrSnapshotReadService::getSummaryForBackend(
+    const std::string& backendId) const
+{
+    return summarize(snapshotAccessService_.snapshotForBackend(backendId));
+}
+
 VdrStatus VdrSnapshotReadService::getStatus() const
 {
     const auto snapshot = snapshotAccessService_.snapshot();

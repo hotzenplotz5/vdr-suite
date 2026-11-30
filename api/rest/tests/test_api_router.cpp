@@ -953,6 +953,19 @@ int main()
     assert(missingBackendHealthResponse.body.find("\"snapshotAvailable\":false")
            != std::string::npos);
 
+    const auto publicSnapshot = router.handleClientGet(
+        "/api/v1/backends/default/snapshot", "test-actor", "", "", "", "", "", {"default"});
+    assert(publicSnapshot.statusCode == 200);
+    assert(publicSnapshot.body == backendSnapshotResponse.body);
+    assert(router.handleClientGet(
+        "/api/v1/backends/default/snapshot", "test-actor", "", "", "", "", "", {"other"}).statusCode == 403);
+    assert(router.handleClientGet(
+        "/api/v1/backends/default/snapshot", "").statusCode == 401);
+    assert(router.handleClientGet(
+        "/api/v1/backends/default/snapshot?backendId=other", "test-actor", "", "", "", "", "", {"default"}).statusCode == 400);
+    assert(router.handleClientPost(
+        "/api/v1/backends/default/snapshot", "{}").statusCode == 405);
+
     ApiResponse missingBackendSnapshotResponse =
         router.handleGet("/api/backends/ferienhaus/snapshot");
 

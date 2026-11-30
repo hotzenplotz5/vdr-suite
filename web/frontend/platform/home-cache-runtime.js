@@ -190,7 +190,8 @@
     }
     function requestStamp(path, requestedBackend, view) {
       if (!backend || !active() || backend !== requestedBackend) return null;
-      const snapshot = path === '/api/backends/' + encodeURIComponent(backend) + '/snapshot';
+      const snapshot = path === '/api/backends/' + encodeURIComponent(backend) + '/snapshot' ||
+        path === '/api/v1/backends/' + encodeURIComponent(backend) + '/snapshot';
       if (!snapshot && path !== PUBLIC_GENRE_ROUTE && path !== PUBLIC_RECORDING_ROUTE && path !== PUBLIC_SERIES_ROUTE && !Object.values(RAIL_ROUTES).includes(path)) return null;
       if (path === PUBLIC_RECORDING_ROUTE && view !== 'new' && view !== 'movies' && view !== 'folders') return null;
       if (path === PUBLIC_SERIES_ROUTE && view !== 'series') return null;

@@ -281,6 +281,11 @@ RECORDING_METADATA_AUDITED["/api/v1/backends/{backendId}/recordings/metadata/gen
     "post": 'route.operation == "genre"',
 }
 
+BACKEND_SNAPSHOT_PATH = "/api/v1/backends/{backendId}/snapshot"
+RECORDING_METADATA_AUDITED[BACKEND_SNAPSHOT_PATH] = {
+    "get": "vdrController_.getSnapshotSummaryForBackend(backendId)",
+}
+
 CHANNEL_MOVE_PATH = "/api/v1/channels/actions/move"
 RECORDING_METADATA_AUDITED[CHANNEL_MOVE_PATH] = {
     "post": "vdrChannelMoveController_->move(request)",
@@ -675,6 +680,13 @@ def validate(
                     native_router_source.find(router_marker) > native_router_source.find(public_dispatch) or
                     gate_marker not in security_source or suffix not in owner_source):
                     errors.append(f"{where}: Media Tools route/owner/security anchor missing")
+            elif path == BACKEND_SNAPSHOT_PATH:
+                if ("isPublicBackendSnapshotTarget(requestTarget)" not in native_router_source or
+                    marker not in recording_router_source or
+                    "authorizedBackendIds.front() != backendId" not in recording_router_source or
+                    "isPublicBackendSnapshot" not in security_source or
+                    "gate.authorizedBackendIds = {publicSnapshotBackend}" not in security_source):
+                    errors.append(f"{where}: existing snapshot owner or exact scope missing")
             elif path == CHANNEL_MOVE_PATH:
                 if (path not in native_router_source or
                     "return handlePublicChannelMove(" not in native_router_source or

@@ -289,12 +289,15 @@ inline void addHomeCacheScope(const HttpServerRequest& request, HttpServerRespon
     const auto path = request.path.substr(0, at);
     std::string backend;
     bool recording = false, history = false, epg = false;
-    const std::string prefix = "/api/backends/", suffix = "/snapshot";
+    const bool publicSnapshot = path.rfind("/api/v1/backends/", 0) == 0;
+    const std::string prefix = publicSnapshot ? "/api/v1/backends/" : "/api/backends/";
+    const std::string suffix = "/snapshot";
     if (request.method == "GET" && at == std::string::npos &&
         path.size() > prefix.size() + suffix.size() &&
         path.compare(0, prefix.size(), prefix) == 0 &&
         path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0) {
         backend = path.substr(prefix.size(), path.size() - prefix.size() - suffix.size());
+        if (publicSnapshot && backend != authorizedBackend) return;
         recording = history = epg = true;
     } else if (request.method == "GET" && at != std::string::npos &&
                (path == "/api/v1/genres" || path == "/api/v1/recordings" || path == "/api/v1/genres/recordings")) {
