@@ -261,7 +261,7 @@ const item = {
   assert.strictEqual(testOnlyCancels, 0, 'production Continue Watching must not call preview __test hooks');
 
   const composed = clientApiRuntime(async url => {
-    if (url === '/api/backends/default/snapshot') {
+    if (url === '/api/v1/backends/default/snapshot') {
       return jsonResponse(200, {
         snapshotAvailable: true,
         channelCount: 12,
@@ -285,14 +285,14 @@ const item = {
   assert.deepStrictEqual(
     composed.requests.map(request => request.url),
     [
-      '/api/backends/default/snapshot',
+      '/api/v1/backends/default/snapshot',
       publicRootUrl('default')
     ],
     'Home snapshot adapter must read the matching public catalog with one bounded request'
   );
 
   const fallback = clientApiRuntime(async url => {
-    if (url === '/api/backends/default/snapshot') {
+    if (url === '/api/v1/backends/default/snapshot') {
       return jsonResponse(200, {
         snapshotAvailable: true,
         recordingCount: 0
