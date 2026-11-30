@@ -8,7 +8,7 @@
     let busy = null;
     let retry = false, disconnected = false;
     let source = null;
-    let pending = false;
+    let pending = false, measurement = null;
     let lastSequence = 0;
     let connectionSequence = 0;
     function notifyRecordingMarksChanged() {
@@ -45,7 +45,11 @@
         if (String(data.backendId || 'default') !== state().backendId ||
             !Array.isArray(data.changedDomains)) return;
         if (data.changedDomains.includes('recordingMarks')) notifyRecordingMarksChanged();
-        if (data.changedDomains.includes('recordings')) invalidatePresentation(false);
+        if (data.changedDomains.includes('recordings')) {
+          const probe = global.VdrSuiteArtworkProbe;
+          if (!measurement && !state().selectedRecording && probe?.beginRecordingRefresh) measurement = probe.beginRecordingRefresh();
+          invalidatePresentation(false);
+        }
       });
       source.addEventListener('resync', function () {
         if (source !== currentSource || !state().active) return;
@@ -89,7 +93,6 @@
         returnedCount: value.serverRecordings.length + value.promotedRecordings.length
       });
     }
-
     function sameRecordingIdentity(candidate, recording) {
       const candidateBackend = String(candidate.backendId || state().backendId || 'default');
       const recordingBackend = String(recording.backendId || state().backendId || 'default');
@@ -101,7 +104,6 @@
       const recordingId = String(options.shared.first(recording, ['recordingId', 'id', 'nativeId'], ''));
       return Boolean(candidateId && recordingId && candidateId === recordingId);
     }
-
     function forgetRecording(recording) {
       const value = state();
       const beforeServer = value.serverRecordings.length;
@@ -129,7 +131,6 @@
       updatePresentedFolderState();
       return removedServer > 0 || removedPromoted > 0;
     }
-
     function resolveLeaves(data, guard) {
       const resolver = options.folderArtwork;
       if (!resolver || typeof resolver.resolveLeaves !== 'function') {
@@ -160,7 +161,7 @@
       if (source) { source.close(); source = null; }
       lastSequence = connectionSequence = 0;
       pending = retry = disconnected = false;
-      busy = null;
+      busy = measurement = null;
     }
 
     function schedule(delay) {
@@ -174,9 +175,8 @@
       // a failed read or a cache which has not completed its initial load.
       if (!pending && !retry && source && value.data && !value.error &&
           (value.data.cacheReady !== false || value.data.cacheState === 'ready')) return;
-      timer = global.setTimeout(function () { timer = null; refresh(); }, pending ? 0 : INTERVAL_MS);
+      timer = global.setTimeout(function () { timer = null; refresh(); }, pending && !value.error ? 0 : INTERVAL_MS);
     }
-
     function blocked(value) {
       return busy || value.loading || value.loadingMore || value.selectedRecording ||
         (global.document && global.document.hidden);
@@ -199,8 +199,8 @@
           !value.loading && !value.loadingMore && !value.selectedRecording &&
           !(global.document && global.document.hidden);
       };
-      const request = {};
-      busy = request;
+      const request = {}, measure = measurement;
+      measurement = null; busy = request;
       pending = retry = false;
       let applied = false;
       requestFolder(path, 0, limit, backendId)
@@ -214,7 +214,7 @@
           options.applyFolderData(data, false);
           applied = true;
           return resolveLeaves(data, current).then(function () {
-            if (current()) options.render();
+            if (current()) { options.render(); if (measure) measure(current); }
           });
         })
         .catch(function (error) {

@@ -90,8 +90,13 @@ function makeHarness(pushAvailable = true) {
       destroy() { renders.push('destroy'); }
     };
   }};
+  const measured = [];
   const window = {
     document,
+    VdrSuiteArtworkProbe: {beginRecordingRefresh() {
+      const start = now;
+      return current => { if (current()) measured.push(now - start); };
+    }},
     setTimeout(callback, delay) {
       const id = nextTimer++;
       timers.set(id, {at: now + (delay || 0), callback});
@@ -149,7 +154,7 @@ function makeHarness(pushAvailable = true) {
     requests[index].pending.resolve(data);
     await flush();
   }
-  return {sources, api, owner: () => owner, requests, renders, timers, document, listeners,
+  return {sources, api, owner: () => owner, requests, renders, timers, document, listeners, measured,
     marksNotifications, metadataRefreshes, detailRoot, advance, page, respond, leafReads, failNextLeaves() { failLeaves = true; },
     setBackend(value) { backend = value; }};
 }
@@ -328,6 +333,7 @@ async function run() {
   assert.strictEqual(requests.length, 2);
   await h.respond(1, root);
   assert.strictEqual(renders.length, initialRenders);
+  assert.strictEqual(h.measured.length, 0, 'unchanged reads are not rendered samples');
 
   // A native cut arriving in the canonical cache appears without manual refresh.
   source.emit(2, 'default', ['recordings']);
@@ -335,6 +341,7 @@ async function run() {
   await h.respond(2, updated);
   assert.strictEqual(h.owner().getState().data.folders[0].path, '%Brisant');
   assert.strictEqual(renders.at(-1), 'folder');
+  assert.strictEqual(h.measured.length, 1, 'changed SSE read completes one sample');
   assert.strictEqual(h.timers.size, 0);
 
   // An already-active owner checks immediately on reactivation.
