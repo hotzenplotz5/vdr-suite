@@ -30,6 +30,9 @@ struct HttpServerResponse {
     // Optional post-auth, image-byte-only work run by the bounded image writer.
     // Never re-enters HTTP routing, authorization, SQLite or VDR state.
     std::function<void(HttpServerResponse&)> deferredArtworkPreview;
+
+    // Private Agent command-ready SSE: separate capacity, same bounded writer.
+    std::shared_ptr<BrowserLiveEventSubscription> agentCommandEventSubscription;
 };
 
 #endif

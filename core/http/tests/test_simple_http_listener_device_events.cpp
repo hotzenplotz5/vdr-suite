@@ -13,6 +13,7 @@
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 class FakeAdmittedEventServer final : public IHttpServer {
@@ -30,6 +31,10 @@ public:
         reply.headers["Cache-Control"] = "no-store";
         if (request.path == "/browser-events") {
             reply.browserEventSubscription = browser_;
+            reply.headers["Content-Type"] = "text/event-stream";
+        } else if (request.path == "/agent-command-events") {
+            reply.agentCommandEventSubscription = std::make_shared<BrowserLiveEventSubscription>(
+                "event: command-ready\ndata: {}\n\n");
             reply.headers["Content-Type"] = "text/event-stream";
         } else if (request.path == "/device-events") {
             reply.deviceEventSubscription = hub_.subscribe("home", {"timers"});
@@ -174,6 +179,19 @@ int main() {
     assert(opUpdate.find("op_12345678901234567890123456789012") != std::string::npos);
     assert(opUpdate.find("op_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == std::string::npos);
 
+    // Occupy all four existing writer slots in the independent Agent pool.
+    // The Browser and Device lanes must remain immediately usable.
+    std::vector<int> agents;
+    for (int i = 0; i < 4; ++i) {
+        const int fd = connectPort(port);
+        request(fd, "/agent-command-events");
+        const auto ready = readUntil(fd, "event: command-ready", std::chrono::milliseconds(1500));
+        assert(ready.find("HTTP/1.1 200 OK") == 0);
+        assert(ready.find("event: command-ready") != std::string::npos);
+        assert(ready.find("Content-Length") == std::string::npos);
+        agents.push_back(fd);
+    }
+
     int browserStream = connectPort(port);
     request(browserStream, "/browser-events");
     const auto browserHello = readUntil(browserStream, "event: resync",
@@ -199,5 +217,6 @@ int main() {
     ::close(stream);
     ::close(operationStream);
     ::close(browserStream);
+    for (int fd : agents) ::close(fd);
     return 0;
 }

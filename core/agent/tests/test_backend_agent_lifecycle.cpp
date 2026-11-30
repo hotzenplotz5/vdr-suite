@@ -1076,10 +1076,10 @@ void test_http_protocol_and_redaction()
         "\"agentInstanceId\":\"http-instance\",\"backendGeneration\":1,"
         "\"refreshCapabilities\":false,\"supportedCommandTypes\":[],\"localProviders\":[]}";
     const auto events = server.handleRequest(commandEvents);
-    assert(events.statusCode == 200 && events.browserEventSubscription);
+    assert(events.statusCode == 200 && events.agentCommandEventSubscription);
     assert(events.headers.at("Content-Type") == "text/event-stream");
     std::string initialHint;
-    assert(events.browserEventSubscription->next(initialHint,std::chrono::milliseconds(0)));
+    assert(events.agentCommandEventSubscription->next(initialHint,std::chrono::milliseconds(0)));
     assert(initialHint == "event: command-ready\ndata: {}\n\n");
     auto staleEvents = commandEvents;
     staleEvents.body.replace(staleEvents.body.find("\"backendGeneration\":1"), 21, "\"backendGeneration\":2");

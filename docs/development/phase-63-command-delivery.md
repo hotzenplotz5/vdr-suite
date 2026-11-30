@@ -591,4 +591,7 @@ older Core's 404/405 leaves existing behavior intact. The curl request uses
 the same protected URL, TLS, proxy and Basic header handling as ordinary Agent
 requests. A two-minute server-side subscription lifetime and bounded curl
 read/stop behavior are retained; no new lease or execution rule.
+The listener reuses its bounded SSE writer in a lazy Agent-only pool, so
+long-lived Agent streams cannot consume existing Browser or Device writer
+slots. Agent queue/write phases are separately traced in Core PERF output.
 Source implemented; full native CI and real local/remote acceptance pending.

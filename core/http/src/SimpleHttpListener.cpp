@@ -792,11 +792,17 @@ private:
 // image writers. Every queued job already passed SecurityHttpGate admission.
 class DeviceEventResponseWriterPool {
 public:
-    DeviceEventResponseWriterPool()
+    explicit DeviceEventResponseWriterPool(bool agentCommands = false)
+        : agentCommands_(agentCommands)
     {
-        workers_.reserve(DEVICE_EVENT_WRITER_THREADS);
-        for (std::size_t i = 0; i < DEVICE_EVENT_WRITER_THREADS; ++i)
-            workers_.emplace_back([this]() { runWorker(); });
+        try {
+            workers_.reserve(DEVICE_EVENT_WRITER_THREADS);
+            for (std::size_t i = 0; i < DEVICE_EVENT_WRITER_THREADS; ++i)
+                workers_.emplace_back([this]() { runWorker(); });
+        } catch (...) {
+            shutdown();
+            throw;
+        }
     }
 
     ~DeviceEventResponseWriterPool() { shutdown(); }
@@ -890,10 +896,13 @@ private:
                     corePerfTrace() ? &queueAge : nullptr);
             if (!ready) break;
             if (!frame.empty()) {
-                if (job.browserSubscriber) reportCorePerf("sse.browser_queue", queueAge);
+                if (job.browserSubscriber) reportCorePerf(agentCommands_
+                    ? "sse.agent_queue" : "sse.browser_queue", queueAge);
                 const auto sendStarted = std::chrono::steady_clock::now();
                 const bool sent = sendBounded(job.fd, frame);
-                reportCorePerf(sent ? "sse.socket_write" : "sse.socket_write_failed", sendStarted);
+                reportCorePerf(agentCommands_
+                    ? (sent ? "sse.agent_socket_write" : "sse.agent_socket_write_failed")
+                    : (sent ? "sse.socket_write" : "sse.socket_write_failed"), sendStarted);
                 if (!sent) break;
                 lastHeartbeat = std::chrono::steady_clock::now();
             } else if (std::chrono::steady_clock::now() - lastHeartbeat >=
@@ -928,6 +937,7 @@ private:
     std::deque<Job> jobs_;
     std::vector<std::thread> workers_;
     bool stopping_ = false;
+    const bool agentCommands_;
 };
 
 } // namespace
@@ -1064,6 +1074,9 @@ int SimpleHttpListener::runUntilStopped()
     // Independent bounded workers: browser EventSources cannot starve
     // authenticated Device and Operation event delivery.
     DeviceEventResponseWriterPool browserEventWriters;
+    // Instantiate the same transport writer only when an Agent subscribes.
+    // Long-lived command streams never consume Browser/Device capacity.
+    std::unique_ptr<DeviceEventResponseWriterPool> agentCommandWriters;
 
     std::cout
         << "simple HTTP listener running on "
@@ -1152,6 +1165,7 @@ int SimpleHttpListener::runUntilStopped()
         std::string streamBodyPath;
         std::shared_ptr<DeviceLiveEventSubscription> deviceEvents;
         std::shared_ptr<BrowserLiveEventSubscription> browserEvents;
+        std::shared_ptr<BrowserLiveEventSubscription> agentCommandEvents;
 
         if (!prepareClientResponse(
                 clientSocket,
@@ -1161,7 +1175,8 @@ int SimpleHttpListener::runUntilStopped()
                 deferredImageResponse,
                 streamBodyPath,
                 deviceEvents,
-                browserEvents)) {
+                browserEvents,
+                agentCommandEvents)) {
             close(clientSocket);
             continue;
         }
@@ -1171,6 +1186,18 @@ int SimpleHttpListener::runUntilStopped()
                     clientSocket, std::move(rawResponse),
                     std::move(deviceEvents))) continue;
             // No SSE headers were written: fail closed with an ordinary 503.
+            writeClientResponse(streamQueueBusyResponse());
+            close(clientSocket);
+            continue;
+        }
+
+        if (agentCommandEvents) {
+            if (!agentCommandWriters) {
+                try { agentCommandWriters = std::make_unique<DeviceEventResponseWriterPool>(true); }
+                catch (...) { /* Optional push unavailable; retain existing Agent recovery. */ }
+            }
+            if (agentCommandWriters && agentCommandWriters->enqueue(
+                    clientSocket, std::move(rawResponse), std::move(agentCommandEvents))) continue;
             writeClientResponse(streamQueueBusyResponse());
             close(clientSocket);
             continue;
@@ -1213,6 +1240,7 @@ int SimpleHttpListener::runUntilStopped()
         close(clientSocket);
     }
 
+    if (agentCommandWriters) agentCommandWriters->shutdown();
     browserEventWriters.shutdown();
     deviceEventWriters.shutdown();
     streamWriters.shutdown();
@@ -1306,7 +1334,8 @@ bool SimpleHttpListener::prepareClientResponse(
     std::function<std::string()>& deferredImageResponse,
     std::string& streamBodyPath,
     std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
-    std::shared_ptr<BrowserLiveEventSubscription>& browserEvents) const
+    std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
+    std::shared_ptr<BrowserLiveEventSubscription>& agentCommandEvents) const
 {
     std::string rawRequest;
     char buffer[4096];
@@ -1384,10 +1413,11 @@ bool SimpleHttpListener::prepareClientResponse(
     streamBodyPath = response.streamBodyPath;
     deviceEvents = response.deviceEventSubscription;
     browserEvents = response.browserEventSubscription;
+    agentCommandEvents = response.agentCommandEventSubscription;
     const auto serializationStarted = std::chrono::steady_clock::now();
     rawResponse = serializeResponse(
         response, !streamBodyPath.empty() || static_cast<bool>(deviceEvents) ||
-                  static_cast<bool>(browserEvents));
+                  static_cast<bool>(browserEvents) || static_cast<bool>(agentCommandEvents));
     reportCorePerf("http.serialization", serializationStarted);
     return true;
 }

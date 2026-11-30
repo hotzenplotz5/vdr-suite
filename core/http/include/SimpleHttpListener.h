@@ -67,7 +67,8 @@ private:
         std::function<std::string()>& deferredImageResponse,
         std::string& streamBodyPath,
         std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
-        std::shared_ptr<BrowserLiveEventSubscription>& browserEvents) const;
+        std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
+        std::shared_ptr<BrowserLiveEventSubscription>& agentCommandEvents) const;
 };
 
 #endif

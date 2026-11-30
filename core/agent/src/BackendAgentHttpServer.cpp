@@ -947,7 +947,7 @@ HttpServerResponse BackendAgentHttpServer::handleRequest(
         response.headers["Content-Type"] = "text/event-stream";
         response.headers["Cache-Control"] = "no-store";
         response.headers["X-Accel-Buffering"] = "no";
-        response.browserEventSubscription = std::move(stream);
+        response.agentCommandEventSubscription = std::move(stream);
         return response;
     }
     if (request.path == "/api/agent/v1/commands/poll") return handleCommandPoll(request, context);
