@@ -83,6 +83,8 @@ async function run() {
     client: {displayName: 'Samsung TV Wohnzimmer', clientKind: 'tizen', appVersion: 'S3'}
   }];
   let approveConfirmed = false;
+  let now = Date.parse('2026-10-25T06:00:00Z');
+  const decidedPairings = new Map();
   let deviceItems = [
     {deviceId: 'device_a', actorId: 'actor_a',
       displayName: 'Hisense Wohnzimmer', active: true, revoked: false},
@@ -99,14 +101,15 @@ async function run() {
     getDevicePairingForAdmin(options) {
       calls.push({kind:'pending-item', options});
       return Promise.resolve({etag:'"pair-revision-1"',
-        data: pendingItems.find(p => p.pairingRequestId === options.pairingRequestId)});
+        data: pendingItems.find(p => p.pairingRequestId === options.pairingRequestId) || decidedPairings.get(options.pairingRequestId)});
     },
     decideDevicePairingForAdmin(options) {
       calls.push({kind:'pending-decision', options});
+      const item = pendingItems.find(p => p.pairingRequestId === options.pairingRequestId);
       pendingItems = pendingItems.filter(p => p.pairingRequestId !== options.pairingRequestId);
-      return Promise.resolve({etag:'"pair-revision-2"',data:{
-        pairingRequestId:options.pairingRequestId,status:options.decision==='approve'?'approved':'rejected'
-      }});
+      const data = Object.assign({}, item, {status: options.decision === 'approve' ? 'approved' : 'rejected'});
+      decidedPairings.set(options.pairingRequestId, data);
+      return Promise.resolve({etag:'"pair-revision-2"',data});
     },
     getDevices(options) {
       calls.push({kind: 'list', options});
@@ -183,7 +186,7 @@ async function run() {
     },
     VdrSuitePublicV1Client: {createClient() { return mocked; }}
   };
-  const context = {window, document: {
+  const context = {window, Date: class extends Date { static now() { return now; } }, document: {
     visibilityState: 'visible',
     createElement(tag) { return new Element(tag); }
   }};
@@ -359,12 +362,8 @@ async function run() {
   assert.strictEqual(decisions[1].options.pairingRequestId,pendingOther);
   assert(!named(page,'strong','Nicht vertrauenswürdiger TV'));
 
-  // S3 admin UX: auto-refresh sees pairing + paired TV without page reload.
+  // Pairing-only refresh: approved but unconsumed requests never read registered devices.
   assert.strictEqual(timers.length, 1, 'one refresh timer for this settings card');
-  deviceItems = deviceItems.concat({
-    deviceId:'device_samsung',actorId:'actor_samsung',
-    displayName:'Samsung Wohnzimmer',active:true,revoked:false
-  });
   pendingItems = [{
     pairingRequestId: 'dpr_' + 'c'.repeat(32),
     status:'pending', expiresAt:'2026-10-25T09:00:00Z',
@@ -372,10 +371,29 @@ async function run() {
   }];
   const listBefore = calls.filter(c => c.kind === 'list').length;
   const pendingBefore = calls.filter(c => c.kind === 'pending-list').length;
+  const activationBefore = calls.filter(c => c.kind === 'pending-item').length;
+  timers.shift()();
+  await settle();
+  assert.strictEqual(calls.filter(c => c.kind === 'list').length, listBefore);
+  assert.strictEqual(calls.filter(c => c.kind === 'pending-item').length, activationBefore + 1);
+  assert.strictEqual(calls.filter(c => c.kind === 'pending-item').at(-1).options.pairingRequestId, pendingId);
+  deviceItems = deviceItems.concat({
+    deviceId:'device_samsung',actorId:'actor_samsung',
+    displayName:'Samsung Wohnzimmer',active:true,revoked:false
+  });
+  decidedPairings.get(pendingId).status = 'consumed';
   timers.shift()();
   await settle();
   assert.strictEqual(calls.filter(c => c.kind === 'list').length, listBefore + 1);
-  assert.strictEqual(calls.filter(c => c.kind === 'pending-list').length, pendingBefore + 1);
+  assert.strictEqual(calls.filter(c => c.kind === 'pending-list').length, pendingBefore + 2);
+  const completedChecks = calls.filter(c => c.kind === 'pending-item').length;
+  timers.shift()();
+  await settle();
+  assert.strictEqual(calls.filter(c => c.kind === 'list').length, listBefore + 1, 'no periodic registered-device reads');
+  assert.strictEqual(calls.filter(c => c.kind === 'pending-item').length, completedChecks, 'consumed pairing stops');
+  named(page, 'button', 'Geräte aktualisieren').click();
+  await settle();
+  assert.strictEqual(calls.filter(c => c.kind === 'list').length, listBefore + 2);
   assert(named(page,'button','Samsung Wohnzimmer'));
   assert(named(page,'strong','Neuer Samsung TV'));
   assert(named(page,'button','Altes TV').attributes['aria-current'] === 'true',
@@ -396,7 +414,8 @@ async function run() {
   context.document.visibilityState = 'visible';
   timers.shift()();
   await settle();
-  assert.strictEqual(calls.filter(c => c.kind === 'pending-list').length, pendingBefore + 2);
+  assert.strictEqual(calls.filter(c => c.kind === 'pending-list').length, pendingBefore + 4);
+  assert.strictEqual(calls.filter(c => c.kind === 'list').length, listBefore + 2);
   assert.strictEqual(timers.length, 1);
 
   // The app replaces the Settings card when navigating away. Stop forever.

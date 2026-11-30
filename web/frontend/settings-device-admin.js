@@ -63,7 +63,7 @@
     pendingSection.appendChild(text('p',
       'Hier erscheinen offene Kopplungsanfragen. Prüfe Gerätetyp und Ablaufzeit am Fernseher. ' +
       'Der TV-Kopplungscode wird aus Sicherheitsgründen nicht an die Administrator-Liste übertragen. ' +
-      'Listen aktualisieren sich automatisch alle 10 Sekunden, solange Einstellungen geöffnet sind.',
+      'Offene Kopplungsanfragen und selbst genehmigte, noch nicht aktivierte Kopplungen werden alle 10 Sekunden geprüft.',
       'settings-account-admin-meta'));
     const pendingRefresh = button('Anfragen aktualisieren', function() {
       loadPending(false);
@@ -79,6 +79,7 @@
     pendingSection.appendChild(pendingList);
     card.appendChild(pendingSection);
     const pending = {busy: false, loading: false, cursor: '', items: []};
+    const activating = new Map();
 
     function pendingError(error) {
       if (error && error.status === 403)
@@ -123,6 +124,11 @@
           return null;
         return api.decidePairing(request.pairingRequestId, reply.etag, decision);
       }).then(function(result) {
+        if (result && decision === 'approve' && result.data &&
+            result.data.pairingRequestId === request.pairingRequestId &&
+            result.data.status === 'approved') {
+          activating.set(request.pairingRequestId, Date.parse(request.expiresAt));
+        }
         if (result) pendingStatus.textContent =
           decision === 'approve'
             ? 'Genehmigt. Jetzt auf dem TV „Status prüfen“ und „Gerät aktivieren“ wählen.'
@@ -212,6 +218,7 @@
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
     card.appendChild(status);
+    card.appendChild(button('Geräte aktualisieren', function() { loadDevices(false); }));
     const layout = document.createElement('div');
     layout.className = 'settings-account-admin-layout';
     const list = document.createElement('div');
@@ -582,10 +589,32 @@
       });
     }
 
-    // One short-lived refresh owner per Settings card. A card removed by the
-    // Settings renderer is never polled or rescheduled, even on tab changes.
-    // No global listeners, background requests, navigation or page reload.
+    // Only bootstrap pairing may be polled. Registered identities are read on
+    // entry, explicit refresh, local mutation or exact pairing consumption.
+    // No inference of activation from a non-unique device display name.
     const AUTO_REFRESH_MS = 10000;
+    function refreshActivations() {
+      const checks = [];
+      let consumed = false;
+      for (const [id, expiry] of activating) {
+        if (!Number.isFinite(expiry) || expiry <= Date.now()) {
+          activating.delete(id);
+          continue;
+        }
+        checks.push(api.loadPendingPairing(id).then(function(reply) {
+          const item = reply && reply.data;
+          if (!item || item.pairingRequestId !== id) return;
+          if (item.status === 'consumed') consumed = true;
+          if (item.status === 'consumed' || item.status === 'rejected' ||
+              item.status === 'expired') activating.delete(id);
+        }).catch(function(error) {
+          if (error && [401, 403, 404, 410].includes(error.status)) activating.delete(id);
+        }));
+      }
+      return Promise.all(checks).then(function() {
+        if (consumed && card.isConnected !== false) return loadDevices(false, true);
+      });
+    }
     let refreshTimer = null;
     function scheduleRefresh() {
       if (refreshTimer !== null || typeof global.setTimeout !== 'function') return;
@@ -599,7 +628,7 @@
         scheduleRefresh();
         return;
       }
-      Promise.all([loadPending(false, false, true), loadDevices(false, true)])
+      Promise.all([loadPending(false, false, true), refreshActivations()])
         .then(scheduleRefresh, scheduleRefresh);
     }
     // Listing identities must remain useful if backend discovery itself is
