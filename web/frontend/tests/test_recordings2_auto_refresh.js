@@ -16,7 +16,7 @@ async function flush() {
   for (let i = 0; i < 8; i += 1) await Promise.resolve();
 }
 
-function makeHarness() {
+function makeHarness(pushAvailable = true) {
   let now = 0;
   let nextTimer = 1;
   let backend = 'default';
@@ -52,6 +52,7 @@ function makeHarness() {
       requests.push({options, pending});
       return pending.promise;
     }, createClientLiveUpdateSource() {
+      if (!pushAvailable) return null;
       const source = {closed: false, handlers: {},
         addEventListener(name, fn) { this.handlers[name] = fn; },
         close() { this.closed = true; },
@@ -206,6 +207,9 @@ async function testLiveUpdates() {
   await h.advance(0);
   assert.strictEqual(h.metadataRefreshes.length, 1,
     'an unrelated backend cannot replace the visible detail poster');
+  source.handlers.resync({});
+  assert.strictEqual(h.metadataRefreshes.length, 2, 'resync refreshes detail presentation');
+  assert.strictEqual(h.marksNotifications.length, 2, 'resync refreshes detail marks');
   h.owner().closeDetail();
   await h.advance(0);
   assert.strictEqual(h.requests.length, 5, 'deferred folder hint is recovered after closing detail');
@@ -249,7 +253,51 @@ async function testLeafScopeAfterBackendSwitch() {
   assert(!h.leafReads[1].current());
 }
 
+async function testReconnectAndRecovery() {
+  const h = makeHarness();
+  h.api.activate();
+  await h.respond(0, h.page('', [{id: 'old'}]));
+  const source = h.sources[0];
+  source.onopen();
+  source.onerror();
+  await h.advance(90000);
+  assert.strictEqual(h.requests.length, 1, 'disconnected stream reconnects itself');
+  source.onopen();
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 2, 'reconnect performs one readback');
+  await h.respond(1, h.page('', [{id: 'new'}]));
+  assert.strictEqual(h.owner().getState().serverRecordings[0].id, 'new');
+  await h.advance(90000);
+  assert.strictEqual(h.requests.length, 2);
+  h.api.deactivate();
+
+  const noPush = makeHarness(false);
+  noPush.api.activate();
+  await noPush.respond(0, noPush.page('', []));
+  await noPush.advance(30000);
+  assert.strictEqual(noPush.requests.length, 2, 'existing recovery retained when push is unavailable');
+  noPush.api.deactivate();
+}
+
+async function testHintWhileLoadingMore() {
+  const h = makeHarness();
+  h.api.activate();
+  await h.respond(0, h.page('', [{id:'1'}, {id:'2'}], [], 3));
+  h.sources[0].emit(1, 'default', ['recordings']);
+  await h.advance(0);
+  h.owner().loadMore();
+  await h.respond(2, h.page('', [{id:'3'}], [], 3));
+  await h.respond(1, h.page('', [{id:'old'}], [], 3));
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 4, 'superseded SSE read is retained after pagination');
+  await h.respond(3, h.page('', [{id:'new'}, {id:'2'}, {id:'3'}], [], 3));
+  assert.strictEqual(h.owner().getState().serverRecordings[0].id, 'new');
+  h.api.deactivate();
+}
+
 async function run() {
+  await testReconnectAndRecovery();
+  await testHintWhileLoadingMore();
   await testLeafScopeAfterBackendSwitch();
   await testHintDuringInitialRead();
   await testLiveUpdates();
@@ -267,21 +315,27 @@ async function run() {
   assert.strictEqual(requests.length, 1);
   assert.strictEqual(requests[0].options.cache, 'no-store');
   await h.respond(0, root);
-  assert.strictEqual(h.timers.size, 1);
+  assert.strictEqual(h.timers.size, 0);
   const initialRenders = renders.length;
+  const source = h.sources[0];
+  source.onopen();
 
-  // An unchanged folder is not rebuilt or made to flash a loading screen.
-  await h.advance(30000);
+  // Healthy push has no recurring reads. An unchanged event does not rebuild.
+  await h.advance(90000);
+  assert.strictEqual(requests.length, 1);
+  source.emit(1, 'default', ['recordings']);
+  await h.advance(0);
   assert.strictEqual(requests.length, 2);
   await h.respond(1, root);
   assert.strictEqual(renders.length, initialRenders);
 
   // A native cut arriving in the canonical cache appears without manual refresh.
-  await h.advance(30000);
+  source.emit(2, 'default', ['recordings']);
+  await h.advance(0);
   await h.respond(2, updated);
   assert.strictEqual(h.owner().getState().data.folders[0].path, '%Brisant');
   assert.strictEqual(renders.at(-1), 'folder');
-  assert.strictEqual(h.timers.size, 1);
+  assert.strictEqual(h.timers.size, 0);
 
   // An already-active owner checks immediately on reactivation.
   api.activate();
@@ -294,7 +348,8 @@ async function run() {
   await h.respond(4, h.page('%Brisant', [edited, original], [], 3));
   h.owner().loadMore();
   await h.respond(5, h.page('%Brisant', [{id: '1003', title: 'Extra'}], [], 3));
-  await h.advance(30000);
+  h.sources.at(-1).emit(3, 'default', ['recordings']);
+  await h.advance(0);
   assert.strictEqual(requests[6].options.query.limit, 3);
   await h.respond(6, h.page('%Brisant', [edited, original, {id: '1003'}], [], 3));
   assert.strictEqual(h.owner().getState().serverRecordings.length, 3);
@@ -312,7 +367,8 @@ async function run() {
   await h.respond(7, h.page('%Brisant', [edited], [], 1));
 
   // A request from an old folder must never overwrite a newer navigation.
-  await h.advance(30000);
+  h.sources.at(-1).emit(4, 'default', ['recordings']);
+  await h.advance(0);
   assert.strictEqual(requests.length, 9);
   h.owner().openFolder('Brisant');
   assert.strictEqual(requests.length, 10);
@@ -322,7 +378,8 @@ async function run() {
 
   // Hidden tabs do not poll; visibility restoration checks the current folder.
   h.document.hidden = true;
-  await h.advance(30000);
+  h.sources.at(-1).emit(5, 'default', ['recordings']);
+  await h.advance(90000);
   assert.strictEqual(requests.length, 10);
   h.document.hidden = false;
   h.listeners.visibilitychange[0]();
@@ -330,7 +387,8 @@ async function run() {
   await h.respond(10, h.page('Brisant', [original]));
 
   // Failed background requests keep the usable view and are retried.
-  await h.advance(30000);
+  h.sources.at(-1).emit(6, 'default', ['recordings']);
+  await h.advance(0);
   const beforeFailure = renders.length;
   requests[11].pending.reject(new Error('temporary outage'));
   await flush();
@@ -344,6 +402,7 @@ async function run() {
   await h.advance(30000);
   await h.respond(13, h.page('Brisant', [original, edited]));
   assert.notStrictEqual(h.owner().getState().serverSignature, '');
+  assert.strictEqual(h.timers.size, 0, 'recovery stops after a successful read');
 
   // A backend switch uses the selected backend and discards the old owner.
   h.setBackend('other');
