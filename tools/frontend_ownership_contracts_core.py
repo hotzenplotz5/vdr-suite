@@ -2182,8 +2182,6 @@ def check_client_api_contract():
         "fetchClientTimerConflicts",
         "fetchClientChannels",
         "fetchClientChannelMoveAction",
-        "fetchClientVdrOverview",
-        "fetchClientVdrStatus",
         "fetchClientBackends",
         "fetchClientBackendSnapshot",
         "fetchClientEpgCacheStatus",
@@ -2255,21 +2253,6 @@ def check_client_api_contract():
         "fetchClientChannelMoveAction() must own the scoped Public-v1 Channel Move POST"
     )
 
-    vdr_runtime_state_routes = {
-        "fetchClientVdrOverview": ("/api/vdr/overview",),
-        "fetchClientVdrStatus": ("/api/vdr/status",),
-    }
-
-    for function_name, routes in vdr_runtime_state_routes.items():
-        require(
-            "function " + function_name + "(options)" in client_api,
-            "client-api.js must define " + function_name + "(options)"
-        )
-        for route in routes:
-            require(
-                route in client_api,
-                function_name + "() must own VDR runtime state route access for " + route
-            )
     require(
         "function fetchClientBackends(options)" in client_api
         and "return requestJson('/api/v1/browser/backends', options);" in client_api

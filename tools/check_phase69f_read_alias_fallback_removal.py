@@ -43,7 +43,6 @@ require(
 )
 
 read_aliases = (
-    ("fetchClientVdrOverview", "fetchClientVdrStatus", "/api/vdr/overview", "/api/vdr"),
     ("fetchClientPersons", "fetchClientRecordingPersons", "/api/vdr/persons", "/api/persons"),
     (
         "fetchClientRecordingPersons",
@@ -123,7 +122,8 @@ require(
 runtime_test = read("web/frontend/tests/test_phase69f_read_alias_fallback_removal.js")
 for token in (
     "assert.strictEqual(emitted.length, 1)",
-    "fetchClientVdrOverview",
+    "api.fetchClientVdrOverview, undefined",
+    "api.fetchClientVdrStatus, undefined",
     "fetchClientPersons",
     "fetchClientRecordingPersons",
     "backend_unavailable",

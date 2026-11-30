@@ -1,5 +1,7 @@
 # Phase 69.F — Client Contract Matrix and Stable Integration Boundary
 
+**2026-11-30 runtime-wrapper retirement:** 63 classified operations (54 base, five Genre, four Live Remote). An exact-head inventory of all 95 production frontend JS/HTML files found no caller of the old Overview or Status wrappers outside their own definitions/exports. Retired both wrappers without adding a public route, changing legacy diagnostic responses, or touching the active versioned selector/snapshot. Full CI and real VDR acceptance remain pending.
+
 **2026-11-29 historical Recording identity:** 65 classified operations (56 base, five Genre, four Live Remote). The private existing folder route has a bounded `view=identity` projection for native-only historical cards. It reuses the backend-scoped recording cache and existing PublicRecordingIdentityRepository owner with a backend/native index. Native identities remain outside Public v1, no inventory page is read on current daemons, and canonical cards need no lookup. An older daemon returning its ordinary folder contract retains the interactive fallback. Errors do not trigger a retry. Browser metadata-read authorization parity remains open.
 
 **2026-11-29 retired Recording browser:** 64 classified operations (55 base, five Genre, four Live Remote). Exact-head inventory of 95 productive JS/HTML files confirmed the retired `app.js` Recording browser was the sole caller of both private action wrappers. Removed its load/action/refresh wiring and the obsolete EPG change-feed dispatch. Recordings 2 owns public validation/execution and its existing SSE refresh. Server routes and older-daemon folder compatibility remain unchanged. Final candidate CI and hardware acceptance pending.
@@ -47,7 +49,7 @@ The first three 69.F slices removed unsafe fallback behavior from the bundled
 browser. That does **not** make the remaining browser HTTP surface a stable API
 for TV, mobile, desktop or Kodi clients.
 
-The live repository currently contains 56 base `fetchClient*` wrappers plus
+The live repository currently contains 54 base `fetchClient*` wrappers plus
 the Genre and Live Remote Client API extensions. Their routes span several
 different contract classes:
 

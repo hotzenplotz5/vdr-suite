@@ -96,7 +96,6 @@ require(
 )
 
 read_alias_contracts = (
-    ("fetchClientVdrOverview","fetchClientVdrStatus","/api/vdr/overview","/api/vdr"),
     ("fetchClientPersons","fetchClientRecordingPersons","/api/vdr/persons","/api/persons"),
     ("fetchClientRecordingPersons","fetchClientRecordingTrailer","/api/v1/search/recordings","/api/vdr/recordings/persons/search"),
 )

@@ -83,10 +83,7 @@ Broadcast Companion / Teletext, HbbTV discovery and application sessions:
   transport data, SuiteBridge commands, browser commands, JavaScript execution
   or raw remote-key codes.
 
-Capabilities and runtime state:
-
-- `fetchClientVdrOverview`
-- `fetchClientVdrStatus`
+The unused Overview and Status browser wrappers were retired after the exact-head caller audit. Legacy server diagnostics remain available; the active Home uses the selected backend snapshot.
 
 Backend selection:
 

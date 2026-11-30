@@ -45,12 +45,12 @@ require("function createClientOperationUpdateSource(operationId)" in remote_clie
         "Media-Tools Operation SSE client disappeared")
 remote_operations.add("createClientOperationUpdateSource")
 
-require(len(base_operations) == 56, f"expected 56 base client operations, found {len(base_operations)}")
+require(len(base_operations) == 54, f"expected 54 base client operations, found {len(base_operations)}")
 require(len(genre_operations) == 5, f"expected 5 Genre client operations, found {len(genre_operations)}")
 require(len(remote_operations) == 4, f"expected 4 Live Remote operations, found {len(remote_operations)}")
 
 discovered_operations = base_operations | genre_operations | remote_operations
-require(len(discovered_operations) == 65, f"expected 65 classified browser Client API operations, found {len(discovered_operations)}")
+require(len(discovered_operations) == 63, f"expected 63 classified browser Client API operations, found {len(discovered_operations)}")
 
 classified = []
 groups = matrix.get("browserClientGroups", [])
@@ -377,12 +377,10 @@ require(
 
 timer_group = next((g for g in groups if g.get("domain") == "timers"), None)
 channel_group = next((g for g in groups if g.get("domain") == "channels"), None)
-cap_group = next((g for g in groups if g.get("domain") == "vdr-capabilities-runtime"), None)
 require(timer_group and timer_group.get("publicV1Relation") == "scoped-public-v1"
         and timer_group.get("timerAssignmentRelation") == "non-equivalent",
         "Native Timer Public-v1 classification or TimerAssignment separation drifted")
 require(channel_group and channel_group.get("publicV1Relation") == "partial-non-equivalent", "Channel non-equivalence classification drifted")
-require(cap_group and cap_group.get("publicV1Relation") == "non-equivalent", "capability non-equivalence classification drifted")
 
 require(base_client.count("return requestJsonWithFallback(") == 0, "matrix expects all browser wrapper fallbacks to be retired")
 timer_start = base_client.find("function fetchClientTimers(options)")
@@ -434,7 +432,7 @@ for route in (
 
 doc = read("docs/development/phase-69f-client-contract-matrix.md")
 for token in (
-    "56 base ",
+    "54 base ",
     "fetchClient*",
     "Browser, TV, mobile, desktop and Kodi",
     "GET /api/v1/backends",
@@ -490,6 +488,6 @@ test_groups = read("mk/test-groups.mk")
 require("test-phase69f-client-contract-matrix" in test_groups, "fast CI must include client-contract matrix")
 
 print("Phase 69.F client-contract matrix guard passed.")
-print("Classified browser Client API operations: 65 exactly once (including native Timer reads/writers, recording actions, trailer, Genre membership and public folder/movies/new reads).")
+print("Classified browser Client API operations: 63 exactly once (including native Timer reads/writers, recording actions, trailer, Genre membership and public folder/movies/new reads).")
 print("Public-v1 method/resource contracts: 9 accepted, 2 scoped read-only candidates (Recording R2 and SearchTimer).")
 print("Nine accepted reference-client contracts retained; Recording R2 and SearchTimer post-69 candidates explicitly inventoried.")

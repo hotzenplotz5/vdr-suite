@@ -797,14 +797,6 @@
       }))));
   }
 
-  function fetchClientVdrOverview(options) {
-    return requestJson('/api/vdr/overview', options);
-  }
-
-  function fetchClientVdrStatus(options) {
-    return requestJson('/api/vdr/status', options);
-  }
-
   function fetchClientBackends(options) {
     return requestJson('/api/v1/browser/backends', options);
   }
@@ -1517,8 +1509,6 @@
     mutateClientHbbtvMedia: mutateClientHbbtvMedia,
     fetchClientHbbtvPresentation: fetchClientHbbtvPresentation,
     fetchClientChannelMoveAction: fetchClientChannelMoveAction,
-    fetchClientVdrOverview: fetchClientVdrOverview,
-    fetchClientVdrStatus: fetchClientVdrStatus,
     fetchClientBackends: fetchClientBackends,
     fetchClientBackendSnapshot: fetchClientBackendSnapshot,
     fetchClientGlobalSearch: fetchClientGlobalSearch,

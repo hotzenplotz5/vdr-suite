@@ -134,16 +134,6 @@
       "note": "Normalized Teletext/HbbTV browser contracts remain a bounded Broadcast Companion plane, not an implicit public-v1 contract."
     },
     {
-      "domain": "vdr-capabilities-runtime",
-      "classification": "pre-v1-transition",
-      "publicV1Relation": "non-equivalent",
-      "exports": [
-        "fetchClientVdrOverview",
-        "fetchClientVdrStatus"
-      ],
-      "note": "Public /api/v1/capabilities describes the public API contract; it is not the VDR/backend capability report."
-    },
-    {
       "domain": "backends",
       "classification": "pre-v1-transition",
       "publicV1Relation": "partial-non-equivalent",

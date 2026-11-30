@@ -30,7 +30,8 @@
     {
       "id": "backends",
       "prefixes": [
-        "/api/v1/backends"
+        "/api/v1/backends",
+        "/api/v1/browser/backends"
       ],
       "browserGroups": [
         "backends"
@@ -87,6 +88,7 @@
       ],
       "browserGroups": [
         "recordings",
+        "recording-public-candidates",
         "genre-extension"
       ],
       "legacyExamples": [
@@ -202,7 +204,6 @@
       "id": "first-party-support",
       "prefixes": [],
       "browserGroups": [
-        "vdr-capabilities-runtime",
         "epg-cache",
         "recording-support",
         "search-timer-cache",

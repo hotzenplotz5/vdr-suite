@@ -1,5 +1,16 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – ungenutzte Status-/Overview-Wrapper (30.11.2026)
+
+Exact-head-Inventur aller 95 produktiven JS-/HTML-Dateien auf
+`f6712b3b81190ba06c13471afa5f33b59585874d`: kein produktiver Aufrufer der beiden
+alten Runtime-Wrapper außerhalb ihrer eigenen Definitionen/Exporte. Deshalb
+entfallen die Wrapper und ihre aktiven Inventareinträge. Die Legacy-Server-
+Routen bleiben für Diagnosen und Kompatibilität unverändert. Keine neuen
+Public-v1-Routen für Host/Port/native Aufnahmeinformationen; Home bleibt beim
+versionierten Backend-Selector und Snapshot. Bestehende Regressionen prüfen
+die Entfernung. Vollständige CI und Real-VDR-Abnahme noch offen.
+
 ## Backend selector migration — source candidate
 
 The browser now uses `GET /api/v1/browser/backends`, a versioned first-party-private
@@ -11,7 +22,7 @@ remain pending.
 
 ## Browser-Migration – Backend-Snapshot (30.11.2026)
 
-Source-Kandidat: `GET /api/v1/backends/{backendId}/snapshot` nutzt denselben Snapshot-Owner wie Legacy. Ein einziger Cache-Zugriff statt Kopie der vier Inventarvektoren, keine Provider-I/O. Die bestehende positive Backend-Discovery-Scope wird auf genau ein Backend gebunden; keine neue Berechtigung. Antwort ohne Host, Port, native Pfade oder Credentials; Cold-State und fehlender diskFreeMb bleiben unterscheidbar. Browser und Referenzclient nutzen den versionierten Read. Bestehende per-domain Home-Cache-Proofs bleiben erhalten. Die autoritative Recording-Zahl stammt weiterhin aus dem begrenzten Recording-Folder-Read, nicht aus der provisorischen Snapshot-Zahl. Backend-Selector-DTO, Status/Overview und vollständige Abnahme bleiben offen. OpenAPI und bestehende Inventarprüfung ergänzt.
+Source-Kandidat: `GET /api/v1/backends/{backendId}/snapshot` nutzt denselben Snapshot-Owner wie Legacy. Ein einziger Cache-Zugriff statt Kopie der vier Inventarvektoren, keine Provider-I/O. Die bestehende positive Backend-Discovery-Scope wird auf genau ein Backend gebunden; keine neue Berechtigung. Antwort ohne Host, Port, native Pfade oder Credentials; Cold-State und fehlender diskFreeMb bleiben unterscheidbar. Browser und Referenzclient nutzen den versionierten Read. Bestehende per-domain Home-Cache-Proofs bleiben erhalten. Die autoritative Recording-Zahl stammt weiterhin aus dem begrenzten Recording-Folder-Read, nicht aus der provisorischen Snapshot-Zahl. Backend-Selector und Status/Overview sind im nachfolgenden Quellstand abgeglichen; vollständige Abnahme bleibt offen. OpenAPI und bestehende Inventarprüfung ergänzt.
 
 ## Browser-Migration – vollständiger Channel-Katalog (30.11.2026)
 
@@ -142,12 +153,8 @@ Regressionen ergänzt; finaler CI-/Hardware-Nachweis offen.
 
 **Nachweisbare Restlücken:**
 
-- `GET /api/v1/backends` liefert laut Backend-Discovery-Vertrag bewusst nur
-  Identität, Namen, enabled und online. Bestehende Browser-Selector-/Access-
-  und Schreibstatus-Anzeigen sowie Default-Auswahl nicht durch erfundene
-  Felder, falsche Negativanzeigen oder neue Grants ersetzen.
-- Backend-Snapshot für Speicher-/Kanal-/Timerdaten hat noch keinen
-  gleichwertigen öffentlichen Read-Vertrag.
+- Backend-Selector und Snapshot sind als Quellkandidaten umgesetzt; exakte
+  CI-/Real-VDR-Parität bleibt nachzuweisen. Generische Discovery bleibt getrennt.
 - `GET /api/v1/events` ist laut OpenAPI und Device-Live-Events-Vertrag
   derzeit Device-only. Browser-SSE weiter benutzen, bis bestehender
   Browser-Session-/Grant-Kontext und Ereignisparität nachgewiesen sind;
