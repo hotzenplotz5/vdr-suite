@@ -78,6 +78,8 @@ async function testLegacyEpgConsumer() {
   const listeners = {};
   const document = {hidden: false, getElementById: () => status,
     addEventListener(type, callback) { listeners[type] = callback; }};
+  const genreHints = [];
+  window.VdrSuiteGenres = {invalidateLive(backend, domains) { genreHints.push([backend, [...domains]]); }};
   window.VdrSuiteHomeLiveHero = {
     refresh() { calls.push('channels'); },
     refreshPrograms() { calls.push('events'); }
@@ -106,6 +108,9 @@ async function testLegacyEpgConsumer() {
   emit(9,'default',['channels']);
   await Promise.resolve();
   assert.deepStrictEqual(calls.splice(0), ['channels'], 'burst and backend filtering');
+  assert.strictEqual(genreHints.length, 2);
+  assert.strictEqual(genreHints[1][0], 'default');
+  assert(genreHints[1][1].includes('events'));
   source.emit('error'); source.emit('open');
   await Promise.resolve();
   assert.deepStrictEqual(calls, [], 'normal reconnect with no changes');

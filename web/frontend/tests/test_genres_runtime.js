@@ -192,6 +192,7 @@ function richMetadata(nativeId, title) {
   let registeredModule = null;
   let channelRequests = 0;
   let overviewRequests = 0;
+  let recordingItemRequests = 0;
   let epgItemRequests = 0;
   const epgQueries = [];
   const recordingCards = [];
@@ -262,11 +263,14 @@ function richMetadata(nativeId, title) {
       channelRequests += 1;
       return new Promise(() => {});
     },
-    fetchClientGenreRecordings: () => Promise.resolve({
-      items: genreRecordings,
-      total: genreRecordings.length,
-      hasMore:false
-    }),
+    fetchClientGenreRecordings: () => {
+      recordingItemRequests++;
+      return Promise.resolve({
+        items: genreRecordings.slice(),
+        total: genreRecordings.length,
+        hasMore:false
+      });
+    },
     fetchClientGenreEpg: options => {
       epgItemRequests += 1;
       epgQueries.push({
@@ -444,6 +448,36 @@ function richMetadata(nativeId, title) {
     'native-largo'
   );
 
+  // An open detail owns the mount; defer recording changes until it closes.
+  const beforeDetailRoot = mount.children[0];
+  registeredModule.invalidateLive('default', new Set(['recordings']));
+  await flush();
+  assert.strictEqual(recordingItemRequests, 1);
+  assert.strictEqual(mount.children[0], beforeDetailRoot);
+  openedRecordings[0].options.onClose();
+  await flush();
+  await flush();
+  assert.strictEqual(recordingItemRequests, 2);
+  assert.strictEqual(recordingMetadataCalls.length, genreRecordings.length,
+    'unchanged results do not fan out metadata requests');
+  const stableRoot = mount.children[0];
+  registeredModule.invalidateLive('other', new Set(['recordings']));
+  registeredModule.invalidateLive('default', new Set(['timers']));
+  await flush();
+  assert.strictEqual(recordingItemRequests, 2);
+  registeredModule.invalidateLive('default', new Set(['recordings']));
+  registeredModule.invalidateLive('default', new Set(['recordings']));
+  await flush();
+  assert.strictEqual(recordingItemRequests, 3, 'same-turn hints coalesce');
+  assert.strictEqual(mount.children[0], stableRoot, 'unchanged read retains DOM');
+  genreRecordings.push(recording('native-new', 'Action/New movie', '/Action/new.rec'));
+  registeredModule.invalidateLive('default', new Set(['recordings']));
+  await flush();
+  await flush();
+  assert.strictEqual(recordingItemRequests, 4);
+  assert.strictEqual(recordingMetadataCalls.length, genreRecordings.length);
+  assert(findButton(mount, 'New movie', true), 'new canonical result is visible');
+
   const epgButton = findButton(mount, 'EPG', false);
   assert(epgButton, 'EPG scope button was not rendered');
   epgButton.dispatch('click');
@@ -556,6 +590,16 @@ function richMetadata(nativeId, title) {
   );
 
   assert.strictEqual(epgItemRequests, 13);
+  const oldOverview = overviewRequests;
+  registeredModule.invalidateLive('default', new Set(['events']));
+  registeredModule.invalidateLive('default', new Set(['events']));
+  await flush();
+  await flush();
+  assert.strictEqual(overviewRequests, oldOverview + 1);
+  registeredModule.resetSession();
+  registeredModule.activate();
+  await flush();
+  assert.strictEqual(overviewRequests, oldOverview + 2, 'new session reads fresh genres');
   assert.strictEqual(
     channelRequests,
     0,

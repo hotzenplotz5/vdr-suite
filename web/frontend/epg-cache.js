@@ -202,6 +202,9 @@ function cachedEpgSetLiveStatus(text, error) {
 }
 
 function cachedEpgRefreshVisibleModuleForChanges(domains) {
+  const genres = window.VdrSuiteGenres;
+  if (genres && typeof genres.invalidateLive === 'function')
+    genres.invalidateLive(frontendSelectedBackendId(), domains);
   // EPG detail cards can also be mounted from Home and Genres.
   if (domains.has('timers') && typeof syncEpgTimerDetailStatesSoon === 'function')
     syncEpgTimerDetailStatesSoon();
@@ -299,6 +302,8 @@ function cachedEpgStopChangeFeed() {
   cachedEpgLastChangeSequence = 0;
   cachedEpgPendingBackend = '';
   cachedEpgPendingDomains.clear();
+  const genres = window.VdrSuiteGenres;
+  if (genres && typeof genres.resetSession === 'function') genres.resetSession();
 }
 
 const cachedEpgSession = window.VdrSuiteBrowserSession;
