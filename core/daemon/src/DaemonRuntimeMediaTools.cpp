@@ -327,3 +327,37 @@ void DaemonRuntime::pollScheduledMediaImport()
         return;
     }
 }
+
+void DaemonRuntime::publishMediaImportChanges()
+{
+    // The Agent already publishes its bounded source inventory.
+    // Emit one backend-scoped SSE invalidation only when the actual
+    // catalog contents changed, never on every Agent heartbeat.
+    // Clients read their normal authenticated source list afterward.
+    if (mediaImportCatalog_ && snapshotChangeFeed_ &&
+        snapshotChangeFeedService_ && liveTransportService_ &&
+        snapshotCacheService_) {
+        for (const auto& backendId :
+             mediaImportCatalog_->takeChangedSourceBackends()) {
+            snapshotChangeFeedService_->appendChanges(
+                *snapshotChangeFeed_,
+                snapshotCacheService_->generation(),
+                {VdrChangeEvent(VdrChangeType::MediaImportSourcesChanged)},
+                backendId);
+            liveTransportService_->publishChangeFeedEntry(
+                snapshotChangeFeed_->entries().back());
+        }
+        // Preview completion is independent of source inventory.
+        // Keep the existing authenticated readback as the authority.
+        for (const auto& backendId :
+             mediaImportCatalog_->takeChangedPreviewBackends()) {
+            snapshotChangeFeedService_->appendChanges(
+                *snapshotChangeFeed_,
+                snapshotCacheService_->generation(),
+                {VdrChangeEvent(VdrChangeType::MediaImportPreviewChanged)},
+                backendId);
+            liveTransportService_->publishChangeFeedEntry(
+                snapshotChangeFeed_->entries().back());
+        }
+    }
+}

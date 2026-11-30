@@ -209,6 +209,7 @@ private:
         const vdrsuite::agent::SuiteBridgeObservationSnapshot& observation,
         std::vector<VdrChangeEvent>& readyChanges);
     void publishPendingSuiteBridgeRecordingHints();
+    void publishMediaImportChanges();
     void pollScheduledMediaImport();
     void progressDurableMediaImportBatches();
     // Continue only Stage operations with explicit durable autoPublish=true.
