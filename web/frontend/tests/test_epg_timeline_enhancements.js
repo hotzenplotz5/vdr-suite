@@ -420,6 +420,7 @@ vm.runInContext(`
   const detailDataElement = document.createElement('section');
   const EPG_VISIBLE_CHANNEL_LIMIT = 15;
   const epgWarmCacheStatus = '';
+  let epgTimelinePreserveSidebar = false;
   let epgChannelOffset = 0;
   let selectedEpgDetail = {id:'previous-selection'};
   let epgProgramView = 'live';

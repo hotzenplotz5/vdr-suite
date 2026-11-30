@@ -87,7 +87,8 @@ async function testLegacyEpgConsumer() {
   const ctx = vm.createContext({window, document, Promise, Set,
     selectedModule: 'overview', frontendSelectedBackendId: () => backend,
     loadTimers: () => calls.push('timers'), loadRecordings: () => calls.push('recordings'),
-    refreshEpgTimelineFromLive: domains => epgHints.push([...domains])});
+    refreshEpgTimelineFromLive: domains => epgHints.push([...domains]),
+    refreshSearchTimersFromLive: () => calls.push('searchtimers')});
   const before = physical.length;
   vm.runInContext(epgSection, ctx);
   assert.strictEqual(physical.length, before, 'no unauthorized connection');
@@ -142,6 +143,10 @@ async function testLegacyEpgConsumer() {
   emit(3,'other',['recordings']);
   await Promise.resolve();
   assert.deepStrictEqual(calls.splice(0), ['recordings']);
+  ctx.selectedModule = 'searchtimers';
+  emit(4,'other',['searchtimers']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['searchtimers']);
   await session.logout();
   assert(source.closed);
   rail.close();

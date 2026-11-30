@@ -3505,6 +3505,7 @@ function readEpgTimeline(background, reloadChannels) {
     if (epgTimelineRead !== request) return;
     epgTimelineRead = null;
     if (currentBackendEpgView(backend)) resumeEpgTimelineLive();
+    else epgLoadedBackendId = '';
   });
 }
 
@@ -3528,6 +3529,7 @@ function renderEpgTimelinePlaceholder(data) {
     }
 
     renderEpgTimeView(currentChannels, currentEvents);
+    resumeEpgTimelineLive();
     return;
   }
 
@@ -3720,7 +3722,8 @@ function configureSearchTimerBrowserContextBoundary() {
     detailDataElement: frontendPlatformMountTarget('searchtimers', detailDataElement),
     helpers: window.VdrSuiteFrontendHelpers || null,
     getSelectedBackendId: selectedEpgBackendId,
-    reload: function() { if (selectedModule === 'searchtimers') loadSearchTimers(); }
+    reload: function() { if (selectedModule === 'searchtimers') loadSearchTimers(); },
+    onLiveRefreshAvailable: resumeSearchTimerLive
   });
 }
 
@@ -3737,35 +3740,90 @@ function renderSearchTimersThroughModule(data) {
 }
 
 let searchTimerLoadSequence = 0;
+let searchTimerReadInFlight = null;
+let searchTimerLivePending = false;
+let currentSearchTimersBackendId = '';
+
 function loadSearchTimers() {
+  searchTimerLivePending = false;
+  return readSearchTimerList(false);
+}
+
+function refreshSearchTimersFromLive() {
+  if (selectedModule !== 'searchtimers') return;
+  searchTimerLivePending = true;
+  return resumeSearchTimerLive();
+}
+
+function searchTimerCanRefreshLive() {
+  const module = frontendPlatformModule('searchtimers', window.VdrSuiteSearchTimerBrowser);
+  return !module || typeof module.canRefreshLive !== 'function' || module.canRefreshLive();
+}
+
+function resumeSearchTimerLive() {
+  if (!searchTimerLivePending || searchTimerReadInFlight || document.hidden ||
+      !browserSessionFrontendActive || selectedModule !== 'searchtimers' ||
+      !searchTimerCanRefreshLive()) return;
+  searchTimerLivePending = false;
+  return readSearchTimerList(true);
+}
+
+function readSearchTimerList(background) {
   const sequence = ++searchTimerLoadSequence;
   const backend = selectedEpgBackendId();
-  renderModuleLoading('Suchtimer', 'Lade Suchtimer...');
-
+  const mount = frontendPlatformMountTarget('searchtimers', detailDataElement);
+  const retained = background && currentSearchTimersBackendId === backend &&
+    currentSearchTimers !== null && mount.querySelector('.searchtimer-module');
+  if (!retained) renderModuleLoading('Suchtimer', 'Lade Suchtimer...');
+  const request = {};
+  searchTimerReadInFlight = request;
+  const current = () => searchTimerReadInFlight === request &&
+    sequence === searchTimerLoadSequence && browserSessionFrontendActive &&
+    selectedModule === 'searchtimers' && backend === selectedEpgBackendId();
+  const notice = error => {
+    const list = mount.querySelector('.searchtimer-module');
+    if (!list) return;
+    const old = list.querySelector('.searchtimer-refresh-status');
+    if (!error) { if (old) old.remove(); return; }
+    const status = old || document.createElement('p');
+    status.className = 'searchtimer-refresh-status error';
+    status.setAttribute('role', 'status');
+    status.textContent = 'Suchtimer konnten nicht aktualisiert werden; zuletzt geladener Stand: ' + error.message;
+    if (!old) list.appendChild(status);
+  };
   const clientApi = frontendPlatformClientApi();
-
-  if (!clientApi || typeof clientApi.fetchPublicSearchTimers !== 'function') {
-    currentSearchTimers = null;
-    renderModuleError(
-      'Suchtimer konnten nicht geladen werden',
-      new Error('Client API wrapper is not available')
-    );
-    return;
-  }
-
-  clientApi.fetchPublicSearchTimers({backend})
-    .then(data => {
-      if (sequence !== searchTimerLoadSequence || selectedModule !== 'searchtimers' ||
-          backend !== selectedEpgBackendId()) return;
-      currentSearchTimers = data;
-      renderSearchTimersThroughModule(data);
-    })
-    .catch(error => {
-      if (sequence !== searchTimerLoadSequence || selectedModule !== 'searchtimers' ||
-          backend !== selectedEpgBackendId()) return;
+  return Promise.resolve().then(() => {
+    if (!current()) return null;
+    if (!clientApi || typeof clientApi.fetchPublicSearchTimers !== 'function')
+      throw new Error('Client API wrapper is not available');
+    return clientApi.fetchPublicSearchTimers({backend});
+  }).then(data => {
+    if (!data || !current()) return;
+    if (background && (document.hidden || !searchTimerCanRefreshLive())) {
+      searchTimerLivePending = true;
+      return;
+    }
+    const unchanged = retained &&
+      JSON.stringify(listFromResponse(currentSearchTimers,'searchTimers')) ===
+      JSON.stringify(listFromResponse(data,'searchTimers'));
+    currentSearchTimers = data;
+    currentSearchTimersBackendId = backend;
+    if (!unchanged) renderSearchTimersThroughModule(data);
+    notice(null);
+  }).catch(error => {
+    if (!current()) return;
+    if (retained) notice(error);
+    else {
       currentSearchTimers = null;
+      currentSearchTimersBackendId = '';
       renderModuleError('Suchtimer konnten nicht geladen werden', error);
-    });
+    }
+  }).finally(() => {
+    if (searchTimerReadInFlight !== request) return;
+    searchTimerReadInFlight = null;
+    if (browserSessionFrontendActive && selectedModule === 'searchtimers' &&
+        selectedEpgBackendId() === backend) resumeSearchTimerLive();
+  });
 }
 
 function renderRecordingsThroughModule(data) {
@@ -4982,6 +5040,10 @@ function renderAuthenticationRequiredFrontend() {
   timerReadPending = false;
   currentTimerConflicts = null;
   currentSearchTimers = null;
+  currentSearchTimersBackendId = '';
+  searchTimerLoadSequence += 1;
+  searchTimerReadInFlight = null;
+  searchTimerLivePending = false;
   currentRecordings = null;
   currentRecordingsBackendId = '';
 

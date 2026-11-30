@@ -213,6 +213,9 @@ function cachedEpgRefreshVisibleModuleForChanges(domains) {
   if (selectedModule === 'timers' && domains.has('timers') && typeof loadTimers === 'function') {
     if (typeof refreshTimersFromLive === 'function') refreshTimersFromLive();
     else loadTimers();
+  } else if (selectedModule === 'searchtimers' && domains.has('searchtimers') &&
+      typeof refreshSearchTimersFromLive === 'function') {
+    refreshSearchTimersFromLive();
   } else if (selectedModule === 'recordings' && domains.has('recordings') &&
       typeof loadRecordings === 'function') {
     loadRecordings();
@@ -249,7 +252,7 @@ function cachedEpgQueueChange(backend, domains) {
     cachedEpgPendingDomains.clear();
   }
   domains.forEach(function (domain) {
-    if (['timers', 'recordings', 'channels', 'events'].includes(domain))
+    if (['timers', 'searchtimers', 'recordings', 'channels', 'events'].includes(domain))
       cachedEpgPendingDomains.add(domain);
   });
   cachedEpgScheduleChangeRefresh();
@@ -292,7 +295,7 @@ function cachedEpgStartChangeFeed() {
     cachedEpgLastChangeSequence = Number.isSafeInteger(sequence) && sequence >= 0 ? sequence : 0;
     // Initial subscription, epoch changes and replay gaps use the canonical
     // owners. Normal socket rollover with a valid cursor is not a change.
-    cachedEpgQueueChange(frontendSelectedBackendId(), ['timers', 'recordings', 'channels', 'events']);
+    cachedEpgQueueChange(frontendSelectedBackendId(), ['timers', 'searchtimers', 'recordings', 'channels', 'events']);
   });
 }
 
@@ -317,6 +320,7 @@ if (cachedEpgSession && typeof cachedEpgSession.subscribe === 'function') {
 document.addEventListener('visibilitychange', function () {
   cachedEpgScheduleChangeRefresh();
   if (!document.hidden && typeof resumeEpgTimelineLive === 'function') resumeEpgTimelineLive();
+  if (!document.hidden && typeof resumeSearchTimerLive === 'function') resumeSearchTimerLive();
   if (!document.hidden && cachedEpgChangeSource &&
       typeof syncEpgTimerDetailStatesSoon === 'function') syncEpgTimerDetailStatesSoon();
 });
