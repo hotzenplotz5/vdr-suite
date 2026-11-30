@@ -271,6 +271,10 @@ let backendDetailSequence = 0;
 let currentChannels = null;
 let currentEvents = null;
 let currentTimers = null;
+let currentTimersBackendId = '';
+let timerLoadSequence = 0;
+let timerReadInFlight = null;
+let timerReadPending = false;
 let currentTimerConflicts = null;
 let currentSearchTimers = null;
 let epgChannelOffset = 0;
@@ -280,6 +284,9 @@ let epgWarmCacheLastStartedAt = 0;
 let epgWarmCacheLastBackendId = '';
 let epgWarmCacheStatus = 'EPG-Cache wird vom Daemon im Hintergrund vorbereitet.';
 let epgLoadedBackendId = '';
+let epgTimelineRead = null;
+let epgTimelinePendingDomains = new Set();
+let epgTimelinePreserveSidebar = false;
 let epgTimeAxisMode = 'horizontal';
 let epgTimeWindowPageOffset = 0;
 let epgProgramView = 'horizontal';
@@ -950,35 +957,24 @@ function appendTimerConflictPanel(report, timers, error) {
 
 function loadTimerConflictPanel(timers) {
   const clientApi = frontendPlatformClientApi();
+  const backend = selectedEpgBackendId();
+  const sequence = timerLoadSequence;
+  const current = () => browserSessionFrontendActive &&
+    selectedModule === 'timers' && selectedEpgBackendId() === backend &&
+    timerLoadSequence === sequence;
 
   if (!clientApi || typeof clientApi.fetchClientTimerConflicts !== "function") {
-    if (selectedModule !== "timers") {
-      return;
-    }
-
-    appendTimerConflictPanel(
-      null,
-      timers,
-      new Error("Client API wrapper is not available")
-    );
-    return;
+    if (current()) appendTimerConflictPanel(null, timers,
+      new Error("Client API wrapper is not available"));
+    return Promise.resolve();
   }
 
-  const conflictBackendId = selectedEpgBackendId();
-  clientApi.fetchClientTimerConflicts({backendId: conflictBackendId})
+  return clientApi.fetchClientTimerConflicts({backendId: backend})
     .then(report => {
-      if (selectedModule !== "timers" || selectedEpgBackendId() !== conflictBackendId) {
-        return;
-      }
-
-      appendTimerConflictPanel(report, timers, null);
+      if (current()) appendTimerConflictPanel(report, timers, null);
     })
     .catch(error => {
-      if (selectedModule !== "timers" || selectedEpgBackendId() !== conflictBackendId) {
-        return;
-      }
-
-      appendTimerConflictPanel(null, timers, error);
+      if (current()) appendTimerConflictPanel(null, timers, error);
     });
 }
 
@@ -1187,9 +1183,9 @@ function formatEpgTimerClockValue(epochSeconds) {
   );
 }
 
-const EPG_TIMER_DETAIL_SYNC_INTERVAL_MS = 3500;
-let epgTimerDetailSyncIntervalId = null;
-let epgTimerDetailSyncInFlight = false;
+let epgTimerDetailSyncInFlight = null;
+let epgTimerDetailSyncPending = false;
+let epgTimerDetailSyncScheduled = false;
 let epgLiveTimerCache = [];
 
 function epgTimerDetailCards() {
@@ -1332,50 +1328,54 @@ function syncEpgTimerDetailWithTimers(detail, timers) {
 }
 
 function syncEpgTimerDetailStates() {
-  const details = epgTimerDetailCards();
-  if (details.length === 0) {
-    if (epgTimerDetailSyncIntervalId !== null) {
-      window.clearInterval(epgTimerDetailSyncIntervalId);
-      epgTimerDetailSyncIntervalId = null;
-    }
+  if (!browserSessionFrontendActive || document.hidden) return;
+  const backendId = selectedEpgBackendId();
+  const scopedDetails = () => epgTimerDetailCards().filter(detail =>
+    detail.dataset.epgTimerBackendId === backendId);
+  if (!scopedDetails().length) {
+    epgTimerDetailSyncPending = false;
     return;
   }
-
   if (epgTimerDetailSyncInFlight) {
+    epgTimerDetailSyncPending = true;
     return;
   }
 
-  epgTimerDetailSyncInFlight = true;
-
-  const timerBackendId = selectedEpgBackendId();
-  window.VdrSuiteClientApi.fetchClientTimers({ backendId: timerBackendId, cache: 'no-store' })
+  const request = {};
+  epgTimerDetailSyncInFlight = request;
+  epgTimerDetailSyncPending = false;
+  const current = () => epgTimerDetailSyncInFlight === request &&
+    browserSessionFrontendActive && selectedEpgBackendId() === backendId;
+  window.VdrSuiteClientApi.fetchClientTimers({ backendId, cache: 'no-store' })
     .then(data => {
-      if (selectedEpgBackendId() !== timerBackendId) return;
+      if (!current()) return;
       epgLiveTimerCache = epgTimerFromResponse(data);
-      epgTimerDetailCards().forEach(detail => {
+      scopedDetails().forEach(detail => {
         syncEpgTimerDetailWithTimers(detail, epgLiveTimerCache);
       });
     })
     .catch(() => {
-      /* Live-Sync ist Komfort. Bei Fehler bleibt die lokale Anzeige unverändert. */
+      /* Keep the existing state on failure; the next hint or opening reads again. */
     })
     .finally(() => {
-      epgTimerDetailSyncInFlight = false;
+      if (epgTimerDetailSyncInFlight !== request) return;
+      epgTimerDetailSyncInFlight = null;
+      if (epgTimerDetailSyncPending) startEpgTimerDetailSync();
     });
 }
 
 function startEpgTimerDetailSync() {
-  if (epgTimerDetailSyncIntervalId === null) {
-    epgTimerDetailSyncIntervalId = window.setInterval(
-      syncEpgTimerDetailStates,
-      EPG_TIMER_DETAIL_SYNC_INTERVAL_MS
-    );
-  }
+  if (epgTimerDetailSyncScheduled) return;
+  epgTimerDetailSyncScheduled = true;
+  // Card creation and mount occur in the same turn; no fixed 250-ms delay.
+  Promise.resolve().then(() => {
+    epgTimerDetailSyncScheduled = false;
+    syncEpgTimerDetailStates();
+  });
 }
 
 function syncEpgTimerDetailStatesSoon() {
   startEpgTimerDetailSync();
-  window.setTimeout(syncEpgTimerDetailStates, 250);
 }
 
 function buildEpgTimerCreatePayload(event, channel) {
@@ -1691,6 +1691,7 @@ function createEpgEventDetailCard(event, channel) {
   const syncChannelId = frontendEventChannelId(event) || frontendChannelId(channel);
 
   detail.dataset.epgTimerSync = 'true';
+  detail.dataset.epgTimerBackendId = selectedEpgBackendId();
   detail.dataset.epgTimerState = 'unknown';
   detail.dataset.epgTimerEventId = syncEventId;
   detail.dataset.epgTimerChannelId = syncChannelId;
@@ -1914,6 +1915,7 @@ function renderMobileEpgInlineDetail(event, channel, sourceElement) {
     selectedEpgDetail = null;
     clearMobileEpgInlineDetails(sourceElement);
     renderEpgSideDetail();
+    resumeEpgTimelineLive();
   });
 
   inline.appendChild(back);
@@ -2593,6 +2595,13 @@ function renderEpgSidebar(channelData, eventData) {
 }
 
 function renderEpgWorkbench(list, channelData, eventData) {
+  if (epgTimelinePreserveSidebar) {
+    const main = detailDataElement.querySelector('.epg-workbench-main');
+    if (main) {
+      main.replaceChildren(list);
+      return;
+    }
+  }
   const workbench = document.createElement('section');
   workbench.className = 'epg-workbench';
 
@@ -2791,7 +2800,7 @@ function renderEpgTimeView(channelData, eventData) {
     bounds
   );
 
-  detailDataElement.replaceChildren();
+  if (!epgTimelinePreserveSidebar) detailDataElement.replaceChildren();
 
   const list = document.createElement('section');
   list.className = 'list epg-timeline-module';
@@ -3380,14 +3389,14 @@ function fetchCachedOrLiveEpgWindow(channelData) {
 
   return Promise.all([fetchVisibleCachedEpgWindow(channelData), statusRequest])
     .then(([data, status]) => {
-      const events = listEventsFromEpgResponse(data);
       data.__cacheStatus = status;
-
-      epgWarmCacheStatus = describeEpgCacheStatus(status, events.length);
-      updateEpgWarmCacheStatusText();
-
       return data;
     });
+}
+
+function applyEpgWindowStatus(data) {
+  epgWarmCacheStatus = describeEpgCacheStatus(data.__cacheStatus, listEventsFromEpgResponse(data).length);
+  updateEpgWarmCacheStatusText();
 }
 
 function epgChannelPageOffset(channelCount, requestedOffset, limit) {
@@ -3406,54 +3415,101 @@ function visibleEpgChannelsFromData(channelData) {
 }
 
 function loadEpgTimeline() {
-  renderEpgTimelineLoading();
+  epgTimelinePendingDomains.clear();
+  return readEpgTimeline(false, true);
+}
 
-  const clientApi = frontendPlatformClientApi();
-
-  if (!clientApi || typeof clientApi.fetchClientChannels !== 'function') {
-    currentChannels = null;
-    currentEvents = null;
-    if (typeof epgLoadedBackendId !== 'undefined') {
-      epgLoadedBackendId = '';
-    }
-    renderModuleError(
-      'EPG Zeitleiste konnte nicht geladen werden',
-      new Error('Client API wrapper is not available')
-    );
+function refreshEpgTimelineFromLive(domains) {
+  if (!domains.has('events') && !domains.has('channels')) return;
+  if (selectedModule !== 'epg') {
+    // The next entry must not reuse a cache invalidated while another view
+    // owns the mount.
+    epgLoadedBackendId = '';
     return;
   }
+  if (domains.has('channels')) epgTimelinePendingDomains.add('channels');
+  epgTimelinePendingDomains.add('events');
+  resumeEpgTimelineLive();
+}
 
-  const channelsRequest = clientApi.fetchClientChannels({
-    query: {backend: selectedEpgBackendId()},
-    fullCatalog: true,
-    cache: 'no-store'
-  });
+function resumeEpgTimelineLive() {
+  if (!epgTimelinePendingDomains.size || epgTimelineRead ||
+      !browserSessionFrontendActive || selectedModule !== 'epg' || document.hidden ||
+      detailDataElement.querySelector('[data-epg-inline-detail="true"]')) return;
+  const reloadChannels = epgTimelinePendingDomains.has('channels');
+  epgTimelinePendingDomains.clear();
+  return readEpgTimeline(true, reloadChannels);
+}
 
-  channelsRequest
-    .then(channelData => fetchCachedOrLiveEpgWindow(channelData)
-      .then(eventData => [channelData, eventData]))
-    .then(([channelData, eventData]) => {
-      currentChannels = channelData;
-      currentEvents = eventData;
-      if (typeof epgLoadedBackendId !== 'undefined') {
-        epgLoadedBackendId = selectedEpgBackendId();
-      }
-
-      if (epgTimelineMode === 'timeline') {
-        renderEpgTimelineModePlaceholder();
-        return;
-      }
-
-      renderEpgTimeView(channelData, eventData);
-    })
-    .catch(error => {
+function readEpgTimeline(background, reloadChannels) {
+  const backend = selectedEpgBackendId();
+  const retained = background && epgLoadedBackendId === backend && currentChannels &&
+    currentEvents && detailDataElement.querySelector('.epg-workbench-main');
+  const request = {};
+  epgTimelineRead = request;
+  const current = () => epgTimelineRead === request && browserSessionFrontendActive &&
+    selectedModule === 'epg' && selectedEpgBackendId() === backend;
+  const deferred = () => background && (document.hidden ||
+    detailDataElement.querySelector('[data-epg-inline-detail="true"]'));
+  const retainHint = () => {
+    if (reloadChannels) epgTimelinePendingDomains.add('channels');
+    epgTimelinePendingDomains.add('events');
+  };
+  if (!retained) renderEpgTimelineLoading();
+  const clientApi = frontendPlatformClientApi();
+  const readChannels = reloadChannels || epgLoadedBackendId !== backend || !currentChannels;
+  return Promise.resolve().then(() => {
+    if (!current()) return null;
+    if (!readChannels) return currentChannels;
+    if (!clientApi || typeof clientApi.fetchClientChannels !== 'function')
+      throw new Error('Client API wrapper is not available');
+    return clientApi.fetchClientChannels({query:{backend}, fullCatalog: true, cache: 'no-store'});
+  }).then(channelData => {
+    if (!channelData || !current()) return null;
+    if (deferred()) { retainHint(); return null; }
+    return fetchCachedOrLiveEpgWindow(channelData)
+      .then(eventData => [channelData,eventData]);
+  }).then(result => {
+    if (!result || !current()) return;
+    if (deferred()) { retainHint(); return; }
+    const [channelData,eventData] = result;
+    const changed = !retained ||
+      JSON.stringify(listFromResponse(currentChannels,'channels')) !== JSON.stringify(listFromResponse(channelData,'channels')) ||
+      JSON.stringify(listEventsFromEpgResponse(currentEvents)) !== JSON.stringify(listEventsFromEpgResponse(eventData));
+    currentChannels = channelData;
+    currentEvents = eventData;
+    epgLoadedBackendId = backend;
+    applyEpgWindowStatus(eventData);
+    if (!changed) return;
+    if (epgTimelineMode === 'timeline') {
+      renderEpgTimelineModePlaceholder();
+      return;
+    }
+    epgTimelinePreserveSidebar = Boolean(retained);
+    try { renderEpgTimeView(channelData,eventData); }
+    finally { epgTimelinePreserveSidebar = false; }
+  }).catch(error => {
+    if (!current()) return;
+    if (retained) {
+      epgWarmCacheStatus = 'EPG-Aktualisierung fehlgeschlagen · zuletzt geladener Stand: ' + error.message;
+      updateEpgWarmCacheStatusText();
+    } else {
       currentChannels = null;
       currentEvents = null;
-      if (typeof epgLoadedBackendId !== 'undefined') {
-        epgLoadedBackendId = '';
-      }
+      epgLoadedBackendId = '';
       renderModuleError('EPG Zeitleiste konnte nicht geladen werden', error);
-    });
+    }
+  }).finally(() => {
+    if (epgTimelineRead !== request) return;
+    epgTimelineRead = null;
+    if (currentBackendEpgView(backend)) resumeEpgTimelineLive();
+    else epgLoadedBackendId = '';
+  });
+}
+
+function currentBackendEpgView(backend) {
+  return browserSessionFrontendActive && selectedModule === 'epg' &&
+    selectedEpgBackendId() === backend;
 }
 
 function renderEpgTimelinePlaceholder(data) {
@@ -3471,6 +3527,7 @@ function renderEpgTimelinePlaceholder(data) {
     }
 
     renderEpgTimeView(currentChannels, currentEvents);
+    resumeEpgTimelineLive();
     return;
   }
 
@@ -3549,9 +3606,10 @@ function loadChannels() {
         .then(eventData => {
           currentEvents = eventData;
 
-          if (selectedModule !== 'channels') {
+          if (selectedModule !== 'channels' || selectedEpgBackendId() !== backendId) {
             return;
           }
+          applyEpgWindowStatus(eventData);
 
           const enrichedChannelData = Array.isArray(channelData)
             ? { channels: channelData }
@@ -3584,32 +3642,72 @@ function loadChannels() {
 }
 
 function loadTimers() {
-  renderModuleLoading('Timer', 'Lade aktuelle Timerliste direkt vom VDR...');
+  return loadTimerList(false);
+}
 
-  const clientApi = frontendPlatformClientApi();
+function refreshTimersFromLive() {
+  return loadTimerList(true);
+}
 
-  if (!clientApi || typeof clientApi.fetchClientTimers !== 'function') {
-    currentTimers = null;
-    renderModuleError(
-      'Timer konnten nicht geladen werden',
-      new Error('Client API wrapper is not available')
-    );
-    return;
+function loadTimerList(background) {
+  const backend = selectedEpgBackendId();
+  if (background && timerReadInFlight && timerReadInFlight.backend === backend) {
+    timerReadPending = true;
+    return timerReadInFlight.promise;
   }
+  const mount = frontendPlatformMountTarget('timers', detailDataElement);
+  const retained = background && currentTimersBackendId === backend &&
+    currentTimers !== null && mount.querySelector('.timer-module');
+  if (!retained) renderModuleLoading('Timer', 'Lade aktuelle Timerliste direkt vom VDR...');
 
-  const timerBackendId = selectedEpgBackendId();
-  clientApi.fetchClientTimers({backendId: timerBackendId})
-    .then(data => {
-      if (selectedModule !== 'timers' || selectedEpgBackendId() !== timerBackendId) return;
-      currentTimers = data;
-      renderTimersThroughModule(data, null);
-      loadTimerConflictPanel(listFromResponse(data, "timers"));
-    })
-    .catch(error => {
+  const sequence = ++timerLoadSequence;
+  const request = {backend, promise: null};
+  timerReadInFlight = request;
+  timerReadPending = false;
+  const current = () => browserSessionFrontendActive &&
+    selectedModule === 'timers' && selectedEpgBackendId() === backend &&
+    sequence === timerLoadSequence;
+  const notice = (error) => {
+    const list = mount.querySelector('.timer-module');
+    if (!list) return;
+    const old = list.querySelector('.timer-refresh-status');
+    if (!error) { if (old) old.remove(); return; }
+    const status = old || document.createElement('p');
+    status.className = 'timer-refresh-status error';
+    status.setAttribute('role', 'status');
+    status.textContent = 'Timerliste konnte nicht aktualisiert werden; zuletzt geladener Stand: ' + error.message;
+    if (!old) list.appendChild(status);
+  };
+  const clientApi = frontendPlatformClientApi();
+  request.promise = Promise.resolve().then(() => {
+    if (!current()) return null;
+    if (!clientApi || typeof clientApi.fetchClientTimers !== 'function')
+      throw new Error('Client API wrapper is not available');
+    return clientApi.fetchClientTimers({backendId: backend});
+  }).then(data => {
+    if (!data || !current()) return;
+    const unchanged = retained &&
+      JSON.stringify(listFromResponse(currentTimers, "timers")) === JSON.stringify(listFromResponse(data, "timers"));
+    currentTimers = data;
+    currentTimersBackendId = backend;
+    if (!unchanged) renderTimersThroughModule(data, null);
+    notice(null);
+    return loadTimerConflictPanel(listFromResponse(data, "timers"));
+  }).catch(error => {
+    if (!current()) return;
+    if (retained) notice(error);
+    else {
       if (selectedModule !== 'timers' || selectedEpgBackendId() !== timerBackendId) return;
       currentTimers = null;
+      currentTimersBackendId = '';
       renderModuleError('Timer konnten nicht geladen werden', error);
-    });
+    }
+  }).finally(() => {
+    if (timerReadInFlight !== request) return;
+    timerReadInFlight = null;
+    if (timerReadPending && current()) refreshTimersFromLive();
+  });
+  return request.promise;
 }
 
 function configureSearchTimerBrowserContextBoundary() {
@@ -3624,7 +3722,8 @@ function configureSearchTimerBrowserContextBoundary() {
     detailDataElement: frontendPlatformMountTarget('searchtimers', detailDataElement),
     helpers: window.VdrSuiteFrontendHelpers || null,
     getSelectedBackendId: selectedEpgBackendId,
-    reload: function() { if (selectedModule === 'searchtimers') loadSearchTimers(); }
+    reload: function() { if (selectedModule === 'searchtimers') loadSearchTimers(); },
+    onLiveRefreshAvailable: resumeSearchTimerLive
   });
 }
 
@@ -3641,35 +3740,90 @@ function renderSearchTimersThroughModule(data) {
 }
 
 let searchTimerLoadSequence = 0;
+let searchTimerReadInFlight = null;
+let searchTimerLivePending = false;
+let currentSearchTimersBackendId = '';
+
 function loadSearchTimers() {
+  searchTimerLivePending = false;
+  return readSearchTimerList(false);
+}
+
+function refreshSearchTimersFromLive() {
+  if (selectedModule !== 'searchtimers') return;
+  searchTimerLivePending = true;
+  return resumeSearchTimerLive();
+}
+
+function searchTimerCanRefreshLive() {
+  const module = frontendPlatformModule('searchtimers', window.VdrSuiteSearchTimerBrowser);
+  return !module || typeof module.canRefreshLive !== 'function' || module.canRefreshLive();
+}
+
+function resumeSearchTimerLive() {
+  if (!searchTimerLivePending || searchTimerReadInFlight || document.hidden ||
+      !browserSessionFrontendActive || selectedModule !== 'searchtimers' ||
+      !searchTimerCanRefreshLive()) return;
+  searchTimerLivePending = false;
+  return readSearchTimerList(true);
+}
+
+function readSearchTimerList(background) {
   const sequence = ++searchTimerLoadSequence;
   const backend = selectedEpgBackendId();
-  renderModuleLoading('Suchtimer', 'Lade Suchtimer...');
-
+  const mount = frontendPlatformMountTarget('searchtimers', detailDataElement);
+  const retained = background && currentSearchTimersBackendId === backend &&
+    currentSearchTimers !== null && mount.querySelector('.searchtimer-module');
+  if (!retained) renderModuleLoading('Suchtimer', 'Lade Suchtimer...');
+  const request = {};
+  searchTimerReadInFlight = request;
+  const current = () => searchTimerReadInFlight === request &&
+    sequence === searchTimerLoadSequence && browserSessionFrontendActive &&
+    selectedModule === 'searchtimers' && backend === selectedEpgBackendId();
+  const notice = error => {
+    const list = mount.querySelector('.searchtimer-module');
+    if (!list) return;
+    const old = list.querySelector('.searchtimer-refresh-status');
+    if (!error) { if (old) old.remove(); return; }
+    const status = old || document.createElement('p');
+    status.className = 'searchtimer-refresh-status error';
+    status.setAttribute('role', 'status');
+    status.textContent = 'Suchtimer konnten nicht aktualisiert werden; zuletzt geladener Stand: ' + error.message;
+    if (!old) list.appendChild(status);
+  };
   const clientApi = frontendPlatformClientApi();
-
-  if (!clientApi || typeof clientApi.fetchPublicSearchTimers !== 'function') {
-    currentSearchTimers = null;
-    renderModuleError(
-      'Suchtimer konnten nicht geladen werden',
-      new Error('Client API wrapper is not available')
-    );
-    return;
-  }
-
-  clientApi.fetchPublicSearchTimers({backend})
-    .then(data => {
-      if (sequence !== searchTimerLoadSequence || selectedModule !== 'searchtimers' ||
-          backend !== selectedEpgBackendId()) return;
-      currentSearchTimers = data;
-      renderSearchTimersThroughModule(data);
-    })
-    .catch(error => {
-      if (sequence !== searchTimerLoadSequence || selectedModule !== 'searchtimers' ||
-          backend !== selectedEpgBackendId()) return;
+  return Promise.resolve().then(() => {
+    if (!current()) return null;
+    if (!clientApi || typeof clientApi.fetchPublicSearchTimers !== 'function')
+      throw new Error('Client API wrapper is not available');
+    return clientApi.fetchPublicSearchTimers({backend});
+  }).then(data => {
+    if (!data || !current()) return;
+    if (background && (document.hidden || !searchTimerCanRefreshLive())) {
+      searchTimerLivePending = true;
+      return;
+    }
+    const unchanged = retained &&
+      JSON.stringify(listFromResponse(currentSearchTimers,'searchTimers')) ===
+      JSON.stringify(listFromResponse(data,'searchTimers'));
+    currentSearchTimers = data;
+    currentSearchTimersBackendId = backend;
+    if (!unchanged) renderSearchTimersThroughModule(data);
+    notice(null);
+  }).catch(error => {
+    if (!current()) return;
+    if (retained) notice(error);
+    else {
       currentSearchTimers = null;
+      currentSearchTimersBackendId = '';
       renderModuleError('Suchtimer konnten nicht geladen werden', error);
-    });
+    }
+  }).finally(() => {
+    if (searchTimerReadInFlight !== request) return;
+    searchTimerReadInFlight = null;
+    if (browserSessionFrontendActive && selectedModule === 'searchtimers' &&
+        selectedEpgBackendId() === backend) resumeSearchTimerLive();
+  });
 }
 
 function appendSettingsLine(parent, label, value) {
@@ -4682,6 +4836,13 @@ let browserSessionFrontendActive = false;
 let browserSessionFrontendBound = false;
 
 function renderAuthenticationRequiredFrontend() {
+  epgTimelineRead = null;
+  epgTimelinePendingDomains.clear();
+  epgLoadedBackendId = '';
+  selectedEpgDetail = null;
+  epgTimerDetailSyncInFlight = null;
+  epgTimerDetailSyncPending = false;
+  epgLiveTimerCache = [];
   closeHomeHevcStream();
   resetMediaImportVisibility(true);
   resetImageGalleryVisibility();
@@ -4691,8 +4852,16 @@ function renderAuthenticationRequiredFrontend() {
   currentChannels = null;
   currentEvents = null;
   currentTimers = null;
+  currentTimersBackendId = '';
+  timerLoadSequence += 1;
+  timerReadInFlight = null;
+  timerReadPending = false;
   currentTimerConflicts = null;
   currentSearchTimers = null;
+  currentSearchTimersBackendId = '';
+  searchTimerLoadSequence += 1;
+  searchTimerReadInFlight = null;
+  searchTimerLivePending = false;
 
   backendsElement.replaceChildren();
   refreshDetailButton.disabled = true;

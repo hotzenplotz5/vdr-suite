@@ -281,6 +281,7 @@ function publicDetail(member, title, absent) {
   let registeredModule = null;
   let channelRequests = 0;
   let overviewRequests = 0;
+  let recordingItemRequests = 0;
   let epgItemRequests = 0;
   const epgQueries = [];
   const recordingCards = [];
@@ -361,6 +362,7 @@ function publicDetail(member, title, absent) {
     },
     fetchClientGenreRecordings: () => { throw new Error('legacy membership must not be called'); },
     fetchPublicGenreRecordings: options => {
+      recordingItemRequests++;
       membershipCalls.push(options);
       return Promise.resolve({items:publicMembers, total:publicMembers.length, hasMore:false});
     },
@@ -528,6 +530,39 @@ function publicDetail(member, title, absent) {
   assert.strictEqual(openedRecordings[0].item.backendId, 'default');
   assert.strictEqual(openedRecordings[0].item.path, undefined);
   assert.strictEqual(openedRecordings[0].item.backendNativeId, undefined);
+
+  // An open detail owns the mount; defer recording changes until it closes.
+  const metadataBeforeLive = recordingMetadataCalls.length;
+  const beforeDetailRoot = mount.children[0];
+  registeredModule.invalidateLive('default', new Set(['recordings']));
+  await flush();
+  assert.strictEqual(recordingItemRequests, 1);
+  assert.strictEqual(mount.children[0], beforeDetailRoot);
+  openedRecordings[0].options.onClose();
+  await flush();
+  await flush();
+  assert.strictEqual(recordingItemRequests, 2);
+  assert.strictEqual(recordingMetadataCalls.length, metadataBeforeLive,
+    'unchanged results do not fan out metadata requests');
+  const stableRoot = mount.children[0];
+  registeredModule.invalidateLive('other', new Set(['recordings']));
+  registeredModule.invalidateLive('default', new Set(['timers']));
+  await flush();
+  assert.strictEqual(recordingItemRequests, 2);
+  registeredModule.invalidateLive('default', new Set(['recordings']));
+  registeredModule.invalidateLive('default', new Set(['recordings']));
+  await flush();
+  assert.strictEqual(recordingItemRequests, 3, 'same-turn hints coalesce');
+  assert.strictEqual(mount.children[0], stableRoot, 'unchanged read retains DOM');
+  genreRecordings.push(recording('native-new', 'Action/New movie', '/Action/new.rec'));
+  publicMembers.push({...publicMembers[0],recordingId:'rec_'+'9'.repeat(32),title:'New movie'});
+  registeredModule.invalidateLive('default', new Set(['recordings']));
+  await flush();
+  await flush();
+  assert.strictEqual(recordingItemRequests, 4);
+  assert.strictEqual(recordingMetadataCalls.length, metadataBeforeLive + 1);
+  assert(findButton(mount, 'New movie', true), 'new canonical result is visible');
+
   wrongDetailScope = true;
   largoCard.card.dispatch('click');
   await flush();
@@ -648,6 +683,16 @@ function publicDetail(member, title, absent) {
   );
 
   assert.strictEqual(epgItemRequests, 13);
+  const oldOverview = overviewRequests;
+  registeredModule.invalidateLive('default', new Set(['events']));
+  registeredModule.invalidateLive('default', new Set(['events']));
+  await flush();
+  await flush();
+  assert.strictEqual(overviewRequests, oldOverview + 1);
+  registeredModule.resetSession();
+  registeredModule.activate();
+  await flush();
+  assert.strictEqual(overviewRequests, oldOverview + 2, 'new session reads fresh genres');
   assert.strictEqual(
     channelRequests,
     0,

@@ -439,6 +439,8 @@ void cPluginSuiteBridge::Stop(void)
 void cPluginSuiteBridge::MainThreadHook(void)
 {
   statusMonitor_.ObserveRecordingListState();
+  if (statusMonitor_.TakeStatusHint() && !controlPlane_.TryPublishStatusChanged())
+    statusMonitor_.RetainStatusHint();
 }
 
 const char *cPluginSuiteBridge::MainMenuEntry(void)

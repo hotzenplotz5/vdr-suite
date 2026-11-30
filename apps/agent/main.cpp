@@ -316,7 +316,8 @@ int main(int argc, char** argv)
         }
         // Interactive OSD input has a three-second dispatch deadline, so it
         // cannot wait for the normal heartbeat cadence. Reuse the existing
-        // authenticated command poll path at a bounded low-latency cadence.
+        // authenticated command path; SSE wakes it, and the existing fast
+        // cadence is retained only as compatibility/recovery when unavailable.
         config.commandPollIntervalMilliseconds = 250;
         config.osdObservationSource = [&](const std::string& backendId, std::uint64_t generation) {
             if (!osdSource || osdGeneration != generation)

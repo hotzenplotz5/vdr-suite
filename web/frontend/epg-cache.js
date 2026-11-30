@@ -166,7 +166,11 @@ function ensureCachedEpgDetailStyles() {
 
 ensureCachedEpgDetailStyles();
 
-let cachedEpgLiveSource = null;
+let cachedEpgChangeSource = null;
+let cachedEpgLastChangeSequence = 0;
+let cachedEpgPendingBackend = '';
+let cachedEpgPendingDomains = new Set();
+let cachedEpgRefreshScheduled = false;
 
 function cachedEpgEnsureLiveStatusBox() {
   let box = document.getElementById('vdr-suite-live-status');
@@ -192,119 +196,139 @@ function cachedEpgEnsureLiveStatusBox() {
 
 function cachedEpgSetLiveStatus(text, error) {
   const box = cachedEpgEnsureLiveStatusBox();
-  box.className = error ? 'detail-meta error' : 'detail-meta';
-  box.textContent = text;
+  const className = error ? 'detail-meta error' : 'detail-meta';
+  if (box.className !== className) box.className = className;
+  if (box.textContent !== text) box.textContent = text;
 }
 
-
-function cachedEpgChangedDomainsFromEntries(entries) {
-  const domains = new Set();
-
-  entries.forEach(entry => {
-    if (!entry || !Array.isArray(entry.changedDomains)) {
-      return;
-    }
-
-    entry.changedDomains.forEach(domain => {
-      const value = String(domain || '').trim();
-      if (value !== '') {
-        domains.add(value);
-      }
-    });
-  });
-
-  return domains;
-}
-
-function cachedEpgRefreshVisibleModuleForChanges(entries) {
-  const domains = cachedEpgChangedDomainsFromEntries(entries);
-
-  if (typeof selectedModule === 'undefined') {
-    return;
-  }
-
+function cachedEpgRefreshVisibleModuleForChanges(domains) {
+  const genres = window.VdrSuiteGenres;
+  if (genres && typeof genres.invalidateLive === 'function')
+    genres.invalidateLive(frontendSelectedBackendId(), domains);
+  if (typeof refreshEpgTimelineFromLive === 'function') refreshEpgTimelineFromLive(domains);
+  // EPG detail cards can also be mounted from Home and Genres.
+  if (domains.has('timers') && typeof syncEpgTimerDetailStatesSoon === 'function')
+    syncEpgTimerDetailStatesSoon();
+  if (typeof selectedModule === 'undefined') return;
   if (selectedModule === 'timers' && domains.has('timers') && typeof loadTimers === 'function') {
-    loadTimers();
-    return;
-  }
-
-  // Recordings 2 owns its backend-scoped SSE refresh independently.
-  if (selectedModule === 'overview') {
-    const hero = typeof window !== 'undefined'
-      ? window.VdrSuiteHomeLiveHero
-      : null;
-
-    if (domains.has('channels') && hero && typeof hero.refresh === 'function') {
+    if (typeof refreshTimersFromLive === 'function') refreshTimersFromLive();
+    else loadTimers();
+  } else if (selectedModule === 'searchtimers' && domains.has('searchtimers') &&
+      typeof refreshSearchTimersFromLive === 'function') {
+    refreshSearchTimersFromLive();
+  } else if (selectedModule === 'recordings' && domains.has('recordings') &&
+      typeof loadRecordings === 'function') {
+    loadRecordings();
+  } else if (selectedModule === 'overview') {
+    const hero = window.VdrSuiteHomeLiveHero;
+    if (hero && typeof hero.invalidateLive === 'function') {
+      hero.invalidateLive(domains);
+    } else if (domains.has('channels') && hero && typeof hero.refresh === 'function') {
       hero.refresh();
-      return;
-    }
-
-    if (domains.has('events') && hero && typeof hero.refreshPrograms === 'function') {
+    } else if (domains.has('events') && hero && typeof hero.refreshPrograms === 'function') {
       hero.refreshPrograms();
     }
   }
+  // Recordings2, Home recording rails, and other dedicated owners already
+  // receive the same shared SSE independently; do not reload them here.
 }
 
-// Use the authenticated, shared browser EventSource; this legacy bundle
-// must never start a second transport or periodically read the change feed.
-function cachedEpgSyncLiveSubscription(state) {
-  if (!state || !state.authenticated) {
-    if (cachedEpgLiveSource) {
-      cachedEpgLiveSource.close();
-      cachedEpgLiveSource = null;
-      cachedEpgSetLiveStatus('Live-Status: nicht angemeldet', false);
-    }
-    return;
+function cachedEpgScheduleChangeRefresh() {
+  if (cachedEpgRefreshScheduled || document.hidden || !cachedEpgPendingDomains.size) return;
+  cachedEpgRefreshScheduled = true;
+  Promise.resolve().then(function () {
+    cachedEpgRefreshScheduled = false;
+    if (!cachedEpgChangeSource || document.hidden) return;
+    const backend = cachedEpgPendingBackend;
+    const domains = cachedEpgPendingDomains;
+    cachedEpgPendingDomains = new Set();
+    cachedEpgPendingBackend = '';
+    if (backend === frontendSelectedBackendId()) cachedEpgRefreshVisibleModuleForChanges(domains);
+  });
+}
+
+function cachedEpgQueueChange(backend, domains) {
+  if (backend !== frontendSelectedBackendId()) return;
+  if (cachedEpgPendingBackend !== backend) {
+    cachedEpgPendingBackend = backend;
+    cachedEpgPendingDomains.clear();
   }
-  if (cachedEpgLiveSource) return;
-  const client = window.VdrSuiteClientApi;
-  const source = client && typeof client.createClientLiveUpdateSource === 'function'
-    ? client.createClientLiveUpdateSource() : null;
+  domains.forEach(function (domain) {
+    if (['timers', 'searchtimers', 'recordings', 'channels', 'events'].includes(domain))
+      cachedEpgPendingDomains.add(domain);
+  });
+  cachedEpgScheduleChangeRefresh();
+}
+
+function cachedEpgStartChangeFeed() {
+  if (cachedEpgChangeSource) return;
+  const client = typeof frontendPlatformClientApi === 'function'
+    ? frontendPlatformClientApi() : window.VdrSuiteClientApi;
+  if (!client || typeof client.createClientLiveUpdateSource !== 'function') return;
+  const source = client.createClientLiveUpdateSource();
   if (!source) return;
-  cachedEpgLiveSource = source;
-  let reconnecting = false;
-  let lastSequence = 0;
-  const refresh = () => cachedEpgRefreshVisibleModuleForChanges([
-    {changedDomains: ['channels', 'events', 'timers']}
-  ]);
-  cachedEpgSetLiveStatus('Live-Status: Ereignisse abonniert', false);
-  source.onopen = () => {
-    if (cachedEpgLiveSource !== source) return;
-    cachedEpgSetLiveStatus('Live-Status: verbunden', false);
-    if (reconnecting) {
-      reconnecting = false;
-      refresh();
-    }
+  cachedEpgChangeSource = source;
+  source.onopen = function () {
+    if (cachedEpgChangeSource === source)
+      cachedEpgSetLiveStatus('Live-Status: verbunden', false);
   };
-  source.onerror = () => {
-    if (cachedEpgLiveSource !== source) return;
-    reconnecting = true;
-    cachedEpgSetLiveStatus('Live-Status: Verbindung wird wiederhergestellt', true);
+  source.onerror = function () {
+    if (cachedEpgChangeSource === source)
+      cachedEpgSetLiveStatus('Live-Status: Verbindung wird wiederhergestellt...', true);
   };
-  source.addEventListener('update', event => {
-    if (cachedEpgLiveSource !== source) return;
+  source.addEventListener('update', function (event) {
+    if (cachedEpgChangeSource !== source) return;
     let data;
     try { data = JSON.parse(event.data); } catch (_) { return; }
-    if (!data || !Array.isArray(data.changedDomains)) return;
-    const sequence = Number(data.sequenceNumber);
-    if (!Number.isSafeInteger(sequence) || sequence < 1 || sequence <= lastSequence) return;
-    lastSequence = sequence;
-    if (String(data.backendId || 'default') !== frontendSelectedBackendId()) return;
+    const sequence = Number(data && data.sequenceNumber);
+    if (!Number.isSafeInteger(sequence) || sequence <= cachedEpgLastChangeSequence) return;
+    cachedEpgLastChangeSequence = sequence;
+    if (!Array.isArray(data.changedDomains)) return;
+    const backend = String(data.backendId || 'default');
+    if (backend !== frontendSelectedBackendId()) return;
     cachedEpgSetLiveStatus('Live-Status: verbunden · Sequenz ' + String(sequence), false);
-    cachedEpgRefreshVisibleModuleForChanges([data]);
+    cachedEpgQueueChange(backend, data.changedDomains);
   });
-  source.addEventListener('resync', () => {
-    if (cachedEpgLiveSource !== source) return;
-    lastSequence = 0;
-    reconnecting = false;
-    refresh();
+  source.addEventListener('resync', function (event) {
+    if (cachedEpgChangeSource !== source) return;
+    let data;
+    try { data = JSON.parse(event.data); } catch (_) { data = {}; }
+    const sequence = Number(data && data.latestSequenceNumber);
+    cachedEpgLastChangeSequence = Number.isSafeInteger(sequence) && sequence >= 0 ? sequence : 0;
+    // Initial subscription, epoch changes and replay gaps use the canonical
+    // owners. Normal socket rollover with a valid cursor is not a change.
+    cachedEpgQueueChange(frontendSelectedBackendId(), ['timers', 'searchtimers', 'recordings', 'channels', 'events']);
   });
 }
 
-if (typeof window !== 'undefined' && window.VdrSuiteBrowserSession &&
-    typeof window.VdrSuiteBrowserSession.subscribe === 'function') {
-  window.VdrSuiteBrowserSession.subscribe(cachedEpgSyncLiveSubscription);
+function cachedEpgStopChangeFeed() {
+  const source = cachedEpgChangeSource;
+  cachedEpgChangeSource = null;
+  if (source) {
+    source.close();
+    cachedEpgSetLiveStatus('Live-Status: nicht angemeldet', false);
+  }
+  cachedEpgLastChangeSequence = 0;
+  cachedEpgPendingBackend = '';
+  cachedEpgPendingDomains.clear();
+  const genres = window.VdrSuiteGenres;
+  if (genres && typeof genres.resetSession === 'function') genres.resetSession();
 }
+
+const cachedEpgSession = window.VdrSuiteBrowserSession;
+if (cachedEpgSession && typeof cachedEpgSession.subscribe === 'function') {
+  cachedEpgSession.subscribe(function (state) {
+    if (state && state.authenticated) cachedEpgStartChangeFeed();
+    else cachedEpgStopChangeFeed();
+  });
+}
+document.addEventListener('visibilitychange', function () {
+  cachedEpgScheduleChangeRefresh();
+  if (!document.hidden && typeof resumeEpgTimelineLive === 'function') resumeEpgTimelineLive();
+  if (!document.hidden && typeof resumeSearchTimerLive === 'function') resumeSearchTimerLive();
+  if (!document.hidden && cachedEpgChangeSource &&
+      typeof syncEpgTimerDetailStatesSoon === 'function') syncEpgTimerDetailStatesSoon();
+});
 
 function frontendSelectedBackendId() {
   if (selectedBackendId && String(selectedBackendId).trim() !== '') {

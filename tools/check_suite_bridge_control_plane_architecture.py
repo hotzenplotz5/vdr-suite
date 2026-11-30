@@ -28,7 +28,7 @@ marks_modify=read("core/agent/src/SuiteBridgeSvdrpRecordingMarksModifyTransport.
 cut_read=read("core/agent/src/SuiteBridgeSvdrpRecordingCutStateTransport.cpp")
 cut_mutation=read("core/agent/src/SuiteBridgeSvdrpRecordingCutTransport.cpp")
 tmpfiles=read("packaging/systemd/vdr-suite-live.conf")
-for marker in ("ProtocolMajor = 1","MaximumRequestPayloadBytes","MaximumResponsePayloadBytes","LiveCapability = 1","LiveOpen = 2","LiveStatus = 3","LiveClose = 4","NativeProbeCapability = 5","NativeProbeExecute = 6","NativeProbeReadback = 7","CapabilityDiscovery = 8","OsdSnapshot = 9","OsdInput = 10","HbbtvDiscovery = 11","HbbtvRuntime = 12","HbbtvPresentation = 13","HbbtvMedia = 14","TeletextCapability = 15","TeletextPage = 16","EpgMetadata = 17","EpgArtwork = 18","RecordingMetadata = 19","EpgTypeSnapshot = 20","SearchTimerCasCapability = 21","SearchTimerCasObserve = 22","SearchTimerCasExecute = 23","HbbtvPresentationSubscribe = 24","CriticalControl = 1","InteractiveControlRead = 2","ExternalPluginInteractive = 3","BackgroundProvider = 4","DeadlineExpired","Overloaded"):
+for marker in ("ProtocolMajor = 1","MaximumRequestPayloadBytes","MaximumResponsePayloadBytes","LiveCapability = 1","LiveOpen = 2","LiveStatus = 3","LiveClose = 4","NativeProbeCapability = 5","NativeProbeExecute = 6","NativeProbeReadback = 7","CapabilityDiscovery = 8","OsdSnapshot = 9","OsdInput = 10","HbbtvDiscovery = 11","HbbtvRuntime = 12","HbbtvPresentation = 13","HbbtvMedia = 14","TeletextCapability = 15","TeletextPage = 16","EpgMetadata = 17","EpgArtwork = 18","RecordingMetadata = 19","EpgTypeSnapshot = 20","SearchTimerCasCapability = 21","SearchTimerCasObserve = 22","SearchTimerCasExecute = 23","HbbtvPresentationSubscribe = 24","StatusSubscribe = 25","CriticalControl = 1","InteractiveControlRead = 2","ExternalPluginInteractive = 3","BackgroundProvider = 4","DeadlineExpired","Overloaded"):
     if marker not in protocol: raise SystemExit(f"control-plane protocol missing {marker}")
 for marker in ("AF_UNIX","SOCK_SEQPACKET","SO_PEERCRED","queues_[lane].size() < queueCapacity_[lane]","ServiceClass::CriticalControl","ServiceClass::InteractiveControlRead","ServiceClass::ExternalPluginInteractive","ServiceClass::BackgroundProvider","deadline_expired_at_admission","deadline_expired_before_execution","queue_full","presentationEventLoop","PublishHbbtvPresentationChanged","MSG_DONTWAIT"):
     if marker not in server: raise SystemExit(f"control-plane server missing {marker}")
@@ -94,8 +94,8 @@ for marker in ("providerLocalControlTransport","epgArtworkTransport","epgMetadat
     if marker not in daemon_context: raise SystemExit(f"background provider daemon context wiring missing {marker}")
 for marker in ("SuiteBridgePrioritizedArtworkTransport","SuiteBridgePrioritizedMetadataTransport","SuiteBridgePrioritizedRecordingMetadataTransport","SuiteBridgePrioritizedEpgTypeSnapshotTransport","providerLocalControlTransport"):
     if marker not in daemon_backend: raise SystemExit(f"background provider daemon construction missing {marker}")
-if "OperationCount = 24" not in server_h:
-    raise SystemExit("control-plane metrics must cover the 24 registered operations")
+if "OperationCount = 25" not in server_h:
+    raise SystemExit("control-plane metrics must cover the 25 registered operations")
 for marker in ("startHbbtvPresentationEvents", "stopHbbtvPresentationEvents", "HbbtvPresentationSubscribe"):
     if marker not in client_h and marker not in client_cpp:
         raise SystemExit(f"HbbTV presentation event client missing {marker}")

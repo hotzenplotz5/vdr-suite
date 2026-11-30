@@ -8,6 +8,7 @@ class ApiRouter;
 class Database;
 class IHttpServer;
 class SimpleHttpListener;
+class HttpListenerWakeup;
 class VdrRecordingQueryService;
 
 int runRecordingMediaHttpRuntime(
@@ -19,4 +20,6 @@ int runRecordingMediaHttpRuntime(
     const std::string& listenHost,
     int listenPort,
     std::function<bool()> shouldStop,
-    std::function<void()> onTick);
+    std::function<void()> onTick,
+    const HttpListenerWakeup& lifecycleWakeup,
+    std::function<void(const std::string&)> onIndexCompleted);

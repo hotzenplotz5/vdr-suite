@@ -6,9 +6,12 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
+class BrowserLiveEventSubscription;
 class AccountabilityEventRepository;
 class BackendAgentRepository;
 class Database;
@@ -68,6 +71,8 @@ class BackendAgentCommandRepository
 public:
     explicit BackendAgentCommandRepository(Database& database);
     bool ensureSchema();
+    std::shared_ptr<BrowserLiveEventSubscription> subscribeCommandHints(
+        const BackendAgentCommandPollRequest& request, const std::string& agentId);
     bool insertAssignment(
         const BackendAgentCommandAssignment& assignment,
         const vdrsuite::agent::BackendAgentLocalProviderSelection* selection = nullptr);
@@ -171,6 +176,14 @@ public:
     bool consumeFault(const std::string& backendId, const std::string& kind);
     BackendAgentCommandSummary summaryForBackend(const std::string& backendId) const;
 private:
+    struct CommandHintSubscriber {
+        BackendAgentCommandPollRequest scope;
+        std::string agentId;
+        std::weak_ptr<BrowserLiveEventSubscription> stream;
+    };
+    void publishCommandHint(const BackendAgentCommandAssignment&) noexcept;
+    std::mutex commandHintMutex_;
+    std::vector<CommandHintSubscriber> commandHintSubscribers_;
     Database& database_;
 };
 
@@ -183,6 +196,10 @@ public:
         AccountabilityEventRepository& accountabilityRepository,
         BackendAgentCommandRepository* pollRepository = nullptr);
 
+    std::shared_ptr<BrowserLiveEventSubscription> subscribeCommandHints(
+        const RequestSecurityContext& context,
+        const BackendAgentCommandPollRequest& request,
+        std::int64_t now, std::string& reason);
     BackendAgentCommandPollResult poll(
         const RequestSecurityContext& context,
         const BackendAgentCommandPollRequest& request,

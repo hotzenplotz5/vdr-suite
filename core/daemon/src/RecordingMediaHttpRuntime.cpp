@@ -16,6 +16,7 @@
 #include "LiveMediaSessionController.h"
 #include "LiveMediaSessionRequestParser.h"
 #include "HbbtvApiRuntime.h"
+#include "HttpListenerWakeup.h"
 #include "HbbtvMediaSessionController.h"
 #include "MediaAccessGrantAuthenticator.h"
 #include "MediaGatewayHttpServer.h"
@@ -79,7 +80,9 @@ int runRecordingMediaHttpRuntime(
     const std::string& listenHost,
     int listenPort,
     std::function<bool()> shouldStop,
-    std::function<void()> onTick)
+    std::function<void()> onTick,
+    const HttpListenerWakeup& lifecycleWakeup,
+    std::function<void(const std::string&)> onIndexCompleted)
 {
     MediaSessionRepository mediaSessionRepository(database);
     if (!mediaSessionRepository.ensureSchema()) {
@@ -104,6 +107,8 @@ int runRecordingMediaHttpRuntime(
         mediaSessionIssuanceService,
         recordingDirectSourceRegistry,
         MediaSessionWorkspaceRoot);
+    recordingMediaSessionController.setIndexCompletionWakeup(
+        [&lifecycleWakeup] { lifecycleWakeup.notify(); });
 
     BackendAgentRepository agentRepository(database);
     BackendAgentCommandRepository commandRepository(database);
@@ -889,7 +894,13 @@ int runRecordingMediaHttpRuntime(
          &hbbtvMediaSessionController,
          &deviceSessions,
          nextMediaSessionReap,
-         onTick = std::move(onTick)]() mutable {
+         onTick = std::move(onTick),
+         onIndexCompleted = std::move(onIndexCompleted)]() mutable {
+            if (onIndexCompleted) {
+                for (const auto& backendId :
+                     recordingMediaSessionController.takeCompletedIndexBackends())
+                    onIndexCompleted(backendId);
+            }
             const auto now = std::chrono::steady_clock::now();
             if (now >= nextMediaSessionReap) {
                 recordingMediaSessionController.reapInactiveSessions(
@@ -933,6 +944,7 @@ int runRecordingMediaHttpRuntime(
         *httpServer,
         std::move(shouldStop),
         std::move(mediaRuntimeTick));
+    httpListener->configureLifecycleWakeup(lifecycleWakeup);
 
     std::cout << "MediaSession persistence and restart recovery initialized" << std::endl;
     std::cout << "Media Gateway runtime initialized" << std::endl;

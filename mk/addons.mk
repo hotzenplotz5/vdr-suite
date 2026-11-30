@@ -803,8 +803,8 @@ test-frontend-contracts: test-media-tools-encoding-settings
 .PHONY: test-addon-image-catalog
 test-addon-image-catalog:
 	mkdir -p "$(BUILD_DIR)/addons"
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -I modules/image \
-		modules/image/ImageGalleryCatalog.cpp modules/image/test_image_gallery_catalog.cpp \
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/image-gallery/include \
+		addons/image-gallery/src/ImageGalleryCatalog.cpp addons/image-gallery/tests/test_image_gallery_catalog.cpp \
 		-o "$(BUILD_DIR)/addons/test_image_gallery_catalog"
 	"$(BUILD_DIR)/addons/test_image_gallery_catalog"
 
@@ -813,9 +813,9 @@ test-ci-fast: test-addon-image-catalog
 .PHONY: test-addon-image-local-browse
 test-addon-image-local-browse:
 	mkdir -p "$(BUILD_DIR)/addons"
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -I modules/image -I core/vdr/include \
-		modules/image/ImageGalleryCatalog.cpp modules/image/LocalImageGalleryProvider.cpp \
-		core/vdr/src/EpgArtworkPathPolicy.cpp modules/image/test_local_image_gallery_provider.cpp \
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/image-gallery/include -I core/vdr/include \
+		addons/image-gallery/src/ImageGalleryCatalog.cpp addons/image-gallery/src/LocalImageGalleryProvider.cpp \
+		core/vdr/src/EpgArtworkPathPolicy.cpp addons/image-gallery/tests/test_local_image_gallery_provider.cpp \
 		-o "$(BUILD_DIR)/addons/test_local_image_gallery_provider"
 	"$(BUILD_DIR)/addons/test_local_image_gallery_provider"
 
@@ -824,9 +824,9 @@ test-ci-fast: test-addon-image-local-browse
 .PHONY: test-addon-image-source-settings
 test-addon-image-source-settings:
 	mkdir -p "$(BUILD_DIR)/addons"
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -I modules/image \
-		modules/image/ImageGalleryCatalog.cpp modules/image/ImageGallerySourceSettings.cpp \
-		modules/image/test_image_gallery_source_settings.cpp \
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/image-gallery/include \
+		addons/image-gallery/src/ImageGalleryCatalog.cpp addons/image-gallery/src/ImageGallerySourceSettings.cpp \
+		addons/image-gallery/tests/test_image_gallery_source_settings.cpp \
 		-o "$(BUILD_DIR)/addons/test_image_gallery_source_settings"
 	"$(BUILD_DIR)/addons/test_image_gallery_source_settings"
 
@@ -843,10 +843,10 @@ test-frontend-contracts: test-addon-image-gallery-frontend
 .PHONY: test-addon-image-api
 test-addon-image-api:
 	mkdir -p "$(BUILD_DIR)/addons"
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -I modules/image -I core/vdr/include -I api/rest/include \
-		modules/image/ImageGalleryCatalog.cpp modules/image/ImageGallerySourceSettings.cpp \
-		modules/image/LocalImageGalleryProvider.cpp modules/image/ImageGalleryApi.cpp \
-		core/vdr/src/EpgArtworkPathPolicy.cpp modules/image/test_image_gallery_api.cpp \
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/image-gallery/include -I core/vdr/include -I api/rest/include \
+		addons/image-gallery/src/ImageGalleryCatalog.cpp addons/image-gallery/src/ImageGallerySourceSettings.cpp \
+		addons/image-gallery/src/LocalImageGalleryProvider.cpp addons/image-gallery/src/ImageGalleryApi.cpp \
+		core/vdr/src/EpgArtworkPathPolicy.cpp addons/image-gallery/tests/test_image_gallery_api.cpp \
 		-o "$(BUILD_DIR)/addons/test_image_gallery_api"
 	"$(BUILD_DIR)/addons/test_image_gallery_api"
 

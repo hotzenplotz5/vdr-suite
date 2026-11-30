@@ -21,8 +21,9 @@ the transition to `stopped`.
 ## Data minimization
 
 The bridge does not retain VDR object pointers, recording names, replay names or
-file paths. Each accepted callback performs only the active-state check and one
-bounded saturating atomic counter increment. It then returns immediately.
+file paths. Each accepted callback performs only the active-state check, one
+bounded saturating atomic counter increment and a coalescing atomic dirty-bit
+store. It then returns immediately.
 
 Callback arguments are not serialized, logged, queued or forwarded. Diagnostic
 logging and local-contract serialization happen only outside the VDR callback
@@ -62,3 +63,11 @@ Capability schema version remains `1`.
 
 `status-events` remains `available`. Snapshot and local-contract schemas are
 version `2`. `mutations` remains `disabled`.
+
+## PERF-E2E.3 notification handoff
+
+The dirty bit is not a counter or event sequence. The existing VDR main-thread
+hook transfers it to the local control dispatcher using a non-waiting try-lock,
+retaining it on contention. Only the dispatcher sends the typed status hint;
+its receiver wakes the existing observation owner for a full SNAP. Epoch,
+saturation and counter authority remain in the original snapshot path.

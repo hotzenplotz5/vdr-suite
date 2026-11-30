@@ -835,7 +835,7 @@ ApiResponse VdrRecordingFolderController::getFolder(
     bool homeCards)
 {
     const VdrRecordingFolderPage page = repository_.folderPageForBackend(
-        backendId, path, limit, offset, homeCards);
+        backendId, path, limit, offset, homeCards, true);
     const std::map<std::string, ManualRecordingMetadataAssignment>
         manualAssignments = manualMetadataBatchLookup_
             ? manualMetadataBatchLookup_(page.backendId)
@@ -948,11 +948,13 @@ ApiResponse VdrRecordingFolderController::getFolder(
                 nativeMetadata,
                 publicIdFor(folder.singleRecording));
         }
-        else if (homeCards && folder.hasRepresentativeRecording)
+        else if (folder.hasRepresentativeRecording)
         {
             const auto& representative = folder.representativeRecording;
             const auto manual = manualFor(representative);
-            const auto native = manual.found && manual.relationshipLocked
+            // Home prefers native portrait artwork; Recordings historically
+            // reads the cached/manual presentation of the first episode.
+            const auto native = !homeCards || (manual.found && manual.relationshipLocked)
                 ? VdrRecordingNativeMetadataRecord{} : nativeFor(representative);
             json << ",\"representativePosterUrl\":";
             appendJsonString(json, representativePosterUrl(representative, manual, native));

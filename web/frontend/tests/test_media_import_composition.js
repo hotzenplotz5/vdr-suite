@@ -1121,6 +1121,13 @@ function renderHevcHomeActivity() {}
     return request.path.includes('/' + SOURCE_B + '/preview');
   }).length;
   assert(previewReadsBeforePriority > 0, 'second source is inspected in the background');
+  const backgroundStream = sourceStreams[sourceStreams.length - 1];
+  backgroundStream.listeners.update({data: JSON.stringify({
+    backendId: 'other-backend', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    previewReadsBeforePriority, 'foreign events never wake a pending background source');
   const priorityRow = findClass(mount, 'media-import-selection').children.find(
     function (row) { return row.dataset.sourceId === SOURCE_B; });
   assert(priorityRow, 'uninspected source remains available during background work');
@@ -1130,6 +1137,13 @@ function renderHevcHomeActivity() {}
     return request.path.includes('/' + SOURCE_B + '/preview');
   }).length > previewReadsBeforePriority,
   'clicking an episode immediately requests its manual priority preview');
+  const afterPriorityReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
+  backgroundStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    afterPriorityReads, 'manual selection cancels the superseded background wait');
   assert.strictEqual(submits, postsBeforePriority,
     'manual preview priority never dispatches an import or mutation');
   batchSources = null;
@@ -2831,35 +2845,61 @@ function renderHevcHomeActivity() {}
   assert(!findClass(mount, 'media-import-preview').textContent.includes(
     'Veralteter Film'), 'late source A must never replace source B preview');
 
-  // HTTP 202 is intentionally visible until the bounded next GET completes.
+  // HTTP 202 waits for a matching completion event, not a periodic GET.
   previewMode = 'pending-first';
   raceSelect.value = SOURCE_B;
   await findClass(mount, 'media-import-preview-retry').listeners.click();
   await settle();
   assert(findClass(mount, 'media-import-preview').textContent.includes(
     'Film wird geprüft'));
-  const retryPreview = timerCallbacks[timerCallbacks.length - 1];
-  retryPreview();
+  const selectedStream = sourceStreams[sourceStreams.length - 1];
+  const pendingSelectedReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'other-backend', changedDomains: ['mediaImportPreview']
+  })});
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportSourcesUnrelated']
+  })});
   await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    pendingSelectedReads, 'unrelated events and idle time do not reread pending preview');
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    pendingSelectedReads + 1, 'completion burst reads the selected source once');
   assert(findClass(mount, 'media-import-preview').textContent.includes(
     'VDR-Zielordner: Serien/Andor/Weiterer Film'));
 
   // A batched source can return pending on its first Agent observation.
-  // The batch must poll the existing preview endpoint, not misclassify it.
+  // The batch waits for completion on the shared preview SSE path.
   previewMode = 'pending-first';
   const pendingBatchPosts = submits;
   const pendingBatch = findClass(mount, 'media-import-batch').listeners.click();
   await settle();
   assert(findClass(mount, 'media-import-batch-summary').textContent.includes(
     '1 von 2'), 'first episode inspected before second pending result');
-  const batchRetry = timerCallbacks[timerCallbacks.length - 1];
-  batchRetry();
+  const batchStream = sourceStreams[sourceStreams.length - 1];
+  const pendingBatchReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
+  batchStream.listeners.update({data: JSON.stringify({
+    backendId: 'other-backend', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    pendingBatchReads, 'foreign completion cannot advance batch');
+  batchStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
   await pendingBatch;
   await settle();
   assert(findClass(mount, 'media-import-batch-summary').textContent.includes(
-    '2 direkt importierbar'), 'second preview finishes after polling');
+    '2 direkt importierbar'), 'second preview finishes after completion event');
   assert.strictEqual(submits, pendingBatchPosts,
-    'batch preview re-poll is strictly read-only');
+    'batch preview readback is strictly read-only');
 
   // A space shortage and an unsupported codec allow only the desktop path.
   previewInspectionStatus = 'insufficient';
@@ -4054,14 +4094,13 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(firstScanInitial.length, 1);
   assert(firstScanInitial[0].path.endsWith('/preview?cached=1'),
     'first-time inspection first tries the saved catalog, not forced refresh');
-  const firstScanPoll = timerCallbacks[timerCallbacks.length - 1];
-  firstScanPoll();
+  sourceStreams[sourceStreams.length - 1].listeners.resync();
   await settle();
   const firstScanAll = requests.slice(firstScanBefore).filter(function (entry) {
     return entry.path.includes('/' + SCAN_ID + '/preview');
   });
   assert.strictEqual(firstScanAll.length, 2,
-    'initial pending inspection is polled once, not restarted');
+    'initial pending inspection gets one resync readback, not a restart');
   assert(firstScanAll.every(function (entry) {
     return !entry.path.endsWith('/preview?refresh=1');
   }), 'completed first-time inspection must not trigger a redundant refresh=1');

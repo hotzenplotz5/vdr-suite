@@ -67,7 +67,8 @@ int openPresentationSubscription(
     const std::string& path,
     std::uint64_t requestId,
     std::uint64_t deadline,
-    Response& initialResponse)
+    Response& initialResponse,
+    Operation operation = Operation::HbbtvPresentationSubscribe)
 {
   const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
   assert(fd >= 0);
@@ -78,7 +79,7 @@ int openPresentationSubscription(
   assert(connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0);
 
   Request request;
-  request.operation = Operation::HbbtvPresentationSubscribe;
+  request.operation = operation;
   request.requestId = requestId;
   request.deadlineNanoseconds = deadline;
   std::vector<std::uint8_t> bytes;
@@ -429,6 +430,30 @@ int main()
   assert(receivePresentationEvent(reconnectPresentationEventsFd).payload ==
       "session-b\n1");
   close(reconnectPresentationEventsFd);
+
+  Response initialStatus;
+  const int statusFd = openPresentationSubscription(
+      path, 16, longDeadline, initialStatus, Operation::StatusSubscribe);
+  assert(initialStatus.payload == StatusChangedHint);
+  assert(server.SnapshotMetrics().executedByOperation[24] == 1);
+  // Different subscription contracts must not leak into each other.
+  assert(server.PublishHbbtvPresentationChanged("session-b", 2));
+  pollfd statusPoll{statusFd, POLLIN, 0};
+  assert(poll(&statusPoll, 1, 50) == 0);
+  bool published = false;
+  const auto hintDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (!published && std::chrono::steady_clock::now() < hintDeadline) {
+    published = server.TryPublishStatusChanged();
+    if (!published) std::this_thread::yield();
+  }
+  assert(published);
+  assert(receivePresentationEvent(statusFd).payload == StatusChangedHint);
+  close(statusFd);
+  Response reconnectedStatus;
+  const int nextStatusFd = openPresentationSubscription(
+      path, 17, longDeadline, reconnectedStatus, Operation::StatusSubscribe);
+  assert(reconnectedStatus.payload == StatusChangedHint);
+  close(nextStatusFd);
 
   const auto metrics = server.SnapshotMetrics();
   assert(metrics.overloaded >= 1);

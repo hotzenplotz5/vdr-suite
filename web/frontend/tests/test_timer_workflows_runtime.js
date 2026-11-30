@@ -229,4 +229,80 @@ assert.ok(source.includes('Laufende Aufnahme beenden und den zugehörigen Timer 
 assert.ok(!source.includes('remove.disabled = timer.recording'));
 assert.ok(!source.includes('Laufende Aufnahmen werden nicht über diese Oberfläche gelöscht.'));
 
-console.log('test_timer_workflows_runtime passed');
+
+// The app retains a visible Timer list on an unchanged SSE refresh, and
+// serializes bursts while a canonical read is in flight.
+async function testTimerLiveRefresh() {
+  const appSource = fs.readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
+  const begin = appSource.indexOf('function loadTimers()');
+  const end = appSource.indexOf('function configureSearchTimerBrowserContextBoundary()', begin);
+  const conflictBegin = appSource.indexOf('function loadTimerConflictPanel(timers)');
+  const conflictEnd = appSource.indexOf('let timerBrowserContext', conflictBegin);
+  assert(begin >= 0 && end > begin && conflictBegin >= 0 && conflictEnd > conflictBegin);
+  const reads=[], reports=[], renders=[], conflicts=[];
+  let backend='default', visible=false, loading=0, errors=0;
+  const list={querySelector(){return null;}, appendChild() {}};
+  const mount={querySelector(){return visible ? list : null;}};
+  const client={fetchClientTimers(){return new Promise((resolve,reject)=>reads.push({resolve,reject}));},
+    fetchClientTimerConflicts(){return new Promise(resolve=>reports.push(resolve));}};
+  const ctx=vm.createContext({Promise, JSON, browserSessionFrontendActive:true,
+    selectedModule:'timers', selectedEpgBackendId:()=>backend,
+    frontendPlatformMountTarget:()=>mount, detailDataElement:mount,
+    frontendPlatformClientApi:()=>client, listFromResponse:data=>data.timers,
+    renderModuleLoading(){loading++;visible=false;}, renderModuleError(){errors++;},
+    renderTimersThroughModule(data){renders.push(data);visible=true;},
+    appendTimerConflictPanel(report){conflicts.push(report);}});
+  vm.runInContext("let currentTimers=null,currentTimersBackendId='',timerLoadSequence=0,timerReadInFlight=null,timerReadPending=false;"+
+    appSource.slice(conflictBegin,conflictEnd)+appSource.slice(begin,end),ctx);
+  const run=code=>vm.runInContext(code,ctx);
+  const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+  const first={timers:[{id:'1'}]};
+  run('loadTimers()'); await flush(); assert.strictEqual(reads.length,1);
+  reads[0].resolve(first); await flush(); assert.strictEqual(renders.length,1);
+  reports[0]({count:0}); await flush();
+  run('refreshTimersFromLive()'); run('refreshTimersFromLive()'); await flush();
+  assert.strictEqual(reads.length,2);
+  reads[1].resolve({timers:[{id:'1'}]}); await flush();
+  assert.strictEqual(renders.length,1); assert.strictEqual(loading,1);
+  reports[1]({count:0}); await flush(); assert.strictEqual(reads.length,3);
+  backend='other'; run('loadTimers()'); await flush(); assert.strictEqual(reads.length,4);
+  reads[2].resolve({timers:[{id:'stale'}]}); await flush();
+  assert.strictEqual(renders.length,1);
+  reads[3].resolve({timers:[{id:'2'}]}); await flush();
+  assert.strictEqual(renders.length,2);
+  ctx.selectedModule='overview'; reports[2]({count:1}); await flush();
+  assert.strictEqual(conflicts.length,2,'stale conflict response cannot repaint another module');
+  assert.strictEqual(errors,0);
+}
+
+// The actual conflict renderer replaces only its panel and badges, never
+// the surrounding cards/forms or a previously entered value.
+function testConflictProjection() {
+  const start=source.indexOf('  function renderConflicts(report, timers, error)');
+  const end=source.indexOf('  const timerBrowserApi',start);
+  assert(start>=0 && end>start);
+  let previous=null, badgeNode=null, marked=false, panelCount=0;
+  const card={open:true, inputValue:'unsubmitted title',
+    classList:{toggle(name,value){assert.strictEqual(name,'conflict');marked=value;}},
+    querySelector(){return badges;}};
+  const badges={querySelector(){return badgeNode;},appendChild(node){badgeNode=node;}};
+  const list={querySelector(selector){return selector.includes('conflict-panel')?previous:null;},
+    querySelectorAll(){return [card];},insertBefore(panel){assert.strictEqual(panel,previous);}};
+  const mount={querySelector(){return list;}};
+  const ctx=vm.createContext({JSON, timerBrowserContext:{detailDataElement:mount}, lastTimerData:{timers:[{}]},
+    lastConflictReport:null, normalizeTimer:t=>t,
+    renderList(){throw new Error('conflict update rebuilt timer list');},
+    conflictTimerIndices:report=>new Set(report.count?[1]:[]),
+    badge(){return {remove(){badgeNode=null;}};},
+    appendConflictPanel(target,report,timers,error){panelCount++;previous={dataset:{timerConflictError:error?'true':'false'},remove(){previous=null;}};return previous;}});
+  vm.runInContext(source.slice(start,end),ctx);
+  ctx.renderConflicts({count:1},[{}],null);assert(marked&&badgeNode);
+  ctx.renderConflicts({count:1},[{}],null);assert.strictEqual(panelCount,1);
+  ctx.renderConflicts(null,[{}],new Error('offline'));assert(marked&&badgeNode);
+  ctx.renderConflicts({count:0},[{}],null);assert(!marked&&!badgeNode);
+  assert.strictEqual(card.open,true);assert.strictEqual(card.inputValue,'unsubmitted title');
+}
+
+testConflictProjection();
+testTimerLiveRefresh().then(()=>console.log('test_timer_workflows_runtime passed'))
+  .catch(error=>{console.error(error);process.exitCode=1;});

@@ -61,6 +61,11 @@ int main()
             return 0;
         });
 
+    std::atomic<int> notifications{0};
+    updater.setCompletionWakeup([&] {
+        assert(updater.status(root.string()).succeeded());
+        ++notifications;
+    });
     const auto started = updater.ensure(root.string(), {segment.string()});
     assert(started.running());
     assert(spawnCalls == 1);
@@ -75,11 +80,19 @@ int main()
     assert(duplicate.running());
     assert(spawnCalls == 1);
 
+    assert(updater.takeCompletedDirectories().empty());
     release.store(true);
     assert(waitForState(
         updater,
         root.string(),
         VdrRecordingIndexUpdateState::Succeeded));
+    for (int attempt = 0; attempt < 100 && notifications.load() == 0; ++attempt)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    assert(notifications.load() == 1);
+    const auto completed = updater.takeCompletedDirectories();
+    assert(completed.size() == 1);
+    assert(completed.front() == std::filesystem::weakly_canonical(root).string());
+    assert(updater.takeCompletedDirectories().empty());
     assert(updater.ensure(root.string(), {segment.string()}).succeeded());
     assert(spawnCalls == 1);
 
@@ -114,6 +127,21 @@ int main()
     assert(legacy.state == VdrRecordingIndexUpdateState::Failed);
     assert(legacy.reasonCode == "recording_index_update_not_ts");
     assert(spawnCalls == 1);
+
+    VdrRecordingIndexUpdater failedWorker(
+        [](const std::string&, uid_t, gid_t) { return static_cast<pid_t>(4243); },
+        [](pid_t) { return 1; });
+    std::atomic<bool> failureNotified{false};
+    failedWorker.setCompletionWakeup([&] {
+        assert(failedWorker.status(root.string()).state == VdrRecordingIndexUpdateState::Failed);
+        failureNotified.store(true);
+    });
+    assert(failedWorker.ensure(root.string(), {segment.string()}).running());
+    for (int attempt = 0; attempt < 100 && !failureNotified.load(); ++attempt)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    assert(failureNotified.load());
+    assert(failedWorker.takeCompletedDirectories() == completed);
+    assert(failedWorker.takeCompletedDirectories().empty());
 
     int failedSpawnCalls = 0;
     VdrRecordingIndexUpdater failedUpdater(

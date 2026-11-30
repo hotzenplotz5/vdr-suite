@@ -3,6 +3,7 @@
 #include "BackendAgentCommand.h"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,7 @@ struct BackendAgentCommandClientConfig
         vdrsuite::agent::RecordingCutDefaultTransport;
     vdrsuite::mediatools::IMediaImportAgentExecutor* mediaImportExecutor = nullptr;
     vdrsuite::mediatools::IMediaShrinkAgentExecutor* mediaShrinkExecutor = nullptr;
+    std::function<void(const std::string&)> performanceLog{};
 };
 
 struct BackendAgentCommandAvailabilitySnapshot
@@ -74,7 +76,8 @@ bool pollBackendAgentCommandWithAvailability(
     IBackendAgentControlPlaneTransport& transport,
     const BackendAgentCommandAvailabilitySnapshot& availability,
     bool refreshCapabilities,
-    std::string& reasonCode);
+    std::string& reasonCode,
+    bool* assignmentRead = nullptr);
 
 bool pollBackendAgentCommand(
     const BackendAgentCommandClientConfig& config,

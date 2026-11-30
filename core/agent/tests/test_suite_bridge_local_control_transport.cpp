@@ -420,7 +420,8 @@ void sendPresentationEventResponse(
         static_cast<ssize_t>(bytes.size()));
 }
 
-void servePresentationEventStream(const std::string& path)
+void servePresentationEventStream(const std::string& path,
+    Operation operation = Operation::HbbtvPresentationSubscribe)
 {
     const int listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     assert(listener >= 0);
@@ -443,8 +444,19 @@ void servePresentationEventStream(const std::string& path)
         Request request;
         std::string reason;
         assert(decodeRequest(bytes, request, reason));
-        assert(request.operation == Operation::HbbtvPresentationSubscribe);
+        assert(request.operation == operation);
         assert(request.payload.empty());
+
+        if (operation == Operation::StatusSubscribe) {
+            sendPresentationEventResponse(client, request.requestId, StatusChangedHint);
+            if (connection != 0) {
+                sendPresentationEventResponse(client, request.requestId, StatusChangedHint);
+                char byte = 0;
+                (void)recv(client, &byte, sizeof(byte), 0);
+            }
+            close(client);
+            continue;
+        }
 
         if (connection == 0) {
             sendPresentationEventResponse(client, request.requestId, "session-a\n1");
@@ -1058,6 +1070,28 @@ int main()
         {"session-b", 1}}));
     hbbtvEventTransport.stopHbbtvPresentationEvents();
     hbbtvEventServer.join();
+
+    const std::string statusPath = hbbtvEventPath + "-status";
+    std::thread statusServer([&] {
+        servePresentationEventStream(statusPath, Operation::StatusSubscribe);
+    });
+    waitForSocket(statusPath);
+    hbbtvEventConfig.socketPath = statusPath;
+    SuiteBridgeLocalControlTransport statusTransport(hbbtvEventConfig);
+    int statusHints = 0;
+    assert(statusTransport.startStatusEvents([&] {
+        std::lock_guard<std::mutex> lock(hbbtvEventMutex);
+        ++statusHints;
+        hbbtvEventChanged.notify_all();
+    }));
+    {
+        std::unique_lock<std::mutex> lock(hbbtvEventMutex);
+        assert(hbbtvEventChanged.wait_for(lock, std::chrono::seconds(3),
+            [&] { return statusHints >= 3; }));
+    }
+    statusTransport.stopStatusEvents();
+    statusServer.join();
+    assert(statusHints == 3);
 
     RecordingMetadataTimeoutTransport recordingMetadataTimeout;
     SuiteBridgePrioritizedRecordingMetadataTransport

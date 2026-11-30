@@ -444,6 +444,7 @@
         doc.addEventListener('scroll', scrollChanged, true);
       }
       active = { label: String(label || 'capture'), begin: begin, buffered: buffered, supported: supported, observers: observers, resources: resources, tasks: tasks, imageLoaded: imageLoaded, scrollChanged: scrollChanged, imageLoadTimes: imageLoadTimes,
+        recordingRefreshStarted: 0, recordingRefreshCompleted: 0, recordingRefreshSamples: [],
         finalPrefetch: function () {
           inspectPrefetch();
           return {...prefetch,
@@ -465,6 +466,36 @@
         }};
       queueViewport();
       return 'Capture started';
+    }
+    // Opt-in document-local timings; next frame is a paint opportunity,
+    // not proof of physical display or decoded artwork.
+    function beginRecordingRefresh() {
+      const session = active;
+      if (!session) return null;
+      const start = perf.now();
+      session.recordingRefreshStarted++;
+      return function (current) {
+        if (active !== session || !current() || doc.hidden) return;
+        const sample = {renderMs: perf.now() - start, frameMs: null};
+        session.recordingRefreshCompleted++;
+        if (session.recordingRefreshSamples.length >= 256) return;
+        session.recordingRefreshSamples.push(sample);
+        if (typeof win.requestAnimationFrame === 'function') win.requestAnimationFrame(function () {
+          if (active === session && current() && !doc.hidden) sample.frameMs = perf.now() - start;
+        });
+      };
+    }
+    function recordingRefreshSummary(session) {
+      function stats(key) {
+        const values = session.recordingRefreshSamples.map(sample => sample[key])
+          .filter(value => Number.isFinite(value) && value >= 0).sort((a, b) => a - b);
+        const n = values.length;
+        return {n, medianMs: n ? (values[Math.floor((n - 1) / 2)] + values[Math.floor(n / 2)]) / 2 : null,
+          p95Ms: n ? values[Math.ceil(n * 0.95) - 1] : null, maxMs: n ? values[n - 1] : null};
+      }
+      return {started: session.recordingRefreshStarted, completed: session.recordingRefreshCompleted,
+        sampled: session.recordingRefreshSamples.length, render: stats('renderMs'), nextFrame: stats('frameMs'),
+        basis: 'Matching SSE hint to changed folder DOM render / next animation-frame opportunity; first hint per batch, max 256 samples; unchanged, failed or superseded reads are not completed samples.'};
     }
     function stop() {
       if (!active) throw new Error('No active capture');
@@ -491,7 +522,7 @@
         elapsedMs: Math.round((perf.now() - session.begin) * 10) / 10,
         bufferedStartup: session.buffered,
         observerSupport: session.supported,
-        metrics: summarize(session.resources, current, session.getMutations(), session.tasks, win.location.href),
+        metrics: {...summarize(session.resources, current, session.getMutations(), session.tasks, win.location.href), recordingSseRefresh: recordingRefreshSummary(session)},
         completeImages: current.filter(function (image) { return image.complete && image.width > 0; }).length,
         lazyImages: current.filter(function (image) { return image.loading === 'lazy'; }).length,
         initialViewportArtwork: session.finalViewport(),
@@ -531,7 +562,7 @@
       return { status: response.status, type: response.type, headers: headers, note: 'One explicit same-origin GET; no URL, credentials or response body included.' };
     }
     function report() { return JSON.parse(JSON.stringify(captures)); }
-    return { start: start, stop: stop, report: report, inspectHeaders: inspectHeaders };
+    return { start: start, stop: stop, report: report, inspectHeaders: inspectHeaders, beginRecordingRefresh: beginRecordingRefresh };
   }
   if (typeof module === 'object' && module.exports) module.exports = { summarize: summarize, summarizeResources: summarizeResources, createProbe: createProbe, startupTiming: startupTiming };
   else root.VdrSuiteArtworkProbe = createProbe(root);

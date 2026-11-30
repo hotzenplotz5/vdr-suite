@@ -129,7 +129,7 @@ async function run(){
   assert.equal(camera.tagName,'img');
   assert.equal(camera.alt,'');
   assert.equal(camera.src,'data:image/webp;base64,'+
-    fs.readFileSync('modules/image/assets/gallery-camera.webp').toString('base64'),
+    fs.readFileSync('addons/image-gallery/assets/gallery-camera.webp').toString('base64'),
     'shortcut must render the exact approved camera artwork');
   const styles=doc.getElementById('image-gallery-style').textContent;
   assert(styles.includes('#detail:has(.module-tab.active[data-module="overview"]) > [data-home-zone="image-gallery"]{order:100;'),

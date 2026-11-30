@@ -5,6 +5,7 @@
 #include "SuiteBridgeObservationWorker.h"
 #include "SuiteBridgeSvdrpTransport.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -17,6 +18,9 @@ struct SuiteBridgeEmbeddedAgentConfig
     bool enabled = false;
     SuiteBridgeSvdrpTransportConfig transport;
     SuiteBridgeObservationConfig observation;
+    std::function<void()> onRecordingHintsChanged;
+    std::function<bool(std::function<void()>)> startStatusEvents;
+    std::function<void()> stopStatusEvents;
 };
 
 struct SuiteBridgeEmbeddedAgentHealth
@@ -54,6 +58,7 @@ private:
     SuiteBridgeEmbeddedAgentConfig config_;
     std::unique_ptr<ISuiteBridgeLocalTransport> transport_;
     std::unique_ptr<SuiteBridgeObservationWorker> worker_;
+    bool statusEventsStarted_ = false;
 };
 
 }

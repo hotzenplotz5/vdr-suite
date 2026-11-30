@@ -22,7 +22,7 @@
 #include "AddonAdministrationService.h"
 #include "AddonActivationHttpPayload.h"
 #include "LocalMediaImportSourceAdmin.h"
-#include "../../../modules/image/ImageGalleryApi.h"
+#include "../../../addons/image-gallery/include/ImageGalleryApi.h"
 #include <fstream>
 #include <filesystem>
 
@@ -7569,7 +7569,8 @@ bool DaemonRuntime::initialize()
             backendRuntimeContext->hbbtvLocalControlTransport
                 ->startHbbtvPresentationEvents(
                     [this](const std::string&, std::uint64_t) {
-                        hbbtvPresentationChangedHint_.store(true);
+                        recordingCompletionWakeup_.notifyPending(
+                            hbbtvPresentationChangedHint_);
                     });
         }
     }

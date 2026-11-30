@@ -957,10 +957,16 @@ async function checkPublicMutations() {
   // untrusted SSE state object or a repeated POST.
   mutationState = 'accepted';
   let card = open('inactive');
+  assert.strictEqual(mod.canRefreshLive(),true);
+  card.open = true;
+  assert.strictEqual(mod.canRefreshLive(),false,'open editor/card retains its DOM');
+  card.open = false;
+  assert.strictEqual(mod.canRefreshLive(),true);
   let activate = button(card,'Aktivieren');
   await activate.listeners.click();
   assert.strictEqual(writes.length, 5);
   assert.strictEqual(activate.disabled, true);
+  assert.strictEqual(mod.canRefreshLive(),false,'accepted operation must not be detached by background refresh');
   const stream = streams[0];
   assert(stream);
   const mutationFeedback = find(card,node => node.className.startsWith('searchtimer-feedback'));
@@ -1001,6 +1007,7 @@ async function checkPublicMutations() {
   await remove.listeners.click();
   assert.strictEqual(writes.length, 6);
   assert.strictEqual(remove.disabled, true);
+  assert.strictEqual(mod.canRefreshLive(),false,'ambiguous operation retains its feedback');
   await remove.listeners.click();
   assert.strictEqual(writes.length, 6, 'ambiguous transport must never write twice');
   loseResponse = false;
@@ -1188,7 +1195,57 @@ async function checkNamedSelectors() {
   assert.strictEqual(copiedPayload.startTime,2045);
   assert(copied.elements.channelId.children.some(o=>o.textContent==='1 · Das Erste HD'));
 }
-checkEditorFullWrites().then(checkPublicMutations).then(checkNamedSelectors).then(function() {
+
+async function checkSearchTimerLiveReadOwner() {
+  const appSource=fs.readFileSync(path.resolve(__dirname,'..','app.js'),'utf8');
+  const start=appSource.indexOf('let searchTimerLoadSequence = 0;');
+  const end=appSource.indexOf('function renderRecordingsThroughModule(data)',start);
+  assert(start>=0 && end>start);
+  let backend='default', visible=false, canRefresh=true, loading=0;
+  const reads=[], renders=[];
+  const list={querySelector(){return null;}};
+  const mount={querySelector(){return visible ? list : null;}};
+  const ctx=vm.createContext({Promise,JSON,window:{},document:{hidden:false},
+    browserSessionFrontendActive:true,selectedModule:'searchtimers',
+    selectedEpgBackendId:()=>backend,
+    frontendPlatformModule:()=>({canRefreshLive:()=>canRefresh}),
+    frontendPlatformMountTarget:()=>mount,detailDataElement:mount,
+    frontendPlatformClientApi:()=>({fetchPublicSearchTimers(options) {
+      assert.strictEqual(options.backend,backend);
+      return new Promise(resolve=>reads.push(resolve));
+    }}),
+    listFromResponse:(data,key)=>data[key]||data.items,
+    renderModuleLoading(){loading++;visible=false;},
+    renderModuleError(title,error){throw error;},
+    renderSearchTimersThroughModule(data){visible=true;renders.push(data);}
+  });
+  vm.runInContext('let currentSearchTimers=null;'+appSource.slice(start,end),ctx);
+  const run=code=>vm.runInContext(code,ctx);
+  const flush=async()=>{for(let i=0;i<16;i++) await Promise.resolve();};
+  run('loadSearchTimers()'); await flush();
+  reads[0]({items:[{id:'a'}]}); await flush();
+  assert.strictEqual(renders.length,1);
+  canRefresh=false;
+  run('refreshSearchTimersFromLive()'); await flush();
+  assert.strictEqual(reads.length,1,'editor/operation retains pending hint');
+  canRefresh=true; run('resumeSearchTimerLive()'); await flush();
+  assert.strictEqual(reads.length,2);
+  run('refreshSearchTimersFromLive()'); run('refreshSearchTimersFromLive()'); await flush();
+  assert.strictEqual(reads.length,2);
+  reads[1]({items:[{id:'a'}]}); await flush();
+  assert.strictEqual(renders.length,1); assert.strictEqual(reads.length,3);
+  canRefresh=false; reads[2]({items:[{id:'b'}]}); await flush();
+  assert.strictEqual(renders.length,1); assert.strictEqual(reads.length,3);
+  canRefresh=true; run('resumeSearchTimerLive()'); await flush();
+  reads[3]({items:[{id:'b'}]}); await flush();
+  assert.strictEqual(renders.length,2); assert.strictEqual(loading,1);
+  run('refreshSearchTimersFromLive()'); await flush();
+  backend='other'; run('loadSearchTimers()'); await flush();
+  reads[4]({items:[{id:'stale'}]}); await flush(); assert.strictEqual(renders.length,2);
+  reads[5]({items:[{id:'new'}]}); await flush(); assert.strictEqual(renders.length,3);
+}
+
+checkEditorFullWrites().then(checkPublicMutations).then(checkNamedSelectors).then(checkSearchTimerLiveReadOwner).then(function() {
   console.log('test_searchtimer_workflows_runtime passed');
 }).catch(function(error) {
   console.error(error);

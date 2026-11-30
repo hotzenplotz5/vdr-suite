@@ -4,9 +4,9 @@
   function create(options) {
     const state = options.getState;
     let timer = null;
-    let busy = false;
+    let busy = null;
     let source = null;
-    let pending = false;
+    let pending = false, measurement = null;
     let lastSequence = 0;
     let connectionSequence = 0;
 
@@ -16,13 +16,26 @@
       }
     }
 
+    function invalidatePresentation(resync) {
+      pending = true;
+      if (state().selectedRecording) {
+        if (resync) notifyRecordingMarksChanged();
+        if (typeof options.onRecordingPresentationChanged === 'function') options.onRecordingPresentationChanged();
+      }
+      schedule();
+    }
+
     function subscribe() {
       const client = options.shared.clientApi();
       if (source || !client || typeof client.createClientLiveUpdateSource !== 'function') return;
       source = client.createClientLiveUpdateSource();
       if (!source) return;
       const currentSource = source;
-      source.onopen = function () { connectionSequence = 0; };
+      source.onopen = function () {
+        if (source !== currentSource || !state().active) return;
+        connectionSequence = 0;
+        // The shared stream replays its cursor or emits resync; open alone is not a change.
+      };
       source.addEventListener('update', function (event) {
         if (source !== currentSource || !state().active) return;
         let data;
@@ -38,20 +51,18 @@
           notifyRecordingMarksChanged();
         }
         if (!data.changedDomains.includes('recordings')) return;
-        pending = true;
-        if (state().selectedRecording &&
-            typeof options.onRecordingPresentationChanged === 'function')
-          options.onRecordingPresentationChanged();
-        if (!busy) schedule(0);
+        const probe = global.VdrSuiteArtworkProbe;
+        if (!measurement && !state().selectedRecording && probe?.beginRecordingRefresh) measurement = probe.beginRecordingRefresh();
+        invalidatePresentation(false);
       });
-      source.addEventListener('resync', function () { if (source !== currentSource || !state().active) return; lastSequence = connectionSequence = 0; pending = true; if (state().selectedRecording) notifyRecordingMarksChanged(); if (!busy) schedule(0); });
+      source.addEventListener('resync', function () {
+        if (source !== currentSource || !state().active) return;
+        lastSequence = connectionSequence = 0; invalidatePresentation(true);
+      });
       source.onerror = function () {
-        if (source !== currentSource) return;
+        if (source !== currentSource || !state().active) return;
         if (connectionSequence > 0 && connectionSequence < lastSequence) {
-          lastSequence = connectionSequence;
-          pending = true;
-          if (state().selectedRecording) notifyRecordingMarksChanged();
-          if (!busy) schedule(0);
+          lastSequence = connectionSequence; invalidatePresentation(true);
         }
       };
     }
@@ -62,7 +73,7 @@
     function signature(data) {
       return JSON.stringify([
         data.path, data.folderId, data.breadcrumbs, data.folderCount, data.cardCount,
-        data.totalCount, data.recordingCount,
+        data.totalCount, data.recordingCount, data.cacheState, data.cacheReady,
         data.folders, data.recordings
       ]);
     }
@@ -129,8 +140,10 @@
       if (!resolver || typeof resolver.resolveLeaves !== 'function') {
         return Promise.resolve();
       }
-      return resolver.resolveLeaves(data, requestFolder).then(function (result) {
-        if (typeof guard === 'function' && !guard()) return;
+      const backendId = state().backendId;
+      const current = () => state().backendId === backendId && (!guard || guard());
+      return resolver.resolveLeaves(data, (path, offset) => requestFolder(path, offset, undefined, backendId), current).then(function (result) {
+        if (!current()) return;
         const value = state();
         value.promotedRecordings = result && Array.isArray(result.recordings)
           ? options.normalizeRecordings(result.recordings) : [];
@@ -155,6 +168,7 @@
       lastSequence = 0;
       connectionSequence = 0;
       pending = false;
+      busy = measurement = null;
     }
 
     function schedule(delay) {
@@ -195,7 +209,8 @@
           !value.loading && !value.loadingMore && !value.selectedRecording &&
           !(global.document && global.document.hidden);
       };
-      busy = true;
+      const request = {}, measure = measurement;
+      measurement = null; busy = request;
       pending = false;
       let applied = false;
       requestFolder(target, 0, limit, backendId)
@@ -210,7 +225,7 @@
           applyFolderData(data, false);
           applied = true;
           return resolveLeaves(data, current).then(function () {
-            if (current()) options.render();
+            if (current()) { options.render(); if (measure) measure(current); }
           });
         })
         .catch(function (error) {
@@ -224,7 +239,9 @@
           }
         })
         .finally(function () {
-          busy = false;
+          if (busy !== request) return;
+          if (!current()) { pending = true; if (applied) state().serverSignature = ''; }
+          busy = null;
           if (state().active) schedule();
         });
     }

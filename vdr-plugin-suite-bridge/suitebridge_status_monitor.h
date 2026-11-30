@@ -18,6 +18,8 @@ public:
   void Deactivate() noexcept;
   bool IsActive() const noexcept;
   void ObserveRecordingListState() noexcept;
+  bool TakeStatusHint() noexcept { return statusHint_.exchange(false, std::memory_order_acq_rel); }
+  void RetainStatusHint() noexcept { statusHint_.store(true, std::memory_order_release); }
 
   unsigned long long EventCount(
       SuiteBridgeStatusEventKind kind) const noexcept;
@@ -73,6 +75,7 @@ private:
   void LogSnapshot(const SuiteBridgeStatusSnapshot &snapshot) const noexcept;
 
   std::atomic<bool> active_;
+  std::atomic<bool> statusHint_{false};
   SuiteBridgeStatusEvents events_;
   SuiteBridgeOsdState osdState_;
   cStateKey recordingsStateKey_;

@@ -5,6 +5,7 @@
 #include "VdrRecording.h"
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -75,6 +76,8 @@ public:
 
     bool usesPublicBrowserTransport(const std::string& sessionId) const;
     std::size_t reapInactiveSessions(int idleTimeoutSeconds) const;
+    void setIndexCompletionWakeup(std::function<void()> wakeup);
+    std::vector<std::string> takeCompletedIndexBackends() const;
 
 private:
     ApiResponse createSessionInternal(

@@ -1,8 +1,8 @@
 DAEMON_SRC := \
-        modules/image/ImageGalleryCatalog.cpp \
-        modules/image/ImageGallerySourceSettings.cpp \
-        modules/image/LocalImageGalleryProvider.cpp \
-        modules/image/ImageGalleryApi.cpp \
+        addons/image-gallery/src/ImageGalleryCatalog.cpp \
+        addons/image-gallery/src/ImageGallerySourceSettings.cpp \
+        addons/image-gallery/src/LocalImageGalleryProvider.cpp \
+        addons/image-gallery/src/ImageGalleryApi.cpp \
         core/daemon/src/RuntimeConfig.cpp \
         core/operations/src/MutationOperation.cpp \
         core/operations/src/MutationOperationIdentity.cpp \

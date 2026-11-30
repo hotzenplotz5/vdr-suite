@@ -15,7 +15,9 @@ enum class VdrChangeType {
     HbbtvPresentationChanged,
     ContinueWatchingChanged,
     MediaImportSourcesChanged,
-    EpgMetadataChanged
+    EpgMetadataChanged,
+    RecordingIndexChanged,
+    MediaImportPreviewChanged
 };
 
 class VdrChangeEvent {

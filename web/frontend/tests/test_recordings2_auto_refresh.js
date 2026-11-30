@@ -16,7 +16,7 @@ async function flush() {
   for (let i = 0; i < 24; i += 1) await Promise.resolve();
 }
 
-function makeHarness(publicMode = false) {
+function makeHarness(publicMode = false, pushAvailable = true) {
   let now = 0;
   let nextTimer = 1;
   let backend = 'default';
@@ -52,6 +52,7 @@ function makeHarness(publicMode = false) {
       requests.push({options, pending});
       return pending.promise;
     }, createClientLiveUpdateSource() {
+      if (!pushAvailable) return null;
       const source = {closed: false, handlers: {},
         addEventListener(name, fn) { this.handlers[name] = fn; },
         close() { this.closed = true; },
@@ -89,8 +90,13 @@ function makeHarness(publicMode = false) {
       destroy() { renders.push('destroy'); }
     };
   }};
+  const measured = [], leafReads = [];
   const window = {
     document,
+    VdrSuiteArtworkProbe: {beginRecordingRefresh() {
+      const start = now;
+      return current => { if (current()) measured.push(now - start); };
+    }},
     setTimeout(callback, delay) {
       const id = nextTimer++;
       timers.set(id, {at: now + (delay || 0), callback});
@@ -99,7 +105,8 @@ function makeHarness(publicMode = false) {
     clearTimeout(id) { timers.delete(id); },
     VdrSuiteRecordings2Shared: shared,
     VdrSuiteRecordings2FolderArtwork: {
-      resolveLeaves(data) {
+      resolveLeaves(data, loader, current) {
+        leafReads.push({loader, current});
         if (failLeaves) { failLeaves = false; return Promise.reject(new Error('leaf unavailable')); }
         return Promise.resolve({folders: data.folders, recordings: []});
       }
@@ -157,7 +164,7 @@ function makeHarness(publicMode = false) {
     requests[index].pending.resolve(data);
     await flush();
   }
-  return {sources, api, owner: () => owner, requests, renders, timers, document, listeners,
+  return {measured, leafReads, sources, api, owner: () => owner, requests, renders, timers, document, listeners,
     marksNotifications, metadataRefreshes, detailRoot, advance, page, respond, failNextLeaves() { failLeaves = true; },
     setBackend(value) { backend = value; }};
 }
@@ -224,7 +231,97 @@ async function testLiveUpdates() {
   assert(source.closed, 'deactivation releases subscription');
 }
 
+async function testHintDuringInitialRead() {
+  const h = makeHarness();
+  h.api.activate();
+  const source = h.sources[0];
+  assert(source && !source.closed, 'SSE must subscribe before the initial folder read completes');
+  assert.strictEqual(h.requests.length, 1);
+  source.onopen();
+  source.emit(1, 'default', ['recordings']);
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 1, 'no competing read while initial read is pending');
+  await h.respond(0, h.page('', [{id: 'old'}]));
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 2, 'hint during initial read triggers immediate canonical readback');
+  await h.respond(1, h.page('', [{id: 'new'}]));
+  assert.strictEqual(h.owner().getState().serverRecordings[0].id, 'new');
+  h.api.deactivate();
+  assert(source.closed);
+}
+
+async function testLeafScopeAfterBackendSwitch() {
+  const h = makeHarness();
+  h.api.activate();
+  await h.respond(0, h.page('', [{id: 'old'}]));
+  const old = h.leafReads[0];
+  assert(old.current());
+  h.setBackend('other');
+  h.api.activate();
+  assert(!old.current(), 'old resolver must stop after backend switch');
+  await h.respond(1, h.page('', [{id: 'new'}]));
+  assert(h.leafReads[1].current());
+  h.api.deactivate();
+  assert(!h.leafReads[1].current());
+}
+
+async function testReconnectAndRecovery() {
+  const h = makeHarness();
+  h.api.activate();
+  await h.respond(0, h.page('', [{id: 'old'}]));
+  const source = h.sources[0];
+  source.onopen();
+  source.onerror();
+  await h.advance(90000);
+  assert.strictEqual(h.requests.length, 1, 'disconnected stream reconnects itself');
+  source.onopen();
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 1, 'cursor-preserving reconnect alone needs no readback');
+  source.emit(1, 'default', ['recordings']);
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 2, 'replayed change triggers canonical readback');
+  await h.respond(1, h.page('', [{id: 'new'}]));
+  assert.strictEqual(h.owner().getState().serverRecordings[0].id, 'new');
+  source.onerror();
+  source.onopen();
+  source.handlers.resync({});
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 3, 'cursor gap triggers one canonical readback');
+  await h.respond(2, h.page('', [{id: 'resynced'}]));
+  assert.strictEqual(h.owner().getState().serverRecordings[0].id, 'resynced');
+  await h.advance(90000);
+  assert.strictEqual(h.requests.length, 3);
+  h.api.deactivate();
+
+  const noPush = makeHarness(false, false);
+  noPush.api.activate();
+  await noPush.respond(0, noPush.page('', []));
+  await noPush.advance(30000);
+  assert.strictEqual(noPush.requests.length, 1, 'unavailable push must not create periodic requests');
+  noPush.api.deactivate();
+}
+
+async function testHintWhileLoadingMore() {
+  const h = makeHarness();
+  h.api.activate();
+  await h.respond(0, h.page('', [{id:'1'}, {id:'2'}], [], 3));
+  h.sources[0].emit(1, 'default', ['recordings']);
+  await h.advance(0);
+  h.owner().loadMore();
+  await h.respond(2, h.page('', [{id:'3'}], [], 3));
+  await h.respond(1, h.page('', [{id:'old'}], [], 3));
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 4, 'superseded SSE read is retained after pagination');
+  await h.respond(3, h.page('', [{id:'new'}, {id:'2'}, {id:'3'}], [], 3));
+  assert.strictEqual(h.owner().getState().serverRecordings[0].id, 'new');
+  h.api.deactivate();
+}
+
 async function run() {
+  await testReconnectAndRecovery();
+  await testHintWhileLoadingMore();
+  await testLeafScopeAfterBackendSwitch();
+  await testHintDuringInitialRead();
   await testLiveUpdates();
   const h = makeHarness();
   const {api, requests, renders} = h;
@@ -242,6 +339,7 @@ async function run() {
   await h.respond(0, root);
   assert.strictEqual(h.timers.size, 0);
   const initialRenders = renders.length;
+  h.sources[0].onopen();
   let sequence = 0;
   async function hint() {
     h.sources.at(-1).emit(++sequence, h.owner().getState().backendId, ['recordings']);
@@ -257,11 +355,13 @@ async function run() {
   assert.strictEqual(requests.length, 2);
   await h.respond(1, root);
   assert.strictEqual(renders.length, initialRenders);
+  assert.strictEqual(h.measured.length, 0, 'unchanged reads are not rendered samples');
 
   // A committed native cut SSE hint appears without manual refresh.
   await hint();
   await h.respond(2, updated);
   assert.strictEqual(h.owner().getState().data.folders[0].path, '%Brisant');
+  assert.strictEqual(h.measured.length, 1, 'changed SSE read completes one sample');
   assert.strictEqual(renders.at(-1), 'folder');
   assert.strictEqual(h.timers.size, 0);
 

@@ -125,6 +125,7 @@
     const current = function () {
       return state.active && sequence === state.requestSequence;
     };
+    scheduleFolderRefresh(); // Retain SSE hints during the initial read and leaf resolution.
     render();
     requestFolder(folderTarget(), 0)
       .then(function (data) {

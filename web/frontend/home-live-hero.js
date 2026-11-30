@@ -36,6 +36,11 @@
     actionError: '',
     requestSequence: 0,
     channelLoadInFlight: null,
+    livePending: 0,
+    livePendingBackend: '',
+    liveRefreshScheduled: false,
+    liveRefreshInFlight: null,
+    liveLoadMorePending: false,
     syncScheduled: false,
     pendingSyncForce: false,
     pendingSyncOptions: null,
@@ -1514,14 +1519,29 @@
       else if (!reset || config.retainVisible !== true) render();
 
       return null;
-    });
+    }).finally(scheduleLiveRefresh);
   }
 
   function loadPrograms(sequence, options) {
-    return loadProgrammePage(sequence, 0, true, options);
+    const config = options || {};
+    if (!config.revalidateLoadedPages) return loadProgrammePage(sequence, 0, true, options);
+    const count = Math.min(state.channels.length,
+      Math.max(PROGRAMME_RAIL_LIMIT, state.programmeLoadedChannelCount));
+    function read(offset) {
+      if (!state.active || sequence !== state.requestSequence) return Promise.resolve(null);
+      return loadProgrammePage(sequence, offset, true, config).then(data => {
+        const next = offset + PROGRAMME_RAIL_LIMIT;
+        return data && next < count ? read(next) : data;
+      });
+    }
+    return read(0);
   }
 
   function loadNextProgrammePage() {
+    if (state.liveRefreshInFlight) {
+      state.liveLoadMorePending = true;
+      return Promise.resolve(false);
+    }
     if (!state.active || state.loadingChannels || state.loadingPrograms || state.programmeLoadingMore ||
         state.programmeLoadedChannelCount >= state.channels.length) {
       return Promise.resolve(false);
@@ -1561,6 +1581,8 @@
     const client = clientApi();
     const nextBackend = selectedBackendId();
     const backendChanged = state.backendId !== nextBackend;
+    if (!backendChanged && state.loadingChannels && state.channelLoadInFlight)
+      return state.channelLoadInFlight.promise;
     state.backendId = nextBackend;
     state.dataError = '';
     state.programError = '';
@@ -1583,7 +1605,8 @@
       }
       return loadPrograms(++state.requestSequence, {
         retainVisible: retainVisible,
-        renderUnchanged: !revalidatePrograms
+        renderUnchanged: !revalidatePrograms,
+        revalidateLoadedPages: config.revalidateLoadedPages === true
       });
     }
     if (!client || typeof client.fetchClientChannels !== 'function') {
@@ -1613,8 +1636,11 @@
       if (!state.active || sequence !== state.requestSequence) return null;
       applyChannels(data);
       state.loadingChannels = false;
+      if (config.revalidateLoadedPages) state.programmeLoadedChannelCount =
+        Math.min(state.programmeLoadedChannelCount, state.channels.length);
       return loadPrograms(sequence, {
-        retainVisible: retainVisible
+        retainVisible: retainVisible,
+        revalidateLoadedPages: config.revalidateLoadedPages === true
       });
     }).catch(error => {
       if (!state.active || sequence !== state.requestSequence) return null;
@@ -1631,9 +1657,11 @@
     });
     entry.promise = request.then(function (value) {
       if (state.channelLoadInFlight === entry) state.channelLoadInFlight = null;
+      scheduleLiveRefresh();
       return value;
     }, function (error) {
       if (state.channelLoadInFlight === entry) state.channelLoadInFlight = null;
+      scheduleLiveRefresh();
       throw error;
     });
     state.channelLoadInFlight = entry;
@@ -1646,6 +1674,10 @@
       state.active = false;
       state.requestSequence += 1;
       state.channelLoadInFlight = null;
+      state.loadingChannels = state.loadingPrograms = state.programmeLoadingMore = false;
+      state.liveRefreshInFlight = null;
+      state.livePending = 0;
+      state.liveLoadMorePending = false;
       const root = heroRoot();
       if (root && root.classList) root.classList.remove('media-home-live-hero-active');
       return Promise.resolve(null);
@@ -1667,6 +1699,44 @@
     }
     render();
     return Promise.resolve(null);
+  }
+
+  function invalidateLive(domains) {
+    if (!homeIsActive() || (!domains.has('channels') && !domains.has('events'))) return;
+    const backend = selectedBackendId();
+    if (state.livePendingBackend !== backend) state.livePending = 0;
+    state.livePendingBackend = backend;
+    state.livePending = Math.max(state.livePending, domains.has('channels') ? 2 : 1);
+    scheduleLiveRefresh();
+  }
+
+  function scheduleLiveRefresh() {
+    if (!state.livePending || state.liveRefreshScheduled || state.liveRefreshInFlight ||
+        state.channelLoadInFlight || state.loadingPrograms || state.programmeLoadingMore ||
+        !homeIsActive() || (doc && doc.hidden)) return;
+    state.liveRefreshScheduled = true;
+    Promise.resolve().then(() => {
+      state.liveRefreshScheduled = false;
+      if (!homeIsActive() || (doc && doc.hidden) || state.liveRefreshInFlight ||
+          state.channelLoadInFlight || state.loadingPrograms || state.programmeLoadingMore) return;
+      const backend = selectedBackendId();
+      const pending = state.livePending;
+      state.livePending = 0;
+      if (!pending || state.livePendingBackend !== backend) return;
+      const request = {};
+      state.liveRefreshInFlight = request;
+      Promise.resolve(sync(pending === 2, {
+        retainVisible:true, revalidatePrograms:true, revalidateLoadedPages:true
+      })).finally(() => {
+        if (state.liveRefreshInFlight !== request) return;
+        state.liveRefreshInFlight = null;
+        if (homeIsActive() && selectedBackendId() === backend && state.liveLoadMorePending) {
+          state.liveLoadMorePending = false;
+          void loadNextProgrammePage();
+        }
+        scheduleLiveRefresh();
+      });
+    });
   }
 
   function scheduleSync(force, options) {
@@ -1786,6 +1856,7 @@
     bindProgrammeRailNearEnd();
     installObserver();
     if (typeof doc.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', scheduleLiveRefresh);
       doc.addEventListener(HOME_RESUME_EVENT, function () {
         scheduleSync(false, {
           retainVisible: true,
@@ -1820,6 +1891,7 @@
   }
 
   const api = Object.freeze({
+    invalidateLive,
     refresh: () => sync(true, {retainVisible: true}),
     refreshPrograms: () => sync(false, {
       retainVisible: true,

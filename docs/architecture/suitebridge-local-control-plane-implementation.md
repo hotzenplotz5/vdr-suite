@@ -263,3 +263,14 @@ fencing while moving only its local transport boundary. ETYPES completed its
 read-only provider-lane migration without changing its VDR lock or real-event
 lifetime contract. No provider or native-mutation re-entrancy assumption is
 introduced here.
+
+## Native status hint subscription (operation 25)
+
+`StatusSubscribe` is additive protocol-v1, zero request payload, Interactive
+Control/Read class. A successful registration and each coalesced change returns
+900 / `status-changed-v1` on the subscription request ID. The notification does
+not carry state, counter deltas or VDR object identities. The existing socket
+peer validation and nonblocking event dispatcher are reused; HbbTV frame
+subscriptions remain separate. Reconnect acknowledgement triggers complete
+SNAP readback. Only a healthy observation may advance its next read; failure
+backoff, epoch/overflow checks and periodic health/legacy compatibility remain.

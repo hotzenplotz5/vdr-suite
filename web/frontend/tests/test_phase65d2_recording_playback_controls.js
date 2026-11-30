@@ -146,6 +146,7 @@ function createRuntime(options) {
   const requests = [];
   const videos = [];
   const fallbackStarts = [];
+  const indexSources = [];
   let sessionSequence = 0;
   let playbackStatusCalls = 0;
 
@@ -237,6 +238,21 @@ function createRuntime(options) {
       }
     }),
     VdrSuiteClientApi: {
+      createClientLiveUpdateSource() {
+        const listeners = {};
+        const source = {
+          closed: false,
+          addEventListener(type, fn) { listeners[type] = fn; },
+          emit(type, payload) {
+            if (this.closed) return;
+            if (type === 'open' && this.onopen) this.onopen();
+            else if (listeners[type]) listeners[type]({data: JSON.stringify(payload || {})});
+          },
+          close() { this.closed = true; }
+        };
+        indexSources.push(source);
+        return source;
+      },
       requestJson(path, requestOptions) {
         const body = JSON.parse(requestOptions.body);
         requests.push({path, options: requestOptions, body});
@@ -309,7 +325,7 @@ function createRuntime(options) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'recordings2-shared.js'), 'utf8'), context);
   vm.runInContext(source, context, {filename: 'session-frontend-sync.js'});
 
-  return {window, requests, videos, fallbackStarts};
+  return {window, requests, videos, fallbackStarts, indexSources};
 }
 
 (async function () {
@@ -532,7 +548,7 @@ function createRuntime(options) {
   );
   unavailableIndexPlayback.destroy();
 
-  const preparing = createRuntime({indexPreparing: true, immediateTimers: true});
+  const preparing = createRuntime({indexPreparing: true, immediateTimers: true, indexReadyAfterStatusCalls: 2});
   const preparingPlayback = preparing.window.VdrSuiteRecordings2Playback.createPanel(
     {id: 'rec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'},
     'living-room'
@@ -541,9 +557,21 @@ function createRuntime(options) {
   await flush();
   await flush();
   const createRequests = preparing.requests.filter(entry => !entry.body.operation);
-  const statusRequests = preparing.requests.filter(entry => entry.body.operation === 'playback-status');
+  const indexRequests = () => preparing.requests.filter(entry => entry.body.operation === 'playback-status');
   assert.strictEqual(createRequests.length, 1, 'lazy index activation must not create a second MediaSession');
-  assert.strictEqual(statusRequests.length, 1, 'lazy index activation must poll the owned MediaSession');
+  assert.strictEqual(indexRequests().length, 1, 'pending index gets only its initial readback');
+  assert.strictEqual(preparing.indexSources.length, 1);
+  const indexSource = preparing.indexSources[0];
+  indexSource.emit('update', {backendId: 'other', changedDomains: ['recordingIndex']});
+  indexSource.emit('update', {backendId: 'living-room', changedDomains: ['recordings']});
+  await flush(); await flush();
+  assert.strictEqual(indexRequests().length, 1, 'unrelated events and idle time must not read index status');
+  indexSource.emit('update', {backendId: 'living-room', changedDomains: ['recordingIndex']});
+  indexSource.emit('update', {backendId: 'living-room', changedDomains: ['recordingIndex']});
+  await flush(); await flush();
+  const statusRequests = indexRequests();
+  assert.strictEqual(statusRequests.length, 2, 'completion burst gets one owned readback');
+  assert.strictEqual(indexSource.closed, true, 'terminal capability releases the subscription');
   assert.strictEqual(statusRequests[0].path, '/api/v1/browser/recording-playback-sessions/control');
   assert.strictEqual(statusRequests[0].body.sessionId, preparingId);
   assert.strictEqual(preparingPlayback.sessionId(), preparingId, 'index activation must preserve MediaSession identity');
@@ -559,6 +587,43 @@ function createRuntime(options) {
   assert.strictEqual(preparingSeek.body.sessionId, preparingId);
   assert.strictEqual(preparingSeek.body.positionSeconds, 60);
   preparingPlayback.destroy();
+
+  // A reconnect/resync recovers a missed completion for the implicit default
+  // backend using the same normalized backend identity as the HTTP API.
+  const recovery = createRuntime({indexPreparing: true, immediateTimers: true, indexReadyAfterStatusCalls: 3});
+  const recoveryPlayback = recovery.window.VdrSuiteRecordings2Playback.createPanel(
+    {id: 'recording-default-index'}
+  );
+  await recoveryPlayback.start();
+  await flush(); await flush();
+  const recoveryReads = () => recovery.requests.filter(entry => entry.body.operation === 'playback-status');
+  const recoverySource = recovery.indexSources[0];
+  assert.strictEqual(recoveryReads().length, 1);
+  assert.strictEqual(recoveryReads()[0].body.backendId, 'default');
+  recoverySource.emit('update', {backendId: 'default', changedDomains: ['recordingIndex']});
+  await flush(); await flush();
+  assert.strictEqual(recoveryReads().length, 2, 'default backend completion hint reaches the owner');
+  recoverySource.emit('resync');
+  recoverySource.emit('open');
+  await flush(); await flush();
+  assert.strictEqual(recoveryReads().length, 3, 'reconnect/resync burst has one authoritative read');
+  assert.strictEqual(recoveryPlayback.duration(), 5530);
+  assert.strictEqual(recoverySource.closed, true);
+  recoveryPlayback.destroy();
+
+  const cancelledIndex = createRuntime({indexPreparing: true, immediateTimers: true, indexReadyAfterStatusCalls: 2});
+  const cancelledPlayback = cancelledIndex.window.VdrSuiteRecordings2Playback.createPanel(
+    {id: 'recording-index-stop'}, 'living-room'
+  );
+  await cancelledPlayback.start();
+  await flush(); await flush();
+  const cancelledSource = cancelledIndex.indexSources[0];
+  await cancelledPlayback.stop();
+  assert.strictEqual(cancelledSource.closed, true, 'Stop releases pending index event subscription');
+  cancelledSource.emit('update', {backendId: 'living-room', changedDomains: ['recordingIndex']});
+  await flush();
+  assert.strictEqual(cancelledIndex.requests.filter(entry => entry.body.operation === 'playback-status').length, 1);
+  cancelledPlayback.destroy();
 
   const startupFailure = createRuntime();
   const startupPlayback = startupFailure.window.VdrSuiteRecordings2Playback.createPanel(

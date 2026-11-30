@@ -115,6 +115,12 @@ class IBackendAgentControlPlaneTransport
 public:
     virtual ~IBackendAgentControlPlaneTransport() = default;
 
+    // Optional outbound notification transport. Only the calling runtime
+    // owns command polling, receipts, results and native execution.
+    virtual bool supportsCommandHints() const { return false; }
+    virtual int readCommandHints(const BackendAgentCommandClientContext&,
+        const std::function<void()>&, const std::function<bool()>&) { return 404; }
+
     virtual BackendAgentTransportResponse postEnrollment(
         const std::string& enrollmentId,
         const std::string& enrollmentToken,
@@ -147,6 +153,11 @@ public:
         const std::string& path,
         const std::string& body) override;
 
+    bool supportsCommandHints() const override { return true; }
+    int readCommandHints(const BackendAgentCommandClientContext& context,
+        const std::function<void()>& onHint,
+        const std::function<bool()>& cancelled) override;
+
     static bool validProtectedControlPlaneUrl(const std::string& url);
 
 private:
@@ -155,7 +166,9 @@ private:
         const std::string& body,
         const std::string& enrollmentAuthorization,
         const std::string& basicLogin,
-        const std::string& basicSecret);
+        const std::string& basicSecret,
+        const std::function<void()>* onHint = nullptr,
+        const std::function<bool()>* cancelled = nullptr);
 
     BackendAgentClientConfig config_;
 };
@@ -176,7 +189,7 @@ public:
 
     bool synchronize(std::string& reasonCode);
     bool rotateCredential(std::string& reasonCode);
-    bool heartbeat(std::string& reasonCode);
+    bool heartbeat(std::string& reasonCode, bool* assignmentRead = nullptr);
     // Renewal while a single durable Media Import command is executing.
     // Does not poll, reconcile, or execute another command.
     bool renewLeaseDuringMediaImport(std::string& reasonCode);
@@ -230,7 +243,7 @@ private:
     // Fresh command configuration for heartbeat and fast poll; live config
     // remains owned by this runtime, not a persistent command cache.
     BackendAgentCommandClientConfig commandClientConfig() const;
-    bool pollCommands(std::string& reasonCode);
+    bool pollCommands(std::string& reasonCode, bool* assignmentRead = nullptr);
     bool persist(std::string& reasonCode);
     void log(const std::string& message) const;
 

@@ -940,6 +940,21 @@
   // One authoritative versioned write per explicit user action. A
   // transport failure after submission must not silently write again.
   const mutationObservers = new Set();
+  const liveOperations = new Set();
+
+  function notifyLiveRefreshAvailable() {
+    if (typeof searchTimerBrowserContext.onLiveRefreshAvailable === 'function')
+      searchTimerBrowserContext.onLiveRefreshAvailable();
+  }
+
+  // A background list read must not detach an editor or an unresolved
+  // operation observer. Explicit navigation/reload retains its existing behavior.
+  function canRefreshLive() {
+    const mount = searchTimerBrowserContext.detailDataElement;
+    const list = mount && mount.children[0];
+    return !liveOperations.size && (!list || !Array.from(list.children).some(child =>
+      child.tagName === 'DETAILS' && child.open));
+  }
 
   function createMutationController(timer, controls, feedback, inspect) {
     const api = clientApi();
@@ -959,7 +974,7 @@
     function closeEvents() {
       if (events) { events.close(); events = null; }
     }
-    function detach() { attached = false; closeEvents(); mutationObservers.delete(detach); }
+    function detach() { attached = false; closeEvents(); mutationObservers.delete(detach); liveOperations.delete(detach); }
     mutationObservers.add(detach);
     function show(record) {
       if (!record || record.operationId !== operationId ||
@@ -1042,6 +1057,7 @@
       const key = newStagedIdempotencyKey();
       if (!key) { setFeedback(feedback, 'Vorgangs-ID konnte nicht erzeugt werden.', true); return; }
       busy = true;
+      liveOperations.add(detach);
       currentAction = action;
       lock(true);
       setFeedback(feedback, 'Aktuelle Suchtimer-Version wird geladen …', false);
@@ -1084,7 +1100,11 @@
         }
       } finally {
         busy = false;
-        if (attached && !submitted) lock(false);
+        if (attached && !submitted) {
+          lock(false);
+          liveOperations.delete(detach);
+          notifyLiveRefreshAvailable();
+        }
       }
     }
     return {execute, lock, addControl(control) { controls.push(control); originalDisabled.push(control.disabled); }};
@@ -1436,6 +1456,7 @@
       attached = false;
       if (operationEvents) { operationEvents.close(); operationEvents = null; }
       mutationObservers.delete(detachCreate);
+      liveOperations.delete(detachCreate);
     }
     mutationObservers.add(detachCreate);
     function showOperation(record, expectedBackend) {
@@ -1579,6 +1600,7 @@
       operationBackend = requested.backendId;
       pending = true;
       submitted = true;
+      liveOperations.add(detachCreate);
       saveButton.disabled = true;
       setFeedback(feedback,
         'Suchtimer wird über Public API v1 einmalig angelegt …', false);
@@ -1606,6 +1628,8 @@
         if (error && error.status === 422 &&
             error.code === 'validation_error') {
           submitted = false;
+          liveOperations.delete(detachCreate);
+          notifyLiveRefreshAvailable();
           saveButton.disabled = false;
           setFeedback(feedback,
             'Eingabe abgelehnt: ' +
@@ -1697,6 +1721,7 @@
   function createCard(timer) {
     const card = document.createElement('details');
     card.className = 'searchtimer-card' + (timer.active ? '' : ' inactive');
+    card.addEventListener('toggle', notifyLiveRefreshAvailable);
     const summary = document.createElement('summary');
     const summaryGrid = document.createElement('div');
     summaryGrid.className = 'searchtimer-card-summary';
@@ -1833,6 +1858,7 @@
 
   function renderList(data) {
     Array.from(mutationObservers).forEach(detach => detach());
+    liveOperations.clear();
     installStyles();
     activeCreateTemplate = null;
     lastSearchTimerData = data;
@@ -1852,6 +1878,7 @@
     const createPanel = document.createElement('details');
     createPanel.className = 'searchtimer-create-panel';
     createPanel.dataset.searchtimerEditor = 'create';
+    createPanel.addEventListener('toggle', notifyLiveRefreshAvailable);
     createPanel.appendChild(addText(document.createElement('summary'), 'Neuen Suchtimer erstellen'));
     const createBody = document.createElement('div');
     createBody.className = 'searchtimer-create-body';
@@ -1874,6 +1901,7 @@
   const searchTimerBrowserApi = Object.freeze({
     configureContext: configureContext,
     renderList: renderList,
+    canRefreshLive: canRefreshLive,
     normalizeSearchTimer: normalizeSearchTimer,
     normalizeDirectory: normalizeDirectory,
     directoryOptionLabel: directoryOptionLabel,

@@ -812,7 +812,10 @@ HttpServerResponse BackendAgentHttpServer::handleCommandPoll(
     const auto result = commandDeliveryService_.poll(context, poll, unixNow());
     reportSlowBackendAgentPhase("command_poll.service", phaseStarted);
     if (!result.accepted) return errorResponse(409, result.reasonCode);
-    return jsonResponse(200, serializeBackendAgentCommandPollResponseJson(result));
+    const auto serializationStarted = std::chrono::steady_clock::now();
+    auto response = jsonResponse(200, serializeBackendAgentCommandPollResponseJson(result));
+    reportSlowBackendAgentPhase("command_poll.serialization", serializationStarted);
+    return response;
 }
 
 void BackendAgentHttpServer::setMediaShrinkAuthorityLookup(
@@ -932,6 +935,21 @@ HttpServerResponse BackendAgentHttpServer::handleRequest(
     if (osdObservation) return handleOsdObservation(request, context);
     if (request.path == "/api/agent/v1/observations/media-import-sources")
         return handleMediaImportSourceObservation(request, context);
+    if (request.path == "/api/agent/v1/commands/events") {
+        BackendAgentCommandPollRequest scope;
+        std::string reason;
+        if (!parseBackendAgentCommandPollRequestJson(request.body, scope, reason))
+            return errorResponse(400, reason);
+        auto stream = commandDeliveryService_.subscribeCommandHints(
+            context, scope, unixNow(), reason);
+        if (!stream) return errorResponse(409, reason);
+        HttpServerResponse response;
+        response.headers["Content-Type"] = "text/event-stream";
+        response.headers["Cache-Control"] = "no-store";
+        response.headers["X-Accel-Buffering"] = "no";
+        response.agentCommandEventSubscription = std::move(stream);
+        return response;
+    }
     if (request.path == "/api/agent/v1/commands/poll") return handleCommandPoll(request, context);
     if (request.path == "/api/agent/v1/media-shrink/authority")
         return handleMediaShrinkAuthority(request, context);

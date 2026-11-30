@@ -121,9 +121,24 @@ var selectedBackend = {backendId: 'default'};
 var currentSnapshot = {recordingCount: 1};
 var currentChannels = {channels: [1]};
 var currentEvents = {events: [1]};
+var epgTimelineRead = {};
+var epgTimelinePendingDomains = new Set(['events']);
+var epgLoadedBackendId = 'default';
+var selectedEpgDetail = {};
 var currentTimers = {timers: [1]};
+var currentTimersBackendId = 'default';
+var timerLoadSequence = 0;
+var timerReadInFlight = {backend: 'default'};
+var timerReadPending = true;
+var epgTimerDetailSyncInFlight = {};
+var epgTimerDetailSyncPending = true;
+var epgLiveTimerCache = [1];
 var currentTimerConflicts = {items: [1]};
 var currentSearchTimers = {items: [1]};
+var currentSearchTimersBackendId = 'default';
+var searchTimerLoadSequence = 0;
+var searchTimerReadInFlight = {};
+var searchTimerLivePending = true;
 var currentRecordings = {recordings: [1]};
 var currentRecordingsBackendId = 'default';
 ${bootstrapSource}`,
@@ -154,6 +169,21 @@ async function flush() {
   assert.strictEqual(detailDataElement.children.length, 1);
   assert.strictEqual(detailDataElement.children[0].textContent,
     'Anmeldung erforderlich.');
+  assert.strictEqual(context.timerLoadSequence, 1);
+  assert.strictEqual(context.timerReadInFlight, null);
+  assert.strictEqual(context.timerReadPending, false);
+  assert.strictEqual(context.currentTimersBackendId, '');
+  assert.strictEqual(context.epgTimerDetailSyncInFlight, null);
+  assert.strictEqual(context.epgTimerDetailSyncPending, false);
+  assert.strictEqual(context.epgLiveTimerCache.length, 0);
+  assert.strictEqual(context.epgTimelineRead, null);
+  assert.strictEqual(context.epgTimelinePendingDomains.size, 0);
+  assert.strictEqual(context.epgLoadedBackendId, '');
+  assert.strictEqual(context.selectedEpgDetail, null);
+  assert.strictEqual(context.searchTimerLoadSequence, 1);
+  assert.strictEqual(context.searchTimerReadInFlight, null);
+  assert.strictEqual(context.searchTimerLivePending, false);
+  assert.strictEqual(context.currentSearchTimersBackendId, '');
 
   sessionListener({authenticated: true, expiresAt: '2099-01-01T00:00:00Z', reason: ''});
   await flush();

@@ -95,6 +95,18 @@ python3 tools/check_packaging_tracked_artifacts.py
 
 Debian packaging of the independent plugin now additionally contains `/usr/lib/tmpfiles.d/vdr-suite-live.conf`. Its purpose is to provision VDR-owned, mode 0700 transport subdirectories under `/run/vdr` for Live-TV/HbbTV. The plugin-only Debian build profile stages this file from `packaging/systemd/vdr-suite-live.conf` without building the daemon; the plain `make -C vdr-plugin-suite-bridge install DESTDIR=...` path still stages the plugin library only. Do not run `systemd-tmpfiles --create` or change the live VDR service during package acceptance. Fresh-install execution of the tmpfiles lifecycle remains unvalidated pending isolated installation tests.
 
+## Native status change hints (PERF-E2E.3)
+
+Private local control operation 25 (StatusSubscribe) has no request payload.
+Acknowledgement and change hints use reply 900 with `status-changed-v1`.
+It shares the existing event dispatcher, not the HbbTV presentation contract.
+Native callbacks increment their existing counters and set one atomic dirty bit.
+MainThreadHook transfers it with try-lock; a contended dispatcher retains the
+bit for the next native main-thread hook. Socket writes remain in the control
+plane, never in callbacks or the hook. The full SNAP is still authoritative;
+subscription/reconnect triggers a readback, and old/remote plugins retain the
+existing health cadence and backoff. No native mutation operation changed.
+
 
 ## Public API v1 F5 – live Timer DELETE with recording stop
 

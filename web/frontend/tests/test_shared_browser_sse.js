@@ -60,6 +60,108 @@ vm.runInNewContext(code, {window, console, Promise, Date, setTimeout, clearTimeo
 const client = window.VdrSuiteClientApi;
 const session = window.VdrSuiteBrowserSession;
 
+
+// Exercise the actual legacy EPG subscription in the existing shared
+// physical EventSource/session composition, not a separate event mock.
+const epgSource = fs.readFileSync(path.join(__dirname, '..', 'epg-cache.js'), 'utf8');
+const epgStart = epgSource.indexOf('let cachedEpgChangeSource = null;');
+const epgEnd = epgSource.indexOf('function frontendSelectedBackendId()', epgStart);
+assert(epgStart >= 0 && epgEnd > epgStart);
+assert(!epgSource.includes('cachedEpgPollChangeFeedOnce'));
+assert(!epgSource.includes("fetchJsonOrThrow('/api/vdr/changes')"));
+const epgSection = epgSource.slice(epgStart, epgEnd);
+
+async function testLegacyEpgConsumer() {
+  const calls = [];
+  let backend = 'default';
+  const status = {className: '', textContent: ''};
+  const listeners = {};
+  const document = {hidden: false, getElementById: () => status,
+    addEventListener(type, callback) { listeners[type] = callback; }};
+  const genreHints = [], epgHints = [];
+  window.VdrSuiteGenres = {invalidateLive(backend, domains) { genreHints.push([backend, [...domains]]); }};
+  window.VdrSuiteHomeLiveHero = {
+    invalidateLive(domains) {
+      if (domains.has('channels')) calls.push('channels');
+      else if (domains.has('events')) calls.push('events');
+    }
+  };
+  const ctx = vm.createContext({window, document, Promise, Set,
+    selectedModule: 'overview', frontendSelectedBackendId: () => backend,
+    loadTimers: () => calls.push('timers'), loadRecordings: () => calls.push('recordings'),
+    refreshEpgTimelineFromLive: domains => epgHints.push([...domains]),
+    refreshSearchTimersFromLive: () => calls.push('searchtimers')});
+  const before = physical.length;
+  vm.runInContext(epgSection, ctx);
+  assert.strictEqual(physical.length, before, 'no unauthorized connection');
+  await session.restore();
+  assert.strictEqual(physical.length, before + 1);
+  const source = physical.at(-1);
+  const rail = client.createClientLiveUpdateSource();
+  assert.strictEqual(physical.length, before + 1, 'EPG shares the rail socket');
+  const emit = (sequenceNumber, backendId, changedDomains) => source.emit('update',
+    {data: JSON.stringify({sequenceNumber, backendId, changedDomains})});
+  source.emit('open');
+  source.emit('resync', {data:'{"reason":"initial","latestSequenceNumber":5}'});
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['channels']);
+  emit(6,'other',['channels']);
+  emit(7,'default',['recordings']);
+  emit(8,'default',['events']);
+  emit(9,'default',['channels']);
+  emit(9,'default',['channels']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['channels'], 'burst and backend filtering');
+  assert.strictEqual(genreHints.length, 2);
+  assert.strictEqual(genreHints[1][0], 'default');
+  assert(genreHints[1][1].includes('events'));
+  assert.strictEqual(epgHints.length, 2);
+  assert(epgHints[1].includes('events'));
+  source.emit('error'); source.emit('open');
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, [], 'normal reconnect with no changes');
+  ctx.selectedModule = 'timers';
+  document.hidden = true;
+  emit(10,'default',['timers']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, []);
+  document.hidden = false; listeners.visibilitychange();
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['timers']);
+  document.hidden = true;
+  emit(11,'default',['timers']);
+  backend = 'other';
+  document.hidden = false; listeners.visibilitychange();
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, [], 'old backend cannot refresh new view');
+  source.emit('resync', {data:'{"reason":"epoch_changed","latestSequenceNumber":1}'});
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['timers']);
+  ctx.selectedModule = 'recordings2';
+  emit(2,'other',['recordings']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, [], 'dedicated owner is not reloaded');
+  ctx.selectedModule = 'recordings';
+  emit(3,'other',['recordings']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['recordings']);
+  ctx.selectedModule = 'searchtimers';
+  emit(4,'other',['searchtimers']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls.splice(0), ['searchtimers']);
+  await session.logout();
+  assert(source.closed);
+  rail.close();
+  emit(4,'other',['recordings']);
+  await Promise.resolve();
+  assert.deepStrictEqual(calls, [], 'logout discards old source');
+  const afterLogout = physical.length;
+  await session.restore();
+  assert.strictEqual(physical.length, afterLogout + 1, 'relogin restores the EPG subscription');
+  await session.logout();
+  assert(physical.at(-1).closed);
+}
+
 (async function () {
   await session.restore();
   const before = checks;
@@ -128,62 +230,17 @@ const session = window.VdrSuiteBrowserSession;
   assert(physical[2].closed);
   three.close();
   four.close();
-  // Exercise the actual legacy bundle appended to channel-logos.js by the
-  // HTTP asset table, through the same shared transport used by the rails.
+  await testLegacyEpgConsumer();
   const routes = fs.readFileSync(path.join(__dirname, '..', '..', '..',
     'core', 'http', 'src', 'TestHttpServerPaths.inc'), 'utf8');
   assert(routes.includes('"/frontend/channel-logos.js", "channel-logos.js", "application/javascript; charset=utf-8", "epg-cache.js"'));
-  const epg = fs.readFileSync(path.join(__dirname, '..', 'epg-cache.js'), 'utf8');
-  assert(!epg.includes('/api/vdr/changes'));
-  assert(!epg.includes('setInterval('));
+  assert(!epgSource.includes('/api/vdr/changes'));
+  assert(!epgSource.includes('setInterval('));
   const elements = new Map();
   const append = node => { if (node.id) elements.set(node.id, node); };
-  const doc = {getElementById: id => elements.get(id) || null,
+  const doc = {hidden:false, addEventListener() {}, getElementById: id => elements.get(id) || null,
     createElement: () => ({}), head: {appendChild: append},
     body: {appendChild: append}};
-  let timers = 0, channels = 0, programmes = 0;
-  window.VdrSuiteHomeLiveHero = {refresh() { channels++; },
-    refreshPrograms() { programmes++; }};
-  const context = {window, document: doc, selectedModule: 'overview',
-    selectedBackendId: 'living-room', selectedBackend: null,
-    loadChannels() {}, loadTimers() { timers++; },
-    setInterval() { assert.fail('legacy polling'); },
-    fetch() { assert.fail('legacy HTTP request'); }};
-  vm.runInNewContext(epg, context);
-  assert.strictEqual(physical.length, 3, 'no SSE before authentication');
-  await session.restore();
-  assert.strictEqual(physical.length, 4, 'authenticated EPG subscriber');
-  const rail = client.createClientLiveUpdateSource();
-  assert(rail);
-  assert.strictEqual(physical.length, 4, 'legacy bundle shares the existing socket');
-  const socket = physical[3];
-  const update = (sequenceNumber, backendId, changedDomains) =>
-    socket.emit('update', {data: JSON.stringify({sequenceNumber, backendId, changedDomains})});
-  socket.emit('open');
-  update(1, 'other', ['events']);
-  assert.strictEqual(programmes, 0, 'other backend');
-  update(2, 'living-room', ['events']);
-  update(2, 'living-room', ['events']);
-  assert.strictEqual(programmes, 1, 'event and duplicate replay');
-  update(3, 'living-room', ['channels', 'events']);
-  assert.strictEqual(channels, 1, 'channels refresh');
-  context.selectedModule = 'timers';
-  update(4, 'living-room', ['timers']);
-  assert.strictEqual(timers, 1, 'timers refresh');
-  socket.emit('error');
-  socket.emit('open');
-  socket.emit('open');
-  assert.strictEqual(timers, 2, 'one reconnect read');
-  socket.emit('resync');
-  update(1, 'living-room', ['timers']);
-  assert.strictEqual(timers, 4, 'resync and sequence reset');
-  await session.logout();
-  assert(socket.closed);
-  update(9, 'living-room', ['timers']);
-  assert.strictEqual(timers, 4, 'old socket cannot dispatch');
-  rail.close();
-  await session.restore();
-  assert.strictEqual(physical.length, 5, 'relogin restores the EPG subscription');
   // Run the actual frozen production Client API and historical bundle together.
   // The explicit detail action must retain its CSRF-protected one-shot refresh.
   const calls = [];
@@ -213,7 +270,7 @@ const session = window.VdrSuiteBrowserSession;
     }};
   const clientCode = fs.readFileSync(path.join(__dirname, '..', 'api', 'client-api.js'), 'utf8');
   vm.runInNewContext(clientCode, readContext);
-  vm.runInNewContext(epg, readContext);
+  vm.runInNewContext(epgSource, readContext);
   readContext.renderCachedEpgChannelProgress = () => {};
   const page = await readContext.loadCachedNowNextEvents('living-room');
   assert.strictEqual(page.events[0].id, 'event-1');
@@ -241,7 +298,6 @@ const session = window.VdrSuiteBrowserSession;
   assert.strictEqual(renderedChannels.channels[0].id, 'C-1');
   assert.strictEqual(renderedChannels.channels[0].number, 1);
   assert.strictEqual(renderedChannels.channels[0].group, 'TV');
-  await session.logout();
-  assert(physical[4].closed);
+
   console.log('test_shared_browser_sse passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

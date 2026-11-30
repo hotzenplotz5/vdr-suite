@@ -24,7 +24,8 @@ DaemonRuntime::DaemonRuntime()
       externalVdrChangeHint_(false),
       epgCacheWarmupStopRequested_(false),
       epgCacheDirtyHint_(false),
-      recordingCacheWarmupStopRequested_(false)
+      recordingCacheWarmupStopRequested_(false),
+      recordingPresentationChangeQueue_([this] { recordingCompletionWakeup_.notify(); })
 {
 }
 
@@ -187,6 +188,18 @@ int DaemonRuntime::run()
                     liveTransportService_->publishChangeFeedEntry(
                         snapshotChangeFeed_->entries().back());
                 }
+                // Preview completion is independent of source inventory.
+                // Keep the existing authenticated readback as the authority.
+                for (const auto& backendId :
+                     mediaImportCatalog_->takeChangedPreviewBackends()) {
+                    snapshotChangeFeedService_->appendChanges(
+                        *snapshotChangeFeed_,
+                        snapshotCacheService_->generation(),
+                        {VdrChangeEvent(VdrChangeType::MediaImportPreviewChanged)},
+                        backendId);
+                    liveTransportService_->publishChangeFeedEntry(
+                        snapshotChangeFeed_->entries().back());
+                }
             }
             const auto now = std::chrono::steady_clock::now();
             // Core owns continuation of already-confirmed, durably reserved
@@ -217,6 +230,7 @@ int DaemonRuntime::run()
                 }
             }
             publishPendingHbbtvPresentationChanges();
+            publishPendingSuiteBridgeRecordingHints();
             const bool externalHint = externalVdrChangeHint_.exchange(false);
 
             if (!externalHint &&
@@ -227,6 +241,17 @@ int DaemonRuntime::run()
 
             lastVdrPoll = now;
             pollVdrAndUpdateChangeFeed();
+        }, recordingCompletionWakeup_,
+        [this](const std::string& backendId) {
+            if (!snapshotChangeFeed_ || !snapshotChangeFeedService_ ||
+                !liveTransportService_ || !snapshotCacheService_) return;
+            snapshotChangeFeedService_->appendChanges(
+                *snapshotChangeFeed_,
+                snapshotCacheService_->generation(),
+                {VdrChangeEvent(VdrChangeType::RecordingIndexChanged)},
+                backendId);
+            liveTransportService_->publishChangeFeedEntry(
+                snapshotChangeFeed_->entries().back());
         });
     } catch (...) {
         mediaShrinkRecoveryStopRequested_.store(true);

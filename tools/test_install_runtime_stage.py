@@ -68,6 +68,7 @@ def main() -> int:
         write(stage / "usr/share/vdr-suite/web/frontend/index.html", "index-v2\n")
         write(stage / "usr/share/vdr-suite/web/frontend/app.js", "app-v2\n")
         write(stage / "usr/share/vdr-suite/web/frontend/composed.js", "part-a\npart-b\n")
+        mkdir(stage / "usr/share/vdr-suite/web/frontend/modules", 0o755)
         # Public metadata ancestor must be traversable in sealed stages,
         # even when the enclosing build uses umask 077.
         mkdir(stage / "usr/share/vdr-suite", 0o755)
@@ -110,6 +111,11 @@ def main() -> int:
         write(live / "usr/share/vdr-suite/web/frontend/app.js", "app-v1-stale\n")
         write(live / "usr/share/vdr-suite/web/frontend/stale-only.js", "stale\n")
         mkdir(live / "usr/share/vdr-suite/web/frontend/stale-empty-dir", 0o755)
+        # Separately installed Image Gallery (also manual, non-dpkg).
+        addon_rel = "usr/share/vdr-suite/web/frontend/modules/image-gallery.js"
+        write(live / addon_rel, "installed-gallery\n")
+        addon_inode = (live / addon_rel).stat().st_ino
+        write(live / "usr/share/vdr-suite/web/frontend/modules/unknown-addon.js", "stale\n")
         # Existing host-owned modes are never altered by deployment. An
         # add-on installer must preflight agent access and refuse this case.
         mkdir(live / "usr/share/vdr-suite", 0o700)
@@ -122,6 +128,7 @@ def main() -> int:
         assert "RUNTIME_DEPLOYMENT_DRIFT=missing:usr/share/vdr-suite/web/frontend/composed.js" in drift.stdout
         assert "RUNTIME_DEPLOYMENT_DRIFT=extra:usr/share/vdr-suite/web/frontend/stale-only.js" in drift.stdout
         assert "RUNTIME_DEPLOYMENT_DRIFT=extra-dir:usr/share/vdr-suite/web/frontend/stale-empty-dir" in drift.stdout
+        assert "RUNTIME_DEPLOYMENT_DRIFT=extra:" + addon_rel not in drift.stdout
         assert "RUNTIME_DEPLOYMENT_DRIFT=missing-dir:var/lib/vdr-suite/backend-agent" in drift.stdout
         assert "RUNTIME_DEPLOYMENT_DRIFT=missing-dir:var/lib/vdr-suite/secrets/series-artwork" in drift.stdout
 
@@ -131,6 +138,8 @@ def main() -> int:
         write(frontend_live / "etc/vdr-suite/backend-agent.conf", "PRIVATE=unchanged\n")
         write(frontend_live / "usr/share/vdr-suite/web/frontend/index.html", "old\n")
         write(frontend_live / "usr/share/vdr-suite/web/frontend/stale.js", "stale\n")
+        write(frontend_live / addon_rel, "frontend-only-gallery\n")
+        frontend_addon_inode = (frontend_live / addon_rel).stat().st_ino
         for rel in ("usr", "usr/sbin", "usr/share", "usr/share/vdr-suite",
                     "usr/share/vdr-suite/web", "etc", "etc/vdr-suite",
                     "var", "var/lib"):
@@ -141,6 +150,10 @@ def main() -> int:
         deployed_frontend = run("deploy-frontend", "--stage-root", str(stage),
                                 "--live-root", str(frontend_live))
         assert "FRONTEND_ONLY_DEPLOYED=YES" in deployed_frontend.stdout
+        assert "PRESERVE_OPTIONAL_FRONTEND=modules/image-gallery.js" in deployed_frontend.stdout
+        assert (frontend_live / addon_rel).read_text() == "frontend-only-gallery\n"
+        assert (frontend_live / addon_rel).stat().st_ino == frontend_addon_inode
+        assert mode(frontend_live / addon_rel) == 0o644
         assert (frontend_live / "usr/sbin/vdr-suite-daemon").read_text() == "daemon-original\n"
         assert (frontend_live / "etc/vdr-suite/backend-agent.conf").read_text() == "PRIVATE=unchanged\n"
         assert not (frontend_live / "var/lib/vdr-suite").exists()
@@ -153,6 +166,12 @@ def main() -> int:
 
         deployed = run("deploy", "--stage-root", str(stage), "--live-root", str(live))
         assert "INSTALL_RUNTIME_DEPLOYED=YES" in deployed.stdout
+        assert "PRESERVE_OPTIONAL_FRONTEND=modules/image-gallery.js" in deployed.stdout
+        assert (live / addon_rel).read_text() == "installed-gallery\n"
+        assert (live / addon_rel).stat().st_ino == addon_inode
+        assert mode(live / addon_rel) == 0o644
+        assert not (live / "usr/share/vdr-suite/web/frontend/modules/unknown-addon.js").exists()
+        assert not (stage / addon_rel).exists()
         assert (live / "etc/vdr-suite/backend-agent.conf").read_text(encoding="utf-8") == "SITE_LOCAL=keep\n"
         assert (live / "usr/share/vdr-suite/web/frontend/composed.js").read_text(encoding="utf-8") == "part-a\npart-b\n"
         assert not (live / "usr/share/vdr-suite/web/frontend/stale-only.js").exists()
@@ -169,6 +188,27 @@ def main() -> int:
 
         matched = run("check", "--stage-root", str(stage), "--live-root", str(live))
         assert "RUNTIME_DEPLOYMENT_MATCH=YES" in matched.stdout
+
+        # An absent optional file is valid; neither deployment path
+        # automatically installs or activates an add-on.
+        (frontend_live / addon_rel).unlink()
+        run("deploy-frontend", "--stage-root", str(stage), "--live-root", str(frontend_live))
+        assert not (frontend_live / addon_rel).exists()
+        (live / addon_rel).unlink()
+        run("deploy", "--stage-root", str(stage), "--live-root", str(live))
+        assert not (live / addon_rel).exists()
+
+        # A symlink at the same path is not a regular optional asset.
+        outside = root / "outside.js"
+        write(outside, "do-not-touch\n")
+        (frontend_live / addon_rel).symlink_to(outside)
+        linked = run("check-frontend", "--stage-root", str(stage),
+                     "--live-root", str(frontend_live), expect=1)
+        assert "frontend-symlink:modules/image-gallery.js" in linked.stdout
+        run("deploy-frontend", "--stage-root", str(stage), "--live-root", str(frontend_live))
+        assert not (frontend_live / addon_rel).is_symlink()
+        assert not (frontend_live / addon_rel).exists()
+        assert outside.read_text() == "do-not-touch\n"
 
         # A pre-existing private directory with unsafe permissions must
         # fail closed without repairing or replacing live files.
@@ -190,6 +230,17 @@ def main() -> int:
                       "--live-root", str(frontend_live), expect=1)
         assert "sealed stage content changed" in blocked.stdout
         assert (frontend_live / "usr/share/vdr-suite/web/frontend/app.js").read_text() == "app-v2\n"
+
+        # A sealed stage explicitly owning the path wins over the live file.
+        write(stage / addon_rel, "stage-owned-gallery\n")
+        write(frontend_live / addon_rel, "older-gallery\n")
+        run("seal", "--stage-root", str(stage))
+        run("deploy-frontend", "--stage-root", str(stage), "--live-root", str(frontend_live))
+        assert (frontend_live / addon_rel).read_text() == "stage-owned-gallery\n"
+        write(frontend_live / addon_rel, "changed-after-deploy\n")
+        changed = run("check-frontend", "--stage-root", str(stage),
+                      "--live-root", str(frontend_live), expect=1)
+        assert "FRONTEND_DEPLOYMENT_DRIFT=content:" + addon_rel in changed.stdout
 
     print("install-runtime deployment guard passed")
     return 0

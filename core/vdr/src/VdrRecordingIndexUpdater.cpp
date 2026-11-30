@@ -5,6 +5,7 @@
 #include <grp.h>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -104,6 +105,9 @@ struct VdrRecordingIndexUpdater::SharedState
 
     mutable std::mutex mutex;
     std::map<std::string, Job> jobs;
+    std::set<std::string> completed;
+    std::mutex wakeupMutex;
+    std::function<void()> wakeup;
 };
 
 VdrRecordingIndexUpdater::VdrRecordingIndexUpdater(
@@ -113,6 +117,25 @@ VdrRecordingIndexUpdater::VdrRecordingIndexUpdater(
       workerSpawner_(workerSpawner ? std::move(workerSpawner) : &spawnAsOwner),
       workerWaiter_(workerWaiter ? std::move(workerWaiter) : &waitForWorker)
 {
+}
+
+VdrRecordingIndexUpdater::~VdrRecordingIndexUpdater()
+{
+    setCompletionWakeup({});
+}
+
+void VdrRecordingIndexUpdater::setCompletionWakeup(std::function<void()> wakeup)
+{
+    std::lock_guard<std::mutex> lock(state_->wakeupMutex);
+    state_->wakeup = std::move(wakeup);
+}
+
+std::vector<std::string> VdrRecordingIndexUpdater::takeCompletedDirectories()
+{
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    std::vector<std::string> result(state_->completed.begin(), state_->completed.end());
+    state_->completed.clear();
+    return result;
 }
 
 VdrRecordingIndexUpdateResult VdrRecordingIndexUpdater::ensure(
@@ -161,20 +184,30 @@ VdrRecordingIndexUpdateResult VdrRecordingIndexUpdater::ensure(
     const WorkerWaiter waiter = workerWaiter_;
     std::thread([shared, key, pid, waiter]() {
         const int exitCode = waiter(pid);
-        std::lock_guard<std::mutex> stateLock(shared->mutex);
-        const auto found = shared->jobs.find(key);
-        if (found == shared->jobs.end() || found->second.pid != pid) return;
-        found->second.pid = -1;
-        if (exitCode == 0) {
-            found->second.result.state =
-                VdrRecordingIndexUpdateState::Succeeded;
-            found->second.result.reasonCode.clear();
+        {
+            std::lock_guard<std::mutex> stateLock(shared->mutex);
+            const auto found = shared->jobs.find(key);
+            if (found == shared->jobs.end() || found->second.pid != pid) return;
+            found->second.pid = -1;
+            if (exitCode == 0) {
+                found->second.result.state =
+                    VdrRecordingIndexUpdateState::Succeeded;
+                found->second.result.reasonCode.clear();
+            }
+            else {
+                found->second.result.state =
+                    VdrRecordingIndexUpdateState::Failed;
+                found->second.result.reasonCode =
+                    "recording_index_update_failed";
+            }
+            shared->completed.insert(key);
         }
-        else {
-            found->second.result.state =
-                VdrRecordingIndexUpdateState::Failed;
-            found->second.result.reasonCode =
-                "recording_index_update_failed";
+        // The worker never touches Core/HTTP state. Synchronize callback
+        // removal separately from the result lock before waking the owner.
+        std::lock_guard<std::mutex> wakeLock(shared->wakeupMutex);
+        if (shared->wakeup) {
+            try { shared->wakeup(); }
+            catch (...) { /* completion remains available to the owner */ }
         }
     }).detach();
 

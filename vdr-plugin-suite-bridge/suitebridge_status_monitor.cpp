@@ -94,6 +94,7 @@ void SuiteBridgeStatusMonitor::RecordEvent(
   }
 
   (void)events_.Record(kind);
+  RetainStatusHint();
 }
 
 void SuiteBridgeStatusMonitor::LogSnapshot(
