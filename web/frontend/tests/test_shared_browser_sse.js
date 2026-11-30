@@ -184,39 +184,63 @@ const session = window.VdrSuiteBrowserSession;
   rail.close();
   await session.restore();
   assert.strictEqual(physical.length, 5, 'relogin restores the EPG subscription');
-  // Explicit historical EPG loads use the production client owners, not raw
-  // HTTP. A failed protected refresh must not cause another mutation/read.
+  // Run the actual frozen production Client API and historical bundle together.
+  // The explicit detail action must retain its CSRF-protected one-shot refresh.
   const calls = [];
   let rejectRefresh = false;
-  client.fetchClientEpgCacheRefresh = async options => {
-    calls.push({type: 'refresh', query: JSON.parse(JSON.stringify(options.query))});
-    if (rejectRefresh) throw new Error('refresh denied');
-    return {};
+  const readWindow = {
+    VdrSuiteBrowserSession: {csrfHeaders: () => ({'X-CSRF-Token': 'test-token'})},
+    VdrSuitePublicV1Client: {createClient() {
+      return {async getChannels(options) {
+        calls.push({type: 'catalog', query: JSON.parse(JSON.stringify(options.query))});
+        return {items: [{backendId: 'living-room', channelId: 'C-1', channelNumber: 1, groupName: 'TV'}],
+          page: {hasMore: false, nextCursor: null},
+          meta: {partial: false, sources: [{backendId: 'living-room', state: 'ok'}]}};
+      }};
+    }}
   };
-  client.fetchClientEpgCacheNowNext = async options => {
-    calls.push({type: 'read', query: JSON.parse(JSON.stringify(options.query))});
-    return {events: [{id: 'event-1'}]};
-  };
-  const page = await context.loadCachedNowNextEvents('living-room');
+  let renderedChannels;
+  const readContext = {window: readWindow, document: doc, selectedModule: 'channels',
+    selectedBackendId: 'living-room', selectedBackend: null, URLSearchParams,
+    loadChannels() {}, renderModuleLoading() {}, renderModuleError(message, error) { throw error; },
+    renderChannelList(data) { renderedChannels = data; }, requestAnimationFrame() {},
+    fetch: async (url, options) => {
+      calls.push({type: options.method, url, headers: options.headers});
+      const denied = rejectRefresh && options.method === 'POST';
+      return {ok: !denied, status: denied ? 403 : 200,
+        text: async () => JSON.stringify(denied ? {error: {code: 'permission_denied'}} :
+          {events: [{id: 'event-1'}]})};
+    }};
+  const clientCode = fs.readFileSync(path.join(__dirname, '..', 'api', 'client-api.js'), 'utf8');
+  vm.runInNewContext(clientCode, readContext);
+  vm.runInNewContext(epg, readContext);
+  readContext.renderCachedEpgChannelProgress = () => {};
+  const page = await readContext.loadCachedNowNextEvents('living-room');
   assert.strictEqual(page.events[0].id, 'event-1');
   assert.strictEqual(calls.length, 1);
-  assert.strictEqual(calls[0].type, 'read');
-  assert.strictEqual(calls[0].query.backend, 'living-room');
-  assert.strictEqual(calls[0].query.limit, 1000);
-  const detail = await context.loadCachedChannelEvents('living-room', 'C-1');
+  assert.strictEqual(calls[0].type, 'GET');
+  assert.match(calls[0].url, /^\/api\/v1\/browser\/epg\/now-next\?backend=living-room&fromTime=\d+&limit=1000$/);
+  const detail = await readContext.loadCachedChannelEvents('living-room', 'C-1');
   assert.strictEqual(detail.events[0].id, 'event-1');
   assert.strictEqual(calls.length, 3);
-  assert.deepStrictEqual(calls[1], {type: 'refresh',
-    query: {backend: 'living-room', channelId: 'C-1', from: -1, chevents: 10}});
-  assert.strictEqual(calls[2].type, 'read');
-  assert.strictEqual(calls[2].query.backend, 'living-room');
-  assert.strictEqual(calls[2].query.channelId, 'C-1');
-  assert.strictEqual(calls[2].query.limit, 10);
-  assert(Number.isInteger(calls[2].query.fromTime));
+  assert.strictEqual(calls[1].type, 'POST');
+  assert.strictEqual(calls[1].url, '/api/epg/cache/refresh?backend=living-room&channelId=C-1&from=-1&chevents=10');
+  assert.strictEqual(calls[1].headers['X-CSRF-Token'], 'test-token');
+  assert.strictEqual(calls[2].type, 'GET');
+  assert.match(calls[2].url, /^\/api\/v1\/browser\/epg\/now-next\?backend=living-room&channelId=C-1&fromTime=\d+&limit=10$/);
   rejectRefresh = true;
-  await assert.rejects(context.loadCachedChannelEvents('living-room', 'C-2'), /refresh denied/);
+  await assert.rejects(readContext.loadCachedChannelEvents('living-room', 'C-2'),
+    error => error.status === 403 && error.code === 'permission_denied');
   assert.strictEqual(calls.length, 4);
-  assert.strictEqual(calls[3].type, 'refresh');
+  assert.strictEqual(calls[3].type, 'POST');
+  readContext.loadChannels();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(calls.length, 5);
+  assert.deepStrictEqual(calls[4], {type: 'catalog',
+    query: {backendIds: ['living-room'], view: 'catalog'}});
+  assert.strictEqual(renderedChannels.channels[0].id, 'C-1');
+  assert.strictEqual(renderedChannels.channels[0].number, 1);
+  assert.strictEqual(renderedChannels.channels[0].group, 'TV');
   await session.logout();
   assert(physical[4].closed);
   console.log('test_shared_browser_sse passed');
