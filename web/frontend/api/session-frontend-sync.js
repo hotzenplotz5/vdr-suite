@@ -1967,14 +1967,14 @@
         if (!indexStatusCurrent(owner) || !owner.pending || owner.reading) return;
         owner.pending = false;
         owner.reading = true;
-        return recordingPlaybackStatus(backendId, owner.sessionId).then(function (session) {
+        return recordingPlaybackStatus(owner.backendId, owner.sessionId).then(function (session) {
           if (!indexStatusCurrent(owner)) return false;
           const mediaSession = session && session.mediaSession;
           const returnedId = safeSessionId(mediaSession && mediaSession.id);
           const returnedPath = publicRecordingMediaPath(mediaSession && mediaSession.mediaPath);
           if (!mediaSession || mediaSession.state !== 'ready' ||
               returnedId !== owner.sessionId ||
-              text(mediaSession.backendId) !== backendId ||
+              text(mediaSession.backendId) !== owner.backendId ||
               mediaSession.presentationProfileId !== 'progressive-fmp4' ||
               !returnedPath || returnedPath !== owner.mediaPath) {
             throw new Error('MediaSession hat während der Index-Erstellung ihre Playback-Identität geändert.');
@@ -2023,6 +2023,7 @@
       clearIndexStatusEvents();
       const owner = {
         sessionId: activeSessionId, mediaPath: activeMediaPath, source: null,
+        backendId: text(backendId || 'default'),
         pending: false, reading: false, scheduled: false, failures: 0
       };
       indexStatusOwner = owner;
@@ -2037,7 +2038,7 @@
           if (!indexStatusCurrent(owner)) return;
           let data;
           try { data = JSON.parse(event.data); } catch (_) { return; }
-          if (data && data.backendId === backendId && Array.isArray(data.changedDomains) &&
+          if (data && data.backendId === owner.backendId && Array.isArray(data.changedDomains) &&
               data.changedDomains.includes('recordingIndex')) kickIndexStatus(owner);
         });
       }
