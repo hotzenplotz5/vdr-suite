@@ -180,12 +180,20 @@
     });
   }
 
+  function cancelMetadataPreview(view) {
+    const request = view.metadataPreviewOwner;
+    view.metadataPreviewOwner = null;
+    cancelPreviewWait(view, 'metadataPreviewWait');
+    if (request) request.resolve();
+  }
+
   function signalPreviewChange(view) {
     if (!isCurrent(view)) return;
     ++view.previewEventRevision;
     const wake = view.previewWake;
     if (wake) wake();
     if (view.batchPreviewWait) view.batchPreviewWait.finish(true);
+    if (view.metadataPreviewWait) view.metadataPreviewWait.finish(true);
     if (view.backgroundPreviewWait) view.backgroundPreviewWait.finish(true);
     resumeBackgroundChecks(view);
   }
@@ -504,6 +512,7 @@
       closeSourceEvents(current);
       closeOperationEvents(current);
       clearSelectedPreviewWait(current);
+      cancelMetadataPreview(current);
       cancelPreviewWait(current, 'batchPreviewWait');
       suspendBackgroundPreview(current);
       if (current.backgroundTimer !== null) global.clearTimeout(current.backgroundTimer);
@@ -1564,8 +1573,12 @@
     // A user-selected preview retains the single Core slot until it
     // settles. An explicit new selection cancels this ephemeral review.
     function awaitSelectedIdle() {
-      if (!valid() || !view.selectedPreviewPending) return Promise.resolve(valid());
-      return view.selectedPreviewSettled.then(awaitSelectedIdle);
+      if (!valid()) return Promise.resolve(false);
+      if (view.selectedPreviewPending)
+        return view.selectedPreviewSettled.then(awaitSelectedIdle);
+      if (view.metadataPreviewOwner)
+        return view.metadataPreviewOwner.settled.then(awaitSelectedIdle);
+      return Promise.resolve(true);
     }
     function read(deadline) {
       if (!valid()) return Promise.resolve({state: 'pending'});
@@ -2351,18 +2364,40 @@
     const sourceId = source.sourceId;
     const generation = view.previewGeneration;
     const candidate = view.onlineSelected;
-    function read(remaining) {
-      if (!isCurrent(view) || view.previewGeneration !== generation ||
-          view.select.value !== sourceId || view.onlineSelected !== candidate)
+    const selectionCurrent = function () {
+      return isCurrent(view) && view.previewGeneration === generation &&
+        view.select.value === sourceId && view.onlineSelected === candidate;
+    };
+    if (!selectionCurrent())
+      return Promise.reject(new Error('Die Medienauswahl hat sich geändert'));
+    cancelReviewForManualPreview(view);
+    suspendBackgroundPreview(view);
+    cancelMetadataPreview(view);
+    const request = {};
+    request.settled = new Promise(function (resolve) { request.resolve = resolve; });
+    view.metadataPreviewOwner = request;
+    const valid = function () {
+      return selectionCurrent() && view.metadataPreviewOwner === request;
+    };
+    const deadline = Date.now() + 80000;
+    function read() {
+      if (!valid())
         return Promise.reject(new Error('Die Medienauswahl hat sich geändert'));
+      const revision = view.previewEventRevision;
       return Promise.resolve(publicClient().getMediaImportSourcePreview({
         backendId: view.backendId, sourceId: sourceId,
         credentials: 'same-origin', cache: 'no-store'
       })).then(function (response) {
-        if (response && response.state === 'pending' && remaining > 0)
-          return new Promise(function (resolve) {
-            global.setTimeout(resolve, 4000);
-          }).then(function () { return read(remaining - 1); });
+        if (!valid()) throw new Error('Die Medienauswahl hat sich geändert');
+        if (!response || response.backendId !== view.backendId ||
+            response.sourceId !== sourceId)
+          throw new Error('Aufnahmeziel nicht eindeutig bestätigt');
+        if (response.state === 'pending')
+          return waitForPreviewChange(view, 'metadataPreviewWait', revision, deadline, valid)
+            .then(function (changed) {
+              if (!changed) throw new Error('Aufnahmeziel nicht eindeutig bestätigt');
+              return read();
+            });
         if (!validMediaImportPreview(response, view.backendId, sourceId) ||
             response.status !== 'duplicate' || !response.targetFolder)
           throw new Error('Aufnahmeziel nicht eindeutig bestätigt');
@@ -2371,7 +2406,19 @@
         return selection;
       });
     }
-    return read(20);
+    function awaitSelectedIdle() {
+      if (!valid())
+        return Promise.reject(new Error('Die Medienauswahl hat sich geändert'));
+      if (view.selectedPreviewPending)
+        return view.selectedPreviewSettled.then(awaitSelectedIdle);
+      return read();
+    }
+    return awaitSelectedIdle().finally(function () {
+      if (view.metadataPreviewOwner === request) {
+        cancelMetadataPreview(view);
+        resumeBackgroundChecks(view);
+      }
+    });
   }
 
   // The import has already succeeded in the native Recording readback.
@@ -3573,7 +3620,7 @@
   function backgroundBlocked(view) {
     return Boolean(view.batch || view.submitting || view.inspectingBatch ||
       (view.attempt && !terminalState(view.attempt.state)) ||
-      view.selectedPreviewPending ||
+      view.selectedPreviewPending || view.metadataPreviewOwner ||
       (view.select.value && !view.previewResult && !view.previewFailed));
   }
 
@@ -3717,6 +3764,7 @@
       }) ? view.select.value : '';
     if (!retainedId) {
       clearSelectedPreviewWait(view);
+      cancelMetadataPreview(view);
       ++view.previewGeneration;
       resetOnline(view);
       view.previewResult = null;
@@ -4172,6 +4220,7 @@
         checkedPreviewsByBackend[view.backendId] = retainedPreviews;
         if (!preserveSelected) {
           clearSelectedPreviewWait(view);
+          cancelMetadataPreview(view);
           ++view.previewGeneration;
           resetOnline(view);
           view.previewResult = null;
@@ -4307,17 +4356,20 @@
   // Exactly one selected source, using the canonical Public-v1 actor/backend
   // gate. The control plane can answer "pending" until the next Agent scan.
   // This is read-only; it never creates an import operation or writes a marker.
+  function cancelReviewForManualPreview(view) {
+    if (!view.inspectingBatch) return;
+    // Manual preview supersedes only the unconfirmed batch review.
+    resetBatchReview(view);
+    view.seasonFilter.disabled = Boolean(view.batch) || Boolean(view.attempt);
+    view.batchButton.disabled = Boolean(view.attempt) || importableSourceIds(view).length < 2;
+    updateSelectionCount(view);
+  }
+
   function refreshSelectedPreview(view, force) {
     if (!isCurrent(view)) return;
     suspendBackgroundPreview(view);
-    if (view.inspectingBatch) {
-      // A new manual selection supersedes only the unconfirmed batch review.
-      // No submitted operation or durable import attempt is cancelled.
-      resetBatchReview(view);
-      view.seasonFilter.disabled = Boolean(view.batch) || Boolean(view.attempt);
-      view.batchButton.disabled = Boolean(view.attempt) || importableSourceIds(view).length < 2;
-      updateSelectionCount(view);
-    }
+    cancelReviewForManualPreview(view);
+    cancelMetadataPreview(view);
     clearSelectedPreviewWait(view);
     const id = view.select.value;
     // An unchanged opaque source identity retains both manually selected
@@ -5705,7 +5757,8 @@
       backgroundTimer: null, backgroundGeneration: 0, backgroundBusy: false,
       backgroundStates: new Map(), backgroundPreviewWait: null,
       backgroundReadOwner: null, backgroundResumeNeeded: false,
-      metadataReview: Object.create(null),
+      metadataReview: Object.create(null), metadataPreviewOwner: null,
+      metadataPreviewWait: null,
       onlineSeq: 0, onlineItems: [], onlineSelected: null,
       onlineSeries: null, onlineSeason: null, onlineMode: 'search',
       onlineKind: 'movie', onlineQuery: '', onlineStatus: '', onlinePending: false,

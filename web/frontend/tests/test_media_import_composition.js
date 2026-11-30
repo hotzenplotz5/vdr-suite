@@ -250,6 +250,12 @@ function transport(url, options) {
       previewMode = 'ready';
       return new Promise(function (resolve) { resolveDelayedPreview = resolve; });
     }
+    if (previewMode === 'pending-repair-once' && id === SOURCE) {
+      previewMode = 'ready';
+      return Promise.resolve(reply(202, {
+        backendId: 'backend-a', sourceId: id, state: 'pending'
+      }));
+    }
     if (previewMode === 'pending-first' && id === SOURCE_B) {
       previewMode = 'ready';
       return Promise.resolve(reply(202, {
@@ -736,7 +742,7 @@ vm.createContext(context);
 // production testing hook or modifying the official browser API.
 vm.runInContext(view.replace('})(window);',
   "global.__meta6Contract = {importMetadataSelection,applyImportedMetadata,frozenImportMetadata," +
-  "resolveExistingRecordingMetadataSelection,activateForTest:function(v){" +
+  "resolveExistingRecordingMetadataSelection,signalPreviewChange,activateForTest:function(v){" +
   "current=v;owner=1;}};})(window);"),
   context);
 
@@ -820,17 +826,27 @@ async function verifyMeta6Handoff() {
   // read-only Agent preview; it must not start a media import.
   const viewForRepair = Object.assign({}, metaView, {
     backendId: 'backend-a', owner: 1, previewGeneration: 4,
+    previewEventRevision: 0, metadataPreviewOwner: null, metadataPreviewWait: null,
     select: {value: SOURCE}
   });
   context.__meta6Contract.activateForTest(viewForRepair);
   const originalStatus = previewInspectionStatus;
   previewInspectionStatus = 'duplicate';
   const initialPosts = submits;
-  const resolution = await context.__meta6Contract
+  previewMode = 'pending-repair-once';
+  const repairReadsBefore = requests.filter(r => r.path.includes('/' + SOURCE + '/preview')).length;
+  const pendingResolution = context.__meta6Contract
     .resolveExistingRecordingMetadataSelection(viewForRepair,
       {sourceId: SOURCE, status: 'duplicate', title: 'Andor S01E01',
        targetFolder: ''},
       {sourceId: SOURCE, folder: 'Serien/Andor', label: 'Andor S01E01'});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE + '/preview')).length,
+    repairReadsBefore + 1, 'pending metadata target does not poll');
+  context.__meta6Contract.signalPreviewChange(viewForRepair);
+  const resolution = await pendingResolution;
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE + '/preview')).length,
+    repairReadsBefore + 2, 'one accepted preview completion resolves metadata target');
   assert(resolution && resolution.folder === 'Die Herrschaft des Feuers' &&
     resolution.candidate.externalId === '221',
     'explicit repair resolves the exact backend target for an already imported episode');
