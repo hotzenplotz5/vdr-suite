@@ -32,7 +32,6 @@
   const confirmedDeletedSources = Object.create(null);
   // Avoid repeated automatic duplicate operations for a single source observation.
   const automaticDuplicates = Object.create(null);
-  const POLL_MS = 4000; // Technical read-only previews, never Operation status.
   const MAX_IMPORT_FILMS = 100;
   const BACKGROUND_PREVIEW_WAIT_MS = 56000;
   // Sort human-readable labels naturally (S01E02 before S01E10);
@@ -144,13 +143,6 @@
     view.message.className = error ? 'status error' : 'status';
   }
 
-  function clearPolling(view) {
-    if (view.timer !== null) {
-      global.clearTimeout(view.timer);
-      view.timer = null;
-    }
-  }
-
   function clearSelectedPreviewWait(view) {
     if (view.previewTimer !== null) global.clearTimeout(view.previewTimer);
     view.previewTimer = null;
@@ -227,7 +219,7 @@
     }
     view.sourceRefreshBusy = true;
     view.sourceRefreshPending = false;
-    Promise.resolve(loadSources(view, true)).catch(function () {
+    return Promise.resolve(loadSources(view, true)).catch(function () {
       // A failed read leaves the last valid inventory visible. Reconnect or
       // another genuine change can retry without any scheduled GET.
     }).finally(function () {
@@ -509,7 +501,6 @@
   function deactivate() {
     ++owner;
     if (current) {
-      clearPolling(current);
       closeSourceEvents(current);
       closeOperationEvents(current);
       clearSelectedPreviewWait(current);
@@ -755,7 +746,6 @@
                attempt.sourceCleanup !== 'pending'))) {
       // Finished receipt remains visible in completedOperations. Releasing
       // the transient view is not a retry and never changes Core state.
-      clearPolling(view);
       if (activeAttempts[view.backendId] === attempt)
         delete activeAttempts[view.backendId];
       view.attempt = null;
@@ -983,7 +973,6 @@
     // Preserve the exact operation ID and idempotency identity for manual
     // GET readback. Never retry its source or silently clear its status.
     unresolvedAttempts[unresolvedKey(view, attempt.sourceId)] = attempt;
-    clearPolling(view);
     closeOperationEvents(view);
     if (activeAttempts[view.backendId] === attempt)
       delete activeAttempts[view.backendId];
@@ -1014,7 +1003,6 @@
         (attempt.state === 'succeeded' && attempt.sourceCleanup === 'pending') ||
         !sourceId || sourceId === attempt.sourceId ||
         !view.sources.includes(sourceId)) return false;
-    clearPolling(view);
     if (activeAttempts[view.backendId] === attempt)
       delete activeAttempts[view.backendId];
     view.attempt = null;
@@ -1434,7 +1422,6 @@
     // The previous operation is complete; opening a deferred film starts a
     // new explicit review, never a retry of an uncertain admission.
     if (view.attempt) {
-      clearPolling(view);
       delete activeAttempts[view.backendId];
       view.attempt = null;
       view.reads = 0;
@@ -1942,7 +1929,6 @@
     }
     const checkedAttempt = view.attempt;
     view.reading = true;
-    clearPolling(view);
     if (manual) {
       view.manualCheckQueued = false;
       view.importFeedbackText.textContent = 'Vorgangsstatus wird abgefragt …';
@@ -2149,39 +2135,10 @@
       if (terminalState(operation.state) && !awaitingCleanup)
         closeOperationEvents(view);
       if (refreshImportedSources) {
-        const confirmedReport = view.message.textContent;
-        // The Agent's next authenticated source observation may lag behind
-        // the Core recording readback, or one inventory GET may fail. Retry
-        // ONLY read-only source GETs; never submit another operation.
-        const refreshAfterImport = function () {
-          if (!isCurrent(view) || view.attempt !== checkedAttempt) return Promise.resolve();
-          return loadSources(view).then(function (refreshed) {
-            if (!isCurrent(view) || view.attempt !== checkedAttempt) return;
-            const stillPresent = view.allOrdinary.find(function (item) {
-              return item.sourceId === checkedAttempt.sourceId;
-            });
-            const reconciled = refreshed === true &&
-              (!stillPresent || stillPresent.recordingPresent);
-            checkedAttempt.inventoryRefreshCompleted = reconciled;
-            updateInlineDeleteAvailability(view);
-            // The durable VDR readback and source cleanup are already
-            // confirmed. A lagging Agent catalog must never replace their
-            // success receipt with an unrelated source-count message.
-            // The scan notice independently reports stale/error status.
-            report(view, confirmedReport +
-              (reconciled ? '' : ' Quellenabgleich läuft im Hintergrund.'), false);
-            if (!reconciled &&
-                (checkedAttempt.inventoryRefreshRetries || 0) < 12) {
-              checkedAttempt.inventoryRefreshRetries =
-                (checkedAttempt.inventoryRefreshRetries || 0) + 1;
-              view.timer = global.setTimeout(function () {
-                view.timer = null;
-                void refreshAfterImport();
-              }, POLL_MS);
-            }
-          });
-        };
-        return refreshAfterImport();
+        checkedAttempt.inventoryRefreshReport = view.message.textContent;
+        // The Agent catalog may lag Core success. Use its already established
+        // change event and one initial readback, not a second retry loop.
+        return queueSourceRefresh(view);
       }
     }).catch(function (error) {
       if (!isCurrent(view) || view.attempt !== checkedAttempt) return;
@@ -4082,6 +4039,27 @@
     filterVisibleSources(view);
   }
 
+  function reconcileImportedSource(view, fresh) {
+    const attempt = view.attempt;
+    if (!attempt || !attempt.inventoryRefreshStarted ||
+        attempt.inventoryRefreshCompleted || attempt.state !== 'succeeded' ||
+        (attempt.videoDecision && attempt.videoDecision !== 'local') ||
+        attempt.sourceCleanup === 'pending') return;
+    if (fresh === true) {
+      const candidate = view.allOrdinary.find(function (item) {
+        return item.sourceId === attempt.sourceId;
+      });
+      if (!candidate || candidate.recordingPresent)
+        attempt.inventoryRefreshCompleted = true;
+    }
+    updateInlineDeleteAvailability(view);
+    // Keep the durable VDR success receipt independent of a lagging or
+    // temporarily unavailable source catalog.
+    if (attempt.inventoryRefreshReport)
+      report(view, attempt.inventoryRefreshReport +
+        (attempt.inventoryRefreshCompleted ? '' : ' Quellenabgleich läuft im Hintergrund.'), false);
+  }
+
   function loadSources(view, passive) {
     if (!isCurrent(view) ||
         (view.attempt && !mayBrowseDuringOperation(view)))
@@ -4240,20 +4218,6 @@
             recordingPresent: item.recordingStatus === 'recording_present'};
         }).sort(compareSources);
         view.allMarked = marked.slice().sort(compareSources);
-        // A fresh manual GET can also complete reconciliation if all
-        // automatic attempts encountered a transient Agent outage.
-        const finishedImport = view.attempt;
-        if (!(response.meta && response.meta.stale) && finishedImport &&
-            finishedImport.inventoryRefreshStarted &&
-            finishedImport.state === 'succeeded' &&
-            (!finishedImport.videoDecision || finishedImport.videoDecision === 'local') &&
-            finishedImport.sourceCleanup !== 'pending') {
-          const candidate = view.allOrdinary.find(function (item) {
-            return item.sourceId === finishedImport.sourceId;
-          });
-          if (!candidate || candidate.recordingPresent)
-            finishedImport.inventoryRefreshCompleted = true;
-        }
         view.sourceTitles = Object.create(null);
         view.allOrdinary.forEach(function (item) {
           view.sourceTitles[item.sourceId] = item.label;
@@ -4333,6 +4297,10 @@
             'Quellenliste bleibt erhalten und ist weiter durchsuchbar.'
           : message, true);
         return false;
+      }).then(function (fresh) {
+        if (isCurrent(view) && generation === view.sourcesGeneration)
+          reconcileImportedSource(view, fresh);
+        return fresh;
       });
   }
 
@@ -5744,7 +5712,7 @@
       onlineSourceId: '', onlineUserControlled: false,
       onlineAuto: false, onlineAutoSelected: false,
       sources: [], sourcesGeneration: 0, submitting: false, reading: false,
-      reads: 0, timer: null, manualCheckQueued: false, lastManualCheck: '',
+      reads: 0, manualCheckQueued: false, lastManualCheck: '',
       operationEventSource: null, operationEventId: '', operationReadQueued: false,
       operationBrowsingEnabled: false,
       sourceEventSource: null, sourceEventsOpened: false,
@@ -5889,7 +5857,6 @@
       const nextSource = view.select.value &&
         view.select.value !== view.attempt.sourceId &&
         view.sources.includes(view.select.value) ? view.select.value : '';
-      clearPolling(view);
       closeOperationEvents(view);
       delete activeAttempts[backendId];
       view.attempt = null;
