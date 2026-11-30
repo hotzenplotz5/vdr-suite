@@ -20,7 +20,8 @@ public:
       unsigned long long timerChangeCount,
       unsigned long long marksModifiedCount,
       const char *counterEpoch,
-      bool counterOverflow) noexcept;
+      bool counterOverflow,
+      unsigned long long recordingHandlerCount = 0) noexcept;
 
   SuiteBridgeStatusSnapshot(const SuiteBridgeStatusSnapshot &) noexcept = default;
   SuiteBridgeStatusSnapshot &operator=(const SuiteBridgeStatusSnapshot &) = delete;
@@ -37,6 +38,8 @@ public:
   unsigned long long ReplayingCount() const noexcept;
   unsigned long long TimerChangeCount() const noexcept;
   unsigned long long MarksModifiedCount() const noexcept;
+  // Additive handler counter is not part of the schema-4 legacy total.
+  unsigned long long RecordingHandlerCount() const noexcept;
   unsigned long long TotalCount() const noexcept;
   const char *CounterEpoch() const noexcept;
   bool CounterOverflow() const noexcept;
@@ -51,6 +54,7 @@ private:
   unsigned long long replayingCount_;
   unsigned long long timerChangeCount_;
   unsigned long long marksModifiedCount_;
+  unsigned long long recordingHandlerCount_;
   unsigned long long totalCount_;
   std::array<char, kCounterEpochLength + 1> counterEpoch_;
   bool counterOverflow_;

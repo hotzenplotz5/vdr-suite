@@ -15,6 +15,8 @@ static std::string domainNameForChangeType(VdrChangeType type)
         return "recordings";
     case VdrChangeType::RecordingMarksChanged:
         return "recordingMarks";
+    case VdrChangeType::RecordingCutChanged:
+        return "recordingCut";
     case VdrChangeType::ContinueWatchingChanged:
         return "continueWatching";
     case VdrChangeType::RecordingIndexChanged:

@@ -192,6 +192,18 @@ static void test_recording_marks_change_uses_narrow_domain()
     assertDomains(entry, {"recordingMarks"});
 }
 
+static void test_recording_cut_change_uses_narrow_domain()
+{
+    SnapshotChangeFeedService service;
+    const auto entry = service.createEntry(
+        22, 48, {VdrChangeEvent(VdrChangeType::RecordingCutChanged),
+                 VdrChangeEvent(VdrChangeType::RecordingCutChanged)}, "backend-a");
+    assert(entry.hasChanges());
+    assert(entry.backendId() == "backend-a");
+    assert(entry.recordingNativeIds().empty());
+    assertDomains(entry, {"recordingCut"});
+}
+
 static void test_append_changes_adds_next_sequence_number()
 {
     SnapshotChangeFeed feed;
@@ -396,6 +408,7 @@ int main()
     test_epg_metadata_completion_uses_narrow_backend_domain();
     test_recording_index_change_uses_narrow_backend_domain();
     test_recording_marks_change_uses_narrow_domain();
+    test_recording_cut_change_uses_narrow_domain();
     test_append_changes_adds_next_sequence_number();
     test_append_changes_increments_sequence_number();
     test_append_changes_does_not_add_empty_entry();

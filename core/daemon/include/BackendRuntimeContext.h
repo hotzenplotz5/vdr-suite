@@ -120,6 +120,9 @@ struct BackendRuntimeContext
     std::unique_ptr<vdrsuite::agent::SuiteBridgeEmbeddedAgentRuntime> suiteBridgeAgentRuntime;
     SuiteBridgeCounterChangeTracker recordingMarksChangeTracker;
     SuiteBridgeCounterChangeTracker recordingListChangeTracker;
+    SuiteBridgeCounterChangeTracker recordingHandlerChangeTracker;
+    bool recordingHandlerSnapshotCurrent = false;
+    std::string recordingHandlerEpoch;
 
     ISuiteBridgeHbbtvTransport* effectiveHbbtvTransport()
     {

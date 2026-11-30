@@ -91,6 +91,14 @@ Debian packaging of the independent plugin now additionally contains `/usr/lib/t
 
 ## Native status change hints (PERF-E2E.3)
 
+The native Recording handler state is observed in the existing MainThreadHook
+using VDR's recording read-lock ordering and bounded one-millisecond read-lock
+acquisition. A changed serial increments the independent optional
+`handler_change` SNAP counter and uses the existing StatusSubscribe hint.
+Schema-4 `total` keeps its legacy sum so older parsers remain compatible.
+The counter signals queue/lifecycle changes, not successful cut completion.
+The Core must confirm any result using its existing exact native readback.
+
 Private local control operation 25 (StatusSubscribe) has no request payload.
 Acknowledgement and change hints use reply 900 with `status-changed-v1`.
 It shares the existing event dispatcher, not the HbbTV presentation contract.

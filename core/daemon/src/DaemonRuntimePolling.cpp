@@ -24,7 +24,10 @@ void DaemonRuntime::collectSuiteBridgeRecordingChanges(
     const vdrsuite::agent::SuiteBridgeObservationSnapshot& observation,
     std::vector<VdrChangeEvent>& readyChanges)
 {
-    if (!observation.hasBaseline) return;
+    if (!observation.hasBaseline) {
+        backendRuntimeContext.recordingHandlerSnapshotCurrent = false;
+        return;
+    }
     const bool snapshotCurrent =
         observation.state == vdrsuite::agent::SuiteBridgeObservationState::SnapshotCurrent;
 
@@ -45,6 +48,24 @@ void DaemonRuntime::collectSuiteBridgeRecordingChanges(
             observation.baseline.counterOverflow)) {
         readyChanges.emplace_back(VdrChangeType::RecordingMarksChanged);
     }
+
+    const bool handlerCurrent = snapshotCurrent &&
+        !observation.baseline.counterOverflow &&
+        observation.baseline.recordingHandler.has_value();
+    if (observation.baseline.recordingHandler) {
+        const bool changed = backendRuntimeContext.recordingHandlerChangeTracker.observe(
+            observation.baseline.counterEpoch,
+            *observation.baseline.recordingHandler,
+            snapshotCurrent,
+            observation.baseline.counterOverflow);
+        if (handlerCurrent &&
+            (changed || !backendRuntimeContext.recordingHandlerSnapshotCurrent ||
+             backendRuntimeContext.recordingHandlerEpoch != observation.baseline.counterEpoch)) {
+            readyChanges.emplace_back(VdrChangeType::RecordingCutChanged);
+        }
+        backendRuntimeContext.recordingHandlerEpoch = observation.baseline.counterEpoch;
+    }
+    backendRuntimeContext.recordingHandlerSnapshotCurrent = handlerCurrent;
 }
 
 void DaemonRuntime::publishPendingSuiteBridgeRecordingHints()

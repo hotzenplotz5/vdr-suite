@@ -46,7 +46,9 @@ bool SuiteBridgeSnapshotBaseline::countersAtLeast(
            recordingList >= previous.recordingList &&
            replaying >= previous.replaying &&
            timerChange >= previous.timerChange &&
-           marksModified >= previous.marksModified;
+           marksModified >= previous.marksModified &&
+           (!recordingHandler || !previous.recordingHandler ||
+            *recordingHandler >= *previous.recordingHandler);
 }
 
 SuiteBridgeBaselineUpdate SuiteBridgeBaselineTracker::apply(

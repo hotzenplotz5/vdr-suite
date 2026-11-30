@@ -47,6 +47,7 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
             // Actor-owned playback progress is stored independently of VDR
             // snapshots; this narrow hint must not trigger a VDR refresh.
             break;
+        case VdrChangeType::RecordingCutChanged:
         case VdrChangeType::RecordingMarksChanged:
             // Recording marks are resolved independently from the cached
             // recording snapshot. Their change event is a narrow SSE hint and

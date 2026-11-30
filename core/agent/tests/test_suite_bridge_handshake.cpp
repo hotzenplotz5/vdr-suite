@@ -181,6 +181,7 @@ void testSuccessfulHandshake()
     assert(result.baseline.channelSwitch == 4);
     assert(result.baseline.recordingList == 0);
     assert(result.baseline.marksModified == 0);
+    assert(!result.baseline.recordingHandler);
     assert(!result.baseline.counterOverflow);
     assert(transport.commands.size() == 2);
     assert(transport.commands.at(0) ==
@@ -201,13 +202,15 @@ void testOrderAndAdditiveCapabilities()
             "\"recording_list\":0,\"recording\":0,\"channel_switch\":4,\"total\":4,"
             "\"active\":true,\"snapshot_schema\":4,"
             "\"capability_schema\":1,\"contract_schema\":4,"
-            "\"future\":[1,2,3]}")
+            "\"handler_change\":7,\"future\":[1,2,3]}")
     });
 
     const SuiteBridgeHandshakeResult result = perform(transport);
 
     assert(result.ready());
     assert(result.discovery.capabilityAvailable("future-extra"));
+    assert(result.baseline.recordingHandler == 7);
+    assert(result.baseline.total == 4);
     assert(!result.mutationsEnabled);
 }
 
@@ -435,6 +438,7 @@ void testOverflowAndBaselineTracking()
     first.counterEpoch = "11111111111111111111111111111111";
     first.channelSwitch = 4;
     first.marksModified = 1;
+    first.recordingHandler = 1;
     first.total = 5;
 
     assert(tracker.apply(first) ==
@@ -445,6 +449,7 @@ void testOverflowAndBaselineTracking()
     SuiteBridgeSnapshotBaseline comparable = first;
     comparable.channelSwitch = 8;
     comparable.marksModified = 3;
+    comparable.recordingHandler = 3;
     comparable.total = 11;
 
     assert(tracker.apply(comparable) ==
@@ -458,6 +463,11 @@ void testOverflowAndBaselineTracking()
     assert(tracker.apply(regressedMarks) ==
            SuiteBridgeBaselineUpdate::RejectedCounterRegression);
     assert(!tracker.deltaAvailable());
+
+    SuiteBridgeSnapshotBaseline regressedHandler = comparable;
+    regressedHandler.recordingHandler = 2;
+    assert(tracker.apply(regressedHandler) ==
+           SuiteBridgeBaselineUpdate::RejectedCounterRegression);
 
     SuiteBridgeSnapshotBaseline restarted = comparable;
     restarted.counterEpoch = "22222222222222222222222222222222";

@@ -208,6 +208,21 @@ void testRecordingHintPublication()
     worker.stop();
 }
 
+void testRecordingHandlerHintDiffersWithoutListChange()
+{
+    SuiteBridgeObservationSnapshot previous;
+    previous.hasBaseline = true;
+    previous.state = SuiteBridgeObservationState::SnapshotCurrent;
+    previous.baseline.recordingHandler = 0;
+    auto current = previous;
+    assert(!current.recordingHintsDiffer(previous));
+    current.baseline.recordingHandler = 1;
+    assert(current.recordingHintsDiffer(previous));
+    assert(current.baseline.recordingList == previous.baseline.recordingList);
+    current.baseline.recordingHandler.reset();
+    assert(current.recordingHintsDiffer(previous));
+}
+
 void testNativeHintWakesBeforeHealthDeadline()
 {
     std::string changed = snapshot();
@@ -279,6 +294,7 @@ int main()
 {
     testStartStopAndSuccessfulPublication();
     testRecordingHintPublication();
+    testRecordingHandlerHintDiffersWithoutListChange();
     testNativeHintWakesBeforeHealthDeadline();
     testStopInterruptsReconnectWait();
 

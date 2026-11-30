@@ -123,7 +123,8 @@ static void test_recording_marks_event_does_not_refresh_snapshot_domains()
     SnapshotRefreshPlanner planner;
 
     const auto plan = planner.createPlan({
-        VdrChangeEvent(VdrChangeType::RecordingMarksChanged)
+        VdrChangeEvent(VdrChangeType::RecordingMarksChanged),
+        VdrChangeEvent(VdrChangeType::RecordingCutChanged)
     });
 
     assert(plan.hasRefreshWork() == false);
