@@ -6,7 +6,7 @@
     const state = options.getState;
     let timer = null;
     let busy = null;
-    let retry = false, disconnected = false;
+    let retry = false;
     let source = null;
     let pending = false, measurement = null;
     let lastSequence = 0;
@@ -31,7 +31,7 @@
       source.onopen = function () {
         if (source !== currentSource || !state().active) return;
         connectionSequence = 0;
-        if (disconnected) { disconnected = false; invalidatePresentation(true); }
+        // The shared stream replays its cursor or emits resync; open alone is not a change.
       };
       source.addEventListener('update', function (event) {
         if (source !== currentSource || !state().active) return;
@@ -57,7 +57,6 @@
       });
       source.onerror = function () {
         if (source !== currentSource || !state().active) return;
-        disconnected = true;
         if (connectionSequence > 0 && connectionSequence < lastSequence) {
           lastSequence = connectionSequence; invalidatePresentation(true);
         }
@@ -160,7 +159,7 @@
       cancelTimer();
       if (source) { source.close(); source = null; }
       lastSequence = connectionSequence = 0;
-      pending = retry = disconnected = false;
+      pending = retry = false;
       busy = measurement = null;
     }
 

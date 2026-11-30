@@ -269,11 +269,21 @@ async function testReconnectAndRecovery() {
   assert.strictEqual(h.requests.length, 1, 'disconnected stream reconnects itself');
   source.onopen();
   await h.advance(0);
-  assert.strictEqual(h.requests.length, 2, 'reconnect performs one readback');
+  assert.strictEqual(h.requests.length, 1, 'cursor-preserving reconnect alone needs no readback');
+  source.emit(1, 'default', ['recordings']);
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 2, 'replayed change triggers canonical readback');
   await h.respond(1, h.page('', [{id: 'new'}]));
   assert.strictEqual(h.owner().getState().serverRecordings[0].id, 'new');
+  source.onerror();
+  source.onopen();
+  source.handlers.resync({});
+  await h.advance(0);
+  assert.strictEqual(h.requests.length, 3, 'cursor gap triggers one canonical readback');
+  await h.respond(2, h.page('', [{id: 'resynced'}]));
+  assert.strictEqual(h.owner().getState().serverRecordings[0].id, 'resynced');
   await h.advance(90000);
-  assert.strictEqual(h.requests.length, 2);
+  assert.strictEqual(h.requests.length, 3);
   h.api.deactivate();
 
   const noPush = makeHarness(false);
