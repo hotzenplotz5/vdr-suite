@@ -10,8 +10,7 @@
   }
 
   const STYLE_ID = 'vdr-suite-recordings2-actions-styles';
-  const READBACK_ATTEMPTS = 45;
-  const READBACK_DELAY_MS = 1000;
+  const READBACK_DEADLINE_MS = 45000;
   const DELETE_QUEUE_BY_BACKEND = new Map();
 
   function moveEditorRuntime() {
@@ -236,38 +235,61 @@
       if (typeof config.reload === 'function') config.reload();
     }
 
-    function poll(check, status, successMessage) {
-      let attempts = 0;
-      function attempt() {
-        attempts += 1;
-        Promise.resolve(check()).then(function (ready) {
-          if (ready) {
-            setStatus(status, 'success', successMessage);
-            global.setTimeout(finishAction, 250);
-            return;
-          }
-          if (attempts >= READBACK_ATTEMPTS) {
-            setStatus(status, 'error', 'Backend bestätigt, aber der neue Recording-Cache-Stand ist noch nicht sichtbar. Bitte neu laden.');
-            return;
-          }
-          global.setTimeout(attempt, READBACK_DELAY_MS);
-        }).catch(function (error) {
-          if (attempts >= READBACK_ATTEMPTS) {
-            setStatus(status, 'error', 'Cache-Abgleich fehlgeschlagen: ' + error.message);
-            return;
-          }
-          global.setTimeout(attempt, READBACK_DELAY_MS);
-        });
-      }
-      attempt();
+    function waitForReadback(check, backendId, timeoutMessage) {
+      return new Promise(function (resolve, reject) {
+        const api = clientApi();
+        const source = api && typeof api.createClientLiveUpdateSource === 'function'
+          ? api.createClientLiveUpdateSource() : null;
+        let done = false, reading = false, pending = false, scheduled = false, lastError = null;
+        let deadline = null;
+        function finish(error) {
+          if (done) return;
+          done = true;
+          if (deadline !== null) global.clearTimeout(deadline);
+          if (source) source.close();
+          if (error) reject(error); else resolve();
+        }
+        function kick() {
+          if (done) return;
+          pending = true;
+          if (reading || scheduled) return;
+          scheduled = true;
+          Promise.resolve().then(function () {
+            scheduled = false;
+            if (done || reading || !pending) return;
+            pending = false; reading = true;
+            return Promise.resolve().then(check).then(function (ready) {
+              lastError = null;
+              if (ready) finish(null);
+            }).catch(function (error) { lastError = error; }).finally(function () {
+              reading = false;
+              if (pending) kick();
+            });
+          });
+        }
+        if (source) {
+          source.onopen = kick;
+          source.addEventListener('resync', kick);
+          source.addEventListener('update', function (event) {
+            let data;
+            try { data = JSON.parse(event.data); } catch (_) { return; }
+            if (data && data.backendId === backendId && Array.isArray(data.changedDomains) &&
+                data.changedDomains.includes('recordings')) kick();
+          });
+        }
+        // Terminal deadline only. No recurring request or mutation retry.
+        deadline = global.setTimeout(function () { finish(lastError || new Error(timeoutMessage)); }, READBACK_DEADLINE_MS);
+        kick();
+      });
     }
 
     function renameReadback(recording, newName) {
       const expected = identity(recording);
       const normalizedName = shared.decodeDisplayText(newName).toLocaleLowerCase('de-DE');
+      const path = state().path || '', backendId = recording.backendId;
       return function () {
-        return requestFolder(state().path || '').then(function (data) {
-          return findMatchingRecording(data, expected, normalizedName);
+        return requestFolder(path, backendId).then(function (data) {
+          return findMatchingRecording(data, expected, normalizedName, null, backendId);
         }).then(function (candidate) {
           return Boolean(candidate) &&
             localTitle(candidate).toLocaleLowerCase('de-DE') === normalizedName;
@@ -278,8 +300,8 @@
     function moveReadback(recording, targetPath) {
       const expected = identity(recording);
       return function () {
-        return requestFolder(targetPath).then(function (data) {
-          return findMatchingRecording(data, expected, expected.title);
+        return requestFolder(targetPath, recording.backendId).then(function (data) {
+          return findMatchingRecording(data, expected, expected.title, null, recording.backendId);
         }).then(function (candidate) {
           return Boolean(candidate);
         });
@@ -325,7 +347,17 @@
             throw new Error(actionError(result, 'Das Backend hat die Aktion abgelehnt.'));
           }
           setStatus(status, 'pending', 'Backend bestätigt. Recording-Cache wird abgeglichen …');
-          poll(readback, status, successMessage);
+          const current = () => status.isConnected !== false &&
+            String(state().backendId || shared.selectedBackendId() || 'default') === recording.backendId;
+          waitForReadback(readback, recording.backendId,
+            'Backend bestätigt, aber der neue Recording-Cache-Stand ist noch nicht sichtbar. Bitte neu laden.')
+            .then(function () {
+              if (!current()) return;
+              setStatus(status, 'success', successMessage);
+              global.setTimeout(function () { if (current()) finishAction(); }, 250);
+            }).catch(function (error) {
+              if (current()) setStatus(status, 'error', 'Cache-Abgleich: ' + error.message);
+            });
           return result;
         })
         .catch(function (error) {
@@ -357,32 +389,11 @@
 
     function waitForDeleteSettlement(recording, sourcePath) {
       const native = String(shared.first(recording, ['backendNativeId', 'nativePath', 'path', 'fileName'], ''));
-      let attempts = 0;
-      return new Promise(function (resolve, reject) {
-        function check() {
-          attempts += 1;
-          requestFolder(sourcePath, recording.backendId).then(function (data) {
-            return findMatchingRecording(data, identity(recording), localTitle(recording), native, recording.backendId);
-          }).then(function (candidate) {
-            if (!candidate) {
-              resolve();
-              return;
-            }
-            if (attempts >= READBACK_ATTEMPTS) {
-              reject(new Error('Vorherige Papierkorb-Aktion ist noch nicht vollständig abgeschlossen.'));
-              return;
-            }
-            global.setTimeout(check, READBACK_DELAY_MS);
-          }).catch(function (error) {
-            if (attempts >= READBACK_ATTEMPTS) {
-              reject(error);
-              return;
-            }
-            global.setTimeout(check, READBACK_DELAY_MS);
-          });
-        }
-        check();
-      });
+      return waitForReadback(function () {
+        return requestFolder(sourcePath, recording.backendId).then(function (data) {
+          return findMatchingRecording(data, identity(recording), localTitle(recording), native, recording.backendId);
+        }).then(function (candidate) { return !candidate; });
+      }, recording.backendId, 'Vorherige Papierkorb-Aktion ist noch nicht vollständig abgeschlossen.');
     }
 
     function enqueueDelete(recording, status, button, confirmDelete) {

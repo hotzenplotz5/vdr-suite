@@ -77,7 +77,8 @@ const shared = {
 const window = {
   VdrSuiteRecordings2Shared: shared,
   VdrSuitePublicUrl: {resolvePath: resolvePublicPath},
-  setTimeout() {},
+  setTimeout() { return 1; },
+  clearTimeout() {},
   confirm() { return true; }
 };
 
@@ -347,6 +348,8 @@ async function main() {
   // Exercise the production panel controls, including delayed safety readback.
   const flush = async () => { for (let i = 0; i < 30; ++i) await Promise.resolve(); };
   const calls = [];
+  const sources = [];
+  let folderReads = 0, removed = false;
   let release, allow = false, confirmAnswer = true, completed = null;
   const current = {backendId: 'default', path: ''};
   shared.clientApi = () => ({
@@ -360,7 +363,22 @@ async function main() {
         success: false, message: 'dry-run backend execution skipped', warnings: ['dry-run only'], errors: []
       } : {success: false, errors: ['recording_cut_active_delete_blocked']}); });
     },
-    fetchClientRecordingFolder() { return Promise.resolve({recordings: []}); }
+    createClientLiveUpdateSource() {
+      const source = {closed: false, handlers: {},
+        addEventListener(name, fn) { this.handlers[name] = fn; },
+        close() { this.closed = true; },
+        emit(backendId, changedDomains) {
+          this.handlers.update({data: JSON.stringify({backendId, changedDomains})});
+        }};
+      sources.push(source);
+      return source;
+    },
+    fetchClientRecordingFolder() {
+      folderReads += 1;
+      return Promise.resolve({recordings: removed ? [] : [{
+        backendNativeId: '/srv/vdr/video/Drama/Tatort/2026-01-01.20.15.1-0.rec'
+      }]});
+    }
   });
   window.confirm = () => { calls.push({kind: 'confirm'}); return confirmAnswer; };
   const panel = window.VdrSuiteRecordings2Actions.create({
@@ -398,6 +416,18 @@ async function main() {
   assert.strictEqual(calls.at(-1).kind, 'delete');
   assert(calls.filter(c => c.payload).every(c => c.payload.backendNativeId === sourceNative && c.payload.recordingId === 'default:4711' && c.payload.backendId === 'default'));
   assert.strictEqual(completed.backendNativeId, sourceNative);
+  assert.strictEqual(folderReads, 1, 'one initial delete settlement read');
+  assert.strictEqual(sources.length, 1);
+  sources[0].emit('other', ['recordings']);
+  sources[0].emit('default', ['timers']);
+  await flush();
+  assert.strictEqual(folderReads, 1, 'unrelated events and idle do not read');
+  removed = true;
+  sources[0].emit('default', ['recordings']);
+  sources[0].emit('default', ['recordings']);
+  await flush();
+  assert.strictEqual(folderReads, 2, 'one canonical read per coalesced completion');
+  assert.strictEqual(sources[0].closed, true);
   current.backendId = 'other'; retry.click(); await flush();
   assert.strictEqual(calls.filter(c => c.kind === 'delete').length, 1);
 

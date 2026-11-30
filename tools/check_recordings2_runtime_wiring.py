@@ -78,7 +78,8 @@ required_tokens = {
         'waitForDeleteSettlement',
         'DELETE_QUEUE_BY_BACKEND',
         'completeDelete',
-        'READBACK_ATTEMPTS',
+        'READBACK_DEADLINE_MS',
+        'waitForReadback',
     ),
     'move_editor': (
         'global.VdrSuiteRecordings2MoveEditor',
