@@ -34,6 +34,15 @@ const context = {
         return Promise.resolve(response(503, {code:'backend_unavailable'}));
       if (backendId === 'old')
         return Promise.resolve(response(404, {code:'not_found'}));
+      if (query.get('view') === 'catalog')
+        return Promise.resolve(response(200, {
+          items: [
+            {backendId, channelId:'C-1',channelNumber:2,name:'Das Erste HD'},
+            {backendId, channelId:'C-2',channelNumber:12,name:'ZDF HD'}
+          ],
+          page:{limit:2,hasMore:false,nextCursor:null},
+          meta:{partial:false,sources:[{backendId,state:'ok'}]}
+        }));
       const second = query.has('cursor');
       return Promise.resolve(response(200, {
         items: [{backendId, channelId: second ? 'C-2' : 'C-1',
@@ -326,16 +335,17 @@ async function run() {
   const catalog = await api.fetchClientChannels({
     query:{backend:'living-room'}, compactCatalog:true, cache:'no-store'
   });
-  assert.strictEqual(requests.length, beforeCatalog + 2);
+  assert.strictEqual(requests.length, beforeCatalog + 1);
   for (const req of requests.slice(beforeCatalog)) {
     const url = new URL(req.url);
     assert.strictEqual(url.pathname, '/api/v1/channels');
     assert.strictEqual(url.searchParams.get('backendId'), 'living-room');
-    assert.strictEqual(url.searchParams.get('sort'), 'backendId,channelNumber,channelId');
+    assert.strictEqual(url.searchParams.get('view'), 'catalog');
+    assert.strictEqual(url.searchParams.has('limit'), false);
+    assert.strictEqual(url.searchParams.has('cursor'), false);
     assert.strictEqual(req.options.method, 'GET');
     assert.strictEqual(req.options.credentials, 'same-origin');
   }
-  assert.strictEqual(new URL(requests[beforeCatalog+1].url).searchParams.get('cursor'), 'ch2_next');
   assert.strictEqual(catalog.channels.map(c=>c.name).join(','), 'Das Erste HD,ZDF HD');
   assert.strictEqual(catalog.channels.map(c=>c.channelNumber).join(','), '2,12');
   const beforeOld = requests.length;
