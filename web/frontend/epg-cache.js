@@ -207,7 +207,8 @@ function cachedEpgRefreshVisibleModuleForChanges(domains) {
     syncEpgTimerDetailStatesSoon();
   if (typeof selectedModule === 'undefined') return;
   if (selectedModule === 'timers' && domains.has('timers') && typeof loadTimers === 'function') {
-    loadTimers();
+    if (typeof refreshTimersFromLive === 'function') refreshTimersFromLive();
+    else loadTimers();
   } else if (selectedModule === 'recordings' && domains.has('recordings') &&
       typeof loadRecordings === 'function') {
     loadRecordings();

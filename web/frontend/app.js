@@ -271,6 +271,10 @@ let backendDetailSequence = 0;
 let currentChannels = null;
 let currentEvents = null;
 let currentTimers = null;
+let currentTimersBackendId = '';
+let timerLoadSequence = 0;
+let timerReadInFlight = null;
+let timerReadPending = false;
 let currentTimerConflicts = null;
 let currentSearchTimers = null;
 let currentRecordings = null;
@@ -952,34 +956,24 @@ function appendTimerConflictPanel(report, timers, error) {
 
 function loadTimerConflictPanel(timers) {
   const clientApi = frontendPlatformClientApi();
+  const backend = selectedEpgBackendId();
+  const sequence = timerLoadSequence;
+  const current = () => browserSessionFrontendActive &&
+    selectedModule === 'timers' && selectedEpgBackendId() === backend &&
+    timerLoadSequence === sequence;
 
   if (!clientApi || typeof clientApi.fetchClientTimerConflicts !== "function") {
-    if (selectedModule !== "timers") {
-      return;
-    }
-
-    appendTimerConflictPanel(
-      null,
-      timers,
-      new Error("Client API wrapper is not available")
-    );
-    return;
+    if (current()) appendTimerConflictPanel(null, timers,
+      new Error("Client API wrapper is not available"));
+    return Promise.resolve();
   }
 
-  clientApi.fetchClientTimerConflicts()
+  return clientApi.fetchClientTimerConflicts()
     .then(report => {
-      if (selectedModule !== "timers") {
-        return;
-      }
-
-      appendTimerConflictPanel(report, timers, null);
+      if (current()) appendTimerConflictPanel(report, timers, null);
     })
     .catch(error => {
-      if (selectedModule !== "timers") {
-        return;
-      }
-
-      appendTimerConflictPanel(null, timers, error);
+      if (current()) appendTimerConflictPanel(null, timers, error);
     });
 }
 
@@ -3587,29 +3581,71 @@ function loadChannels() {
 }
 
 function loadTimers() {
-  renderModuleLoading('Timer', 'Lade aktuelle Timerliste direkt vom VDR...');
+  return loadTimerList(false);
+}
 
-  const clientApi = frontendPlatformClientApi();
+function refreshTimersFromLive() {
+  return loadTimerList(true);
+}
 
-  if (!clientApi || typeof clientApi.fetchClientTimers !== 'function') {
-    currentTimers = null;
-    renderModuleError(
-      'Timer konnten nicht geladen werden',
-      new Error('Client API wrapper is not available')
-    );
-    return;
+function loadTimerList(background) {
+  const backend = selectedEpgBackendId();
+  if (background && timerReadInFlight && timerReadInFlight.backend === backend) {
+    timerReadPending = true;
+    return timerReadInFlight.promise;
   }
+  const mount = frontendPlatformMountTarget('timers', detailDataElement);
+  const retained = background && currentTimersBackendId === backend &&
+    currentTimers !== null && mount.querySelector('.timer-module');
+  if (!retained) renderModuleLoading('Timer', 'Lade aktuelle Timerliste direkt vom VDR...');
 
-  clientApi.fetchClientTimers()
-    .then(data => {
-      currentTimers = data;
-      renderTimersThroughModule(data, null);
-      loadTimerConflictPanel(listFromResponse(data, "timers"));
-    })
-    .catch(error => {
+  const sequence = ++timerLoadSequence;
+  const request = {backend, promise: null};
+  timerReadInFlight = request;
+  timerReadPending = false;
+  const current = () => browserSessionFrontendActive &&
+    selectedModule === 'timers' && selectedEpgBackendId() === backend &&
+    sequence === timerLoadSequence;
+  const notice = (error) => {
+    const list = mount.querySelector('.timer-module');
+    if (!list) return;
+    const old = list.querySelector('.timer-refresh-status');
+    if (!error) { if (old) old.remove(); return; }
+    const status = old || document.createElement('p');
+    status.className = 'timer-refresh-status error';
+    status.setAttribute('role', 'status');
+    status.textContent = 'Timerliste konnte nicht aktualisiert werden; zuletzt geladener Stand: ' + error.message;
+    if (!old) list.appendChild(status);
+  };
+  const clientApi = frontendPlatformClientApi();
+  request.promise = Promise.resolve().then(() => {
+    if (!current()) return null;
+    if (!clientApi || typeof clientApi.fetchClientTimers !== 'function')
+      throw new Error('Client API wrapper is not available');
+    return clientApi.fetchClientTimers();
+  }).then(data => {
+    if (!data || !current()) return;
+    const unchanged = retained &&
+      JSON.stringify(listFromResponse(currentTimers, "timers")) === JSON.stringify(listFromResponse(data, "timers"));
+    currentTimers = data;
+    currentTimersBackendId = backend;
+    if (!unchanged) renderTimersThroughModule(data, null);
+    notice(null);
+    return loadTimerConflictPanel(listFromResponse(data, "timers"));
+  }).catch(error => {
+    if (!current()) return;
+    if (retained) notice(error);
+    else {
       currentTimers = null;
+      currentTimersBackendId = '';
       renderModuleError('Timer konnten nicht geladen werden', error);
-    });
+    }
+  }).finally(() => {
+    if (timerReadInFlight !== request) return;
+    timerReadInFlight = null;
+    if (timerReadPending && current()) refreshTimersFromLive();
+  });
+  return request.promise;
 }
 
 function configureSearchTimerBrowserContextBoundary() {
@@ -4876,6 +4912,10 @@ function renderAuthenticationRequiredFrontend() {
   currentChannels = null;
   currentEvents = null;
   currentTimers = null;
+  currentTimersBackendId = '';
+  timerLoadSequence += 1;
+  timerReadInFlight = null;
+  timerReadPending = false;
   currentTimerConflicts = null;
   currentSearchTimers = null;
   currentRecordings = null;
