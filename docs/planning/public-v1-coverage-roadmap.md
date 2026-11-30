@@ -1,5 +1,9 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – historischer EPG-Client-Owner (30.11.2026)
+
+Der serverseitig an `channel-logos.js` angehängte Altbestand nutzt für Kanalliste und Übersicht den vorhandenen backendgebundenen vollständigen Kanalkatalog, für Now/Next den versionierten Client-Owner und für explizite Kanal-Details den vorhandenen geschützten Cache-Refresh mit Browser-CSRF. Ein Refresh, danach ein Read; bei Refresh-Fehler kein Read oder Retry. Kein neuer Route-/Grant-/Polling-Pfad. Cache-Status und Cache-Refresh sind weiterhin separate First-Party-Betriebsverträge. Die binären EPG-Artwork-URLs bleiben zunächst unverändert: `EpgArtworkPublicJsonSerializer`, `EpgScraperMetadataPublicJsonSerializer`, `HomeCacheScope` und Service Worker verwenden diese Identitäts-/Proof-Pfade. Keine Umdeutung von Cache-IDs zu nativen Event-IDs. Fokussierter Bundle-Test erweitert; vollständige CI und Real-VDR-Abnahme ausstehend.
+
 ## TVScraper-Metadaten – versionierter Browser-Read (30.11.2026)
 
 `GET /api/v1/browser/epg/metadata` nutzt denselben SQLite-/Demand-Queue-Controller und dieselben Backend-/Channel-/Event-IDs. OpenAPI, Authentifizierungsparität, PWA-Proof und Router-Inventar sind angepasst. Fehlgeschlagene SQLite-Materialisierungen melden keine falsche Fertigstellung. Die binären Artwork-URLs bleiben bewusst kompatibel; ihre Migration ist ein separates Slice. Vollständige C++-/CI-/Real-VDR-Abnahme ausstehend.

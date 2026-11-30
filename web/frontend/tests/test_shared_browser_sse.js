@@ -184,6 +184,39 @@ const session = window.VdrSuiteBrowserSession;
   rail.close();
   await session.restore();
   assert.strictEqual(physical.length, 5, 'relogin restores the EPG subscription');
+  // Explicit historical EPG loads use the production client owners, not raw
+  // HTTP. A failed protected refresh must not cause another mutation/read.
+  const calls = [];
+  let rejectRefresh = false;
+  client.fetchClientEpgCacheRefresh = async options => {
+    calls.push({type: 'refresh', query: JSON.parse(JSON.stringify(options.query))});
+    if (rejectRefresh) throw new Error('refresh denied');
+    return {};
+  };
+  client.fetchClientEpgCacheNowNext = async options => {
+    calls.push({type: 'read', query: JSON.parse(JSON.stringify(options.query))});
+    return {events: [{id: 'event-1'}]};
+  };
+  const page = await context.loadCachedNowNextEvents('living-room');
+  assert.strictEqual(page.events[0].id, 'event-1');
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].type, 'read');
+  assert.strictEqual(calls[0].query.backend, 'living-room');
+  assert.strictEqual(calls[0].query.limit, 1000);
+  const detail = await context.loadCachedChannelEvents('living-room', 'C-1');
+  assert.strictEqual(detail.events[0].id, 'event-1');
+  assert.strictEqual(calls.length, 3);
+  assert.deepStrictEqual(calls[1], {type: 'refresh',
+    query: {backend: 'living-room', channelId: 'C-1', from: -1, chevents: 10}});
+  assert.strictEqual(calls[2].type, 'read');
+  assert.strictEqual(calls[2].query.backend, 'living-room');
+  assert.strictEqual(calls[2].query.channelId, 'C-1');
+  assert.strictEqual(calls[2].query.limit, 10);
+  assert(Number.isInteger(calls[2].query.fromTime));
+  rejectRefresh = true;
+  await assert.rejects(context.loadCachedChannelEvents('living-room', 'C-2'), /refresh denied/);
+  assert.strictEqual(calls.length, 4);
+  assert.strictEqual(calls[3].type, 'refresh');
   await session.logout();
   assert(physical[4].closed);
   console.log('test_shared_browser_sse passed');
