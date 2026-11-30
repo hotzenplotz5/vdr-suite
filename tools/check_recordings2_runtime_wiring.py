@@ -146,8 +146,9 @@ required_tokens = {
         'Schnittfassung öffnen',
         'owner.openRecording(cutState.editedRecording',
         'nativeCutRunning()',
-        'verificationAttempts >= VERIFY_ATTEMPTS',
-        "next.operationState === 'failed' && cutPending()",
+        'request(operation.path, null, operation.body.operationId)',
+        'verificationPending',
+        'cutReadInFlight',
         'recording_cut_not_running',
     ),
     'marks_timeline': (
@@ -218,6 +219,9 @@ for owner, tokens in required_tokens.items():
     for token in tokens:
         if token not in runtimes[owner]:
             raise SystemExit(f'missing Recordings 2 {owner} contract: {token}')
+
+if any(token in runtimes['marks_editor'] for token in ('setTimeout(', 'setInterval(', 'scheduleCutStatePoll', 'scheduleVerification')):
+    raise SystemExit('native editing must use event-owned canonical readback, not periodic verification')
 
 if 'Original löschen:' in runtimes['marks_editor']:
     raise SystemExit('cut completion must not imply delete permission')

@@ -145,3 +145,15 @@ The accepted product behavior is unchanged by the subsequent documentation and m
 ### Remaining evidence boundaries
 
 This user-reported acceptance does not establish forced transient-failure or backend-switch behavior, exact DOM mutation counts in production, measured cover transfer/decode/cache performance, long-task or input-latency improvements, or a need for virtualization. Those remain separately gated by the existing automated contracts and real-inventory measurements. No new full-system runtime acceptance, recording cut or Phase 67 kickoff is implied.
+
+
+### Native editing event-owned verification (candidate)
+
+The shared Recording SSE source routes `recordingMarks`, `recordingCut`, cache
+completion, resync and reconnect to the mounted editor. Explicit refresh and
+visibility restoration also recover pending readbacks. No recurring status or
+mutation replay timer remains in the editor. Exactly one mutation POST per
+explicit intent; subsequent verification uses GET with the exact operation ID.
+Unknown outcomes remain unresolved without automatic redispatch. Automated
+fixtures exercise idle traffic, pending hints, native completion, exact identity
+and result projection; real VDR/browser acceptance is still open.

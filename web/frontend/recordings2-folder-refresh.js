@@ -10,13 +10,13 @@
     let pending = false, measurement = null;
     let lastSequence = 0;
     let connectionSequence = 0;
-    function notifyRecordingMarksChanged() {
-      if (typeof options.onRecordingMarksChanged === 'function') options.onRecordingMarksChanged();
+    function notifyRecordingMarksChanged(reason) {
+      if (typeof options.onRecordingMarksChanged === 'function') options.onRecordingMarksChanged(reason);
     }
     function invalidatePresentation(resync) {
       pending = true;
       if (state().selectedRecording) {
-        if (resync) notifyRecordingMarksChanged();
+        if (resync) notifyRecordingMarksChanged('resync');
         if (typeof options.onRecordingPresentationChanged === 'function') options.onRecordingPresentationChanged();
       }
       schedule();
@@ -33,6 +33,7 @@
         // Healthy reconnects replay their cursor; recover unresolved reads only.
         const value = state();
         if (disconnected && (retry || value.error || !value.data || value.data.cacheReady === false)) schedule(0);
+        if (disconnected && value.selectedRecording) notifyRecordingMarksChanged('reconnect');
         disconnected = false;
       };
       source.addEventListener('update', function (event) {
@@ -46,8 +47,10 @@
         lastSequence = sequence;
         if (String(data.backendId || 'default') !== state().backendId ||
             !Array.isArray(data.changedDomains)) return;
-        if (data.changedDomains.includes('recordingMarks')) notifyRecordingMarksChanged();
+        if (data.changedDomains.includes('recordingMarks')) notifyRecordingMarksChanged('marks');
+        if (state().selectedRecording && data.changedDomains.includes('recordingCut')) notifyRecordingMarksChanged('cut');
         if (data.changedDomains.includes('recordings')) {
+          if (state().selectedRecording) notifyRecordingMarksChanged('recordings');
           const probe = global.VdrSuiteArtworkProbe;
           if (!measurement && !state().selectedRecording && probe?.beginRecordingRefresh) measurement = probe.beginRecordingRefresh();
           invalidatePresentation(false);

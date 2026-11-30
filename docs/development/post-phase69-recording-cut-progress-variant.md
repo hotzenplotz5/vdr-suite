@@ -64,7 +64,7 @@ does not add another destructive mutation owner.
 
 ## Lifecycle
 
-The Recording detail polls the existing read-only cut state while any of these
+Historically, the Recording detail polled the existing read-only cut state while any of these
 conditions is true:
 
 - the local protected cut operation is still pending;
@@ -79,7 +79,7 @@ visible in detail, playback, metadata and Recording-action modes. The explicit
 cut confirmation receives focus and is scrolled into view. Local pending state
 renders indeterminate progress synchronously, before the POST/readback resolves.
 
-Polling stops once the exact edited Recording projection is available and the
+In that historical implementation, polling stopped once the exact edited Recording projection was available and the
 protected operation has settled. Reloading the detail during a running cut
 re-enters the same read-only monitoring path.
 
@@ -252,4 +252,4 @@ branch may reconcile native evidence, but cannot create an assignment or enter
 the native mutation transport, including when a previous result was lost.
 An uncertain outcome remains unconfirmed; a different Recording's operation
 cannot verify it. Existing POST contracts are unchanged for legacy callers.
-The browser consumer is migrated separately; no polling reduction is claimed yet.
+The browser now reads the exact operation on matching SSE hints, resync, reconnect, visibility or explicit refresh. An initial unconfirmed submission schedules one immediate readback, not a timer or repeat POST. Native cut state is refreshed through the same shared feed, including Recording cache completion; in-flight hints are retained. The source-level cut projection cannot settle an exact pending operation. No periodic browser status or mutation-verification timer remains. Unknown outcomes remain visibly unresolved without automatic redispatch. Legacy callers retain the original POST contract; real browser/VDR acceptance remains pending.

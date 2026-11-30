@@ -29,7 +29,7 @@ function makeHarness(pushAvailable = true) {
   const sources = [];
   const renders = [];
   const modules = new Map();
-  const marksNotifications = [];
+  const marksNotifications = [], editingNotifications = [];
   const metadataRefreshes = [];
   const detailRoot = {};
   const target = {
@@ -112,7 +112,7 @@ function makeHarness(pushAvailable = true) {
       }
     },
     VdrSuiteRecordings2MarksDetail: {
-      notifyExternalMarksChanged(root) { marksNotifications.push(root); }
+      notifyExternalMarksChanged(root, reason) { editingNotifications.push({root, reason}); if (reason === 'marks' || reason === 'resync') marksNotifications.push(root); }
     },
     VdrSuiteRecordings2MetadataDetail: {
       refresh(root, recording, backendId) {
@@ -155,7 +155,7 @@ function makeHarness(pushAvailable = true) {
     await flush();
   }
   return {sources, api, owner: () => owner, requests, renders, timers, document, listeners, measured,
-    marksNotifications, metadataRefreshes, detailRoot, advance, page, respond, leafReads, failNextLeaves() { failLeaves = true; },
+    marksNotifications, editingNotifications, metadataRefreshes, detailRoot, advance, page, respond, leafReads, failNextLeaves() { failLeaves = true; },
     setBackend(value) { backend = value; }};
 }
 
@@ -198,7 +198,12 @@ async function testLiveUpdates() {
   assert.strictEqual(h.marksNotifications.length, 1, 'matching backend marks hint reaches detail');
   assert.strictEqual(h.marksNotifications[0], h.detailRoot);
   assert.strictEqual(h.requests.length, 4, 'marks hint does not refresh the recording folder');
-  source.emit(8, 'default', ['recordings']);
+  source.emit(8, 'other', ['recordingCut']);
+  source.emit(9, 'default', ['recordingCut']);
+  assert.strictEqual(h.editingNotifications.at(-1).reason, 'cut');
+  assert.strictEqual(h.editingNotifications.at(-1).root, h.detailRoot);
+  assert.strictEqual(h.editingNotifications.filter(x => x.reason === 'cut').length, 1);
+  source.emit(10, 'default', ['recordings']);
   await h.advance(0);
   assert.strictEqual(h.requests.length, 4, 'folder refresh remains suspended while detail is open');
   assert.strictEqual(h.metadataRefreshes.length, 1,
@@ -208,10 +213,13 @@ async function testLiveUpdates() {
   assert.strictEqual(h.metadataRefreshes[0].recording,
     h.owner().getState().selectedRecording,
     'detail refresh reuses the existing Recording and its playback owner');
-  source.emit(9, 'other', ['recordings']);
+  assert.strictEqual(h.editingNotifications.at(-1).reason, 'recordings');
+  source.emit(11, 'other', ['recordings']);
   await h.advance(0);
   assert.strictEqual(h.metadataRefreshes.length, 1,
     'an unrelated backend cannot replace the visible detail poster');
+  source.onerror(); source.onopen();
+  assert.strictEqual(h.editingNotifications.at(-1).reason, 'reconnect');
   source.handlers.resync({});
   assert.strictEqual(h.metadataRefreshes.length, 2, 'resync refreshes detail presentation');
   assert.strictEqual(h.marksNotifications.length, 2, 'resync refreshes detail marks');
