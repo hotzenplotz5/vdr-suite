@@ -154,6 +154,18 @@ for source_name, source in (
             require(source.count("query: {backendId, view: '" + view + "', limit, offset") == 1,
                     "Home recording view must be exact: " + view)
         source = source.replace(home_route, "'approved-home-recording-view'")
+        # Channel move and cached backend summary are exact reviewed routes.
+        move_route = "'/api/v1/channels/actions/move'"
+        require(source.count(move_route) == 1 and
+                "return requestJson(" + move_route in source and
+                "query: {backendId: payload.backendId}, body, method: 'POST'" in source,
+                "reviewed channel move transport drifted")
+        source = source.replace(move_route, "'approved-channel-move'")
+        snapshot_route = "'/api/v1/backends/' + encodeURIComponent(id) + '/snapshot'"
+        require(source.count(snapshot_route) == 1,
+                "reviewed backend snapshot transport drifted")
+        source = source.replace(snapshot_route, "'approved-backend-snapshot'")
+
     if source_name == "genre":
         require("fetchClientRecordingForPublicId" not in source,
                 "retired opaque-to-private browser detail bridge returned")
