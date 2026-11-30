@@ -46,13 +46,13 @@ load_start = app.find("function loadTimers()")
 load_end = app.find("function configureSearchTimerBrowserContextBoundary()", load_start)
 require(load_start >= 0 and load_end > load_start, "cannot bound loadTimers")
 load_body = app[load_start:load_end]
-require("Lade aktuelle Timerliste direkt vom VDR" in load_body and "fetchClientTimers({backendId: timerBackendId})" in load_body, "Timer module must remain a current/live VDR read consumer")
+require("Lade aktuelle Timerliste direkt vom VDR" in load_body and "const backend = selectedEpgBackendId();" in load_body and "fetchClientTimers({backendId: backend})" in load_body and "return loadTimerList(false);" in load_body and "return loadTimerList(true);" in load_body, "Timer module must remain a current/live VDR read consumer")
 
 sync_start = app.find("function syncEpgTimerDetailStates()")
 sync_end = app.find("function startEpgTimerDetailSync()", sync_start)
 require(sync_start >= 0 and sync_end > sync_start, "cannot bound EPG Timer live sync")
 sync_body = app[sync_start:sync_end]
-require("fetchClientTimers({ backendId: timerBackendId, cache: 'no-store' })" in sync_body and "epgLiveTimerCache" in sync_body, "EPG Timer detail synchronization must keep live/no-store Timer semantics")
+require("const backendId = selectedEpgBackendId();" in sync_body and "fetchClientTimers({ backendId, cache: 'no-store' })" in sync_body and "epgLiveTimerCache" in sync_body, "EPG Timer detail synchronization must keep live/no-store Timer semantics")
 
 reference = read("clients/reference-js/public-v1-client.js")
 require("/api/v1/native-timers/live/list?backendId=" in reference, "public live timer route disappeared")
