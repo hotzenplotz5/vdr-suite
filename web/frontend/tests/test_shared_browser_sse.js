@@ -128,5 +128,63 @@ const session = window.VdrSuiteBrowserSession;
   assert(physical[2].closed);
   three.close();
   four.close();
+  // Exercise the actual legacy bundle appended to channel-logos.js by the
+  // HTTP asset table, through the same shared transport used by the rails.
+  const routes = fs.readFileSync(path.join(__dirname, '..', '..', '..',
+    'core', 'http', 'src', 'TestHttpServerPaths.inc'), 'utf8');
+  assert(routes.includes('"/frontend/channel-logos.js", "channel-logos.js", "application/javascript; charset=utf-8", "epg-cache.js"'));
+  const epg = fs.readFileSync(path.join(__dirname, '..', 'epg-cache.js'), 'utf8');
+  assert(!epg.includes('/api/vdr/changes'));
+  assert(!epg.includes('setInterval('));
+  const elements = new Map();
+  const append = node => { if (node.id) elements.set(node.id, node); };
+  const doc = {getElementById: id => elements.get(id) || null,
+    createElement: () => ({}), head: {appendChild: append},
+    body: {appendChild: append}};
+  let timers = 0, channels = 0, programmes = 0;
+  window.VdrSuiteHomeLiveHero = {refresh() { channels++; },
+    refreshPrograms() { programmes++; }};
+  const context = {window, document: doc, selectedModule: 'overview',
+    selectedBackendId: 'living-room', selectedBackend: null,
+    loadChannels() {}, loadTimers() { timers++; },
+    setInterval() { assert.fail('legacy polling'); },
+    fetch() { assert.fail('legacy HTTP request'); }};
+  vm.runInNewContext(epg, context);
+  assert.strictEqual(physical.length, 3, 'no SSE before authentication');
+  await session.restore();
+  assert.strictEqual(physical.length, 4, 'authenticated EPG subscriber');
+  const rail = client.createClientLiveUpdateSource();
+  assert(rail);
+  assert.strictEqual(physical.length, 4, 'legacy bundle shares the existing socket');
+  const socket = physical[3];
+  const update = (sequenceNumber, backendId, changedDomains) =>
+    socket.emit('update', {data: JSON.stringify({sequenceNumber, backendId, changedDomains})});
+  socket.emit('open');
+  update(1, 'other', ['events']);
+  assert.strictEqual(programmes, 0, 'other backend');
+  update(2, 'living-room', ['events']);
+  update(2, 'living-room', ['events']);
+  assert.strictEqual(programmes, 1, 'event and duplicate replay');
+  update(3, 'living-room', ['channels', 'events']);
+  assert.strictEqual(channels, 1, 'channels refresh');
+  context.selectedModule = 'timers';
+  update(4, 'living-room', ['timers']);
+  assert.strictEqual(timers, 1, 'timers refresh');
+  socket.emit('error');
+  socket.emit('open');
+  socket.emit('open');
+  assert.strictEqual(timers, 2, 'one reconnect read');
+  socket.emit('resync');
+  update(1, 'living-room', ['timers']);
+  assert.strictEqual(timers, 4, 'resync and sequence reset');
+  await session.logout();
+  assert(socket.closed);
+  update(9, 'living-room', ['timers']);
+  assert.strictEqual(timers, 4, 'old socket cannot dispatch');
+  rail.close();
+  await session.restore();
+  assert.strictEqual(physical.length, 5, 'relogin restores the EPG subscription');
+  await session.logout();
+  assert(physical[4].closed);
   console.log('test_shared_browser_sse passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
