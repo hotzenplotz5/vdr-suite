@@ -68,12 +68,28 @@ function flush() {
 }
 
 const requests = [];
+const indexSources = [];
+let indexReady = false;
 let createSequence = 0;
 const document = {createElement: element};
 const window = {
   document, console, Object, Number, String, Math, Promise, Error, Array,
   VdrSuiteBrowserSession: {csrfHeaders() { return {'X-CSRF-Token': 'csrf-test'}; }},
   VdrSuiteClientApi: {
+    createClientLiveUpdateSource() {
+      const handlers = {};
+      const source = {
+        closed: false,
+        addEventListener(name, callback) { handlers[name] = callback; },
+        close() { this.closed = true; },
+        emit(name, data) {
+          if (name === 'open') { if (this.onopen) this.onopen({}); }
+          else if (handlers[name]) handlers[name]({data: JSON.stringify(data)});
+        }
+      };
+      indexSources.push(source);
+      return source;
+    },
     requestJson(requestPath, options) {
       const body = JSON.parse(options.body);
       requests.push({path: requestPath, body});
@@ -85,9 +101,9 @@ const window = {
           mediaPath: '/api/media/sessions/' + body.sessionId + '/hls/master.m3u8',
           playback: {
             positionSeconds: 0,
-            durationSeconds: 7134,
+            durationSeconds: indexReady ? 7134 : null,
             seek: {supported: false, preparing: false},
-            resume: {supported: true, preparing: false}
+            resume: {supported: indexReady, preparing: !indexReady}
           }
         }});
       }
@@ -190,6 +206,22 @@ window.VdrSuiteRecordings2Playback = {
     'HLS fallback prewarm must remain paused until explicit play promotion'
   );
   await flush();
+  const statusReads = () => requests.filter(entry => entry.body.operation === 'playback-status');
+  assert.strictEqual(statusReads().length, 1, 'one initial canonical read');
+  assert.strictEqual(indexSources.length, 1);
+  assert.strictEqual(playback.canResume(), false);
+  const indexSource = indexSources[0];
+  indexSource.emit('update', {backendId: 'other', changedDomains: ['recordingIndex']});
+  indexSource.emit('update', {backendId: 'default', changedDomains: ['recordings']});
+  await flush();
+  assert.strictEqual(statusReads().length, 1, 'idle and unrelated updates must not poll');
+  indexReady = true;
+  indexSource.emit('update', {backendId: 'default', changedDomains: ['recordingIndex']});
+  indexSource.emit('resync');
+  indexSource.emit('open');
+  await flush();
+  assert.strictEqual(statusReads().length, 2, 'completion/reconnect burst coalesces');
+  assert.strictEqual(indexSource.closed, true, 'terminal index releases event subscription');
   assert.strictEqual(playback.canResume(), true, 'index status must activate HLS resume without enabling seek');
   assert.strictEqual(playback.duration(), 7134, 'duration must come from the Recording contract, not video.duration');
 
@@ -221,6 +253,9 @@ window.VdrSuiteRecordings2Playback = {
   secondVideo.dispatch('timeupdate');
   assert.strictEqual(playback.position(), 2497, 'resumed HLS position must be absolute Recording time');
   assert.strictEqual(playback.duration(), 7134);
+  indexSource.emit('update', {backendId: 'default', changedDomains: ['recordingIndex']});
+  await flush();
+  assert.strictEqual(statusReads().length, 2, 'stale owner cannot read replacement session');
 
   await assert.rejects(playback.seekAbsolute(10), /Kompatibilitätspfad/);
   assert.strictEqual(timeline.disabled, true);
