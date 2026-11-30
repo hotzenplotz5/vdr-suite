@@ -812,7 +812,10 @@ HttpServerResponse BackendAgentHttpServer::handleCommandPoll(
     const auto result = commandDeliveryService_.poll(context, poll, unixNow());
     reportSlowBackendAgentPhase("command_poll.service", phaseStarted);
     if (!result.accepted) return errorResponse(409, result.reasonCode);
-    return jsonResponse(200, serializeBackendAgentCommandPollResponseJson(result));
+    const auto serializationStarted = std::chrono::steady_clock::now();
+    auto response = jsonResponse(200, serializeBackendAgentCommandPollResponseJson(result));
+    reportSlowBackendAgentPhase("command_poll.serialization", serializationStarted);
+    return response;
 }
 
 void BackendAgentHttpServer::setMediaShrinkAuthorityLookup(

@@ -15,6 +15,13 @@ inline void reportSlowBackendAgentPhase(
     std::ostream& output = std::cerr)
 {
     const auto elapsed = std::chrono::steady_clock::now() - started;
+    static const bool trace = [] {
+        const char* value = std::getenv("VDR_SUITE_CORE_PERF_TRACE");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    if (trace) output << (std::string("CORE_PERF phase=agent.") + phase +
+        " duration_us=" + std::to_string(std::chrono::duration_cast<
+            std::chrono::microseconds>(elapsed).count()) + "\n");
     if (elapsed < std::chrono::seconds(1)) return;
     output << "BACKEND_AGENT_PHASE_SLOW phase=" << phase
            << " duration_ms="

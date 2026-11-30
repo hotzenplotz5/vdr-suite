@@ -53,6 +53,43 @@ void reportSlowListenerPhase(
                   << " duration_ms=" << elapsed.count() << std::endl;
 }
 
+// Trace only fixed phase labels and local monotonic durations. The ordinary
+// slow-stall diagnostics remain unchanged.
+bool corePerfTrace()
+{
+    static const bool enabled = [] {
+        const char* value = std::getenv("VDR_SUITE_CORE_PERF_TRACE");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    return enabled;
+}
+
+void reportCorePerf(const char* phase, std::chrono::microseconds duration)
+{
+    if (!corePerfTrace()) return;
+    std::cerr << ("CORE_PERF phase=" + std::string(phase) +
+        " duration_us=" + std::to_string(duration.count()) + "\n");
+}
+
+void reportCorePerf(const char* phase, std::chrono::steady_clock::time_point started)
+{
+    if (!corePerfTrace()) return;
+    reportCorePerf(phase, std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - started));
+}
+
+const char* coreHandlerPhase(const std::string& path)
+{
+    if (path == "/api/agent/v1/commands/poll") return "handler.agent_command_poll";
+    if (path == "/api/agent/v1/heartbeat") return "handler.agent_heartbeat";
+    if (path.rfind("/api/agent/v1/", 0) == 0) return "handler.agent_other";
+    if (path.find("recordings") != std::string::npos) return "handler.recordings";
+    if (path.find("epg") != std::string::npos) return "handler.epg";
+    if (path.find("timers") != std::string::npos) return "handler.timers";
+    if (path.find("channels") != std::string::npos) return "handler.channels";
+    return "handler.other";
+}
+
 // Only direct TCP peers on a private subnet attached to this host are
 // eligible for the one-time first-admin browser form. No forwarded headers,
 // DNS names or environment-provided network range grants this permission.
@@ -846,12 +883,18 @@ private:
         auto lastHeartbeat = std::chrono::steady_clock::now();
         while (!stopping()) {
             std::string frame;
+            std::chrono::microseconds queueAge{};
             const bool ready = job.subscriber
                 ? job.subscriber->next(frame, std::chrono::milliseconds(250))
-                : job.browserSubscriber->next(frame, std::chrono::milliseconds(250));
+                : job.browserSubscriber->next(frame, std::chrono::milliseconds(250),
+                    corePerfTrace() ? &queueAge : nullptr);
             if (!ready) break;
             if (!frame.empty()) {
-                if (!sendBounded(job.fd, frame)) break;
+                if (job.browserSubscriber) reportCorePerf("sse.browser_queue", queueAge);
+                const auto sendStarted = std::chrono::steady_clock::now();
+                const bool sent = sendBounded(job.fd, frame);
+                reportCorePerf(sent ? "sse.socket_write" : "sse.socket_write_failed", sendStarted);
+                if (!sent) break;
                 lastHeartbeat = std::chrono::steady_clock::now();
             } else if (std::chrono::steady_clock::now() - lastHeartbeat >=
                        std::chrono::seconds(10)) {
@@ -1311,6 +1354,7 @@ bool SimpleHttpListener::prepareClientResponse(
     request.deferArtworkPreview = true;
     const auto handlerStarted = std::chrono::steady_clock::now();
     HttpServerResponse response = server_.handleRequest(request);
+    if (corePerfTrace()) reportCorePerf(coreHandlerPhase(request.path), handlerStarted);
     reportSlowListenerPhase(
         request.path.rfind("/api/agent/v1/", 0) == 0
             ? "agent-handler" : "http-handler",
@@ -1340,8 +1384,10 @@ bool SimpleHttpListener::prepareClientResponse(
     streamBodyPath = response.streamBodyPath;
     deviceEvents = response.deviceEventSubscription;
     browserEvents = response.browserEventSubscription;
+    const auto serializationStarted = std::chrono::steady_clock::now();
     rawResponse = serializeResponse(
         response, !streamBodyPath.empty() || static_cast<bool>(deviceEvents) ||
                   static_cast<bool>(browserEvents));
+    reportCorePerf("http.serialization", serializationStarted);
     return true;
 }

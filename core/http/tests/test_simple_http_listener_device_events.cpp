@@ -120,6 +120,23 @@ std::string readUntil(int fd, const std::string& needle,
 }
 
 int main() {
+    // The optional timestamp is queue age, not the socket write or browser latency.
+    BrowserLiveEventSubscription timing("initial");
+    std::string timedFrame;
+    std::chrono::microseconds queueAge{};
+    assert(timing.next(timedFrame, std::chrono::milliseconds(0), &queueAge));
+    assert(timedFrame == "initial" && queueAge.count() >= 0);
+    timing.deliver("update", "resync");
+    assert(timing.next(timedFrame, std::chrono::milliseconds(0), &queueAge));
+    assert(timedFrame == "update" && queueAge.count() >= 0);
+    queueAge = std::chrono::microseconds(42);
+    assert(timing.next(timedFrame, std::chrono::milliseconds(0), &queueAge));
+    assert(timedFrame.empty() && queueAge.count() == 0);
+    timing.resyncAndClose("resync");
+    assert(timing.next(timedFrame, std::chrono::milliseconds(0), &queueAge));
+    assert(timedFrame == "resync" && queueAge.count() >= 0);
+    assert(!timing.next(timedFrame, std::chrono::milliseconds(0), &queueAge));
+
     DeviceLiveEventHub hub;
     FakeAdmittedEventServer server(hub);
     const int port = portAvailable();

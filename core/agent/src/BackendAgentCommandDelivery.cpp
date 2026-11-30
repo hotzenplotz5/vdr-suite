@@ -1179,7 +1179,9 @@ BackendAgentCommandPollResult BackendAgentCommandDeliveryService::poll(const Req
         result.reasonCode = reason.empty() ? "agent_binding_unavailable" : reason;
         return result;
     }
+    const auto repositoryStarted = std::chrono::steady_clock::now();
     result = pollRepository_->poll(request, agent->agentId, now);
+    reportSlowBackendAgentPhase("command_poll.repository", repositoryStarted);
     return result;
 }
 void BackendAgentCommandDeliveryService::setReceiptFenceCheck(
