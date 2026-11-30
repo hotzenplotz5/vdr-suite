@@ -1,5 +1,14 @@
 # Public API v1 coverage and client migration roadmap
 
+## Backend selector migration — source candidate
+
+The browser now uses `GET /api/v1/browser/backends`, a versioned first-party-private
+read of the existing registry. Order, initial selection, access and capability
+presentation remain unchanged. No extra provider read, grant, polling or fallback.
+Generic grant-scoped discovery remains unchanged. Router/security parity and
+browser single-request/error tests are included; full CI and real VDR acceptance
+remain pending.
+
 ## Browser-Migration – Backend-Snapshot (30.11.2026)
 
 Source-Kandidat: `GET /api/v1/backends/{backendId}/snapshot` nutzt denselben Snapshot-Owner wie Legacy. Ein einziger Cache-Zugriff statt Kopie der vier Inventarvektoren, keine Provider-I/O. Die bestehende positive Backend-Discovery-Scope wird auf genau ein Backend gebunden; keine neue Berechtigung. Antwort ohne Host, Port, native Pfade oder Credentials; Cold-State und fehlender diskFreeMb bleiben unterscheidbar. Browser und Referenzclient nutzen den versionierten Read. Bestehende per-domain Home-Cache-Proofs bleiben erhalten. Die autoritative Recording-Zahl stammt weiterhin aus dem begrenzten Recording-Folder-Read, nicht aus der provisorischen Snapshot-Zahl. Backend-Selector-DTO, Status/Overview und vollständige Abnahme bleiben offen. OpenAPI und bestehende Inventarprüfung ergänzt.

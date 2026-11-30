@@ -2271,8 +2271,10 @@ def check_client_api_contract():
                 function_name + "() must own VDR runtime state route access for " + route
             )
     require(
-        "requestJson(" + chr(39) + "/api/backends" + chr(39) in client_api,
-        "fetchClientBackends() must own /api/backends access"
+        "function fetchClientBackends(options)" in client_api
+        and "return requestJson('/api/v1/browser/backends', options);" in client_api
+        and "requestJson('/api/backends', options)" not in client_api,
+        "fetchClientBackends() must own /api/v1/browser/backends access"
     )
     # PWA.13.3 added an optional early snapshot callback without moving
     # HTTP ownership. Scope the route assertion to the actual wrapper.

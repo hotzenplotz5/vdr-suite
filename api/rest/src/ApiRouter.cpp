@@ -376,6 +376,47 @@ ApiRouter::ApiRouter(
 
 
 
+bool ApiRouter::isBrowserBackendSelectorTarget(const std::string& requestTarget)
+{
+    return requestPath(requestTarget) == "/api/v1/browser/backends";
+}
+
+ApiResponse ApiRouter::handleBrowserBackendSelector(
+    const std::string& requestTarget, const std::string& actorRef,
+    const std::string& requestId, const std::string& correlationId,
+    const std::string& method)
+{
+    const std::string path = requestPath(requestTarget);
+    const auto problem = [&](int status, const char* code, const char* detail) {
+        PublicProblemDetails issue;
+        issue.statusCode = status;
+        issue.code = code;
+        issue.detail = detail;
+        issue.instance = path;
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = status;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        response.body = issue.serialize();
+        return response;
+    };
+    if (method != "GET")
+    {
+        auto response = problem(405, "method_not_allowed", "Backend selector supports GET only.");
+        response.headers["Allow"] = "GET";
+        return response;
+    }
+    if (actorRef.empty())
+        return problem(401, "authentication_required", "An authenticated actor is required.");
+
+    // Preserve the existing first-party registry projection and order.
+    auto response = backendRegistryController_.getBackends();
+    response.headers["Cache-Control"] = "no-store";
+    return response;
+}
+
 bool ApiRouter::isPublicBackendSnapshotTarget(const std::string& requestTarget)
 {
     const std::string path = requestPath(requestTarget);

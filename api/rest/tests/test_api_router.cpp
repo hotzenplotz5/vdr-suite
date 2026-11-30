@@ -875,6 +875,18 @@ int main()
     assert(backendsResponse.body.find("\"backendId\":\"default\"")
            != std::string::npos);
 
+    const auto selector = router.handleClientGet("/api/v1/browser/backends", "test-actor");
+    assert(selector.statusCode == 200);
+    assert(selector.body == backendsResponse.body);
+    assert(selector.headers.at("Cache-Control") == "no-store");
+    const auto anonymousSelector = router.handleClientGet("/api/v1/browser/backends");
+    assert(anonymousSelector.statusCode == 401);
+    assert(anonymousSelector.contentType == "application/problem+json");
+    const auto selectorPost = router.handleClientPost("/api/v1/browser/backends", "{}");
+    assert(selectorPost.statusCode == 405);
+    assert(selectorPost.headers.at("Allow") == "GET");
+    assert(router.handleClientUnsupportedMethod("HEAD", "/api/v1/browser/backends").statusCode == 405);
+
     ApiResponse defaultBackendResponse =
         router.handleGet("/api/backends/default");
 

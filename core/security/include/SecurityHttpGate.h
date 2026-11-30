@@ -133,6 +133,8 @@ public:
         }
 
         const bool isPost = request.method == "POST";
+        const bool isBrowserBackendSelector =
+            path == "/api/v1/browser/backends";
         const bool isPrivateLegacyApiRead =
             request.method == "GET" &&
             path.rfind("/api/", 0) == 0 &&
@@ -1367,6 +1369,7 @@ public:
             (path == "/api/v1" ||
              path == "/api/v1/capabilities" ||
              isPublicBackendCollection || isPublicBackendSnapshot ||
+             isBrowserBackendSelector ||
              path == "/api/v1/devices" ||
              isPublicMediaImportCapabilityResource ||
              isPublicMediaImportSourcesResource ||
@@ -2828,7 +2831,9 @@ public:
             return gate;
         }
 
-        if (isPrivateLegacyApiRead &&
+        // The versioned first-party selector retains the legacy read policy.
+        if ((isPrivateLegacyApiRead ||
+             (isBrowserBackendSelector && request.method == "GET")) &&
             !gate.context.authenticated())
         {
             return rejectAuthentication(gate);

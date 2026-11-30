@@ -110,11 +110,9 @@ The successor slice now stabilizes `GET /api/v1/backends` as minimal,
 actor-filtered discovery. It intentionally exposes only `backendId`, `name`,
 `enabled` and `online`; provider/backend implementation type stays private.
 
-The bundled browser still consumes the richer pre-v1 `/api/backends` shape,
-including selector/write/capability presentation data and separate default/
-snapshot helpers. Therefore `fetchClientBackends()`,
-and `fetchClientBackendSnapshot()` are **not**
-drop-in migrated merely because public Backend discovery now exists.
+The bundled browser now uses the versioned first-party-private
+`/api/v1/browser/backends` selector and scoped backend snapshot. Generic discovery
+remains non-equivalent; registry order and presentation flags are preserved.
 
 Therefore the current browser can legitimately keep transition routes while
 new independent clients consume only the explicitly supported public contract

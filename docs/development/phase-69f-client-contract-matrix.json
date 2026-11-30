@@ -151,7 +151,7 @@
         "fetchClientBackends",
         "fetchClientBackendSnapshot"
       ],
-      "note": "Public /api/v1/backends provides minimal actor-filtered discovery (backendId/name/enabled/online). The bundled browser still consumes richer pre-v1 selection/snapshot semantics, so its wrappers are not migrated by route substitution."
+      "note": "Public /api/v1/backends remains minimal actor-filtered discovery. The browser uses the separate first-party-private /api/v1/browser/backends and scoped snapshot. Generic discovery remains non-equivalent."
     },
     {
       "domain": "epg-read",

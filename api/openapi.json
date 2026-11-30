@@ -24252,6 +24252,214 @@
         }
       }
     },
+    "/api/v1/browser/backends": {
+      "get": {
+        "tags": [
+          "Backends"
+        ],
+        "operationId": "getBrowserBackendSelector",
+        "summary": "Read authenticated first-party backend selector",
+        "description": "Existing registry order and configured access/capability presentation. Flags do not authorize actor mutations. Generic grant-scoped discovery remains separate.",
+        "security": [
+          {
+            "browserSession": []
+          },
+          {
+            "deviceCredential": []
+          },
+          {
+            "managedBasic": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "actor",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Existing authenticated first-party legacy read policy."
+        },
+        "x-vdr-suite-contract-visibility": "first-party-private",
+        "responses": {
+          "200": {
+            "description": "Existing selector projection",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "backends": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "backendId": {
+                            "type": "string"
+                          },
+                          "backendName": {
+                            "type": "string"
+                          },
+                          "backendType": {
+                            "type": "string"
+                          },
+                          "accessMode": {
+                            "type": "string"
+                          },
+                          "readOnly": {
+                            "type": "boolean"
+                          },
+                          "canWrite": {
+                            "type": "boolean"
+                          },
+                          "canWriteRecordings": {
+                            "type": "boolean"
+                          },
+                          "canWriteTimers": {
+                            "type": "boolean"
+                          },
+                          "canWriteSearchTimers": {
+                            "type": "boolean"
+                          },
+                          "canRemoteControl": {
+                            "type": "boolean"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "online": {
+                            "type": "boolean"
+                          },
+                          "capabilities": {
+                            "type": "object",
+                            "properties": {
+                              "remoteControl": {
+                                "type": "boolean"
+                              },
+                              "liveOverlayRead": {
+                                "type": "boolean"
+                              },
+                              "osdView": {
+                                "type": "boolean"
+                              },
+                              "osdControl": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "remoteControl",
+                              "liveOverlayRead",
+                              "osdView",
+                              "osdControl"
+                            ]
+                          },
+                          "frontendSelector": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "accessMode": {
+                                "type": "string"
+                              },
+                              "readOnly": {
+                                "type": "boolean"
+                              },
+                              "canWrite": {
+                                "type": "boolean"
+                              },
+                              "canWriteRecordings": {
+                                "type": "boolean"
+                              },
+                              "canWriteTimers": {
+                                "type": "boolean"
+                              },
+                              "canWriteSearchTimers": {
+                                "type": "boolean"
+                              },
+                              "canRemoteControl": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "label",
+                              "accessMode",
+                              "readOnly",
+                              "canWrite",
+                              "canWriteRecordings",
+                              "canWriteTimers",
+                              "canWriteSearchTimers",
+                              "canRemoteControl"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "backendId",
+                          "backendName",
+                          "backendType",
+                          "accessMode",
+                          "readOnly",
+                          "canWrite",
+                          "canWriteRecordings",
+                          "canWriteTimers",
+                          "canWriteSearchTimers",
+                          "canRemoteControl",
+                          "enabled",
+                          "online",
+                          "capabilities",
+                          "frontendSelector"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "backends"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProblemDetails"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Grant resolution unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/backends/{backendId}/snapshot": {
       "get": {
         "tags": [

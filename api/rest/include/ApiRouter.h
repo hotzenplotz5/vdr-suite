@@ -375,6 +375,10 @@ public:
     {
         ApiResponse response;
 
+        if (isBrowserBackendSelectorTarget(requestTarget))
+            return handleBrowserBackendSelector(requestTarget, actorRef,
+                requestRef, correlationRef, "GET");
+
         if (isPublicBackendSnapshotTarget(requestTarget))
             return handlePublicBackendSnapshot(requestTarget, actorRef,
                 authorizedBackendRefs, requestRef, correlationRef, "GET");
@@ -518,6 +522,8 @@ public:
         const std::string& backendId)
     {
         ApiResponse response;
+        if (isBrowserBackendSelectorTarget(target))
+            return handleBrowserBackendSelector(target, "", requestId, correlationId, "DELETE");
         if (PublicApiRuntime::instance().tryHandleDelete(
                 target, actorRef, requestId, correlationId,
                 ifMatch, idempotencyKey, backendId, response))
@@ -533,6 +539,10 @@ public:
         const std::string& correlationRef = "")
     {
         ApiResponse response;
+
+        if (isBrowserBackendSelectorTarget(requestTarget))
+            return handleBrowserBackendSelector(requestTarget, "",
+                requestRef, correlationRef, method);
 
         if (isPublicBackendSnapshotTarget(requestTarget))
             return handlePublicBackendSnapshot(requestTarget, "", {},
@@ -568,6 +578,10 @@ public:
         const std::string& pairingToken = "")
     {
         ApiResponse response;
+
+        if (isBrowserBackendSelectorTarget(requestTarget))
+            return handleBrowserBackendSelector(requestTarget, "",
+                requestRef, correlationRef, "POST");
 
         if (isPublicBackendSnapshotTarget(requestTarget))
             return handlePublicBackendSnapshot(requestTarget, "", {},
@@ -746,6 +760,11 @@ public:
     }
 
 private:
+    static bool isBrowserBackendSelectorTarget(const std::string& requestTarget);
+    ApiResponse handleBrowserBackendSelector(
+        const std::string& requestTarget, const std::string& actorRef,
+        const std::string& requestId, const std::string& correlationId,
+        const std::string& method);
     static bool isPublicBackendSnapshotTarget(const std::string& requestTarget);
     ApiResponse handlePublicBackendSnapshot(
         const std::string& requestTarget, const std::string& actorRef,

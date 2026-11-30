@@ -165,6 +165,11 @@ for source_name, source in (
         require(source.count(snapshot_route) == 1,
                 "reviewed backend snapshot transport drifted")
         source = source.replace(snapshot_route, "'approved-backend-snapshot'")
+        selector_route = "'/api/v1/browser/backends'"
+        require(source.count(selector_route) == 1
+                and "return requestJson(" + selector_route + ", options);" in source,
+                "browser backend selector must use its exact versioned route")
+        source = source.replace(selector_route, "'approved-browser-backend-selector'")
 
     if source_name == "genre":
         require("fetchClientRecordingForPublicId" not in source,

@@ -293,7 +293,31 @@ async function verifyExactRecordingIdentity() {
   }
 }
 
+async function verifyBrowserBackendSelector() {
+  const data = {backends: [
+    {backendId:'z-default', online:true, frontendSelector:{id:'z-default', label:'Default', canWrite:true}},
+    {backendId:'a-readonly', online:false, frontendSelector:{id:'a-readonly', label:'Read only', canWrite:false}}
+  ]};
+  const read = () => api.fetchClientBackends({cache:'no-store', credentials:'same-origin'});
+  requests.length = 0;
+  responseFactory = (url, options) => {
+    assert.strictEqual(url, '/api/v1/browser/backends');
+    assert.strictEqual(options.cache, 'no-store');
+    return jsonResponse(200, data);
+  };
+  assert.deepStrictEqual(await read(), data);
+  assert.strictEqual(requests.length, 1);
+  for (const status of [401, 403, 404, 503]) {
+    requests.length = 0;
+    responseFactory = () => jsonResponse(status, {code:'selector_unavailable'});
+    assert.strictEqual((await captureFailure(read)).status, status);
+    assert.strictEqual(requests.length, 1);
+    assert.strictEqual(requests[0].url, '/api/v1/browser/backends');
+  }
+}
+
 async function run() {
+  await verifyBrowserBackendSelector();
   await verifyExactRecordingIdentity();
   await verifyPublicHomeInventoryCount();
   await verifyStagedSearchTimerCreate();

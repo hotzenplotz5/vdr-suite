@@ -806,7 +806,7 @@
   }
 
   function fetchClientBackends(options) {
-    return requestJson('/api/backends', options);
+    return requestJson('/api/v1/browser/backends', options);
   }
 
   function fetchClientBackendSnapshot(backendId, options, onSnapshot) {

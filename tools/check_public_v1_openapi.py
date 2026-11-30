@@ -281,6 +281,11 @@ RECORDING_METADATA_AUDITED["/api/v1/backends/{backendId}/recordings/metadata/gen
     "post": 'route.operation == "genre"',
 }
 
+BROWSER_BACKEND_SELECTOR_PATH = "/api/v1/browser/backends"
+RECORDING_METADATA_AUDITED[BROWSER_BACKEND_SELECTOR_PATH] = {
+    "get": "backendRegistryController_.getBackends()",
+}
+
 BACKEND_SNAPSHOT_PATH = "/api/v1/backends/{backendId}/snapshot"
 RECORDING_METADATA_AUDITED[BACKEND_SNAPSHOT_PATH] = {
     "get": "vdrController_.getSnapshotSummaryForBackend(backendId)",
@@ -680,6 +685,15 @@ def validate(
                     native_router_source.find(router_marker) > native_router_source.find(public_dispatch) or
                     gate_marker not in security_source or suffix not in owner_source):
                     errors.append(f"{where}: Media Tools route/owner/security anchor missing")
+            elif path == BROWSER_BACKEND_SELECTOR_PATH:
+                if ("isBrowserBackendSelectorTarget(requestTarget)" not in native_router_source or
+                    path not in recording_router_source or marker not in recording_router_source or
+                    path not in security_source or
+                    'isBrowserBackendSelector && request.method == "GET"' not in security_source or
+                    "isPrivateLegacyApiRead ||" not in security_source):
+                    errors.append(f"{where}: existing selector owner or authenticated read policy missing")
+                if data.get(method, {}).get("x-vdr-suite-contract-visibility") != "first-party-private":
+                    errors.append(f"{where}: first-party selector visibility drifted")
             elif path == BACKEND_SNAPSHOT_PATH:
                 if ("isPublicBackendSnapshotTarget(requestTarget)" not in native_router_source or
                     marker not in recording_router_source or
