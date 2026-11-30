@@ -146,6 +146,7 @@ function createRuntime(options) {
   const requests = [];
   const videos = [];
   const fallbackStarts = [];
+  const indexSources = [];
   let sessionSequence = 0;
   let playbackStatusCalls = 0;
 
@@ -237,6 +238,21 @@ function createRuntime(options) {
       }
     }),
     VdrSuiteClientApi: {
+      createClientLiveUpdateSource() {
+        const listeners = {};
+        const source = {
+          closed: false,
+          addEventListener(type, fn) { listeners[type] = fn; },
+          emit(type, payload) {
+            if (this.closed) return;
+            if (type === 'open' && this.onopen) this.onopen();
+            else if (listeners[type]) listeners[type]({data: JSON.stringify(payload || {})});
+          },
+          close() { this.closed = true; }
+        };
+        indexSources.push(source);
+        return source;
+      },
       requestJson(path, requestOptions) {
         const body = JSON.parse(requestOptions.body);
         requests.push({path, options: requestOptions, body});
@@ -308,7 +324,7 @@ function createRuntime(options) {
   );
   vm.runInContext(source, context, {filename: 'session-frontend-sync.js'});
 
-  return {window, requests, videos, fallbackStarts};
+  return {window, requests, videos, fallbackStarts, indexSources};
 }
 
 (async function () {
@@ -526,7 +542,7 @@ function createRuntime(options) {
   );
   unavailableIndexPlayback.destroy();
 
-  const preparing = createRuntime({indexPreparing: true, immediateTimers: true});
+  const preparing = createRuntime({indexPreparing: true, immediateTimers: true, indexReadyAfterStatusCalls: 2});
   const preparingPlayback = preparing.window.VdrSuiteRecordings2Playback.createPanel(
     {id: 'recording-missing-index'},
     'living-room'
@@ -535,9 +551,21 @@ function createRuntime(options) {
   await flush();
   await flush();
   const createRequests = preparing.requests.filter(entry => !entry.body.operation);
-  const statusRequests = preparing.requests.filter(entry => entry.body.operation === 'playback-status');
+  const indexRequests = () => preparing.requests.filter(entry => entry.body.operation === 'playback-status');
   assert.strictEqual(createRequests.length, 1, 'lazy index activation must not create a second MediaSession');
-  assert.strictEqual(statusRequests.length, 1, 'lazy index activation must poll the owned MediaSession');
+  assert.strictEqual(indexRequests().length, 1, 'pending index gets only its initial readback');
+  assert.strictEqual(preparing.indexSources.length, 1);
+  const indexSource = preparing.indexSources[0];
+  indexSource.emit('update', {backendId: 'other', changedDomains: ['recordingIndex']});
+  indexSource.emit('update', {backendId: 'living-room', changedDomains: ['recordings']});
+  await flush(); await flush();
+  assert.strictEqual(indexRequests().length, 1, 'unrelated events and idle time must not read index status');
+  indexSource.emit('update', {backendId: 'living-room', changedDomains: ['recordingIndex']});
+  indexSource.emit('update', {backendId: 'living-room', changedDomains: ['recordingIndex']});
+  await flush(); await flush();
+  const statusRequests = indexRequests();
+  assert.strictEqual(statusRequests.length, 2, 'completion burst gets one owned readback');
+  assert.strictEqual(indexSource.closed, true, 'terminal capability releases the subscription');
   assert.strictEqual(statusRequests[0].body.sessionId, preparingId);
   assert.strictEqual(preparingPlayback.sessionId(), preparingId, 'index activation must preserve MediaSession identity');
   assert.strictEqual(preparingPlayback.duration(), 5530, 'duration must become available after index activation');

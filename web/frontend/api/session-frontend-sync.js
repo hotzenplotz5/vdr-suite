@@ -111,7 +111,6 @@
   const CONTINUOUS_BUFFER_HISTORY_SECONDS = 90;
   const CONTINUOUS_BUFFER_FORWARD_SECONDS = 12;
   const CONTINUOUS_BUFFER_EPSILON_SECONDS = 0.25;
-  const RECORDING_INDEX_STATUS_POLL_MS = 750;
   const RECORDING_INDEX_STATUS_MAX_FAILURES = 5;
   const RECORDING_POST_START_WAITING_LIVENESS_MS = 8000;
   const RECORDING_LIVENESS_PROBE_TIMEOUT_MS = 3000;
@@ -1685,9 +1684,7 @@
     let seekBaseSeconds = 0;
     let seekInFlight = false;
     let repositionedStream = false;
-    let indexStatusTimer = null;
-    let indexStatusInFlight = false;
-    let indexStatusFailures = 0;
+    let indexStatusOwner = null;
     let waitingLivenessTimer = null;
     let waitingLivenessEpoch = 0;
     let waitingLivenessStartPosition = null;
@@ -1891,12 +1888,12 @@
       );
     }
 
-    function clearIndexStatusPoll() {
-      if (indexStatusTimer !== null && typeof global.clearTimeout === 'function') {
-        try { global.clearTimeout(indexStatusTimer); } catch (error) {}
+    function clearIndexStatusEvents() {
+      const owner = indexStatusOwner;
+      indexStatusOwner = null;
+      if (owner && owner.source && typeof owner.source.close === 'function') {
+        owner.source.close();
       }
-      indexStatusTimer = null;
-      indexStatusInFlight = false;
     }
 
     function clearWaitingLiveness() {
@@ -1954,68 +1951,99 @@
       }, RECORDING_POST_START_WAITING_LIVENESS_MS);
     }
 
-    function scheduleIndexStatusPoll() {
-      if (!seekPreparing || destroyed || stopped || fallbackPanel || !activeSessionId ||
-          typeof global.setTimeout !== 'function' || indexStatusTimer !== null || indexStatusInFlight) {
-        return;
-      }
-      indexStatusTimer = global.setTimeout(function () {
-        indexStatusTimer = null;
-        pollIndexStatus();
-      }, RECORDING_INDEX_STATUS_POLL_MS);
+    function indexStatusCurrent(owner) {
+      return indexStatusOwner === owner && seekPreparing && !destroyed &&
+        !stopped && !fallbackPanel && owner.sessionId === activeSessionId &&
+        owner.mediaPath === activeMediaPath;
     }
 
-    function pollIndexStatus() {
-      if (!seekPreparing || destroyed || stopped || fallbackPanel || !activeSessionId || indexStatusInFlight) {
-        return Promise.resolve(false);
-      }
-      indexStatusInFlight = true;
-      return recordingPlaybackStatus(backendId, activeSessionId).then(function (session) {
-        indexStatusInFlight = false;
-        if (destroyed || stopped || fallbackPanel) return false;
-        const mediaSession = session && session.mediaSession;
-        const returnedId = safeSessionId(mediaSession && mediaSession.id);
-        const returnedPath = publicRecordingMediaPath(mediaSession && mediaSession.mediaPath);
-        if (!mediaSession || mediaSession.state !== 'ready' ||
-            returnedId !== activeSessionId ||
-            mediaSession.presentationProfileId !== 'progressive-fmp4' ||
-            !returnedPath || returnedPath !== activeMediaPath) {
-          throw new Error('MediaSession hat während der Index-Erstellung ihre Playback-Identität geändert.');
-        }
+    function kickIndexStatus(owner) {
+      if (!indexStatusCurrent(owner)) return;
+      owner.pending = true;
+      if (owner.reading || owner.scheduled) return;
+      owner.scheduled = true;
+      Promise.resolve().then(function () {
+        owner.scheduled = false;
+        if (!indexStatusCurrent(owner) || !owner.pending || owner.reading) return;
+        owner.pending = false;
+        owner.reading = true;
+        return recordingPlaybackStatus(backendId, owner.sessionId).then(function (session) {
+          if (!indexStatusCurrent(owner)) return false;
+          const mediaSession = session && session.mediaSession;
+          const returnedId = safeSessionId(mediaSession && mediaSession.id);
+          const returnedPath = publicRecordingMediaPath(mediaSession && mediaSession.mediaPath);
+          if (!mediaSession || mediaSession.state !== 'ready' ||
+              returnedId !== owner.sessionId ||
+              text(mediaSession.backendId) !== backendId ||
+              mediaSession.presentationProfileId !== 'progressive-fmp4' ||
+              !returnedPath || returnedPath !== owner.mediaPath) {
+            throw new Error('MediaSession hat während der Index-Erstellung ihre Playback-Identität geändert.');
+          }
 
-        applyPlaybackContract(mediaSession);
-        indexStatusFailures = 0;
-        if (seekSupported) {
-          clearIndexStatusPoll();
-          setSeekCapabilityStatus('Spulen/Springen bereit.');
+          applyPlaybackContract(mediaSession);
+          owner.failures = 0;
+          if (seekSupported) {
+            clearIndexStatusEvents();
+            setSeekCapabilityStatus('Spulen/Springen bereit.');
+          }
+          else if (seekPreparing) {
+            setSeekCapabilityStatus(owner.source
+              ? 'Spulen/Springen wird vorbereitet …'
+              : 'Spulen/Springen wird vorbereitet · Live-Status nicht verfügbar.');
+          }
+          else {
+            clearIndexStatusEvents();
+            setSeekCapabilityStatus('Spulen/Springen derzeit nicht verfügbar.');
+          }
           updateControls();
-          return true;
-        }
-        if (seekPreparing) {
-          setSeekCapabilityStatus('Spulen/Springen wird vorbereitet …');
-          scheduleIndexStatusPoll();
+          return seekSupported;
+        }).catch(function () {
+          if (!indexStatusCurrent(owner)) return false;
+          owner.failures += 1;
+          if (owner.failures >= RECORDING_INDEX_STATUS_MAX_FAILURES) {
+            seekPreparing = false;
+            clearIndexStatusEvents();
+            setSeekCapabilityStatus('Spulen/Springen derzeit nicht verfügbar.');
+            updateControls();
+            return false;
+          }
+          setSeekCapabilityStatus('Spulen/Springen · Status vorübergehend nicht verfügbar.');
           return false;
-        }
-
-        clearIndexStatusPoll();
-        setSeekCapabilityStatus('Spulen/Springen derzeit nicht verfügbar.');
-        updateControls();
-        return false;
-      }).catch(function () {
-        indexStatusInFlight = false;
-        if (destroyed || stopped || fallbackPanel || !seekPreparing) return false;
-        indexStatusFailures += 1;
-        if (indexStatusFailures >= RECORDING_INDEX_STATUS_MAX_FAILURES) {
-          seekPreparing = false;
-          clearIndexStatusPoll();
-          setSeekCapabilityStatus('Spulen/Springen derzeit nicht verfügbar.');
-          updateControls();
-          return false;
-        }
-        setSeekCapabilityStatus('Spulen/Springen wird vorbereitet …');
-        scheduleIndexStatusPoll();
-        return false;
+        }).finally(function () {
+          owner.reading = false;
+          // A completion arriving during the initial read must not be lost.
+          if (owner.pending && indexStatusCurrent(owner)) kickIndexStatus(owner);
+        });
       });
+    }
+
+    function startIndexStatusEvents() {
+      if (!seekPreparing || destroyed || stopped || fallbackPanel || !activeSessionId) return;
+      if (indexStatusOwner && indexStatusCurrent(indexStatusOwner)) return;
+      clearIndexStatusEvents();
+      const owner = {
+        sessionId: activeSessionId, mediaPath: activeMediaPath, source: null,
+        pending: false, reading: false, scheduled: false, failures: 0
+      };
+      indexStatusOwner = owner;
+      const api = global.VdrSuiteClientApi;
+      const source = api && typeof api.createClientLiveUpdateSource === 'function'
+        ? api.createClientLiveUpdateSource() : null;
+      if (source && typeof source.addEventListener === 'function') {
+        owner.source = source;
+        source.onopen = function () { kickIndexStatus(owner); };
+        source.addEventListener('resync', function () { kickIndexStatus(owner); });
+        source.addEventListener('update', function (event) {
+          if (!indexStatusCurrent(owner)) return;
+          let data;
+          try { data = JSON.parse(event.data); } catch (_) { return; }
+          if (data && data.backendId === backendId && Array.isArray(data.changedDomains) &&
+              data.changedDomains.includes('recordingIndex')) kickIndexStatus(owner);
+        });
+      }
+      // Subscribe before the initial canonical read, including when the
+      // physical shared EventSource is already open and has no new open event.
+      kickIndexStatus(owner);
     }
 
     function releaseVideo() {
@@ -2068,7 +2096,7 @@
       if (fallbackActivation) return fallbackActivation;
 
       seekPreparing = false;
-      clearIndexStatusPoll();
+      clearIndexStatusEvents();
       clearWaitingLiveness();
       publishLifecycle('transport-replacing', {
         state: 'replacing',
@@ -2120,7 +2148,7 @@
       stopped = true;
       seekInFlight = false;
       seekPreparing = false;
-      clearIndexStatusPoll();
+      clearIndexStatusEvents();
       clearWaitingLiveness();
       stopActive(false).catch(function () {});
       releaseVideo();
@@ -2176,7 +2204,7 @@
     function pageHide() {
       if (destroyed) return;
       seekPreparing = false;
-      clearIndexStatusPoll();
+      clearIndexStatusEvents();
       clearWaitingLiveness();
       publishLifecycle('page-teardown', {
         state: 'stopping',
@@ -2249,7 +2277,7 @@
 
         if (seekPreparing) {
           setStatus('Direktstream verbunden · Spulen/Springen wird vorbereitet …', false);
-          scheduleIndexStatusPoll();
+          startIndexStatusEvents();
         }
         else if (!shouldAutoPlay) {
           setStatus('Direktstream verbunden · Wiederherstellungsposition wird vorbereitet …', false);
@@ -2320,7 +2348,7 @@
       stopped = true;
       seekInFlight = false;
       seekPreparing = false;
-      clearIndexStatusPoll();
+      clearIndexStatusEvents();
       clearWaitingLiveness();
       publishLifecycle('stop-requested', {
         state: 'stopping',
@@ -2481,7 +2509,7 @@
       }
       destroyed = true;
       seekPreparing = false;
-      clearIndexStatusPoll();
+      clearIndexStatusEvents();
       clearWaitingLiveness();
       clearFallbackLifecycle();
       if (typeof global.removeEventListener === 'function') {
@@ -2583,7 +2611,7 @@
         }
         stopped = true;
         seekPreparing = false;
-        clearIndexStatusPoll();
+        clearIndexStatusEvents();
         clearWaitingLiveness();
         stopActive(false).catch(function () {});
         updateControls();
