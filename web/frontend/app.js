@@ -3424,6 +3424,8 @@ function loadEpgTimeline() {
   }
 
   const channelsRequest = clientApi.fetchClientChannels({
+    query: {backend: selectedEpgBackendId()},
+    fullCatalog: true,
     cache: 'no-store'
   });
 

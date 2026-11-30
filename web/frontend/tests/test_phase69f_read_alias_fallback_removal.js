@@ -161,6 +161,15 @@ async function run() {
   assert.strictEqual(catalog.channels[150].id,'channel-150');
   assert.strictEqual(catalog.channels[150].number,151);
   assert.strictEqual(catalog.channels[150].group,'Gruppe');
+  for (const flag of ['compactCatalog','editorCatalog']) {
+    const before = catalogCalls;
+    const result = await api.fetchClientChannels({query:{backend:'living-room'},[flag]:true});
+    assert.strictEqual(catalogCalls,before+1);
+    assert.strictEqual(result.channels.length,151);
+    assert.strictEqual(result.channels[150].channelId,'channel-150');
+    assert.strictEqual(result.channels[150].id,undefined);
+    assert.strictEqual(requests.length,beforeCatalog);
+  }
   context.fetch = (url,options) => {requests.push({url:String(url),options});
     return Promise.resolve(response(200,{channels:[{id:'legacy',number:1}]}));};
   catalogError = {status:403,code:'forbidden'};

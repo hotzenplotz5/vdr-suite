@@ -649,7 +649,7 @@
       if (error && !cursor && (error.status === 404 || error.status === 501))
         return requestJson('/api/vdr/channels', input);
       if (error && error.status === 403 &&
-          (error.code === 'permission_denied' || error.code === 'backend_scope_denied'))
+          ['forbidden','permission_denied','backend_scope_denied'].includes(error.code))
         return requestJson('/api/vdr/channels', input);
       throw error;
     }
@@ -671,6 +671,11 @@
         signal: input.signal
       });
     } catch (error) {
+      // Retain the established paged public client only for an older daemon
+      // that does not yet understand the additive catalog projection.
+      if (error && error.status === 400 && error.code === 'invalid_request' &&
+          (input.editorCatalog === true || input.compactCatalog === true))
+        return fetchCompactChannelCatalog(input);
       if (error && ((error.status === 403 &&
           ['forbidden','permission_denied','backend_scope_denied'].includes(error.code)) ||
           (error.status === 400 && error.code === 'invalid_request') ||
@@ -687,6 +692,10 @@
         !page.items.every(channel => channel && channel.backendId === backendId &&
           typeof channel.channelId === 'string' && channel.channelId))
       throw new Error('Ungültiger öffentlicher Kanalkatalog.');
+    // Editor clients already consume public Channel DTOs. The legacy-shaped
+    // full browser views still need their historical field aliases.
+    if (input.editorCatalog === true || input.compactCatalog === true)
+      return {channels: page.items};
     // Preserve browser fields without any per-channel request or second cache.
     return {channels: page.items.map(channel => Object.assign({}, channel, {
       id: channel.channelId, number: channel.channelNumber, group: channel.groupName
@@ -695,9 +704,8 @@
 
   function fetchClientChannels(options) {
     const input = normalizeOptions(options);
-    if (input.fullCatalog === true) return fetchFullChannelCatalog(input);
-    if (input.editorCatalog === true || input.compactCatalog === true)
-      return fetchCompactChannelCatalog(input);
+    if (input.fullCatalog === true || input.editorCatalog === true || input.compactCatalog === true)
+      return fetchFullChannelCatalog(input);
     return requestJson('/api/vdr/channels', input);
   }
 
