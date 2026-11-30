@@ -1199,7 +1199,7 @@ async function checkNamedSelectors() {
 async function checkSearchTimerLiveReadOwner() {
   const appSource=fs.readFileSync(path.resolve(__dirname,'..','app.js'),'utf8');
   const start=appSource.indexOf('let searchTimerLoadSequence = 0;');
-  const end=appSource.indexOf('function renderRecordingsThroughModule(data)',start);
+  const end=appSource.indexOf('function appendSettingsLine(',start);
   assert(start>=0 && end>start);
   let backend='default', visible=false, canRefresh=true, loading=0;
   const reads=[], renders=[];
