@@ -72,6 +72,27 @@
       updatePresentedFolderState();
     }
 
+    function resolveLeaves(data, guard) {
+      if (data && data.publicFolder === true) return Promise.resolve();
+      const resolver = options.folderArtwork;
+      if (!resolver || typeof resolver.resolveLeaves !== 'function') {
+        return Promise.resolve();
+      }
+      const backendId = state().backendId;
+      const current = () => state().backendId === backendId && (!guard || guard());
+      return resolver.resolveLeaves(data, (path, offset) => requestFolder(path, offset, undefined, backendId), current).then(function (result) {
+        if (!current()) return;
+        const value = state();
+        value.promotedRecordings = result && Array.isArray(result.recordings)
+          ? options.normalizeRecordings(result.recordings) : [];
+        value.data = Object.assign({}, value.data || {}, {
+          folders: result && Array.isArray(result.folders)
+            ? result.folders.slice() : options.shared.folderList(value.data).slice()
+        });
+        updatePresentedFolderState();
+      });
+    }
+
     function selectRecording(recording) {
       const state = options.getState();
       ++state.requestSequence;
@@ -92,7 +113,7 @@
       schedule();
     }
 
-    return Object.freeze({requestFolder, applyFolderData, selectRecording});
+    return Object.freeze({requestFolder, applyFolderData, selectRecording, resolveLeaves});
   }
   global.VdrSuiteRecordings2FolderPage = Object.freeze({create});
 }(window));
