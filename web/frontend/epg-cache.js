@@ -221,7 +221,9 @@ function cachedEpgRefreshVisibleModuleForChanges(domains) {
     loadRecordings();
   } else if (selectedModule === 'overview') {
     const hero = window.VdrSuiteHomeLiveHero;
-    if (domains.has('channels') && hero && typeof hero.refresh === 'function') {
+    if (hero && typeof hero.invalidateLive === 'function') {
+      hero.invalidateLive(domains);
+    } else if (domains.has('channels') && hero && typeof hero.refresh === 'function') {
       hero.refresh();
     } else if (domains.has('events') && hero && typeof hero.refreshPrograms === 'function') {
       hero.refreshPrograms();

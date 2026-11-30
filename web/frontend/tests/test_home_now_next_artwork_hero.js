@@ -92,6 +92,8 @@ const nowNextPages = [];
 const manifestPages = [];
 const manifestControls = [];
 
+let deferredPages = false;
+const pageControls = [];
 const owner = {
   loadPage(options) {
     nowNextRequests += 1;
@@ -101,11 +103,9 @@ const owner = {
 
     nowNextPages.push(ids);
 
-    return Promise.resolve({
-      backendId: options.backendId,
-      eventCount: 0,
-      events: []
-    });
+    const response = {backendId: options.backendId, eventCount:0, events:[]};
+    if (deferredPages) return new Promise(resolve => pageControls.push(() => resolve(response)));
+    return Promise.resolve(response);
   },
 
   loadArtworkPage(options) {
@@ -335,6 +335,32 @@ assert.ok(window.VdrSuiteHomeLiveHero);
   });
   assert.strictEqual(channelRequests, 0);
   assert.strictEqual(nowNextRequests, beforeResumeRequests + 1);
+
+  // Shared feed invalidates already exposed pages only. An event arriving
+  // during the read is not dropped or allowed to supersede its sequence.
+  deferredPages = true;
+  const baseline = nowNextRequests;
+  const flush = async () => { for (let i=0;i<20;i++) await Promise.resolve(); };
+  hero.invalidateLive(new Set(['events']));
+  hero.invalidateLive(new Set(['events']));
+  await flush();
+  assert.strictEqual(nowNextRequests, baseline+1);
+  hero.invalidateLive(new Set(['events']));
+  hero.invalidateLive(new Set(['events']));
+  await flush();
+  assert.strictEqual(nowNextRequests, baseline+1, 'no competing H2 read');
+  pageControls.shift()(); await flush();
+  assert.strictEqual(nowNextRequests, baseline+2, 'already exposed later page refreshed');
+  assert.deepStrictEqual(nowNextPages.at(-1), ['C25']);
+  pageControls.shift()(); await flush();
+  assert.strictEqual(nowNextRequests, baseline+3, 'one retained follow-up');
+  pageControls.shift()(); await flush();
+  assert.strictEqual(nowNextRequests, baseline+4);
+  pageControls.shift()(); await flush();
+  assert.strictEqual(nowNextRequests, baseline+4);
+  assert.strictEqual(channelRequests,0,'EPG-only changes reuse channel catalogue');
+  assert.strictEqual(hero.snapshot().programmeLoadedChannelCount,25);
+  deferredPages = false;
 
   const snapshot =
     hero.snapshot();

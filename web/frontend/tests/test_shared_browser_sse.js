@@ -81,8 +81,10 @@ async function testLegacyEpgConsumer() {
   const genreHints = [], epgHints = [];
   window.VdrSuiteGenres = {invalidateLive(backend, domains) { genreHints.push([backend, [...domains]]); }};
   window.VdrSuiteHomeLiveHero = {
-    refresh() { calls.push('channels'); },
-    refreshPrograms() { calls.push('events'); }
+    invalidateLive(domains) {
+      if (domains.has('channels')) calls.push('channels');
+      else if (domains.has('events')) calls.push('events');
+    }
   };
   const ctx = vm.createContext({window, document, Promise, Set,
     selectedModule: 'overview', frontendSelectedBackendId: () => backend,
