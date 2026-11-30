@@ -920,6 +920,26 @@ int main()
     assert(searchMutationNonAdmin.authorizationDecision.permission == "searchtimers.delete");
     assert(searchMutationNonAdmin.authorizationDecision.backendId == "default");
 
+    assert(fixture.grantRepository.ensureGrant(
+        fixture.actorId, "channels.move", "default"));
+    auto move = fixture.mutationRequest(
+        "/api/v1/channels/actions/move?backendId=default", "default");
+    move.body = R"json({"sourceNumber":7,"targetNumber":3})json";
+    fixture.addBrowserAuthentication(move, true);
+    const auto moveAllowed = fixture.gate.evaluate(move);
+    assert(moveAllowed.allowed);
+    assert(moveAllowed.authorizationDecision.permission == "channels.move");
+    assert(moveAllowed.authorizationDecision.backendId == "default");
+    move.path = "/api/v1/channels/actions/move?backendId=default&backendId=other";
+    const auto duplicateScope = fixture.gate.evaluate(move);
+    assert(!duplicateScope.allowed && duplicateScope.rejection.statusCode == 400);
+    move.path = "/api/v1/channels/actions/move?backendId=other";
+    assert(!fixture.gate.evaluate(move).allowed);
+    move.path = "/api/v1/channels/actions/move?backendId=default";
+    move.headers.erase("X-CSRF-Token");
+    const auto moveNoCsrf = fixture.gate.evaluate(move);
+    assert(!moveNoCsrf.allowed && moveNoCsrf.rejection.statusCode == 403);
+
     assert(fixture.browserRepository.revokeBySessionId(
         fixture.sessionId));
 

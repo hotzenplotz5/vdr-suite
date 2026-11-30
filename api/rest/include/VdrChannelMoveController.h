@@ -28,6 +28,8 @@ public:
     ApiResponse moveBody(
         const std::string& body);
 
+    VdrChannelMoveResult move(const VdrChannelMoveRequest& request);
+
     void setAfterSuccessfulMoveCallback(
         AfterSuccessfulMoveCallback callback);
 

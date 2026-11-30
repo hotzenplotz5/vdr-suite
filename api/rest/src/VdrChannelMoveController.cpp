@@ -23,6 +23,17 @@ ApiResponse VdrChannelMoveController::moveBody(
     const VdrChannelMoveRequest request =
         requestParser_.parse(body);
 
+    const auto result = move(request);
+    ApiResponse response;
+    response.statusCode = 200;
+    response.contentType = "application/json";
+    response.body = jsonSerializer_.serialize(result);
+    return response;
+}
+
+VdrChannelMoveResult VdrChannelMoveController::move(
+    const VdrChannelMoveRequest& request)
+{
     const BackendAccessDecision accessDecision =
         backendAccessPolicy_.canWriteToBackend(
             backendRegistryService_,
@@ -47,13 +58,7 @@ ApiResponse VdrChannelMoveController::moveBody(
         }
     }
 
-    ApiResponse response;
-    response.statusCode = 200;
-    response.contentType = "application/json";
-    response.body =
-        jsonSerializer_.serialize(result);
-
-    return response;
+    return result;
 }
 
 void VdrChannelMoveController::setAfterSuccessfulMoveCallback(

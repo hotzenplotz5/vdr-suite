@@ -607,6 +607,13 @@ public:
         }
 
         if (requestTarget.substr(0, requestTarget.find('?')) ==
+            "/api/v1/channels/actions/move")
+        {
+            return handlePublicChannelMove(requestTarget, body, actorRef,
+                authorizedBackendRef, requestRef, correlationRef);
+        }
+
+        if (requestTarget.substr(0, requestTarget.find('?')) ==
             "/api/v1/search-timers/preview-cache/refresh")
         {
             return handlePublicSearchTimerPreviewCacheRefresh(
@@ -727,6 +734,10 @@ public:
     }
 
 private:
+    ApiResponse handlePublicChannelMove(
+        const std::string& requestTarget, const std::string& body,
+        const std::string& actorRef, const std::string& authorizedBackendId,
+        const std::string& requestId, const std::string& correlationId);
     ApiResponse handlePublicSearchTimerPreviewCacheRefresh(
         const std::string& requestTarget, const std::string& body,
         const std::string& actorRef, const std::string& authorizedBackendId,

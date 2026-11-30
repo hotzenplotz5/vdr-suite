@@ -24127,6 +24127,130 @@
         ],
         "x-vdr-suite-auth-profile": "admin"
       }
+    },
+    "/api/v1/channels/actions/move": {
+      "post": {
+        "tags": [
+          "Channels"
+        ],
+        "operationId": "publicChannelMove",
+        "summary": "Move a channel within one backend's native order",
+        "description": "Uses the existing native channel move owner and grant. Numbers are backend-local positions in the current catalog. No automatic retry or fallback; refresh the catalog after an ambiguous outcome. Dry-run validates numbers and backend write policy without executing a move.",
+        "parameters": [
+          {
+            "name": "backendId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "browserSession": [],
+            "browserCsrf": []
+          },
+          {
+            "deviceCredential": []
+          },
+          {
+            "managedBasic": []
+          }
+        ],
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Existing channels.move grant for the exact backend; Browser CSRF where applicable; existing mutation accountability."
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "sourceNumber",
+                  "targetNumber"
+                ],
+                "properties": {
+                  "sourceNumber": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "targetNumber": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "dryRun": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Move completed or dry-run validated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "backendId",
+                    "sourceNumber",
+                    "targetNumber",
+                    "dryRun"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "backendId": {
+                      "type": "string"
+                    },
+                    "sourceNumber": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "targetNumber": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "dryRun": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid scope or move request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Backend scope, permission or CSRF denied"
+          },
+          "409": {
+            "description": "Existing native move owner rejected the move"
+          },
+          "503": {
+            "description": "Channel move service or accountability unavailable"
+          }
+        }
+      }
     }
   },
   "components": {

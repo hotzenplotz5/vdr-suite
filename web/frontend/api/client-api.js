@@ -783,7 +783,18 @@
   }
 
   function fetchClientChannelMoveAction(options) {
-    return requestJson('/api/vdr/channels/move', jsonPostOptions(options));
+    const input = normalizeOptions(options);
+    const payload = input.body !== undefined ? input.body : input.payload;
+    if (!payload || typeof payload !== 'object' ||
+        typeof payload.backendId !== 'string' ||
+        !/^[A-Za-z0-9._-]{1,128}$/.test(payload.backendId))
+      return Promise.reject(new Error('Channel Move benötigt eine Backend-ID.'));
+    const body = {sourceNumber: payload.sourceNumber, targetNumber: payload.targetNumber};
+    if (payload.dryRun !== undefined) body.dryRun = payload.dryRun;
+    return requestJson('/api/v1/channels/actions/move',
+      jsonPostOptions(queryMutationOptions(Object.assign({}, input, {
+        query: {backendId: payload.backendId}, body, method: 'POST'
+      }))));
   }
 
   function fetchClientVdrOverview(options) {

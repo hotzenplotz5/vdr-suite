@@ -38,6 +38,8 @@
 #include "SnapshotChangeFeedController.h"
 #include "VdrController.h"
 #include "VdrChannelMoveController.h"
+#include "OsdJsonCursor.h"
+#include <limits>
 #include "VdrEventQuery.h"
 #include "VdrRecordingQueryController.h"
 #include "VdrRecordingFolderController.h"
@@ -373,6 +375,92 @@ ApiRouter::ApiRouter(
 
 
 
+
+ApiResponse ApiRouter::handlePublicChannelMove(
+    const std::string& requestTarget, const std::string& body,
+    const std::string& actorRef, const std::string& authorizedBackendId,
+    const std::string& requestId, const std::string& correlationId)
+{
+    const auto problem = [&](int status, const char* code, const char* detail) {
+        PublicProblemDetails issue;
+        issue.statusCode = status;
+        issue.code = code;
+        issue.detail = detail;
+        issue.instance = "/api/v1/channels/actions/move";
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = status;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        response.body = issue.serialize();
+        return response;
+    };
+    if (actorRef.empty())
+        return problem(401, "authentication_required", "An authenticated actor is required.");
+    // Compare the exact transport scope with the scope admitted by the gate.
+    // No implicit default backend or alternate write path.
+    if (authorizedBackendId.empty() ||
+        authorizedBackendId.find_first_not_of(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos ||
+        authorizedBackendId == "." || authorizedBackendId == ".." ||
+        authorizedBackendId.size() > 128U ||
+        requestQueryString(requestTarget) != "backendId=" + authorizedBackendId)
+        return problem(403, "backend_scope_denied", "One authorized backend is required.");
+
+    VdrChannelMoveRequest request;
+    request.backendId = authorizedBackendId;
+    vdrsuite::agent::osd_json::Cursor json(body);
+    const auto invalid = [&]() {
+        return problem(400, "invalid_request", "Distinct positive sourceNumber and targetNumber are required; dryRun is optional.");
+    };
+    if (body.size() > 4096U || !json.consume('{'))
+        return invalid();
+    std::vector<std::string> seen;
+    for (;;)
+    {
+        std::string key;
+        if (!json.string(key, 64U) ||
+            std::find(seen.begin(), seen.end(), key) != seen.end() ||
+            !json.consume(':'))
+            return invalid();
+        seen.push_back(key);
+        if (key == "dryRun")
+        {
+            if (!json.boolean(request.dryRun)) return invalid();
+        }
+        else if (key == "sourceNumber" || key == "targetNumber")
+        {
+            std::uint64_t number = 0;
+            if (!json.unsignedInteger(number) || number == 0 ||
+                number > static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
+                return invalid();
+            (key == "sourceNumber" ? request.sourceNumber : request.targetNumber) =
+                static_cast<int>(number);
+        }
+        else
+            return invalid();
+        if (json.consumeIf('}')) break;
+        if (!json.consume(',')) return invalid();
+    }
+    if (!json.finished() || request.sourceNumber <= 0 ||
+        request.targetNumber <= 0 || request.sourceNumber == request.targetNumber)
+        return invalid();
+    if (!vdrChannelMoveController_)
+        return problem(503, "service_unavailable", "Channel move is unavailable.");
+    const auto result = vdrChannelMoveController_->move(request);
+    if (!result.success)
+        return problem(409, "channel_move_rejected", "The backend rejected the channel move.");
+    ApiResponse response;
+    response.statusCode = 200;
+    response.contentType = "application/json";
+    response.headers["Cache-Control"] = "no-store";
+    response.body = "{\"success\":true,\"backendId\":\"" + request.backendId +
+        "\",\"sourceNumber\":" + std::to_string(request.sourceNumber) +
+        ",\"targetNumber\":" + std::to_string(request.targetNumber) +
+        ",\"dryRun\":" + (request.dryRun ? "true" : "false") + "}";
+    return response;
+}
 
 ApiResponse ApiRouter::handlePublicSearchTimerPreviewCacheRefresh(
     const std::string& requestTarget, const std::string& body,

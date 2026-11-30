@@ -2870,6 +2870,26 @@
       assignRecordingMetadata(options) {
         return postRecordingMetadata(options,'assign',true);
       },
+      moveChannel(options) {
+        const input = options && typeof options === 'object' ? options : {};
+        if (typeof input.backendId !== 'string' ||
+            !/^[A-Za-z0-9._-]{1,128}$/.test(input.backendId) ||
+            input.backendId === '.' || input.backendId === '..')
+          throw new Error('Channel move requires backendId');
+        for (const key of ['sourceNumber', 'targetNumber']) {
+          if (!Number.isInteger(input[key]) || input[key] < 1 || input[key] > 2147483647)
+            throw new Error('Invalid channel number: ' + key);
+        }
+        if (input.sourceNumber === input.targetNumber)
+          throw new Error('Channel move requires distinct positions');
+        const body = {sourceNumber:input.sourceNumber,targetNumber:input.targetNumber};
+        if (input.dryRun !== undefined) {
+          if (typeof input.dryRun !== 'boolean') throw new Error('Invalid dryRun');
+          body.dryRun = input.dryRun;
+        }
+        return requestPublicJsonPost('/api/v1/channels/actions/move?backendId=' +
+          encodeURIComponent(input.backendId),input,body).then(result => result.data);
+      },
       refreshSearchTimerPreviewCache(options) {
         const input = options && typeof options === 'object' ? options : {};
         if (typeof input.backendId !== 'string' ||

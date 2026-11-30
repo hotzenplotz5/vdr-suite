@@ -166,8 +166,11 @@ public:
         const bool isTimerCreateAction = isPost && path == "/api/vdr/timers/actions/create";
         const bool isTimerUpdateAction = isPost && path == "/api/vdr/timers/actions/update";
         const bool isTimerDeleteAction = isPost && path == "/api/vdr/timers/actions/delete";
+        const bool isPublicChannelMove = isPost &&
+            path == "/api/v1/channels/actions/move";
         const bool isChannelMoveAction = isPost &&
-            (path == "/api/vdr/channels/move" || path == "/api/vdr/channels/actions/move");
+            (isPublicChannelMove || path == "/api/vdr/channels/move" ||
+             path == "/api/vdr/channels/actions/move");
         const bool isRecordingExecutionAction = isPost &&
             (path == "/api/recordings/actions/execute" ||
              path == "/api/vdr/recordings/actions/execute" ||
@@ -3434,6 +3437,26 @@ public:
         {
             requestToAuthorize.permission = "channels.move";
             requestToAuthorize.action = "channels.move";
+            if (isPublicChannelMove)
+            {
+                const auto scopes = queryStringValues(request.path, "backendId");
+                if (scopes.size() != 1U || scopes.front().empty() ||
+                    scopes.front().size() > 128U ||
+                    scopes.front() == "." || scopes.front() == ".." ||
+                    !std::all_of(scopes.front().begin(), scopes.front().end(),
+                        [](unsigned char ch) {
+                            return std::isalnum(ch) || ch == '.' || ch == '_' || ch == '-';
+                        }))
+                {
+                    AuthorizationDecision invalid;
+                    invalid.permission = requestToAuthorize.permission;
+                    invalid.action = requestToAuthorize.action;
+                    invalid.backendId = "*";
+                    invalid.reasonCode = "invalid_backend_scope";
+                    return rejectWithAudit(gate, invalid, 400, "One exact backendId is required.", "");
+                }
+                requestToAuthorize.backendId = scopes.front();
+            }
         }
         else if (isRecordingMarksModifyAction)
         {
@@ -3618,7 +3641,7 @@ public:
                 "Security accountability persistence is unavailable",
                 gate.context,
                 false,
-                isPublicSearchTimerPreviewCacheRefresh);
+                isPublicSearchTimerPreviewCacheRefresh || isPublicChannelMove);
             return gate;
         }
 
@@ -3634,7 +3657,7 @@ public:
                 messageForReason(decision.reasonCode),
                 gate.context,
                 false,
-                isPublicSearchTimerPreviewCacheRefresh);
+                isPublicSearchTimerPreviewCacheRefresh || isPublicChannelMove);
             return gate;
         }
 

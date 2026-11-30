@@ -281,6 +281,11 @@ RECORDING_METADATA_AUDITED["/api/v1/backends/{backendId}/recordings/metadata/gen
     "post": 'route.operation == "genre"',
 }
 
+CHANNEL_MOVE_PATH = "/api/v1/channels/actions/move"
+RECORDING_METADATA_AUDITED[CHANNEL_MOVE_PATH] = {
+    "post": "vdrChannelMoveController_->move(request)",
+}
+
 SEARCH_TIMER_PREVIEW_CACHE_REFRESH_PATH = "/api/v1/search-timers/preview-cache/refresh"
 RECORDING_METADATA_AUDITED[SEARCH_TIMER_PREVIEW_CACHE_REFRESH_PATH] = {
     "post": "searchTimerPreviewEpgCacheRefreshController_->refreshBackend(",
@@ -670,6 +675,14 @@ def validate(
                     native_router_source.find(router_marker) > native_router_source.find(public_dispatch) or
                     gate_marker not in security_source or suffix not in owner_source):
                     errors.append(f"{where}: Media Tools route/owner/security anchor missing")
+            elif path == CHANNEL_MOVE_PATH:
+                if (path not in native_router_source or
+                    "return handlePublicChannelMove(" not in native_router_source or
+                    marker not in recording_router_source or
+                    path not in security_source or
+                    "isPublicChannelMove" not in security_source or
+                    'requestToAuthorize.permission = "channels.move"' not in security_source):
+                    errors.append(f"{where}: existing channel move owner or grant missing")
             elif path == SEARCH_TIMER_PREVIEW_CACHE_REFRESH_PATH:
                 if (path not in native_router_source or
                     "return handlePublicSearchTimerPreviewCacheRefresh(" not in native_router_source or

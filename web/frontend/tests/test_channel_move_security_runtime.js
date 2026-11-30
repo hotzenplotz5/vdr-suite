@@ -91,7 +91,8 @@ function hasCsrfHeader(request) {
 (async function () {
   const channelMovePaths = [
     '/api/vdr/channels/move',
-    '/api/vdr/channels/actions/move'
+    '/api/vdr/channels/actions/move',
+    '/api/v1/channels/actions/move?backendId=default'
   ];
 
   for (const channelMovePath of channelMovePaths) {

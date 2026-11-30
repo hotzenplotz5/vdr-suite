@@ -138,6 +138,21 @@ OpenAPI drift checks.
 
 The existing snapshot owner supplies the catalog without another provider request or per-channel lookup. Existing authorization and unavailable-source behavior are unchanged. The reference client never falls back to private routes. The Webfrontend's independently authenticated legacy browser read remains a compatibility path for older daemons and existing browser sessions without the public read grant. This is a source candidate; exact-commit CI and real VDR acceptance remain open.
 
+## Channel move (source candidate)
+
+`POST /api/v1/channels/actions/move?backendId=backend-a` takes JSON
+`{"sourceNumber":7,"targetNumber":3}` and optionally `"dryRun":true`.
+The two distinct positive numbers refer to the current native order on
+the selected backend; they are not globally stable IDs. The existing
+`channels.move` permission, backend write policy and accountability apply,
+including Browser CSRF. The same native controller executes the move once
+and invokes its established refresh callback only after a real success.
+The result includes success, backendId, sourceNumber, targetNumber and dryRun,
+not SVDRP commands or raw output. Failure is a Public Problem Details response.
+Do not automatically retry a mutation or downgrade to the private API;
+reconcile the catalog after an ambiguous outcome. The dry-run only validates
+numbers and write policy, not current provider availability.
+
 ## Errors
 
 | HTTP | Meaning | Recommended client action |

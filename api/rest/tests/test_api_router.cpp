@@ -757,6 +757,29 @@ int main()
         &searchTimerAutomationPreviewController,
         nullptr, nullptr, nullptr, &identityController);
 
+    const auto channelMove = [&](const std::string& query, const std::string& body,
+        const std::string& actor = "test-actor", const std::string& scope = "default") {
+        return router.handleClientPost("/api/v1/channels/actions/move" + query,
+            body, actor, "", "", "", "", "", "application/json", scope);
+    };
+    const std::string validMove = R"json({"sourceNumber":7,"targetNumber":3})json";
+    assert(channelMove("?backendId=default", validMove).statusCode == 503);
+    assert(channelMove("?backendId=default", validMove, "").statusCode == 401);
+    assert(channelMove("?backendId=other", validMove).statusCode == 403);
+    assert(channelMove("?backendId=default&backendId=other", validMove).statusCode == 403);
+    for (const auto& invalid : {
+        R"json({})json", R"json({"sourceNumber":7,"targetNumber":7})json",
+        R"json({"sourceNumber":0,"targetNumber":3})json",
+        R"json({"sourceNumber":7,"targetNumber":3,"sourceNumber":8})json",
+        R"json({"sourceNumber":7,"targetNumber":3,"backendId":"other"})json",
+        R"json({"sourceNumber":2147483648,"targetNumber":3})json",
+        R"json({"sourceNumber":"7","targetNumber":3})json"})
+    {
+        const auto response = channelMove("?backendId=default", invalid);
+        assert(response.statusCode == 400);
+        assert(response.contentType == "application/problem+json");
+    }
+
     const auto identity = router.handleGet(
         "/api/vdr/recordings/folder?backend=default&view=identity&backendNativeId=%2Flegacy%2Frecording.rec&limit=1");
     assert(identity.statusCode == 200);

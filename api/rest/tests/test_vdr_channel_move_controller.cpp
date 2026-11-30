@@ -169,5 +169,24 @@ int main()
         "no channel move executor registered") == std::string::npos);
     assert(executor->callCount == 1);
 
+    int callbacks = 0;
+    controller.setAfterSuccessfulMoveCallback([&](const std::string& backendId) {
+        assert(backendId == "default");
+        ++callbacks;
+    });
+    VdrChannelMoveRequest typed;
+    typed.backendId = "default";
+    typed.sourceNumber = 9;
+    typed.targetNumber = 3;
+    typed.dryRun = true;
+    assert(controller.move(typed).success);
+    assert(executor->callCount == 1 && callbacks == 0);
+    typed.dryRun = false;
+    assert(controller.move(typed).success);
+    assert(executor->callCount == 2 && callbacks == 1);
+    typed.backendId = "readonly";
+    assert(!controller.move(typed).success);
+    assert(executor->callCount == 2 && callbacks == 1);
+
     return 0;
 }
