@@ -96,7 +96,6 @@ require(
 )
 
 read_alias_contracts = (
-    ("fetchClientPersons","fetchClientRecordingPersons","/api/vdr/persons","/api/persons"),
     ("fetchClientRecordingPersons","fetchClientRecordingTrailer","/api/v1/search/recordings","/api/vdr/recordings/persons/search"),
 )
 for function_name, next_name, primary_route, alternate_route in read_alias_contracts:

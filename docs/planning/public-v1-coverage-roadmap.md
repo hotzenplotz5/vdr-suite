@@ -1,5 +1,30 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – Legacy-Aufrufer-Inventur (30.11.2026)
+
+Statische Exact-HEAD-Inventur aller 95 produktiven JS-/HTML-Dateien auf
+`92546239b6bad4d692d6dda23f221388636287d3`, einschließlich Shell-/Worker-Code,
+Client-API und Module. Keine Aussage über tatsächliche Aufrufhäufigkeiten
+oder externe Clients. Unbenutzter allgemeiner Persons-Wrapper entfernt;
+Public-v1-Aufnahme-Personensuche bleibt erhalten. 62 klassifizierte
+Browser-Operationen (53 Base, fünf Genre, vier Live Remote).
+
+| Restgruppe | Beobachtete Aufrufer / Entscheidung |
+| --- | --- |
+| Channel-Katalog | App, Live-TV, Channel-Day-Program, Timer/Suchtimer; Public-v1-Katalog vorhanden, generische und explizite Browser-Kompatibilitätsaufrufe noch prüfen |
+| EPG | Home-Now-Next, App, Live-TV, Channel-Day-Program; Cache-Betrieb/Refresh separat vom öffentlichen EPG-Lesevertrag; Channel-Window und Artwork-Parität offen |
+| Recording/Genre | Home-Rails, Recording2-Identität, Move/Timer/Suchtimer/Import-Verzeichnisse; native Identitäts- und Ordneradapter, historische Artwork- und ältere-Daemon-Kompatibilität separat prüfen |
+| Broadcast Companion / Remote | HbbTV, Teletext, Fernbedienung/Live-Overlay: bestehende separate Session-/Control-Verträge; kein blindes öffentliches Mapping |
+| Browser-Authentifizierung und Medien | Login/Restore/Logout/First-Admin, Live-/Recording-Session-Kompatibilität und ereignisbezogene Reachability-Probes separat prüfen |
+| Addon-/Einstellungen | Backend-bezogene Artwork-, Encoding-, Import- und Settings-Helfer fachlich prüfen; keine neuen Berechtigungen |
+| PWA / Diagnose | Cache-Proof- und Artwork-Routen-Classifier sind keine eigenständigen Netzwerkaufrufer; alte Routen erst nach Kompatibilitätsinventur entfernen |
+
+Die historische `epg-cache.js` enthält noch einen 5-s-Change-Feed-Timer,
+ist nicht direkt in der aktuellen `index.html` eingebunden; ihre tatsächliche
+Asset-/Loader-Erreichbarkeit muss vor Entfernung separat nachgewiesen werden.
+Kein Polling hinzugefügt. Keine Legacy-Serverroute entfernt. Diese Inventur
+ist kein F8-Abschluss und keine vollständige Laufzeitabnahme.
+
 ## Browser-Migration – SSE (30.11.2026)
 
 Quellkandidat: `GET /api/v1/browser/events` versioniert den vorhandenen

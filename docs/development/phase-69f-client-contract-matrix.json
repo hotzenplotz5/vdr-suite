@@ -114,7 +114,7 @@
         "fetchClientChannels",
         "fetchClientChannelMoveAction"
       ],
-      "note": "Timer editors, channel sorter list and EPG detail sender-name resolution use the compact public Channel collection with numeric order and cursor traversal. The full browser channel projection and move mutation remain pre-v1; the catalog retains its independently authorized browser compatibility read."
+      "note": "Timer editors, channel sorter list and EPG detail sender-name resolution use the compact public Channel collection with numeric order and cursor traversal. The full, compact and editor channel catalog and move use scoped Public v1; explicit independently authorized browser compatibility reads remain."
     },
     {
       "domain": "broadcast-companion",
@@ -179,10 +179,9 @@
       "classification": "pre-v1-transition",
       "publicV1Relation": "partial-non-equivalent",
       "exports": [
-        "fetchClientPersons",
         "fetchClientRecordingPersons"
       ],
-      "note": "Recording and EPG cast-related Recording search now use GET /api/v1/search/recordings with match=person, the existing recordings.view backend scope and opaque artwork/Recording IDs. General metadata and persons reads remain pre-v1."
+      "note": "Recording and EPG cast-related Recording search now use GET /api/v1/search/recordings with match=person, the existing recordings.view backend scope and opaque artwork/Recording IDs. The unused general Persons browser wrapper was retired; server routes remain compatible."
     },
     {
       "domain": "recordings",
@@ -248,7 +247,7 @@
         "createClientLiveUpdateSource",
         "createClientOperationUpdateSource"
       ],
-      "note": "Remote action, Live overlay and browser SSE are first-party control/presentation surfaces; the actor-owned Media-Tools Operation SSE child is an explicitly scoped read-only extension, not an unreviewed public-v1 compatibility promise."
+      "note": "Remote action and Live overlay remain first-party control/presentation surfaces; the shared Browser SSE uses the versioned first-party-private /api/v1/browser/events; the actor-owned Media-Tools Operation SSE child is an explicitly scoped read-only extension, not an unreviewed public-v1 compatibility promise."
     },
     {
       "domain": "search-timer-create-staging",

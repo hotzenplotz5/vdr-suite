@@ -1037,10 +1037,6 @@
     return requestJson('/api/epg/channel-window', options);
   }
 
-  function fetchClientPersons(options) {
-    return requestJson('/api/vdr/persons', options);
-  }
-
   function fetchClientRecordingPersons(options) {
     const input = normalizeOptions(options);
     const query = copyQuery(input.query);
@@ -1518,7 +1514,6 @@
     fetchClientEpgCacheWindow: fetchClientEpgCacheWindow,
     fetchClientEpgCacheRefresh: fetchClientEpgCacheRefresh,
     fetchClientEpgChannelWindow: fetchClientEpgChannelWindow,
-    fetchClientPersons: fetchClientPersons,
     fetchClientRecordingPersons: fetchClientRecordingPersons,
     fetchClientRecordingTrailer: fetchClientRecordingTrailer,
     fetchClientRecordings: fetchClientRecordings,

@@ -45,12 +45,12 @@ require("function createClientOperationUpdateSource(operationId)" in remote_clie
         "Media-Tools Operation SSE client disappeared")
 remote_operations.add("createClientOperationUpdateSource")
 
-require(len(base_operations) == 54, f"expected 54 base client operations, found {len(base_operations)}")
+require(len(base_operations) == 53, f"expected 53 base client operations, found {len(base_operations)}")
 require(len(genre_operations) == 5, f"expected 5 Genre client operations, found {len(genre_operations)}")
 require(len(remote_operations) == 4, f"expected 4 Live Remote operations, found {len(remote_operations)}")
 
 discovered_operations = base_operations | genre_operations | remote_operations
-require(len(discovered_operations) == 63, f"expected 63 classified browser Client API operations, found {len(discovered_operations)}")
+require(len(discovered_operations) == 62, f"expected 62 classified browser Client API operations, found {len(discovered_operations)}")
 
 classified = []
 groups = matrix.get("browserClientGroups", [])
@@ -438,7 +438,7 @@ for route in (
 
 doc = read("docs/development/phase-69f-client-contract-matrix.md")
 for token in (
-    "54 base ",
+    "53 base ",
     "fetchClient*",
     "Browser, TV, mobile, desktop and Kodi",
     "GET /api/v1/backends",
@@ -494,6 +494,6 @@ test_groups = read("mk/test-groups.mk")
 require("test-phase69f-client-contract-matrix" in test_groups, "fast CI must include client-contract matrix")
 
 print("Phase 69.F client-contract matrix guard passed.")
-print("Classified browser Client API operations: 63 exactly once (including native Timer reads/writers, recording actions, trailer, Genre membership and public folder/movies/new reads).")
+print("Classified browser Client API operations: 62 exactly once (including native Timer reads/writers, recording actions, trailer, Genre membership and public folder/movies/new reads).")
 print("Public-v1 method/resource contracts: 9 accepted, 2 scoped read-only candidates (Recording R2 and SearchTimer).")
 print("Nine accepted reference-client contracts retained; Recording R2 and SearchTimer post-69 candidates explicitly inventoried.")

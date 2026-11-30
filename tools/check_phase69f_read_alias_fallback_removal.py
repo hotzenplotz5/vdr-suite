@@ -43,7 +43,6 @@ require(
 )
 
 read_aliases = (
-    ("fetchClientPersons", "fetchClientRecordingPersons", "/api/vdr/persons", "/api/persons"),
     (
         "fetchClientRecordingPersons",
         "fetchClientRecordingTrailer",
@@ -124,7 +123,7 @@ for token in (
     "assert.strictEqual(emitted.length, 1)",
     "api.fetchClientVdrOverview, undefined",
     "api.fetchClientVdrStatus, undefined",
-    "fetchClientPersons",
+    "api.fetchClientPersons, undefined",
     "fetchClientRecordingPersons",
     "backend_unavailable",
     "living-room",

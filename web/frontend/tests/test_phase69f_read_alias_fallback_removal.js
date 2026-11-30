@@ -92,10 +92,8 @@ async function run() {
   assert.ok(!source.includes("'/api/vdr/overview'"));
   assert.ok(!source.includes("'/api/vdr/status'"));
 
-  await verifyOneShot(
-    'fetchClientPersons',
-    '/api/vdr/persons'
-  );
+  assert.strictEqual(api.fetchClientPersons, undefined);
+  assert.ok(!source.includes("'/api/vdr/persons'"));
 
   const recordingPersonsUrl = await verifyOneShot(
     'fetchClientRecordingPersons',
