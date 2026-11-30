@@ -290,8 +290,23 @@ async function testReconnectAndRecovery() {
   noPush.api.activate();
   await noPush.respond(0, noPush.page('', []));
   await noPush.advance(30000);
-  assert.strictEqual(noPush.requests.length, 2, 'existing recovery retained when push is unavailable');
+  assert.strictEqual(noPush.requests.length, 1, 'missing push never starts network polling');
+  noPush.api.activate();
+  await noPush.advance(0);
+  assert.strictEqual(noPush.requests.length, 2, 'explicit activation still reads current state');
+  await noPush.respond(1, noPush.page('', []));
   noPush.api.deactivate();
+
+  const warming = makeHarness();
+  warming.api.activate();
+  await warming.respond(0, Object.assign(warming.page('', []), {cacheReady: false, cacheState: 'loading'}));
+  await warming.advance(90000);
+  assert.strictEqual(warming.requests.length, 1, 'incomplete cache waits for Core completion');
+  warming.sources[0].emit(1, 'default', ['recordings']);
+  await warming.advance(0);
+  assert.strictEqual(warming.requests.length, 2);
+  await warming.respond(1, Object.assign(warming.page('', []), {cacheReady: true, cacheState: 'ready'}));
+  warming.api.deactivate();
 }
 
 async function testHintWhileLoadingMore() {
@@ -403,7 +418,7 @@ async function run() {
   await h.advance(0);
   await h.respond(10, h.page('Brisant', [original]));
 
-  // Failed background requests keep the usable view and are retried.
+  // Failed background requests keep the usable view; recovery is event-owned.
   h.sources.at(-1).emit(6, 'default', ['recordings']);
   await h.advance(0);
   const beforeFailure = renders.length;
@@ -411,12 +426,20 @@ async function run() {
   await flush();
   assert.strictEqual(renders.length, beforeFailure);
   assert.strictEqual(h.owner().getState().error, null);
-  await h.advance(30000);
+  await h.advance(90000);
+  assert.strictEqual(requests.length, 12, 'failed reads do not start a timer');
+  h.sources.at(-1).onerror();
+  h.sources.at(-1).onopen();
+  await h.advance(0);
+  assert.strictEqual(requests.length, 13, 'unresolved read recovers once on reconnect');
   h.failNextLeaves();
   await h.respond(12, h.page('Brisant', [original, edited]));
   assert.strictEqual(h.owner().getState().serverSignature, '');
   assert.strictEqual(renders.at(-1), 'folder');
-  await h.advance(30000);
+  await h.advance(90000);
+  assert.strictEqual(requests.length, 13, 'leaf failure does not poll');
+  h.sources.at(-1).emit(7, 'default', ['recordings']);
+  await h.advance(0);
   await h.respond(13, h.page('Brisant', [original, edited]));
   assert.notStrictEqual(h.owner().getState().serverSignature, '');
   assert.strictEqual(h.timers.size, 0, 'recovery stops after a successful read');

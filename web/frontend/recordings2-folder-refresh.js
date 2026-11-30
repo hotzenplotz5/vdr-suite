@@ -1,13 +1,12 @@
 // Canonical recording-folder reads, projection and background refresh lifecycle.
 (function (global) {
   'use strict';
-  const INTERVAL_MS = 30000;
   function create(options) {
     const state = options.getState;
     let timer = null;
     let busy = null;
     let retry = false;
-    let source = null;
+    let source = null, disconnected = false;
     let pending = false, measurement = null;
     let lastSequence = 0;
     let connectionSequence = 0;
@@ -31,7 +30,10 @@
       source.onopen = function () {
         if (source !== currentSource || !state().active) return;
         connectionSequence = 0;
-        // The shared stream replays its cursor or emits resync; open alone is not a change.
+        // Healthy reconnects replay their cursor; recover unresolved reads only.
+        const value = state();
+        if (disconnected && (retry || value.error || !value.data || value.data.cacheReady === false)) schedule(0);
+        disconnected = false;
       };
       source.addEventListener('update', function (event) {
         if (source !== currentSource || !state().active) return;
@@ -57,6 +59,7 @@
       });
       source.onerror = function () {
         if (source !== currentSource || !state().active) return;
+        disconnected = true;
         if (connectionSequence > 0 && connectionSequence < lastSequence) {
           lastSequence = connectionSequence; invalidatePresentation(true);
         }
@@ -159,7 +162,7 @@
       cancelTimer();
       if (source) { source.close(); source = null; }
       lastSequence = connectionSequence = 0;
-      pending = retry = false;
+      pending = retry = disconnected = false;
       busy = measurement = null;
     }
 
@@ -169,12 +172,9 @@
       if (!value.active) return;
       if (delay === 0) pending = true;
       subscribe();
-      if (blocked(value)) return;
-      // Preserve the existing recovery interval only for unavailable push,
-      // a failed read or a cache which has not completed its initial load.
-      if (!pending && !retry && source && value.data && !value.error &&
-          (value.data.cacheReady !== false || value.data.cacheState === 'ready')) return;
-      timer = global.setTimeout(function () { timer = null; refresh(); }, pending && !value.error ? 0 : INTERVAL_MS);
+      // Readback is owned by explicit refresh/visibility and SSE, not retry timers.
+      if (blocked(value) || !pending) return;
+      timer = global.setTimeout(function () { timer = null; refresh(); }, 0);
     }
     function blocked(value) {
       return busy || value.loading || value.loadingMore || value.selectedRecording ||
