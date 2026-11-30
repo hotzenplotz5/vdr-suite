@@ -157,6 +157,36 @@
     view.previewTimer = null;
     view.previewWake = null;
     view.selectedPreviewPending = false;
+    const resolve = view.selectedPreviewResolve;
+    view.selectedPreviewResolve = null;
+    view.selectedPreviewSettled = null;
+    if (resolve) resolve();
+  }
+
+  // Pending preview readers wait for a backend event or a terminal
+  // deadline. The deadline never schedules a GET or starts another check.
+  function cancelPreviewWait(view, slot) {
+    if (view[slot]) view[slot].finish(false);
+  }
+
+  function waitForPreviewChange(view, slot, revision, deadline, valid) {
+    if (!valid() || Date.now() >= deadline) return Promise.resolve(false);
+    if (view.previewEventRevision !== revision) return Promise.resolve(true);
+    cancelPreviewWait(view, slot);
+    return new Promise(function (resolve) {
+      let timer = null;
+      const wait = {
+        finish: function (changed) {
+          if (view[slot] !== wait) return;
+          view[slot] = null;
+          if (timer !== null) global.clearTimeout(timer);
+          resolve(changed && valid());
+        }
+      };
+      view[slot] = wait;
+      timer = global.setTimeout(function () { wait.finish(false); },
+        Math.max(0, deadline - Date.now()));
+    });
   }
 
   function signalPreviewChange(view) {
@@ -164,6 +194,7 @@
     ++view.previewEventRevision;
     const wake = view.previewWake;
     if (wake) wake();
+    if (view.batchPreviewWait) view.batchPreviewWait.finish(true);
   }
 
   function closeSourceEvents(view) {
@@ -481,6 +512,7 @@
       closeSourceEvents(current);
       closeOperationEvents(current);
       clearSelectedPreviewWait(current);
+      cancelPreviewWait(current, 'batchPreviewWait');
       if (current.backgroundTimer !== null) global.clearTimeout(current.backgroundTimer);
       current.backgroundTimer = null;
       ++current.backgroundGeneration;
@@ -1381,6 +1413,7 @@
   // Public-v1 source catalogue, NOT an operation reservation or a job queue.
   function resetBatchReview(view) {
     ++view.reviewGeneration;
+    cancelPreviewWait(view, 'batchPreviewWait');
     view.inspectingBatch = false;
     view.batchReview = null;
     view.duplicateQueue = [];
@@ -1534,22 +1567,30 @@
   }
 
   function inspectBatchPreview(view, sourceId, generation) {
-    // The existing Agent can answer pending until its next regular scan.
-    // Re-read the same source rather than treating one HTTP 202 as a failure.
-    function poll(attempt) {
-      if (!isCurrent(view) || generation !== view.reviewGeneration)
-        return Promise.resolve({state: 'pending'});
+    const valid = function () {
+      return isCurrent(view) && generation === view.reviewGeneration;
+    };
+    // A user-selected preview retains the single Core slot until it
+    // settles. An explicit new selection cancels this ephemeral review.
+    function awaitSelectedIdle() {
+      if (!valid() || !view.selectedPreviewPending) return Promise.resolve(valid());
+      return view.selectedPreviewSettled.then(awaitSelectedIdle);
+    }
+    function read(deadline) {
+      if (!valid()) return Promise.resolve({state: 'pending'});
+      const revision = view.previewEventRevision;
       return publicClient().getMediaImportSourcePreview({
         backendId: view.backendId, sourceId: sourceId,
         credentials: 'same-origin', cache: 'no-store'
       }).then(function (data) {
         if (!data || data.backendId !== view.backendId ||
             data.sourceId !== sourceId) throw new Error('Fremde Vorschauantwort');
+        if (!valid()) return {state: 'pending'};
         if (data.state === 'pending') {
-          if (attempt >= 6) return {state: 'pending'};
-          return new Promise(function (resolve) {
-            global.setTimeout(resolve, POLL_MS);
-          }).then(function () { return poll(attempt + 1); });
+          return waitForPreviewChange(view, 'batchPreviewWait', revision, deadline, valid)
+            .then(function (changed) {
+              return changed ? read(deadline) : {state: 'pending'};
+            });
         }
         if (!validMediaImportPreview(data, view.backendId, sourceId))
           throw new Error('Ungültige Importdiagnose');
@@ -1563,7 +1604,9 @@
           targetFolder: data.targetFolder, nfoYear: data.nfoYear || ''};
       });
     }
-    return poll(0);
+    return awaitSelectedIdle().then(function (idle) {
+      return idle ? read(Date.now() + 24000) : {state: 'pending'};
+    });
   }
 
   function importableSourceIds(view) {
@@ -4252,6 +4295,14 @@
   // This is read-only; it never creates an import operation or writes a marker.
   function refreshSelectedPreview(view, force) {
     if (!isCurrent(view)) return;
+    if (view.inspectingBatch) {
+      // A new manual selection supersedes only the unconfirmed batch review.
+      // No submitted operation or durable import attempt is cancelled.
+      resetBatchReview(view);
+      view.seasonFilter.disabled = Boolean(view.batch) || Boolean(view.attempt);
+      view.batchButton.disabled = Boolean(view.attempt) || importableSourceIds(view).length < 2;
+      updateSelectionCount(view);
+    }
     clearSelectedPreviewWait(view);
     const id = view.select.value;
     // An unchanged opaque source identity retains both manually selected
@@ -4332,7 +4383,12 @@
     }
     function readPreview(refresh) {
       if (!selectedCurrent()) return;
-      view.selectedPreviewPending = true;
+      if (!view.selectedPreviewPending) {
+        view.selectedPreviewPending = true;
+        view.selectedPreviewSettled = new Promise(function (resolve) {
+          view.selectedPreviewResolve = resolve;
+        });
+      }
       const eventRevision = view.previewEventRevision;
       // Reuse the canonical Public-v1 client. No second ad-hoc fetch path.
       Promise.resolve(publicClient().getMediaImportSourcePreview({
@@ -5627,6 +5683,7 @@
       sourceTitles: Object.create(null),
       previewTimer: null, previewGeneration: 0, previewReads: 0,
       previewEventRevision: 0, previewWake: null, selectedPreviewPending: false,
+      selectedPreviewSettled: null, selectedPreviewResolve: null, batchPreviewWait: null,
       previewResult: null, previewStatus: '', previewFailed: false,
       previewCache: checkedPreviewsByBackend[backendId] ||
         (checkedPreviewsByBackend[backendId] = new Map()),

@@ -2821,21 +2821,30 @@ function renderHevcHomeActivity() {}
     'VDR-Zielordner: Serien/Andor/Weiterer Film'));
 
   // A batched source can return pending on its first Agent observation.
-  // The batch must poll the existing preview endpoint, not misclassify it.
+  // The batch waits for completion on the shared preview SSE path.
   previewMode = 'pending-first';
   const pendingBatchPosts = submits;
   const pendingBatch = findClass(mount, 'media-import-batch').listeners.click();
   await settle();
   assert(findClass(mount, 'media-import-batch-summary').textContent.includes(
     '1 von 2'), 'first episode inspected before second pending result');
-  const batchRetry = timerCallbacks[timerCallbacks.length - 1];
-  batchRetry();
+  const batchStream = sourceStreams[sourceStreams.length - 1];
+  const pendingBatchReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
+  batchStream.listeners.update({data: JSON.stringify({
+    backendId: 'other-backend', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    pendingBatchReads, 'foreign completion cannot advance batch');
+  batchStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
   await pendingBatch;
   await settle();
   assert(findClass(mount, 'media-import-batch-summary').textContent.includes(
-    '2 direkt importierbar'), 'second preview finishes after polling');
+    '2 direkt importierbar'), 'second preview finishes after completion event');
   assert.strictEqual(submits, pendingBatchPosts,
-    'batch preview re-poll is strictly read-only');
+    'batch preview readback is strictly read-only');
 
   // A space shortage and an unsupported codec allow only the desktop path.
   previewInspectionStatus = 'insufficient';
