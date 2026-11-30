@@ -2240,11 +2240,19 @@ def check_client_api_contract():
                  "fetchPublicNativeTimerDelete", "fetchPublicNativeTimerDirectCreate",
                  "fetchPublicNativeTimerDirectUpdate", "fetchPublicNativeTimerDirectDelete"):
         require(f"{name}: {name}" in client_api, "missing Public-v1 Timer writer: " + name)
+    move_wrapper = re.search(
+        r"(?ms)^  function fetchClientChannelMoveAction\(options\) \{"
+        r"(.*?)^  \}",
+        client_api,
+    )
     require(
-        "function fetchClientChannelMoveAction(options)" in client_api
-        and "/api/vdr/channels/move" in client_api
-        and "jsonPostOptions(options)" in client_api,
-        "fetchClientChannelMoveAction() must own /api/vdr/channels/move access"
+        move_wrapper is not None
+        and move_wrapper.group(1).count("'/api/v1/channels/actions/move'") == 1
+        and "return requestJson('/api/v1/channels/actions/move'," in move_wrapper.group(1)
+        and "jsonPostOptions(queryMutationOptions(" in move_wrapper.group(1)
+        and "query: {backendId: payload.backendId}, body, method: 'POST'" in move_wrapper.group(1)
+        and "/api/vdr/channels/" not in move_wrapper.group(1),
+        "fetchClientChannelMoveAction() must own the scoped Public-v1 Channel Move POST"
     )
 
     vdr_runtime_state_routes = {
@@ -2276,11 +2284,11 @@ def check_client_api_contract():
     require(
         snapshot_wrapper is not None
         and re.search(
-            r"requestJson\(\s*'/api/backends/'\s*\+\s*encodeURIComponent\(id\)"
+            r"requestJson\(\s*'/api/v1/backends/'\s*\+\s*encodeURIComponent\(id\)"
             r"\s*\+\s*'/snapshot'\s*,\s*options\s*\)",
             snapshot_wrapper.group(1),
         ) is not None,
-        "fetchClientBackendSnapshot() must own /api/backends/<id>/snapshot access"
+        "fetchClientBackendSnapshot() must own /api/v1/backends/<id>/snapshot access"
     )
     check_recording_loading_client_api_contract(client_api)
     require(
