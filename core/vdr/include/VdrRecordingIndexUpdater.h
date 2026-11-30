@@ -44,6 +44,13 @@ public:
         WorkerSpawner workerSpawner = {},
         WorkerWaiter workerWaiter = {});
 
+    ~VdrRecordingIndexUpdater();
+
+    // Register the existing lifecycle's nonblocking wakeup, not publication.
+    // The destructor synchronizes with an in-flight notification.
+    void setCompletionWakeup(std::function<void()> wakeup);
+    std::vector<std::string> takeCompletedDirectories();
+
     VdrRecordingIndexUpdateResult ensure(
         const std::string& recordingDirectory,
         const std::vector<std::string>& sourceSegments);

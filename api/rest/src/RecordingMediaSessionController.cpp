@@ -9,6 +9,8 @@
 #include "VdrRecordingQueryService.h"
 
 #include <algorithm>
+#include <filesystem>
+#include <set>
 #include <memory>
 #include <string>
 #include <utility>
@@ -161,6 +163,30 @@ RecordingMediaSessionController::RecordingMediaSessionController(
 }
 
 RecordingMediaSessionController::~RecordingMediaSessionController() = default;
+
+void RecordingMediaSessionController::setIndexCompletionWakeup(
+    std::function<void()> wakeup)
+{
+    indexUpdater_->setCompletionWakeup(std::move(wakeup));
+}
+
+std::vector<std::string> RecordingMediaSessionController::takeCompletedIndexBackends() const
+{
+    const auto completed = indexUpdater_->takeCompletedDirectories();
+    if (completed.empty()) return {};
+    std::set<std::string> backends;
+    std::lock_guard<std::mutex> lock(pendingIndexMutex_);
+    for (const auto& pending : pendingIndex_) {
+        const auto& context = pending.second;
+        std::error_code error;
+        const auto canonical = std::filesystem::weakly_canonical(
+            context.recordingDirectory, error);
+        if (!error && std::find(completed.begin(), completed.end(),
+                               canonical.string()) != completed.end())
+            backends.insert(context.backendId);
+    }
+    return {backends.begin(), backends.end()};
+}
 
 std::size_t RecordingMediaSessionController::reapInactiveSessions(
     int idleTimeoutSeconds) const

@@ -32,6 +32,9 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
                 plan.markRecordingsRefresh();
             }
             break;
+        case VdrChangeType::RecordingIndexChanged:
+            // Playback index readiness is an independent narrow readback.
+            break;
         case VdrChangeType::MediaImportSourcesChanged:
             // Narrow invalidation for the authorized Media Import catalog.
             // Never schedule a VDR snapshot refresh for filesystem sources.

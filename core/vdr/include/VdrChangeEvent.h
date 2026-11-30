@@ -14,7 +14,8 @@ enum class VdrChangeType {
     LiveOverlayChanged,
     HbbtvPresentationChanged,
     ContinueWatchingChanged,
-    MediaImportSourcesChanged
+    MediaImportSourcesChanged,
+    RecordingIndexChanged
 };
 
 class VdrChangeEvent {

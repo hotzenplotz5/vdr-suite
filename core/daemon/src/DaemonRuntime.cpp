@@ -204,7 +204,18 @@ int DaemonRuntime::run()
 
             lastVdrPoll = now;
             pollVdrAndUpdateChangeFeed();
-        }, recordingCompletionWakeup_);
+        }, recordingCompletionWakeup_,
+        [this](const std::string& backendId) {
+            if (!snapshotChangeFeed_ || !snapshotChangeFeedService_ ||
+                !liveTransportService_ || !snapshotCacheService_) return;
+            snapshotChangeFeedService_->appendChanges(
+                *snapshotChangeFeed_,
+                snapshotCacheService_->generation(),
+                {VdrChangeEvent(VdrChangeType::RecordingIndexChanged)},
+                backendId);
+            liveTransportService_->publishChangeFeedEntry(
+                snapshotChangeFeed_->entries().back());
+        });
     } catch (...) {
         mediaShrinkRecoveryStopRequested_.store(true);
         if (mediaShrinkRecoveryThread_.joinable())

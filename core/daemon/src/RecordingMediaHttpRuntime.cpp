@@ -80,7 +80,8 @@ int runRecordingMediaHttpRuntime(
     int listenPort,
     std::function<bool()> shouldStop,
     std::function<void()> onTick,
-    const HttpListenerWakeup& lifecycleWakeup)
+    const HttpListenerWakeup& lifecycleWakeup,
+    std::function<void(const std::string&)> onIndexCompleted)
 {
     MediaSessionRepository mediaSessionRepository(database);
     if (!mediaSessionRepository.ensureSchema()) {
@@ -105,6 +106,8 @@ int runRecordingMediaHttpRuntime(
         mediaSessionIssuanceService,
         recordingDirectSourceRegistry,
         MediaSessionWorkspaceRoot);
+    recordingMediaSessionController.setIndexCompletionWakeup(
+        [&lifecycleWakeup] { lifecycleWakeup.notify(); });
 
     BackendAgentRepository agentRepository(database);
     BackendAgentCommandRepository commandRepository(database);
@@ -834,7 +837,13 @@ int runRecordingMediaHttpRuntime(
          &hbbtvMediaSessionController,
          &deviceSessions,
          nextMediaSessionReap,
-         onTick = std::move(onTick)]() mutable {
+         onTick = std::move(onTick),
+         onIndexCompleted = std::move(onIndexCompleted)]() mutable {
+            if (onIndexCompleted) {
+                for (const auto& backendId :
+                     recordingMediaSessionController.takeCompletedIndexBackends())
+                    onIndexCompleted(backendId);
+            }
             const auto now = std::chrono::steady_clock::now();
             if (now >= nextMediaSessionReap) {
                 recordingMediaSessionController.reapInactiveSessions(
