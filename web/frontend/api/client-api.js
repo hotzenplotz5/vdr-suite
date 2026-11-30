@@ -680,7 +680,8 @@
           ['forbidden','permission_denied','backend_scope_denied'].includes(error.code)) ||
           (error.status === 400 && error.code === 'invalid_request') ||
           error.status === 404 || error.status === 501 ||
-          (error.status === 503 && error.code === 'backend_unavailable')))
+          (error.status === 503 && error.code === 'backend_unavailable' &&
+            input.editorCatalog !== true && input.compactCatalog !== true)))
         return requestJson('/api/vdr/channels', input);
       throw error;
     }

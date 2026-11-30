@@ -153,9 +153,9 @@ async function run() {
   await captureFailure(() => api.mutatePublicSearchTimer({backend, searchTimerId: '0'}));
   assert.strictEqual(requests.length, previousCount);
 
-  // The editor catalog reuses the real Public-v1 client, follows every
-  // page in VDR order and retains the private read only for its existing
-  // permission/compatibility boundary. Ordinary browser consumers are unchanged.
+  // The editor catalog reuses the real Public-v1 client for a single
+  // complete VDR-ordered snapshot. Older daemons still use keyset paging;
+  // existing browser permission compatibility and failure behavior remain.
   const publicPath = path.resolve(__dirname, '../../../clients/reference-js/public-v1-client.js');
   vm.runInContext(fs.readFileSync(publicPath, 'utf8'), context, {filename: publicPath});
   const originalFetch = context.fetch;
@@ -171,20 +171,34 @@ async function run() {
     return Promise.resolve(replies.shift());
   };
   try {
+    replies = [response(200,{items:[channel('a',1),channel('b',2)],
+      page:{limit:2,hasMore:false,nextCursor:null},
+      meta:{partial:false,sources:[{backendId:'living-room',state:'ok'}]}})];
+    const full = await api.fetchClientChannels(editorOptions);
+    assert.strictEqual(JSON.stringify(full.channels.map(x=>x.channelId)), '["a","b"]');
+    assert.strictEqual(calls.length,1);
+    const fullUrl = new URL(calls[0],'https://vdr-suite.test');
+    assert.strictEqual(fullUrl.pathname,'/api/v1/channels');
+    assert.strictEqual(fullUrl.searchParams.get('backendId'),'living-room');
+    assert.strictEqual(fullUrl.searchParams.get('view'),'catalog');
+    assert.strictEqual(fullUrl.searchParams.has('limit'),false);
+    calls = [];
     replies = [
+      response(400,{code:'invalid_request'}),
       response(200,{items:[channel('a',1)],page:{hasMore:true,nextCursor:'ch2_next'},meta:{partial:false}}),
       response(200,{items:[channel('b',2)],page:{hasMore:false,nextCursor:null},meta:{partial:false}})
     ];
     const catalog = await api.fetchClientChannels(editorOptions);
     assert.strictEqual(JSON.stringify(catalog.channels.map(x=>x.channelId)), '["a","b"]');
-    assert.strictEqual(calls.length,2);
-    const first = new URL(calls[0],'https://vdr-suite.test');
+    assert.strictEqual(calls.length,3);
+    assert.strictEqual(new URL(calls[0],'https://vdr-suite.test').searchParams.get('view'),'catalog');
+    const first = new URL(calls[1],'https://vdr-suite.test');
     assert.strictEqual(first.pathname,'/api/v1/channels');
     assert.strictEqual(first.searchParams.get('backendId'),'living-room');
     assert.strictEqual(first.searchParams.get('sort'),'backendId,channelNumber,channelId');
-    assert.strictEqual(new URL(calls[1],'https://vdr-suite.test').searchParams.get('cursor'),'ch2_next');
+    assert.strictEqual(new URL(calls[2],'https://vdr-suite.test').searchParams.get('cursor'),'ch2_next');
     calls = [];
-    replies = [response(403,{code:'permission_denied'}),response(200,{channels:[channel('legacy',3)]})];
+    replies = [response(403,{code:'forbidden'}),response(200,{channels:[channel('legacy',3)]})];
     assert.strictEqual((await api.fetchClientChannels(editorOptions)).channels[0].channelId,'legacy');
     assert.strictEqual(new URL(calls[1],'https://vdr-suite.test').pathname,'/api/vdr/channels');
     calls = [];
