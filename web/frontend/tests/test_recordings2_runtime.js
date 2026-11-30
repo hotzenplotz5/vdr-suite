@@ -372,6 +372,25 @@ async function run() {
     '/vdr-suite/api/vdr/recordings/metadata/image?backend=default&backendNativeId=band&kind=preferred&index=0'
   );
 
+  // Canonical projections include resolved empty artwork and embedded leaves.
+  let canonicalReads = 0;
+  const canonicalFolders = await folderArtwork.resolveLeaves({
+    recordingFolder: true, path: 'Serien', recordings: [],
+    folders: [
+      {name: 'Band of Brothers', path: 'Serien/Band_of_Brothers', recordingCount: 10,
+        singleRecordingLeaf: false, representativePosterUrl: bandOfBrothersRecording.metadata.presentation.posterUrl},
+      {name: 'No cover', path: 'Serien/No cover', recordingCount: 1,
+        singleRecordingLeaf: false, representativePosterUrl: ''},
+      {name: 'Einzelfolge', path: 'Serien/Einzelfolge', recordingCount: 1,
+        singleRecordingLeaf: true, singleRecording: singleEpisode}
+    ]
+  }, () => { canonicalReads += 1; return Promise.resolve(null); });
+  assert.strictEqual(canonicalReads, 0);
+  assert.strictEqual(canonicalFolders.folders.length, 2);
+  assert.strictEqual(canonicalFolders.recordings[0], singleEpisode);
+  assert.strictEqual(folderArtwork.create(canonicalFolders.folders[0]).children[0].src, seriesCover.children[0].src);
+  assert.strictEqual(folderArtwork.create(canonicalFolders.folders[1]), null);
+
   assert.throws(() => test.applyFolderData({recordingFolder: false}, false), /gültigen Aufnahmeordner/);
   test.applyFolderData({
     recordingFolder: true,

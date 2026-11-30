@@ -1069,7 +1069,8 @@ VdrRecordingFolderPage VdrRecordingCacheRepository::folderPageForBackend(
     const std::string& folderPath,
     int limit,
     int offset,
-    bool homeCards) const
+    bool homeCards,
+    bool seriesCovers) const
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
 
@@ -1140,6 +1141,19 @@ VdrRecordingFolderPage VdrRecordingCacheRepository::folderPageForBackend(
     page.folders.assign(folder->second.folders.begin() + folderStart,
                         folder->second.folders.begin() + folderStart + folderTake);
 
+    // Legacy Recordings shows representative covers only on a Series page.
+    // Non-ASCII aliases not recognized here retain the browser's legacy fallback.
+    std::string seriesName;
+    if (seriesCovers && !homeCards)
+    {
+        for (const unsigned char c : lastSegment(normalizedFolderPath))
+        {
+            if (c >= 'A' && c <= 'Z') seriesName += static_cast<char>(c - 'A' + 'a');
+            else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) seriesName += static_cast<char>(c);
+        }
+    }
+    const bool legacySeries = seriesName == "serie" || seriesName == "serien" || seriesName == "series";
+
     // Only resolve embedded recording leaves within the requested card page.
     for (auto& child : page.folders)
     {
@@ -1153,11 +1167,15 @@ VdrRecordingFolderPage VdrRecordingCacheRepository::folderPageForBackend(
             child.singleRecordingLeaf = true;
             child.singleRecording = childFolder->second.recordings.front();
         }
-        else if (homeCards && !normalizedFolderPath.empty() &&
+        else if (((homeCards && !normalizedFolderPath.empty()) || legacySeries) &&
                  childFolder->second.hasRepresentative)
         {
-            const auto representative = snapshot->second.folders.find(
-                childFolder->second.representativeFolderPath);
+            const auto& representativePath = childFolder->second.representativeFolderPath;
+            // The old browser search has a four-descendant limit. If the
+            // indexed first representative is deeper, retain that fallback.
+            if (legacySeries && std::count(representativePath.begin(), representativePath.end(), '/') -
+                    std::count(child.path.begin(), child.path.end(), '/') > 4) continue;
+            const auto representative = snapshot->second.folders.find(representativePath);
             if (representative != snapshot->second.folders.end() &&
                 !representative->second.recordings.empty())
             {

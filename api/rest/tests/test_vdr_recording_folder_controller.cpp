@@ -1,6 +1,7 @@
 #include "Database.h"
 #include "VdrRecordingCacheRepository.h"
 #include "VdrRecordingFolderController.h"
+#include "VdrRecordingMetadataJsonSerializer.h"
 
 #include <sqlite3.h>
 
@@ -443,9 +444,11 @@ int main()
 
     // Deep multi-recording subfolders: one canonical portrait address per
     // combined card, no recursive HTTP requests or complete episode payload.
+    auto firstEpisode = makeRecording("ep-a", "A Episode", "/Series/Movie Show/Season 1/1.rec");
+    firstEpisode.metadata.artwork.push_back(cachedPoster);
     assert(repository.replaceRecordingsForBackend("default", {
         makeRecording("ep-b", "B Episode", "/Series/Movie Show/Season 2/2.rec"),
-        makeRecording("ep-a", "A Episode", "/Series/Movie Show/Season 1/1.rec"),
+        firstEpisode,
         makeRecording("another", "Other Episode", "/Series/Z Show/Season 1/3.rec"),
         makeRecording("another-b", "Other Two", "/Series/Z Show/Season 2/4.rec")
     }));
@@ -461,7 +464,16 @@ int main()
     assert(!contains(representativePage.body, "/tmp/vdr-suite-movie-poster.jpg"));
     assert(nativeLookupCalls == beforeRepresentative + 1);
     const auto legacySeries = controller.getFolder("default", "Series", 1, 0);
-    assert(!contains(legacySeries.body, "representativePosterUrl"));
+    const auto cachedCover = VdrRecordingMetadataJsonSerializer::preferredArtworkUrl(firstEpisode);
+    assert(!cachedCover.empty());
+    assert(contains(legacySeries.body, "\"representativePosterUrl\":\"" + cachedCover + "\""));
+    assert(contains(legacySeries.body, "\"name\":\"Z Show\""));
+    assert(contains(legacySeries.body, "\"representativePosterUrl\":\"\""));
+    assert(!contains(legacySeries.body, "\"homeCardPage\""));
+    assert(!contains(legacySeries.body, "\"nativeMetadata\""));
+    assert(nativeLookupCalls == beforeRepresentative + 1);
+    assert(!contains(controller.getFolder("default", "", 1, 0).body, "representativePosterUrl"));
+    assert(!contains(controller.getFolder("default", "Series/Movie Show", 1, 0).body, "representativePosterUrl"));
     const auto otherPage = controller.getFolder("other", "Series", 1, 0, true);
     assert(!contains(otherPage.body, "representativePosterUrl"));
 

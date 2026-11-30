@@ -102,7 +102,8 @@ public:
         const std::string& folderPath,
         int limit,
         int offset,
-        bool homeCards = false) const;
+        bool homeCards = false,
+        bool seriesCovers = false) const;
     // Opaque, non-secret presentation IDs. Authorization is enforced by the
     // Public API SecurityHttpGate, not by knowing an ID.
     static std::string publicFolderId(

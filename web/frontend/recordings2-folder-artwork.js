@@ -63,7 +63,9 @@
 
   function createRepresentativeArtwork(folder) {
     const recording = representativeRecording(folder);
-    const url = recording && typeof shared.recordingPosterUrl === 'function' ? shared.recordingPosterUrl(recording) : '';
+    const url = typeof folder?.representativePosterUrl === 'string'
+      ? folder.representativePosterUrl
+      : (recording && typeof shared.recordingPosterUrl === 'function' ? shared.recordingPosterUrl(recording) : '');
     if (!url) return null;
     installStyles();
     const artwork = document.createElement('span');
@@ -153,11 +155,11 @@
         return;
       }
       if (!path) return;
-      // The canonical folder response already classifies non-leaves.
-      // Series still need representative artwork; legacy responses still probe.
-      if (!seriesFolderPage && folder.singleRecordingLeaf === false) return;
-      const tryLeaf = shared.number(folder.recordingCount, 0) === 1;
-      if (tryLeaf || seriesFolderPage) candidates.push({folderIndex, path, tryLeaf, tryRepresentative: seriesFolderPage});
+      // An empty canonical cover is a resolved result, not a reason to probe.
+      // Older servers omit the field and retain their existing traversal.
+      const tryLeaf = folder.singleRecordingLeaf !== false && shared.number(folder.recordingCount, 0) === 1;
+      const tryRepresentative = seriesFolderPage && typeof folder.representativePosterUrl !== 'string';
+      if (tryLeaf || tryRepresentative) candidates.push({folderIndex, path, tryLeaf, tryRepresentative});
     });
 
     function result() {
