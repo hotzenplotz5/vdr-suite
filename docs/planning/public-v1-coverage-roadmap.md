@@ -1,5 +1,29 @@
 # Public API v1 coverage and client migration roadmap
 
+## Browser-Migration – ungenutzte Status-/Overview-Wrapper (30.11.2026)
+
+Exact-head-Inventur aller 95 produktiven JS-/HTML-Dateien auf
+`f6712b3b81190ba06c13471afa5f33b59585874d`: kein produktiver Aufrufer der beiden
+alten Runtime-Wrapper außerhalb ihrer eigenen Definitionen/Exporte. Deshalb
+entfallen die Wrapper und ihre aktiven Inventareinträge. Die Legacy-Server-
+Routen bleiben für Diagnosen und Kompatibilität unverändert. Keine neuen
+Public-v1-Routen für Host/Port/native Aufnahmeinformationen; Home bleibt beim
+versionierten Backend-Selector und Snapshot. Bestehende Regressionen prüfen
+die Entfernung. Vollständige CI und Real-VDR-Abnahme noch offen.
+
+## Backend selector migration — source candidate
+
+The browser now uses `GET /api/v1/browser/backends`, a versioned first-party-private
+read of the existing registry. Order, initial selection, access and capability
+presentation remain unchanged. No extra provider read, grant, polling or fallback.
+Generic grant-scoped discovery remains unchanged. Router/security parity and
+browser single-request/error tests are included; full CI and real VDR acceptance
+remain pending.
+
+## Browser-Migration – Backend-Snapshot (30.11.2026)
+
+Source-Kandidat: `GET /api/v1/backends/{backendId}/snapshot` nutzt denselben Snapshot-Owner wie Legacy. Ein einziger Cache-Zugriff statt Kopie der vier Inventarvektoren, keine Provider-I/O. Die bestehende positive Backend-Discovery-Scope wird auf genau ein Backend gebunden; keine neue Berechtigung. Antwort ohne Host, Port, native Pfade oder Credentials; Cold-State und fehlender diskFreeMb bleiben unterscheidbar. Browser und Referenzclient nutzen den versionierten Read. Bestehende per-domain Home-Cache-Proofs bleiben erhalten. Die autoritative Recording-Zahl stammt weiterhin aus dem begrenzten Recording-Folder-Read, nicht aus der provisorischen Snapshot-Zahl. Backend-Selector und Status/Overview sind im nachfolgenden Quellstand abgeglichen; vollständige Abnahme bleibt offen. OpenAPI und bestehende Inventarprüfung ergänzt.
+
 ## Browser-Migration – vollständiger Channel-Katalog (30.11.2026)
 
 Source-Kandidat: additive Ein-Backend-Projektion `GET /api/v1/channels?backendId=…&view=catalog` im vorhandenen Public-v1- und Snapshot-Owner. Die vollständige Senderansicht benötigt damit einen Request, keine wiederholten paginierten Bestandsprojektionen und keine zusätzlichen Provider-Reads. Native Kanalnummer, ID, Gruppe und bisherige Anzeigefelder bleiben erhalten. Bestehende paginierte TV-/Device-Verträge und Grants bleiben unverändert; der unabhängig authentifizierte Legacy-Browser-Read bleibt bei älterem Daemon oder fehlendem Public-Read-Grant als Kompatibilität bestehen. Referenzclient, OpenAPI sowie Runtime-, Security- und Browser-Regressionen ergänzt. CI und Real-VDR-Abnahme offen. Die EPG-Zeitleiste verwendet denselben vollständigen Katalog mit expliziter Backend-ID; Channel Sort und Timer-/SearchTimer-Editoren nutzen die gleiche Einzelabfrage mit ihrer bisherigen öffentlichen DTO-Projektion. Paginierung im Browser bleibt nur als Kompatibilität für ältere Daemons bestehen. Gezielte Sendernamensauflösung bei EPG-Details ist noch offen. Channel Move: source candidate `POST /api/v1/channels/actions/move?backendId=…`, strikte JSON-Eingabe und bestehender `channels.move`-Grant, gemeinsame typisierte Ausführung mit Legacy, unveränderter Refresh-Callback. Browser und Referenzclient migriert, keine automatische Schreibwiederholung. OpenAPI, Drift-Inventar und Regressionen ergänzt. Nummern sind backend-lokale Positionen; keine neue Revisions- oder Idempotenzpflicht. Exact-Commit-CI und Real-VDR-Test offen.
@@ -129,12 +153,8 @@ Regressionen ergänzt; finaler CI-/Hardware-Nachweis offen.
 
 **Nachweisbare Restlücken:**
 
-- `GET /api/v1/backends` liefert laut Backend-Discovery-Vertrag bewusst nur
-  Identität, Namen, enabled und online. Bestehende Browser-Selector-/Access-
-  und Schreibstatus-Anzeigen sowie Default-Auswahl nicht durch erfundene
-  Felder, falsche Negativanzeigen oder neue Grants ersetzen.
-- Backend-Snapshot für Speicher-/Kanal-/Timerdaten hat noch keinen
-  gleichwertigen öffentlichen Read-Vertrag.
+- Backend-Selector und Snapshot sind als Quellkandidaten umgesetzt; exakte
+  CI-/Real-VDR-Parität bleibt nachzuweisen. Generische Discovery bleibt getrennt.
 - `GET /api/v1/events` ist laut OpenAPI und Device-Live-Events-Vertrag
   derzeit Device-only. Browser-SSE weiter benutzen, bis bestehender
   Browser-Session-/Grant-Kontext und Ereignisparität nachgewiesen sind;

@@ -80,7 +80,7 @@ const cards = [{id:'1',title:'Old poster',subtitle:'Episode',posterUrl:'/api/vdr
   const b=create();
   const second=b.begin('newly-recorded','alpha','Neu',()=>true);
   await drain(); assert.equal(painted.length,0,'no paint before fresh scope');
-  observe(b,'/api/backends/alpha/snapshot');
+  observe(b,'/api/v1/backends/alpha/snapshot');
   await drain(); assert.equal(painted.length,1);
   assert.equal(painted[0].items[0].posterUrl,cards[0].posterUrl);
   assert(!('password' in painted[0].items[0]));

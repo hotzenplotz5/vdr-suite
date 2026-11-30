@@ -2870,6 +2870,13 @@
       assignRecordingMetadata(options) {
         return postRecordingMetadata(options,'assign',true);
       },
+      getBackendSnapshot(options) {
+        const input = options && typeof options === 'object' ? options : {};
+        const backendId = f3CanonicalId(input.backendId, 'Snapshot backendId', 128);
+        if (backendId === '.' || backendId === '..')
+          throw new Error('Invalid snapshot backendId');
+        return request('/api/v1/backends/' + encodeURIComponent(backendId) + '/snapshot', input);
+      },
       moveChannel(options) {
         const input = options && typeof options === 'object' ? options : {};
         if (typeof input.backendId !== 'string' ||

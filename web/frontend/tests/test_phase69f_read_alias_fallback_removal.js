@@ -85,10 +85,12 @@ async function run() {
     0
   );
 
-  await verifyOneShot(
-    'fetchClientVdrOverview',
-    '/api/vdr/overview'
-  );
+  // Retired unused runtime wrappers: no replacement endpoint or alias probe.
+  assert.strictEqual(api.fetchClientVdrOverview, undefined);
+  assert.strictEqual(api.fetchClientVdrStatus, undefined);
+  assert.strictEqual(requests.length, 0);
+  assert.ok(!source.includes("'/api/vdr/overview'"));
+  assert.ok(!source.includes("'/api/vdr/status'"));
 
   await verifyOneShot(
     'fetchClientPersons',

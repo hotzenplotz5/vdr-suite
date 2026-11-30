@@ -376,6 +376,102 @@ ApiRouter::ApiRouter(
 
 
 
+bool ApiRouter::isBrowserBackendSelectorTarget(const std::string& requestTarget)
+{
+    return requestPath(requestTarget) == "/api/v1/browser/backends";
+}
+
+ApiResponse ApiRouter::handleBrowserBackendSelector(
+    const std::string& requestTarget, const std::string& actorRef,
+    const std::string& requestId, const std::string& correlationId,
+    const std::string& method)
+{
+    const std::string path = requestPath(requestTarget);
+    const auto problem = [&](int status, const char* code, const char* detail) {
+        PublicProblemDetails issue;
+        issue.statusCode = status;
+        issue.code = code;
+        issue.detail = detail;
+        issue.instance = path;
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = status;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        response.body = issue.serialize();
+        return response;
+    };
+    if (method != "GET")
+    {
+        auto response = problem(405, "method_not_allowed", "Backend selector supports GET only.");
+        response.headers["Allow"] = "GET";
+        return response;
+    }
+    if (actorRef.empty())
+        return problem(401, "authentication_required", "An authenticated actor is required.");
+
+    // Preserve the existing first-party registry projection and order.
+    auto response = backendRegistryController_.getBackends();
+    response.headers["Cache-Control"] = "no-store";
+    return response;
+}
+
+bool ApiRouter::isPublicBackendSnapshotTarget(const std::string& requestTarget)
+{
+    const std::string path = requestPath(requestTarget);
+    const std::string prefix = "/api/v1/backends/", suffix = "/snapshot";
+    return path.size() > prefix.size() + suffix.size() &&
+        path.compare(0, prefix.size(), prefix) == 0 &&
+        path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+        path.find('/', prefix.size()) == path.size() - suffix.size();
+}
+
+ApiResponse ApiRouter::handlePublicBackendSnapshot(
+    const std::string& requestTarget, const std::string& actorRef,
+    const std::vector<std::string>& authorizedBackendIds,
+    const std::string& requestId, const std::string& correlationId,
+    const std::string& method)
+{
+    const std::string path = requestPath(requestTarget);
+    const std::string prefix = "/api/v1/backends/", suffix = "/snapshot";
+    const std::string backendId = path.substr(prefix.size(),
+        path.size() - prefix.size() - suffix.size());
+    const auto problem = [&](int status, const char* code, const char* detail) {
+        PublicProblemDetails issue;
+        issue.statusCode = status;
+        issue.code = code;
+        issue.detail = detail;
+        issue.instance = path;
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = status;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        response.body = issue.serialize();
+        return response;
+    };
+    if (method != "GET")
+    {
+        auto response = problem(405, "method_not_allowed", "Snapshot supports GET only.");
+        response.headers["Allow"] = "GET";
+        return response;
+    }
+    if (actorRef.empty())
+        return problem(401, "authentication_required", "An authenticated actor is required.");
+    if (requestTarget != path || backendId.size() > 128U ||
+        backendId == "." || backendId == ".." ||
+        backendId.find_first_not_of(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos)
+        return problem(400, "invalid_request", "A canonical backend ID without query parameters is required.");
+    if (authorizedBackendIds.size() != 1U || authorizedBackendIds.front() != backendId)
+        return problem(403, "backend_scope_denied", "The selected backend is not authorized.");
+    auto response = vdrController_.getSnapshotSummaryForBackend(backendId);
+    response.headers["Cache-Control"] = "no-store";
+    return response;
+}
+
 ApiResponse ApiRouter::handlePublicChannelMove(
     const std::string& requestTarget, const std::string& body,
     const std::string& actorRef, const std::string& authorizedBackendId,

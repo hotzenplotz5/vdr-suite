@@ -43,6 +43,7 @@ EXPECTED_RUNTIME_OWNERS = {
 }
 
 EXPECTED_ROUTE_LITERALS = {
+    "/api/v1/browser/backends",
     "/api/v1/browser/recording-playback-sessions/activity",
     "/api/v1/browser/recording-playback-sessions/progress",
     "/api/v1/recordings/",
@@ -206,6 +207,7 @@ EXPECTED_ROUTE_LITERALS = {
 }
 
 EXPECTED_PUBLIC_V1_ROUTE_LITERALS = {
+    "/api/v1/browser/backends",
     "/api/v1/browser/recording-playback-sessions/activity",
     "/api/v1/browser/recording-playback-sessions/progress",
     "/api/v1/recordings/",

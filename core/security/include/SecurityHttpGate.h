@@ -133,6 +133,8 @@ public:
         }
 
         const bool isPost = request.method == "POST";
+        const bool isBrowserBackendSelector =
+            path == "/api/v1/browser/backends";
         const bool isPrivateLegacyApiRead =
             request.method == "GET" &&
             path.rfind("/api/", 0) == 0 &&
@@ -505,6 +507,18 @@ public:
             request.method == "GET" && isPublicOperationEventResource;
         const bool isPublicBackendCollection =
             path == "/api/v1/backends";
+        const std::string snapshotPrefix = "/api/v1/backends/";
+        const std::string snapshotSuffix = "/snapshot";
+        const bool isPublicBackendSnapshot =
+            path.size() > snapshotPrefix.size() + snapshotSuffix.size() &&
+            path.compare(0, snapshotPrefix.size(), snapshotPrefix) == 0 &&
+            path.compare(path.size() - snapshotSuffix.size(), snapshotSuffix.size(),
+                         snapshotSuffix) == 0 &&
+            path.find('/', snapshotPrefix.size()) == path.size() - snapshotSuffix.size();
+        const std::string publicSnapshotBackend = isPublicBackendSnapshot
+            ? path.substr(snapshotPrefix.size(),
+                path.size() - snapshotPrefix.size() - snapshotSuffix.size())
+            : std::string{};
         const std::string mediaImportCapabilityPrefix = "/api/v1/backends/";
         const std::string mediaImportCapabilitySuffix =
             "/capabilities/media-import";
@@ -719,7 +733,7 @@ public:
             isPost && isPublicMediaShrinkPublishCollection;
         const bool isPublicBackendRead =
             request.method == "GET" &&
-            (isPublicBackendCollection || isPublicMediaImportCapabilityResource ||
+            (isPublicBackendCollection || isPublicBackendSnapshot || isPublicMediaImportCapabilityResource ||
              isPublicMediaImportCollection || isPublicMediaImportSourcesResource ||
              isPublicMediaImportPreviewResource ||
              isPublicMediaCheckCapabilityResource ||
@@ -1354,7 +1368,8 @@ public:
             isPost &&
             (path == "/api/v1" ||
              path == "/api/v1/capabilities" ||
-             isPublicBackendCollection ||
+             isPublicBackendCollection || isPublicBackendSnapshot ||
+             isBrowserBackendSelector ||
              path == "/api/v1/devices" ||
              isPublicMediaImportCapabilityResource ||
              isPublicMediaImportSourcesResource ||
@@ -1925,6 +1940,29 @@ public:
                     discoveryScopes.end()),
                 discoveryScopes.end());
 
+            if (isPublicBackendSnapshot)
+            {
+                const bool valid = publicSnapshotBackend.size() <= 128U &&
+                    publicSnapshotBackend != "." && publicSnapshotBackend != ".." &&
+                    publicSnapshotBackend.find_first_not_of(
+                        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") == std::string::npos;
+                const bool visible = std::find(discoveryScopes.begin(), discoveryScopes.end(),
+                    publicSnapshotBackend) != discoveryScopes.end() ||
+                    std::find(discoveryScopes.begin(), discoveryScopes.end(), "*") != discoveryScopes.end();
+                if (!valid || !visible)
+                {
+                    AuthorizationDecision denial;
+                    denial.reasonCode = valid ? "backend_scope_denied" : "invalid_backend_scope";
+                    denial.backendId = publicSnapshotBackend;
+                    denial.action = "backends.discover";
+                    return rejectWithAudit(gate, denial, valid ? 403 : 400,
+                        "Backend snapshot scope is not available.", "");
+                }
+                gate.authorizationDecision.backendId = publicSnapshotBackend;
+                gate.authorizedBackendIds = {publicSnapshotBackend};
+                gate.allowed = true;
+                return gate;
+            }
             gate.authorizedBackendIds =
                 std::move(discoveryScopes);
             gate.allowed = true;
@@ -2793,7 +2831,9 @@ public:
             return gate;
         }
 
-        if (isPrivateLegacyApiRead &&
+        // The versioned first-party selector retains the legacy read policy.
+        if ((isPrivateLegacyApiRead ||
+             (isBrowserBackendSelector && request.method == "GET")) &&
             !gate.context.authenticated())
         {
             return rejectAuthentication(gate);

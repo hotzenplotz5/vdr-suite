@@ -134,16 +134,6 @@
       "note": "Normalized Teletext/HbbTV browser contracts remain a bounded Broadcast Companion plane, not an implicit public-v1 contract."
     },
     {
-      "domain": "vdr-capabilities-runtime",
-      "classification": "pre-v1-transition",
-      "publicV1Relation": "non-equivalent",
-      "exports": [
-        "fetchClientVdrOverview",
-        "fetchClientVdrStatus"
-      ],
-      "note": "Public /api/v1/capabilities describes the public API contract; it is not the VDR/backend capability report."
-    },
-    {
       "domain": "backends",
       "classification": "pre-v1-transition",
       "publicV1Relation": "partial-non-equivalent",
@@ -151,7 +141,7 @@
         "fetchClientBackends",
         "fetchClientBackendSnapshot"
       ],
-      "note": "Public /api/v1/backends provides minimal actor-filtered discovery (backendId/name/enabled/online). The bundled browser still consumes richer pre-v1 selection/snapshot semantics, so its wrappers are not migrated by route substitution."
+      "note": "Public /api/v1/backends remains minimal actor-filtered discovery. The browser uses the separate first-party-private /api/v1/browser/backends and scoped snapshot. Generic discovery remains non-equivalent."
     },
     {
       "domain": "epg-read",

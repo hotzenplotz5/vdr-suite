@@ -375,6 +375,14 @@ public:
     {
         ApiResponse response;
 
+        if (isBrowserBackendSelectorTarget(requestTarget))
+            return handleBrowserBackendSelector(requestTarget, actorRef,
+                requestRef, correlationRef, "GET");
+
+        if (isPublicBackendSnapshotTarget(requestTarget))
+            return handlePublicBackendSnapshot(requestTarget, actorRef,
+                authorizedBackendRefs, requestRef, correlationRef, "GET");
+
         if (MediaCheckApiRuntime::instance().tryHandleGet(
                 requestTarget, actorRef, authorizedBackendRef,
                 authorizedBackendRefs, response))
@@ -514,6 +522,8 @@ public:
         const std::string& backendId)
     {
         ApiResponse response;
+        if (isBrowserBackendSelectorTarget(target))
+            return handleBrowserBackendSelector(target, "", requestId, correlationId, "DELETE");
         if (PublicApiRuntime::instance().tryHandleDelete(
                 target, actorRef, requestId, correlationId,
                 ifMatch, idempotencyKey, backendId, response))
@@ -529,6 +539,14 @@ public:
         const std::string& correlationRef = "")
     {
         ApiResponse response;
+
+        if (isBrowserBackendSelectorTarget(requestTarget))
+            return handleBrowserBackendSelector(requestTarget, "",
+                requestRef, correlationRef, method);
+
+        if (isPublicBackendSnapshotTarget(requestTarget))
+            return handlePublicBackendSnapshot(requestTarget, "", {},
+                requestRef, correlationRef, method);
 
         if (PublicApiRuntime::instance().tryHandleUnsupportedMethod(
                 method,
@@ -560,6 +578,14 @@ public:
         const std::string& pairingToken = "")
     {
         ApiResponse response;
+
+        if (isBrowserBackendSelectorTarget(requestTarget))
+            return handleBrowserBackendSelector(requestTarget, "",
+                requestRef, correlationRef, "POST");
+
+        if (isPublicBackendSnapshotTarget(requestTarget))
+            return handlePublicBackendSnapshot(requestTarget, "", {},
+                requestRef, correlationRef, "POST");
 
         if (MediaCheckApiRuntime::instance().tryHandlePost(
                 requestTarget, body, actorRef, authorizedBackendRef,
@@ -734,6 +760,17 @@ public:
     }
 
 private:
+    static bool isBrowserBackendSelectorTarget(const std::string& requestTarget);
+    ApiResponse handleBrowserBackendSelector(
+        const std::string& requestTarget, const std::string& actorRef,
+        const std::string& requestId, const std::string& correlationId,
+        const std::string& method);
+    static bool isPublicBackendSnapshotTarget(const std::string& requestTarget);
+    ApiResponse handlePublicBackendSnapshot(
+        const std::string& requestTarget, const std::string& actorRef,
+        const std::vector<std::string>& authorizedBackendIds,
+        const std::string& requestId, const std::string& correlationId,
+        const std::string& method);
     ApiResponse handlePublicChannelMove(
         const std::string& requestTarget, const std::string& body,
         const std::string& actorRef, const std::string& authorizedBackendId,

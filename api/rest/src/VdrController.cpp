@@ -152,40 +152,26 @@ ApiResponse VdrController::getSnapshots()
 
 ApiResponse VdrController::getSnapshotSummary()
 {
+    const auto summary = snapshotReadService_.getSummary();
     ApiResponse response;
-
     response.statusCode = 200;
     response.contentType = "application/json";
-    response.body =
-        snapshotReadJsonSerializer_.serializeSnapshotSummary(
-            snapshotReadService_.hasSnapshot(),
-            snapshotReadService_.getChannels().size(),
-            snapshotReadService_.getEvents().size(),
-            snapshotReadService_.getTimers().size(),
-            snapshotReadService_.getRecordings().size(),
-            "default",
-            snapshotReadService_.getStatus().diskFreeMb);
-
+    response.body = snapshotReadJsonSerializer_.serializeSnapshotSummary(
+        summary.available, summary.channelCount, summary.eventCount,
+        summary.timerCount, summary.recordingCount, "default", summary.diskFreeMb);
     return response;
 }
 
 ApiResponse VdrController::getSnapshotSummaryForBackend(
     const std::string& backendId)
 {
+    const auto summary = snapshotReadService_.getSummaryForBackend(backendId);
     ApiResponse response;
-
     response.statusCode = 200;
     response.contentType = "application/json";
-    response.body =
-        snapshotReadJsonSerializer_.serializeSnapshotSummary(
-            snapshotReadService_.hasSnapshotForBackend(backendId),
-            snapshotReadService_.getChannelsForBackend(backendId).size(),
-            snapshotReadService_.getEventsForBackend(backendId).size(),
-            snapshotReadService_.getTimersForBackend(backendId).size(),
-            snapshotReadService_.getRecordingsForBackend(backendId).size(),
-            backendId,
-            snapshotReadService_.getStatusForBackend(backendId).diskFreeMb);
-
+    response.body = snapshotReadJsonSerializer_.serializeSnapshotSummary(
+        summary.available, summary.channelCount, summary.eventCount,
+        summary.timerCount, summary.recordingCount, backendId, summary.diskFreeMb);
     return response;
 }
 
