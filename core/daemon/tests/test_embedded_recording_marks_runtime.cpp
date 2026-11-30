@@ -105,12 +105,19 @@ int main()
     result = runtime.dispatch(r);
     assert(!result.verified && transport.calls == calls);
     resolver.revision = after;
+    assert(runtime.readOperation(key, r.operationId).verified && transport.calls == calls);
+    assert(!runtime.readOperation(std::string(32, 'f'), r.operationId).accepted);
+    assert(!runtime.readOperation(key, "missing").accepted);
     assert(runtime.dispatch(r).verified && transport.calls == calls);
     transport.mismatch = false; transport.loseReply = true;
     r = request("lost-reply");
     result = runtime.dispatch(r);
     assert(result.accepted && !result.verified);
     int effects = transport.effects;
+    calls = transport.calls;
+    assert(runtime.readOperation(key, r.operationId).accepted);
+    assert(!runtime.readOperation(key, r.operationId).verified);
+    assert(transport.calls == calls && transport.effects == effects);
     {
         // Recreate the owner over its durable journal, as after daemon restart.
         EmbeddedRecordingMarksRuntime restarted(db, "default", transport, resolver);
@@ -173,7 +180,10 @@ int main()
     assert(api.configure([&](const std::string&) { return std::vector<VdrRecording>{recording}; },
         [&](const std::string&) { return RecordingMarksBackendAccess{RecordingMarksBackendAvailability::Available, &resolver}; },
         [](const std::string&) { RecordingMarksBackendWriteAccess a; a.allowed = true; return a; },
-        [&](const RecordingMarksMutationRequest& req) { return runtime.dispatch(req); }));
+        [&](const RecordingMarksMutationRequest& req) { return runtime.dispatch(req); },
+        [&](const std::string&, const std::string& recordingKey, const std::string& operationId) {
+            return runtime.readOperation(recordingKey, operationId);
+        }));
     resolver.revision = before;
     const std::string body = "{\"backendId\":\"default\",\"recordingId\":\"7\",\"operationId\":\"api-one\","
         "\"operationRevision\":\"1\",\"expectedMarksRevision\":\"" + before + "\",\"kind\":\"add\",\"targetFrame\":250}";
@@ -181,6 +191,9 @@ int main()
     assert(api.tryHandlePost("/api/vdr/recordings/marks", body, response));
     assert(response.statusCode == 200 && response.body.find("\"verification\":\"verified\"") != std::string::npos);
     calls = transport.calls;
+    assert(api.tryHandleGet("/api/vdr/recordings/marks?backend=default&recordingId=7&operationId=api-one", response));
+    assert(response.statusCode == 200 && transport.calls == calls);
+    assert(response.body.find("\"operationId\":\"api-one\"") != std::string::npos);
     assert(api.tryHandlePost("/api/vdr/recordings/marks", body, response));
     assert(response.statusCode == 200 && transport.calls == calls);
     api.reset();

@@ -44,6 +44,8 @@ struct RecordingMarksMutationRequest
     std::vector<int> replacementFrames;
     std::string backendId;
     bool replayOnly = false;
+    // Internal journal readback only; never a native dispatch or new assignment.
+    bool readbackOnly = false;
 };
 
 struct RecordingMarksMutationDispatchResult
@@ -77,13 +79,18 @@ public:
         std::function<RecordingMarksMutationDispatchResult(
             const RecordingMarksMutationRequest& request)>;
 
+    using OperationLookup = std::function<RecordingMarksMutationDispatchResult(
+        const std::string& backendId, const std::string& recordingKey,
+        const std::string& operationId)>;
+
     static RecordingMarksApiRuntime& instance();
 
     bool configure(
         RecordingLookup recordingLookup,
         BackendResolver backendResolver,
         BackendWritePolicy backendWritePolicy = {},
-        MutationDispatcher mutationDispatcher = {});
+        MutationDispatcher mutationDispatcher = {},
+        OperationLookup operationLookup = {});
 
     void reset();
     bool configured() const;
@@ -106,4 +113,5 @@ private:
     BackendResolver backendResolver_;
     BackendWritePolicy backendWritePolicy_;
     MutationDispatcher mutationDispatcher_;
+    OperationLookup operationLookup_;
 };

@@ -121,6 +121,7 @@ struct Request
 {
     std::string backendId;
     std::string recordingId;
+    std::string operationId;
 };
 
 bool parseRequest(const std::string& target, Request& request)
@@ -145,12 +146,13 @@ bool parseRequest(const std::string& target, Request& request)
         const std::size_t equals = item.find('=');
         if (equals == std::string::npos || equals == 0U) return false;
         const std::string key = item.substr(0, equals);
-        if (key != "backend" && key != "recordingId") return false;
+        if (key != "backend" && key != "recordingId" && key != "operationId") return false;
         if (parameters.count(key) != 0U) return false;
 
         std::string decoded;
         const std::size_t maximum =
-            key == "backend" ? MaximumBackendIdBytes : MaximumRecordingIdBytes;
+            key == "backend" ? MaximumBackendIdBytes :
+            key == "operationId" ? MaximumOperationIdBytes : MaximumRecordingIdBytes;
         if (!urlDecode(item.substr(equals + 1U), decoded, maximum))
             return false;
         parameters.emplace(key, std::move(decoded));
@@ -166,6 +168,10 @@ bool parseRequest(const std::string& target, Request& request)
 
     request.backendId = backend->second;
     request.recordingId = recording->second;
+    if (const auto operation = parameters.find("operationId"); operation != parameters.end()) {
+        if (!validOperationToken(operation->second)) return false;
+        request.operationId = operation->second;
+    }
     return validBackendId(request.backendId) &&
         validRecordingId(request.recordingId);
 }
@@ -638,7 +644,8 @@ bool RecordingCutApiRuntime::configure(
     BackendResolver backendResolver,
     BackendWritePolicy backendWritePolicy,
     StartDispatcher startDispatcher,
-    OperationStateResolver operationStateResolver)
+    OperationStateResolver operationStateResolver,
+    OperationLookup operationLookup)
 {
     if (!recordingLookup || !backendResolver) return false;
 
@@ -648,6 +655,7 @@ bool RecordingCutApiRuntime::configure(
     backendWritePolicy_ = std::move(backendWritePolicy);
     startDispatcher_ = std::move(startDispatcher);
     operationStateResolver_ = std::move(operationStateResolver);
+    operationLookup_ = std::move(operationLookup);
     return true;
 }
 
@@ -659,6 +667,7 @@ void RecordingCutApiRuntime::reset()
     backendWritePolicy_ = {};
     startDispatcher_ = {};
     operationStateResolver_ = {};
+    operationLookup_ = {};
 }
 
 bool RecordingCutApiRuntime::configured() const
@@ -693,11 +702,13 @@ bool RecordingCutApiRuntime::tryHandleGet(
     RecordingLookup recordingLookup;
     BackendResolver backendResolver;
     OperationStateResolver operationStateResolver;
+    OperationLookup operationLookup;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         recordingLookup = recordingLookup_;
         backendResolver = backendResolver_;
         operationStateResolver = operationStateResolver_;
+        operationLookup = operationLookup_;
     }
 
     if (!recordingLookup || !backendResolver)
@@ -709,6 +720,27 @@ bool RecordingCutApiRuntime::tryHandleGet(
     std::string recordingKey;
     if (!resolveNativeIdentity(request, recordingLookup, recordingKey, response))
         return true;
+
+    if (!request.operationId.empty()) {
+        if (!operationLookup) {
+            response = errorResponse(503, "recording_cut_operation_readback_unavailable");
+            return true;
+        }
+        const auto result = operationLookup(request.backendId, recordingKey, request.operationId);
+        if (!result.accepted) {
+            response = errorResponse(dispatchFailureStatus(result.reasonCode), result.reasonCode);
+            return true;
+        }
+        if (!result.replayed || !validAcceptedDispatch(result)) {
+            response = errorResponse(502, "recording_cut_operation_readback_invalid");
+            return true;
+        }
+        StartBody identity;
+        identity.request = request;
+        identity.start.operationId = request.operationId;
+        response = serializeAssigned(identity, result);
+        return true;
+    }
 
     RecordingCutBackendAccess access;
     if (!resolveBackendAccess(request, backendResolver, access, response))

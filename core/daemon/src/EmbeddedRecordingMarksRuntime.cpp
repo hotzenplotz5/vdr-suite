@@ -53,6 +53,46 @@ bool EmbeddedRecordingMarksRuntime::ensureSchema()
     return repository_.ensureSchema();
 }
 
+RecordingMarksMutationDispatchResult EmbeddedRecordingMarksRuntime::readOperation(
+    const std::string& recordingKey, const std::string& operationId)
+{
+    RecordingMarksMutationRequest request;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        EmbeddedRecordingMarksRecord record;
+        if (!repository_.find(backendId_, operationId, record))
+            return failure("recording_marks_modify_journal_unavailable");
+        BackendAgentRecordingMarksModifyPayload payload;
+        std::string reason;
+        if (!record.found)
+            return failure("recording_marks_modify_assignment_not_found");
+        if (!backendAgentRecordingMarksModifyParsePayload(record.payload, payload, reason))
+            return failure("recording_marks_modify_journal_invalid");
+        if (payload.backendId != backendId_ || payload.recordingKey != recordingKey)
+            return failure("recording_marks_modify_assignment_not_found");
+        request.backendId = backendId_;
+        request.recordingKey = recordingKey;
+        request.operationId = operationId;
+        request.operationRevision = payload.operationRevision;
+        request.expectedMarksRevision = payload.expectedMarksRevision;
+        switch (payload.kind) {
+        case BackendAgentRecordingMarksModifyKind::add: request.kind = RecordingMarksMutationKind::Add; break;
+        case BackendAgentRecordingMarksModifyKind::deleteMark: request.kind = RecordingMarksMutationKind::Delete; break;
+        case BackendAgentRecordingMarksModifyKind::move: request.kind = RecordingMarksMutationKind::Move; break;
+        case BackendAgentRecordingMarksModifyKind::reset: request.kind = RecordingMarksMutationKind::Reset; break;
+        case BackendAgentRecordingMarksModifyKind::replace: request.kind = RecordingMarksMutationKind::Replace; break;
+        }
+        request.sourceFrame = payload.sourceFrame;
+        request.targetFrame = payload.targetFrame;
+        request.replacementFrames = payload.replacementFrames;
+        request.replayOnly = true;
+        request.readbackOnly = true;
+    }
+    // Existing operation identity is immutable. Dispatch's readback-only
+    // branch can reconcile native evidence but cannot execute a command.
+    return dispatch(request);
+}
+
 RecordingMarksMutationDispatchResult EmbeddedRecordingMarksRuntime::dispatch(
     const RecordingMarksMutationRequest& request)
 {
@@ -81,7 +121,7 @@ RecordingMarksMutationDispatchResult EmbeddedRecordingMarksRuntime::dispatch(
     }
     if (!replayed)
     {
-        if (request.replayOnly)
+        if (request.replayOnly || request.readbackOnly)
             return failure("recording_marks_modify_assignment_not_found");
         BackendAgentLocalProviderFacts facts;
         if (!transport_.discoverProvider(facts, reason) || !facts.available)
@@ -149,7 +189,7 @@ RecordingMarksMutationDispatchResult EmbeddedRecordingMarksRuntime::dispatch(
         record.state = state; record.evidence = evidence; record.canonicalRevision = canonical;
         return repository_.update(record);
     };
-    if (state == "starting" || state == "unknown")
+    if (!request.readbackOnly && (state == "starting" || state == "unknown"))
     {
         // Reuse the exact persisted command. The native replay ledger prevents
         // duplicate effects; the original provider epoch fences VDR restarts.

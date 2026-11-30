@@ -601,6 +601,54 @@ bool configureDaemonRecordingCutRuntime(
             }
 
             return std::string("none");
+        },
+        [runtimeContexts, commands](const std::string& backendId,
+            const std::string& recordingKey, const std::string& operationId) {
+            RecordingCutDispatchResult result;
+            const auto existing = commands->findAssignmentForOperation(
+                backendId, operationId, vdrsuite::agent::kBackendAgentRecordingCutCommandType);
+            if (!existing) {
+                for (const auto& context : *runtimeContexts) {
+                    if (context && context->backendId == backendId && context->embeddedCutRuntime)
+                        return context->embeddedCutRuntime->readOperation(recordingKey, operationId);
+                }
+                result.reasonCode = "recording_cut_assignment_not_found";
+                return result;
+            }
+            vdrsuite::agent::BackendAgentRecordingCutPayload payload;
+            std::string reason;
+            if (!backendAgentCommandValidAssignment(*existing) ||
+                !vdrsuite::agent::backendAgentRecordingCutParsePayload(existing->payload, payload, reason) ||
+                payload.backendId != backendId || payload.recordingKey != recordingKey ||
+                payload.backendGeneration != existing->backendGeneration) {
+                result.reasonCode = "recording_cut_assignment_not_found";
+                return result;
+            }
+            const auto verification = commands->recordingCutVerificationForOperation(backendId, operationId);
+            if (verification.present) {
+                if (verification.commandId != existing->commandId ||
+                    verification.requestFingerprint != existing->requestFingerprint ||
+                    verification.recordingKey != recordingKey ||
+                    verification.expectedMarksRevision != payload.expectedMarksRevision ||
+                    !vdrsuite::agent::backendAgentRecordingCutRevisionTokenValid(verification.editedRecordingKey)) {
+                    result.reasonCode = "recording_cut_verification_conflict";
+                    return result;
+                }
+                result.verified = true;
+                result.editedRecordingKey = verification.editedRecordingKey;
+            } else {
+                const auto receipt = commands->resultForCommand(existing->commandId);
+                if (receipt && receipt->requestFingerprint == existing->requestFingerprint &&
+                    receipt->resultCategory == "rejected" &&
+                    receipt->dispatchState == "rejected_without_effect") {
+                    result.reasonCode = "recording_cut_rejected";
+                    return result;
+                }
+            }
+            result.accepted = result.replayed = true;
+            result.commandId = existing->commandId;
+            result.requestFingerprint = existing->requestFingerprint;
+            return result;
         });
 
     if (!configured) return false;

@@ -250,6 +250,11 @@ int main()
     assert(!result.verified);
     assert(transport.calls == 1);
     assert(transport.effects == 1);
+    assert(runtime.readOperation(sourceKey, cut.operationId).accepted);
+    assert(!runtime.readOperation(sourceKey, cut.operationId).verified);
+    assert(!runtime.readOperation(std::string(32, 'f'), cut.operationId).accepted);
+    assert(!runtime.readOperation(sourceKey, "missing").accepted);
+    assert(transport.calls == 1);
 
     result = runtime.dispatch(cut);
 
@@ -289,6 +294,7 @@ int main()
     // native readback without rewriting the same persisted terminal state.
     const int verifiedChanges = sqlite3_total_changes(database.handle());
     assert(runtime.operationState(sourceKey) == "verified");
+    assert(runtime.readOperation(sourceKey, cut.operationId).verified);
     assert(runtime.dispatch(cut).verified);
     assert(runtime.deleteBlockReason(sourceKey).empty());
     assert(sqlite3_total_changes(database.handle()) == verifiedChanges);
@@ -382,6 +388,11 @@ int main()
 
     const int effectsAfterLostReply =
         transport.effects;
+    const int callsAfterLostReply = transport.calls;
+    assert(runtime.readOperation(sourceKey, lost.operationId).accepted);
+    assert(!runtime.readOperation(sourceKey, lost.operationId).verified);
+    assert(transport.calls == callsAfterLostReply);
+    assert(transport.effects == effectsAfterLostReply);
 
     transport.loseReply = false;
     resolver.complete = true;

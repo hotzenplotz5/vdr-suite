@@ -415,6 +415,54 @@ bool configureDaemonRecordingMarksRuntime(
                     assigned.assignment.requestFingerprint;
             }
             return dispatch;
+        },
+        [runtimeContexts, commands](const std::string& backendId,
+            const std::string& recordingKey, const std::string& operationId) {
+            RecordingMarksMutationDispatchResult result;
+            const auto existing = commands->findAssignmentForOperation(
+                backendId, operationId, vdrsuite::agent::kBackendAgentRecordingMarksModifyCommandType);
+            if (!existing) {
+                for (const auto& context : *runtimeContexts) {
+                    if (context && context->backendId == backendId && context->embeddedMarksRuntime)
+                        return context->embeddedMarksRuntime->readOperation(recordingKey, operationId);
+                }
+                result.reasonCode = "recording_marks_modify_assignment_not_found";
+                return result;
+            }
+            vdrsuite::agent::BackendAgentRecordingMarksModifyPayload payload;
+            std::string reason;
+            if (!backendAgentCommandValidAssignment(*existing) ||
+                !vdrsuite::agent::backendAgentRecordingMarksModifyParsePayload(existing->payload, payload, reason) ||
+                payload.backendId != backendId || payload.recordingKey != recordingKey ||
+                payload.backendGeneration != existing->backendGeneration) {
+                result.reasonCode = "recording_marks_modify_assignment_not_found";
+                return result;
+            }
+            const auto verification = commands->recordingMarksModifyVerificationForOperation(backendId, operationId);
+            if (verification.present) {
+                if (verification.commandId != existing->commandId ||
+                    verification.requestFingerprint != existing->requestFingerprint ||
+                    verification.recordingKey != recordingKey ||
+                    verification.expectedMarksRevision != payload.expectedMarksRevision ||
+                    !vdrsuite::agent::backendAgentRecordingMarksModifyRevisionTokenValid(verification.canonicalMarksRevision)) {
+                    result.reasonCode = "recording_marks_modify_verification_conflict";
+                    return result;
+                }
+                result.verified = true;
+                result.canonicalMarksRevision = verification.canonicalMarksRevision;
+            } else {
+                const auto receipt = commands->resultForCommand(existing->commandId);
+                if (receipt && receipt->requestFingerprint == existing->requestFingerprint &&
+                    receipt->resultCategory == "rejected" &&
+                    receipt->dispatchState == "rejected_without_effect") {
+                    result.reasonCode = "recording_marks_modify_rejected";
+                    return result;
+                }
+            }
+            result.accepted = result.replayed = true;
+            result.commandId = existing->commandId;
+            result.requestFingerprint = existing->requestFingerprint;
+            return result;
         });
 
     if (!configured) return false;

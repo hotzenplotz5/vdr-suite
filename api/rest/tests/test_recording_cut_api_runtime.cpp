@@ -130,6 +130,19 @@ int main()
             assert(backendId == "default");
             assert(VdrRecordingNativeIdentity::isValidKey(recordingKey));
             return std::string("accepted");
+        },
+        [](const std::string& backendId, const std::string& recordingKey, const std::string& operationId) {
+            assert(backendId == "default");
+            assert(VdrRecordingNativeIdentity::isValidKey(recordingKey));
+            RecordingCutDispatchResult result;
+            if (operationId != "known-cut") {
+                result.reasonCode = "recording_cut_assignment_not_found";
+                return result;
+            }
+            result.accepted = result.replayed = true;
+            result.commandId = "cmd_cut_1";
+            result.requestFingerprint = "fp1:cut";
+            return result;
         });
     assert(configured);
     assert(runtime.configured());
@@ -152,6 +165,17 @@ int main()
         std::string::npos);
     assert(response.body.find("\"operationVerified\":false") !=
         std::string::npos);
+
+    assert(runtime.tryHandleGet(
+        "/api/vdr/recordings/cut?backend=default&recordingId=recording-1&operationId=known-cut",
+        response));
+    assert(response.statusCode == 202);
+    assert(response.body.find("\"operationId\":\"known-cut\"") != std::string::npos);
+    assert(dispatched.empty());
+    assert(runtime.tryHandleGet(
+        "/api/vdr/recordings/cut?backend=default&recordingId=recording-1&operationId=known-cut&operationId=other",
+        response));
+    assert(response.statusCode == 400 && dispatched.empty());
 
     resolver.state = readyState();
     resolver.state.ready = false;

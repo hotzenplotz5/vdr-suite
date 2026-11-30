@@ -284,6 +284,36 @@ std::string EmbeddedRecordingCutRuntime::deleteBlockReason(
     return std::string();
 }
 
+RecordingCutDispatchResult EmbeddedRecordingCutRuntime::readOperation(
+    const std::string& recordingKey, const std::string& operationId)
+{
+    RecordingCutStartRequest request;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        EmbeddedRecordingCutRecord record;
+        if (!repository_.find(backendId_, operationId, record))
+            return failure("recording_cut_journal_unavailable");
+        BackendAgentRecordingCutPayload payload;
+        std::string reason;
+        if (!record.found)
+            return failure("recording_cut_assignment_not_found");
+        if (!backendAgentRecordingCutParsePayload(record.payload, payload, reason))
+            return failure("recording_cut_journal_invalid");
+        if (payload.backendId != backendId_ || payload.recordingKey != recordingKey)
+            return failure("recording_cut_assignment_not_found");
+        request.backendId = backendId_;
+        request.recordingKey = recordingKey;
+        request.operationId = operationId;
+        request.operationRevision = payload.operationRevision;
+        request.expectedMarksRevision = payload.expectedMarksRevision;
+        request.replayOnly = true;
+        request.readbackOnly = true;
+    }
+    // Existing operation identity is immutable. Dispatch's readback-only
+    // branch can reconcile native evidence but cannot execute a command.
+    return dispatch(request);
+}
+
 RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
     const RecordingCutStartRequest& request)
 {
@@ -345,7 +375,7 @@ RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
     }
     else
     {
-        if (request.replayOnly)
+        if (request.replayOnly || request.readbackOnly)
             return failure(
                 "recording_cut_assignment_not_found");
 
@@ -492,8 +522,8 @@ RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
         return repository_.update(record);
     };
 
-    if (state == "starting" ||
-        state == "unknown")
+    if (!request.readbackOnly && (state == "starting" ||
+        state == "unknown"))
     {
         BackendAgentRecordingCutTransportRequest wire;
         wire.command = command;
@@ -613,6 +643,7 @@ RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
     }
 
     if (state != "accepted" &&
+        !(request.readbackOnly && state == "starting") &&
         state != "unknown" &&
         state != "uncertain" &&
         state != "verified")

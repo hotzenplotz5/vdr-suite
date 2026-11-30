@@ -16,6 +16,8 @@ public:
         vdrsuite::agent::IBackendAgentRecordingMarksModifyTransport& transport,
         IVdrRecordingNativeMarksResolver& resolver);
     bool ensureSchema();
+    RecordingMarksMutationDispatchResult readOperation(const std::string& recordingKey,
+        const std::string& operationId);
     RecordingMarksMutationDispatchResult dispatch(const RecordingMarksMutationRequest& request);
 
 private:

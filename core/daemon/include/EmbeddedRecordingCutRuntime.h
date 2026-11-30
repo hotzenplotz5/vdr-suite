@@ -26,6 +26,8 @@ public:
         IVdrRecordingNativeCutStateResolver& resolver);
 
     bool ensureSchema();
+    RecordingCutDispatchResult readOperation(const std::string& recordingKey,
+        const std::string& operationId);
 
     EmbeddedRecordingCutReconciliationResult reconcileAccepted(std::int64_t now);
 

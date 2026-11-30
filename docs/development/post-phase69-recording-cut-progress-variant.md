@@ -241,3 +241,15 @@ failed/canceled start after grace, restart recovery, no repeated native dispatch
 and additive SNAP compatibility. Browser polling and exact operation recovery
 remain open until the consumer is migrated and tested. Native CI and real VDR
 acceptance remain pending; no field performance measurement is claimed.
+
+
+### Exact operation readback
+
+The existing cut and marks GET routes accept an optional bounded `operationId`
+query parameter. They resolve the authorized public Recording identity first,
+then look up the exact backend/Recording/operation journal entry. The readback
+branch may reconcile native evidence, but cannot create an assignment or enter
+the native mutation transport, including when a previous result was lost.
+An uncertain outcome remains unconfirmed; a different Recording's operation
+cannot verify it. Existing POST contracts are unchanged for legacy callers.
+The browser consumer is migrated separately; no polling reduction is claimed yet.

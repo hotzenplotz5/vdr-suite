@@ -31,6 +31,8 @@ struct RecordingCutStartRequest
     std::string expectedMarksRevision;
     std::string backendId;
     bool replayOnly = false;
+    // Internal journal readback only; never a native dispatch or new assignment.
+    bool readbackOnly = false;
 };
 
 struct RecordingCutDispatchResult
@@ -67,6 +69,10 @@ public:
             const std::string& backendId,
             const std::string& recordingKey)>;
 
+    using OperationLookup = std::function<RecordingCutDispatchResult(
+        const std::string& backendId, const std::string& recordingKey,
+        const std::string& operationId)>;
+
     static RecordingCutApiRuntime& instance();
 
     bool configure(
@@ -74,7 +80,8 @@ public:
         BackendResolver backendResolver,
         BackendWritePolicy backendWritePolicy = {},
         StartDispatcher startDispatcher = {},
-        OperationStateResolver operationStateResolver = {});
+        OperationStateResolver operationStateResolver = {},
+        OperationLookup operationLookup = {});
 
     void reset();
     bool configured() const;
@@ -98,4 +105,5 @@ private:
     BackendWritePolicy backendWritePolicy_;
     StartDispatcher startDispatcher_;
     OperationStateResolver operationStateResolver_;
+    OperationLookup operationLookup_;
 };
