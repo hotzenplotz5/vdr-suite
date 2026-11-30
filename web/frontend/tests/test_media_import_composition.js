@@ -1080,6 +1080,13 @@ function renderHevcHomeActivity() {}
     return request.path.includes('/' + SOURCE_B + '/preview');
   }).length;
   assert(previewReadsBeforePriority > 0, 'second source is inspected in the background');
+  const backgroundStream = sourceStreams[sourceStreams.length - 1];
+  backgroundStream.listeners.update({data: JSON.stringify({
+    backendId: 'other-backend', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    previewReadsBeforePriority, 'foreign events never wake a pending background source');
   const priorityRow = findClass(mount, 'media-import-selection').children.find(
     function (row) { return row.dataset.sourceId === SOURCE_B; });
   assert(priorityRow, 'uninspected source remains available during background work');
@@ -1089,6 +1096,13 @@ function renderHevcHomeActivity() {}
     return request.path.includes('/' + SOURCE_B + '/preview');
   }).length > previewReadsBeforePriority,
   'clicking an episode immediately requests its manual priority preview');
+  const afterPriorityReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
+  backgroundStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    afterPriorityReads, 'manual selection cancels the superseded background wait');
   assert.strictEqual(submits, postsBeforePriority,
     'manual preview priority never dispatches an import or mutation');
   batchSources = null;

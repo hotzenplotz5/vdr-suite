@@ -34,8 +34,7 @@
   const automaticDuplicates = Object.create(null);
   const POLL_MS = 4000; // Technical read-only previews, never Operation status.
   const MAX_IMPORT_FILMS = 100;
-  const BACKGROUND_PREVIEW_POLL_MS = 4000;
-  const BACKGROUND_PREVIEW_MAX_READS = 15;
+  const BACKGROUND_PREVIEW_WAIT_MS = 56000;
   // Sort human-readable labels naturally (S01E02 before S01E10);
   // opaque source IDs remain the authoritative selection identities.
   const sourceCollator = new Intl.Collator('de', {numeric: true, sensitivity: 'base'});
@@ -195,6 +194,8 @@
     const wake = view.previewWake;
     if (wake) wake();
     if (view.batchPreviewWait) view.batchPreviewWait.finish(true);
+    if (view.backgroundPreviewWait) view.backgroundPreviewWait.finish(true);
+    resumeBackgroundChecks(view);
   }
 
   function closeSourceEvents(view) {
@@ -513,6 +514,7 @@
       closeOperationEvents(current);
       clearSelectedPreviewWait(current);
       cancelPreviewWait(current, 'batchPreviewWait');
+      suspendBackgroundPreview(current);
       if (current.backgroundTimer !== null) global.clearTimeout(current.backgroundTimer);
       current.backgroundTimer = null;
       ++current.backgroundGeneration;
@@ -720,6 +722,7 @@
 
   function updateInlineDeleteAvailability(view) {
     if (!view || !view.selectionRows) return;
+    resumeBackgroundChecks(view);
     Array.from(view.selectionRows.children).forEach(function (row) {
       const rowId = row.dataset.sourceId;
       const rowDelete = Array.from(row.children).find(function (child) {
@@ -1197,6 +1200,7 @@
     const completed = batch.completed;
     delete activeBatches[view.backendId];
     view.batch = null;
+    resumeBackgroundChecks(view);
     view.batchStopButton.hidden = true;
     if (batch.kind === 'delete') renderDeleteBatch(view, batch);
     else if (view.batchReview) renderBatchReview(view);
@@ -1633,6 +1637,7 @@
     const generation = view.reviewGeneration;
     const sourceGeneration = view.sourcesGeneration;
     view.inspectingBatch = true;
+    suspendBackgroundPreview(view);
     view.batchButton.disabled = true;
     view.selectedBatchButton.disabled = true;
     view.batchConfirmButton.hidden = true;
@@ -1697,6 +1702,7 @@
       view.batchButton.disabled = importableSourceIds(view).length < 2;
       updateSelectionCount(view);
       if (view.duplicateReviewPending) nextConfirmedDuplicate(view);
+      resumeBackgroundChecks(view);
     });
   }
 
@@ -3607,27 +3613,49 @@
     });
   }
 
+  function backgroundBlocked(view) {
+    return Boolean(view.batch || view.submitting || view.inspectingBatch ||
+      (view.attempt && !terminalState(view.attempt.state)) ||
+      view.selectedPreviewPending ||
+      (view.select.value && !view.previewResult && !view.previewFailed));
+  }
+
+  function suspendBackgroundPreview(view) {
+    if (view.backgroundReadOwner) view.backgroundReadOwner.cancelled = true;
+    cancelPreviewWait(view, 'backgroundPreviewWait');
+    view.backgroundResumeNeeded = true;
+  }
+
+  function resumeBackgroundChecks(view) {
+    if (isCurrent(view) && view.backgroundResumeNeeded && !backgroundBlocked(view))
+      scheduleBackgroundCheck(view, 100);
+  }
+
   function scheduleBackgroundCheck(view, delay) {
     if (!isCurrent(view) || view.backgroundTimer !== null ||
         view.backgroundBusy) return;
+    if (backgroundBlocked(view)) {
+      // Resume from the existing preview/operation/selection transitions,
+      // not a one-second timer repeatedly testing the same local state.
+      view.backgroundResumeNeeded = true;
+      return;
+    }
+    view.backgroundResumeNeeded = false;
     const generation = view.backgroundGeneration;
-    view.backgroundTimer = global.setTimeout(function () {
+    const timer = global.setTimeout(function () {
+      if (!isCurrent(view) || generation !== view.backgroundGeneration ||
+          view.backgroundTimer !== timer) return;
       view.backgroundTimer = null;
-      if (!isCurrent(view) || generation !== view.backgroundGeneration) return;
       runBackgroundCheck(view, generation);
     }, delay);
+    view.backgroundTimer = timer;
   }
 
   function runBackgroundCheck(view, generation) {
     if (!isCurrent(view) || generation !== view.backgroundGeneration ||
         view.backgroundBusy) return;
-    if (view.batch || view.submitting || view.inspectingBatch ||
-        (view.attempt && !terminalState(view.attempt.state)) ||
-        view.selectedPreviewPending ||
-        (view.select.value && !view.previewResult && !view.previewFailed)) {
-      // A selected source owns the single Core preview slot until its
-      // interactive read completes. Do not starve manual selection.
-      scheduleBackgroundCheck(view, 1000);
+    if (backgroundBlocked(view)) {
+      view.backgroundResumeNeeded = true;
       return;
     }
     const next = view.allOrdinary.find(function (item) {
@@ -3636,53 +3664,70 @@
           view.backgroundStates.get(item.sourceId));
     });
     if (!next) {
+      view.backgroundResumeNeeded = false;
       updateBackgroundDisplay(view);
       return;
     }
     const id = next.sourceId;
     const selectedGeneration = view.previewGeneration;
-    const reads = (view.backgroundReads.get(id) || 0) + 1;
-    view.backgroundReads.set(id, reads);
+    const readOwner = {cancelled: false};
+    const valid = function () {
+      return isCurrent(view) && generation === view.backgroundGeneration &&
+        selectedGeneration === view.previewGeneration &&
+        view.backgroundReadOwner === readOwner && !readOwner.cancelled &&
+        !backgroundBlocked(view);
+    };
+    view.backgroundReadOwner = readOwner;
     view.backgroundStates.set(id, 'running');
     view.backgroundBusy = true;
     updateBackgroundDisplay(view);
-    Promise.resolve(publicClient().getMediaImportSourcePreview({
-      backendId: view.backendId, sourceId: id,
-      credentials: 'same-origin', cache: 'no-store'
-    })).then(function (data) {
-      if (!isCurrent(view) || generation !== view.backgroundGeneration ||
-          selectedGeneration !== view.previewGeneration) return;
-      if (!data || data.backendId !== view.backendId || data.sourceId !== id)
-        throw new Error('Veraltete Hintergrundvorschau');
-      if (data.state === 'pending') {
-        if (reads >= BACKGROUND_PREVIEW_MAX_READS)
-          view.backgroundStates.set(id, 'unavailable');
-        // Otherwise this single source keeps its place until the Agent
-        // replies. Starting another preview would replace its Core slot.
-        return;
-      }
-      if (!validMediaImportPreview(data, view.backendId, id))
-        throw new Error('Ungültige Hintergrundvorschau');
-      if (data.status === 'ready' || data.status === 'insufficient') {
-        view.previewCache.set(id, data);
-        view.backgroundStates.delete(id);
-      } else {
-        // Duplicate discovery is a read-only label, NOT an automatic
-        // source rename or Core mutation. The user can inspect it first.
-        view.backgroundStates.set(id,
-          data.status === 'duplicate' ? 'duplicate' : 'unavailable');
-      }
-    }).catch(function () {
-      if (isCurrent(view) && generation === view.backgroundGeneration &&
-          selectedGeneration === view.previewGeneration)
-        view.backgroundStates.set(id, 'unavailable');
+    const deadline = Date.now() + BACKGROUND_PREVIEW_WAIT_MS;
+    function read() {
+      if (!valid()) return Promise.resolve();
+      const revision = view.previewEventRevision;
+      return Promise.resolve(publicClient().getMediaImportSourcePreview({
+        backendId: view.backendId, sourceId: id,
+        credentials: 'same-origin', cache: 'no-store'
+      })).then(function (data) {
+        if (!valid()) return;
+        if (!data || data.backendId !== view.backendId || data.sourceId !== id)
+          throw new Error('Veraltete Hintergrundvorschau');
+        if (data.state === 'pending') {
+          // Keep this source until completion. An unrelated wait deadline
+          // only marks it unavailable; it never sends another HTTP request.
+          return waitForPreviewChange(view, 'backgroundPreviewWait', revision, deadline, valid)
+            .then(function (changed) {
+              if (!valid()) return;
+              if (changed) return read();
+              view.backgroundStates.set(id, 'unavailable');
+            });
+        }
+        if (!validMediaImportPreview(data, view.backendId, id))
+          throw new Error('Ungültige Hintergrundvorschau');
+        if (data.status === 'ready' || data.status === 'insufficient') {
+          view.previewCache.set(id, data);
+          view.backgroundStates.delete(id);
+        } else {
+          // Duplicate discovery is a read-only label, NOT an automatic
+          // source rename or Core mutation. The user can inspect it first.
+          view.backgroundStates.set(id,
+            data.status === 'duplicate' ? 'duplicate' : 'unavailable');
+        }
+      });
+    }
+    read().catch(function () {
+      if (valid()) view.backgroundStates.set(id, 'unavailable');
     }).finally(function () {
-      if (!isCurrent(view) || generation !== view.backgroundGeneration) return;
+      if (!isCurrent(view) || generation !== view.backgroundGeneration ||
+          view.backgroundReadOwner !== readOwner) return;
+      view.backgroundReadOwner = null;
       view.backgroundBusy = false;
+      if (view.backgroundStates.get(id) === 'running')
+        view.backgroundStates.delete(id);
       updateBackgroundDisplay(view);
-      scheduleBackgroundCheck(view,
-        view.backgroundStates.get(id) === 'running'
-          ? BACKGROUND_PREVIEW_POLL_MS : 300);
+      // One idle turn to inspect the NEXT unchecked source, never repeat
+      // the pending source on a timer.
+      scheduleBackgroundCheck(view, 300);
     });
   }
 
@@ -3691,9 +3736,10 @@
     if (view.backgroundTimer !== null) global.clearTimeout(view.backgroundTimer);
     view.backgroundTimer = null;
     ++view.backgroundGeneration;
+    suspendBackgroundPreview(view);
+    view.backgroundReadOwner = null;
     view.backgroundBusy = false;
     view.backgroundStates.clear();
-    view.backgroundReads.clear();
     updateBackgroundDisplay(view);
     // The existing inventory is already visible and navigable before a
     // single read-only technical check begins.
@@ -4295,6 +4341,7 @@
   // This is read-only; it never creates an import operation or writes a marker.
   function refreshSelectedPreview(view, force) {
     if (!isCurrent(view)) return;
+    suspendBackgroundPreview(view);
     if (view.inspectingBatch) {
       // A new manual selection supersedes only the unconfirmed batch review.
       // No submitted operation or durable import attempt is cancelled.
@@ -5688,7 +5735,8 @@
       previewCache: checkedPreviewsByBackend[backendId] ||
         (checkedPreviewsByBackend[backendId] = new Map()),
       backgroundTimer: null, backgroundGeneration: 0, backgroundBusy: false,
-      backgroundStates: new Map(), backgroundReads: new Map(),
+      backgroundStates: new Map(), backgroundPreviewWait: null,
+      backgroundReadOwner: null, backgroundResumeNeeded: false,
       metadataReview: Object.create(null),
       onlineSeq: 0, onlineItems: [], onlineSelected: null,
       onlineSeries: null, onlineSeason: null, onlineMode: 'search',
