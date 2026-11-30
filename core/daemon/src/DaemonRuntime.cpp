@@ -96,7 +96,8 @@ int DaemonRuntime::run()
         !backendAgentCommandRepository_ ||
         !configureDaemonRecordingEditingRuntime(*vdrRecordingCacheRepository_, backendRuntimeContexts_,
             *backendRegistryService_, *backendAccessPolicy_, *backendAgentRepository_,
-            *backendAgentCommandRepository_)) {
+            *backendAgentCommandRepository_,
+            [this] { recordingCompletionWakeup_.notify(); })) {
         std::cerr << "Recording editing runtime unavailable" << std::endl; return 1;
     }
     // Recover finished, already durably recorded HEVC stages without a

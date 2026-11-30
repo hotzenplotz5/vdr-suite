@@ -13,7 +13,9 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <map>
 #include <mutex>
+#include <utility>
 #include <string>
 #include <thread>
 
@@ -26,6 +28,9 @@ std::thread recordingCutReconciliationThread;
 const std::vector<std::unique_ptr<BackendRuntimeContext>>*
     recordingCutReconciliationRuntimeContexts = nullptr;
 BackendAgentCommandRepository* recordingCutReconciliationCommands = nullptr;
+std::set<std::string> recordingCutReconciliationRequests;
+std::set<std::string> recordingCutChangedBackends;
+std::function<void()> recordingCutChangedWakeup;
 
 std::int64_t nowSeconds()
 {
@@ -90,10 +95,11 @@ SuiteBridgeRecordingCutStateResolver* recordingCutStateResolverForBackend(
     return nullptr;
 }
 
-void reconcileRecordingCutsOnce(
+std::set<std::string> reconcileRecordingCutsOnce(
     const std::vector<std::unique_ptr<BackendRuntimeContext>>& runtimeContexts,
     BackendAgentCommandRepository& commands)
 {
+    std::set<std::string> changed;
     const auto candidates = commands.recordingCutReconciliationCandidates();
     for (const auto& candidate : candidates)
     {
@@ -115,7 +121,7 @@ void reconcileRecordingCutsOnce(
 
         BackendAgentRecordingCutVerification verification;
         std::string reasonCode;
-        commands.verifyRecordingCutResult(
+        if (commands.verifyRecordingCutResult(
             candidate.assignment.commandId,
             candidate.assignment.requestFingerprint,
             candidate.recordingKey,
@@ -123,8 +129,10 @@ void reconcileRecordingCutsOnce(
             candidate.editedRecordingKey,
             nowSeconds(),
             verification,
-            reasonCode);
+            reasonCode))
+            changed.insert(candidate.assignment.backendId);
     }
+    return changed;
 }
 
 void stopRecordingCutReconciliation()
@@ -140,11 +148,15 @@ void stopRecordingCutReconciliation()
     std::lock_guard<std::mutex> lock(recordingCutReconciliationMutex);
     recordingCutReconciliationRuntimeContexts = nullptr;
     recordingCutReconciliationCommands = nullptr;
+    recordingCutReconciliationRequests.clear();
+    recordingCutChangedBackends.clear();
+    recordingCutChangedWakeup = {};
 }
 
 void startRecordingCutReconciliation(
     const std::vector<std::unique_ptr<BackendRuntimeContext>>& runtimeContexts,
-    BackendAgentCommandRepository& commands)
+    BackendAgentCommandRepository& commands,
+    std::function<void()> onChanged)
 {
     stopRecordingCutReconciliation();
     {
@@ -152,9 +164,15 @@ void startRecordingCutReconciliation(
         recordingCutReconciliationStopRequested = false;
         recordingCutReconciliationRuntimeContexts = &runtimeContexts;
         recordingCutReconciliationCommands = &commands;
+        recordingCutChangedWakeup = std::move(onChanged);
+        for (const auto& context : runtimeContexts)
+            if (context && context->embeddedCutRuntime)
+                recordingCutReconciliationRequests.insert(context->backendId);
     }
 
     recordingCutReconciliationThread = std::thread([]() {
+        std::map<std::string, std::int64_t> deadlines;
+        auto nextLegacyCheck = std::chrono::steady_clock::now();
         std::unique_lock<std::mutex> lock(recordingCutReconciliationMutex);
         while (!recordingCutReconciliationStopRequested)
         {
@@ -162,18 +180,74 @@ void startRecordingCutReconciliation(
                 recordingCutReconciliationRuntimeContexts;
             BackendAgentCommandRepository* const commands =
                 recordingCutReconciliationCommands;
-            lock.unlock();
-            if (runtimeContexts != nullptr && commands != nullptr)
-                reconcileRecordingCutsOnce(*runtimeContexts, *commands);
-            lock.lock();
+            auto requested = std::move(recordingCutReconciliationRequests);
+            recordingCutReconciliationRequests.clear();
+            const auto now = nowSeconds();
+            for (const auto& deadline : deadlines)
+                if (deadline.second <= now) requested.insert(deadline.first);
+            for (const auto& backendId : requested) deadlines.erase(backendId);
+            const auto wakeup = recordingCutChangedWakeup;
+            const bool legacyDue =
+                std::chrono::steady_clock::now() >= nextLegacyCheck;
 
-            recordingCutReconciliationCv.wait_for(
-                lock,
-                std::chrono::seconds(1),
-                []() { return recordingCutReconciliationStopRequested; });
+            lock.unlock();
+            std::set<std::string> changed;
+            if (legacyDue)
+            {
+                if (runtimeContexts && commands)
+                    changed = reconcileRecordingCutsOnce(*runtimeContexts, *commands);
+                // Do not accelerate the existing legacy cadence on native hints.
+                nextLegacyCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+            }
+            if (runtimeContexts && !requested.empty())
+            {
+                for (const auto& context : *runtimeContexts)
+                {
+                    if (!context || !context->embeddedCutRuntime ||
+                        requested.count(context->backendId) == 0) continue;
+                    const auto result = context->embeddedCutRuntime->reconcileAccepted(nowSeconds());
+                    if (result.changed) changed.insert(context->backendId);
+                    if (result.nextCheckAt > 0) deadlines[context->backendId] = result.nextCheckAt;
+                }
+            }
+            lock.lock();
+            const bool notify = !changed.empty() && recordingCutChangedBackends.empty();
+            recordingCutChangedBackends.insert(changed.begin(), changed.end());
+            if (notify && wakeup)
+            {
+                lock.unlock();
+                wakeup();
+                lock.lock();
+            }
+
+            recordingCutReconciliationCv.wait_until(
+                lock, nextLegacyCheck, []() {
+                    return recordingCutReconciliationStopRequested ||
+                        !recordingCutReconciliationRequests.empty();
+                });
         }
     });
 }
+}
+
+void requestDaemonRecordingCutReconciliation(const std::string& backendId)
+{
+    if (backendId.empty()) return;
+    {
+        std::lock_guard<std::mutex> lock(recordingCutReconciliationMutex);
+        if (recordingCutReconciliationStopRequested ||
+            !recordingCutReconciliationRuntimeContexts) return;
+        recordingCutReconciliationRequests.insert(backendId);
+    }
+    recordingCutReconciliationCv.notify_one();
+}
+
+std::set<std::string> takeDaemonRecordingCutChanges()
+{
+    std::lock_guard<std::mutex> lock(recordingCutReconciliationMutex);
+    auto changed = std::move(recordingCutChangedBackends);
+    recordingCutChangedBackends.clear();
+    return changed;
 }
 
 std::string daemonRecordingCutDeleteBlockReason(
@@ -279,7 +353,8 @@ bool configureDaemonRecordingCutRuntime(
     BackendRegistryService& backendRegistryService,
     BackendAccessPolicy& backendAccessPolicy,
     BackendAgentRepository& backendAgentRepository,
-    BackendAgentCommandRepository& backendAgentCommandRepository)
+    BackendAgentCommandRepository& backendAgentCommandRepository,
+    std::function<void()> onChanged)
 {
     VdrRecordingCacheRepository* const recordingCache =
         &recordingCacheRepository;
@@ -440,7 +515,10 @@ bool configureDaemonRecordingCutRuntime(
                         return dispatch;
                     }
 
-                    return context->embeddedCutRuntime->dispatch(request);
+                    const auto result = context->embeddedCutRuntime->dispatch(request);
+                    if (result.accepted)
+                        requestDaemonRecordingCutReconciliation(request.backendId);
+                    return result;
                 }
             }
 
@@ -528,7 +606,8 @@ bool configureDaemonRecordingCutRuntime(
     if (!configured) return false;
     startRecordingCutReconciliation(
         backendRuntimeContexts,
-        backendAgentCommandRepository);
+        backendAgentCommandRepository,
+        std::move(onChanged));
     return true;
 }
 

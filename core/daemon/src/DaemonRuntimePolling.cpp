@@ -1,4 +1,5 @@
 #include "DaemonRuntime.h"
+#include "DaemonRuntimeRecordingCut.h"
 
 #include "NativeTimerCreateProductiveRuntime.h"
 #include "NativeTimerDeleteProductiveRuntime.h"
@@ -39,6 +40,8 @@ void DaemonRuntime::collectSuiteBridgeRecordingChanges(
         // SuiteBridge is an additional native dirty hint only.
         // Cache completion remains the sole publication authority.
         recordingCacheRefreshQueue_.request(backendRuntimeContext.backendId);
+        if (backendRuntimeContext.embeddedCutRuntime)
+            requestDaemonRecordingCutReconciliation(backendRuntimeContext.backendId);
     }
 
     if (backendRuntimeContext.recordingMarksChangeTracker.observe(
@@ -62,6 +65,8 @@ void DaemonRuntime::collectSuiteBridgeRecordingChanges(
             (changed || !backendRuntimeContext.recordingHandlerSnapshotCurrent ||
              backendRuntimeContext.recordingHandlerEpoch != observation.baseline.counterEpoch)) {
             readyChanges.emplace_back(VdrChangeType::RecordingCutChanged);
+            if (backendRuntimeContext.embeddedCutRuntime)
+                requestDaemonRecordingCutReconciliation(backendRuntimeContext.backendId);
         }
         backendRuntimeContext.recordingHandlerEpoch = observation.baseline.counterEpoch;
     }
@@ -70,17 +75,25 @@ void DaemonRuntime::collectSuiteBridgeRecordingChanges(
 
 void DaemonRuntime::publishPendingSuiteBridgeRecordingHints()
 {
-    if (!suiteBridgeRecordingHint_.exchange(false) ||
-        !snapshotChangeFeed_ || !snapshotChangeFeedService_ ||
+    if (!snapshotChangeFeed_ || !snapshotChangeFeedService_ ||
         !snapshotCacheService_ || !liveTransportService_) return;
+    const bool nativeHint = suiteBridgeRecordingHint_.exchange(false);
+    const auto completedCuts = takeDaemonRecordingCutChanges();
+    if (!nativeHint && completedCuts.empty()) return;
 
     // Same Core thread, same trackers and feed, no additional VDR poll.
     for (const auto& backendRuntimeContext : backendRuntimeContexts_) {
-        if (!backendRuntimeContext->suiteBridgeAgentRuntime) continue;
         std::vector<VdrChangeEvent> readyChanges;
-        const auto health = backendRuntimeContext->suiteBridgeAgentRuntime->health();
-        collectSuiteBridgeRecordingChanges(
-            *backendRuntimeContext, health.observation, readyChanges);
+        if (nativeHint && backendRuntimeContext->suiteBridgeAgentRuntime) {
+            const auto health = backendRuntimeContext->suiteBridgeAgentRuntime->health();
+            collectSuiteBridgeRecordingChanges(
+                *backendRuntimeContext, health.observation, readyChanges);
+        }
+        if (completedCuts.count(backendRuntimeContext->backendId) != 0 &&
+            std::none_of(readyChanges.begin(), readyChanges.end(), [](const auto& change) {
+                return change.type() == VdrChangeType::RecordingCutChanged;
+            }))
+            readyChanges.emplace_back(VdrChangeType::RecordingCutChanged);
         if (readyChanges.empty()) continue;
         const int previousLatestSequenceNumber =
             snapshotChangeFeed_->latestSequenceNumber();

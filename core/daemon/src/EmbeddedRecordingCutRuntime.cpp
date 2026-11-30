@@ -95,6 +95,63 @@ bool EmbeddedRecordingCutRuntime::ensureSchema()
     return repository_.ensureSchema();
 }
 
+EmbeddedRecordingCutReconciliationResult EmbeddedRecordingCutRuntime::reconcileAccepted(
+    std::int64_t now)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    EmbeddedRecordingCutReconciliationResult result;
+    const auto schedule = [&result](std::int64_t deadline) {
+        if (result.nextCheckAt == 0 || deadline < result.nextCheckAt)
+            result.nextCheckAt = deadline;
+    };
+    std::vector<EmbeddedRecordingCutRecord> records;
+    if (!repository_.listForBackend(backendId_, records, true))
+    {
+        schedule(now + 5);
+        return result;
+    }
+
+    for (auto& record : records)
+    {
+        BackendAgentRecordingCutPayload payload;
+        std::string reason;
+        if (!backendAgentRecordingCutParsePayload(record.payload, payload, reason) ||
+            payload.backendId != backendId_ ||
+            !VdrRecordingNativeIdentity::isValidKey(payload.recordingKey) ||
+            !VdrRecordingNativeIdentity::isValidKey(record.editedRecordingKey))
+            continue;
+
+        const auto native = resolver_.resolve(payload.recordingKey);
+        if (daemonRecordingCutResultMatches(
+                payload.recordingKey, record.editedRecordingKey, native))
+            record.state = "verified";
+        else if (daemonRecordingCutAcceptedStartExpired(
+                     payload.recordingKey, record.editedRecordingKey,
+                     payload.controlPlaneClaimedAt, now, native))
+            record.state = "failed";
+        else
+        {
+            // The one-shot start grace also covers a canceled/failed queue
+            // entry whose last native event arrived before the grace elapsed.
+            const auto deadline = payload.controlPlaneClaimedAt +
+                DaemonRecordingCutStartGraceSeconds;
+            if (deadline > now)
+                schedule(deadline);
+            // Recover a failed transport read, not a healthy running cut.
+            if (native.availability == VdrRecordingNativeCutStateAvailability::TransportError ||
+                native.availability == VdrRecordingNativeCutStateAvailability::InvalidPayload)
+                schedule(now + 5);
+            continue;
+        }
+
+        if (repository_.update(record))
+            result.changed = true;
+        else
+            schedule(now + 5);
+    }
+    return result;
+}
+
 std::string EmbeddedRecordingCutRuntime::operationState(
     const std::string& recordingKey)
 {

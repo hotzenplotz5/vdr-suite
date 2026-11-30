@@ -5,8 +5,16 @@
 #include "IVdrRecordingNativeCutStateResolver.h"
 #include "RecordingCutApiRuntime.h"
 
+#include <cstdint>
 #include <mutex>
 #include <string>
+
+struct EmbeddedRecordingCutReconciliationResult
+{
+    bool changed = false;
+    // Zero means no scheduled readback; await a native hint.
+    std::int64_t nextCheckAt = 0;
+};
 
 class EmbeddedRecordingCutRuntime
 {
@@ -18,6 +26,8 @@ public:
         IVdrRecordingNativeCutStateResolver& resolver);
 
     bool ensureSchema();
+
+    EmbeddedRecordingCutReconciliationResult reconcileAccepted(std::int64_t now);
 
     RecordingCutDispatchResult dispatch(
         const RecordingCutStartRequest& request);

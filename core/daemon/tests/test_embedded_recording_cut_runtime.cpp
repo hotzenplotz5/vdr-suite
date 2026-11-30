@@ -3,6 +3,7 @@
 #include "BackendAgentRecordingCut.h"
 
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <iostream>
 #include <map>
@@ -194,6 +195,50 @@ int main()
         resolver);
 
     assert(runtime.ensureSchema());
+
+    // A native hint and the existing start grace reconcile a persisted cut
+    // without browser reads, operation replay or a second dispatch.
+    {
+        Database backgroundDb;
+        assert(backgroundDb.open(":memory:"));
+        Resolver backgroundResolver;
+        Transport backgroundTransport;
+        EmbeddedRecordingCutRuntime background(
+            backgroundDb, "default", backgroundTransport, backgroundResolver);
+        assert(background.ensureSchema());
+        auto queued = request("background-cut");
+        assert(background.dispatch(queued).accepted);
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        auto first = background.reconcileAccepted(now);
+        assert(!first.changed);
+        assert(first.nextCheckAt > now);
+        backgroundResolver.handlerUsage = 36;
+        backgroundResolver.complete = true;
+        const auto running = background.reconcileAccepted(first.nextCheckAt + 3600);
+        assert(!running.changed);
+        assert(running.nextCheckAt == 0);
+        EmbeddedRecordingCutRepository journal(backgroundDb);
+        EmbeddedRecordingCutRecord row;
+        assert(journal.find("default", queued.operationId, row));
+        assert(row.state == "accepted");
+        backgroundResolver.handlerUsage = 0;
+        const auto completed = background.reconcileAccepted(first.nextCheckAt + 3601);
+        assert(completed.changed && completed.nextCheckAt == 0);
+        assert(journal.find("default", queued.operationId, row));
+        assert(row.state == "verified");
+        assert(!background.reconcileAccepted(first.nextCheckAt + 3602).changed);
+        assert(backgroundTransport.effects == 1);
+
+        backgroundResolver.complete = false;
+        auto canceled = request("background-canceled");
+        assert(background.dispatch(canceled).accepted);
+        const auto failure = background.reconcileAccepted(first.nextCheckAt + 3600);
+        assert(failure.changed);
+        assert(journal.find("default", canceled.operationId, row));
+        assert(row.state == "failed");
+        assert(backgroundTransport.effects == 2);
+    }
 
     auto cut = request("cut-one");
 
@@ -444,6 +489,13 @@ int main()
 
         auto diskRequest =
             request("disk-restart");
+
+        const auto recoveredJournal = recovered.reconcileAccepted(0);
+        assert(recoveredJournal.changed);
+        EmbeddedRecordingCutRepository persisted(reopened);
+        EmbeddedRecordingCutRecord saved;
+        assert(persisted.find("default", diskRequest.operationId, saved));
+        assert(saved.state == "verified");
 
         const auto recoveredResult =
             recovered.dispatch(

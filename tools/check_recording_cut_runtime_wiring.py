@@ -33,7 +33,8 @@ plugin_state = text("vdr-plugin-suite-bridge/suitebridge_recording_cut_state.h")
 plugin_vdr = text("vdr-plugin-suite-bridge/suitebridge_recording_cut_vdr.cpp")
 plugin_svdrp = text("vdr-plugin-suite-bridge/suitebridge_svdrp.cpp")
 plugin_capabilities = text("vdr-plugin-suite-bridge/suitebridge_capabilities.cpp")
-daemon_match = text("core/daemon/src/DaemonRecordingCutReconciliation.cpp")
+daemon_match = (text("core/daemon/src/DaemonRecordingCutReconciliation.cpp") + "\n" +
+                text("core/daemon/include/DaemonRecordingCutReconciliation.h"))
 daemon_cut = text("core/daemon/src/DaemonRuntimeRecordingCut.cpp")
 embedded_cut_runtime = text("core/daemon/src/EmbeddedRecordingCutRuntime.cpp")
 embedded_cut_repository = text("core/agent/src/EmbeddedRecordingCutRepository.cpp")
@@ -168,6 +169,9 @@ for label, content, tokens in (
         "verifyRecordingCutResult",
         "ensureRecordingCutReconciliationSchema",
         "embeddedCutRuntime->dispatch(request)",
+        "embeddedCutRuntime->reconcileAccepted(",
+        "requestDaemonRecordingCutReconciliation(",
+        "takeDaemonRecordingCutChanges(",
         'capabilityAvailable(\n                "recording-cut-state")',
     )),
     ("recording editing composition", daemon_editing, (
@@ -312,6 +316,12 @@ if "startCut(" in local_state:
     errors.append("cut local-state recovery must never redispatch native cut")
 if "startCut(" in daemon_cut or "NCUT" in daemon_cut:
     errors.append("daemon cut reconciliation must never redispatch native cut")
+
+# The new background entry point must be readback-only, including on failure.
+background_cut = embedded_cut_runtime.split("EmbeddedRecordingCutRuntime::reconcileAccepted(", 1)[-1].split(
+    "EmbeddedRecordingCutRuntime::operationState(", 1)[0]
+if "startCut(" in background_cut or "dispatch(" in background_cut:
+    errors.append("embedded background cut reconciliation must never redispatch native cut")
 
 # Destructive-action and UI lifecycle ownership must come from the durable
 # cut operation journal, not from transient native handler/destination facts.

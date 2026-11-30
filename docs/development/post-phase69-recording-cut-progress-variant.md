@@ -215,3 +215,29 @@ issued. Completed schema versions return immediately and therefore do not ask
 SQLite to consider the large assignment table at startup. A repository restart
 regression test traces SQL and requires zero EPG browse-classification DELETE
 statements after the migration markers have been persisted.
+
+
+## PERF-E2E: native handler hints and independent journal reconciliation (30.11.2026)
+
+The existing SuiteBridge MainThreadHook observes the VDR Recording handler serial as
+well as the Recording list. The additive optional SNAP counter `handler_change`
+keeps the schema-4 legacy total unchanged. The existing status subscription and
+Core change feed emit a backend-scoped `recordingCut` hint, without rebuilding
+the Recording snapshot. Initial/current recovery and native epoch changes also
+invalidate the cut readback. This is a hint, not proof of completion.
+
+The existing Core cut reconciliation worker now handles embedded accepted journal
+rows on startup, accepted dispatch, native handler/list hints, and the original
+30-second start grace deadline. Only exact native readback may commit verified
+or failed state. Healthy long-running cuts wait for native changes, without
+additional periodic native reads; failed transport/journal reads use bounded
+recovery scheduling. The legacy Agent reconciliation cadence is unchanged.
+Terminal journal changes wake the existing HTTP lifecycle and publish the same
+narrow domain. No background path dispatches an unknown cut. Repeated confirmed
+reads no longer rewrite an unchanged verified journal row.
+
+Focused tests cover persisted completion without a browser, a long-running cut,
+failed/canceled start after grace, restart recovery, no repeated native dispatch,
+and additive SNAP compatibility. Browser polling and exact operation recovery
+remain open until the consumer is migrated and tested. Native CI and real VDR
+acceptance remain pending; no field performance measurement is claimed.
