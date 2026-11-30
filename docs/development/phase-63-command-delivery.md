@@ -565,3 +565,20 @@ provider selection, protected writes or Phase 64.
 - [Implementation Dependency Map](../planning/implementation-dependency-map.md)
 - [Strict Roadmap](../planning/roadmap.md)
 - [Phase Map](../planning/phase-map.md)
+
+## PERF-E2E.2: private command-ready notification
+
+The additive authenticated POST `/api/agent/v1/commands/events` accepts the
+existing command-poll scope (without refreshing capabilities). It reuses the
+same Agent binding, generation and lease validation as command poll. Its
+response uses the existing bounded SSE transport, with one initial and each
+subsequent `event: command-ready\ndata: {}\n\n` frame as a disposable wake
+hint. The command repository publishes only after the existing successful
+assignment COMMIT or durable replay update; a reservation alone does not
+publish. Subscribers are matched by backend, Agent, instance and generation.
+The initial/reconnect hint and overflow hint both mean "read canonical inbox".
+The stream carries no assignment, credentials, receipt or result; all actual
+poll/receipt/result requests retain their full existing checks and durability.
+Direct database writers in other processes cannot notify this in-process
+subscriber; the existing heartbeat reconciliation/readback remains required.
+This server-side slice is not yet an Agent-side push replacement.

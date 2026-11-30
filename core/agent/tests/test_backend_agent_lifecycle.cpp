@@ -1,5 +1,6 @@
 #include "AccountabilityEventRepository.h"
 #include "BackendAgentHttpServer.h"
+#include "BrowserLiveEventSubscription.h"
 #include "BackendAgentMediaImportCatalog.h"
 #include "BackendAgentCommandDelivery.h"
 #include "BackendAgentLifecycle.h"
@@ -1065,6 +1066,26 @@ void test_http_protocol_and_redaction()
         "{\"backendId\":\"default\",\"agentInstanceId\":\"http-instance\","
         "\"backendGeneration\":1,\"heartbeatSequence\":1}";
     assert(server.handleRequest(heartbeat).statusCode == 200);
+
+    HttpServerRequest commandEvents;
+    commandEvents.method = "POST";
+    commandEvents.path = "/api/agent/v1/commands/events";
+    commandEvents.headers = connect.headers;
+    commandEvents.body =
+        "{\"protocolVersion\":\"vdr-suite-agent/1\",\"backendId\":\"default\","
+        "\"agentInstanceId\":\"http-instance\",\"backendGeneration\":1,"
+        "\"refreshCapabilities\":false,\"supportedCommandTypes\":[]}";
+    const auto events = server.handleRequest(commandEvents);
+    assert(events.statusCode == 200 && events.browserEventSubscription);
+    assert(events.headers.at("Content-Type") == "text/event-stream");
+    std::string initialHint;
+    assert(events.browserEventSubscription->next(initialHint,std::chrono::milliseconds(0)));
+    assert(initialHint == "event: command-ready\ndata: {}\n\n");
+    auto staleEvents = commandEvents;
+    staleEvents.body.replace(staleEvents.body.find("\"backendGeneration\":1"), 21, "\"backendGeneration\":2");
+    assert(server.handleRequest(staleEvents).statusCode == 409);
+    commandEvents.headers.erase("Authorization");
+    assert(server.handleRequest(commandEvents).statusCode == 401);
 
     // A7.4 is an Agent-authenticated, ephemeral report: only opaque IDs.
     HttpServerRequest sources;
