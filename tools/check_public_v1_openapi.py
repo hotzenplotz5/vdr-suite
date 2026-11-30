@@ -671,7 +671,7 @@ def validate(
                 if data.get(method, {}).get("security") != expected_security:
                     errors.append(f"{where}: existing administrator Browser authentication drifted")
             elif path in IMAGE_GALLERY_AUDITED:
-                gallery = (ROOT / "modules/image/ImageGalleryApi.cpp").read_text(encoding="utf-8")
+                gallery = (ROOT / "addons/image-gallery/src/ImageGalleryApi.cpp").read_text(encoding="utf-8")
                 if (path not in epg_artwork_http_source or marker not in epg_artwork_http_source or
                     path not in gallery or path not in security_source or
                     "isImageGalleryRead" not in security_source or
