@@ -1,5 +1,5 @@
-#include "ImageGalleryApi.h"
-#include "LocalImageGalleryProvider.h"
+#include "../include/ImageGalleryApi.h"
+#include "../include/LocalImageGalleryProvider.h"
 
 #include <algorithm>
 #include <map>

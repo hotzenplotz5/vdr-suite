@@ -1,4 +1,4 @@
-#include "LocalImageGalleryProvider.h"
+#include "../include/LocalImageGalleryProvider.h"
 #include "EpgArtworkPathPolicy.h"
 
 #include <algorithm>

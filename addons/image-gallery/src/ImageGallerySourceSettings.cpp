@@ -1,4 +1,4 @@
-#include "ImageGallerySourceSettings.h"
+#include "../include/ImageGallerySourceSettings.h"
 
 #include <cerrno>
 #include <fcntl.h>

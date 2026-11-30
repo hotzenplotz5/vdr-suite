@@ -1,11 +1,13 @@
 # Image Gallery — Roadmap und IG0-Bestandsaufnahme
 
-Stand: 2026-11-27. Arbeitsbranch `work/image-gallery-addon`, Basis `266eb85691fee5140197be0b7c45d136e5a8dbe7`.
+Seit PR #567 ist Image Gallery in `main` integriert. Die Implementierung befindet sich unter `addons/image-gallery/`; Paketmetadaten bleiben in `modules/image/`.
+
+Historischer Ausgangsstand: 2026-11-27. Arbeitsbranch `work/image-gallery-addon`, Basis `266eb85691fee5140197be0b7c45d136e5a8dbe7`.
 **Status: lokale Laufzeit implementiert; vollständige CI, Paket- und Geräteabnahme noch ausstehend.** Kein Merge ohne Maintainer-Freigabe.
 
 ## Verifizierte Ausgangslage
 
-- [Images-Metadaten](addon.json), [Images-README](README.md) und [Core-Katalog](../../core/addons/include/AddonCatalog.h) führen bereits die ID `image` und das Paket `vdr-suite-addon-image`. Das vorhandene Modul ist ein inaktives Scaffold. Architekturvorschlag: Produktname **Image Gallery**, bestehende technische Identitäten beibehalten, kein zweites Images-Modul.
+- [Images-Metadaten](../../modules/image/addon.json), [Images-README](README.md) und [Core-Katalog](../../core/addons/include/AddonCatalog.h) führen bereits die ID `image` und das Paket `vdr-suite-addon-image`. Das vorhandene Modul ist ein inaktives Scaffold. Architekturvorschlag: Produktname **Image Gallery**, bestehende technische Identitäten beibehalten, kein zweites Images-Modul.
 - [ADR-0068](../../docs/adr/ADR-0068-optional-addons-and-source-packaging.md) und [Registry-Vertrag](../../docs/development/addon-installed-registry-contract.md) trennen Paketmetadaten, Aktivierung und tatsächliche Laufzeit. Keine neue Aktivierungs- oder Berechtigungsarchitektur einführen; bestehende Schutzvorgaben und die neuere Maintainer-Vorgabe gegen zusätzliche Sperren beachten.
 - [Media Tools](../../addons/media-tools/README.md) dokumentiert Core-/Agent-/Worker-Verteilung. Konkrete bestehende Anknüpfungspunkte: [Settings](../../web/frontend/settings-addons.js) mit `/api/v1/addons/rectools/activation` und `/api/v1/addons/rectools/sources`, [lokale Quellenverwaltung](../../core/daemon/include/LocalMediaImportSourceAdmin.h), [Agent-Runtime](../../core/agent/include/BackendAgentMediaImportRuntime.h) und [Agent-Katalog](../../core/agent/include/BackendAgentMediaImportCatalog.h). Dies sind Media-Tools-spezifische Owner, keine bereits verfügbaren Images-Endpunkte. Lesende Fotooperationen nicht als Import-/Transcode-Mutation modellieren.
 - [API-Übersicht](../../api/README.md) und [REST-Owner](../../api/rest/README.md): tatsächliche Public-v1-Routen, Router, Security und Produktionstests prüfen; keine parallele private API. Laufenden API-v1-Arbeitsbranch unverändert lassen.

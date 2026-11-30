@@ -86,3 +86,7 @@ does **not** activate modules. No executor, daemon API, background service,
 effective capability, upgrade migration or production DB schema activation
 is introduced. The existing runtime trust, audit, grant-vocabulary and
 backend reconciliation gates remain mandatory.
+
+## Source layout clarification (2026-11-30)
+
+The metadata contract in `modules/<name>/` is independent of the runnable implementation. Following Media Tools (`addons/media-tools/`), Image Gallery owns its domain sources, headers, tests, artwork and product documentation in `addons/image-gallery/`. `modules/image/` retains only its metadata contract. Existing daemon and browser integration, module identity, package name, staging targets and installed paths remain unchanged. Future implemented add-ons should follow this separation.
