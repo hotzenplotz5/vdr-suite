@@ -1,4 +1,4 @@
-#include "ImageGalleryCatalog.h"
+#include "../include/ImageGalleryCatalog.h"
 
 #include <algorithm>
 #include <filesystem>

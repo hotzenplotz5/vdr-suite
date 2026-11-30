@@ -207,7 +207,8 @@ function cachedEpgRefreshVisibleModuleForChanges(domains) {
     syncEpgTimerDetailStatesSoon();
   if (typeof selectedModule === 'undefined') return;
   if (selectedModule === 'timers' && domains.has('timers') && typeof loadTimers === 'function') {
-    loadTimers();
+    if (typeof refreshTimersFromLive === 'function') refreshTimersFromLive();
+    else loadTimers();
   } else if (selectedModule === 'overview') {
     const hero = window.VdrSuiteHomeLiveHero;
     if (domains.has('channels') && hero && typeof hero.refresh === 'function') {

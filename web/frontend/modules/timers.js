@@ -1193,19 +1193,20 @@
     const panel = document.createElement('article');
     panel.className = 'module-placeholder timer-conflict-panel';
     panel.dataset.timerConflictPanel = 'true'; // data-timer-conflict-panel
+    panel.dataset.timerConflictError = error ? 'true' : 'false';
 
     if (error) {
       panel.appendChild(addText(document.createElement('h3'), 'Timer-Konflikte konnten nicht geladen werden'));
       panel.appendChild(addText(document.createElement('p'), error.message));
       parent.appendChild(panel);
-      return;
+      return panel;
     }
 
     if (report && report.available === false) {
       panel.appendChild(addText(document.createElement('h3'), 'Timer-Konfliktprüfung nicht verfügbar'));
       panel.appendChild(addText(document.createElement('p'), String(firstValue(report, ['error'], 'Der Konflikt-Endpunkt ist nicht verfügbar.'))));
       parent.appendChild(panel);
-      return;
+      return panel;
     }
 
     const conflicts = report && Array.isArray(report.conflicts) ? report.conflicts : [];
@@ -1230,12 +1231,13 @@
       panel.appendChild(list);
     }
     parent.appendChild(panel);
+    return panel;
   }
 
   function renderList(data, conflictReport) {
     installStyles();
     lastTimerData = data;
-    if (conflictReport !== undefined && conflictReport !== null) lastConflictReport = conflictReport;
+    if (conflictReport !== undefined) lastConflictReport = conflictReport;
 
     const mountTarget = timerBrowserContext.detailDataElement;
     if (!mountTarget) throw new Error('Timer browser mount target is not configured');
@@ -1276,22 +1278,33 @@
   }
 
   function renderConflicts(report, timers, error) {
-    if (error) {
-      const mountTarget = timerBrowserContext.detailDataElement;
-      if (!mountTarget) return;
-      const target = mountTarget.querySelector('.timer-module') || mountTarget;
-      const previous = target.querySelector('[data-timer-conflict-panel="true"]');
-      if (previous) previous.remove();
-      appendConflictPanel(target, null, Array.isArray(timers) ? timers.map(normalizeTimer) : [], error);
+    const mountTarget = timerBrowserContext.detailDataElement;
+    if (!mountTarget) return;
+    const list = mountTarget.querySelector('.timer-module');
+    if (!list && !error) {
+      renderList(lastTimerData || {timers: Array.isArray(timers) ? timers : []}, report);
       return;
     }
+    const target = list || mountTarget;
+    const previous = target.querySelector('[data-timer-conflict-panel="true"]');
+    if (!error && previous && previous.dataset.timerConflictError !== 'true' &&
+        JSON.stringify(lastConflictReport) === JSON.stringify(report)) return;
+    if (previous) previous.remove();
+    const normalized = Array.isArray(timers) ? timers.map(normalizeTimer) : [];
+    const panel = appendConflictPanel(target, report, normalized, error);
+    if (list) list.insertBefore(panel, list.querySelector('.timer-create-panel'));
+    if (error) return; // preserve last known conflict markers on transport failure
 
     lastConflictReport = report;
-    if (lastTimerData !== null) {
-      renderList(lastTimerData, report);
-      return;
-    }
-    renderList({timers: Array.isArray(timers) ? timers : []}, report);
+    const conflicts = conflictTimerIndices(report);
+    target.querySelectorAll('.timer-card').forEach((card, index) => {
+      const hasConflict = conflicts.has(index + 1);
+      card.classList.toggle('conflict', hasConflict);
+      const badges = card.querySelector('.timer-badges');
+      const existing = badges && badges.querySelector('.timer-badge.conflict');
+      if (hasConflict && badges && !existing) badges.appendChild(badge('Konflikt', 'conflict'));
+      if (!hasConflict && existing) existing.remove();
+    });
   }
 
   const timerBrowserApi = Object.freeze({

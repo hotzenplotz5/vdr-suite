@@ -84,6 +84,10 @@ Web / TV / external clients
 
 VDR remains authoritative for native devices, schedules, timers, recordings and OSD. Plugin access (RESTfulAPI, SVDRP, Streamdev, SuiteBridge, TVScraper) stays behind adapter boundaries; it does not automatically become a public contract.
 
+## Optional add-ons
+
+[Media Tools](addons/media-tools/README.md) · [Image Gallery](addons/image-gallery/README.md)
+
 ## For developers
 
 [Media Tools: Installationsvoraussetzungen und sichere Backend-Agent-Diagnose (yaVDR)](docs/media-tools-installation.md).

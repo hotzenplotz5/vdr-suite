@@ -22,7 +22,7 @@
 #include "AddonAdministrationService.h"
 #include "AddonActivationHttpPayload.h"
 #include "LocalMediaImportSourceAdmin.h"
-#include "../../../modules/image/ImageGalleryApi.h"
+#include "../../../addons/image-gallery/include/ImageGalleryApi.h"
 #include <fstream>
 #include <filesystem>
 

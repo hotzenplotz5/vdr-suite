@@ -5,8 +5,7 @@
 This directory owns disabled manifest and packaging **metadata** for optional product extensions.
 The Media Tools implementation lives in `addons/media-tools/`, its Suite Core
 integration in `core/addons/media-tools/`, and general platform services in
-`core/addons/`. This is not a runtime plugin loader. Images and Music are
-independent future add-ons and are outside the current Media Tools workstream. The existing browser `VdrSuitePlatform.registerModule()` registers web UI modules only; it does **not** grant backend permissions, register endpoints, or load external executables.
+`core/addons/`. The Image Gallery implementation lives in [`addons/image-gallery/`](../addons/image-gallery/README.md). Music remains a future add-on. This is not a runtime plugin loader. The existing browser `VdrSuitePlatform.registerModule()` registers web UI modules only; it does **not** grant backend permissions, register endpoints, or load external executables.
 
 Every subdirectory currently in scope must contain:
 - `addon.json`: versioned metadata, package name, scaffold status and declared capabilities;
@@ -23,7 +22,7 @@ Current inert module manifest identities:
 | Module | Intended responsibility | State |
 | --- | --- | --- |
 | [rectools](rectools/README.md) | Media import, read-only checking, optionally guarded shrink | disabled scaffold manifest; source-level Agent/Core integration is separate and has not been runtime-accepted |
-| [image](image/README.md) | Photo library/album/diashow | scaffold |
+| [image](image/README.md) | [Image Gallery](../addons/image-gallery/README.md) | inert metadata; optional runtime implemented separately |
 | [music](music/README.md) | Audio library/playlists | scaffold |
 The VDR `tvscraper` plugin is **not a Suite add-on**. Native recording/EPG
 metadata flows through the existing SuiteBridge adapter and Suite Core
