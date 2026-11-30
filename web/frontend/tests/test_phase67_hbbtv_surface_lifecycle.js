@@ -20,6 +20,8 @@ let frameAvailable = true;
 let mediaActive = false;
 let mediaReadCount = 0;
 let pendingMedia = null;
+let pendingStatus = null;
+let statusReadCount = 0;
 let sessionNumber = 0;
 let session;
 let pendingInput = null;
@@ -189,7 +191,11 @@ const client = {
       capabilities: {inputActions: ['ok', 'red', 'green', 'up', 'down', 'left', 'right']}};
     return Promise.resolve(session);
   },
-  fetchClientHbbtvSessionStatus() { return Promise.resolve(session); },
+  fetchClientHbbtvSessionStatus() {
+    statusReadCount++;
+    const response = session;
+    return pendingStatus ? pendingStatus.then(() => response) : Promise.resolve(response);
+  },
   fetchClientHbbtvSessionInput({payload}) {
     requests.push({kind: 'input', payload});
     frameRevision++;
@@ -432,8 +438,27 @@ async function run() {
   assert(presentationRequests.length > frameReadsBeforeRefresh,
     'recreated canvas performs one full frame readback');
 
+  // Reopening the same mounted Live view must not start another STATUS
+  // request while an old active-session response is still in flight.
+  let finishStatus;
+  pendingStatus = new Promise(resolve => { finishStatus = resolve; });
+  const statusBefore = statusReadCount;
+  await tick();
+  assert.strictEqual(statusReadCount, statusBefore + 1);
+  live.open(); await flush(); await tick();
+  live.open(); await flush(); await tick();
+  assert.strictEqual(statusReadCount, statusBefore + 1,
+    'view refresh must not duplicate a pending session read');
+  const closingSource = liveUpdateSource;
   find('.vdr-suite-hbbtv-session-toggle').click(); await flush(); await tick();
-  assert.strictEqual(firstEventSource.closed, true, 'confirmed session close releases the SSE rail');
+  assert.strictEqual(closingSource.closed, true, 'confirmed session close releases the SSE rail');
+  assert.strictEqual(firstEventSource.closed, true);
+  assert.strictEqual(statusReadCount, statusBefore + 1,
+    'a canonical closed response needs no additional STATUS request');
+  pendingStatus = null;
+  finishStatus(); await flush(); await tick();
+  assert.strictEqual(live.snapshot().hbbtvSessionId, '',
+    'late active response cannot resurrect a closed session');
   assert.strictEqual(video.style.getPropertyValue('aspect-ratio'), originalRatio, 'close restores the broadcast layout');
   assert.strictEqual(video.style.getPropertyValue('z-index'), '');
   assert(video.src.includes('live_session_test'), 'close restores broadcast through the same owner');

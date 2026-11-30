@@ -46,6 +46,7 @@
     hbbtvQoiPending: null,
     hbbtvPresentationResyncEpoch: 0,
     hbbtvStatusTimer: null,
+    hbbtvStatusRead: null,
     hbbtvMediaTimer: null,
     hbbtvMediaReadSequence: null,
     hbbtvFrameRevision: 0,
@@ -529,6 +530,7 @@
 
   function pauseHbbtvPolling() {
     clearHbbtvTimer('hbbtvStatusTimer');
+    state.hbbtvStatusRead = null;
     clearHbbtvTimer('hbbtvMediaTimer');
   }
 
@@ -1616,13 +1618,16 @@
         !hbbtvSessionId() || typeof global.setTimeout !== 'function') return;
 
     state.hbbtvStatusTimer = global.setTimeout(function() {
+      state.hbbtvStatusTimer = null;
       pollHbbtvSessionStatus(sequence);
     }, Math.max(0, Number(delay) || 0));
   }
 
   function pollHbbtvSessionStatus(sequence) {
     if (!state.active || sequence !== state.hbbtvSessionSequence ||
-        !hbbtvSessionId()) return Promise.resolve(null);
+        !hbbtvSessionId() || state.hbbtvSessionBusy || state.hbbtvStatusRead) {
+      return Promise.resolve(null);
+    }
 
     const client = clientApi();
     if (!client || typeof client.fetchClientHbbtvSessionStatus !== 'function') {
@@ -1633,15 +1638,24 @@
 
     const expectedId = hbbtvSessionId();
     const expectedBackend = hbbtvSessionBackendId();
-    return client.fetchClientHbbtvSessionStatus({
-      payload: {
-        backendId: expectedBackend,
-        sessionId: expectedId
-      },
-      cache: 'no-store',
-      credentials: 'same-origin'
+    const read = {};
+    state.hbbtvStatusRead = read;
+    const isCurrent = function() {
+      return state.active && sequence === state.hbbtvSessionSequence &&
+        state.hbbtvStatusRead === read && !state.hbbtvSessionBusy;
+    };
+    return Promise.resolve().then(function() {
+      if (!isCurrent()) return null;
+      return client.fetchClientHbbtvSessionStatus({
+        payload: {
+          backendId: expectedBackend,
+          sessionId: expectedId
+        },
+        cache: 'no-store',
+        credentials: 'same-origin'
+      });
     }).then(function(session) {
-      if (!state.active || sequence !== state.hbbtvSessionSequence) return null;
+      if (!isCurrent()) return null;
       if (!session || text(session.sessionId) !== expectedId ||
           text(session.backendId) !== expectedBackend) {
         throw new Error('hbbtv_session_identity_mismatch');
@@ -1654,7 +1668,7 @@
       const currentState = hbbtvSessionState();
       if (currentState === 'closed') {
         return stopHbbtvMediaPlayback(sequence, false, true).then(function() {
-          if (sequence === state.hbbtvSessionSequence) {
+          if (isCurrent()) {
             resetHbbtvSessionState();
           }
           return session;
@@ -1681,7 +1695,7 @@
       );
       return session;
     }).catch(function(error) {
-      if (!state.active || sequence !== state.hbbtvSessionSequence) return null;
+      if (!isCurrent()) return null;
       state.hbbtvSessionError =
         error && error.message ? error.message : 'HbbTV Status konnte nicht gelesen werden.';
       updateHbbtvSessionUi();
@@ -1694,16 +1708,16 @@
       }
       scheduleHbbtvStatus(sequence, 1000);
       return null;
+    }).finally(function() {
+      if (state.hbbtvStatusRead === read) state.hbbtvStatusRead = null;
     });
   }
 
   function startHbbtvStatusPolling(sequence) {
-    clearHbbtvTimer('hbbtvStatusTimer');
-    if (!hbbtvSessionId()) return;
-    scheduleHbbtvStatus(
-      sequence === undefined ? state.hbbtvSessionSequence : sequence,
-      250
-    );
+    const current = sequence === undefined ? state.hbbtvSessionSequence : sequence;
+    if (!state.active || current !== state.hbbtvSessionSequence || !hbbtvSessionId() ||
+        state.hbbtvSessionBusy || state.hbbtvStatusTimer !== null || state.hbbtvStatusRead) return;
+    scheduleHbbtvStatus(current, 250);
   }
 
   function openHbbtvSession() {
@@ -1821,6 +1835,8 @@
     const sequence = state.hbbtvSessionSequence;
     const backendId = hbbtvSessionBackendId();
     state.hbbtvSessionBusy = true;
+    clearHbbtvTimer('hbbtvStatusTimer');
+    state.hbbtvStatusRead = null;
     state.hbbtvSessionError = '';
     clearHbbtvOverlay();
     updateHbbtvSessionUi();
@@ -1845,7 +1861,9 @@
       stopHbbtvPresentationEvents();
       updateHbbtvSessionUi();
       return stopHbbtvMediaPlayback(sequence, false, true).then(function() {
-        startHbbtvStatusPolling(sequence);
+        if (sequence !== state.hbbtvSessionSequence) return false;
+        if (hbbtvSessionState() === 'closed') resetHbbtvSessionState();
+        else startHbbtvStatusPolling(sequence);
         return true;
       });
     }).catch(function(error) {
@@ -1854,6 +1872,7 @@
       state.hbbtvSessionError =
         error && error.message ? error.message : 'HbbTV konnte nicht geschlossen werden.';
       updateHbbtvSessionUi();
+      startHbbtvStatusPolling(sequence);
       return false;
     });
   }
