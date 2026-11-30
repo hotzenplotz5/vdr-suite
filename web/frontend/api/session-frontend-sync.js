@@ -1980,6 +1980,7 @@
             throw new Error('MediaSession hat während der Index-Erstellung ihre Playback-Identität geändert.');
           }
 
+          const previousResume = resumeSupported;
           applyPlaybackContract(mediaSession);
           owner.failures = 0;
           if (seekSupported) {
@@ -1996,6 +1997,11 @@
             setSeekCapabilityStatus('Spulen/Springen derzeit nicht verfügbar.');
           }
           updateControls();
+          if (resumeSupported !== previousResume) {
+            publishLifecycle('state-changed', {
+              state: playbackState(), sessionId: activeSessionId, transport: 'progressive-fmp4'
+            });
+          }
           return seekSupported;
         }).catch(function () {
           if (!indexStatusCurrent(owner)) return false;

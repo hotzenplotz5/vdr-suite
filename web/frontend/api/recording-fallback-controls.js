@@ -368,7 +368,11 @@
             throw new Error('Recording-Indexstatus gehört zu einer anderen MediaSession.');
           }
           owner.failures = 0;
+          const previousResume = resumeSupported;
           applyPlaybackContract(mediaSession, false);
+          if (resumeSupported !== previousResume) {
+            publishLifecycle('state-changed', {state: state(), sessionId: activeSessionId});
+          }
         }).catch(function () {
           if (!indexStatusCurrent(owner)) return;
           owner.failures += 1;

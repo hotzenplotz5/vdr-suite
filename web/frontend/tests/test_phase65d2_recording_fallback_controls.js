@@ -10,6 +10,8 @@ const source = fs.readFileSync(
   'utf8'
 );
 
+const lifecycleSource = fs.readFileSync(path.join(__dirname, '..', 'api', 'playback-owner-lifecycle.js'), 'utf8');
+
 function element(tagName) {
   const listeners = {};
   const node = {
@@ -140,6 +142,7 @@ Object.defineProperty(window, 'VdrSuiteRecordings2Playback', {
 });
 
 const context = vm.createContext({window, document, console, Object, Number, String, Math, Promise, Error, Array});
+vm.runInContext(lifecycleSource, context, {filename: 'playback-owner-lifecycle.js'});
 vm.runInContext(source, context, {filename: 'recording-fallback-controls.js'});
 
 assert.strictEqual(window.__vdrSuiteRecordingFallbackControlsBound, true);
@@ -210,6 +213,10 @@ window.VdrSuiteRecordings2Playback = {
   assert.strictEqual(statusReads().length, 1, 'one initial canonical read');
   assert.strictEqual(indexSources.length, 1);
   assert.strictEqual(playback.canResume(), false);
+  const resumeChanges = [];
+  const releaseResume = playback.subscribe(snapshot => {
+    if (playback.canResume()) resumeChanges.push(snapshot);
+  });
   const indexSource = indexSources[0];
   indexSource.emit('update', {backendId: 'other', changedDomains: ['recordingIndex']});
   indexSource.emit('update', {backendId: 'default', changedDomains: ['recordings']});
@@ -223,6 +230,9 @@ window.VdrSuiteRecordings2Playback = {
   assert.strictEqual(statusReads().length, 2, 'completion/reconnect burst coalesces');
   assert.strictEqual(indexSource.closed, true, 'terminal index releases event subscription');
   assert.strictEqual(playback.canResume(), true, 'index status must activate HLS resume without enabling seek');
+  assert.strictEqual(resumeChanges.length, 1);
+  assert.strictEqual(resumeChanges[0].sessionId, 'hls-session-1');
+  releaseResume();
   assert.strictEqual(playback.duration(), 7134, 'duration must come from the Recording contract, not video.duration');
 
   const firstVideo = descendants(playback.element).find(value => value.tagName === 'VIDEO');

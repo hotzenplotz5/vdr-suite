@@ -6,8 +6,7 @@
     return;
   }
 
-  const RESUME_READY_POLL_MS = 100;
-  const RESUME_READY_MAX_ATTEMPTS = 300;
+  const RESUME_READY_DEADLINE_MS = 30000;
   const CONTINUE_ENDPOINT = '/api/media/continue-watching';
   const HISTORY_ENDPOINT = '/api/media/recently-watched';
   const pending = {backendId: '', recordingId: '', positionSeconds: 0, autoStart: false};
@@ -215,26 +214,43 @@
     try { return text(owner.state()); } catch (error) { return ''; }
   }
 
-  function waitForResumeReady(owner, attempt) {
+  function waitForResumeReady(owner) {
     if (!owner || typeof owner.canResume !== 'function') return Promise.resolve(true);
-    try {
-      if (owner.canResume() === true) return Promise.resolve(true);
-    } catch (error) {}
-
-    const state = ownerState(owner);
-    if (state === 'stopped' || state === 'destroyed' || state === 'relinquished') {
-      return Promise.reject(new Error('Canonical Recording owner stopped before resume became ready.'));
+    function stopped(snapshot) {
+      const state = ownerState(owner);
+      return ['stopped', 'destroyed', 'relinquished'].includes(state) ||
+        Boolean(snapshot && ['stopped', 'destroyed', 'relinquished'].includes(snapshot.state)) ||
+        Boolean(snapshot && ['destroyed', 'relinquished', 'page-teardown'].includes(snapshot.transition));
     }
-
-    const currentAttempt = Math.max(0, Math.floor(Number(attempt) || 0));
-    if (currentAttempt >= RESUME_READY_MAX_ATTEMPTS || typeof global.setTimeout !== 'function') {
-      return Promise.reject(new Error('Canonical Recording resume did not become ready in time.'));
+    function ready() {
+      try { return owner.canResume() === true; } catch (error) { return false; }
     }
-
-    return new Promise(function (resolve) {
-      global.setTimeout(resolve, RESUME_READY_POLL_MS);
-    }).then(function () {
-      return waitForResumeReady(owner, currentAttempt + 1);
+    if (stopped()) return Promise.reject(new Error('Canonical Recording owner stopped before resume became ready.'));
+    if (ready()) return Promise.resolve(true);
+    if (typeof owner.subscribe !== 'function' || typeof global.setTimeout !== 'function') {
+      return Promise.reject(new Error('Canonical Recording resume readiness events are unavailable.'));
+    }
+    return new Promise(function (resolve, reject) {
+      let settled = false, unsubscribe = null, deadline = null;
+      function finish(error) {
+        if (settled) return;
+        settled = true;
+        if (deadline !== null && typeof global.clearTimeout === 'function') global.clearTimeout(deadline);
+        if (typeof unsubscribe === 'function') unsubscribe();
+        if (error) reject(error); else resolve(true);
+      }
+      deadline = global.setTimeout(function () {
+        finish(new Error('Canonical Recording resume did not become ready in time.'));
+      }, RESUME_READY_DEADLINE_MS);
+      try {
+        unsubscribe = owner.subscribe(function (snapshot) {
+          if (stopped(snapshot)) {
+            finish(new Error('Canonical Recording owner stopped before resume became ready.'));
+          } else if (ready()) finish(null);
+        });
+        // Canonical subscribe delivers its current snapshot synchronously.
+        if (settled && typeof unsubscribe === 'function') unsubscribe();
+      } catch (error) { finish(error); }
     });
   }
 
@@ -253,7 +269,7 @@
       // Otherwise the browser briefly renders the first frames from zero.
       return Promise.resolve(owner.start({autoPlay: false})).then(function (sessionId) {
         if (!sessionId) throw new Error('Canonical Recording session did not start.');
-        return waitForResumeReady(owner, 0);
+        return waitForResumeReady(owner);
       }).then(function () {
         return owner.seekAbsolute(target);
       }).then(function (seeked) {
