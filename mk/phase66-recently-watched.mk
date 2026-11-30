@@ -6,7 +6,7 @@ DAEMON_SRC += \
 
 # Router integration tests compiling ContinueWatchingApiRuntime.cpp directly
 # rather than through DAEMON_SRC need its existing Slice-66.6 dependencies.
-test-api-router test-test-http-server test-api-router-searchtimer-preview-epg-cache-refresh-route: REST_ROUTER_SRC += \
+test-api-router test-test-http-server test-api-router-searchtimer-preview-epg-cache-refresh-route test-api-router-epg-cache-routes: REST_ROUTER_SRC += \
 	core/media/src/RecentlyWatched.cpp \
 	core/media/src/RecentlyWatchedRepository.cpp
 
