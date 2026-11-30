@@ -6,6 +6,7 @@
 #include "DaemonLegacyOsdRuntime.h"
 #include "DaemonTeletextRuntime.h"
 #include "GenreBrowserApiRuntime.h"
+#include "EpgMetadataMaterializationQueue.h"
 #include "GlobalSearchApiRuntime.h"
 #include "LiveRemoteApiRuntime.h"
 #include "RecordingMediaHttpRuntime.h"
@@ -137,6 +138,20 @@ int DaemonRuntime::run()
          lastDurableBatchProgress]() mutable {
             publishCompletedRecordingRefreshes();
             publishRecordingPresentationChanges();
+            // Demand materialization completes on the existing EPG worker.
+            // Publish only a backend-scoped metadata invalidation here,
+            // where all other SnapshotChangeFeed sequences are allocated.
+            if (snapshotChangeFeed_ && snapshotChangeFeedService_ &&
+                liveTransportService_ && snapshotCacheService_) {
+                for (const auto& backendId :
+                     EpgMetadataMaterializationQueue::instance().takeCompletedBackends()) {
+                    snapshotChangeFeedService_->appendChanges(
+                        *snapshotChangeFeed_, snapshotCacheService_->generation(),
+                        {VdrChangeEvent(VdrChangeType::EpgMetadataChanged)}, backendId);
+                    liveTransportService_->publishChangeFeedEntry(
+                        snapshotChangeFeed_->entries().back());
+                }
+            }
             // Continue Watching lives in actor-scoped SQLite state, not the
             // VDR snapshot. Emit only backend-scoped invalidation after a
             // confirmed Browser/Device commit; authorized clients read back

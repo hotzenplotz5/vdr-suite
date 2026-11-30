@@ -1,5 +1,9 @@
 # Public API v1 coverage and client migration roadmap
 
+## TVScraper-Materialisierung – Browser-SSE (30.11.2026)
+
+Die bestehende Demand-Queue meldet abgeschlossene Materialisierungen pro Backend an den vorhandenen HTTP-Lifecycle-Owner; dieser publiziert `epgMetadata` über denselben Snapshot-Change-Feed/SSE. Keine EPG-/Live-TV-Gesamtinvalidierung, keine neue physische Browser-Verbindung und keine zeitgesteuerten Metadaten-GETs. Pending, NotFound und TransportFailure nutzen die bisherigen Queue-/Backoff-Zustände; offene Detailkarten reagieren auf passende Backend-Events und Resync. Device-Domains unverändert. C++-/CI-/Real-VDR-Abnahme ausstehend.
+
 ## Browser-Migration – EPG-Fenster (30.11.2026)
 
 Public-v1-Einzelkanal-Fenster bleiben unverändert. Die bisherigen Browser-Sammel- und Kompatibilitätswege verwenden jetzt `/api/v1/browser/epg/window` und `/api/v1/browser/epg/channel-window`. Derselbe Controller, dieselben Parameter, keine Requests pro Kanal zusätzlich, kein neuer Polling-Pfad. Die bestehende Artwork-Identität und PWA-Cache-Proof-Regeln werden erhalten. Bild- und Metadaten-Endpunkte bleiben separat zu prüfen; vollständige C++-/CI-/Real-VDR-Abnahme ausstehend.

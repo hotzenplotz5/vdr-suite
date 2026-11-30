@@ -2,6 +2,7 @@
 #include "SnapshotChangeFeed.h"
 #include "SnapshotChangeFeedService.h"
 #include "VdrChangeEvent.h"
+#include "EpgMetadataMaterializationQueue.h"
 
 #include <cassert>
 #include <initializer_list>
@@ -328,8 +329,45 @@ static void test_feed_retention_limits_and_monotonic_cursor()
     assert(feed.oldestSequenceNumber() == 2051);
 }
 
+static void test_epg_metadata_completion_uses_narrow_domain()
+{
+    auto& queue = EpgMetadataMaterializationQueue::instance();
+    queue.reset();
+    std::string status;
+    assert(queue.request("home", "C-1", "17", &status));
+    assert(status == "pending");
+    assert(!queue.request("home", "C-1", "17", &status));
+    assert(status == "pending");
+    assert(queue.request("home", "C-2", "18", &status));
+    assert(queue.request("other", "C-1", "17", &status));
+    assert(queue.takeCompletedBackends().empty());
+    const auto requests = queue.take(4);
+    assert(requests.size() == 3);
+    queue.complete(requests[0], EpgMetadataMaterializationOutcome::NotFound);
+    queue.complete(requests[1], EpgMetadataMaterializationOutcome::TransportFailure);
+    queue.complete(requests[2], EpgMetadataMaterializationOutcome::Success);
+    assert(!queue.request("home", "C-1", "17", &status));
+    assert(status == "not-found");
+    assert(!queue.request("home", "C-2", "18", &status));
+    assert(status == "transport-failure");
+    const auto backends = queue.takeCompletedBackends();
+    assert(backends.size() == 2 && backends.count("home") && backends.count("other"));
+    assert(queue.takeCompletedBackends().empty());
+    SnapshotChangeFeed feed;
+    SnapshotChangeFeedService service;
+    for (const auto& backend : backends)
+        service.appendChanges(feed, 23,
+            {VdrChangeEvent(VdrChangeType::EpgMetadataChanged)}, backend);
+    assert(feed.entries().size() == 2);
+    assertDomains(feed.entries().front(), {"epgMetadata"});
+    assert(feed.entries().front().backendId() == "home");
+    assert(feed.entries().back().sequenceNumber() == 2);
+    queue.reset();
+}
+
 int main()
 {
+    test_epg_metadata_completion_uses_narrow_domain();
     test_feed_retention_limits_and_monotonic_cursor();
     test_entry_stores_sequence_generation_backend_and_domains();
     test_entry_stores_explicit_backend_id();

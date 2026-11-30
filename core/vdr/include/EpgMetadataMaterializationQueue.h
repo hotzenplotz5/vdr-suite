@@ -38,8 +38,10 @@ public:
     bool request(
         const std::string& backendId,
         const std::string& channelId,
-        const std::string& eventId)
+        const std::string& eventId,
+        std::string* status = nullptr)
     {
+        if (status) *status = "unavailable";
         if (channelId.empty() || eventId.empty()) return false;
 
         const std::string normalizedBackendId =
@@ -55,11 +57,19 @@ public:
         const auto suppressed = suppressedUntilByKey_.find(key);
         if (suppressed != suppressedUntilByKey_.end())
         {
-            if (suppressed->second > now) return false;
+            if (suppressed->second.first > now) {
+                if (status) *status = suppressed->second.second ==
+                    EpgMetadataMaterializationOutcome::NotFound
+                    ? "not-found" : "transport-failure";
+                return false;
+            }
             suppressedUntilByKey_.erase(suppressed);
         }
 
-        if (pendingKeys_.find(key) != pendingKeys_.end()) return false;
+        if (pendingKeys_.find(key) != pendingKeys_.end()) {
+            if (status) *status = "pending";
+            return false;
+        }
         if (requests_.size() >= MaximumPendingRequests) return false;
 
         EpgMetadataMaterializationRequest request;
@@ -70,6 +80,7 @@ public:
 
         pendingKeys_.insert(key);
         requests_.push_back(std::move(request));
+        if (status) *status = "pending";
         return true;
     }
 
@@ -89,11 +100,13 @@ public:
     }
 
     void complete(
-        const std::string& key,
+        const EpgMetadataMaterializationRequest& request,
         EpgMetadataMaterializationOutcome outcome)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        pendingKeys_.erase(key);
+        const auto& key = request.key;
+        if (!pendingKeys_.erase(key)) return;
+        completedBackends_.insert(request.backendId);
 
         if (outcome == EpgMetadataMaterializationOutcome::Success)
         {
@@ -101,10 +114,20 @@ public:
             return;
         }
 
-        suppressedUntilByKey_[key] = Clock::now() + (
+        suppressedUntilByKey_[key] = {Clock::now() + (
             outcome == EpgMetadataMaterializationOutcome::NotFound
                 ? MetadataNotFoundBackoff
-                : MetadataTransportBackoff);
+                : MetadataTransportBackoff), outcome};
+    }
+
+    // The existing daemon HTTP owner drains completed backend invalidations;
+    // the background worker never publishes directly into the SSE feed.
+    std::set<std::string> takeCompletedBackends()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::set<std::string> result;
+        result.swap(completedBackends_);
+        return result;
     }
 
     std::size_t pendingCount() const
@@ -119,6 +142,7 @@ public:
         requests_.clear();
         pendingKeys_.clear();
         suppressedUntilByKey_.clear();
+        completedBackends_.clear();
     }
 
 private:
@@ -141,5 +165,7 @@ private:
     mutable std::mutex mutex_;
     std::deque<EpgMetadataMaterializationRequest> requests_;
     std::set<std::string> pendingKeys_;
-    std::map<std::string, Clock::time_point> suppressedUntilByKey_;
+    std::map<std::string, std::pair<Clock::time_point,
+        EpgMetadataMaterializationOutcome>> suppressedUntilByKey_;
+    std::set<std::string> completedBackends_;
 };

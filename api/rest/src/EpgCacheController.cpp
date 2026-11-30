@@ -556,14 +556,16 @@ ApiResponse EpgCacheController::getMetadata(
         return jsonResponse(200, cached);
     }
 
+    std::string status;
     EpgMetadataMaterializationQueue::instance().request(
         normalizedBackendId,
         channelId,
-        eventId);
+        eventId,
+        &status);
 
     return jsonResponse(
         200,
-        "{\"available\":false,\"status\":\"pending\"}");
+        "{\"available\":false,\"status\":\"" + status + "\"}");
 }
 
 ApiResponse EpgCacheController::getMetadataImage(
