@@ -179,6 +179,12 @@ async function run() {
   catalogError = {status:401,code:'unauthorized'};
   assert.strictEqual(await captureFailure(()=>api.fetchClientChannels(fullQuery)),catalogError);
   assert.strictEqual(requests.length,beforeCatalog+1);
+  context.fetch = (url, options) => {
+    requests.push({url: String(url), options});
+    return Promise.resolve(response(503, {
+      error: {code: 'backend_unavailable', message: 'Backend unavailable', requestId: 'req-phase69f-read-alias'}
+    }));
+  };
   for (const [name, route] of [
     ['fetchClientEpgCacheNowNext', '/api/v1/browser/epg/now-next'],
     ['fetchClientEpgCacheNowNextArtwork', '/api/v1/browser/epg/now-next-artwork']
