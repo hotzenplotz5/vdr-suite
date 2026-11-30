@@ -253,3 +253,13 @@ the native mutation transport, including when a previous result was lost.
 An uncertain outcome remains unconfirmed; a different Recording's operation
 cannot verify it. Existing POST contracts are unchanged for legacy callers.
 The browser now reads the exact operation on matching SSE hints, resync, reconnect, visibility or explicit refresh. An initial unconfirmed submission schedules one immediate readback, not a timer or repeat POST. Native cut state is refreshed through the same shared feed, including Recording cache completion; in-flight hints are retained. The source-level cut projection cannot settle an exact pending operation. No periodic browser status or mutation-verification timer remains. Unknown outcomes remain visibly unresolved without automatic redispatch. Legacy callers retain the original POST contract; real browser/VDR acceptance remains pending.
+
+
+Legacy Agent result delivery also emits the same backend-scoped editing hint only
+after a new durable result commit, never on a rejected or replayed transport
+receipt. The existing legacy marks reconciliation worker publishes a second hint
+when authoritative verification is committed. Both use the existing Core
+lifecycle handoff; the legacy worker cadence is not shortened. Exact status
+readback classifies the existing verified/not-started rejection tuple instead of
+mistaking it for an unknown result. The historical Agent workers and any remaining
+native read-only replay-ledger recovery are separate acceptance boundaries.

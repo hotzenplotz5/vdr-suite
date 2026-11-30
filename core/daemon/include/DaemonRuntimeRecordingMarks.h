@@ -3,7 +3,9 @@
 #include "BackendRuntimeContext.h"
 #include "VdrRecordingCacheRepository.h"
 
+#include <functional>
 #include <memory>
+#include <set>
 #include <vector>
 
 class BackendAccessPolicy;
@@ -17,6 +19,9 @@ bool configureDaemonRecordingMarksRuntime(
     BackendRegistryService& backendRegistryService,
     BackendAccessPolicy& backendAccessPolicy,
     BackendAgentRepository& backendAgentRepository,
-    BackendAgentCommandRepository& backendAgentCommandRepository);
+    BackendAgentCommandRepository& backendAgentCommandRepository,
+    std::function<void()> onChanged);
 
+void notifyDaemonRecordingMarksChanged(const std::string& backendId);
+std::set<std::string> takeDaemonRecordingMarksChanges();
 void resetDaemonRecordingMarksRuntime();

@@ -1273,6 +1273,11 @@ void BackendAgentCommandDeliveryService::setMediaImportCleanupPublished(
 {
     mediaImportCleanupPublished_ = std::move(publish);
 }
+void BackendAgentCommandDeliveryService::setRecordingEditingResultPublished(
+    RecordingEditingResultPublished publish)
+{
+    recordingEditingResultPublished_ = std::move(publish);
+}
 void BackendAgentCommandDeliveryService::setMediaShrinkReceiptFenceCheck(
     MediaShrinkReceiptFenceCheck check)
 {
@@ -1713,6 +1718,13 @@ BackendAgentCommandResultAck BackendAgentCommandDeliveryService::result(
         }
     }
 
+    if (result.accepted && !result.replayed && assignment && recordingEditingResultPublished_ &&
+        (assignment->commandType == vdrsuite::agent::kBackendAgentRecordingCutCommandType ||
+         assignment->commandType == vdrsuite::agent::kBackendAgentRecordingMarksModifyCommandType))
+    {
+        try { recordingEditingResultPublished_(*assignment); }
+        catch (...) {} // A hint cannot veto an already durable Agent result.
+    }
     if (result.accepted)
         result.dropResponse =
             commandRepository_.consumeFault(value.backendId, "result");

@@ -2,6 +2,9 @@
 #include "DaemonRuntime.h"
 
 #include "DaemonRuntimeRecordingCut.h"
+#include "DaemonRuntimeRecordingMarks.h"
+#include "BackendAgentRecordingCut.h"
+#include "BackendAgentRecordingMarksModify.h"
 #include "EpgTimerIntentAdmissionRepository.h"
 #include "EpgTimerIntentAtomicAdmissionService.h"
 #include "EpgNativeTimerClockAttestation.h"
@@ -723,6 +726,16 @@ bool DaemonRuntime::initialize()
             *backendAgentAuthReadRepository_,
             *backendAgentAccountabilityRepository_,
             backendAgentCommandPollRepository_.get());
+
+    backendAgentCommandDeliveryService_->setRecordingEditingResultPublished(
+        [](const BackendAgentCommandAssignment& assignment) {
+            if (assignment.commandType == vdrsuite::agent::kBackendAgentRecordingCutCommandType) {
+                notifyDaemonRecordingCutChanged(assignment.backendId);
+                requestDaemonRecordingCutReconciliation(assignment.backendId);
+            } else if (assignment.commandType == vdrsuite::agent::kBackendAgentRecordingMarksModifyCommandType) {
+                notifyDaemonRecordingMarksChanged(assignment.backendId);
+            }
+        });
 
     // A6: bind the real Core operation and effective grant authorities at
     // the Agent receipt boundary. This does not advertise or execute Media

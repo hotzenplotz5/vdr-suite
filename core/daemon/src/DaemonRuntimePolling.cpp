@@ -1,5 +1,6 @@
 #include "DaemonRuntime.h"
 #include "DaemonRuntimeRecordingCut.h"
+#include "DaemonRuntimeRecordingMarks.h"
 
 #include "NativeTimerCreateProductiveRuntime.h"
 #include "NativeTimerDeleteProductiveRuntime.h"
@@ -79,7 +80,8 @@ void DaemonRuntime::publishPendingSuiteBridgeRecordingHints()
         !snapshotCacheService_ || !liveTransportService_) return;
     const bool nativeHint = suiteBridgeRecordingHint_.exchange(false);
     const auto completedCuts = takeDaemonRecordingCutChanges();
-    if (!nativeHint && completedCuts.empty()) return;
+    const auto completedMarks = takeDaemonRecordingMarksChanges();
+    if (!nativeHint && completedCuts.empty() && completedMarks.empty()) return;
 
     // Same Core thread, same trackers and feed, no additional VDR poll.
     for (const auto& backendRuntimeContext : backendRuntimeContexts_) {
@@ -94,6 +96,11 @@ void DaemonRuntime::publishPendingSuiteBridgeRecordingHints()
                 return change.type() == VdrChangeType::RecordingCutChanged;
             }))
             readyChanges.emplace_back(VdrChangeType::RecordingCutChanged);
+        if (completedMarks.count(backendRuntimeContext->backendId) != 0 &&
+            std::none_of(readyChanges.begin(), readyChanges.end(), [](const auto& change) {
+                return change.type() == VdrChangeType::RecordingMarksChanged;
+            }))
+            readyChanges.emplace_back(VdrChangeType::RecordingMarksChanged);
         if (readyChanges.empty()) continue;
         const int previousLatestSequenceNumber =
             snapshotChangeFeed_->latestSequenceNumber();

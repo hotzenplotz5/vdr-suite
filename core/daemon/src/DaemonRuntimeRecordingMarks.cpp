@@ -13,6 +13,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace
 {
@@ -23,6 +24,8 @@ std::thread recordingMarksReconciliationThread;
 const std::vector<std::unique_ptr<BackendRuntimeContext>>*
     recordingMarksReconciliationRuntimeContexts = nullptr;
 BackendAgentCommandRepository* recordingMarksReconciliationCommands = nullptr;
+std::set<std::string> recordingMarksChangedBackends;
+std::function<void()> recordingMarksChangedWakeup;
 
 std::int64_t nowSeconds()
 {
@@ -134,7 +137,7 @@ void reconcileRecordingMarksMutationsOnce(
 
         BackendAgentRecordingMarksModifyVerification verification;
         std::string reasonCode;
-        commands.verifyRecordingMarksModifyReadback(
+        if (commands.verifyRecordingMarksModifyReadback(
             candidate.assignment.commandId,
             candidate.assignment.requestFingerprint,
             candidate.recordingKey,
@@ -142,7 +145,8 @@ void reconcileRecordingMarksMutationsOnce(
             nativeMarks.marksRevision,
             nowSeconds(),
             verification,
-            reasonCode);
+            reasonCode))
+            notifyDaemonRecordingMarksChanged(candidate.assignment.backendId);
     }
 }
 
@@ -159,11 +163,14 @@ void stopRecordingMarksReconciliation()
     std::lock_guard<std::mutex> lock(recordingMarksReconciliationMutex);
     recordingMarksReconciliationRuntimeContexts = nullptr;
     recordingMarksReconciliationCommands = nullptr;
+    recordingMarksChangedBackends.clear();
+    recordingMarksChangedWakeup = {};
 }
 
 void startRecordingMarksReconciliation(
     const std::vector<std::unique_ptr<BackendRuntimeContext>>& runtimeContexts,
-    BackendAgentCommandRepository& commands)
+    BackendAgentCommandRepository& commands,
+    std::function<void()> onChanged)
 {
     stopRecordingMarksReconciliation();
     {
@@ -171,6 +178,7 @@ void startRecordingMarksReconciliation(
         recordingMarksReconciliationStopRequested = false;
         recordingMarksReconciliationRuntimeContexts = &runtimeContexts;
         recordingMarksReconciliationCommands = &commands;
+        recordingMarksChangedWakeup = std::move(onChanged);
     }
 
     recordingMarksReconciliationThread = std::thread([]() {
@@ -195,13 +203,35 @@ void startRecordingMarksReconciliation(
 }
 }
 
+void notifyDaemonRecordingMarksChanged(const std::string& backendId)
+{
+    if (backendId.empty()) return;
+    std::function<void()> wakeup;
+    {
+        std::lock_guard<std::mutex> lock(recordingMarksReconciliationMutex);
+        if (recordingMarksReconciliationStopRequested || !recordingMarksReconciliationRuntimeContexts) return;
+        if (recordingMarksChangedBackends.empty()) wakeup = recordingMarksChangedWakeup;
+        recordingMarksChangedBackends.insert(backendId);
+    }
+    if (wakeup) wakeup();
+}
+
+std::set<std::string> takeDaemonRecordingMarksChanges()
+{
+    std::lock_guard<std::mutex> lock(recordingMarksReconciliationMutex);
+    auto changed = std::move(recordingMarksChangedBackends);
+    recordingMarksChangedBackends.clear();
+    return changed;
+}
+
 bool configureDaemonRecordingMarksRuntime(
     VdrRecordingCacheRepository& recordingCacheRepository,
     const std::vector<std::unique_ptr<BackendRuntimeContext>>& backendRuntimeContexts,
     BackendRegistryService& backendRegistryService,
     BackendAccessPolicy& backendAccessPolicy,
     BackendAgentRepository& backendAgentRepository,
-    BackendAgentCommandRepository& backendAgentCommandRepository)
+    BackendAgentCommandRepository& backendAgentCommandRepository,
+    std::function<void()> onChanged)
 {
     VdrRecordingCacheRepository* const recordingCache =
         &recordingCacheRepository;
@@ -451,10 +481,8 @@ bool configureDaemonRecordingMarksRuntime(
                 result.verified = true;
                 result.canonicalMarksRevision = verification.canonicalMarksRevision;
             } else {
-                const auto receipt = commands->resultForCommand(existing->commandId);
-                if (receipt && receipt->requestFingerprint == existing->requestFingerprint &&
-                    receipt->resultCategory == "rejected" &&
-                    receipt->dispatchState == "rejected_without_effect") {
+                if (commands->recordingMarksModifyRejectedForOperation(
+                    backendId, operationId, existing->commandId, existing->requestFingerprint)) {
                     result.reasonCode = "recording_marks_modify_rejected";
                     return result;
                 }
@@ -466,7 +494,7 @@ bool configureDaemonRecordingMarksRuntime(
         });
 
     if (!configured) return false;
-    startRecordingMarksReconciliation(backendRuntimeContexts, backendAgentCommandRepository);
+    startRecordingMarksReconciliation(backendRuntimeContexts, backendAgentCommandRepository, std::move(onChanged));
     return true;
 }
 

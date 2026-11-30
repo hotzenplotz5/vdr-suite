@@ -230,6 +230,19 @@ void startRecordingCutReconciliation(
 }
 }
 
+void notifyDaemonRecordingCutChanged(const std::string& backendId)
+{
+    if (backendId.empty()) return;
+    std::function<void()> wakeup;
+    {
+        std::lock_guard<std::mutex> lock(recordingCutReconciliationMutex);
+        if (recordingCutReconciliationStopRequested || !recordingCutReconciliationRuntimeContexts) return;
+        if (recordingCutChangedBackends.empty()) wakeup = recordingCutChangedWakeup;
+        recordingCutChangedBackends.insert(backendId);
+    }
+    if (wakeup) wakeup();
+}
+
 void requestDaemonRecordingCutReconciliation(const std::string& backendId)
 {
     if (backendId.empty()) return;
@@ -640,7 +653,8 @@ bool configureDaemonRecordingCutRuntime(
                 const auto receipt = commands->resultForCommand(existing->commandId);
                 if (receipt && receipt->requestFingerprint == existing->requestFingerprint &&
                     receipt->resultCategory == "rejected" &&
-                    receipt->dispatchState == "rejected_without_effect") {
+                    receipt->dispatchState == "not_started" &&
+                    receipt->verificationState == "verified" && receipt->retryClassification == "none") {
                     result.reasonCode = "recording_cut_rejected";
                     return result;
                 }

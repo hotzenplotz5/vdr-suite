@@ -20,7 +20,8 @@ bool configureDaemonRecordingEditingRuntime(
             backendRegistryService,
             backendAccessPolicy,
             backendAgentRepository,
-            backendAgentCommandRepository))
+            backendAgentCommandRepository,
+            onCutChanged))
         return false;
 
     if (!configureDaemonRecordingCutRuntime(

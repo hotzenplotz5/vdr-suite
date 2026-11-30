@@ -29,6 +29,7 @@ bool configureDaemonRecordingCutRuntime(
     BackendAgentCommandRepository& backendAgentCommandRepository,
     std::function<void()> onChanged);
 
+void notifyDaemonRecordingCutChanged(const std::string& backendId);
 void requestDaemonRecordingCutReconciliation(const std::string& backendId);
 std::set<std::string> takeDaemonRecordingCutChanges();
 void resetDaemonRecordingCutRuntime();

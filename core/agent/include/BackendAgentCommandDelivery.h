@@ -229,6 +229,8 @@ public:
     using MediaImportCleanupPublished =
         std::function<void(const std::string& operationId)>;
     void setMediaImportCleanupPublished(MediaImportCleanupPublished publish);
+    using RecordingEditingResultPublished = std::function<void(const BackendAgentCommandAssignment&)>;
+    void setRecordingEditingResultPublished(RecordingEditingResultPublished publish);
 
     // Stage and publish require distinct canonical Core authority checks.
     // The shipped daemon registers none: missing handlers deny every HEVC
@@ -302,6 +304,7 @@ private:
     MediaImportReceiptFenceCheck mediaImportReceiptFenceCheck_;
     MediaImportResultApply mediaImportResultApply_;
     MediaImportCleanupPublished mediaImportCleanupPublished_;
+    RecordingEditingResultPublished recordingEditingResultPublished_;
     MediaShrinkReceiptFenceCheck mediaShrinkReceiptFenceCheck_;
     MediaShrinkResultApply mediaShrinkResultApply_;
 };
