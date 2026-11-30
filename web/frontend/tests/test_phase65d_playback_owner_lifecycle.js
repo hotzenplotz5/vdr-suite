@@ -144,6 +144,8 @@ function flush(count = 10) {
   let activeTrackId = 'audio-1';
   let fallbackSelections = 0;
   let lifecycle = null;
+  let indexReady = false;
+  const trackSources = [];
 
   const document = {createElement: node};
   let assigned = {};
@@ -154,16 +156,31 @@ function flush(count = 10) {
     clearTimeout: clearTimeoutFake,
     VdrSuiteBrowserSession: {csrfHeaders() { return {'X-CSRF-Token': 'csrf-lifecycle'}; }},
     VdrSuiteClientApi: {
+      createClientLiveUpdateSource() {
+        const source = {closed: false, handlers: {},
+          addEventListener(name, fn) { this.handlers[name] = fn; },
+          close() { this.closed = true; },
+          emit(backendId, changedDomains) {
+            this.handlers.update({data: JSON.stringify({backendId, changedDomains})});
+          }};
+        trackSources.push(source);
+        return source;
+      },
       requestJson(requestPath, options) {
         assert.strictEqual(requestPath, '/api/media/sessions');
         const body = JSON.parse(options.body);
         requests.push(body);
         assert.strictEqual(body.operation, 'track-status');
+        const resultTracks = tracks(activeTrackId);
+        if (!indexReady) {
+          resultTracks.audio.selectionSupported = false;
+          resultTracks.audio.selectionReason = 'recording_audio_track_selection_preparing';
+        }
         return Promise.resolve({mediaSession: {
           id: body.sessionId,
           state: 'ready',
           presentationProfileId: activeProfileId,
-          tracks: tracks(activeTrackId)
+          tracks: resultTracks
         }});
       }
     }
@@ -297,7 +314,25 @@ function flush(count = 10) {
 
   let select = find(ownerShell, item => item.tagName === 'SELECT');
   assert.ok(select, 'track selector must remain in the persistent owner shell');
+  assert.strictEqual(select.disabled, true, 'index preparing leaves audio selection unavailable');
+  assert.strictEqual(trackSources.length, 1);
+  assert.strictEqual(requests.length, 1);
+  const source = trackSources[0];
+  source.emit('other', ['recordingIndex']);
+  source.emit('default', ['recordings']);
+  await flush();
+  assert.strictEqual(requests.length, 1, 'idle and foreign events must not read track status');
+  assert.strictEqual(timerCalls, 0);
+  indexReady = true;
+  source.emit('default', ['recordingIndex']);
+  source.emit('default', ['recordingIndex']);
+  await flush();
+  assert.strictEqual(requests.length, 2, 'index completion burst coalesces');
+  assert.strictEqual(source.closed, true);
   assert.strictEqual(select.disabled, false);
+  source.emit('default', ['recordingIndex']);
+  await flush();
+  assert.strictEqual(requests.length, 2, 'stale event subscription cannot read status');
 
   // Model the production progressive -> HLS transport replacement on the same
   // persistent outer owner. The real fast owner publishes `transport-replaced`

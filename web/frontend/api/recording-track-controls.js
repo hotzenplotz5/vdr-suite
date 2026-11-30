@@ -8,8 +8,7 @@
   'use strict';
 
   const marker = '__vdrSuiteRecordingTrackControlsBound';
-  const TRACK_STATUS_POLL_MS = 750;
-  const TRACK_STATUS_MAX_FAILURES = 5;
+  const LEGACY_SESSION_WATCH_MS = 750;
   if (!global || !global.document || global[marker] === true) return;
 
   const descriptor = Object.getOwnPropertyDescriptor(global, 'VdrSuiteRecordings2Playback');
@@ -288,8 +287,7 @@
     let disposed = false;
     let selectionInFlight = false;
     let selectedTrackId = '';
-    let pollTimer = null;
-    let pollFailures = 0;
+    let trackReadOwner = null;
     let activeSessionId = '';
     let activeProfileId = '';
     let sessionWatchTimer = null;
@@ -326,11 +324,10 @@
       return Math.max(0, absolute - localSeconds);
     }
 
-    function clearPoll() {
-      if (pollTimer !== null && typeof global.clearTimeout === 'function') {
-        try { global.clearTimeout(pollTimer); } catch (error) {}
-      }
-      pollTimer = null;
+    function clearTrackEvents() {
+      const owner = trackReadOwner;
+      trackReadOwner = null;
+      if (owner && owner.source) owner.source.close();
     }
 
     function clearSessionWatch() {
@@ -372,9 +369,8 @@
     }
 
     function resetTrackPresentation() {
-      clearPoll();
+      clearTrackEvents();
       detachManagedSubtitle();
-      pollFailures = 0;
       activeSessionId = '';
       activeProfileId = '';
       selectedTrackId = '';
@@ -508,7 +504,6 @@
       if (currentId && currentId !== activeSessionId) {
         detachManagedSubtitle();
         activeSessionId = currentId;
-        pollFailures = 0;
         refreshTracks();
         return;
       }
@@ -548,7 +543,6 @@
         else if (currentId && currentId !== activeSessionId) {
           detachManagedSubtitle();
           activeSessionId = currentId;
-          pollFailures = 0;
           refreshTracks();
         }
         else if (currentId && subtitlePreferenceTrackId !== 'off' &&
@@ -560,18 +554,9 @@
           }
         }
         scheduleSessionWatch();
-      }, TRACK_STATUS_POLL_MS);
+      }, LEGACY_SESSION_WATCH_MS);
       sessionWatchTimer = handle;
       if (handle && typeof handle.unref === 'function') handle.unref();
-    }
-
-    function scheduleRefresh() {
-      if (disposed || pollTimer !== null || typeof global.setTimeout !== 'function') return;
-      pollTimer = global.setTimeout(function () {
-        pollTimer = null;
-        refreshTracks();
-      }, TRACK_STATUS_POLL_MS);
-      if (pollTimer && typeof pollTimer.unref === 'function') pollTimer.unref();
     }
 
     function renderTracks(mediaSession) {
@@ -649,49 +634,91 @@
         : 'Untertitel: Aus · Auswahl ist in diesem Wiedergabepfad nicht verfügbar.';
 
       host.hidden = audioRow.hidden && subtitleRow.hidden && subtitleInfo.hidden && note.hidden;
-      const reason = text(audio && audio.selectionReason);
-      if (!audioSelectable && reason === 'recording_audio_track_selection_preparing') scheduleRefresh();
-      else clearPoll();
+      const preparing = !audioSelectable &&
+        text(audio && audio.selectionReason) === 'recording_audio_track_selection_preparing';
 
       if (subtitleSelectionSupported && subtitlePreferenceTrackId !== 'off') {
         Promise.resolve().then(function () {
           return applySubtitlePreference(false);
         }).catch(function () {});
       }
+      return preparing;
+    }
+
+    function trackReadCurrent(owner) {
+      return !disposed && trackReadOwner === owner && activeSessionId === owner.sessionId;
+    }
+
+    function kickTrackRead(owner) {
+      if (!trackReadCurrent(owner)) return;
+      owner.pending = true;
+      if (owner.reading || owner.scheduled) return;
+      owner.scheduled = true;
+      Promise.resolve().then(function () {
+        owner.scheduled = false;
+        if (!trackReadCurrent(owner) || !owner.pending || owner.reading) return;
+        owner.pending = false;
+        owner.reading = true;
+        return trackStatus(owner.backendId, owner.sessionId).then(function (session) {
+          if (!trackReadCurrent(owner)) return;
+          const mediaSession = session && session.mediaSession;
+          if (!mediaSession || mediaSession.state !== 'ready' ||
+              safeSessionId(mediaSession.id) !== owner.sessionId) {
+            throw new Error('Track-Status gehört nicht zur aktiven Recording-MediaSession.');
+          }
+          const currentId = safeSessionId(panel.sessionId());
+          if (currentId && currentId !== owner.sessionId) {
+            refreshTracks();
+            return;
+          }
+          if (owner.failed && note.textContent === 'Track-Informationen konnten nicht geladen werden.') {
+            setNote('', false);
+          }
+          owner.failed = false;
+          if (!renderTracks(mediaSession)) clearTrackEvents();
+        }).catch(function () {
+          if (!trackReadCurrent(owner)) return;
+          owner.failed = true;
+          setNote('Track-Informationen konnten nicht geladen werden.', true);
+          host.hidden = false;
+          // Reconnect or a new index event can recover this read. No timer retry.
+        }).finally(function () {
+          owner.reading = false;
+          if (owner.pending && trackReadCurrent(owner)) kickTrackRead(owner);
+        });
+      });
     }
 
     function refreshTracks() {
-      if (disposed) return Promise.resolve(false);
+      if (disposed) return;
       const id = safeSessionId(panel.sessionId()) || activeSessionId;
-      if (!id) return Promise.resolve(false);
+      if (!id) return;
+      if (trackReadOwner && trackReadOwner.sessionId === id && trackReadCurrent(trackReadOwner)) {
+        kickTrackRead(trackReadOwner);
+        return;
+      }
+      clearTrackEvents();
       activeSessionId = id;
-      return trackStatus(backendId, id).then(function (session) {
-        if (disposed) return false;
-        const mediaSession = session && session.mediaSession;
-        if (safeSessionId(mediaSession && mediaSession.id) !== id ||
-            !mediaSession || mediaSession.state !== 'ready') {
-          throw new Error('Track-Status gehört nicht zur aktiven Recording-MediaSession.');
-        }
-        const currentId = safeSessionId(panel.sessionId());
-        if (currentId && currentId !== id) {
-          activeSessionId = currentId;
-          scheduleRefresh();
-          return false;
-        }
-        pollFailures = 0;
-        renderTracks(mediaSession);
-        return mediaSession;
-      }).catch(function () {
-        if (disposed) return false;
-        pollFailures += 1;
-        if (pollFailures < TRACK_STATUS_MAX_FAILURES) scheduleRefresh();
-        else {
-          clearPoll();
-          setNote('Track-Informationen konnten nicht geladen werden.', true);
-          host.hidden = false;
-        }
-        return false;
-      });
+      const owner = {sessionId: id, backendId: text(backendId || 'default'),
+        source: null, reading: false, pending: false, scheduled: false, failed: false};
+      trackReadOwner = owner;
+      const api = global.VdrSuiteClientApi;
+      const source = api && typeof api.createClientLiveUpdateSource === 'function'
+        ? api.createClientLiveUpdateSource() : null;
+      if (source && typeof source.addEventListener === 'function') {
+        owner.source = source;
+        source.onopen = function () { kickTrackRead(owner); };
+        source.addEventListener('resync', function () { kickTrackRead(owner); });
+        source.addEventListener('update', function (event) {
+          if (!trackReadCurrent(owner)) return;
+          let data;
+          try { data = JSON.parse(event.data); } catch (_) { return; }
+          if (data && data.backendId === owner.backendId && Array.isArray(data.changedDomains) &&
+              data.changedDomains.includes('recordingIndex')) kickTrackRead(owner);
+        });
+      }
+      // Subscribe before initial read; completion may race the pending response.
+      kickTrackRead(owner);
     }
 
     function performHlsSelection(targetTrackId, previousTrackId, id, playbackState) {
@@ -882,7 +909,6 @@
       if (usingCanonicalLifecycle) return result;
       return Promise.resolve(result).then(function (id) {
         activeSessionId = safeSessionId(id) || safeSessionId(panel.sessionId());
-        pollFailures = 0;
         refreshTracks();
         scheduleSessionWatch();
         return id;
@@ -891,7 +917,7 @@
 
     if (typeof panel.stop === 'function') {
       wrapped.stop = function () {
-        clearPoll();
+        clearTrackEvents();
         if (!usingCanonicalLifecycle) {
           resetTrackPresentation();
           scheduleSessionWatch();
@@ -902,7 +928,7 @@
 
     if (typeof panel.relinquishForReplacement === 'function') {
       wrapped.relinquishForReplacement = function () {
-        clearPoll();
+        clearTrackEvents();
         clearSessionWatch();
         clearOwnerLifecycle();
         detachManagedSubtitle();
@@ -916,7 +942,7 @@
       wrapped.destroy = function () {
         if (disposed) return;
         disposed = true;
-        clearPoll();
+        clearTrackEvents();
         clearSessionWatch();
         clearOwnerLifecycle();
         detachManagedSubtitle();
