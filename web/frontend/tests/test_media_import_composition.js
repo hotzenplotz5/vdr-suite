@@ -2790,16 +2790,33 @@ function renderHevcHomeActivity() {}
   assert(!findClass(mount, 'media-import-preview').textContent.includes(
     'Veralteter Film'), 'late source A must never replace source B preview');
 
-  // HTTP 202 is intentionally visible until the bounded next GET completes.
+  // HTTP 202 waits for a matching completion event, not a periodic GET.
   previewMode = 'pending-first';
   raceSelect.value = SOURCE_B;
   await findClass(mount, 'media-import-preview-retry').listeners.click();
   await settle();
   assert(findClass(mount, 'media-import-preview').textContent.includes(
     'Film wird geprüft'));
-  const retryPreview = timerCallbacks[timerCallbacks.length - 1];
-  retryPreview();
+  const selectedStream = sourceStreams[sourceStreams.length - 1];
+  const pendingSelectedReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'other-backend', changedDomains: ['mediaImportPreview']
+  })});
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportSourcesUnrelated']
+  })});
   await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    pendingSelectedReads, 'unrelated events and idle time do not reread pending preview');
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    pendingSelectedReads + 1, 'completion burst reads the selected source once');
   assert(findClass(mount, 'media-import-preview').textContent.includes(
     'VDR-Zielordner: Serien/Andor/Weiterer Film'));
 
@@ -4008,14 +4025,13 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(firstScanInitial.length, 1);
   assert(firstScanInitial[0].path.endsWith('/preview?cached=1'),
     'first-time inspection first tries the saved catalog, not forced refresh');
-  const firstScanPoll = timerCallbacks[timerCallbacks.length - 1];
-  firstScanPoll();
+  sourceStreams[sourceStreams.length - 1].listeners.resync();
   await settle();
   const firstScanAll = requests.slice(firstScanBefore).filter(function (entry) {
     return entry.path.includes('/' + SCAN_ID + '/preview');
   });
   assert.strictEqual(firstScanAll.length, 2,
-    'initial pending inspection is polled once, not restarted');
+    'initial pending inspection gets one resync readback, not a restart');
   assert(firstScanAll.every(function (entry) {
     return !entry.path.endsWith('/preview?refresh=1');
   }), 'completed first-time inspection must not trigger a redundant refresh=1');

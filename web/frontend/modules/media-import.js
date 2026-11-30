@@ -152,6 +152,20 @@
     }
   }
 
+  function clearSelectedPreviewWait(view) {
+    if (view.previewTimer !== null) global.clearTimeout(view.previewTimer);
+    view.previewTimer = null;
+    view.previewWake = null;
+    view.selectedPreviewPending = false;
+  }
+
+  function signalPreviewChange(view) {
+    if (!isCurrent(view)) return;
+    ++view.previewEventRevision;
+    const wake = view.previewWake;
+    if (wake) wake();
+  }
+
   function closeSourceEvents(view) {
     if (view.sourceEventSource &&
         typeof view.sourceEventSource.close === 'function')
@@ -203,19 +217,24 @@
       if (!isCurrent(view) || view.sourceEventSource !== source) return;
       if (view.sourceEventsOpened) queueSourceRefresh(view);
       view.sourceEventsOpened = true;
+      signalPreviewChange(view);
     };
     source.addEventListener('update', function (event) {
       if (!isCurrent(view) || view.sourceEventSource !== source) return;
       let data;
       try { data = JSON.parse(event.data); } catch (_) { return; }
-      if (data && data.backendId === view.backendId &&
-          Array.isArray(data.changedDomains) &&
-          data.changedDomains.includes('mediaImportSources'))
+      if (!data || data.backendId !== view.backendId ||
+          !Array.isArray(data.changedDomains)) return;
+      if (data.changedDomains.includes('mediaImportSources'))
         queueSourceRefresh(view);
+      if (data.changedDomains.includes('mediaImportPreview'))
+        signalPreviewChange(view);
     });
     source.addEventListener('resync', function () {
-      if (isCurrent(view) && view.sourceEventSource === source)
+      if (isCurrent(view) && view.sourceEventSource === source) {
         queueSourceRefresh(view);
+        signalPreviewChange(view);
+      }
     });
   }
 
@@ -461,8 +480,7 @@
       clearPolling(current);
       closeSourceEvents(current);
       closeOperationEvents(current);
-      if (current.previewTimer !== null) global.clearTimeout(current.previewTimer);
-      current.previewTimer = null;
+      clearSelectedPreviewWait(current);
       if (current.backgroundTimer !== null) global.clearTimeout(current.backgroundTimer);
       current.backgroundTimer = null;
       ++current.backgroundGeneration;
@@ -3562,6 +3580,7 @@
         view.backgroundBusy) return;
     if (view.batch || view.submitting || view.inspectingBatch ||
         (view.attempt && !terminalState(view.attempt.state)) ||
+        view.selectedPreviewPending ||
         (view.select.value && !view.previewResult && !view.previewFailed)) {
       // A selected source owns the single Core preview slot until its
       // interactive read completes. Do not starve manual selection.
@@ -3651,8 +3670,7 @@
         return source.sourceId === view.select.value;
       }) ? view.select.value : '';
     if (!retainedId) {
-      if (view.previewTimer !== null) global.clearTimeout(view.previewTimer);
-      view.previewTimer = null;
+      clearSelectedPreviewWait(view);
       ++view.previewGeneration;
       resetOnline(view);
       view.previewResult = null;
@@ -4086,8 +4104,7 @@
         view.previewCache = retainedPreviews;
         checkedPreviewsByBackend[view.backendId] = retainedPreviews;
         if (!preserveSelected) {
-          if (view.previewTimer !== null) global.clearTimeout(view.previewTimer);
-          view.previewTimer = null;
+          clearSelectedPreviewWait(view);
           ++view.previewGeneration;
           resetOnline(view);
           view.previewResult = null;
@@ -4235,10 +4252,7 @@
   // This is read-only; it never creates an import operation or writes a marker.
   function refreshSelectedPreview(view, force) {
     if (!isCurrent(view)) return;
-    if (view.previewTimer !== null) {
-      global.clearTimeout(view.previewTimer);
-      view.previewTimer = null;
-    }
+    clearSelectedPreviewWait(view);
     const id = view.select.value;
     // An unchanged opaque source identity retains both manually selected
     // AND already confirmed automatic TMDb metadata. A refresh of NFO,
@@ -4312,9 +4326,14 @@
     // we refresh volatile NFO/artwork/capacity for fingerprinted scan sources.
     let dynamicRefreshRequested = Boolean(cached);
     let initialLookupPending = false;
-    function poll(refresh) {
-      if (!isCurrent(view) || generation !== view.previewGeneration ||
-          view.select.value !== id) return;
+    function selectedCurrent() {
+      return isCurrent(view) && generation === view.previewGeneration &&
+        view.select.value === id;
+    }
+    function readPreview(refresh) {
+      if (!selectedCurrent()) return;
+      view.selectedPreviewPending = true;
+      const eventRevision = view.previewEventRevision;
       // Reuse the canonical Public-v1 client. No second ad-hoc fetch path.
       Promise.resolve(publicClient().getMediaImportSourcePreview({
         backendId: view.backendId, sourceId: id,
@@ -4322,8 +4341,7 @@
         cached: refresh !== true && view.previewReads === 0 && !cached,
         credentials: 'same-origin', cache: 'no-store'
       })).then(function (data) {
-        if (!isCurrent(view) || generation !== view.previewGeneration ||
-            view.select.value !== id) return;
+        if (!selectedCurrent() || !view.selectedPreviewPending) return;
         if (!data || data.backendId !== view.backendId ||
             data.sourceId !== id) throw new Error('Veraltete Vorschauantwort');
         if (data.state === 'pending') {
@@ -4331,26 +4349,38 @@
           const pendingStatus = view.previewResult
             ? 'Metadaten und Systemstatus werden aktualisiert …'
             : 'Film wird geprüft …';
-          // Identical pending reads (every four seconds) change no visible
-          // data and must not replace the TMDb list under the user's finger.
+          // Pending is not a request schedule. Wait for the accepted Agent
+          // completion or one reconnect/resync/foreground readback.
           if (view.previewStatus !== pendingStatus) {
             view.previewStatus = pendingStatus;
             updatePreview(view);
           }
-          if (++view.previewReads < 40) {
-            view.previewTimer = global.setTimeout(function () {
-              view.previewTimer = null;
-              poll(false);
-            }, 4000);
-          } else {
-            view.previewStatus = 'Zeitüberschreitung: Für die ausgewählte Quelle kam keine fertige Backend-Vorschau.';
-            view.previewFailed = true;
-            updatePreview(view);
+          ++view.previewReads;
+          if (view.previewTimer === null) {
+            // One terminal deadline, never a request timer.
+            const timer = global.setTimeout(function () {
+              if (!selectedCurrent() || view.previewTimer !== timer) return;
+              clearSelectedPreviewWait(view);
+              view.previewStatus = 'Zeitüberschreitung: Für die ausgewählte Quelle kam keine fertige Backend-Vorschau.';
+              view.previewFailed = true;
+              updatePreview(view);
+              scheduleBackgroundCheck(view, 100);
+            }, 156000);
+            view.previewTimer = timer;
           }
+          view.previewWake = function () {
+            if (!selectedCurrent() || !view.selectedPreviewPending) return;
+            view.previewWake = null;
+            readPreview(false);
+          };
+          // An event can arrive before the HTTP 202 response. The event
+          // revision prevents losing that wake while the read was in flight.
+          if (eventRevision !== view.previewEventRevision) view.previewWake();
           return;
         }
         if (!validMediaImportPreview(data, view.backendId, id))
           throw new Error('Ungültige Vorschauantwort');
+        clearSelectedPreviewWait(view);
         view.previewResult = data;
         view.previewStatus = '';
         view.previewFailed = data.status === 'unavailable';
@@ -4366,12 +4396,12 @@
         scheduleBackgroundCheck(view, 100);
         // The first successful response after a hard page reload can be a
         // persisted Codec result. Show it BEFORE starting the cheap dynamic
-        // refresh. Poll the same slot while keeping the displayed result.
+        // refresh. Await the same slot while keeping the displayed result.
         if (!dynamicRefreshRequested && !initialLookupPending &&
             /^scan_[0-9a-f]{32}$/.test(id) &&
             (data.status === 'ready' || data.status === 'insufficient')) {
           dynamicRefreshRequested = true;
-          poll(true);
+          readPreview(true);
         }
         if (view.duplicateReviewPending && data.status !== 'duplicate') {
           // The target changed during reinspection; do not mark another file.
@@ -4387,8 +4417,8 @@
           return startImport(view, false, 'duplicate', true);
         }
       }).catch(function (error) {
-        if (!isCurrent(view) || generation !== view.previewGeneration ||
-            view.select.value !== id) return;
+        if (!selectedCurrent() || !view.selectedPreviewPending) return;
+        clearSelectedPreviewWait(view);
         view.previewResult = null;
         view.previewFailed = true;
         view.previewStatus = error && error.status === 401
@@ -4408,7 +4438,7 @@
         scheduleBackgroundCheck(view, 100);
       });
     }
-    poll(Boolean(cached));
+    readPreview(Boolean(cached));
   }
 
   function humanBytes(n) {
@@ -5596,6 +5626,7 @@
       previewRetryButton: previewRetryButton,
       sourceTitles: Object.create(null),
       previewTimer: null, previewGeneration: 0, previewReads: 0,
+      previewEventRevision: 0, previewWake: null, selectedPreviewPending: false,
       previewResult: null, previewStatus: '', previewFailed: false,
       previewCache: checkedPreviewsByBackend[backendId] ||
         (checkedPreviewsByBackend[backendId] = new Map()),
@@ -5624,6 +5655,7 @@
         if (!isCurrent(view) || global.document.visibilityState !== 'visible')
           return;
         if (view.sourceRefreshPending) queueSourceRefresh(view);
+        signalPreviewChange(view);
         if (!view.attempt || !view.attempt.operationId ||
             view.submitting || view.reading) return;
         void readOperation(view);
