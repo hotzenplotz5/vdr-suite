@@ -228,7 +228,13 @@ EPG_ARTWORK_AUDITED = {
     "/api/v1/epg/preferred-artwork": {
         "get": 'pathWithoutQuery(request.path) == "/api/v1/epg/preferred-artwork"'},
 }
+BROWSER_EVENTS_PATH = "/api/v1/browser/events"
+
 SSE_AUDITED = {
+    BROWSER_EVENTS_PATH: {
+        "get": ('pathWithoutQuery(request.path) == "/api/v1/browser/events"',
+                "isBrowserEventStream", "apiRouter_.subscribeBrowserLive("),
+    },
     "/api/v1/events": {
         "get": ('pathWithoutQuery(request.path) == "/api/v1/events"',
                 "if (isPublicDeviceEventRead)", "deviceEventHub_->subscribe("),
@@ -626,6 +632,14 @@ def validate(
                     owner_marker not in epg_artwork_http_source or
                     gate_marker not in security_source):
                     errors.append(f"{where}: existing SSE route/owner/security anchor missing")
+                if path == BROWSER_EVENTS_PATH:
+                    if ("isBrowserEventStreamTarget(requestTarget)" not in native_router_source or
+                        "liveTransportController_.getStream(lastEventId)" not in recording_router_source or
+                        'path == "/api/v1/browser/events"' not in security_source or
+                        "isBrowserBackendSelector || isBrowserEventStream" not in security_source or
+                        data.get(method, {}).get("security") != [{"browserSession": []}, {"managedBasic": []}] or
+                        data.get(method, {}).get("x-vdr-suite-contract-visibility") != "first-party-private"):
+                        errors.append(f"{where}: first-party stream parity drifted")
             elif path in EPG_ARTWORK_AUDITED:
                 if marker not in epg_artwork_http_source:
                     errors.append(
@@ -689,11 +703,12 @@ def validate(
                 if ("isBrowserBackendSelectorTarget(requestTarget)" not in native_router_source or
                     path not in recording_router_source or marker not in recording_router_source or
                     path not in security_source or
-                    'isBrowserBackendSelector && request.method == "GET"' not in security_source or
+                    "isBrowserBackendSelector || isBrowserEventStream" not in security_source or
                     "isPrivateLegacyApiRead ||" not in security_source):
                     errors.append(f"{where}: existing selector owner or authenticated read policy missing")
-                if data.get(method, {}).get("x-vdr-suite-contract-visibility") != "first-party-private":
-                    errors.append(f"{where}: first-party selector visibility drifted")
+                if (data.get(method, {}).get("x-vdr-suite-contract-visibility") != "first-party-private" or
+                    data.get(method, {}).get("security") != [{"browserSession": []}, {"managedBasic": []}]):
+                    errors.append(f"{where}: first-party selector visibility/authentication drifted")
             elif path == BACKEND_SNAPSHOT_PATH:
                 if ("isPublicBackendSnapshotTarget(requestTarget)" not in native_router_source or
                     marker not in recording_router_source or

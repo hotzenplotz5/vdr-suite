@@ -24252,6 +24252,75 @@
         }
       }
     },
+    "/api/v1/browser/events": {
+      "get": {
+        "tags": [
+          "Backends"
+        ],
+        "operationId": "subscribeBrowserEvents",
+        "summary": "Open the existing first-party browser event stream",
+        "description": "Versioned first-party-private alias of the existing authenticated browser event stream. One physical EventSource; update and resync frames retain the original daemon epoch/global cursor, backendId, snapshotGeneration and changedDomains. Last-Event-ID replay and reconnect are unchanged. Hints invalidate existing owners; not a scoped Device stream or an authoritative data response.",
+        "parameters": [
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "browserSession": []
+          },
+          {
+            "managedBasic": []
+          }
+        ],
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Existing authenticated first-party legacy read policy; Device credentials are not accepted."
+        },
+        "x-vdr-suite-auth-profile": "actor",
+        "x-vdr-suite-contract-visibility": "first-party-private",
+        "responses": {
+          "200": {
+            "description": "Incremental SSE stream with existing replay/resync semantics.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Accel-Buffering": {
+                "schema": {
+                  "type": "string",
+                  "const": "no"
+                }
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or invalid."
+          },
+          "405": {
+            "description": "Method not allowed."
+          },
+          "503": {
+            "description": "Existing stream capacity or identity resolution unavailable."
+          }
+        }
+      }
+    },
     "/api/v1/browser/backends": {
       "get": {
         "tags": [
@@ -24265,16 +24334,13 @@
             "browserSession": []
           },
           {
-            "deviceCredential": []
-          },
-          {
             "managedBasic": []
           }
         ],
         "x-vdr-suite-auth-profile": "actor",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
-          "authorization": "Existing authenticated first-party legacy read policy."
+          "authorization": "Existing authenticated first-party legacy read policy; Device credentials are not accepted."
         },
         "x-vdr-suite-contract-visibility": "first-party-private",
         "responses": {

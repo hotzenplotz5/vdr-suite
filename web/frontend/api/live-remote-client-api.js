@@ -1104,7 +1104,7 @@
     if (browserLiveConnection || browserLiveClients.size === 0 ||
         !sessionApi.isAuthenticated() ||
         typeof global.EventSource !== 'function') return;
-    const source = new global.EventSource('/api/vdr/live', {withCredentials: true});
+    const source = new global.EventSource('/api/v1/browser/events', {withCredentials: true});
     browserLiveConnection = source;
     source.onopen = function (event) {
       if (browserLiveConnection === source) dispatchBrowserLive('open', event);

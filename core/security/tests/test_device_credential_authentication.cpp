@@ -540,6 +540,16 @@ int main()
         assert(!legacy.allowed);
         assert(legacy.rejection.statusCode == 401);
 
+        // Versioning private Browser reads must not broaden Device access.
+        for (const char* target : {"/api/vdr/live", "/api/backends",
+                                   "/api/v1/browser/events", "/api/v1/browser/backends"})
+        {
+            const auto privateRead = fixture.evaluate(target, fixture.validAuthorization());
+            assert(!privateRead.allowed);
+            assert(privateRead.rejection.statusCode == 401);
+            assert(!privateRead.deviceAuthenticated);
+        }
+
         // Successful identity proof gives no administrative authorization.
         const auto denied = fixture.evaluate(
             "/api/v1/device-pairings", fixture.validAuthorization());

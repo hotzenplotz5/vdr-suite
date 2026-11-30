@@ -154,7 +154,7 @@ Live Remote Client API extension:
 
 - `fetchClientRemoteAction`
 - `fetchClientLiveOverlay`
-- `createClientLiveUpdateSource`
+- `createClientLiveUpdateSource` — one shared authenticated `GET /api/v1/browser/events` EventSource; legacy replay/cursor/resync and session lifecycle unchanged.
 
 Remote actions use the Suite-owned `/api/vdr/remote/actions` route; overlay reads use `/api/vdr/live/overlay`; live updates use the Suite SSE route. The in-flight guard remains frontend dispatch state and does not move transport or authorization into the module.
 

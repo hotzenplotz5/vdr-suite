@@ -133,6 +133,8 @@ public:
         }
 
         const bool isPost = request.method == "POST";
+        const bool isBrowserEventStream =
+            path == "/api/v1/browser/events";
         const bool isBrowserBackendSelector =
             path == "/api/v1/browser/backends";
         const bool isPrivateLegacyApiRead =
@@ -1369,7 +1371,7 @@ public:
             (path == "/api/v1" ||
              path == "/api/v1/capabilities" ||
              isPublicBackendCollection || isPublicBackendSnapshot ||
-             isBrowserBackendSelector ||
+             isBrowserBackendSelector || isBrowserEventStream ||
              path == "/api/v1/devices" ||
              isPublicMediaImportCapabilityResource ||
              isPublicMediaImportSourcesResource ||
@@ -2831,9 +2833,10 @@ public:
             return gate;
         }
 
-        // The versioned first-party selector retains the legacy read policy.
+        // Versioned first-party reads retain the authenticated legacy policy.
         if ((isPrivateLegacyApiRead ||
-             (isBrowserBackendSelector && request.method == "GET")) &&
+             ((isBrowserBackendSelector || isBrowserEventStream) &&
+              request.method == "GET")) &&
             !gate.context.authenticated())
         {
             return rejectAuthentication(gate);
@@ -4355,7 +4358,11 @@ private:
             // Device credentials are a Public-v1 identity proof only. Never
             // silently grant access to legacy unversioned HTTP surfaces.
             const std::string path = requestPath(request.path);
-            if (path != "/api/v1" && path.rfind("/api/v1/", 0U) != 0U)
+            // These two versioned first-party reads retain their legacy
+            // authentication boundary; Device grants are not a substitute.
+            if ((path != "/api/v1" && path.rfind("/api/v1/", 0U) != 0U) ||
+                path == "/api/v1/browser/backends" ||
+                path == "/api/v1/browser/events")
             {
                 result.context.requestId = requestId;
                 result.context.correlationId = correlationId;

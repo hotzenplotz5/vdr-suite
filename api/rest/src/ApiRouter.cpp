@@ -376,6 +376,45 @@ ApiRouter::ApiRouter(
 
 
 
+bool ApiRouter::isBrowserEventStreamTarget(const std::string& requestTarget)
+{
+    return requestPath(requestTarget) == "/api/v1/browser/events";
+}
+
+ApiResponse ApiRouter::handleBrowserEventStream(
+    const std::string& requestTarget, const std::string& actorRef,
+    const std::string& lastEventId, const std::string& requestId,
+    const std::string& correlationId, const std::string& method)
+{
+    const std::string path = requestPath(requestTarget);
+    const auto problem = [&](int status, const char* code, const char* detail) {
+        PublicProblemDetails issue;
+        issue.statusCode = status;
+        issue.code = code;
+        issue.detail = detail;
+        issue.instance = path;
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = status;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        response.body = issue.serialize();
+        return response;
+    };
+    if (method != "GET")
+    {
+        auto response = problem(405, "method_not_allowed", "Browser event stream supports GET only.");
+        response.headers["Allow"] = "GET";
+        return response;
+    }
+    if (actorRef.empty())
+        return problem(401, "authentication_required", "An authenticated actor is required.");
+
+    // Same replay and streaming owner as the retained first-party route.
+    return liveTransportController_.getStream(lastEventId);
+}
+
 bool ApiRouter::isBrowserBackendSelectorTarget(const std::string& requestTarget)
 {
     return requestPath(requestTarget) == "/api/v1/browser/backends";

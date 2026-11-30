@@ -14,7 +14,7 @@ let checks = 0, verificationStatus = 200, malformed = false;
 let token = 'a'.repeat(40);
 class FakeEventSource {
   constructor(url, options) {
-    assert.strictEqual(url, '/api/vdr/live');
+    assert.strictEqual(url, '/api/v1/browser/events');
     assert.strictEqual(options.withCredentials, true);
     this.listeners = {};
     this.closed = false;
