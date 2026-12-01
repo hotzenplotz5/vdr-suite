@@ -294,8 +294,11 @@ ContinueWatchingRepository::findScoped(
     const std::string sql =
         std::string("SELECT actor_id, backend_id, recording_id, backend_native_id, position_seconds, "
                     "last_activity_at, last_operation_id, revision "
-                    "FROM continue_watching_state "
-                    "WHERE actor_id=?1 AND backend_id=?2 ") +
+                    "FROM continue_watching_state ") +
+        // Without this existing index, SQLite can prefer a complete actor
+        // history walk solely to avoid sorting a handful of exact matches.
+        (backendNativeId ? "INDEXED BY idx_continue_watching_actor_backend_native " : "") +
+        "WHERE actor_id=?1 AND backend_id=?2 " +
         (backendNativeId ? "AND backend_native_id=?3 " : "") +
         "ORDER BY last_activity_at DESC, recording_id ASC;";
     if (sqlite3_prepare_v2(database_.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)

@@ -722,8 +722,9 @@ std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackend(
     // Use one indexed SQL statement for ordinary history lists. For unusually
     // large lists exceeding SQLite's variable limit, retain a single sorted
     // snapshot and filter before decoding rather than truncate any items.
-    const int variableLimit = sqlite3_limit(
-        database_.handle(), SQLITE_LIMIT_VARIABLE_NUMBER, -1);
+    const int variableLimit = recordingIds && database_.handle()
+        ? sqlite3_limit(database_.handle(), SQLITE_LIMIT_VARIABLE_NUMBER, -1)
+        : 0;
     const bool indexedSubset = recordingIds && variableLimit > 1 &&
         recordingIds->size() <= static_cast<std::size_t>(variableLimit - 1);
     if (indexedSubset)
