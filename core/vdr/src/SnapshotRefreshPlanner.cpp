@@ -35,6 +35,9 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
         case VdrChangeType::EpgMetadataChanged:
             // Demand metadata readback is independent of the EPG snapshot.
             break;
+        case VdrChangeType::MediaCheckCompleted:
+            // Completed reports are actor-authorized independent readbacks.
+            break;
         case VdrChangeType::RecordingIndexChanged:
             // Playback index readiness is an independent narrow readback.
             break;

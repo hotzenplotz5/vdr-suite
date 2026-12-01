@@ -157,3 +157,18 @@ explicit intent; subsequent verification uses GET with the exact operation ID.
 Unknown outcomes remain unresolved without automatic redispatch. Automated
 fixtures exercise idle traffic, pending hints, native completion, exact identity
 and result projection; real VDR/browser acceptance is still open.
+
+
+### Media Check completion (PERF-E2E.4)
+
+Source candidate: replace the Recording Hero's two-second Media Check status
+poll with a backend-scoped completion hint from the existing worker. The
+worker wakes Core after storing its terminal report (including incomplete
+reports); Core publishes only the narrow domain. The existing status API
+remains the actor-authorized report authority. Initial, reconnect, resync,
+matching events and explicit manual refresh perform readback. No worker,
+permission, API route or playback owner is added. A backend subscriber can
+infer that a check completed but receives no check ID or report. Idle running
+check saves about 30 HTTP reads/minute by cadence calculation, not measured.
+Tests exercise the existing Hero button, in-flight event coalescing, cleanup,
+and native completion wakeup. Hosted CI and real acceptance pending.

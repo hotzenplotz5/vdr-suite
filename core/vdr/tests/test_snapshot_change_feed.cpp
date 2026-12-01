@@ -134,6 +134,11 @@ static void test_media_import_preview_change_uses_narrow_backend_domain()
     assert(entry.backendId() == "backend-a");
     assert(entry.recordingNativeIds().empty());
     assertDomains(entry, {"mediaImportPreview"});
+    const auto mediaCheck = service.createEntry(24, 48,
+        {VdrChangeEvent(VdrChangeType::MediaCheckCompleted)}, "backend-a");
+    assert(mediaCheck.backendId() == "backend-a");
+    assert(mediaCheck.recordingNativeIds().empty());
+    assertDomains(mediaCheck, {"mediaCheck"});
 }
 
 static void test_epg_metadata_completion_uses_narrow_backend_domain()

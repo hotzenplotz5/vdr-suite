@@ -149,6 +149,17 @@ int DaemonRuntime::run()
                 }
             }
             publishMediaImportChanges();
+            if (mediaCheckRuntime_ && snapshotChangeFeed_ &&
+                snapshotChangeFeedService_ && liveTransportService_ &&
+                snapshotCacheService_) {
+                for (const auto& backendId : mediaCheckRuntime_->takeCompletedBackends()) {
+                    snapshotChangeFeedService_->appendChanges(
+                        *snapshotChangeFeed_, snapshotCacheService_->generation(),
+                        {VdrChangeEvent(VdrChangeType::MediaCheckCompleted)}, backendId);
+                    liveTransportService_->publishChangeFeedEntry(
+                        snapshotChangeFeed_->entries().back());
+                }
+            }
             const auto now = std::chrono::steady_clock::now();
             // Core owns continuation of already-confirmed, durably reserved
             // per-source imports. No browser/SSE connection drives dispatch.

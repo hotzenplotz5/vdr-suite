@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -32,10 +33,11 @@ public:
     DaemonMediaCheckRuntime(
         std::map<std::string, std::string> videoRoots,
         ResolveRecording resolve, BackendAvailable available,
-        Database& database)
+        Database& database, std::function<void()> completionWakeup = {})
         : videoRoots_(std::move(videoRoots)),
           resolve_(std::move(resolve)),
-          available_(std::move(available)), database_(database) {}
+          available_(std::move(available)), database_(database),
+          completionWakeup_(std::move(completionWakeup)) {}
 
     ~DaemonMediaCheckRuntime()
     {
@@ -63,6 +65,14 @@ public:
             "\"readOnly\":true,\"diagnostic\":"
             "\"Media Check interrupted by daemon restart.\"}'"
             " WHERE state='running';");
+    }
+
+    std::set<std::string> takeCompletedBackends()
+    {
+        std::lock_guard<std::mutex> lock(completionMutex_);
+        std::set<std::string> completed;
+        completed.swap(completedBackends_);
+        return completed;
     }
 
     ApiResponse capability(const std::string& backend) const
@@ -133,7 +143,7 @@ public:
                 return MediaCheckApiRuntime::problem(503,
                     "Media Check persistent store unavailable.");
             }
-            worker_ = std::thread([this, videoRoot, relative, mode, publicId]() {
+            worker_ = std::thread([this, videoRoot, relative, mode, publicId, backend]() {
                 std::string serialized;
                 try {
                     vdrsuite::mediatools::MediaCheckReport report;
@@ -155,17 +165,28 @@ public:
                         "\"readOnly\":true,\"diagnostic\":"
                         "\"The recording could not be fully inspected.\"}";
                 }
-                std::lock_guard<std::mutex> update(mutex_);
-                Job completed = job_;
-                completed.report = std::move(serialized);
-                completed.running = false;
-                if (!storeJob(completed)) {
-                    completed.report =
-                        "{\"schemaVersion\":1,\"status\":\"incomplete\","
-                        "\"readOnly\":true,\"diagnostic\":"
-                        "\"Cannot persist Media Check result.\"}";
+                {
+                    std::lock_guard<std::mutex> update(mutex_);
+                    Job completed = job_;
+                    completed.report = std::move(serialized);
+                    completed.running = false;
+                    if (!storeJob(completed)) {
+                        completed.report =
+                            "{\"schemaVersion\":1,\"status\":\"incomplete\","
+                            "\"readOnly\":true,\"diagnostic\":"
+                            "\"Cannot persist Media Check result.\"}";
+                    }
+                    job_ = std::move(completed);
                 }
-                job_ = std::move(completed);
+                // Publish only after the authoritative result is readable.
+                // The worker never touches the Core change feed or clients.
+                {
+                    std::lock_guard<std::mutex> lock(completionMutex_);
+                    completedBackends_.insert(backend);
+                }
+                if (completionWakeup_) {
+                    try { completionWakeup_(); } catch (...) { /* Core tick drains the hint. */ }
+                }
             });
         } catch (...) {
             // Thread-start failures are recorded as incomplete on the next
@@ -213,6 +234,9 @@ private:
     mutable std::mutex mutex_;
     Job job_;
     std::thread worker_;
+    const std::function<void()> completionWakeup_;
+    std::mutex completionMutex_;
+    std::set<std::string> completedBackends_;
 
     bool storeJob(const Job& job) const
     {

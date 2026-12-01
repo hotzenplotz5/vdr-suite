@@ -19,6 +19,8 @@ static std::string domainNameForChangeType(VdrChangeType type)
         return "recordingCut";
     case VdrChangeType::ContinueWatchingChanged:
         return "continueWatching";
+    case VdrChangeType::MediaCheckCompleted:
+        return "mediaCheck";
     case VdrChangeType::RecordingIndexChanged:
         return "recordingIndex";
     case VdrChangeType::MediaImportPreviewChanged:

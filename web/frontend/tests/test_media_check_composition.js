@@ -241,9 +241,46 @@ const api = clientFactory.createClient({
   });
   assert.strictEqual(publishStatus.resultReconciled, false);
 
+  // Real Recording Hero control, with the shared logical SSE source and a
+  // delayed authorized readback. No timer is provided by this test context.
+  let reportSource, pendingReport, reportReads = 0, closed = 0, submitted = 0;
+  let attached = true, detachObserver;
+  function element(tag, className, label) {
+    return {tagName: tag, className: className || '', textContent: label || '',
+      children: [], hidden: false, value: 'structure', parentNode: null,
+      get isConnected() {return attached;},
+      appendChild(child) {this.children.push(child); child.parentNode = this;},
+      contains(child) {return this === child || this.children.some(c => c.contains(child));},
+      setAttribute() {},
+      addEventListener(name, callback) {this[name] = callback;}
+    };
+  }
+  const listeners = {};
+  const reportClient = {
+    getMediaCheckCapability: () => Promise.resolve({available: true,
+      backendId: backend, capability: 'addons.media.check'}),
+    submitMediaCheck: () => {submitted++; return Promise.resolve({checkId,
+      backendId: backend, state: 'running'});},
+    getMediaCheckStatus: () => {reportReads++; return new Promise(resolve => {
+      pendingReport = resolve;
+    });}
+  };
   const context = {
+    document: {documentElement: {}, createElement: element},
+    MutationObserver: function(callback) {
+      detachObserver = callback; this.observe = function() {};
+      this.disconnect = function() {detachObserver = null;};
+    },
+    VdrSuiteBrowserSession: {restore() {}, csrfHeaders() {return {};}},
+    VdrSuitePublicV1Client: {createClient() {return reportClient;}},
     window: null, console,
     VdrSuiteRecordings2Shared: {
+      node: element,
+      clientApi() {return {createClientLiveUpdateSource() {
+        reportSource = {addEventListener(name, callback) {listeners[name] = callback;},
+          close() {closed++;}};
+        return reportSource;
+      }};},
       text(value) { return value == null ? '' : String(value); },
       first(item, names, fallback) {
         for (const name of names) if (item && item[name]) return item[name];
@@ -297,6 +334,54 @@ const api = clientFactory.createClient({
   assert(hero.includes("global.confirm("));
   assert(hero.includes("remember('stage', {key: key, operationId: ''})"));
   assert(hero.includes("remember('publish', {key: key, operationId: ''})"));
+  const flush = async function () {
+    for (let i = 0; i < 16; ++i) await Promise.resolve();
+  };
+  const root = element('div'), copy = element('div'), actions = element('div');
+  root.appendChild(copy); root.appendChild(actions);
+  functions.renderMediaCheck(root, copy, {recordingId: id}, backend, actions);
+  await flush();
+  actions.children[0].click();
+  const panel = copy.children[0];
+  const launch = panel.children.find(x => x.textContent === 'Prüfung starten');
+  const manual = panel.children.find(x => x.textContent === 'Prüfstatus aktualisieren');
+  launch.click();
+  await flush();
+  assert.strictEqual(submitted, 1);
+  assert.strictEqual(reportReads, 1);
+  assert(reportSource && !manual.hidden);
+  function hint(b, domain) {
+    listeners.update({data: JSON.stringify({backendId: b, changedDomains: [domain]})});
+  }
+  hint('other', 'mediaCheck'); hint(backend, 'recordings');
+  pendingReport({checkId, backendId: backend, state: 'running'});
+  await flush();
+  assert.strictEqual(reportReads, 1, 'no idle or unrelated readback');
+  reportSource.onopen();
+  await flush();
+  assert.strictEqual(reportReads, 2);
+  hint(backend, 'mediaCheck'); hint(backend, 'mediaCheck');
+  pendingReport({checkId, backendId: backend, state: 'running'});
+  await flush();
+  assert.strictEqual(reportReads, 3, 'in-flight completion burst retained once');
+  pendingReport({checkId, backendId: backend, state: 'completed', report: {status: 'ok'}});
+  await flush();
+  assert.strictEqual(closed, 1);
+  assert.strictEqual(launch.disabled, false);
+  assert.strictEqual(manual.hidden, true);
+  hint(backend, 'mediaCheck');
+  await flush();
+  assert.strictEqual(reportReads, 3);
+  assert.strictEqual(submitted, 1);
+  launch.click();
+  await flush();
+  assert.strictEqual(reportReads, 4);
+  attached = false;
+  detachObserver();
+  pendingReport({checkId, backendId: backend, state: 'completed', report: {status: 'ok'}});
+  await flush();
+  assert.strictEqual(closed, 2);
+  assert.strictEqual(launch.disabled, true, 'detached result must not repaint');
   console.log('MEDIA_CHECK_API_V1_FRONTEND=PASS HEVC_STAGE_PUBLISH_CLIENT=PASS');
 })().catch(function(error) {
   console.error(error);

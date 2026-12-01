@@ -5766,7 +5766,7 @@ bool DaemonRuntime::initialize()
             return selected && selected->enabled && selected->online &&
                 vdrSnapshotReadService_->hasSnapshotForBackend(backend);
         },
-        database_);
+        database_, [this] { recordingCompletionWakeup_.notify(); });
     if (!mediaCheckRuntime_->ensurePersistence()) {
         std::cerr << "failed to initialize Media Check report persistence"
                   << std::endl;
