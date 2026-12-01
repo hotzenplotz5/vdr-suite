@@ -14,6 +14,10 @@ Verify actual `main` and docs/CURRENT.md before a new source/host release.
 [ADR-0037](../adr/ADR-0037-packaging-install-api-boundary.md) and the
 [existing API/backend security owners](../development/current-architecture-state.md).
 
+## Independent Music workstream (2026-12-01)
+
+[Music roadmap](../../addons/music/ROADMAP.md) owns the approved separate native MP3-backed workstream. Its metadata remains inert until actual runtime integration. The following Media Tools-specific historical milestones remain unchanged; Image Gallery is already separately integrated under `addons/image-gallery/`.
+
 ## Product boundary
 
 The platform recognizes independent optional identities for **Media Tools (Rectools)**,

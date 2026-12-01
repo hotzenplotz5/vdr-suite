@@ -1,5 +1,9 @@
 # VDR-Suite Strict Roadmap
 
+## Music — optional add-on workstream
+
+The approved independent Music workstream follows [MUSIC.0–MUSIC.6](../../addons/music/ROADMAP.md). Native MP3 remains the library and VDR playback owner; no duplicate catalog or scanner. This does not change numbered phase order or reopen completed phases.
+
 ## Purpose
 
 This file owns the strict forward execution order, phase boundaries and phase-completion gates for VDR-Suite.
