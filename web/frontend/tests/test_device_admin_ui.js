@@ -92,6 +92,8 @@ async function run() {
       displayName: 'Altes TV', active: false, revoked: true}
   ];
   const timers = [];
+  const visibilityListeners = new Set();
+  let nextTimer = 0;
   const mocked = {
     listDevicePairingsForAdmin(options) {
       calls.push({kind:'pending-list', options});
@@ -176,8 +178,13 @@ async function run() {
     location: {origin: 'https://suite.example'},
     setTimeout(callback, ms) {
       assert.strictEqual(ms, 10000);
+      callback.timerId = ++nextTimer;
       timers.push(callback);
-      return timers.length;
+      return callback.timerId;
+    },
+    clearTimeout(id) {
+      const index = timers.findIndex(callback => callback.timerId === id);
+      if (index >= 0) timers.splice(index, 1);
     },
     confirm() { confirmations++; return approveConfirmed; },
     VdrSuiteBrowserSession: {
@@ -188,6 +195,8 @@ async function run() {
   };
   const context = {window, Date: class extends Date { static now() { return now; } }, document: {
     visibilityState: 'visible',
+    addEventListener(name, fn) { if (name === 'visibilitychange') visibilityListeners.add(fn); },
+    removeEventListener(name, fn) { if (name === 'visibilitychange') visibilityListeners.delete(fn); },
     createElement(tag) { return new Element(tag); }
   }};
   vm.runInNewContext(adapter, context);
@@ -404,27 +413,60 @@ async function run() {
   assert.strictEqual(calls.filter(c => c.kind === 'mutation').length, 3,
     'background refresh must not mutate grants');
 
-  // Hidden page: no network traffic, no background refresh requests.
+  // Hidden tab: stop the timer immediately, resume with one exact read.
+  assert.strictEqual(visibilityListeners.size, 1);
   const beforeHidden = calls.length;
   context.document.visibilityState = 'hidden';
-  timers.shift()();
+  visibilityListeners.forEach(fn => fn());
   await settle();
   assert.strictEqual(calls.length, beforeHidden);
-  assert.strictEqual(timers.length, 1);
+  assert.strictEqual(timers.length, 0);
   context.document.visibilityState = 'visible';
-  timers.shift()();
+  visibilityListeners.forEach(fn => fn());
   await settle();
   assert.strictEqual(calls.filter(c => c.kind === 'pending-list').length, pendingBefore + 4);
   assert.strictEqual(calls.filter(c => c.kind === 'list').length, listBefore + 2);
   assert.strictEqual(timers.length, 1);
 
-  // The app replaces the Settings card when navigating away. Stop forever.
-  page.children[0].isConnected = false;
+  // Switching Settings categories does not rebuild the editor or poll it.
+  const owner = window.VdrSuiteDeviceAdminSettings;
+  owner.setVisible(false);
+  assert.strictEqual(timers.length, 0);
+  const beforeCategoryHidden = calls.length;
+  context.document.visibilityState = 'hidden';
+  visibilityListeners.forEach(fn => fn());
+  context.document.visibilityState = 'visible';
+  visibilityListeners.forEach(fn => fn());
+  await settle();
+  assert.strictEqual(calls.length, beforeCategoryHidden);
+  assert.strictEqual(timers.length, 0);
+  owner.setVisible(true);
+  await settle();
+  assert.strictEqual(calls.filter(c => c.kind === 'pending-list').length, pendingBefore + 5);
+  assert.strictEqual(calls.filter(c => c.kind === 'list').length, listBefore + 2);
+  assert.strictEqual(timers.length, 1);
+  assert(named(page,'button','Altes TV').attributes['aria-current'] === 'true');
+
+  // Explicit module teardown cancels and detaches even while paused.
+  owner.setVisible(false);
   const beforeDetached = calls.length;
-  timers.shift()();
+  owner.deactivate();
+  owner.setVisible(true);
   await settle();
   assert.strictEqual(calls.length, beforeDetached);
+  assert.strictEqual(timers.length, 0);
+  assert.strictEqual(visibilityListeners.size, 0);
+
+  // Defensive teardown also covers an externally replaced card.
+  await owner.render(page);
+  await settle();
+  page.children.at(-1).isConnected = false;
+  const beforeReplacement = calls.length;
+  timers.shift()();
+  await settle();
+  assert.strictEqual(calls.length, beforeReplacement);
   assert.strictEqual(timers.length, 0, 'detached Settings card must not leak timers');
+  assert.strictEqual(visibilityListeners.size, 0);
 }
 
 run().catch(error => {console.error(error); process.exitCode = 1;});
