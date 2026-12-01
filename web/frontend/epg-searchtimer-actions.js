@@ -139,46 +139,30 @@
     showStatus(statusTarget, 'Suchtimer-Editor für „' + title + '“ wird geöffnet …', false);
     navigationButton.click();
 
-    return new Promise(function (resolve, reject) {
-      let attempts = 0;
-      const fill = function () {
-        attempts += 1;
-        const form = document.querySelector('form[data-searchtimer-editor-form="create"]');
-        if (!form) {
-          if (attempts < 40) {
-            global.setTimeout(fill, 100);
-            return;
-          }
-          showStatus(statusTarget, 'Der Suchtimer-Editor konnte nicht geöffnet werden.', true);
-          reject(new Error('Suchtimer editor form did not appear'));
-          return;
-        }
+    const owner = global.VdrSuiteSearchTimerBrowser;
+    if (!owner || typeof owner.waitForCreateForm !== 'function') {
+      showStatus(statusTarget, 'Der Suchtimer-Editor ist derzeit nicht erreichbar.', true);
+      return Promise.reject(new Error('Suchtimer editor owner is not available'));
+    }
+    return owner.waitForCreateForm(4000).then(function (form) {
+      const panel = form.closest('details');
+      if (panel) panel.open = true;
+      setFormValue(form, 'name', title);
+      setFormValue(form, 'query', title);
+      setFormValue(form, 'active', true, 'change');
+      setFormValue(form, 'compareTitle', true, 'change');
+      setFormValue(form, 'avoidRepeats', true, 'change');
 
-        const panel = form.closest('details');
-        if (panel) panel.open = true;
-        setFormValue(form, 'name', title);
-        setFormValue(form, 'query', title);
-        setFormValue(form, 'active', true, 'change');
-        setFormValue(form, 'compareTitle', true, 'change');
-        setFormValue(form, 'avoidRepeats', true, 'change');
-
-        if (channelId) {
-          setFormValue(form, 'channelFilterMode', 1, 'change');
-          global.setTimeout(function () {
-            if (channelGroup) setFormValue(form, 'channelSelectorGroup', channelGroup, 'change');
-            global.setTimeout(function () {
-              setFormValue(form, 'channelId', channelId, 'change');
-              form.scrollIntoView({behavior: 'smooth', block: 'start'});
-              resolve(form);
-            }, 80);
-          }, 80);
-          return;
-        }
-
+      const ready = channelId
+        ? owner.prepareEpgChannelFilter(form, channelId, channelGroup, 5000)
+        : Promise.resolve();
+      return ready.then(function () {
         form.scrollIntoView({behavior: 'smooth', block: 'start'});
-        resolve(form);
-      };
-      global.setTimeout(fill, 80);
+        return form;
+      });
+    }).catch(function (error) {
+      showStatus(statusTarget, 'Der Suchtimer-Editor konnte nicht geöffnet werden.', true);
+      throw error;
     });
   }
 

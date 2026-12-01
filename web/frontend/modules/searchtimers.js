@@ -50,6 +50,7 @@
 
   let searchTimerBrowserContext = Object.freeze({});
   let activeCreateForm = null;
+  const createFormWaiters = new Set();
   let activeCreateTemplate = null;
   let lastSearchTimerData = null;
   let channelCache = Object.create(null);
@@ -697,7 +698,7 @@
     expert.hidden = numberValue(modeSelect.value, 0) === 0 ||
       numberValue(modeSelect.value, 0) === 3;
 
-    fetchChannels(source.backendId).then(channels => {
+    return fetchChannels(source.backendId).then(channels => {
       const selectorGroups = channelGroups(channels, true);
       const realGroups = channelGroups(channels, false);
       const currentSingleId = channelSelect.value;
@@ -769,6 +770,7 @@
       if (source.useChannel === 1 && source.channelMin && source.channelMax && source.channelMin !== source.channelMax) {
         status.textContent += ' Senderbereich von/bis ist ausgewählt.';
       }
+      return true;
     }).catch(error => {
       modeSelect.disabled = false;
       groupField.hidden = true;
@@ -778,6 +780,7 @@
       expert.open = true;
       status.textContent = 'Kanalliste konnte nicht geladen werden. Bitte Expertenoption verwenden: ' +
         String(error && error.message ? error.message : error);
+      return false;
     });
   }
 
@@ -826,9 +829,13 @@
     grid.appendChild(channelGroupField);
     grid.appendChild(expert);
 
-    global.setTimeout(() => {
-      configureChannelFilter(modeSelect, groupField, groupSelect, channelGroupField, channelGroupSelect, channelField, channelSelect, channelEndSelect, expert, status, source);
-    }, 0);
+    // Keep the existing post-mount initialization turn; expose its actual
+    // completion to EPG callers instead of guessing when the catalogue arrived.
+    modeSelect.searchTimerFilterReady = new Promise(resolve => {
+      global.setTimeout(() => {
+        resolve(configureChannelFilter(modeSelect, groupField, groupSelect, channelGroupField, channelGroupSelect, channelField, channelSelect, channelEndSelect, expert, status, source));
+      }, 0);
+    });
   }
 
   function formatUnixTime(value) {
@@ -1848,6 +1855,74 @@
     return card;
   }
 
+  function waitForCreateForm(timeoutMs) {
+    const mount = searchTimerBrowserContext.detailDataElement;
+    const existing = mount && mount.querySelector('form[data-searchtimer-editor-form="create"]');
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve, reject) => {
+      const ready = (form, target) => {
+        if (mount && target !== mount) return;
+        createFormWaiters.delete(ready);
+        global.clearTimeout(deadline);
+        resolve(form);
+      };
+      const deadline = global.setTimeout(() => {
+        createFormWaiters.delete(ready);
+        reject(new Error('SearchTimer-Editor konnte nicht rechtzeitig geöffnet werden.'));
+      }, timeoutMs);
+      createFormWaiters.add(ready);
+    });
+  }
+
+  function prepareEpgChannelFilter(form, channelId, group, timeoutMs) {
+    const fields = form.elements;
+    const mode = fields.channelFilterMode;
+    if (!mode || !channelId) return Promise.resolve(false);
+
+    function change(control, value) {
+      control.value = value;
+      control.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+    function manual() {
+      fields.manualUseChannel.value = '1';
+      fields.manualChannelMin.value = channelId;
+      fields.manualChannelMax.value = channelId;
+    }
+    function hasOption(control, value) {
+      return control && !control.disabled &&
+        Array.from(control.options || []).some(item => item.value === value);
+    }
+    change(mode, '1');
+    manual();
+
+    // This is a terminal local deadline, not a status or catalogue retry.
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = ready => {
+        if (settled) return;
+        settled = true;
+        global.clearTimeout(deadline);
+        resolve(ready);
+      };
+      const deadline = global.setTimeout(() => finish(false), timeoutMs);
+      Promise.resolve(mode.searchTimerFilterReady).then(finish, () => finish(false));
+    }).then(ready => {
+      if (!ready || form.isConnected === false || mode.value !== '1' ||
+          fields.manualUseChannel.value !== '1' ||
+          fields.manualChannelMin.value !== channelId ||
+          fields.manualChannelMax.value !== channelId) return false;
+      if (group && hasOption(fields.channelSelectorGroup, group)) {
+        change(fields.channelSelectorGroup, group);
+      }
+      if (!hasOption(fields.channelId, channelId)) {
+        manual();
+        return false;
+      }
+      change(fields.channelId, channelId);
+      return true;
+    });
+  }
+
   function renderList(data) {
     Array.from(mutationObservers).forEach(detach => detach());
     liveOperations.clear();
@@ -1874,7 +1949,8 @@
     createPanel.appendChild(addText(document.createElement('summary'), 'Neuen Suchtimer erstellen'));
     const createBody = document.createElement('div');
     createBody.className = 'searchtimer-create-body';
-    createBody.appendChild(createForm(null));
+    const mountedCreateForm = createForm(null);
+    createBody.appendChild(mountedCreateForm);
     createPanel.appendChild(createBody);
     list.appendChild(createPanel);
 
@@ -1888,11 +1964,14 @@
       searchTimers.forEach(timer => list.appendChild(createCard(timer)));
     }
     mountTarget.appendChild(list);
+    Array.from(createFormWaiters).forEach(ready => ready(mountedCreateForm, mountTarget));
   }
 
   const searchTimerBrowserApi = Object.freeze({
     configureContext: configureContext,
     renderList: renderList,
+    waitForCreateForm: waitForCreateForm,
+    prepareEpgChannelFilter: prepareEpgChannelFilter,
     canRefreshLive: canRefreshLive,
     normalizeSearchTimer: normalizeSearchTimer,
     normalizeDirectory: normalizeDirectory,

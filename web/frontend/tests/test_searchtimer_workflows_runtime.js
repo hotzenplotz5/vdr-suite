@@ -1146,6 +1146,78 @@ async function checkNamedSelectors() {
   assert(copied.elements.channelId.children.some(o=>o.textContent==='1 · Das Erste HD'));
 }
 
+async function checkEpgEditorReadiness() {
+  const mount = new FormElement('main');
+  const tasks = new Map();
+  let nextTimer = 0, navigationClicks = 0, scrolls = 0;
+  let finishChannels, channelReads = 0;
+  mount.querySelector = () => findForm(mount);
+  const doc = {
+    head: new FormElement('head'), documentElement: {dataset: {}},
+    createElement: tag => new FormElement(tag), getElementById: () => null,
+    addEventListener() {},
+    querySelector(selector) {
+      return selector === '[data-module="searchtimers"]'
+        ? {click() { navigationClicks += 1; }} : null;
+    }
+  };
+  const browser = {
+    setTimeout(fn, ms) { tasks.set(++nextTimer, {fn, ms}); return nextTimer; },
+    clearTimeout(id) { tasks.delete(id); }
+  };
+  const context = {window: browser, document: doc, Promise, Object, Array, Boolean,
+    Number, Date, String, Set, Map, Math, JSON, Uint8Array,
+    Event: function Event(type) { this.type = type; }};
+  vm.runInNewContext(source, context);
+  const epgSource = fs.readFileSync(path.resolve(__dirname, '..', 'epg-searchtimer-actions.js'), 'utf8');
+  vm.runInNewContext(epgSource, context);
+  const mod = browser.VdrSuiteSearchTimerBrowser;
+  mod.configureContext({detailDataElement: mount, getSelectedBackendId: () => 'living-room', clientApi: {
+    fetchClientChannels() {
+      channelReads += 1;
+      return new Promise(resolve => { finishChannels = resolve; });
+    },
+    fetchClientRecordingFolder: async () => ({folders: []})
+  }});
+  const result = browser.VdrSuiteEpgSearchTimerActions.openSearchTimerEditor({
+    title: 'Tatort', channelId: 'ZDF', channelGroup: 'Public'
+  });
+  assert.strictEqual(navigationClicks, 1);
+  assert.deepStrictEqual(Array.from(tasks.values(), t => t.ms), [4000]);
+  mod.renderList({searchTimers: []});
+  const form = findForm(mount);
+  form.closest = () => form.parentElement.parentElement;
+  form.scrollIntoView = () => { scrolls += 1; };
+  for (const control of Object.values(form.elements)) {
+    control.form = form;
+    control.dispatchEvent = event => {
+      if (control.listeners[event.type]) control.listeners[event.type]();
+    };
+    Object.defineProperty(control, 'options', {get() { return this.children; }});
+  }
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  assert.strictEqual(form.elements.query.value, 'Tatort');
+  assert.strictEqual(mod.buildCreatePayload(form).channelMin, 'ZDF');
+  assert.strictEqual(Array.from(tasks.values()).filter(t => t.ms > 0).length, 1);
+  for (const [id, task] of Array.from(tasks)) {
+    if (task.ms === 0) { tasks.delete(id); task.fn(); }
+  }
+  assert.strictEqual(channelReads, 1);
+  finishChannels({channels: [
+    {id: 'ARD', name: 'Das Erste', group: 'Public'},
+    {id: 'ZDF', name: 'ZDF', group: 'Public'}
+  ]});
+  assert.strictEqual(await result, form);
+  assert.strictEqual(form.elements.channelId.value, 'ZDF');
+  assert.strictEqual(form.elements.manualChannelMin.value, '');
+  assert.strictEqual(mod.buildCreatePayload(form).channelMin, 'ZDF');
+  assert.strictEqual(mod.buildCreatePayload(form).channelMax, 'ZDF');
+  assert.strictEqual(scrolls, 1);
+  assert.strictEqual(tasks.size, 0);
+  assert.strictEqual(await mod.waitForCreateForm(4000), form);
+  assert.strictEqual(tasks.size, 0);
+}
+
 async function checkSearchTimerLiveReadOwner() {
   const appSource=fs.readFileSync(path.resolve(__dirname,'..','app.js'),'utf8');
   const start=appSource.indexOf('let searchTimerLoadSequence = 0;');
@@ -1195,7 +1267,7 @@ async function checkSearchTimerLiveReadOwner() {
   reads[5]({items:[{id:'new'}]}); await flush(); assert.strictEqual(renders.length,3);
 }
 
-checkEditorFullWrites().then(checkPublicMutations).then(checkNamedSelectors).then(checkSearchTimerLiveReadOwner).then(function() {
+checkEditorFullWrites().then(checkPublicMutations).then(checkNamedSelectors).then(checkEpgEditorReadiness).then(checkSearchTimerLiveReadOwner).then(function() {
   console.log('test_searchtimer_workflows_runtime passed');
 }).catch(function(error) {
   console.error(error);
