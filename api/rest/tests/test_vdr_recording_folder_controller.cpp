@@ -91,8 +91,36 @@ static int traceSql(
     return 0;
 }
 
+// The existing SQLite contract fixture owns direct connection instrumentation.
+static void test_history_subset_sqlite_variable_limit()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    VdrRecordingCacheRepository repository(database);
+    assert(repository.replaceRecordingsForBackend("home-vdr", {
+        makeRecording("shared-id", "Zeta", "/Zeta/two.rec"),
+        makeRecording("unrelated", "Other", "/Other/one.rec"),
+        makeRecording("shared-id", "Alpha", "/Alpha/one.rec")
+    }));
+    assert(repository.replaceRecordingsForBackend("other-vdr", {
+        makeRecording("shared-id", "Foreign", "/Foreign/one.rec")
+    }));
+    const auto subset = repository.findForBackendRecordingIds(
+        "home-vdr", {"shared-id", "missing"});
+    assert(subset.size() == 2 && subset[0].title == "Alpha" &&
+           subset[1].title == "Zeta");
+    const int oldVariableLimit = sqlite3_limit(
+        database.handle(), SQLITE_LIMIT_VARIABLE_NUMBER, 2);
+    const auto fallback = repository.findForBackendRecordingIds(
+        "home-vdr", {"shared-id", "missing"});
+    sqlite3_limit(database.handle(), SQLITE_LIMIT_VARIABLE_NUMBER, oldVariableLimit);
+    assert(fallback.size() == subset.size() && fallback[0].path == subset[0].path &&
+           fallback[1].path == subset[1].path);
+}
+
 int main()
 {
+    test_history_subset_sqlite_variable_limit();
     std::remove("/tmp/test_vdr_recording_folder_controller.db");
     std::remove("/tmp/vdr-suite-movie-landscape.jpg");
     std::remove("/tmp/vdr-suite-movie-poster.jpg");
