@@ -343,6 +343,53 @@ void testPartialRequestTimeout()
     listenerThread.join();
 }
 
+// A healthy request must finish BEFORE either partial request is
+// completed, not merely after the old inactivity timeout.
+void testIncompleteRequestsDoNotBlockDispatch()
+{
+    const int port = reserveAvailablePort();
+    FixedResponseServer server;
+    HttpListenerWakeup wakeup;
+    std::atomic<bool> stop(false);
+    SimpleHttpListener listener("127.0.0.1", port, server,
+        [&] { return stop.load(); }, [] {}, std::chrono::seconds(8));
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&] { assert(listener.runUntilStopped() == 0); });
+
+    const int header = connectWithRetry(port);
+    sendAll(header, "GET /health HTTP/1.1\r\nHost: localhost\r\n");
+    const int body = connectWithRetry(port);
+    sendAll(body, "POST /health HTTP/1.1\r\nHost: localhost\r\n"
+                  "Content-Length: 2\r\n\r\n{");
+    const int healthy = connectWithRetry(port);
+    sendAll(healthy, "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    pollfd ready{healthy, POLLIN, 0};
+    assert(::poll(&ready, 1, 2000) == 1 && (ready.revents & POLLIN));
+    assert(receiveAll(healthy).find("\r\n\r\nhealthy") != std::string::npos);
+    close(healthy);
+    assert(server.handledRequests() == 1);
+
+    // Incomplete requests remain admitted: they are neither dispatched
+    // early nor discarded when another client completes.
+    sendAll(body, "}");
+    assert(receiveAll(body).find("\r\n\r\nhealthy") != std::string::npos);
+    close(body);
+    sendAll(header, "\r\n");
+    assert(receiveAll(header).find("\r\n\r\nhealthy") != std::string::npos);
+    close(header);
+    assert(server.handledRequests() == 3);
+
+    // Disconnect before completion never dispatches, including at shutdown.
+    const int abandoned = connectWithRetry(port);
+    sendAll(abandoned, "POST /health HTTP/1.1\r\nContent-Length: 50\r\n\r\n{");
+    close(abandoned);
+    stop.store(true);
+    wakeup.notify();
+    worker.join();
+    assert(server.handledRequests() == 3);
+    std::cout << "HTTP_INCOMPLETE_REQUEST_ISOLATION=PASS" << std::endl;
+}
+
 void testFragmentedRequestBodyPreservesBytes()
 {
     class EchoServer : public IHttpServer {
@@ -915,6 +962,7 @@ int main()
     ::signal(SIGPIPE, SIG_IGN);
     testNativeOsdPeerTransport();
     testPartialRequestTimeout();
+    testIncompleteRequestsDoNotBlockDispatch();
     testFragmentedRequestBodyPreservesBytes();
     testWorkerWakePrecedesSimultaneouslyReadyClient();
     testWorkerWakeDuringPartialRequest(false);

@@ -62,6 +62,7 @@ private:
     bool prepareClientResponse(
         int clientSocket,
         bool localOsdPeer,
+        HttpServerRequest request,
         std::string& rawResponse,
         bool& imageResponse,
         std::function<std::string()>& deferredImageResponse,
