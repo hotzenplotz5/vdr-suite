@@ -5849,7 +5849,8 @@ bool DaemonRuntime::initialize()
             return mediaShrinkPlanRuntime_->capability(backend, enabled);
         },
         [this](const std::string& actor, const std::string& backend,
-               const std::string& review)
+               const std::string& review,
+               MediaShrinkPlanApiRuntime::DeferredReviewBody* deferredReview)
         {
             std::uint64_t generation = 0;
             std::string reason;
@@ -5861,7 +5862,7 @@ bool DaemonRuntime::initialize()
                     vdrsuite::mediatools::kMediaShrinkPublishCommandType,
                     now, generation, reason);
             return mediaShrinkPlanRuntime_->reviewStatus(
-                actor, backend, review, enabled);
+                actor, backend, review, enabled, deferredReview);
         },
         [this](const std::string& actor, const std::string& backend,
                const std::string& operationId)

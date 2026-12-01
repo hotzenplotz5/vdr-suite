@@ -1097,6 +1097,10 @@ int SimpleHttpListener::runUntilStopped()
     // Allocate a separate writer only on ordinary response backpressure.
     // Never consume artwork, stream or SSE writer capacity for this traffic.
     std::unique_ptr<BufferedResponseWriterPool> ordinaryWriters;
+    // Staged HEVC reviews can independently probe media for a long time.
+    // Reuse the buffered writer type with separate lazy capacity so this
+    // readback never consumes artwork, ordinary-response or SSE workers.
+    std::unique_ptr<BufferedResponseWriterPool> reviewWriters;
     StreamResponseWriterPool streamWriters(
         STREAM_WRITER_THREAD_COUNT,
         STREAM_WRITER_MAX_PENDING);
@@ -1195,6 +1199,7 @@ int SimpleHttpListener::runUntilStopped()
         std::string rawResponse;
         bool imageResponse = false;
         std::function<std::string()> deferredImageResponse;
+        std::function<std::string()> deferredMediaShrinkReview;
         std::string streamBodyPath;
         std::shared_ptr<DeviceLiveEventSubscription> deviceEvents;
         std::shared_ptr<BrowserLiveEventSubscription> browserEvents;
@@ -1206,10 +1211,26 @@ int SimpleHttpListener::runUntilStopped()
                 rawResponse,
                 imageResponse,
                 deferredImageResponse,
+                deferredMediaShrinkReview,
                 streamBodyPath,
                 deviceEvents,
                 browserEvents,
                 agentCommandEvents)) {
+            close(clientSocket);
+            continue;
+        }
+
+        if (deferredMediaShrinkReview) {
+            bool transferred = false;
+            try {
+                if (!reviewWriters)
+                    reviewWriters = std::make_unique<BufferedResponseWriterPool>(1, 4);
+                // Copy the small callback until the queue accepts ownership.
+                transferred = reviewWriters->enqueue(
+                    clientSocket, {}, deferredMediaShrinkReview);
+            } catch (...) { /* Preserve synchronous review delivery on resource failure. */ }
+            if (transferred) continue;
+            writeClientResponse(deferredMediaShrinkReview());
             close(clientSocket);
             continue;
         }
@@ -1305,6 +1326,7 @@ int SimpleHttpListener::runUntilStopped()
     streamWriters.shutdown();
     imageWriters.shutdown();
     if (ordinaryWriters) ordinaryWriters->shutdown();
+    if (reviewWriters) reviewWriters->shutdown();
     if (localSocket >= 0) {
         ::close(localSocket);
         ::unlink(localOsdPath_.c_str());
@@ -1392,6 +1414,7 @@ bool SimpleHttpListener::prepareClientResponse(
     std::string& rawResponse,
     bool& imageResponse,
     std::function<std::string()>& deferredImageResponse,
+    std::function<std::string()>& deferredMediaShrinkReview,
     std::string& streamBodyPath,
     std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
     std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
@@ -1444,6 +1467,7 @@ bool SimpleHttpListener::prepareClientResponse(
     }
     request.localOsdPeer = localOsdPeer;
     request.deferArtworkPreview = true;
+    request.deferMediaShrinkReview = true;
     const auto handlerStarted = std::chrono::steady_clock::now();
     HttpServerResponse response = server_.handleRequest(request);
     if (corePerfTrace()) reportCorePerf(coreHandlerPhase(request.path), handlerStarted);
@@ -1451,6 +1475,26 @@ bool SimpleHttpListener::prepareClientResponse(
         request.path.rfind("/api/agent/v1/", 0) == 0
             ? "agent-handler" : "http-handler",
         handlerStarted);
+    if (response.deferredMediaShrinkReviewBody) {
+        auto body = std::move(response.deferredMediaShrinkReviewBody);
+        response.deferredMediaShrinkReviewBody = {};
+        const auto queued = std::chrono::steady_clock::now();
+        deferredMediaShrinkReview =
+            [authorized = std::move(response), body = std::move(body), queued]()
+                mutable -> std::string {
+                reportCorePerf("http.media_shrink_review_queue", queued);
+                const auto started = std::chrono::steady_clock::now();
+                try {
+                    authorized.body = body();
+                } catch (...) {
+                    authorized.statusCode = 503;
+                    authorized.body = "{\"error\":\"Media Shrink review unavailable.\"}";
+                }
+                reportCorePerf("http.media_shrink_review_readback", started);
+                return serializeResponse(authorized, false);
+            };
+        return true;
+    }
     if (response.deferredArtworkPreview && isImageResponse(response)) {
         auto transform = std::move(response.deferredArtworkPreview);
         response.deferredArtworkPreview = {};

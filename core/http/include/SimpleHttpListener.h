@@ -65,6 +65,7 @@ private:
         std::string& rawResponse,
         bool& imageResponse,
         std::function<std::string()>& deferredImageResponse,
+        std::function<std::string()>& deferredMediaShrinkReview,
         std::string& streamBodyPath,
         std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
         std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,

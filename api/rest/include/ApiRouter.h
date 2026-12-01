@@ -317,7 +317,8 @@ public:
         const std::vector<std::string>& authorizedBackendRefs = {},
         const std::string& pairingToken = "",
         const std::string& lastEventId = "",
-        bool browserAuthenticated = false)
+        bool browserAuthenticated = false,
+        MediaShrinkPlanApiRuntime::DeferredReviewBody* deferredReview = nullptr)
     {
         ApiResponse response;
 
@@ -330,7 +331,7 @@ public:
 
         if (MediaShrinkPlanApiRuntime::instance().tryHandleGet(
                 requestTarget, actorRef, authorizedBackendRef,
-                authorizedBackendRefs, response))
+                authorizedBackendRefs, response, deferredReview))
         {
             return response;
         }

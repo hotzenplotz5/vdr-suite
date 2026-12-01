@@ -19,11 +19,15 @@ public:
                                             const std::string&)>;
     using Capability = std::function<ApiResponse(const std::string&,
                                                      const std::string&)>;
+    using DeferredReviewBody = std::function<std::string()>;
     using ReviewStatus = std::function<ApiResponse(const std::string&,
                                                    const std::string&,
-                                                   const std::string&)>;
-    using OperationStatus = ReviewStatus;
-    using RecordingStatus = ReviewStatus;
+                                                   const std::string&,
+                                                   DeferredReviewBody*)>;
+    using OperationStatus = std::function<ApiResponse(const std::string&,
+                                                      const std::string&,
+                                                      const std::string&)>;
+    using RecordingStatus = OperationStatus;
     using Stage = std::function<ApiResponse(
         const std::string&, const std::string&, const std::string&,
         const std::string&, unsigned, bool, bool, const std::string&)>;
@@ -64,7 +68,8 @@ public:
                       const std::string& actor,
                       const std::string& authorizedBackend,
                       const std::vector<std::string>& authorizedBackends,
-                      ApiResponse& response) const {
+                      ApiResponse& response,
+                      DeferredReviewBody* deferredReview = nullptr) const {
         std::string backend, suffix;
         if (!parse(target, backend, suffix)) return false;
         const bool capabilityRequest = suffix == "/capabilities/media-shrink";
@@ -151,7 +156,7 @@ public:
                 std::lock_guard<std::mutex> lock(mutex_);
                 read = reviewStatus_;
             }
-            response = read ? read(actor, backend, reviewId)
+            response = read ? read(actor, backend, reviewId, deferredReview)
                             : problem(503, "Media Shrink review unavailable.");
             return true;
         }

@@ -160,4 +160,16 @@ print("HEVC_DISTRIBUTION_INDEPENDENT_ROOT=PASS")
 
 print("HEVC_PUBLISH_NATIVE_READBACK=PASS")
 
+# Staged review readback must preserve its full verifier while allowing
+# the authorized HTTP transport to defer only the body, not the router.
+plan = Path("core/daemon/include/DaemonMediaShrinkPlanRuntime.h").read_text()
+review = plan[plan.index("ApiResponse reviewStatus("):]
+assert review.index("reviews_->find(actor, backend, reviewId)") < review.index("auto body =")
+assert review.index("auto body =") < review.index("verifyStagedCandidate(") < review.index("*deferredReview =")
+assert 'deferredReview && review.state == "staged"' in review
+listener = Path("core/http/src/SimpleHttpListener.cpp").read_text()
+assert "response.deferredMediaShrinkReviewBody" in listener
+assert "reviewWriters->enqueue(" in listener
+assert "writeClientResponse(deferredMediaShrinkReview())" in listener
+assert "reviewWriters->shutdown()" in listener
 print("HEVC_NONBLOCKING_GET_BACKGROUND_SSE=PASS")

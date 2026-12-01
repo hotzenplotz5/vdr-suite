@@ -156,8 +156,8 @@ int main() {
             return runtime.capability(backend);
         },
         [&](const std::string& actor, const std::string& backend,
-            const std::string& id) {
-            return runtime.reviewStatus(actor, backend, id);
+            const std::string& id, MediaShrinkPlanApiRuntime::DeferredReviewBody* deferred) {
+            return runtime.reviewStatus(actor, backend, id, false, deferred);
         });
     // Recovery lookup uses the same durable operation repository and
     // actor/backend scope as the existing operation read, not browser storage.
@@ -270,6 +270,18 @@ int main() {
     assert(staged.body.find("\"publishAvailable\":false") != std::string::npos);
     assert(staged.body.find(home.string()) == std::string::npos);
     assert(staged.body.find("source_fingerprint") == std::string::npos);
+    MediaShrinkPlanApiRuntime::DeferredReviewBody deferredReview;
+    ApiResponse deferredStatus;
+    const auto reviewTarget = std::string("/api/v1/backends/local/media-shrink-reviews/") + kReviewId;
+    assert(api.tryHandleGet(reviewTarget, "actor-b", "local", {}, deferredStatus, &deferredReview));
+    assert(deferredStatus.statusCode == 404 && !deferredReview);
+    assert(api.tryHandleGet(reviewTarget, "actor-a", "elsewhere", {}, deferredStatus, &deferredReview));
+    assert(deferredStatus.statusCode == 404 && !deferredReview);
+    assert(api.tryHandleGet(reviewTarget, "actor-a", "local", {}, deferredStatus, &deferredReview));
+    assert(deferredStatus.statusCode == 200 && deferredStatus.body.empty() && deferredReview);
+    assert(deferredStatus.headers.at("Cache-Control") == "no-store");
+    assert(deferredReview() == staged.body);
+    deferredReview = {};
     MutationOperation publish = stage;
     publish.operationId = "op_shrink_publish";
     publish.idempotencyKey = "shrink_publish_once";
@@ -287,6 +299,8 @@ int main() {
     assert(publishing.statusCode == 200);
     assert(publishing.body.find("\"state\":\"publishing\"") != std::string::npos);
     assert(publishing.body.find("\"revision\":2") != std::string::npos);
+    assert(api.tryHandleGet(reviewTarget, "actor-a", "local", {}, deferredStatus, &deferredReview));
+    assert(!deferredReview && deferredStatus.body == publishing.body);
 
     // A completed x265 stage can outlive its Agent generation and leave
     // only a durable outcome_unknown result. Recover its opaque review ID

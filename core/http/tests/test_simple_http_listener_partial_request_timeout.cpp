@@ -685,6 +685,95 @@ void testStreamingBackpressureSurvivesSocketSendTimeout()
 }
 
 
+void testDeferredMediaShrinkReviewDoesNotBlockControlPlane()
+{
+    class ReviewServer : public IHttpServer {
+    public:
+        mutable std::mutex mutex;
+        mutable std::condition_variable changed;
+        mutable bool entered = false, release = false;
+        HttpServerResponse handleRequest(const HttpServerRequest& request) const override
+        {
+            HttpServerResponse response;
+            response.headers["Content-Type"] = "application/json";
+            if (request.path != "/review") {
+                response.body = "healthy";
+                return response;
+            }
+            if (request.headers.count("Authorization") == 0) {
+                response.statusCode = 401;
+                response.body = "authentication required";
+                return response;
+            }
+            assert(request.deferMediaShrinkReview);
+            response.deferredMediaShrinkReviewBody = [this] {
+                std::unique_lock<std::mutex> lock(mutex);
+                entered = true;
+                changed.notify_all();
+                changed.wait(lock, [this] { return release; });
+                return std::string("{\"state\":\"staged\"}");
+            };
+            return response;
+        }
+    } server;
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stop(false);
+    HttpListenerWakeup wakeup;
+    std::mutex eventMutex;
+    std::condition_variable eventChanged;
+    bool pending = false, published = false;
+    SimpleHttpListener listener("127.0.0.1", port, server,
+        [&] { return stop.load(); }, [&] {
+            std::lock_guard<std::mutex> lock(eventMutex);
+            if (pending) {
+                pending = false;
+                published = true;
+                eventChanged.notify_one();
+            }
+        });
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&] { assert(listener.runUntilStopped() == 0); });
+    const int review = connectWithRetry(port);
+    sendAll(review, "GET /review HTTP/1.1\r\nHost: localhost\r\n"
+                    "Authorization: Basic accepted\r\nConnection: close\r\n\r\n");
+    {
+        std::unique_lock<std::mutex> lock(server.mutex);
+        assert(server.changed.wait_for(lock, std::chrono::seconds(5),
+                                       [&] { return server.entered; }));
+    }
+    {
+        std::lock_guard<std::mutex> lock(eventMutex);
+        pending = true;
+        wakeup.notify();
+    }
+    const int health = connectWithRetry(port);
+    sendAll(health, "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(health).find("\r\n\r\nhealthy") != std::string::npos);
+    close(health);
+    const int denied = connectWithRetry(port);
+    sendAll(denied, "GET /review HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(denied).find("HTTP/1.1 401 Unauthorized") == 0);
+    close(denied);
+    {
+        std::unique_lock<std::mutex> lock(eventMutex);
+        assert(eventChanged.wait_for(lock, std::chrono::seconds(5),
+                                     [&] { return published; }));
+    }
+    {
+        std::lock_guard<std::mutex> lock(server.mutex);
+        server.release = true;
+        server.changed.notify_all();
+    }
+    const auto response = receiveAll(review);
+    close(review);
+    stop.store(true);
+    wakeup.notify();
+    worker.join();
+    assert(response.find("HTTP/1.1 200 OK") == 0);
+    assert(response.find("\r\n\r\n{\"state\":\"staged\"}") != std::string::npos);
+    std::cout << "DEFERRED_MEDIA_SHRINK_REVIEW_CONTROL_PLANE=PASS" << std::endl;
+}
+
 class DeferredArtworkServer : public IHttpServer {
 public:
     mutable std::atomic<int> activeConversions{0};
@@ -833,6 +922,7 @@ int main()
     testSlowTickIsDiagnosedWithoutChangingHttpResponses();
     testWorkerWakeDuringOrdinaryResponseBackpressure();
     testStreamingBackpressureSurvivesSocketSendTimeout();
+    testDeferredMediaShrinkReviewDoesNotBlockControlPlane();
     testDeferredArtworkDoesNotStarveOrdinaryRequests();
     return 0;
 }

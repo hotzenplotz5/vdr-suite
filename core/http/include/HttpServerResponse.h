@@ -31,6 +31,10 @@ struct HttpServerResponse {
     // Never re-enters HTTP routing, authorization, SQLite or VDR state.
     std::function<void(HttpServerResponse&)> deferredArtworkPreview;
 
+    // Exact actor/backend-authorized staged HEVC readback only. No router
+    // re-entry or native mutation; complete the body before serialization.
+    std::function<std::string()> deferredMediaShrinkReviewBody = {};
+
     // Private Agent command-ready SSE: separate capacity, same bounded writer.
     std::shared_ptr<BrowserLiveEventSubscription> agentCommandEventSubscription;
 };
