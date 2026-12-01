@@ -496,7 +496,17 @@ int main()
     assert(!cachedCover.empty());
     assert(contains(legacySeries.body, "\"representativePosterUrl\":\"" + cachedCover + "\""));
     assert(contains(legacySeries.body, "\"name\":\"Z Show\""));
-    assert(contains(legacySeries.body, "\"representativePosterUrl\":\"\""));
+    // A cached recording with no artwork ref still carries the established
+    // preferred native-image URL in its ordinary recording presentation.
+    // The compressed folder representation must preserve that exact fallback
+    // without an additional native metadata lookup or recursive folder read.
+    const std::string nativeFallback =
+        "/api/vdr/recordings/metadata/image?backend=default&backendNativeId="
+        "%2Fsrv%2Fvdr%2Fvideo%2FSeries%2FZ%20Show%2FSeason%201%2F3.rec"
+        "&kind=preferred&index=0";
+    assert(contains(legacySeries.body, "\"representativePosterUrl\":\"" + nativeFallback + "\""));
+    assert(VdrRecordingMetadataJsonSerializer::preferredArtworkUrl(
+        makeRecording("another", "Other Episode", "/Series/Z Show/Season 1/3.rec")) == nativeFallback);
     assert(!contains(legacySeries.body, "\"homeCardPage\""));
     assert(!contains(legacySeries.body, "\"nativeMetadata\""));
     assert(nativeLookupCalls == beforeRepresentative + 1);

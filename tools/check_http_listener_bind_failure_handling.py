@@ -12,9 +12,9 @@ REQUIRED_SOURCE_SNIPPETS = [
     "failed to bind HTTP listener to",
     "return -1;",
     "listen failed:",
-    "#include <sys/select.h>",
+    "#include <poll.h>",
     "while (!shouldStop_())",
-    "select(",
+    "const int ready = ::poll(reads.data(), reads.size(), timeoutMs);",
 ]
 
 REQUIRED_HEADER_SNIPPETS = [
@@ -32,28 +32,29 @@ FORBIDDEN_SOURCE_SNIPPETS = [
 def requires_break_on_eintr(source: str) -> list[str]:
     errors = []
 
-    select_start = source.find("const int ready = select(")
-    accept_start = source.find("const int clientSocket = accept(", select_start + 1)
-    if select_start < 0 or accept_start < 0:
-        errors.append("missing listener select/accept boundary")
+    listener_start = source.find("int SimpleHttpListener::runUntilStopped()")
+    poll_start = source.find("const int ready = ::poll(reads.data(),", listener_start)
+    accept_start = source.find("const int accepted = ::accept(", poll_start + 1)
+    if listener_start < 0 or poll_start < 0 or accept_start < 0:
+        errors.append("missing listener poll/accept boundary")
         return errors
 
-    # Only inspect the listener select branch. The live-stream writer has its
+    # Only inspect the listener poll branch. The live-stream writer has its
     # own poll/read loop where retrying EINTR is correct and must not satisfy
     # (or violate) this listener-shutdown contract.
-    select_branch = source[select_start:accept_start]
-    select_eintr_break = re.search(
+    poll_branch = source[poll_start:accept_start]
+    poll_eintr_break = re.search(
         r"if\s*\(errno\s*==\s*EINTR\)\s*(?:break\s*;|\{\s*break\s*;\s*\})",
-        select_branch,
+        poll_branch,
         re.MULTILINE)
-    if not select_eintr_break:
+    if not poll_eintr_break:
         errors.append("missing EINTR break handling")
 
-    select_eintr_continue = re.search(
+    poll_eintr_continue = re.search(
         r"if\s*\(errno\s*==\s*EINTR\)\s*(?:continue\s*;|\{\s*continue\s*;\s*\})",
-        select_branch,
+        poll_branch,
         re.MULTILINE)
-    if select_eintr_continue:
+    if poll_eintr_continue:
         errors.append("EINTR must not continue the listener loop")
 
     return errors
