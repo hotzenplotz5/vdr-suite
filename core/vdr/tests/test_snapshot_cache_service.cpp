@@ -399,6 +399,50 @@ static void test_scoped_updates_preserve_other_domains_and_legacy_view()
     assert(service.generation() == 7);
 }
 
+static void test_indexed_event_merge_preserves_first_match_and_order()
+{
+    const auto event = [](const std::string& id, const std::string& title) {
+        VdrEvent value;
+        value.id = id;
+        value.title = title;
+        return value;
+    };
+    const std::vector<VdrEvent> original = {
+        event("duplicate", "first"), event("duplicate", "second"),
+        event("", "empty id"), event("untouched", "untouched")
+    };
+    const std::vector<VdrEvent> incoming = {
+        event("new", "first new"), event("duplicate", "update"),
+        event("", "updated empty id"), event("other", "other"),
+        event("new", "last new"), event("duplicate", "last update")
+    };
+    const auto verify = [](const std::vector<VdrEvent>& result) {
+        assert(result.size() == 6);
+        assert(result[0].id == "duplicate" && result[0].title == "last update");
+        assert(result[1].id == "duplicate" && result[1].title == "second");
+        assert(result[2].id.empty() && result[2].title == "updated empty id");
+        assert(result[3].id == "untouched" && result[3].title == "untouched");
+        assert(result[4].id == "new" && result[4].title == "last new");
+        assert(result[5].id == "other" && result[5].title == "other");
+    };
+    SnapshotCache cache;
+    SnapshotCacheService service(cache);
+    service.updateEventsForBackend("a", original);
+    service.updateEventsForBackend("b", original);
+    service.mergeEventsForBackend("a", incoming);
+    verify(cache.snapshotForBackend("a")->events);
+    verify(cache.snapshot().events);
+    verify(*service.searchTimerPreviewEpgCache().eventsForBackend("a"));
+    assert(cache.snapshotForBackend("b")->events.front().title == "first");
+    service.updateEvents(original);
+    service.mergeEvents(incoming);
+    verify(cache.snapshot().events);
+    verify(*service.searchTimerPreviewEpgCache().eventsForBackend("a"));
+    service.mergeEventsForBackend("a", {});
+    verify(cache.snapshot().events);
+    assert(service.generation() == 6);
+}
+
 static void test_clear_clears_cache()
 {
     SnapshotCache cache;
@@ -434,6 +478,7 @@ int main()
     test_merge_events_keeps_existing_events_and_replaces_matching_ids();
     test_merge_events_for_backend_keeps_existing_backend_events();
     test_scoped_updates_preserve_other_domains_and_legacy_view();
+    test_indexed_event_merge_preserves_first_match_and_order();
     test_clear_clears_cache();
 
     return 0;

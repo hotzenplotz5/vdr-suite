@@ -1,6 +1,42 @@
 #include "SnapshotCacheService.h"
 
 #include <algorithm>
+#include <unordered_map>
+
+namespace {
+
+// Index only requested IDs, not the whole cached EPG. Keep first-match
+// semantics even for duplicate existing IDs and apply updates in the
+// original input order (including duplicates and newly appended IDs).
+void mergeEventValues(std::vector<VdrEvent>& cached,
+                      const std::vector<VdrEvent>& incoming)
+{
+    if (incoming.empty()) return;
+    constexpr auto missing = static_cast<std::size_t>(-1);
+    std::unordered_map<std::string, std::size_t> first;
+    first.reserve(incoming.size());
+    for (const auto& event : incoming)
+        first.emplace(event.id, missing);
+    for (std::size_t i = 0; i < cached.size(); ++i)
+    {
+        const auto match = first.find(cached[i].id);
+        if (match != first.end() && match->second == missing)
+            match->second = i;
+    }
+     for (const auto& event : incoming)
+    {
+        auto& index = first.at(event.id);
+        if (index == missing)
+        {
+            index = cached.size();
+            cached.push_back(event);
+        }
+        else
+            cached[index] = event;
+    }
+}
+
+} // namespace
 
 SnapshotCacheService::SnapshotCacheService(SnapshotCache& cache)
     : cache_(cache),
@@ -134,24 +170,7 @@ void SnapshotCacheService::mergeEvents(const std::vector<VdrEvent>& events)
         ? cache_.snapshot()
         : VdrSnapshot{};
 
-    for (const VdrEvent& event : events)
-    {
-        const auto existing = std::find_if(
-            snapshot.events.begin(),
-            snapshot.events.end(),
-            [&event](const VdrEvent& cachedEvent) {
-                return cachedEvent.id == event.id;
-            });
-
-        if (existing == snapshot.events.end())
-        {
-            snapshot.events.push_back(event);
-        }
-        else
-        {
-            *existing = event;
-        }
-    }
+    mergeEventValues(snapshot.events, events);
 
     cache_.update(snapshot);
     searchTimerPreviewEpgCache_.updateReady(
@@ -254,24 +273,7 @@ void SnapshotCacheService::mergeEventsForBackend(
     const auto* snapshot = cache_.snapshotForBackend(backendId);
     auto merged = snapshot ? snapshot->events : std::vector<VdrEvent>{};
 
-    for (const VdrEvent& event : events)
-    {
-        const auto existing = std::find_if(
-            merged.begin(),
-            merged.end(),
-            [&event](const VdrEvent& cachedEvent) {
-                return cachedEvent.id == event.id;
-            });
-
-        if (existing == merged.end())
-        {
-            merged.push_back(event);
-        }
-        else
-        {
-            *existing = event;
-        }
-    }
+    mergeEventValues(merged, events);
 
     cache_.updateDomainForBackend(backendId, &VdrSnapshot::events, merged);
     searchTimerPreviewEpgCache_.updateReady(
