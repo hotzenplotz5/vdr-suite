@@ -6,8 +6,6 @@
   const PREVIEW_CHANNEL_EVENT_LIMIT = 96;
   const TIMELINE_STYLE_ID = 'vdr-suite-epg-timeline-enhancements';
   const TIMELINE_GROUP_ALL = '__all__';
-  const TIMELINE_READY_ATTEMPTS = 80;
-  const TIMELINE_READY_INTERVAL_MS = 100;
 
   let selectedTimelineGroup = '';
   let selectedTimelineBackendId = '';
@@ -453,15 +451,11 @@
 
   function installTimelineEnhancements() {
     ensureTimelineStyles();
-    let attempts = 0;
-    const attempt = function () {
-      if (wrapTimelineFunctions()) return;
-      attempts += 1;
-      if (attempts < TIMELINE_READY_ATTEMPTS) {
-        global.setTimeout(attempt, TIMELINE_READY_INTERVAL_MS);
-      }
-    };
-    attempt();
+    // The shell defines the renderer in app.js before DOMContentLoaded.
+    // The deferred bundle normally runs after it; early loads use that event.
+    if (!wrapTimelineFunctions() && document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', wrapTimelineFunctions, {once: true});
+    }
   }
 
   installPreviewCacheGuard();
