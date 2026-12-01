@@ -172,3 +172,16 @@ infer that a check completed but receives no check ID or report. Idle running
 check saves about 30 HTTP reads/minute by cadence calculation, not measured.
 Tests exercise the existing Hero button, in-flight event coalescing, cleanup,
 and native completion wakeup. Hosted CI and real acceptance pending.
+
+
+### Home Series metadata retry retirement (PERF-E2E.4)
+
+The native enrichment service already queues a presentation change after a
+persisted Found or NotFound result. The browser now uses the existing scoped
+recordings feed, retaining IDs through superseding batches and accepting the
+terminal negative result as well as found metadata. Unresolved/in-flight
+metadata is rechecked once on reconnect/resync/return, with bounded targeted
+readback. The 2–60 second retry timer is removed. Explicit detail enrichment
+and the server's own metadata scheduling are unchanged. No promise of a
+terminal result while the provider remains unavailable. Regression coverage
+and hosted CI apply to source behavior, real Home acceptance remains open.
