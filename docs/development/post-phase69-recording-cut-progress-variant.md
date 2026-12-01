@@ -282,3 +282,25 @@ execution is not a reconciliation path. Unknown native ledger outcomes remain
 unresolved until exact evidence is available. Tests cover scoped selection,
 coalesced requests, deadline consumption and idle scheduling; CI and field
 acceptance remain pending for this change.
+
+
+### Native ledger recovery and embedded marks completion
+
+The embedded cut and marks journal owners use private typed LOOKUP only when
+an existing persisted command has a starting/unknown/uncertain result. The
+full immutable command identity and provider epoch must match the plugin's
+existing replay ledger. The transport recognizes only a terminal callback
+reply as evidence. An exact accepted result supplies the edited Recording key
+or post-marks revision; the existing authoritative native readback is still
+required. A stale/missing ledger, conflicting request or unknown callback
+cannot establish a terminal result. No automatic EXEC is used. Transport
+failures and in-flight ledger entries retain a targeted recovery deadline.
+
+The existing marks worker also reconciles accepted embedded rows on startup,
+mutation submission and native hints without a browser. The cut worker scans
+only nonterminal rows. Both publish changes via the same narrow SSE domain.
+Regression tests cover lost replies, exact recovery without another mutation,
+accepted marks readback, missing/stale ledger, and no work for terminal rows.
+The plugin ledger is in-memory; recovery across loss of that ledger remains
+fail-closed, not a promise of proof of an unknown operation. CI and real VDR
+acceptance remain pending.

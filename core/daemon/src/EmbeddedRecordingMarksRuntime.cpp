@@ -53,6 +53,43 @@ bool EmbeddedRecordingMarksRuntime::ensureSchema()
     return repository_.ensureSchema();
 }
 
+EmbeddedRecordingMarksReconciliationResult EmbeddedRecordingMarksRuntime::reconcilePending(std::int64_t now)
+{
+    EmbeddedRecordingMarksReconciliationResult result;
+    std::vector<EmbeddedRecordingMarksRecord> records;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!repository_.listPendingForBackend(backendId_, records))
+        {
+            result.nextCheckAt = now + 5;
+            return result;
+        }
+    }
+    for (const auto& record : records)
+    {
+        BackendAgentRecordingMarksModifyPayload payload;
+        std::string reason;
+        if (!backendAgentRecordingMarksModifyParsePayload(record.payload, payload, reason) ||
+            payload.backendId != backendId_) continue;
+        const auto readback = readOperation(payload.recordingKey, record.operationId);
+        if (readback.reasonCode == "recording_marks_modify_lookup_retry" ||
+            readback.reasonCode == "recording_marks_modify_journal_unavailable")
+            result.nextCheckAt = now + 5;
+
+        EmbeddedRecordingMarksRecord current;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!repository_.find(backendId_, record.operationId, current))
+        {
+            result.nextCheckAt = now + 5;
+            continue;
+        }
+        if (!current.found) continue;
+        if (record.state != current.state) result.changed = true;
+        if (current.state == "accepted") result.pending = true;
+    }
+    return result;
+}
+
 RecordingMarksMutationDispatchResult EmbeddedRecordingMarksRuntime::readOperation(
     const std::string& recordingKey, const std::string& operationId)
 {
@@ -189,6 +226,36 @@ RecordingMarksMutationDispatchResult EmbeddedRecordingMarksRuntime::dispatch(
         record.state = state; record.evidence = evidence; record.canonicalRevision = canonical;
         return repository_.update(record);
     };
+    bool lookupRetry = false;
+    if (request.readbackOnly && (state == "starting" || state == "unknown" || state == "uncertain"))
+    {
+        BackendAgentRecordingMarksModifyTransportRequest wire;
+        wire.command = command;
+        wire.localStartingPersistedAt = payload.controlPlaneClaimedAt;
+        const auto reply = transport_.lookupOperation(wire);
+        if (reply.disposition == BackendAgentRecordingMarksModifyTransportDisposition::acceptedUnverified)
+        {
+            const std::string prefix = "nmarks:vdr:postrev:", suffix = ":" + command.commandId;
+            const auto& candidate = reply.evidenceReference;
+            if (candidate.size() == prefix.size() + 32 + suffix.size() &&
+                candidate.compare(0, prefix.size(), prefix) == 0 &&
+                candidate.compare(candidate.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+                backendAgentRecordingMarksModifyRevisionTokenValid(candidate.substr(prefix.size(), 32)))
+            {
+                evidence = candidate;
+                state = "accepted";
+                if (!persist()) return failure("recording_marks_modify_journal_unavailable");
+            }
+        }
+        else if (reply.disposition == BackendAgentRecordingMarksModifyTransportDisposition::rejectedWithoutEffect)
+        {
+            evidence = reply.evidenceReference;
+            state = "rejected";
+            if (!persist()) return failure("recording_marks_modify_journal_unavailable");
+        }
+        else lookupRetry = reply.evidenceReference == "suitebridge:nmarks:lookup-pending" ||
+            reply.evidenceReference == "suitebridge:nmarks:transport-outcome-unknown";
+    }
     if (!request.readbackOnly && (state == "starting" || state == "unknown"))
     {
         // Reuse the exact persisted command. The native replay ledger prevents
@@ -220,6 +287,9 @@ RecordingMarksMutationDispatchResult EmbeddedRecordingMarksRuntime::dispatch(
         {
             const auto revision = evidence.substr(prefix.size(), 32);
             const auto native = resolver_.resolve(request.recordingKey);
+            lookupRetry = native.availability == VdrRecordingNativeMarksAvailability::TransportError ||
+                native.availability == VdrRecordingNativeMarksAvailability::InvalidPayload ||
+                native.availability == VdrRecordingNativeMarksAvailability::NativeUnreadable;
             if (backendAgentRecordingMarksModifyRevisionTokenValid(revision) &&
                 native.availability == VdrRecordingNativeMarksAvailability::Available &&
                 native.found && native.recordingKey == request.recordingKey &&
@@ -238,6 +308,7 @@ RecordingMarksMutationDispatchResult EmbeddedRecordingMarksRuntime::dispatch(
     result.requestFingerprint = command.requestFingerprint;
     result.verified = state == "verified";
     result.canonicalMarksRevision = canonical;
-    result.reasonCode = result.verified ? "recording_marks_modify_verified" : "recording_marks_modify_pending";
+    result.reasonCode = result.verified ? "recording_marks_modify_verified" :
+        (lookupRetry ? "recording_marks_modify_lookup_retry" : "recording_marks_modify_pending");
     return result;
 }

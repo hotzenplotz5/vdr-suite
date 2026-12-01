@@ -219,6 +219,18 @@ void startRecordingMarksReconciliation(
                 {
                     if (!context || requested.count(context->backendId) == 0) continue;
                     reconcileRecordingMarksMutationsOnce(*runtimeContexts, *commands, *context, schedule);
+                    if (context->embeddedMarksRuntime)
+                    {
+                        const auto result = context->embeddedMarksRuntime->reconcilePending(nowSeconds());
+                        if (result.changed) notifyDaemonRecordingMarksChanged(context->backendId);
+                        schedule.schedule(context->backendId, result.nextCheckAt);
+                        const auto* bridge = context->suiteBridgeAgentRuntime.get();
+                        const auto observation = bridge ? bridge->health().observation : vdrsuite::agent::SuiteBridgeObservationSnapshot{};
+                        if (result.pending && (!observation.hasBaseline ||
+                            observation.state != vdrsuite::agent::SuiteBridgeObservationState::SnapshotCurrent ||
+                            observation.baseline.counterOverflow))
+                            schedule.schedule(context->backendId, nowSeconds() + 5);
+                    }
                 }
             }
             lock.lock();
@@ -424,7 +436,10 @@ bool configureDaemonRecordingMarksRuntime(
                         dispatch.reasonCode = "recording_marks_modify_journal_unavailable";
                         return dispatch;
                     }
-                    return context->embeddedMarksRuntime->dispatch(request);
+                    const auto result = context->embeddedMarksRuntime->dispatch(request);
+                    if ((result.accepted && !result.verified) || result.reasonCode == "recording_marks_modify_journal_unavailable")
+                        requestDaemonRecordingMarksReconciliation(request.backendId);
+                    return result;
                 }
             }
             if (!existing.has_value() && request.replayOnly)
@@ -492,7 +507,12 @@ bool configureDaemonRecordingMarksRuntime(
             if (!existing) {
                 for (const auto& context : *runtimeContexts) {
                     if (context && context->backendId == backendId && context->embeddedMarksRuntime)
-                        return context->embeddedMarksRuntime->readOperation(recordingKey, operationId);
+                    {
+                        const auto result = context->embeddedMarksRuntime->readOperation(recordingKey, operationId);
+                        if (result.reasonCode == "recording_marks_modify_lookup_retry" || result.reasonCode == "recording_marks_modify_journal_unavailable")
+                            requestDaemonRecordingMarksReconciliation(backendId);
+                        return result;
+                    }
                 }
                 result.reasonCode = "recording_marks_modify_assignment_not_found";
                 return result;

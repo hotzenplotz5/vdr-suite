@@ -522,7 +522,7 @@ bool configureDaemonRecordingCutRuntime(
                     }
 
                     const auto result = context->embeddedCutRuntime->dispatch(request);
-                    if (result.accepted)
+                    if ((result.accepted && !result.verified) || result.reasonCode == "recording_cut_journal_unavailable")
                         requestDaemonRecordingCutReconciliation(request.backendId);
                     return result;
                 }
@@ -616,7 +616,12 @@ bool configureDaemonRecordingCutRuntime(
             if (!existing) {
                 for (const auto& context : *runtimeContexts) {
                     if (context && context->backendId == backendId && context->embeddedCutRuntime)
-                        return context->embeddedCutRuntime->readOperation(recordingKey, operationId);
+                    {
+                        const auto result = context->embeddedCutRuntime->readOperation(recordingKey, operationId);
+                        if ((result.accepted && !result.verified) || result.reasonCode == "recording_cut_journal_unavailable")
+                            requestDaemonRecordingCutReconciliation(backendId);
+                        return result;
+                    }
                 }
                 result.reasonCode = "recording_cut_assignment_not_found";
                 return result;

@@ -117,7 +117,7 @@ bool EmbeddedRecordingCutRepository::find(
 bool EmbeddedRecordingCutRepository::listForBackend(
     const std::string& backendId,
     std::vector<EmbeddedRecordingCutRecord>& records,
-    bool acceptedOnly)
+    bool pendingOnly)
 {
     records.clear();
 
@@ -128,11 +128,11 @@ bool EmbeddedRecordingCutRepository::listForBackend(
         "SELECT operation_id,request_identity,command_id,fingerprint,payload,"
         "instance_id,state,evidence,edited_recording_key "
         "FROM embedded_recording_cut_commands "
-        "WHERE backend_id=? AND (?=0 OR state='accepted') ORDER BY rowid ASC;");
+        "WHERE backend_id=? AND (?=0 OR state IN ('starting','unknown','uncertain','accepted')) ORDER BY rowid ASC;");
 
     if (!row ||
         !bindText(row.get(), 1, backendId) ||
-        sqlite3_bind_int(row.get(), 2, acceptedOnly ? 1 : 0) != SQLITE_OK)
+        sqlite3_bind_int(row.get(), 2, pendingOnly ? 1 : 0) != SQLITE_OK)
     {
         return false;
     }

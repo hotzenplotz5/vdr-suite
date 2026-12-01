@@ -65,6 +65,8 @@ struct Transport final :
     bool reject = false;
     bool loseReply = false;
     bool stale = false;
+    bool lookupEnabled = false;
+    int lookups = 0;
 
     int calls = 0;
     int effects = 0;
@@ -88,6 +90,15 @@ struct Transport final :
             {kBackendAgentRecordingCutCapability}};
 
         return available;
+    }
+
+    BackendAgentRecordingCutTransportReply lookupOperation(
+        const BackendAgentRecordingCutTransportRequest& request) override
+    {
+        ++lookups;
+        const auto existing = ledger.find(request.command.commandId);
+        return lookupEnabled && !stale && existing != ledger.end()
+            ? existing->second : BackendAgentRecordingCutTransportReply{};
     }
 
     BackendAgentRecordingCutTransportReply
@@ -238,6 +249,36 @@ int main()
         assert(journal.find("default", canceled.operationId, row));
         assert(row.state == "failed");
         assert(backgroundTransport.effects == 2);
+    }
+
+    // Lost native reply: the background owner consults the exact ledger,
+    // never EXEC. A provider restart/miss cannot prove success or rejection.
+    {
+        Database db;
+        assert(db.open(":memory:"));
+        Resolver native;
+        Transport wire;
+        wire.lookupEnabled = true;
+        wire.loseReply = true;
+        EmbeddedRecordingCutRuntime runtime(db, "default", wire, native);
+        assert(runtime.ensureSchema());
+        auto lost = request("lookup-lost-cut");
+        assert(runtime.dispatch(lost).accepted);
+        assert(wire.calls == 1 && wire.effects == 1);
+        native.complete = true;
+        auto recovered = runtime.reconcileAccepted(0);
+        assert(recovered.changed && recovered.nextCheckAt == 0);
+        assert(runtime.readOperation(sourceKey, lost.operationId).verified);
+        assert(wire.lookups == 1 && wire.calls == 1 && wire.effects == 1);
+
+        native.complete = false;
+        auto missing = request("lookup-missing-cut");
+        assert(runtime.dispatch(missing).accepted);
+        wire.stale = true;
+        recovered = runtime.reconcileAccepted(0);
+        assert(!recovered.changed && recovered.nextCheckAt == 0);
+        assert(!runtime.readOperation(sourceKey, missing.operationId).verified);
+        assert(wire.calls == 2 && wire.effects == 2);
     }
 
     auto cut = request("cut-one");
