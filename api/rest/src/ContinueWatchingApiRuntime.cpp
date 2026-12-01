@@ -508,19 +508,16 @@ bool ContinueWatchingApiRuntime::configure(
         *repository_,
         [&recordings, continueTruth](const std::string& backendId, const std::string& recordingId)
             -> std::optional<ContinueWatchingRecordingTruth> {
-            const auto current = recordings.findAllForBackend(backendId);
-            for (const auto& recording : current) {
-                if (recording.id == recordingId) return continueTruth(recording);
-            }
+            VdrRecording recording;
+            if (recordings.findByRecordingId(backendId, recordingId, recording))
+                return continueTruth(recording);
             return std::nullopt;
         },
         [&recordings, continueTruth](const std::string& backendId, const std::string& backendNativeId)
             -> std::optional<ContinueWatchingRecordingTruth> {
-            const auto current = recordings.findAllForBackend(backendId);
-            for (const auto& recording : current) {
-                if (recording.backendNativeId == backendNativeId)
-                    return continueTruth(recording);
-            }
+            VdrRecording recording;
+            if (recordings.findByBackendNativeId(backendId, backendNativeId, recording))
+                return continueTruth(recording);
             return std::nullopt;
         });
 
@@ -528,19 +525,16 @@ bool ContinueWatchingApiRuntime::configure(
         *recentlyWatchedRepository_,
         [&recordings, recentTruth](const std::string& backendId, const std::string& recordingId)
             -> std::optional<RecentlyWatchedRecordingTruth> {
-            const auto current = recordings.findAllForBackend(backendId);
-            for (const auto& recording : current) {
-                if (recording.id == recordingId) return recentTruth(recording);
-            }
+            VdrRecording recording;
+            if (recordings.findByRecordingId(backendId, recordingId, recording))
+                return recentTruth(recording);
             return std::nullopt;
         },
         [&recordings, recentTruth](const std::string& backendId, const std::string& backendNativeId)
             -> std::optional<RecentlyWatchedRecordingTruth> {
-            const auto current = recordings.findAllForBackend(backendId);
-            for (const auto& recording : current) {
-                if (recording.backendNativeId == backendNativeId)
-                    return recentTruth(recording);
-            }
+            VdrRecording recording;
+            if (recordings.findByBackendNativeId(backendId, backendNativeId, recording))
+                return recentTruth(recording);
             return std::nullopt;
         });
     recordings_ = &recordings;
@@ -882,16 +876,16 @@ bool ContinueWatchingApiRuntime::tryHandlePost(
             response=errorResponse(400,"continue_watching_recording_required");
             return true;
         }
-        const auto current=recordings_->findAllForBackend(backendId);
-        const VdrRecording* recording=findRecording(current,backendId,requestedId);
-        if (!recording || recording->backendNativeId.empty()) {
+        VdrRecording recording;
+        if (!recordings_->findByRecordingId(backendId, requestedId, recording) ||
+            recording.backendId != backendId || recording.backendNativeId.empty()) {
             response=errorResponse(404,"continue_watching_recording_not_found");
             return true;
         }
         const auto states=repository_->findForActorBackend(actorRef,backendId);
         std::int64_t revision=0;
         for (const auto& state:states) {
-            if (state.backendNativeId==recording->backendNativeId &&
+            if (state.backendNativeId==recording.backendNativeId &&
                 state.revision>0) {
                 revision=state.revision;
                 break;

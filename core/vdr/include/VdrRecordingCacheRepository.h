@@ -70,6 +70,12 @@ public:
     std::vector<VdrRecording> findAllForBackend(
         const std::string& backendId) const;
 
+    // Legacy recording IDs can repeat; preserve the first catalog-sorted match.
+    bool findByRecordingId(
+        const std::string& backendId,
+        const std::string& recordingId,
+        VdrRecording& recording) const;
+
     bool findByBackendNativeId(
         const std::string& backendId,
         const std::string& backendNativeId,

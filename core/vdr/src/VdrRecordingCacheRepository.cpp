@@ -291,6 +291,10 @@ bool VdrRecordingCacheRepository::ensureSchema()
             "ON vdr_recording_cache (backend_id, start_time);"
             "CREATE INDEX IF NOT EXISTS idx_vdr_recording_cache_backend_path "
             "ON vdr_recording_cache (backend_id, path);"
+            "CREATE INDEX IF NOT EXISTS idx_vdr_recording_cache_backend_recording_id "
+            "ON vdr_recording_cache (backend_id, recording_id);"
+            "CREATE INDEX IF NOT EXISTS idx_vdr_recording_cache_backend_native_id "
+            "ON vdr_recording_cache (backend_id, backend_native_id);"
             "CREATE TABLE IF NOT EXISTS vdr_recording_cache_status ("
             "backend_id TEXT PRIMARY KEY,"
             "state TEXT NOT NULL DEFAULT 'empty',"
@@ -726,6 +730,52 @@ std::vector<VdrRecording> VdrRecordingCacheRepository::findAllForBackend(
     return recordings;
 }
 
+bool VdrRecordingCacheRepository::findByRecordingId(
+    const std::string& backendId,
+    const std::string& recordingId,
+    VdrRecording& recording) const
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    recording = {};
+
+    if (recordingId.empty())
+    {
+        return false;
+    }
+
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "SELECT recording_id, backend_id, backend_native_id, "
+        "title, path, start_time, duration_seconds, size_mb, metadata_payload, "
+        "recording_duration_known "
+        "FROM vdr_recording_cache "
+        "WHERE backend_id = ? AND recording_id = ? "
+        "ORDER BY title COLLATE NOCASE ASC, path COLLATE NOCASE ASC "
+        "LIMIT 1;";
+
+    if (sqlite3_prepare_v2(
+            database_.handle(),
+            sql,
+            -1,
+            &stmt,
+            nullptr) != SQLITE_OK)
+    {
+        return false;
+    }
+
+    bindText(stmt, 1, normalizeBackendId(backendId));
+    bindText(stmt, 2, recordingId);
+
+    const bool found = sqlite3_step(stmt) == SQLITE_ROW;
+    if (found)
+    {
+        recording = readRecording(stmt);
+    }
+
+    sqlite3_finalize(stmt);
+    return found;
+}
+
 bool VdrRecordingCacheRepository::findByBackendNativeId(
     const std::string& backendId,
     const std::string& backendNativeId,
@@ -746,6 +796,7 @@ bool VdrRecordingCacheRepository::findByBackendNativeId(
         "recording_duration_known "
         "FROM vdr_recording_cache "
         "WHERE backend_id = ? AND backend_native_id = ? "
+        "ORDER BY title COLLATE NOCASE ASC, path COLLATE NOCASE ASC "
         "LIMIT 1;";
 
     if (sqlite3_prepare_v2(
