@@ -336,9 +336,8 @@ HttpServerRequest parseRequest(const std::string& rawRequest)
 
     const std::size_t headerEnd = rawRequest.find("\r\n\r\n");
 
-    std::string headerBlock = rawRequest;
+    const std::string headerBlock = rawRequest.substr(0, headerEnd);
     if (headerEnd != std::string::npos) {
-        headerBlock = rawRequest.substr(0, headerEnd);
         request.body = rawRequest.substr(headerEnd + 4);
     }
 
@@ -427,9 +426,11 @@ std::string serializeResponse(
 
     stream << "Connection: close\r\n";
     stream << "\r\n";
-    if (!streaming) stream << response.body;
-
-    return stream.str();
+    // Keep the stream header-only: avoid copying a large payload through
+    // both the stream buffer and the returned string on the listener thread.
+    std::string serialized = stream.str();
+    if (!streaming) serialized.append(response.body);
+    return serialized;
 }
 
 bool hasCompleteHeaders(const std::string& rawRequest)
@@ -1052,6 +1053,7 @@ void SimpleHttpListener::runLifecycleTick() const
     if (onTick_) {
         const auto started = std::chrono::steady_clock::now();
         onTick_();
+        reportCorePerf("http.lifecycle_tick", started);
         reportSlowListenerPhase("tick", started);
     }
 }
@@ -1155,8 +1157,11 @@ int SimpleHttpListener::runUntilStopped()
         }
         configureClientSocketTimeouts(clientSocket, clientIoTimeout_);
         const auto writeClientResponse = [&](const std::string& response) {
-            return writeAll(clientSocket, response, lifecycleWakeup_,
-                            [this] { runLifecycleTick(); });
+            const auto started = std::chrono::steady_clock::now();
+            const bool written = writeAll(clientSocket, response, lifecycleWakeup_,
+                                          [this] { runLifecycleTick(); });
+            reportCorePerf("http.socket_write", started);
+            return written;
         };
 
         std::string rawResponse;
@@ -1337,6 +1342,7 @@ bool SimpleHttpListener::prepareClientResponse(
     std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
     std::shared_ptr<BrowserLiveEventSubscription>& agentCommandEvents) const
 {
+    const auto receiveStarted = std::chrono::steady_clock::now();
     std::string rawRequest;
     char buffer[4096];
     const auto receive = [&]() {
@@ -1358,9 +1364,11 @@ bool SimpleHttpListener::prepareClientResponse(
     while (!hasCompleteBody(request, expectedContentLength)) {
         const ssize_t received = receive();
         if (received <= 0) return false;
-        rawRequest.append(buffer, static_cast<std::size_t>(received));
-        request = parseRequest(rawRequest);
+        // Headers are already complete and immutable. Re-parsing the
+        // growing body on every recv made fragmented uploads quadratic.
+        request.body.append(buffer, static_cast<std::size_t>(received));
     }
+    reportCorePerf("http.request_read_parse", receiveStarted);
 
     request.peerIsTrustedLan = directTrustedLanPeer(clientSocket);
     if (request.peerIsTrustedLan) {

@@ -341,6 +341,49 @@ void testPartialRequestTimeout()
     listenerThread.join();
 }
 
+void testFragmentedRequestBodyPreservesBytes()
+{
+    class EchoServer : public IHttpServer {
+    public:
+        HttpServerResponse handleRequest(const HttpServerRequest& request) const override
+        {
+            assert(request.method == "POST");
+            assert(request.path == "/echo");
+            assert(request.headers.at("X-Echo-Test") == "fragmented");
+            HttpServerResponse response;
+            response.headers["Content-Type"] = "application/octet-stream";
+            response.body = request.body;
+            return response;
+        }
+    } server;
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stopped(false);
+    HttpListenerWakeup wakeup;
+    SimpleHttpListener listener("127.0.0.1", port, server,
+        [&] { return stopped.load(); }, [] {}, std::chrono::seconds(5));
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&] { assert(listener.runUntilStopped() == 0); });
+    std::string payload(2U * 1024U * 1024U, '\0');
+    for (std::size_t i = 0; i < payload.size(); ++i)
+        payload[i] = static_cast<char>(i % 251);
+    const int client = connectWithRetry(port);
+    sendAll(client, "POST /echo HTTP/1.1\r\nHost: localhost\r\n"
+        "X-Echo-Test: fragmented\r\nContent-Length: " +
+        std::to_string(payload.size()) + "\r\nConnection: close\r\n\r\n");
+    for (std::size_t offset = 0; offset < payload.size(); offset += 3072)
+        sendAll(client, payload.substr(offset, 3072));
+    const auto response = receiveAll(client);
+    close(client);
+    stopped.store(true);
+    wakeup.notify();
+    worker.join();
+    const auto end = response.find("\r\n\r\n");
+    assert(response.find("HTTP/1.1 200 OK") == 0);
+    assert(end != std::string::npos);
+    assert(response.find("Content-Length: " + std::to_string(payload.size()) + "\r\n") != std::string::npos);
+    assert(response.substr(end + 4) == payload);
+}
+
 void testWorkerWakePrecedesSimultaneouslyReadyClient()
 {
     const int port = reserveAvailablePort();
@@ -773,6 +816,7 @@ int main()
     ::signal(SIGPIPE, SIG_IGN);
     testNativeOsdPeerTransport();
     testPartialRequestTimeout();
+    testFragmentedRequestBodyPreservesBytes();
     testWorkerWakePrecedesSimultaneouslyReadyClient();
     testWorkerWakeDuringPartialRequest(false);
     testWorkerWakeDuringPartialRequest(true);
