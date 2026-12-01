@@ -5,6 +5,7 @@
 #include "VdrChangeEvent.h"
 
 #include <cassert>
+#include <future>
 #include <initializer_list>
 #include <iostream>
 #include <string>
@@ -139,6 +140,48 @@ static void test_media_import_preview_change_uses_narrow_backend_domain()
     assert(mediaCheck.backendId() == "backend-a");
     assert(mediaCheck.recordingNativeIds().empty());
     assertDomains(mediaCheck, {"mediaCheck"});
+}
+
+static void test_epg_metadata_worker_wakes_on_demand_and_stop()
+{
+    using namespace std::chrono;
+    auto& queue = EpgMetadataMaterializationQueue::instance();
+    using Clock = EpgMetadataMaterializationQueue::Clock;
+    queue.reset();
+    std::atomic<bool> stop{false};
+    std::promise<void> entered;
+    auto waiter = std::async(std::launch::async, [&] {
+        entered.set_value();
+        queue.waitUntil(Clock::now() + seconds(10), Clock::now(), stop);
+    });
+    entered.get_future().wait();
+    assert(waiter.wait_for(milliseconds(20)) == std::future_status::timeout);
+    assert(queue.request("backend-a", "channel", "first"));
+    assert(waiter.wait_for(seconds(2)) == std::future_status::ready);
+    waiter.get();
+    assert(queue.hasQueuedRequests());
+    auto requests = queue.take(4);
+    assert(requests.size() == 1);
+    assert(!queue.hasQueuedRequests());
+    queue.complete(requests[0], EpgMetadataMaterializationOutcome::Success);
+    assert(queue.request("backend-a", "channel", "second"));
+    const auto notBefore = Clock::now() + milliseconds(60);
+    queue.waitUntil(Clock::now() + seconds(2), notBefore, stop);
+    assert(Clock::now() >= notBefore);
+    assert(queue.hasQueuedRequests());
+    auto backoff = std::async(std::launch::async, [&] {
+        return queue.waitForStop(seconds(120), stop);
+    });
+    assert(backoff.wait_for(milliseconds(20)) == std::future_status::timeout);
+    stop.store(true);
+    queue.notifyStop();
+    assert(backoff.wait_for(seconds(2)) == std::future_status::ready);
+    assert(backoff.get());
+    queue.reset();
+    stop.store(false);
+    const auto maintenance = Clock::now() + milliseconds(40);
+    queue.waitUntil(maintenance, Clock::now(), stop);
+    assert(Clock::now() >= maintenance);
 }
 
 static void test_epg_metadata_completion_uses_narrow_backend_domain()
@@ -410,6 +453,7 @@ int main()
     test_continue_watching_change_uses_narrow_backend_domain();
     test_media_import_sources_change_uses_narrow_backend_domain();
     test_media_import_preview_change_uses_narrow_backend_domain();
+    test_epg_metadata_worker_wakes_on_demand_and_stop();
     test_epg_metadata_completion_uses_narrow_backend_domain();
     test_recording_index_change_uses_narrow_backend_domain();
     test_recording_marks_change_uses_narrow_domain();

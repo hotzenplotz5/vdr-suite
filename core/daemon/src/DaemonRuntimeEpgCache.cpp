@@ -192,6 +192,7 @@ void DaemonRuntime::startEpgCacheWarmupWorker()
 void DaemonRuntime::stopEpgCacheWarmupWorker()
 {
     epgCacheWarmupStopRequested_.store(true);
+    EpgMetadataMaterializationQueue::instance().notifyStop();
 
     if (epgCacheWarmupThread_.joinable()) {
         epgCacheWarmupThread_.join();
@@ -211,16 +212,10 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
             << " seconds"
             << std::endl;
 
-        const auto waitForStop = [this](int seconds) -> bool {
-            for (int elapsed = 0; elapsed < seconds; ++elapsed) {
-                if (epgCacheWarmupStopRequested_.load()) {
-                    return true;
-                }
-
-                std::this_thread::sleep_for(std::chrono::seconds(1));
-            }
-
-            return epgCacheWarmupStopRequested_.load();
+        auto& metadataQueue = EpgMetadataMaterializationQueue::instance();
+        const auto waitForStop = [this, &metadataQueue](int seconds) -> bool {
+            return metadataQueue.waitForStop(std::chrono::seconds(seconds),
+                                             epgCacheWarmupStopRequested_);
         };
 
         if (waitForStop(initialDelaySeconds)) {
@@ -257,6 +252,7 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
 
         auto lastRefresh = std::chrono::steady_clock::now();
         auto lastEpgContinuation = lastRefresh;
+        auto nextDemand = lastRefresh;
 
         using SnapshotCompletionTime =
             std::chrono::steady_clock::time_point;
@@ -276,11 +272,13 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
         }
 
         while (!epgCacheWarmupStopRequested_.load()) {
-            if (waitForStop(1)) {
-                return;
-            }
+            metadataQueue.waitUntil(
+                lastEpgContinuation + std::chrono::seconds(PeriodicEpgContinuationSeconds),
+                nextDemand, epgCacheWarmupStopRequested_);
+            if (epgCacheWarmupStopRequested_.load()) return;
 
-            {
+            if (std::chrono::steady_clock::now() >= nextDemand &&
+                metadataQueue.hasQueuedRequests()) {
                 auto refreshLease =
                     DaemonCacheRefreshExecutionGate::acquire();
                 if (epgCacheWarmupStopRequested_.load()) {
@@ -290,6 +288,7 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
                 const int processed = GenreBrowserApiRuntime::instance()
                     .processRequestedEpgMetadata(4);
                 if (processed > 0) {
+                    nextDemand = std::chrono::steady_clock::now() + std::chrono::seconds(1);
                     recordingCompletionWakeup_.notify();
                     std::cout
                         << "EPG metadata demand materialization finished: requests="

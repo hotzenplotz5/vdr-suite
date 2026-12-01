@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <deque>
 #include <map>
@@ -29,6 +31,8 @@ enum class EpgMetadataMaterializationOutcome
 class EpgMetadataMaterializationQueue
 {
 public:
+    using Clock = std::chrono::steady_clock;
+
     static EpgMetadataMaterializationQueue& instance()
     {
         static EpgMetadataMaterializationQueue queue;
@@ -70,7 +74,45 @@ public:
 
         pendingKeys_.insert(key);
         requests_.push_back(std::move(request));
+        changed_.notify_one();
         return true;
+    }
+
+    // A queued request may wake the existing worker before its maintenance
+    // tick, but a burst still observes the established inter-batch delay.
+    void waitUntil(Clock::time_point maintenanceDeadline,
+                   Clock::time_point demandNotBefore,
+                   const std::atomic<bool>& stop)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!stop.load())
+        {
+            const auto now = Clock::now();
+            if (now >= maintenanceDeadline ||
+                (!requests_.empty() && now >= demandNotBefore)) return;
+            const auto deadline = requests_.empty()
+                ? maintenanceDeadline : std::min(maintenanceDeadline, demandNotBefore);
+            changed_.wait_until(lock, deadline);
+        }
+    }
+
+    bool waitForStop(std::chrono::seconds delay, const std::atomic<bool>& stop)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        return changed_.wait_for(lock, delay, [&] { return stop.load(); });
+    }
+
+    void notifyStop()
+    {
+        // Pair the owner's stop flag with the predicate-to-wait transition.
+        std::lock_guard<std::mutex> lock(mutex_);
+        changed_.notify_all();
+    }
+
+    bool hasQueuedRequests() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return !requests_.empty();
     }
 
     std::vector<EpgMetadataMaterializationRequest> take(int maximumRequests)
@@ -133,8 +175,6 @@ public:
     }
 
 private:
-    using Clock = std::chrono::steady_clock;
-
     static constexpr std::size_t MaximumPendingRequests = 128;
     static constexpr auto MetadataNotFoundBackoff = std::chrono::minutes(5);
     static constexpr auto MetadataTransportBackoff = std::chrono::seconds(30);
@@ -150,6 +190,7 @@ private:
     EpgMetadataMaterializationQueue() = default;
 
     mutable std::mutex mutex_;
+    std::condition_variable changed_;
     std::deque<EpgMetadataMaterializationRequest> requests_;
     std::set<std::string> pendingKeys_;
     std::set<std::string> completedBackends_;
