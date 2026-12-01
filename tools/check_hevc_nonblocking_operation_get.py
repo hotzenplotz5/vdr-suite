@@ -55,6 +55,23 @@ reconciliation = Path(
 ).read_text()
 assert "recording.path = relativePath.empty() ? fileName : relativePath;" in mapper
 assert "recording.backendNativeId = fileName;" in mapper
+# An empty pending queue, another backend, or invalid operation evidence
+# must not cause a redundant complete catalog read. The first eligible
+# operation loads the committed native inventory once per refresh.
+pending_start = reconciliation.index(
+    '"media.shrink.publish", {State::outcomeUnknown}, 128'
+)
+pending_end = reconciliation.index("const fs::path publishedRelative =", pending_start)
+pending_lookup = reconciliation[pending_start:pending_end]
+assert "std::optional<std::vector<VdrRecording>> nativeRecordings;" in pending_lookup
+assert pending_lookup.count("findAllForBackend(") == 1
+assert pending_lookup.index("for (const auto& op : pending.operations)") < (
+    pending_lookup.index("if (!source)")
+) < pending_lookup.index("if (!nativeRecordings)") < (
+    pending_lookup.index("findAllForBackend(")
+)
+assert "nativeRecordings.emplace(" in pending_lookup
+assert "for (const auto& recording : *nativeRecordings)" in reconciliation
 start = reconciliation.index("const fs::path publishedRelative =")
 end = reconciliation.index("const auto published = vdrsuite::mediatools::", start)
 lookup = reconciliation[start:end]

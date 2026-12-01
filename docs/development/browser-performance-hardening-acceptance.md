@@ -185,3 +185,31 @@ readback. The 2–60 second retry timer is removed. Explicit detail enrichment
 and the server's own metadata scheduling are unchanged. No promise of a
 terminal result while the provider remains unavailable. Regression coverage
 and hosted CI apply to source behavior, real Home acceptance remains open.
+
+## December 1, 2026 — readiness, idle work and visibility
+
+The cumulative source head `a56c0b644e62e5603c72271e74324fff4a4f5a93`
+passed all five hosted workflows. Later candidates are separate CI/field
+acceptance checkpoints. EPG and session readiness, SearchTimer editor readiness,
+EPG metadata demand wakeup and HEVC interruptible recovery preserve their
+existing owners, scheduled maintenance and failure recovery.
+
+| Candidate | Source behavior | Evidence |
+| --- | --- | --- |
+| `a35f191dce71` | Recording cache waits for queued work or the existing metadata deadline when completely idle | Isolated native queue test; cadence calculation: up to 60 to 1 idle maintenance cycles/minute (98.3% fewer for that worker, not CPU utilization) |
+| `92b1d93c0d5d` | Device category lazy mount, hidden category/tab suspension, immediate visible refresh, owner teardown | 160 isolated JavaScript assertions on existing production composition; calculated up to six fewer recurring HTTP reads/minute per hidden browser plus applicable activation reads |
+| `2f523ea7b9c0` | Terminal HbbTV media reads stop, late responses cannot reattach media, unchanged geometry avoids redundant layout | 88 isolated JavaScript assertions; both regressions reproduced against preceding source |
+| HEVC Publish inventory demand | Load committed inventory after operation identity and trusted-source checks, once per refresh | Existing structural regression extended; no change to native verification or mutation dispatch |
+
+The counts above are synthetic/structural evidence or cadence calculations,
+not production latency or power measurements. Active HbbTV and pairing
+polling is not fully replaced by SSE: equivalent provider and authorization
+contracts are required. No external provider changes or production installation.
+
+For the remaining real acceptance, capture matched cold/warm runs on the same
+inventory and client, HTTP request counts and transfer sizes, daemon/Agent CPU
+and wakeups, browser long tasks/layout and input latency, and native
+VDR/MainThreadHook/SNAP timing. Exercise device-category/tab transitions,
+pending-to-terminal HbbTV transitions and exact HEVC recovery with eligible
+and empty queues. Record the installed source/package identity and any
+unavailable scenarios rather than treating an isolated test as field evidence.

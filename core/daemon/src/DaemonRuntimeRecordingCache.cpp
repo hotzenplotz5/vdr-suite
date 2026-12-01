@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
 #include <exception>
@@ -737,9 +738,9 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
                         mutationOperationRepository_->listByActionFamilyAndStates(
                             "media.shrink.publish", {State::outcomeUnknown}, 128);
                     if (pending.ok()) {
-                        const auto nativeRecordings =
-                            vdrRecordingCacheRepository_->findAllForBackend(
-                                backendRuntimeContext->backendId);
+                        // Only eligible unknown Publish operations need a native
+                        // inventory. Load it once, after their identity checks.
+                        std::optional<std::vector<VdrRecording>> nativeRecordings;
                         for (const auto& op : pending.operations) {
                             if (op.backendId != backendRuntimeContext->backendId ||
                                 op.resourceType != "MediaShrinkReview" ||
@@ -796,6 +797,10 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
                                           << " reason=source_resolution" << std::endl;
                                 continue;
                             }
+                            if (!nativeRecordings)
+                                nativeRecordings.emplace(
+                                    vdrRecordingCacheRepository_->findAllForBackend(
+                                        backendRuntimeContext->backendId));
                             // Publish originally used _HEVC before the
                             // sibling title changed to .shrink. Read back
                             // either actual native VDR directory; prefer the
@@ -815,7 +820,7 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
                             for (const fs::path& candidateRelative :
                                  {publishedRelative, legacyPublishedRelative}) {
                                 publishedNative = source->videoRoot / candidateRelative;
-                                for (const auto& recording : nativeRecordings) {
+                                for (const auto& recording : *nativeRecordings) {
                                     // RESTfulAPI path is usually relative_file_name;
                                     // only backendNativeId is the absolute VDR .rec
                                     // directory read from provider file_name.
