@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-01 — Music native snapshot (development)
+
+- Private read-only SuiteBridge MP3 capability/playback snapshot and matching Agent transport operation; no public route, activation, stream or catalog mutation. Focused control-plane regressions added; verification pending.
+
 ## 2026-12-01 — Music workstream planning
 
 - Start the independent [Music roadmap](addons/music/ROADMAP.md) and document native MP3 v1 service inventory and remaining integration gaps. No runtime, package activation or daemon change.

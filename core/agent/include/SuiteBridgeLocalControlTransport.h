@@ -63,6 +63,9 @@ public:
         const LegacyOsdInputCommand& request,
         const std::string& requestFingerprint) override;
 
+    // Private read-only native provider snapshot, not an activation grant.
+    SuiteBridgeCommandReply readMusicSnapshot();
+
     // One-shot, private SO_PEERCRED control-plane only; never a SVDRP writer.
     SuiteBridgeCommandReply discoverSearchTimerCas();
     SuiteBridgeCommandReply observeSearchTimerCas(int nativeId);

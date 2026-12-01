@@ -513,6 +513,9 @@ SuiteBridgeHbbtvCommandReply SuiteBridgeLocalControlTransport::readHbbtvMedia(co
  if(!safeToken(r.sessionId)||r.sessionId.size()>=128)return {};
  return hbbtvReply(executeOperation(control::Operation::HbbtvMedia,"1 "+r.sessionId));
 }
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::readMusicSnapshot(){
+ return executeOperation(control::Operation::MusicSnapshot,{});
+}
 SuiteBridgeTeletextCommandReply SuiteBridgeLocalControlTransport::discoverTeletext(){
  return teletextReply(executeOperation(control::Operation::TeletextCapability,"1"));
 }

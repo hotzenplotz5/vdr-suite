@@ -1,4 +1,6 @@
 #include "../suitebridge_control_plane.h"
+#include "../suitebridge_music_snapshot.h"
+#include <cstring>
 
 #include <algorithm>
 #include <cassert>
@@ -126,6 +128,48 @@ Response receivePresentationEvent(int fd)
 
 int main()
 {
+  // Exercise the same provider adapter as production via a service fixture.
+  int providerCalls = 0;
+  bool present = true, stateSupported = true, badSize = false;
+  auto provider = [&](const char *id, void *data) {
+    ++providerCalls;
+    if (!present) return false;
+    if (std::strcmp(id, "MP3-Capabilities-v1") == 0) {
+      auto &caps = *static_cast<MP3CapabilitiesV1 *>(data);
+      assert(caps.size == sizeof(caps));
+      caps.flags = stateSupported ? 7 : 0;
+      if (badSize) --caps.size;
+      return true;
+    }
+    assert(std::strcmp(id, "MP3-PlaybackState-v1") == 0);
+    auto &state = *static_cast<MP3PlaybackStateV1 *>(data);
+    assert(state.size == sizeof(state));
+    state.mode = 2; state.sequence = 42; state.trackId = 9;
+    state.positionMs = 1234; state.durationMs = 5678;
+    state.selected = 1; state.count = 2;
+    std::strcpy(state.title, "Grüße \"Test\"\n");
+    state.artist[0] = static_cast<char>(0xff);
+    std::strcpy(state.filename, "/private/music.flac");
+    return true;
+  };
+  auto snapshot = ReadSuiteBridgeMusicSnapshot("bad", provider);
+  assert(snapshot.replyCode == 501 && providerCalls == 0);
+  present = false;
+  assert(!ReadSuiteBridgeMusicSnapshot("", provider).handled);
+  present = true; badSize = true;
+  assert(ReadSuiteBridgeMusicSnapshot("", provider).replyCode == 451);
+  badSize = false; stateSupported = false;
+  assert(ReadSuiteBridgeMusicSnapshot("", provider).payload ==
+         "{\"schema\":1,\"flags\":0,\"playback\":null}");
+  stateSupported = true;
+  snapshot = ReadSuiteBridgeMusicSnapshot("", provider);
+  assert(snapshot.replyCode == 900);
+  assert(snapshot.payload.find("\"sequence\":42") != std::string::npos);
+  assert(snapshot.payload.find("\"title\":\"Grüße \\\"Test\\\"\\u000a\"") != std::string::npos);
+  assert(snapshot.payload.find("\\ufffd") != std::string::npos);
+  assert(snapshot.payload.find("/private/") == std::string::npos);
+  assert(requestPayloadLimit(Operation::MusicSnapshot) == 0);
+  assert(serviceClass(Operation::MusicSnapshot) == ServiceClass::ExternalPluginInteractive);
   const std::string path =
       "/tmp/vdr-suite-control-plane-" +
       std::to_string(getpid()) + ".sock";
@@ -148,7 +192,9 @@ int main()
 
   SuiteBridgeControlPlane server(path, 1, 1, 1, 1);
   assert(server.Start(
-      [&](Operation operation, const std::string&) {
+      [&](Operation operation, const std::string& payload) {
+        if (operation == Operation::MusicSnapshot)
+          return ReadSuiteBridgeMusicSnapshot(payload, provider);
         SuiteBridgeCommandResult result{true, 250, "{}"};
 
         if (operation == Operation::LiveStatus) {
@@ -454,6 +500,11 @@ int main()
       path, 17, longDeadline, reconnectedStatus, Operation::StatusSubscribe);
   assert(reconnectedStatus.payload == StatusChangedHint);
   close(nextStatusFd);
+
+  const auto music = transact(path, Operation::MusicSnapshot, 18,
+      monotonicNowNanoseconds() + 1000000000ULL);
+  assert(music.result == Result::Success && music.payload == snapshot.payload);
+  assert(server.SnapshotMetrics().executedByOperation[25] == 1);
 
   const auto metrics = server.SnapshotMetrics();
   assert(metrics.overloaded >= 1);

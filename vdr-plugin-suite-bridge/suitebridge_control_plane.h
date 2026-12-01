@@ -25,7 +25,7 @@ public:
       Operation, const std::string &)>;
   using Logger = std::function<void(const std::string &)>;
 
-  static constexpr std::size_t OperationCount = 25;
+  static constexpr std::size_t OperationCount = 26;
   static constexpr std::size_t ServiceClassCount = 4;
 
   struct Metrics final {

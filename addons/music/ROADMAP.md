@@ -123,3 +123,14 @@ retains rejection for unsupported artist-group filtering and adds actual native
 positive/empty-result album queries, count assertion and new capability check.
 Full native CI on the follow-up is not yet verified. No Music production bridge,
 API, streaming, package or real-VDR acceptance yet.
+
+### MUSIC.1 — first private read path (2026-12-01)
+
+Read native MP3 capabilities and playback snapshot through the existing private
+SuiteBridge control plane (typed empty-request MusicSnapshot operation 26).
+The ABI mirror is limited to the two read-only services. No source path or
+stream URL is forwarded. Existing external-plugin lane and Agent transport
+are reused. State is a last-change snapshot, not a live clock; capability bits
+are provider evidence, not actor grants. Added adapter and socket transport
+regressions. Source implementation only; exact-head CI and runtime integration
+pending. Catalog asynchronous dispatch, event/SSE wiring and API remain open.

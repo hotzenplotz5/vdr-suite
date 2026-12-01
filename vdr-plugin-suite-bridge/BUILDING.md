@@ -120,3 +120,13 @@ entries report outcome_unknown, not rejection. LOOKUP never reserves a ledger
 slot or calls the VDR mutation callback. The public SVDRP help and the existing
 CAP/EXEC contracts are unchanged. Independent plugin tests exercise these
 boundaries. A VDR restart loses the in-memory ledger; no result is inferred.
+
+## Optional MP3 provider snapshot (MUSIC.1)
+
+The private typed local control plane supports MusicSnapshot (operation 26,
+empty request). Only native MP3 capability discovery and in-memory playback
+state are read; absence is provider-unavailable. State and library availability
+are distinct; filename/stream URL never leaves the adapter. No provider
+link dependency, new socket, catalog I/O or public route is introduced.
+The existing control-plane plugin/Agent tests exercise the adapter and wire
+operation. Full runtime and SSE integration remain pending.

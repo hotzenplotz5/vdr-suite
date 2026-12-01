@@ -578,6 +578,21 @@ int main()
     assert(liveFallback.statusLiveSource(liveRequest).transportSucceeded());
     assert(compatibility.statusCalls.load() == 1);
 
+    const std::string musicPath =
+        "/tmp/vdr-suite-music-control-" + std::to_string(getpid()) + ".sock";
+    std::thread musicServer([&] {
+        serveOperation(musicPath, Operation::MusicSnapshot, 900,
+            "{\"schema\":1,\"flags\":0,\"playback\":null}");
+    });
+    waitForSocket(musicPath);
+    SuiteBridgeLocalControlTransportConfig musicConfig;
+    musicConfig.socketPath = musicPath;
+    SuiteBridgeLocalControlTransport musicTransport(musicConfig);
+    const auto music = musicTransport.readMusicSnapshot();
+    assert(music.transportSucceeded() && music.replyCode == 900);
+    assert(music.payload == "{\"schema\":1,\"flags\":0,\"playback\":null}");
+    musicServer.join();
+
     const std::string nativePath =
         "/tmp/vdr-suite-native-probe-control-" +
         std::to_string(getpid()) + ".sock";

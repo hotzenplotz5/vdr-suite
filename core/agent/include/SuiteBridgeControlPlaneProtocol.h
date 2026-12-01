@@ -52,6 +52,7 @@ enum class Operation : std::uint16_t
     SearchTimerCasExecute = 23,
     HbbtvPresentationSubscribe = 24,
     StatusSubscribe = 25,
+    MusicSnapshot = 26,
 };
 
 enum class ServiceClass : std::uint16_t
@@ -124,6 +125,7 @@ inline const char* operationName(Operation operation)
         case Operation::SearchTimerCasExecute: return "searchtimer-cas-execute";
         case Operation::HbbtvPresentationSubscribe: return "hbbtv-presentation-subscribe";
         case Operation::StatusSubscribe: return "status-subscribe";
+        case Operation::MusicSnapshot: return "music-snapshot";
     }
     return "unknown";
 }
@@ -131,7 +133,7 @@ inline const char* operationName(Operation operation)
 inline bool knownOperation(Operation operation)
 {
     const auto value = static_cast<std::uint16_t>(operation);
-    return value >= 1 && value <= 25;
+    return value >= 1 && value <= 26;
 }
 
 inline ServiceClass serviceClass(Operation operation)
@@ -152,6 +154,7 @@ inline ServiceClass serviceClass(Operation operation)
         case Operation::HbbtvMedia:
         case Operation::TeletextCapability:
         case Operation::TeletextPage:
+        case Operation::MusicSnapshot:
             return ServiceClass::ExternalPluginInteractive;
         case Operation::EpgMetadata:
         case Operation::EpgArtwork:
@@ -166,7 +169,8 @@ inline ServiceClass serviceClass(Operation operation)
 inline std::size_t requestPayloadLimit(Operation operation)
 {
     if (operation == Operation::HbbtvPresentationSubscribe ||
-        operation == Operation::StatusSubscribe)
+        operation == Operation::StatusSubscribe ||
+        operation == Operation::MusicSnapshot)
         return 0;
     return operation == Operation::SearchTimerCasExecute
         ? MaximumRequestPayloadBytes

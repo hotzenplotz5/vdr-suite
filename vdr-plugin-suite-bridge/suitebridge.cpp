@@ -6,6 +6,7 @@
 #include "suitebridge_recording_metadata_command.h"
 #include "suitebridge_osd_snapshot_contract.h"
 #include "suitebridge_plugin_identity.h"
+#include "suitebridge_music_snapshot.h"
 #include "SuiteBridgeControlSocketPath.h"
 
 #include <vdr/tools.h>
@@ -238,6 +239,15 @@ bool cPluginSuiteBridge::Start(void)
               return hbbtvCommand_.Handle(
                   "HBBMEDIA",
                   payload.c_str());
+            }
+
+            if (operation == Operation::MusicSnapshot) {
+              return ReadSuiteBridgeMusicSnapshot(
+                  payload,
+                  [](const char *id, void *data) {
+                    auto *provider = cPluginManager::GetPlugin("mp3");
+                    return provider && provider->Service(id, data);
+                  });
             }
 
             if (operation == Operation::TeletextCapability) {
