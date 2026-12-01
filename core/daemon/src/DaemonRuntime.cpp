@@ -106,6 +106,15 @@ int DaemonRuntime::run()
     mediaShrinkRecoveryThread_ = std::thread([this]() {
         runMediaShrinkRecoveryWorker();
     });
+    const auto stopMediaShrinkRecovery = [this] {
+        {
+            std::lock_guard<std::mutex> lock(mediaShrinkRecoveryWaitMutex_);
+            mediaShrinkRecoveryStopRequested_.store(true);
+        }
+        mediaShrinkRecoveryChanged_.notify_all();
+        if (mediaShrinkRecoveryThread_.joinable())
+            mediaShrinkRecoveryThread_.join();
+    };
 
     auto lastVdrPoll = std::chrono::steady_clock::now();
     auto lastMediaImportPoll =
@@ -213,14 +222,10 @@ int DaemonRuntime::run()
                 snapshotChangeFeed_->entries().back());
         });
     } catch (...) {
-        mediaShrinkRecoveryStopRequested_.store(true);
-        if (mediaShrinkRecoveryThread_.joinable())
-            mediaShrinkRecoveryThread_.join();
+        stopMediaShrinkRecovery();
         throw;
     }
-    mediaShrinkRecoveryStopRequested_.store(true);
-    if (mediaShrinkRecoveryThread_.joinable())
-        mediaShrinkRecoveryThread_.join();
+    stopMediaShrinkRecovery();
     return runtimeExit;
 }
 

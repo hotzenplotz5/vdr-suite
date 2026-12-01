@@ -181,6 +181,8 @@
 #include "SecurityPermissionGrantRepository.h"
 
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <functional>
 #include <thread>
 #include <memory>
@@ -262,6 +264,8 @@ private:
     std::atomic<bool> epgCacheDirtyHint_;
     std::atomic<bool> recordingCacheWarmupStopRequested_;
     std::atomic<bool> mediaShrinkRecoveryStopRequested_{false};
+    std::mutex mediaShrinkRecoveryWaitMutex_;
+    std::condition_variable mediaShrinkRecoveryChanged_;
     HttpListenerWakeup recordingCompletionWakeup_;
     RecordingCacheRefreshQueue recordingCacheRefreshQueue_{
         [this] { recordingCompletionWakeup_.notify(); }};

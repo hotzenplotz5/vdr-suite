@@ -28,6 +28,12 @@ assert "recordingCacheRefreshQueue_.request(backend)" in get_handler, (
     "unknown Publish status must retain reconciliation hints"
 )
 assert "void DaemonRuntime::runMediaShrinkRecoveryWorker()" in worker
+assert "mediaShrinkRecoveryChanged_.wait_for(" in worker
+assert "mediaShrinkRecoveryChanged_.notify_all();" in lifecycle
+assert lifecycle.count("stopMediaShrinkRecovery();") == 2
+assert "if (waitForStop(2)) return;" in worker
+assert "if (waitForStop(60)) break;" in worker
+assert "std::this_thread::sleep_for" not in worker
 assert "tryReconcileMediaShrinkStage(" in worker, (
     "private readback must remain Core-owned, in the background"
 )

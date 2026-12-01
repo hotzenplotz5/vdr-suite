@@ -135,11 +135,11 @@ void DaemonRuntime::runMediaShrinkRecoveryWorker()
     // operate on the ORIGINAL durable Agent assignment and exact candidate.
     // No new command or FFmpeg execution can be dispatched from this worker.
     const auto waitForStop = [this](int seconds) {
-        for (int i = 0; i < seconds; ++i) {
-            if (mediaShrinkRecoveryStopRequested_.load()) return true;
-            std::this_thread::sleep_for(std::chrono::seconds(1));
-        }
-        return mediaShrinkRecoveryStopRequested_.load();
+        std::unique_lock<std::mutex> lock(mediaShrinkRecoveryWaitMutex_);
+        return mediaShrinkRecoveryChanged_.wait_for(
+            lock, std::chrono::seconds(seconds), [this] {
+                return mediaShrinkRecoveryStopRequested_.load();
+            });
     };
     if (waitForStop(2)) return;
     // Report a reason once per distinct operation/reason. A long-lived
