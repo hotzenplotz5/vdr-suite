@@ -776,11 +776,12 @@ EpgEventRepository::findNowNextPerChannelForBackend(
         return {};
     }
 
+    // Rank only cache identities so large programme descriptions and
+    // content descriptors never enter the per-channel window sort.
+    // The final key lookup stays inside the same SQLite statement/snapshot.
     std::string sql =
         "WITH ranked AS ("
-        "SELECT event_id, channel_id, title, subtitle, description, "
-        "start_time, end_time, duration_seconds, parental_rating, "
-        "content_descriptors, "
+        "SELECT backend_id, channel_id, event_id, "
         "ROW_NUMBER() OVER ("
         "PARTITION BY channel_id "
         "ORDER BY CAST(start_time AS INTEGER) ASC, event_id ASC"
@@ -792,13 +793,15 @@ EpgEventRepository::findNowNextPerChannelForBackend(
         sqlPlaceholders(channelIds.size()) +
         ")"
         ") "
-        "SELECT event_id, channel_id, title, subtitle, description, "
-        "start_time, end_time, duration_seconds, parental_rating, "
-        "content_descriptors "
-        "FROM ranked "
-        "WHERE channel_row <= ? "
-        "ORDER BY CAST(start_time AS INTEGER) ASC, "
-        "channel_id ASC, event_id ASC;";
+        "SELECT e.event_id, e.channel_id, e.title, e.subtitle, e.description, "
+        "e.start_time, e.end_time, e.duration_seconds, e.parental_rating, "
+        "e.content_descriptors "
+        "FROM ranked r JOIN epg_events e "
+        "ON e.backend_id=r.backend_id AND e.channel_id=r.channel_id "
+        "AND e.event_id=r.event_id "
+        "WHERE r.channel_row <= ? "
+        "ORDER BY CAST(e.start_time AS INTEGER) ASC, "
+        "e.channel_id ASC, e.event_id ASC;";
 
     sqlite3_stmt* statement = nullptr;
 

@@ -572,6 +572,40 @@ static void test_now_next_per_channel_is_bounded()
             2).empty());
 }
 
+static void test_now_next_identity_projection_preserves_numeric_order()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    EpgEventRepository repository(database);
+    assert(repository.ensureSchema());
+    auto first = make_event("a", "ch1", "First", "90", "120");
+    first.description = std::string(4096, 'x');
+    first.parentalRating = 12;
+    const auto tied = make_event("b", "ch1", "Tied", "090", "130");
+    const auto later = make_event("c", "ch1", "Later", "100", "140");
+    const auto expired = make_event("expired", "ch1", "Expired", "50", "90");
+    const auto other = make_event("a", "ch2", "Other channel", "95", "125");
+    assert(repository.upsertEventsForBackend("home", {later, tied, first, expired, other}));
+    assert(repository.upsertEventsForBackend("foreign", {
+        make_event("a", "ch1", "Foreign payload", "90", "120")
+    }));
+    const auto rows = repository.findNowNextPerChannelForBackend(
+        "home", "ch2,ch1,ch1,missing", "90", 2);
+    assert(rows.size() == 3);
+    assert(rows[0].id == "a" && rows[0].channelId == "ch1");
+    assert(rows[0].title == first.title && rows[0].subtitle == first.subtitle);
+    assert(rows[0].description == first.description);
+    assert(rows[0].startTime == first.startTime && rows[0].endTime == first.endTime);
+    assert(rows[0].parentalRating == first.parentalRating);
+    assert(rows[0].durationSeconds == first.durationSeconds);
+    assert(rows[0].contentDescriptors == first.contentDescriptors);
+    assert(rows[1].id == "b" && rows[1].channelId == "ch1");
+    assert(rows[2].id == "a" && rows[2].channelId == "ch2");
+    const auto larger = repository.findNowNextPerChannelForBackend(
+        "home", "ch1,ch2", "90", 3);
+    assert(larger.size() == 4 && larger.back().id == "c");
+}
+
 static void test_window_and_cleanup_are_backend_scoped()
 {
     std::remove("/tmp/vdr-suite-epg-event-repository-window-test.db");
@@ -849,6 +883,7 @@ int main()
     test_upsert_updates_only_matching_backend();
     test_authoritative_window_removes_only_missing_native_ids();
     test_now_next_per_channel_is_bounded();
+    test_now_next_identity_projection_preserves_numeric_order();
     test_window_and_cleanup_are_backend_scoped();
 
     return 0;

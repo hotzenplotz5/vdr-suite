@@ -228,3 +228,31 @@ query-plan and semantic evidence, not an installed daemon or real latency test.
 The native repository fixtures cover duplicate IDs, missing/empty subsets,
 backend isolation, variable-limit fallback, rebind and CAS tombstones. Final
 hosted CI and field measurements remain separate checkpoints.
+
+### Genre and EPG database projection (December 1)
+
+Genre EPG pagination now projects only selected identities into full payload,
+using the existing backend/type/source/genre index for membership. The manual
+recording projection uses existing native/cache-key and manual resource indexes
+and preserves the prior effective native ID and missing-cache alias fallback.
+Now/Next retains one statement and numeric timestamp ordering, but carries
+only backend/channel/event keys through the ranking window. The existing
+native tests cover pagination, overlap boundaries, aliases, duplicate channel
+requests, same-time ordering, payload integrity and backend isolation.
+
+Isolated in-memory SQLite fixture results (single measurements; synthetic,
+not installed VDR or whole-page latency; 2,048-byte synthetic descriptions):
+
+| Query | Fixture | Old | New | Evidence |
+| --- | --- | ---: | ---: | --- |
+| Genre EPG movie page | 40,000 bindings across two backends, 48 results | 63.03 ms | 29.23 ms | 1,126,400 to 745,100 approximate SQLite VM instructions |
+| Genre EPG film subgenre page | same fixture | 47.22 ms | 30.11 ms | 1,071,700 to 846,700 approximate VM instructions |
+| Now/Next per channel | 80,000 events / 80 channels, 160 results | 628.3 ms | 108.2 ms | complete returned rows equal; no new index |
+| Manual recording metadata | 5,002 selected backend rows; two requested native IDs | 5,002 rows | 3 rows | exact matching rows preserved, including alias and collision rejection |
+
+Genre EPG old/new results matched in twelve backend/subgenre/offset
+comparisons. The exact SQLite query plans showed the existing composite
+assignment and recording/manual indexes; the narrow Now/Next rank can use the
+existing covering time-expression index without loading descriptions for all
+ranked rows. Measurements are indicative only, not latency guarantees.
+Hosted CI and field measurements remain separate checkpoints.
