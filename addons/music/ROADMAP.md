@@ -27,7 +27,7 @@ acceptance remains separate.
 | Playback | MP3-PlaybackState-v1: sequence, queue/library revision, track ID, position/duration, title/artist, selected/count, repeat/shuffle, scan | Album and richer metadata absent; position is last-change snapshot, not fresh clock |
 | Controls | MP3-PlaybackControl-v1: play/pause/stop/next/previous, relative seek seconds, loop/shuffle | Main-thread only, active native control required; absolute seek not exposed |
 | Events | MP3-Event-v1: state/track/queue/seek/scan/library; 64-slot event queue | Copy on main-thread callback; resnapshot after sequence gap or reconnect; backend-scoped SSE |
-| Catalog | MP3-CatalogQuery-v1 / MP3-CatalogResult-v1: tracks, artists, albums, genres, playlists; 1–128 rows, offset, MORE/TRUNCATED | Group queries reject artist filter even though native QueryWorker supports filtered albums; add compatible support and tests |
+| Catalog | MP3-CatalogQuery-v1 / MP3-CatalogResult-v1: tracks, artists, albums, genres, playlists; 1–128 rows, offset, MORE/TRUNCATED | Native filtered albums added on MP3 master; capability bit 512, full group count and standalone regression; native CI revalidation pending (see below) |
 | Album identity/count | Group rows carry title, source, albumArtist, count; group ID is zero for albums; SQL groups by source/album/effective album artist | Never use truncated display strings as identity. Preserve full provider identity, handle truncation explicitly; no second index |
 | Cover | MP3-CatalogArtwork-v1 / MP3-CatalogArtworkResult-v1: async PNG <=512x512 by track ID | Album group returns artwork candidate relative path, not its track ID; resolve through provider, no Suite file access; confirm parity with native online/local cover behavior |
 | Play | MP3-CatalogPlay-v1 / MP3-CatalogPlayResult-v1: track, album, playlist; replace/enqueue | Accepted is admission, not decode success; confirm actual playback events |
@@ -53,8 +53,15 @@ arbitrary source path from clients. See [ADR-0068](../../docs/adr/ADR-0068-optio
 The [Teletext adapter](../../vdr-plugin-suite-bridge/suitebridge_teletext_adapter.cpp)
 demonstrates optional VDR service discovery; MP3 needs asynchronous dispatch
 and copied callbacks, not a blocking copy of the Teletext read path.
-Existing SuiteBridge local control plane and change feed must be inspected
-further for correlation and binary transfer before product implementation.
+The existing typed SuiteBridge local control plane (`SuiteBridgeControlPlaneProtocol.h`)
+uses AF_UNIX SOCK_SEQPACKET, a bounded external-plugin lane and a 131072-byte
+maximum response payload. Use typed Music operations on this transport, not
+another socket/server. Read-only snapshot first; marshal mutations and catalog
+submissions onto VDR's main thread. Separate the native async result correlation
+from HTTP request lifetime. Catalog row batches and PNG data may exceed one
+response; evaluate the existing chunked presentation transport rather than
+raising global bounds. Reuse change-feed/SSE lifecycle with Music-specific
+sequencing, snapshot on initial load/reconnect/gap; no periodic client polling.
 No new permission or activation framework.
 
 ## MUSIC.1 — native backend integration
@@ -104,5 +111,15 @@ Noble/Resolute, investigate MLD. Isolated package tests, native and API/SSE/UI
 regressions, production composition and separately recorded real hardware tests.
 No automatic installation or core dependency.
 
-**Evidence:** inventory only; no Music production integration, build, API,
-streaming, package or real-VDR acceptance yet.
+**Evidence (2026-12-01):** MP3 provider extension
+[`6ebfe9a`](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/6ebfe9a9559759619b03ed008a6ea7f40d589bd8)
+adds `MP3_CAP_FILTERED_ALBUMS` (512) and accepts artist filters for album
+queries without modifying ABI layouts. Standalone catalog job
+[142910396953](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46722212924/job/142910396953)
+passed. Native job [142910396664](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46722212924/job/142910396664)
+failed at the former album-filter rejection assertion (service check 4).
+Test-only follow-up [`1374958`](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/1374958cfa98de1f64d274d5c1eee9bb22b3bd1a)
+retains rejection for unsupported artist-group filtering and adds actual native
+positive/empty-result album queries, count assertion and new capability check.
+Full native CI on the follow-up is not yet verified. No Music production bridge,
+API, streaming, package or real-VDR acceptance yet.
