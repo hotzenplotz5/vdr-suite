@@ -69,23 +69,10 @@
   }
 
   function start() {
-    if (bindSession()) {
-      return;
-    }
-
-    let attempts = 0;
-
-    function retry() {
-      attempts += 1;
-
-      if (bindSession() || attempts >= 20 || typeof global.setTimeout !== 'function') {
-        return;
-      }
-
-      global.setTimeout(retry, 50);
-    }
-
-    retry();
+    // The production client-api bundle publishes BrowserSession synchronously,
+    // before the channel-day/playback bundle. DOMContentLoaded covers early
+    // shell execution; later deferred loads can subscribe immediately.
+    bindSession();
   }
 
   if (global.document && global.document.readyState === 'loading') {
