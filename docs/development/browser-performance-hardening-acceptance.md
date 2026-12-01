@@ -268,3 +268,25 @@ and title; native pagination coverage was extended for this previously
 unspecified order. The enrichment-candidate query was also evaluated: a narrow
 projection alone had less consistent benefit because freshness/priority lookups
 dominated, so its established query was retained. No production claims.
+
+## Synchronous Core HTTP handlers and backpressure (2026-12-01)
+
+Source baseline: `28101200cf0de523b30f3e84d53306f2b7e4345a` on main. Source slices: `f214e5fd137a`, `bad3f22ba009`, `47703b580608` and the accompanying SQLite mutex trace. Hosted CI must be checked on the actual resulting HEAD; this entry is not a CI or installed-runtime acceptance claim.
+
+### Confirmed architecture and remaining risks
+
+- `SimpleHttpListener::runUntilStopped` accepts one connection, reads/parses, invokes `server_.handleRequest` and runs lifecycle ticks on the same thread. `ApiRouter` remains synchronous. Existing artwork, stream, browser/device/Agent SSE writers isolate transport, not handler execution. Established SSE writers can drain queued frames independently; lifecycle publication and new subscriptions may still wait for a handler.
+- `DaemonCacheRefreshExecutionGate` serializes EPG/Recording refresh work. HEVC Publish recovery previously retained it during FFprobe (configured 120 s process timeout, not a measured stall). The same worker now drops only that lease during the probe and reacquires on success or exception; current native inventory, directory and first-segment identity are rechecked before the existing durable CAS transition and SSE path.
+- `Database::acquireTransactionLease` serializes writers by SQLite filename across connections; SQLite busy timeout is 5000 ms. Preserve transaction semantics and avoid arbitrary parallel routing. The new wait timing excludes SQLite's own busy wait, transaction duration and filename registry lookup.
+- `DaemonRuntimePolling::pollVdrAndUpdateChangeFeed` includes synchronous backend polling and native Timer readback. `DaemonMediaShrinkPlanRuntime::reviewStatus` can synchronously verify a staged candidate with a 120 s process runner. This remains a concrete handler risk; do not remove its current evidence requirement or claim it fixed by Publish recovery. Other native/provider, HbbTV, session and metadata calls require route-specific measurement and ownership review.
+- A slow ordinary response previously occupied the listener even while the eventfd allowed lifecycle work. The candidate attempts nonblocking delivery first, then uses a lazy instance of the existing buffered writer (one worker, four pending) for the unsent suffix; no new HTTP handler or rejection. Queue saturation/allocation failure retains original synchronous fallback. Slow request reception and genuinely slow handlers are not solved by this change.
+
+### Evidence and acceptance
+
+Isolated C++17 `-O2` synthetic model, 11 samples per variant, median, equal payload/output assertions: 2 MiB request in 4096-byte fragments, repeated whole-body copy/header parsing versus append-only body **29.1882 / 0.223236 ms**; 16 MiB response, whole-body stringstream then `str()` versus header stream and payload append **17.7387 / 1.68016 ms**. This measures a standalone model of the copy paths, not the complete production parser, socket throughput, CPU consumption or real VDR latency.
+
+Existing native tests extended: `test-http-listener-partial-request-timeout` checks exact binary payload and a second client receiving a health response before draining a blocked 16 MiB response, after lifecycle publication; `test-recording-cache-refresh-queue` verifies the same refresh mutex is available during the probe callback and reacquired after success/exception. The existing HEVC structural regression checks production use/revalidation. Verify all corresponding jobs at the final source SHA; do not equate adding assertions with passing them.
+
+With `VDR_SUITE_CORE_PERF_TRACE=1`, correlate `http.request_read_parse`, `handler.*`, `http.serialization`, `http.lifecycle_tick`, `http.socket_write`, `http.socket_write_queue`, `http.socket_write_async`, `sqlite.transaction_mutex_wait` and existing SSE queue/write timings. Fixed labels and monotonic durations only. Receive/parse starts after accept (not kernel backlog); handler timing includes domain calls and JSON construction; serialization here is HTTP wire formatting. Socket queue time is not client reception. SQLite engine waits, transaction duration, external RPC spans and pre-accept delay are not separately measured by this slice. Nested/overlapping spans must not be summed.
+
+Remaining real acceptance: record exact installed code, same inventory and clients; compare p50/p95/max for independent navigation/status, heartbeat and SSE while provider/DB operations are slow, while multiple clients connect, and after disconnect/timeout/reconnect. Exercise native provider unavailability and staged-review verification independently. Preserve authentication, operation ordering, SQLite and existing SSE ownership. No installation on productive yaVDR as part of this source work; no complete HTTP.1–6 or PERF-E2E closure claimed.
