@@ -213,3 +213,18 @@ VDR/MainThreadHook/SNAP timing. Exercise device-category/tab transitions,
 pending-to-terminal HbbTV transitions and exact HEVC recovery with eligible
 and empty queues. Record the installed source/package identity and any
 unavailable scenarios rather than treating an isolated test as field evidence.
+
+### Playback history and revision lookups (December 1)
+
+The preceding cumulative candidate `d39e37af5780fa1390b8a57afecd952fc68c6b77`
+passed all five workflows ([Core CI #13620](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46690277696)).
+The subsequent history changes replace per-item full catalog scans with exact
+indexed reads, use the existing actor/backend/native revision index, and restrict
+list projection to the requested internal recording IDs. Preserve the existing
+catalog sort, backend scope, legacy aliases, progress tombstones and JSON shape.
+An isolated SQLite experiment using 10,003 synthetic rows confirmed use of both
+new Recording indexes and equivalent sorted duplicate/backend results. This is
+query-plan and semantic evidence, not an installed daemon or real latency test.
+The native repository fixtures cover duplicate IDs, missing/empty subsets,
+backend isolation, variable-limit fallback, rebind and CAS tombstones. Final
+hosted CI and field measurements remain separate checkpoints.

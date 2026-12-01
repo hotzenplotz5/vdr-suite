@@ -1,6 +1,8 @@
 #include "Database.h"
 #include "VdrRecordingCacheRepository.h"
 
+#include <sqlite3.h>
+
 #include <cassert>
 #include <cstdio>
 #include <iostream>
@@ -480,6 +482,23 @@ static void test_exact_recording_lookup_preserves_catalog_order_and_scope()
     assert(repository.countForBackend("home-vdr") == 2);
     const auto catalog = repository.findAllForBackend("home-vdr");
     assert(catalog.front().path == alpha.path);
+    const auto subset = repository.findForBackendRecordingIds(
+        "home-vdr", {"shared-id", "missing"});
+    assert(subset.size() == 2 && subset[0].path == alpha.path &&
+           subset[1].path == zeta.path);
+    assert(repository.findForBackendRecordingIds("home-vdr", {}).empty());
+    assert(repository.findForBackendRecordingIds("home-vdr", {"missing"}).empty());
+    const auto otherSubset = repository.findForBackendRecordingIds(
+        "other-vdr", {"shared-id"});
+    assert(otherSubset.size() == 1 && otherSubset[0].path == other.path);
+    // Force the large-request compatibility path without a huge fixture.
+    const int oldVariableLimit = sqlite3_limit(
+        database.handle(), SQLITE_LIMIT_VARIABLE_NUMBER, 2);
+    const auto fallback = repository.findForBackendRecordingIds(
+        "home-vdr", {"shared-id", "missing"});
+    sqlite3_limit(database.handle(), SQLITE_LIMIT_VARIABLE_NUMBER, oldVariableLimit);
+    assert(fallback.size() == subset.size() && fallback[0].path == subset[0].path &&
+           fallback[1].path == subset[1].path);
     VdrRecording found;
     assert(repository.findByRecordingId("home-vdr", "shared-id", found));
     assert(found.path == catalog.front().path);

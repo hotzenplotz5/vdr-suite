@@ -12,6 +12,7 @@
 #include <cctype>
 #include <climits>
 #include <map>
+#include <set>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -165,6 +166,18 @@ private:
     std::map<std::string, long long> numbers_;
 };
 
+template <typename Item>
+std::vector<VdrRecording> historyProjectionRecordings(
+    const VdrRecordingCacheRepository& repository,
+    const std::string& backendId,
+    const std::vector<Item>& items)
+{
+    std::set<std::string> recordingIds;
+    for (const auto& item : items)
+        recordingIds.insert(item.recording.recordingId);
+    return repository.findForBackendRecordingIds(backendId, recordingIds);
+}
+
 const VdrRecording* findRecording(
     const std::vector<VdrRecording>& recordings,
     const std::string& backendId,
@@ -279,6 +292,7 @@ std::string serializeContinueWatching(
     const std::vector<ContinueWatchingItem>& items,
     const std::vector<VdrRecording>& recordings)
 {
+    if (items.empty()) return "{\"items\":[]}";
     const std::string backendId =
         !recordings.empty()
             ? recordings.front().backendId
@@ -364,6 +378,7 @@ std::string serializeRecentlyWatched(
     const std::vector<RecentlyWatchedItem>& items,
     const std::vector<VdrRecording>& recordings)
 {
+    if (items.empty()) return "{\"items\":[]}";
     const std::string backendId =
         !recordings.empty()
             ? recordings.front().backendId
@@ -827,7 +842,7 @@ bool ContinueWatchingApiRuntime::tryHandlePost(
     if (recentlyWatched) {
         if (operation == "list") {
             const auto items = recentlyWatchedService_->list(actorRef, backendId);
-            const auto currentRecordings = recordings_->findAllForBackend(backendId);
+            const auto currentRecordings = historyProjectionRecordings(*recordings_, backendId, items);
             response.statusCode = 200;
             response.contentType = "application/json";
             response.headers["Cache-Control"] = "no-store";
@@ -902,7 +917,7 @@ bool ContinueWatchingApiRuntime::tryHandlePost(
 
     if (operation == "list") {
         const auto items = service_->list(actorRef, backendId);
-        const auto currentRecordings = recordings_->findAllForBackend(backendId);
+        const auto currentRecordings = historyProjectionRecordings(*recordings_, backendId, items);
         response.statusCode = 200;
         response.contentType = "application/json";
         response.headers["Cache-Control"] = "no-store";
