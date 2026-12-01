@@ -282,5 +282,35 @@ int main()
         300, "cas-wrong-native", 5
     ).status == ContinueWatchingMutationStatus::conflict);
 
+    // Exact reads must preserve the native rebind, actor/backend isolation,
+    // revision ordering and zero-position CAS tombstones.
+    assert(afterRestart.updateConditional("device-1", "default",
+        "unrelated", "/recordings/unrelated.rec", 77, "unrelated", 0
+    ).status == ContinueWatchingMutationStatus::applied);
+    assert(afterRestart.updateConditional("other-device", "default",
+        "r2", "/recordings/r2.rec", 100, "other-actor", 0
+    ).status == ContinueWatchingMutationStatus::applied);
+    assert(afterRestart.updateConditional("device-1", "other",
+        "r2", "/recordings/r2.rec", 101, "other-backend", 0
+    ).status == ContinueWatchingMutationStatus::applied);
+    const auto exact = afterRestart.findForActorBackendNative(
+        "device-1", "default", "/recordings/r2.rec");
+    assert(exact.size() == 1 && exact[0].recordingId == "r2-renumbered");
+    assert(exact[0].revision == 5 && exact[0].positionSeconds == 55);
+    assert(afterRestart.findForActorBackend("device-1", "default").size() == 2);
+    assert(afterRestart.findForActorBackendNative(
+        "device-1", "default", "").empty());
+    assert(afterRestart.findForActorBackendNative(
+        "missing", "default", "/recordings/r2.rec").empty());
+    assert(afterRestart.findForActorBackendNative(
+        "device-1", "missing", "/recordings/r2.rec").empty());
+    assert(afterRestart.updateConditional("device-1", "default",
+        "r2-renumbered", "/recordings/r2.rec", 0, "exact-reset", 5
+    ).status == ContinueWatchingMutationStatus::applied);
+    const auto tombstone = afterRestart.findForActorBackendNative(
+        "device-1", "default", "/recordings/r2.rec");
+    assert(tombstone.size() == 1 && tombstone[0].positionSeconds == 0);
+    assert(tombstone[0].revision == 6);
+
     return 0;
 }

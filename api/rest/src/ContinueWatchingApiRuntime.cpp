@@ -687,7 +687,8 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressGet(
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (!repository_) return errorResponse(503, "recording_progress_unavailable");
-    const auto states = repository_->findForActorBackend(actorId, backendId);
+    const auto states = repository_->findForActorBackendNative(
+        actorId, backendId, admittedRecording.backendNativeId);
     std::int64_t revision = 0;
     int position = 0;
     for (const auto& state : states) {
@@ -882,7 +883,8 @@ bool ContinueWatchingApiRuntime::tryHandlePost(
             response=errorResponse(404,"continue_watching_recording_not_found");
             return true;
         }
-        const auto states=repository_->findForActorBackend(actorRef,backendId);
+        const auto states=repository_->findForActorBackendNative(
+            actorRef, backendId, recording.backendNativeId);
         std::int64_t revision=0;
         for (const auto& state:states) {
             if (state.backendNativeId==recording.backendNativeId &&

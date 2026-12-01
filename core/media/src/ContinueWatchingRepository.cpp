@@ -267,20 +267,41 @@ ContinueWatchingRepository::findForActorBackend(
     const std::string& actorId,
     const std::string& backendId) const
 {
+    return findScoped(actorId, backendId, nullptr);
+}
+
+std::vector<ContinueWatchingState>
+ContinueWatchingRepository::findForActorBackendNative(
+    const std::string& actorId,
+    const std::string& backendId,
+    const std::string& backendNativeId) const
+{
+    if (backendNativeId.empty()) return {};
+    return findScoped(actorId, backendId, &backendNativeId);
+}
+
+std::vector<ContinueWatchingState>
+ContinueWatchingRepository::findScoped(
+    const std::string& actorId,
+    const std::string& backendId,
+    const std::string* backendNativeId) const
+{
     std::vector<ContinueWatchingState> states;
     if (actorId.empty() || backendId.empty()) return states;
 
     auto lease = database_.acquireTransactionLease();
     sqlite3_stmt* statement = nullptr;
-    const char* sql =
-        "SELECT actor_id, backend_id, recording_id, backend_native_id, position_seconds, "
-        "last_activity_at, last_operation_id, revision "
-        "FROM continue_watching_state "
-        "WHERE actor_id=?1 AND backend_id=?2 "
+    const std::string sql =
+        std::string("SELECT actor_id, backend_id, recording_id, backend_native_id, position_seconds, "
+                    "last_activity_at, last_operation_id, revision "
+                    "FROM continue_watching_state "
+                    "WHERE actor_id=?1 AND backend_id=?2 ") +
+        (backendNativeId ? "AND backend_native_id=?3 " : "") +
         "ORDER BY last_activity_at DESC, recording_id ASC;";
-    if (sqlite3_prepare_v2(database_.handle(), sql, -1, &statement, nullptr) != SQLITE_OK)
+    if (sqlite3_prepare_v2(database_.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)
         return states;
-    if (!bindText(statement, 1, actorId) || !bindText(statement, 2, backendId)) {
+    if (!bindText(statement, 1, actorId) || !bindText(statement, 2, backendId) ||
+        (backendNativeId && !bindText(statement, 3, *backendNativeId))) {
         sqlite3_finalize(statement);
         return states;
     }
