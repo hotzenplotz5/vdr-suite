@@ -877,19 +877,55 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
                                 }
                                 vdrsuite::mediatools::NativeProcessRunner probe(
                                     std::chrono::seconds(120));
-                                const auto codec = probe.run({
-                                    "/usr/bin/ffprobe", "-v", "error",
-                                    "-select_streams", "v:0",
-                                    "-show_entries", "stream=codec_name",
-                                    "-of", "default=nw=1:nk=1",
-                                    (publishedNative / "00001.ts").string()
-                                }, true);
+                                // The recording worker is still the sole owner of
+                                // this reconciliation. Only the external read-only
+                                // probe runs outside the cache-write lease, so EPG
+                                // work can progress during its potentially long wait.
+                                const auto codec = DaemonCacheRefreshExecutionGate::
+                                    runOutsideLease(refreshLease, [&] {
+                                        return probe.run({
+                                            "/usr/bin/ffprobe", "-v", "error",
+                                            "-select_streams", "v:0",
+                                            "-show_entries", "stream=codec_name",
+                                            "-of", "default=nw=1:nk=1",
+                                            (publishedNative / "00001.ts").string()
+                                        }, true);
+                                    });
                                 // MPEG-TS program tables can cause FFprobe to
                                 // report the same video codec multiple times.
                                 // Reuse the existing strict multi-stream parser.
                                 if (codec.exitCode != 0 ||
                                     vdrsuite::mediatools::parseProbedVideoCodec(
                                         codec.output) != "hevc") {
+                                    std::cerr << "HEVC_PUBLISH_PENDING operation="
+                                              << op.operationId
+                                              << " reason=hevc_codec_readback" << std::endl;
+                                    continue;
+                                }
+                                // Recheck the existing native inventory and the
+                                // probed segment after reacquiring the lease. A
+                                // stale probe cannot confirm a replacement file.
+                                VdrRecording currentNative;
+                                std::error_code identityError;
+                                if (!vdrRecordingCacheRepository_->findByBackendNativeId(
+                                        op.backendId, matchedNative, currentNative) ||
+                                    currentNative.title.empty() ||
+                                    !fs::equivalent(fs::path(matchedNative), publishedNative,
+                                                    identityError)) {
+                                    std::cerr << "HEVC_PUBLISH_PENDING operation="
+                                              << op.operationId
+                                              << " reason=native_inventory_missing" << std::endl;
+                                    continue;
+                                }
+                                const auto currentPublished = vdrsuite::mediatools::
+                                    inspectShrink(source->videoRoot, matchedRelative);
+                                if (currentPublished.segments.empty()) continue;
+                                const auto& before = published.segments.front();
+                                const auto& after = currentPublished.segments.front();
+                                if (before.filename != after.filename ||
+                                    before.device != after.device || before.inode != after.inode ||
+                                    before.bytes != after.bytes || before.seconds != after.seconds ||
+                                    before.nanoseconds != after.nanoseconds) {
                                     std::cerr << "HEVC_PUBLISH_PENDING operation="
                                               << op.operationId
                                               << " reason=hevc_codec_readback" << std::endl;

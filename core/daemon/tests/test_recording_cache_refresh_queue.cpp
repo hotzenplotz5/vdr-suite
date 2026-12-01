@@ -1,12 +1,44 @@
+#include "DaemonCacheRefreshExecutionGate.h"
 #include "RecordingCacheRefreshQueue.h"
 #include "RecordingPresentationChangeQueue.h"
 
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <future>
+#include <stdexcept>
 #include <thread>
 
 namespace {
+void testExternalReadDoesNotBlockAnotherCacheRefresh()
+{
+    auto lease = DaemonCacheRefreshExecutionGate::acquire();
+    const int result = DaemonCacheRefreshExecutionGate::runOutsideLease(lease, [&] {
+        assert(!lease.owns_lock());
+        std::promise<void> epgFinished;
+        auto finished = epgFinished.get_future();
+        std::thread epg([&] {
+            auto independent = DaemonCacheRefreshExecutionGate::acquire();
+            epgFinished.set_value();
+        });
+        // The slow read remains in progress until independent work acquires
+        // the SAME lease. No sleep-based assumption about scheduling.
+        assert(finished.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+        epg.join();
+        return 17;
+    });
+    assert(result == 17 && lease.owns_lock());
+    bool threw = false;
+    try {
+        DaemonCacheRefreshExecutionGate::runOutsideLease(lease, []() -> int {
+            throw std::runtime_error("external read failure");
+        });
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    assert(threw && lease.owns_lock());
+}
+
 void testIdleWaitWakesForDeferredWorkWithoutAcceleratingReadback()
 {
     using Clock = RecordingCacheRefreshQueue::Clock;
@@ -105,6 +137,7 @@ void testImmediateSinglePassHints()
 
 int main()
 {
+    testExternalReadDoesNotBlockAnotherCacheRefresh();
     testImmediateSinglePassHints();
     testIdleWaitWakesForDeferredWorkWithoutAcceleratingReadback();
     RecordingCacheRefreshQueue queue;

@@ -100,6 +100,16 @@ assert "matchedRelative = candidateRelative;" in lookup, (
 assert "inspectShrink(source->videoRoot," in reconciliation and (
     "matchedRelative);" in reconciliation
 ), "Core must inspect the selected native recording, not just the current path"
+# The read-only external process must release the cache refresh lease, then
+# revalidate the existing native evidence before the durable transition.
+probe_start = reconciliation.index("runOutsideLease(refreshLease,")
+probe_end = reconciliation.index("const auto publicId =", probe_start)
+probe = reconciliation[probe_start:probe_end]
+assert "return probe.run({" in probe
+assert "findByBackendNativeId(" in probe
+assert "inspectShrink(source->videoRoot, matchedRelative)" in probe
+assert "before.inode != after.inode" in probe
+assert "before.nanoseconds != after.nanoseconds" in probe
 # A crash after the durable operation transitions to succeeded but before
 # the review advances must not strand "publishing" indefinitely.
 assert '"media.shrink.publish", {State::succeeded}, 128' in reconciliation
