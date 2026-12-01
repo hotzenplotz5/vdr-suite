@@ -509,13 +509,13 @@ std::string streamQueueBusyResponse()
     return serializeResponse(response, false);
 }
 
-class ImageResponseWriterPool
+class BufferedResponseWriterPool
 {
 public:
-    ImageResponseWriterPool(
+    BufferedResponseWriterPool(
         std::size_t workerCount,
-        std::size_t maximumPending)
-        : maximumPending_(maximumPending)
+        std::size_t maximumPending, bool drainOnShutdown = false)
+        : maximumPending_(maximumPending), drainOnShutdown_(drainOnShutdown)
     {
         workers_.reserve(workerCount);
         for (std::size_t index = 0; index < workerCount; ++index) {
@@ -523,10 +523,10 @@ public:
         }
     }
 
-    ~ImageResponseWriterPool() { shutdown(); }
+    ~BufferedResponseWriterPool() { shutdown(); }
 
-    ImageResponseWriterPool(const ImageResponseWriterPool&) = delete;
-    ImageResponseWriterPool& operator=(const ImageResponseWriterPool&) = delete;
+    BufferedResponseWriterPool(const BufferedResponseWriterPool&) = delete;
+    BufferedResponseWriterPool& operator=(const BufferedResponseWriterPool&) = delete;
 
     bool enqueue(int socketFd, std::string response,
                  std::function<std::string()> deferred = {})
@@ -538,6 +538,23 @@ public:
         return true;
     }
 
+    // Transfer only after capacity is confirmed; otherwise retain the
+    // original bytes and socket for the synchronous transport fallback.
+    bool enqueueRemainder(int socketFd, std::string& response, std::size_t offset)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stopping_ || jobs_.size() >= maximumPending_) return false;
+        jobs_.emplace_back();
+        Job& job = jobs_.back();
+        job.socketFd = socketFd;
+        job.response.swap(response);
+        job.offset = offset;
+        job.ordinary = true;
+        job.queuedAt = std::chrono::steady_clock::now();
+        condition_.notify_one();
+        return true;
+    }
+
     void shutdown()
     {
         std::deque<Job> pending;
@@ -545,7 +562,7 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             if (stopping_) return;
             stopping_ = true;
-            pending.swap(jobs_);
+            if (!drainOnShutdown_) pending.swap(jobs_);
         }
         for (const Job& job : pending) {
             if (job.socketFd >= 0) close(job.socketFd);
@@ -563,6 +580,9 @@ private:
         int socketFd = -1;
         std::string response;
         std::function<std::string()> deferred;
+        std::size_t offset = 0;
+        bool ordinary = false;
+        std::chrono::steady_clock::time_point queuedAt{};
     };
 
     void runWorker()
@@ -579,12 +599,17 @@ private:
                 jobs_.pop_front();
             }
             if (job.deferred) job.response = job.deferred();
-            writeAll(job.socketFd, job.response);
+            if (job.ordinary) reportCorePerf("http.socket_write_queue", job.queuedAt);
+            const auto started = std::chrono::steady_clock::now();
+            writeAll(job.socketFd, job.response.data() + job.offset,
+                     job.response.size() - job.offset);
+            if (job.ordinary) reportCorePerf("http.socket_write_async", started);
             close(job.socketFd);
         }
     }
 
     const std::size_t maximumPending_;
+    const bool drainOnShutdown_;
     std::mutex mutex_;
     std::condition_variable condition_;
     std::deque<Job> jobs_;
@@ -1066,9 +1091,12 @@ int SimpleHttpListener::runUntilStopped()
     bool preferLocal = true;
     if (localSocket >= 0) std::cout << "Local OSD HTTP socket ready" << std::endl;
 
-    ImageResponseWriterPool imageWriters(
+    BufferedResponseWriterPool imageWriters(
         IMAGE_WRITER_THREAD_COUNT,
         IMAGE_WRITER_MAX_PENDING);
+    // Allocate a separate writer only on ordinary response backpressure.
+    // Never consume artwork, stream or SSE writer capacity for this traffic.
+    std::unique_ptr<BufferedResponseWriterPool> ordinaryWriters;
     StreamResponseWriterPool streamWriters(
         STREAM_WRITER_THREAD_COUNT,
         STREAM_WRITER_MAX_PENDING);
@@ -1241,7 +1269,33 @@ int SimpleHttpListener::runUntilStopped()
             continue;
         }
 
-        writeClientResponse(rawResponse);
+        // Fast responses stay inline; all handlers retain their original thread.
+        // Transfer only the unsent suffix of an already authorized response.
+        const auto started = std::chrono::steady_clock::now();
+        ssize_t firstWrite;
+        do {
+            firstWrite = send(clientSocket, rawResponse.data(), rawResponse.size(),
+                              noSignalSendFlags() | MSG_DONTWAIT);
+        } while (firstWrite < 0 && errno == EINTR);
+        if (firstWrite >= 0 || errno == EAGAIN || errno == EWOULDBLOCK) {
+            const auto offset = firstWrite > 0 ? static_cast<std::size_t>(firstWrite) : 0U;
+            if (offset < rawResponse.size()) {
+                bool transferred = false;
+                try {
+                    if (!ordinaryWriters)
+                        ordinaryWriters = std::make_unique<BufferedResponseWriterPool>(1, 4, true);
+                    transferred = ordinaryWriters->enqueueRemainder(clientSocket, rawResponse, offset);
+                } catch (...) { /* Preserve the original synchronous transport fallback. */ }
+                if (transferred) {
+                    reportCorePerf("http.socket_write", started);
+                    continue;
+                }
+                writeAll(clientSocket, rawResponse.data() + offset,
+                         rawResponse.size() - offset, lifecycleWakeup_,
+                         [this] { runLifecycleTick(); });
+            }
+        }
+        reportCorePerf("http.socket_write", started);
         close(clientSocket);
     }
 
@@ -1250,6 +1304,7 @@ int SimpleHttpListener::runUntilStopped()
     deviceEventWriters.shutdown();
     streamWriters.shutdown();
     imageWriters.shutdown();
+    if (ordinaryWriters) ordinaryWriters->shutdown();
     if (localSocket >= 0) {
         ::close(localSocket);
         ::unlink(localOsdPath_.c_str());

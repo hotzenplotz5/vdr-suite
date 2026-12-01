@@ -14,6 +14,7 @@
 #include <iostream>
 #include <sstream>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdexcept>
 #include <string>
@@ -55,12 +56,13 @@ class LargeOrdinaryResponseServer : public IHttpServer {
 public:
     static constexpr std::size_t PayloadBytes = 16U * 1024U * 1024U;
 
-    HttpServerResponse handleRequest(const HttpServerRequest&) const override
+    HttpServerResponse handleRequest(const HttpServerRequest& request) const override
     {
         HttpServerResponse response;
         response.statusCode = 200;
         response.headers["Content-Type"] = "text/plain";
-        response.body.assign(PayloadBytes, 'x');
+        if (request.path == "/health") response.body = "healthy";
+        else response.body.assign(PayloadBytes, 'x');
         return response;
     }
 };
@@ -584,7 +586,6 @@ void testWorkerWakeDuringOrdinaryResponseBackpressure()
     assert(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
     char first;
     assert(recv(client, &first, 1, 0) == 1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     {
         std::lock_guard<std::mutex> lock(mutex);
         pending = true;
@@ -595,6 +596,15 @@ void testWorkerWakeDuringOrdinaryResponseBackpressure()
         assert(condition.wait_for(lock, std::chrono::milliseconds(2000),
                                   [&] { return published; }));
     }
+    // Keep the large response unread until an independent request completes.
+    const int health = connectWithRetry(port);
+    sendAll(health, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    pollfd healthReady{health, POLLIN, 0};
+    assert(poll(&healthReady, 1, 2000) == 1 && (healthReady.revents & POLLIN));
+    const auto healthResponse = receiveAll(health);
+    close(health);
+    assert(healthResponse.find("HTTP/1.1 200 OK") == 0);
+    assert(healthResponse.find("\r\n\r\nhealthy") != std::string::npos);
     std::string response(1, first);
     response += receiveAll(client);
     close(client);
