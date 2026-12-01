@@ -194,5 +194,20 @@ for forbidden_path in [
     if not forbidden_path.exists():
         continue
 
+# The existing productive completion summaries carry exact backend IDs.
+# The same lifecycle must never reread unaffected or already refreshed
+# providers just because an independent provider is unavailable.
+for name, completion_id in (("Create", "current"), ("Delete", "candidate"),
+                            ("Modify", "op")):
+    source = (ROOT / f"core/daemon/src/NativeTimer{name}ProductiveRuntime.cpp").read_text()
+    assert f"summary.completedBackends.insert({completion_id}.backendId);" in source
+assert polling.count("summary.completedBackends.begin(), summary.completedBackends.end()") == 3
+refresh = polling[polling.index("// RESTfulAPI's change-state counter"):
+                  polling.index('reportSlowStage("timer_snapshot_refresh")')]
+assert refresh.index("nativeTimerSnapshotRefreshPendingBackends_.count(context->backendId)") < refresh.index("reader.read(request)")
+assert refresh.index("snapshotCacheService_->updateTimersForBackend(") < refresh.index("nativeTimerSnapshotRefreshPendingBackends_.erase(context->backendId)")
+assert refresh.count("nativeTimerSnapshotRefreshPendingBackends_.erase(") == 1
+assert "refreshedAll" not in refresh
+
 print("Phase-69.C productive Native Timer CREATE runtime check passed")
 print("Boundary: existing daemon poll advances durable CREATE exactly once per state; native effect is reachable and requires real yaVDR acceptance")

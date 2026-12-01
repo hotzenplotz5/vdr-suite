@@ -356,6 +356,7 @@ int main()
     assert(activated.discovered == 1);
     assert(activated.dispatchClaims == 1);
     assert(activated.activations == 1);
+    assert(activated.completedBackends.empty());
 
     const auto dispatching = operations.findById(operation.operationId);
     assert(dispatching.ok());
@@ -383,6 +384,7 @@ int main()
     assert(waiting.discovered == 1);
     assert(waiting.dispatchClaims == 0);
     assert(waiting.activations == 0);
+    assert(waiting.completedBackends.empty());
     const auto sameCommand = commands.findAssignmentForOperation(
         "default",
         operation.operationId,
@@ -423,6 +425,7 @@ int main()
     assert(completed.activations == 0);
     assert(completed.outcomesApplied == 1);
     assert(completed.reconciliationsCompleted == 1);
+    assert(completed.completedBackends == std::set<std::string>{assignment.backendId});
 
     const auto succeeded = operations.findById(operation.operationId);
     assert(succeeded.ok());
@@ -454,6 +457,7 @@ int main()
         readback,
         145);
     assert(terminalReplay.discovered == 0);
+    assert(terminalReplay.completedBackends.empty());
     const auto stillSameCommand = commands.findAssignmentForOperation(
         "default",
         operation.operationId,

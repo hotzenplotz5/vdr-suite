@@ -364,8 +364,8 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now()
                     .time_since_epoch()).count());
-        if (summary.reconciliationsCompleted != 0)
-            nativeTimerSnapshotRefreshPending_ = true;
+        nativeTimerSnapshotRefreshPendingBackends_.insert(
+            summary.completedBackends.begin(), summary.completedBackends.end());
     }
 
     reportSlowStage("native_timer_create");
@@ -432,8 +432,8 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
             acquireDelete,
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count());
-        if (summary.completed != 0)
-            nativeTimerSnapshotRefreshPending_ = true;
+        nativeTimerSnapshotRefreshPendingBackends_.insert(
+            summary.completedBackends.begin(), summary.completedBackends.end());
     }
 
     reportSlowStage("native_timer_delete");
@@ -545,8 +545,8 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
             acquireModify,
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count());
-        if (summary.completed != 0)
-            nativeTimerSnapshotRefreshPending_ = true;
+        nativeTimerSnapshotRefreshPendingBackends_.insert(
+            summary.completedBackends.begin(), summary.completedBackends.end());
     }
 
     reportSlowStage("native_timer_modify");
@@ -555,25 +555,22 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
     // SuiteBridge-originated native mutation. Once its durable operation
     // succeeded, refresh the legacy snapshot explicitly; otherwise Public v1
     // compares a new verified binding with an old cached Timer and returns
-    // 503 indefinitely. Keep retrying if the full native read fails.
+    // 503 indefinitely. Retain the exact affected backends until each
+    // has succeeded; unrelated or already refreshed providers need no read.
     std::set<std::string> refreshedNativeTimerBackends;
-    if (nativeTimerSnapshotRefreshPending_ && snapshotCacheService_ &&
-        backendAgentRepository_)
+    if (!nativeTimerSnapshotRefreshPendingBackends_.empty() &&
+        snapshotCacheService_ && backendAgentRepository_)
     {
-        bool refreshedAll = !backendRuntimeContexts_.empty();
         for (const auto& context : backendRuntimeContexts_)
         {
-            if (!context || !context->httpClient || !context->service)
-            {
-                refreshedAll = false;
+            if (!context || !context->httpClient || !context->service ||
+                !nativeTimerSnapshotRefreshPendingBackends_.count(context->backendId))
                 continue;
-            }
             const auto agent =
                 backendAgentRepository_->findAgentForBackend(context->backendId);
             if (!agent || agent->revoked || agent->incompatible ||
                 agent->backendGeneration == 0)
             {
-                refreshedAll = false;
                 continue;
             }
             try
@@ -590,7 +587,6 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
                 const auto inventory = reader.read(request);
                 if (!inventory.ok())
                 {
-                    refreshedAll = false;
                     continue;
                 }
 
@@ -605,28 +601,25 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
                 if (timers.size() != inventoryIds.size() ||
                     liveIds != inventoryIds)
                 {
-                    refreshedAll = false;
                     continue;
                 }
                 snapshotCacheService_->updateTimersForBackend(
                     context->backendId, timers);
                 refreshedNativeTimerBackends.insert(context->backendId);
+                nativeTimerSnapshotRefreshPendingBackends_.erase(context->backendId);
             }
             catch (const std::exception& error)
             {
-                refreshedAll = false;
                 std::cerr << "[WARNING] Native Timer snapshot refresh unavailable "
                           << "for backend " << context->backendId << ": "
                           << error.what() << std::endl;
             }
             catch (...)
             {
-                refreshedAll = false;
                 std::cerr << "[WARNING] Native Timer snapshot refresh failed "
                           << "for backend " << context->backendId << std::endl;
             }
         }
-        nativeTimerSnapshotRefreshPending_ = !refreshedAll;
     }
 
     reportSlowStage("timer_snapshot_refresh");

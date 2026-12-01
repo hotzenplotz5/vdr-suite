@@ -203,6 +203,7 @@ void DaemonRuntime::shutdown()
     snapshotChangeFeed_.reset();
     backendPollingCoordinator_.reset();
     backendRuntimeContexts_.clear();
+    nativeTimerSnapshotRefreshPendingBackends_.clear();
     epgCacheServiceRegistry_.reset();
     epgEventRepository_.reset();
     searchTimerPreviewEpgCacheRefreshServiceRegistry_.reset();

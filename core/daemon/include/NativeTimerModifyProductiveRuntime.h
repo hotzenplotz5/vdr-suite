@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
+#include <string>
 
 class BackendAgentCommandRepository;
 class BackendAgentRepository;
@@ -33,6 +35,8 @@ struct NativeTimerModifyProductiveSummary {
     std::size_t deferred = 0;
     std::size_t expired = 0;
     std::size_t quarantined = 0;
+    // Existing verified completion owner identifies the affected backend.
+    std::set<std::string> completedBackends;
 };
 
 NativeTimerModifyProductiveSummary advanceNativeTimerModifyRuntimeOnce(

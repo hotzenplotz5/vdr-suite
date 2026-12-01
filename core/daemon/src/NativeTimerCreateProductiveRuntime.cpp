@@ -355,6 +355,7 @@ advanceNativeTimerCreateRuntimeOnce(
                 NativeTimerCreateReadbackReconciliationStatus::completed)
             {
                 ++summary.reconciliationsCompleted;
+                summary.completedBackends.insert(current.backendId);
             }
         }
     }

@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
+#include <string>
 
 class BackendAgentCommandRepository;
 
@@ -44,6 +46,8 @@ struct NativeTimerCreateProductiveRuntimeSummary
     std::size_t outcomesApplied = 0;
     std::size_t reconciliationsCompleted = 0;
     std::size_t deferred = 0;
+    // Existing verified completion owner identifies the affected backend.
+    std::set<std::string> completedBackends;
 };
 
 // Advances only already-durable Timer CREATE lifecycle state. The caller owns

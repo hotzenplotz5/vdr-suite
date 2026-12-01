@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
+#include <string>
 
 class BackendAgentCommandRepository;
 class BackendAgentRepository;
@@ -28,6 +30,8 @@ struct NativeTimerDeleteProductiveRuntimeSummary {
     std::size_t outcomes = 0;
     std::size_t completed = 0;
     std::size_t deferred = 0;
+    // Existing verified completion owner identifies the affected backend.
+    std::set<std::string> completedBackends;
 };
 
 // One bounded daemon iteration. Never retries the native side effect itself;

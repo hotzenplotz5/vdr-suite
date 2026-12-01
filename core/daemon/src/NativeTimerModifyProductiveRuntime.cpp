@@ -436,7 +436,10 @@ void advanceFamily(
                 std::cerr << "NATIVE_MODIFY_RECONCILE stage=no_effect_resolution"
                           << " status=" << static_cast<int>(unchanged.status)
                           << std::endl;
-            if (unchanged.ok()) ++summary.completed;
+            if (unchanged.ok()) {
+                ++summary.completed;
+                summary.completedBackends.insert(op.backendId);
+            }
             else ++summary.deferred;
             continue;
         }
@@ -453,8 +456,10 @@ void advanceFamily(
         if (completed.ok())
         {
             if (completed.status ==
-                NativeTimerModifyOperationCompletionStatus::completed)
+                NativeTimerModifyOperationCompletionStatus::completed) {
                 ++summary.completed;
+                summary.completedBackends.insert(op.backendId);
+            }
         }
         else ++summary.deferred;
     }

@@ -187,6 +187,7 @@
 #include <thread>
 #include <memory>
 #include <string>
+#include <set>
 #include <vector>
 
 class VdrRecordingArtworkService;
@@ -301,7 +302,7 @@ private:
     std::unique_ptr<vdrsuite::timers::NativeTimerBindingRepository>
         nativeTimerBindingRepository_;
     std::string nativeTimerRefreshCursor_;
-    bool nativeTimerSnapshotRefreshPending_ = false;
+    std::set<std::string> nativeTimerSnapshotRefreshPendingBackends_;
     std::unique_ptr<vdrsuite::timers::TimerAssignmentFulfillmentService>
         timerAssignmentFulfillmentService_;
     std::unique_ptr<vdrsuite::timers::NativeTimerCreateOperationPreparationService>

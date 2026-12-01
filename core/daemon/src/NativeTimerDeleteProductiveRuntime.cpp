@@ -194,8 +194,10 @@ NativeTimerDeleteProductiveRuntimeSummary advanceNativeTimerDeleteRuntimeOnce(
             outcome.dispatch.expectation, now);
         if (finished.ok()) {
             if (finished.status ==
-                    NativeTimerDeleteOperationCompletionStatus::completed)
+                    NativeTimerDeleteOperationCompletionStatus::completed) {
                 ++summary.completed;
+                summary.completedBackends.insert(candidate.backendId);
+            }
         } else {
             ++summary.deferred;
         }
