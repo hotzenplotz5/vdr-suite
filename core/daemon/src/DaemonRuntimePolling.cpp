@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <map>
@@ -130,6 +131,10 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
     // the HTTP listener beyond the Agent's 2s fast-poll timeout; do not
     // dispatch a parallel VDR write or a second reconciliation operation.
     auto stageStarted = std::chrono::steady_clock::now();
+    static const bool trace = [] {
+        const char* value = std::getenv("VDR_SUITE_CORE_PERF_TRACE");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
     const auto reportSlowStage = [&stageStarted](const char* stage) {
         const auto now = std::chrono::steady_clock::now();
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -137,6 +142,10 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
         if (elapsed >= std::chrono::seconds(2))
             std::cerr << "VDR_POLL_STALL phase=" << stage
                       << " duration_ms=" << elapsed.count() << std::endl;
+        if (trace)
+            std::cerr << ("CORE_PERF phase=lifecycle." + std::string(stage) +
+                " duration_us=" + std::to_string(std::chrono::duration_cast<
+                    std::chrono::microseconds>(now - stageStarted).count()) + "\n");
         stageStarted = now;
     };
 
@@ -163,6 +172,12 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
                     nativeTimerRefreshCursor_.clear();
                 vdrsuite::timers::NativeTimerBindingReadbackService service(
                     *nativeTimerBindingRepository_);
+                // The same complete pair can refresh multiple unchanged
+                // bindings in this pass. It is not retained for mutation
+                // verification, later polls, or another backend generation.
+                std::map<std::string,
+                    vdrsuite::vdr::RestfulApiNativeTimerModifyReadbackReader::PassiveInventory>
+                    passiveInventories;
                 for (const auto& binding : candidates.bindings)
                 {
                     nativeTimerRefreshCursor_ = binding.nativeTimerBindingId;
@@ -191,16 +206,18 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
                                 std::chrono::seconds>(
                                     std::chrono::system_clock::now()
                                         .time_since_epoch()).count();
-                            request.notBefore = request.observedAt;
-                            const auto observed = reader.read(request);
+                            request.notBefore = now;
+                            const auto observed = reader.readPassive(
+                                request, passiveInventories[binding.backendId]);
                             const auto finish = std::chrono::duration_cast<
                                 std::chrono::seconds>(
                                     std::chrono::system_clock::now()
                                         .time_since_epoch()).count();
                             const auto stillAgent = backendAgentRepository_
                                 ->findAgentForBackend(binding.backendId);
-                            if (observed.ok() && finish >= request.observedAt &&
-                                finish - request.observedAt <= 30 &&
+                            if (observed.ok() &&
+                                finish >= observed.observation.observedAt &&
+                                finish - observed.observation.observedAt <= 30 &&
                                 stillAgent && !stillAgent->revoked &&
                                 !stillAgent->incompatible &&
                                 stillAgent->leaseExpiresAt >= finish &&
