@@ -348,6 +348,17 @@ int main()
     assert(contains(manualSummary, "\"provider\":\"manual\""));
     assert(contains(manualSummary, "\"genreIds\":[\"action\"]"));
     assert(contains(manualSummary, "&assignmentRevision=7"));
+    // A selected manual relationship stored under the native ID rather
+    // than the cache key must still be found when no cache row has that key.
+    assert(database.execute(
+        "UPDATE suite_metadata_manual_assignment_values SET resource_key='native/one' "
+        "WHERE metadata_assignment_id='mdasg_11111111111111111111111111111111';"));
+    const auto aliasSummary = controller.getRecordings("default", "action", 1, 0);
+    assert(contains(aliasSummary, "&assignmentRevision=7"));
+    assert(contains(aliasSummary, "\"seasonNumber\":4,\"episodeNumber\":9"));
+    assert(database.execute(
+        "UPDATE suite_metadata_manual_assignment_values SET resource_key='recording-1' "
+        "WHERE metadata_assignment_id='mdasg_11111111111111111111111111111111';"));
     assert(!contains(manualSummary, "&kind=gallery"));
     assert(!contains(manualSummary, "nativeCardMetadata"));
 
