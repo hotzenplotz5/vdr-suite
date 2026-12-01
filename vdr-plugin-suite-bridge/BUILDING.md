@@ -108,3 +108,15 @@ bit for the next native main-thread hook. Socket writes remain in the control
 plane, never in callbacks or the hook. The full SNAP is still authoritative;
 subscription/reconnect triggers a readback, and old/remote plugins retain the
 existing health cadence and backoff. No native mutation operation changed.
+
+
+### Private native editing ledger readback
+
+The existing private NCUT and NMARKS SVDRP families support LOOKUP with the
+same typed request fields as EXEC. The verb itself is not part of the canonical
+request identity. LOOKUP returns only an exact terminal entry in the existing
+in-memory provider-epoch ledger. Missing, stale, conflicting and in-progress
+entries report outcome_unknown, not rejection. LOOKUP never reserves a ledger
+slot or calls the VDR mutation callback. The public SVDRP help and the existing
+CAP/EXEC contracts are unchanged. Independent plugin tests exercise these
+boundaries. A VDR restart loses the in-memory ledger; no result is inferred.

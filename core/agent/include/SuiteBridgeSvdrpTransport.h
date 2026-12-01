@@ -276,11 +276,11 @@ public:
 
     SuiteBridgeCommandReply discoverRecordingMarksModifyContract();
     SuiteBridgeCommandReply executeRecordingMarksModifyContract(
-        const BackendAgentRecordingMarksModifyTransportRequest& request);
+        const BackendAgentRecordingMarksModifyTransportRequest& request, bool lookupOnly = false);
 
     SuiteBridgeCommandReply discoverRecordingCutContract();
     SuiteBridgeCommandReply executeRecordingCutContract(
-        const BackendAgentRecordingCutTransportRequest& request);
+        const BackendAgentRecordingCutTransportRequest& request, bool lookupOnly = false);
 
 private:
     static bool safeNativeToken(const std::string& value)

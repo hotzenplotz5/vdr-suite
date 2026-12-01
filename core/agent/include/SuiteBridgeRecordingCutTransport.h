@@ -19,8 +19,12 @@ public:
 
     BackendAgentRecordingCutTransportReply startCut(
         const BackendAgentRecordingCutTransportRequest& request) override;
+    BackendAgentRecordingCutTransportReply lookupOperation(
+        const BackendAgentRecordingCutTransportRequest& request) override;
 
 private:
+    BackendAgentRecordingCutTransportReply send(
+        const BackendAgentRecordingCutTransportRequest& request, bool lookupOnly);
     SuiteBridgeSvdrpTransport transport_;
 };
 

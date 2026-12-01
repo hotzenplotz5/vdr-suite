@@ -75,6 +75,7 @@ private:
 
   SuiteBridgeCommandResult capability(const char *option) const;
   SuiteBridgeCommandResult execute(const char *option);
+  SuiteBridgeCommandResult lookup(const char *option);
   SuiteBridgeRecordingCutMutationResult executeReserved(
       const SuiteBridgeRecordingCutRequest &request,
       const std::string &canonicalRequest,
