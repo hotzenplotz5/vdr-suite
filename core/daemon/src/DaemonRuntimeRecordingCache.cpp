@@ -511,12 +511,23 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
         auto nextMaintenance = lastMetadataRefresh + std::chrono::seconds(1);
 
         while (!recordingCacheWarmupStopRequested_.load()) {
+            // With no queued inventory/retry or artwork work, only the
+            // existing metadata refresh deadline requires a wakeup. A new
+            // deferred request wakes this idle wait to restore the normal
+            // one-second maintenance cadence, not to bypass that cadence.
+            const bool idle = pendingArtwork.empty() &&
+                !recordingCacheRefreshQueue_.hasPending();
+            const auto deadline = idle
+                ? lastMetadataRefresh + std::chrono::seconds(metadataRefreshSeconds)
+                : nextMaintenance;
             recordingCacheRefreshQueue_.waitUntil(
-                nextMaintenance, recordingCacheWarmupStopRequested_);
+                deadline, recordingCacheWarmupStopRequested_, idle);
             if (recordingCacheWarmupStopRequested_.load()) return;
 
             const auto metadataNow = std::chrono::steady_clock::now();
-            const bool maintenanceDue = metadataNow >= nextMaintenance;
+            const bool maintenanceDue = metadataNow >= deadline;
+            if (idle && !maintenanceDue)
+                nextMaintenance = metadataNow + std::chrono::seconds(1);
 
             const auto secondsSinceMetadataRefresh =
                 std::chrono::duration_cast<std::chrono::seconds>(
@@ -571,8 +582,10 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
                             backendRuntimeContext->backendId);
                 }
 
-                lastMetadataRefresh = metadataNow;
             }
+            // Advance the deadline even if the repository is unavailable.
+            if (maintenanceDue && secondsSinceMetadataRefresh >= metadataRefreshSeconds)
+                lastMetadataRefresh = metadataNow;
 
             for (const auto& backendId : recordingCacheRefreshQueue_.takePending(
                      std::chrono::steady_clock::now(), !maintenanceDue)) {
