@@ -256,3 +256,15 @@ assignment and recording/manual indexes; the narrow Now/Next rank can use the
 existing covering time-expression index without loading descriptions for all
 ranked rows. Measurements are indicative only, not latency guarantees.
 Hosted CI and field measurements remain separate checkpoints.
+
+The analogous Recording Genre projection was measured in a separate synthetic
+fixture with 20,000 target bindings across two backends and 8,192-byte metadata
+payloads. Three repeated reads of a 48-record page took 178.36/187.42/182.00 ms
+before and 24.60/24.72/25.06 ms after the narrow selection (median 182.00 vs
+24.72 ms). Six old/new backend/offset comparisons matched, including missing
+cache rows and locked manual metadata suppressing native genre evidence.
+The product query additionally defines a target-ID tie break for equal start
+and title; native pagination coverage was extended for this previously
+unspecified order. The enrichment-candidate query was also evaluated: a narrow
+projection alone had less consistent benefit because freshness/priority lookups
+dominated, so its established query was retained. No production claims.

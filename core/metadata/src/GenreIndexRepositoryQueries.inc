@@ -32,7 +32,8 @@ GenreOverview GenreIndexRepository::overview(
     const std::string totalsSql =
         "SELECT COUNT(DISTINCT b.metadata_target_id),COUNT(a.genre_id) "
         "FROM suite_metadata_target_bindings b LEFT JOIN suite_metadata_genre_assignments a "
-        "ON a.metadata_target_id=b.metadata_target_id " +
+        "ON a.metadata_target_id=b.metadata_target_id "
+        "AND a.backend_id=b.backend_id AND a.target_type=b.target_type " +
         effectiveRecordingGenreJoin +
         "WHERE b.backend_id=? AND b.target_type=? AND b.lifecycle_state='active'" + timePredicate + ";";
     sqlite3_stmt* totals = nullptr;
@@ -61,6 +62,7 @@ GenreOverview GenreIndexRepository::overview(
         "GROUP_CONCAT(DISTINCT a.source_kind) "
         "FROM suite_metadata_genre_assignments a "
         "JOIN suite_metadata_target_bindings b ON b.metadata_target_id=a.metadata_target_id "
+        "AND a.backend_id=b.backend_id AND a.target_type=b.target_type "
         "JOIN suite_metadata_genres g ON g.genre_id=a.genre_id "
         "WHERE b.backend_id=? AND b.target_type=? AND b.lifecycle_state='active'" +
         effectiveRecordingGenreJoin +
@@ -238,12 +240,15 @@ GenreRecordingPage GenreIndexRepository::recordingsByGenre(
         "AND ma.manual_assignment=1 "
         "AND ma.relationship_locked=1)) ";
 
-    const std::string countSql =
-        "SELECT COUNT(DISTINCT b.metadata_target_id) FROM suite_metadata_genre_assignments a "
+    const std::string membershipSql =
+        "FROM suite_metadata_genre_assignments a "
         "JOIN suite_metadata_target_bindings b ON b.metadata_target_id=a.metadata_target_id "
+        "AND a.backend_id=b.backend_id AND a.target_type=b.target_type "
         "JOIN vdr_recording_cache c ON c.backend_id=b.backend_id AND c.cache_key=b.resource_key "
         "WHERE b.backend_id=? AND b.target_type='recording' AND b.lifecycle_state='active' AND a.genre_id=?" +
-        effectiveRecordingGenrePredicate + ";";
+        effectiveRecordingGenrePredicate;
+    const std::string countSql =
+        "SELECT COUNT(DISTINCT b.metadata_target_id) " + membershipSql + ";";
     sqlite3_stmt* count = nullptr;
     if (sqlite3_prepare_v2(database_.handle(), countSql.c_str(), -1, &count, nullptr) == SQLITE_OK)
     {
@@ -253,7 +258,15 @@ GenreRecordingPage GenreIndexRepository::recordingsByGenre(
     }
     sqlite3_finalize(count);
 
+    // Keep the large recording metadata payload out of the membership sort.
+    // The target ID breaks otherwise unspecified equal-title/time ties in
+    // both the page selection and projection, without changing primary order.
     const std::string sql =
+        "WITH page_targets AS ("
+        "SELECT b.metadata_target_id,b.backend_id,b.resource_key " +
+        membershipSql +
+        "GROUP BY b.metadata_target_id "
+        "ORDER BY CAST(c.start_time AS INTEGER) DESC,c.title,b.metadata_target_id LIMIT ? OFFSET ?) "
         "SELECT c.recording_id,c.backend_id,c.backend_native_id,b.resource_key,c.title,c.path,c.start_time,c.duration_seconds,c.size_mb,c.metadata_payload,"
         "(SELECT GROUP_CONCAT(DISTINCT a2.genre_id) FROM suite_metadata_genre_assignments a2 "
         "WHERE a2.metadata_target_id=b.metadata_target_id "
@@ -263,12 +276,9 @@ GenreRecordingPage GenreIndexRepository::recordingsByGenre(
         "AND ma2.assignment_state='selected' "
         "AND ma2.manual_assignment=1 "
         "AND ma2.relationship_locked=1))) "
-        "FROM suite_metadata_genre_assignments a "
-        "JOIN suite_metadata_target_bindings b ON b.metadata_target_id=a.metadata_target_id "
+        "FROM page_targets b "
         "JOIN vdr_recording_cache c ON c.backend_id=b.backend_id AND c.cache_key=b.resource_key "
-        "WHERE b.backend_id=? AND b.target_type='recording' AND b.lifecycle_state='active' AND a.genre_id=?" +
-        effectiveRecordingGenrePredicate +
-        "GROUP BY b.metadata_target_id ORDER BY CAST(c.start_time AS INTEGER) DESC,c.title LIMIT ? OFFSET ?;";
+        "ORDER BY CAST(c.start_time AS INTEGER) DESC,c.title,b.metadata_target_id;";
     sqlite3_stmt* statement = nullptr;
     if (sqlite3_prepare_v2(database_.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK) return page;
     bindText(statement, 1, page.backendId);
