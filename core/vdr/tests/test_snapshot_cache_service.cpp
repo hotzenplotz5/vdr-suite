@@ -337,6 +337,68 @@ static void test_merge_events_for_backend_keeps_existing_backend_events()
     assert(cachedEvents->size() == 3);
 }
 
+// Same-backend partial updates leave the unrelated domain storage alone;
+// the historical unscoped view still follows the latest backend.
+static void test_scoped_updates_preserve_other_domains_and_legacy_view()
+{
+    SnapshotCache cache;
+    SnapshotCacheService service(cache);
+    VdrSnapshot first;
+    first.backendId = "a";
+    first.events.resize(4096);
+    first.events.front().title = "first event";
+    first.recordings.resize(128);
+    first.recordings.front().backendNativeId = "recording-a";
+    first.channels.resize(64);
+    first.channels.front().id = "channel-a";
+    first.searchTimers.resize(4);
+    service.updateSnapshotForBackend("a", first);
+
+    const auto* scoped = cache.snapshotForBackend("a");
+    const auto* scopedEvents = scoped->events.data();
+    const auto* legacyEvents = cache.snapshot().events.data();
+    const auto* scopedRecordings = scoped->recordings.data();
+    const auto* legacyRecordings = cache.snapshot().recordings.data();
+    VdrStatus status;
+    status.mode = "updated";
+    service.updateStatusForBackend("a", status);
+    VdrTimer timer;
+    timer.id = "timer-a";
+    service.updateTimersForBackend("a", {timer});
+    assert(service.generation() == 3);
+    assert(scoped->status.mode == "updated");
+    assert(cache.snapshot().status.mode == "updated");
+    assert(scoped->timers.front().id == "timer-a");
+    assert(cache.snapshot().timers.front().id == "timer-a");
+    assert(scoped->events.data() == scopedEvents);
+    assert(cache.snapshot().events.data() == legacyEvents);
+    assert(scoped->recordings.data() == scopedRecordings);
+    assert(cache.snapshot().recordings.data() == legacyRecordings);
+    assert(scoped->channels.front().id == "channel-a");
+    assert(cache.snapshot().searchTimers.size() == 4);
+
+    VdrSnapshot second;
+    second.backendId = "b";
+    second.events.resize(2);
+    second.events.front().title = "second event";
+    service.updateSnapshotForBackend("b", second);
+    assert(cache.snapshot().backendId == "b");
+    service.updateStatusForBackend("a", status);
+    assert(cache.snapshot().backendId == "a");
+    assert(cache.snapshot().events.size() == 4096);
+    assert(cache.snapshot().events.front().title == "first event");
+    assert(cache.snapshotForBackend("b")->events.front().title == "second event");
+    assert(scoped->events.data() == scopedEvents);
+
+    service.updateTimersForBackend("new", {timer});
+    assert(cache.snapshot().backendId == "new");
+    assert(cache.snapshot().events.empty());
+    assert(cache.snapshotForBackend("new")->timers.size() == 1);
+    service.updateStatus(status);
+    assert(cache.snapshotForBackend("new")->status.mode == "updated");
+    assert(service.generation() == 7);
+}
+
 static void test_clear_clears_cache()
 {
     SnapshotCache cache;
@@ -371,6 +433,7 @@ int main()
     test_update_empty_events_marks_preview_cache_ready_with_zero_events();
     test_merge_events_keeps_existing_events_and_replaces_matching_ids();
     test_merge_events_for_backend_keeps_existing_backend_events();
+    test_scoped_updates_preserve_other_domains_and_legacy_view();
     test_clear_clears_cache();
 
     return 0;

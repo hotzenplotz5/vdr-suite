@@ -1,5 +1,7 @@
 #include "SnapshotCache.h"
 
+#include <utility>
+
 SnapshotCache::SnapshotCache()
     : hasSnapshot_(false)
 {
@@ -62,9 +64,8 @@ void SnapshotCache::updateForBackend(
     VdrSnapshot backendSnapshot = snapshot;
     backendSnapshot.backendId = backendId;
 
-    snapshotsByBackend_[backendId] = backendSnapshot;
-
     snapshot_ = backendSnapshot;
+    snapshotsByBackend_[backendId] = std::move(backendSnapshot);
     hasSnapshot_ = true;
 }
 

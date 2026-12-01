@@ -23,6 +23,26 @@ public:
     std::vector<std::string> backendIds() const;
 
 private:
+    friend class SnapshotCacheService;
+
+    // Preserve the legacy last-updated-backend view without copying
+    // unrelated vectors on every same-backend partial update.
+    // The existing SnapshotCacheService remains the serial owner.
+    template <typename Domain>
+    void updateDomainForBackend(const std::string& backendId,
+                                Domain VdrSnapshot::*member,
+                                const Domain& value)
+    {
+        auto& scoped = snapshotsByBackend_[backendId];
+        scoped.backendId = backendId;
+        scoped.*member = value;
+        if (hasSnapshot_ && snapshot_.backendId == backendId)
+            snapshot_.*member = value;
+        else
+            snapshot_ = scoped;
+        hasSnapshot_ = true;
+    }
+
     bool hasSnapshot_;
     VdrSnapshot snapshot_;
     std::map<std::string, VdrSnapshot> snapshotsByBackend_;

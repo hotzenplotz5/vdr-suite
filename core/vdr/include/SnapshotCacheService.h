@@ -47,7 +47,6 @@ public:
 
 private:
     void incrementGeneration();
-    VdrSnapshot snapshotForBackendOrEmpty(const std::string& backendId) const;
     void updatePreviewCacheFromSnapshotIfEventsPresent(
         const std::string& backendId,
         const VdrSnapshot& snapshot);
