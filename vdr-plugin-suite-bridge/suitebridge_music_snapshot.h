@@ -24,6 +24,17 @@ struct MP3PlaybackStateV1 {
   char title[256], artist[256], filename[1024];
 };
 
+struct MP3EventV1 {
+  uint32_t size, kind;
+  MP3PlaybackStateV1 state;
+};
+
+inline bool IsSuiteBridgeMusicEvent(const MP3EventV1 &event)
+{
+  return event.size == sizeof(event) && event.state.size == sizeof(event.state) &&
+      event.state.sequence != 0 && event.kind >= 1 && event.kind <= 6;
+}
+
 namespace suitebridge_music {
 // Text may be truncated by fixed-size provider fields or use legacy charset.
 // Preserve valid UTF-8, replace invalid bytes, and never leak JSON control bytes.

@@ -447,10 +447,11 @@ void servePresentationEventStream(const std::string& path,
         assert(request.operation == operation);
         assert(request.payload.empty());
 
-        if (operation == Operation::StatusSubscribe) {
-            sendPresentationEventResponse(client, request.requestId, StatusChangedHint);
+        if (operation == Operation::StatusSubscribe || operation == Operation::MusicSubscribe) {
+            const char *hint = operation == Operation::MusicSubscribe ? MusicChangedHint : StatusChangedHint;
+            sendPresentationEventResponse(client, request.requestId, hint);
             if (connection != 0) {
-                sendPresentationEventResponse(client, request.requestId, StatusChangedHint);
+                sendPresentationEventResponse(client, request.requestId, hint);
                 char byte = 0;
                 (void)recv(client, &byte, sizeof(byte), 0);
             }
@@ -1107,6 +1108,28 @@ int main()
     statusTransport.stopStatusEvents();
     statusServer.join();
     assert(statusHints == 3);
+
+    const std::string musicEventPath = hbbtvEventPath + "-music";
+    std::thread musicEventServer([&] {
+        servePresentationEventStream(musicEventPath, Operation::MusicSubscribe);
+    });
+    waitForSocket(musicEventPath);
+    hbbtvEventConfig.socketPath = musicEventPath;
+    SuiteBridgeLocalControlTransport musicEvents(hbbtvEventConfig);
+    int musicHints = 0;
+    assert(musicEvents.startMusicEvents([&] {
+        std::lock_guard<std::mutex> lock(hbbtvEventMutex);
+        ++musicHints;
+        hbbtvEventChanged.notify_all();
+    }));
+    {
+        std::unique_lock<std::mutex> lock(hbbtvEventMutex);
+        assert(hbbtvEventChanged.wait_for(lock, std::chrono::seconds(3),
+            [&] { return musicHints >= 3; }));
+    }
+    musicEvents.stopMusicEvents();
+    musicEventServer.join();
+    assert(musicHints == 3);
 
     RecordingMetadataTimeoutTransport recordingMetadataTimeout;
     SuiteBridgePrioritizedRecordingMetadataTransport

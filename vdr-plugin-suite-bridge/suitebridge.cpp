@@ -60,6 +60,14 @@ const char *cPluginSuiteBridge::Description(void)
 
 bool cPluginSuiteBridge::Service(const char *Id, void *Data)
 {
+  if (Id != nullptr && std::strcmp(Id, "MP3-Event-v1") == 0) {
+    if (Data == nullptr) return true;
+    if (!IsSuiteBridgeMusicEvent(*static_cast<const MP3EventV1 *>(Data)))
+      return false;
+    // Provider owns the borrowed snapshot. Do not retain it or perform I/O.
+    musicEventPending_.store(true);
+    return true;
+  }
   if (Id == nullptr ||
       std::strcmp(Id, VDRWEB_SERVICE_HBBTV_PRESENTATION_CHANGED_V1) != 0 ||
       Data == nullptr)
@@ -401,6 +409,7 @@ void cPluginSuiteBridge::Stop(void)
         SuiteBridgePluginIdentity::Version);
 
     controlPlane_.Stop();
+    musicEventPending_.store(false);
     const auto controlMetrics = controlPlane_.SnapshotMetrics();
     isyslog(
         "suitebridge: control-plane event=stop admitted=%llu executed=%llu rejected=%llu overloaded=%llu deadline-expired=%llu critical-high-water=%llu interactive-high-water=%llu external-plugin-high-water=%llu background-provider-high-water=%llu",
@@ -451,6 +460,8 @@ void cPluginSuiteBridge::MainThreadHook(void)
   statusMonitor_.ObserveRecordingListState();
   if (statusMonitor_.TakeStatusHint() && !controlPlane_.TryPublishStatusChanged())
     statusMonitor_.RetainStatusHint();
+  if (musicEventPending_.exchange(false) && !controlPlane_.TryPublishMusicChanged())
+    musicEventPending_.store(true);
 }
 
 const char *cPluginSuiteBridge::MainMenuEntry(void)

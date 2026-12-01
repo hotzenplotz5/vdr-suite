@@ -191,6 +191,23 @@ bool SuiteBridgeLocalControlTransport::startStatusEvents(std::function<void()> h
         });
 }
 
+bool SuiteBridgeLocalControlTransport::startMusicEvents(std::function<void()> handler)
+{
+    if (!handler) return false;
+    return startEventStream(control::Operation::MusicSubscribe,
+        [handler = std::move(handler)](const std::string& payload) {
+            if (payload != control::MusicChangedHint) return false;
+            try { handler(); }
+            catch (...) { return false; } // Reconnect obtains a new initial hint.
+            return true;
+        });
+}
+
+void SuiteBridgeLocalControlTransport::stopMusicEvents()
+{
+    stopEventStream();
+}
+
 void SuiteBridgeLocalControlTransport::stopHbbtvPresentationEvents()
 {
     stopEventStream();

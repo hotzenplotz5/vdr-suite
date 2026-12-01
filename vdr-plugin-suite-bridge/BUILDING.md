@@ -130,3 +130,10 @@ are distinct; filename/stream URL never leaves the adapter. No provider
 link dependency, new socket, catalog I/O or public route is introduced.
 The existing control-plane plugin/Agent tests exercise the adapter and wire
 operation. Full runtime and SSE integration remain pending.
+
+MusicSubscribe (operation 27) adds a private, coalesced Music change hint to
+the existing control-plane event worker. The MP3-Event-v1 callback retains
+only an atomic pending flag; MainThreadHook hands it off without waiting.
+Initial/reconnect hints instruct consumers to read the authoritative snapshot.
+No polling, public SSE route or new listener is introduced. Existing status
+and HbbTV event domains remain isolated.

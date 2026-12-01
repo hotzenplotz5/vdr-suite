@@ -128,6 +128,16 @@ Response receivePresentationEvent(int fd)
 
 int main()
 {
+  MP3EventV1 nativeEvent{};
+  nativeEvent.size = sizeof(nativeEvent); nativeEvent.kind = 2;
+  nativeEvent.state.size = sizeof(nativeEvent.state); nativeEvent.state.sequence = 42;
+  assert(IsSuiteBridgeMusicEvent(nativeEvent));
+  nativeEvent.state.size--;
+  assert(!IsSuiteBridgeMusicEvent(nativeEvent));
+  nativeEvent.state.size++;
+  nativeEvent.state.sequence = 0;
+  assert(!IsSuiteBridgeMusicEvent(nativeEvent));
+
   // Exercise the same provider adapter as production via a service fixture.
   int providerCalls = 0;
   bool present = true, stateSupported = true, badSize = false;
@@ -499,7 +509,45 @@ int main()
   const int nextStatusFd = openPresentationSubscription(
       path, 17, longDeadline, reconnectedStatus, Operation::StatusSubscribe);
   assert(reconnectedStatus.payload == StatusChangedHint);
+  // Music is a separate invalidation domain; initial/reconnect always
+  // request a fresh snapshot and neither status nor HbbTV hints leak.
+  assert(requestPayloadLimit(Operation::MusicSubscribe) == 0);
+  Response musicInitial;
+  const auto musicDeadline = monotonicNowNanoseconds() + 2000000000ULL;
+  const int musicFd = openPresentationSubscription(
+      path, 19, musicDeadline, musicInitial, Operation::MusicSubscribe);
+  assert(musicInitial.payload == MusicChangedHint);
+  bool musicPublished = false;
+  const auto musicHintDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (!musicPublished && std::chrono::steady_clock::now() < musicHintDeadline) {
+    musicPublished = server.TryPublishMusicChanged();
+    if (!musicPublished) std::this_thread::yield();
+  }
+  assert(musicPublished);
+  assert(receivePresentationEvent(musicFd).payload == MusicChangedHint);
+  pollfd statusOnly{nextStatusFd, POLLIN, 0};
+  assert(poll(&statusOnly, 1, 50) == 0);
+  published = false;
+  const auto statusHintDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (!published && std::chrono::steady_clock::now() < statusHintDeadline) {
+    published = server.TryPublishStatusChanged();
+    if (!published) std::this_thread::yield();
+  }
+  assert(published);
+  assert(receivePresentationEvent(nextStatusFd).payload == StatusChangedHint);
+  pollfd musicOnly{musicFd, POLLIN, 0};
+  assert(poll(&musicOnly, 1, 50) == 0);
+  assert(server.PublishHbbtvPresentationChanged("session-b", 3));
+  assert(poll(&musicOnly, 1, 50) == 0);
   close(nextStatusFd);
+  close(musicFd);
+  Response reconnectedMusic;
+  const int musicReconnectFd = openPresentationSubscription(
+      path, 20, monotonicNowNanoseconds() + 1000000000ULL,
+      reconnectedMusic, Operation::MusicSubscribe);
+  assert(reconnectedMusic.payload == MusicChangedHint);
+  close(musicReconnectFd);
+  assert(server.SnapshotMetrics().executedByOperation[26] == 2);
 
   const auto music = transact(path, Operation::MusicSnapshot, 18,
       monotonicNowNanoseconds() + 1000000000ULL);

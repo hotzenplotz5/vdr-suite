@@ -54,6 +54,8 @@ public:
     void stopHbbtvPresentationEvents();
     bool startStatusEvents(std::function<void()> handler);
     void stopStatusEvents();
+    bool startMusicEvents(std::function<void()> handler);
+    void stopMusicEvents();
 
     SuiteBridgeCommandReply execute(
         SuiteBridgeLocalCommand command) override;

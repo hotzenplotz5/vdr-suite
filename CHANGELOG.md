@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-01 — Music native change hints (development)
+
+- Private MP3 event invalidation via the existing SuiteBridge event worker and Agent subscription; initial/reconnect snapshot hint and domain isolation. No public SSE or runtime activation. Verification pending.
+
 ## 2026-12-01 — Music native snapshot (development)
 
 - Private read-only SuiteBridge MP3 capability/playback snapshot and matching Agent transport operation; no public route, activation, stream or catalog mutation. Focused control-plane regressions added; verification pending.

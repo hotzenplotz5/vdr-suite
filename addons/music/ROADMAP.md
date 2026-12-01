@@ -29,7 +29,7 @@ acceptance remains separate.
 | Events | MP3-Event-v1: state/track/queue/seek/scan/library; 64-slot event queue | Copy on main-thread callback; resnapshot after sequence gap or reconnect; backend-scoped SSE |
 | Catalog | MP3-CatalogQuery-v1 / MP3-CatalogResult-v1: tracks, artists, albums, genres, playlists; 1–128 rows, offset, MORE/TRUNCATED | Native filtered albums added on MP3 master; capability bit 512, full group count and standalone regression; native CI revalidation pending (see below) |
 | Album identity/count | Group rows carry title, source, albumArtist, count; group ID is zero for albums; SQL groups by source/album/effective album artist | Never use truncated display strings as identity. Preserve full provider identity, handle truncation explicitly; no second index |
-| Cover | MP3-CatalogArtwork-v1 / MP3-CatalogArtworkResult-v1: async PNG <=512x512 by track ID | Album group returns artwork candidate relative path, not its track ID; resolve through provider, no Suite file access; confirm parity with native online/local cover behavior |
+| Cover | MP3-CatalogArtwork-v1 / MP3-CatalogArtworkResult-v1: async PNG <=512x512 by track ID | Native opt-in artwork candidate track ID added (capability 1024, request/result flag 64); use existing artwork service without path roundtrip. CI and online/local cover parity pending |
 | Play | MP3-CatalogPlay-v1 / MP3-CatalogPlayResult-v1: track, album, playlist; replace/enqueue | Accepted is admission, not decode success; confirm actual playback events |
 | Favorites/playlists | MP3-CatalogEdit-v1 / MP3-CatalogEditResult-v1: favorite, create, append by name, remove, rename, delete, move up/down | Use existing owner and result correlation; no second write store |
 | Scan | MP3-CatalogScan-v1 incremental/full/cancel; scan state and library revision in events | Expose existing scan lifecycle; no second scanner or invented percentage |
@@ -134,3 +134,20 @@ are reused. State is a last-change snapshot, not a live clock; capability bits
 are provider evidence, not actor grants. Added adapter and socket transport
 regressions. Source implementation only; exact-head CI and runtime integration
 pending. Catalog asynchronous dispatch, event/SSE wiring and API remain open.
+
+### MUSIC.1 — private Music change subscription (2026-12-01)
+
+Native `MP3-Event-v1` becomes a coalesced Music invalidation hint through the
+existing private control-plane event worker (`MusicSubscribe`, operation 27).
+The provider callback copies no paths or borrowed pointers, performs no I/O,
+and retains only a pending flag. Initial and reconnect hints trigger snapshot
+readback. Agent uses the existing event-stream transport; Music, status and
+HbbTV subscriptions are isolated. Tests cover invalid event layout, routing,
+reconnect and cross-domain isolation. Public backend-scoped SSE and API are
+still open, and no new periodic status polling is introduced.
+
+MP3 [`9e84f05`](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/9e84f05a35a3fad755007648c66959285196fd18)
+adds an opt-in track ID for the native representative album cover. Existing
+album query, identity tuple, title count, and artwork service are preserved;
+legacy album row IDs remain zero. [Exact-head MP3 CI](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46728314132)
+not yet fully verified at documentation time.

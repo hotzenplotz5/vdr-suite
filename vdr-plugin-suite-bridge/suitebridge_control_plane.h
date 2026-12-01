@@ -25,7 +25,7 @@ public:
       Operation, const std::string &)>;
   using Logger = std::function<void(const std::string &)>;
 
-  static constexpr std::size_t OperationCount = 26;
+  static constexpr std::size_t OperationCount = 27;
   static constexpr std::size_t ServiceClassCount = 4;
 
   struct Metrics final {
@@ -61,6 +61,7 @@ public:
       std::uint64_t frameRevision);
   // Main-thread handoff: no wait, serialization or socket I/O.
   bool TryPublishStatusChanged();
+  bool TryPublishMusicChanged();
   Metrics SnapshotMetrics() const;
   const std::string &SocketPath() const { return socketPath_; }
 
@@ -120,6 +121,7 @@ private:
   std::uint64_t latestPresentationFrameRevision_ = 0;
   bool presentationEventDirty_ = false;
   bool statusEventDirty_ = false;
+  bool musicEventDirty_ = false;
   mutable std::mutex queueMutex_;
   std::array<std::condition_variable, ServiceClassCount> queueChanged_;
   std::array<std::deque<Pending>, ServiceClassCount> queues_;

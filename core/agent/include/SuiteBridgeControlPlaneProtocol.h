@@ -13,6 +13,7 @@ constexpr std::uint32_t Magic = 0x56534350U;
 constexpr std::uint16_t ProtocolMajor = 1;
 constexpr std::uint16_t ProtocolMinor = 0;
 constexpr const char* StatusChangedHint = "status-changed-v1";
+constexpr const char* MusicChangedHint = "music-changed-v1";
 constexpr std::size_t RequestHeaderBytes = 32;
 constexpr std::size_t ResponseHeaderBytes = 32;
 // Preserve the 2048-byte limit for existing operations; only the new
@@ -53,6 +54,7 @@ enum class Operation : std::uint16_t
     HbbtvPresentationSubscribe = 24,
     StatusSubscribe = 25,
     MusicSnapshot = 26,
+    MusicSubscribe = 27,
 };
 
 enum class ServiceClass : std::uint16_t
@@ -126,6 +128,7 @@ inline const char* operationName(Operation operation)
         case Operation::HbbtvPresentationSubscribe: return "hbbtv-presentation-subscribe";
         case Operation::StatusSubscribe: return "status-subscribe";
         case Operation::MusicSnapshot: return "music-snapshot";
+        case Operation::MusicSubscribe: return "music-subscribe";
     }
     return "unknown";
 }
@@ -133,7 +136,7 @@ inline const char* operationName(Operation operation)
 inline bool knownOperation(Operation operation)
 {
     const auto value = static_cast<std::uint16_t>(operation);
-    return value >= 1 && value <= 26;
+    return value >= 1 && value <= 27;
 }
 
 inline ServiceClass serviceClass(Operation operation)
@@ -155,6 +158,7 @@ inline ServiceClass serviceClass(Operation operation)
         case Operation::TeletextCapability:
         case Operation::TeletextPage:
         case Operation::MusicSnapshot:
+        case Operation::MusicSubscribe:
             return ServiceClass::ExternalPluginInteractive;
         case Operation::EpgMetadata:
         case Operation::EpgArtwork:
@@ -170,7 +174,8 @@ inline std::size_t requestPayloadLimit(Operation operation)
 {
     if (operation == Operation::HbbtvPresentationSubscribe ||
         operation == Operation::StatusSubscribe ||
-        operation == Operation::MusicSnapshot)
+        operation == Operation::MusicSnapshot ||
+        operation == Operation::MusicSubscribe)
         return 0;
     return operation == Operation::SearchTimerCasExecute
         ? MaximumRequestPayloadBytes
