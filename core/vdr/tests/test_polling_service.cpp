@@ -589,6 +589,69 @@ static void test_failed_poll_preserves_snapshot_logs_warning_and_recovers()
     assert(pollingService.lastUpdatePlan().shouldRefreshChannels() == true);
 }
 
+static void test_unavailable_change_state_does_not_repeat_or_reset_counters()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots);
+
+    adapter.changeState.channelsVersion = 10;
+    adapter.changeState.timersVersion = 20;
+    polling.poll();
+    adapter.changeState.channelsVersion = 11;
+    polling.poll();
+    assert(polling.changeEvents().size() == 1);
+    const int generation = snapshots.generation();
+    const int domainReads = adapter.totalDomainReadCount();
+
+    // A non-200 response from the actual RESTfulAPI adapter has the old
+    // empty counter shape but carries its separate transport result.
+    adapter.changeState = VdrChangeState{};
+    adapter.changeState.readAvailable = false;
+    polling.poll();
+    assert(polling.changeEvents().empty());
+    assert(!polling.lastUpdatePlan().hasRefreshWork());
+    assert(snapshots.generation() == generation);
+    assert(adapter.totalDomainReadCount() == domainReads);
+
+    adapter.changeState.readAvailable = true;
+    adapter.changeState.channelsVersion = 11;
+    adapter.changeState.timersVersion = 20;
+    polling.poll();
+    assert(polling.changeEvents().empty());
+    assert(adapter.totalDomainReadCount() == domainReads);
+
+    adapter.changeState.channelsVersion = 12;
+    polling.poll();
+    assert(polling.changeEvents().size() == 1);
+    const int recoveredReads = adapter.totalDomainReadCount();
+    adapter.failChangeStateRead = true;
+    polling.poll();
+    assert(polling.changeEvents().empty());
+    assert(!polling.lastUpdatePlan().hasRefreshWork());
+    assert(adapter.totalDomainReadCount() == recoveredReads);
+
+    // Older/MLD providers lacking /change-state.json still get the
+    // original lightweight startup snapshot and do not need a new gate.
+    CountingVdrAdapter legacyAdapter;
+    legacyAdapter.changeState.readAvailable = false;
+    VdrService legacyService(legacyAdapter);
+    VdrSnapshotBuilder legacyBuilder(legacyService);
+    SnapshotCache legacyCache;
+    SnapshotCacheService legacySnapshots(legacyCache);
+    PollingService legacy(legacyBuilder, legacyService, legacySnapshots);
+    legacy.poll();
+    assert(legacyCache.hasSnapshot());
+    const int legacyReads = legacyAdapter.totalDomainReadCount();
+    legacy.poll();
+    assert(legacy.changeEvents().empty());
+    assert(legacyAdapter.totalDomainReadCount() == legacyReads);
+    std::cout << "POLL_UNAVAILABLE_CHANGE_STATE_NO_FALSE_REFRESH=PASS" << std::endl;
+}
+
 static void test_polling_change_events_can_feed_snapshot_change_feed()
 {
     CountingVdrAdapter adapter;
@@ -695,6 +758,7 @@ int main()
     test_change_events_are_cleared_before_next_poll();
     test_polling_service_updates_backend_startup_snapshot_without_recordings();
     test_failed_poll_preserves_snapshot_logs_warning_and_recovers();
+    test_unavailable_change_state_does_not_repeat_or_reset_counters();
     test_polling_change_events_can_feed_snapshot_change_feed();
     test_unchanged_poll_does_not_add_snapshot_change_feed_entry();
     test_multiple_polling_change_events_feed_multiple_domains();

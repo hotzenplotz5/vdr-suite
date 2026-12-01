@@ -93,11 +93,26 @@ void PollingService::poll()
 {
     const auto pollStarted = std::chrono::steady_clock::now();
 
+    // Change events are the output of THIS cycle, not a retained queue.
+    // A failed native read must not replay the previous poll's SSE hints.
+    changeEvents_.clear();
+    lastUpdatePlan_ = SnapshotUpdatePlan();
+
     try {
         const VdrChangeState currentChangeState = vdrService_.getChangeState();
 
-        changeEvents_.clear();
-        lastUpdatePlan_ = SnapshotUpdatePlan();
+        if (hasChangeState_ && !currentChangeState.readAvailable) {
+            // HTTP errors return the historical empty state from the adapter,
+            // not a real observation of counters reset to zero. Preserve the
+            // last baseline and let the existing cadence recover. Initial
+            // startup remains unchanged for providers without this endpoint.
+            RuntimeMeasurement measurement;
+            measurement.component = "PollingService";
+            measurement.operation = "Unavailable change state";
+            measurement.durationMs = elapsedMilliseconds(pollStarted);
+            recordMeasurement(measurement);
+            return;
+        }
 
         if (!hasChangeState_) {
             const auto initialPollStarted = std::chrono::steady_clock::now();
@@ -249,6 +264,10 @@ void PollingService::poll()
         recordMeasurement(pollMeasurement);
     }
     catch (const std::exception& error) {
+        // No completed observation was committed. Keep the prior baseline
+        // for retry, and do not publish stale or incomplete cycle hints.
+        changeEvents_.clear();
+        lastUpdatePlan_ = SnapshotUpdatePlan();
         log(
             RuntimeLogLevel::Warning,
             "Poll cycle failed for backend " + backendId_ +

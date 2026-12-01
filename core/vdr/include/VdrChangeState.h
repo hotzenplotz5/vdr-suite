@@ -17,6 +17,10 @@ public:
     long long timersVersion;
     long long searchTimersVersion;
     long long eventsVersion;
+    // Transport observation only, not a native counter or capability.
+    // Keep the historical empty-state value for adapters without the
+    // change-state endpoint while distinguishing a failed HTTP read.
+    bool readAvailable = true;
 };
 
 #endif

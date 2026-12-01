@@ -284,6 +284,7 @@ VdrChangeState RestfulApiVdrAdapter::getChangeState() const
     VdrChangeState state;
 
     if (response.statusCode != 200) {
+        state.readAvailable = false;
         return state;
     }
 
