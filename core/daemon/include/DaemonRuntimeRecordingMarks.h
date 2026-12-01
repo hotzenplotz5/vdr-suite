@@ -22,6 +22,7 @@ bool configureDaemonRecordingMarksRuntime(
     BackendAgentCommandRepository& backendAgentCommandRepository,
     std::function<void()> onChanged);
 
+void requestDaemonRecordingMarksReconciliation(const std::string& backendId);
 void notifyDaemonRecordingMarksChanged(const std::string& backendId);
 std::set<std::string> takeDaemonRecordingMarksChanges();
 void resetDaemonRecordingMarksRuntime();

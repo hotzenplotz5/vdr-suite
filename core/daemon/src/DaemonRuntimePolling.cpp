@@ -27,11 +27,21 @@ void DaemonRuntime::collectSuiteBridgeRecordingChanges(
     std::vector<VdrChangeEvent>& readyChanges)
 {
     if (!observation.hasBaseline) {
+        backendRuntimeContext.recordingEditingSnapshotCurrent = false;
         backendRuntimeContext.recordingHandlerSnapshotCurrent = false;
         return;
     }
     const bool snapshotCurrent =
         observation.state == vdrsuite::agent::SuiteBridgeObservationState::SnapshotCurrent;
+
+    const bool editingCurrent = snapshotCurrent && !observation.baseline.counterOverflow;
+    if (editingCurrent && (!backendRuntimeContext.recordingEditingSnapshotCurrent ||
+        backendRuntimeContext.recordingEditingEpoch != observation.baseline.counterEpoch)) {
+        requestDaemonRecordingCutReconciliation(backendRuntimeContext.backendId);
+        requestDaemonRecordingMarksReconciliation(backendRuntimeContext.backendId);
+    }
+    backendRuntimeContext.recordingEditingSnapshotCurrent = editingCurrent;
+    backendRuntimeContext.recordingEditingEpoch = observation.baseline.counterEpoch;
 
     if (backendRuntimeContext.recordingListChangeTracker.observe(
             observation.baseline.counterEpoch,
@@ -41,8 +51,8 @@ void DaemonRuntime::collectSuiteBridgeRecordingChanges(
         // SuiteBridge is an additional native dirty hint only.
         // Cache completion remains the sole publication authority.
         recordingCacheRefreshQueue_.request(backendRuntimeContext.backendId);
-        if (backendRuntimeContext.embeddedCutRuntime)
-            requestDaemonRecordingCutReconciliation(backendRuntimeContext.backendId);
+        requestDaemonRecordingCutReconciliation(backendRuntimeContext.backendId);
+        requestDaemonRecordingMarksReconciliation(backendRuntimeContext.backendId);
     }
 
     if (backendRuntimeContext.recordingMarksChangeTracker.observe(
@@ -51,6 +61,7 @@ void DaemonRuntime::collectSuiteBridgeRecordingChanges(
             snapshotCurrent,
             observation.baseline.counterOverflow)) {
         readyChanges.emplace_back(VdrChangeType::RecordingMarksChanged);
+        requestDaemonRecordingMarksReconciliation(backendRuntimeContext.backendId);
     }
 
     const bool handlerCurrent = snapshotCurrent &&
@@ -66,8 +77,7 @@ void DaemonRuntime::collectSuiteBridgeRecordingChanges(
             (changed || !backendRuntimeContext.recordingHandlerSnapshotCurrent ||
              backendRuntimeContext.recordingHandlerEpoch != observation.baseline.counterEpoch)) {
             readyChanges.emplace_back(VdrChangeType::RecordingCutChanged);
-            if (backendRuntimeContext.embeddedCutRuntime)
-                requestDaemonRecordingCutReconciliation(backendRuntimeContext.backendId);
+            requestDaemonRecordingCutReconciliation(backendRuntimeContext.backendId);
         }
         backendRuntimeContext.recordingHandlerEpoch = observation.baseline.counterEpoch;
     }

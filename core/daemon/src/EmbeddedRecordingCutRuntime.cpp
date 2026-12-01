@@ -131,6 +131,7 @@ EmbeddedRecordingCutReconciliationResult EmbeddedRecordingCutRuntime::reconcileA
             record.state = "failed";
         else
         {
+            result.pending = true;
             // The one-shot start grace also covers a canceled/failed queue
             // entry whose last native event arrived before the grace elapsed.
             const auto deadline = payload.controlPlaneClaimedAt +

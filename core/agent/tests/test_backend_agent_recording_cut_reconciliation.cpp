@@ -283,6 +283,11 @@ int main()
 
     auto candidates = commands.recordingCutReconciliationCandidates();
     assert(candidates.size() == 1);
+    bool querySucceeded = false;
+    assert(commands.recordingCutReconciliationCandidates("other", &querySucceeded).empty());
+    assert(querySucceeded);
+    assert(commands.recordingCutReconciliationCandidates("default", &querySucceeded).size() == 1);
+    assert(querySucceeded);
     assert(candidates.front().assignment.commandId == accepted.commandId);
     assert(candidates.front().assignment.requestFingerprint ==
         accepted.requestFingerprint);

@@ -150,8 +150,10 @@ bool BackendAgentCommandRepository::ensureRecordingCutReconciliationSchema()
 }
 
 std::vector<BackendAgentRecordingCutReconciliationCandidate>
-BackendAgentCommandRepository::recordingCutReconciliationCandidates() const
+BackendAgentCommandRepository::recordingCutReconciliationCandidates(
+    const std::string& backendId, bool* querySucceeded) const
 {
+    if (querySucceeded) *querySucceeded = false;
     using namespace vdrsuite::agent;
     std::vector<BackendAgentRecordingCutReconciliationCandidate> candidates;
     sqlite3_stmt* statement = nullptr;
@@ -164,15 +166,18 @@ BackendAgentCommandRepository::recordingCutReconciliationCandidates() const
         "AND x.verification_state='outcome_unknown' "
         "AND x.result_category='outcome_unknown' "
         "AND x.retry_classification='reconcile_only' "
+        + (backendId.empty() ? std::string() : "AND c.backend_id=? ") +
         "ORDER BY c.assigned_at,c.command_id LIMIT 64;";
     if (sqlite3_prepare_v2(
-            database_.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)
+            database_.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK ||
+        (!backendId.empty() && !bindText(statement, 1, backendId)))
     {
         if (statement != nullptr) sqlite3_finalize(statement);
         return candidates;
     }
 
-    while (sqlite3_step(statement) == SQLITE_ROW)
+    int step;
+    while ((step = sqlite3_step(statement)) == SQLITE_ROW)
     {
         BackendAgentRecordingCutReconciliationCandidate candidate;
         candidate.assignment = readAssignment(statement);
@@ -204,6 +209,8 @@ BackendAgentCommandRepository::recordingCutReconciliationCandidates() const
         candidates.push_back(std::move(candidate));
     }
     sqlite3_finalize(statement);
+    if (step != SQLITE_DONE) return {};
+    if (querySucceeded) *querySucceeded = true;
     return candidates;
 }
 

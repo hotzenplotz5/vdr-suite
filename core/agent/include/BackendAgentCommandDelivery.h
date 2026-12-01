@@ -95,7 +95,8 @@ public:
     std::optional<vdrsuite::agent::BackendAgentLocalProviderSelection>
     localProviderSelectionForCommand(const std::string& commandId) const;
     std::vector<BackendAgentRecordingMarksModifyReconciliationCandidate>
-    recordingMarksModifyReconciliationCandidates() const;
+    recordingMarksModifyReconciliationCandidates(
+        const std::string& backendId = {}, bool* querySucceeded = nullptr) const;
     BackendAgentRecordingMarksModifyVerification
     recordingMarksModifyVerificationForOperation(
         const std::string& backendId,
@@ -115,7 +116,8 @@ public:
         BackendAgentRecordingMarksModifyVerification& verification,
         std::string& reasonCode);
     std::vector<BackendAgentRecordingCutReconciliationCandidate>
-    recordingCutReconciliationCandidates() const;
+    recordingCutReconciliationCandidates(
+        const std::string& backendId = {}, bool* querySucceeded = nullptr) const;
     BackendAgentRecordingCutVerification recordingCutVerificationForOperation(
         const std::string& backendId,
         const std::string& operationId) const;

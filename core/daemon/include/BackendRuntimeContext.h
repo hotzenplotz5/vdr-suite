@@ -121,6 +121,8 @@ struct BackendRuntimeContext
     SuiteBridgeCounterChangeTracker recordingMarksChangeTracker;
     SuiteBridgeCounterChangeTracker recordingListChangeTracker;
     SuiteBridgeCounterChangeTracker recordingHandlerChangeTracker;
+    bool recordingEditingSnapshotCurrent = false;
+    std::string recordingEditingEpoch;
     bool recordingHandlerSnapshotCurrent = false;
     std::string recordingHandlerEpoch;
 

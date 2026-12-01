@@ -263,3 +263,22 @@ lifecycle handoff; the legacy worker cadence is not shortened. Exact status
 readback classifies the existing verified/not-started rejection tuple instead of
 mistaking it for an unknown result. The historical Agent workers and any remaining
 native read-only replay-ledger recovery are separate acceptance boundaries.
+
+
+### Event-owned Core reconciliation
+
+The existing cut and marks workers now wait on backend-scoped native hints,
+initial/current observation recovery, and durable Agent results. Startup scans
+are scoped to each configured backend. There is no unconditional one-second
+journal scan in either worker. The existing worker-owned deadline queue retains
+only outstanding recovery work: the embedded cut start grace and five-second
+readback recovery on transport/repository failures or an older/unavailable
+native hint provider with unresolved work. A healthy current native handler
+can therefore run for hours without periodic cut readback. A changed native
+Recording list also wakes marks recovery when a formerly missing Recording
+returns. SQL candidate selection distinguishes query failure from an empty
+result and filters by backend before the existing limit. Native mutation
+execution is not a reconciliation path. Unknown native ledger outcomes remain
+unresolved until exact evidence is available. Tests cover scoped selection,
+coalesced requests, deadline consumption and idle scheduling; CI and field
+acceptance remain pending for this change.

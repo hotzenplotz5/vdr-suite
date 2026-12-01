@@ -12,6 +12,7 @@
 struct EmbeddedRecordingCutReconciliationResult
 {
     bool changed = false;
+    bool pending = false;
     // Zero means no scheduled readback; await a native hint.
     std::int64_t nextCheckAt = 0;
 };

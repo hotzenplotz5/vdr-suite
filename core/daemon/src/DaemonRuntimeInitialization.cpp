@@ -734,6 +734,7 @@ bool DaemonRuntime::initialize()
                 requestDaemonRecordingCutReconciliation(assignment.backendId);
             } else if (assignment.commandType == vdrsuite::agent::kBackendAgentRecordingMarksModifyCommandType) {
                 notifyDaemonRecordingMarksChanged(assignment.backendId);
+                requestDaemonRecordingMarksReconciliation(assignment.backendId);
             }
         });
 

@@ -1,4 +1,5 @@
 #include "DaemonRuntimeRecordingCut.h"
+#include "RecordingEditingReconciliationSchedule.h"
 
 #include "BackendAccessPolicy.h"
 #include "BackendAgentCommandDelivery.h"
@@ -13,7 +14,6 @@
 
 #include <chrono>
 #include <condition_variable>
-#include <map>
 #include <mutex>
 #include <utility>
 #include <string>
@@ -95,19 +95,29 @@ SuiteBridgeRecordingCutStateResolver* recordingCutStateResolverForBackend(
     return nullptr;
 }
 
-std::set<std::string> reconcileRecordingCutsOnce(
+void reconcileRecordingCutsOnce(
     const std::vector<std::unique_ptr<BackendRuntimeContext>>& runtimeContexts,
-    BackendAgentCommandRepository& commands)
+    BackendAgentCommandRepository& commands,
+    const BackendRuntimeContext& context,
+    RecordingEditingReconciliationSchedule& schedule)
 {
-    std::set<std::string> changed;
-    const auto candidates = commands.recordingCutReconciliationCandidates();
+    const auto& backendId = context.backendId;
+    bool querySucceeded = false;
+    const auto candidates = commands.recordingCutReconciliationCandidates(backendId, &querySucceeded);
+    if (!querySucceeded) { schedule.schedule(backendId, nowSeconds() + 5); return; }
+    if (candidates.empty()) return;
+    const auto* bridge = context.suiteBridgeAgentRuntime.get();
+    const auto observation = bridge ? bridge->health().observation : vdrsuite::agent::SuiteBridgeObservationSnapshot{};
+    const bool nativeHintsAvailable = observation.hasBaseline &&
+        observation.state == vdrsuite::agent::SuiteBridgeObservationState::SnapshotCurrent &&
+        !observation.baseline.counterOverflow && observation.baseline.recordingHandler.has_value();
     for (const auto& candidate : candidates)
     {
         SuiteBridgeRecordingCutStateResolver* const resolver =
             recordingCutStateResolverForBackend(
                 runtimeContexts,
                 candidate.assignment.backendId);
-        if (resolver == nullptr) continue;
+        if (resolver == nullptr) { schedule.schedule(backendId, nowSeconds() + 5); continue; }
 
         const VdrRecordingNativeCutState state =
             resolver->resolve(candidate.recordingKey);
@@ -116,6 +126,9 @@ std::set<std::string> reconcileRecordingCutsOnce(
                 candidate.editedRecordingKey,
                 state))
         {
+            if (!nativeHintsAvailable || state.availability == VdrRecordingNativeCutStateAvailability::TransportError ||
+                state.availability == VdrRecordingNativeCutStateAvailability::InvalidPayload)
+                schedule.schedule(backendId, nowSeconds() + 5);
             continue;
         }
 
@@ -130,9 +143,11 @@ std::set<std::string> reconcileRecordingCutsOnce(
             nowSeconds(),
             verification,
             reasonCode))
-            changed.insert(candidate.assignment.backendId);
+            notifyDaemonRecordingCutChanged(backendId);
+        else if (!nativeHintsAvailable || reasonCode == "recording_cut_readback_repository_error" ||
+                 reasonCode.find("provider") != std::string::npos)
+            schedule.schedule(backendId, nowSeconds() + 5);
     }
-    return changed;
 }
 
 void stopRecordingCutReconciliation()
@@ -166,65 +181,43 @@ void startRecordingCutReconciliation(
         recordingCutReconciliationCommands = &commands;
         recordingCutChangedWakeup = std::move(onChanged);
         for (const auto& context : runtimeContexts)
-            if (context && context->embeddedCutRuntime)
+            if (context)
                 recordingCutReconciliationRequests.insert(context->backendId);
     }
 
     recordingCutReconciliationThread = std::thread([]() {
-        std::map<std::string, std::int64_t> deadlines;
-        auto nextLegacyCheck = std::chrono::steady_clock::now();
+        RecordingEditingReconciliationSchedule schedule;
         std::unique_lock<std::mutex> lock(recordingCutReconciliationMutex);
         while (!recordingCutReconciliationStopRequested)
         {
-            const auto* runtimeContexts =
-                recordingCutReconciliationRuntimeContexts;
-            BackendAgentCommandRepository* const commands =
-                recordingCutReconciliationCommands;
-            auto requested = std::move(recordingCutReconciliationRequests);
-            recordingCutReconciliationRequests.clear();
-            const auto now = nowSeconds();
-            for (const auto& deadline : deadlines)
-                if (deadline.second <= now) requested.insert(deadline.first);
-            for (const auto& backendId : requested) deadlines.erase(backendId);
-            const auto wakeup = recordingCutChangedWakeup;
-            const bool legacyDue =
-                std::chrono::steady_clock::now() >= nextLegacyCheck;
-
+            const auto* runtimeContexts = recordingCutReconciliationRuntimeContexts;
+            auto* commands = recordingCutReconciliationCommands;
+            const auto requested = schedule.take(recordingCutReconciliationRequests, nowSeconds());
             lock.unlock();
-            std::set<std::string> changed;
-            if (legacyDue)
-            {
-                if (runtimeContexts && commands)
-                    changed = reconcileRecordingCutsOnce(*runtimeContexts, *commands);
-                // Do not accelerate the existing legacy cadence on native hints.
-                nextLegacyCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-            }
-            if (runtimeContexts && !requested.empty())
+            if (runtimeContexts && commands && !requested.empty())
             {
                 for (const auto& context : *runtimeContexts)
                 {
-                    if (!context || !context->embeddedCutRuntime ||
-                        requested.count(context->backendId) == 0) continue;
-                    const auto result = context->embeddedCutRuntime->reconcileAccepted(nowSeconds());
-                    if (result.changed) changed.insert(context->backendId);
-                    if (result.nextCheckAt > 0) deadlines[context->backendId] = result.nextCheckAt;
+                    if (!context || requested.count(context->backendId) == 0) continue;
+                    reconcileRecordingCutsOnce(*runtimeContexts, *commands, *context, schedule);
+                    if (context->embeddedCutRuntime)
+                    {
+                        const auto result = context->embeddedCutRuntime->reconcileAccepted(nowSeconds());
+                        if (result.changed) notifyDaemonRecordingCutChanged(context->backendId);
+                        schedule.schedule(context->backendId, result.nextCheckAt);
+                        const auto* bridge = context->suiteBridgeAgentRuntime.get();
+                        const auto observation = bridge ? bridge->health().observation : vdrsuite::agent::SuiteBridgeObservationSnapshot{};
+                        if (result.pending && (!observation.hasBaseline ||
+                            observation.state != vdrsuite::agent::SuiteBridgeObservationState::SnapshotCurrent ||
+                            observation.baseline.counterOverflow || !observation.baseline.recordingHandler))
+                            schedule.schedule(context->backendId, nowSeconds() + 5);
+                    }
                 }
             }
             lock.lock();
-            const bool notify = !changed.empty() && recordingCutChangedBackends.empty();
-            recordingCutChangedBackends.insert(changed.begin(), changed.end());
-            if (notify && wakeup)
-            {
-                lock.unlock();
-                wakeup();
-                lock.lock();
-            }
-
-            recordingCutReconciliationCv.wait_until(
-                lock, nextLegacyCheck, []() {
-                    return recordingCutReconciliationStopRequested ||
-                        !recordingCutReconciliationRequests.empty();
-                });
+            schedule.wait(recordingCutReconciliationCv, lock, [] {
+                return recordingCutReconciliationStopRequested || !recordingCutReconciliationRequests.empty();
+            });
         }
     });
 }
