@@ -121,12 +121,17 @@ EpgArtworkRepository::EpgArtworkRepository(Database& database)
 bool EpgArtworkRepository::ensureSchema()
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    // An explicit schema request still verifies/recreates the schema.
+    schemaReady_ = false;
     return ensureSchemaLocked();
 }
 
 bool EpgArtworkRepository::ensureSchemaLocked() const
 {
-    return database_.execute(
+    if (schemaReady_ && database_.isOpen()) return true;
+
+    const bool alreadyInTransaction = database_.transactionActive();
+    const bool ready = database_.execute(
         "CREATE TABLE IF NOT EXISTS epg_event_artwork ("
         "backend_id TEXT NOT NULL,"
         "channel_id TEXT NOT NULL,"
@@ -178,6 +183,9 @@ bool EpgArtworkRepository::ensureSchemaLocked() const
         "CREATE INDEX IF NOT EXISTS idx_epg_scraper_metadata_people_event "
         "ON epg_scraper_metadata_people(backend_id,channel_id,event_id);"
     );
+    // Never cache schema creation that could still be rolled back.
+    schemaReady_ = ready && !alreadyInTransaction && !database_.transactionActive();
+    return ready;
 }
 
 bool EpgArtworkRepository::upsert(const EpgArtworkReference& artwork)

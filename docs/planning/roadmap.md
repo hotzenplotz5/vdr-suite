@@ -209,6 +209,8 @@ Implementation order and acceptance: [PWA plan](../development/pwa-local-first-f
 
 **PERF-FINAL.1 — shared diagnostics prerequisite:** serialize concurrent sample append/eviction and snapshot reads on the existing RuntimeDiagnosticsService; aggregate outside the lock from a bounded value snapshot. Extend the existing native regression with concurrent writers and readers. No provider or lifecycle ownership change; full CI and real E2E remain open.
 
+**PERF-FINAL.2 — EPG artwork schema fast path:** reuse successful schema initialization within the existing artwork repository lifetime instead of reexecuting eight DDL statements on every ordinary read. Explicit schema preparation and retry after failed/rolled-back initialization remain. Native statement-trace fixture added; hosted CI and runtime latency pending.
+
 **PERF-FINAL.2 — unchanged persistent channel snapshot:** compare all existing channel fields inside the authoritative file-lease transaction before replacement; identical snapshots avoid all row writes, changed sets retain the existing replacement and duplicate rollback semantics. Native fixture proves unchanged reorder, changed fields, empty set and backend isolation. No new cache, schema or polling. CI and real timing remain separate.
 
 **PERF-FINAL.2 — EPG write phase diagnostics:** attribute successful EPG upsert and authoritative-window file-lease acquisition and transaction duration to fixed opt-in Core trace labels. Existing slow logs, transaction behavior and default output unchanged; trace-on/off modes extend the existing native test target without another build. Actual lock/latency measurements still require runtime traces. See [acceptance](../development/browser-performance-hardening-acceptance.md).

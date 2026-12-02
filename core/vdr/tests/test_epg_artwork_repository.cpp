@@ -3,6 +3,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <iostream>
 #include <sqlite3.h>
 
 namespace
@@ -76,6 +77,51 @@ void testMetadataPeopleAreNormalizedReplacedAndEventGuarded()
         "WHERE backend_id='default' AND channel_id='channel-1' AND event_id='event-1';") == 1);
     assert(!repository.replaceMetadataPeople(
         "default", "channel-1", "retired-event", {actor}));
+}
+
+void testSchemaFastPathAndRollbackRecovery()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    EpgArtworkRepository repository(database);
+
+    // Successful DDL inside a transaction is not durable yet.
+    assert(database.execute("BEGIN;"));
+    assert(repository.ensureSchema());
+    assert(database.tableExists("epg_event_artwork"));
+    assert(database.execute("ROLLBACK;"));
+    assert(!database.tableExists("epg_event_artwork"));
+    assert(!repository.find("home", "channel", "event").valid());
+    assert(database.tableExists("epg_event_artwork"));
+
+    const auto artwork = makeArtwork("home", "channel", "event", "/test.jpg");
+    assert(repository.upsert(artwork));
+    assert(repository.upsertMetadataJson("home", "channel", "event", "{}", 1));
+    assert(repository.upsertMetadataImage(
+        "home", "channel", "event", "preferred", 0, artwork));
+
+    int schemaStatements = 0;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+        [](unsigned, void* context, void* statement, void*) -> int {
+            const char* sql = sqlite3_sql(static_cast<sqlite3_stmt*>(statement));
+            if (sql && std::string(sql).rfind("CREATE ", 0) == 0)
+                ++*static_cast<int*>(context);
+            return 0;
+        }, &schemaStatements) == SQLITE_OK);
+    for (int i = 0; i < 10; ++i)
+    {
+        assert(repository.find("home", "channel", "event").valid());
+        assert(repository.findMany("home", {{"channel", "event"}}).size() == 1);
+        assert(repository.findMetadataJson("home", "channel", "event") == "{}");
+        assert(repository.findMetadataImage(
+            "home", "channel", "event", "preferred", 0).valid());
+    }
+    assert(schemaStatements == 0);
+    // Explicit schema preparation is not silently suppressed.
+    assert(repository.ensureSchema());
+    assert(schemaStatements == 8);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+    std::cout << "EPG_ARTWORK_SCHEMA_FAST_PATH=PASS\n";
 }
 
 void testArtworkIsPersistedAndBackendScoped()
@@ -284,6 +330,7 @@ void testArtworkRejectsRetiredEventWhenEventCacheExists()
 
 int main()
 {
+    testSchemaFastPathAndRollbackRecovery();
     testArtworkIsPersistedAndBackendScoped();
     testArtworkBatchLookupIsBoundedAndBackendScoped();
     testArtworkUpsertAndRemoval();
