@@ -12,6 +12,7 @@
 #include <iostream>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 namespace
 {
@@ -543,11 +544,15 @@ void DaemonRuntime::refreshEpgCacheForAllBackends(const std::string& reason)
             << channelCount
             << std::endl;
 
+        // The network acquisition has no cache side effects. Keep the existing
+        // shared lease for persistence and Genre, not the native provider wait.
+        auto acquired = DaemonCacheRefreshExecutionGate::runOutsideLease(refreshLease, [&] {
+            return backendRuntimeContext->epgCacheService->acquireBackendWindow(query);
+        });
+        if (epgCacheWarmupStopRequested_.load()) return;
         const EpgCacheRefreshResult result =
-            backendRuntimeContext->epgCacheService->refreshBackendWindow(
-                backendRuntimeContext->backendId,
-                query,
-                true);
+            backendRuntimeContext->epgCacheService->completeBackendWindow(
+                backendRuntimeContext->backendId, query, std::move(acquired), true);
 
         bool genreIndexed = false;
         if (result.stored && !epgCacheWarmupStopRequested_.load()) {

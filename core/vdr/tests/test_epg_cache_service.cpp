@@ -556,8 +556,42 @@ static void test_owned_preview_still_enqueues_artwork()
     std::cout << "EPG_OWNED_PREVIEW_ARTWORK=PASS\n";
 }
 
+static void test_owned_epg_acquisition_has_no_cache_side_effects()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    EpgEventRepository repository(database);
+    assert(repository.ensureSchema());
+    MockEventAdapter adapter;
+    VdrService vdr(adapter);
+    EpgCacheService service(repository, vdr);
+    VdrEventQuery query;
+    query.channelId = "channel-1";
+    query.from = 100;
+    query.timespan = 7200;
+    query.channelEventLimit = 5;
+
+    auto acquired = service.acquireBackendWindow(query);
+    assert(adapter.boundedEventCalls == 1);
+    assert(service.countForBackend("home") == 0);
+    assert(!service.getStatusForBackend("home").lastRefreshKnown);
+    const auto expectedCount = acquired.events.size();
+    const auto result = service.completeBackendWindow("home", query, std::move(acquired));
+    assert(result.accepted && result.fetched && result.stored);
+    assert(result.eventCount == expectedCount);
+    assert(service.getStatusForBackend("home").lastRefreshStored);
+    assert(adapter.boundedEventCalls == 1);
+
+    VdrEventQuery invalid;
+    auto rejected = service.acquireBackendWindow(invalid);
+    assert(adapter.boundedEventCalls == 1);
+    assert(!service.completeBackendWindow("home", invalid, std::move(rejected)).accepted);
+    std::cout << "EPG_ACQUISITION_NO_CACHE_SIDE_EFFECTS=PASS\n";
+}
+
 int main()
 {
+    test_owned_epg_acquisition_has_no_cache_side_effects();
     test_mixed_authoritative_channel_coverage();
     test_owned_preview_still_enqueues_artwork();
     test_warmup_reuses_authoritative_events_for_searchtimer_preview();
