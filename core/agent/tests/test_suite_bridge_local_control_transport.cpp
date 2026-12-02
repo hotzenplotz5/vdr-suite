@@ -658,6 +658,56 @@ int main()
                playback.body.find("filename")==std::string::npos);
         assert(addon::readMusicApi(request,true,[&] {return missingSnapshot;}).statusCode==503);
         assert(addon::readMusicApi(request,true,[&] {return bad;}).statusCode==503);
+        namespace native=vdrsuite::agent::music;
+        const std::string base="/api/v1/addons/music/";
+        assert(addon::parseReadRequest(base+"tracks?backendId=backend-music&search=B%C3%B6rse+live&favorites=1&limit=2&offset=8",request));
+        assert(request.query.search=="Börse live" && request.query.flags==2 &&
+               request.query.limit==2 && request.query.offset==8);
+        assert(!addon::parseReadRequest(base+"albums?backendId=backend-music&source=%2Fprivate",request));
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&album=Ambiguous",request));
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&search=%00",request));
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&limit=13",request));
+        assert(!addon::parseReadRequest(base+"artists?backendId=backend-music&search=x",request));
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&offset=2147483648",request));
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&playlistId=9223372036854775808",request));
+        assert(addon::parseReadRequest(base+"tracks?backendId=backend-music&playlistId=9223372036854775807",request));
+        assert(request.query.playlistId==INT64_MAX);
+        assert(addon::parseReadRequest(base+"albums?backendId=backend-music&artist=B%C3%B6rse&limit=2",request));
+        auto q=request.query; q.flags=native::ArtworkId;
+        native::Page page; page.kind=native::Albums; page.status=0; page.flags=16|64;
+        native::Row album; album.id=17; album.title="Cover \"Album\"";
+        album.source="/private/native/source"; album.albumArtist="Börse";
+        album.count=12; album.flags=64;
+        page.rows.push_back(album);
+        std::string wire,response;
+        assert(native::encodeQuery(q,wire)&&native::encodePage(page,response));
+        std::thread catalogProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        auto catalog=[&](const native::Query& query,native::Page& result) {
+            return runtime.catalog(query,result);
+        };
+        assert(addon::readMusicApi(request,false,get,catalog).statusCode==404);
+        auto albums=addon::readMusicApi(request,true,get,catalog);
+        assert(albums.statusCode==200 &&
+               albums.body.find("\"trackCount\":12")!=std::string::npos &&
+               albums.body.find("\"artworkTrackId\":\"17\"")!=std::string::npos &&
+               albums.body.find("\"more\":true")!=std::string::npos &&
+               albums.body.find("/private")==std::string::npos &&
+               albums.body.find("\"albumId\"")==std::string::npos);
+        catalogProvider.join();
+        assert(addon::readMusicApi(request,true,get,catalog).statusCode==503);
+        assert(addon::parseReadRequest(base+"tracks?backendId=backend-music",request));
+        native::Page tracks; tracks.kind=native::Tracks; tracks.status=0; tracks.flags=32;
+        native::Row track; track.id=INT64_MAX; track.title=std::string("Bad")+char(0xff);
+        track.source="/private"; track.favorite=1; track.flags=32;
+        tracks.rows.push_back(track);
+        const auto projected=addon::read_detail::catalogJson(request,tracks);
+        assert(vdrsuite::agent::osd_json::validUtf8(projected) &&
+               projected.find("\"trackId\":\"9223372036854775807\"")!=std::string::npos &&
+               projected.find("\"truncated\":true")!=std::string::npos &&
+               projected.find("/private")==std::string::npos);
     }
 
     const std::string nativePath =

@@ -638,7 +638,7 @@ int main()
         ++musicReads;
         return ApiResponse{200,"application/json",R"({"enabled":false})",{{"Cache-Control","no-store"}}};
     });
-    for(const std::string endpoint:{"capabilities","playback"}) {
+    for(const std::string endpoint:{"capabilities","playback","tracks","artists","albums","genres","playlists"}) {
         HttpServerRequest music;
         music.method="GET";
         music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";

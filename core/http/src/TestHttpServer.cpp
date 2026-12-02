@@ -2312,7 +2312,12 @@ HttpServerResponse TestHttpServer::handleRequest(
                       "{\"error\":\"addon_activation_unavailable\"}", {}};
         }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/music/capabilities" ||
-                 pathWithoutQuery(request.path) == "/api/v1/addons/music/playback")
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/playback" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/tracks" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/artists" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/albums" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/genres" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/playlists")
         {
             apiResponse = musicReadLookup_
                 ? musicReadLookup_(gate.context,request.path)

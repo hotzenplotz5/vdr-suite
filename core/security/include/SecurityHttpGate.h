@@ -159,7 +159,12 @@ public:
              path == "/api/v1/addons/image/preview");
         const bool isMusicRead = request.method == "GET" &&
             (path == "/api/v1/addons/music/capabilities" ||
-             path == "/api/v1/addons/music/playback");
+             path == "/api/v1/addons/music/playback" ||
+             path == "/api/v1/addons/music/tracks" ||
+             path == "/api/v1/addons/music/artists" ||
+             path == "/api/v1/addons/music/albums" ||
+             path == "/api/v1/addons/music/genres" ||
+             path == "/api/v1/addons/music/playlists");
         const bool isAddonEncodingMutation =
             isPost && path == "/api/v1/addons/media-tools/encoding";
         const bool isAddonEncodingRead =

@@ -259,3 +259,17 @@ Actual socket facade tests and HTTP/security regression fixtures cover
 positive and negative read paths. See API-v1.md. Exact-head CI pending;
 audited partial OpenAPI promotion, catalog, artwork, mutations, SSE, remote
 Agent and production activation remain open.
+
+### MUSIC.2 — catalog collections and track search (2026-12-02)
+
+Five GET collections through the existing Music read dispatch, strict bounded
+parameters and native query/result. Provider capability negotiation enables
+artist-filtered albums and opt-in representative artwork track ID. Public
+projection includes native counts, MORE/TRUNCATED, track/playlist IDs as
+decimal strings, valid UTF-8 display, never source/path. Exact album and
+source-group identity resolution remains open; no cover ID-as-album shortcut.
+Socket regression uses actual local transport with synthetic provider. Previous
+read API package CI 46808087161 passed 23/23, Suite CI 46808087074 5/6:
+fast-regression failed in check_recording_cache_failure_recovery.py line 16,
+a Recording/Polling static anchor. Main's fix was merged before this slice.
+Exact-head catalog CI pending; activation still inactive.

@@ -3,30 +3,128 @@
 #include "MusicRuntime.h"
 #include "DashboardController.h"
 #include <functional>
+#include <map>
 #include <string>
 #include <utility>
 
 namespace vdrsuite::musicaddon {
-enum class ReadEndpoint { Capabilities,Playback };
+enum class ReadEndpoint { Capabilities,Playback,Catalog };
 struct ReadRequest {
     ReadEndpoint endpoint=ReadEndpoint::Capabilities;
     std::string backendId;
+    native::Query query;
 };
-inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
+inline bool validBackendId(const std::string &id)
 {
-    const std::string cap="/api/v1/addons/music/capabilities?backendId=";
-    const std::string play="/api/v1/addons/music/playback?backendId=";
-    ReadRequest r;
-    if(uri.rfind(cap,0)==0) r.backendId=uri.substr(cap.size());
-    else if(uri.rfind(play,0)==0) {
-        r.endpoint=ReadEndpoint::Playback;
-        r.backendId=uri.substr(play.size());
-    } else return false;
-    if(r.backendId.empty() || r.backendId.size()>128 ||
-       r.backendId=="." || r.backendId=="..") return false;
-    for(const unsigned char c:r.backendId)
+    if(id.empty() || id.size()>128 || id=="." || id=="..") return false;
+    for(unsigned char c:id)
         if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||
              (c>='0'&&c<='9')||c=='_'||c=='-'||c=='.')) return false;
+    return true;
+}
+inline bool decodeQueryText(const std::string &wire,std::string &out)
+{
+    auto hex=[](char c) {
+        if(c>='0'&&c<='9') return c-'0';
+        if(c>='a'&&c<='f') return c-'a'+10;
+        if(c>='A'&&c<='F') return c-'A'+10;
+        return -1;
+    };
+    out.clear();
+    for(std::size_t i=0;i<wire.size();++i) {
+        char c=wire[i];
+        if(c=='%') {
+            if(i+2>=wire.size()) return false;
+            const int a=hex(wire[i+1]),b=hex(wire[i+2]);
+            if(a<0||b<0) return false;
+            c=static_cast<char>(a*16+b); i+=2;
+        } else if(c=='+') c=' ';
+        if(c=='\0') return false;
+        out+=c;
+        if(out.size()>native::TextMax) return false;
+    }
+    return agent::osd_json::validUtf8(out);
+}
+inline bool decimal(const std::string &s,std::uint64_t max,std::uint64_t &out)
+{
+    if(s.empty() || (s.size()>1&&s.front()=='0')) return false;
+    std::uint64_t n=0;
+    for(char c:s) {
+        if(c<'0'||c>'9') return false;
+        const auto digit=static_cast<unsigned>(c-'0');
+        if(digit>max || n>(max-digit)/10) return false;
+        n=n*10+digit;
+    }
+    out=n; return true;
+}
+inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
+{
+    if(uri.size()>16384) return false;
+    const std::string base="/api/v1/addons/music/";
+    const auto at=uri.find('?');
+    if(at==std::string::npos || uri.rfind(base,0)!=0 || at<base.size()) return false;
+    const auto name=uri.substr(base.size(),at-base.size());
+    ReadRequest r;
+    if(name=="capabilities") r.endpoint=ReadEndpoint::Capabilities;
+    else if(name=="playback") r.endpoint=ReadEndpoint::Playback;
+    else {
+        r.endpoint=ReadEndpoint::Catalog;
+        if(name=="tracks") r.query.kind=native::Tracks;
+        else if(name=="artists") r.query.kind=native::Artists;
+        else if(name=="albums") r.query.kind=native::Albums;
+        else if(name=="genres") r.query.kind=native::Genres;
+        else if(name=="playlists") r.query.kind=native::Playlists;
+        else return false;
+    }
+    std::map<std::string,std::string> args;
+    for(std::size_t pos=at+1;;) {
+        const auto end=uri.find('&',pos);
+        const auto part=uri.substr(pos,end==std::string::npos?end:end-pos);
+        const auto eq=part.find('=');
+        if(eq==std::string::npos || eq==0 ||
+           !args.emplace(part.substr(0,eq),part.substr(eq+1)).second) return false;
+        if(end==std::string::npos) break;
+        pos=end+1;
+    }
+    auto take=[&](const char *k,std::string &v) {
+        auto it=args.find(k);
+        if(it==args.end()) return false;
+        v=std::move(it->second); args.erase(it); return true;
+    };
+    if(!take("backendId",r.backendId)||!validBackendId(r.backendId)) return false;
+    if(r.endpoint!=ReadEndpoint::Catalog) {
+        if(!args.empty()) return false;
+        out=std::move(r); return true;
+    }
+    std::string v;
+    std::uint64_t n=0;
+    if(take("limit",v)) {
+        if(!decimal(v,native::MaxRows,n)||!n) return false;
+        r.query.limit=static_cast<std::uint32_t>(n);
+    }
+    if(take("offset",v)) {
+        if(!decimal(v,static_cast<std::uint64_t>(std::numeric_limits<int>::max()-128),n)) return false;
+        r.query.offset=static_cast<std::uint32_t>(n);
+    }
+    if(take("artist",v)) {
+        if(!decodeQueryText(v,r.query.artist)||r.query.artist.empty()) return false;
+    }
+    if(take("genre",v)) {
+        if(!decodeQueryText(v,r.query.genre)||r.query.genre.empty()) return false;
+    }
+    if(take("search",v)) {
+        if(!decodeQueryText(v,r.query.search)||r.query.search.empty()) return false;
+    }
+    if(take("playlistId",v)) {
+        if(!decimal(v,std::numeric_limits<std::int64_t>::max(),n)||!n) return false;
+        r.query.playlistId=static_cast<std::int64_t>(n);
+    }
+    if(take("favorites",v)) {
+        if(r.query.kind!=native::Tracks||v!="1") return false;
+        r.query.flags|=2U;
+    }
+    // Never accept source paths or unqualified album titles as identity.
+    if(!args.empty()||!native::validQuery(r.query)) return false;
     out=std::move(r); return true;
 }
 namespace read_detail {
@@ -94,19 +192,67 @@ inline std::string playback(const Playback &p)
         ",\"scan\":"+quote(scans[p.scan])+
         ",\"title\":"+quote(p.title)+",\"artist\":"+quote(p.artist)+"}";
 }
+inline std::string display(const std::string &value)
+{
+    std::string clean;
+    for(std::size_t i=0;i<value.size();) {
+        const auto c=static_cast<unsigned char>(value[i]);
+        const std::size_t n=c<128?1:c>=0xc2&&c<=0xdf?2:
+            c>=0xe0&&c<=0xef?3:c>=0xf0&&c<=0xf4?4:0;
+        if(n && n<=value.size()-i && agent::osd_json::validUtf8(value.substr(i,n))) {
+            clean.append(value,i,n); i+=n;
+        } else { clean+="\xef\xbf\xbd"; ++i; }
+    }
+    return quote(clean);
+}
+inline std::string catalogJson(const ReadRequest &request,const native::Page &page)
+{
+    const auto kind=request.query.kind;
+    std::string out="{\"backendId\":"+quote(request.backendId)+
+        ",\"offset\":"+std::to_string(request.query.offset)+
+        ",\"limit\":"+std::to_string(request.query.limit)+
+        ",\"more\":"+boolean(page.flags&16U)+
+        ",\"truncated\":"+boolean(page.flags&32U)+",\"items\":[";
+    bool first=true;
+    for(const auto &row:page.rows) {
+        if(!first) out+=',';
+        first=false;
+        out+="{\"title\":"+display(row.title)+
+            ",\"truncated\":"+boolean(row.flags&32U);
+        if(kind==native::Tracks) {
+            out+=",\"trackId\":"+(row.id>0?quote(std::to_string(row.id)):"null")+
+                ",\"artist\":"+display(row.artist)+",\"album\":"+display(row.album)+
+                ",\"albumArtist\":"+display(row.albumArtist)+",\"genre\":"+display(row.genre)+
+                ",\"durationMs\":"+std::to_string(row.durationMs)+
+                ",\"disc\":"+std::to_string(row.disc)+",\"number\":"+std::to_string(row.number)+
+                ",\"year\":"+std::to_string(row.year)+",\"favorite\":"+boolean(row.favorite!=0);
+        } else {
+            out+=",\"trackCount\":"+std::to_string(row.count);
+            if(kind==native::Albums) {
+                out+=",\"albumArtist\":"+display(row.albumArtist)+
+                    ",\"artworkTrackId\":"+((row.flags&native::ArtworkId)&&row.id>0?
+                        quote(std::to_string(row.id)):"null");
+            } else if(kind==native::Playlists)
+                out+=",\"playlistId\":"+(row.id>0?quote(std::to_string(row.id)):"null");
+        }
+        out+='}';
+    }
+    return out+"]}";
+}
 } // namespace read_detail
 
 // Core has already authenticated the actor and resolved a single backend
 // through the existing SecurityHttpGate. The caller supplies authoritative
 // effective add-on state, not a client-provided switch.
 inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
-                                const std::function<SnapshotRead()> &read)
+                                const std::function<SnapshotRead()> &read,
+                                const std::function<agent::SuiteBridgeCommandReply(const native::Query&,native::Page&)> &catalog={})
 {
     using namespace read_detail;
     const std::string prefix="{\"backendId\":"+quote(request.backendId)+
         ",\"enabled\":"+boolean(enabled);
     if(!enabled) {
-        if(request.endpoint==ReadEndpoint::Playback) return error(404,"music_disabled");
+        if(request.endpoint!=ReadEndpoint::Capabilities) return error(404,"music_disabled");
         return json(200,prefix+",\"providerAvailable\":false,\"providerFeatures\":{}}");
     }
     if(!read) return error(503,"music_provider_unavailable");
@@ -117,6 +263,27 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
     const auto &s=*current.snapshot;
     if(request.endpoint==ReadEndpoint::Capabilities)
         return json(200,prefix+",\"providerAvailable\":true,\"providerFeatures\":"+capabilities(s)+"}");
+    if(request.endpoint==ReadEndpoint::Catalog) {
+        if(!s.supports(LibraryEnabled|CatalogQuery)) return error(503,"music_library_unavailable");
+        if(!catalog) return error(503,"music_catalog_unavailable");
+        auto q=request.query;
+        if(q.kind==native::Albums) {
+            if(!q.artist.empty()&&!s.supports(FilteredAlbums))
+                return error(409,"music_filtered_albums_unavailable");
+            if(s.supports(AlbumArtworkId)) q.flags|=native::ArtworkId;
+        }
+        native::Page page;
+        const auto reply=catalog(q,page);
+        if(!reply.transportSucceeded()) return error(503,"music_catalog_unavailable");
+        if(reply.replyCode!=900||page.status!=0) {
+            if(page.status==2) return error(400,"music_catalog_invalid");
+            if(page.status==3) return error(503,"music_catalog_busy");
+            return error(503,"music_catalog_unavailable");
+        }
+        if(page.kind!=q.kind||page.rows.size()>q.limit)
+            return error(503,"music_catalog_invalid_result");
+        return json(200,catalogJson(request,page));
+    }
     if(!s.playback) return error(503,"music_playback_unavailable");
     return json(200,prefix+",\"playback\":"+playback(*s.playback)+"}");
 }

@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music API v1 catalog collections (development)
+
+- Native paged artists/albums/tracks/genres/playlists, track search/favorites and playlist filtering. Preserve counts and provider flags; no source paths or guessed album identities.
+
 ## 2026-12-02 — Music API v1 read foundation (development)
 
 - Backend-scoped capabilities/playback GET routes using existing add-on read authorization, stored activation intent and native snapshot projection. Inactive package remains disabled; no public mutation or SSE yet.

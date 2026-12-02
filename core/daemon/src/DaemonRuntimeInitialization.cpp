@@ -6561,7 +6561,10 @@ bool DaemonRuntime::initialize()
                 }
             }
             const bool enabled=intent.intent.desiredEnabled && payloadAvailable && runtime;
-            return readMusicApi(request,enabled,[runtime] { return runtime->snapshot(); });
+            return readMusicApi(request,enabled,[runtime] { return runtime->snapshot(); },
+                [runtime](const native::Query& q,native::Page& page) {
+                    return runtime->catalog(q,page);
+                });
         });
     auto clientHttpServer = std::make_unique<RecordingArtworkHttpServer>(
         std::move(browserHttpServer), recordingArtworkService_);

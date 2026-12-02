@@ -40,3 +40,25 @@ provider sequence across restart.
 
 Catalog identity, artwork endpoints, mutations, SSE, remote Agent forwarding,
 package activation and real-VDR acceptance remain future slices.
+
+## Catalog collections (development)
+
+GET /api/v1/addons/music/{artists,albums,tracks,genres,playlists}?backendId=ID
+uses the same existing read admission. Optional limit (1–12, default 12),
+offset (default 0, bounded by native signed offset), artist (albums/tracks),
+genre, search, favorites=1 and playlistId (tracks only). Text is percent
+decoded as UTF-8. Duplicate, unknown, malformed or unsupported parameters
+are rejected. Search uses the native track query, not another index.
+A successful response contains backendId, limit, offset, more, truncated,
+items. Pages are native current-state queries, not a transaction spanning
+multiple requests; restart pagination after library change. Native busy
+and unavailable map to 503, invalid to 400. Artist-filtered albums require
+provider capability 512; otherwise 409. Album artwork candidates use
+capability 1024 and are returned as artworkTrackId, not album IDs.
+Group trackCount is native; positive trackId/playlistId/artworkTrackId
+are decimal strings. Raw native source/path never appears in request or
+response. Exact album expansion/play remains open: add native resolution
+of an opaque album identity rather than using a title or a cover track ID
+as an album key. Artist/genre group names may repeat across sources; no
+source-specific expansion or identity is claimed yet. Native scan/library
+revision invalidation and public SSE remain separate work.
