@@ -3,13 +3,29 @@
 
 #include "VdrSnapshot.h"
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
 
 class SnapshotCache {
 public:
+    // Internal owner-side revision, separate from the public SSE generation.
+    // Whole-snapshot replacement/reset invalidates every domain; a scoped
+    // update only invalidates observations that would overwrite that domain.
+    struct Revision {
+        std::uint64_t reset = 0;
+        std::uint64_t full = 0;
+        std::uint64_t status = 0;
+        std::uint64_t recordings = 0;
+        std::uint64_t timers = 0;
+        std::uint64_t channels = 0;
+        std::uint64_t events = 0;
+        std::uint64_t searchTimers = 0;
+    };
+
     SnapshotCache();
+    Revision revisionForBackend(const std::string& backendId) const;
 
     bool hasSnapshot() const;
     const VdrSnapshot& snapshot() const;
@@ -31,7 +47,8 @@ private:
     template <typename Domain>
     void updateDomainForBackend(const std::string& backendId,
                                 Domain VdrSnapshot::*member,
-                                const Domain& value)
+                                const Domain& value,
+                                std::uint64_t Revision::*revision)
     {
         auto& scoped = snapshotsByBackend_[backendId];
         scoped.backendId = backendId;
@@ -41,8 +58,13 @@ private:
         else
             snapshot_ = scoped;
         hasSnapshot_ = true;
+        revisionsByBackend_[backendId].*revision = ++revisionClock_;
     }
 
+    void markFullRevision(const std::string& backendId);
+    std::uint64_t revisionClock_ = 0;
+    std::uint64_t resetRevision_ = 0;
+    std::map<std::string, Revision> revisionsByBackend_;
     bool hasSnapshot_;
     VdrSnapshot snapshot_;
     std::map<std::string, VdrSnapshot> snapshotsByBackend_;

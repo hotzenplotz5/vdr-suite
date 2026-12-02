@@ -782,8 +782,58 @@ static void test_late_provider_failure_does_not_publish_partial_snapshot()
     std::cout << "POLL_LATE_PROVIDER_FAILURE_NO_PARTIAL_PUBLICATION=PASS" << std::endl;
 }
 
+static void test_poll_completion_revisions_are_backend_and_domain_scoped()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots, "a");
+    adapter.changeState.timersVersion = 1;
+    polling.poll();
+
+    adapter.changeState.timersVersion = 2;
+    auto stale = polling.collectPoll(polling.beginPoll());
+    VdrTimer newer;
+    newer.id = "verified-native-timer";
+    snapshots.updateTimersForBackend("a", {newer});
+    const auto generation = snapshots.generation();
+    assert(!polling.publishPoll(stale));
+    assert(snapshots.generation() == generation);
+    assert(cache.snapshotForBackend("a")->timers.front().id == newer.id);
+    assert(polling.changeEvents().empty());
+
+    // Rejected observations cannot advance the change-state baseline.
+    auto retry = polling.collectPoll(polling.beginPoll());
+    assert(retry.plan.shouldRefreshTimers());
+    VdrStatus status;
+    status.state = "independent";
+    snapshots.updateStatusForBackend("a", status);
+    snapshots.updateTimersForBackend("b", {newer});
+    assert(polling.publishPoll(retry));
+    assert(cache.snapshotForBackend("a")->status.state == status.state);
+    assert(cache.snapshotForBackend("b")->timers.front().id == newer.id);
+    assert(polling.changeEvents().size() == 1);
+    const auto after = snapshots.generation();
+    assert(!polling.publishPoll(retry));
+    assert(!polling.publishPoll(stale));
+    assert(snapshots.generation() == after);
+    assert(polling.changeEvents().size() == 1);
+
+    // Clearing the cache cannot re-use the public generation as a fence.
+    adapter.changeState.timersVersion = 3;
+    auto cleared = polling.collectPoll(polling.beginPoll());
+    snapshots.clear();
+    assert(!polling.publishPoll(cleared));
+    assert(!cache.hasSnapshotForBackend("a"));
+    assert(polling.changeEvents().empty());
+    std::cout << "POLL_COMPLETION_REVISION_FENCE=PASS" << std::endl;
+}
+
 int main()
 {
+    test_poll_completion_revisions_are_backend_and_domain_scoped();
     test_late_provider_failure_does_not_publish_partial_snapshot();
     test_first_poll_builds_lightweight_startup_snapshot_without_change_events();
     test_first_poll_records_initial_poll_measurements();
