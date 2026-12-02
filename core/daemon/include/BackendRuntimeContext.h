@@ -85,6 +85,9 @@ struct BackendRuntimeContext
     std::unique_ptr<vdrsuite::agent::SuiteBridgeLocalControlTransport>
         providerLocalControlTransport;
     std::unique_ptr<vdrsuite::musicaddon::MusicRuntime> musicRuntime;
+    // Serial Core owner only; provider callback increments the runtime hint.
+    bool musicEventsStarted = false;
+    std::uint64_t musicPublishedHint = 0;
     std::unique_ptr<vdrsuite::agent::SuiteBridgePrioritizedArtworkTransport>
         epgArtworkTransport;
     std::unique_ptr<vdrsuite::agent::SuiteBridgePrioritizedMetadataTransport>

@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music API v1 SSE and administrator intent (development)
+
+- Native Music invalidations through the existing change feed and shared Browser/Device SSE; audited backend-scoped desired activation, separate from optional runtime payload. No new polling or permissions.
+
 ## 2026-12-02 — Music API v1 native mutations (development)
 
 - Backend-scoped player control, track/album/playlist play and enqueue, favorites, playlist edits and scans through existing native MP3 workers and remote.control/CSRF/audit. No automatic replay or new database.

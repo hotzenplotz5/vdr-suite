@@ -258,12 +258,15 @@ private:
     void publishCompletedRecordingRefreshes();
     void publishRecordingPresentationChanges();
     void publishPendingHbbtvPresentationChanges();
+    void publishPendingMusicChanges();
+    static bool musicPayloadAvailable();
     std::unique_ptr<BackendRuntimeContext> createBackendRuntimeContext(
         const BackendNode& backend);
 
     bool initialized_;
     std::atomic<bool> externalVdrChangeHint_;
     std::atomic<bool> hbbtvPresentationChangedHint_{false};
+    std::atomic<bool> musicEventRefreshHint_{true};
     std::atomic<bool> suiteBridgeRecordingHint_{false};
     std::string hbbtvPresentationChangedBackendId_;
     std::atomic<bool> epgCacheWarmupStopRequested_;

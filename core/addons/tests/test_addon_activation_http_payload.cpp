@@ -17,6 +17,8 @@ int main() {
     assert(parseActivationHttpBackendQuery(
         "/api/v1/addons/image/activation?backendId=default", backend, "image"));
     assert(backend=="default");
+    assert(parseActivationHttpBackendQuery("/api/v1/addons/music/activation?backendId=default", backend, "music"));
+    assert(!parseActivationHttpBackendQuery("/api/v1/addons/music/activation?backendId=default&backendId=other", backend, "music"));
     assert(!parseActivationHttpBackendQuery(
         "/api/v1/addons/image/activation?backendId=default", backend));
     assert(!parseActivationHttpBackendQuery(

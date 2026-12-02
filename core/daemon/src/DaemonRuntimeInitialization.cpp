@@ -6263,12 +6263,19 @@ bool DaemonRuntime::initialize()
             [this](const std::string& moduleId, const std::string& backendId)
               -> std::optional<AddonAdministrationService::TrustedActivationSnapshot>
             {
-                if (moduleId != "rectools" && moduleId != "image") return std::nullopt;
+                if (moduleId != "rectools" && moduleId != "image" && moduleId != "music") return std::nullopt;
                 const auto access = backendAccessPolicy_->canWriteToBackend(
                     *backendRegistryService_, backendId);
                 if (!access.backendFound || !access.allowed || access.readOnly)
                     return std::nullopt;
                 RuntimeEvidence evidence;
+                if (moduleId == "music") {
+                    for (const auto& context : backendRuntimeContexts_) {
+                        if (context && context->backendId == backendId && context->musicRuntime)
+                            return AddonAdministrationService::TrustedActivationSnapshot{access, evidence};
+                    }
+                    return std::nullopt;
+                }
                 if (moduleId == "image") {
                     if (backendId != config_.suiteBridge().backendId) return std::nullopt;
                     return AddonAdministrationService::TrustedActivationSnapshot{access, evidence};
@@ -6334,6 +6341,8 @@ bool DaemonRuntime::initialize()
             case IntentStatus::revisionConflict: code = 409; break;
             case IntentStatus::unavailable: code = 503; break;
         }
+        if (code == 200 && moduleId == "music")
+            recordingCompletionWakeup_.notifyPending(musicEventRefreshHint_);
         if (code != 200) return problem(code,
             result.status == IntentStatus::revisionConflict
                 ? "revision_conflict" : (result.status == IntentStatus::ineligible
@@ -6345,8 +6354,8 @@ bool DaemonRuntime::initialize()
             parsed.backendId + "\",\"desiredEnabled\":" +
             (result.intent.desiredEnabled ? "true" : "false") +
             ",\"revision\":" + std::to_string(result.intent.revision) +
-            (moduleId == "image" ? std::string(",\"installationState\":\"") +
-                (imagePayloadAvailable() ? "present" : "absent") + "\"" : "") + "}";
+            (moduleId == "image" || moduleId == "music" ? std::string(",\"installationState\":\"") +
+                ((moduleId == "music" ? musicPayloadAvailable() : imagePayloadAvailable()) ? "present" : "absent") + "\"" : "") + "}";
         return response;
     };
     auto addonActivationLookup = [this, imagePayloadAvailable](
@@ -6381,11 +6390,11 @@ bool DaemonRuntime::initialize()
             return response;
         }
         response.statusCode = 200;
-        if (moduleId == "image") {
-            response.body = std::string("{\"moduleId\":\"image\",\"backendId\":\"") + backendId +
+        if (moduleId == "image" || moduleId == "music") {
+            response.body = std::string("{\"moduleId\":\"") + moduleId + "\",\"backendId\":\"" + backendId +
                 "\",\"desiredEnabled\":" + (current.intent.desiredEnabled ? "true" : "false") +
                 ",\"revision\":" + std::to_string(current.intent.revision) +
-                ",\"installationState\":\"" + (imagePayloadAvailable() ? "present" : "absent") + "\"}";
+                ",\"installationState\":\"" + ((moduleId == "music" ? musicPayloadAvailable() : imagePayloadAvailable()) ? "present" : "absent") + "\"}";
             return response;
         }
         // Explicit administrative installation plus independent Core approval
@@ -6491,6 +6500,13 @@ bool DaemonRuntime::initialize()
         [addonActivationLookup](const RequestSecurityContext& actor, const std::string& uri) {
             return addonActivationLookup(actor, uri, "image");
         });
+    browserHttpServer->setMusicActivation(
+        [addonActivationMutation](const RequestSecurityContext& actor, const std::string& body) {
+            return addonActivationMutation(actor, body, "music");
+        },
+        [addonActivationLookup](const RequestSecurityContext& actor, const std::string& uri) {
+            return addonActivationLookup(actor, uri, "music");
+        });
     // The local picture provider is independent of VDR or Agent availability.
     // Store configuration next to the daemon's existing state database.
     const auto imageBackend = config_.suiteBridge().backendId;
@@ -6542,22 +6558,10 @@ bool DaemonRuntime::initialize()
                     break;
                 }
             }
-            // Same optional frontend-payload observation as Image Gallery.
-            // Music is still a metadata-only package; its runtime payload
-            // and audited enable path are deliberately not staged here.
-            bool payloadAvailable=false;
-            std::vector<std::filesystem::path> roots{
-                "web/frontend","/usr/share/vdr-suite/web/frontend",
-                "/usr/local/share/vdr-suite/web/frontend"};
-            if (const char* root=std::getenv("VDR_SUITE_FRONTEND_ROOT"))
-                roots.emplace_back(root);
-            for (const auto& root:roots) {
-                std::error_code error;
-                if (std::filesystem::is_regular_file(root/"modules/music.js",error)) {
-                    payloadAvailable=true; break;
-                }
-            }
-            enabled=intent.intent.desiredEnabled && payloadAvailable && runtime;
+            // The same payload and desired-state admission drives SSE.
+            enabled=intent.intent.desiredEnabled && musicPayloadAvailable() && runtime;
+            if (enabled)
+                recordingCompletionWakeup_.notifyPending(musicEventRefreshHint_);
             return std::nullopt;
         };
     browserHttpServer->setMusicReadApi(

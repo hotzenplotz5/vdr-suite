@@ -386,8 +386,8 @@ int main()
            IntentStatus::forbidden);
     ++checks;
 
-    // Gallery can store local desired intent without Agent evidence. Music
-    // remains inactive, and Media Tools evidence cannot enable either module.
+    // Local desired intent is independent of runtime activation; Media Tools
+    // evidence cannot bind either local module.
     b = backend();
     evidence = trustedEvidence();
     for (auto module : {"image", "music"}) {
@@ -406,8 +406,14 @@ int main()
            IntentStatus::revisionConflict);
     assert(store.update(actor, {"image", "backend-a", false, 1}, {}, {}).status ==
            IntentStatus::ok);
-    assert(store.update(actor, {"music", "backend-a", true, 0}, b, {}).status ==
-           IntentStatus::ineligible);
+    const auto music = store.update(actor, {"music", "backend-a", true, 0}, b, {});
+    assert(music.status == IntentStatus::ok && music.intent.desiredEnabled);
+    assert(music.intent.revision == 1 && music.intent.agentId.empty());
+    assert(!store.read(actor, "music", "backend-b").intent.desiredEnabled);
+    assert(store.update(actor, {"music", "backend-a", false, 0}, {}, {}).status ==
+           IntentStatus::revisionConflict);
+    assert(store.update(actor, {"music", "backend-a", false, 1}, {}, {}).status ==
+           IntentStatus::ok);
     assert(f.database.execute("DELETE FROM addon_media_import_maintenance;"));
     ++checks;
 

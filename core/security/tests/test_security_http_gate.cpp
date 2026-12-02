@@ -177,6 +177,22 @@ int main()
         assert(fixture.gate.evaluate(mutation).rejection.statusCode == 403);
         assert(fixture.grantRepository.revokeGrant(fixture.actorId,"role.admin","*"));
     }
+    for (const std::string endpoint : {"activation"}) {
+        const auto path = "/api/v1/addons/music/" + endpoint;
+        auto read = getRequest();
+        read.path = path + "?backendId=default";
+        fixture.addBrowserAuthentication(read);
+        assert(fixture.gate.evaluate(read).rejection.statusCode == 403);
+        auto mutation = fixture.mutationRequest(path,"default");
+        fixture.addBrowserAuthentication(mutation,true);
+        assert(fixture.gate.evaluate(mutation).rejection.statusCode == 403);
+        assert(fixture.grantRepository.ensureGrant(fixture.actorId,"role.admin","*"));
+        assert(fixture.gate.evaluate(read).allowed);
+        assert(fixture.gate.evaluate(mutation).allowed);
+        mutation.headers.erase("X-CSRF-Token");
+        assert(fixture.gate.evaluate(mutation).rejection.statusCode == 403);
+        assert(fixture.grantRepository.revokeGrant(fixture.actorId,"role.admin","*"));
+    }
 
     const SecurityGateDecision anonymous =
         fixture.gate.evaluate(getRequest());

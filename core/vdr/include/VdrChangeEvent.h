@@ -19,7 +19,8 @@ enum class VdrChangeType {
     MediaImportPreviewChanged,
     EpgMetadataChanged,
     RecordingCutChanged,
-    MediaCheckCompleted
+    MediaCheckCompleted,
+    MusicChanged
 };
 
 class VdrChangeEvent {

@@ -199,6 +199,7 @@ int DaemonRuntime::run()
                 }
             }
             publishPendingHbbtvPresentationChanges();
+            publishPendingMusicChanges();
             publishPendingSuiteBridgeRecordingHints();
             // Every completion wake drains on the serial owner, independently
             // of the five-second maintenance/provider scheduling cadence.

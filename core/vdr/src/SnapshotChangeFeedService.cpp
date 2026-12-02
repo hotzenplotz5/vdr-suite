@@ -37,6 +37,8 @@ static std::string domainNameForChangeType(VdrChangeType type)
         return "events";
     case VdrChangeType::LiveOverlayChanged:
         return "liveOverlay";
+    case VdrChangeType::MusicChanged:
+        return "music";
     case VdrChangeType::HbbtvPresentationChanged:
         return "hbbtvPresentation";
     }

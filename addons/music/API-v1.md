@@ -6,8 +6,8 @@ grant, activation repository or independent router. Backend IDs are exact,
 single and bounded. The daemon looks up the existing enabled backend and
 local MusicRuntime, reads stored add-on intent and observes the optional
 runtime UI payload as with Image Gallery. An inactive package must not
-query the provider. The Music package/activation mutation remains inert in
-this slice; positive API fixtures do not prove active deployment.
+query the provider. Audited Music activation now stores desired state only;
+the metadata-only package remains inactive until the runtime payload exists.
 
 | Method | Route | Response |
 | --- | --- | --- |
@@ -38,8 +38,7 @@ the native signed value. No filename or source paths. Reconnect and event
 hints require a fresh authoritative read, not assumptions about a monotonic
 provider sequence across restart.
 
-SSE, remote Agent forwarding,
-package activation and real-VDR acceptance remain future slices.
+Remote Agent forwarding, runtime UI packaging and real-VDR acceptance remain future slices.
 
 ## Catalog collections (development)
 
@@ -61,7 +60,7 @@ response. Album rows include albumId (or null for older providers or
 truncated identity), independent of artworkTrackId. Artist/genre group
 names may repeat across sources; no source-specific expansion or identity
 is claimed for those groups. Native scan/library
-revision invalidation and public SSE remain separate work.
+revision invalidation is delivered via the existing SSE domain.
 
 ## Artwork (development)
 
@@ -120,6 +119,27 @@ and native play kind 4, not a separate source lookup or cover track.
 Native queue admission is not playback confirmation; scan admission is not
 scan completion. Edit completion reflects the native result. On uncertain
 transport outcome, return 503 music_outcome_unknown; never automatically
-replay mutations. Read the authoritative state; public SSE integration follows.
+replay mutations. Read the authoritative state on the existing SSE notification.
 Invalid input is 400, inactive control 409, disabled add-on 404, native busy
-or failed/unavailable 503. Actual runtime activation and real-VDR remain open.
+or failed/unavailable 503. Effective runtime activation and real-VDR acceptance remain open.
+
+
+## SSE and administrator intent (development)
+
+The existing Browser /api/vdr/live stream and Device /api/v1/events?backendId=ID&domain=music
+carry changedDomains containing music. Device admission uses recordings.view,
+as the Music reads do. The native MP3 subscription wakes the serial daemon
+owner, which coalesces hints and publishes through the existing change feed.
+No new provider polling, event service or timer. On hello/resync/reconnect or
+a music hint, read the authoritative state and refresh affected catalog pages.
+Only enabled local runtime payloads subscribe; no native requests for the
+metadata-only package.
+
+GET /api/v1/addons/music/activation?backendId=ID and POST
+/api/v1/addons/music/activation reuse audited administrator/Browser CSRF and
+optimistic revision admission. The POST schema is backendId, desiredEnabled,
+expectedRevision. Desired state and installationState are separate.
+No provider trust is fabricated and no executable module is installed by
+activation. The existing music.js payload remains the optional runtime
+installation prerequisite; MUSIC.3 supplies the actual UI. No claim of
+effective activation or independent client audio from these API fixtures.

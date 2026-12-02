@@ -305,3 +305,15 @@ MP3 [4b5a42e](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/4b5a42ee37e1
 resolves exact album aliases in the existing native play worker. Socket,
 HTTP and admission fixtures cover positive/negative paths. SSE, activation,
 remote Agent and actual VDR acceptance remain open; CI pending.
+
+
+### MUSIC.2 — shared SSE and administrator intent (2026-12-02)
+
+Use existing serial change-feed publication for native Music hints and the
+existing browser/device SSE channels. Device subscription is backend-scoped
+recordings.view; reconnect/resync reads the authoritative state. No additional
+provider polling. Music activation GET/POST delegates to existing audited
+admin desired-state CAS, without synthetic runtime evidence. Metadata-only
+package stays inactive; actual UI/runtime package remains MUSIC.3/6.
+CI, remote Agent forwarding, lyrics/queue detail and real-VDR acceptance
+remain open.

@@ -707,10 +707,10 @@ int main()
            std::string::npos);
     assert(browserFrame.find("id: " + liveTransport.daemonEpoch() + ":2\n") !=
            std::string::npos);
-    liveTransport.publish(LiveUpdateEvent(3, 3, {"continueWatching"}, "default"));
+    liveTransport.publish(LiveUpdateEvent(3, 3, {"continueWatching", "music"}, "default"));
     assert(replay.browserEventSubscription->next(
         browserFrame, std::chrono::milliseconds(10)));
-    assert(browserFrame.find("\"changedDomains\":[\"continueWatching\"]") !=
+    assert(browserFrame.find("\"changedDomains\":[\"continueWatching\",\"music\"]") !=
            std::string::npos);
     authenticatedLive.headers["last-event-id"] = "invalid";
     const auto invalidLive = server.handleRequest(authenticatedLive);

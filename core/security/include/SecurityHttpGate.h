@@ -140,11 +140,13 @@ public:
             path != "/api/security/browser-sessions/current";
         const bool isAddonActivationMutation =
             isPost && (path == "/api/v1/addons/rectools/activation" ||
-                       path == "/api/v1/addons/image/activation");
+                       path == "/api/v1/addons/image/activation" ||
+                        path == "/api/v1/addons/music/activation");
         const bool isAddonActivationRead =
             request.method == "GET" &&
             (path == "/api/v1/addons/rectools/activation" ||
-             path == "/api/v1/addons/image/activation");
+             path == "/api/v1/addons/image/activation" ||
+                        path == "/api/v1/addons/music/activation");
         const bool isAddonSourceMutation =
             isPost && (path == "/api/v1/addons/rectools/sources" ||
                        path == "/api/v1/addons/image/sources");
@@ -2597,7 +2599,8 @@ public:
             const auto requested = queryStringValues(request.path, "domain");
             if (requested.size() != 1U ||
                 (requested.front() != "timers" &&
-                 requested.front() != "recordings" && requested.front() != "continueWatching"))
+                 requested.front() != "recordings" && requested.front() != "continueWatching" &&
+                 requested.front() != "music"))
             {
                 AuthorizationDecision invalid;
                 invalid.permission = "timers.view";
@@ -2605,7 +2608,7 @@ public:
                 invalid.action = "device_events.subscribe";
                 invalid.reasonCode = "invalid_event_domain";
                 return rejectWithAudit(gate, invalid, 400,
-                    "One native timers, recordings or continueWatching domain is required.", "");
+                    "One native timers, recordings, continueWatching or music domain is required.", "");
             }
             AuthorizationRequest read;
             read.permission = requested.front() == "timers"

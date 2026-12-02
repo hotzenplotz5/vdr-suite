@@ -2311,6 +2311,14 @@ HttpServerResponse TestHttpServer::handleRequest(
                 : ApiResponse{503, "application/json",
                       "{\"error\":\"addon_activation_unavailable\"}", {}};
         }
+        else if (pathWithoutQuery(request.path) ==
+                "/api/v1/addons/music/activation")
+        {
+            apiResponse = musicActivationLookup_
+                ? musicActivationLookup_(gate.context, request.path)
+                : ApiResponse{503, "application/json",
+                      "{\"error\":\"addon_activation_unavailable\"}", {}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/music/capabilities" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/music/playback" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/music/tracks" ||
@@ -2397,6 +2405,14 @@ HttpServerResponse TestHttpServer::handleRequest(
         {
             apiResponse = imageActivationMutation_
                 ? imageActivationMutation_(gate.context, request.body)
+                : ApiResponse{503, "application/json",
+                      "{\"error\":\"addon_activation_unavailable\"}", {}};
+        }
+        else if (pathWithoutQuery(request.path) ==
+                "/api/v1/addons/music/activation")
+        {
+            apiResponse = musicActivationMutation_
+                ? musicActivationMutation_(gate.context, request.body)
                 : ApiResponse{503, "application/json",
                       "{\"error\":\"addon_activation_unavailable\"}", {}};
         }

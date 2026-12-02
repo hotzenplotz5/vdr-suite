@@ -88,6 +88,12 @@ public:
         imageActivationLookup_ = std::move(lookup);
     }
 
+    void setMusicActivation(AddonActivationMutation mutation, AddonActivationLookup lookup)
+    {
+        musicActivationMutation_ = std::move(mutation);
+        musicActivationLookup_ = std::move(lookup);
+    }
+
     void setImageGalleryApi(AddonSourceMutation mutation, AddonSourceLookup lookup)
     {
         imageSourcesMutation_ = std::move(mutation);
@@ -139,6 +145,8 @@ private:
     AddonActivationLookup imageActivationLookup_;
     AddonSourceMutation imageSourcesMutation_;
     AddonSourceLookup imageGalleryLookup_;
+    AddonActivationMutation musicActivationMutation_;
+    AddonActivationLookup musicActivationLookup_;
     AddonSourceLookup musicReadLookup_;
     MusicMutationLookup musicMutationLookup_;
     std::unique_ptr<Database> securityDatabase_;
