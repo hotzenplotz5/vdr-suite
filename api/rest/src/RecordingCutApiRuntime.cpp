@@ -868,7 +868,13 @@ bool RecordingCutApiRuntime::tryHandleGet(
         StartBody identity;
         identity.request = request;
         identity.start.operationId = request.operationId;
-        response = serializeAssigned(identity, result);
+        const std::string publicEditedId =
+            publicV1 && result.verified
+            ? publicEditedIdForKey(
+                request.backendId, result.editedRecordingKey,
+                recordingLookup, publicEditedRecordingIdResolver)
+            : std::string();
+        response = serializeAssigned(identity, result, publicEditedId);
         return true;
     }
 
