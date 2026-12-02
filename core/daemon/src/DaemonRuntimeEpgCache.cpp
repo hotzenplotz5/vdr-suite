@@ -497,8 +497,14 @@ void DaemonRuntime::refreshEpgCacheForAllBackends(const std::string& reason)
         GenreWindowSeconds + PastOverlapSeconds);
     query.channelEventLimit = 160;
 
-    VdrChannelCacheRepository channelCache(database_);
-    const bool channelCacheReady = channelCache.ensureSchema();
+    // This background writer must not participate in the Core connection's
+    // transaction. Use a short-lived connection to the same configured file
+    // for the existing channel-cache persistence only.
+    Database channelDatabase;
+    const bool channelCacheReady = channelDatabase.open(config_.databasePath());
+    if (!channelCacheReady)
+        std::cerr << "EPG channel cache connection unavailable" << std::endl;
+    VdrChannelCacheRepository channelCache(channelDatabase);
 
     for (const auto& backendRuntimeContext : backendRuntimeContexts_) {
         if (epgCacheWarmupStopRequested_.load()) {
@@ -512,14 +518,13 @@ void DaemonRuntime::refreshEpgCacheForAllBackends(const std::string& reason)
         bool channelsStored = false;
         std::size_t channelCount = 0;
         if (channelCacheReady && snapshotCacheService_) {
-            const VdrSnapshot* snapshot =
-                snapshotCacheService_->cache().snapshotForBackend(
-                    backendRuntimeContext->backendId);
-            if (snapshot != nullptr) {
-                channelCount = snapshot->channels.size();
+            const auto channels = snapshotCacheService_->cache()
+                .copyChannelsForBackend(backendRuntimeContext->backendId);
+            if (channels) {
+                channelCount = channels->size();
+                // The copy's synchronization has already ended here.
                 channelsStored = channelCache.replaceChannelsForBackend(
-                    backendRuntimeContext->backendId,
-                    snapshot->channels);
+                    backendRuntimeContext->backendId, *channels);
             }
         }
 

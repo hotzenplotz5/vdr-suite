@@ -1,6 +1,9 @@
 #include "SnapshotCacheService.h"
 
 #include <cassert>
+#include <atomic>
+#include <thread>
+#include <iostream>
 #include <vector>
 
 static void test_service_exposes_existing_cache_boundary()
@@ -461,8 +464,69 @@ static void test_clear_clears_cache()
     assert(service.searchTimerPreviewEpgCache().eventsForBackend("default") == nullptr);
 }
 
+static void test_owned_channel_copy_during_owner_updates()
+{
+    SnapshotCache cache;
+    SnapshotCacheService service(cache);
+    assert(!cache.copyChannelsForBackend("home"));
+    service.updateChannelsForBackend("home", {});
+    assert(cache.copyChannelsForBackend("home")->empty());
+
+    VdrChannel first;
+    first.id = "first";
+    VdrChannel second;
+    second.id = "second";
+    const std::vector<VdrChannel> a(32, first);
+    const std::vector<VdrChannel> b(64, second);
+    service.updateChannelsForBackend("home", a);
+    const auto retained = cache.copyChannelsForBackend("home");
+    assert(retained && retained->size() == 32);
+
+    std::atomic<bool> ready{false};
+    std::atomic<bool> done{false};
+    std::thread reader([&] {
+        do {
+            const auto channels = cache.copyChannelsForBackend("home");
+            if (channels) {
+                assert(channels->size() == 32 || channels->size() == 64);
+                const auto& id = channels->front().id;
+                assert(id == (channels->size() == 32 ? "first" : "second"));
+                for (const auto& channel : *channels) assert(channel.id == id);
+            }
+            ready.store(true);
+        } while (!done.load());
+    });
+    while (!ready.load()) std::this_thread::yield();
+    for (int i = 0; i < 200; ++i) {
+        service.updateChannelsForBackend("home", b);
+        service.updateTimersForBackend("other", {});
+        service.updateEventsForBackend("home", {});
+        cache.clearBackend("home");
+        VdrSnapshot replacement;
+        replacement.channels = a;
+        service.updateSnapshotForBackend("home", replacement);
+        if (i % 7 == 0) {
+            service.clear();
+            replacement.backendId = "home";
+            service.updateSnapshot(replacement);
+        }
+    }
+    done.store(true);
+    reader.join();
+    assert(retained->size() == 32 && retained->front().id == "first");
+    service.updateChannelsForBackend("other", b);
+    cache.clearBackend("home");
+    assert(!cache.copyChannelsForBackend("home"));
+    const auto other = cache.copyChannelsForBackend("other");
+    assert(other && other->size() == 64 && other->front().id == "second");
+    service.clear();
+    assert(!cache.copyChannelsForBackend("other"));
+    std::cout << "EPG_OWNED_CHANNEL_COPY_OWNER_UPDATES=PASS\n";
+}
+
 int main()
 {
+    test_owned_channel_copy_during_owner_updates();
     test_service_exposes_existing_cache_boundary();
     test_update_snapshot_replaces_complete_snapshot();
     test_event_free_snapshot_does_not_mark_preview_cache_ready();

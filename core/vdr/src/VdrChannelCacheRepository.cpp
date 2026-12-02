@@ -66,6 +66,9 @@ bool VdrChannelCacheRepository::replaceChannelsForBackend(
     const std::string& backendId,
     const std::vector<VdrChannel>& channels)
 {
+    // Same file-scoped lease as the existing runtime write owners. Acquire
+    // before the repository lock and keep it through COMMIT/ROLLBACK.
+    auto transactionLease = database_.acquireTransactionLease();
     std::lock_guard<std::recursive_mutex> lock(mutex_);
 
     if (!ensureSchema())

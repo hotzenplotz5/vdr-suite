@@ -158,6 +158,22 @@ require(
     "dirty refresh retry handler ordering invalid"
 )
 
+# Only the Core startup path may borrow a live VdrSnapshot. The background
+# persistence path must copy channels under the cache's narrow boundary
+# before touching its independent database connection.
+refresh = worker[worker.index("void DaemonRuntime::refreshEpgCacheForAllBackends("):
+                 worker.index("void DaemonRuntime::publishCompletedEpgMetadata()")]
+require("snapshotForBackend(" not in refresh,
+        "EPG worker must not borrow a mutable snapshot pointer")
+require(".copyChannelsForBackend(" in refresh,
+        "EPG worker must retain an owned channel copy")
+require("VdrChannelCacheRepository channelCache(channelDatabase);" in refresh and
+        "channelDatabase.open(config_.databasePath())" in refresh and
+        "channelCache(database_)" not in refresh,
+        "EPG channel persistence must not enter the Core database connection")
+require(refresh.index(".copyChannelsForBackend(") <
+        refresh.index("channelCache.replaceChannelsForBackend("),
+        "copy must finish before channel persistence")
 if errors:
     for error in errors:
         print("FAIL:", error)

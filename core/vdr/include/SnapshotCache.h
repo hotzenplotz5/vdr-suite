@@ -5,6 +5,8 @@
 
 #include <cstdint>
 #include <map>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,7 +35,12 @@ public:
     void clear();
 
     bool hasSnapshotForBackend(const std::string& backendId) const;
+    // The existing pointer/reference accessors remain Core-owner-only.
+    // EPG persistence may copy just the channels off-owner, never borrow
+    // mutable snapshot storage or retain the lock across I/O.
     const VdrSnapshot* snapshotForBackend(const std::string& backendId) const;
+    std::optional<std::vector<VdrChannel>> copyChannelsForBackend(
+        const std::string& backendId) const;
     void updateForBackend(const std::string& backendId, const VdrSnapshot& snapshot);
     void clearBackend(const std::string& backendId);
     std::vector<std::string> backendIds() const;
@@ -50,9 +57,17 @@ private:
                                 const Domain& value,
                                 std::uint64_t Revision::*revision)
     {
+        // Map insertion/replacement and channel writes synchronize with
+        // the one off-owner channel-copy API. Other fields are disjoint;
+        // never hold its lock while copying a large unrelated domain.
+        std::unique_lock<std::mutex> channelLock(channelCopyMutex_);
         auto& scoped = snapshotsByBackend_[backendId];
+        if (revision != &Revision::channels)
+            channelLock.unlock();
         scoped.backendId = backendId;
         scoped.*member = value;
+        if (channelLock.owns_lock())
+            channelLock.unlock();
         if (hasSnapshot_ && snapshot_.backendId == backendId)
             snapshot_.*member = value;
         else
@@ -67,6 +82,7 @@ private:
     std::map<std::string, Revision> revisionsByBackend_;
     bool hasSnapshot_;
     VdrSnapshot snapshot_;
+    mutable std::mutex channelCopyMutex_;
     std::map<std::string, VdrSnapshot> snapshotsByBackend_;
 };
 
