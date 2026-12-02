@@ -10,6 +10,7 @@
 #include "VdrTimer.h"
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,9 +41,16 @@ public:
 
     std::vector<VdrChannel> getChannels() const;
     std::vector<VdrChannel> getChannelsForBackend(const std::string& backendId) const;
+    // Serial-owner value reads; no borrowed snapshot escapes this service.
+    std::optional<bool> containsChannelForBackend(const std::string& backendId,
+        const std::string& channelId) const;
+    std::optional<VdrChannel> getChannelForBackend(const std::string& backendId,
+        const std::string& channelId) const;
 
     std::vector<VdrEvent> getEvents() const;
     std::vector<VdrEvent> getEventsForBackend(const std::string& backendId) const;
+    std::vector<VdrEvent> getEventsForChannel(const std::string& backendId,
+        const std::string& channelId) const;
 
     SearchTimerPreviewEpgCache& searchTimerPreviewEpgCache();
     const SearchTimerPreviewEpgCache& searchTimerPreviewEpgCache() const;

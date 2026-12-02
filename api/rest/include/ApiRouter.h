@@ -449,7 +449,9 @@ public:
         if (!lastEventId.empty() &&
             requestTarget.substr(0, requestTarget.find('?')) == "/api/vdr/live")
             return handleGet(requestTarget, lastEventId);
-        return handleGet(requestTarget, "", deferredLiveRead);
+        if (deferredLiveRead)
+            return handleGet(requestTarget, "", deferredLiveRead);
+        return handleGet(requestTarget);
     }
 
     ApiResponse handleClientDelete(

@@ -1,6 +1,5 @@
 #include "HbbtvControlPlaneReadService.h"
 
-#include <algorithm>
 #include <ctime>
 #include <utility>
 
@@ -59,20 +58,15 @@ HbbtvControlPlaneReadService::fenceContext(
         return result;
     }
 
-    if (!snapshotReadService_.hasSnapshotForBackend(backendId))
+    const auto channelPresent = snapshotReadService_.containsChannelForBackend(
+        backendId, channelId);
+    if (!channelPresent.has_value())
     {
         result.error = "hbbtv_backend_snapshot_unavailable";
         return result;
     }
 
-    const auto channels = snapshotReadService_.getChannelsForBackend(backendId);
-    const bool channelPresent = std::any_of(
-        channels.begin(),
-        channels.end(),
-        [&channelId](const VdrChannel& channel) {
-            return channel.id == channelId;
-        });
-    if (!channelPresent)
+    if (!*channelPresent)
     {
         result.error = "hbbtv_channel_not_in_backend_snapshot";
         return result;

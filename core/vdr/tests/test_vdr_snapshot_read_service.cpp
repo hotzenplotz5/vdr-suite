@@ -5,6 +5,7 @@
 #include "VdrSnapshotReadService.h"
 
 #include <cassert>
+#include <iostream>
 
 static VdrSnapshot makeTestSnapshot()
 {
@@ -255,8 +256,48 @@ static void test_snapshot_read_service_ignores_preview_cache_for_backend_event_r
 }
 
 
+static void test_scoped_channel_and_event_projection()
+{
+    SnapshotCache cache;
+    SnapshotCacheService cacheService(cache);
+    SnapshotAccessService accessService(cacheService);
+    VdrSnapshotReadService readService(accessService);
+    assert(!readService.containsChannelForBackend("home", "wanted").has_value());
+    auto home = makeBackendSnapshot("home", "wanted", "recording");
+    home.events.clear();
+    for (int i = 0; i < 4096; ++i) {
+        VdrEvent event;
+        event.id = std::to_string(i);
+        event.channelId = (i == 1 || i == 4095) ? "wanted" : "other";
+        event.description = std::string(512, 'x');
+        home.events.push_back(std::move(event));
+    }
+    cache.updateForBackend("home", home);
+    cache.updateForBackend("away", makeBackendSnapshot("away", "elsewhere", "other-recording"));
+    assert(readService.containsChannelForBackend("home", "wanted") == true);
+    assert(readService.containsChannelForBackend("away", "wanted") == false);
+    assert(readService.containsChannelForBackend("home", "missing") == false);
+    const auto channel = readService.getChannelForBackend("home", "wanted");
+    assert(channel && channel->id == "wanted" && channel->name == "home Channel");
+    assert(!readService.getChannelForBackend("away", "wanted"));
+    assert(!readService.getChannelForBackend("missing", "wanted"));
+    auto events = readService.getEventsForChannel("home", "wanted");
+    assert(events.size() == 2 && events[0].id == "1" && events[1].id == "4095");
+    assert(events[0].description == std::string(512, 'x'));
+    assert(readService.getEventsForChannel("away", "wanted").empty());
+    assert(readService.getEventsForChannel("missing", "wanted").empty());
+    home.channels.clear();
+    home.events.clear();
+    cache.updateForBackend("home", home);
+    assert(readService.containsChannelForBackend("home", "wanted") == false);
+    assert(readService.getEventsForChannel("home", "wanted").empty());
+    assert(channel->id == "wanted" && events[0].id == "1");
+    std::cout << "VDR_SCOPED_LIVE_CHANNEL_EVENT_PROJECTION=PASS" << std::endl;
+}
+
 int main()
 {
+    test_scoped_channel_and_event_projection();
     test_snapshot_read_service_without_snapshot();
     test_snapshot_read_service_with_snapshot();
     test_snapshot_read_service_reads_matching_backend();
