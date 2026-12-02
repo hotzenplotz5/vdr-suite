@@ -1116,9 +1116,16 @@ bool DaemonRuntime::initialize()
     searchTimerPreviewEpgCache_ = std::make_unique<SearchTimerPreviewEpgCache>();
     searchTimerPreviewEpgCacheRefreshServiceRegistry_ =
         std::make_unique<SearchTimerPreviewEpgCacheRefreshServiceRegistry>();
-    // Do not let EPG warmup transactions share the Core connection's
-    // transaction state. Keep the existing repository owner and file lease.
-    // In-memory databases and failed connection setup retain the old path.
+    // Preserve the established schema initialization and startup outcome.
+    epgEventRepository_ = std::make_unique<EpgEventRepository>(database_);
+    if (!epgEventRepository_->ensureSchema()) {
+        std::cerr << "failed to initialize EPG cache repository schema" << std::endl;
+        return false;
+    }
+
+    // Isolate EPG refresh transactions on the same state file. No change
+    // to the existing repository or file lease. In-memory databases and
+    // failed connection setup retain the already initialized repository.
     const std::string epgDatabaseFilename = database_.filename();
     if (!epgDatabaseFilename.empty() &&
         epgEventDatabase_.open(epgDatabaseFilename)) {
@@ -1126,12 +1133,6 @@ bool DaemonRuntime::initialize()
             std::make_unique<EpgEventRepository>(epgEventDatabase_);
     } else {
         epgEventDatabase_.close();
-        epgEventRepository_ = std::make_unique<EpgEventRepository>(database_);
-    }
-
-    if (!epgEventRepository_->ensureSchema()) {
-        std::cerr << "failed to initialize EPG cache repository schema" << std::endl;
-        return false;
     }
 
     epgArtworkRepository_ = std::make_unique<EpgArtworkRepository>(database_);

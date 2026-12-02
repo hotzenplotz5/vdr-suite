@@ -198,6 +198,20 @@ require("DaemonSqliteShutdownCancellation epgSqliteCancellation(" in shutdown an
         shutdown.index("epgEventRepository_.reset();") <
         shutdown.index("epgEventDatabase_.close();"),
         "EPG event connection must retain cancellation and repository lifetime")
+# Schema initialization must still use the original startup connection.
+require(initialization.index("std::make_unique<EpgEventRepository>(database_)") <
+        initialization.index("epgEventRepository_->ensureSchema()") <
+        initialization.index("epgEventDatabase_.open(epgDatabaseFilename)"),
+        "dedicated connection setup must preserve the existing schema startup path")
+overlay_start = backend.index("LiveRemoteApiRuntime::instance().configure(")
+overlay_end = backend.index("LiveRemoteApiRuntime::instance().registerRestfulApiBackend(",
+                            overlay_start)
+overlay = backend[overlay_start:overlay_end]
+require("epgCacheServiceRegistry_->findService(backendId)" in overlay and
+        "service->findNowNextForBackend(" in overlay and
+        overlay.index("service->findNowNextForBackend(") <
+        overlay.index("epgEventRepository_->findNowNextForBackend("),
+        "live overlay must prefer the existing backend-scoped EPG read service")
 if errors:
     for error in errors:
         print("FAIL:", error)
