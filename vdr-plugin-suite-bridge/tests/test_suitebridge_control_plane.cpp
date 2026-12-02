@@ -579,7 +579,7 @@ int main()
     assert(decodeQuery(payload,decoded) && decoded.artist==query.artist);
     auto pending=std::async(std::launch::async,[&] {
       return transact(path,Operation::MusicCatalogQuery,21,
-          monotonicNowNanoseconds()+12000000000ULL,payload);
+          monotonicNowNanoseconds()+16000000000ULL,payload);
     });
     const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
     while(server.SnapshotMetrics().admittedByOperation[27]==0 &&
@@ -721,6 +721,70 @@ int main()
     assert(encodeArtworkChunk({17,0,{}},0,chunk.payload));
     assert(emptyArtwork.Append(chunk) && emptyArtwork.Done() && emptyArtwork.Take().png.empty());
     assert(!encodeArtworkRequest(0,artworkPayload));
+
+    std::string editPayload,scanPayload;
+    const Edit edit{EditKind::AppendByName,false,17,0,"Mix"};
+    assert(encodeEdit(edit,editPayload));
+    Edit decodedEdit;
+    assert(decodeEdit(editPayload,decodedEdit) && decodedEdit.name=="Mix" &&
+           decodedEdit.kind==EditKind::AppendByName && decodedEdit.trackId==17);
+    assert(!encodeEdit({EditKind::DeletePlaylist,false,17,23,{}},editPayload));
+    assert(!encodeEdit({EditKind::Favorite,true,0,0,{}},editPayload));
+    for (const Edit &valid : std::vector<Edit>{
+        {EditKind::Favorite,true,17,0,{}},{EditKind::Favorite,false,17,0,{}},
+        {EditKind::CreatePlaylist,false,0,0,"Mix"},
+        {EditKind::RenamePlaylist,false,0,23,"New"},
+        {EditKind::DeletePlaylist,false,0,23,{}},
+        {EditKind::RemoveTrack,false,17,23,{}},
+        {EditKind::MoveUp,false,17,23,{}},{EditKind::MoveDown,false,17,23,{}}}) {
+      std::string wire;
+      assert(encodeEdit(valid,wire) && decodeEdit(wire,decodedEdit));
+    }
+    assert(encodeEdit(edit,editPayload));
+    auto editPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogEdit,30,
+          monotonicNowNanoseconds()+3000000000ULL,editPayload);
+    });
+    const auto editUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool editSubmitted=false;
+    while(!editSubmitted && std::chrono::steady_clock::now()<editUntil)
+      server.DispatchMusicEdit([&](const char *id,void *data) {
+        auto &n=*static_cast<MP3CatalogEditV1 *>(data);
+        assert(std::strcmp(id,"MP3-CatalogEdit-v1")==0 && n.kind==3 &&
+               n.trackId==17 && std::string(n.name)=="Mix");
+        n.status=0; n.requestId=91; editSubmitted=true; return true;
+      });
+    assert(editSubmitted && editPending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    assert(encodeScan(ScanAction::Cancel,scanPayload));
+    auto scanPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogScan,31,
+          monotonicNowNanoseconds()+2000000000ULL,scanPayload);
+    });
+    const auto scanUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool scanSubmitted=false;
+    while(!scanSubmitted && std::chrono::steady_clock::now()<scanUntil)
+      server.DispatchMusicScan([&](const char *id,void *data) {
+        auto &n=*static_cast<MP3CatalogScanV1 *>(data);
+        assert(std::strcmp(id,"MP3-CatalogScan-v1")==0 && n.action==3);
+        n.status=0; scanSubmitted=true; return true;
+      });
+    assert(scanSubmitted);
+    auto scanned=scanPending.get();
+    assert(scanned.result==Result::Success && scanned.payload=="0");
+    assert(editPending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    MP3CatalogEditResultV1 edited{};
+    edited.size=sizeof(edited); edited.requestId=90;
+    assert(!server.AcceptMusicEditResult(edited));
+    edited.requestId=91; edited.status=5;
+    std::strcpy(edited.error,"/private/native/database");
+    assert(server.AcceptMusicEditResult(edited));
+    auto editResponse=editPending.get();
+    assert(editResponse.result==Result::NativeRejected && editResponse.replyCode==451 &&
+           editResponse.payload=="5");
+    assert(server.SnapshotMetrics().executedByOperation[31]==1);
+    assert(server.SnapshotMetrics().executedByOperation[32]==1);
+    assert(!encodeScan(static_cast<ScanAction>(0),scanPayload));
+    assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
     assert(transact(path,Operation::MusicSnapshot,22,
         monotonicNowNanoseconds()+1000000000ULL).result==Result::Success);
     assert(transact(path,Operation::MusicCatalogQuery,23,

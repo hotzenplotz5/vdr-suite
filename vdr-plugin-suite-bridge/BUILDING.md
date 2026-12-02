@@ -173,3 +173,12 @@ image is distinct from failure; partial/mismatched transfers never publish a
 partial result. The separate configurable artwork operation deadline defaults
 to seven seconds (native converter child deadline is five seconds plus query,
 main-thread handoff and transfer). Other operation deadlines are unchanged.
+
+MusicCatalogEdit (32) mirrors native favorite and named/saved playlist edits
+with a separate asynchronous result slot. No SQL or copied database, raw
+provider error, automatic replay or early success. Completion is native
+edit status; existing library revision/events provide readback. MusicCatalogScan
+(33) submits incremental/full/cancel through the native scan service on
+MainThreadHook; accepted means request admission, not scan completion.
+The existing scan snapshot/events report progress/state. Slots are independent
+of pending catalog reads, artwork, play and each other; no new worker thread.

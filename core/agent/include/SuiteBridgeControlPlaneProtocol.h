@@ -59,6 +59,8 @@ enum class Operation : std::uint16_t
     MusicPlaybackControl = 29,
     MusicCatalogPlay = 30,
     MusicCatalogArtwork = 31,
+    MusicCatalogEdit = 32,
+    MusicCatalogScan = 33,
 };
 
 enum class ServiceClass : std::uint16_t
@@ -137,6 +139,8 @@ inline const char* operationName(Operation operation)
         case Operation::MusicPlaybackControl: return "music-playback-control";
         case Operation::MusicCatalogPlay: return "music-catalog-play";
         case Operation::MusicCatalogArtwork: return "music-catalog-artwork";
+        case Operation::MusicCatalogEdit: return "music-catalog-edit";
+        case Operation::MusicCatalogScan: return "music-catalog-scan";
     }
     return "unknown";
 }
@@ -144,7 +148,7 @@ inline const char* operationName(Operation operation)
 inline bool knownOperation(Operation operation)
 {
     const auto value = static_cast<std::uint16_t>(operation);
-    return value >= 1 && value <= 31;
+    return value >= 1 && value <= 33;
 }
 
 inline ServiceClass serviceClass(Operation operation)
@@ -187,6 +191,8 @@ inline std::size_t requestPayloadLimit(Operation operation)
         operation == Operation::MusicSnapshot ||
         operation == Operation::MusicSubscribe)
         return 0;
+    if (operation == Operation::MusicCatalogScan) return 8;
+    if (operation == Operation::MusicCatalogEdit) return 287;
     if (operation == Operation::MusicPlaybackControl ||
         operation == Operation::MusicCatalogArtwork) return 12;
     return operation == Operation::SearchTimerCasExecute ||

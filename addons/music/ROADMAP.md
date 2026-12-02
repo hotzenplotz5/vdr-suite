@@ -219,3 +219,15 @@ increase other control-plane timeouts. Agent socket regression delays first
 cover frame beyond the ordinary fixture budget. Native timing remains to be
 measured on real VDR. Explicit mutation deadline replies no longer imply
 that a dispatched operation was never executed.
+
+### MUSIC.1 — native library mutation and scan (2026-12-02)
+
+Private operations 32/33 cover native favorite on/off, create/rename/delete
+saved playlist, append by name, remove and move track up/down, and incremental/
+full/cancel scan. Edit waits for matching native asynchronous completion; scan
+returns native admission only. No raw error paths, duplicate database, scanner,
+automatic mutation replay or new worker. Readback uses existing library revision,
+scan state and music change hints. Independent slots. Tests cover typed argument
+matrix, wrong edit callback identity, native failure, independent cancel while
+edit pending, and Agent success/busy. Current artwork CI was still incomplete at
+start of this slice. No public activation or API wiring yet.

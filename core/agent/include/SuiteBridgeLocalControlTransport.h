@@ -14,6 +14,7 @@
 #include "SuiteBridgeMusicControlProtocol.h"
 #include "SuiteBridgeMusicPlayProtocol.h"
 #include "SuiteBridgeMusicArtworkProtocol.h"
+#include "SuiteBridgeMusicEditProtocol.h"
 #include "SuiteBridgeControlSocketPath.h"
 #include "SuiteBridgeLiveSourceTransport.h"
 
@@ -73,6 +74,8 @@ public:
 
     // Private read-only native provider snapshot, not an activation grant.
     SuiteBridgeCommandReply readMusicSnapshot();
+    SuiteBridgeCommandReply editMusicCatalog(const music::Edit &request,music::CatalogStatus &status);
+    SuiteBridgeCommandReply scanMusicCatalog(music::ScanAction action,music::CatalogStatus &status);
     SuiteBridgeCommandReply readMusicArtwork(std::int64_t trackId,music::ArtworkResult &result);
     SuiteBridgeCommandReply playMusicCatalog(const music::Play &request, music::PlayResult &result);
     SuiteBridgeCommandReply controlMusicPlayback(const music::Control &control, music::ControlStatus &status);

@@ -398,6 +398,59 @@ void SuiteBridgeControlPlane::log(
   logger_(message.str());
 }
 
+void SuiteBridgeControlPlane::DispatchMusicEdit(const SuiteBridgeMusicEdit::Caller &call)
+{
+  if (!Running()) return;
+  musicEdit_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicCatalogEdit)];
+    return call(id, data);
+  });
+}
+
+void SuiteBridgeControlPlane::finishMusicEdit(bool stopping)
+{
+  auto job=musicEdit_.Take(stopping);
+  if (!job) return;
+  const auto result=job->result;
+  if (result!=Result::Success) ++rejected_;
+  if (result==Result::DeadlineExpired && job->phase==SuiteBridgeMusicEdit::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  const bool native=result==Result::Success || result==Result::NativeRejected;
+  sendResult(job->fd,job->request,result,
+      result==Result::Success?900:result==Result::NativeRejected?451:0,
+      native?std::to_string(job->native.status):std::string(),"music_edit_completion");
+  close(job->fd);
+}
+
+void SuiteBridgeControlPlane::DispatchMusicScan(const SuiteBridgeMusicScan::Caller &call)
+{
+  if (!Running()) return;
+  musicScan_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicCatalogScan)];
+    return call(id, data);
+  });
+}
+
+void SuiteBridgeControlPlane::finishMusicScan(bool stopping)
+{
+  auto job=musicScan_.Take(stopping);
+  if (!job) return;
+  const auto result=job->result;
+  if (result!=Result::Success) ++rejected_;
+  if (result==Result::DeadlineExpired && job->phase==SuiteBridgeMusicScan::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  const bool native=result==Result::Success || result==Result::NativeRejected;
+  sendResult(job->fd,job->request,result,
+      result==Result::Success?900:result==Result::NativeRejected?451:0,
+      native?std::to_string(job->native.status):std::string(),"music_scan_completion");
+  close(job->fd);
+}
+
+bool SuiteBridgeControlPlane::AcceptMusicEditResult(const MP3CatalogEditResultV1 &result)
+{
+  return musicEdit_.OnResult(result);
+}
+
 void SuiteBridgeControlPlane::DispatchMusicArtwork(const SuiteBridgeMusicArtwork::Caller &call)
 {
   if (!Running()) return;
@@ -565,6 +618,8 @@ void SuiteBridgeControlPlane::acceptLoop()
     // Reuse existing socket readiness loop; no additional poller or
     // shared service-lane wait for the asynchronous native query.
     finishMusicControl();
+    finishMusicEdit();
+    finishMusicScan();
     finishMusicPlay();
     finishMusicCatalog();
     finishMusicArtwork();
@@ -635,6 +690,36 @@ void SuiteBridgeControlPlane::acceptLoop()
           {},
           "deadline_expired_at_admission");
       close(client);
+      continue;
+    }
+
+    if (request.operation == Operation::MusicCatalogEdit) {
+      const auto admitted=musicEdit_.Admit(client,request);
+      if (admitted==SuiteBridgeMusicEdit::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy=admitted==SuiteBridgeMusicEdit::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client,request,busy?Result::Overloaded:Result::NativeRejected,
+            busy?0:501,{},busy?"music_edit_busy":"music_edit_invalid");
+        close(client);
+      }
+      continue;
+    }
+
+    if (request.operation == Operation::MusicCatalogScan) {
+      const auto admitted=musicScan_.Admit(client,request);
+      if (admitted==SuiteBridgeMusicScan::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy=admitted==SuiteBridgeMusicScan::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client,request,busy?Result::Overloaded:Result::NativeRejected,
+            busy?0:501,{},busy?"music_scan_busy":"music_scan_invalid");
+        close(client);
+      }
       continue;
     }
 
@@ -779,6 +864,8 @@ void SuiteBridgeControlPlane::acceptLoop()
     queueChanged_[lane].notify_one();
   }
   finishMusicControl(true);
+  finishMusicEdit(true);
+  finishMusicScan(true);
   finishMusicPlay(true);
   finishMusicCatalog(true);
   finishMusicArtwork(true);

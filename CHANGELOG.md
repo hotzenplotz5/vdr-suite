@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music native library editing and scan (development)
+
+- Native typed favorite and saved playlist mutations with matched asynchronous completion, and incremental/full/cancel scan admission using existing native scanner. No second database or scanner.
+
 ## 2026-12-02 — Music native artwork transport (development)
 
 - Transfer native PNG previews by track identity over bounded nonblocking same-socket frames. Complete images only, no second renderer or persistent cover cache. Dedicated artwork timeout accounts for native cold conversion.

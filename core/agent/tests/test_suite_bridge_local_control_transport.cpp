@@ -1216,6 +1216,42 @@ int main()
         }
     }
 
+    {
+        namespace music=vdrsuite::agent::music;
+        const std::string path=hbbtvEventPath+"-music-edit";
+        const music::Edit edit{music::EditKind::Favorite,true,17,0,{}};
+        std::string payload;
+        assert(music::encodeEdit(edit,payload));
+        std::thread provider([&] {
+            serveOperation(path,Operation::MusicCatalogEdit,900,"0",0,payload);
+        });
+        waitForSocket(path);
+        hbbtvEventConfig.socketPath=path;
+        SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
+        music::CatalogStatus status=music::CatalogStatus::Failed;
+        const auto reply=transport.editMusicCatalog(edit,status);
+        assert(reply.transportSucceeded() && reply.replyCode==900 &&
+               status==music::CatalogStatus::Accepted);
+        provider.join();
+    }
+    {
+        namespace music=vdrsuite::agent::music;
+        const std::string path=hbbtvEventPath+"-music-scan";
+        std::string payload;
+        assert(music::encodeScan(music::ScanAction::Full,payload));
+        std::thread provider([&] {
+            serveOperation(path,Operation::MusicCatalogScan,451,"3",0,payload);
+        });
+        waitForSocket(path);
+        hbbtvEventConfig.socketPath=path;
+        SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
+        music::CatalogStatus status=music::CatalogStatus::Failed;
+        const auto reply=transport.scanMusicCatalog(music::ScanAction::Full,status);
+        assert(reply.transportSucceeded() && reply.replyCode==451 &&
+               status==music::CatalogStatus::Busy);
+        provider.join();
+    }
+
     const std::string musicEventPath = hbbtvEventPath + "-music";
     std::thread musicEventServer([&] {
         servePresentationEventStream(musicEventPath, Operation::MusicSubscribe);

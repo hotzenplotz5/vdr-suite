@@ -60,6 +60,10 @@ const char *cPluginSuiteBridge::Description(void)
 
 bool cPluginSuiteBridge::Service(const char *Id, void *Data)
 {
+  if (Id != nullptr && std::strcmp(Id, "MP3-CatalogEditResult-v1") == 0) {
+    if (Data == nullptr) return true;
+    return controlPlane_.AcceptMusicEditResult(*static_cast<const MP3CatalogEditResultV1 *>(Data));
+  }
   if (Id != nullptr && std::strcmp(Id, "MP3-CatalogArtworkResult-v1") == 0) {
     if (Data == nullptr) return true;
     return controlPlane_.AcceptMusicArtworkResult(*static_cast<const MP3CatalogArtworkResultV1 *>(Data));
@@ -474,6 +478,14 @@ void cPluginSuiteBridge::MainThreadHook(void)
     return provider && provider->Service(id, data);
   });
   controlPlane_.DispatchMusicPlay([](const char *id, void *data) {
+    auto *provider = cPluginManager::GetPlugin("mp3");
+    return provider && provider->Service(id, data);
+  });
+  controlPlane_.DispatchMusicEdit([](const char *id, void *data) {
+    auto *provider = cPluginManager::GetPlugin("mp3");
+    return provider && provider->Service(id, data);
+  });
+  controlPlane_.DispatchMusicScan([](const char *id, void *data) {
     auto *provider = cPluginManager::GetPlugin("mp3");
     return provider && provider->Service(id, data);
   });
