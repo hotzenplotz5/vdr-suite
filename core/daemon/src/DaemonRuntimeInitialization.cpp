@@ -1116,7 +1116,18 @@ bool DaemonRuntime::initialize()
     searchTimerPreviewEpgCache_ = std::make_unique<SearchTimerPreviewEpgCache>();
     searchTimerPreviewEpgCacheRefreshServiceRegistry_ =
         std::make_unique<SearchTimerPreviewEpgCacheRefreshServiceRegistry>();
-    epgEventRepository_ = std::make_unique<EpgEventRepository>(database_);
+    // Do not let EPG warmup transactions share the Core connection's
+    // transaction state. Keep the existing repository owner and file lease.
+    // In-memory databases and failed connection setup retain the old path.
+    const std::string epgDatabaseFilename = database_.filename();
+    if (!epgDatabaseFilename.empty() &&
+        epgEventDatabase_.open(epgDatabaseFilename)) {
+        epgEventRepository_ =
+            std::make_unique<EpgEventRepository>(epgEventDatabase_);
+    } else {
+        epgEventDatabase_.close();
+        epgEventRepository_ = std::make_unique<EpgEventRepository>(database_);
+    }
 
     if (!epgEventRepository_->ensureSchema()) {
         std::cerr << "failed to initialize EPG cache repository schema" << std::endl;
@@ -1164,6 +1175,13 @@ bool DaemonRuntime::initialize()
 
         backendRuntimeContexts_.push_back(
             std::move(backendRuntimeContext));
+    }
+
+    // Genre runtime has established the existing WAL/NORMAL policy by now.
+    // Match its connection-local synchronous setting for cache writes.
+    if (epgEventDatabase_.isOpen() &&
+        GenreBrowserApiRuntime::instance().configured()) {
+        epgEventDatabase_.execute("PRAGMA synchronous=NORMAL;");
     }
 
     snapshotChangeFeed_ = std::make_unique<SnapshotChangeFeed>();

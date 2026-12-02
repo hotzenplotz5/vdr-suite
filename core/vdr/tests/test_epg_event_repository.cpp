@@ -928,8 +928,45 @@ static void test_epg_window_keyset_multi_day_and_stale_cursor()
     std::remove(filename.c_str());
 }
 
+static void test_separate_writer_preserves_core_read_transaction()
+{
+    const std::string filename =
+        "/tmp/vdr-suite-epg-separate-writer-test.db";
+    std::remove(filename.c_str());
+    {
+        Database core, writer;
+        assert(core.open(filename));
+        assert(core.execute("PRAGMA journal_mode=WAL;"));
+        assert(writer.open(core.filename()));
+        EpgEventRepository coreRepo(core), writerRepo(writer);
+        assert(writerRepo.ensureSchema());
+        assert(writerRepo.upsertEventsForBackend("home", {
+            make_event("old", "ch", "Old", "1000", "2000")}));
+        assert(writerRepo.upsertEventsForBackend("remote", {
+            make_event("old", "ch", "Remote", "1000", "2000")}));
+
+        assert(core.execute("BEGIN;"));
+        assert(coreRepo.containsEventForBackend("home", "ch", "old"));
+        const auto stored = writerRepo.replaceAuthoritativeWindowForBackend(
+            "home", "900", "2100", {"ch"}, {
+                make_event("new", "ch", "New", "1000", "2000")});
+        assert(stored.stored && stored.removedEvents.size() == 1);
+        assert(core.transactionActive());
+        assert(!writer.transactionActive());
+        assert(coreRepo.containsEventForBackend("home", "ch", "old"));
+        assert(!coreRepo.containsEventForBackend("home", "ch", "new"));
+        assert(core.execute("ROLLBACK;"));
+        assert(!coreRepo.containsEventForBackend("home", "ch", "old"));
+        assert(coreRepo.containsEventForBackend("home", "ch", "new"));
+        assert(coreRepo.containsEventForBackend("remote", "ch", "old"));
+    }
+    std::remove(filename.c_str());
+    std::cout << "EPG_SEPARATE_WRITER_CORE_TRANSACTION=PASS\n";
+}
+
 int main()
 {
+    test_separate_writer_preserves_core_read_transaction();
     test_epg_window_keyset_multi_day_and_stale_cursor();
     test_exact_native_epg_event_read_respects_source_provenance();
     test_event_id_source_evidence_is_durable_and_fail_closed();

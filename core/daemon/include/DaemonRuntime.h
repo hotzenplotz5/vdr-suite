@@ -284,6 +284,8 @@ private:
     ConsoleRuntimeLogger runtimeLogger_;
     RuntimeDiagnosticsService runtimeDiagnosticsService_;
     Database database_;
+    // EPG cache persistence owns a separate handle to the same state file.
+    Database epgEventDatabase_;
     // Authentication reads use their own SQLite handle: the main runtime
     // connection is also used by background cache / metadata writers.
     Database backendAgentAuthReadDatabase_;

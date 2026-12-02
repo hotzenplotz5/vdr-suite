@@ -174,6 +174,30 @@ require("VdrChannelCacheRepository channelCache(channelDatabase);" in refresh an
 require(refresh.index(".copyChannelsForBackend(") <
         refresh.index("channelCache.replaceChannelsForBackend("),
         "copy must finish before channel persistence")
+# The existing EPG event repository owns the dedicated same-file handle;
+# Core startup fallback remains available and shutdown joins before close.
+initialization = (
+    ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp"
+).read_text(encoding="utf-8")
+runtime_header = (
+    ROOT / "core/daemon/include/DaemonRuntime.h"
+).read_text(encoding="utf-8")
+shutdown = (
+    ROOT / "core/daemon/src/DaemonRuntimeShutdown.cpp"
+).read_text(encoding="utf-8")
+require("Database epgEventDatabase_;" in runtime_header and
+        "epgEventDatabase_.open(epgDatabaseFilename)" in initialization and
+        "epgDatabaseFilename = database_.filename()" in initialization and
+        "std::make_unique<EpgEventRepository>(epgEventDatabase_)" in initialization and
+        "std::make_unique<EpgEventRepository>(database_)" in initialization and
+        "*epgEventRepository_," in backend,
+        "EPG event cache must reuse the dedicated same-file repository with fallback")
+require("DaemonSqliteShutdownCancellation epgSqliteCancellation(" in shutdown and
+        shutdown.index("epgEventDatabase_.handle()") <
+        shutdown.index("stopEpgCacheWarmupWorker();") <
+        shutdown.index("epgEventRepository_.reset();") <
+        shutdown.index("epgEventDatabase_.close();"),
+        "EPG event connection must retain cancellation and repository lifetime")
 if errors:
     for error in errors:
         print("FAIL:", error)

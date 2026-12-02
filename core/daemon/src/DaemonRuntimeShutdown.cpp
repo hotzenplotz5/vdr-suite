@@ -28,6 +28,8 @@ void DaemonRuntime::shutdown()
     {
         DaemonSqliteShutdownCancellation sqliteCancellation(
             database_.handle());
+        DaemonSqliteShutdownCancellation epgSqliteCancellation(
+            epgEventDatabase_.handle());
         stopRecordingCacheWarmupWorker();
         stopEpgCacheWarmupWorker();
     }
@@ -208,6 +210,7 @@ void DaemonRuntime::shutdown()
     nativeTimerSnapshotRefreshPendingBackends_.clear();
     epgCacheServiceRegistry_.reset();
     epgEventRepository_.reset();
+    epgEventDatabase_.close();
     searchTimerPreviewEpgCacheRefreshServiceRegistry_.reset();
     searchTimerPreviewEpgCache_.reset();
     vdrSnapshotReadJsonSerializer_.reset();
