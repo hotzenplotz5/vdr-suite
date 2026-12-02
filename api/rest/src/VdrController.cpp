@@ -146,8 +146,8 @@ ApiResponse VdrController::getSnapshots()
     response.statusCode = 200;
     response.contentType = "application/json";
     response.body =
-        snapshotReadJsonSerializer_.serializeSnapshots(
-            snapshotReadService_.getSnapshots());
+        snapshotReadJsonSerializer_.serializeSnapshotSummaries(
+            snapshotReadService_.getSummaries());
 
     return response;
 }

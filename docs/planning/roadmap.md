@@ -209,6 +209,8 @@ Implementation order and acceptance: [PWA plan](../development/pwa-local-first-f
 
 **PERF-FINAL.1 — shared diagnostics prerequisite:** serialize concurrent sample append/eviction and snapshot reads on the existing RuntimeDiagnosticsService; aggregate outside the lock from a bounded value snapshot. Extend the existing native regression with concurrent writers and readers. No provider or lifecycle ownership change; full CI and real E2E remain open.
 
+**PERF-FINAL.2 — snapshot collection projection:** existing all-backends overview now projects counts through its snapshot access owner rather than copying all backend domains. Preserve original ordering/JSON and omission of disk free, legacy full-snapshot API and compatibility access implementations. Controller regression checks exact bytes and zero full-collection reads. CI pending.
+
 **PERF-FINAL.2 — snapshot health/summary projection:** avoid copying all four domain vectors for counts in the existing scoped/unscoped health and summary handlers. One existing serial snapshot lookup returns counts/status, preserving response bytes and backend/missing/disk semantics. Controller regression added. Previous cumulative EPG candidate 3c931e72ad56 passed all four workflows including three new native markers. New CI/runtime latency pending.
 
 **PERF-FINAL.2 — authoritative EPG membership work:** use one ordered channel count map including explicit empty channels, hash membership for incoming event keys, and reuse each cache ID for event/evidence persistence. Preserve retirement SQL order and truncation semantics. Add mixed coverage and owned-preview-to-Artwork integration regressions; CI and runtime latency pending.

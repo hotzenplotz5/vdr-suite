@@ -1,21 +1,5 @@
 #include "VdrSnapshotReadService.h"
 
-namespace
-{
-VdrSnapshotSummary summarize(const VdrSnapshot* snapshot)
-{
-    if (!snapshot) return {};
-    VdrSnapshotSummary result;
-    result.available = true;
-    result.status = snapshot->status;
-    result.channelCount = snapshot->channels.size();
-    result.eventCount = snapshot->events.size();
-    result.timerCount = snapshot->timers.size();
-    result.recordingCount = snapshot->recordings.size();
-    return result;
-}
-}
-
 VdrSnapshotReadService::VdrSnapshotReadService(
     ISnapshotAccessService& snapshotAccessService)
     : snapshotAccessService_(snapshotAccessService)
@@ -32,15 +16,20 @@ std::vector<VdrSnapshot> VdrSnapshotReadService::getSnapshots() const
     return snapshotAccessService_.snapshots();
 }
 
+std::vector<VdrSnapshotSummary> VdrSnapshotReadService::getSummaries() const
+{
+    return snapshotAccessService_.snapshotSummaries();
+}
+
 VdrSnapshotSummary VdrSnapshotReadService::getSummary() const
 {
-    return summarize(snapshotAccessService_.snapshot());
+    return VdrSnapshotSummary::fromSnapshot(snapshotAccessService_.snapshot());
 }
 
 VdrSnapshotSummary VdrSnapshotReadService::getSummaryForBackend(
     const std::string& backendId) const
 {
-    return summarize(snapshotAccessService_.snapshotForBackend(backendId));
+    return VdrSnapshotSummary::fromSnapshot(snapshotAccessService_.snapshotForBackend(backendId));
 }
 
 bool VdrSnapshotReadService::hasSnapshotForBackend(
