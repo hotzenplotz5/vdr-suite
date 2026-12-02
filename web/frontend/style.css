@@ -2231,7 +2231,7 @@ img[src*="/channel-logos/"]:not([src*="vdr-suite-brand"]) {
   accent-color: #3b82f6;
 }
 
-.settings-account-admin-grant-option:has(input:disabled) {
+.settings-account-admin-grant-option.inherited {
   cursor: default;
   opacity: 0.75;
 }
