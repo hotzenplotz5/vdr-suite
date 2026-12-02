@@ -201,13 +201,27 @@ for name, completion_id in (("Create", "current"), ("Delete", "candidate"),
                             ("Modify", "op")):
     source = (ROOT / f"core/daemon/src/NativeTimer{name}ProductiveRuntime.cpp").read_text()
     assert f"summary.completedBackends.insert({completion_id}.backendId);" in source
-assert polling.count("summary.completedBackends.begin(), summary.completedBackends.end()") == 3
+assert polling.count("for (const auto& backendId : summary.completedBackends)") == 3
+assert polling.count("++nativeTimerSnapshotRefreshSequence_") == 3
 refresh = polling[polling.index("// RESTfulAPI's change-state counter"):
                   polling.index('reportSlowStage("timer_snapshot_refresh")')]
 assert refresh.index("nativeTimerSnapshotRefreshPendingBackends_.count(context->backendId)") < refresh.index("reader.read(request)")
-assert refresh.index("snapshotCacheService_->updateTimersForBackend(") < refresh.index("nativeTimerSnapshotRefreshPendingBackends_.erase(context->backendId)")
+assert refresh.index("snapshotCacheService_->updateTimersForBackend(") < refresh.index("nativeTimerSnapshotRefreshPendingBackends_.erase(backendId)")
 assert refresh.count("nativeTimerSnapshotRefreshPendingBackends_.erase(") == 1
 assert "refreshedAll" not in refresh
+for marker in (
+    "pending->second != ticket",
+    "stillAgent->backendGeneration != backendGeneration",
+    "current.reset != revision.reset",
+    "current.full != revision.full",
+    "current.timers != revision.timers",
+    "timers.size() != inventoryIds.size() || liveIds != inventoryIds",
+    "backendPollingCoordinator_->requestReadback(",
+):
+    assert marker in refresh, marker
+acquisition = refresh[refresh.index("const auto acquire ="):refresh.index("const auto publish =")]
+assert "snapshotCacheService_" not in acquisition and "backendAgentRepository_" not in acquisition
+assert refresh.index("if (!publish(result)) return;") < refresh.index("snapshotChangeFeedService_->appendChanges(")
 
 print("Phase-69.C productive Native Timer CREATE runtime check passed")
 print("Boundary: existing daemon poll advances durable CREATE exactly once per state; native effect is reachable and requires real yaVDR acceptance")

@@ -268,6 +268,11 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
 
                 for (auto& [backendId, batch] : batches)
                 {
+                    // Already verified mutation refreshes take precedence over
+                    // passive freshness renewal on the same bounded read slot.
+                    if (providerPollingAsync_ &&
+                        nativeTimerSnapshotRefreshPendingBackends_.count(backendId))
+                        continue;
                     for (const auto& context : backendRuntimeContexts_)
                     {
                         if (!context || !context->httpClient ||
@@ -477,8 +482,9 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now()
                     .time_since_epoch()).count());
-        nativeTimerSnapshotRefreshPendingBackends_.insert(
-            summary.completedBackends.begin(), summary.completedBackends.end());
+        for (const auto& backendId : summary.completedBackends)
+            nativeTimerSnapshotRefreshPendingBackends_[backendId] =
+                ++nativeTimerSnapshotRefreshSequence_;
     }
 
     reportSlowStage("native_timer_create");
@@ -545,8 +551,9 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
             acquireDelete,
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count());
-        nativeTimerSnapshotRefreshPendingBackends_.insert(
-            summary.completedBackends.begin(), summary.completedBackends.end());
+        for (const auto& backendId : summary.completedBackends)
+            nativeTimerSnapshotRefreshPendingBackends_[backendId] =
+                ++nativeTimerSnapshotRefreshSequence_;
     }
 
     reportSlowStage("native_timer_delete");
@@ -658,8 +665,9 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
             acquireModify,
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count());
-        nativeTimerSnapshotRefreshPendingBackends_.insert(
-            summary.completedBackends.begin(), summary.completedBackends.end());
+        for (const auto& backendId : summary.completedBackends)
+            nativeTimerSnapshotRefreshPendingBackends_[backendId] =
+                ++nativeTimerSnapshotRefreshSequence_;
     }
 
     reportSlowStage("native_timer_modify");
@@ -688,38 +696,101 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
             }
             try
             {
-                vdrsuite::vdr::RestfulApiNativeTimerInventoryReader reader(
-                    *context->httpClient);
-                vdrsuite::vdr::RestfulApiNativeTimerInventoryReadRequest request;
-                request.backendId = context->backendId;
-                request.backendGeneration = agent->backendGeneration;
-                request.observedAt = std::chrono::duration_cast<
-                    std::chrono::seconds>(
-                        std::chrono::system_clock::now()
+                const auto backendId = context->backendId;
+                const auto ticket = nativeTimerSnapshotRefreshPendingBackends_.at(backendId);
+                const auto revision =
+                    snapshotCacheService_->cache().revisionForBackend(backendId);
+                const auto backendGeneration = agent->backendGeneration;
+                struct AcquiredTimers {
+                    std::int64_t observedAt = 0;
+                    std::vector<VdrTimer> timers;
+                };
+
+                // Worker reads only the native provider, not the live snapshot,
+                // Agent repository or operation state.
+                const auto acquire =
+                    [http = context->httpClient.get(), service = context->service.get(),
+                     backendId, backendGeneration]() -> std::optional<AcquiredTimers>
+                {
+                    vdrsuite::vdr::RestfulApiNativeTimerInventoryReader reader(*http);
+                    vdrsuite::vdr::RestfulApiNativeTimerInventoryReadRequest request;
+                    request.backendId = backendId;
+                    request.backendGeneration = backendGeneration;
+                    request.observedAt = std::chrono::duration_cast<
+                        std::chrono::seconds>(std::chrono::system_clock::now()
                             .time_since_epoch()).count();
-                const auto inventory = reader.read(request);
-                if (!inventory.ok())
-                {
-                    continue;
-                }
+                    const auto inventory = reader.read(request);
+                    if (!inventory.ok()) return std::nullopt;
 
-                const auto timers = context->service->getTimers();
-                std::set<std::string> liveIds;
-                for (const auto& timer : timers)
-                    liveIds.insert(timer.id);
-                const std::set<std::string> inventoryIds(
-                    inventory.evidence.backendNativeTimerIds.begin(),
-                    inventory.evidence.backendNativeTimerIds.end());
+                    auto timers = service->getTimers();
+                    std::set<std::string> liveIds;
+                    for (const auto& timer : timers)
+                        liveIds.insert(timer.id);
+                    const std::set<std::string> inventoryIds(
+                        inventory.evidence.backendNativeTimerIds.begin(),
+                        inventory.evidence.backendNativeTimerIds.end());
+                    if (timers.size() != inventoryIds.size() || liveIds != inventoryIds)
+                        return std::nullopt;
+                    return AcquiredTimers{request.observedAt, std::move(timers)};
+                };
 
-                if (timers.size() != inventoryIds.size() ||
-                    liveIds != inventoryIds)
+                // Invoked only by the serial owner, after acquisition. Do not
+                // acknowledge a later operation or overwrite a newer Timer
+                // domain/full snapshot/reset with the older observation.
+                const auto publish =
+                    [this, backendId, backendGeneration, ticket, revision](
+                        const AcquiredTimers& result) -> bool
                 {
-                    continue;
+                    const auto pending =
+                        nativeTimerSnapshotRefreshPendingBackends_.find(backendId);
+                    if (pending == nativeTimerSnapshotRefreshPendingBackends_.end() ||
+                        pending->second != ticket)
+                        return false;
+                    const auto stillAgent =
+                        backendAgentRepository_->findAgentForBackend(backendId);
+                    const auto now = std::chrono::duration_cast<
+                        std::chrono::seconds>(std::chrono::system_clock::now()
+                            .time_since_epoch()).count();
+                    if (!stillAgent || stillAgent->revoked || stillAgent->incompatible ||
+                        stillAgent->backendGeneration != backendGeneration ||
+                        now < result.observedAt || now - result.observedAt > 30)
+                        return false;
+                    const auto current =
+                        snapshotCacheService_->cache().revisionForBackend(backendId);
+                    if (current.reset != revision.reset ||
+                        current.full != revision.full ||
+                        current.timers != revision.timers)
+                        return false;
+                    snapshotCacheService_->updateTimersForBackend(backendId, result.timers);
+                    nativeTimerSnapshotRefreshPendingBackends_.erase(backendId);
+                    return true;
+                };
+
+                if (providerPollingAsync_) {
+                    backendPollingCoordinator_->requestReadback(
+                        backendId, providerPollGeneration(backendId),
+                        [this, acquire, publish, backendId]()
+                            -> BackendPollingCoordinator::ReadbackPublication {
+                            auto result = acquire();
+                            if (!result) return {};
+                            return [this, publish, backendId, result = std::move(*result)] {
+                                if (!publish(result)) return;
+                                const int previous = snapshotChangeFeed_->latestSequenceNumber();
+                                snapshotChangeFeedService_->appendChanges(
+                                    *snapshotChangeFeed_, snapshotCacheService_->generation(),
+                                    {VdrChangeEvent(VdrChangeType::TimersChanged)}, backendId);
+                                for (const auto& entry : snapshotChangeFeed_->entries()) {
+                                    if (entry.sequenceNumber() > previous)
+                                        liveTransportService_->publishChangeFeedEntry(entry);
+                                }
+                            };
+                        },
+                        [this] { recordingCompletionWakeup_.notify(); });
+                } else {
+                    const auto result = acquire();
+                    if (result && publish(*result))
+                        refreshedNativeTimerBackends.insert(backendId);
                 }
-                snapshotCacheService_->updateTimersForBackend(
-                    context->backendId, timers);
-                refreshedNativeTimerBackends.insert(context->backendId);
-                nativeTimerSnapshotRefreshPendingBackends_.erase(context->backendId);
             }
             catch (const std::exception& error)
             {
