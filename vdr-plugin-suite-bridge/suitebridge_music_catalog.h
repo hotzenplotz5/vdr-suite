@@ -44,6 +44,16 @@ struct MP3QueuePageV1 {
     MP3QueueRowV1 rows[12];
 };
 
+// Current-track lyrics ABI from MP3 bafab98dacc9f00a926089e2ab8a5113ff1fa267.
+struct MP3LyricsLineV1 { int32_t timeMs; char text[8193]; };
+struct MP3LyricsPageV1 {
+    uint32_t size,offset,limit,status;
+    int64_t trackId;
+    uint64_t revision;
+    uint32_t state,kind,origin,total,count;
+    MP3LyricsLineV1 lines[12];
+};
+
 class SuiteBridgeMusicCatalog {
 public:
     using Request = vdrsuite::agent::control::Request;
@@ -55,6 +65,8 @@ public:
         Request request;
         MP3CatalogQueryV1 query{};
         MP3QueuePageV1 queue{};
+        std::int64_t lyricsTrackId=0;
+        std::unique_ptr<MP3LyricsPageV1> lyrics;
         std::array<MP3CatalogRowV1,vdrsuite::agent::music::MaxRows> rows{};
         uint32_t count=0, flags=0, status=5;
         enum Phase { Queued, Dispatching, Awaiting, Done } phase=Queued;
@@ -69,6 +81,7 @@ public:
         auto &n=job->query;
         n.size=sizeof(n); n.kind=q.kind; n.flags=q.flags; n.limit=q.limit;
         n.offset=q.offset; n.playlistId=q.playlistId;
+        job->lyricsTrackId=q.lyricsTrackId;
         auto copy=[](auto &dest,const std::string &s) { std::memcpy(dest,s.c_str(),s.size()+1); };
         copy(n.source,q.source); copy(n.artist,q.artist); copy(n.album,q.album);
         copy(n.albumArtist,q.albumArtist); copy(n.genre,q.genre); copy(n.search,q.search);
@@ -81,11 +94,31 @@ public:
     void Dispatch(const Caller &call) {
         MP3CatalogQueryV1 q{};
         uint64_t serial=0;
+        std::int64_t lyricsTrackId=0;
         {
             std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
             if(!lock.owns_lock() || !job_ || job_->phase!=Job::Queued ||
                vdrsuite::agent::control::monotonicNowNanoseconds()>=job_->request.deadlineNanoseconds) return;
             job_->phase=Job::Dispatching; serial=job_->serial; q=job_->query;
+            lyricsTrackId=job_->lyricsTrackId;
+        }
+        if(q.kind==vdrsuite::agent::music::Lyrics) {
+            auto page=std::make_unique<MP3LyricsPageV1>();
+            page->size=sizeof(*page); page->offset=q.offset; page->limit=q.limit;
+            page->trackId=lyricsTrackId; page->status=5;
+            const bool available=call("MP3-LyricsPage-v1",page.get());
+            std::lock_guard<std::mutex> guard(mutex_);
+            if(!job_ || job_->serial!=serial) return;
+            if(available && page->size==sizeof(*page) && page->status<=5 &&
+               page->trackId==lyricsTrackId && page->offset==q.offset && page->limit==q.limit &&
+               page->count<=q.limit && page->count<=(q.offset>=page->total?0U:page->total-q.offset) &&
+               (!page->status||!page->count)) {
+                job_->status=page->status; job_->result=page->status?Result::NativeRejected:Result::Success;
+                job_->lyrics=std::move(page);
+            } else {
+                job_->status=5; job_->result=available?Result::InternalFailure:Result::ProviderUnavailable;
+            }
+            job_->phase=Job::Done; return;
         }
         if(q.kind==vdrsuite::agent::music::Queue) {
             MP3QueuePageV1 page{};
@@ -152,6 +185,18 @@ public:
             auto end=static_cast<const char *>(std::memchr(field,0,sizeof(field)));
             return end?std::string(field,end):std::string(field,sizeof(field));
         };
+        if(p.kind==vdrsuite::agent::music::Lyrics) {
+            p.lyricsTrackId=job.lyricsTrackId;
+            if(job.lyrics && !p.status) {
+                const auto &q=*job.lyrics;
+                p.lyricsRevision=q.revision; p.lyricsState=q.state;
+                p.lyricsKind=q.kind; p.lyricsOrigin=q.origin; p.total=q.total;
+                if(q.offset<q.total && q.count<q.total-q.offset) p.flags|=16;
+                for(uint32_t i=0;i<q.count;++i)
+                    p.lines.push_back({q.lines[i].timeMs,bounded(q.lines[i].text)});
+            }
+            return vdrsuite::agent::music::encodePage(p,payload);
+        }
         if(p.kind==vdrsuite::agent::music::Queue) {
             const auto &q=job.queue;
             p.queueRevision=q.revision; p.selected=q.selected; p.total=q.total;

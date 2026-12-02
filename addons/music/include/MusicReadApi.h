@@ -125,6 +125,7 @@ inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
         else if(name=="genres") r.query.kind=native::Genres;
         else if(name=="playlists") r.query.kind=native::Playlists;
         else if(name=="queue") r.query.kind=native::Queue;
+        else if(name=="lyrics") r.query.kind=native::Lyrics;
         else return false;
     }
     std::map<std::string,std::string> args;
@@ -164,6 +165,10 @@ inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
     if(take("offset",v)) {
         if(!decimal(v,static_cast<std::uint64_t>(std::numeric_limits<int>::max()-128),n)) return false;
         r.query.offset=static_cast<std::uint32_t>(n);
+    }
+    if(take("trackId",v)) {
+        if(r.query.kind!=native::Lyrics||!decimal(v,std::numeric_limits<std::int64_t>::max(),n)||!n) return false;
+        r.query.lyricsTrackId=static_cast<std::int64_t>(n);
     }
     if(take("albumId",v)) {
         if(r.query.kind!=native::Tracks||!decodeAlbumIdentity(v,r.query)) return false;
@@ -232,6 +237,7 @@ inline std::string capabilities(const Snapshot &s)
     add("albumIdentity",s.supports(LibraryEnabled|CatalogQuery|AlbumSourceAlias));
     add("albumPlay",s.supports(LibraryEnabled|CatalogPlay|AlbumSourceAlias|AlbumAliasPlay));
     add("queue",s.supports(LibraryEnabled|QueuePage));
+    add("lyrics",s.supports(LibraryEnabled|LyricsPage));
     // Provider features only; do not imply that public mutation routes,
     // a public event stream or independent audio transport already exist.
     return out+'}';
@@ -273,6 +279,29 @@ inline std::string display(const std::string &value)
 inline std::string catalogJson(const ReadRequest &request,const native::Page &page)
 {
     const auto kind=request.query.kind;
+    if(kind==native::Lyrics) {
+        const char *states[]={"notCurrent","pending","ready"};
+        const char *kinds[]={"missing","plain","timed","invalid","instrumental"};
+        const char *origins[]={"none","lrc","embedded","txt","online"};
+        std::string out="{\"backendId\":"+quote(request.backendId)+
+            ",\"trackId\":"+quote(std::to_string(page.lyricsTrackId))+
+            ",\"revision\":"+quote(std::to_string(page.lyricsRevision))+
+            ",\"state\":"+quote(states[page.lyricsState])+
+            ",\"kind\":"+quote(kinds[page.lyricsKind])+
+            ",\"origin\":"+quote(origins[page.lyricsOrigin])+
+            ",\"offset\":"+std::to_string(request.query.offset)+
+            ",\"limit\":"+std::to_string(request.query.limit)+
+            ",\"count\":"+std::to_string(page.total)+
+            ",\"more\":"+boolean(page.flags&16U)+",\"lines\":[";
+        bool first=true;
+        for(const auto &line:page.lines) {
+            if(!first) out+=',';
+            first=false;
+            out+="{\"timeMs\":"+(line.timeMs<0?std::string("null"):std::to_string(line.timeMs))+
+                ",\"text\":"+display(line.text)+"}";
+        }
+        return out+"]}";
+    }
     std::string out="{\"backendId\":"+quote(request.backendId)+
         ",\"offset\":"+std::to_string(request.query.offset)+
         ",\"limit\":"+std::to_string(request.query.limit)+
@@ -359,6 +388,8 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
     if(request.endpoint==ReadEndpoint::Catalog) {
         if(request.query.kind==native::Queue) {
             if(!s.supports(LibraryEnabled|QueuePage)) return error(503,"music_queue_unavailable");
+        } else if(request.query.kind==native::Lyrics) {
+            if(!s.supports(LibraryEnabled|LyricsPage)) return error(503,"music_lyrics_unavailable");
         } else if(!s.supports(LibraryEnabled|CatalogQuery)) return error(503,"music_library_unavailable");
         if(!catalog) return error(503,"music_catalog_unavailable");
         auto q=request.query;
@@ -378,7 +409,8 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
             if(page.status==3) return error(503,"music_catalog_busy");
             return error(503,"music_catalog_unavailable");
         }
-        if(page.kind!=q.kind||page.rows.size()>q.limit)
+        if(page.kind!=q.kind||page.rows.size()>q.limit||page.lines.size()>q.limit||
+           (q.kind==native::Lyrics&&(!native::validLyrics(page)||page.lyricsTrackId!=q.lyricsTrackId)))
             return error(503,"music_catalog_invalid_result");
         return json(200,catalogJson(request,page));
     }

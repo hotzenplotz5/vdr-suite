@@ -783,6 +783,38 @@ int main()
         assert(native::encodePage(queue,response));
         native::Page rejectedQueue;
         assert(!native::decodePage(response,request.query,rejectedQueue));
+        auto lyricsRead=queueRead; lyricsRead.snapshot->flags|=addon::LyricsPage;
+        const auto lyricsUri=base+"lyrics?backendId=backend-music";
+        assert(!addon::parseReadRequest(lyricsUri,request));
+        assert(!addon::parseReadRequest(lyricsUri+"&trackId=0",request));
+        assert(!addon::parseReadRequest(lyricsUri+"&trackId=71&search=x",request));
+        assert(addon::parseReadRequest(lyricsUri+"&trackId=71&limit=1&offset=1",request));
+        assert(addon::readMusicApi(request,true,get,catalog).statusCode==503);
+        native::Page lyrics; lyrics.kind=native::Lyrics; lyrics.status=0; lyrics.lyricsTrackId=71;
+        lyrics.lyricsRevision=99; lyrics.lyricsState=1;
+        assert(native::encodeQuery(request.query,wire)&&native::encodePage(lyrics,response));
+        std::thread pendingLyrics([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        auto lyricState=addon::readMusicApi(request,true,[&] {return lyricsRead;},catalog);
+        assert(lyricState.statusCode==200 && lyricState.body.find("\"state\":\"pending\"")!=std::string::npos);
+        pendingLyrics.join();
+        lyrics.lyricsState=2; lyrics.lyricsKind=2; lyrics.lyricsOrigin=1; lyrics.total=3; lyrics.flags=16;
+        lyrics.lines={{1200,"Fixture line"}};
+        assert(native::encodePage(lyrics,response));
+        std::thread completedLyrics([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        lyricState=addon::readMusicApi(request,true,[&] {return lyricsRead;},catalog);
+        assert(lyricState.statusCode==200 && lyricState.body.find("\"kind\":\"timed\"")!=std::string::npos &&
+               lyricState.body.find("\"timeMs\":1200")!=std::string::npos &&
+               lyricState.body.find("Fixture line")!=std::string::npos);
+        completedLyrics.join();
+        lyrics.lyricsTrackId=72;
+        assert(native::encodePage(lyrics,response));
+        assert(!native::decodePage(response,request.query,rejectedQueue));
         assert(addon::parseReadRequest(base+"tracks?backendId=backend-music",request));
         native::Page tracks; tracks.kind=native::Tracks; tracks.status=0; tracks.flags=32;
         native::Row track; track.id=INT64_MAX; track.title=std::string("Bad")+char(0xff);

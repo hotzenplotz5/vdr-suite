@@ -197,3 +197,8 @@ MusicCatalogQuery kind 6 delegates bounded queue-page reads to native
 MP3-QueuePage-v1 (MP3 462158d). Existing main-thread catalog slot and
 socket are reused. Only this kind adds queueRevision, selected and total
 to the page header; native row position is encoded as number. No paths.
+
+MusicCatalogQuery kind 7 delegates current-track lyrics to native
+MP3-LyricsPage-v1 (MP3 bafab98); same catalog slot and socket. It carries
+full bounded lines, current track ID, worker revision/state and lyric kind.
+Native event kind 7 is accepted by the existing Music hint path.

@@ -115,7 +115,7 @@ int main()
 
     // Music reuses the established add-on read admission. No new grants.
     assert(fixture.grantRepository.ensureGrant(fixture.actorId,"recordings.view","default"));
-    for (const std::string endpoint : {"capabilities","playback","tracks","artists","albums","genres","playlists","artwork","queue"}) {
+    for (const std::string endpoint : {"capabilities","playback","tracks","artists","albums","genres","playlists","artwork","queue","lyrics"}) {
         auto music=getRequest();
         music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
         assert(fixture.gate.evaluate(music).rejection.statusCode==401);

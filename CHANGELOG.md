@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music API v1 current-track lyrics (development)
+
+- Native on-demand paged synchronized/plain lyrics through the existing catalog transport and shared Music SSE. Existing native preferences, worker and cancellation remain authoritative.
+
 ## 2026-12-02 — Music API v1 native queue pages (development)
 
 - Paged native queue reads with exact revision, selected row, total and catalog identities through the existing catalog transport. No new queue owner.

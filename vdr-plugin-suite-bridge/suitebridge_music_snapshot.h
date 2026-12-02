@@ -32,7 +32,7 @@ struct MP3EventV1 {
 inline bool IsSuiteBridgeMusicEvent(const MP3EventV1 &event)
 {
   return event.size == sizeof(event) && event.state.size == sizeof(event.state) &&
-      event.state.sequence != 0 && event.kind >= 1 && event.kind <= 6;
+      event.state.sequence != 0 && event.kind >= 1 && event.kind <= 7;
 }
 
 namespace suitebridge_music {

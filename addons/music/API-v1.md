@@ -26,7 +26,7 @@ OpenAPI inventory is not promoted until activation/production acceptance.
 providerFeatures lists native capability evidence, not permissions or
 availability of unimplemented public routes: playbackState, nativeControl,
 changeHints, library, catalog, catalogPlay, catalogEdit, artwork, scan,
-filteredAlbums, albumArtworkId, albumIdentity, albumPlay, queue. No independent client audio claim.
+filteredAlbums, albumArtworkId, albumIdentity, albumPlay, queue, lyrics. No independent client audio claim.
 
 playback includes mode, sequence, queueRevision, libraryRevision, trackId,
 positionAnchorMs, durationMs, selected, count, repeat, shuffle, stream,
@@ -155,3 +155,17 @@ count (total), offset, limit, more and items with position, trackId
 separate queue positions. Order is insertion order, not shuffle order;
 classic rows have no path/URL metadata. Re-read after music invalidations;
 restart pagination if queueRevision changes. No queue reorder/remove claim.
+
+## Current-track lyrics (development)
+
+GET /api/v1/addons/music/lyrics?backendId=ID&trackId=ID&limit=12&offset=0
+uses the same read authorization and local catalog transport, kind 7,
+calling native MP3-LyricsPage-v1 (capability 16384). This is an on-demand
+read of the active catalog track only; it uses the native lyrics worker,
+local/online preferences and cancellation on track change. Returns state
+(notCurrent, pending, ready), kind (missing, plain, timed, invalid,
+instrumental), origin, trackId, revision, count, more and lines with
+text and timeMs (null for plain). Complete lines up to 8192 UTF-8 bytes
+are carried, not truncated to catalog title size. Read again on the shared
+music SSE hint, not a periodic timer. On track or revision change restart
+pagination; no paths or online credentials leave the provider.

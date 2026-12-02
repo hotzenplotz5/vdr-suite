@@ -839,6 +839,32 @@ int main()
     assert(queueResponse.result==Result::Success && decodePage(queueResponse.payload,queue,page));
     assert(page.queueRevision==UINT64_MAX && page.selected==1 && page.total==3 &&
            page.rows.size()==1 && page.rows[0].number==2 && page.rows[0].id==17 && (page.flags&16));
+    Query lyrics; lyrics.kind=Lyrics; lyrics.lyricsTrackId=17; lyrics.limit=1; lyrics.offset=1;
+    assert(encodeQuery(lyrics,payload));
+    auto lyricsPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,42,
+          monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    const auto lyricsUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool lyricsRead=false;
+    while(!lyricsRead && std::chrono::steady_clock::now()<lyricsUntil)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-LyricsPage-v1")==0);
+        auto &q=*static_cast<MP3LyricsPageV1 *>(data);
+        assert(q.trackId==17 && q.offset==1 && q.limit==1 && q.size==sizeof(q));
+        q.status=0; q.revision=UINT64_MAX; q.state=2; q.kind=2; q.origin=1;
+        q.total=3; q.count=1; q.lines[0].timeMs=1200;
+        std::memset(q.lines[0].text,'x',8192); q.lines[0].text[8192]=0;
+        lyricsRead=true; return true;
+      });
+    assert(lyricsRead);
+    auto lyricsResponse=lyricsPending.get();
+    assert(lyricsResponse.result==Result::Success && decodePage(lyricsResponse.payload,lyrics,page));
+    assert(page.lyricsRevision==UINT64_MAX && page.lyricsTrackId==17 && page.total==3 &&
+           page.lyricsState==2 && page.lyricsKind==2 && page.lines.size()==1 &&
+           page.lines[0].timeMs==1200 && page.lines[0].text.size()==8192 && (page.flags&16));
+    nativeEvent.kind=7;
+    assert(IsSuiteBridgeMusicEvent(nativeEvent));
     Page largest; largest.kind=Tracks; largest.status=0;
     Row full;
     full.source=std::string(SourceMax,'s');

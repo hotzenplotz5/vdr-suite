@@ -333,3 +333,14 @@ main-thread dispatch slot. No new socket, worker, polling or queue store.
 HTTP, socket and bridge fixtures cover paging, native revision and selected
 position; actual native paused append fixture covers distinct catalog IDs.
 Existing catalog wire format is unchanged for kinds 1–5. CI pending.
+
+### MUSIC.2 — current-track lyrics (2026-12-02)
+
+MP3 [bafab98](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/bafab98dacc9f00a926089e2ab8a5113ff1fa267)
+adds an explicit current-catalog-track request to the existing native lyrics
+Session and completion event. Suite's existing operation 28 kind 7 projects
+bounded full lyric lines and pending/ready/current identity. Shared SSE
+receives native lyrics event kind 7. No independent worker, file read,
+provider lookup or polling. Native synthetic LRC and stale-request fixtures,
+bridge and socket/API tests added. CI pending; actual web view and remote
+Agent forwarding remain open.
