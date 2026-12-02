@@ -177,15 +177,25 @@ passive_refresh_valid = (
     passive_service.is_file() and
     all(t in passive_poll.read_text(encoding="utf-8") for t in [
         "listManagedForFreshness(", "RestfulApiNativeTimerModifyReadbackReader",
-        "stillAgent->backendGeneration", "service.applyPresentObservation(",
-        "observed.observation, true",
+        "stillAgent->backendGeneration != request.backendGeneration",
+        "reader.readPassive(request, inventory)",
+        "service.applyPresentObservation(",
+        "observed.observation, true,",
+        "item.bindingId, item.bindingRevision",
+        "backendPollingCoordinator_->requestReadback(",
+        "backendPollingCoordinator_->publishCompletedReadbacks(",
     ]) and
     all(t in passive_repo.read_text(encoding="utf-8") for t in [
         "BEGIN IMMEDIATE TRANSACTION", "passiveFreshnessRefresh",
         "state NOT IN", "resource_type='NativeTimerBinding'",
         "sqlite3_step(pending)",
     ]) and
-    "passiveFreshnessRefresh" in passive_service.read_text(encoding="utf-8")
+    all(t in passive_service.read_text(encoding="utf-8") for t in [
+        "passiveFreshnessRefresh",
+        "current.nativeTimerBindingId != expectedBindingId",
+        "current.bindingRevision != expectedBindingRevision",
+        "next, current.bindingRevision, passiveFreshnessRefresh",
+    ])
 )
 allowed_phase69_readback_paths = {
     Path("core/daemon/include/NativeTimerCreateReadbackReconciliation.h"),

@@ -26,7 +26,9 @@ NativeTimerBindingReadbackService::NativeTimerBindingReadbackService(
 NativeTimerBindingReadbackResult
 NativeTimerBindingReadbackService::applyPresentObservation(
     const NativeTimerObservation& observation,
-    bool passiveFreshnessRefresh)
+    bool passiveFreshnessRefresh,
+    const std::string& expectedBindingId,
+    const std::string& expectedBindingRevision)
 {
     if (!nativeTimerObservationValid(observation))
         return result(NativeTimerBindingReadbackStatus::invalid);
@@ -40,6 +42,11 @@ NativeTimerBindingReadbackService::applyPresentObservation(
         return result(NativeTimerBindingReadbackStatus::repositoryError);
 
     const NativeTimerBinding& current = found.binding;
+    if ((!expectedBindingId.empty() &&
+            current.nativeTimerBindingId != expectedBindingId) ||
+        (!expectedBindingRevision.empty() &&
+            current.bindingRevision != expectedBindingRevision))
+        return result(NativeTimerBindingReadbackStatus::repositoryConflict, current);
     if (passiveFreshnessRefresh &&
         ((current.ownership != NativeTimerBindingOwnership::managed &&
           current.ownership != NativeTimerBindingOwnership::adopted) ||

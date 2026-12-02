@@ -209,6 +209,7 @@ private:
     void pollVdrAndUpdateChangeFeed();
     std::string providerPollGeneration(const std::string& backendId) const;
     void publishCompletedVdrPolls();
+    void stopProviderPolling();
     std::vector<VdrChangeEvent> collectVdrPollingChanges(BackendRuntimeContext& context);
     void collectSuiteBridgeRecordingChanges(
         BackendRuntimeContext& backendRuntimeContext,

@@ -123,10 +123,6 @@ int DaemonRuntime::run()
         std::chrono::steady_clock::now() - std::chrono::seconds(3);
     int runtimeExit = 1;
     providerPollingAsync_ = true;
-    const auto stopProviderPolling = [this] {
-        providerPollingAsync_ = false;
-        if (backendPollingCoordinator_) backendPollingCoordinator_->stop();
-    };
     try {
     runtimeExit = runRecordingMediaHttpRuntime(
         database_,

@@ -8,11 +8,16 @@
 #include <vector>
 
 // The Core owns request creation, completion acceptance and publication.
-// Each registered backend has at most one outstanding provider observation.
+// Each backend has one acquisition worker, one snapshot slot and one
+// additional bounded readback slot; neither is a mutation dispatcher.
 class BackendPollingCoordinator
 {
 public:
     using GenerationStamp = std::function<std::string(const std::string&)>;
+    // Acquisition may only read the provider and construct an owned result.
+    // The returned publication action is invoked exclusively by the Core.
+    using ReadbackPublication = std::function<void()>;
+    using ReadbackAcquisition = std::function<ReadbackPublication()>;
     BackendPollingCoordinator();
     ~BackendPollingCoordinator();
 
@@ -24,6 +29,9 @@ public:
     void pollAll();
     void requestAll(const GenerationStamp& generation, std::function<void()> wake);
     std::vector<std::string> publishCompleted(const GenerationStamp& generation);
+    bool requestReadback(const std::string& backendId, std::string generation,
+        ReadbackAcquisition acquire, std::function<void()> wake);
+    void publishCompletedReadbacks(const GenerationStamp& generation);
     void stop();
 
     int backendCount() const;

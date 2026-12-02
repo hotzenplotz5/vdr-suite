@@ -21,8 +21,7 @@ void DaemonRuntime::shutdown()
         return;
     }
 
-    providerPollingAsync_ = false;
-    if (backendPollingCoordinator_) backendPollingCoordinator_->stop();
+    stopProviderPolling();
 
     recordingCacheWarmupStopRequested_.store(true);
     epgCacheWarmupStopRequested_.store(true);

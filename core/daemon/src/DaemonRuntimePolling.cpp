@@ -21,6 +21,8 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 void DaemonRuntime::collectSuiteBridgeRecordingChanges(
     BackendRuntimeContext& backendRuntimeContext,
@@ -125,6 +127,12 @@ void DaemonRuntime::publishPendingSuiteBridgeRecordingHints()
     }
 }
 
+void DaemonRuntime::stopProviderPolling()
+{
+    providerPollingAsync_ = false;
+    if (backendPollingCoordinator_) backendPollingCoordinator_->stop();
+}
+
 std::string DaemonRuntime::providerPollGeneration(const std::string& backendId) const
 {
     if (!backendAgentRepository_) return {};
@@ -158,6 +166,8 @@ void DaemonRuntime::publishCompletedVdrPolls()
         !snapshotChangeFeed_ || !snapshotChangeFeedService_ ||
         !snapshotCacheService_ || !liveTransportService_) return;
     const auto completed = backendPollingCoordinator_->publishCompleted(
+        [this](const std::string& id) { return providerPollGeneration(id); });
+    backendPollingCoordinator_->publishCompletedReadbacks(
         [this](const std::string& id) { return providerPollGeneration(id); });
     for (const auto& context : backendRuntimeContexts_) {
         if (!context || std::find(completed.begin(), completed.end(),
@@ -226,14 +236,17 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
             {
                 if (candidates.bindings.empty())
                     nativeTimerRefreshCursor_.clear();
-                vdrsuite::timers::NativeTimerBindingReadbackService service(
-                    *nativeTimerBindingRepository_);
-                // The same complete pair can refresh multiple unchanged
-                // bindings in this pass. It is not retained for mutation
-                // verification, later polls, or another backend generation.
-                std::map<std::string,
-                    vdrsuite::vdr::RestfulApiNativeTimerModifyReadbackReader::PassiveInventory>
-                    passiveInventories;
+                using Request = vdrsuite::vdr::NativeTimerModifyReadRequest;
+                using Result = vdrsuite::vdr::NativeTimerModifyReadResult;
+                struct PassiveRequest {
+                    Request request;
+                    std::string bindingId;
+                    std::string bindingRevision;
+                };
+
+                // Select and copy the existing bounded batch on the Core.
+                // Neither the worker nor its input owns a repository or cache.
+                std::map<std::string, std::vector<PassiveRequest>> batches;
                 for (const auto& binding : candidates.bindings)
                 {
                     nativeTimerRefreshCursor_ = binding.nativeTimerBindingId;
@@ -244,60 +257,104 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
                         agent->backendGeneration < binding.backendGeneration)
                         continue;
 
+                    Request request;
+                    request.backendId = binding.backendId;
+                    request.backendGeneration = agent->backendGeneration;
+                    request.backendNativeTimerId = binding.backendNativeTimerId;
+                    request.notBefore = now;
+                    batches[binding.backendId].push_back(
+                        {std::move(request), binding.nativeTimerBindingId, binding.bindingRevision});
+                }
+
+                for (auto& [backendId, batch] : batches)
+                {
                     for (const auto& context : backendRuntimeContexts_)
                     {
                         if (!context || !context->httpClient ||
-                            context->backendId != binding.backendId)
+                            context->backendId != backendId)
                             continue;
-                        try
+                        auto acquire = [this, http = context->httpClient.get(),
+                                        requests = std::move(batch)]() mutable
+                            -> BackendPollingCoordinator::ReadbackPublication
                         {
-                            vdrsuite::vdr::RestfulApiNativeTimerModifyReadbackReader
-                                reader(*context->httpClient);
-                            vdrsuite::vdr::NativeTimerModifyReadRequest request;
-                            request.backendId = binding.backendId;
-                            request.backendGeneration = agent->backendGeneration;
-                            request.backendNativeTimerId =
-                                binding.backendNativeTimerId;
-                            request.observedAt = std::chrono::duration_cast<
-                                std::chrono::seconds>(
-                                    std::chrono::system_clock::now()
-                                        .time_since_epoch()).count();
-                            request.notBefore = now;
-                            const auto observed = reader.readPassive(
-                                request, passiveInventories[binding.backendId]);
-                            const auto finish = std::chrono::duration_cast<
-                                std::chrono::seconds>(
-                                    std::chrono::system_clock::now()
-                                        .time_since_epoch()).count();
-                            const auto stillAgent = backendAgentRepository_
-                                ->findAgentForBackend(binding.backendId);
-                            if (observed.ok() &&
-                                finish >= observed.observation.observedAt &&
-                                finish - observed.observation.observedAt <= 30 &&
-                                stillAgent && !stillAgent->revoked &&
-                                !stillAgent->incompatible &&
-                                stillAgent->leaseExpiresAt >= finish &&
-                                stillAgent->backendGeneration ==
-                                    request.backendGeneration)
+                            // Only provider I/O and copied request data here.
+                            // The validated pair is reused only in this batch,
+                            // never as CREATE/UPDATE/DELETE verification.
+                            vdrsuite::vdr::RestfulApiNativeTimerModifyReadbackReader reader(*http);
+                            vdrsuite::vdr::RestfulApiNativeTimerModifyReadbackReader::PassiveInventory inventory;
+                            std::vector<std::pair<PassiveRequest, Result>> observations;
+                            for (auto& item : requests)
                             {
-                                // A changed fingerprint or an in-flight
-                                // operation is a no-write, fail-closed result.
-                                service.applyPresentObservation(
-                                    observed.observation, true);
+                                auto& request = item.request;
+                                request.observedAt = std::chrono::duration_cast<
+                                    std::chrono::seconds>(std::chrono::system_clock::now()
+                                        .time_since_epoch()).count();
+                                try {
+                                    auto observed = reader.readPassive(request, inventory);
+                                    if (observed.ok())
+                                        observations.emplace_back(std::move(item), std::move(observed));
+                                } catch (const std::exception& error) {
+                                    std::cerr << "[WARNING] Native Timer passive readback unavailable: "
+                                              << error.what() << std::endl;
+                                } catch (...) {
+                                    std::cerr << "[WARNING] Native Timer passive readback failed" << std::endl;
+                                }
                             }
-                        }
-                        catch (const std::exception& error)
-                        {
-                            std::cerr << "[WARNING] Native Timer passive "
-                                         "readback unavailable for backend "
-                                      << binding.backendId << ": "
-                                      << error.what() << std::endl;
-                        }
-                        catch (...)
-                        {
-                            std::cerr << "[WARNING] Native Timer passive "
-                                         "readback failed for backend "
-                                      << binding.backendId << std::endl;
+
+                            // This action is only constructed by the worker.
+                            // The existing Core completion drain invokes it.
+                            return [this, observations = std::move(observations)] {
+                                vdrsuite::timers::NativeTimerBindingReadbackService service(
+                                    *nativeTimerBindingRepository_);
+                                for (const auto& [item, observed] : observations)
+                                {
+                                    const auto& request = item.request;
+                                    const auto finish = std::chrono::duration_cast<
+                                        std::chrono::seconds>(std::chrono::system_clock::now()
+                                            .time_since_epoch()).count();
+                                    const auto stillAgent = backendAgentRepository_
+                                        ->findAgentForBackend(request.backendId);
+                                    if (!observed.ok() ||
+                                        finish < observed.observation.observedAt ||
+                                        finish - observed.observation.observedAt > 30 ||
+                                        !stillAgent || stillAgent->revoked ||
+                                        stillAgent->incompatible ||
+                                        stillAgent->leaseExpiresAt < finish ||
+                                        stillAgent->backendGeneration != request.backendGeneration)
+                                        continue;
+
+                                    // Check the selected binding in the service's
+                                    // own CAS read; a separate pre-check could
+                                    // race an external writer. Existing repository
+                                    // nonterminal operation fence remains intact.
+                                    service.applyPresentObservation(
+                                        observed.observation, true,
+                                        item.bindingId, item.bindingRevision);
+                                }
+                            };
+                        };
+
+                        if (providerPollingAsync_) {
+                            // One additional coalesced readback slot on the
+                            // existing backend worker; a busy batch is retried
+                            // by the original freshness cursor/cadence.
+                            backendPollingCoordinator_->requestReadback(
+                                backendId, providerPollGeneration(backendId),
+                                std::move(acquire),
+                                [this] { recordingCompletionWakeup_.notify(); });
+                        } else {
+                            // Preserve the established synchronous startup path
+                            // and its non-fatal passive readback failure behavior.
+                            try {
+                                auto publish = acquire();
+                                if (publish) publish();
+                            } catch (const std::exception& error) {
+                                std::cerr << "[WARNING] Native Timer passive readback unavailable for backend "
+                                          << backendId << ": " << error.what() << std::endl;
+                            } catch (...) {
+                                std::cerr << "[WARNING] Native Timer passive readback failed for backend "
+                                          << backendId << std::endl;
+                            }
                         }
                         break;
                     }

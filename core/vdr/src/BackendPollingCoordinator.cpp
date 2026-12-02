@@ -2,6 +2,7 @@
 
 #include <condition_variable>
 #include <exception>
+#include <iostream>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -21,6 +22,17 @@ struct BackendPollingCoordinator::Entry
         std::string error;
     };
 
+    struct ReadbackJob {
+        std::string generation;
+        ReadbackAcquisition acquire;
+        std::function<void()> wake;
+    };
+    struct ReadbackResult {
+        std::string generation;
+        ReadbackPublication publish;
+        std::string error;
+    };
+
     Entry(std::string id, PollingService& service)
         : backendId(std::move(id)), pollingService(service) {}
 
@@ -28,6 +40,7 @@ struct BackendPollingCoordinator::Entry
     PollingService& pollingService;
     // busy belongs only to the serial caller; worker communicates via slots.
     bool busy = false;
+    bool readbackBusy = false;
     std::optional<std::string> lastScheduledGeneration;
     bool refreshAfterGenerationChange = false;
     bool stopping = false;
@@ -35,18 +48,69 @@ struct BackendPollingCoordinator::Entry
     std::condition_variable changed;
     std::optional<Job> pending;
     std::optional<Completion> completed;
+    std::optional<ReadbackJob> pendingReadback;
+    std::optional<ReadbackResult> completedReadback;
     std::thread worker;
+
+    // Called with mutex held; there is one thread per backend, not one
+    // additional thread per kind of provider read.
+    void ensureWorker()
+    {
+        if (!worker.joinable()) {
+            stopping = false;
+            worker = std::thread([this] { run(); });
+        }
+    }
+
+    static void signal(const std::function<void()>& wake)
+    {
+        if (wake) {
+            try { wake(); } catch (...) {}
+        }
+    }
 
     void run()
     {
+        bool preferReadback = true;
         for (;;) {
             Job job;
+            std::optional<ReadbackJob> readback;
             {
                 std::unique_lock<std::mutex> lock(mutex);
-                changed.wait(lock, [this] { return stopping || pending.has_value(); });
+                changed.wait(lock, [this] {
+                    return stopping || pending.has_value() || pendingReadback.has_value();
+                });
                 if (stopping) return;
-                job = std::move(*pending);
-                pending.reset();
+                // Alternate when both slots are ready; neither slow native
+                // readback nor repeated snapshot hints can starve the other.
+                if (pendingReadback && (!pending || preferReadback)) {
+                    readback = std::move(pendingReadback);
+                    pendingReadback.reset();
+                    preferReadback = false;
+                } else {
+                    job = std::move(*pending);
+                    pending.reset();
+                    preferReadback = true;
+                }
+            }
+
+            if (readback) {
+                ReadbackResult result;
+                result.generation = std::move(readback->generation);
+                try {
+                    result.publish = readback->acquire();
+                } catch (const std::exception& error) {
+                    result.error = error.what();
+                } catch (...) {
+                    result.error = "unknown readback acquisition failure";
+                }
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if (stopping) return;
+                    completedReadback = std::move(result);
+                }
+                signal(readback->wake);
+                continue;
             }
 
             Completion result;
@@ -67,9 +131,7 @@ struct BackendPollingCoordinator::Entry
             }
             // Publish the slot BEFORE the wake, with no Core state access.
             // A missed optional wake can still be recovered by the existing tick.
-            if (job.wake) {
-                try { job.wake(); } catch (...) {}
-            }
+            signal(job.wake);
         }
     }
 
@@ -79,11 +141,14 @@ struct BackendPollingCoordinator::Entry
             std::lock_guard<std::mutex> lock(mutex);
             stopping = true;
             pending.reset();
+            pendingReadback.reset();
         }
         changed.notify_all();
         if (worker.joinable()) worker.join();
         completed.reset();
+        completedReadback.reset();
         busy = false;
+        readbackBusy = false;
     }
 
     ~Entry() { stop(); }
@@ -102,7 +167,7 @@ void BackendPollingCoordinator::addPollingService(
 void BackendPollingCoordinator::pollAll()
 {
     for (auto& entry : entries_) {
-        if (!entry->busy) entry->pollingService.poll();
+        if (!entry->busy && !entry->readbackBusy) entry->pollingService.poll();
     }
 }
 
@@ -122,10 +187,7 @@ void BackendPollingCoordinator::requestAll(
             Entry::Job job{request, std::move(stamp), wake};
             {
                 std::lock_guard<std::mutex> lock(entry->mutex);
-                if (!entry->worker.joinable()) {
-                    entry->stopping = false;
-                    entry->worker = std::thread([slot = entry.get()] { slot->run(); });
-                }
+                entry->ensureWorker();
                 entry->pending = std::move(job);
                 entry->busy = true;
             }
@@ -165,6 +227,62 @@ std::vector<std::string> BackendPollingCoordinator::publishCompleted(
         }
     }
     return published;
+}
+
+bool BackendPollingCoordinator::requestReadback(
+    const std::string& backendId, std::string generation,
+    ReadbackAcquisition acquire, std::function<void()> wake)
+{
+    if (!acquire) return false;
+    for (auto& entry : entries_) {
+        if (entry->backendId != backendId) continue;
+        if (entry->readbackBusy) return false;
+        try {
+            {
+                std::lock_guard<std::mutex> lock(entry->mutex);
+                entry->ensureWorker();
+                entry->pendingReadback = Entry::ReadbackJob{
+                    std::move(generation), std::move(acquire), std::move(wake)};
+                entry->readbackBusy = true;
+            }
+            entry->changed.notify_one();
+            return true;
+        } catch (const std::exception& error) {
+            std::cerr << "Provider readback scheduling failed for backend "
+                      << backendId << ": " << error.what() << std::endl;
+            return false;
+        }
+    }
+    return false;
+}
+
+void BackendPollingCoordinator::publishCompletedReadbacks(
+    const GenerationStamp& generation)
+{
+    for (auto& entry : entries_) {
+        if (!entry->readbackBusy) continue;
+        std::optional<Entry::ReadbackResult> result;
+        {
+            std::lock_guard<std::mutex> lock(entry->mutex);
+            if (!entry->completedReadback) continue;
+            result = std::move(entry->completedReadback);
+            entry->completedReadback.reset();
+            entry->readbackBusy = false;
+        }
+        try {
+            if (result->generation != generation(entry->backendId)) continue;
+            if (result->publish) result->publish();
+            else if (!result->error.empty())
+                std::cerr << "Provider readback unavailable for backend "
+                          << entry->backendId << ": " << result->error << std::endl;
+        } catch (const std::exception& error) {
+            std::cerr << "Provider readback publication failed for backend "
+                      << entry->backendId << ": " << error.what() << std::endl;
+        } catch (...) {
+            std::cerr << "Provider readback publication failed for backend "
+                      << entry->backendId << std::endl;
+        }
+    }
 }
 
 void BackendPollingCoordinator::stop()

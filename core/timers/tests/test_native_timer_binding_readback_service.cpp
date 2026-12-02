@@ -92,6 +92,20 @@ int main()
     assert(refreshed.binding.observedState.startTime == "930");
     assert(refreshed.binding.observedFingerprint == created.binding.observedFingerprint);
 
+    // The acquired native observation may finish after another owner has
+    // advanced the durable binding. Do not select a newer CAS baseline.
+    const auto delayed = service.applyPresentObservation(
+        observation(refreshed.binding, 2, 1200), false,
+        created.binding.nativeTimerBindingId, created.binding.bindingRevision);
+    assert(delayed.status == NativeTimerBindingReadbackStatus::repositoryConflict);
+    assert(delayed.binding.bindingRevision == "2");
+    const auto replaced = service.applyPresentObservation(
+        observation(refreshed.binding, 2, 1200), false,
+        "binding:replaced", refreshed.binding.bindingRevision);
+    assert(replaced.status == NativeTimerBindingReadbackStatus::repositoryConflict);
+    assert(repository.findById("binding:1").binding.lastObservedAt == 1100);
+    std::cout << "NATIVE_TIMER_DELAYED_READBACK_BINDING_CAS=PASS\n";
+
     const auto replay = service.applyPresentObservation(
         observation(refreshed.binding, 2, 1100, "0930"));
     assert(replay.status == NativeTimerBindingReadbackStatus::alreadyCurrent);
