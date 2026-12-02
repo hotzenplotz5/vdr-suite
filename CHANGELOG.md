@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music private backend runtime (development)
+
+- Compose a backend-bound local Music facade in the existing daemon runtime context; typed snapshot, explicit invalidation lifecycle and native transport operations. Metadata remains inactive; no public API or automatic subscription.
+
 ## 2026-12-02 — Music native library editing and scan (development)
 
 - Native typed favorite and saved playlist mutations with matched asynchronous completion, and incremental/full/cancel scan admission using existing native scanner. No second database or scanner.

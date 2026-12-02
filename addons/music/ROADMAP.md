@@ -231,3 +231,17 @@ scan state and music change hints. Independent slots. Tests cover typed argument
 matrix, wrong edit callback identity, native failure, independent cancel while
 edit pending, and Agent success/busy. Current artwork CI was still incomplete at
 start of this slice. No public activation or API wiring yet.
+
+### MUSIC.1 — private local add-on runtime composition (2026-12-02)
+
+`addons/music/include/MusicRuntime.h` owns the internal facade over all existing
+Music transport operations and typed schema-1 snapshot readback. The existing
+BackendRuntimeContext composes it only for the configured loopback SuiteBridge
+backend. No implicit connection, subscription, manifest activation or public
+route. Status and HbbTV keep their current event stream instances. Explicit
+Music lifecycle stops before owner destruction. Event hints have a separate
+local revision; native sequence and revisions remain uint64, no clock invented.
+Actual socket regression covers malformed/absent state and reconnect hints.
+Remote Agent forwarding, Core authorization/activation integration, public
+API/SSE, client playback and real-VDR acceptance remain open. No new grants,
+worker or DB. Latest exact-head CI pending.

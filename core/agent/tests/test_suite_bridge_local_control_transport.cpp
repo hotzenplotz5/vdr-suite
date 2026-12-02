@@ -1,4 +1,5 @@
 #include "SuiteBridgeLocalControlTransport.h"
+#include "../../../addons/music/include/MusicRuntime.h"
 
 #include <algorithm>
 #include <atomic>
@@ -601,6 +602,40 @@ int main()
     assert(music.transportSucceeded() && music.replyCode == 900);
     assert(music.payload == "{\"schema\":1,\"flags\":0,\"playback\":null}");
     musicServer.join();
+
+    {
+        namespace addon=vdrsuite::musicaddon;
+        const std::string snapshot=R"({"schema":1,"flags":2047,"playback":{"mode":2,"sequence":18446744073709551615,"queueRevision":8,"libraryRevision":3,"trackId":17,"positionMs":1500,"durationMs":-1,"selected":1,"count":8,"loop":1,"shuffle":0,"stream":0,"scan":2,"title":"B\u00f6rse \"live\"","artist":"Artist"}})";
+        addon::Snapshot parsed;
+        assert(addon::decodeSnapshot(snapshot,parsed));
+        assert(parsed.supports(addon::LibraryEnabled|addon::AlbumArtworkId));
+        assert(parsed.playback && parsed.playback->sequence==UINT64_MAX &&
+               parsed.playback->trackId==17 && parsed.playback->durationMs==-1 &&
+               parsed.playback->title=="Börse \"live\"" && parsed.playback->loop);
+        assert(!addon::decodeSnapshot(snapshot+"{}",parsed));
+        assert(!addon::decodeSnapshot("{\"schema\":1,\"flags\":1,\"playback\":null}",parsed));
+        assert(!addon::decodeSnapshot("{\"schema\":1,\"flags\":0,\"playback\":null,\"filename\":\"secret\"}",parsed));
+        assert(addon::decodeSnapshot("{\"schema\":1,\"flags\":0,\"playback\":null}",parsed) && !parsed.playback);
+        // Actual socket composition, not a second fake provider implementation.
+        addon::MusicRuntime runtime("backend-music",musicConfig);
+        assert(runtime.backendId()=="backend-music" && runtime.hintRevision()==0);
+        auto missingSnapshot=runtime.snapshot();
+        assert(missingSnapshot.status==addon::SnapshotStatus::Unavailable && !missingSnapshot.snapshot);
+        std::thread provider([&] { serveOperation(musicPath,Operation::MusicSnapshot,900,snapshot); });
+        waitForSocket(musicPath);
+        const auto read=runtime.snapshot();
+        assert(read.status==addon::SnapshotStatus::Ready && read.snapshot &&
+               read.snapshot->playback && read.snapshot->playback->trackId==17 && read.hintRevision==0);
+        provider.join();
+        assert(!runtime.snapshot().snapshot); // unavailable never becomes fresh stale data
+        std::thread malformed([&] {
+            serveOperation(musicPath,Operation::MusicSnapshot,900,"{\"schema\":2,\"flags\":0,\"playback\":null}");
+        });
+        waitForSocket(musicPath);
+        const auto bad=runtime.snapshot();
+        assert(bad.status==addon::SnapshotStatus::Failed && !bad.snapshot);
+        malformed.join();
+    }
 
     const std::string nativePath =
         "/tmp/vdr-suite-native-probe-control-" +
@@ -1258,9 +1293,9 @@ int main()
     });
     waitForSocket(musicEventPath);
     hbbtvEventConfig.socketPath = musicEventPath;
-    SuiteBridgeLocalControlTransport musicEvents(hbbtvEventConfig);
+    vdrsuite::musicaddon::MusicRuntime musicEvents("backend-music",hbbtvEventConfig);
     int musicHints = 0;
-    assert(musicEvents.startMusicEvents([&] {
+    assert(musicEvents.startEvents([&] {
         std::lock_guard<std::mutex> lock(hbbtvEventMutex);
         ++musicHints;
         hbbtvEventChanged.notify_all();
@@ -1270,9 +1305,9 @@ int main()
         assert(hbbtvEventChanged.wait_for(lock, std::chrono::seconds(3),
             [&] { return musicHints >= 3; }));
     }
-    musicEvents.stopMusicEvents();
+    musicEvents.stopEvents();
     musicEventServer.join();
-    assert(musicHints == 3);
+    assert(musicHints == 3 && musicEvents.hintRevision()==3);
 
     RecordingMetadataTimeoutTransport recordingMetadataTimeout;
     SuiteBridgePrioritizedRecordingMetadataTransport

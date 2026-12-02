@@ -38,6 +38,10 @@ void DaemonRuntime::shutdown()
             continue;
         }
 
+        if (backendRuntimeContext->musicRuntime) {
+            backendRuntimeContext->musicRuntime->stopEvents();
+        }
+
         if (backendRuntimeContext->hbbtvLocalControlTransport) {
             backendRuntimeContext->hbbtvLocalControlTransport
                 ->stopHbbtvPresentationEvents();

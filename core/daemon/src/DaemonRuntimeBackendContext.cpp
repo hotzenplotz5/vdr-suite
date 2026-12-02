@@ -646,6 +646,15 @@ std::unique_ptr<BackendRuntimeContext> DaemonRuntime::createBackendRuntimeContex
         // The Unix socket belongs to this host, not a remote SVDRP backend.
         if (suiteBridgeConfig.host == "127.0.0.1" ||
             suiteBridgeConfig.host == "localhost" || suiteBridgeConfig.host == "::1") {
+            // Compose a private Music owner for this local backend only.
+            // No subscription or provider request until a later authorized
+            // add-on/API owner explicitly uses it.
+            vdrsuite::agent::SuiteBridgeLocalControlTransportConfig musicConfig;
+            musicConfig.connectTimeout=std::chrono::milliseconds(suiteBridgeConfig.connectTimeoutMs);
+            musicConfig.ioTimeout=std::chrono::milliseconds(suiteBridgeConfig.ioTimeoutMs);
+            musicConfig.operationTimeout=std::chrono::milliseconds(suiteBridgeConfig.operationTimeoutMs);
+            context->musicRuntime=std::make_unique<vdrsuite::musicaddon::MusicRuntime>(
+                context->backendId,std::move(musicConfig));
             auto* local = context->providerLocalControlTransport.get();
             embeddedConfig.startStatusEvents = [local](std::function<void()> hint) {
                 return local->startStatusEvents(std::move(hint));
