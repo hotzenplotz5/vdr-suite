@@ -71,14 +71,20 @@ test-dashboard-controller: prepare-test-db
 		-o $(BUILD_DIR)/test_dashboard_controller
 	$(BUILD_DIR)/test_dashboard_controller
 
+.PHONY: test-vdr-controller
 test-vdr-controller:
-	$(BUILD_CXX) $(CXXFLAGS) \
-		$(SQLITE_SRC) \
-		$(VDR_SRC) \
-		core/vdr/src/VdrRecordingCacheRepository.cpp \
-		$(REST_VDR_SRC) \
+	$(BUILD_CXX) $(CXXFLAGS) -pthread \
+		core/vdr/src/MockVdrAdapter.cpp \
+		core/vdr/src/VdrService.cpp \
+		core/vdr/src/VdrOverviewService.cpp \
+		core/vdr/src/VdrOverviewJsonSerializer.cpp \
+		core/vdr/src/SnapshotCache.cpp \
+		core/vdr/src/SnapshotCacheService.cpp \
+		core/vdr/src/SnapshotAccessService.cpp \
+		core/vdr/src/SearchTimerPreviewEpgCache.cpp \
+		core/vdr/src/VdrSnapshotReadService.cpp \
+		core/vdr/src/VdrSnapshotReadJsonSerializer.cpp \
+		api/rest/src/VdrController.cpp \
 		api/rest/tests/test_vdr_controller.cpp \
-		$(LDFLAGS) \
 		-o $(BUILD_DIR)/test_vdr_controller
 	$(BUILD_DIR)/test_vdr_controller
-

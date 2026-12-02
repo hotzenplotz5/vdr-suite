@@ -76,6 +76,7 @@ CI_FAST_TESTS := \
 	test-fast \
 	test-security-device-credential-rotation \
 	test-api-router \
+	test-vdr-controller \
 	test-restful-api-vdr-timer-action-executor \
 	test-search-timer-preview-result-json-serializer \
 	test-search-timer-preview-service \
