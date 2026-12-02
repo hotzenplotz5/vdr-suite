@@ -113,6 +113,28 @@ int main()
     fixture.addBrowserAuthentication(galleryRead);
     assert(fixture.gate.evaluate(galleryRead).rejection.statusCode == 403);
 
+    // Music reuses the established add-on read admission. No new grants.
+    assert(fixture.grantRepository.ensureGrant(fixture.actorId,"recordings.view","default"));
+    for (const std::string endpoint : {"capabilities","playback"}) {
+        auto music=getRequest();
+        music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
+        assert(fixture.gate.evaluate(music).rejection.statusCode==401);
+        fixture.addBrowserAuthentication(music);
+        const auto permitted=fixture.gate.evaluate(music);
+        assert(permitted.allowed && permitted.authorizationDecision.backendId=="default" &&
+               permitted.authorizationDecision.permission=="recordings.view");
+        const auto original=music.path;
+        music.path=original+"&backendId=default";
+        assert(fixture.gate.evaluate(music).rejection.statusCode==400);
+        music.path="/api/v1/addons/music/"+endpoint+"?backendId=secondary";
+        assert(fixture.gate.evaluate(music).rejection.statusCode==403);
+    }
+    assert(fixture.grantRepository.revokeGrant(fixture.actorId,"recordings.view","default"));
+    auto deniedMusic=getRequest();
+    deniedMusic.path="/api/v1/addons/music/playback?backendId=default";
+    fixture.addBrowserAuthentication(deniedMusic);
+    assert(fixture.gate.evaluate(deniedMusic).rejection.statusCode==403);
+
     // Existing admin/CSRF rules, not a new gallery-specific role.
     for (const std::string endpoint : {"activation","sources"}) {
         const auto path = "/api/v1/addons/image/" + endpoint;

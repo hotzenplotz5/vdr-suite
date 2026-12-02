@@ -157,6 +157,9 @@ public:
              path == "/api/v1/addons/image/browse" ||
              path == "/api/v1/addons/image/photo" ||
              path == "/api/v1/addons/image/preview");
+        const bool isMusicRead = request.method == "GET" &&
+            (path == "/api/v1/addons/music/capabilities" ||
+             path == "/api/v1/addons/music/playback");
         const bool isAddonEncodingMutation =
             isPost && path == "/api/v1/addons/media-tools/encoding";
         const bool isAddonEncodingRead =
@@ -1911,7 +1914,7 @@ public:
             return gate;
         }
 
-        if (isPublicRecordingRead || isImageGalleryRead)
+        if (isPublicRecordingRead || isImageGalleryRead || isMusicRead)
         {
             if (!gate.context.authenticated())
                 return rejectAuthentication(gate);

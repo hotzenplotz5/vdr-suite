@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music API v1 read foundation (development)
+
+- Backend-scoped capabilities/playback GET routes using existing add-on read authorization, stored activation intent and native snapshot projection. Inactive package remains disabled; no public mutation or SSE yet.
+
 ## 2026-12-02 — Music private backend runtime (development)
 
 - Compose a backend-bound local Music facade in the existing daemon runtime context; typed snapshot, explicit invalidation lifecycle and native transport operations. Metadata remains inactive; no public API or automatic subscription.

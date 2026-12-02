@@ -28,3 +28,6 @@ subscriptions. Shutdown stops the subscription before owner teardown.
 See [ROADMAP](ROADMAP.md) and [ADR-0068](../../docs/adr/ADR-0068-optional-addons-and-source-packaging.md).
 The existing SuiteBridge control-plane Agent test covers the actual local
 socket facade, snapshot validation, absent provider and reconnect hints.
+
+First development HTTP read contract: [API-v1.md](API-v1.md). Route wiring
+is present; the package and activation remain inactive, as above.

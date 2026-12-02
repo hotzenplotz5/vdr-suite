@@ -245,3 +245,17 @@ Actual socket regression covers malformed/absent state and reconnect hints.
 Remote Agent forwarding, Core authorization/activation integration, public
 API/SSE, client playback and real-VDR acceptance remain open. No new grants,
 worker or DB. Latest exact-head CI pending.
+
+### MUSIC.2 — backend-scoped read API (2026-12-02)
+
+First development GET routes under /api/v1/addons/music: capabilities and
+playback. Same existing recordings.view backend-scoped read admission as
+Image Gallery; no added grants. TestHttpServer dispatch and daemon owner
+lookup use the selected backend, stored desired intent, existing optional
+payload observation and local MusicRuntime. Disabled discovery never calls
+provider. No runnable Music package/activation mutation yet. Typed JSON
+projection avoids path exposure and JS uint64 loss; no fresh clock invented.
+Actual socket facade tests and HTTP/security regression fixtures cover
+positive and negative read paths. See API-v1.md. Exact-head CI pending;
+audited partial OpenAPI promotion, catalog, artwork, mutations, SSE, remote
+Agent and production activation remain open.

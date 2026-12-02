@@ -631,6 +631,27 @@ int main()
         assert(pictureReads == before + 1);
     }
 
+    unsigned musicReads=0;
+    server.setMusicReadApi([&](const RequestSecurityContext& actor,const std::string& path) {
+        assert(actor.authenticated());
+        assert(path.find("?backendId=default")!=std::string::npos);
+        ++musicReads;
+        return ApiResponse{200,"application/json",R"({"enabled":false})",{{"Cache-Control","no-store"}}};
+    });
+    for(const std::string endpoint:{"capabilities","playback"}) {
+        HttpServerRequest music;
+        music.method="GET";
+        music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
+        const auto before=musicReads;
+        assert(server.handleRequest(music).statusCode==401 && musicReads==before);
+        authorize(music);
+        const auto allowed=server.handleRequest(music);
+        assert(allowed.statusCode==200 && musicReads==before+1);
+        assert(allowed.headers.at("Cache-Control")=="no-store");
+        music.path+="&backendId=secondary";
+        assert(server.handleRequest(music).statusCode==400 && musicReads==before+1);
+    }
+
     // Verify the productive browser route and existing admission gate.
     HttpServerRequest unauthenticatedLive;
     unauthenticatedLive.method = "GET";

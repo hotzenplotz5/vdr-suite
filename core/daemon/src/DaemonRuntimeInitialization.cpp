@@ -26,6 +26,7 @@
 #include "AddonActivationHttpPayload.h"
 #include "LocalMediaImportSourceAdmin.h"
 #include "../../../addons/image-gallery/include/ImageGalleryApi.h"
+#include "../../../addons/music/include/MusicReadApi.h"
 #include <fstream>
 #include <filesystem>
 
@@ -6521,6 +6522,46 @@ bool DaemonRuntime::initialize()
             if (intent.status != vdrsuite::addons::IntentStatus::ok)
                 return ApiResponse{503, "application/json", "{\"error\":\"activation_unavailable\"}", {}};
             return imageApi->get(uri, intent.intent.desiredEnabled && imagePayloadAvailable());
+        });
+    browserHttpServer->setMusicReadApi(
+        [this](const RequestSecurityContext&,const std::string& uri) -> ApiResponse {
+            using namespace vdrsuite::musicaddon;
+            ReadRequest request;
+            if (!parseReadRequest(uri,request))
+                return read_detail::error(400,"invalid_music_query");
+            if (!backendRegistryService_ || !mediaImportActivationIntents_)
+                return read_detail::error(503,"activation_unavailable");
+            const auto backend=backendRegistryService_->getBackend(request.backendId);
+            if (!backend || !backend->enabled)
+                return read_detail::error(404,"music_backend_unavailable");
+            const auto intent=mediaImportActivationIntents_->readForAdmission(
+                "music",request.backendId);
+            if (intent.status!=vdrsuite::addons::IntentStatus::ok)
+                return read_detail::error(503,"activation_unavailable");
+            MusicRuntime *runtime=nullptr;
+            for (const auto& context:backendRuntimeContexts_) {
+                if (context && context->backendId==request.backendId) {
+                    runtime=context->musicRuntime.get();
+                    break;
+                }
+            }
+            // Same optional frontend-payload observation as Image Gallery.
+            // Music is still a metadata-only package; its runtime payload
+            // and audited enable path are deliberately not staged here.
+            bool payloadAvailable=false;
+            std::vector<std::filesystem::path> roots{
+                "web/frontend","/usr/share/vdr-suite/web/frontend",
+                "/usr/local/share/vdr-suite/web/frontend"};
+            if (const char* root=std::getenv("VDR_SUITE_FRONTEND_ROOT"))
+                roots.emplace_back(root);
+            for (const auto& root:roots) {
+                std::error_code error;
+                if (std::filesystem::is_regular_file(root/"modules/music.js",error)) {
+                    payloadAvailable=true; break;
+                }
+            }
+            const bool enabled=intent.intent.desiredEnabled && payloadAvailable && runtime;
+            return readMusicApi(request,enabled,[runtime] { return runtime->snapshot(); });
         });
     auto clientHttpServer = std::make_unique<RecordingArtworkHttpServer>(
         std::move(browserHttpServer), recordingArtworkService_);

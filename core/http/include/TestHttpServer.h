@@ -94,6 +94,11 @@ public:
         imageGalleryLookup_ = std::move(lookup);
     }
 
+    void setMusicReadApi(AddonSourceLookup lookup)
+    {
+        musicReadLookup_ = std::move(lookup);
+    }
+
     HttpServerResponse handleRequest(
         const HttpServerRequest& request) const override;
 
@@ -130,6 +135,7 @@ private:
     AddonActivationLookup imageActivationLookup_;
     AddonSourceMutation imageSourcesMutation_;
     AddonSourceLookup imageGalleryLookup_;
+    AddonSourceLookup musicReadLookup_;
     std::unique_ptr<Database> securityDatabase_;
     std::unique_ptr<AccountabilityEventRepository>
         accountabilityEventRepository_;

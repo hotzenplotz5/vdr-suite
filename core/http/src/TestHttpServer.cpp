@@ -2311,6 +2311,13 @@ HttpServerResponse TestHttpServer::handleRequest(
                 : ApiResponse{503, "application/json",
                       "{\"error\":\"addon_activation_unavailable\"}", {}};
         }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/music/capabilities" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/playback")
+        {
+            apiResponse = musicReadLookup_
+                ? musicReadLookup_(gate.context,request.path)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"music_runtime_unavailable"}})",{}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/image/sources" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/image/library" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/image/browse" ||

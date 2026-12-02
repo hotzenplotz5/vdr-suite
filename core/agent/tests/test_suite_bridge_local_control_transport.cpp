@@ -1,5 +1,5 @@
 #include "SuiteBridgeLocalControlTransport.h"
-#include "../../../addons/music/include/MusicRuntime.h"
+#include "../../../addons/music/include/MusicReadApi.h"
 
 #include <algorithm>
 #include <atomic>
@@ -635,6 +635,29 @@ int main()
         const auto bad=runtime.snapshot();
         assert(bad.status==addon::SnapshotStatus::Failed && !bad.snapshot);
         malformed.join();
+
+        addon::ReadRequest request;
+        assert(addon::parseReadRequest("/api/v1/addons/music/capabilities?backendId=backend-music",request));
+        assert(!addon::parseReadRequest("/api/v1/addons/music/capabilities?backendId=backend-music&backendId=other",request));
+        assert(!addon::parseReadRequest("/api/v1/addons/music/playback?backendId=../secret",request));
+        unsigned reads=0;
+        auto get=[&] { ++reads; return read; };
+        auto disabled=addon::readMusicApi(request,false,get);
+        assert(disabled.statusCode==200 && reads==0 &&
+               disabled.body.find("\"enabled\":false")!=std::string::npos);
+        auto capabilities=addon::readMusicApi(request,true,get);
+        assert(capabilities.statusCode==200 && reads==1 &&
+               capabilities.body.find("\"albumArtworkId\":true")!=std::string::npos);
+        assert(addon::parseReadRequest("/api/v1/addons/music/playback?backendId=backend-music",request));
+        assert(addon::readMusicApi(request,false,get).statusCode==404 && reads==1);
+        auto playback=addon::readMusicApi(request,true,get);
+        assert(playback.statusCode==200 && reads==2 &&
+               playback.body.find("\"sequence\":\"18446744073709551615\"")!=std::string::npos &&
+               playback.body.find("\"trackId\":\"17\"")!=std::string::npos &&
+               playback.body.find("\"positionAnchorMs\":1500")!=std::string::npos &&
+               playback.body.find("filename")==std::string::npos);
+        assert(addon::readMusicApi(request,true,[&] {return missingSnapshot;}).statusCode==503);
+        assert(addon::readMusicApi(request,true,[&] {return bad;}).statusCode==503);
     }
 
     const std::string nativePath =
