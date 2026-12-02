@@ -1,6 +1,6 @@
 # Browser performance hardening acceptance
 
-Status: Series DOM/revalidation slice accepted by the user on real yaVDR at `1b90f52066b717f82bf787599ae03bba17055a71`. Further production performance measurements remain pending. PR #270 is not merged; Phase 67 and HbbTV are not started.
+Current status: cumulative PERF-FINAL.2 implementation and hosted validation in progress; actual installed end-to-end comparison remains open. The original Series DOM/revalidation slice was accepted by the user on real yaVDR at `1b90f52066b717f82bf787599ae03bba17055a71`; the older PR #270 and Phase 67 statements below belong to that historical slice.
 
 ## Baseline and reproduced failures
 
@@ -462,3 +462,43 @@ The four existing direct legacy EPG GET routes (search, now-next, time-window, c
 ### Verified cumulative checkpoint before explicit refresh changes
 
 Exact source `5ddf020bd4dabc278809702c81a3231fead742ab` passed [VDR-Suite CI #13739](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46844112011), [Recording R2 #3259](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46844111867), [Public-v1 #3300](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46844111862) and [VIDAA #3281](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46844111917). The actual [fast native log](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46844112011/job/143332036320) contains `VDR_SNAPSHOT_SUMMARY_SINGLE_READ=PASS`, `VDR_SNAPSHOT_COLLECTION_NO_DOMAIN_COPIES=PASS`, `POLL_FOREGROUND_SAME_WORKER_FAIRNESS=PASS`, `VDR_LIVE_TIMER_DEFERRED_BODY_EQUIVALENCE=PASS`, `DEFERRED_LIVE_TIMER_CONTROL_PLANE=PASS`, `VDR_SCOPED_LIVE_CHANNEL_EVENT_PROJECTION=PASS`, and `SEARCHTIMER_PREVIEW_RETIRE_GENERATIONS=PASS`. This resolves the prior missing-marker and legacy-routing failures on that exact head, not later candidates or production latency.
+
+### PERF-FINAL.2 — canonical now-next routing and measured acceptance
+
+CI #13745 on `8dff0affa9b3a29416a7ba4bea65c04cf300e7e6` failed the existing Phase 69.F canonical Home EPG owner assertion in both [frontend](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46847754156/job/143344441870) and [fast regression](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46847754156/job/143344442514). Retain the explicit now-next dispatch and the original EpgController owner in the deferred and synchronous paths; do not modify the checker or remove its coverage.
+
+#### Remaining provider boundary
+
+HbbTV frame hints carry session identity and frame revision, not a complete status/media change contract. Pause, stop, session failure and media transitions can occur without a new frame. Keep existing STATUS/MEDIA polling and recovery. No provider ABI or separate repository change is authorized in this source work. Stateful remote operations retain their existing owners and result semantics. Worker saturation retains existing synchronous fallback; cache persistence and protected outcome accounting still execute on Core. These are explicit remaining measurement boundaries, not claims that all listener waits have vanished.
+
+#### Real-system end-to-end comparison
+
+No installation, daemon restart, service override, cache reset, test mutation or intentional provider outage is performed by this source work. The maintainer's earlier qualitative observation at f4774b175d68 is not a recorded numerical baseline.
+
+Record, separately for baseline and candidate: exact installed daemon source identity, frontend deployment identity, timestamp, browser/version, viewport, hardware, local/remote backend and connection conditions, counts of channels/events/recordings, active add-ons, concurrent clients and cache state. Use equivalent inventory and equivalent operations. An older sample on a different host or workload must not be used to calculate a speedup. If a valid baseline cannot be captured, report absolute candidate results only.
+
+Use the existing optional `/frontend/browser-performance-diagnostics.html` on an authenticated authorized installation, under its normal reverse-proxy prefix if applicable. Its Home reload is not a fully cold browser; use a separate browser profile for a cold sample and keep warm samples separate. Do not clear the production artwork cache merely to run a benchmark. Export the existing JSON and use browser performance recordings for input-to-visible-result, long tasks and actual rendering. Resource Timing completion and image readiness are not paint times. Do not add browser timing spans to server spans or compare unrelated clocks.
+
+| Surface | Repeatable action and observation |
+| --- | --- |
+| Home | Cold first usable content, visible covers, warm return, Home refresh; focus and scroll retention during enrichment |
+| Recordings | Open catalog, folder, Series, season and episode; detail and back; exact identity, no stale metadata |
+| EPG / Genre | Now-next, channel/time window, search, Genre open/return; correct backend, pagination, complete updates |
+| Timers / SearchTimers | Live list, conflict report, preview, explicit refresh; correct status/count and one logical request, no fallback duplication |
+| Artwork / persons | Visible cover readiness, detail gallery and person metadata, request count and bytes, unchanged and changed metadata |
+| Media Tools | Open existing Media Import/Shrink views; review/preview responsiveness during normal activity, no unauthorized job execution |
+| Backend switch | Local and remote as separate cohorts, switch and return while a read is pending; no previous-backend publication |
+| Concurrent clients | One versus two or more authenticated clients; ordinary read responsiveness while another client waits for a provider |
+| Agent and SSE | Observe authenticated heartbeat, command wake, event delivery, reconnect/resync; compare natural or isolated-fixture changes, not repeated production writes |
+| Provider and SQLite contention | In a non-production fixture exercise slow/unavailable provider, recovery, simultaneous legitimate writes and reads; verify independent backend, owner publication and absence of false success |
+| Live-TV / HbbTV | Overlay channel and EPG, session launch/close and pause/stop/error on an authorized fixture; preserve status/media recovery |
+
+For each repeatable action collect 20 samples when practical, retain raw observations, and report count, median, nearest-rank p95 (ceil(0.95 * n)), maximum, failures and timeouts. Never silently omit a failed action; label latency percentiles as successful samples and report failures separately. Record request counts, transferred bytes, long-task count/time and relevant correctness observations. Use fewer repetitions for exceptional recovery scenarios only with the actual sample size stated.
+
+If the running process was already explicitly started with the existing `VDR_SUITE_CORE_PERF_TRACE=1` option, collect the matching journal interval for the daemon and, where applicable, Agent. No new systemd configuration or restart is implied. Group `CORE_PERF phase=... duration_us=...` by exact phase and by process/host, convert microseconds to milliseconds. Compare handler/owner, provider HTTP, polling/readback, SQLite lease/transaction, SSE and socket phases separately. Deferred total includes waiting; owner is completion work, not the whole request. Nested phase durations must not be added. If there are no trace samples, record that explicitly.
+
+Report each surface as measured pass, regression, or not exercised with its reason. Preserve existing route, authorization, generation, recovery and no-false-success invariants. A native held-provider fixture is valuable regression evidence, not proof of actual hardware/network latency. Final acceptance requires the exact source candidate's hosted workflows and actual observed runtime results, or a separately stated unresolved field acceptance; no estimated speedup is substituted.
+
+#### Candidate preparation (not an installation authorization)
+
+Use the existing [runtime deployment contract](install-runtime-deployment-reliability.md). In the verified existing checkout, after the exact approved candidate has been selected, first run `python3 tools/install_daemon.py check --sha <full-approved-sha>` and reuse any verified sealed binary. For a full runtime deployment, use the canonical stage/deploy/check Make targets, or the existing `make install-runtime-managed` entrypoint if no reusable verified stage is present; never copy the raw source frontend tree. Require `RUNTIME_DEPLOYMENT_MATCH=YES` before claiming the deployment matches. The installer check, DB-risk outcome, existing artifact reuse and separate approval remain applicable. Service restart and actual execution are explicitly outside this source-only work.
