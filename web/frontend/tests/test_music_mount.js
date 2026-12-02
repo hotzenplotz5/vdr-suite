@@ -19,16 +19,17 @@ vm.runInNewContext(fs.readFileSync('web/frontend/modules/music.js','utf8'),{wind
 const flush=()=>new Promise(r=>setImmediate(r));
 async function run(){
   const calls=[],handlers={},source={closed:false,addEventListener(k,f){handlers[k]=f;},close(){this.closed=true;}};
-  let playback={mode:'playing',trackId:'9223372036854775807',title:'Current',artist:'Artist',positionAnchorMs:1000,durationMs:60000,selected:1,count:2,queueRevision:'1',libraryRevision:'1'},fail=false;
+  let playback={mode:'playing',trackId:'9223372036854775807',title:'Current',artist:'Artist',positionAnchorMs:1000,durationMs:60000,selected:1,count:2,queueRevision:'1',libraryRevision:'1',scan:'idle'},fail=false;
   const api={
     getMusicPlayback:async o=>{calls.push(['state',o.backendId]);return {playback};},
     getMusicCatalog:async(kind,o)=>{calls.push([kind,o.backendId,{...o.query}]);if(fail)throw Error('offline');return kind==='lyrics'?{state:'ready',lines:[{timeMs:1000,text:'Line'}]}:kind==='albums'?{items:[{title:'Album',albumArtist:'Artist',albumId:'opaque',artworkTrackId:'5',trackCount:2}],more:true}:kind==='queue'?{queueRevision:playback.queueRevision,selected:1,items:[{title:'Queued',position:1}],more:false}:{items:[{title:'Song',trackId:'9223372036854775807',favorite:false}],more:false};},
     musicArtworkUrl:o=>'/art/'+o.query.trackId,
     playMusic:async(o,b)=>calls.push(['play',o.backendId,{...b},o.headers]),
     controlMusic:async(o,b)=>calls.push(['control',o.backendId,{...b},o.headers]),
-    editMusic:async(o,b)=>calls.push(['edit',o.backendId,{...b}])
+    editMusic:async(o,b)=>calls.push(['edit',o.backendId,{...b}]),
+    scanMusic:async(o,b)=>calls.push(['scan',o.backendId,{...b},o.headers])
   };
-  const mounted=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',createSource:()=>source,mutationHeaders:()=>({'X-CSRF-Token':'fixture'})});
+  const mounted=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:true},createSource:()=>source,mutationHeaders:()=>({'X-CSRF-Token':'fixture'})});
   const byText=t=>host.find(e=>e.tagName==='button'&&e.textContent===t);
   await flush();assert.equal(calls.filter(c=>c[0]==='albums').length,1);
   const album=byText('Album · Artist · 2 tracks');assert(album);album.focus();assert.equal(host.find(e=>e.tagName==='img').src,'/art/5');
@@ -40,8 +41,18 @@ async function run(){
   byText('Lyrics').emit('click');await flush();assert(host.find(e=>e.textContent==='0:01  Line'));
   fail=true;handlers.resync({});await flush();assert(host.find(e=>e.textContent==='0:01  Line'),'retain successful lyrics on transient failure');
   fail=false;byText('Stop').emit('click');await flush();assert(calls.some(c=>c[0]==='control'&&c[2].action==='stop'));assert(byText('Song'),'stop restores library context');
+  byText('Update library').emit('click');await flush();
+  assert(calls.some(c=>c[0]==='scan'&&c[2].action==='incremental'&&c[3]['X-CSRF-Token']==='fixture'));
+  playback={...playback,scan:'running'};handlers.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();
+  assert(host.find(e=>e.textContent==='Scan running'));
+  byText('Cancel scan').emit('click');await flush();assert(calls.some(c=>c[0]==='scan'&&c[2].action==='cancel'));
+  playback={...playback,scan:'cancelled'};handlers.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();
+  assert(host.find(e=>e.textContent==='Scan cancelled'));
+  byText('Full scan').emit('click');await flush();assert(calls.some(c=>c[0]==='scan'&&c[2].action==='full'));
   mounted.dispose();assert(source.closed);assert.equal(host.children.length,0);
   const before=calls.length;handlers.resync({});await flush();assert.equal(calls.length,before);
+  const unsupported=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:false}});await flush();
+  assert.equal(byText('Update library'),null);unsupported.dispose();
   // Exercise the real administrator card, including exact revision and CSRF.
   const settingsHost=doc.createElement('section'), requests=[],notifications=[];
   doc.documentElement={lang:'en'};

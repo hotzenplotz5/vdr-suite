@@ -3,6 +3,7 @@
   function mount(host,options) {
     const doc=host.ownerDocument,api=options.api,backendId=options.backendId;
     const en=String(options.locale||'').startsWith('en');
+    const features=options.providerFeatures||{};
     const word=(de,english)=>en?english:de;
     function node(tag,text,cls) {
       const e=doc.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;
@@ -30,11 +31,22 @@
     const now=node('h3',word('Wiedergabe','Now playing')),detail=node('p','');
     const playerStatus=node('p','','suite-music-status'),controls=node('div',undefined,'suite-music-controls');
     playerStatus.setAttribute('role','status');info.append(now,detail,playerStatus,controls);player.append(info,cover);
+    const scanPanel=node('section'),scanStatus=node('p','');
+    scanStatus.setAttribute('role','status');
+    if(features.scan===true){
+      scanPanel.append(node('h3',word('Bibliotheksscan','Library scan')),scanStatus);
+      const scanControls=node('div',undefined,'suite-music-controls');
+      button(scanControls,word('Bibliothek aktualisieren','Update library'),()=>command('scanMusic',{action:'incremental'}));
+      button(scanControls,word('Vollständiger Scan','Full scan'),()=>command('scanMusic',{action:'full'}));
+      button(scanControls,word('Scan abbrechen','Cancel scan'),()=>command('scanMusic',{action:'cancel'}));
+      scanPanel.appendChild(scanControls);
+    }
     const nav=node('nav'),search=node('form'),input=node('input');input.type='search';
     input.placeholder=word('Musik suchen','Search music');input.setAttribute('aria-label',input.placeholder);
     const submit=node('button',word('Suchen','Search'));submit.type='submit';search.append(input,submit);
     const heading=node('h3'),status=node('p','','suite-music-status'),rows=node('div',undefined,'suite-music-rows'),pages=node('div',undefined,'suite-music-pages');
     status.setAttribute('role','status');root.append(node('h2',word('Musik','Music')),player,nav,search,heading,status,rows,pages);
+    if(features.scan===true)root.appendChild(scanPanel);
     host.replaceChildren(root);
     let disposed=false,source=null,busy=false,pendingPlayback=false,pendingPage=false,mutationBusy=false;
     let playback=null,route={kind:'albums',query:{},label:word('Alben','Albums'),offset:0},revision=0,page=null,history=[],lastArtwork='';
@@ -60,6 +72,8 @@
     const shuffle=button(controls,word('Zufall','Shuffle'),()=>command('controlMusic',{action:'setShuffle',enabled:!(playback&&playback.shuffle)}));
     function paintPlayback(old){
       now.textContent=playback.title||word('Keine Wiedergabe','Nothing playing');
+      const scanLabels={idle:word('Bereit','Idle'),running:word('Scan läuft','Scan running'),complete:word('Scan abgeschlossen','Scan complete'),cancelled:word('Scan abgebrochen','Scan cancelled'),failed:word('Scan fehlgeschlagen','Scan failed')};
+      scanStatus.textContent=scanLabels[playback.scan]||word('Scanstatus unbekannt','Scan state unknown');
       detail.textContent=[playback.artist,word('Position (letzte Meldung)','Position (last report)')+': '+clock(playback.positionAnchorMs)+' / '+clock(playback.durationMs),word('Warteschlange','Queue')+': '+playback.selected+' / '+playback.count].filter(Boolean).join(' · ');
       pause.textContent=playback.mode==='playing'?'Pause':word('Wiedergabe','Play');
       repeat.setAttribute('aria-pressed',String(!!playback.repeat));shuffle.setAttribute('aria-pressed',String(!!playback.shuffle));

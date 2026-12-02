@@ -14,13 +14,13 @@ let mediaToolsHomeAllowedBackendId = '';
 const mediaImportTab = document.querySelector('.module-tab[data-module="media-import"]');
 const imageGalleryTab = document.querySelector('.module-tab[data-module="image-gallery"]');
 const musicTab = document.querySelector('.module-tab[data-module="music"]');
-let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null;
+let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null,musicFeatures=null;
 function disposeMusic() {
   if(musicMount) musicMount.dispose();
   musicMount=null;
 }
 function resetMusicVisibility() {
-  ++musicEpoch;musicBackend='';musicClient=null;disposeMusic();
+  ++musicEpoch;musicBackend='';musicClient=null;musicFeatures=null;disposeMusic();
   if(musicTab) {musicTab.hidden=true;musicTab.disabled=true;}
 }
 function refreshMusicVisibility(backendId) {
@@ -35,7 +35,7 @@ function refreshMusicVisibility(backendId) {
       await window.VdrSuiteDeferredFrontendRuntimes.loadMusic();
     if(!current()) return;
     if(data.enabled===true&&window.VdrSuiteMusic) {
-      musicBackend=backendId;musicClient=api;musicTab.hidden=false;musicTab.disabled=false;
+      musicBackend=backendId;musicClient=api;musicFeatures=data.providerFeatures;musicTab.hidden=false;musicTab.disabled=false;
       if(selectedModule==='music') renderSelectedModule(currentSnapshot);
     } else {
       resetMusicVisibility();
@@ -4559,7 +4559,7 @@ function renderSelectedModule(data) {
   if(selectedModule==='music') {
     if(!musicMount&&musicBackend===selectedBackendId&&window.VdrSuiteMusic&&musicClient) {
       musicMount=window.VdrSuiteMusic.mount(detailDataElement,{
-        api:musicClient,backendId:selectedBackendId,locale:document.documentElement.lang,
+        api:musicClient,backendId:selectedBackendId,locale:document.documentElement.lang,providerFeatures:musicFeatures,
         createSource:()=>{
           const client=window.VdrSuiteClientApi;
           return client&&typeof client.createClientLiveUpdateSource==='function'?client.createClientLiveUpdateSource():null;

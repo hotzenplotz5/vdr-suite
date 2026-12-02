@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music web scan controls (development)
+
+- Native incremental/full scan and cancellation in the Music view, using existing provider capabilities, authorized mutation API and shared Music SSE state readback. No separate scanner or polling. CI pending.
+
 ## 2026-12-02 — Music API v1 current-track lyrics (development)
 
 - Native on-demand paged synchronized/plain lyrics through the existing catalog transport and shared Music SSE. Existing native preferences, worker and cancellation remain authoritative.

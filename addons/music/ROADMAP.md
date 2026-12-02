@@ -374,3 +374,12 @@ card now calls the same Music activation GET/POST with revision/CSRF and
 notifies the shell after confirmed intent changes. Full visual/remote parity,
 optional package/staging, PWA cache integration and physical acceptance remain
 open. Exact-head CI pending.
+
+### MUSIC.3 — native scan controls (2026-12-02)
+
+The web module now exposes incremental, full and cancel requests when the
+existing provider scan capability is advertised. The displayed scan state is
+read from the native playback snapshot; the shared Music invalidation drives
+readback, without polling, invented progress percentages or a second scanner.
+The DOM fixture checks the three actual command bodies, CSRF, SSE state
+readback and absence on an unsupported provider. Exact-head CI pending.
