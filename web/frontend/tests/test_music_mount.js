@@ -74,6 +74,37 @@ async function run(){
   assert.equal(requests.length,2);assert.equal(intent.desiredEnabled,true);
   assert.equal(notifications[0].type,'vdr-suite:music-activation-changed');
   assert.equal(notifications[0].detail.backendId,'local');
+  // Exercise the real shell functions, not a second composition implementation.
+  const app=fs.readFileSync('web/frontend/app.js','utf8');
+  function extract(from,to){const a=app.indexOf(from),b=app.indexOf(to,a);assert(a>=0&&b>a);return app.slice(a,b);}
+  const tab={hidden:true,disabled:true}, shellSource={closed:false,addEventListener(){},close(){this.closed=true;}};
+  let capability=()=>Promise.resolve({enabled:true,providerFeatures:{scan:true}});
+  const shellApi={...api,getMusicCapabilities:()=>capability()};
+  const shellWindow={...window,location:{origin:'https://suite.invalid'},VdrSuitePublicV1Client:{createClient:()=>shellApi},
+    VdrSuiteClientApi:{createClientLiveUpdateSource:()=>shellSource}};
+  const ctx={window:shellWindow,document:{documentElement:{lang:'en'},querySelector:()=>tab,querySelectorAll:()=>[]},
+    selectedBackendId:'local',selectedModule:'overview',selectedBackend:{id:'local'},currentSnapshot:{},
+    browserSessionFrontendActive:true,detailDataElement:host,
+    placeMediaImportTab(){},placeImageGalleryTab(){},closeHomeHevcStream(){},clearImageGalleryHome(){},
+    renderMediaToolsHomeShortcut(){},shouldPublishHomeResume(){return false;},disposeImageGallery(){},mediaImportModule(){return null;}};
+  vm.createContext(ctx);
+  vm.runInContext(extract('const musicTab =','let imageGalleryMount =')+
+    extract('function renderSelectedModule(data) {',"  if (selectedModule === 'image-gallery') {")+'}\n'+
+    extract('function selectModule(moduleName)','function markSelected(backendId)'),ctx);
+  ctx.refreshMusicVisibility('local');await flush();assert.equal(tab.hidden,false);
+  ctx.selectModule('music');await flush();assert.equal(ctx.selectedModule,'music');
+  assert(byText('Album · Artist · 2 tracks'),'production selection mounts actual Music view');
+  const shellBefore=calls.length;byText('Album · Artist · 2 tracks').emit('click');await flush();
+  assert(calls.slice(shellBefore).some(c=>c[0]==='tracks'&&c[2].albumId==='opaque'));
+  capability=()=>Promise.reject(Object.assign(Error('offline'),{status:503}));
+  ctx.refreshMusicVisibility('local');await flush();assert.equal(tab.hidden,false);
+  assert(byText('Song'),'transient capability failure leaves the mounted view intact');
+  ctx.selectModule('overview');assert(shellSource.closed);assert.equal(host.children.length,0);
+  let resolveOld;
+  capability=()=>new Promise(resolve=>{resolveOld=resolve;});
+  ctx.refreshMusicVisibility('local');ctx.resetMusicVisibility();ctx.selectedBackendId='other';
+  resolveOld({enabled:true,providerFeatures:{}});await flush();
+  assert.equal(tab.hidden,true,'old backend response must not restore tab');
   console.log('test_music_mount passed');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

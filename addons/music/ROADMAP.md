@@ -375,7 +375,10 @@ notifies the shell after confirmed intent changes. The explicit optional
 stage-music-runtime target copies only the metadata and the Music JS asset;
 full and frontend-only base replacements preserve an installed regular Music
 asset. Isolated staging/preservation regressions are attached to existing
-packaging tests. Full visual/remote parity, Debian package, PWA cache
+packaging tests. The shell regression exercises actual selection/mount, native
+album expansion, transient capability failure, teardown and backend-change
+fencing. Command errors remain visible after independent snapshot readback;
+failed catalog reads can recover on the next music hint without polling. Full visual/remote parity, Debian package, PWA cache
 integration and physical acceptance remain open. Exact-head CI pending.
 
 ### MUSIC.3 — native scan controls (2026-12-02)

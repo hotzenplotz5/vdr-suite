@@ -30,7 +30,8 @@
     cover.alt=word('Albumcover','Album cover');cover.hidden=true;
     const now=node('h3',word('Wiedergabe','Now playing')),detail=node('p','');
     const playerStatus=node('p','','suite-music-status'),controls=node('div',undefined,'suite-music-controls');
-    playerStatus.setAttribute('role','status');info.append(now,detail,playerStatus,controls);player.append(info,cover);
+    const commandStatus=node('p','','suite-music-status');commandStatus.setAttribute('role','status');
+    playerStatus.setAttribute('role','status');info.append(now,detail,playerStatus,commandStatus,controls);player.append(info,cover);
     const scanPanel=node('section'),scanStatus=node('p','');
     scanStatus.setAttribute('role','status');
     if(features.scan===true){
@@ -49,7 +50,7 @@
     if(features.scan===true)root.appendChild(scanPanel);
     host.replaceChildren(root);
     let disposed=false,source=null,busy=false,pendingPlayback=false,pendingPage=false,mutationBusy=false;
-    let playback=null,route={kind:'albums',query:{},label:word('Alben','Albums'),offset:0},revision=0,page=null,history=[],lastArtwork='';
+    let playback=null,route={kind:'albums',query:{},label:word('Alben','Albums'),offset:0},revision=0,page=null,history=[],lastArtwork='',pageStale=false;
     const opts=query=>({backendId,cache:'no-store',...(query?{query}:{})});
     const errorText=e=>String(e&&e.payload&&e.payload.error&&e.payload.error.code||e&&e.message||e);
     function revoked(error){
@@ -84,10 +85,10 @@
       try{
         await api[method]({...opts(),headers:options.mutationHeaders?options.mutationHeaders():{}},body);
         if(disposed)return;
-        playerStatus.textContent=word('Auftrag angenommen – Status wird gelesen','Request accepted – reading state');
+        commandStatus.textContent=word('Auftrag angenommen – Status wird gelesen','Request accepted – reading state');
         if(returnLibrary&&(route.kind==='queue'||route.kind==='lyrics'))backToLibrary();
         refresh(true,true);
-      }catch(e){if(!disposed){playerStatus.textContent=word('Aktion nicht bestätigt: ','Action not confirmed: ')+errorText(e);refresh(true,false);}}
+      }catch(e){if(!disposed){commandStatus.textContent=word('Aktion nicht bestätigt: ','Action not confirmed: ')+errorText(e);refresh(true,false);}}
       finally{mutationBusy=false;}
     }
     function navigate(next){
@@ -152,7 +153,7 @@
             const result=await api.getMusicPlayback(opts());if(disposed)return;
             if(!result.playback)throw Error('Missing playback state');
             const old=playback;playback=result.playback;paintPlayback(old);playerStatus.textContent='';
-            if(!old||old.libraryRevision!==playback.libraryRevision||
+            if(pageStale||!old||old.libraryRevision!==playback.libraryRevision||
               (route.kind==='queue'&&old.queueRevision!==playback.queueRevision)||route.kind==='lyrics'){
               if(old&&route.offset&&((route.kind==='queue'&&old.queueRevision!==playback.queueRevision)||(route.kind==='lyrics'&&old.trackId!==playback.trackId))){route={...route,offset:0};++revision;}
               pendingPage=true;
@@ -167,8 +168,8 @@
             try{
               const data=await api.getMusicCatalog(request.kind,opts(q));if(disposed)return;if(version!==revision)continue;
               if(page&&request.offset&&((request.kind==='queue'&&page.queueRevision!==data.queueRevision)||(request.kind==='lyrics'&&page.revision!==data.revision))){route={...route,offset:0};++revision;pendingPage=true;continue;}
-              page=data;heading.textContent=route.label;paintPage(data);
-            }catch(e){if(disposed)return;if(version!==revision)continue;if(revoked(e))return;status.textContent=word('Abruf fehlgeschlagen – bisherige Daten bleiben erhalten: ','Read failed – previous data retained: ')+errorText(e);}
+              page=data;pageStale=false;heading.textContent=route.label;paintPage(data);
+            }catch(e){if(disposed)return;if(version!==revision)continue;if(revoked(e))return;pageStale=true;status.textContent=word('Abruf fehlgeschlagen – bisherige Daten bleiben erhalten: ','Read failed – previous data retained: ')+errorText(e);}
           }
         }
       }finally{busy=false;}
