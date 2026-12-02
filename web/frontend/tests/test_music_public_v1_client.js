@@ -1,6 +1,9 @@
 'use strict';
 const assert = require('node:assert/strict');
-const {createClient, isClientError} = require('../api/public-v1-client.js');
+const webClient = require('../api/public-v1-client.js');
+const referenceClient = require('../../../clients/reference-js/public-v1-client.js');
+assert.strictEqual(webClient, referenceClient, 'web and reference clients must share the same module');
+const {createClient, isClientError} = webClient;
 async function run() {
   const calls = [];
   let status = 200, payload = {backendId:'local'};
