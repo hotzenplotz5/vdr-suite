@@ -1,6 +1,8 @@
 # Music — optional Add-on Roadmap
 
-Started 2026-12-01 on `main`; no runtime activation or host installation.
+Started 2026-12-01 on `main`; from 2026-12-02 continue on `work/music-addon`.
+Synchronize current main before each development slice; no merge back without
+maintainer approval. No runtime activation or host installation.
 Product owner: native [VDR MP3 plugin](https://github.com/hotzenplotz5/vdr-plugin-mp3)
 on `master`. Manifest: [modules/music](../../modules/music/README.md).
 Package: `vdr-suite-addon-music`. This non-numbered workstream does not reopen
@@ -172,3 +174,14 @@ wait on catalog SQL. Agent codec and socket tests cover paging flags, borrowed
 row lifetime, wrong IDs, busy/deadline/invalid input and concurrent snapshot.
 CI for the new implementation pending. Add-on runtime wiring, public API,
 controls, artwork transfer and mutation families remain open.
+
+### MUSIC.1 — playback control transport (2026-12-02)
+
+Private operation 29 invokes MP3-PlaybackControl-v1 on MainThreadHook. Separate
+bounded slot allows native playback control during an outstanding catalog query.
+Typed action/argument, exact native accepted/inactive/invalid/wrong-thread status,
+request deadline, no replay after uncertain timeout. Acceptance is not playback
+confirmation; consume the existing events/snapshot. No independent client audio.
+Socket regressions cover negative seek, invalid args, native inactive rejection,
+and concurrent pending catalog. Catalog package build on 92f0a89 passed on
+Resolute VDR 2.8.3 (job 143176127681); overall CI incomplete. New slice CI pending.

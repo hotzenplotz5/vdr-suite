@@ -398,6 +398,32 @@ void SuiteBridgeControlPlane::log(
   logger_(message.str());
 }
 
+void SuiteBridgeControlPlane::DispatchMusicControl(const SuiteBridgeMusicControl::Caller &call)
+{
+  if (!Running()) return;
+  musicControl_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicPlaybackControl)];
+    return call(id, data);
+  });
+}
+
+void SuiteBridgeControlPlane::finishMusicControl(bool stopping)
+{
+  auto job = musicControl_.Take(stopping);
+  if (!job) return;
+  const auto result = job->result;
+  if (result != Result::Success) ++rejected_;
+  if (result == Result::DeadlineExpired &&
+      job->phase == SuiteBridgeMusicControl::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  const bool native = result == Result::Success || result == Result::NativeRejected;
+  sendResult(job->fd, job->request, result,
+      result == Result::Success ? 900 : result == Result::NativeRejected ? 451 : 0,
+      native ? std::to_string(job->native.result) : std::string(),
+      "music_control_completion");
+  close(job->fd);
+}
+
 void SuiteBridgeControlPlane::DispatchMusicCatalog(const SuiteBridgeMusicCatalog::Caller &call)
 {
   if (!Running()) return;
@@ -438,6 +464,7 @@ void SuiteBridgeControlPlane::acceptLoop()
   while (!stopRequested_.load()) {
     // Reuse existing socket readiness loop; no additional poller or
     // shared service-lane wait for the asynchronous native query.
+    finishMusicControl();
     finishMusicCatalog();
     pollfd descriptor{};
     descriptor.fd = listenFd_;
@@ -504,6 +531,21 @@ void SuiteBridgeControlPlane::acceptLoop()
           {},
           "deadline_expired_at_admission");
       close(client);
+      continue;
+    }
+
+    if (request.operation == Operation::MusicPlaybackControl) {
+      const auto admitted = musicControl_.Admit(client, request);
+      if (admitted == SuiteBridgeMusicControl::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy = admitted == SuiteBridgeMusicControl::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client, request, busy ? Result::Overloaded : Result::NativeRejected,
+            busy ? 0 : 501, {}, busy ? "music_control_busy" : "music_control_invalid");
+        close(client);
+      }
       continue;
     }
 
@@ -602,6 +644,7 @@ void SuiteBridgeControlPlane::acceptLoop()
 
     queueChanged_[lane].notify_one();
   }
+  finishMusicControl(true);
   finishMusicCatalog(true);
 }
 

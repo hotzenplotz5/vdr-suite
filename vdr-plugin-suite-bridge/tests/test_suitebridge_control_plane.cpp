@@ -566,7 +566,7 @@ int main()
     assert(decodeQuery(payload,decoded) && decoded.artist==query.artist);
     auto pending=std::async(std::launch::async,[&] {
       return transact(path,Operation::MusicCatalogQuery,21,
-          monotonicNowNanoseconds()+3000000000ULL,payload);
+          monotonicNowNanoseconds()+6000000000ULL,payload);
     });
     const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
     while(server.SnapshotMetrics().admittedByOperation[27]==0 &&
@@ -583,6 +583,45 @@ int main()
       });
     assert(submitted);
     assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    // Control must not wait for the pending native catalog result.
+    std::string controlPayload;
+    assert(encodeControl({Action::SeekRelative,-15},controlPayload));
+    auto controlPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicPlaybackControl,26,
+          monotonicNowNanoseconds()+2000000000ULL,controlPayload);
+    });
+    const auto controlUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool controlSubmitted=false;
+    while(!controlSubmitted && std::chrono::steady_clock::now()<controlUntil)
+      server.DispatchMusicControl([&](const char *id,void *data) {
+        auto &c=*static_cast<MP3PlaybackControlV1 *>(data);
+        assert(std::strcmp(id,"MP3-PlaybackControl-v1")==0);
+        assert(c.size==sizeof(c) && c.action==6 && c.seconds==-15);
+        c.result=0; controlSubmitted=true; return true;
+      });
+    assert(controlSubmitted);
+    const auto controlled=controlPending.get();
+    assert(controlled.result==Result::Success && controlled.replyCode==900 && controlled.payload=="0");
+    assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    assert(!encodeControl({Action::SeekRelative,0},controlPayload));
+    assert(!encodeControl({Action::SetLoop,2},controlPayload));
+    assert(!encodeControl({Action::Pause,1},controlPayload));
+    assert(encodeControl({Action::Stop,0},controlPayload));
+    auto inactive=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicPlaybackControl,27,
+          monotonicNowNanoseconds()+2000000000ULL,controlPayload);
+    });
+    const auto inactiveUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool inactiveSubmitted=false;
+    while(!inactiveSubmitted && std::chrono::steady_clock::now()<inactiveUntil)
+      server.DispatchMusicControl([&](const char *,void *data) {
+        auto &c=*static_cast<MP3PlaybackControlV1 *>(data);
+        assert(c.action==3); c.result=1; inactiveSubmitted=true; return true;
+      });
+    assert(inactiveSubmitted);
+    const auto rejected=inactive.get();
+    assert(rejected.result==Result::NativeRejected && rejected.replyCode==451 && rejected.payload=="1");
+    assert(server.SnapshotMetrics().executedByOperation[28]==2);
     assert(transact(path,Operation::MusicSnapshot,22,
         monotonicNowNanoseconds()+1000000000ULL).result==Result::Success);
     assert(transact(path,Operation::MusicCatalogQuery,23,

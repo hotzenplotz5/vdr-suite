@@ -147,3 +147,9 @@ The private binary page uses length-prefixed exact source/album identities
 and omits the native path and error text. Twelve rows guarantee that even
 maximum-length projected fields fit the existing 128 KiB frame; callers page
 using the native MORE flag. No public API or runtime activation is added.
+
+MusicPlaybackControl (29) uses its own single pending native main-thread slot,
+independent of an outstanding catalog query. Supports play/resume, pause,
+stop, next/previous, relative seek and explicit loop/shuffle. Native result
+is not decoder confirmation. No fallback/replay on timeout. Existing music
+change hints and snapshot remain the authoritative playback observations.

@@ -530,6 +530,24 @@ SuiteBridgeHbbtvCommandReply SuiteBridgeLocalControlTransport::readHbbtvMedia(co
  if(!safeToken(r.sessionId)||r.sessionId.size()>=128)return {};
  return hbbtvReply(executeOperation(control::Operation::HbbtvMedia,"1 "+r.sessionId));
 }
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::controlMusicPlayback(
+    const music::Control &request, music::ControlStatus &status)
+{
+    status=music::ControlStatus::Invalid;
+    std::string payload;
+    if (!music::encodeControl(request,payload))
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid typed music playback control");
+    auto reply=executeOperation(control::Operation::MusicPlaybackControl,payload);
+    if (!reply.transportSucceeded()) return reply;
+    if ((reply.replyCode!=900 && reply.replyCode!=451) ||
+        !music::decodeControlStatus(reply.payload,status) ||
+        ((reply.replyCode==900)!=(status==music::ControlStatus::Accepted))) {
+        status=music::ControlStatus::Invalid;
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid music playback control result");
+    }
+    return reply;
+}
+
 SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::queryMusicCatalog(
     const music::Query &query, music::Page &page)
 {
@@ -659,7 +677,7 @@ SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::executeOperation(contr
  std::vector<std::uint8_t> frame;if(!control::encodeRequest(q,frame))return fail(SuiteBridgeTransportStatus::Failed,"local control request encoding failed");
  if(!waitFor(fd.get(),POLLOUT,std::min(operationDeadline,Clock::now()+config_.ioTimeout)))return fail(SuiteBridgeTransportStatus::Failed,"local control request send timed out");
  ssize_t sent=send(fd.get(),frame.data(),frame.size(),MSG_NOSIGNAL);if(sent!=static_cast<ssize_t>(frame.size()))return fail(SuiteBridgeTransportStatus::Failed,"local control request send failed");
- if(!waitFor(fd.get(),POLLIN,op==control::Operation::MusicCatalogQuery?operationDeadline:std::min(operationDeadline,Clock::now()+config_.ioTimeout)))return fail(SuiteBridgeTransportStatus::Timeout,"local control response timed out");
+ if(!waitFor(fd.get(),POLLIN,(op==control::Operation::MusicCatalogQuery||op==control::Operation::MusicPlaybackControl)?operationDeadline:std::min(operationDeadline,Clock::now()+config_.ioTimeout)))return fail(SuiteBridgeTransportStatus::Timeout,"local control response timed out");
  std::vector<std::uint8_t>b(control::MaximumResponseFrameBytes+1);ssize_t n=recv(fd.get(),b.data(),b.size(),MSG_TRUNC);if(n<=0||static_cast<std::size_t>(n)>control::MaximumResponseFrameBytes)return fail(SuiteBridgeTransportStatus::Failed,"local control response framing failed");b.resize(static_cast<std::size_t>(n));control::Response p;std::string why;if(!control::decodeResponse(b,p,why)||p.requestId!=q.requestId)return fail(SuiteBridgeTransportStatus::Failed,"local control response protocol mismatch");
  if(p.result!=control::Result::Success&&p.result!=control::Result::NativeRejected&&p.result!=control::Result::StaleRejected)return fail(p.result==control::Result::DeadlineExpired?SuiteBridgeTransportStatus::Timeout:SuiteBridgeTransportStatus::Failed,diagnostic(p.result));
  SuiteBridgeCommandReply r;r.transportStatus=SuiteBridgeTransportStatus::Success;r.replyCode=p.replyCode;r.payload=std::move(p.payload);r.diagnostic=diagnostic(p.result);return r;

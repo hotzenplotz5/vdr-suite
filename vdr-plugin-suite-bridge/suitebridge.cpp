@@ -461,6 +461,10 @@ void cPluginSuiteBridge::Stop(void)
 
 void cPluginSuiteBridge::MainThreadHook(void)
 {
+  controlPlane_.DispatchMusicControl([](const char *id, void *data) {
+    auto *provider = cPluginManager::GetPlugin("mp3");
+    return provider && provider->Service(id, data);
+  });
   controlPlane_.DispatchMusicCatalog([](const char *id, void *data) {
     auto *provider = cPluginManager::GetPlugin("mp3");
     return provider && provider->Service(id, data);

@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music native playback control (development)
+
+- Private typed MP3 playback control through native main-thread handoff, independently of pending catalog queries. Accepted is not decoder success; no replay after timeout. Development continues on work/music-addon.
+
 ## 2026-12-02 — Music private catalog query (development)
 
 - Asynchronous private MP3 catalog page transport over SuiteBridge: native main-thread submission, correlated borrowed-row copy, bounded socket response and Agent typed codec. Existing service lanes stay free. CI pending.
