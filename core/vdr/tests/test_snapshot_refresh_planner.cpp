@@ -166,8 +166,24 @@ static void test_live_overlay_event_does_not_refresh_snapshot_domains()
     assert(plan.hasSelectiveEventRefresh() == false);
 }
 
+static void test_music_event_does_not_refresh_snapshot_domains()
+{
+    SnapshotRefreshPlanner planner;
+    const auto plan = planner.createPlan({VdrChangeEvent(VdrChangeType::MusicChanged)});
+    assert(!plan.hasRefreshWork());
+    assert(!plan.requiresFullSnapshot());
+    assert(!plan.hasSelectiveEventRefresh());
+    const auto mixed = planner.createPlan({
+        VdrChangeEvent(VdrChangeType::MusicChanged),
+        VdrChangeEvent(VdrChangeType::TimersChanged)});
+    assert(mixed.shouldRefreshTimers());
+    assert(!mixed.shouldRefreshEvents());
+    assert(!mixed.shouldRefreshRecordings());
+}
+
 int main()
 {
+    test_music_event_does_not_refresh_snapshot_domains();
     test_empty_events_create_empty_plan();
     test_single_domain_event_creates_matching_domain_refresh();
     test_multiple_lightweight_domain_events_are_merged_into_one_plan();

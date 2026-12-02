@@ -344,3 +344,16 @@ receives native lyrics event kind 7. No independent worker, file read,
 provider lookup or polling. Native synthetic LRC and stale-request fixtures,
 bridge and socket/API tests added. CI pending; actual web view and remote
 Agent forwarding remain open.
+
+### MUSIC.3 — shared web API client and refresh isolation (2026-12-02)
+
+Exact preceding Suite head [1482efd](https://github.com/hotzenplotz5/vdr-suite/commit/1482efd98eed06f0dfb4485f4406664dc73031c4): [Suite CI 46826654606](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46826654606) 6/6 and [package CI 46826654695](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46826654695) 23/23. Native MP3 [dd8555c](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/dd8555c233c626d44a7a64966e032d4396db71ff) [CI 46826411386](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46826411386) 15/15, including native queue revision and lyrics without OSD. Main cache changes merged before this slice.
+
+The existing public-v1 JavaScript client now exposes scoped Music capability,
+playback, catalog, artwork URL and native mutation calls. Opaque native IDs
+remain strings; caller-supplied existing CSRF/correlation headers are preserved;
+unknown command outcomes are not replayed. Contract regression is attached to
+the existing frontend suite. MusicChanged explicitly produces no VDR snapshot
+refresh, including mixed hints. No additional polling, permission, endpoint,
+workflow or automatic activation. Exact-head tests pending; this is a client
+foundation, not the actual Music navigation/player or physical acceptance.
