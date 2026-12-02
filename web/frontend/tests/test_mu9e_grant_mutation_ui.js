@@ -308,6 +308,20 @@ function setEnsureFields(root, permission, backendId) {
   roleRoot = await renderRoot();
   choicesForScope(roleRoot, 'default');
   assert(findPermissionCheckbox(roleRoot, 'channels.view').checked);
+  const existingCheckbox = findPermissionCheckbox(roleRoot, 'channels.view');
+  const beforeCheckboxCancel = calls.filter(function(call) {
+    return call.name === 'setAccountGrant';
+  }).length;
+  confirmResult = false;
+  existingCheckbox.checked = false;
+  await existingCheckbox.listeners.change();
+  assert(existingCheckbox.checked,
+    'cancelled checkbox revoke must restore checked state');
+  assert.strictEqual(calls.filter(function(call) {
+    return call.name === 'setAccountGrant';
+  }).length, beforeCheckboxCancel,
+    'cancelled checkbox revoke must not mutate grants');
+  confirmResult = true;
   choicesForScope(roleRoot, '*');
   assert(!findPermissionCheckbox(roleRoot, 'channels.view').checked,
     'backend grant must not be shown as a global assignment');
@@ -329,6 +343,10 @@ function setEnsureFields(root, permission, backendId) {
   let ensure = setEnsureFields(root, 'timers.view', 'default');
   assert(ensure);
   await ensure.listeners.click();
+  const scopeAfterSave = findByClass(root,
+    'settings-account-admin-grant-backend-input');
+  assert.strictEqual(scopeAfterSave.value, 'default',
+    'selected backend scope must survive checkbox persistence');
 
   let mutations = calls.filter(call => call.name === 'setAccountGrant');
   assert.strictEqual(mutations.length, 1);
