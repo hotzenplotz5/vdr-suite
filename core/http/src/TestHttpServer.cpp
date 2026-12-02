@@ -2224,6 +2224,7 @@ HttpServerResponse TestHttpServer::handleRequest(
     MediaShrinkPlanApiRuntime::DeferredReviewBody deferredMediaShrinkReviewBody;
     std::shared_future<std::string> deferredLiveTimerBody;
     DeferredCacheRefresh deferredCacheRefresh;
+    DeferredProviderRead deferredProviderRead;
     std::string playbackBindingDeviceId;
     if (devicePlaybackAccountPath(pathWithoutQuery(request.path),
                                   playbackBindingDeviceId) &&
@@ -2369,7 +2370,8 @@ HttpServerResponse TestHttpServer::handleRequest(
                 requestHeaderValue(request, "Last-Event-ID"),
                 gate.browserAuthenticated,
                 request.deferMediaShrinkReview ? &deferredMediaShrinkReviewBody : nullptr,
-                request.deferLiveTimerRead ? &deferredLiveTimerBody : nullptr);
+                request.deferLiveTimerRead ? &deferredLiveTimerBody : nullptr,
+                request.deferLiveTimerRead ? &deferredProviderRead : nullptr);
         }
     }
     else if (request.method == "POST")
@@ -2469,10 +2471,12 @@ HttpServerResponse TestHttpServer::handleRequest(
                 gate.context.correlationId);
     }
 
-    if (deferredCacheRefresh) {
+    if (deferredCacheRefresh || deferredProviderRead) {
         HttpServerResponse pending;
-        pending.deferredCacheRefresh =
-            [this, gate, complete = std::move(deferredCacheRefresh)]
+        const bool orderedRefresh = static_cast<bool>(deferredCacheRefresh);
+        auto completion =
+            [this, gate, complete = orderedRefresh ? std::move(deferredCacheRefresh)
+                                                   : std::move(deferredProviderRead)]
                 (HttpServerResponse& out, bool cancelled) mutable {
                 std::optional<ApiResponse> result;
                 try { result = complete(cancelled); }
@@ -2492,6 +2496,8 @@ HttpServerResponse TestHttpServer::handleRequest(
                 }
                 return true;
             };
+        if (orderedRefresh) pending.deferredCacheRefresh = std::move(completion);
+        else pending.deferredProviderRead = std::move(completion);
         return pending;
     }
 

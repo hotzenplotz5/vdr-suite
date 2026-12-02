@@ -44,6 +44,8 @@ struct HttpServerResponse {
     // Serial-owner completion after provider-only EPG acquisition. False
     // means pending; cancellation performs no acquired-data publication.
     std::function<bool(HttpServerResponse&, bool)> deferredCacheRefresh = {};
+    // Read-only native acquisition; no mutation ordering or outcome audit.
+    std::function<bool(HttpServerResponse&, bool)> deferredProviderRead = {};
 };
 
 #endif

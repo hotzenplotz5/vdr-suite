@@ -5509,7 +5509,7 @@ bool DaemonRuntime::initialize()
         return backendPollingCoordinator_->requestForegroundRead(
             backendId, std::move(read),
             [this] { recordingCompletionWakeup_.notify(); });
-    });
+    }, backendRuntimeContexts_.empty() ? std::string{} : backendRuntimeContexts_.front()->backendId);
     // MLD.F2.4: optional install-owned, read-only local Backend status.
     // Never advertise "ready" solely from BackendRegistry::online: the
     // registered Agent and both observations must match the current lease.

@@ -5,6 +5,7 @@
 #include "SnapshotCache.h"
 
 #include <cassert>
+#include <iostream>
 
 int main()
 {
@@ -73,6 +74,33 @@ int main()
     assert(apiResponse.statusCode == 200);
     assert(apiResponse.body.find("\"backendId\":\"default\"") != std::string::npos);
     assert(apiResponse.body.find("\"id\":\"C-1\"") != std::string::npos);
+
+    std::function<void()> acquisition;
+    CacheRefreshScheduler schedule = [&](const std::string& id, std::function<void()> work) {
+        assert(id == "default");
+        acquisition = std::move(work);
+        return true;
+    };
+    DeferredProviderRead deferred;
+    assert(runtime.tryHandleGet("/api/vdr/live/overlay?backend=default",
+        apiResponse, schedule, &deferred));
+    assert(deferred && acquisition && !deferred(false));
+    acquisition();
+    const auto completed = deferred(false);
+    assert(completed && completed->statusCode == 200);
+    assert(completed->body.find("\"id\":\"C-1\"") != std::string::npos);
+
+    assert(runtime.tryHandleGet("/api/vdr/live/overlay?backend=default",
+        apiResponse, schedule, &deferred));
+    acquisition();
+    auto capabilities = node.capabilities;
+    capabilities.liveOverlayRead = false;
+    assert(registryService.updateBackendCapabilities("default", capabilities));
+    const auto changed = deferred(false);
+    assert(changed && changed->statusCode == 409);
+    assert(changed->body.find("\"id\":\"C-1\"") == std::string::npos);
+    assert(registryService.updateBackendCapabilities("default", node.capabilities));
+    std::cout << "LIVE_OVERLAY_DEFERRED_PROVIDER_OWNER_PROJECTION=PASS" << std::endl;
 
     handled = runtime.tryHandleGet("/api/vdr/channels", apiResponse);
     assert(!handled);

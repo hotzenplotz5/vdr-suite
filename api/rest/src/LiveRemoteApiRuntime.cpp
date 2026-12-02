@@ -192,7 +192,9 @@ bool LiveRemoteApiRuntime::tryHandlePost(
 
 bool LiveRemoteApiRuntime::tryHandleGet(
     const std::string& requestTarget,
-    ApiResponse& response) const
+    ApiResponse& response,
+    const CacheRefreshScheduler& scheduler,
+    DeferredProviderRead* deferred) const
 {
     if (pathPart(requestTarget) != "/api/vdr/live/overlay")
     {
@@ -227,6 +229,35 @@ bool LiveRemoteApiRuntime::tryHandleGet(
         eventLookup_);
     const LiveOverlaySnapshotJsonSerializer serializer;
     const LiveOverlayController controller(service, serializer);
+    if (scheduler && deferred) {
+        auto prepared = service.prepareSnapshot(backendId);
+        if (!prepared.success) {
+            response = controller.renderSnapshot(prepared);
+            return true;
+        }
+        const auto provider = liveChannelStateProviderRegistry_.findProvider(backendId);
+        if (!provider) {
+            prepared.message = "live channel source is unavailable";
+            response = controller.renderSnapshot(prepared);
+            return true;
+        }
+        if (tryDeferProviderRead<LiveChannelState>(scheduler, backendId,
+                [provider] { return provider->getState(); },
+                [this, service, provider, backendId, now = prepared.generatedAt](LiveChannelState state) {
+                    // Registry and current snapshot belong to the serial owner;
+                    // a native result never carries a borrowed domain pointer.
+                    auto current = service.prepareSnapshot(backendId, now);
+                    if (current.success) {
+                        if (liveChannelStateProviderRegistry_.findProvider(backendId) != provider)
+                            current.message = "live channel source is unavailable";
+                        else
+                            current = service.completeSnapshot(std::move(current), state);
+                    }
+                    const LiveOverlaySnapshotJsonSerializer serializer;
+                    return LiveOverlayController(service, serializer).renderSnapshot(current);
+                }, *deferred))
+            return true;
+    }
     response = controller.getSnapshot(backendId);
     return true;
 }
