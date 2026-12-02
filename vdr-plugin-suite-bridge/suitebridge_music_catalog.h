@@ -31,6 +31,19 @@ struct MP3CatalogResultV1 {
     char error[256];
 };
 
+// Queue read ABI from MP3 462158d9529d482f86dc59d5070a4992e7e06284.
+struct MP3QueueRowV1 {
+    int64_t trackId;
+    uint32_t position;
+    char title[256],artist[256],album[256];
+};
+struct MP3QueuePageV1 {
+    uint32_t size,offset,limit,status;
+    uint64_t revision;
+    uint32_t selected,total,count;
+    MP3QueueRowV1 rows[12];
+};
+
 class SuiteBridgeMusicCatalog {
 public:
     using Request = vdrsuite::agent::control::Request;
@@ -41,6 +54,7 @@ public:
         int fd=-1;
         Request request;
         MP3CatalogQueryV1 query{};
+        MP3QueuePageV1 queue{};
         std::array<MP3CatalogRowV1,vdrsuite::agent::music::MaxRows> rows{};
         uint32_t count=0, flags=0, status=5;
         enum Phase { Queued, Dispatching, Awaiting, Done } phase=Queued;
@@ -72,6 +86,25 @@ public:
             if(!lock.owns_lock() || !job_ || job_->phase!=Job::Queued ||
                vdrsuite::agent::control::monotonicNowNanoseconds()>=job_->request.deadlineNanoseconds) return;
             job_->phase=Job::Dispatching; serial=job_->serial; q=job_->query;
+        }
+        if(q.kind==vdrsuite::agent::music::Queue) {
+            MP3QueuePageV1 page{};
+            page.size=sizeof(page); page.offset=q.offset; page.limit=q.limit; page.status=5;
+            const bool available=call("MP3-QueuePage-v1",&page);
+            std::lock_guard<std::mutex> guard(mutex_);
+            if(!job_ || job_->serial!=serial) return;
+            if(available && page.size==sizeof(page) && page.status<=5 &&
+               page.offset==q.offset && page.limit==q.limit && page.count<=q.limit &&
+               page.selected<=page.total && page.count<=(q.offset>=page.total?0U:page.total-q.offset) &&
+               (!page.status||!page.count)) {
+                job_->queue=page; job_->status=page.status;
+                job_->result=page.status?Result::NativeRejected:Result::Success;
+            } else {
+                job_->status=5;
+                job_->result=available?Result::InternalFailure:Result::ProviderUnavailable;
+            }
+            job_->phase=Job::Done;
+            return;
         }
         const bool available=call("MP3-CatalogQuery-v1",&q);
         std::lock_guard<std::mutex> guard(mutex_);
@@ -119,6 +152,20 @@ public:
             auto end=static_cast<const char *>(std::memchr(field,0,sizeof(field)));
             return end?std::string(field,end):std::string(field,sizeof(field));
         };
+        if(p.kind==vdrsuite::agent::music::Queue) {
+            const auto &q=job.queue;
+            p.queueRevision=q.revision; p.selected=q.selected; p.total=q.total;
+            if(!p.status && q.offset<q.total && q.count<q.total-q.offset) p.flags|=16;
+            for(uint32_t i=0;i<q.count;++i) {
+                const auto &n=q.rows[i];
+                if(n.position!=q.offset+i+1 || n.position>2147483647U) return false;
+                vdrsuite::agent::music::Row r;
+                r.id=n.trackId; r.number=static_cast<int32_t>(n.position);
+                r.title=bounded(n.title); r.artist=bounded(n.artist); r.album=bounded(n.album);
+                p.rows.push_back(std::move(r));
+            }
+            return vdrsuite::agent::music::encodePage(p,payload);
+        }
         for(uint32_t i=0;i<job.count;++i) {
             const auto &n=job.rows[i];
             vdrsuite::agent::music::Row r;

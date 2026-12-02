@@ -12,7 +12,7 @@ constexpr std::uint32_t ArtworkId = 64, AlbumSourceAlias = 128;
 constexpr std::size_t SourceMax = 4095, TextMax = 1023;
 static_assert(20 + MaxRows * (68 + SourceMax + 5 * TextMax) <
               control::MaximumResponsePayloadBytes);
-enum Kind : std::uint32_t { Tracks=1, Artists=2, Albums=3, Genres=4, Playlists=5 };
+enum Kind : std::uint32_t { Tracks=1, Artists=2, Albums=3, Genres=4, Playlists=5, Queue=6 };
 struct Query {
     std::uint32_t kind=Tracks, flags=0, limit=MaxRows, offset=0;
     std::int64_t playlistId=0;
@@ -27,6 +27,8 @@ struct Row {
 struct Page {
     std::uint32_t kind=0, status=5, flags=0;
     std::vector<Row> rows;
+    std::uint64_t queueRevision=0;
+    std::uint32_t selected=0,total=0;
 };
 
 inline bool validText(const std::string &value, std::size_t max)
@@ -41,7 +43,7 @@ inline bool validAlbumSourceAlias(const std::string &alias)
 }
 inline bool validQuery(const Query &q)
 {
-    if(q.kind<Tracks || q.kind>Playlists || !q.limit || q.limit>MaxRows ||
+    if(q.kind<Tracks || q.kind>Queue || !q.limit || q.limit>MaxRows ||
        q.offset>static_cast<std::uint32_t>(std::numeric_limits<int>::max()-128) ||
        q.playlistId<0 || !validText(q.source,SourceMax) ||
        !validText(q.artist,TextMax) || !validText(q.album,TextMax) ||
@@ -54,7 +56,7 @@ inline bool validQuery(const Query &q)
     if(q.kind!=Tracks && ((!q.artist.empty() && q.kind!=Albums) ||
        !q.album.empty() || !q.albumArtist.empty() || !q.genre.empty() ||
        !q.search.empty() || q.playlistId)) return false;
-    if(q.kind==Playlists && !q.source.empty()) return false;
+    if((q.kind==Playlists||q.kind==Queue) && !q.source.empty()) return false;
     return q.albumArtist.empty() || (q.flags&1U);
 }
 namespace detail {
@@ -75,6 +77,10 @@ struct Reader {
     bool u32(std::uint32_t &n) {
         if(!control::read32(bytes,at,n)) return false;
         at+=4; return true;
+    }
+    bool u64(std::uint64_t &n) {
+        if(!control::read64(bytes,at,n)) return false;
+        at+=8; return true;
     }
     bool i64(std::int64_t &n) {
         std::uint64_t v=0;
@@ -128,10 +134,14 @@ inline bool validRow(const Row &r)
 }
 inline bool encodePage(const Page &p,std::string &out)
 {
-    if(p.kind<Tracks || p.kind>Playlists || p.status>5 || p.rows.size()>MaxRows ||
+    if(p.kind<Tracks || p.kind>Queue || p.status>5 || p.rows.size()>MaxRows ||
        (p.status && !p.rows.empty())) return false;
     detail::Writer w; w.u32(1); w.u32(p.kind); w.u32(p.status); w.u32(p.flags);
     w.u32(static_cast<std::uint32_t>(p.rows.size()));
+    if(p.kind==Queue) {
+        if(p.selected>p.total || p.rows.size()>p.total) return false;
+        w.u64(p.queueRevision); w.u32(p.selected); w.u32(p.total);
+    }
     for(const auto &r:p.rows) {
         if(!validRow(r)) return false;
         w.u64(r.id); w.u64(r.durationMs); w.u64(r.count);
@@ -151,6 +161,8 @@ inline bool decodePage(const std::string &in,const Query &q,Page &out)
     if(!r.u32(version) || version!=1 || !r.u32(p.kind) || p.kind!=q.kind ||
        !r.u32(p.status) || p.status>5 || !r.u32(p.flags) ||
        !r.u32(count) || count>q.limit || count>MaxRows || (p.status && count)) return false;
+    if(p.kind==Queue && (!r.u64(p.queueRevision)||!r.u32(p.selected)||!r.u32(p.total)||
+       p.selected>p.total||count>p.total||count>(q.offset>=p.total?0U:p.total-q.offset))) return false;
     p.rows.resize(count);
     for(auto &row:p.rows) {
         if(!r.i64(row.id) || !r.i64(row.durationMs) || !r.i64(row.count) ||
@@ -160,6 +172,12 @@ inline bool decodePage(const std::string &in,const Query &q,Page &out)
            !r.str(row.artist,TextMax) || !r.str(row.album,TextMax) ||
            !r.str(row.albumArtist,TextMax) || !r.str(row.genre,TextMax) ||
            !validRow(row)) return false;
+    }
+    if(p.kind==Queue) {
+        for(std::size_t i=0;i<p.rows.size();++i) {
+            const auto &row=p.rows[i];
+            if(row.number<=0 || static_cast<std::uint32_t>(row.number)!=q.offset+i+1 || !row.source.empty()) return false;
+        }
     }
     if(!r.end()) return false;
     out=std::move(p); return true;

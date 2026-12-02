@@ -816,6 +816,29 @@ int main()
     assert(!server.AcceptMusicCatalogResult(result));
     assert(transact(path,Operation::MusicCatalogQuery,25,
         monotonicNowNanoseconds()+1000000000ULL,"broken").result==Result::NativeRejected);
+    Query queue; queue.kind=Queue; queue.offset=1; queue.limit=1;
+    assert(encodeQuery(queue,payload));
+    auto queuePending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,41,
+          monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    const auto queueUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool queueRead=false;
+    while(!queueRead && std::chrono::steady_clock::now()<queueUntil)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-QueuePage-v1")==0);
+        auto &q=*static_cast<MP3QueuePageV1 *>(data);
+        assert(q.offset==1 && q.limit==1 && q.size==sizeof(q));
+        q.status=0; q.revision=UINT64_MAX; q.selected=1; q.total=3; q.count=1;
+        q.rows[0].position=2; q.rows[0].trackId=17;
+        std::strcpy(q.rows[0].title,"Second");
+        queueRead=true; return true;
+      });
+    assert(queueRead);
+    auto queueResponse=queuePending.get();
+    assert(queueResponse.result==Result::Success && decodePage(queueResponse.payload,queue,page));
+    assert(page.queueRevision==UINT64_MAX && page.selected==1 && page.total==3 &&
+           page.rows.size()==1 && page.rows[0].number==2 && page.rows[0].id==17 && (page.flags&16));
     Page largest; largest.kind=Tracks; largest.status=0;
     Row full;
     full.source=std::string(SourceMax,'s');

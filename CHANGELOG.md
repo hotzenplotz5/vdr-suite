@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music API v1 native queue pages (development)
+
+- Paged native queue reads with exact revision, selected row, total and catalog identities through the existing catalog transport. No new queue owner.
+
 ## 2026-12-02 — Music API v1 SSE and administrator intent (development)
 
 - Native Music invalidations through the existing change feed and shared Browser/Device SSE; audited backend-scoped desired activation, separate from optional runtime payload. No new polling or permissions.

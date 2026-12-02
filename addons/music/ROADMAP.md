@@ -323,3 +323,13 @@ applied to the exact binary typed catalog request. The test now compares
 all bytes when an expected payload is provided, retaining the line-count
 assertion for legacy text requests without an exact fixture. No production
 protocol change. Final exact-head CI still required.
+
+### MUSIC.2 — native queue pages (2026-12-02)
+
+MP3 [462158d](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/462158d9529d482f86dc59d5070a4992e7e06284)
+adds a caller-owned bounded queue page read from the existing play manager.
+Suite uses existing local catalog operation 28, queue kind 6 and the same
+main-thread dispatch slot. No new socket, worker, polling or queue store.
+HTTP, socket and bridge fixtures cover paging, native revision and selected
+position; actual native paused append fixture covers distinct catalog IDs.
+Existing catalog wire format is unchanged for kinds 1–5. CI pending.

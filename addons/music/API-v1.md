@@ -26,7 +26,7 @@ OpenAPI inventory is not promoted until activation/production acceptance.
 providerFeatures lists native capability evidence, not permissions or
 availability of unimplemented public routes: playbackState, nativeControl,
 changeHints, library, catalog, catalogPlay, catalogEdit, artwork, scan,
-filteredAlbums, albumArtworkId, albumIdentity, albumPlay. No independent client audio claim.
+filteredAlbums, albumArtworkId, albumIdentity, albumPlay, queue. No independent client audio claim.
 
 playback includes mode, sequence, queueRevision, libraryRevision, trackId,
 positionAnchorMs, durationMs, selected, count, repeat, shuffle, stream,
@@ -143,3 +143,15 @@ No provider trust is fabricated and no executable module is installed by
 activation. The existing music.js payload remains the optional runtime
 installation prerequisite; MUSIC.3 supplies the actual UI. No claim of
 effective activation or independent client audio from these API fixtures.
+
+## Native queue pages (development)
+
+GET /api/v1/addons/music/queue?backendId=ID&limit=12&offset=0
+uses the same read authorization and local catalog transport, kind 6,
+calling native MP3-QueuePage-v1 on the main thread. Capability 8192.
+Returns queueRevision (decimal string), selected (one-based or zero),
+count (total), offset, limit, more and items with position, trackId
+(decimal string or null), title, artist, album. Duplicate catalog IDs are
+separate queue positions. Order is insertion order, not shuffle order;
+classic rows have no path/URL metadata. Re-read after music invalidations;
+restart pagination if queueRevision changes. No queue reorder/remove claim.

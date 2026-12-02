@@ -192,3 +192,8 @@ without exposing the private cover path or changing any frame/ABI layout.
 MusicCatalogPlay supports optional native AlbumAlias kind 4 (capability
 4096), with the provider's source alias and exact album/artist instead of
 a source path. Existing queue worker and ABI layout remain unchanged.
+
+MusicCatalogQuery kind 6 delegates bounded queue-page reads to native
+MP3-QueuePage-v1 (MP3 462158d). Existing main-thread catalog slot and
+socket are reused. Only this kind adds queueRevision, selected and total
+to the page header; native row position is encoded as number. No paths.

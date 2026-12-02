@@ -2326,7 +2326,8 @@ HttpServerResponse TestHttpServer::handleRequest(
                  pathWithoutQuery(request.path) == "/api/v1/addons/music/albums" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/music/genres" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/music/playlists" ||
-                  pathWithoutQuery(request.path) == "/api/v1/addons/music/artwork")
+                  pathWithoutQuery(request.path) == "/api/v1/addons/music/artwork" ||
+                  pathWithoutQuery(request.path) == "/api/v1/addons/music/queue")
         {
             apiResponse = musicReadLookup_
                 ? musicReadLookup_(gate.context,request.path)

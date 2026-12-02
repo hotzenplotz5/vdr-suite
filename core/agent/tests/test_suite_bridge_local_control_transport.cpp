@@ -758,6 +758,31 @@ int main()
                exactPage.body.find("/private")==std::string::npos);
         tracksProvider.join();
         assert(addon::parseReadRequest(albumUri+secondId,request) && request.query.source==second.source);
+        auto queueRead=aliasRead; queueRead.snapshot->flags|=addon::QueuePage;
+        const auto queueUri=base+"queue?backendId=backend-music";
+        assert(!addon::parseReadRequest(queueUri+"&search=x",request));
+        assert(addon::parseReadRequest(queueUri+"&limit=1&offset=1",request));
+        assert(addon::readMusicApi(request,true,get,catalog).statusCode==503);
+        native::Page queue; queue.kind=native::Queue; queue.status=0; queue.total=3;
+        queue.selected=1; queue.queueRevision=UINT64_MAX; queue.flags=16;
+        native::Row queued; queued.id=71; queued.number=2; queued.title="Second";
+        queue.rows={queued};
+        assert(native::encodeQuery(request.query,wire)&&native::encodePage(queue,response));
+        std::thread queueProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        const auto queuePage=addon::readMusicApi(request,true,[&] {return queueRead;},catalog);
+        assert(queuePage.statusCode==200 &&
+               queuePage.body.find("\"queueRevision\":\"18446744073709551615\"")!=std::string::npos &&
+               queuePage.body.find("\"position\":2")!=std::string::npos &&
+               queuePage.body.find("\"count\":3")!=std::string::npos &&
+               queuePage.body.find("\"selected\":1")!=std::string::npos);
+        queueProvider.join();
+        queued.number=3; queue.rows={queued};
+        assert(native::encodePage(queue,response));
+        native::Page rejectedQueue;
+        assert(!native::decodePage(response,request.query,rejectedQueue));
         assert(addon::parseReadRequest(base+"tracks?backendId=backend-music",request));
         native::Page tracks; tracks.kind=native::Tracks; tracks.status=0; tracks.flags=32;
         native::Row track; track.id=INT64_MAX; track.title=std::string("Bad")+char(0xff);

@@ -17,7 +17,7 @@ namespace native=agent::music;
 enum Capability : std::uint32_t {
     PlaybackState=1, PlaybackControl=2, Events=4, LibraryEnabled=8,
     CatalogQuery=16, CatalogPlay=32, CatalogEdit=64, Artwork=128,
-    ScanControl=256, FilteredAlbums=512, AlbumArtworkId=1024, AlbumSourceAlias=2048, AlbumAliasPlay=4096
+    ScanControl=256, FilteredAlbums=512, AlbumArtworkId=1024, AlbumSourceAlias=2048, AlbumAliasPlay=4096, QueuePage=8192
 };
 struct Playback {
     std::uint32_t mode=0,scan=0;

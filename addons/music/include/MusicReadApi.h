@@ -124,6 +124,7 @@ inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
         else if(name=="albums") r.query.kind=native::Albums;
         else if(name=="genres") r.query.kind=native::Genres;
         else if(name=="playlists") r.query.kind=native::Playlists;
+        else if(name=="queue") r.query.kind=native::Queue;
         else return false;
     }
     std::map<std::string,std::string> args;
@@ -230,6 +231,7 @@ inline std::string capabilities(const Snapshot &s)
     add("albumArtworkId",s.supports(LibraryEnabled|CatalogQuery|AlbumArtworkId));
     add("albumIdentity",s.supports(LibraryEnabled|CatalogQuery|AlbumSourceAlias));
     add("albumPlay",s.supports(LibraryEnabled|CatalogPlay|AlbumSourceAlias|AlbumAliasPlay));
+    add("queue",s.supports(LibraryEnabled|QueuePage));
     // Provider features only; do not imply that public mutation routes,
     // a public event stream or independent audio transport already exist.
     return out+'}';
@@ -275,14 +277,21 @@ inline std::string catalogJson(const ReadRequest &request,const native::Page &pa
         ",\"offset\":"+std::to_string(request.query.offset)+
         ",\"limit\":"+std::to_string(request.query.limit)+
         ",\"more\":"+boolean(page.flags&16U)+
-        ",\"truncated\":"+boolean(page.flags&32U)+",\"items\":[";
+        ",\"truncated\":"+boolean(page.flags&32U);
+    if(kind==native::Queue) out+=",\"queueRevision\":"+quote(std::to_string(page.queueRevision))+
+        ",\"selected\":"+std::to_string(page.selected)+",\"count\":"+std::to_string(page.total);
+    out+=",\"items\":[";
     bool first=true;
     for(const auto &row:page.rows) {
         if(!first) out+=',';
         first=false;
         out+="{\"title\":"+display(row.title)+
             ",\"truncated\":"+boolean(row.flags&32U);
-        if(kind==native::Tracks) {
+        if(kind==native::Queue) {
+            out+=",\"trackId\":"+(row.id>0?quote(std::to_string(row.id)):"null")+
+                ",\"position\":"+std::to_string(row.number)+
+                ",\"artist\":"+display(row.artist)+",\"album\":"+display(row.album);
+        } else if(kind==native::Tracks) {
             out+=",\"trackId\":"+(row.id>0?quote(std::to_string(row.id)):"null")+
                 ",\"artist\":"+display(row.artist)+",\"album\":"+display(row.album)+
                 ",\"albumArtist\":"+display(row.albumArtist)+",\"genre\":"+display(row.genre)+
@@ -348,7 +357,9 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
                 {{"Cache-Control","no-store"},{"X-Content-Type-Options","nosniff"}}};
     }
     if(request.endpoint==ReadEndpoint::Catalog) {
-        if(!s.supports(LibraryEnabled|CatalogQuery)) return error(503,"music_library_unavailable");
+        if(request.query.kind==native::Queue) {
+            if(!s.supports(LibraryEnabled|QueuePage)) return error(503,"music_queue_unavailable");
+        } else if(!s.supports(LibraryEnabled|CatalogQuery)) return error(503,"music_library_unavailable");
         if(!catalog) return error(503,"music_catalog_unavailable");
         auto q=request.query;
         if((q.flags&native::AlbumSourceAlias)&&!s.supports(AlbumSourceAlias))

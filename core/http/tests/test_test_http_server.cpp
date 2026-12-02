@@ -640,7 +640,7 @@ int main()
             return ApiResponse{200,"image/png",std::string("PNG\0bytes",9),{{"Cache-Control","no-store"}}};
         return ApiResponse{200,"application/json",R"({"enabled":false})",{{"Cache-Control","no-store"}}};
     });
-    for(const std::string endpoint:{"capabilities","playback","tracks","artists","albums","genres","playlists","artwork"}) {
+    for(const std::string endpoint:{"capabilities","playback","tracks","artists","albums","genres","playlists","artwork","queue"}) {
         HttpServerRequest music;
         music.method="GET";
         music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
