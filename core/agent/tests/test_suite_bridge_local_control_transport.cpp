@@ -695,9 +695,65 @@ int main()
                albums.body.find("\"artworkTrackId\":\"17\"")!=std::string::npos &&
                albums.body.find("\"more\":true")!=std::string::npos &&
                albums.body.find("/private")==std::string::npos &&
-               albums.body.find("\"albumId\"")==std::string::npos);
+               albums.body.find("\"albumId\":null")!=std::string::npos);
         catalogProvider.join();
         assert(addon::readMusicApi(request,true,get,catalog).statusCode==503);
+        // Current provider: duplicate release names in distinct source
+        // groups have distinct stable IDs, independent of cover selection.
+        auto aliasRead=read;
+        aliasRead.snapshot->flags|=addon::AlbumSourceAlias;
+        auto getAlias=[&] { return aliasRead; };
+        q.flags|=native::AlbumSourceAlias;
+        page.flags|=native::AlbumSourceAlias;
+        auto first=album;
+        first.flags|=native::AlbumSourceAlias;
+        first.source="0123456789abcdef0123456789abcdef";
+        auto second=first;
+        second.source="abcdef0123456789abcdef0123456789";
+        second.id=23; second.count=4;
+        page.rows={first,second};
+        const auto firstId=addon::albumIdentity(first),secondId=addon::albumIdentity(second);
+        assert(!firstId.empty() && firstId!=secondId);
+        auto changedCover=first; changedCover.id=91;
+        assert(addon::albumIdentity(changedCover)==firstId);
+        auto truncated=first; truncated.flags=32;
+        assert(addon::albumIdentity(truncated).empty());
+        auto badAlias=first; badAlias.source="/private";
+        assert(addon::albumIdentity(badAlias).empty());
+        assert(native::encodeQuery(q,wire)&&native::encodePage(page,response));
+        std::thread aliasProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        auto aliased=addon::readMusicApi(request,true,getAlias,catalog);
+        assert(aliased.statusCode==200 && aliased.body.find(firstId)!=std::string::npos &&
+               aliased.body.find(secondId)!=std::string::npos && aliased.body.find("/private")==std::string::npos);
+        aliasProvider.join();
+        const auto albumUri=base+"tracks?backendId=backend-music&albumId=";
+        assert(!addon::parseReadRequest(albumUri+"17",request));
+        assert(!addon::parseReadRequest(albumUri+firstId+"&albumId="+secondId,request));
+        assert(!addon::parseReadRequest(albumUri+firstId+"&source=/private",request));
+        assert(!addon::parseReadRequest(albumUri+"a1."+first.source+".00.",request));
+        assert(!addon::parseReadRequest(base+"albums?backendId=backend-music&albumId="+firstId,request));
+        assert(addon::parseReadRequest(albumUri+firstId+"&limit=1&offset=2",request));
+        assert(request.query.source==first.source && request.query.album==first.title &&
+               request.query.albumArtist==first.albumArtist && request.query.flags==(1U|native::AlbumSourceAlias) &&
+               request.query.limit==1 && request.query.offset==2);
+        assert(addon::readMusicApi(request,true,get,catalog).statusCode==409);
+        native::Page exact; exact.kind=native::Tracks; exact.status=0;
+        native::Row exactTrack; exactTrack.id=71; exactTrack.source="/private/native/source";
+        exactTrack.title="Exact track"; exactTrack.album=first.title; exactTrack.albumArtist=first.albumArtist;
+        exact.rows={exactTrack};
+        assert(native::encodeQuery(request.query,wire)&&native::encodePage(exact,response));
+        std::thread tracksProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        const auto exactPage=addon::readMusicApi(request,true,getAlias,catalog);
+        assert(exactPage.statusCode==200 && exactPage.body.find("Exact track")!=std::string::npos &&
+               exactPage.body.find("/private")==std::string::npos);
+        tracksProvider.join();
+        assert(addon::parseReadRequest(albumUri+secondId,request) && request.query.source==second.source);
         assert(addon::parseReadRequest(base+"tracks?backendId=backend-music",request));
         native::Page tracks; tracks.kind=native::Tracks; tracks.status=0; tracks.flags=32;
         native::Row track; track.id=INT64_MAX; track.title=std::string("Bad")+char(0xff);

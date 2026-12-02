@@ -182,3 +182,9 @@ edit status; existing library revision/events provide readback. MusicCatalogScan
 MainThreadHook; accepted means request admission, not scan completion.
 The existing scan snapshot/events report progress/state. Slots are independent
 of pending catalog reads, artwork, play and each other; no new worker thread.
+
+MusicCatalogQuery also carries the opt-in native album source alias flag
+(128, capability 2048) in the existing v1 fields. Album rows may expose
+an opaque source alias; exact track expansion sends it with the original
+album and effective artist. The bridge preserves native flags and identity
+without exposing the private cover path or changing any frame/ABI layout.

@@ -8,7 +8,8 @@
 #include <memory>
 #include <mutex>
 
-// Native ABI mirror, vdr-plugin-mp3 service.h at 9e84f05a35a3fad755007648c66959285196fd18.
+// Native ABI mirror, vdr-plugin-mp3 service.h at ce53b85e25c96a37497e807fc854fc183c192d61.
+// Opt-in album source aliases use the existing flags/source fields; no layout change.
 // No link dependency on the optional provider.
 struct MP3CatalogQueryV1 {
     uint32_t size, kind, flags, limit, offset;

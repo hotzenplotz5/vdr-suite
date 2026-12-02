@@ -282,3 +282,15 @@ HTTP regression covers binary body preservation and the transport regression
 exercises the API against a native socket fixture, including truncated frames
 and disabled admission. Exact album identity remains a separate unresolved
 catalog contract, not the representative cover track ID. CI pending.
+
+### MUSIC.2 — exact album expansion (2026-12-02)
+
+Native MP3 [ce53b85](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/ce53b85e25c96a37497e807fc854fc183c192d61)
+adds source aliases (capability 2048, flag 128) and indexed source-key
+resolution in its existing catalog worker. Suite requests the opt-in alias
+and returns a stable opaque albumId independently of artworkTrackId. Track
+pagination decodes the identity to the exact native tuple, no path or
+additional catalog/index. Legacy provider rows still browse; albumId is null.
+Socket and bridge regressions cover duplicate title/artist, stable ID when
+cover changes, exact source filter and invalid inputs. Playback mutation,
+activation, remote forwarding and real-VDR acceptance remain open. CI pending.

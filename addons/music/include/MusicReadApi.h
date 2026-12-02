@@ -58,6 +58,54 @@ inline bool decimal(const std::string &s,std::uint64_t max,std::uint64_t &out)
     }
     out=n; return true;
 }
+// Backend-scoped exact native album identity. Only the provider's source
+// alias and lossless display metadata enter the public token; never a path,
+// a cover track ID or an in-memory album lookup table.
+inline std::string albumHex(const std::string &value)
+{
+    constexpr char hex[]="0123456789abcdef";
+    std::string out; out.reserve(value.size()*2);
+    for(unsigned char c:value) { out+=hex[c>>4]; out+=hex[c&15]; }
+    return out;
+}
+inline bool decodeAlbumHex(const std::string &value,std::string &out)
+{
+    if(value.size()>native::TextMax*2 || value.size()%2) return false;
+    auto digit=[](char c) {
+        if(c>='0'&&c<='9') return c-'0';
+        if(c>='a'&&c<='f') return c-'a'+10;
+        return -1;
+    };
+    out.clear();
+    for(std::size_t i=0;i<value.size();i+=2) {
+        const int hi=digit(value[i]),lo=digit(value[i+1]);
+        if(hi<0||lo<0||(!hi&&!lo)) return false;
+        out+=static_cast<char>((hi<<4)|lo);
+    }
+    return true;
+}
+inline std::string albumIdentity(const native::Row &row)
+{
+    if(!(row.flags&native::AlbumSourceAlias)||!native::validAlbumSourceAlias(row.source)||
+       row.title.empty()||!native::validText(row.title,native::TextMax)||
+       !native::validText(row.albumArtist,native::TextMax)) return {};
+    return "a1."+row.source+"."+albumHex(row.title)+"."+albumHex(row.albumArtist);
+}
+inline bool decodeAlbumIdentity(const std::string &id,native::Query &q)
+{
+    if(id.rfind("a1.",0)!=0||id.size()<38||id.size()>37+4*native::TextMax||
+       id[35]!='.') return false;
+    const auto end=id.find('.',36);
+    if(end==std::string::npos) return false;
+    auto source=id.substr(3,32);
+    std::string album,artist;
+    if(!native::validAlbumSourceAlias(source)||
+       !decodeAlbumHex(id.substr(36,end-36),album)||album.empty()||
+       !decodeAlbumHex(id.substr(end+1),artist)) return false;
+    q.source=std::move(source); q.album=std::move(album); q.albumArtist=std::move(artist);
+    q.flags|=1U|native::AlbumSourceAlias;
+    return true;
+}
 inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
 {
     if(uri.size()>16384) return false;
@@ -115,6 +163,9 @@ inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
     if(take("offset",v)) {
         if(!decimal(v,static_cast<std::uint64_t>(std::numeric_limits<int>::max()-128),n)) return false;
         r.query.offset=static_cast<std::uint32_t>(n);
+    }
+    if(take("albumId",v)) {
+        if(r.query.kind!=native::Tracks||!decodeAlbumIdentity(v,r.query)) return false;
     }
     if(take("artist",v)) {
         if(!decodeQueryText(v,r.query.artist)||r.query.artist.empty()) return false;
@@ -177,6 +228,7 @@ inline std::string capabilities(const Snapshot &s)
     add("scan",s.supports(LibraryEnabled|ScanControl));
     add("filteredAlbums",s.supports(LibraryEnabled|CatalogQuery|FilteredAlbums));
     add("albumArtworkId",s.supports(LibraryEnabled|CatalogQuery|AlbumArtworkId));
+    add("albumIdentity",s.supports(LibraryEnabled|CatalogQuery|AlbumSourceAlias));
     // Provider features only; do not imply that public mutation routes,
     // a public event stream or independent audio transport already exist.
     return out+'}';
@@ -239,7 +291,9 @@ inline std::string catalogJson(const ReadRequest &request,const native::Page &pa
         } else {
             out+=",\"trackCount\":"+std::to_string(row.count);
             if(kind==native::Albums) {
+                const auto albumId=albumIdentity(row);
                 out+=",\"albumArtist\":"+display(row.albumArtist)+
+                    ",\"albumId\":"+(albumId.empty()?"null":quote(albumId))+
                     ",\"artworkTrackId\":"+((row.flags&native::ArtworkId)&&row.id>0?
                         quote(std::to_string(row.id)):"null");
             } else if(kind==native::Playlists)
@@ -296,10 +350,13 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
         if(!s.supports(LibraryEnabled|CatalogQuery)) return error(503,"music_library_unavailable");
         if(!catalog) return error(503,"music_catalog_unavailable");
         auto q=request.query;
+        if((q.flags&native::AlbumSourceAlias)&&!s.supports(AlbumSourceAlias))
+            return error(409,"music_album_identity_unavailable");
         if(q.kind==native::Albums) {
             if(!q.artist.empty()&&!s.supports(FilteredAlbums))
                 return error(409,"music_filtered_albums_unavailable");
             if(s.supports(AlbumArtworkId)) q.flags|=native::ArtworkId;
+            if(s.supports(AlbumSourceAlias)) q.flags|=native::AlbumSourceAlias;
         }
         native::Page page;
         const auto reply=catalog(q,page);

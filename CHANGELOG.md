@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music API v1 exact album expansion (development)
+
+- Stable native album source alias and opaque albumId separate from artwork; exact paged track expansion through existing provider. Older providers retain browsing. No database or path exposure.
+
 ## 2026-12-02 — Music API v1 artwork (development)
 
 - Backend-scoped native cover PNG by track identity with complete binary transfer and existing read authorization. No new cache or album identity shortcut.

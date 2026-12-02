@@ -571,7 +571,7 @@ int main()
   // external-plugin reads still complete; borrowed rows are copied.
   {
     using namespace vdrsuite::agent::music;
-    Query query; query.kind=Albums; query.flags=ArtworkId;
+    Query query; query.kind=Albums; query.flags=ArtworkId|AlbumSourceAlias;
     query.artist="Künstler\nName"; query.limit=2;
     std::string payload;
     assert(encodeQuery(query,payload));
@@ -590,7 +590,7 @@ int main()
       server.DispatchMusicCatalog([&](const char *id,void *data) {
         assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
         auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
-        assert(q.kind==Albums && q.flags==ArtworkId && q.limit==2);
+        assert(q.kind==Albums && q.flags==(ArtworkId|AlbumSourceAlias) && q.limit==2);
         assert(std::string(q.artist)==query.artist);
         q.status=0; q.requestId=91; submitted=true; return true;
       });
@@ -790,12 +790,12 @@ int main()
     assert(transact(path,Operation::MusicCatalogQuery,23,
         monotonicNowNanoseconds()+1000000000ULL,payload).result==Result::Overloaded);
     MP3CatalogRowV1 borrowed{};
-    borrowed.id=17; borrowed.count=8; borrowed.flags=ArtworkId;
-    std::strcpy(borrowed.source,"local"); std::strcpy(borrowed.title,"Album");
+    borrowed.id=17; borrowed.count=8; borrowed.flags=ArtworkId|AlbumSourceAlias;
+    std::strcpy(borrowed.source,"0123456789abcdef0123456789abcdef"); std::strcpy(borrowed.title,"Album");
     std::strcpy(borrowed.path,"/private/native.flac");
     MP3CatalogResultV1 result{};
     result.size=sizeof(result); result.kind=Albums; result.requestId=90;
-    result.rows=&borrowed; result.count=1; result.flags=ArtworkId|16U;
+    result.rows=&borrowed; result.count=1; result.flags=ArtworkId|AlbumSourceAlias|16U;
     assert(!server.AcceptMusicCatalogResult(result));
     result.requestId=91;
     assert(server.AcceptMusicCatalogResult(result));
@@ -805,7 +805,8 @@ int main()
     assert(catalog.result==Result::Success && catalog.replyCode==900);
     assert(decodePage(catalog.payload,query,page) && page.rows.size()==1);
     assert(page.rows[0].id==17 && page.rows[0].count==8 && page.rows[0].title=="Album");
-    assert(page.flags==(ArtworkId|16U));
+    assert(page.flags==(ArtworkId|AlbumSourceAlias|16U));
+    assert(page.rows[0].source=="0123456789abcdef0123456789abcdef" && (page.rows[0].flags&AlbumSourceAlias));
     assert(catalog.payload.find("/private/native.flac")==std::string::npos);
     assert(server.SnapshotMetrics().executedByOperation[27]==1);
     assert(transact(path,Operation::MusicCatalogQuery,24,

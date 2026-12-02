@@ -8,7 +8,7 @@ namespace vdrsuite::agent::music {
 // Private local transport only. Source is a native identity, never a public ID.
 // Length-prefixed fields preserve exact identities without JSON expansion.
 constexpr std::uint32_t MaxRows = 12;
-constexpr std::uint32_t ArtworkId = 64;
+constexpr std::uint32_t ArtworkId = 64, AlbumSourceAlias = 128;
 constexpr std::size_t SourceMax = 4095, TextMax = 1023;
 static_assert(20 + MaxRows * (68 + SourceMax + 5 * TextMax) <
               control::MaximumResponsePayloadBytes);
@@ -33,6 +33,12 @@ inline bool validText(const std::string &value, std::size_t max)
 {
     return value.size() <= max && value.find('\0') == std::string::npos;
 }
+inline bool validAlbumSourceAlias(const std::string &alias)
+{
+    if(alias.size()!=32) return false;
+    for(char c:alias) if(!((c>='0'&&c<='9')||(c>='a'&&c<='f'))) return false;
+    return true;
+}
 inline bool validQuery(const Query &q)
 {
     if(q.kind<Tracks || q.kind>Playlists || !q.limit || q.limit>MaxRows ||
@@ -41,8 +47,10 @@ inline bool validQuery(const Query &q)
        !validText(q.artist,TextMax) || !validText(q.album,TextMax) ||
        !validText(q.albumArtist,TextMax) || !validText(q.genre,TextMax) ||
        !validText(q.search,TextMax)) return false;
-    const auto allowed=q.kind==Tracks?3U:q.kind==Albums?ArtworkId:0U;
+    const auto allowed=q.kind==Tracks?(3U|AlbumSourceAlias):q.kind==Albums?(ArtworkId|AlbumSourceAlias):0U;
     if(q.flags & ~allowed) return false;
+    if(q.kind==Tracks && (q.flags&AlbumSourceAlias) &&
+       (!(q.flags&1U)||q.album.empty()||!validAlbumSourceAlias(q.source))) return false;
     if(q.kind!=Tracks && ((!q.artist.empty() && q.kind!=Albums) ||
        !q.album.empty() || !q.albumArtist.empty() || !q.genre.empty() ||
        !q.search.empty() || q.playlistId)) return false;

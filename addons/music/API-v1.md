@@ -26,7 +26,7 @@ OpenAPI inventory is not promoted until activation/production acceptance.
 providerFeatures lists native capability evidence, not permissions or
 availability of unimplemented public routes: playbackState, nativeControl,
 changeHints, library, catalog, catalogPlay, catalogEdit, artwork, scan,
-filteredAlbums, albumArtworkId. No independent client audio claim.
+filteredAlbums, albumArtworkId, albumIdentity. No independent client audio claim.
 
 playback includes mode, sequence, queueRevision, libraryRevision, trackId,
 positionAnchorMs, durationMs, selected, count, repeat, shuffle, stream,
@@ -38,7 +38,7 @@ the native signed value. No filename or source paths. Reconnect and event
 hints require a fresh authoritative read, not assumptions about a monotonic
 provider sequence across restart.
 
-Catalog identity, artwork endpoints, mutations, SSE, remote Agent forwarding,
+Mutations, SSE, remote Agent forwarding,
 package activation and real-VDR acceptance remain future slices.
 
 ## Catalog collections (development)
@@ -57,10 +57,10 @@ provider capability 512; otherwise 409. Album artwork candidates use
 capability 1024 and are returned as artworkTrackId, not album IDs.
 Group trackCount is native; positive trackId/playlistId/artworkTrackId
 are decimal strings. Raw native source/path never appears in request or
-response. Exact album expansion/play remains open: add native resolution
-of an opaque album identity rather than using a title or a cover track ID
-as an album key. Artist/genre group names may repeat across sources; no
-source-specific expansion or identity is claimed yet. Native scan/library
+response. Album rows include albumId (or null for older providers or
+truncated identity), independent of artworkTrackId. Artist/genre group
+names may repeat across sources; no source-specific expansion or identity
+is claimed for those groups. Native scan/library
 revision invalidation and public SSE remain separate work.
 
 ## Artwork (development)
@@ -71,5 +71,18 @@ album row's artworkTrackId, never a path or an album identity. Positive
 int64 IDs are decimal strings. Returns image/png with Cache-Control:
 no-store and nosniff; native success without artwork is 404, unavailable,
 busy, failed or incomplete transfer is 503. Disabled add-on is 404 without
-a provider request. No separate cache or renderer. Exact album identity,
-activation, remote forwarding and real-VDR acceptance remain open.
+a provider request. No separate cache or renderer. Activation, remote
+forwarding and real-VDR acceptance remain open.
+
+## Exact album expansion (development)
+
+GET /api/v1/addons/music/tracks?backendId=ID&albumId=ID&limit=12&offset=0
+uses the same native query worker and exact source/album/effective artist
+filter as the native library. Capability 2048 enables opt-in source aliases;
+IDs are backend-scoped, stable while the native group identity is unchanged,
+and independent of artwork candidate selection. Treat albumId as opaque;
+it contains a native source alias and lossless album metadata, no path or
+credential. Native source resolution uses existing indexed source keys, not
+a full track walk or second database. Missing source/group returns an empty
+page; unsupported old provider returns 409 only for album expansion. Ordinary
+catalog browsing stays available. Exact album playback remains a later slice.
