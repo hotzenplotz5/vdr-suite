@@ -184,8 +184,18 @@ std::vector<VdrEvent> VdrSnapshotBuilder::buildEvents() const
 
 std::vector<VdrEvent> VdrSnapshotBuilder::buildEvents(const VdrEventQuery& query) const
 {
+    return buildSelectiveEvents(query, false);
+}
+
+std::vector<VdrEvent> VdrSnapshotBuilder::buildEventsForRefresh(const VdrEventQuery& query) const
+{
+    return buildSelectiveEvents(query, true);
+}
+
+std::vector<VdrEvent> VdrSnapshotBuilder::buildSelectiveEvents(const VdrEventQuery& query, bool refresh) const
+{
     const auto started = std::chrono::steady_clock::now();
-    auto result = vdrService_.getEvents(query);
+    auto result = refresh ? vdrService_.getEventsForRefresh(query) : vdrService_.getEvents(query);
     const auto finished = std::chrono::steady_clock::now();
     const auto durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(finished - started).count();
 

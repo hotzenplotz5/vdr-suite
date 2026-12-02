@@ -13,7 +13,7 @@ SearchTimerPreviewEpgCacheRefreshService::SearchTimerPreviewEpgCacheRefreshServi
     VdrSnapshotBuilder& snapshotBuilder)
     : cache_(cache),
       loadEvents_([&snapshotBuilder](const VdrEventQuery& query) {
-          return snapshotBuilder.buildEvents(query);
+          return snapshotBuilder.buildEventsForRefresh(query);
       })
 {
     SearchTimerPreviewEpgCacheChangeInvalidator::registerRuntimeCache(cache_);
@@ -24,7 +24,7 @@ SearchTimerPreviewEpgCacheRefreshService::SearchTimerPreviewEpgCacheRefreshServi
     VdrService& epgService)
     : cache_(cache),
       loadEvents_([&epgService](const VdrEventQuery& query) {
-          return epgService.getEvents(query);
+          return epgService.getEventsForRefresh(query);
       })
 {
     SearchTimerPreviewEpgCacheChangeInvalidator::registerRuntimeCache(cache_);

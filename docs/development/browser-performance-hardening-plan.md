@@ -1,7 +1,9 @@
 # Browser performance hardening plan
 
-Status: implementation and measurement in progress. No real-runtime acceptance
-is claimed. This post-editing workstream does not start Phase 67 or HbbTV.
+Status: bounded PERF-FINAL.2 implementation scope complete; automated final-candidate
+acceptance and real yaVDR measurements remain separate and unconfirmed. Earlier
+measurement decisions below are historical evidence, not additional implementation
+orders. No real-runtime acceptance is claimed.
 
 ## Verified baseline and contracts
 
@@ -227,3 +229,26 @@ artwork and missing-image correctness.
 ### PERF-E2E.4 — retire global change-feed polling
 
 The installed deferred legacy EPG runtime now uses the shared authenticated browser SSE owner instead of a five-second `/api/vdr/changes` timer. Keep the legacy Timer/Recording and Home programme refresh paths, scope hints to the selected backend, coalesce pending domains and retain hidden-tab work. Existing dedicated Recording2 and Home recording rail subscriptions remain independent logical consumers of the same socket. The shared-SSE regression exercises logout, initial/gap resync, normal reconnect, backend and visibility changes. Twelve periodic reads per minute per idle document are removed by construction; actual resource and latency evidence remains a field acceptance task.
+
+## PERF-FINAL.2 — final stabilization and acceptance (2026-12-02)
+
+The planned frontend, SSE, provider acquisition, SQLite, snapshot and metadata
+changes are implemented. Restrict remaining source work to concrete failing
+acceptance checks. The HTTP fixture linkage fix at
+`7aa2de730b6258f3a6a530518debdac37afe22e4` changes the test target only, keeping
+production controllers, security and assertions intact. The preceding
+`c601ee3d266e4993b2c35f0eb97dacd1c56122c7` native run demonstrated the new
+provider-failure and acquisition markers but did not link the HTTP fixture.
+Final hosted CI, including actual HTTP outcome/route markers, is not inferred
+from source review. Record exact run evidence in the existing acceptance file.
+
+Keep HbbTV STATUS/MEDIA queries until the provider event contract covers
+independent session/media transitions; this is deliberately deferred, not a
+PERF-FINAL.2 blocker. A general JSON parser redesign is likewise outside scope.
+
+After automated acceptance use the existing installer read-only check, reuse
+verified artifacts before compiling, and deploy the canonical staged runtime
+including the frontend. Record the exact source identity and
+`RUNTIME_DEPLOYMENT_MATCH=YES` before applying the existing real-system protocol.
+Compare matched workloads only; record median, p95, maximum and failures as
+available. No new polling, cache, permission or deployment mechanisms.

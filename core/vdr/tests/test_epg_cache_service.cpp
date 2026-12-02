@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <iostream>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 class MockEventAdapter : public IVdrAdapter
@@ -20,6 +21,7 @@ public:
     mutable VdrEventQuery lastQuery;
 
     std::vector<VdrEvent> events;
+    bool failRefresh = false;
 
     VdrStatus getStatus() const override
     {
@@ -38,6 +40,12 @@ public:
         ++boundedEventCalls;
         lastQuery = query;
         return events;
+    }
+
+    std::vector<VdrEvent> getEventsForRefresh(const VdrEventQuery& query) const override
+    {
+        if (failRefresh) throw std::runtime_error("fixture provider unavailable");
+        return getEvents(query);
     }
 
     std::vector<VdrChannel> getChannels() const override
@@ -591,8 +599,48 @@ static void test_owned_epg_acquisition_has_no_cache_side_effects()
     std::cout << "EPG_ACQUISITION_NO_CACHE_SIDE_EFFECTS=PASS\n";
 }
 
+static void test_failed_provider_refresh_preserves_authoritative_window()
+{
+    Database db;
+    assert(db.open(":memory:"));
+    EpgEventRepository repository(db);
+    assert(repository.ensureSchema());
+    MockEventAdapter adapter;
+    VdrService vdr(adapter);
+    SearchTimerPreviewEpgCache preview;
+    EpgCacheService service(repository, vdr, nullptr, nullptr, &preview);
+    VdrEventQuery query;
+    query.from = 100;
+    query.timespan = 7200;
+    query.channelEventLimit = 5;
+    adapter.events = {make_event("old", "channel-1", "Retained", "120", "180")};
+    assert(service.refreshBackendWindow("home", query, true).stored);
+    const auto ready = preview.sharedEventsForBackend("home");
+    assert(ready && ready->size() == 1);
+
+    query.channelId = "channel-1";
+    adapter.failRefresh = true;
+    const auto acquired = service.acquireBackendWindow(query);
+    assert(!acquired.fetched);
+    assert(service.getStatusForBackend("home").lastRefreshStored);
+    const auto failed = service.completeBackendWindow("home", query, acquired, true);
+    assert(failed.accepted && !failed.fetched && !failed.stored);
+    assert(service.countForBackend("home") == 1);
+    assert(preview.sharedEventsForBackend("home") == ready);
+    const auto status = service.getStatusForBackend("home");
+    assert(status.lastRefreshKnown && !status.lastRefreshFetched &&
+        !status.lastRefreshStored && status.lastError == "provider-fetch-failed");
+    adapter.failRefresh = false;
+    adapter.events.clear();
+    const auto empty = service.refreshBackendWindow("home", query);
+    assert(empty.accepted && empty.fetched && empty.stored);
+    assert(service.countForBackend("home") == 0);
+    std::cout << "EPG_FAILED_PROVIDER_RETAINS_AUTHORITATIVE_WINDOW=PASS\n";
+}
+
 int main()
 {
+    test_failed_provider_refresh_preserves_authoritative_window();
     test_owned_epg_acquisition_has_no_cache_side_effects();
     test_mixed_authoritative_channel_coverage();
     test_owned_preview_still_enqueues_artwork();

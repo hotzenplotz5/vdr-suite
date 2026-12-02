@@ -13,8 +13,8 @@
 #include "DashboardController.h"
 #include "EpgController.h"
 #include "EpgCacheService.h"
-#include "SearchTimerPreviewEpgCacheRefreshController.h"
 #include "SearchTimerPreviewEpgCacheRefreshServiceRegistry.h"
+#include "SearchTimerPreviewEpgCacheRefreshController.h"
 #include "EpgSearchResultJsonSerializer.h"
 #include "EpgSearchService.h"
 #include "EpgQueryService.h"
@@ -611,8 +611,42 @@ int main()
             assertJsonResponse(pending, 503);
             assert(!acquisition && outcomeCount() == before + 2);
         }
-        router.setCacheRefreshScheduler({});
         std::cout << "DEFERRED_CACHE_REFRESH_ACTUAL_OUTCOME_AUDIT=PASS" << std::endl;
+        router.setCacheRefreshScheduler([&](const std::string& id, std::function<void()> read) {
+            assert(id == "default");
+            acquisition = std::move(read);
+            return true;
+        }, "default");
+        for (const std::string path : {
+                "/api/epg/now-next?channelId=mock-channel-1",
+                "/api/epg/time-window?channelId=mock-channel-1&timespan=7200",
+                "/api/epg/channel-window?channelId=mock-channel-1&limit=2",
+                "/api/epg/search?query=Tatort&backend=default",
+                "/api/epg/search?query=Tatort&timespan=0"}) {
+            HttpServerRequest read;
+            read.method = "GET";
+            read.path = path;
+            authorize(read);
+            const auto synchronous = server.handleRequest(read);
+            assert(synchronous.statusCode == (path.find("timespan=0") != std::string::npos ? 400 : 200));
+            read.deferLiveTimerRead = true;
+            auto pending = server.handleRequest(read);
+            assert(pending.deferredProviderRead && acquisition);
+            auto complete = std::move(pending.deferredProviderRead);
+            assert(!complete(pending, false));
+            acquisition();
+            acquisition = {};
+            assert(complete(pending, false));
+            assert(pending.statusCode == synchronous.statusCode);
+            assert(pending.body == synchronous.body);
+            assert(pending.headers.at("Content-Type") == synchronous.headers.at("Content-Type"));
+            assert(pending.headers.count("X-Request-ID") == 1);
+            read.headers.clear();
+            const auto rejected = server.handleRequest(read);
+            assert(rejected.statusCode == 401 && !rejected.deferredProviderRead && !acquisition);
+        }
+        router.setCacheRefreshScheduler({});
+        std::cout << "LEGACY_EPG_DEFERRED_ROUTE_RESPONSE_EQUIVALENCE=PASS" << std::endl;
     }
     // Exercise the actual HTTP server account repository and API router,
     // not a mock native authentication callback.

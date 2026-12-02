@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DashboardController.h"
+#include "DeferredCacheRefresh.h"
 #include "BackendAccessPolicy.h"
 #include "LiveOverlay.h"
 #include "RemoteActionService.h"
@@ -37,7 +38,9 @@ public:
 
     bool tryHandleGet(
         const std::string& requestTarget,
-        ApiResponse& response) const;
+        ApiResponse& response,
+        const CacheRefreshScheduler& scheduler = {},
+        DeferredProviderRead* deferred = nullptr) const;
 
     bool configured() const;
     void reset();

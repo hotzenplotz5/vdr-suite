@@ -8,6 +8,8 @@
 #include "VdrStatus.h"
 
 #include <cassert>
+#include <stdexcept>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -542,8 +544,33 @@ static void test_restful_api_vdr_adapter_can_be_used_through_interface()
     assert(interfaceStatus.mode == "restfulapi");
 }
 
+static void test_refresh_distinguishes_http_failure_from_empty_success()
+{
+    VdrConfig config = make_restfulapi_config();
+    MockHttpClient client;
+    HttpResponse response;
+    response.statusCode = 503;
+    response.body = "{\"events\":[]}";
+    client.setResponse(response);
+    RestfulApiVdrAdapter adapter(config, client);
+    VdrEventQuery query;
+    query.channelId = "C-1";
+    query.timespan = 7200;
+    assert(adapter.getEvents(query).empty());
+    bool failed = false;
+    try { adapter.getEventsForRefresh(query); }
+    catch (const std::runtime_error&) { failed = true; }
+    assert(failed && client.requestCount() == 2);
+    response.statusCode = 200;
+    client.setResponse(response);
+    assert(adapter.getEventsForRefresh(query).empty());
+    assert(client.requestCount() == 3);
+    std::cout << "EPG_NATIVE_HTTP_FAILURE_NOT_EMPTY_SUCCESS=PASS\n";
+}
+
 int main()
 {
+    test_refresh_distinguishes_http_failure_from_empty_success();
     test_restful_api_vdr_adapter_reports_status();
     test_restful_api_vdr_adapter_reports_error_status();
     test_restful_api_vdr_adapter_reports_error_for_invalid_status_json();

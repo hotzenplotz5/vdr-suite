@@ -1,6 +1,6 @@
 # Browser performance hardening acceptance
 
-Status: Series DOM/revalidation slice accepted by the user on real yaVDR at `1b90f52066b717f82bf787599ae03bba17055a71`. Further production performance measurements remain pending. PR #270 is not merged; Phase 67 and HbbTV are not started.
+Current status: cumulative PERF-FINAL.2 implementation and hosted validation in progress; actual installed end-to-end comparison remains open. The original Series DOM/revalidation slice was accepted by the user on real yaVDR at `1b90f52066b717f82bf787599ae03bba17055a71`; the older PR #270 and Phase 67 statements below belong to that historical slice.
 
 ## Baseline and reproduced failures
 
@@ -454,3 +454,93 @@ Split the existing EPG refresh into owned provider acquisition and the original 
 ### PERF-FINAL.2 — explicit EPG and SearchTimer preview refresh acquisition
 
 The three existing protected POST paths previously read the native EPG provider inline on the serial listener. Defer only provider acquisition onto the existing per-backend worker. Keep query parsing, backend selection, SQLite/cache publication, status/body and actual outcome accountability on the serial owner. The existing listener pending-response list retains explicit refresh order; its existing accept budget also counts pending refresh sockets. If the worker cannot accept a refresh, the original synchronous path executes at the front of that ordered list, never ahead of an earlier refresh. No new worker, permission, polling cadence, or separate cache. Invalid and unknown requests retain their ordinary responses. Provider failure does not publish an empty authoritative window, and shutdown cancels outstanding acquisitions without publishing them. Existing controller, native listener and actual HTTP/security integration fixtures cover delayed publication, serialized explicit refresh order, fallback, cancellation, failure and actual outcome audit; no success audit at admission. Native CI and real latency pending. The serial owner still performs cache persistence/publication, and a saturated/unavailable worker retains the legacy synchronous wait. HbbTV STATUS/MEDIA cannot safely retire until the provider event contract covers independent session/media transitions.
+
+### PERF-FINAL.2 — direct legacy EPG and Live overlay reads
+
+The four existing direct legacy EPG GET routes (search, now-next, time-window, channel-window) still used the first configured backend's native provider inline. Move only that existing query/serialization onto the existing backend acquisition worker; preserve the first-backend binding, query parsing and full HTTP status/body, including invalid search 400. The live overlay's `/info.json` read uses the same worker but registry validation, snapshot lookup, time projection, EPG read and timer state remain on the serial owner. Validate the existing backend/capability/snapshot context again at completion and reject a replaced provider context without using its stale channel. Use the same listener pending-response transport; read-only completions are not serialized behind protected refreshes. No new event, data cache, worker, polling or authorization rule. Native overlay revalidation, actual HTTP response equivalence/authentication, and independent read versus held refresh fixtures added. Completion owner and accept-to-completion trace spans are distinct from admission; nested spans are not added. Native CI and actual runtime latency pending; worker saturation retains the previous synchronous path.
+
+### Verified cumulative checkpoint before explicit refresh changes
+
+Exact source `5ddf020bd4dabc278809702c81a3231fead742ab` passed [VDR-Suite CI #13739](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46844112011), [Recording R2 #3259](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46844111867), [Public-v1 #3300](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46844111862) and [VIDAA #3281](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46844111917). The actual [fast native log](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46844112011/job/143332036320) contains `VDR_SNAPSHOT_SUMMARY_SINGLE_READ=PASS`, `VDR_SNAPSHOT_COLLECTION_NO_DOMAIN_COPIES=PASS`, `POLL_FOREGROUND_SAME_WORKER_FAIRNESS=PASS`, `VDR_LIVE_TIMER_DEFERRED_BODY_EQUIVALENCE=PASS`, `DEFERRED_LIVE_TIMER_CONTROL_PLANE=PASS`, `VDR_SCOPED_LIVE_CHANNEL_EVENT_PROJECTION=PASS`, and `SEARCHTIMER_PREVIEW_RETIRE_GENERATIONS=PASS`. This resolves the prior missing-marker and legacy-routing failures on that exact head, not later candidates or production latency.
+
+### PERF-FINAL.2 — canonical now-next routing and measured acceptance
+
+CI #13745 on `8dff0affa9b3a29416a7ba4bea65c04cf300e7e6` failed the existing Phase 69.F canonical Home EPG owner assertion in both [frontend](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46847754156/job/143344441870) and [fast regression](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46847754156/job/143344442514). Retain the explicit now-next dispatch and the original EpgController owner in the deferred and synchronous paths; do not modify the checker or remove its coverage.
+
+#### Remaining provider boundary
+
+HbbTV frame hints carry session identity and frame revision, not a complete status/media change contract. Pause, stop, session failure and media transitions can occur without a new frame. Keep existing STATUS/MEDIA polling and recovery. No provider ABI or separate repository change is authorized in this source work. Stateful remote operations retain their existing owners and result semantics. Worker saturation retains existing synchronous fallback; cache persistence and protected outcome accounting still execute on Core. These are explicit remaining measurement boundaries, not claims that all listener waits have vanished.
+
+#### Real-system end-to-end comparison
+
+No installation, daemon restart, service override, cache reset, test mutation or intentional provider outage is performed by this source work. The maintainer's earlier qualitative observation at f4774b175d68 is not a recorded numerical baseline.
+
+Record, separately for baseline and candidate: exact installed daemon source identity, frontend deployment identity, timestamp, browser/version, viewport, hardware, local/remote backend and connection conditions, counts of channels/events/recordings, active add-ons, concurrent clients and cache state. Use equivalent inventory and equivalent operations. An older sample on a different host or workload must not be used to calculate a speedup. If a valid baseline cannot be captured, report absolute candidate results only.
+
+Use the existing optional `/frontend/browser-performance-diagnostics.html` on an authenticated authorized installation, under its normal reverse-proxy prefix if applicable. Its Home reload is not a fully cold browser; use a separate browser profile for a cold sample and keep warm samples separate. Do not clear the production artwork cache merely to run a benchmark. Export the existing JSON and use browser performance recordings for input-to-visible-result, long tasks and actual rendering. Resource Timing completion and image readiness are not paint times. Do not add browser timing spans to server spans or compare unrelated clocks.
+
+| Surface | Repeatable action and observation |
+| --- | --- |
+| Home | Cold first usable content, visible covers, warm return, Home refresh; focus and scroll retention during enrichment |
+| Recordings | Open catalog, folder, Series, season and episode; detail and back; exact identity, no stale metadata |
+| EPG / Genre | Now-next, channel/time window, search, Genre open/return; correct backend, pagination, complete updates |
+| Timers / SearchTimers | Live list, conflict report, preview, explicit refresh; correct status/count and one logical request, no fallback duplication |
+| Artwork / persons | Visible cover readiness, detail gallery and person metadata, request count and bytes, unchanged and changed metadata |
+| Media Tools | Open existing Media Import/Shrink views; review/preview responsiveness during normal activity, no unauthorized job execution |
+| Backend switch | Local and remote as separate cohorts, switch and return while a read is pending; no previous-backend publication |
+| Concurrent clients | One versus two or more authenticated clients; ordinary read responsiveness while another client waits for a provider |
+| Agent and SSE | Observe authenticated heartbeat, command wake, event delivery, reconnect/resync; compare natural or isolated-fixture changes, not repeated production writes |
+| Provider and SQLite contention | In a non-production fixture exercise slow/unavailable provider, recovery, simultaneous legitimate writes and reads; verify independent backend, owner publication and absence of false success |
+| Live-TV / HbbTV | Overlay channel and EPG, session launch/close and pause/stop/error on an authorized fixture; preserve status/media recovery |
+
+For each repeatable action collect 20 samples when practical, retain raw observations, and report count, median, nearest-rank p95 (ceil(0.95 * n)), maximum, failures and timeouts. Never silently omit a failed action; label latency percentiles as successful samples and report failures separately. Record request counts, transferred bytes, long-task count/time and relevant correctness observations. Use fewer repetitions for exceptional recovery scenarios only with the actual sample size stated.
+
+If the running process was already explicitly started with the existing `VDR_SUITE_CORE_PERF_TRACE=1` option, collect the matching journal interval for the daemon and, where applicable, Agent. No new systemd configuration or restart is implied. Group `CORE_PERF phase=... duration_us=...` by exact phase and by process/host, convert microseconds to milliseconds. Compare handler/owner, provider HTTP, polling/readback, SQLite lease/transaction, SSE and socket phases separately. Deferred total includes waiting; owner is completion work, not the whole request. Nested phase durations must not be added. If there are no trace samples, record that explicitly.
+
+Report each surface as measured pass, regression, or not exercised with its reason. Preserve existing route, authorization, generation, recovery and no-false-success invariants. A native held-provider fixture is valuable regression evidence, not proof of actual hardware/network latency. Final acceptance requires the exact source candidate's hosted workflows and actual observed runtime results, or a separately stated unresolved field acceptance; no estimated speedup is substituted.
+
+#### Candidate preparation (not an installation authorization)
+
+Use the existing [runtime deployment contract](install-runtime-deployment-reliability.md). In the verified existing checkout, after the exact approved candidate has been selected, first run `python3 tools/install_daemon.py check --sha <full-approved-sha>` and reuse any verified sealed binary. For a full runtime deployment, use the canonical stage/deploy/check Make targets, or the existing `make install-runtime-managed` entrypoint if no reusable verified stage is present; never copy the raw source frontend tree. Require `RUNTIME_DEPLOYMENT_MATCH=YES` before claiming the deployment matches. The installer check, DB-risk outcome, existing artifact reuse and separate approval remain applicable. Service restart and actual execution are explicitly outside this source-only work.
+
+### PERF-FINAL.2 — failed native EPG acquisition is not authoritative emptiness
+
+During the offline-provider review, the legacy RESTfulAPI adapter was found to map every non-200 event response to an empty vector, the same value as a successful empty window. An explicit channel refresh could consequently retire valid stored events and report successful persistence after an HTTP failure. The existing refresh owners now use a failure-preserving read of the same provider and query; legacy non-refresh reads retain their existing fail-soft semantics. The acquisition result carries its fetched bit independently from event count. A failed acquisition updates the existing refresh status on its owner with provider-fetch-failed and does not persist, retire, publish preview events or enqueue artwork. Actual successful empty windows still retire authoritative records. The manual SearchTimer refresh uses the same failure-preserving read, including the compatibility snapshot-builder entry point and existing unavailable response. Native adapter (HTTP 503 versus 200 empty), repository/owner status and SearchTimer recovery fixtures cover the distinction. Include the already existing adapter test in the fast aggregate so the HTTP regression actually runs. No new route, cache, provider, worker, permission, polling cadence or persistence schema. This slice distinguishes HTTP/transport failure; the existing tolerant HTTP-200 event mapper is unchanged and does not validate every malformed successful payload. Hosted validation and actual latency remain pending.
+
+### Native validation of pre-failure-preserving checkpoint
+
+On exact `8f9a4225c5333e4187cf9f181822030b14dcbdc7`, CI #13749 architecture, frontend, packaging, documentation and Make audit passed; Public-v1 #3310 and VIDAA #3291 also passed. The [actual native fast log](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46848635236/job/143347283241) confirms `LIVE_OVERLAY_DEFERRED_PROVIDER_OWNER_PROJECTION=PASS`, `EPG_ACQUISITION_NO_CACHE_SIDE_EFFECTS=PASS`, `EPG_EXPLICIT_REFRESH_ACQUIRE_BEFORE_PUBLICATION=PASS`, `SEARCHTIMER_EXPLICIT_REFRESH_ACQUIRE_BEFORE_PUBLICATION=PASS`, and `DEFERRED_CACHE_REFRESH_OWNER_COMPLETION=PASS`. The later `test-test-http-server` compilation fails because the newly instantiated preview refresh controller is only forward-declared. Include its defining header directly in that fixture. The two actual HTTP/security integration markers still require execution; no green claim for the failed aggregate or later head.
+
+### PERF-FINAL.2 — final linkage stabilization (2026-12-02)
+
+The actual [CI #13751 fast regression log](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46851016605/job/143355426128) on
+`c601ee3d266e4993b2c35f0eb97dacd1c56122c7` confirms
+`LIVE_OVERLAY_DEFERRED_PROVIDER_OWNER_PROJECTION=PASS`,
+`EPG_NATIVE_HTTP_FAILURE_NOT_EMPTY_SUCCESS=PASS`,
+`EPG_FAILED_PROVIDER_RETAINS_AUTHORITATIVE_WINDOW=PASS`,
+`EPG_ACQUISITION_NO_CACHE_SIDE_EFFECTS=PASS`,
+`EPG_EXPLICIT_REFRESH_ACQUIRE_BEFORE_PUBLICATION=PASS` and
+`DEFERRED_CACHE_REFRESH_OWNER_COMPLETION=PASS`.
+The aggregate subsequently fails linking EpgEventRepository, EpgCacheService
+and EpgCacheController in the HTTP fixture. The focused fix at
+`7aa2de730b6258f3a6a530518debdac37afe22e4` adds these existing implementation
+units to `test-test-http-server`; artwork, metadata, VDR and preview dependencies
+are already supplied by its source groups. No test assertion or production
+behavior is changed by the linkage fix.
+
+Evidence levels for this closeout:
+
+| Level | State at linkage-fix checkpoint |
+| --- | --- |
+| Implementation | Bounded scope complete; test linkage repaired in source |
+| Unit/contract | Preceding native markers above verified; final candidate rerun pending |
+| Production integration | `DEFERRED_CACHE_REFRESH_ACTUAL_OUTCOME_AUDIT` and `LEGACY_EPG_DEFERRED_ROUTE_RESPONSE_EQUIVALENCE` must be confirmed from executed final-candidate logs |
+| Hosted CI | [Core #13752](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46873387079), [Recording R2 #3272](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46873387248), [Public-v1 #3313](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46873387350), [VIDAA #3294](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46873387088) on the exact linkage-fix SHA; record completed results separately |
+| Runtime deployment | Not performed; verify installed source and canonical staged runtime match |
+| Real yaVDR | Not exercised on this candidate; use the existing end-to-end comparison above |
+
+Only concrete acceptance failures remain implementation work in this slice.
+HbbTV STATUS/MEDIA polling is a documented, intentionally retained provider
+boundary, not a closeout blocker. Broader HTTP-200 JSON parser hardening is
+outside scope unless a concrete acceptance regression proves it necessary.
+No additional performance optimization or real speedup is claimed.

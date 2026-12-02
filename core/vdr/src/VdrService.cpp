@@ -39,6 +39,12 @@ std::vector<VdrEvent> VdrService::getEvents(const VdrEventQuery& query) const
     return adapter_.getEvents(query);
 }
 
+std::vector<VdrEvent> VdrService::getEventsForRefresh(const VdrEventQuery& query) const
+{
+    log(RuntimeLogLevel::Info, "Loading events with query for refresh");
+    return adapter_.getEventsForRefresh(query);
+}
+
 std::vector<VdrTimer> VdrService::getTimers() const
 {
     log(RuntimeLogLevel::Info, "Loading timers");

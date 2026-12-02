@@ -299,7 +299,8 @@ public:
     ApiResponse handleGet(
         const std::string& path,
         const std::string& lastEventId = "",
-        std::shared_future<std::string>* deferredLiveRead = nullptr);
+        std::shared_future<std::string>* deferredLiveRead = nullptr,
+        DeferredProviderRead* deferredProviderRead = nullptr);
 
     ApiResponse handlePost(
         const std::string& path,
@@ -309,8 +310,12 @@ public:
         const std::string& correlationId = "",
         DeferredCacheRefresh* deferredCacheRefresh = nullptr);
 
-    void setCacheRefreshScheduler(CacheRefreshScheduler scheduler)
-    { cacheRefreshScheduler_ = std::move(scheduler); }
+    void setCacheRefreshScheduler(CacheRefreshScheduler scheduler,
+        std::string legacyEpgBackend = {})
+    {
+        cacheRefreshScheduler_ = std::move(scheduler);
+        legacyEpgBackend_ = std::move(legacyEpgBackend);
+    }
 
     ApiResponse handleClientGet(
         const std::string& requestTarget,
@@ -325,7 +330,8 @@ public:
         const std::string& lastEventId = "",
         bool browserAuthenticated = false,
         MediaShrinkPlanApiRuntime::DeferredReviewBody* deferredReview = nullptr,
-        std::shared_future<std::string>* deferredLiveRead = nullptr)
+        std::shared_future<std::string>* deferredLiveRead = nullptr,
+        DeferredProviderRead* deferredProviderRead = nullptr)
     {
         ApiResponse response;
 
@@ -428,8 +434,7 @@ public:
         }
 
         if (LiveRemoteApiRuntime::instance().tryHandleGet(
-                requestTarget,
-                response))
+                requestTarget, response, cacheRefreshScheduler_, deferredProviderRead))
         {
             return response;
         }
@@ -453,8 +458,8 @@ public:
         if (!lastEventId.empty() &&
             requestTarget.substr(0, requestTarget.find('?')) == "/api/vdr/live")
             return handleGet(requestTarget, lastEventId);
-        if (deferredLiveRead)
-            return handleGet(requestTarget, "", deferredLiveRead);
+        if (deferredLiveRead || deferredProviderRead)
+            return handleGet(requestTarget, "", deferredLiveRead, deferredProviderRead);
         return handleGet(requestTarget);
     }
 
@@ -706,6 +711,7 @@ private:
     SearchTimerPreviewEpgCacheRefreshController* searchTimerPreviewEpgCacheRefreshController_;
     IEpgCacheController* epgCacheController_;
     CacheRefreshScheduler cacheRefreshScheduler_;
+    std::string legacyEpgBackend_;
     LiveTransportController& liveTransportController_;
     ISearchTimerCommandExecutor* searchTimerCommandExecutor_;
     EpgSearchNativeFuzzyStaleProbeAdministrationController* nativeFuzzyStaleProbeAdministrationController_;
