@@ -4,6 +4,8 @@
 #include "SearchTimerPreviewEpgCacheRefreshServiceRegistry.h"
 
 #include <sstream>
+#include <future>
+#include <memory>
 #include <string>
 
 namespace {
@@ -68,6 +70,15 @@ std::string serializeResult(
     return json.str();
 }
 
+ApiResponse refreshResponse(const SearchTimerPreviewEpgCacheRefreshResult& result)
+{
+    ApiResponse response;
+    response.statusCode = result.available ? 200 : 503;
+    response.contentType = "application/json";
+    response.body = serializeResult(result);
+    return response;
+}
+
 } // namespace
 
 SearchTimerPreviewEpgCacheRefreshController::
@@ -83,7 +94,9 @@ ApiResponse SearchTimerPreviewEpgCacheRefreshController::refreshBackend(
     int timespan,
     int start,
     int limit,
-    int channelEventLimit)
+    int channelEventLimit,
+    const CacheRefreshScheduler& scheduler,
+    DeferredCacheRefresh* deferred)
 {
     const std::string normalizedBackendId = normalizeBackendId(backendId);
 
@@ -108,12 +121,32 @@ ApiResponse SearchTimerPreviewEpgCacheRefreshController::refreshBackend(
     request.limit = limit;
     request.channelEventLimit = channelEventLimit;
 
-    const SearchTimerPreviewEpgCacheRefreshResult result =
-        service->refreshBackend(request);
-
-    ApiResponse response;
-    response.statusCode = result.available ? 200 : 503;
-    response.contentType = "application/json";
-    response.body = serializeResult(result);
-    return response;
+    if (scheduler && deferred) {
+        *deferred = [service, request, normalizedBackendId, scheduler,
+                     taskResult = std::shared_ptr<std::future<std::vector<VdrEvent>>>{}]
+            (bool cancelled) mutable -> std::optional<ApiResponse> {
+            if (cancelled) {
+                if (taskResult) return refreshResponse(service->failRefresh(request));
+                return refreshResponse({normalizedBackendId, "unavailable", false, 0});
+            }
+            try {
+                if (!taskResult) {
+                    auto task = std::make_shared<std::packaged_task<std::vector<VdrEvent>()>>(
+                        [service, request] { return service->acquireRefreshEvents(request); });
+                    auto result = std::make_shared<std::future<std::vector<VdrEvent>>>(task->get_future());
+                    if (!scheduler(normalizedBackendId, [task] { (*task)(); }))
+                        return refreshResponse(service->refreshBackend(request));
+                    taskResult = std::move(result);
+                    service->beginRefresh(request);
+                }
+                if (taskResult->wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                    return std::nullopt;
+                return refreshResponse(service->completeRefresh(request, taskResult->get()));
+            } catch (...) {
+                return refreshResponse(service->failRefresh(request));
+            }
+        };
+        return ApiResponse{};
+    }
+    return refreshResponse(service->refreshBackend(request));
 }

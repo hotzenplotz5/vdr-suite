@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DashboardController.h"
+#include "DeferredCacheRefresh.h"
 #include "EpgArtworkController.h"
 #include "VdrEventQuery.h"
 
@@ -23,6 +24,11 @@ public:
     virtual ApiResponse refreshBackendWindow(
         const std::string& backendId,
         const VdrEventQuery& query) = 0;
+
+    // Compatibility implementations retain synchronous behavior.
+    virtual bool tryDeferRefreshBackendWindow(const std::string&,
+        const VdrEventQuery&, const CacheRefreshScheduler&, DeferredCacheRefresh&)
+    { return false; }
 
     virtual ApiResponse getStatus(
         const std::string& backendId) const = 0;
@@ -126,6 +132,9 @@ public:
     ApiResponse refreshBackendWindow(
         const std::string& backendId,
         const VdrEventQuery& query) override;
+    bool tryDeferRefreshBackendWindow(const std::string& backendId,
+        const VdrEventQuery& query, const CacheRefreshScheduler& scheduler,
+        DeferredCacheRefresh& deferred) override;
 
     ApiResponse getStatus(
         const std::string& backendId) const override;

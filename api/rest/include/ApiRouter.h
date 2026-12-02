@@ -360,7 +360,11 @@ public:
         const std::string& body,
         const std::string& ifMatch = "",
         const std::string& requestId = "",
-        const std::string& correlationId = "");
+        const std::string& correlationId = "",
+        DeferredCacheRefresh* deferredCacheRefresh = nullptr);
+
+    void setCacheRefreshScheduler(CacheRefreshScheduler scheduler)
+    { cacheRefreshScheduler_ = std::move(scheduler); }
 
     ApiResponse handleClientGet(
         const std::string& requestTarget,
@@ -603,7 +607,8 @@ public:
         const std::string& idempotencyKey = "",
         const std::string& contentType = "",
         const std::string& authorizedBackendRef = "",
-        const std::string& pairingToken = "")
+        const std::string& pairingToken = "",
+        DeferredCacheRefresh* deferredCacheRefresh = nullptr)
     {
         ApiResponse response;
 
@@ -791,6 +796,9 @@ public:
             return response;
         }
 
+        if (deferredCacheRefresh)
+            return handlePost(requestTarget, body, ifMatch, requestRef, correlationRef,
+                              deferredCacheRefresh);
         return handlePost(requestTarget, body, ifMatch,
                           requestRef, correlationRef);
     }
@@ -858,6 +866,7 @@ private:
     SearchTimerAutomationPreviewController* searchTimerAutomationPreviewController_;
     SearchTimerPreviewEpgCacheRefreshController* searchTimerPreviewEpgCacheRefreshController_;
     IEpgCacheController* epgCacheController_;
+    CacheRefreshScheduler cacheRefreshScheduler_;
     LiveTransportController& liveTransportController_;
     ISearchTimerCommandExecutor* searchTimerCommandExecutor_;
     EpgSearchNativeFuzzyStaleProbeAdministrationController* nativeFuzzyStaleProbeAdministrationController_;

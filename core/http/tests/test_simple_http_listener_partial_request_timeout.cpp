@@ -888,6 +888,97 @@ void testDeferredLiveTimerReadDoesNotBlockControlPlane()
     std::cout << "DEFERRED_LIVE_TIMER_CONTROL_PLANE=PASS" << std::endl;
 }
 
+void testDeferredCacheRefreshCompletesOnListenerOwnerInOrder()
+{
+    class RefreshServer : public IHttpServer {
+    public:
+        mutable std::atomic<bool> ready{false};
+        mutable std::promise<void> firstAdmitted;
+        mutable std::promise<void> secondAdmitted;
+        mutable std::promise<void> thirdAdmitted;
+        mutable std::atomic<int> completed{0};
+        mutable std::atomic<int> cancelledCount{0};
+        mutable std::atomic<bool> secondStarted{false};
+        HttpServerResponse handleRequest(const HttpServerRequest& request) const override
+        {
+            HttpServerResponse response;
+            response.headers["Content-Type"] = "application/json";
+            if (request.path == "/health") {
+                response.body = "healthy";
+                return response;
+            }
+            if (request.headers.count("Authorization") == 0) {
+                response.statusCode = 401;
+                return response;
+            }
+            assert(request.deferCacheRefresh);
+            auto owner = std::this_thread::get_id();
+            int number = request.path == "/refresh/1" ? 1 :
+                         request.path == "/refresh/2" ? 2 : 3;
+            response.deferredCacheRefresh = [this, owner, number](HttpServerResponse& out, bool cancelled) {
+                assert(std::this_thread::get_id() == owner);
+                if (cancelled) {
+                    ++cancelledCount;
+                    out.statusCode = 503;
+                    return true;
+                }
+                if (number == 1 && !ready.load()) return false;
+                if (number == 2) {
+                    secondStarted.store(true);
+                    assert(completed.load() == 1);
+                }
+                if (number == 3) return false;
+                ++completed;
+                out.body = "stored-" + std::to_string(number);
+                return true;
+            };
+            if (number == 1) firstAdmitted.set_value();
+            else if (number == 2) secondAdmitted.set_value();
+            else thirdAdmitted.set_value();
+            return response;
+        }
+    } server;
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stop(false);
+    HttpListenerWakeup wakeup;
+    SimpleHttpListener listener("127.0.0.1", port, server, [&] { return stop.load(); });
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&] { assert(listener.runUntilStopped() == 0); });
+    const auto request = [&](const std::string& path, bool authorized) {
+        const int fd = connectWithRetry(port);
+        sendAll(fd, "POST " + path + " HTTP/1.1\r\nHost: localhost\r\n" +
+            (authorized ? "Authorization: Basic accepted\r\n" : "") +
+            "Content-Length: 0\r\nConnection: close\r\n\r\n");
+        return fd;
+    };
+    const int first = request("/refresh/1", true);
+    assert(server.firstAdmitted.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    const int second = request("/refresh/2", true);
+    assert(server.secondAdmitted.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    const int health = connectWithRetry(port);
+    sendAll(health, "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(health).find("\r\n\r\nhealthy") != std::string::npos);
+    close(health);
+    const int denied = request("/refresh/1", false);
+    assert(receiveAll(denied).find("HTTP/1.1 401 Unauthorized") == 0);
+    close(denied);
+    assert(server.completed.load() == 0 && !server.secondStarted.load());
+    server.ready.store(true);
+    wakeup.notify();
+    assert(receiveAll(first).find("\r\n\r\nstored-1") != std::string::npos);
+    assert(receiveAll(second).find("\r\n\r\nstored-2") != std::string::npos);
+    close(first);
+    close(second);
+    const int third = request("/refresh/3", true);
+    assert(server.thirdAdmitted.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    stop.store(true);
+    wakeup.notify();
+    worker.join();
+    close(third);
+    assert(server.completed.load() == 2 && server.cancelledCount.load() == 1);
+    std::cout << "DEFERRED_CACHE_REFRESH_OWNER_COMPLETION=PASS" << std::endl;
+}
+
 class DeferredArtworkServer : public IHttpServer {
 public:
     mutable std::atomic<int> activeConversions{0};
@@ -1039,6 +1130,7 @@ int main()
     testStreamingBackpressureSurvivesSocketSendTimeout();
     testDeferredMediaShrinkReviewDoesNotBlockControlPlane();
     testDeferredLiveTimerReadDoesNotBlockControlPlane();
+    testDeferredCacheRefreshCompletesOnListenerOwnerInOrder();
     testDeferredArtworkDoesNotStarveOrdinaryRequests();
     return 0;
 }

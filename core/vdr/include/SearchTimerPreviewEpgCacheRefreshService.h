@@ -52,6 +52,15 @@ public:
     SearchTimerPreviewEpgCacheRefreshResult refreshBackend(
         const SearchTimerPreviewEpgCacheRefreshRequest& request);
 
+    void beginRefresh(const SearchTimerPreviewEpgCacheRefreshRequest& request);
+    std::vector<VdrEvent> acquireRefreshEvents(
+        const SearchTimerPreviewEpgCacheRefreshRequest& request) const;
+    SearchTimerPreviewEpgCacheRefreshResult completeRefresh(
+        const SearchTimerPreviewEpgCacheRefreshRequest& request,
+        std::vector<VdrEvent> events);
+    SearchTimerPreviewEpgCacheRefreshResult failRefresh(
+        const SearchTimerPreviewEpgCacheRefreshRequest& request);
+
 private:
     static std::string normalizeBackendId(const std::string& backendId);
 

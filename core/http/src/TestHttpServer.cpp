@@ -2231,6 +2231,7 @@ HttpServerResponse TestHttpServer::handleRequest(
     ApiResponse apiResponse;
     MediaShrinkPlanApiRuntime::DeferredReviewBody deferredMediaShrinkReviewBody;
     std::shared_future<std::string> deferredLiveTimerBody;
+    DeferredCacheRefresh deferredCacheRefresh;
     std::string playbackBindingDeviceId;
     if (devicePlaybackAccountPath(pathWithoutQuery(request.path),
                                   playbackBindingDeviceId) &&
@@ -2460,7 +2461,8 @@ HttpServerResponse TestHttpServer::handleRequest(
                 gate.authorizationDecision.backendId,
                 requestHeaderValue(
                     request,
-                    "X-VDR-Suite-Pairing-Token"));
+                    "X-VDR-Suite-Pairing-Token"),
+                request.deferCacheRefresh ? &deferredCacheRefresh : nullptr);
         }
     }
     else if (request.method == "DELETE")
@@ -2482,6 +2484,32 @@ HttpServerResponse TestHttpServer::handleRequest(
                 request.path,
                 gate.context.requestId,
                 gate.context.correlationId);
+    }
+
+    if (deferredCacheRefresh) {
+        HttpServerResponse pending;
+        pending.deferredCacheRefresh =
+            [this, gate, complete = std::move(deferredCacheRefresh)]
+                (HttpServerResponse& out, bool cancelled) mutable {
+                std::optional<ApiResponse> result;
+                try { result = complete(cancelled); }
+                catch (...) {
+                    result = ApiResponse{503, "application/json",
+                        "{\"error\":\"EPG cache refresh unavailable\"}", {}};
+                }
+                if (!result) return false;
+                // The same security owner accounts for the actual completion,
+                // never the placeholder response at admission.
+                if (gate.protectedMutation &&
+                    !securityHttpGate_->appendProtectedMutationOutcome(gate, result->statusCode)) {
+                    out = securityHttpGate_->outcomeAccountabilityUnavailableResponse(gate.context);
+                } else {
+                    out = finalizeResponse(gate.context, mapApiResponse(
+                        result->statusCode, result->contentType, result->body, result->headers));
+                }
+                return true;
+            };
+        return pending;
     }
 
     if (gate.protectedMutation &&

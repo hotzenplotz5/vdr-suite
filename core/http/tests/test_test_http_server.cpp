@@ -14,6 +14,8 @@
 #include "BackendRegistryService.h"
 #include "DashboardController.h"
 #include "EpgController.h"
+#include "EpgCacheService.h"
+#include "SearchTimerPreviewEpgCacheRefreshServiceRegistry.h"
 #include "EpgSearchResultJsonSerializer.h"
 #include "EpgSearchService.h"
 #include "EpgQueryService.h"
@@ -672,6 +674,15 @@ int main()
         searchTimerDiscoveryService,
         searchTimerDiscoveryJsonSerializer);
 
+    EpgEventRepository epgCacheRepository(db);
+    assert(epgCacheRepository.ensureSchema());
+    EpgCacheService epgCacheService(epgCacheRepository, vdrService);
+    EpgCacheController epgCacheController(epgCacheService);
+    SearchTimerPreviewEpgCacheRefreshService previewRefreshService(
+        snapshotReadService.searchTimerPreviewEpgCache(), vdrService);
+    SearchTimerPreviewEpgCacheRefreshServiceRegistry previewRefreshRegistry;
+    previewRefreshRegistry.registerService("default", previewRefreshService);
+    SearchTimerPreviewEpgCacheRefreshController previewRefreshController(previewRefreshRegistry);
     ApiRouter router(
         dashboardController,
         jobsController,
@@ -697,7 +708,10 @@ int main()
         nullptr,
         nullptr,
         nullptr,
-        &searchTimerDiscoveryController);
+        &searchTimerDiscoveryController,
+        nullptr,
+        &previewRefreshController,
+        &epgCacheController);
 
     PublicApiRuntime::instance().resetOperationLookup();
     PublicApiRuntime::instance().registerOperationLookup(
@@ -742,6 +756,59 @@ int main()
     assert(::setenv("VDR_SUITE_LOCAL_OSD_ACCOUNT_ID",nativeAccount.c_str(),1)==0);
     auto eventHub = std::make_shared<DeviceLiveEventHub>();
     TestHttpServer server(router, eventHub);
+    {
+        // Exercise the real SecurityHttpGate, router, provider acquisition,
+        // cache publication and outcome repository, not a mock HTTP response.
+        AccountabilityEventRepository audit(db);
+        std::function<void()> acquisition;
+        router.setCacheRefreshScheduler([&](const std::string& id, std::function<void()> read) {
+            assert(id == "default");
+            acquisition = std::move(read);
+            return true;
+        });
+        for (const std::string path : {
+                "/api/epg/cache/refresh",
+                "/api/searchtimers/preview/cache/refresh",
+                "/api/vdr/searchtimers/preview/cache/refresh"}) {
+            const bool epg = path == "/api/epg/cache/refresh";
+            HttpServerRequest refresh;
+            refresh.method = "POST";
+            refresh.path = path + "?backend=default&channelId=mock-channel-1&from=100&timespan=7200&limit=2";
+            refresh.deferCacheRefresh = true;
+            assert(server.handleRequest(refresh).statusCode == 401);
+            assert(!acquisition);
+            authorize(refresh);
+            const auto outcomeCount = [&]() {
+                std::size_t count = 0;
+                for (const auto& event : audit.listAll())
+                    if ((event.eventType == "operation.succeeded" || event.eventType == "operation.failed") &&
+                        event.permission == (epg ? "epg.cache.refresh" : "searchtimers.preview-cache.refresh"))
+                        ++count;
+                return count;
+            };
+            const auto before = outcomeCount();
+            auto pending = server.handleRequest(refresh);
+            assert(pending.deferredCacheRefresh && !acquisition);
+            auto complete = std::move(pending.deferredCacheRefresh);
+            assert(!complete(pending, false) && acquisition);
+            assert(outcomeCount() == before);
+            acquisition();
+            acquisition = {};
+            assert(outcomeCount() == before);
+            assert(complete(pending, false));
+            assertJsonResponse(pending, 200);
+            assert(pending.headers.count("X-Request-ID") == 1);
+            assert(pending.body.find(epg ? "\"stored\":true" : "\"available\":true") != std::string::npos);
+            assert(outcomeCount() == before + 1);
+            pending = server.handleRequest(refresh);
+            complete = std::move(pending.deferredCacheRefresh);
+            assert(complete && complete(pending, true));
+            assertJsonResponse(pending, 503);
+            assert(!acquisition && outcomeCount() == before + 2);
+        }
+        router.setCacheRefreshScheduler({});
+        std::cout << "DEFERRED_CACHE_REFRESH_ACTUAL_OUTCOME_AUDIT=PASS" << std::endl;
+    }
     // Exercise the actual HTTP server account repository and API router,
     // not a mock native authentication callback.
     HumanAccountRepository localAccounts(db);

@@ -34,35 +34,40 @@ SearchTimerPreviewEpgCacheRefreshResult
 SearchTimerPreviewEpgCacheRefreshService::refreshBackend(
     const SearchTimerPreviewEpgCacheRefreshRequest& request)
 {
-    const std::string backendId = normalizeBackendId(request.backendId);
-
-    SearchTimerPreviewEpgCacheRefreshResult result;
-    result.backendId = backendId;
-    result.status = "warming";
-    result.available = false;
-    result.eventCount = 0;
-
-    cache_.markWarming(backendId);
-
+    beginRefresh(request);
     try {
-        std::vector<VdrEvent> events =
-            loadEvents_(request.toEventQuery());
-
-        const auto published = cache_.updateReadyOwned(
-            backendId, std::move(events));
-
-        result.status = "ready";
-        result.available = true;
-        result.eventCount = published->size();
+        return completeRefresh(request, acquireRefreshEvents(request));
     } catch (...) {
-        cache_.markUnavailable(backendId);
-
-        result.status = "unavailable";
-        result.available = false;
-        result.eventCount = 0;
+        return failRefresh(request);
     }
+}
 
-    return result;
+void SearchTimerPreviewEpgCacheRefreshService::beginRefresh(
+    const SearchTimerPreviewEpgCacheRefreshRequest& request)
+{
+    cache_.markWarming(normalizeBackendId(request.backendId));
+}
+
+std::vector<VdrEvent> SearchTimerPreviewEpgCacheRefreshService::acquireRefreshEvents(
+    const SearchTimerPreviewEpgCacheRefreshRequest& request) const
+{
+    return loadEvents_(request.toEventQuery());
+}
+
+SearchTimerPreviewEpgCacheRefreshResult SearchTimerPreviewEpgCacheRefreshService::completeRefresh(
+    const SearchTimerPreviewEpgCacheRefreshRequest& request, std::vector<VdrEvent> events)
+{
+    const std::string backendId = normalizeBackendId(request.backendId);
+    const auto published = cache_.updateReadyOwned(backendId, std::move(events));
+    return {backendId, "ready", true, published->size()};
+}
+
+SearchTimerPreviewEpgCacheRefreshResult SearchTimerPreviewEpgCacheRefreshService::failRefresh(
+    const SearchTimerPreviewEpgCacheRefreshRequest& request)
+{
+    const std::string backendId = normalizeBackendId(request.backendId);
+    cache_.markUnavailable(backendId);
+    return {backendId, "unavailable", false, 0};
 }
 
 std::string SearchTimerPreviewEpgCacheRefreshService::normalizeBackendId(

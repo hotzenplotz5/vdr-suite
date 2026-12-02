@@ -92,11 +92,28 @@ EpgCacheRefreshResult EpgCacheService::refreshBackendWindow(
     const VdrEventQuery& query,
     bool publishSearchTimerPreview)
 {
-    const std::string normalizedBackendId = normalizeBackendId(backendId);
-    const long long startedAt = currentEpochSeconds();
-    const std::chrono::steady_clock::time_point steadyStartedAt =
-        std::chrono::steady_clock::now();
+    return completeBackendWindow(backendId, query, acquireBackendWindow(query),
+        publishSearchTimerPreview);
+}
 
+EpgCacheRefreshAcquisition EpgCacheService::acquireBackendWindow(
+    const VdrEventQuery& query) const
+{
+    EpgCacheRefreshAcquisition acquired;
+    acquired.startedAt = currentEpochSeconds();
+    acquired.steadyStartedAt = std::chrono::steady_clock::now();
+    if (isBoundedRefreshQuery(query))
+        acquired.events = vdrService_.getEvents(query);
+    return acquired;
+}
+
+EpgCacheRefreshResult EpgCacheService::completeBackendWindow(
+    const std::string& backendId, const VdrEventQuery& query,
+    EpgCacheRefreshAcquisition acquired, bool publishSearchTimerPreview)
+{
+    const std::string normalizedBackendId = normalizeBackendId(backendId);
+    const auto startedAt = acquired.startedAt;
+    const auto steadyStartedAt = acquired.steadyStartedAt;
     EpgCacheRefreshResult result;
     result.accepted = isBoundedRefreshQuery(query);
     result.artworkEnrichmentAvailable = artworkEnrichmentService_ != nullptr;
@@ -113,7 +130,7 @@ EpgCacheRefreshResult EpgCacheService::refreshBackendWindow(
         return result;
     }
 
-    std::vector<VdrEvent> events = vdrService_.getEvents(query);
+    auto events = std::move(acquired.events);
 
     result.fetched = true;
     result.eventCount = events.size();
