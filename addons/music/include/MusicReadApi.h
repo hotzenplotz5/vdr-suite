@@ -8,11 +8,12 @@
 #include <utility>
 
 namespace vdrsuite::musicaddon {
-enum class ReadEndpoint { Capabilities,Playback,Catalog };
+enum class ReadEndpoint { Capabilities,Playback,Catalog,Artwork };
 struct ReadRequest {
     ReadEndpoint endpoint=ReadEndpoint::Capabilities;
     std::string backendId;
     native::Query query;
+    std::int64_t artworkTrackId=0;
 };
 inline bool validBackendId(const std::string &id)
 {
@@ -67,6 +68,7 @@ inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
     ReadRequest r;
     if(name=="capabilities") r.endpoint=ReadEndpoint::Capabilities;
     else if(name=="playback") r.endpoint=ReadEndpoint::Playback;
+    else if(name=="artwork") r.endpoint=ReadEndpoint::Artwork;
     else {
         r.endpoint=ReadEndpoint::Catalog;
         if(name=="tracks") r.query.kind=native::Tracks;
@@ -92,6 +94,14 @@ inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
         v=std::move(it->second); args.erase(it); return true;
     };
     if(!take("backendId",r.backendId)||!validBackendId(r.backendId)) return false;
+    if(r.endpoint==ReadEndpoint::Artwork) {
+        std::string id;
+        std::uint64_t n=0;
+        if(!take("trackId",id)||!decimal(id,std::numeric_limits<std::int64_t>::max(),n)||
+           !n||!args.empty()) return false;
+        r.artworkTrackId=static_cast<std::int64_t>(n);
+        out=std::move(r); return true;
+    }
     if(r.endpoint!=ReadEndpoint::Catalog) {
         if(!args.empty()) return false;
         out=std::move(r); return true;
@@ -246,7 +256,8 @@ inline std::string catalogJson(const ReadRequest &request,const native::Page &pa
 // effective add-on state, not a client-provided switch.
 inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
                                 const std::function<SnapshotRead()> &read,
-                                const std::function<agent::SuiteBridgeCommandReply(const native::Query&,native::Page&)> &catalog={})
+                                const std::function<agent::SuiteBridgeCommandReply(const native::Query&,native::Page&)> &catalog={},
+                                const std::function<agent::SuiteBridgeCommandReply(std::int64_t,native::ArtworkResult&)> &artwork={})
 {
     using namespace read_detail;
     const std::string prefix="{\"backendId\":"+quote(request.backendId)+
@@ -263,6 +274,24 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
     const auto &s=*current.snapshot;
     if(request.endpoint==ReadEndpoint::Capabilities)
         return json(200,prefix+",\"providerAvailable\":true,\"providerFeatures\":"+capabilities(s)+"}");
+    if(request.endpoint==ReadEndpoint::Artwork) {
+        if(!s.supports(LibraryEnabled|Artwork)||!artwork)
+            return error(503,"music_artwork_unavailable");
+        native::ArtworkResult image;
+        const auto reply=artwork(request.artworkTrackId,image);
+        if(!reply.transportSucceeded() || image.trackId!=request.artworkTrackId)
+            return error(503,"music_artwork_unavailable");
+        if(reply.replyCode!=900||image.status!=0) {
+            if(reply.replyCode==451 && image.status==3)
+                return error(503,"music_artwork_busy");
+            return error(503,"music_artwork_unavailable");
+        }
+        if(image.png.empty()) return error(404,"music_artwork_not_found");
+        if(!native::validArtworkHeader(image.png.data(),image.png.size()))
+            return error(503,"music_artwork_invalid_result");
+        return {200,"image/png",std::move(image.png),
+                {{"Cache-Control","no-store"},{"X-Content-Type-Options","nosniff"}}};
+    }
     if(request.endpoint==ReadEndpoint::Catalog) {
         if(!s.supports(LibraryEnabled|CatalogQuery)) return error(503,"music_library_unavailable");
         if(!catalog) return error(503,"music_catalog_unavailable");

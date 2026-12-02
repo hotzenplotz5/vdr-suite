@@ -1314,12 +1314,31 @@ int main()
             hbbtvEventConfig.socketPath=path;
             auto artworkConfig=hbbtvEventConfig;
             artworkConfig.musicArtworkTimeout=std::chrono::milliseconds(1500);
-            SuiteBridgeLocalControlTransport transport(artworkConfig);
-            music::ArtworkResult result;
-            const auto reply=transport.readMusicArtwork(17,result);
-            if(truncated) assert(!reply.transportSucceeded() && result.png.empty());
-            else assert(reply.transportSucceeded() && reply.replyCode==900 &&
-                        result.status==0 && result.trackId==17 && result.png==expected.png);
+            namespace addon=vdrsuite::musicaddon;
+            addon::MusicRuntime runtime("backend-music",artworkConfig);
+            addon::ReadRequest api;
+            const std::string uri="/api/v1/addons/music/artwork?backendId=backend-music";
+            assert(!addon::parseReadRequest(uri,api));
+            assert(!addon::parseReadRequest(uri+"&trackId=0",api));
+            assert(!addon::parseReadRequest(uri+"&trackId=9223372036854775808",api));
+            assert(!addon::parseReadRequest(uri+"&trackId=17&trackId=18",api));
+            assert(!addon::parseReadRequest(uri+"&trackId=17&path=/private",api));
+            assert(addon::parseReadRequest(uri+"&trackId=17",api));
+            addon::SnapshotRead state;
+            state.status=addon::SnapshotStatus::Ready;
+            state.snapshot=addon::Snapshot{};
+            state.snapshot->flags=addon::LibraryEnabled|addon::Artwork;
+            unsigned reads=0;
+            auto artwork=[&](std::int64_t id,music::ArtworkResult &image) {
+                ++reads; return runtime.artwork(id,image);
+            };
+            auto snapshot=[&] { return state; };
+            assert(addon::readMusicApi(api,false,snapshot,{},artwork).statusCode==404 && reads==0);
+            const auto response=addon::readMusicApi(api,true,snapshot,{},artwork);
+            assert(reads==1);
+            if(truncated) assert(response.statusCode==503 && response.contentType=="application/json");
+            else assert(response.statusCode==200 && response.contentType=="image/png" &&
+                        response.body==expected.png && response.headers.at("Cache-Control")=="no-store");
             provider.join();
         }
     }

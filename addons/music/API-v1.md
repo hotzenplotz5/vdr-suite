@@ -62,3 +62,14 @@ of an opaque album identity rather than using a title or a cover track ID
 as an album key. Artist/genre group names may repeat across sources; no
 source-specific expansion or identity is claimed yet. Native scan/library
 revision invalidation and public SSE remain separate work.
+
+## Artwork (development)
+
+GET /api/v1/addons/music/artwork?backendId=ID&trackId=ID uses the same
+existing read admission and native artwork service. Use a trackId or the
+album row's artworkTrackId, never a path or an album identity. Positive
+int64 IDs are decimal strings. Returns image/png with Cache-Control:
+no-store and nosniff; native success without artwork is 404, unavailable,
+busy, failed or incomplete transfer is 503. Disabled add-on is 404 without
+a provider request. No separate cache or renderer. Exact album identity,
+activation, remote forwarding and real-VDR acceptance remain open.

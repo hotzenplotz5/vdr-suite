@@ -6564,6 +6564,8 @@ bool DaemonRuntime::initialize()
             return readMusicApi(request,enabled,[runtime] { return runtime->snapshot(); },
                 [runtime](const native::Query& q,native::Page& page) {
                     return runtime->catalog(q,page);
+                },[runtime](std::int64_t id,native::ArtworkResult& image) {
+                    return runtime->artwork(id,image);
                 });
         });
     auto clientHttpServer = std::make_unique<RecordingArtworkHttpServer>(

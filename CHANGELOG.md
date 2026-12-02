@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music API v1 artwork (development)
+
+- Backend-scoped native cover PNG by track identity with complete binary transfer and existing read authorization. No new cache or album identity shortcut.
+
 ## 2026-12-02 — Music API v1 catalog collections (development)
 
 - Native paged artists/albums/tracks/genres/playlists, track search/favorites and playlist filtering. Preserve counts and provider flags; no source paths or guessed album identities.

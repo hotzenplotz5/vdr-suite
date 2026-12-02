@@ -636,17 +636,21 @@ int main()
         assert(actor.authenticated());
         assert(path.find("?backendId=default")!=std::string::npos);
         ++musicReads;
+        if(path.find("/music/artwork?")!=std::string::npos)
+            return ApiResponse{200,"image/png",std::string("PNG\0bytes",9),{{"Cache-Control","no-store"}}};
         return ApiResponse{200,"application/json",R"({"enabled":false})",{{"Cache-Control","no-store"}}};
     });
-    for(const std::string endpoint:{"capabilities","playback","tracks","artists","albums","genres","playlists"}) {
+    for(const std::string endpoint:{"capabilities","playback","tracks","artists","albums","genres","playlists","artwork"}) {
         HttpServerRequest music;
         music.method="GET";
         music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
+        if(endpoint=="artwork") music.path+="&trackId=17";
         const auto before=musicReads;
         assert(server.handleRequest(music).statusCode==401 && musicReads==before);
         authorize(music);
         const auto allowed=server.handleRequest(music);
         assert(allowed.statusCode==200 && musicReads==before+1);
+        if(endpoint=="artwork") assert(allowed.contentType=="image/png" && allowed.body==std::string("PNG\0bytes",9));
         assert(allowed.headers.at("Cache-Control")=="no-store");
         music.path+="&backendId=secondary";
         assert(server.handleRequest(music).statusCode==400 && musicReads==before+1);

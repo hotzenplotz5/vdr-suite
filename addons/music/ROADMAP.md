@@ -273,3 +273,12 @@ read API package CI 46808087161 passed 23/23, Suite CI 46808087074 5/6:
 fast-regression failed in check_recording_cache_failure_recovery.py line 16,
 a Recording/Polling static anchor. Main's fix was merged before this slice.
 Exact-head catalog CI pending; activation still inactive.
+
+### MUSIC.2 — public native artwork (2026-12-02)
+
+Add a backend-scoped artwork GET to the existing read admission and runtime
+facade; use native track IDs and complete bounded PNG transfers only. The
+HTTP regression covers binary body preservation and the transport regression
+exercises the API against a native socket fixture, including truncated frames
+and disabled admission. Exact album identity remains a separate unresolved
+catalog contract, not the representative cover track ID. CI pending.

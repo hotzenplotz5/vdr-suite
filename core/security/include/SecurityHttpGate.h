@@ -164,7 +164,8 @@ public:
              path == "/api/v1/addons/music/artists" ||
              path == "/api/v1/addons/music/albums" ||
              path == "/api/v1/addons/music/genres" ||
-             path == "/api/v1/addons/music/playlists");
+             path == "/api/v1/addons/music/playlists" ||
+              path == "/api/v1/addons/music/artwork");
         const bool isAddonEncodingMutation =
             isPost && path == "/api/v1/addons/media-tools/encoding";
         const bool isAddonEncodingRead =
