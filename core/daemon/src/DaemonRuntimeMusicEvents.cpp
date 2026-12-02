@@ -38,9 +38,17 @@ void DaemonRuntime::publishPendingMusicChanges()
             intent.status == vdrsuite::addons::IntentStatus::ok &&
             intent.intent.desiredEnabled && musicPayloadAvailable();
         if (!enabled) {
-            if (context->musicEventsStarted) runtime.stopEvents();
+            const bool wasStarted = context->musicEventsStarted;
+            if (wasStarted) runtime.stopEvents();
             context->musicEventsStarted = false;
             context->musicPublishedHint = runtime.hintRevision();
+            if (wasStarted) {
+                // Invalidate the client's effective state when disabled.
+                snapshotChangeFeedService_->appendChanges(
+                    *snapshotChangeFeed_, snapshotCacheService_->generation(),
+                    {VdrChangeEvent(VdrChangeType::MusicChanged)}, context->backendId);
+                liveTransportService_->publishChangeFeedEntry(snapshotChangeFeed_->entries().back());
+            }
             continue;
         }
         if (!context->musicEventsStarted) {

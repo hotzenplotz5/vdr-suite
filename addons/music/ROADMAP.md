@@ -317,3 +317,9 @@ admin desired-state CAS, without synthetic runtime evidence. Metadata-only
 package stays inactive; actual UI/runtime package remains MUSIC.3/6.
 CI, remote Agent forwarding, lyrics/queue detail and real-VDR acceptance
 remain open.
+
+Socket regression CI #46816697776 identified a legacy newline assertion
+applied to the exact binary typed catalog request. The test now compares
+all bytes when an expected payload is provided, retaining the line-count
+assertion for legacy text requests without an exact fixture. No production
+protocol change. Final exact-head CI still required.

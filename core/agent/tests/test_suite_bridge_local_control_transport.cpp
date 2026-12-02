@@ -374,12 +374,16 @@ void serveOperation(
     std::string reason;
     assert(decodeRequest(bytes, request, reason));
     assert(request.operation == expectedOperation);
-    if (!expectedPayload.empty())
+    if (!expectedPayload.empty()) {
+        // Typed Music frames are binary; a length or ID byte may be 0x0a.
+        // Exact byte equality is stronger than the legacy line-count check.
         assert(request.payload == expectedPayload);
-    assert(std::count(
-        request.payload.begin(),
-        request.payload.end(),
-        '\n') == static_cast<std::ptrdiff_t>(expectedNewlines));
+    } else {
+        assert(std::count(
+            request.payload.begin(),
+            request.payload.end(),
+            '\n') == static_cast<std::ptrdiff_t>(expectedNewlines));
+    }
 
     Response response;
     response.result =
