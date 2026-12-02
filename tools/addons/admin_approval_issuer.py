@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 
 from addon_contract import ContractError, validate_directory
-from admin_approval_evidence import APPROVAL_PATH
+from admin_approval_evidence import APPROVAL_PATH, EXPECTED_KEYS
 from manual_handler_evidence import examine as examine_binary
 
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
@@ -36,6 +36,18 @@ def approval_path(backend_id: str = "") -> str:
 
 class IssueError(ValueError):
     pass
+
+
+def approval_fields_match(record, backend_id=""):
+    """Read the fixed schema; a redundant scope cannot override the filename."""
+    if not isinstance(record, dict):
+        return False
+    keys = set(record)
+    if "backendId" in keys:
+        if not backend_id or record["backendId"] != backend_id:
+            return False
+        keys.remove("backendId")
+    return keys == EXPECTED_KEYS
 
 
 def issue(root: Path, module: str, version: str, approved_sha256: str,
@@ -255,11 +267,8 @@ def rotate(root: Path, module: str, version: str, expected_sha256: str,
             return values
 
         record = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
-        if (not isinstance(record, dict) or
-                set(record) != {
-                    "schemaVersion", "id", "package", "version",
-                    "sha256", "origin", "state",
-                } or type(record["schemaVersion"]) is not int or
+        if (not approval_fields_match(record, backend_id) or
+                type(record["schemaVersion"]) is not int or
                 record["schemaVersion"] != 1 or
                 record["id"] != "rectools" or
                 record["package"] != "vdr-suite-addon-media-tools" or
@@ -274,6 +283,7 @@ def rotate(root: Path, module: str, version: str, expected_sha256: str,
         if record["sha256"] != expected_sha256:
             raise IssueError("stale-approval-rotation")
 
+        record.pop("backendId", None)
         record["sha256"] = approved_sha256
         payload = (json.dumps(record, sort_keys=True,
                               separators=(",", ":")) + "\n").encode()
@@ -376,11 +386,8 @@ def revoke(root: Path, module: str, allow_live_root: bool = False,
             return record
 
         document = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
-        if (not isinstance(document, dict) or
-                set(document) != {
-                    "schemaVersion", "id", "package", "version",
-                    "sha256", "origin", "state",
-                } or type(document["schemaVersion"]) is not int or
+        if (not approval_fields_match(document, backend_id) or
+                type(document["schemaVersion"]) is not int or
                 document["schemaVersion"] != 1 or
                 document["id"] != "rectools" or
                 document["package"] != "vdr-suite-addon-media-tools" or
@@ -395,6 +402,7 @@ def revoke(root: Path, module: str, allow_live_root: bool = False,
         if document["state"] == "revoked":
             return root / approval
 
+        document.pop("backendId", None)
         document["state"] = "revoked"
         payload = (json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n").encode()
         temporary = ".rectools-revoke-" + uuid.uuid4().hex + ".tmp"

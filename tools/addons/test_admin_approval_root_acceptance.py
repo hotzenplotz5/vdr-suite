@@ -134,9 +134,17 @@ class RootOwnedApprovalAcceptance(unittest.TestCase):
         self.assertEqual(colon.name, "rectools.backend:third.json")
         self.assertEqual(issue(self.root, "rectools", "0.1.0", "b" * 64, "debian",
                                core_expected_only=True, backend_id="backend-b"), second)
+        record = json.loads(first.read_text())
+        first.write_text(json.dumps(dict(record, backendId="backend-b"), indent=2))
+        with self.assertRaisesRegex(IssueError, "invalid-approval-record"):
+            revoke(self.root, "rectools", backend_id="backend-a")
+        first.write_text(json.dumps(dict(record, backendId="backend-a"), indent=2))
         self.assertEqual(rotate(self.root, "rectools", "0.1.0",
                                 self.document["sha256"], "c" * 64, "manual",
                                 core_expected_only=True, backend_id="backend-a"), first)
+        record = json.loads(first.read_text())
+        self.assertNotIn("backendId", record)
+        first.write_text(json.dumps(dict(record, backendId="backend-a"), indent=2))
         self.assertEqual(revoke(self.root, "rectools", backend_id="backend-a"), first)
         self.assertEqual(json.loads(second.read_text())["state"], "approved")
         with self.assertRaisesRegex(IssueError, "invalid-backend-id"):

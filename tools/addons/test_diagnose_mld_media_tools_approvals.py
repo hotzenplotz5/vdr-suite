@@ -71,11 +71,26 @@ class MldApprovalFormatDiagnosticTest(unittest.TestCase):
         self.assertIn("APPROVAL_DIGEST_PAIR=NOT_CHECKED", text)
         self.assertEqual((local.read_bytes(), backend.read_bytes()), previous)
 
-    def test_noncanonical_reordered_json_is_identified(self):
-        target = self.dir / "rectools.json"
-        target.write_text(json.dumps(self.document, sort_keys=False) + "\n",
-                          encoding="utf-8")
-        self.assertEqual(diag.read_record(target)[0], "NOT_CANONICAL_JSON")
+    def test_pretty_reordered_json_and_matching_backend_are_accepted(self):
+        local = self.dir / "rectools.json"
+        backend = self.dir / "rectools.default.json"
+        local.write_text(json.dumps(self.document, indent=2), encoding="utf-8")
+        backend.write_text(json.dumps(dict(self.document, backendId="default"),
+                                      indent=2), encoding="utf-8")
+        previous = (local.read_bytes(), backend.read_bytes())
+        text = self.run_probe()
+        self.assertIn("LOCAL_APPROVAL_FORMAT=APPROVED_FORMAT_OK", text)
+        self.assertIn("BACKEND_APPROVAL_FORMAT=APPROVED_FORMAT_OK", text)
+        self.assertIn("LOCAL_APPROVAL_HANDLER_HASH=MATCH", text)
+        self.assertIn("APPROVAL_DIGEST_PAIR=MATCH", text)
+        self.assertEqual((local.read_bytes(), backend.read_bytes()), previous)
+
+    def test_redundant_backend_field_never_overrides_filename(self):
+        self.record("rectools.json", dict(self.document, backendId="default"))
+        self.record("rectools.default.json", dict(self.document, backendId="other"))
+        text = self.run_probe()
+        self.assertIn("LOCAL_APPROVAL_FORMAT=WRONG_FIELDS", text)
+        self.assertIn("BACKEND_APPROVAL_FORMAT=WRONG_FIELDS", text)
 
     def test_duplicate_keys_and_invalid_values(self):
         path = self.dir / "rectools.json"

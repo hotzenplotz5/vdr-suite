@@ -503,13 +503,15 @@ are changed by this source-only update.
 
 ## Native Core approval and pinned handler verification (source-only)
 
-The C++17 `AddonRootApproval` reader accepts **only** the canonical
-root-issued JSON representation under the compiled
-`/etc/vdr-suite/addon-approvals/rectools.json` path. It traverses directories
-using `openat(O_NOFOLLOW)`, requires root ownership, rejects group/world
-write permissions, bounds record size and rechecks file identity after
-reading. Duplicated fields, noncanonical JSON, unknown module identities,
-changed schema, revoked records and unsafe symlinks are not accepted.
+The C++17 `AddonRootApproval` reader accepts the seven reviewed JSON fields
+under the fixed local or backend-scoped approval filename, regardless of key
+order, indentation or final newline. A redundant `backendId` is optional only
+in a scoped record and must agree with the filename. The existing bounded
+manifest JSON parser is reused. The reader traverses directories using
+`openat(O_NOFOLLOW)`, requires root ownership, rejects group/world write
+permissions, bounds record size and rechecks file identity after reading.
+Duplicated fields, unknown fields/identities, changed schema, revoked records,
+scope mismatches and unsafe symlinks are not accepted.
 
 `AddonPinnedHandler` separately opens the exact compiled
 `/usr/libexec/vdr-suite/addons/rectools/vdr-suite-media-import` path,

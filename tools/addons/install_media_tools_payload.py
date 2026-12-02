@@ -110,9 +110,15 @@ def approval_gate(root: Path, approved: str, owner: int, *,
         ensure(not rotate and not previous_sha256, "cannot rotate absent root approval")
         return None
     ensure(0 < info.st_size <= 4096, "invalid root approval size")
+    def unique(pairs):
+        record = {}
+        for key, value in pairs:
+            if key in record:
+                raise ValueError("duplicate approval field")
+            record[key] = value
+        return record
     try:
-        original = path.read_bytes()
-        approval = json.loads(original)
+        approval = json.loads(path.read_bytes(), object_pairs_hook=unique)
     except (OSError, UnicodeError, ValueError) as exc:
         raise InstallError("invalid existing root approval") from exc
     ensure(isinstance(approval, dict) and
@@ -132,10 +138,7 @@ def approval_gate(root: Path, approved: str, owner: int, *,
                             "sha256", "state", "version"} and
            approval.get("schemaVersion") == 1 and
            approval.get("origin") == "manual",
-           "only canonical manual root approvals can be rotated")
-    ensure(original == (json.dumps(approval, sort_keys=True,
-             separators=(",", ":")) + "\n").encode("utf-8"),
-           "root approval is noncanonical")
+           "only manual root approvals with the reviewed schema can be rotated")
     old_handler = root / WORKER_REL / "vdr-suite-media-import"
     ensure(file_info(old_handler, owner) is not None and
            hash_file(old_handler) == previous_sha256,

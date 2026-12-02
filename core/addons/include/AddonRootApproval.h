@@ -21,9 +21,10 @@ struct RootApprovalResult {
     bool approved() const { return status == RootApprovalStatus::approved; }
 };
 
-// Reads ONLY <root>/etc/vdr-suite/addon-approvals/rectools.json.
-// Accepts the exact canonical format emitted by admin_approval_issuer.py,
+// Reads only the fixed local or backend-scoped approval filename.
+// Accepts the existing JSON fields independently of whitespace/key order,
 // with independently verified root ownership, safe modes and file identity.
+// An optional backendId is accepted only in the matching scoped record.
 // Backend scope is mandatory for Core authority; empty scope is for the
 // existing backend-local installation approval, never a Core fallback.
 RootApprovalResult readRootMediaToolsApproval(

@@ -32,7 +32,7 @@ def _unique_pairs(pairs):
     return result
 
 
-def read_record(path):
+def read_record(path, backend_id=None):
     """Report document format only, never issue authorization."""
     try:
         info = path.lstat()
@@ -42,7 +42,13 @@ def read_record(path):
         if len(raw) != info.st_size:
             return "CHANGED_DURING_READ", None
         value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
-        if not isinstance(value, dict) or set(value) != FIELDS:
+        if not isinstance(value, dict):
+            return "WRONG_FIELDS", None
+        if "backendId" in value:
+            if backend_id is None or value["backendId"] != backend_id:
+                return "WRONG_FIELDS", None
+            value.pop("backendId")
+        if set(value) != FIELDS:
             return "WRONG_FIELDS", None
         if (value["id"] != "rectools" or
                 value["package"] != "vdr-suite-addon-media-tools" or
@@ -54,10 +60,6 @@ def read_record(path):
                 not isinstance(value["sha256"], str) or
                 not DIGEST.fullmatch(value["sha256"])):
             return "INVALID_VALUES", None
-        canonical = (json.dumps(value, sort_keys=True, separators=(",", ":"))
-                     + "\n").encode("utf-8")
-        if raw != canonical:
-            return "NOT_CANONICAL_JSON", None
         if value["state"] == "revoked":
             return "REVOKED_FORMAT_OK", value["sha256"]
         return "APPROVED_FORMAT_OK", value["sha256"]
@@ -127,7 +129,7 @@ def main(argv=None):
         print("APPROVAL_DIGEST_PAIR=NOT_CHECKED")
     else:
         scope_status, scope_sha = read_record(
-            directory / ("rectools." + backend + ".json"))
+            directory / ("rectools." + backend + ".json"), backend)
         print("BACKEND_APPROVAL_FORMAT=" + scope_status)
         print("APPROVAL_DIGEST_PAIR=" +
               ("MATCH" if local_sha and scope_sha and local_sha == scope_sha
