@@ -3,6 +3,7 @@
 #include <array>
 #include <condition_variable>
 #include <exception>
+#include <deque>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -53,6 +54,11 @@ struct BackendPollingCoordinator::Entry
     std::optional<Completion> completed;
     std::optional<ReadbackJob> pendingReadback;
     std::optional<ReadbackResult> completedReadback;
+    struct ForegroundJob {
+        std::function<void()> read;
+        std::function<void()> wake;
+    };
+    std::deque<ForegroundJob> foreground;
     std::thread worker;
 
     // Called with mutex held; there is one thread per backend, not one
@@ -75,26 +81,42 @@ struct BackendPollingCoordinator::Entry
     void run()
     {
         bool preferReadback = true;
+        bool preferForeground = true;
         for (;;) {
             Job job;
             std::optional<ReadbackJob> readback;
+            std::optional<ForegroundJob> clientRead;
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 changed.wait(lock, [this] {
-                    return stopping || pending.has_value() || pendingReadback.has_value();
+                    return stopping || pending.has_value() || pendingReadback.has_value() || !foreground.empty();
                 });
                 if (stopping) return;
                 // Alternate when both slots are ready; neither slow native
                 // readback nor repeated snapshot hints can starve the other.
-                if (pendingReadback && (!pending || preferReadback)) {
+                if (!foreground.empty() && (preferForeground || (!pending && !pendingReadback))) {
+                    clientRead = std::move(foreground.front());
+                    foreground.pop_front();
+                    preferForeground = false;
+                } else if (pendingReadback && (!pending || preferReadback)) {
+                    preferForeground = true;
                     readback = std::move(pendingReadback);
                     pendingReadback.reset();
                     preferReadback = false;
                 } else {
+                    preferForeground = true;
                     job = std::move(*pending);
                     pending.reset();
                     preferReadback = true;
                 }
+            }
+
+            if (clientRead) {
+                try { clientRead->read(); } catch (...) {
+                    // A client task owns its result; never kill the worker.
+                }
+                signal(clientRead->wake);
+                continue;
             }
 
             if (readback) {
@@ -145,6 +167,7 @@ struct BackendPollingCoordinator::Entry
             stopping = true;
             pending.reset();
             pendingReadback.reset();
+            foreground.clear();
         }
         changed.notify_all();
         if (worker.joinable()) worker.join();
@@ -318,6 +341,31 @@ void BackendPollingCoordinator::publishCompletedReadbacks(
                       << entry->backendId << std::endl;
         }
     }
+}
+
+bool BackendPollingCoordinator::requestForegroundRead(
+    const std::string& backendId, std::function<void()> read,
+    std::function<void()> wake)
+{
+    if (!read) return false;
+    for (auto& entry : entries_) {
+        if (entry->backendId != backendId) continue;
+        try {
+            {
+                std::lock_guard<std::mutex> lock(entry->mutex);
+                // Bounded pending capacity; caller retains synchronous behavior
+                // if unavailable. No request rejection or new worker.
+                if (entry->foreground.size() >= 4) return false;
+                entry->ensureWorker();
+                entry->foreground.push_back({std::move(read), std::move(wake)});
+            }
+            entry->changed.notify_one();
+            return true;
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+    return false;
 }
 
 void BackendPollingCoordinator::stop()

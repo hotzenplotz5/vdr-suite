@@ -20,6 +20,8 @@ struct HttpServerRequest {
     // Set exclusively on the native AF_UNIX listener after SO_PEERCRED verification.
     // Never decoded from HTTP headers or the TCP peer address.
     bool localOsdPeer = false;
+    // Native listener opt-in, not an HTTP header.
+    bool deferLiveTimerRead = false;
 };
 
 #endif

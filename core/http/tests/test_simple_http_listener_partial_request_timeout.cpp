@@ -821,6 +821,73 @@ void testDeferredMediaShrinkReviewDoesNotBlockControlPlane()
     std::cout << "DEFERRED_MEDIA_SHRINK_REVIEW_CONTROL_PLANE=PASS" << std::endl;
 }
 
+void testDeferredLiveTimerReadDoesNotBlockControlPlane()
+{
+    class TimerServer : public IHttpServer {
+    public:
+        mutable std::promise<std::string> body;
+        mutable std::promise<void> admitted;
+        mutable std::promise<std::string> failedBody;
+        HttpServerResponse handleRequest(const HttpServerRequest& request) const override
+        {
+            HttpServerResponse response;
+            response.headers["Content-Type"] = "application/json";
+            if (request.path != "/timers" && request.path != "/timer-error") {
+                response.body = "healthy";
+                return response;
+            }
+            if (request.headers.count("Authorization") == 0) {
+                response.statusCode = 401;
+                return response;
+            }
+            assert(request.deferLiveTimerRead);
+            if (request.path == "/timer-error") {
+                response.deferredLiveTimerBody = failedBody.get_future().share();
+                return response;
+            }
+            response.deferredLiveTimerBody = body.get_future().share();
+            admitted.set_value();
+            return response;
+        }
+    } server;
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stop(false);
+    HttpListenerWakeup wakeup;
+    SimpleHttpListener listener("127.0.0.1", port, server,
+        [&] { return stop.load(); });
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&] { assert(listener.runUntilStopped() == 0); });
+    const int timers = connectWithRetry(port);
+    sendAll(timers, "GET /timers HTTP/1.1\r\nHost: localhost\r\n"
+                    "Authorization: Basic accepted\r\nConnection: close\r\n\r\n");
+    assert(server.admitted.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    const int health = connectWithRetry(port);
+    sendAll(health, "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(health).find("\r\n\r\nhealthy") != std::string::npos);
+    close(health);
+    const int denied = connectWithRetry(port);
+    sendAll(denied, "GET /timers HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(denied).find("HTTP/1.1 401 Unauthorized") == 0);
+    close(denied);
+    server.body.set_value("{\"timers\":[]}");
+    wakeup.notify();
+    const auto response = receiveAll(timers);
+    close(timers);
+    const int failed = connectWithRetry(port);
+    sendAll(failed, "GET /timer-error HTTP/1.1\r\nHost: localhost\r\n"
+                    "Authorization: Basic accepted\r\nConnection: close\r\n\r\n");
+    server.failedBody.set_exception(std::make_exception_ptr(std::runtime_error("provider unavailable")));
+    wakeup.notify();
+    assert(receiveAll(failed).find("HTTP/1.1 503 Service Unavailable") == 0);
+    close(failed);
+    stop.store(true);
+    wakeup.notify();
+    worker.join();
+    assert(response.find("HTTP/1.1 200 OK") == 0);
+    assert(response.find("\r\n\r\n{\"timers\":[]}") != std::string::npos);
+    std::cout << "DEFERRED_LIVE_TIMER_CONTROL_PLANE=PASS" << std::endl;
+}
+
 class DeferredArtworkServer : public IHttpServer {
 public:
     mutable std::atomic<int> activeConversions{0};
@@ -971,6 +1038,7 @@ int main()
     testWorkerWakeDuringOrdinaryResponseBackpressure();
     testStreamingBackpressureSurvivesSocketSendTimeout();
     testDeferredMediaShrinkReviewDoesNotBlockControlPlane();
+    testDeferredLiveTimerReadDoesNotBlockControlPlane();
     testDeferredArtworkDoesNotStarveOrdinaryRequests();
     return 0;
 }

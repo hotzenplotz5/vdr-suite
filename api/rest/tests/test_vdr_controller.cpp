@@ -12,6 +12,7 @@
 #include "VdrSnapshotReadService.h"
 
 #include <cassert>
+#include <chrono>
 #include <iostream>
 #include <string>
 
@@ -821,8 +822,45 @@ static void test_summary_routes_read_only_one_snapshot()
     std::cout << "VDR_SNAPSHOT_SUMMARY_SINGLE_READ=PASS\n";
 }
 
+static void test_live_timer_deferred_body_matches_synchronous_read()
+{
+    MockVdrAdapter adapter;
+    VdrService service(adapter);
+    SnapshotCache cache;
+    SnapshotCacheService cacheService(cache);
+    SnapshotAccessService access(cacheService);
+    VdrOverviewService overview(access);
+    VdrOverviewJsonSerializer overviewJson;
+    VdrSnapshotReadService snapshotRead(access);
+    VdrSnapshotReadJsonSerializer snapshotJson;
+    VdrController controller(overview, overviewJson, snapshotRead, snapshotJson, &service);
+    std::function<void()> work;
+    controller.setLiveReadScheduler([&](std::function<void()> read) {
+        work = std::move(read);
+        return true;
+    });
+    for (bool conflicts : {false, true}) {
+        std::shared_future<std::string> result;
+        assert(controller.tryDeferLiveRead(conflicts, result));
+        assert(result.wait_for(std::chrono::seconds(0)) == std::future_status::timeout);
+        work();
+        assert(result.get() == (conflicts ? controller.getLiveTimerConflicts().body
+                                         : controller.getLiveTimers().body));
+    }
+    controller.setLiveReadScheduler([](std::function<void()>) { return false; });
+    std::shared_future<std::string> result;
+    assert(!controller.tryDeferLiveRead(false, result));
+    assert(!result.valid());
+    VdrController noLive(overview, overviewJson, snapshotRead, snapshotJson);
+    noLive.setLiveReadScheduler([](std::function<void()>) { assert(false); return false; });
+    assert(!noLive.tryDeferLiveRead(false, result));
+    assert(!noLive.tryDeferLiveRead(true, result));
+    std::cout << "VDR_LIVE_TIMER_DEFERRED_BODY_EQUIVALENCE=PASS" << std::endl;
+}
+
 int main()
 {
+    test_live_timer_deferred_body_matches_synchronous_read();
     test_summary_routes_read_only_one_snapshot();
     test_vdr_controller_returns_live_overview();
     test_vdr_controller_returns_snapshot_backed_overview();

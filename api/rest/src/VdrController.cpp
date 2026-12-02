@@ -8,6 +8,9 @@
 #include "VdrSnapshotReadService.h"
 #include "VdrService.h"
 
+#include <memory>
+#include <utility>
+
 VdrController::VdrController(
     VdrOverviewService& overviewService,
     VdrOverviewJsonSerializer& jsonSerializer,
@@ -217,6 +220,25 @@ ApiResponse VdrController::getTimers()
             snapshotReadService_.getTimers());
 
     return response;
+}
+
+void VdrController::setLiveReadScheduler(LiveReadScheduler scheduler)
+{
+    liveReadScheduler_ = std::move(scheduler);
+}
+
+bool VdrController::tryDeferLiveRead(bool conflicts, std::shared_future<std::string>& body)
+{
+    // Do not move the snapshot fallback onto a provider thread.
+    if (!liveService_ || !liveReadScheduler_) return false;
+    auto task = std::make_shared<std::packaged_task<std::string()>>(
+        [this, conflicts] {
+            return conflicts ? getLiveTimerConflicts().body : getLiveTimers().body;
+        });
+    auto result = task->get_future().share();
+    if (!liveReadScheduler_([task] { (*task)(); })) return false;
+    body = std::move(result);
+    return true;
 }
 
 ApiResponse VdrController::getLiveTimers()

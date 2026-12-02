@@ -1206,6 +1206,13 @@ bool DaemonRuntime::initialize()
             ? nullptr
             : backendRuntimeContexts_.front()->service.get());
 
+    vdrController_->setLiveReadScheduler([this](std::function<void()> read) {
+        if (!providerPollingAsync_ || backendRuntimeContexts_.empty()) return false;
+        return backendPollingCoordinator_->requestForegroundRead(
+            backendRuntimeContexts_.front()->backendId, std::move(read),
+            [this] { recordingCompletionWakeup_.notify(); });
+    });
+
     if (!backendRuntimeContexts_.empty()) {
         vdrRecordingQueryService_ = std::make_unique<VdrRecordingQueryService>(
             *backendRuntimeContexts_.front()->service,
