@@ -1,6 +1,8 @@
 #include "SearchTimerPreviewEpgCache.h"
 
 #include <cassert>
+#include <iostream>
+#include <utility>
 #include <vector>
 
 static VdrEvent make_event(
@@ -192,8 +194,41 @@ static void test_atomic_read_pairs_status_with_the_same_immutable_generation()
     assert(afterChange.events->at(0).title == "Tagesschau");
 }
 
+static void test_owned_publication_transfers_exact_vector_generation()
+{
+    SearchTimerPreviewEpgCache cache;
+    std::vector<VdrEvent> input = {make_event("1", "Amerika"),
+                                   make_event("2", "Tatort")};
+    input.front().description = std::string(4096, 'a');
+    const auto* originalStorage = input.data();
+    const auto* originalDescription = input.front().description.data();
+    auto published = cache.updateReadyOwned("home", std::move(input));
+    assert(published && published->size() == 2);
+    assert(published->data() == originalStorage);
+    assert(published->front().description.data() == originalDescription);
+    assert(cache.sharedEventsForBackend("home") == published);
+
+    cache.markStale("home");
+    assert(!cache.sharedEventsForBackend("home"));
+    auto replacement = cache.updateReadyOwned("home", {make_event("3", "Neu")});
+    assert(replacement != published);
+    assert(published->front().id == "1");
+    assert(published->front().description.size() == 4096);
+    cache.clearBackend("home");
+    assert(replacement->front().id == "3");
+
+    // Existing borrowed-vector API must still keep an independent copy.
+    std::vector<VdrEvent> borrowed = {make_event("4", "Original")};
+    cache.updateReady("remote", borrowed);
+    borrowed.front().title = "Changed";
+    assert(cache.sharedEventsForBackend("remote")->front().title == "Original");
+    assert(!cache.sharedEventsForBackend("home"));
+    std::cout << "SEARCHTIMER_PREVIEW_OWNED_GENERATION=PASS\n";
+}
+
 int main()
 {
+    test_owned_publication_transfers_exact_vector_generation();
     test_atomic_read_pairs_status_with_the_same_immutable_generation();
     test_immutable_runtime_snapshot_survives_invalidation_and_update();
 

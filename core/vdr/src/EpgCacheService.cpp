@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace
 {
@@ -116,7 +117,7 @@ EpgCacheRefreshResult EpgCacheService::refreshBackendWindow(
         return result;
     }
 
-    const std::vector<VdrEvent> events = vdrService_.getEvents(query);
+    std::vector<VdrEvent> events = vdrService_.getEvents(query);
 
     result.fetched = true;
     result.eventCount = events.size();
@@ -157,17 +158,21 @@ EpgCacheRefreshResult EpgCacheService::refreshBackendWindow(
     // The EPG warmup already fetched this bounded native event window.
     // Reuse its successful authoritative payload for SearchTimer matching.
     // Selective reads must never replace the full preview catalogue.
+    std::shared_ptr<const std::vector<VdrEvent>> publishedEvents;
     if (publishSearchTimerPreview && searchTimerPreviewEpgCache_ &&
         result.stored && query.channelId.empty() &&
         isAuthoritativeRefreshQuery(query))
     {
-        searchTimerPreviewEpgCache_->updateReady(normalizedBackendId, events);
+        publishedEvents = searchTimerPreviewEpgCache_->updateReadyOwned(
+            normalizedBackendId, std::move(events));
     }
 
     if (result.stored && artworkEnrichmentService_ != nullptr)
     {
+        // Use the exact generation just published, not a second cache read.
         const EpgArtworkEnrichmentResult artworkResult =
-            artworkEnrichmentService_->enrich(normalizedBackendId, events);
+            artworkEnrichmentService_->enrich(normalizedBackendId,
+                publishedEvents ? *publishedEvents : events);
         result.artworkQueueAvailable = artworkResult.queueAvailable;
         result.artworkQueued = artworkResult.queued;
         result.artworkDeduplicated = artworkResult.deduplicated;
