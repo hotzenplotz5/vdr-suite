@@ -125,6 +125,9 @@ test-test-http-server: prepare-test-db
 		$(BROWSER_SESSION_HTTP_SRC) \
 		$(FIRST_ADMIN_HTTP_SRC) \
 		$(VDR_SRC) \
+		core/vdr/src/EpgEventRepository.cpp \
+		core/vdr/src/EpgCacheService.cpp \
+		api/rest/src/EpgCacheController.cpp \
 		core/vdr/src/VdrRecordingCacheRepository.cpp \
 		$(RUNTIME_SRC) \
 		$(REST_ROUTER_SRC) \
