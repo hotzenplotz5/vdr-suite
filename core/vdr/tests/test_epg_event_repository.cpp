@@ -5,7 +5,9 @@
 
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -964,8 +966,53 @@ static void test_separate_writer_preserves_core_read_transaction()
     std::cout << "EPG_SEPARATE_WRITER_CORE_TRANSACTION=PASS\n";
 }
 
-int main()
+static void test_epg_write_perf_trace(bool enabled)
 {
+    if (enabled)
+        assert(setenv("VDR_SUITE_CORE_PERF_TRACE", "1", 1) == 0);
+    else
+        assert(unsetenv("VDR_SUITE_CORE_PERF_TRACE") == 0);
+
+    std::ostringstream trace;
+    auto* previous = std::cerr.rdbuf(trace.rdbuf());
+    Database db;
+    assert(db.open(":memory:"));
+    EpgEventRepository repo(db);
+    assert(repo.ensureSchema());
+    assert(repo.upsertEventsForBackend("trace-test-backend", {
+        make_event("trace-test-old", "trace-test-channel", "trace-test-title",
+                   "1000", "2000")}));
+    const auto stored = repo.replaceAuthoritativeWindowForBackend(
+        "trace-test-backend", "900", "2100", {"trace-test-channel"}, {
+            make_event("trace-test-new", "trace-test-channel", "trace-test-title",
+                       "1000", "2000")});
+    std::cerr.rdbuf(previous);
+
+    assert(stored.stored && stored.removedEvents.size() == 1);
+    assert(repo.containsEventForBackend(
+        "trace-test-backend", "trace-test-channel", "trace-test-new"));
+    const std::string output = trace.str();
+    for (const char* phase : {
+             "upsert.lease_wait", "upsert.transaction",
+             "authoritative_window.lease_wait", "authoritative_window.transaction"}) {
+        const bool present = output.find(
+            std::string("CORE_PERF phase=sqlite.epg.") + phase +
+            " duration_us=") != std::string::npos;
+        assert(present == enabled);
+    }
+    assert(output.find("trace-test-") == std::string::npos);
+    std::cout << (enabled ? "EPG_PERF_TRACE_ON=PASS\n" : "EPG_PERF_TRACE_OFF=PASS\n");
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2) {
+        const std::string mode(argv[1]);
+        if (mode == "--perf-trace" || mode == "--perf-no-trace") {
+            test_epg_write_perf_trace(mode == "--perf-trace");
+            return 0;
+        }
+    }
     test_separate_writer_preserves_core_read_transaction();
     test_epg_window_keyset_multi_day_and_stale_cursor();
     test_exact_native_epg_event_read_respects_source_provenance();

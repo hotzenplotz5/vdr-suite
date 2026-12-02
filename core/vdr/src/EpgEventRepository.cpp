@@ -5,6 +5,7 @@
 #include <sqlite3.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <set>
@@ -24,6 +25,27 @@ void reportSlowEpgWrite(
         transactionStarted - waitStarted).count();
     const auto transactionMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         finished - transactionStarted).count();
+    // Attribute successful writes to their existing EPG owner without
+    // changing transaction or normal slow-diagnostic behavior.
+    static const bool trace = [] {
+        const char* value = std::getenv("VDR_SUITE_CORE_PERF_TRACE");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    if (trace) {
+        try {
+            const std::string prefix = std::string("CORE_PERF phase=sqlite.epg.") + phase;
+            const auto waitUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                transactionStarted - waitStarted).count();
+            const auto transactionUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                finished - transactionStarted).count();
+            std::cerr << (prefix + ".lease_wait duration_us=" +
+                         std::to_string(waitUs) + "\n");
+            std::cerr << (prefix + ".transaction duration_us=" +
+                         std::to_string(transactionUs) + "\n");
+        } catch (...) {
+            // Optional instrumentation must not change the stored outcome.
+        }
+    }
     if (waitMs < 1000 && transactionMs < 1000) return;
     std::cerr << "CACHE_DB_PHASE_SLOW component=epg phase=" << phase
               << " wait_ms=" << waitMs
