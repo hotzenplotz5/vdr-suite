@@ -94,6 +94,7 @@ CI_FAST_TESTS := \
 	test-epg-cache-controller \
 	test-api-router-epg-cache-routes \
 	test-vdr-snapshot-builder-startup-snapshot \
+	test-polling-service \
 	test-search-timer-preview-epg-cache-refresh-service \
 	test-search-timer-preview-epg-cache-refresh-controller \
 	test-search-timer-preview-epg-cache-stale-guard \

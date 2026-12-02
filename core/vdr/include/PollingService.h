@@ -54,6 +54,23 @@ public:
     const SnapshotUpdatePlan& lastUpdatePlan() const;
 
 private:
+    // Only acquired provider values, never a cache or change-feed reference.
+    // Collection and publication are distinct; poll() still owns both
+    // synchronously until the runtime completion path is wired.
+    struct PollObservation {
+        VdrChangeState changeState;
+        bool available = false;
+        bool startup = false;
+        std::vector<VdrChangeEvent> changes;
+        SnapshotUpdatePlan plan;
+        VdrSnapshot snapshot;
+        std::vector<VdrEvent> selectiveEvents;
+    };
+
+    PollObservation collectPoll(
+        bool hasBaseline, const VdrChangeState& baseline) const;
+    void publishPoll(PollObservation observation);
+
     VdrSnapshotBuilder& snapshotBuilder_;
     VdrService& vdrService_;
     SnapshotCacheService& snapshotCacheService_;
