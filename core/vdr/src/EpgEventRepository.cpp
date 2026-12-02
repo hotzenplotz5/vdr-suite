@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -264,9 +265,10 @@ bool upsertEvents(
         sqlite3_reset(statement);
         sqlite3_clear_bindings(statement);
 
+        const std::string cacheId = stableEventId(event);
         bindText(statement, 1, backendId);
         bindText(statement, 2, event.channelId);
-        bindText(statement, 3, stableEventId(event));
+        bindText(statement, 3, cacheId);
         bindText(statement, 4, event.title);
         bindText(statement, 5, event.subtitle);
         bindText(statement, 6, event.description);
@@ -289,7 +291,7 @@ bool upsertEvents(
         sqlite3_clear_bindings(evidence);
         bindText(evidence, 1, backendId);
         bindText(evidence, 2, event.channelId);
-        bindText(evidence, 3, stableEventId(event));
+        bindText(evidence, 3, cacheId);
         sqlite3_bind_int(evidence, 4, event.id.empty() ? 0 : 1);
         if (sqlite3_step(evidence) != SQLITE_DONE)
         {
@@ -516,7 +518,10 @@ EpgEventRepository::replaceAuthoritativeWindowForBackend(
         return result;
     }
 
-    std::set<std::string> incoming;
+    // Membership only: retirement order still comes from the ordered SQL
+    // result. Avoid a tree node and logarithmic lookup for every event.
+    std::unordered_set<std::string> incoming;
+    incoming.reserve(events.size());
     for (const VdrEvent& event : events)
     {
         if (authoritativeChannels.find(event.channelId) !=

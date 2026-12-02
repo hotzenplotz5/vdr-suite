@@ -5,7 +5,6 @@
 
 #include <chrono>
 #include <map>
-#include <set>
 #include <sstream>
 #include <utility>
 
@@ -43,7 +42,9 @@ std::vector<std::string> authoritativeChannelsFor(
     const VdrEventQuery& query,
     const std::vector<VdrEvent>& events)
 {
-    std::map<std::string, int> counts;
+    // The ordered count map also represents explicitly requested channels
+    // with no returned events. No second tree of channel IDs is needed.
+    std::map<std::string, std::size_t> counts;
     for (const VdrEvent& event : events)
     {
         if (!event.channelId.empty())
@@ -52,24 +53,19 @@ std::vector<std::string> authoritativeChannelsFor(
         }
     }
 
-    std::set<std::string> candidates;
-    for (const auto& entry : counts)
-    {
-        candidates.insert(entry.first);
-    }
     for (const std::string& channelId : splitChannelIds(query.channelId))
     {
-        candidates.insert(channelId);
+        counts.try_emplace(channelId, 0);
     }
 
     std::vector<std::string> authoritative;
-    for (const std::string& channelId : candidates)
+    authoritative.reserve(counts.size());
+    for (const auto& entry : counts)
     {
-        const int count = counts[channelId];
         if (query.channelEventLimit <= 0 ||
-            count < query.channelEventLimit)
+            entry.second < static_cast<std::size_t>(query.channelEventLimit))
         {
-            authoritative.push_back(channelId);
+            authoritative.push_back(entry.first);
         }
     }
     return authoritative;
