@@ -1,6 +1,8 @@
 #pragma once
 
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 
 class Database;
@@ -26,6 +28,12 @@ public:
     std::optional<std::string> resolveOrCreate(
         const std::string& backendId,
         const std::string& backendNativeId);
+    // Resolve one already authorized inventory page. Existing mappings remain
+    // read-only; only missing identities are inserted, in a single statement.
+    // An empty result for a nonempty page means resolution failed.
+    std::map<std::string, std::string> resolveOrCreatePage(
+        const std::string& backendId,
+        const std::set<std::string>& nativeIds);
     bool removeAfterVerifiedDeletion(
         const std::string& backendId,
         const std::string& backendNativeId);

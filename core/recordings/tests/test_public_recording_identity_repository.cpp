@@ -42,6 +42,36 @@ int main()
     assert(repository.findNativeForPublicId("backend-a", *otherRecording) ==
         std::optional<std::string>("/vdr/b"));
 
+    // Count real SQL statements: warm pages must be a single read, and a
+    // mixed page must use exactly one insert, regardless of missing count.
+    struct PageStatements { int reads = 0; int inserts = 0; } statements;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+        [](unsigned, void* context, void* statement, void*) -> int {
+            auto& count = *static_cast<PageStatements*>(context);
+            const std::string sql = sqlite3_sql(static_cast<sqlite3_stmt*>(statement));
+            if (sql.find("SELECT native_id, public_id FROM public_recording_identity") == 0)
+                ++count.reads;
+            if (sql.find("INSERT OR IGNORE INTO public_recording_identity") == 0)
+                ++count.inserts;
+            return 0;
+        }, &statements) == SQLITE_OK);
+    const auto mixed = repository.resolveOrCreatePage(
+        "backend-a", {"/vdr/a", "/vdr/b", "/vdr/c", "/vdr/d"});
+    assert(mixed.size() == 4 && mixed.at("/vdr/a") == *a &&
+        mixed.at("/vdr/b") == *otherRecording);
+    assert(statements.reads == 2 && statements.inserts == 1);
+    assert(mixed.at("/vdr/c") != mixed.at("/vdr/d"));
+    statements = {};
+    assert(repository.resolveOrCreatePage(
+        "backend-a", {"/vdr/a", "/vdr/b", "/vdr/c", "/vdr/d"}) == mixed);
+    assert(statements.reads == 1 && statements.inserts == 0);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+    assert(repository.resolveOrCreatePage("backend-b", {"/vdr/a"}).at("/vdr/a")
+        == *otherBackend);
+    assert(repository.resolveOrCreatePage("backend-a", {"", "/vdr/invalid"}).empty());
+    assert(!repository.find("backend-a", "/vdr/invalid"));
+    assert(repository.resolveOrCreatePage("backend-a", {}).empty());
+
     // Existing Continue Watching state must follow a verified public-ID
     // rebind for *every* actor, without resetting the progress CAS revision.
     assert(database.execute(

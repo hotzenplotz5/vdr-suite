@@ -4033,25 +4033,27 @@ bool DaemonRuntime::initialize()
                 for (auto& recording : vdrRecordingCacheRepository_->findForBackendNativeIds(
                          request.backendId, nativeIds))
                     inventory.try_emplace(recording.backendNativeId, std::move(recording));
-                for (const auto& item : page.recordings)
+                for (const auto& nativeId : nativeIds)
                 {
-                    const auto match = inventory.find(item.backendNativeId);
+                    const auto match = inventory.find(nativeId);
                     if (match == inventory.end())
                         return PublicGenreCollectionResult{};
                     const auto& found = match->second;
                     if (found.backendId != request.backendId ||
-                        found.backendNativeId != item.backendNativeId ||
+                        found.backendNativeId != nativeId ||
                         found.title.empty() ||
                         (found.durationSeconds < 0 && found.recordingDurationKnown))
                         return PublicGenreCollectionResult{};
-                    const auto publicId =
-                        publicRecordingIdentities_->resolveOrCreate(
-                            request.backendId, found.backendNativeId);
-                    if (!publicId.has_value())
-                        return PublicGenreCollectionResult{};
-
+                }
+                const auto publicIds = publicRecordingIdentities_->resolveOrCreatePage(
+                    request.backendId, nativeIds);
+                if (publicIds.size() != nativeIds.size())
+                    return PublicGenreCollectionResult{};
+                for (const auto& item : page.recordings)
+                {
+                    const auto& found = inventory.at(item.backendNativeId);
                     PublicGenreRecordingItem view;
-                    view.recordingId = *publicId;
+                    view.recordingId = publicIds.at(item.backendNativeId);
                     view.backendId = request.backendId;
                     const auto display = PublicRecordingDisplayName::project(found);
                     view.title = display.title;
