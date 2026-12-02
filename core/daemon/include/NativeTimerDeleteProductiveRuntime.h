@@ -46,5 +46,7 @@ NativeTimerDeleteProductiveRuntimeSummary advanceNativeTimerDeleteRuntimeOnce(
     vdrsuite::timers::NativeTimerAbsenceReadbackVerificationService& verification,
     vdrsuite::timers::NativeTimerDeleteOperationCompletionService& completion,
     const NativeDeleteReadbackAcquirer& readback,
-    std::int64_t now);
+    std::int64_t now,
+    const std::string& readbackOperationId = {},
+    const std::string& readbackOperationRevision = {});
 }

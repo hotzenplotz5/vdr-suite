@@ -51,5 +51,7 @@ NativeTimerModifyProductiveSummary advanceNativeTimerModifyRuntimeOnce(
     vdrsuite::timers::NativeTimerModifyReadbackVerificationService& verifier,
     vdrsuite::timers::NativeTimerModifyOperationCompletionService& completion,
     const NativeModifyReadbackAcquirer& readback,
-    std::int64_t now);
+    std::int64_t now,
+    const std::string& readbackOperationId = {},
+    const std::string& readbackOperationRevision = {});
 }

@@ -162,9 +162,15 @@ for scan_root in [
                     "listManagedForFreshness(",
                     "agent->backendGeneration < binding.backendGeneration",
                     "request.backendGeneration = agent->backendGeneration",
-                    "stillAgent->backendGeneration ==\n"
-                    "                                    request.backendGeneration",
-                    "observed.observation, true",
+                    "stillAgent->backendGeneration != request.backendGeneration",
+                    "reader.readPassive(request, inventory)",
+                    "service.applyPresentObservation(",
+                    "observed.observation, true,",
+                    "item.bindingId, item.bindingRevision",
+                    "readbackCandidates.push_back({",
+                    "ReadbackLane::passiveFreshness",
+                    "backendPollingCoordinator_->requestReadbacks(",
+                    "backendPollingCoordinator_->publishCompletedReadbacks(",
                 ]):
                     continue
             raise SystemExit(

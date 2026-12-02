@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <iostream>
 #include <vector>
 
@@ -260,8 +261,131 @@ static void test_provider_workers_publish_only_on_owner_and_isolate_backends()
     std::cout << "POLL_PROVIDER_WORKER_BACKEND_ISOLATION=PASS" << std::endl;
 }
 
+static void test_readback_slot_is_bounded_generation_fenced_and_owner_only()
+{
+    ProviderGate held;
+    CountingVdrAdapter slow, fast;
+    VdrService slowService(slow), fastService(fast);
+    VdrSnapshotBuilder slowBuilder(slowService), fastBuilder(fastService);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService slowPolling(slowBuilder, slowService, snapshots, "slow");
+    PollingService fastPolling(fastBuilder, fastService, snapshots, "fast");
+
+    std::mutex wakeMutex;
+    std::condition_variable wakeChanged;
+    int wakes = 0;
+    const auto wake = [&] {
+        std::lock_guard<std::mutex> lock(wakeMutex);
+        ++wakes;
+        wakeChanged.notify_all();
+    };
+    const auto waitWakes = [&](int expected) {
+        std::unique_lock<std::mutex> lock(wakeMutex);
+        assert(wakeChanged.wait_for(lock, std::chrono::seconds(5),
+            [&] { return wakes >= expected; }));
+    };
+    std::string stamp = "1";
+    const auto generation = [&](const std::string& id) {
+        return id == "slow" ? stamp : std::string("1");
+    };
+    const auto owner = std::this_thread::get_id();
+    int publications = 0;
+    const auto publish = [&] {
+        assert(std::this_thread::get_id() == owner);
+        ++publications;
+    };
+
+    BackendPollingCoordinator coordinator;
+    coordinator.addPollingService("slow", slowPolling);
+    coordinator.addPollingService("fast", fastPolling);
+    assert(coordinator.requestReadback("slow", stamp, [&] {
+        assert(std::this_thread::get_id() != owner);
+        held.hold();
+        return BackendPollingCoordinator::ReadbackPublication(publish);
+    }, wake));
+    held.waitEntered();
+    assert(!coordinator.requestReadback("slow", stamp, [&] {
+        return BackendPollingCoordinator::ReadbackPublication(publish);
+    }, wake));
+    coordinator.requestAll(generation, wake);
+    waitWakes(1);
+    const auto first = coordinator.publishCompleted(generation);
+    assert(first.size() == 1 && first[0] == "fast");
+    coordinator.publishCompletedReadbacks(generation);
+    assert(publications == 0);
+
+    stamp = "2";
+    held.release();
+    waitWakes(3);
+    coordinator.publishCompleted(generation);
+    coordinator.publishCompletedReadbacks(generation);
+    assert(publications == 0);
+    assert(coordinator.requestReadback("slow", stamp, [&] {
+        assert(std::this_thread::get_id() != owner);
+        return BackendPollingCoordinator::ReadbackPublication(publish);
+    }, wake));
+    waitWakes(4);
+    assert(publications == 0);
+    coordinator.publishCompletedReadbacks(generation);
+    coordinator.publishCompletedReadbacks(generation);
+    assert(publications == 1);
+    coordinator.stop();
+    std::cout << "POLL_READBACK_SLOT_OWNER_GENERATION_ISOLATION=PASS" << std::endl;
+}
+
+static void test_readback_candidates_rotate_lanes_and_operation_keys()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots, "backend");
+    BackendPollingCoordinator coordinator;
+    coordinator.addPollingService("backend", polling);
+
+    using Lane = BackendPollingCoordinator::ReadbackLane;
+    using Candidate = BackendPollingCoordinator::ReadbackCandidate;
+    std::mutex mutex;
+    std::condition_variable changed;
+    int wakes = 0;
+    std::vector<std::string> publications;
+    const auto wake = [&] {
+        std::lock_guard<std::mutex> lock(mutex);
+        ++wakes;
+        changed.notify_all();
+    };
+    const auto generation = [](const std::string&) { return std::string("g1"); };
+    const auto candidate = [&](Lane lane, std::string key) {
+        return Candidate{"backend", lane, key, "g1", [&, key] {
+            return BackendPollingCoordinator::ReadbackPublication(
+                [&, key] { publications.push_back(key); });
+        }};
+    };
+    for (int i = 0; i < 6; ++i) {
+        coordinator.requestReadbacks({
+            candidate(Lane::passiveFreshness, "passive"),
+            candidate(Lane::mutationVerification, "op-b"),
+            candidate(Lane::explicitSnapshot, "snapshot"),
+            candidate(Lane::mutationVerification, "op-a")}, wake);
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            assert(changed.wait_for(lock, std::chrono::seconds(5),
+                [&] { return wakes >= i + 1; }));
+        }
+        coordinator.publishCompletedReadbacks(generation);
+    }
+    assert((publications == std::vector<std::string>{
+        "snapshot", "op-a", "passive", "snapshot", "op-b", "passive"}));
+    coordinator.stop();
+    std::cout << "POLL_READBACK_LANE_AND_OPERATION_FAIRNESS=PASS" << std::endl;
+}
+
 int main()
 {
+    test_readback_candidates_rotate_lanes_and_operation_keys();
+    test_readback_slot_is_bounded_generation_fenced_and_owner_only();
     test_provider_workers_publish_only_on_owner_and_isolate_backends();
     test_coordinator_tracks_backend_count();
     test_coordinator_polls_all_backends();

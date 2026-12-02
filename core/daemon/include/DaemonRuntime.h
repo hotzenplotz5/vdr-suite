@@ -187,6 +187,7 @@
 #include <thread>
 #include <memory>
 #include <string>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -209,6 +210,7 @@ private:
     void pollVdrAndUpdateChangeFeed();
     std::string providerPollGeneration(const std::string& backendId) const;
     void publishCompletedVdrPolls();
+    void stopProviderPolling();
     std::vector<VdrChangeEvent> collectVdrPollingChanges(BackendRuntimeContext& context);
     void collectSuiteBridgeRecordingChanges(
         BackendRuntimeContext& backendRuntimeContext,
@@ -305,7 +307,10 @@ private:
     std::unique_ptr<vdrsuite::timers::NativeTimerBindingRepository>
         nativeTimerBindingRepository_;
     std::string nativeTimerRefreshCursor_;
-    std::set<std::string> nativeTimerSnapshotRefreshPendingBackends_;
+    // Owner-only tickets: a newer verified operation cannot be acknowledged
+    // by an older outstanding native snapshot read.
+    std::uint64_t nativeTimerSnapshotRefreshSequence_ = 0;
+    std::map<std::string, std::uint64_t> nativeTimerSnapshotRefreshPendingBackends_;
     std::unique_ptr<vdrsuite::timers::TimerAssignmentFulfillmentService>
         timerAssignmentFulfillmentService_;
     std::unique_ptr<vdrsuite::timers::NativeTimerCreateOperationPreparationService>
