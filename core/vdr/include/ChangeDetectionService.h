@@ -10,7 +10,8 @@ class ChangeDetectionService {
 public:
     std::vector<VdrChangeEvent> detectChanges(
         const VdrChangeState& previous,
-        const VdrChangeState& current) const;
+        const VdrChangeState& current,
+        bool refreshAfterGenerationChange = false) const;
 };
 
 #endif
