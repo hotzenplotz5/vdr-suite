@@ -151,50 +151,27 @@ int DaemonRuntime::run()
             publishCompletedRecordingRefreshes();
             publishCompletedEpgMetadata();
             publishRecordingPresentationChanges();
-            // Demand materialization completes on the existing EPG worker.
-            // Publish only a backend-scoped metadata invalidation here,
-            // where all other SnapshotChangeFeed sequences are allocated.
-            if (snapshotChangeFeed_ && snapshotChangeFeedService_ &&
-                liveTransportService_ && snapshotCacheService_) {
-                for (const auto& backendId :
-                     EpgMetadataMaterializationQueue::instance().takeCompletedBackends()) {
+            // The serial owner allocates all SnapshotChangeFeed sequences.
+            const bool feedReady = snapshotChangeFeed_ && snapshotChangeFeedService_ &&
+                liveTransportService_ && snapshotCacheService_;
+            const auto publishChanges = [this, feedReady](const auto& backends, VdrChangeType type) {
+                if (!feedReady) return;
+                for (const auto& backendId : backends) {
                     snapshotChangeFeedService_->appendChanges(
                         *snapshotChangeFeed_, snapshotCacheService_->generation(),
-                        {VdrChangeEvent(VdrChangeType::EpgMetadataChanged)}, backendId);
-                    liveTransportService_->publishChangeFeedEntry(
-                        snapshotChangeFeed_->entries().back());
+                        {VdrChangeEvent(type)}, backendId);
+                    liveTransportService_->publishChangeFeedEntry(snapshotChangeFeed_->entries().back());
                 }
-            }
-            // Continue Watching lives in actor-scoped SQLite state, not the
-            // VDR snapshot. Emit only backend-scoped invalidation after a
-            // confirmed Browser/Device commit; authorized clients read back
-            // their own progress through the existing API.
-            const auto progressBackends =
-                ContinueWatchingApiRuntime::instance().takePendingProgressBackends();
-            if (snapshotChangeFeed_ && snapshotChangeFeedService_ &&
-                liveTransportService_ && snapshotCacheService_) {
-                for (const auto& backendId : progressBackends) {
-                    snapshotChangeFeedService_->appendChanges(
-                        *snapshotChangeFeed_,
-                        snapshotCacheService_->generation(),
-                        {VdrChangeEvent(VdrChangeType::ContinueWatchingChanged)},
-                        backendId);
-                    liveTransportService_->publishChangeFeedEntry(
-                        snapshotChangeFeed_->entries().back());
-                }
-            }
+            };
+            if (feedReady)
+                publishChanges(EpgMetadataMaterializationQueue::instance().takeCompletedBackends(),
+                    VdrChangeType::EpgMetadataChanged);
+            // Progress invalidates backend-scoped views; clients read their own actor state.
+            publishChanges(ContinueWatchingApiRuntime::instance().takePendingProgressBackends(),
+                VdrChangeType::ContinueWatchingChanged);
             publishMediaImportChanges();
-            if (mediaCheckRuntime_ && snapshotChangeFeed_ &&
-                snapshotChangeFeedService_ && liveTransportService_ &&
-                snapshotCacheService_) {
-                for (const auto& backendId : mediaCheckRuntime_->takeCompletedBackends()) {
-                    snapshotChangeFeedService_->appendChanges(
-                        *snapshotChangeFeed_, snapshotCacheService_->generation(),
-                        {VdrChangeEvent(VdrChangeType::MediaCheckCompleted)}, backendId);
-                    liveTransportService_->publishChangeFeedEntry(
-                        snapshotChangeFeed_->entries().back());
-                }
-            }
+            if (mediaCheckRuntime_ && feedReady)
+                publishChanges(mediaCheckRuntime_->takeCompletedBackends(), VdrChangeType::MediaCheckCompleted);
             const auto now = std::chrono::steady_clock::now();
             // Core owns continuation of already-confirmed, durably reserved
             // per-source imports. No browser/SSE connection drives dispatch.
