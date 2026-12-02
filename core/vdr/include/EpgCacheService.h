@@ -37,6 +37,7 @@ struct EpgCacheRefreshAcquisition
     long long startedAt = 0;
     std::chrono::steady_clock::time_point steadyStartedAt;
     std::vector<VdrEvent> events;
+    bool fetched = false;
 };
 
 struct EpgCacheStatus

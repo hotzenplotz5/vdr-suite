@@ -1262,7 +1262,25 @@ ApiResponse ApiRouter::handleGet(
         return vdrController_.getEvents();
     }
 
-    if (path == "/api/epg/search" || path == "/api/epg/now-next" ||
+    if (path == "/api/epg/now-next")
+    {
+        if (epgController_ == nullptr)
+            return makeEpgUnavailableResponse();
+
+        // Keep the canonical Home now-next route explicit. The same
+        // controller owns synchronous and deferred reads.
+        const auto read = [this, queryParameters]() {
+            return epgController_->getNowNext(queryParameters.get("channelId"),
+                queryParameters.getInt("from", -1));
+        };
+        if (deferredProviderRead && !legacyEpgBackend_.empty() &&
+            tryDeferProviderRead<ApiResponse>(cacheRefreshScheduler_, legacyEpgBackend_, read,
+                [](ApiResponse result) { return result; }, *deferredProviderRead))
+            return ApiResponse{};
+        return read();
+    }
+
+    if (path == "/api/epg/search" ||
         path == "/api/epg/time-window" || path == "/api/epg/channel-window")
     {
         if (epgController_ == nullptr)
@@ -1279,9 +1297,6 @@ ApiResponse ApiRouter::handleGet(
                     queryParameters.getInt("offset", 0), queryParameters.get("sort"),
                     queryParameters.get("order"), queryParameters.get("mode"),
                     queryParameters.get("tolerance"));
-            if (path == "/api/epg/now-next")
-                return controller->getNowNext(queryParameters.get("channelId"),
-                    queryParameters.getInt("from", -1));
             if (path == "/api/epg/time-window")
                 return controller->getTimeWindow(queryParameters.get("channelId"),
                     queryParameters.getInt("from", -1), queryParameters.getInt("timespan", 7200));

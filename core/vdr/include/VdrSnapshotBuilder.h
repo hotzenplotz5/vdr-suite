@@ -42,6 +42,7 @@ public:
     std::vector<VdrChannel> buildChannels() const;
     std::vector<VdrEvent> buildEvents() const;
     std::vector<VdrEvent> buildEvents(const VdrEventQuery& query) const;
+    std::vector<VdrEvent> buildEventsForRefresh(const VdrEventQuery& query) const;
 
     VdrSnapshot buildStartupSnapshot() const
     {
@@ -66,6 +67,7 @@ private:
     IRuntimeMeasurementSink* measurementSink_;
     ISearchTimerDataSource* searchTimerDataSource_;
 
+    std::vector<VdrEvent> buildSelectiveEvents(const VdrEventQuery& query, bool refresh) const;
     void log(RuntimeLogLevel level, const std::string& message) const;
     void recordMeasurement(const RuntimeMeasurement& measurement) const;
 };

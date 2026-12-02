@@ -91,6 +91,7 @@ CI_FAST_TESTS := \
 	test-epg-artwork-controller \
 	test-epg-artwork-public-json-serializer \
 	test-epg-cache-artwork-json \
+	test-restful-api-vdr-adapter \
 	test-epg-cache-service \
 	test-epg-cache-controller \
 	test-api-router-epg-cache-routes \

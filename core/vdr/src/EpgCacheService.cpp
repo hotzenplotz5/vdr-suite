@@ -102,8 +102,15 @@ EpgCacheRefreshAcquisition EpgCacheService::acquireBackendWindow(
     EpgCacheRefreshAcquisition acquired;
     acquired.startedAt = currentEpochSeconds();
     acquired.steadyStartedAt = std::chrono::steady_clock::now();
-    if (isBoundedRefreshQuery(query))
-        acquired.events = vdrService_.getEvents(query);
+    if (isBoundedRefreshQuery(query)) {
+        try {
+            acquired.events = vdrService_.getEventsForRefresh(query);
+            acquired.fetched = true;
+        } catch (...) {
+            // Complete the failure on the existing cache owner. A failed
+            // provider response must not be interpreted as an empty window.
+        }
+    }
     return acquired;
 }
 
@@ -127,6 +134,12 @@ EpgCacheRefreshResult EpgCacheService::completeBackendWindow(
             currentEpochSeconds(),
             elapsedMilliseconds(steadyStartedAt),
             "refresh-not-accepted");
+        return result;
+    }
+
+    if (!acquired.fetched) {
+        updateStatusForBackend(normalizedBackendId, result, startedAt,
+            currentEpochSeconds(), elapsedMilliseconds(steadyStartedAt), "provider-fetch-failed");
         return result;
     }
 

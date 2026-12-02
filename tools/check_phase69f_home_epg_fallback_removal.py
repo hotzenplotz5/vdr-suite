@@ -42,14 +42,7 @@ require(
 router = read("api/rest/src/ApiRouter.cpp")
 require(
     'if (path == "/api/epg/now-next")' in router
-    and (
-        "return epgController_->getNowNext(" in router
-        or (
-            "const auto read = [controller = epgController_, path, queryParameters]" in router
-            and 'if (path == "/api/epg/now-next")\n                return controller->getNowNext(' in router
-            and "return read();" in router
-        )
-    ),
+    and "return epgController_->getNowNext(" in router,
     "canonical EPG now-next server owner drifted",
 )
 require(
