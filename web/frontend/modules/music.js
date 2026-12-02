@@ -46,7 +46,13 @@
     input.placeholder=word('Musik suchen','Search music');input.setAttribute('aria-label',input.placeholder);
     const submit=node('button',word('Suchen','Search'));submit.type='submit';search.append(input,submit);
     const heading=node('h3'),status=node('p','','suite-music-status'),rows=node('div',undefined,'suite-music-rows'),pages=node('div',undefined,'suite-music-pages');
-    status.setAttribute('role','status');root.append(node('h2',word('Musik','Music')),player,nav,search,heading,status,rows,pages);
+    const playlistTools=node('div',undefined,'suite-music-controls'),playlistName=node('input');
+    const nameLabel=node('label',word('Playlistname','Playlist name'));
+    playlistName.type='text';playlistName.setAttribute('aria-label',nameLabel.textContent);
+    nameLabel.appendChild(playlistName);playlistTools.appendChild(nameLabel);
+    const createPlaylist=button(playlistTools,word('Playlist erstellen','Create playlist'),()=>namedEdit('createPlaylist',{}));
+    playlistTools.hidden=true;
+    status.setAttribute('role','status');root.append(node('h2',word('Musik','Music')),player,nav,search,heading,playlistTools,status,rows,pages);
     if(features.scan===true)root.appendChild(scanPanel);
     host.replaceChildren(root);
     let disposed=false,source=null,busy=false,pendingPlayback=false,pendingPage=false,mutationBusy=false;
@@ -85,14 +91,21 @@
       try{
         await api[method]({...opts(),headers:options.mutationHeaders?options.mutationHeaders():{}},body);
         if(disposed)return;
-        commandStatus.textContent=word('Auftrag angenommen – Status wird gelesen','Request accepted – reading state');
+        commandStatus.textContent=method==='editMusic'?word('Änderung bestätigt','Edit confirmed'):word('Auftrag angenommen – Status wird gelesen','Request accepted – reading state');
         if(returnLibrary&&(route.kind==='queue'||route.kind==='lyrics'))backToLibrary();
         refresh(true,true);
-      }catch(e){if(!disposed){commandStatus.textContent=word('Aktion nicht bestätigt: ','Action not confirmed: ')+errorText(e);refresh(true,false);}}
+      }catch(e){if(!disposed){commandStatus.textContent=word('Aktion nicht bestätigt: ','Action not confirmed: ')+errorText(e);refresh(true,method==='editMusic');}}
       finally{mutationBusy=false;}
+    }
+    function namedEdit(action,fields){
+      const name=String(playlistName.value||'');
+      if(!name.trim()){commandStatus.textContent=word('Playlistname fehlt','Enter a playlist name');playlistName.focus();return;}
+      command('editMusic',{action,...fields,name});
     }
     function navigate(next){
       route=next;++revision;page=null;rows.replaceChildren();pages.replaceChildren();heading.textContent=route.label;
+      playlistTools.hidden=features.catalogEdit!==true||!['tracks','playlists'].includes(route.kind);
+      createPlaylist.hidden=route.kind!=='playlists';
       status.textContent=word('Wird geladen …','Loading …');refresh(false,true);
     }
     function open(kind,query,label,push=true){
@@ -132,7 +145,20 @@
           const id=kind==='albums'?item.albumId:kind==='playlists'?item.playlistId:kind==='tracks'?item.trackId:null,playKind=kind==='albums'?'album':kind==='playlists'?'playlist':'track';
           if(id){button(row,'▶',()=>play(playKind,id)).setAttribute('aria-label',word('Abspielen','Play')+' '+item.title);
             button(row,'+',()=>play(playKind,id,true)).setAttribute('aria-label',word('Zur Warteschlange','Enqueue')+' '+item.title);}
-          if(kind==='tracks'&&item.trackId)button(row,item.favorite?'♥':'♡',()=>command('editMusic',{action:'setFavorite',trackId:item.trackId,favorite:!item.favorite})).setAttribute('aria-label',word('Favorit umschalten','Toggle favorite'));
+          if(features.catalogEdit===true&&kind==='tracks'&&item.trackId){
+            button(row,item.favorite?'♥':'♡',()=>command('editMusic',{action:'setFavorite',trackId:item.trackId,favorite:!item.favorite})).setAttribute('aria-label',word('Favorit umschalten','Toggle favorite'));
+            button(row,word('Zu Playlist hinzufügen','Add to playlist'),()=>namedEdit('appendTrack',{trackId:item.trackId}));
+            if(route.query.playlistId){
+              const fields={playlistId:route.query.playlistId,trackId:item.trackId};
+              button(row,word('Nach oben','Move up'),()=>command('editMusic',{action:'moveUp',...fields}));
+              button(row,word('Nach unten','Move down'),()=>command('editMusic',{action:'moveDown',...fields}));
+              button(row,word('Entfernen','Remove'),()=>command('editMusic',{action:'removeTrack',...fields}));
+            }
+          }
+          if(features.catalogEdit===true&&kind==='playlists'&&item.playlistId){
+            button(row,word('Umbenennen','Rename'),()=>namedEdit('renamePlaylist',{playlistId:item.playlistId}));
+            button(row,word('Löschen','Delete'),()=>{if(global.confirm(word('Playlist löschen?','Delete playlist?')+' '+item.title))command('editMusic',{action:'deletePlaylist',playlistId:item.playlistId});});
+          }
           next.push(row);
         }
         status.textContent=next.length?'':word('Keine Einträge','No entries');

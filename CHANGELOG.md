@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music playlist editing (development)
+
+- Native playlist creation, rename, deletion, track append/remove/reorder through the existing catalog edit API, with opaque IDs and server-state refresh.
+
 ## 2026-12-02 — Music native web view and optional staging (development)
 
 - Optional German/English library, native transport, queue and lyrics view through the canonical public-v1 client and shared SSE. Existing administrator activation and separate isolated runtime staging; base updates preserve the optional Music asset. No automatic activation, independent client audio or real-VDR acceptance yet.

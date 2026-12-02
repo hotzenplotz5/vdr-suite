@@ -389,3 +389,7 @@ read from the native playback snapshot; the shared Music invalidation drives
 readback, without polling, invented progress percentages or a second scanner.
 The DOM fixture checks the three actual command bodies, CSRF, SSE state
 readback and absence on an unsupported provider. Exact-head CI pending.
+
+### MUSIC.3 — native playlist editing
+
+The web library uses the existing `editMusic` contract for create, rename, delete, append, remove and reorder, retaining opaque IDs and the existing CSRF/refresh path. Catalog edit capability controls availability; no new API or database. DOM action fixture exercised with a V8 shim; full Node/CI acceptance remains to be verified.
