@@ -55,6 +55,7 @@ enum class Operation : std::uint16_t
     StatusSubscribe = 25,
     MusicSnapshot = 26,
     MusicSubscribe = 27,
+    MusicCatalogQuery = 28,
 };
 
 enum class ServiceClass : std::uint16_t
@@ -129,6 +130,7 @@ inline const char* operationName(Operation operation)
         case Operation::StatusSubscribe: return "status-subscribe";
         case Operation::MusicSnapshot: return "music-snapshot";
         case Operation::MusicSubscribe: return "music-subscribe";
+        case Operation::MusicCatalogQuery: return "music-catalog-query";
     }
     return "unknown";
 }
@@ -136,7 +138,7 @@ inline const char* operationName(Operation operation)
 inline bool knownOperation(Operation operation)
 {
     const auto value = static_cast<std::uint16_t>(operation);
-    return value >= 1 && value <= 27;
+    return value >= 1 && value <= 28;
 }
 
 inline ServiceClass serviceClass(Operation operation)
@@ -159,6 +161,7 @@ inline ServiceClass serviceClass(Operation operation)
         case Operation::TeletextPage:
         case Operation::MusicSnapshot:
         case Operation::MusicSubscribe:
+        case Operation::MusicCatalogQuery:
             return ServiceClass::ExternalPluginInteractive;
         case Operation::EpgMetadata:
         case Operation::EpgArtwork:
@@ -177,7 +180,8 @@ inline std::size_t requestPayloadLimit(Operation operation)
         operation == Operation::MusicSnapshot ||
         operation == Operation::MusicSubscribe)
         return 0;
-    return operation == Operation::SearchTimerCasExecute
+    return operation == Operation::SearchTimerCasExecute ||
+        operation == Operation::MusicCatalogQuery
         ? MaximumRequestPayloadBytes
         : LegacyMaximumRequestPayloadBytes;
 }

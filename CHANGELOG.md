@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music private catalog query (development)
+
+- Asynchronous private MP3 catalog page transport over SuiteBridge: native main-thread submission, correlated borrowed-row copy, bounded socket response and Agent typed codec. Existing service lanes stay free. CI pending.
+
 ## 2026-12-01 — Music native change hints (development)
 
 - Private MP3 event invalidation via the existing SuiteBridge event worker and Agent subscription; initial/reconnect snapshot hint and domain isolation. No public SSE or runtime activation. Verification pending.

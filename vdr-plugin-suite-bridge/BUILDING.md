@@ -137,3 +137,13 @@ only an atomic pending flag; MainThreadHook hands it off without waiting.
 Initial/reconnect hints instruct consumers to read the authoritative snapshot.
 No polling, public SSE route or new listener is introduced. Existing status
 and HbbTV event domains remain isolated.
+
+MusicCatalogQuery (operation 28) keeps a single pending private socket request
+until the native MP3 result arrives. MainThreadHook submits on the required
+VDR thread; the result callback copies at most 12 borrowed rows into the
+slot. The existing accept worker returns the correlated page, handles the
+request deadline and closes the socket; no service lane waits for native SQL.
+The private binary page uses length-prefixed exact source/album identities
+and omits the native path and error text. Twelve rows guarantee that even
+maximum-length projected fields fit the existing 128 KiB frame; callers page
+using the native MORE flag. No public API or runtime activation is added.

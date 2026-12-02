@@ -27,9 +27,9 @@ acceptance remains separate.
 | Playback | MP3-PlaybackState-v1: sequence, queue/library revision, track ID, position/duration, title/artist, selected/count, repeat/shuffle, scan | Album and richer metadata absent; position is last-change snapshot, not fresh clock |
 | Controls | MP3-PlaybackControl-v1: play/pause/stop/next/previous, relative seek seconds, loop/shuffle | Main-thread only, active native control required; absolute seek not exposed |
 | Events | MP3-Event-v1: state/track/queue/seek/scan/library; 64-slot event queue | Copy on main-thread callback; resnapshot after sequence gap or reconnect; backend-scoped SSE |
-| Catalog | MP3-CatalogQuery-v1 / MP3-CatalogResult-v1: tracks, artists, albums, genres, playlists; 1–128 rows, offset, MORE/TRUNCATED | Native filtered albums added on MP3 master; capability bit 512, full group count and standalone regression; native CI revalidation pending (see below) |
+| Catalog | MP3-CatalogQuery-v1 / MP3-CatalogResult-v1: tracks, artists, albums, genres, playlists; 1–128 rows, offset, MORE/TRUNCATED | Native filtered albums added on MP3 master; capability bit 512, full group count and standalone regression; native CI revalidation passed (see below) |
 | Album identity/count | Group rows carry title, source, albumArtist, count; group ID is zero for albums; SQL groups by source/album/effective album artist | Never use truncated display strings as identity. Preserve full provider identity, handle truncation explicitly; no second index |
-| Cover | MP3-CatalogArtwork-v1 / MP3-CatalogArtworkResult-v1: async PNG <=512x512 by track ID | Native opt-in artwork candidate track ID added (capability 1024, request/result flag 64); use existing artwork service without path roundtrip. CI and online/local cover parity pending |
+| Cover | MP3-CatalogArtwork-v1 / MP3-CatalogArtworkResult-v1: async PNG <=512x512 by track ID | Native opt-in artwork candidate track ID added (capability 1024, request/result flag 64); use existing artwork service without path roundtrip. native CI passed; real-VDR online/local cover parity pending |
 | Play | MP3-CatalogPlay-v1 / MP3-CatalogPlayResult-v1: track, album, playlist; replace/enqueue | Accepted is admission, not decode success; confirm actual playback events |
 | Favorites/playlists | MP3-CatalogEdit-v1 / MP3-CatalogEditResult-v1: favorite, create, append by name, remove, rename, delete, move up/down | Use existing owner and result correlation; no second write store |
 | Scan | MP3-CatalogScan-v1 incremental/full/cancel; scan state and library revision in events | Expose existing scan lifecycle; no second scanner or invented percentage |
@@ -151,3 +151,24 @@ adds an opt-in track ID for the native representative album cover. Existing
 album query, identity tuple, title count, and artwork service are preserved;
 legacy album row IDs remain zero. [Exact-head MP3 CI](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46728314132)
 not yet fully verified at documentation time.
+
+### MUSIC.1 — native catalog query transport (2026-12-02)
+
+MP3 native CI [46723199060](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46723199060)
+and [46728314132](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46728314132)
+passed 15/15 each. Actual native job 142932374981 confirms artist-filtered
+full album counts and opt-in artwork track identity. SuiteBridge package
+[46728854694](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46728854694)
+passed 23/23 for 57cdf5d; Suite CI 46728854350 was cancelled at fast regression
+(5/6 successful). Real-VDR Music integration remains unverified.
+
+Private MusicCatalogQuery (operation 28) uses a bounded single asynchronous
+slot, native main-thread submission, callback request-ID/kind correlation,
+borrowed-row copy, deadline cleanup and existing socket response correlation.
+A maximum 12 projected rows fits the unchanged frame bound even with maximum
+field lengths. Exact source/album identities stay private, track paths and
+native error strings are omitted. Existing external-plugin workers do not
+wait on catalog SQL. Agent codec and socket tests cover paging flags, borrowed
+row lifetime, wrong IDs, busy/deadline/invalid input and concurrent snapshot.
+CI for the new implementation pending. Add-on runtime wiring, public API,
+controls, artwork transfer and mutation families remain open.

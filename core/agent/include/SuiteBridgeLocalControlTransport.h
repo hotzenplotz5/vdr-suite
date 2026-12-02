@@ -10,6 +10,7 @@
 #include "ISuiteBridgeRecordingMetadataTransport.h"
 #include "ISuiteBridgeLocalTransport.h"
 #include "SuiteBridgeControlPlaneProtocol.h"
+#include "SuiteBridgeMusicCatalogProtocol.h"
 #include "SuiteBridgeControlSocketPath.h"
 #include "SuiteBridgeLiveSourceTransport.h"
 
@@ -67,6 +68,8 @@ public:
 
     // Private read-only native provider snapshot, not an activation grant.
     SuiteBridgeCommandReply readMusicSnapshot();
+    // Private result projection; native status is distinct from transport success.
+    SuiteBridgeCommandReply queryMusicCatalog(const music::Query &query, music::Page &page);
 
     // One-shot, private SO_PEERCRED control-plane only; never a SVDRP writer.
     SuiteBridgeCommandReply discoverSearchTimerCas();

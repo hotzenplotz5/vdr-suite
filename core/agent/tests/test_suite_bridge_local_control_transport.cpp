@@ -1109,6 +1109,30 @@ int main()
     statusServer.join();
     assert(statusHints == 3);
 
+    {
+        namespace catalog = vdrsuite::agent::music;
+        const std::string catalogPath = hbbtvEventPath + "-catalog";
+        catalog::Query query;
+        query.kind=catalog::Albums; query.flags=catalog::ArtworkId; query.artist="Artist";
+        std::string request, response;
+        assert(catalog::encodeQuery(query,request));
+        catalog::Page expected; expected.kind=query.kind; expected.status=0;
+        catalog::Row album; album.id=8; album.count=12; album.title="Album";
+        expected.rows.push_back(album);
+        assert(catalog::encodePage(expected,response));
+        std::thread catalogServer([&] {
+            serveOperation(catalogPath,Operation::MusicCatalogQuery,900,response,0,request);
+        });
+        waitForSocket(catalogPath);
+        hbbtvEventConfig.socketPath=catalogPath;
+        SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
+        catalog::Page received;
+        const auto reply=transport.queryMusicCatalog(query,received);
+        assert(reply.transportSucceeded() && reply.replyCode==900);
+        assert(received.rows.size()==1 && received.rows[0].count==12 && received.rows[0].id==8);
+        catalogServer.join();
+    }
+
     const std::string musicEventPath = hbbtvEventPath + "-music";
     std::thread musicEventServer([&] {
         servePresentationEventStream(musicEventPath, Operation::MusicSubscribe);

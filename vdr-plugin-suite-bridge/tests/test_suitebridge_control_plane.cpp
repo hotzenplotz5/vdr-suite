@@ -554,6 +554,74 @@ int main()
   assert(music.result == Result::Success && music.payload == snapshot.payload);
   assert(server.SnapshotMetrics().executedByOperation[25] == 1);
 
+  // Actual socket pending while the native catalog worker runs. Shared
+  // external-plugin reads still complete; borrowed rows are copied.
+  {
+    using namespace vdrsuite::agent::music;
+    Query query; query.kind=Albums; query.flags=ArtworkId;
+    query.artist="Künstler\nName"; query.limit=2;
+    std::string payload;
+    assert(encodeQuery(query,payload));
+    Query decoded;
+    assert(decodeQuery(payload,decoded) && decoded.artist==query.artist);
+    auto pending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,21,
+          monotonicNowNanoseconds()+3000000000ULL,payload);
+    });
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    while(server.SnapshotMetrics().admittedByOperation[27]==0 &&
+          std::chrono::steady_clock::now()<until) std::this_thread::yield();
+    assert(server.SnapshotMetrics().admittedByOperation[27]==1);
+    bool submitted=false;
+    while(!submitted && std::chrono::steady_clock::now()<until)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
+        auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
+        assert(q.kind==Albums && q.flags==ArtworkId && q.limit==2);
+        assert(std::string(q.artist)==query.artist);
+        q.status=0; q.requestId=91; submitted=true; return true;
+      });
+    assert(submitted);
+    assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    assert(transact(path,Operation::MusicSnapshot,22,
+        monotonicNowNanoseconds()+1000000000ULL).result==Result::Success);
+    assert(transact(path,Operation::MusicCatalogQuery,23,
+        monotonicNowNanoseconds()+1000000000ULL,payload).result==Result::Overloaded);
+    MP3CatalogRowV1 borrowed{};
+    borrowed.id=17; borrowed.count=8; borrowed.flags=ArtworkId;
+    std::strcpy(borrowed.source,"local"); std::strcpy(borrowed.title,"Album");
+    std::strcpy(borrowed.path,"/private/native.flac");
+    MP3CatalogResultV1 result{};
+    result.size=sizeof(result); result.kind=Albums; result.requestId=90;
+    result.rows=&borrowed; result.count=1; result.flags=ArtworkId|16U;
+    assert(!server.AcceptMusicCatalogResult(result));
+    result.requestId=91;
+    assert(server.AcceptMusicCatalogResult(result));
+    std::strcpy(borrowed.title,"overwritten");
+    auto catalog=pending.get();
+    Page page;
+    assert(catalog.result==Result::Success && catalog.replyCode==900);
+    assert(decodePage(catalog.payload,query,page) && page.rows.size()==1);
+    assert(page.rows[0].id==17 && page.rows[0].count==8 && page.rows[0].title=="Album");
+    assert(page.flags==(ArtworkId|16U));
+    assert(catalog.payload.find("/private/native.flac")==std::string::npos);
+    assert(server.SnapshotMetrics().executedByOperation[27]==1);
+    assert(transact(path,Operation::MusicCatalogQuery,24,
+        monotonicNowNanoseconds()+150000000ULL,payload).result==Result::DeadlineExpired);
+    assert(!server.AcceptMusicCatalogResult(result));
+    assert(transact(path,Operation::MusicCatalogQuery,25,
+        monotonicNowNanoseconds()+1000000000ULL,"broken").result==Result::NativeRejected);
+    Page largest; largest.kind=Tracks; largest.status=0;
+    Row full;
+    full.source=std::string(SourceMax,'s');
+    full.title=full.artist=full.album=full.albumArtist=full.genre=std::string(TextMax,'x');
+    largest.rows.assign(MaxRows,full);
+    assert(encodePage(largest,payload));
+    Query maxQuery;
+    assert(decodePage(payload,maxQuery,page) && page.rows.size()==MaxRows);
+    assert(payload.size()<MaximumResponsePayloadBytes);
+  }
+
   const auto metrics = server.SnapshotMetrics();
   assert(metrics.overloaded >= 1);
   assert(metrics.deadlineExpiredBeforeExecution >= 2);

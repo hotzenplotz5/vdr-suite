@@ -398,9 +398,47 @@ void SuiteBridgeControlPlane::log(
   logger_(message.str());
 }
 
+void SuiteBridgeControlPlane::DispatchMusicCatalog(const SuiteBridgeMusicCatalog::Caller &call)
+{
+  if (!Running()) return;
+  musicCatalog_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicCatalogQuery)];
+    return call(id, data);
+  });
+}
+
+bool SuiteBridgeControlPlane::AcceptMusicCatalogResult(const MP3CatalogResultV1 &result)
+{
+  return musicCatalog_.OnResult(result);
+}
+
+void SuiteBridgeControlPlane::finishMusicCatalog(bool stopping)
+{
+  auto job = musicCatalog_.Take(stopping);
+  if (!job) return;
+  auto result = job->result;
+  std::string payload;
+  if ((result == Result::Success || result == Result::NativeRejected) &&
+      !SuiteBridgeMusicCatalog::Encode(*job, payload)) {
+    result = Result::InternalFailure;
+    payload.clear();
+  }
+  if (result != Result::Success) ++rejected_;
+  if (result == Result::DeadlineExpired &&
+      job->phase == SuiteBridgeMusicCatalog::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  sendResult(job->fd, job->request, result,
+      result == Result::Success ? 900 : result == Result::NativeRejected ? 451 : 0,
+      payload, "music_catalog_completion");
+  close(job->fd);
+}
+
 void SuiteBridgeControlPlane::acceptLoop()
 {
   while (!stopRequested_.load()) {
+    // Reuse existing socket readiness loop; no additional poller or
+    // shared service-lane wait for the asynchronous native query.
+    finishMusicCatalog();
     pollfd descriptor{};
     descriptor.fd = listenFd_;
     descriptor.events = POLLIN;
@@ -466,6 +504,21 @@ void SuiteBridgeControlPlane::acceptLoop()
           {},
           "deadline_expired_at_admission");
       close(client);
+      continue;
+    }
+
+    if (request.operation == Operation::MusicCatalogQuery) {
+      const auto admitted = musicCatalog_.Admit(client, request);
+      if (admitted == SuiteBridgeMusicCatalog::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy = admitted == SuiteBridgeMusicCatalog::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client, request, busy ? Result::Overloaded : Result::NativeRejected,
+            busy ? 0 : 501, {}, busy ? "music_catalog_busy" : "music_catalog_invalid");
+        close(client);
+      }
       continue;
     }
 
@@ -549,6 +602,7 @@ void SuiteBridgeControlPlane::acceptLoop()
 
     queueChanged_[lane].notify_one();
   }
+  finishMusicCatalog(true);
 }
 
 void SuiteBridgeControlPlane::presentationEventLoop()

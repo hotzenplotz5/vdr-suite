@@ -3,6 +3,7 @@
 
 #include "SuiteBridgeControlPlaneProtocol.h"
 #include "suitebridge_command_result.h"
+#include "suitebridge_music_catalog.h"
 
 #include <array>
 #include <atomic>
@@ -25,7 +26,7 @@ public:
       Operation, const std::string &)>;
   using Logger = std::function<void(const std::string &)>;
 
-  static constexpr std::size_t OperationCount = 27;
+  static constexpr std::size_t OperationCount = 28;
   static constexpr std::size_t ServiceClassCount = 4;
 
   struct Metrics final {
@@ -62,6 +63,8 @@ public:
   // Main-thread handoff: no wait, serialization or socket I/O.
   bool TryPublishStatusChanged();
   bool TryPublishMusicChanged();
+  void DispatchMusicCatalog(const SuiteBridgeMusicCatalog::Caller &call);
+  bool AcceptMusicCatalogResult(const MP3CatalogResultV1 &result);
   Metrics SnapshotMetrics() const;
   const std::string &SocketPath() const { return socketPath_; }
 
@@ -82,6 +85,7 @@ private:
   static std::size_t classIndex(ServiceClass serviceClass);
 
   void acceptLoop();
+  void finishMusicCatalog(bool stopping = false);
   void presentationEventLoop();
   void workerLoop(ServiceClass serviceClass);
   bool validatePeer(int fd);
@@ -107,6 +111,7 @@ private:
   std::string socketPath_;
   std::array<std::size_t, ServiceClassCount> queueCapacity_;
   Handler handler_;
+  SuiteBridgeMusicCatalog musicCatalog_;
   Logger logger_;
   int listenFd_ = -1;
   std::atomic<bool> running_{false};
