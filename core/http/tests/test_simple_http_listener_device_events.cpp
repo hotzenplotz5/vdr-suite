@@ -1,12 +1,21 @@
 #include "SimpleHttpListener.h"
 #include "DeviceLiveEventHub.h"
 #include "BrowserLiveEventSubscription.h"
+#include "BackendPollingCoordinator.h"
+#include "HttpListenerWakeup.h"
+#include "IVdrAdapter.h"
+#include "SnapshotChangeFeedService.h"
+#include "VdrService.h"
+#include "VdrSnapshotBuilder.h"
 
 #include <arpa/inet.h>
 #include <atomic>
 #include <cassert>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
+#include <iostream>
+#include <mutex>
 #include <netinet/in.h>
 #include <stdexcept>
 #include <string>
@@ -45,7 +54,12 @@ public:
             reply.headers["Content-Type"] = "text/event-stream";
         } else {
             reply.headers["Content-Type"] = "text/plain";
-            reply.body = "normal-api-response";
+            if (request.path == "/fixture-agent-heartbeat")
+                reply.body = "fixture-heartbeat-accepted";
+            else if (request.path == "/fixture-agent-command-poll")
+                reply.body = "fixture-command-poll-accepted";
+            else
+                reply.body = "normal-api-response";
         }
         return reply;
     }
@@ -122,9 +136,150 @@ std::string readUntil(int fd, const std::string& needle,
     }
     return buffer;
 }
+
+// The real listener and real coordinator run together. This fixture uses
+// controlled providers and already-admitted fake routes; it is not an
+// authentication, real Agent or daemon-wide maintenance acceptance test.
+class HeldProvider final : public IVdrAdapter {
+public:
+    bool held = false;
+    long long timersVersion = 0;
+    mutable std::mutex mutex;
+    mutable std::condition_variable changed;
+    mutable bool entered = false;
+    mutable bool released = false;
+
+    VdrStatus getStatus() const override { return {}; }
+    std::vector<VdrEvent> getEvents() const override { return {}; }
+    std::vector<VdrEvent> getEvents(const VdrEventQuery&) const override { return {}; }
+    std::vector<VdrChannel> getChannels() const override { return {}; }
+    std::vector<VdrRecording> getRecordings() const override { return {}; }
+    std::vector<VdrTimer> getTimers() const override {
+        VdrTimer timer;
+        timer.id = "fixture-timer";
+        return {timer};
+    }
+
+    VdrChangeState getChangeState() const override {
+        if (held) {
+            std::unique_lock<std::mutex> lock(mutex);
+            entered = true;
+            changed.notify_all();
+            changed.wait(lock, [this] { return released; });
+        }
+        VdrChangeState state;
+        state.timersVersion = timersVersion;
+        return state;
+    }
+
+    void waitEntered() const {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(changed.wait_for(lock, std::chrono::seconds(5), [this] { return entered; }));
+    }
+
+    void release() {
+        std::lock_guard<std::mutex> lock(mutex);
+        released = true;
+        changed.notify_all();
+    }
+};
+
+void testHeldProviderDoesNotBlockListenerAndSse()
+{
+    HeldProvider slow, fast;
+    VdrService slowService(slow), fastService(fast);
+    VdrSnapshotBuilder slowBuilder(slowService), fastBuilder(fastService);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService slowPolling(slowBuilder, slowService, snapshots, "slow");
+    PollingService fastPolling(fastBuilder, fastService, snapshots, "home");
+    SnapshotChangeFeed feed;
+    SnapshotChangeFeedService feedService;
+    BackendPollingCoordinator coordinator;
+    coordinator.addPollingService("slow", slowPolling);
+    coordinator.addPollingService("home", fastPolling);
+    coordinator.pollAll();
+    slow.held = true;
+    fast.timersVersion = 1;
+
+    DeviceLiveEventHub hub;
+    FakeAdmittedEventServer server(hub);
+    const int port = portAvailable();
+    HttpListenerWakeup wake;
+    assert(wake.available());
+    std::atomic<bool> stopping{false}, schedule{false};
+    const auto generation = [](const std::string&) { return std::string("fixture-generation"); };
+
+    SimpleHttpListener listener("127.0.0.1", port, server,
+        [&] { return stopping.load(); },
+        [&] {
+            for (const auto& backend : coordinator.publishCompleted(generation)) {
+                if (backend != "home" || fastPolling.changeEvents().empty()) continue;
+                feedService.appendChanges(feed, snapshots.generation(),
+                    fastPolling.changeEvents(), backend);
+                hub.publish(LiveUpdateEvent(feed.entries().back()));
+                server.publishBrowser();
+            }
+            if (schedule.exchange(false)) {
+                coordinator.requestAll(generation, [&] { wake.notify(); });
+            }
+        },
+        std::chrono::milliseconds(1000));
+    listener.configureLifecycleWakeup(wake);
+    std::thread owner([&] { assert(listener.runUntilStopped() == 0); });
+
+    int device = connectPort(port);
+    request(device, "/device-events");
+    assert(readUntil(device, "event: hello", std::chrono::milliseconds(1500))
+        .find("event: hello") != std::string::npos);
+    int browser = connectPort(port);
+    request(browser, "/browser-events");
+    assert(readUntil(browser, "event: resync", std::chrono::milliseconds(1500))
+        .find("event: resync") != std::string::npos);
+
+    schedule.store(true);
+    wake.notify();
+    slow.waitEntered();
+
+    // All assertions happen BEFORE release. No elapsed sleep is used to
+    // manufacture overlap or a provider timeout.
+    const auto deviceUpdate = readUntil(device, "\"changedDomains\":[\"timers\"]",
+        std::chrono::milliseconds(1500));
+    assert(deviceUpdate.find("\"changedDomains\":[\"timers\"]") != std::string::npos);
+    const auto browserUpdate = readUntil(browser, "\"sequenceNumber\":1",
+        std::chrono::milliseconds(1500));
+    assert(browserUpdate.find("event: update") != std::string::npos);
+    const auto checkRoute = [&](const std::string& path, const std::string& body) {
+        const int fd = connectPort(port);
+        request(fd, path);
+        const auto reply = readUntil(fd, body, std::chrono::milliseconds(1500));
+        assert(reply.find("HTTP/1.1 200 OK") == 0);
+        assert(reply.find(body) != std::string::npos);
+        ::close(fd);
+    };
+    checkRoute("/ping", "normal-api-response");
+    checkRoute("/fixture-agent-heartbeat", "fixture-heartbeat-accepted");
+    checkRoute("/fixture-agent-command-poll", "fixture-command-poll-accepted");
+    int agent = connectPort(port);
+    request(agent, "/agent-command-events");
+    assert(readUntil(agent, "event: command-ready", std::chrono::milliseconds(1500))
+        .find("event: command-ready") != std::string::npos);
+
+    slow.release();
+    hub.disconnectAll();
+    stopping.store(true);
+    wake.notify();
+    owner.join();
+    coordinator.stop();
+    ::close(device);
+    ::close(browser);
+    ::close(agent);
+    std::cout << "POLL_HELD_PROVIDER_HTTP_SSE_TRANSPORT_ISOLATION=PASS" << std::endl;
+}
 }
 
 int main() {
+    testHeldProviderDoesNotBlockListenerAndSse();
     // The optional timestamp is queue age, not the socket write or browser latency.
     BrowserLiveEventSubscription timing("initial");
     std::string timedFrame;

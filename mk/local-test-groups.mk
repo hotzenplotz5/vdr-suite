@@ -206,8 +206,9 @@ test-device-live-event-hub:
 .PHONY: test-device-live-http-stream
 test-device-live-http-stream:
 	$(BUILD_CXX) $(CXXFLAGS) -pthread \
-		core/vdr/src/SnapshotChangeFeedEntry.cpp \
-		core/vdr/src/LiveUpdateEvent.cpp \
+		$(SQLITE_SRC) \
+		$(VDR_SRC) \
+		core/vdr/src/VdrRecordingCacheRepository.cpp \
 		core/http/src/SimpleHttpListener.cpp \
 		core/http/tests/test_simple_http_listener_device_events.cpp \
 		$(LDFLAGS) \
