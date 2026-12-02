@@ -209,6 +209,8 @@ Implementation order and acceptance: [PWA plan](../development/pwa-local-first-f
 
 **PERF-FINAL.1 — shared diagnostics prerequisite:** serialize concurrent sample append/eviction and snapshot reads on the existing RuntimeDiagnosticsService; aggregate outside the lock from a bounded value snapshot. Extend the existing native regression with concurrent writers and readers. No provider or lifecycle ownership change; full CI and real E2E remain open.
 
+**PERF-FINAL.2 — transfer the owned EPG preview generation:** avoid copying all provider events/descriptions into the existing immutable SearchTimer cache on authoritative warmup and manual preview refresh. Retain the exact shared generation for Artwork enqueue; release replaced generation outside the existing cache mutex. Borrowed input still copies. Cumulative previous candidate a31578bc7ccc passed all four workflows including seven native performance markers. New ownership regression and hosted validation pending.
+
 **PERF-FINAL.2 — unchanged EPG person projection:** compare the exact existing persisted person/search fields within the original replacement transaction; unchanged lists avoid all row writes, changed lists and empty sets retain the original behavior. Preserve the existing event guard inside that transaction. Native row-change, ordinal and folded-name regression added. CI and runtime latency pending.
 
 **PERF-FINAL.2 — EPG artwork schema fast path:** reuse successful schema initialization within the existing artwork repository lifetime instead of reexecuting eight DDL statements on every ordinary read. Explicit schema preparation and retry after failed/rolled-back initialization remain. Native statement-trace fixture added; hosted CI and runtime latency pending.

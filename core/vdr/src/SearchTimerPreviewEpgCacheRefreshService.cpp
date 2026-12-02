@@ -5,6 +5,7 @@
 #include "VdrService.h"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 SearchTimerPreviewEpgCacheRefreshService::SearchTimerPreviewEpgCacheRefreshService(
@@ -44,14 +45,15 @@ SearchTimerPreviewEpgCacheRefreshService::refreshBackend(
     cache_.markWarming(backendId);
 
     try {
-        const std::vector<VdrEvent> events =
+        std::vector<VdrEvent> events =
             loadEvents_(request.toEventQuery());
 
-        cache_.updateReady(backendId, events);
+        const auto published = cache_.updateReadyOwned(
+            backendId, std::move(events));
 
         result.status = "ready";
         result.available = true;
-        result.eventCount = events.size();
+        result.eventCount = published->size();
     } catch (...) {
         cache_.markUnavailable(backendId);
 

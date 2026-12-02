@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 /*
@@ -114,11 +115,19 @@ public:
         const std::string& backendId,
         const std::vector<VdrEvent>& events)
     {
-        auto immutable = std::make_shared<const std::vector<VdrEvent>>(events);
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto& entry = entryForBackend(backendId);
-        entry.status = SearchTimerPreviewEpgCacheStatus::Ready;
-        entry.events = std::move(immutable);
+        publishReady(backendId,
+            std::make_shared<const std::vector<VdrEvent>>(events));
+    }
+
+    // The fetch owner may transfer its complete vector rather than copy
+    // every event and description. Keep the published generation alive for
+    // any following work, even if another thread invalidates/replaces it.
+    std::shared_ptr<const std::vector<VdrEvent>> updateReadyOwned(
+        const std::string& backendId,
+        std::vector<VdrEvent>&& events)
+    {
+        return publishReady(backendId,
+            std::make_shared<const std::vector<VdrEvent>>(std::move(events)));
     }
 
     void markStale(const std::string& backendId)
@@ -158,6 +167,22 @@ public:
     }
 
 private:
+    std::shared_ptr<const std::vector<VdrEvent>> publishReady(
+        const std::string& backendId,
+        std::shared_ptr<const std::vector<VdrEvent>> immutable)
+    {
+        auto published = immutable;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto& entry = entryForBackend(backendId);
+            entry.status = SearchTimerPreviewEpgCacheStatus::Ready;
+            entry.events.swap(immutable);
+        }
+        // Destruction of the previous large generation happens outside
+        // the cache mutex, unless an admitted reader still owns it.
+        return published;
+    }
+
     static std::string normalizeBackendId(const std::string& backendId)
     {
         return backendId.empty() ? "default" : backendId;
