@@ -464,11 +464,16 @@ int main()
         [](const std::string& backend, const std::string& key, const std::string& operationId) {
             assert(backend == "default");
             assert(key == VdrRecordingNativeIdentity::keyForNativeId(recording().backendNativeId));
-            assert(operationId == "known-public-cut");
+            assert(operationId == "known-public-cut" || operationId == "verified-public-cut");
             RecordingCutDispatchResult result;
             result.accepted = result.replayed = true;
             result.commandId = "cmd-public-read";
             result.requestFingerprint = "fp-public-read";
+            if (operationId == "verified-public-cut") {
+                result.verified = true;
+                result.editedRecordingKey = VdrRecordingNativeIdentity::keyForNativeId(
+                    editedRecording().backendNativeId);
+            }
             return result;
         }));
     runtime.setPublicRecordingResolver(
@@ -538,6 +543,13 @@ int main()
     assert(response.statusCode == 202);
     assert(response.body.find("\"operationId\":\"known-public-cut\"") != std::string::npos);
     assert(response.body.find("\"recordingId\":\"" + publicRecId + "\"") != std::string::npos);
+    assert(runtime.tryHandleGet(publicTarget + "&operationId=verified-public-cut", response));
+    assert(response.statusCode == 200);
+    assert(response.body.find(
+        "\"editedRecordingId\":\"rec_fedcba9876543210fedcba9876543210\"") !=
+        std::string::npos);
+    assert(response.body.find("\"editedRecordingKey\"") == std::string::npos);
+    assert(response.body.find("\"backendNativeId\"") == std::string::npos);
     assert(runtime.tryHandleGet(publicTarget + "&operationId=known-public-cut&operationId=other", response));
     assert(response.statusCode == 400);
     assert(publicCutDispatches == 2);
