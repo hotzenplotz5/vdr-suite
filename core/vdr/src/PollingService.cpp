@@ -92,8 +92,9 @@ void PollingService::recordMeasurement(const RuntimeMeasurement& measurement) co
 
 PollingService::PollRequest PollingService::beginPoll()
 {
-    return {hasChangeState_, lastChangeState_,
-        snapshotCacheService_.cache().revisionForBackend(backendId_), ++pollTicket_};
+    const auto& cache = snapshotCacheService_.cache();
+    return {hasChangeState_ && cache.hasSnapshotForBackend(backendId_), lastChangeState_,
+        cache.revisionForBackend(backendId_), ++pollTicket_};
 }
 
 PollingService::PollObservation PollingService::collectPoll(PollRequest request) const
@@ -133,7 +134,9 @@ PollingService::PollObservation PollingService::collectPoll(PollRequest request)
     }
 
     const auto changeDetectionStarted = std::chrono::steady_clock::now();
-    observation.changes = changeDetectionService_.detectChanges(baseline, observation.changeState);
+    observation.changes = changeDetectionService_.detectChanges(
+        baseline, observation.changeState,
+        observation.request.refreshAfterGenerationChange);
 
     RuntimeMeasurement changeDetectionMeasurement;
     changeDetectionMeasurement.component = "PollingService";

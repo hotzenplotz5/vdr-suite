@@ -60,6 +60,7 @@ public:
         VdrChangeState baseline;
         SnapshotCache::Revision revision;
         std::uint64_t ticket = 0;
+        bool refreshAfterGenerationChange = false;
     };
 
     // Only acquired provider values, never a cache or change-feed reference.

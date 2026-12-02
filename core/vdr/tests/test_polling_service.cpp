@@ -828,11 +828,43 @@ static void test_poll_completion_revisions_are_backend_and_domain_scoped()
     assert(!polling.publishPoll(cleared));
     assert(!cache.hasSnapshotForBackend("a"));
     assert(polling.changeEvents().empty());
+    polling.poll();
+    assert(cache.hasSnapshotForBackend("a"));
+    assert(polling.changeEvents().empty());
     std::cout << "POLL_COMPLETION_REVISION_FENCE=PASS" << std::endl;
+}
+
+static void test_provider_restart_refreshes_repeated_native_counters()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots);
+
+    adapter.changeState.bootId = "boot-a";
+    polling.poll();
+    adapter.changeState.bootId = "boot-b";
+    // Versions are identical across the restart.
+    polling.poll();
+    assert(polling.changeEvents().size() == 6);
+    assert(adapter.statusReadCount == 2);
+    assert(adapter.channelsReadCount == 2);
+    assert(adapter.timersReadCount == 2);
+    assert(adapter.recordingsReadCount == 1);
+    assert(adapter.selectiveEventsReadCount == 1);
+    assert(adapter.eventsReadCount == 0);
+    const auto generation = snapshots.generation();
+    polling.poll();
+    assert(polling.changeEvents().empty());
+    assert(snapshots.generation() == generation);
+    std::cout << "POLL_PROVIDER_BOOT_REPEATED_COUNTERS_REFRESH=PASS" << std::endl;
 }
 
 int main()
 {
+    test_provider_restart_refreshes_repeated_native_counters();
     test_poll_completion_revisions_are_backend_and_domain_scoped();
     test_late_provider_failure_does_not_publish_partial_snapshot();
     test_first_poll_builds_lightweight_startup_snapshot_without_change_events();

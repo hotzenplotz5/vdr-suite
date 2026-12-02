@@ -28,6 +28,8 @@ struct BackendPollingCoordinator::Entry
     PollingService& pollingService;
     // busy belongs only to the serial caller; worker communicates via slots.
     bool busy = false;
+    std::optional<std::string> lastScheduledGeneration;
+    bool refreshAfterGenerationChange = false;
     bool stopping = false;
     std::mutex mutex;
     std::condition_variable changed;
@@ -109,9 +111,15 @@ void BackendPollingCoordinator::requestAll(
 {
     for (auto& entry : entries_) {
         if (entry->busy) continue;
-        const auto request = entry->pollingService.beginPoll();
+        auto request = entry->pollingService.beginPoll();
         try {
-            Entry::Job job{request, generation(entry->backendId), wake};
+            auto stamp = generation(entry->backendId);
+            if (entry->lastScheduledGeneration &&
+                *entry->lastScheduledGeneration != stamp)
+                entry->refreshAfterGenerationChange = true;
+            entry->lastScheduledGeneration = stamp;
+            request.refreshAfterGenerationChange = entry->refreshAfterGenerationChange;
+            Entry::Job job{request, std::move(stamp), wake};
             {
                 std::lock_guard<std::mutex> lock(entry->mutex);
                 if (!entry->worker.joinable()) {
@@ -144,10 +152,12 @@ std::vector<std::string> BackendPollingCoordinator::publishCompleted(
         }
         try {
             if (result->generation != generation(entry->backendId)) {
+                entry->refreshAfterGenerationChange = true;
                 entry->pollingService.failPoll(result->request, "backend generation changed");
             } else if (!result->observation) {
                 entry->pollingService.failPoll(result->request, result->error);
             } else if (entry->pollingService.publishPoll(std::move(*result->observation))) {
+                entry->refreshAfterGenerationChange = false;
                 published.push_back(entry->backendId);
             }
         } catch (const std::exception& error) {

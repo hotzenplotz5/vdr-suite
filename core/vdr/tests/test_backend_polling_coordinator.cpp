@@ -243,7 +243,20 @@ static void test_provider_workers_publish_only_on_owner_and_isolate_backends()
     assert(cache.hasSnapshotForBackend("slow"));
     assert(slow.statusReadCount == 2);
     assert(fast.statusReadCount == 1);
+
+    // An established backend generation change must refresh even if
+    // the provider's native counters repeat (no boot ID in this fixture).
+    slowGeneration = "3";
+    coordinator.requestAll(generation, wake);
+    waitWakes(6);
+    const auto restarted = coordinator.publishCompleted(generation);
+    assert(restarted.size() == 2);
+    assert(slowPolling.changeEvents().size() == 6);
+    assert(fastPolling.changeEvents().empty());
+    assert(slow.statusReadCount == 3);
+    assert(fast.statusReadCount == 1);
     coordinator.stop();
+    std::cout << "POLL_AGENT_GENERATION_REPEATED_COUNTERS_REFRESH=PASS" << std::endl;
     std::cout << "POLL_PROVIDER_WORKER_BACKEND_ISOLATION=PASS" << std::endl;
 }
 
