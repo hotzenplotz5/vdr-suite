@@ -638,6 +638,49 @@
     return path;
   }
 
+  // Music uses backend-scoped provider identities. Keep 64-bit IDs opaque.
+  function musicPath(options, resource) {
+    if (!options || typeof options.backendId !== 'string' ||
+        !/^[A-Za-z0-9._-]{1,128}$/.test(options.backendId))
+      throw new Error('Music requires canonical backendId');
+    const fields = {
+      capabilities: [], playback: [], artwork: ['trackId'],
+      artists: ['limit', 'offset', 'search', 'genre'],
+      albums: ['limit', 'offset', 'search', 'artist', 'genre'],
+      tracks: ['limit', 'offset', 'search', 'artist', 'genre', 'albumId', 'playlistId', 'favorites'],
+      genres: ['limit', 'offset', 'search'],
+      playlists: ['limit', 'offset', 'search'],
+      queue: ['limit', 'offset'], lyrics: ['limit', 'offset', 'trackId'],
+      control: [], play: [], edit: [], scan: []
+    };
+    if (!Object.prototype.hasOwnProperty.call(fields, resource))
+      throw new Error('Unknown Music resource');
+    const query = options.query === undefined ? {} : options.query;
+    if (!query || typeof query !== 'object' || Array.isArray(query))
+      throw new Error('Music query must be an object');
+    const pairs = ['backendId=' + encodeURIComponent(options.backendId)];
+    Object.keys(query).forEach(key => {
+      if (!fields[resource].includes(key)) throw new Error('Unknown Music query field: ' + key);
+      const value = query[key];
+      if (key === 'limit' || key === 'offset') {
+        if (!Number.isSafeInteger(value) || value < (key === 'limit' ? 1 : 0) ||
+            value > (key === 'limit' ? 12 : 2147483519))
+          throw new Error('Invalid Music page');
+      } else if (key === 'trackId' || key === 'playlistId') {
+        if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value))
+          throw new Error('Music ID must be an opaque decimal string');
+      } else if (key === 'favorites') {
+        if (value !== true) throw new Error('Music favorites filter must be true');
+      } else if (typeof value !== 'string' || !value) {
+        throw new Error('Music filter must be a non-empty string');
+      }
+      pairs.push(encodeURIComponent(key) + '=' + encodeURIComponent(key === 'favorites' ? '1' : value));
+    });
+    if (['artwork','lyrics'].includes(resource) && !Object.prototype.hasOwnProperty.call(query,'trackId'))
+      throw new Error('Music requires current trackId');
+    return '/api/v1/addons/music/' + resource + '?' + pairs.join('&');
+  }
+
   function operationItemPath(options) {
     if (!options || typeof options !== 'object' || Array.isArray(options)) {
       throw new Error('Operation item options must be an object');
@@ -688,6 +731,20 @@
       });
     }
 
+
+    function requestMusicMutation(resource, input, body) {
+      const path = musicPath(input, resource);
+      const headers = Object.assign({Accept: 'application/json'}, defaultHeaders,
+        copyHeaders(input.headers), {'Content-Type': 'application/json'});
+      return fetchImpl(buildUrl(baseUrl, path), {
+        method: 'POST', headers,
+        credentials: input.credentials !== undefined ? input.credentials : normalized.credentials,
+        cache: input.cache, signal: input.signal, body: JSON.stringify(body)
+      }).then(response => parseJsonBody(response).then(payload => {
+        if (!response.ok) throw new VdrSuitePublicClientError(path,response.status,payload,response);
+        return payload;
+      }));
+    }
 
     function requestArtworkImage(path, options) {
       const input = options && typeof options === 'object' ? options : {};
@@ -2116,6 +2173,32 @@
           throw new Error('Media Check requires opaque checkId');
         }
         return request(mediaImportPath(value, 'media-checks/' + value.checkId), value);
+      },
+      getMusicCapabilities(options) {
+        return request(musicPath(options, 'capabilities'), options);
+      },
+      getMusicPlayback(options) {
+        return request(musicPath(options, 'playback'), options);
+      },
+      getMusicCatalog(resource, options) {
+        if (!['artists','albums','tracks','genres','playlists','queue','lyrics'].includes(resource))
+          throw new Error('Unknown Music collection');
+        return request(musicPath(options, resource), options);
+      },
+      musicArtworkUrl(options) {
+        return buildUrl(baseUrl, musicPath(options, 'artwork'));
+      },
+      controlMusic(options, body) {
+        return requestMusicMutation('control', options, body);
+      },
+      playMusic(options, body) {
+        return requestMusicMutation('play', options, body);
+      },
+      editMusic(options, body) {
+        return requestMusicMutation('edit', options, body);
+      },
+      scanMusic(options, body) {
+        return requestMusicMutation('scan', options, body);
       },
       getImageGalleryLibrary(options) {
         return request(imageGalleryPath(options, 'library'), options);
