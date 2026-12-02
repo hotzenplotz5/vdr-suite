@@ -1,0 +1,47 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+class El{
+  constructor(doc,tag){this.ownerDocument=doc;this.tagName=tag;this.children=[];this.dataset={};this.handlers={};this.textContent='';}
+  appendChild(e){this.children.push(e);e.parentNode=this;return e;}
+  append(...els){els.forEach(e=>this.appendChild(e));}
+  replaceChildren(...els){this.children.forEach(e=>e.parentNode=null);this.children=[];this.append(...els);}
+  setAttribute(k,v){this[k]=v;}
+  addEventListener(k,f){(this.handlers[k]||=[]).push(f);}
+  emit(k,event={}){for(const f of this.handlers[k]||[])f({preventDefault(){},...event});}
+  contains(el){return this===el||this.children.some(e=>e.contains(el));}
+  find(fn){if(fn(this))return this;for(const e of this.children){const found=e.find(fn);if(found)return found;}return null;}
+  focus(){this.ownerDocument.activeElement=this;this.emit('focus');}
+  remove(){if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(e=>e!==this);this.parentNode=null;}}
+}
+const doc={createElement(tag){return new El(this,tag);},getElementById(id){return this.head.find(e=>e.id===id);}};
+doc.head=doc.createElement('head');const host=doc.createElement('main'),window={};
+vm.runInNewContext(fs.readFileSync('web/frontend/modules/music.js','utf8'),{window});
+const flush=()=>new Promise(r=>setImmediate(r));
+async function run(){
+  const calls=[],handlers={},source={closed:false,addEventListener(k,f){handlers[k]=f;},close(){this.closed=true;}};
+  let playback={mode:'playing',trackId:'9223372036854775807',title:'Current',artist:'Artist',positionAnchorMs:1000,durationMs:60000,selected:1,count:2,queueRevision:'1',libraryRevision:'1'},fail=false;
+  const api={
+    getMusicPlayback:async o=>{calls.push(['state',o.backendId]);return {playback};},
+    getMusicCatalog:async(kind,o)=>{calls.push([kind,o.backendId,{...o.query}]);if(fail)throw Error('offline');return kind==='lyrics'?{state:'ready',lines:[{timeMs:1000,text:'Line'}]}:kind==='albums'?{items:[{title:'Album',albumArtist:'Artist',albumId:'opaque',artworkTrackId:'5',trackCount:2}],more:true}:kind==='queue'?{queueRevision:playback.queueRevision,selected:1,items:[{title:'Queued',position:1}],more:false}:{items:[{title:'Song',trackId:'9223372036854775807',favorite:false}],more:false};},
+    musicArtworkUrl:o=>'/art/'+o.query.trackId,
+    playMusic:async(o,b)=>calls.push(['play',o.backendId,{...b},o.headers]),
+    controlMusic:async(o,b)=>calls.push(['control',o.backendId,{...b},o.headers]),
+    editMusic:async(o,b)=>calls.push(['edit',o.backendId,{...b}])
+  };
+  const mounted=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',createSource:()=>source,mutationHeaders:()=>({'X-CSRF-Token':'fixture'})});
+  const byText=t=>host.find(e=>e.tagName==='button'&&e.textContent===t);
+  await flush();assert.equal(calls.filter(c=>c[0]==='albums').length,1);
+  const album=byText('Album · Artist · 2 tracks');assert(album);album.focus();assert.equal(host.find(e=>e.tagName==='img').src,'/art/5');
+  album.emit('click');await flush();assert.equal(calls.at(-1)[2].albumId,'opaque');
+  byText('Song').emit('click');await flush();assert(calls.some(c=>c[0]==='play'&&c[2].trackId==='9223372036854775807'&&c[3]['X-CSRF-Token']==='fixture'));
+  const count=calls.length;handlers.update({data:JSON.stringify({backendId:'other',changedDomains:['music']})});await flush();assert.equal(calls.length,count);
+  byText('Queue').emit('click');await flush();assert(byText('▶ 1. Queued'));
+  playback={...playback,queueRevision:'2'};handlers.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(calls.at(-1)[0],'queue');
+  byText('Lyrics').emit('click');await flush();assert(host.find(e=>e.textContent==='0:01  Line'));
+  fail=true;handlers.resync({});await flush();assert(host.find(e=>e.textContent==='0:01  Line'),'retain successful lyrics on transient failure');
+  fail=false;byText('Stop').emit('click');await flush();assert(calls.some(c=>c[0]==='control'&&c[2].action==='stop'));assert(byText('Song'),'stop restores library context');
+  mounted.dispose();assert(source.closed);assert.equal(host.children.length,0);
+  const before=calls.length;handlers.resync({});await flush();assert.equal(calls.length,before);
+  console.log('test_music_mount passed');
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

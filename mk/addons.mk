@@ -842,6 +842,7 @@ test-ci-frontend: test-addon-image-gallery-frontend
 .PHONY: test-addon-music-frontend
 test-addon-music-frontend:
 	node web/frontend/tests/test_music_public_v1_client.js
+	node web/frontend/tests/test_music_mount.js
 
 test-ci-frontend: test-addon-music-frontend
 test-frontend-contracts: test-addon-music-frontend
