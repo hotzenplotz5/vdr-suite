@@ -182,6 +182,8 @@
   "settings.accountAdminGrants": "Access & role",
   "settings.accountAdminGrantPermission": "Role / permission",
   "settings.accountAdminGrantBackend": "Applies to",
+  "settings.accountAdminGrantCheckboxHint": "Check a permission to grant it immediately. Uncheck to revoke it after confirmation.",
+  "settings.accountAdminGrantInherited": "Already granted globally",
   "settings.accountAdminGrantServerPolicy": "Choose what this user may do and where it applies. The available options come directly from the server.",
   "settings.accountAdminChoosePermission": "Choose an option …",
   "settings.accountAdminEnsureGrant": "Add access",
