@@ -97,6 +97,13 @@ public:
         const std::string& backendId,
         const std::string& backendNativeId) const;
 
+    // Persisted image evidence only; never load detail text/genre lists.
+    // Keep gallery and person order identical to the full metadata read.
+    VdrRecordingNativeMetadataRecord findArtworkByBackendNativeId(
+        const std::string& backendId,
+        const std::string& backendNativeId,
+        bool includePeople = true) const;
+
     VdrRecordingNativePersonSearchResult searchPeople(
         const std::string& backendId,
         const VdrRecordingNativePersonSearchQuery& query) const;

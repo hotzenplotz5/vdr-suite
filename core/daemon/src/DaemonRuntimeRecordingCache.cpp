@@ -1124,6 +1124,17 @@ void DaemonRuntime::publishRecordingPresentationChanges()
     }
 }
 
+VdrRecordingNativeMetadataRecord DaemonRuntime::readNativeRecordingArtwork(
+    const std::string& backendId, const std::string& nativeId,
+    bool includePeople) const
+{
+    for (const auto& context : backendRuntimeContexts_)
+        if (context && context->backendId == backendId && context->recordingMetadataRepository)
+            return context->recordingMetadataRepository->findArtworkByBackendNativeId(
+                backendId, nativeId, includePeople);
+    return {};
+}
+
 std::string DaemonRuntime::resolveContinueWatchingPreferredArtwork(
     const VdrRecording& recording, const ManualRecordingMetadataAssignment& manual)
 {
@@ -1135,10 +1146,12 @@ std::string DaemonRuntime::resolveContinueWatchingPreferredArtwork(
         0, 0, selected, manual.revision);
     if (!id.empty() || selected || !vdrRecordingFolderController_)
         return id;
-    const auto native = vdrRecordingFolderController_->findNativeMetadata(
-        recording.backendId, recording.backendNativeId);
-    for (const auto& image : VdrRecordingFolderController::publicMetadataArtwork(
-            recording, manual, native))
+    const auto native = readNativeRecordingArtwork(
+        recording.backendId, recording.backendNativeId, false);
+    const auto images = VdrRecordingFolderController::publicMetadataArtwork(recording, manual, native);
+    for (const auto& image : images)
         if (image.kind == "preferred") return image.artworkId;
+    for (const auto& image : images)
+        if (image.kind == "gallery" && image.orientation == "portrait") return image.artworkId;
     return std::string{};
 }

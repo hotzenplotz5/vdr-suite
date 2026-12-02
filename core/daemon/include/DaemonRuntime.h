@@ -257,6 +257,9 @@ private:
         const RecordingArtworkWarmHints& artworkWarmHints);
     void publishCompletedRecordingRefreshes();
     void publishRecordingPresentationChanges();
+    VdrRecordingNativeMetadataRecord readNativeRecordingArtwork(
+        const std::string& backendId, const std::string& nativeId,
+        bool includePeople) const;
     std::string resolveContinueWatchingPreferredArtwork(
         const VdrRecording& recording, const ManualRecordingMetadataAssignment& manual);
     void publishPendingHbbtvPresentationChanges();

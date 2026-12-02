@@ -6559,8 +6559,8 @@ bool DaemonRuntime::initialize()
             {
                 const auto native = selected.found && selected.relationshipLocked
                     ? VdrRecordingNativeMetadataRecord{}
-                    : vdrRecordingFolderController_->findNativeMetadata(
-                        request.backendId, found.recording.backendNativeId);
+                    : readNativeRecordingArtwork(
+                        request.backendId, found.recording.backendNativeId, true);
                 const auto image = vdrRecordingFolderController_->loadPublicMetadataArtwork(
                     found.recording, selected, native, request.artworkId);
                 if (image)

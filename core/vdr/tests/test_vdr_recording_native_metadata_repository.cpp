@@ -4,6 +4,8 @@
 #include <cassert>
 #include <cstdio>
 #include <iostream>
+#include <sqlite3.h>
+#include <string>
 
 namespace
 {
@@ -73,6 +75,33 @@ int main()
         assert(repository.storeResolution("", nativeId, foundMetadata(key), 1000, 2000, 0));
         assertFoundRecord(repository.find("default", key), nativeId, key);
 
+        // A poster lookup reads only the indexed identity and gallery. The
+        // full detail owner and persisted person ordinals are unchanged.
+        int reads = 0;
+        assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+            [](unsigned, void* context, void* stmt, void*) -> int {
+                const std::string sql = sqlite3_sql(static_cast<sqlite3_stmt*>(stmt));
+                if (sql.find("SELECT ") == 0) ++*static_cast<int*>(context);
+                return 0;
+            }, &reads) == SQLITE_OK);
+        const auto poster = repository.findArtworkByBackendNativeId("default", nativeId, false);
+        assert(reads == 2);
+        assert(poster.exists() && poster.metadata.found && poster.recordingKey == key);
+        assert(poster.metadata.preferredArtwork.path == "movies/13/poster.jpg");
+        assert(poster.metadata.preferredArtwork.width == 780);
+        assert(poster.metadata.images.size() == 1 && poster.metadata.images[0].orientation == "landscape");
+        assert(poster.metadata.people.empty() && poster.metadata.genres.empty() &&
+            poster.metadata.productionCountries.empty() && poster.metadata.overview.empty());
+        reads = 0;
+        const auto allImages = repository.findArtworkByBackendNativeId("default", nativeId);
+        assert(reads == 3 && allImages.metadata.people.size() == 2);
+        assert(allImages.metadata.people[0].image.path == "actors/tom-hanks.jpg");
+        assert(!allImages.metadata.people[1].image.available);
+        assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+        assert(!repository.findArtworkByBackendNativeId("other", nativeId).exists());
+        assert(!repository.findArtworkByBackendNativeId("default", "").exists());
+        assertFoundRecord(repository.find("default", key), nativeId, key);
+
         VdrRecordingNativePersonSearchQuery query; query.name = "hAnKs"; query.limit = 20;
         const auto byName = repository.searchPeople("default", query); assert(byName.totalCount == 1); assert(byName.entries.size() == 1);
         assert(byName.entries[0].normalizedName == "tom-hanks"); assert(byName.entries[0].role == "actor");
@@ -96,6 +125,9 @@ int main()
         assert(repository.storeResolution("default", nativeId, negativeMetadata(key), 2200, 0, 3000));
         const auto missing = repository.find("default", key); assert(missing.contentState == "not_found"); assert(!missing.metadata.found);
         assert(missing.metadata.people.empty()); assert(missing.metadata.images.empty()); assert(missing.negativeExpiresAt == 3000);
+        const auto missingArtwork = repository.findArtworkByBackendNativeId("default", nativeId);
+        assert(missingArtwork.exists() && !missingArtwork.metadata.found &&
+            missingArtwork.metadata.images.empty() && missingArtwork.metadata.people.empty());
         assert(repository.searchPeople("default", {}).totalCount == 0);
 
         assert(repository.storeResolution("living-room", nativeId, foundMetadata(key), 1000, 2000, 0));
