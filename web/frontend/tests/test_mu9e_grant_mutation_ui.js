@@ -15,7 +15,8 @@ const uiSource = fs.readFileSync(
 assert(adapterSource.includes('setAccountGrant('));
 assert(adapterSource.includes('VdrSuiteBrowserSession'));
 assert(adapterSource.includes('csrfHeaders'));
-assert(uiSource.includes('settings-account-admin-grant-ensure'));
+assert(uiSource.includes('settings-account-admin-grant-permission-checkbox'));
+assert(!uiSource.includes("document.createElement('select');\n        permissionInput"));
 assert(uiSource.includes('settings-account-admin-grant-revoke'));
 assert(uiSource.includes('grantMutationErrorText'));
 assert(uiSource.includes('overview.grantsEtag'));
@@ -201,16 +202,28 @@ async function renderRoot() {
   return root;
 }
 
+function findPermissionCheckbox(root, permission) {
+  return findAllByClass(root, 'settings-account-admin-grant-permission-checkbox')
+    .find(checkbox => checkbox.value === permission) || null;
+}
+
+function setGrantScope(root, backendId) {
+  const backend = findByClass(root, 'settings-account-admin-grant-backend-input');
+  assert(backend);
+  backend.value = backendId;
+  backend.listeners.change();
+  return backend;
+}
+
+// Exercise the real checkbox event rather than the old dropdown/button path.
 function setEnsureFields(root, permission, backendId) {
-  const permissionInput =
-    findByClass(root, 'settings-account-admin-grant-permission-input');
-  const backendInput =
-    findByClass(root, 'settings-account-admin-grant-backend-input');
-  assert(permissionInput);
-  assert(backendInput);
-  permissionInput.value = permission;
-  backendInput.value = backendId;
-  return findByClass(root, 'settings-account-admin-grant-ensure');
+  setGrantScope(root, backendId);
+  const checkbox = findPermissionCheckbox(root, permission);
+  assert(checkbox, 'missing server-backed permission checkbox: ' + permission);
+  return {listeners: {click() {
+    checkbox.checked = true;
+    return checkbox.listeners.change();
+  }}};
 }
 
 (async function() {
@@ -219,46 +232,36 @@ function setEnsureFields(root, permission, backendId) {
     findAllByClass(root, 'settings-account-admin-grant-revoke').length, 1
   );
 
-  const permissionPicker =
-    findByClass(root, 'settings-account-admin-grant-permission-input');
   const backendPicker =
     findByClass(root, 'settings-account-admin-grant-backend-input');
-  assert(permissionPicker && backendPicker);
-  assert.strictEqual(permissionPicker.tagName, 'SELECT',
-    'grant permission must be a server-backed selector, not free text');
-  assert.strictEqual(backendPicker.tagName, 'SELECT',
+  assert(backendPicker && backendPicker.tagName === 'SELECT',
     'grant scope must be a selector, not free text');
-  assert.deepStrictEqual(
-    permissionPicker.children.flatMap(function(child) {
-      return child.tagName === 'OPTGROUP'
-        ? child.children.map(option => option.value) : [child.value];
-    }),
-    ['', 'role.admin', 'role.read-only', 'channels.view', 'recordings.rename', 'timers.view']
-  );
-  assert(!permissionPicker.children.some(function(item) {
-    return item.tagName === 'OPTGROUP' && item.label === 'Add-ons';
-  }), 'inactive addon capabilities must not offer grant controls');
-  assert.deepStrictEqual(
-    backendPicker.children.map(option => option.value),
-    ['*', 'default', 'bedroom']
-  );
+  const visible = findAllByClass(root,
+    'settings-account-admin-grant-permission-checkbox');
+  assert(visible.length > 0);
+  assert(visible.every(checkbox => checkbox.type === 'checkbox'),
+    'grant permission must be server-backed checkboxes, not free text');
+  assert.deepStrictEqual(visible.map(item => item.value), [
+    'role.admin', 'role.read-only', 'channels.view',
+    'recordings.rename', 'timers.view'
+  ]);
+  assert(findPermissionCheckbox(root, 'channels.view').checked === false,
+    'a backend-only grant must not appear as a global grant');
+  assert(!findPermissionCheckbox(root, 'addons.media.import'),
+    'inactive addon capabilities must not offer grant controls');
+  assert.deepStrictEqual(backendPicker.children.map(option => option.value),
+    ['*', 'default', 'bedroom']);
+
   addonEffective = true;
   const addonRoot = await renderRoot();
-  const addonPicker = findByClass(
-    addonRoot, 'settings-account-admin-grant-permission-input');
-  const group = addonPicker.children.find(function(child) {
-    return child.tagName === 'OPTGROUP' && child.label === 'Add-ons';
-  });
-  assert(group, 'active effective provider must create Add-ons group');
-  assert(group.children.some(function(option) {
-    return option.value === 'addons.media.import';
-  }), 'only reviewed effective import permission must be selectable');
+  assert(findPermissionCheckbox(addonRoot, 'addons.media.import'),
+    'active effective provider must create an add-on checkbox');
   const callsBeforeScopeDenial = calls.filter(function(call) {
     return call.name === 'setAccountGrant';
   }).length;
-  const deniedEnsure = setEnsureFields(
-    addonRoot, 'addons.media.import', 'bedroom');
-  assert.strictEqual(await deniedEnsure.listeners.click(), false);
+  setGrantScope(addonRoot, 'bedroom');
+  assert(!findPermissionCheckbox(addonRoot, 'addons.media.import'),
+    'inactive backend must not expose an add-on checkbox');
   assert.strictEqual(calls.filter(function(call) {
     return call.name === 'setAccountGrant';
   }).length, callsBeforeScopeDenial,
@@ -266,27 +269,23 @@ function setEnsureFields(root, permission, backendId) {
 
   addonEffective = false;
 
-  // Available grants follow selected scope; existing grant mutations are not changed.
+  // The granted checkbox reflects direct scope, and inherited global grants
+  // are labelled rather than duplicated for the backend.
   function choicesForScope(root, scope) {
-    const picker = findByClass(root, 'settings-account-admin-grant-permission-input');
-    const backend = findByClass(root, 'settings-account-admin-grant-backend-input');
-    backend.value = scope;
-    backend.listeners.change();
-    return picker.children.flatMap(function(child) {
-      return child.tagName === 'OPTGROUP'
-        ? child.children.map(option => option.value) : [child.value];
-    });
+    setGrantScope(root, scope);
+    return findAllByClass(root, 'settings-account-admin-grant-permission-checkbox')
+      .map(item => item.value);
   }
   const originalGrants = cloneItems();
-  // A role must not cause the browser to invent effective permission policy.
-  // Only an exact current-scope grant suppresses an option; the server still
-  // determines which permission values are supported and authorized.
   grantItems = [{permission: 'role.admin', backendId: '*'}];
   let roleRoot = await renderRoot();
   for (const scope of ['*', 'default', 'bedroom']) {
     const choices = choicesForScope(roleRoot, scope);
-    assert(!choices.includes('role.admin'),
-      'already granted global role must not be duplicated');
+    assert(choices.includes('role.admin'));
+    const admin = findPermissionCheckbox(roleRoot, 'role.admin');
+    assert(admin.checked, 'global administrator must show as checked');
+    assert.strictEqual(admin.disabled, scope !== '*',
+      'inherited global role must be changed only at global scope');
     assert(choices.includes('role.read-only'));
     assert(choices.includes('channels.view'),
       'role inheritance must not hide server-supported permissions');
@@ -294,26 +293,32 @@ function setEnsureFields(root, permission, backendId) {
 
   grantItems = [{permission: 'role.admin', backendId: 'default'}];
   roleRoot = await renderRoot();
-  assert(!choicesForScope(roleRoot, 'default').includes('role.admin'),
-    'exact backend role grant must not be duplicated');
-  assert(choicesForScope(roleRoot, 'default').includes('timers.view'),
-    'backend role must not imply a browser-owned permission filter');
+  choicesForScope(roleRoot, 'default');
+  assert(findPermissionCheckbox(roleRoot, 'role.admin').checked,
+    'exact backend role grant must be shown as checked');
   assert(choicesForScope(roleRoot, '*').includes('role.admin'),
     'backend role must not hide the separate global role scope');
+  assert(!findPermissionCheckbox(roleRoot, 'role.admin').checked,
+    'backend role must not masquerade as an existing global grant');
   assert(choicesForScope(roleRoot, 'bedroom').includes('channels.view'),
     'backend administrator must not hide another backend');
 
   grantItems = [{permission: 'channels.view', backendId: 'default'}];
   roleRoot = await renderRoot();
-  assert(!choicesForScope(roleRoot, 'default').includes('channels.view'));
-  assert(choicesForScope(roleRoot, '*').includes('channels.view'),
-    'backend grant must not hide global scope');
-  assert(choicesForScope(roleRoot, 'bedroom').includes('channels.view'));
+  choicesForScope(roleRoot, 'default');
+  assert(findPermissionCheckbox(roleRoot, 'channels.view').checked);
+  choicesForScope(roleRoot, '*');
+  assert(!findPermissionCheckbox(roleRoot, 'channels.view').checked,
+    'backend grant must not be shown as a global assignment');
 
   grantItems = [{permission: 'channels.view', backendId: '*'}];
   roleRoot = await renderRoot();
-  assert(!choicesForScope(roleRoot, '*').includes('channels.view'));
-  assert(!choicesForScope(roleRoot, 'default').includes('channels.view'));
+  choicesForScope(roleRoot, '*');
+  assert(findPermissionCheckbox(roleRoot, 'channels.view').checked);
+  choicesForScope(roleRoot, 'default');
+  assert(findPermissionCheckbox(roleRoot, 'channels.view').checked);
+  assert(findPermissionCheckbox(roleRoot, 'channels.view').disabled,
+    'globally inherited right is visible but not separately revoked');
   grantItems = originalGrants;
 
   assert(calls.some(call => call.name === 'getBackends'),
@@ -374,7 +379,7 @@ function setEnsureFields(root, permission, backendId) {
   assert(status.textContent.includes('zwischenzeitlich geändert'));
 
   mutationStatus = 422;
-  ensure = setEnsureFields(root, 'unsupported.permission', 'default');
+  ensure = setEnsureFields(root, 'recordings.rename', 'default');
   const beforeUnsupported =
     calls.filter(call => call.name === 'setAccountGrant').length;
   await ensure.listeners.click();
@@ -401,13 +406,13 @@ function setEnsureFields(root, permission, backendId) {
   assert(status.textContent.includes('kein nutzbarer Administrator'));
 
   mutationStatus = 403;
-  ensure = setEnsureFields(root, 'epg.view', 'default');
+  ensure = setEnsureFields(root, 'recordings.rename', 'default');
   await ensure.listeners.click();
   status = findByClass(root, 'settings-account-admin-status');
   assert(status.textContent.includes('globale Administrationsberechtigung'));
 
   mutationStatus = 401;
-  ensure = setEnsureFields(root, 'epg.view', 'default');
+  ensure = setEnsureFields(root, 'recordings.rename', 'default');
   await ensure.listeners.click();
   status = findByClass(root, 'settings-account-admin-status');
   assert(status.textContent.includes('Browser-Anmeldung'));
@@ -415,7 +420,7 @@ function setEnsureFields(root, permission, backendId) {
   mutationStatus = 200;
   grantEtagAvailable = false;
   root = await renderRoot();
-  ensure = setEnsureFields(root, 'epg.view', 'default');
+  ensure = setEnsureFields(root, 'recordings.rename', 'default');
   const beforeMissingRevision =
     calls.filter(call => call.name === 'setAccountGrant').length;
   await ensure.listeners.click();
@@ -440,12 +445,11 @@ function setEnsureFields(root, permission, backendId) {
     'cancelled Grant revoke must not mutate'
   );
 
-  ensure = setEnsureFields(root, '   ', 'default');
   const beforeBlank = calls.filter(call => call.name === 'setAccountGrant').length;
-  await ensure.listeners.click();
+  assert(!findPermissionCheckbox(root, ' '),
+    'server-owned checkbox catalogue must not contain blank grant values');
   assert.strictEqual(
-    calls.filter(call => call.name === 'setAccountGrant').length,
-    beforeBlank,
+    calls.filter(call => call.name === 'setAccountGrant').length, beforeBlank,
     'blank Grant tuple must fail before mutation'
   );
 
