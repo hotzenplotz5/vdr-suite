@@ -863,7 +863,7 @@ int main()
     assert(page.lyricsRevision==UINT64_MAX && page.lyricsTrackId==17 && page.total==3 &&
            page.lyricsState==2 && page.lyricsKind==2 && page.lines.size()==1 &&
            page.lines[0].timeMs==1200 && page.lines[0].text.size()==8192 && (page.flags&16));
-    nativeEvent.kind=7;
+    nativeEvent.kind=7; nativeEvent.state.sequence=43;
     assert(IsSuiteBridgeMusicEvent(nativeEvent));
     Page largest; largest.kind=Tracks; largest.status=0;
     Row full;
