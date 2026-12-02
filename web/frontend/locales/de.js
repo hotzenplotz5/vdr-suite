@@ -183,6 +183,8 @@
   "settings.accountAdminGrants": "Zugriff & Rolle",
   "settings.accountAdminGrantPermission": "Rolle / Berechtigung",
   "settings.accountAdminGrantBackend": "Gültig für",
+  "settings.accountAdminGrantCheckboxHint": "Häkchen setzen: Zugriff direkt hinzufügen. Häkchen entfernen: Zugriff nach Bestätigung entziehen.",
+  "settings.accountAdminGrantInherited": "Bereits serverweit vergeben",
   "settings.accountAdminGrantServerPolicy": "Wähle aus, was dieser Benutzer darf und wo es gilt. Die verfügbaren Optionen kommen direkt vom Server.",
   "settings.accountAdminChoosePermission": "Bitte auswählen …",
   "settings.accountAdminEnsureGrant": "Zugriff hinzufügen",
