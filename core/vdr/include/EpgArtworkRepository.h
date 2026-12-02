@@ -62,6 +62,7 @@ public:
 private:
     Database& database_;
     mutable std::mutex mutex_;
+    mutable bool schemaReady_ = false;
 
     bool ensureSchemaLocked() const;
 

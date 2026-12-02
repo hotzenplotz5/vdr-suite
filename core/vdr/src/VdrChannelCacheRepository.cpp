@@ -5,6 +5,7 @@
 #include <sqlite3.h>
 
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -29,6 +30,65 @@ void bindText(
         value.c_str(),
         -1,
         SQLITE_TRANSIENT);
+}
+
+bool textMatches(sqlite3_stmt* statement, int column, const std::string& value)
+{
+    return sqlite3_column_type(statement, column) == SQLITE_TEXT &&
+        columnText(statement, column) == value &&
+        static_cast<std::size_t>(sqlite3_column_bytes(statement, column)) ==
+            value.size();
+}
+
+// Compare the exact persisted channel fields under the existing write
+// transaction. Input order is not persisted; duplicate IDs must still
+// take the original replacement path and fail atomically.
+bool matchesStoredChannels(
+    sqlite3* database,
+    const std::string& backendId,
+    const std::vector<VdrChannel>& channels)
+{
+    std::unordered_map<std::string, const VdrChannel*> expected;
+    expected.reserve(channels.size());
+    for (const auto& channel : channels)
+    {
+        if (channel.id.empty()) continue;
+        if (!expected.emplace(channel.id, &channel).second) return false;
+    }
+
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(database,
+            "SELECT channel_id,channel_number,name,provider,group_name,"
+            "radio,encrypted,enabled FROM vdr_channel_cache WHERE backend_id=?;",
+            -1, &statement, nullptr) != SQLITE_OK)
+        return false;
+
+    bool matches = sqlite3_bind_text(statement, 1, backendId.c_str(), -1,
+        SQLITE_TRANSIENT) == SQLITE_OK;
+    int rc = SQLITE_DONE;
+    std::size_t seen = 0;
+    while (matches && (rc = sqlite3_step(statement)) == SQLITE_ROW)
+    {
+        const auto found = expected.find(columnText(statement, 0));
+        if (found == expected.end())
+        {
+            matches = false;
+            break;
+        }
+        const auto& channel = *found->second;
+        matches = textMatches(statement, 0, channel.id) &&
+            sqlite3_column_int64(statement, 1) == channel.number &&
+            textMatches(statement, 2, channel.name) &&
+            textMatches(statement, 3, channel.provider) &&
+            textMatches(statement, 4, channel.group) &&
+            sqlite3_column_int64(statement, 5) == (channel.radio ? 1 : 0) &&
+            sqlite3_column_int64(statement, 6) == (channel.encrypted ? 1 : 0) &&
+            sqlite3_column_int64(statement, 7) == (channel.enabled ? 1 : 0);
+        ++seen;
+    }
+    const int finalized = sqlite3_finalize(statement);
+    return matches && rc == SQLITE_DONE && finalized == SQLITE_OK &&
+        seen == expected.size();
 }
 }
 
@@ -80,6 +140,15 @@ bool VdrChannelCacheRepository::replaceChannelsForBackend(
 
     if (!database_.execute("BEGIN IMMEDIATE TRANSACTION;"))
     {
+        return false;
+    }
+
+    // A normal EPG warmup need not rewrite an unchanged channel snapshot.
+    // Changed or unreadable comparisons retain the original replacement.
+    if (matchesStoredChannels(database_.handle(), normalizedBackendId, channels))
+    {
+        if (database_.execute("COMMIT;")) return true;
+        database_.execute("ROLLBACK;");
         return false;
     }
 
