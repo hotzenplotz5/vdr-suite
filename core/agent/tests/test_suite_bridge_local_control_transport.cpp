@@ -340,7 +340,8 @@ void serveOperation(
     int replyCode,
     std::string payload,
     std::size_t expectedNewlines = 0,
-    const std::string& expectedPayload = {})
+    const std::string& expectedPayload = {},
+    const std::vector<std::string>& morePayloads = {})
 {
     const int listener =
         socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
@@ -392,6 +393,11 @@ void serveOperation(
     assert(encodeResponse(response, bytes));
     assert(send(client, bytes.data(), bytes.size(), 0) ==
         static_cast<ssize_t>(bytes.size()));
+    for (const auto &part:morePayloads) {
+        response.payload=part;
+        assert(encodeResponse(response,bytes));
+        assert(send(client,bytes.data(),bytes.size(),0)==static_cast<ssize_t>(bytes.size()));
+    }
 
     close(client);
     close(listener);
@@ -1170,6 +1176,38 @@ int main()
         assert(reply.transportSucceeded() && reply.replyCode==900 &&
                result.status==0 && result.count==12);
         provider.join();
+    }
+
+    {
+        namespace music = vdrsuite::agent::music;
+        const std::string path=hbbtvEventPath+"-music-artwork";
+        std::string request;
+        assert(music::encodeArtworkRequest(17,request));
+        music::ArtworkResult expected{17,0,std::string("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\2\0\0\0\2\0",24)};
+        expected.png.resize(3*music::ArtworkChunkBytes+19,'x');
+        expected.png[12345]='\0';
+        std::vector<std::string> frames;
+        for(std::size_t offset=0;offset<expected.png.size();offset+=music::ArtworkChunkBytes) {
+            std::string part;
+            assert(music::encodeArtworkChunk(expected,offset,part));
+            frames.push_back(std::move(part));
+        }
+        for(bool truncated:{false,true}) {
+            std::vector<std::string> more;
+            if(!truncated) more.assign(frames.begin()+1,frames.end());
+            std::thread provider([&] {
+                serveOperation(path,Operation::MusicCatalogArtwork,900,frames.front(),0,request,more);
+            });
+            waitForSocket(path);
+            hbbtvEventConfig.socketPath=path;
+            SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
+            music::ArtworkResult result;
+            const auto reply=transport.readMusicArtwork(17,result);
+            if(truncated) assert(!reply.transportSucceeded() && result.png.empty());
+            else assert(reply.transportSucceeded() && reply.replyCode==900 &&
+                        result.status==0 && result.trackId==17 && result.png==expected.png);
+            provider.join();
+        }
     }
 
     const std::string musicEventPath = hbbtvEventPath + "-music";

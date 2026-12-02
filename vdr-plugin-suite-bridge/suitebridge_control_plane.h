@@ -6,6 +6,7 @@
 #include "suitebridge_music_catalog.h"
 #include "suitebridge_music_control.h"
 #include "suitebridge_music_play.h"
+#include "suitebridge_music_artwork.h"
 
 #include <array>
 #include <atomic>
@@ -28,7 +29,7 @@ public:
       Operation, const std::string &)>;
   using Logger = std::function<void(const std::string &)>;
 
-  static constexpr std::size_t OperationCount = 30;
+  static constexpr std::size_t OperationCount = 31;
   static constexpr std::size_t ServiceClassCount = 4;
 
   struct Metrics final {
@@ -68,6 +69,8 @@ public:
   void DispatchMusicControl(const SuiteBridgeMusicControl::Caller &call);
   void DispatchMusicPlay(const SuiteBridgeMusicPlay::Caller &call);
   bool AcceptMusicPlayResult(const MP3CatalogPlayResultV1 &result);
+  void DispatchMusicArtwork(const SuiteBridgeMusicArtwork::Caller &call);
+  bool AcceptMusicArtworkResult(const MP3CatalogArtworkResultV1 &result);
   void DispatchMusicCatalog(const SuiteBridgeMusicCatalog::Caller &call);
   bool AcceptMusicCatalogResult(const MP3CatalogResultV1 &result);
   Metrics SnapshotMetrics() const;
@@ -93,6 +96,8 @@ private:
   void finishMusicCatalog(bool stopping = false);
   void finishMusicControl(bool stopping = false);
   void finishMusicPlay(bool stopping = false);
+  void finishMusicArtwork(bool stopping = false);
+  void sendMusicArtworkChunk(short events);
   void presentationEventLoop();
   void workerLoop(ServiceClass serviceClass);
   bool validatePeer(int fd);
@@ -121,6 +126,9 @@ private:
   SuiteBridgeMusicCatalog musicCatalog_;
   SuiteBridgeMusicControl musicControl_;
   SuiteBridgeMusicPlay musicPlay_;
+  SuiteBridgeMusicArtwork musicArtwork_;
+  // Owned solely by acceptLoop; never accessed by VDR main thread.
+  std::unique_ptr<SuiteBridgeMusicArtwork::Job> musicArtworkTransfer_;
   Logger logger_;
   int listenFd_ = -1;
   std::atomic<bool> running_{false};

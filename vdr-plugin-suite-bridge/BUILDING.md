@@ -161,3 +161,13 @@ MP3-CatalogPlayResult-v1 callback, independently of catalog and playback
 control slots. Returns native status and admitted track count, not decoder
 success. Timeout after dispatch is uncertain; no automatic replay. Observe
 actual playback via existing music hints/snapshot. No native paths in errors.
+
+MusicCatalogArtwork (31) takes a native positive track ID, copies the native
+borrowed PNG on the main-thread completion callback (native 512x512 and
+8 MiB bound), and streams it over the original request socket in ordered
+64 KiB binary chunks with total length/offset/identity/status. The existing
+accept poll loop makes nonblocking one-frame progress alongside other
+requests. At most one native request and one transfer are live; no persistent
+cover cache, transcoder, path input or larger shared frame. Empty successful
+image is distinct from failure; partial/mismatched transfers never publish a
+partial result. Existing configured operation deadline covers the full stream.

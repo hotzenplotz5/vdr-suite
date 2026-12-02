@@ -196,3 +196,18 @@ successful decoding; use playback events/snapshot. No replay of uncertain
 mutations. Previous playback-control Suite CI 46799777189 passed 6/6; actual
 fast-regression log includes both local control-plane transport tests. Catalog
 package CI 46797807495 passed 23/23. New native playback slice CI pending.
+
+### MUSIC.1 — native artwork transport (2026-12-02)
+
+Private operation 31 requests artwork by native track ID (including opt-in
+album artwork candidate). Native provider owns rendering and cache. Borrowed
+PNG copied once on callback, existing 8 MiB/512x512 provider bounds, 64 KiB
+ordered chunks over same local socket with nonblocking accept-loop progress;
+no enlarged shared frame or retained cache. Agent validates identity, offsets,
+size/status and PNG header; only complete images returned. Zero bytes with
+accepted status means no usable cover. Tests cover multi-frame binary fidelity,
+borrowed lifetime, wrong identities, missing/duplicate frames, empty image and
+truncated Agent stream; native image decoding not retested by synthetic fixture.
+Prior playback commit f32632c: Suite CI 46802379054 6/6, package CI 46802378941
+23/23, actual fast-regression log job 143191934730 passed both transport tests.
+New artwork CI pending. No runtime activation or public API.

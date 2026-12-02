@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music native artwork transport (development)
+
+- Transfer native PNG previews by track identity over bounded nonblocking same-socket frames. Complete images only, no second renderer or persistent cover cache.
+
 ## 2026-12-02 — Music native catalog playback (development)
 
 - Play or enqueue track, exact album or playlist through native asynchronous completion with typed status/count, independently of catalog reads. No replay on uncertain timeout.

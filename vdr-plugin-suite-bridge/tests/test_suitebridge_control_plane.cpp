@@ -27,7 +27,8 @@ Response transact(
     Operation operation,
     std::uint64_t requestId,
     std::uint64_t deadline,
-    const std::string& payload = {})
+    const std::string& payload = {},
+    vdrsuite::agent::music::ArtworkResult *artwork=nullptr)
 {
   const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
   assert(fd >= 0);
@@ -57,11 +58,23 @@ Response transact(
       recv(fd, bytes.data(), bytes.size(), MSG_TRUNC);
   assert(received > 0);
   bytes.resize(static_cast<std::size_t>(received));
-  close(fd);
-
   Response response;
   std::string reason;
   assert(decodeResponse(bytes, response, reason));
+  if (artwork) {
+    vdrsuite::agent::music::ArtworkAssembly assembly(artwork->trackId);
+    while(true) {
+      assert(response.requestId==requestId && assembly.Append(response));
+      if(assembly.Done()) break;
+      bytes.resize(MaximumResponseFrameBytes+1);
+      const auto n=recv(fd,bytes.data(),bytes.size(),MSG_TRUNC);
+      assert(n>0 && static_cast<std::size_t>(n)<=MaximumResponseFrameBytes);
+      bytes.resize(static_cast<std::size_t>(n));
+      assert(decodeResponse(bytes,response,reason));
+    }
+    *artwork=assembly.Take();
+  }
+  close(fd);
   return response;
 }
 
@@ -566,7 +579,7 @@ int main()
     assert(decodeQuery(payload,decoded) && decoded.artist==query.artist);
     auto pending=std::async(std::launch::async,[&] {
       return transact(path,Operation::MusicCatalogQuery,21,
-          monotonicNowNanoseconds()+9000000000ULL,payload);
+          monotonicNowNanoseconds()+12000000000ULL,payload);
     });
     const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
     while(server.SnapshotMetrics().admittedByOperation[27]==0 &&
@@ -661,6 +674,53 @@ int main()
     assert(!encodePlay({PlayKind::Album,false,17,play.source,play.album,{}},playPayload));
     assert(encodePlay({PlayKind::Track,false,17,{},{},{}},playPayload));
     assert(encodePlay({PlayKind::Playlist,true,23,{},{},{}},playPayload));
+
+    // Synthetic native PNG header plus binary payload larger than one frame.
+    // Verifies byte transport, not image decoding (native renderer owns that).
+    std::string png("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\2\0\0\0\2\0",24);
+    png.resize(3*ArtworkChunkBytes+37,'x');
+    png[ArtworkChunkBytes]='\0';
+    const auto original=png;
+    std::string artworkPayload;
+    assert(encodeArtworkRequest(17,artworkPayload));
+    ArtworkResult image; image.trackId=17;
+    auto artworkPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogArtwork,29,
+          monotonicNowNanoseconds()+3000000000ULL,artworkPayload,&image);
+    });
+    const auto artworkUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool artworkSubmitted=false;
+    while(!artworkSubmitted && std::chrono::steady_clock::now()<artworkUntil)
+      server.DispatchMusicArtwork([&](const char *id,void *data) {
+        auto &n=*static_cast<MP3CatalogArtworkV1 *>(data);
+        assert(std::strcmp(id,"MP3-CatalogArtwork-v1")==0 && n.trackId==17);
+        n.status=0; n.requestId=91; artworkSubmitted=true; return true;
+      });
+    assert(artworkSubmitted);
+    MP3CatalogArtworkResultV1 cover{};
+    cover.size=sizeof(cover); cover.requestId=91; cover.trackId=18;
+    cover.bytes=static_cast<uint32_t>(png.size());
+    cover.png=reinterpret_cast<const unsigned char *>(png.data());
+    assert(!server.AcceptMusicArtworkResult(cover));
+    cover.trackId=17; cover.requestId=90;
+    assert(!server.AcceptMusicArtworkResult(cover));
+    cover.requestId=91;
+    assert(server.AcceptMusicArtworkResult(cover));
+    png.assign(png.size(),'z');
+    assert(artworkPending.get().result==Result::Success);
+    assert(image.trackId==17 && image.status==0 && image.png==original);
+    assert(server.SnapshotMetrics().executedByOperation[30]==1);
+    ArtworkAssembly malformedArtwork(17);
+    Response chunk; chunk.result=Result::Success; chunk.replyCode=900;
+    assert(encodeArtworkChunk(image,ArtworkChunkBytes,chunk.payload));
+    assert(!malformedArtwork.Append(chunk)); // missing first frame
+    assert(encodeArtworkChunk(image,0,chunk.payload));
+    assert(malformedArtwork.Append(chunk) && !malformedArtwork.Done());
+    assert(!malformedArtwork.Append(chunk)); // duplicate offset
+    ArtworkAssembly emptyArtwork(17);
+    assert(encodeArtworkChunk({17,0,{}},0,chunk.payload));
+    assert(emptyArtwork.Append(chunk) && emptyArtwork.Done() && emptyArtwork.Take().png.empty());
+    assert(!encodeArtworkRequest(0,artworkPayload));
     assert(transact(path,Operation::MusicSnapshot,22,
         monotonicNowNanoseconds()+1000000000ULL).result==Result::Success);
     assert(transact(path,Operation::MusicCatalogQuery,23,

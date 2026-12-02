@@ -13,6 +13,7 @@
 #include "SuiteBridgeMusicCatalogProtocol.h"
 #include "SuiteBridgeMusicControlProtocol.h"
 #include "SuiteBridgeMusicPlayProtocol.h"
+#include "SuiteBridgeMusicArtworkProtocol.h"
 #include "SuiteBridgeControlSocketPath.h"
 #include "SuiteBridgeLiveSourceTransport.h"
 
@@ -70,6 +71,7 @@ public:
 
     // Private read-only native provider snapshot, not an activation grant.
     SuiteBridgeCommandReply readMusicSnapshot();
+    SuiteBridgeCommandReply readMusicArtwork(std::int64_t trackId,music::ArtworkResult &result);
     SuiteBridgeCommandReply playMusicCatalog(const music::Play &request, music::PlayResult &result);
     SuiteBridgeCommandReply controlMusicPlayback(const music::Control &control, music::ControlStatus &status);
     // Private result projection; native status is distinct from transport success.
@@ -135,7 +137,8 @@ private:
     static bool safeToken(const std::string&);
     SuiteBridgeCommandReply executeOperation(
         control::Operation,
-        const std::string&);
+        const std::string&,
+        music::ArtworkResult *artwork=nullptr);
     using EventPayloadHandler = std::function<bool(const std::string&)>;
     bool startEventStream(control::Operation, EventPayloadHandler);
     void stopEventStream();

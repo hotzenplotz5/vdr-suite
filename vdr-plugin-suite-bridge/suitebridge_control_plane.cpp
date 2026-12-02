@@ -398,6 +398,71 @@ void SuiteBridgeControlPlane::log(
   logger_(message.str());
 }
 
+void SuiteBridgeControlPlane::DispatchMusicArtwork(const SuiteBridgeMusicArtwork::Caller &call)
+{
+  if (!Running()) return;
+  musicArtwork_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicCatalogArtwork)];
+    return call(id, data);
+  });
+}
+
+bool SuiteBridgeControlPlane::AcceptMusicArtworkResult(const MP3CatalogArtworkResultV1 &result)
+{
+  return musicArtwork_.OnResult(result);
+}
+
+void SuiteBridgeControlPlane::finishMusicArtwork(bool stopping)
+{
+  // At most one transfer and one pending native request; no retained cache.
+  if (musicArtworkTransfer_ &&
+      (stopping || monotonicNowNanoseconds()>=musicArtworkTransfer_->request.deadlineNanoseconds)) {
+    close(musicArtworkTransfer_->fd);
+    ++rejected_;
+    musicArtworkTransfer_.reset();
+  }
+  if (musicArtworkTransfer_) return;
+  auto job=musicArtwork_.Take(stopping);
+  if (!job) return;
+  if (job->result==Result::Success || job->result==Result::NativeRejected) {
+    musicArtworkTransfer_=std::move(job);
+    return;
+  }
+  ++rejected_;
+  if (job->result==Result::DeadlineExpired &&
+      job->phase==SuiteBridgeMusicArtwork::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  sendResult(job->fd,job->request,job->result,0,{},"music_artwork_unavailable");
+  close(job->fd);
+}
+
+void SuiteBridgeControlPlane::sendMusicArtworkChunk(short events)
+{
+  if (!musicArtworkTransfer_) return;
+  auto &job=*musicArtworkTransfer_;
+  auto finish=[&](bool ok) {
+    if (!ok || job.result!=Result::Success) ++rejected_;
+    log(job.request.operation,job.request.requestId,ok?"music_artwork_complete":"music_artwork_transfer_failed");
+    close(job.fd); musicArtworkTransfer_.reset();
+  };
+  if ((events & (POLLERR|POLLHUP|POLLNVAL)) ||
+      monotonicNowNanoseconds()>=job.request.deadlineNanoseconds) {
+    finish(false); return;
+  }
+  if (!(events & POLLOUT)) return;
+  Response response;
+  response.result=job.result; response.requestId=job.request.requestId;
+  response.replyCode=job.result==Result::Success?900:451;
+  std::vector<std::uint8_t> frame;
+  if (!vdrsuite::agent::music::encodeArtworkChunk(job.outcome,job.offset,response.payload) ||
+      !encodeResponse(response,frame)) { finish(false); return; }
+  const auto sent=send(job.fd,frame.data(),frame.size(),MSG_NOSIGNAL|MSG_DONTWAIT);
+  if (sent<0 && (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)) return;
+  if (sent!=static_cast<ssize_t>(frame.size())) { finish(false); return; }
+  job.offset+=response.payload.size()-vdrsuite::agent::music::ArtworkHeaderBytes;
+  if (job.offset==job.outcome.png.size()) finish(true);
+}
+
 void SuiteBridgeControlPlane::DispatchMusicPlay(const SuiteBridgeMusicPlay::Caller &call)
 {
   if (!Running()) return;
@@ -502,16 +567,19 @@ void SuiteBridgeControlPlane::acceptLoop()
     finishMusicControl();
     finishMusicPlay();
     finishMusicCatalog();
-    pollfd descriptor{};
-    descriptor.fd = listenFd_;
-    descriptor.events = POLLIN;
+    finishMusicArtwork();
+    pollfd descriptors[2]={{listenFd_,POLLIN,0},
+        {musicArtworkTransfer_?musicArtworkTransfer_->fd:-1,POLLOUT,0}};
     int ready = 0;
     do {
-      ready = poll(&descriptor, 1, 100);
+      ready = poll(descriptors, 2, 100);
     } while (ready < 0 && errno == EINTR);
 
-    if (ready <= 0 ||
-        (descriptor.revents & POLLIN) == 0)
+    // Nonblocking one-frame progress; a slow cover receiver cannot monopolize
+    // the accept thread or the existing provider/control workers.
+    if (ready>0 && descriptors[1].revents)
+      sendMusicArtworkChunk(descriptors[1].revents);
+    if (ready <= 0 || (descriptors[0].revents & POLLIN) == 0)
       continue;
 
     const int client = accept(listenFd_, nullptr, nullptr);
@@ -567,6 +635,21 @@ void SuiteBridgeControlPlane::acceptLoop()
           {},
           "deadline_expired_at_admission");
       close(client);
+      continue;
+    }
+
+    if (request.operation == Operation::MusicCatalogArtwork) {
+      const auto admitted=musicArtwork_.Admit(client,request);
+      if (admitted==SuiteBridgeMusicArtwork::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy=admitted==SuiteBridgeMusicArtwork::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client,request,busy?Result::Overloaded:Result::NativeRejected,
+            busy?0:501,{},busy?"music_artwork_busy":"music_artwork_invalid");
+        close(client);
+      }
       continue;
     }
 
@@ -698,6 +781,7 @@ void SuiteBridgeControlPlane::acceptLoop()
   finishMusicControl(true);
   finishMusicPlay(true);
   finishMusicCatalog(true);
+  finishMusicArtwork(true);
 }
 
 void SuiteBridgeControlPlane::presentationEventLoop()
