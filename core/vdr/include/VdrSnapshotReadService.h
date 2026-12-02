@@ -13,17 +13,6 @@
 #include <string>
 #include <vector>
 
-// Value-only projection for serial Core snapshot health/summary reads.
-struct VdrSnapshotSummary
-{
-    bool available = false;
-    VdrStatus status{false, "", "", 0, ""};
-    std::size_t channelCount = 0;
-    std::size_t eventCount = 0;
-    std::size_t timerCount = 0;
-    std::size_t recordingCount = 0;
-};
-
 class VdrSnapshotReadService
 {
 public:
@@ -33,6 +22,7 @@ public:
     bool hasSnapshot() const;
     bool hasSnapshotForBackend(const std::string& backendId) const;
     std::vector<VdrSnapshot> getSnapshots() const;
+    std::vector<VdrSnapshotSummary> getSummaries() const;
     VdrSnapshotSummary getSummary() const;
     VdrSnapshotSummary getSummaryForBackend(const std::string& backendId) const;
 

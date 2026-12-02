@@ -729,6 +729,12 @@ class CountingSummaryAccess final : public SnapshotAccessService
 public:
     using SnapshotAccessService::SnapshotAccessService;
     mutable int reads = 0;
+    mutable int fullCollectionReads = 0;
+    std::vector<VdrSnapshot> snapshots() const override
+    {
+        ++fullCollectionReads;
+        return SnapshotAccessService::snapshots();
+    }
     const VdrSnapshot* snapshot() const override
     {
         ++reads;
@@ -747,9 +753,11 @@ static void test_summary_routes_read_only_one_snapshot()
     SnapshotCacheService cacheService(cache);
     CountingSummaryAccess accessService(cacheService);
     auto home = makeControllerSnapshot();
+    home.backendId = "home";
     home.status.diskFreeMb = 500;
     cache.updateForBackend("home", home);
     auto remote = makeControllerSnapshot();
+    remote.backendId = "remote";
     remote.status.diskFreeMb = 0;
     remote.channels.clear();
     remote.recordings.clear();
@@ -786,7 +794,26 @@ static void test_summary_routes_read_only_one_snapshot()
           serializer.serializeHealth(false, missing, 0, 0, 0, 0, "missing"));
     check(controller.getSnapshotSummaryForBackend("missing"),
           serializer.serializeSnapshotSummary(false, 0, 0, 0, 0, "missing"));
+    const auto collection = controller.getSnapshots();
+    assertJsonResponse(collection);
+    assert(collection.body == serializer.serializeSnapshots({home, remote}));
+    assert(accessService.reads == 2);
+    assert(accessService.fullCollectionReads == 0);
+    accessService.reads = 0;
+    cache.clearBackend("home");
+    const auto single = controller.getSnapshots();
+    assertJsonResponse(single);
+    assert(single.body == serializer.serializeSnapshots({remote}));
+    assert(accessService.reads == 1);
+    assert(accessService.fullCollectionReads == 0);
+    accessService.reads = 0;
     cache.clear();
+    const auto empty = controller.getSnapshots();
+    assertJsonResponse(empty);
+    assert(empty.body == serializer.serializeSnapshots({}));
+    assert(accessService.reads == 0);
+    assert(accessService.fullCollectionReads == 0);
+    std::cout << "VDR_SNAPSHOT_COLLECTION_NO_DOMAIN_COPIES=PASS\n";
     check(controller.getHealth(),
           serializer.serializeHealth(false, missing, 0, 0, 0, 0));
     check(controller.getSnapshotSummary(),
