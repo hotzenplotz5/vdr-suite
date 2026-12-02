@@ -1364,6 +1364,26 @@ int main()
         assert(reply.transportSucceeded() && reply.replyCode==900);
         assert(received.rows.size()==1 && received.rows[0].count==12 && received.rows[0].id==8);
         catalogServer.join();
+        query={}; query.kind=catalog::TrackSource; query.trackId=17; query.limit=1;
+        assert(catalog::encodeQuery(query,request));
+        expected={}; expected.kind=query.kind; expected.status=0;
+        catalog::Row track; track.id=17; track.flags=catalog::LocalSource;
+        track.source="/srv/music"; track.relativePath="album/track.flac";
+        expected.rows.push_back(track);
+        assert(catalog::encodePage(expected,response));
+        auto wrong=query; wrong.trackId=18;
+        assert(!catalog::decodePage(response,wrong,received));
+        expected.rows[0].relativePath="../outside.flac";
+        std::string invalid; assert(!catalog::encodePage(expected,invalid));
+        query.source="/arbitrary"; assert(!catalog::encodeQuery(query,invalid)); query.source.clear();
+        std::thread sourceServer([&] {
+            serveOperation(catalogPath,Operation::MusicCatalogQuery,900,response,0,request);
+        });
+        waitForSocket(catalogPath);
+        const auto sourceReply=transport.queryMusicCatalog(query,received);
+        assert(sourceReply.transportSucceeded() && sourceReply.replyCode==900);
+        assert(received.rows.size()==1 && received.rows[0].relativePath=="album/track.flac");
+        sourceServer.join();
     }
 
     {

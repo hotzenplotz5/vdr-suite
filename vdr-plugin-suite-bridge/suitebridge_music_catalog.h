@@ -13,7 +13,7 @@
 // No link dependency on the optional provider.
 struct MP3CatalogQueryV1 {
     uint32_t size, kind, flags, limit, offset;
-    int64_t playlistId;
+    union { int64_t playlistId; int64_t trackId; };
     char source[4096], artist[1024], album[1024], albumArtist[1024], genre[1024], search[1024];
     uint64_t requestId;
     uint32_t status;
@@ -80,7 +80,8 @@ public:
         job->fd=fd; job->request=request;
         auto &n=job->query;
         n.size=sizeof(n); n.kind=q.kind; n.flags=q.flags; n.limit=q.limit;
-        n.offset=q.offset; n.playlistId=q.playlistId;
+        n.offset=q.offset;
+        if(q.kind==vdrsuite::agent::music::TrackSource) n.trackId=q.trackId; else n.playlistId=q.playlistId;
         job->lyricsTrackId=q.lyricsTrackId;
         auto copy=[](auto &dest,const std::string &s) { std::memcpy(dest,s.c_str(),s.size()+1); };
         copy(n.source,q.source); copy(n.artist,q.artist); copy(n.album,q.album);
@@ -139,6 +140,8 @@ public:
             job_->phase=Job::Done;
             return;
         }
+        // Native kind 6 is exact track; private kind 6 remains queue pages.
+        if(q.kind==vdrsuite::agent::music::TrackSource) q.kind=6;
         const bool available=call("MP3-CatalogQuery-v1",&q);
         std::lock_guard<std::mutex> guard(mutex_);
         if(!job_ || job_->serial!=serial) return;
@@ -156,9 +159,11 @@ public:
         if(r.size!=sizeof(r)) return false;
         std::lock_guard<std::mutex> guard(mutex_);
         if(!job_ || job_->phase!=Job::Awaiting || r.requestId!=job_->query.requestId ||
-           r.kind!=job_->query.kind) return false;
+           r.kind!=(job_->query.kind==vdrsuite::agent::music::TrackSource?6U:job_->query.kind)) return false;
         if(r.status>5 || r.count>job_->query.limit || (r.count && !r.rows) ||
-           (r.status && r.count)) {
+           (r.status && r.count) ||
+           (job_->query.kind==vdrsuite::agent::music::TrackSource && r.count &&
+             r.rows[0].id!=job_->query.trackId)) {
             job_->status=5; job_->result=Result::NativeRejected;
         } else {
             job_->status=r.status; job_->flags=r.flags; job_->count=r.count;
@@ -218,7 +223,12 @@ public:
             r.flags=n.flags; r.favorite=n.favorite; r.disc=n.disc; r.number=n.number; r.year=n.year;
             r.source=bounded(n.source); r.title=bounded(n.title); r.artist=bounded(n.artist);
             r.album=bounded(n.album); r.albumArtist=bounded(n.albumArtist); r.genre=bounded(n.genre);
-            // Do not forward the native filesystem/stream path or provider error.
+            // Only the explicit private source lookup carries a relative path.
+            // Legacy catalog rows never forward native paths or provider errors.
+            if(p.kind==vdrsuite::agent::music::TrackSource) {
+                if(r.flags&vdrsuite::agent::music::LocalSource) r.relativePath=bounded(n.path);
+                else r.source.clear();
+            }
             p.rows.push_back(std::move(r));
         }
         return vdrsuite::agent::music::encodePage(p,payload);

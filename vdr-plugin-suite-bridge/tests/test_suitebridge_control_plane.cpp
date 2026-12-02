@@ -863,6 +863,32 @@ int main()
     assert(page.lyricsRevision==UINT64_MAX && page.lyricsTrackId==17 && page.total==3 &&
            page.lyricsState==2 && page.lyricsKind==2 && page.lines.size()==1 &&
            page.lines[0].timeMs==1200 && page.lines[0].text.size()==8192 && (page.flags&16));
+    Query exact; exact.kind=TrackSource; exact.trackId=17; exact.limit=1;
+    assert(encodeQuery(exact,payload));
+    auto sourcePending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,43,
+          monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    const auto sourceUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool sourceRead=false;
+    while(!sourceRead && std::chrono::steady_clock::now()<sourceUntil)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
+        auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
+        assert(q.kind==6 && q.trackId==17 && q.limit==1);
+        q.status=0; q.requestId=2026; sourceRead=true; return true;
+      });
+    assert(sourceRead);
+    MP3CatalogRowV1 track{}; track.id=17; track.flags=LocalSource;
+    std::strcpy(track.source,"/srv/music"); std::strcpy(track.path,"album/track.flac");
+    MP3CatalogResultV1 sourceResult{}; sourceResult.size=sizeof(sourceResult);
+    sourceResult.kind=6; sourceResult.requestId=2026; sourceResult.status=0;
+    sourceResult.count=1; sourceResult.flags=LocalSource; sourceResult.rows=&track;
+    assert(server.AcceptMusicCatalogResult(sourceResult));
+    auto sourceResponse=sourcePending.get();
+    assert(sourceResponse.result==Result::Success && decodePage(sourceResponse.payload,exact,page));
+    assert(page.rows.size()==1 && page.rows[0].source=="/srv/music" &&
+           page.rows[0].relativePath=="album/track.flac");
     nativeEvent.kind=7; nativeEvent.state.sequence=43;
     assert(IsSuiteBridgeMusicEvent(nativeEvent));
     Page largest; largest.kind=Tracks; largest.status=0;

@@ -397,3 +397,9 @@ The web library uses the existing `editMusic` contract for create, rename, delet
 ### MUSIC.3 — capability-aligned web view
 
 Native capability evidence now selects available catalog, queue, lyrics, artwork and control functions. No unsupported catalog request is sent by the player-only view. Timed lyrics mark the line at the last authoritative reported position, without inventing a continuously updated position. Targeted DOM fixture passed in V8 shim; full CI and UI parity remain open.
+
+### MUSIC.4 B — independent source resolution (in progress)
+
+- Native MP3 `eba6a684ccc6` and `a410618af561` implement opt-in exact indexed track lookup and configured local source evidence without starting native playback.
+- SuiteBridge reuses private MusicCatalogQuery operation 28, kind 8, maps to native kind 6 and returns the bounded source/root-relative path only to the internal media owner. Old catalog, queue and lyrics layouts remain unchanged. Internal transport regressions added; CI pending.
+- Next: existing MediaSession ownership and file-open/Range delivery, followed by browser playback and independent-session lifecycle tests. No browser audio readiness claim, no new public permission or service.
