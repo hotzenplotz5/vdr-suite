@@ -22,9 +22,9 @@ void DaemonRuntime::publishPendingHbbtvPresentationChanges()
         {VdrChangeEvent(VdrChangeType::HbbtvPresentationChanged)},
         hbbtvPresentationChangedBackendId_);
 
-    for (const auto& entry : snapshotChangeFeed_->entries()) {
-        if (entry.sequenceNumber() > previousLatestSequenceNumber) {
-            liveTransportService_->publishChangeFeedEntry(entry);
-        }
-    }
+    // appendChanges adds at most one entry. Only the newly appended
+    // retained entry can be published; do not scan the replay history per frame.
+    const auto& entries = snapshotChangeFeed_->entries();
+    if (!entries.empty() && entries.back().sequenceNumber() > previousLatestSequenceNumber)
+        liveTransportService_->publishChangeFeedEntry(entries.back());
 }

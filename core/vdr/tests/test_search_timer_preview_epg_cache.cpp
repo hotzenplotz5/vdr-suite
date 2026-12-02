@@ -226,8 +226,42 @@ static void test_owned_publication_transfers_exact_vector_generation()
     std::cout << "SEARCHTIMER_PREVIEW_OWNED_GENERATION=PASS\n";
 }
 
+static void test_retired_generations_release_without_losing_other_backends()
+{
+    SearchTimerPreviewEpgCache cache;
+    auto build = [&] {
+        std::vector<VdrEvent> events(4096, make_event("17", "Test"));
+        events.front().description = std::string(4096, 'z');
+        return events;
+    };
+    cache.updateReady("other", {make_event("other", "Other")});
+    auto other = cache.sharedEventsForBackend("other");
+    for (int action = 0; action < 4; ++action) {
+        auto held = cache.updateReadyOwned("home", build());
+        std::weak_ptr<const std::vector<VdrEvent>> weak = held;
+        switch (action) {
+        case 0: cache.markWarming("home"); break;
+        case 1: cache.markUnavailable("home"); break;
+        case 2: cache.clearBackend("home"); break;
+        case 3: cache.clear(); break;
+        }
+        const auto expected = action == 0 ? SearchTimerPreviewEpgCacheStatus::Warming :
+            action == 1 ? SearchTimerPreviewEpgCacheStatus::Unavailable :
+                          SearchTimerPreviewEpgCacheStatus::Unknown;
+        assert(cache.statusForBackend("home") == expected);
+        assert(!cache.sharedEventsForBackend("home"));
+        assert(held->size() == 4096 && held->front().description.size() == 4096);
+        held.reset();
+        assert(weak.expired());
+        if (action < 3) assert(cache.sharedEventsForBackend("other") == other);
+        else assert(cache.backendIds().empty() && other->front().id == "other");
+    }
+    std::cout << "SEARCHTIMER_PREVIEW_RETIRE_GENERATIONS=PASS\n";
+}
+
 int main()
 {
+    test_retired_generations_release_without_losing_other_backends();
     test_owned_publication_transfers_exact_vector_generation();
     test_atomic_read_pairs_status_with_the_same_immutable_generation();
     test_immutable_runtime_snapshot_survives_invalidation_and_update();
