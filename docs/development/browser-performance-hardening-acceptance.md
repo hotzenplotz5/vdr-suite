@@ -510,3 +510,37 @@ During the offline-provider review, the legacy RESTfulAPI adapter was found to m
 ### Native validation of pre-failure-preserving checkpoint
 
 On exact `8f9a4225c5333e4187cf9f181822030b14dcbdc7`, CI #13749 architecture, frontend, packaging, documentation and Make audit passed; Public-v1 #3310 and VIDAA #3291 also passed. The [actual native fast log](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46848635236/job/143347283241) confirms `LIVE_OVERLAY_DEFERRED_PROVIDER_OWNER_PROJECTION=PASS`, `EPG_ACQUISITION_NO_CACHE_SIDE_EFFECTS=PASS`, `EPG_EXPLICIT_REFRESH_ACQUIRE_BEFORE_PUBLICATION=PASS`, `SEARCHTIMER_EXPLICIT_REFRESH_ACQUIRE_BEFORE_PUBLICATION=PASS`, and `DEFERRED_CACHE_REFRESH_OWNER_COMPLETION=PASS`. The later `test-test-http-server` compilation fails because the newly instantiated preview refresh controller is only forward-declared. Include its defining header directly in that fixture. The two actual HTTP/security integration markers still require execution; no green claim for the failed aggregate or later head.
+
+### PERF-FINAL.2 — final linkage stabilization (2026-12-02)
+
+The actual [CI #13751 fast regression log](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46851016605/job/143355426128) on
+`c601ee3d266e4993b2c35f0eb97dacd1c56122c7` confirms
+`LIVE_OVERLAY_DEFERRED_PROVIDER_OWNER_PROJECTION=PASS`,
+`EPG_NATIVE_HTTP_FAILURE_NOT_EMPTY_SUCCESS=PASS`,
+`EPG_FAILED_PROVIDER_RETAINS_AUTHORITATIVE_WINDOW=PASS`,
+`EPG_ACQUISITION_NO_CACHE_SIDE_EFFECTS=PASS`,
+`EPG_EXPLICIT_REFRESH_ACQUIRE_BEFORE_PUBLICATION=PASS` and
+`DEFERRED_CACHE_REFRESH_OWNER_COMPLETION=PASS`.
+The aggregate subsequently fails linking EpgEventRepository, EpgCacheService
+and EpgCacheController in the HTTP fixture. The focused fix at
+`7aa2de730b6258f3a6a530518debdac37afe22e4` adds these existing implementation
+units to `test-test-http-server`; artwork, metadata, VDR and preview dependencies
+are already supplied by its source groups. No test assertion or production
+behavior is changed by the linkage fix.
+
+Evidence levels for this closeout:
+
+| Level | State at linkage-fix checkpoint |
+| --- | --- |
+| Implementation | Bounded scope complete; test linkage repaired in source |
+| Unit/contract | Preceding native markers above verified; final candidate rerun pending |
+| Production integration | `DEFERRED_CACHE_REFRESH_ACTUAL_OUTCOME_AUDIT` and `LEGACY_EPG_DEFERRED_ROUTE_RESPONSE_EQUIVALENCE` must be confirmed from executed final-candidate logs |
+| Hosted CI | [Core #13752](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46873387079), [Recording R2 #3272](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46873387248), [Public-v1 #3313](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46873387350), [VIDAA #3294](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46873387088) on the exact linkage-fix SHA; record completed results separately |
+| Runtime deployment | Not performed; verify installed source and canonical staged runtime match |
+| Real yaVDR | Not exercised on this candidate; use the existing end-to-end comparison above |
+
+Only concrete acceptance failures remain implementation work in this slice.
+HbbTV STATUS/MEDIA polling is a documented, intentionally retained provider
+boundary, not a closeout blocker. Broader HTTP-200 JSON parser hardening is
+outside scope unless a concrete acceptance regression proves it necessary.
+No additional performance optimization or real speedup is claimed.
