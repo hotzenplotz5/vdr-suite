@@ -724,8 +724,79 @@ static void test_vdr_controller_returns_backend_snapshot_health()
            != std::string::npos);
 }
 
+class CountingSummaryAccess final : public SnapshotAccessService
+{
+public:
+    using SnapshotAccessService::SnapshotAccessService;
+    mutable int reads = 0;
+    const VdrSnapshot* snapshot() const override
+    {
+        ++reads;
+        return SnapshotAccessService::snapshot();
+    }
+    const VdrSnapshot* snapshotForBackend(const std::string& backendId) const override
+    {
+        ++reads;
+        return SnapshotAccessService::snapshotForBackend(backendId);
+    }
+};
+
+static void test_summary_routes_read_only_one_snapshot()
+{
+    SnapshotCache cache;
+    SnapshotCacheService cacheService(cache);
+    CountingSummaryAccess accessService(cacheService);
+    auto home = makeControllerSnapshot();
+    home.status.diskFreeMb = 500;
+    cache.updateForBackend("home", home);
+    auto remote = makeControllerSnapshot();
+    remote.status.diskFreeMb = 0;
+    remote.channels.clear();
+    remote.recordings.clear();
+    remote.events.resize(4096, remote.events.front());
+    remote.events.front().description = std::string(8192, 'x');
+    cache.updateForBackend("remote", remote);
+
+    VdrOverviewService overviewService(accessService);
+    VdrOverviewJsonSerializer jsonSerializer;
+    VdrSnapshotReadService readService(accessService);
+    VdrSnapshotReadJsonSerializer serializer;
+    auto controller = makeLiveController(
+        overviewService, jsonSerializer, readService, serializer);
+
+    const auto check = [&](const ApiResponse& response, const std::string& expected) {
+        assertJsonResponse(response);
+        assert(response.body == expected);
+        assert(accessService.reads == 1);
+        accessService.reads = 0;
+    };
+    // Legacy unscoped routes retain the last-backend view and default label.
+    check(controller.getHealth(),
+          serializer.serializeHealth(true, remote.status, 0, 4096, 1, 0));
+    check(controller.getSnapshotSummary(),
+          serializer.serializeSnapshotSummary(true, 0, 4096, 1, 0, "default", 0));
+    check(controller.getHealthForBackend("home"),
+          serializer.serializeHealth(true, home.status, 1, 1, 1, 1, "home"));
+    check(controller.getSnapshotSummaryForBackend("home"),
+          serializer.serializeSnapshotSummary(true, 1, 1, 1, 1, "home", 500));
+    check(controller.getSnapshotSummaryForBackend("remote"),
+          serializer.serializeSnapshotSummary(true, 0, 4096, 1, 0, "remote", 0));
+    const VdrStatus missing{false, "", "", 0, ""};
+    check(controller.getHealthForBackend("missing"),
+          serializer.serializeHealth(false, missing, 0, 0, 0, 0, "missing"));
+    check(controller.getSnapshotSummaryForBackend("missing"),
+          serializer.serializeSnapshotSummary(false, 0, 0, 0, 0, "missing"));
+    cache.clear();
+    check(controller.getHealth(),
+          serializer.serializeHealth(false, missing, 0, 0, 0, 0));
+    check(controller.getSnapshotSummary(),
+          serializer.serializeSnapshotSummary(false, 0, 0, 0, 0));
+    std::cout << "VDR_SNAPSHOT_SUMMARY_SINGLE_READ=PASS\n";
+}
+
 int main()
 {
+    test_summary_routes_read_only_one_snapshot();
     test_vdr_controller_returns_live_overview();
     test_vdr_controller_returns_snapshot_backed_overview();
     test_vdr_controller_returns_empty_snapshot_overview_defaults();
