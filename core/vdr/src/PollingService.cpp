@@ -90,11 +90,19 @@ void PollingService::recordMeasurement(const RuntimeMeasurement& measurement) co
     measurementSink_->recordMeasurement(measurement);
 }
 
-PollingService::PollObservation PollingService::collectPoll(
-    bool hasBaseline, const VdrChangeState& baseline) const
+PollingService::PollRequest PollingService::beginPoll()
+{
+    return {hasChangeState_, lastChangeState_,
+        snapshotCacheService_.cache().revisionForBackend(backendId_), ++pollTicket_};
+}
+
+PollingService::PollObservation PollingService::collectPoll(PollRequest request) const
 {
     const auto pollStarted = std::chrono::steady_clock::now();
     PollObservation observation;
+    observation.request = std::move(request);
+    const auto& baseline = observation.request.baseline;
+    const bool hasBaseline = observation.request.hasBaseline;
     observation.changeState = vdrService_.getChangeState();
 
     if (hasBaseline && !observation.changeState.readAvailable) {
@@ -239,14 +247,37 @@ PollingService::PollObservation PollingService::collectPoll(
     return observation;
 }
 
-void PollingService::publishPoll(PollObservation observation)
+bool PollingService::publishPoll(PollObservation observation)
 {
-    if (!observation.available) return;
+    const auto& request = observation.request;
+    // A superseded or duplicate completion must not clear current hints,
+    // modify the snapshot or advance the native change-state baseline.
+    if (request.ticket == 0 || request.ticket != pollTicket_ ||
+        request.ticket == completedTicket_) return false;
+    completedTicket_ = request.ticket;
+    changeEvents_.clear();
+    lastUpdatePlan_ = SnapshotUpdatePlan();
+    if (!observation.available) return false;
+
+    const auto current = snapshotCacheService_.cache().revisionForBackend(backendId_);
+    const auto& before = request.revision;
+    const auto& plan = observation.plan;
+    const bool full = observation.startup || plan.requiresFullSnapshot();
+    if (current.reset != before.reset || current.full != before.full ||
+        ((full || plan.shouldRefreshStatus()) && current.status != before.status) ||
+        ((full || plan.shouldRefreshRecordings()) && current.recordings != before.recordings) ||
+        ((full || plan.shouldRefreshTimers()) && current.timers != before.timers) ||
+        ((full || plan.shouldRefreshChannels()) && current.channels != before.channels) ||
+        ((full || plan.shouldRefreshEvents() || plan.hasSelectiveEventRefresh()) &&
+            current.events != before.events) ||
+        (full && current.searchTimers != before.searchTimers)) {
+        log(RuntimeLogLevel::Debug, "Discarding stale poll observation for backend " + backendId_);
+        return false;
+    }
 
     if (observation.startup || observation.plan.requiresFullSnapshot()) {
         snapshotCacheService_.updateSnapshotForBackend(backendId_, observation.snapshot);
     } else {
-        const auto& plan = observation.plan;
         const auto& snapshot = observation.snapshot;
         if (plan.shouldRefreshStatus())
             snapshotCacheService_.updateStatusForBackend(backendId_, snapshot.status);
@@ -268,22 +299,31 @@ void PollingService::publishPoll(PollObservation observation)
     }
     changeEvents_ = std::move(observation.changes);
     lastUpdatePlan_ = std::move(observation.plan);
+    return true;
+}
+
+void PollingService::failPoll(const PollRequest& request, const std::string& error)
+{
+    if (request.ticket == 0 || request.ticket != pollTicket_ ||
+        request.ticket == completedTicket_) return;
+    completedTicket_ = request.ticket;
+    changeEvents_.clear();
+    lastUpdatePlan_ = SnapshotUpdatePlan();
+    log(RuntimeLogLevel::Warning,
+        "Poll cycle failed for backend " + backendId_ +
+            "; preserving last snapshot and retrying: " + error);
 }
 
 void PollingService::poll()
 {
     const auto pollStarted = std::chrono::steady_clock::now();
 
-    // Change events are the output of THIS cycle, not a retained queue.
-    changeEvents_.clear();
-    lastUpdatePlan_ = SnapshotUpdatePlan();
-
+    const auto request = beginPoll();
     try {
         // Acquire every requested domain before touching the shared cache.
         // A provider exception cannot publish an incomplete observation.
-        auto observation = collectPoll(hasChangeState_, lastChangeState_);
-        if (!observation.available) return;
-        publishPoll(std::move(observation));
+        auto observation = collectPoll(request);
+        if (!publishPoll(std::move(observation))) return;
 
         RuntimeMeasurement pollMeasurement;
         pollMeasurement.component = "PollingService";
@@ -292,12 +332,7 @@ void PollingService::poll()
         recordMeasurement(pollMeasurement);
     }
     catch (const std::exception& error) {
-        changeEvents_.clear();
-        lastUpdatePlan_ = SnapshotUpdatePlan();
-        log(
-            RuntimeLogLevel::Warning,
-            "Poll cycle failed for backend " + backendId_ +
-                "; preserving last snapshot and retrying: " + error.what());
+        failPoll(request, error.what());
     }
 }
 

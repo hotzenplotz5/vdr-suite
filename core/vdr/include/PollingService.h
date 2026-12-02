@@ -53,11 +53,18 @@ public:
     const std::vector<VdrChangeEvent>& changeEvents() const;
     const SnapshotUpdatePlan& lastUpdatePlan() const;
 
-private:
+    // beginPoll/publishPoll are serial owner calls. collectPoll only reads
+    // provider data and the request value, not the live snapshot or baseline.
+    struct PollRequest {
+        bool hasBaseline = false;
+        VdrChangeState baseline;
+        SnapshotCache::Revision revision;
+        std::uint64_t ticket = 0;
+    };
+
     // Only acquired provider values, never a cache or change-feed reference.
-    // Collection and publication are distinct; poll() still owns both
-    // synchronously until the runtime completion path is wired.
     struct PollObservation {
+        PollRequest request;
         VdrChangeState changeState;
         bool available = false;
         bool startup = false;
@@ -67,10 +74,14 @@ private:
         std::vector<VdrEvent> selectiveEvents;
     };
 
-    PollObservation collectPoll(
-        bool hasBaseline, const VdrChangeState& baseline) const;
-    void publishPoll(PollObservation observation);
+    PollRequest beginPoll();
+    PollObservation collectPoll(PollRequest request) const;
+    bool publishPoll(PollObservation observation);
+    void failPoll(const PollRequest& request, const std::string& error);
 
+private:
+    std::uint64_t pollTicket_ = 0;
+    std::uint64_t completedTicket_ = 0;
     VdrSnapshotBuilder& snapshotBuilder_;
     VdrService& vdrService_;
     SnapshotCacheService& snapshotCacheService_;

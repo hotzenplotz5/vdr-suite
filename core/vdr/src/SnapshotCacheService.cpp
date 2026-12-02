@@ -194,7 +194,8 @@ void SnapshotCacheService::updateStatusForBackend(
     const std::string& backendId,
     const VdrStatus& status)
 {
-    cache_.updateDomainForBackend(backendId, &VdrSnapshot::status, status);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::status, status,
+        &SnapshotCache::Revision::status);
     incrementGeneration();
 }
 
@@ -202,7 +203,8 @@ void SnapshotCacheService::updateRecordingsForBackend(
     const std::string& backendId,
     const std::vector<VdrRecording>& recordings)
 {
-    cache_.updateDomainForBackend(backendId, &VdrSnapshot::recordings, recordings);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::recordings, recordings,
+        &SnapshotCache::Revision::recordings);
     incrementGeneration();
 }
 
@@ -235,7 +237,8 @@ void SnapshotCacheService::removeRecordingForBackend(
         return;
     }
 
-    cache_.updateDomainForBackend(backendId, &VdrSnapshot::recordings, recordings);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::recordings, recordings,
+        &SnapshotCache::Revision::recordings);
     incrementGeneration();
 }
 
@@ -243,7 +246,8 @@ void SnapshotCacheService::updateTimersForBackend(
     const std::string& backendId,
     const std::vector<VdrTimer>& timers)
 {
-    cache_.updateDomainForBackend(backendId, &VdrSnapshot::timers, timers);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::timers, timers,
+        &SnapshotCache::Revision::timers);
     incrementGeneration();
 }
 
@@ -251,7 +255,8 @@ void SnapshotCacheService::updateChannelsForBackend(
     const std::string& backendId,
     const std::vector<VdrChannel>& channels)
 {
-    cache_.updateDomainForBackend(backendId, &VdrSnapshot::channels, channels);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::channels, channels,
+        &SnapshotCache::Revision::channels);
     incrementGeneration();
 }
 
@@ -259,7 +264,8 @@ void SnapshotCacheService::updateEventsForBackend(
     const std::string& backendId,
     const std::vector<VdrEvent>& events)
 {
-    cache_.updateDomainForBackend(backendId, &VdrSnapshot::events, events);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::events, events,
+        &SnapshotCache::Revision::events);
     searchTimerPreviewEpgCache_.updateReady(
         backendId,
         events);
@@ -275,7 +281,8 @@ void SnapshotCacheService::mergeEventsForBackend(
 
     mergeEventValues(merged, events);
 
-    cache_.updateDomainForBackend(backendId, &VdrSnapshot::events, merged);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::events, merged,
+        &SnapshotCache::Revision::events);
     searchTimerPreviewEpgCache_.updateReady(
         backendId,
         merged);

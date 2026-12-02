@@ -7,6 +7,21 @@ SnapshotCache::SnapshotCache()
 {
 }
 
+SnapshotCache::Revision SnapshotCache::revisionForBackend(const std::string& backendId) const
+{
+    const auto it = revisionsByBackend_.find(backendId);
+    auto result = it == revisionsByBackend_.end() ? Revision{} : it->second;
+    result.reset = resetRevision_;
+    return result;
+}
+
+void SnapshotCache::markFullRevision(const std::string& backendId)
+{
+    Revision revision;
+    revision.full = ++revisionClock_;
+    revisionsByBackend_[backendId] = revision;
+}
+
 bool SnapshotCache::hasSnapshot() const
 {
     return hasSnapshot_;
@@ -29,6 +44,7 @@ void SnapshotCache::update(const VdrSnapshot& snapshot)
 
     snapshotsByBackend_[backendId] = snapshot_;
     snapshotsByBackend_[backendId].backendId = backendId;
+    markFullRevision(backendId);
 }
 
 void SnapshotCache::clear()
@@ -36,6 +52,8 @@ void SnapshotCache::clear()
     snapshot_ = VdrSnapshot{};
     hasSnapshot_ = false;
     snapshotsByBackend_.clear();
+    revisionsByBackend_.clear();
+    resetRevision_ = ++revisionClock_;
 }
 
 bool SnapshotCache::hasSnapshotForBackend(
@@ -67,12 +85,14 @@ void SnapshotCache::updateForBackend(
     snapshot_ = backendSnapshot;
     snapshotsByBackend_[backendId] = std::move(backendSnapshot);
     hasSnapshot_ = true;
+    markFullRevision(backendId);
 }
 
 void SnapshotCache::clearBackend(
     const std::string& backendId)
 {
     snapshotsByBackend_.erase(backendId);
+    markFullRevision(backendId);
 
     if (snapshot_.backendId == backendId)
     {
