@@ -493,7 +493,8 @@
               });
               const inherited = globalGrant && !exact;
               const line = document.createElement('label');
-              line.className = 'settings-account-admin-grant-option';
+              line.className = 'settings-account-admin-grant-option' +
+                (inherited ? ' inherited' : '');
               const checkbox = document.createElement('input');
               checkbox.type = 'checkbox';
               checkbox.className = 'settings-account-admin-grant-permission-checkbox';
