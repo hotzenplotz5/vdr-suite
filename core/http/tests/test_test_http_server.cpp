@@ -13,6 +13,7 @@
 #include "DashboardController.h"
 #include "EpgController.h"
 #include "EpgCacheService.h"
+#include "SearchTimerPreviewEpgCacheRefreshController.h"
 #include "SearchTimerPreviewEpgCacheRefreshServiceRegistry.h"
 #include "EpgSearchResultJsonSerializer.h"
 #include "EpgSearchService.h"
