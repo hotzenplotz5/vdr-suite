@@ -254,6 +254,7 @@ function setEnsureFields(root, permission, backendId) {
 
   addonEffective = true;
   const addonRoot = await renderRoot();
+  setGrantScope(addonRoot, 'default');
   assert(findPermissionCheckbox(addonRoot, 'addons.media.import'),
     'active effective provider must create an add-on checkbox');
   const callsBeforeScopeDenial = calls.filter(function(call) {
