@@ -393,3 +393,7 @@ readback and absence on an unsupported provider. Exact-head CI pending.
 ### MUSIC.3 — native playlist editing
 
 The web library uses the existing `editMusic` contract for create, rename, delete, append, remove and reorder, retaining opaque IDs and the existing CSRF/refresh path. Catalog edit capability controls availability; no new API or database. DOM action fixture exercised with a V8 shim; full Node/CI acceptance remains to be verified.
+
+### MUSIC.3 — capability-aligned web view
+
+Native capability evidence now selects available catalog, queue, lyrics, artwork and control functions. No unsupported catalog request is sent by the player-only view. Timed lyrics mark the line at the last authoritative reported position, without inventing a continuously updated position. Targeted DOM fixture passed in V8 shim; full CI and UI parity remain open.

@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music provider-aware web controls (development)
+
+- Select supported native functions from capability evidence, and mark timed lyrics at the authoritative position anchor without a synthetic playback clock.
+
 ## 2026-12-02 — Music playlist editing (development)
 
 - Native playlist creation, rename, deletion, track append/remove/reorder through the existing catalog edit API, with opaque IDs and server-state refresh.

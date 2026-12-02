@@ -29,7 +29,7 @@ async function run(){
     editMusic:async(o,b)=>calls.push(['edit',o.backendId,{...b},o.headers]),
     scanMusic:async(o,b)=>calls.push(['scan',o.backendId,{...b},o.headers])
   };
-  const mounted=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:true,catalogEdit:true},createSource:()=>source,mutationHeaders:()=>({'X-CSRF-Token':'fixture'})});
+  const mounted=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:true,catalog:true,catalogEdit:true,nativeControl:true,artwork:true,catalogPlay:true,albumIdentity:true,albumPlay:true,filteredAlbums:true,queue:true,lyrics:true},createSource:()=>source,mutationHeaders:()=>({'X-CSRF-Token':'fixture'})});
   const byText=t=>host.find(e=>e.tagName==='button'&&e.textContent===t);
   await flush();assert.equal(calls.filter(c=>c[0]==='albums').length,1);
   const album=byText('Album · Artist · 2 tracks');assert(album);album.focus();assert.equal(host.find(e=>e.tagName==='img').src,'/art/5');
@@ -38,7 +38,7 @@ async function run(){
   const count=calls.length;handlers.update({data:JSON.stringify({backendId:'other',changedDomains:['music']})});await flush();assert.equal(calls.length,count);
   byText('Queue').emit('click');await flush();assert(byText('▶ 1. Queued'));
   playback={...playback,queueRevision:'2'};handlers.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(calls.at(-1)[0],'queue');
-  byText('Lyrics').emit('click');await flush();assert(host.find(e=>e.textContent==='0:01  Line'));
+  byText('Lyrics').emit('click');await flush();assert(host.find(e=>e.textContent==='0:01  Line'&&e['aria-current']==='true'));
   fail=true;handlers.resync({});await flush();assert(host.find(e=>e.textContent==='0:01  Line'),'retain successful lyrics on transient failure');
   fail=false;byText('Stop').emit('click');await flush();assert(calls.some(c=>c[0]==='control'&&c[2].action==='stop'));assert(byText('Song'),'stop restores library context');
   byText('Playlists').emit('click');await flush();
@@ -65,8 +65,9 @@ async function run(){
   byText('Full scan').emit('click');await flush();assert(calls.some(c=>c[0]==='scan'&&c[2].action==='full'));
   mounted.dispose();assert(source.closed);assert.equal(host.children.length,0);
   const before=calls.length;handlers.resync({});await flush();assert.equal(calls.length,before);
-  const unsupported=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:false}});await flush();
-  assert.equal(byText('Update library'),null);byText('Tracks').emit('click');await flush();assert.equal(byText('Add to playlist'),null);unsupported.dispose();
+  const unsupported=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:false,catalog:true}});await flush();
+  assert.equal(byText('Update library'),null);byText('Tracks').emit('click');await flush();assert.equal(byText('Add to playlist'),null);assert.equal(byText('Queue'),null);assert.equal(byText('Lyrics'),null);unsupported.dispose();
+  const noCatalog=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{nativeControl:true}});const noCatalogBefore=calls.length;await flush();assert.equal(byText('Albums'),null);assert.equal(byText('Tracks'),null);assert(calls.slice(noCatalogBefore).every(c=>c[0]==='state'));noCatalog.dispose();
   // Exercise the real administrator card, including exact revision and CSRF.
   const settingsHost=doc.createElement('section'), requests=[],notifications=[];
   doc.documentElement={lang:'en'};
@@ -92,7 +93,7 @@ async function run(){
   const app=fs.readFileSync('web/frontend/app.js','utf8');
   function extract(from,to){const a=app.indexOf(from),b=app.indexOf(to,a);assert(a>=0&&b>a);return app.slice(a,b);}
   const tab={hidden:true,disabled:true}, shellSource={closed:false,addEventListener(){},close(){this.closed=true;}};
-  let capability=()=>Promise.resolve({enabled:true,providerFeatures:{scan:true}});
+  let capability=()=>Promise.resolve({enabled:true,providerFeatures:{scan:true,catalog:true,catalogEdit:true,nativeControl:true,artwork:true,catalogPlay:true,albumIdentity:true,albumPlay:true,filteredAlbums:true,queue:true,lyrics:true}});
   const shellApi={...api,getMusicCapabilities:()=>capability()};
   const shellWindow={...window,location:{origin:'https://suite.invalid'},VdrSuitePublicV1Client:{createClient:()=>shellApi},
     VdrSuiteClientApi:{createClientLiveUpdateSource:()=>shellSource}};
