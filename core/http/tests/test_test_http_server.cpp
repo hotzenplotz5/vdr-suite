@@ -650,7 +650,7 @@ int main()
         authorize(music);
         const auto allowed=server.handleRequest(music);
         assert(allowed.statusCode==200 && musicReads==before+1);
-        if(endpoint=="artwork") assert(allowed.contentType=="image/png" && allowed.body==std::string("PNG\0bytes",9));
+        if(endpoint=="artwork") assert(allowed.headers.at("Content-Type")=="image/png" && allowed.body==std::string("PNG\0bytes",9));
         assert(allowed.headers.at("Cache-Control")=="no-store");
         music.path+="&backendId=secondary";
         assert(server.handleRequest(music).statusCode==400 && musicReads==before+1);
