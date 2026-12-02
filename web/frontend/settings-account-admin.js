@@ -463,6 +463,7 @@
                   ? overview.addonPermissions : [];
                 if (!addons.some(function(entry) {
                   return entry && entry.permission === option.permission &&
+                    entry.backendId === scope && scope !== '*' &&
                     entry.selectable === true;
                 })) return false;
               }
