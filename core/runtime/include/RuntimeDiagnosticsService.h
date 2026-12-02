@@ -6,6 +6,7 @@
 #include "RuntimeMeasurementSummary.h"
 
 #include <cstddef>
+#include <mutex>
 #include <vector>
 
 class RuntimeDiagnosticsService : public IRuntimeMeasurementSink {
@@ -17,6 +18,7 @@ public:
 
     void recordMeasurement(const RuntimeMeasurement& measurement) override
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         diagnostics_.addMeasurement(measurement);
 
         while (diagnostics_.size() > maxMeasurements_) {
@@ -24,31 +26,36 @@ public:
         }
     }
 
-    const RuntimeDiagnostics& diagnostics() const
+    RuntimeDiagnostics diagnostics() const
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         return diagnostics_;
     }
 
     bool empty() const
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         return diagnostics_.empty();
     }
 
     std::size_t size() const
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         return diagnostics_.size();
     }
 
     void clear()
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         diagnostics_.clear();
     }
 
     std::vector<RuntimeMeasurementSummary> measurementSummaries() const
     {
+        const auto snapshot = diagnostics();
         std::vector<RuntimeMeasurementSummary> summaries;
 
-        for (const RuntimeMeasurement& measurement : diagnostics_.measurements) {
+        for (const RuntimeMeasurement& measurement : snapshot.measurements) {
             RuntimeMeasurementSummary* summary = nullptr;
 
             for (RuntimeMeasurementSummary& existingSummary : summaries) {
@@ -91,6 +98,7 @@ public:
     }
 
 private:
+    mutable std::mutex mutex_;
     std::size_t maxMeasurements_;
     RuntimeDiagnostics diagnostics_;
 };
