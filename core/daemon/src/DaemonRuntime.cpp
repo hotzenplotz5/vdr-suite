@@ -122,6 +122,11 @@ int DaemonRuntime::run()
     auto lastDurableBatchProgress =
         std::chrono::steady_clock::now() - std::chrono::seconds(3);
     int runtimeExit = 1;
+    providerPollingAsync_ = true;
+    const auto stopProviderPolling = [this] {
+        providerPollingAsync_ = false;
+        if (backendPollingCoordinator_) backendPollingCoordinator_->stop();
+    };
     try {
     runtimeExit = runRecordingMediaHttpRuntime(
         database_,
@@ -199,6 +204,9 @@ int DaemonRuntime::run()
             }
             publishPendingHbbtvPresentationChanges();
             publishPendingSuiteBridgeRecordingHints();
+            // Every completion wake drains on the serial owner, independently
+            // of the five-second maintenance/provider scheduling cadence.
+            publishCompletedVdrPolls();
             const bool externalHint = externalVdrChangeHint_.exchange(false);
 
             if (!externalHint &&
@@ -222,9 +230,11 @@ int DaemonRuntime::run()
                 snapshotChangeFeed_->entries().back());
         });
     } catch (...) {
+        stopProviderPolling();
         stopMediaShrinkRecovery();
         throw;
     }
+    stopProviderPolling();
     stopMediaShrinkRecovery();
     return runtimeExit;
 }

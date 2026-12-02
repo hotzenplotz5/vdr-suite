@@ -6,13 +6,46 @@
 #include "VdrSnapshotBuilder.h"
 
 #include <cassert>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <string>
 #include <iostream>
 #include <vector>
+
+struct ProviderGate {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool entered = false;
+    bool released = false;
+
+    void hold()
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        entered = true;
+        changed.notify_all();
+        changed.wait(lock, [this] { return released; });
+    }
+
+    void waitEntered()
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(changed.wait_for(lock, std::chrono::seconds(5), [this] { return entered; }));
+    }
+
+    void release()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        released = true;
+        changed.notify_all();
+    }
+};
 
 class CountingVdrAdapter : public IVdrAdapter
 {
 public:
     mutable int statusReadCount = 0;
+    ProviderGate* gate = nullptr;
 
     VdrStatus getStatus() const override
     {
@@ -53,6 +86,7 @@ public:
 
     VdrChangeState getChangeState() const override
     {
+        if (gate) gate->hold();
         return {};
     }
 };
@@ -149,8 +183,73 @@ static void test_coordinator_polls_all_backends()
     assert(cache.hasSnapshotForBackend("parents-vdr"));
 }
 
+static void test_provider_workers_publish_only_on_owner_and_isolate_backends()
+{
+    ProviderGate gate;
+    CountingVdrAdapter slow, fast;
+    slow.gate = &gate;
+    VdrService slowService(slow), fastService(fast);
+    VdrSnapshotBuilder slowBuilder(slowService), fastBuilder(fastService);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService slowPolling(slowBuilder, slowService, snapshots, "slow");
+    PollingService fastPolling(fastBuilder, fastService, snapshots, "fast");
+
+    std::mutex wakeMutex;
+    std::condition_variable wakeChanged;
+    int wakes = 0;
+    const auto wake = [&] {
+        std::lock_guard<std::mutex> lock(wakeMutex);
+        ++wakes;
+        wakeChanged.notify_all();
+    };
+    const auto waitWakes = [&](int expected) {
+        std::unique_lock<std::mutex> lock(wakeMutex);
+        assert(wakeChanged.wait_for(lock, std::chrono::seconds(5),
+            [&] { return wakes >= expected; }));
+    };
+    std::string slowGeneration = "1";
+    const auto generation = [&](const std::string& id) {
+        return id == "slow" ? slowGeneration : std::string("1");
+    };
+
+    BackendPollingCoordinator coordinator;
+    coordinator.addPollingService("slow", slowPolling);
+    coordinator.addPollingService("fast", fastPolling);
+    coordinator.requestAll(generation, wake);
+    gate.waitEntered();
+    waitWakes(1);
+    // Duplicate request while either slot is outstanding cannot start work.
+    coordinator.requestAll(generation, wake);
+    assert(snapshots.generation() == 0);
+    const auto fastPublished = coordinator.publishCompleted(generation);
+    assert(fastPublished.size() == 1 && fastPublished[0] == "fast");
+    assert(cache.hasSnapshotForBackend("fast"));
+    assert(!cache.hasSnapshotForBackend("slow"));
+    assert(fast.statusReadCount == 1);
+
+    // A generation change while the provider is held rejects its completion.
+    slowGeneration = "2";
+    gate.release();
+    waitWakes(2);
+    assert(coordinator.publishCompleted(generation).empty());
+    assert(!cache.hasSnapshotForBackend("slow"));
+    assert(snapshots.generation() == 1);
+
+    coordinator.requestAll(generation, wake);
+    waitWakes(4);
+    const auto recovered = coordinator.publishCompleted(generation);
+    assert(recovered.size() == 2);
+    assert(cache.hasSnapshotForBackend("slow"));
+    assert(slow.statusReadCount == 2);
+    assert(fast.statusReadCount == 1);
+    coordinator.stop();
+    std::cout << "POLL_PROVIDER_WORKER_BACKEND_ISOLATION=PASS" << std::endl;
+}
+
 int main()
 {
+    test_provider_workers_publish_only_on_owner_and_isolate_backends();
     test_coordinator_tracks_backend_count();
     test_coordinator_polls_all_backends();
 

@@ -207,6 +207,9 @@ public:
 private:
     static void handleSignal(int signalNumber);
     void pollVdrAndUpdateChangeFeed();
+    std::string providerPollGeneration(const std::string& backendId) const;
+    void publishCompletedVdrPolls();
+    std::vector<VdrChangeEvent> collectVdrPollingChanges(BackendRuntimeContext& context);
     void collectSuiteBridgeRecordingChanges(
         BackendRuntimeContext& backendRuntimeContext,
         const vdrsuite::agent::SuiteBridgeObservationSnapshot& observation,
@@ -388,6 +391,7 @@ private:
     VdrConfig vdrConfig_;
     std::vector<std::unique_ptr<BackendRuntimeContext>> backendRuntimeContexts_;
     std::unique_ptr<BackendPollingCoordinator> backendPollingCoordinator_;
+    bool providerPollingAsync_ = false;
     std::unique_ptr<SearchTimerPreviewEpgCache> searchTimerPreviewEpgCache_;
     std::unique_ptr<SearchTimerPreviewEpgCacheRefreshServiceRegistry> searchTimerPreviewEpgCacheRefreshServiceRegistry_;
     std::unique_ptr<SearchTimerPreviewEpgCacheRefreshController> searchTimerPreviewEpgCacheRefreshController_;

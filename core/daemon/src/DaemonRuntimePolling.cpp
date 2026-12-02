@@ -125,11 +125,61 @@ void DaemonRuntime::publishPendingSuiteBridgeRecordingHints()
     }
 }
 
+std::string DaemonRuntime::providerPollGeneration(const std::string& backendId) const
+{
+    if (!backendAgentRepository_) return {};
+    const auto agent = backendAgentRepository_->findAgentForBackend(backendId);
+    if (!agent) return {};
+    return agent->agentId + "\n" + agent->agentInstanceId + "\n" +
+        std::to_string(agent->backendGeneration) +
+        (agent->revoked ? ":revoked" : ":active") +
+        (agent->incompatible ? ":incompatible" : ":compatible");
+}
+
+std::vector<VdrChangeEvent> DaemonRuntime::collectVdrPollingChanges(
+    BackendRuntimeContext& context)
+{
+    std::vector<VdrChangeEvent> readyChanges;
+    for (const auto& change : context.pollingService->changeEvents()) {
+        if (change.type() == VdrChangeType::RecordingsChanged) {
+            // Polling is also recovery when backend SSE is absent. Publish
+            // recordings only after the existing folder cache has committed.
+            recordingCacheRefreshQueue_.request(context.backendId);
+        } else {
+            readyChanges.push_back(change);
+        }
+    }
+    return readyChanges;
+}
+
+void DaemonRuntime::publishCompletedVdrPolls()
+{
+    if (!providerPollingAsync_ || !backendPollingCoordinator_ ||
+        !snapshotChangeFeed_ || !snapshotChangeFeedService_ ||
+        !snapshotCacheService_ || !liveTransportService_) return;
+    const auto completed = backendPollingCoordinator_->publishCompleted(
+        [this](const std::string& id) { return providerPollGeneration(id); });
+    for (const auto& context : backendRuntimeContexts_) {
+        if (!context || std::find(completed.begin(), completed.end(),
+                context->backendId) == completed.end()) continue;
+        const auto changes = collectVdrPollingChanges(*context);
+        if (changes.empty()) continue;
+        const int previousLatestSequenceNumber = snapshotChangeFeed_->latestSequenceNumber();
+        snapshotChangeFeedService_->appendChanges(
+            *snapshotChangeFeed_, snapshotCacheService_->generation(),
+            changes, context->backendId);
+        for (const auto& entry : snapshotChangeFeed_->entries()) {
+            if (entry.sequenceNumber() > previousLatestSequenceNumber)
+                liveTransportService_->publishChangeFeedEntry(entry);
+        }
+    }
+}
+
 void DaemonRuntime::pollVdrAndUpdateChangeFeed()
 {
-    // Keep the existing single-owner polling path. Report which phase held
-    // the HTTP listener beyond the Agent's 2s fast-poll timeout; do not
-    // dispatch a parallel VDR write or a second reconciliation operation.
+    // Keep Core ownership of native mutation readback and publication.
+    // During listener runtime only the ordinary snapshot provider reads
+    // are acquired by independent backend workers.
     auto stageStarted = std::chrono::steady_clock::now();
     static const bool trace = [] {
         const char* value = std::getenv("VDR_SUITE_CORE_PERF_TRACE");
@@ -149,7 +199,13 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
         stageStarted = now;
     };
 
-    backendPollingCoordinator_->pollAll();
+    if (providerPollingAsync_) {
+        backendPollingCoordinator_->requestAll(
+            [this](const std::string& id) { return providerPollGeneration(id); },
+            [this] { recordingCompletionWakeup_.notify(); });
+    } else {
+        backendPollingCoordinator_->pollAll();
+    }
     reportSlowStage("backend_poll");
 
     // Refresh unchanged, verified managed bindings well before the existing
@@ -628,16 +684,11 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
         const int previousLatestSequenceNumber =
             snapshotChangeFeed_->latestSequenceNumber();
 
+        // In listener mode only the completion drain consumes provider hints.
+        // Do not republish a previous cycle's changeEvents on maintenance ticks.
         std::vector<VdrChangeEvent> readyChanges;
-        for (const auto& change : backendRuntimeContext->pollingService->changeEvents()) {
-            if (change.type() == VdrChangeType::RecordingsChanged) {
-                // Polling is also the recovery path when backend SSE is absent.
-                // Publish recordings only after the folder cache has committed.
-                recordingCacheRefreshQueue_.request(backendRuntimeContext->backendId);
-            } else {
-                readyChanges.push_back(change);
-            }
-        }
+        if (!providerPollingAsync_)
+            readyChanges = collectVdrPollingChanges(*backendRuntimeContext);
 
         if (backendRuntimeContext->suiteBridgeAgentRuntime) {
             const auto health =
