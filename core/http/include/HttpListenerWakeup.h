@@ -50,9 +50,16 @@ public:
         return fd_ > maxDescriptor ? fd_ : maxDescriptor;
     }
 
+    int descriptor() const noexcept { return fd_; }
+
     bool consumeIfReady(const fd_set& readSet) const noexcept
     {
-        if (!available() || !FD_ISSET(fd_, &readSet)) return false;
+        return available() && FD_ISSET(fd_, &readSet) && consume();
+    }
+
+    bool consume() const noexcept
+    {
+        if (!available()) return false;
         std::uint64_t pending = 0;
         ssize_t result;
         do {

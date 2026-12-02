@@ -1,6 +1,42 @@
 #include "SnapshotCacheService.h"
 
 #include <algorithm>
+#include <unordered_map>
+
+namespace {
+
+// Index only requested IDs, not the whole cached EPG. Keep first-match
+// semantics even for duplicate existing IDs and apply updates in the
+// original input order (including duplicates and newly appended IDs).
+void mergeEventValues(std::vector<VdrEvent>& cached,
+                      const std::vector<VdrEvent>& incoming)
+{
+    if (incoming.empty()) return;
+    constexpr auto missing = static_cast<std::size_t>(-1);
+    std::unordered_map<std::string, std::size_t> first;
+    first.reserve(incoming.size());
+    for (const auto& event : incoming)
+        first.emplace(event.id, missing);
+    for (std::size_t i = 0; i < cached.size(); ++i)
+    {
+        const auto match = first.find(cached[i].id);
+        if (match != first.end() && match->second == missing)
+            match->second = i;
+    }
+     for (const auto& event : incoming)
+    {
+        auto& index = first.at(event.id);
+        if (index == missing)
+        {
+            index = cached.size();
+            cached.push_back(event);
+        }
+        else
+            cached[index] = event;
+    }
+}
+
+} // namespace
 
 SnapshotCacheService::SnapshotCacheService(SnapshotCache& cache)
     : cache_(cache),
@@ -47,21 +83,6 @@ std::string SnapshotCacheService::backendId() const
 void SnapshotCacheService::incrementGeneration()
 {
     ++generation_;
-}
-
-VdrSnapshot SnapshotCacheService::snapshotForBackendOrEmpty(
-    const std::string& backendId) const
-{
-    const VdrSnapshot* snapshot = cache_.snapshotForBackend(backendId);
-
-    if (snapshot == nullptr)
-    {
-        VdrSnapshot emptySnapshot;
-        emptySnapshot.backendId = backendId;
-        return emptySnapshot;
-    }
-
-    return *snapshot;
 }
 
 void SnapshotCacheService::updatePreviewCacheFromSnapshotIfEventsPresent(
@@ -149,24 +170,7 @@ void SnapshotCacheService::mergeEvents(const std::vector<VdrEvent>& events)
         ? cache_.snapshot()
         : VdrSnapshot{};
 
-    for (const VdrEvent& event : events)
-    {
-        const auto existing = std::find_if(
-            snapshot.events.begin(),
-            snapshot.events.end(),
-            [&event](const VdrEvent& cachedEvent) {
-                return cachedEvent.id == event.id;
-            });
-
-        if (existing == snapshot.events.end())
-        {
-            snapshot.events.push_back(event);
-        }
-        else
-        {
-            *existing = event;
-        }
-    }
+    mergeEventValues(snapshot.events, events);
 
     cache_.update(snapshot);
     searchTimerPreviewEpgCache_.updateReady(
@@ -190,9 +194,8 @@ void SnapshotCacheService::updateStatusForBackend(
     const std::string& backendId,
     const VdrStatus& status)
 {
-    VdrSnapshot snapshot = snapshotForBackendOrEmpty(backendId);
-    snapshot.status = status;
-    cache_.updateForBackend(backendId, snapshot);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::status, status,
+        &SnapshotCache::Revision::status);
     incrementGeneration();
 }
 
@@ -200,9 +203,8 @@ void SnapshotCacheService::updateRecordingsForBackend(
     const std::string& backendId,
     const std::vector<VdrRecording>& recordings)
 {
-    VdrSnapshot snapshot = snapshotForBackendOrEmpty(backendId);
-    snapshot.recordings = recordings;
-    cache_.updateForBackend(backendId, snapshot);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::recordings, recordings,
+        &SnapshotCache::Revision::recordings);
     incrementGeneration();
 }
 
@@ -215,25 +217,28 @@ void SnapshotCacheService::removeRecordingForBackend(
         return;
     }
 
-    VdrSnapshot snapshot = snapshotForBackendOrEmpty(backendId);
-    const auto before = snapshot.recordings.size();
+    const auto* snapshot = cache_.snapshotForBackend(backendId);
+    if (!snapshot) return;
+    auto recordings = snapshot->recordings;
+    const auto before = recordings.size();
 
-    snapshot.recordings.erase(
+    recordings.erase(
         std::remove_if(
-            snapshot.recordings.begin(),
-            snapshot.recordings.end(),
+            recordings.begin(),
+            recordings.end(),
             [&backendNativeId](const VdrRecording& recording)
             {
                 return recording.backendNativeId == backendNativeId;
             }),
-        snapshot.recordings.end());
+        recordings.end());
 
-    if (snapshot.recordings.size() == before)
+    if (recordings.size() == before)
     {
         return;
     }
 
-    cache_.updateForBackend(backendId, snapshot);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::recordings, recordings,
+        &SnapshotCache::Revision::recordings);
     incrementGeneration();
 }
 
@@ -241,9 +246,8 @@ void SnapshotCacheService::updateTimersForBackend(
     const std::string& backendId,
     const std::vector<VdrTimer>& timers)
 {
-    VdrSnapshot snapshot = snapshotForBackendOrEmpty(backendId);
-    snapshot.timers = timers;
-    cache_.updateForBackend(backendId, snapshot);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::timers, timers,
+        &SnapshotCache::Revision::timers);
     incrementGeneration();
 }
 
@@ -251,9 +255,8 @@ void SnapshotCacheService::updateChannelsForBackend(
     const std::string& backendId,
     const std::vector<VdrChannel>& channels)
 {
-    VdrSnapshot snapshot = snapshotForBackendOrEmpty(backendId);
-    snapshot.channels = channels;
-    cache_.updateForBackend(backendId, snapshot);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::channels, channels,
+        &SnapshotCache::Revision::channels);
     incrementGeneration();
 }
 
@@ -261,9 +264,8 @@ void SnapshotCacheService::updateEventsForBackend(
     const std::string& backendId,
     const std::vector<VdrEvent>& events)
 {
-    VdrSnapshot snapshot = snapshotForBackendOrEmpty(backendId);
-    snapshot.events = events;
-    cache_.updateForBackend(backendId, snapshot);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::events, events,
+        &SnapshotCache::Revision::events);
     searchTimerPreviewEpgCache_.updateReady(
         backendId,
         events);
@@ -274,31 +276,16 @@ void SnapshotCacheService::mergeEventsForBackend(
     const std::string& backendId,
     const std::vector<VdrEvent>& events)
 {
-    VdrSnapshot snapshot = snapshotForBackendOrEmpty(backendId);
+    const auto* snapshot = cache_.snapshotForBackend(backendId);
+    auto merged = snapshot ? snapshot->events : std::vector<VdrEvent>{};
 
-    for (const VdrEvent& event : events)
-    {
-        const auto existing = std::find_if(
-            snapshot.events.begin(),
-            snapshot.events.end(),
-            [&event](const VdrEvent& cachedEvent) {
-                return cachedEvent.id == event.id;
-            });
+    mergeEventValues(merged, events);
 
-        if (existing == snapshot.events.end())
-        {
-            snapshot.events.push_back(event);
-        }
-        else
-        {
-            *existing = event;
-        }
-    }
-
-    cache_.updateForBackend(backendId, snapshot);
+    cache_.updateDomainForBackend(backendId, &VdrSnapshot::events, merged,
+        &SnapshotCache::Revision::events);
     searchTimerPreviewEpgCache_.updateReady(
         backendId,
-        snapshot.events);
+        merged);
     incrementGeneration();
 }
 

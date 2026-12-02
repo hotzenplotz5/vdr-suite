@@ -158,6 +158,60 @@ require(
     "dirty refresh retry handler ordering invalid"
 )
 
+# Only the Core startup path may borrow a live VdrSnapshot. The background
+# persistence path must copy channels under the cache's narrow boundary
+# before touching its independent database connection.
+refresh = worker[worker.index("void DaemonRuntime::refreshEpgCacheForAllBackends("):
+                 worker.index("void DaemonRuntime::publishCompletedEpgMetadata()")]
+require("snapshotForBackend(" not in refresh,
+        "EPG worker must not borrow a mutable snapshot pointer")
+require(".copyChannelsForBackend(" in refresh,
+        "EPG worker must retain an owned channel copy")
+require("VdrChannelCacheRepository channelCache(channelDatabase);" in refresh and
+        "channelDatabase.open(config_.databasePath())" in refresh and
+        "channelCache(database_)" not in refresh,
+        "EPG channel persistence must not enter the Core database connection")
+require(refresh.index(".copyChannelsForBackend(") <
+        refresh.index("channelCache.replaceChannelsForBackend("),
+        "copy must finish before channel persistence")
+# The existing EPG event repository owns the dedicated same-file handle;
+# Core startup fallback remains available and shutdown joins before close.
+initialization = (
+    ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp"
+).read_text(encoding="utf-8")
+runtime_header = (
+    ROOT / "core/daemon/include/DaemonRuntime.h"
+).read_text(encoding="utf-8")
+shutdown = (
+    ROOT / "core/daemon/src/DaemonRuntimeShutdown.cpp"
+).read_text(encoding="utf-8")
+require("Database epgEventDatabase_;" in runtime_header and
+        "epgEventDatabase_.open(epgDatabaseFilename)" in initialization and
+        "epgDatabaseFilename = database_.filename()" in initialization and
+        "std::make_unique<EpgEventRepository>(epgEventDatabase_)" in initialization and
+        "std::make_unique<EpgEventRepository>(database_)" in initialization and
+        "*epgEventRepository_," in backend,
+        "EPG event cache must reuse the dedicated same-file repository with fallback")
+require("DaemonSqliteShutdownCancellation epgSqliteCancellation(" in shutdown and
+        shutdown.index("epgEventDatabase_.handle()") <
+        shutdown.index("stopEpgCacheWarmupWorker();") <
+        shutdown.index("epgEventRepository_.reset();") <
+        shutdown.index("epgEventDatabase_.close();"),
+        "EPG event connection must retain cancellation and repository lifetime")
+# Schema initialization must still use the original startup connection.
+require(initialization.index("std::make_unique<EpgEventRepository>(database_)") <
+        initialization.index("epgEventRepository_->ensureSchema()") <
+        initialization.index("epgEventDatabase_.open(epgDatabaseFilename)"),
+        "dedicated connection setup must preserve the existing schema startup path")
+overlay_start = backend.index("LiveRemoteApiRuntime::instance().configure(")
+overlay_end = backend.index("LiveRemoteApiRuntime::instance().registerRestfulApiBackend(",
+                            overlay_start)
+overlay = backend[overlay_start:overlay_end]
+require("epgCacheServiceRegistry_->findService(backendId)" in overlay and
+        "service->findNowNextForBackend(" in overlay and
+        overlay.index("service->findNowNextForBackend(") <
+        overlay.index("epgEventRepository_->findNowNextForBackend("),
+        "live overlay must prefer the existing backend-scoped EPG read service")
 if errors:
     for error in errors:
         print("FAIL:", error)

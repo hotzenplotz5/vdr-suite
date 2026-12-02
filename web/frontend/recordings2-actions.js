@@ -225,19 +225,28 @@
       return publicValidate(recording, action, extra, status, button);
     }
 
+    function actionViewCurrent(recording, status) {
+      return status.isConnected !== false &&
+        String(state().backendId || shared.selectedBackendId() || 'default') === recording.backendId;
+    }
+
     function execute(recording, action, extra, status, button, successMessage) {
       return publicExecute(recording, action, extra, status, button).then(function (result) {
-        setStatus(status, 'success', successMessage);
-        finishAction();
+        if (actionViewCurrent(recording, status)) {
+          setStatus(status, 'success', successMessage);
+          finishAction();
+        }
         return result;
       });
     }
 
     function executeDelete(recording, status, button) {
       return publicExecute(recording, 'DELETE', {}, status, button).then(function (result) {
-        setStatus(status, 'success', 'Aufnahme wurde in den VDR-Papierkorb verschoben.');
-        if (typeof config.completeDelete === 'function') config.completeDelete(recording);
-        else finishAction();
+        if (actionViewCurrent(recording, status)) {
+          setStatus(status, 'success', 'Aufnahme wurde in den VDR-Papierkorb verschoben.');
+          if (typeof config.completeDelete === 'function') config.completeDelete(recording);
+          else finishAction();
+        }
         return result;
       });
     }

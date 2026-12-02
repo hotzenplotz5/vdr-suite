@@ -15,8 +15,12 @@ static std::string domainNameForChangeType(VdrChangeType type)
         return "recordings";
     case VdrChangeType::RecordingMarksChanged:
         return "recordingMarks";
+    case VdrChangeType::RecordingCutChanged:
+        return "recordingCut";
     case VdrChangeType::ContinueWatchingChanged:
         return "continueWatching";
+    case VdrChangeType::MediaCheckCompleted:
+        return "mediaCheck";
     case VdrChangeType::RecordingIndexChanged:
         return "recordingIndex";
     case VdrChangeType::MediaImportPreviewChanged:
@@ -27,6 +31,8 @@ static std::string domainNameForChangeType(VdrChangeType type)
         return "timers";
     case VdrChangeType::SearchTimersChanged:
         return "searchtimers";
+    case VdrChangeType::EpgMetadataChanged:
+        return "epgMetadata";
     case VdrChangeType::EventsChanged:
         return "events";
     case VdrChangeType::LiveOverlayChanged:

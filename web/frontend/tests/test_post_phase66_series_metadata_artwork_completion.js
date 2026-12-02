@@ -139,8 +139,18 @@ function createHarness(firstMetadata, embeddedRecordings, expectedPublicId) {
   let genreListCalls = 0;
   let seriesCalls = 0;
   let folderCalls = 0;
+  let feed = null;
+  let delayMetadata = false;
+  const pendingMetadata = [];
 
   const client = {
+    createClientLiveUpdateSource() {
+      const listeners = {};
+      feed = {addEventListener(name, callback) {listeners[name] = callback;},
+        emit(name, payload) {if (listeners[name]) listeners[name]({data: JSON.stringify(payload)});},
+        close() {}};
+      return feed;
+    },
     fetchClientRecordings() {
       recordingCalls += 1;
       return Promise.resolve({recordings: []});
@@ -198,6 +208,7 @@ function createHarness(firstMetadata, embeddedRecordings, expectedPublicId) {
         assert.strictEqual(route, '/api/vdr/recordings/metadata');
         assert.strictEqual(request.query.backend, backendId);
       }
+      if (delayMetadata) return new Promise(resolve => pendingMetadata.push(resolve));
       return metadataResponse instanceof Error
         ? Promise.reject(metadataResponse) : Promise.resolve(metadataResponse);
     }
@@ -286,14 +297,14 @@ function createHarness(firstMetadata, embeddedRecordings, expectedPublicId) {
     seriesCalls() { return seriesCalls; },
     folderCalls() { return folderCalls; },
     pendingRetryTimers() {
-      return timers.filter((entry) => !entry.cancelled && entry.delay >= 60000);
+      return timers.filter((entry) => !entry.cancelled && entry.delay >= 2000);
     },
-    runNextRetryTimer() {
-      const entry = timers.find((candidate) =>
-        !candidate.cancelled && candidate.delay >= 60000);
-      assert(entry, 'expected one bounded Series metadata retry timer');
-      entry.cancelled = true;
-      entry.callback();
+    emit(name, payload) {feed.emit(name, payload);},
+    reconnect() {feed.onerror(); feed.onopen();},
+    delayMetadata(value) {delayMetadata = value;},
+    resolveMetadata(value) {
+      assert(pendingMetadata.length, 'expected a delayed metadata request');
+      pendingMetadata.shift()(value);
     }
   };
 }
@@ -372,6 +383,61 @@ async function proveInitialHomeDefersNativeMetadata() {
     null,
     'missing Rich Metadata artwork must not block the Recording-only Series rail'
   );
+
+  const before = harness.metadataCalls();
+  const nativeId = 'default-native-series-1';
+  const update = (sequenceNumber, backendId, changedDomains) => ({
+    sequenceNumber, backendId, changedDomains, recordingNativeIds: [nativeId]
+  });
+  harness.emit('update', update(1, 'other', ['recordings']));
+  harness.emit('update', update(2, 'default', ['timers']));
+  await flush();
+  assert.strictEqual(harness.metadataCalls(), before);
+  harness.setMetadata({available: false, status: 'not-found', settled: true});
+  harness.emit('update', update(3, 'default', ['recordings']));
+  await flush(16);
+  assert.strictEqual(harness.metadataCalls(), before + 1,
+    'authoritative negative completion uses the existing targeted readback');
+  harness.reconnect();
+  await flush(16);
+  assert.strictEqual(harness.metadataCalls(), before + 1,
+    'terminal negative result must not be rechecked on ordinary reconnect');
+
+  const pending = createHarness({available: false, settled: false});
+  await pending.api.refreshForHome();
+  await flush();
+  pending.setMetadata({available: true, mediaType: 'series', title: 'Testserie',
+    preferredArtwork: {available: true, url: '/ready-poster.jpg'}});
+  pending.reconnect();
+  await flush(16);
+  assert.strictEqual(pending.metadataCalls(), 2,
+    'reconnect once rechecks only unresolved metadata');
+  assert.strictEqual(seriesImage(pending).src, '/ready-poster.jpg');
+  pending.reconnect();
+  await flush(16);
+  assert.strictEqual(pending.metadataCalls(), 2,
+    'settled metadata requires no reconnect read');
+  assert.strictEqual(pending.pendingRetryTimers().length, 0);
+
+  const racing = createHarness({available: false, settled: false});
+  await racing.api.refreshForHome(); await flush();
+  racing.delayMetadata(true);
+  racing.emit('update', update(1, 'default', ['recordings']));
+  await flush(16);
+  assert.strictEqual(racing.metadataCalls(), 2);
+  racing.delayMetadata(false);
+  racing.setMetadata({available: true, mediaType: 'series', title: 'Testserie',
+    preferredArtwork: {available: true, url: '/newer-poster.jpg'}});
+  // A second event invalidates the first in-flight batch. The previous ID
+  // must still be carried by the new revision even when its own hint omits it.
+  racing.emit('update', {sequenceNumber: 2, backendId: 'default',
+    changedDomains: ['recordings'], recordingNativeIds: ['different-native-id']});
+  await flush(16);
+  racing.resolveMetadata({available: true, mediaType: 'series', title: 'Testserie',
+    preferredArtwork: {available: true, url: '/stale-poster.jpg'}});
+  await flush(16);
+  assert.strictEqual(seriesImage(racing).src, '/newer-poster.jpg');
+  assert.strictEqual(racing.metadataCalls(), 3);
   return harness;
 }
 

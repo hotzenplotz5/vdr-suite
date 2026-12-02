@@ -122,8 +122,14 @@ function values() {
   assert(viewStart >= 0 && viewEnd > viewStart);
   const detail = new Element('main');
   const mounted = [];
+  const visibility = [];
+  let disposed = 0;
   for (const key of ['DeviceAdmin', 'AccountAdmin', 'Addon']) {
-    window['VdrSuite' + key + 'Settings'] = {render(parent) { mounted.push([key, parent]); }};
+    window['VdrSuite' + key + 'Settings'] = {
+      render(parent) { mounted.push([key, parent]); },
+      setVisible(value) { if (key === 'DeviceAdmin') visibility.push(value); },
+      deactivate() { if (key === 'DeviceAdmin') disposed += 1; }
+    };
   }
   const view = new Function('window', 'document', 'detailDataElement', 'addText',
     'frontendTranslate', 'appendSettingsLanguageCard', 'appendSettingsBuildIdentityCard',
@@ -138,8 +144,14 @@ function values() {
   const [nav, content] = detail.children[0].children;
   const section = id => content.children.find(x => x.dataset.settingsCategory === id);
   assert(!section('general').hidden && section('devices').hidden);
+  assert.strictEqual(mounted.length, 2, 'Device administration waits for its first category entry');
+  assert.strictEqual(disposed, 1, 'replaced Settings owner is detached first');
   nav.children.find(x => x.textContent === 'Geräte').listeners.click();
   assert(section('general').hidden && !section('devices').hidden);
+  assert.strictEqual(mounted.length, 3);
+  nav.children.find(x => x.textContent === 'Allgemein').listeners.click();
+  nav.children.find(x => x.textContent === 'Geräte').listeners.click();
+  assert.deepStrictEqual(visibility, [true, false, true]);
   assert.strictEqual(mounted.length, 3, 'navigation does not remount owners');
   assert.strictEqual(mounted.find(x => x[0] === 'DeviceAdmin')[1], section('devices'));
   assert.strictEqual(mounted.find(x => x[0] === 'AccountAdmin')[1], section('accounts'));

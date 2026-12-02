@@ -3958,7 +3958,11 @@ function appendSettingsBuildIdentityCard(parent) {
 
 let settingsCategory = 'general';
 function renderSettingsView(data) {
+  const deviceAdminSettings = window.VdrSuiteDeviceAdminSettings;
+  if (deviceAdminSettings && typeof deviceAdminSettings.deactivate === 'function')
+    deviceAdminSettings.deactivate();
   detailDataElement.replaceChildren();
+  let deviceAdminMounted = false;
 
   const root = document.createElement('section');
   root.className = 'settings-panel settings-workspace';
@@ -3985,6 +3989,16 @@ function renderSettingsView(data) {
       section.hidden = key !== id;
       buttons.get(key).setAttribute('aria-current', key === id ? 'true' : 'false');
     });
+    if (deviceAdminSettings) {
+      // Lazy first mount; thereafter keep the same owner and unsaved draft.
+      if (id === 'devices' && !deviceAdminMounted &&
+          typeof deviceAdminSettings.render === 'function') {
+        deviceAdminMounted = true;
+        inCategory('devices', panel => { deviceAdminSettings.render(panel); });
+      }
+      if (deviceAdminMounted && typeof deviceAdminSettings.setVisible === 'function')
+        deviceAdminSettings.setVisible(id === 'devices');
+    }
   }
   categories.forEach(([id, title]) => {
     const section = document.createElement('section');
@@ -4023,12 +4037,6 @@ function renderSettingsView(data) {
   inCategory('general', panel => { appendSettingsLanguageCard(panel); });
 
   inCategory('system', panel => { appendSettingsBuildIdentityCard(panel); });
-
-  // Paired TVs/Apps are distinct from Human browser sessions. Show first.
-  const deviceAdminSettings = window.VdrSuiteDeviceAdminSettings;
-  if (deviceAdminSettings && typeof deviceAdminSettings.render === 'function') {
-    inCategory('devices', panel => { deviceAdminSettings.render(panel); });
-  }
 
   const addonsSettings = window.VdrSuiteAddonSettings;
   if (addonsSettings && typeof addonsSettings.render === 'function') {
@@ -4150,8 +4158,8 @@ function renderSettingsView(data) {
   ).id = 'settings-snapshot-live-status';
 
   sections.get('system').appendChild(runtimeCard);
-  selectCategory(sections.has(settingsCategory) ? settingsCategory : 'general');
   detailDataElement.appendChild(root);
+  selectCategory(sections.has(settingsCategory) ? settingsCategory : 'general');
 }
 
 
@@ -4477,6 +4485,11 @@ function selectModule(moduleName) {
       (!mediaImportTab || mediaImportTab.hidden || mediaImportTab.disabled)) return;
   if (moduleName === 'image-gallery' && (!imageGalleryTab || imageGalleryTab.hidden || imageGalleryTab.disabled)) return;
   const previousModule = selectedModule;
+  if (previousModule === 'settings' && moduleName !== 'settings') {
+    const deviceAdminSettings = window.VdrSuiteDeviceAdminSettings;
+    if (deviceAdminSettings && typeof deviceAdminSettings.deactivate === 'function')
+      deviceAdminSettings.deactivate();
+  }
   if (previousModule === 'image-gallery' && moduleName !== 'image-gallery') disposeImageGallery();
   if (previousModule === 'media-import') {
     const moduleApi = mediaImportModule();

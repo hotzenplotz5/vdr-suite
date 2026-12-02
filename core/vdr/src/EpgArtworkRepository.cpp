@@ -111,6 +111,57 @@ const char* personRoleName(EpgScraperPersonRole role)
     return "unknown";
 }
 
+bool exactText(sqlite3_stmt* statement, int column, const std::string& value)
+{
+    return sqlite3_column_type(statement, column) == SQLITE_TEXT &&
+        columnText(statement, column) == value &&
+        static_cast<std::size_t>(sqlite3_column_bytes(statement, column)) ==
+            value.size();
+}
+
+bool matchesStoredPeople(
+    sqlite3* database,
+    const std::string& backendId,
+    const std::string& channelId,
+    const std::string& eventId,
+    const std::vector<EpgScraperPerson>& people)
+{
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(database,
+            "SELECT ordinal,role,name,name_folded,character_name,character_name_folded "
+            "FROM epg_scraper_metadata_people "
+            "WHERE backend_id=? AND channel_id=? AND event_id=? ORDER BY ordinal;",
+            -1, &statement, nullptr) != SQLITE_OK)
+        return false;
+
+    bool matches = bindText(statement, 1, backendId) &&
+        bindText(statement, 2, channelId) && bindText(statement, 3, eventId);
+    int rc = SQLITE_DONE;
+    std::size_t index = 0;
+    while (matches && (rc = sqlite3_step(statement)) == SQLITE_ROW)
+    {
+        while (index < people.size() && !people[index].valid()) ++index;
+        if (index == people.size())
+        {
+            matches = false;
+            break;
+        }
+        const auto& person = people[index];
+        matches = sqlite3_column_type(statement, 0) == SQLITE_INTEGER &&
+            sqlite3_column_int64(statement, 0) == static_cast<int>(index) &&
+            exactText(statement, 1, personRoleName(person.role)) &&
+            exactText(statement, 2, person.name) &&
+            exactText(statement, 3, foldPersonText(person.name)) &&
+            exactText(statement, 4, person.characterName) &&
+            exactText(statement, 5, foldPersonText(person.characterName));
+        ++index;
+    }
+    while (index < people.size() && !people[index].valid()) ++index;
+    const int finalized = sqlite3_finalize(statement);
+    return matches && rc == SQLITE_DONE && finalized == SQLITE_OK &&
+        index == people.size();
+}
+
 }
 
 EpgArtworkRepository::EpgArtworkRepository(Database& database)
@@ -121,12 +172,17 @@ EpgArtworkRepository::EpgArtworkRepository(Database& database)
 bool EpgArtworkRepository::ensureSchema()
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    // An explicit schema request still verifies/recreates the schema.
+    schemaReady_ = false;
     return ensureSchemaLocked();
 }
 
 bool EpgArtworkRepository::ensureSchemaLocked() const
 {
-    return database_.execute(
+    if (schemaReady_ && database_.isOpen()) return true;
+
+    const bool alreadyInTransaction = database_.transactionActive();
+    const bool ready = database_.execute(
         "CREATE TABLE IF NOT EXISTS epg_event_artwork ("
         "backend_id TEXT NOT NULL,"
         "channel_id TEXT NOT NULL,"
@@ -178,6 +234,9 @@ bool EpgArtworkRepository::ensureSchemaLocked() const
         "CREATE INDEX IF NOT EXISTS idx_epg_scraper_metadata_people_event "
         "ON epg_scraper_metadata_people(backend_id,channel_id,event_id);"
     );
+    // Never cache schema creation that could still be rolled back.
+    schemaReady_ = ready && !alreadyInTransaction && !database_.transactionActive();
+    return ready;
 }
 
 bool EpgArtworkRepository::upsert(const EpgArtworkReference& artwork)
@@ -465,14 +524,29 @@ bool EpgArtworkRepository::replaceMetadataPeople(
     const std::vector<EpgScraperPerson>& people)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (channelId.empty() || eventId.empty() || !ensureSchemaLocked() ||
-        !eventCacheAllowsWrite(database_, backendId, channelId, eventId))
+    if (channelId.empty() || eventId.empty() || !ensureSchemaLocked())
     {
         return false;
     }
 
     auto transactionLease = database_.acquireTransactionLease();
     if (!database_.execute("BEGIN IMMEDIATE TRANSACTION;")) return false;
+
+    // Retain the existing event guard, but evaluate it inside the same
+    // transaction as the comparison and replacement.
+    if (!eventCacheAllowsWrite(database_, backendId, channelId, eventId))
+    {
+        database_.execute("ROLLBACK;");
+        return false;
+    }
+    const std::string normalizedBackend = normalizeBackendId(backendId);
+    if (matchesStoredPeople(database_.handle(), normalizedBackend,
+                            channelId, eventId, people))
+    {
+        if (database_.execute("COMMIT;")) return true;
+        database_.execute("ROLLBACK;");
+        return false;
+    }
 
     sqlite3_stmt* remove = nullptr;
     const char* removeSql =
@@ -483,7 +557,6 @@ bool EpgArtworkRepository::replaceMetadataPeople(
         database_.execute("ROLLBACK;");
         return false;
     }
-    const std::string normalizedBackend = normalizeBackendId(backendId);
     const bool removeBound =
         bindText(remove, 1, normalizedBackend) &&
         bindText(remove, 2, channelId) &&

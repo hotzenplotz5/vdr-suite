@@ -228,7 +228,7 @@ test-runtime-diagnostics:
 	$(BUILD_DIR)/test_runtime_diagnostics
 
 test-runtime-diagnostics-service:
-	$(BUILD_CXX) $(CXXFLAGS) \
+	$(BUILD_CXX) $(CXXFLAGS) -pthread \
 		core/runtime/tests/test_runtime_diagnostics_service.cpp \
 		-o $(BUILD_DIR)/test_runtime_diagnostics_service
 	$(BUILD_DIR)/test_runtime_diagnostics_service

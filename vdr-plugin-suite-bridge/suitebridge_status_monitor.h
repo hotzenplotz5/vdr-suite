@@ -79,6 +79,7 @@ private:
   SuiteBridgeStatusEvents events_;
   SuiteBridgeOsdState osdState_;
   cStateKey recordingsStateKey_;
+  int recordingHandlerState_ = 0;
 };
 
 #endif

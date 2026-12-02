@@ -143,12 +143,13 @@ SuiteBridgeCommandReply SuiteBridgeSvdrpTransport::discoverRecordingCutContract(
 }
 
 SuiteBridgeCommandReply SuiteBridgeSvdrpTransport::executeRecordingCutContract(
-    const BackendAgentRecordingCutTransportRequest& request)
+    const BackendAgentRecordingCutTransportRequest& request, bool lookupOnly)
 {
     const auto& command = request.command;
     const auto& selection = command.localProviderSelection;
     std::ostringstream wire;
-    wire << "PLUG suitebridge NCUT EXEC vdr-suite-native/1 "
+    wire << (lookupOnly ? "PLUG suitebridge NCUT LOOKUP vdr-suite-native/1 " :
+                         "PLUG suitebridge NCUT EXEC vdr-suite-native/1 ")
          << kBackendAgentRecordingCutCapability << " 1 "
          << command.commandId << ' ' << command.requestFingerprint << ' '
          << command.operationId << ' ' << command.operationRevision << ' '
@@ -226,12 +227,25 @@ bool SuiteBridgeRecordingCutTransport::discoverProvider(
 BackendAgentRecordingCutTransportReply SuiteBridgeRecordingCutTransport::startCut(
     const BackendAgentRecordingCutTransportRequest& request)
 {
+    return send(request, false);
+}
+
+BackendAgentRecordingCutTransportReply SuiteBridgeRecordingCutTransport::lookupOperation(
+    const BackendAgentRecordingCutTransportRequest& request)
+{
+    return send(request, true);
+}
+
+BackendAgentRecordingCutTransportReply SuiteBridgeRecordingCutTransport::send(
+    const BackendAgentRecordingCutTransportRequest& request, bool lookupOnly)
+{
     if (!safeRequest(request))
-        return rejected("suitebridge:ncut:local-request-invalid");
+        return lookupOnly ? unknown("suitebridge:ncut:local-request-invalid") :
+                            rejected("suitebridge:ncut:local-request-invalid");
 
     const auto& command = request.command;
     const auto& selection = command.localProviderSelection;
-    const SuiteBridgeCommandReply reply = transport_.executeRecordingCutContract(request);
+    const SuiteBridgeCommandReply reply = transport_.executeRecordingCutContract(request, lookupOnly);
     if (!reply.transportSucceeded())
         return unknown("suitebridge:ncut:transport-outcome-unknown");
 
@@ -252,12 +266,27 @@ BackendAgentRecordingCutTransportReply SuiteBridgeRecordingCutTransport::startCu
         return unknown("suitebridge:ncut:reply-outcome-unknown");
 
     const bool staleReply = reply.replyCode == StaleReplyCode;
-    if (!staleReply &&
+    if ((!staleReply || lookupOnly) &&
         (values[5] != selection.providerInstanceEpoch ||
          providerGeneration != selection.providerGeneration ||
          capabilityRevision != selection.capabilityRevision))
     {
         return unknown("suitebridge:ncut:reply-fence-mismatch");
+    }
+
+    if (lookupOnly) {
+        // Only a terminal callback from the same fenced ledger proves an
+        // outcome. A miss, conflict, stale instance or generic rejection never does.
+        if (reply.replyCode == AcceptedUnverifiedReplyCode &&
+            values[8] == "accepted_unverified" && values[9] == "callback_applied")
+            return accepted(values[10]);
+        if (reply.replyCode == RejectedReplyCode &&
+            values[8] == "rejected_without_effect" && values[9] == "callback_rejected")
+            return rejected(values[10]);
+        if (reply.replyCode == OutcomeUnknownReplyCode && values[8] == "outcome_unknown" &&
+            values[9] == "lookup_pending")
+            return unknown("suitebridge:ncut:lookup-pending");
+        return unknown("suitebridge:ncut:lookup-unconfirmed");
     }
 
     if (reply.replyCode == AcceptedUnverifiedReplyCode &&

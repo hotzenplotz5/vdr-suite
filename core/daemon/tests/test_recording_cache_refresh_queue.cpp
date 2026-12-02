@@ -1,12 +1,85 @@
+#include "DaemonCacheRefreshExecutionGate.h"
 #include "RecordingCacheRefreshQueue.h"
 #include "RecordingPresentationChangeQueue.h"
 
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <future>
+#include <stdexcept>
 #include <thread>
 
 namespace {
+void testExternalReadDoesNotBlockAnotherCacheRefresh()
+{
+    auto lease = DaemonCacheRefreshExecutionGate::acquire();
+    const int result = DaemonCacheRefreshExecutionGate::runOutsideLease(lease, [&] {
+        assert(!lease.owns_lock());
+        std::promise<void> epgFinished;
+        auto finished = epgFinished.get_future();
+        std::thread epg([&] {
+            auto independent = DaemonCacheRefreshExecutionGate::acquire();
+            epgFinished.set_value();
+        });
+        // The slow read remains in progress until independent work acquires
+        // the SAME lease. No sleep-based assumption about scheduling.
+        assert(finished.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+        epg.join();
+        return 17;
+    });
+    assert(result == 17 && lease.owns_lock());
+    bool threw = false;
+    try {
+        DaemonCacheRefreshExecutionGate::runOutsideLease(lease, []() -> int {
+            throw std::runtime_error("external read failure");
+        });
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    assert(threw && lease.owns_lock());
+}
+
+void testIdleWaitWakesForDeferredWorkWithoutAcceleratingReadback()
+{
+    using Clock = RecordingCacheRefreshQueue::Clock;
+    using namespace std::chrono;
+    RecordingCacheRefreshQueue queue;
+    std::atomic<bool> stop{false};
+    assert(!queue.hasPending());
+    std::thread producer([&] {
+        std::this_thread::sleep_for(milliseconds(20));
+        queue.request("native-readback", 2);
+    });
+    const auto deadline = Clock::now() + seconds(3);
+    queue.waitUntil(deadline, stop, true);
+    producer.join();
+    assert(Clock::now() < deadline);
+    assert(queue.hasPending());
+    assert(queue.takePending(Clock::now(), true).empty());
+    const auto before = Clock::now();
+    queue.waitUntil(before + milliseconds(40), stop);
+    assert(Clock::now() >= before + milliseconds(40));
+    assert(queue.takePending() == std::vector<std::string>{"native-readback"});
+    assert(queue.hasPending());
+    assert(queue.takePending(Clock::now(), true).empty());
+    assert(queue.takePending() == std::vector<std::string>{"native-readback"});
+    assert(!queue.hasPending());
+
+    const auto idleStart = Clock::now();
+    queue.waitUntil(idleStart + milliseconds(40), stop, true);
+    assert(Clock::now() >= idleStart + milliseconds(40));
+
+    std::thread stopper([&] {
+        std::this_thread::sleep_for(milliseconds(20));
+        stop.store(true);
+        queue.notifyStop();
+    });
+    const auto shutdownDeadline = Clock::now() + seconds(3);
+    queue.waitUntil(shutdownDeadline, stop, true);
+    stopper.join();
+    assert(stop.load() && Clock::now() < shutdownDeadline);
+}
+
 void testImmediateSinglePassHints()
 {
     using Clock = RecordingCacheRefreshQueue::Clock;
@@ -64,7 +137,9 @@ void testImmediateSinglePassHints()
 
 int main()
 {
+    testExternalReadDoesNotBlockAnotherCacheRefresh();
     testImmediateSinglePassHints();
+    testIdleWaitWakesForDeferredWorkWithoutAcceleratingReadback();
     RecordingCacheRefreshQueue queue;
     queue.request("A");
     queue.request("A");

@@ -91,8 +91,36 @@ static int traceSql(
     return 0;
 }
 
+// The existing SQLite contract fixture owns direct connection instrumentation.
+static void test_history_subset_sqlite_variable_limit()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    VdrRecordingCacheRepository repository(database);
+    assert(repository.replaceRecordingsForBackend("home-vdr", {
+        makeRecording("shared-id", "Zeta", "/Zeta/two.rec"),
+        makeRecording("unrelated", "Other", "/Other/one.rec"),
+        makeRecording("shared-id", "Alpha", "/Alpha/one.rec")
+    }));
+    assert(repository.replaceRecordingsForBackend("other-vdr", {
+        makeRecording("shared-id", "Foreign", "/Foreign/one.rec")
+    }));
+    const auto subset = repository.findForBackendRecordingIds(
+        "home-vdr", {"shared-id", "missing"});
+    assert(subset.size() == 2 && subset[0].title == "Alpha" &&
+           subset[1].title == "Zeta");
+    const int oldVariableLimit = sqlite3_limit(
+        database.handle(), SQLITE_LIMIT_VARIABLE_NUMBER, 2);
+    const auto fallback = repository.findForBackendRecordingIds(
+        "home-vdr", {"shared-id", "missing"});
+    sqlite3_limit(database.handle(), SQLITE_LIMIT_VARIABLE_NUMBER, oldVariableLimit);
+    assert(fallback.size() == subset.size() && fallback[0].path == subset[0].path &&
+           fallback[1].path == subset[1].path);
+}
+
 int main()
 {
+    test_history_subset_sqlite_variable_limit();
     std::remove("/tmp/test_vdr_recording_folder_controller.db");
     std::remove("/tmp/vdr-suite-movie-landscape.jpg");
     std::remove("/tmp/vdr-suite-movie-poster.jpg");
@@ -281,7 +309,7 @@ int main()
         -1, &plan, nullptr) == SQLITE_OK);
     assert(sqlite3_step(plan) == SQLITE_ROW);
     const char* planText = reinterpret_cast<const char*>(sqlite3_column_text(plan, 3));
-    assert(planText && std::strstr(planText, "idx_vdr_recording_cache_backend_native"));
+    assert(planText && std::strstr(planText, "idx_vdr_recording_cache_backend_native_id"));
     sqlite3_finalize(plan);
     const auto identity = controller.getPublicIdentityForBrowser("default", historicalNativeId);
     assert(identity.statusCode == 200);
@@ -525,7 +553,17 @@ int main()
     assert(!cachedCover.empty());
     assert(contains(legacySeries.body, "\"representativePosterUrl\":\"" + cachedCover + "\""));
     assert(contains(legacySeries.body, "\"name\":\"Z Show\""));
-    assert(contains(legacySeries.body, "\"representativePosterUrl\":\"\""));
+    // A cached recording with no artwork ref still carries the established
+    // preferred native-image URL in its ordinary recording presentation.
+    // The compressed folder representation must preserve that exact fallback
+    // without an additional native metadata lookup or recursive folder read.
+    const std::string nativeFallback =
+        "/api/vdr/recordings/metadata/image?backend=default&backendNativeId="
+        "%2Fsrv%2Fvdr%2Fvideo%2FSeries%2FZ%20Show%2FSeason%201%2F3.rec"
+        "&kind=preferred&index=0";
+    assert(contains(legacySeries.body, "\"representativePosterUrl\":\"" + nativeFallback + "\""));
+    assert(VdrRecordingMetadataJsonSerializer::preferredArtworkUrl(
+        makeRecording("another", "Other Episode", "/Series/Z Show/Season 1/3.rec")) == nativeFallback);
     assert(!contains(legacySeries.body, "\"homeCardPage\""));
     assert(!contains(legacySeries.body, "\"nativeMetadata\""));
     assert(nativeLookupCalls == beforeRepresentative + 1);

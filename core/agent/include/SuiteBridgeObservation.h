@@ -50,6 +50,7 @@ struct SuiteBridgeSnapshotDelta
     std::uint64_t replaying = 0;
     std::uint64_t timerChange = 0;
     std::uint64_t marksModified = 0;
+    std::optional<std::uint64_t> recordingHandler;
 };
 
 struct SuiteBridgeObservationSnapshot
@@ -82,7 +83,8 @@ struct SuiteBridgeObservationSnapshot
             baseline.counterEpoch != previous.baseline.counterEpoch ||
             baseline.counterOverflow != previous.baseline.counterOverflow ||
             baseline.recordingList != previous.baseline.recordingList ||
-            baseline.marksModified != previous.baseline.marksModified;
+            baseline.marksModified != previous.baseline.marksModified ||
+            baseline.recordingHandler != previous.baseline.recordingHandler;
     }
 };
 

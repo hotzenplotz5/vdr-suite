@@ -76,6 +76,7 @@ CI_FAST_TESTS := \
 	test-fast \
 	test-security-device-credential-rotation \
 	test-api-router \
+	test-vdr-controller \
 	test-restful-api-vdr-timer-action-executor \
 	test-search-timer-preview-result-json-serializer \
 	test-search-timer-preview-service \
@@ -94,6 +95,8 @@ CI_FAST_TESTS := \
 	test-epg-cache-controller \
 	test-api-router-epg-cache-routes \
 	test-vdr-snapshot-builder-startup-snapshot \
+	test-backend-polling-coordinator \
+	test-polling-service \
 	test-search-timer-preview-epg-cache-refresh-service \
 	test-search-timer-preview-epg-cache-refresh-controller \
 	test-search-timer-preview-epg-cache-stale-guard \

@@ -80,6 +80,39 @@ int main()
     assert(contains(second, "\"hasMore\":false"));
     assert(contains(second, "\"title\":\"Older\""));
 
+    // Duplicate provider evidence counts once. Tied title/time rows must
+    // remain in the same order across full and paginated reads.
+    assert(database.execute(
+        "INSERT INTO vdr_recording_cache VALUES"
+        "('default','r3','id3','native3','Newer','Movies/Tied','200',3600,700,''),"
+        "('remote','r1','foreign','native1','Foreign','Movies/Foreign','300',3600,800,'');"));
+    assert(repository.replaceEvidence(recordingEvidence("r3", "native3")));
+    auto duplicateEvidence = recordingEvidence("r2", "native2");
+    duplicateEvidence.providerId = "recording-folder";
+    duplicateEvidence.sourceKind = "recording-folder-genre";
+    assert(repository.replaceEvidence(duplicateEvidence));
+    assert(repository.replaceEvidence(recordingEvidence("missing", "missing-native")));
+    auto foreignEvidence = recordingEvidence("r1", "native1");
+    foreignEvidence.backendId = "remote";
+    assert(repository.replaceEvidence(foreignEvidence));
+    const auto full = repository.recordingsByGenre("default", "drama", 10, 0);
+    assert(full.totalCount == 3 && full.recordings.size() == 3);
+    assert(full.recordings[0].title == "Newer" && full.recordings[1].title == "Newer");
+    assert(full.recordings[2].id == "id1");
+    assert(full.recordings[0].id != full.recordings[1].id);
+    for (int offset = 0; offset < 3; ++offset)
+    {
+        const auto page = repository.recordingsByGenre("default", "drama", 1, offset);
+        assert(page.totalCount == 3 && page.recordings.size() == 1);
+        assert(page.recordings.front().id == full.recordings[offset].id);
+        assert(page.recordings.front().resourceKey == full.recordings[offset].resourceKey);
+        assert(page.recordings.front().genreIds == full.recordings[offset].genreIds);
+    }
+    const auto beyond = repository.recordingsByGenre("default", "drama", 1, 3);
+    assert(beyond.totalCount == 3 && beyond.recordings.empty());
+    const auto foreign = repository.recordingsByGenre("remote", "drama", 1, 0);
+    assert(foreign.totalCount == 1 && foreign.recordings.front().id == "foreign");
+
     const ApiResponse clampedWindow = controller.getOverview(
         "default",
         "epg",

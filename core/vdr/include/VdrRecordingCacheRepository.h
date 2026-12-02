@@ -4,6 +4,7 @@
 
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,16 @@ public:
 
     std::vector<VdrRecording> findAllForBackend(
         const std::string& backendId) const;
+    // The same sorted catalog projection, restricted to requested legacy IDs.
+    std::vector<VdrRecording> findForBackendRecordingIds(
+        const std::string& backendId,
+        const std::set<std::string>& recordingIds) const;
+
+    // Legacy recording IDs can repeat; preserve the first catalog-sorted match.
+    bool findByRecordingId(
+        const std::string& backendId,
+        const std::string& recordingId,
+        VdrRecording& recording) const;
 
     bool findByBackendNativeId(
         const std::string& backendId,
@@ -136,6 +147,10 @@ private:
         int totalCount = 0;
         std::map<std::string, BrowseFolderSnapshot> folders;
     };
+
+    std::vector<VdrRecording> findForBackend(
+        const std::string& backendId,
+        const std::set<std::string>* recordingIds) const;
 
     Database& database_;
     mutable std::recursive_mutex mutex_;

@@ -6,7 +6,6 @@
   'use strict';
 
   const marker = '__vdrSuiteRecordingFallbackRestartSeekBound';
-  const CAPABILITY_POLL_MS = 500;
   if (!global || !global.document || global[marker] === true) return;
 
   const descriptor = Object.getOwnPropertyDescriptor(global, 'VdrSuiteRecordings2Playback');
@@ -82,7 +81,7 @@
 
     let seekInFlight = false;
     let timelineDragging = false;
-    let capabilityTimer = null;
+    let unsubscribeLifecycle = null;
     let observedVideo = null;
     let observer = null;
 
@@ -153,24 +152,6 @@
       }
     }
 
-    function clearCapabilityPoll() {
-      if (capabilityTimer !== null && typeof global.clearTimeout === 'function') {
-        global.clearTimeout(capabilityTimer);
-      }
-      capabilityTimer = null;
-    }
-
-    function scheduleCapabilityPoll() {
-      if (!active() || canSeek() || capabilityTimer !== null ||
-          typeof global.setTimeout !== 'function') return;
-      capabilityTimer = global.setTimeout(function () {
-        capabilityTimer = null;
-        bindVideo();
-        syncControls();
-        if (active() && !canSeek()) scheduleCapabilityPoll();
-      }, CAPABILITY_POLL_MS);
-    }
-
     function handlePlaybackEvent() {
       syncControls();
       // The fallback owner also listens to the same media element. Depending on
@@ -182,7 +163,6 @@
           if (timelineDragging) syncControls(Number(timeline.value));
         });
       }
-      scheduleCapabilityPoll();
     }
 
     function bindVideo() {
@@ -203,7 +183,6 @@
       const wasPaused = state() === 'paused';
       timelineDragging = false;
       seekInFlight = true;
-      clearCapabilityPoll();
       syncControls();
       setNotice('Springe zu ' + formatTime(target) + ' · HLS-Stream wird neu aufgebaut …', false);
 
@@ -218,8 +197,7 @@
         seekInFlight = false;
         bindVideo();
         syncControls();
-        scheduleCapabilityPoll();
-        setNotice(
+          setNotice(
           wasPaused
             ? 'Sprung abgeschlossen · Wiedergabe bleibt pausiert.'
             : 'Sprung abgeschlossen · Wiedergabe wird fortgesetzt.',
@@ -293,8 +271,7 @@
         // lifecycle changes and must never feed back into syncControls().
         if (!bindVideo()) return;
         syncControls();
-        scheduleCapabilityPoll();
-      });
+        });
       observer.observe(panel, {childList: true, subtree: true});
     }
 
@@ -304,8 +281,7 @@
       return Promise.resolve(playback.start.apply(playback, startArguments)).then(function (sessionId) {
         bindVideo();
         syncControls();
-        scheduleCapabilityPoll();
-        return sessionId;
+          return sessionId;
       });
     }
 
@@ -314,14 +290,14 @@
       return Promise.resolve(playback.resume(value)).then(function (sessionId) {
         bindVideo();
         syncControls();
-        scheduleCapabilityPoll();
-        return sessionId;
+          return sessionId;
       });
     }
 
     function destroy() {
       timelineDragging = false;
-      clearCapabilityPoll();
+      if (typeof unsubscribeLifecycle === 'function') unsubscribeLifecycle();
+      unsubscribeLifecycle = null;
       if (observer && typeof observer.disconnect === 'function') observer.disconnect();
       observer = null;
       if (typeof playback.destroy === 'function') playback.destroy();
@@ -329,7 +305,14 @@
 
     bindVideo();
     syncControls();
-    scheduleCapabilityPoll();
+    // The fallback owner emits state changes when its canonical resume
+    // capability becomes available, including while the video is paused.
+    if (typeof playback.subscribe === 'function') {
+      unsubscribeLifecycle = playback.subscribe(function () {
+        bindVideo();
+        syncControls();
+      });
+    }
 
     const wrapped = {};
     Object.keys(playback).forEach(function (key) { wrapped[key] = playback[key]; });

@@ -30,20 +30,29 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             auto [it, inserted] = pending_.try_emplace(backendId, attempts);
             it->second = std::max(it->second, attempts);
+            wake = inserted; // Also wake an idle worker for new deferred work.
             // Only fresh single-pass hints bypass the periodic maintenance
             // wait. Multi-pass readback and failure retry cadence stay intact.
             if (it->second != 1) immediate_.erase(backendId);
             else if (inserted && retries_.count(backendId) == 0)
-                wake = immediate_.insert(backendId).second;
+                immediate_.insert(backendId);
         }
         if (wake) changed_.notify_one();
     }
 
-    void waitUntil(Clock::time_point deadline, const std::atomic<bool>& stop)
+    bool hasPending()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return !pending_.empty();
+    }
+
+    void waitUntil(Clock::time_point deadline, const std::atomic<bool>& stop,
+                   bool wakeOnDeferred = false)
     {
         std::unique_lock<std::mutex> lock(mutex_);
         changed_.wait_until(lock, deadline, [&] {
-            return stop.load() || !immediate_.empty();
+            return stop.load() || !immediate_.empty() ||
+                (wakeOnDeferred && !pending_.empty());
         });
     }
 
@@ -91,6 +100,7 @@ public:
             ? 5 : std::min(60, retry.delaySeconds * 2);
         retry.due = now + std::chrono::seconds(retry.delaySeconds);
         pending_[backendId] = std::max(pending_[backendId], 1);
+        changed_.notify_one();
     }
 
     void completed(const std::string& backendId)

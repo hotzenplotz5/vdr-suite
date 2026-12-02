@@ -181,10 +181,14 @@
 #include "SecurityPermissionGrantRepository.h"
 
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <functional>
 #include <thread>
 #include <memory>
 #include <string>
+#include <map>
+#include <set>
 #include <vector>
 
 class VdrRecordingArtworkService;
@@ -204,11 +208,16 @@ public:
 private:
     static void handleSignal(int signalNumber);
     void pollVdrAndUpdateChangeFeed();
+    std::string providerPollGeneration(const std::string& backendId) const;
+    void publishCompletedVdrPolls();
+    void stopProviderPolling();
+    std::vector<VdrChangeEvent> collectVdrPollingChanges(BackendRuntimeContext& context);
     void collectSuiteBridgeRecordingChanges(
         BackendRuntimeContext& backendRuntimeContext,
         const vdrsuite::agent::SuiteBridgeObservationSnapshot& observation,
         std::vector<VdrChangeEvent>& readyChanges);
     void publishPendingSuiteBridgeRecordingHints();
+    void publishMediaImportChanges();
     void pollScheduledMediaImport();
     void progressDurableMediaImportBatches();
     // Continue only Stage operations with explicit durable autoPublish=true.
@@ -225,6 +234,7 @@ private:
                                    std::int64_t now) const;
     std::string trustedMediaToolsHandlerDigest(const std::string& backendId,
                                                std::int64_t now) const;
+    void publishCompletedEpgMetadata();
     void startEpgCacheWarmupWorker();
     void stopEpgCacheWarmupWorker();
     void runEpgCacheWarmupWorker();
@@ -262,6 +272,8 @@ private:
     std::atomic<bool> epgCacheDirtyHint_;
     std::atomic<bool> recordingCacheWarmupStopRequested_;
     std::atomic<bool> mediaShrinkRecoveryStopRequested_{false};
+    std::mutex mediaShrinkRecoveryWaitMutex_;
+    std::condition_variable mediaShrinkRecoveryChanged_;
     HttpListenerWakeup recordingCompletionWakeup_;
     RecordingCacheRefreshQueue recordingCacheRefreshQueue_{
         [this] { recordingCompletionWakeup_.notify(); }};
@@ -274,6 +286,8 @@ private:
     ConsoleRuntimeLogger runtimeLogger_;
     RuntimeDiagnosticsService runtimeDiagnosticsService_;
     Database database_;
+    // EPG cache persistence owns a separate handle to the same state file.
+    Database epgEventDatabase_;
     // Authentication reads use their own SQLite handle: the main runtime
     // connection is also used by background cache / metadata writers.
     Database backendAgentAuthReadDatabase_;
@@ -297,7 +311,10 @@ private:
     std::unique_ptr<vdrsuite::timers::NativeTimerBindingRepository>
         nativeTimerBindingRepository_;
     std::string nativeTimerRefreshCursor_;
-    bool nativeTimerSnapshotRefreshPending_ = false;
+    // Owner-only tickets: a newer verified operation cannot be acknowledged
+    // by an older outstanding native snapshot read.
+    std::uint64_t nativeTimerSnapshotRefreshSequence_ = 0;
+    std::map<std::string, std::uint64_t> nativeTimerSnapshotRefreshPendingBackends_;
     std::unique_ptr<vdrsuite::timers::TimerAssignmentFulfillmentService>
         timerAssignmentFulfillmentService_;
     std::unique_ptr<vdrsuite::timers::NativeTimerCreateOperationPreparationService>
@@ -383,6 +400,7 @@ private:
     VdrConfig vdrConfig_;
     std::vector<std::unique_ptr<BackendRuntimeContext>> backendRuntimeContexts_;
     std::unique_ptr<BackendPollingCoordinator> backendPollingCoordinator_;
+    bool providerPollingAsync_ = false;
     std::unique_ptr<SearchTimerPreviewEpgCache> searchTimerPreviewEpgCache_;
     std::unique_ptr<SearchTimerPreviewEpgCacheRefreshServiceRegistry> searchTimerPreviewEpgCacheRefreshServiceRegistry_;
     std::unique_ptr<SearchTimerPreviewEpgCacheRefreshController> searchTimerPreviewEpgCacheRefreshController_;

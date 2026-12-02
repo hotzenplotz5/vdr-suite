@@ -3,6 +3,7 @@
 #include "BackendRuntimeContext.h"
 #include "VdrRecordingCacheRepository.h"
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -17,6 +18,7 @@ bool configureDaemonRecordingEditingRuntime(
     BackendRegistryService& backendRegistryService,
     BackendAccessPolicy& backendAccessPolicy,
     BackendAgentRepository& backendAgentRepository,
-    BackendAgentCommandRepository& backendAgentCommandRepository);
+    BackendAgentCommandRepository& backendAgentCommandRepository,
+    std::function<void()> onCutChanged);
 
 void resetDaemonRecordingEditingRuntime();

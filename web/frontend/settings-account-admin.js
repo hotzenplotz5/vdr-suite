@@ -408,75 +408,6 @@
       grantControls.className = 'settings-account-admin-lifecycle settings-account-admin-grant-picker';
 
       if (permissionOptions.length && scopeKinds.length) {
-        const permissionField = addText(document.createElement('label'),
-          t('settings.accountAdminGrantPermission', 'Rolle / Berechtigung'));
-        permissionField.className = 'settings-account-admin-field';
-        const permissionInput = document.createElement('select');
-        permissionInput.className =
-          'settings-account-admin-display-name-input settings-account-admin-grant-permission-input';
-        permissionInput.disabled = Boolean(actions.busy);
-        const permissionCategories = [
-          { id: 'role', label: t('settings.accountAdminRolesGroup', 'Rollen') },
-          { id: 'permission', label: t('settings.accountAdminPermissionsGroup', 'Berechtigungen') },
-          { id: 'addon', label: t('settings.accountAdminAddonsGroup', 'Add-ons') }
-        ];
-        const refreshPermissionChoices = function(scope) {
-          const previous = permissionInput.value;
-          permissionInput.replaceChildren();
-          appendOption(permissionInput, '',
-            t('settings.accountAdminChoosePermission', 'Bitte auswählen …'), true);
-          // The server supplies the permission catalogue; do not infer
-          // effective role coverage in the browser from a named role.
-          const available = [];
-          permissionCategories.forEach(function(category) {
-            const choices = permissionOptions.filter(function(option) {
-              if (!option || !option.permission) return false;
-              // Show one Recording editing choice on modern servers.
-              // Older fine-grained grants remain visible and revocable below.
-              if (permissionOptions.some(function(candidate) {
-                return candidate && candidate.permission === 'recordings.edit';
-              }) && [
-                'recordings.rename', 'recordings.move', 'recordings.delete',
-                'recordings.marks.modify', 'recordings.cut',
-                'recordings.execute'
-              ].includes(option.permission)) return false;
-              // Exact and globally granted rights need no duplicate entry.
-              if (activeGrants.some(function(grant) {
-                return grant && grant.permission === option.permission &&
-                  (grant.backendId === '*' || grant.backendId === scope);
-              })) return false;
-
-              // Add-on rights require effective provider visibility.
-              if (option.category === 'addon') {
-                const addons = Array.isArray(overview.addonPermissions)
-                  ? overview.addonPermissions : [];
-                if (!addons.some(function(entry) {
-                  return entry && entry.permission === option.permission &&
-                    entry.selectable === true;
-                })) return false;
-              }
-              return (option.category === category.id ||
-                  (category.id === 'permission' &&
-                   option.category !== 'role' && option.category !== 'addon'));
-            });
-            if (!choices.length) return;
-            const group = document.createElement('optgroup');
-            group.label = category.label;
-            choices.forEach(function(option) {
-              const label = permissionLabel(option.permission, permissionOptions);
-              appendOption(group, option.permission,
-                label === option.permission || option.permission === 'recordings.edit'
-                  ? label : label + ' — ' + option.permission,
-                false);
-              available.push(option.permission);
-            });
-            permissionInput.appendChild(group);
-          });
-          permissionInput.value = available.indexOf(previous) !== -1 ? previous : '';
-        };
-        permissionField.appendChild(permissionInput);
-        grantControls.appendChild(permissionField);
-
         const backendField = addText(document.createElement('label'),
           t('settings.accountAdminGrantBackend', 'Gültig für'));
         backendField.className = 'settings-account-admin-field';
@@ -485,43 +416,135 @@
           'settings-account-admin-display-name-input settings-account-admin-grant-backend-input';
         backendInput.disabled = Boolean(actions.busy);
 
+        const scopes = [];
         if (scopeKinds.indexOf('global') !== -1) {
-          appendOption(
-            backendInput,
-            '*',
-            t('settings.accountAdminScopeGlobal', 'Alle Backends / serverweit'),
-            false);
+          appendOption(backendInput, '*',
+            t('settings.accountAdminScopeGlobal', 'Alle Backends / serverweit'), false);
+          scopes.push('*');
         }
         if (scopeKinds.indexOf('backend') !== -1) {
           backends.forEach(function(backend) {
             if (!backend || !backend.backendId) return;
-            appendOption(
-              backendInput,
-              backend.backendId,
+            appendOption(backendInput, backend.backendId,
               backend.name
                 ? backend.name + ' (' + backend.backendId + ')'
-                : backend.backendId,
-              false);
+                : backend.backendId, false);
+            scopes.push(backend.backendId);
           });
         }
+        backendInput.value = scopes.indexOf(actions.grantScope) !== -1
+          ? actions.grantScope : (scopes[0] || '');
+        actions.rememberGrantScope(backendInput.value);
+        backendField.appendChild(backendInput);
+        grantControls.appendChild(backendField);
 
+        // Render the catalogue supplied by the server, not a local role
+        // allowlist. Checked means assigned for the selected scope (or
+        // inherited from a global grant); every user toggle is ONE existing
+        // revision-fenced grant mutation, never an implicit bulk update.
+        const checklist = document.createElement('div');
+        checklist.className = 'settings-account-admin-grant-choices';
+        checklist.setAttribute('role', 'group');
+        checklist.setAttribute('aria-label',
+          t('settings.accountAdminGrantPermission', 'Rolle / Berechtigung'));
+        grantControls.appendChild(checklist);
+        const permissionCategories = [
+          { id: 'role', label: t('settings.accountAdminRolesGroup', 'Rollen') },
+          { id: 'permission', label: t('settings.accountAdminPermissionsGroup', 'Berechtigungen') },
+          { id: 'addon', label: t('settings.accountAdminAddonsGroup', 'Add-ons') }
+        ];
+        const refreshPermissionChoices = function(scope) {
+          checklist.replaceChildren();
+          permissionCategories.forEach(function(category) {
+            const choices = permissionOptions.filter(function(option) {
+              if (!option || !option.permission) return false;
+              if (permissionOptions.some(function(candidate) {
+                return candidate && candidate.permission === 'recordings.edit';
+              }) && [
+                'recordings.rename', 'recordings.move', 'recordings.delete',
+                'recordings.marks.modify', 'recordings.cut',
+                'recordings.execute'
+              ].includes(option.permission)) return false;
+              if (option.category === 'addon') {
+                const addons = Array.isArray(overview.addonPermissions)
+                  ? overview.addonPermissions : [];
+                if (!addons.some(function(entry) {
+                  return entry && entry.permission === option.permission &&
+                    entry.backendId === scope && scope !== '*' &&
+                    entry.selectable === true;
+                })) return false;
+              }
+              return (option.category === category.id ||
+                (category.id === 'permission' &&
+                 option.category !== 'role' && option.category !== 'addon'));
+            });
+            if (!choices.length) return;
+            const group = document.createElement('details');
+            group.className = 'settings-account-admin-grant-group';
+            group.open = Boolean(actions.grantGroups[category.id]);
+            group.addEventListener('toggle', function() {
+              actions.rememberGrantGroup(category.id, group.open);
+            });
+            const summary = addText(document.createElement('summary'), category.label);
+            group.appendChild(summary);
+            const options = document.createElement('div');
+            options.className = 'settings-account-admin-grant-option-list';
+            choices.forEach(function(option) {
+              const exact = activeGrants.some(function(grant) {
+                return grant && grant.permission === option.permission &&
+                  grant.backendId === scope;
+              });
+              const globalGrant = scope !== '*' && activeGrants.some(function(grant) {
+                return grant && grant.permission === option.permission &&
+                  grant.backendId === '*';
+              });
+              const inherited = globalGrant && !exact;
+              const line = document.createElement('label');
+              line.className = 'settings-account-admin-grant-option' +
+                (inherited ? ' inherited' : '');
+              const checkbox = document.createElement('input');
+              checkbox.type = 'checkbox';
+              checkbox.className = 'settings-account-admin-grant-permission-checkbox';
+              checkbox.value = option.permission;
+              checkbox.checked = exact || globalGrant;
+              checkbox.disabled = Boolean(actions.busy || inherited);
+              line.appendChild(checkbox);
+              const label = permissionLabel(option.permission, permissionOptions);
+              const caption = addText(document.createElement('span'),
+                label === option.permission || option.permission === 'recordings.edit' ? label :
+                  label + ' — ' + option.permission);
+              line.appendChild(caption);
+              if (inherited) {
+                const note = addText(document.createElement('small'),
+                  t('settings.accountAdminGrantInherited', 'Bereits serverweit vergeben'));
+                note.className = 'settings-account-admin-grant-inherited';
+                line.appendChild(note);
+              }
+              checkbox.addEventListener('change', function() {
+                if (exact) {
+                  if (typeof global.confirm === 'function' &&
+                      !global.confirm(t('settings.accountAdminRevokeGrantConfirm',
+                        'Diesen Zugriff entziehen?'))) {
+                    checkbox.checked = true;
+                    return Promise.resolve(false);
+                  }
+                  return actions.revokeGrant(option.permission, scope);
+                }
+                return actions.ensureGrant(option.permission, scope);
+              });
+              options.appendChild(line);
+            });
+            group.appendChild(options);
+            checklist.appendChild(group);
+          });
+        };
         backendInput.addEventListener('change', function() {
+          actions.rememberGrantScope(backendInput.value);
           refreshPermissionChoices(backendInput.value);
         });
-        refreshPermissionChoices(backendInput.value ||
-          (scopeKinds.indexOf('global') !== -1 ? '*' : (backends[0] && backends[0].backendId) || ''));
-
-        const ensure = addText(document.createElement('button'),
-          t('settings.accountAdminEnsureGrant', 'Zugriff hinzufügen'));
-        ensure.type = 'button';
-        ensure.className = 'settings-account-admin-grant-ensure';
-        ensure.disabled = Boolean(actions.busy);
-        ensure.addEventListener('click', function() {
-          return actions.ensureGrant(permissionInput.value, backendInput.value);
-        });
-        grantControls.appendChild(backendField);
-        backendField.appendChild(backendInput);
-        grantControls.appendChild(ensure);
+        refreshPermissionChoices(backendInput.value);
+        appendHint(grantControls, t('settings.accountAdminGrantCheckboxHint',
+          'Häkchen setzen: Zugriff direkt hinzufügen. Häkchen entfernen: Zugriff nach Bestätigung entziehen.'));
       } else {
         appendHint(grantControls, t('settings.accountAdminGrantOptionsUnavailable',
           'Der Server liefert derzeit keine auswählbaren Zugriffstypen. Bestehende Zugriffe können weiterhin angezeigt oder entzogen werden.'));
@@ -726,6 +749,8 @@
       selectedAccountId: '',
       selectedOverview: null,
       backends: [],
+      grantScope: '',
+      grantGroups: {role: true, permission: false, addon: false},
       mutating: false,
       creating: false
     };
@@ -817,6 +842,12 @@
       return {
         busy: state.mutating,
         backends: state.backends,
+        grantScope: state.grantScope,
+        grantGroups: state.grantGroups,
+        rememberGrantScope: function(scope) { state.grantScope = scope; },
+        rememberGrantGroup: function(group, expanded) {
+          state.grantGroups[group] = Boolean(expanded);
+        },
         rename: function(displayName) {
           const normalized = typeof displayName === 'string' ? displayName.trim() : '';
           if (!normalized) {
@@ -951,6 +982,7 @@
     }
 
     function selectAccount(accountId) {
+      if (state.selectedAccountId !== accountId) state.grantScope = '';
       state.selectedAccountId = accountId;
       state.selectedOverview = null;
       markSelected();

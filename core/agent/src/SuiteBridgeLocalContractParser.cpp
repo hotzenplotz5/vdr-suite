@@ -875,6 +875,7 @@ SuiteBridgeSnapshotParseResult SuiteBridgeLocalContractParser::parseSnapshot(
     bool replayingSeen = false;
     bool timerChangeSeen = false;
     bool marksModifiedSeen = false;
+    bool handlerChangeSeen = false;
     bool counterEpochSeen = false;
     bool counterOverflowSeen = false;
 
@@ -968,6 +969,13 @@ SuiteBridgeSnapshotParseResult SuiteBridgeLocalContractParser::parseSnapshot(
             parsed = !marksModifiedSeen &&
                      cursor.parseUnsigned(value.marksModified);
             marksModifiedSeen = true;
+        }
+        else if (key == "handler_change")
+        {
+            std::uint64_t count = 0;
+            parsed = !handlerChangeSeen && cursor.parseUnsigned(count);
+            handlerChangeSeen = true;
+            if (parsed) value.recordingHandler = count;
         }
         else if (key == "counter_epoch")
         {

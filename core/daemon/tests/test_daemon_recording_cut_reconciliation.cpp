@@ -1,10 +1,29 @@
 #include "DaemonRecordingCutReconciliation.h"
+#include "RecordingEditingReconciliationSchedule.h"
 
 #include <cassert>
 #include <string>
 
 int main()
 {
+    RecordingEditingReconciliationSchedule schedule;
+    std::set<std::string> requested;
+    assert(schedule.take(requested, 100).empty());
+    assert(schedule.nextDeadline() == 0); // Idle worker has no timer.
+    schedule.schedule("a", 120);
+    schedule.schedule("a", 125);
+    schedule.schedule("b", 130);
+    assert(schedule.nextDeadline() == 120);
+    requested.insert("b"); requested.insert("b");
+    assert(schedule.take(requested, 110) == std::set<std::string>{"b"});
+    assert(requested.empty() && schedule.nextDeadline() == 120);
+    assert(schedule.take(requested, 119).empty());
+    assert(schedule.take(requested, 120) == std::set<std::string>{"a"});
+    assert(schedule.nextDeadline() == 0);
+    requested.insert("a");
+    assert(schedule.take(requested, 500) == std::set<std::string>{"a"});
+    assert(schedule.nextDeadline() == 0);
+
     const std::string source = "0123456789abcdef0123456789abcdef";
     const std::string edited = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 

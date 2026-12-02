@@ -2,6 +2,8 @@
 
 **State:** source/packaging scaffold only; no audio library, player, routes, UI or worker is available.
 
+Development is now tracked in [MUSIC.0–MUSIC.6](../../addons/music/ROADMAP.md). Native VDR MP3 owns the catalog, scanner, metadata and native playback; Suite consumes versioned services. Runnable implementation belongs in `addons/music/`, not this metadata directory. No Music runtime is available yet.
+
 Scope: music discovery, library identity and metadata, playlists and playback through a stable Suite client API. Music tracks/albums/artists are not VDR recordings; do not inherit recording-destructive operations or create a separate authentication/session owner.
 
 Scanning, metadata parsing, embedded cover art and playlist input are untrusted. Bound file sizes, parse time, source paths and resource consumption; protect per-actor visibility; reuse the existing Suite media session boundary when a later design justifies it.

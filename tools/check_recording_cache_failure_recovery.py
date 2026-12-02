@@ -13,8 +13,33 @@ for marker in ("else {", "catch (const std::exception& error)", "catch (...)"):
     section = refresh[refresh.index(marker):]
     assert section.index("recordingCacheRefreshQueue_.failed(") < section.index("markRefreshFailed(")
 assert refresh.index("if (stored)") < refresh.index("recordingCacheRefreshQueue_.completed(")
-assert "recordingCacheRefreshQueue_.request(backendRuntimeContext->backendId)" in polling
+# Both startup and accepted worker completions use the same routing helper.
+# A recording change requests the existing durable cache refresh, never
+# the immediate snapshot change feed; other domains keep their normal path.
+routing = polling[polling.index("std::vector<VdrChangeEvent> DaemonRuntime::collectVdrPollingChanges("):
+                  polling.index("void DaemonRuntime::publishCompletedVdrPolls()")]
+assert "context.pollingService->changeEvents()" in routing
+recordings = routing[routing.index("if (change.type() == VdrChangeType::RecordingsChanged)"):
+                     routing.index("} else {")]
+assert "recordingCacheRefreshQueue_.request(context.backendId);" in recordings
+assert "readyChanges.push_back(" not in recordings
+assert "appendChanges(" not in routing and "publishChangeFeedEntry(" not in routing
+assert "readyChanges.push_back(change);" in routing[routing.index("} else {"):]
+
+# Only completions accepted by the coordinator may reach that helper.
+completion = polling[polling.index("void DaemonRuntime::publishCompletedVdrPolls()"):
+                     polling.index("void DaemonRuntime::pollVdrAndUpdateChangeFeed()")]
+assert completion.index("backendPollingCoordinator_->publishCompleted(") < completion.index(
+    "std::find(completed.begin(), completed.end(),")
+assert completion.index("std::find(completed.begin(), completed.end(),") < completion.index(
+    "collectVdrPollingChanges(*context)")
+assert completion.index("collectVdrPollingChanges(*context)") < completion.index("appendChanges(")
+assert "changes, context->backendId" in completion
+startup = polling[polling.index("void DaemonRuntime::pollVdrAndUpdateChangeFeed()"):]
+assert "if (!providerPollingAsync_)\n            readyChanges = collectVdrPollingChanges(*backendRuntimeContext);" in startup
 assert "publishCompletedRecordingRefreshes();" in runtime
+assert runtime.index("publishCompletedVdrPolls();") < runtime.index(
+    "const bool externalHint = externalVdrChangeHint_.exchange(false);")
 publication = worker[worker.index("void DaemonRuntime::publishCompletedRecordingRefreshes()"):]
 assert "takeCompleted()" in publication and "publishChangeFeedEntry(" in publication
 print("Recording cache failure recovery and commit-before-feed wiring: PASS")

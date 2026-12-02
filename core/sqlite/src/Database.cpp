@@ -1,6 +1,8 @@
 #include "Database.h"
 
 #include <sqlite3.h>
+#include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -189,9 +191,23 @@ bool Database::transactionActive() const
 Database::TransactionLease Database::acquireTransactionLease()
 {
     const std::string databaseFilename = filename();
+    static const bool trace = [] {
+        const char* value = std::getenv("VDR_SUITE_CORE_PERF_TRACE");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    const auto acquire = [&](std::recursive_mutex& mutex) {
+        if (!trace) return TransactionLease(mutex);
+        const auto started = std::chrono::steady_clock::now();
+        TransactionLease lease(mutex);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - started).count();
+        std::cerr << ("CORE_PERF phase=sqlite.transaction_mutex_wait duration_us=" +
+                     std::to_string(elapsed) + "\n");
+        return lease;
+    };
     if (databaseFilename.empty())
     {
-        return TransactionLease(transactionMutex_);
+        return acquire(transactionMutex_);
     }
 
     // The daemon intentionally owns more than one SQLite connection to the
@@ -202,8 +218,7 @@ Database::TransactionLease Database::acquireTransactionLease()
     // lease by the actual SQLite filename so same-file writers serialize before
     // they enter SQLite, while genuinely separate database files remain
     // independent.
-    return TransactionLease(
-        transactionMutexForFilename(databaseFilename));
+    return acquire(transactionMutexForFilename(databaseFilename));
 }
 
 sqlite3* Database::handle() const

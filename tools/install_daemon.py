@@ -8,6 +8,7 @@ never implicit.  Source provenance and schema risk must be known before APPLY.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import fcntl
 import hashlib
 import json
@@ -27,11 +28,31 @@ SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 LEGACY_SOURCE = "legacy-unversioned"
 VERSION = re.compile(rb"git-([0-9a-f]{12})(?![0-9a-f])")
-SCHEMA = re.compile(
-    r"\b(?:ensureSchema|schemaVersion|schema_version|migrat\w*|"
-    r"CREATE\s+(?:TABLE|INDEX|TRIGGER)|ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX|TRIGGER)|"
-    r"PRAGMA\s+user_version|DELETE\s+FROM)\b", re.IGNORECASE
-)
+# Compare SQL-bearing expressions, not whole files containing schema words.
+# Adjacent C++ string literals are combined before comparison so column or
+# constraint changes in a multiline DDL statement are not missed.
+CPP_STRINGS = re.compile(r'(?:R"(?P<delimiter>[^ ()\\\t\r\n]{0,16})\((?P<raw>.*?)\)(?P=delimiter)"|"(?:\\.|[^"\\])*"(?:\s+"(?:\\.|[^"\\])*")*)', re.DOTALL)
+QUOTED = re.compile(r'"((?:\\.|[^"\\])*)"')
+# Keep actual literals intact while removing comments and character literals.
+# This also handles adjacent SQL strings separated by a C++ comment.
+CPP_NON_CODE = re.compile(
+    r'R"(?P<raw_delimiter>[^ ()\\\t\r\n]{0,16})\(.*?\)(?P=raw_delimiter)"'
+    r'|"(?:\\.|[^"\\])*"'
+    r'|(?P<ignored>//[^\n]*|/\*.*?\*/|\'(?:\\.|[^\'\\\n]){1,4}\')',
+    re.DOTALL)
+SCHEMA_SQL = re.compile(
+    r"\b(?:CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER|VIEW|VIRTUAL\s+TABLE)"
+    r"|ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX|TRIGGER|VIEW)"
+    r"|PRAGMA\s+(?:user_version|schema_version|writable_schema)"
+    r"|DELETE\s+FROM|REPLACE\s+INTO|ATTACH\s+DATABASE|DETACH\s+DATABASE)\b",
+    re.IGNORECASE)
+SAFE_INDEX = re.compile(
+    r"CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+[A-Za-z_]\w*\s+ON\s+"
+    r"[A-Za-z_]\w*\s*\(\s*[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s*\)\s*;",
+    re.IGNORECASE)
+MIGRATION_CODE = re.compile(
+    r"\b(?:ensure\w*Schema|schema_version|user_version|migrat\w*|"
+    r"sqlite3_(?:exec|open(?:_v2)?))\b", re.IGNORECASE)
 FEATURES = (
     b"device_subtitle_delivery_invalid", b"track-status", b"/tracks",
     b"/subtitles",
@@ -78,7 +99,8 @@ def verify_source(root: Path, expected: str) -> None:
         run("git", "merge-base", "--is-ancestor", expected, head, cwd=root)
         changed = run("git", "diff", "--name-only", expected, head, cwd=root)
         require(set(changed.splitlines()) <= {
-            "tools/install_daemon.py", "tools/test_install_daemon.py"},
+            "tools/install_daemon.py", "tools/test_install_daemon.py",
+            "docs/development/daemon-only-installer.md"},
             "SOURCE_CANDIDATE_CODE_CHANGED")
     require(not run("git", "status", "--porcelain", "--untracked-files=no", cwd=root),
             "SOURCE_TRACKED_DIRTY")
@@ -110,19 +132,53 @@ def git_bytes(root: Path, ref: str, path: str) -> bytes:
     return result.stdout if result.returncode == 0 else b""
 
 
-def database_risk(root: Path, previous: str, target: str) -> tuple[str, list[str]]:
-    """Conservative source review: never claim DB-safe for unknown provenance.
+def cpp_without_comments(source: str) -> str:
+    return CPP_NON_CODE.sub(
+        lambda m: " " + "\n" * m.group().count("\n")
+        if m.group("ignored") is not None else m.group(), source)
 
-    Any changed source containing DDL/schema or deletion/migration constructs
-    requires review, even if the touched lines are unrelated (false-positive
-    is safer than silently skipping an actually necessary backup).
+
+def literal_value(match) -> str:
+    value = match.group("raw")
+    return "".join(QUOTED.findall(match.group())) if value is None else value
+
+
+def schema_expressions(source: str) -> Counter:
+    expressions = Counter()
+    for match in CPP_STRINGS.finditer(cpp_without_comments(source)):
+        value = literal_value(match)
+        if not SCHEMA_SQL.search(value):
+            continue
+        # SQLite's tokenizer checks completeness without executing SQL.
+        # Do not split inside a trigger or a quoted default containing ';'.
+        statements = []
+        start = 0
+        for separator in re.finditer(";", value):
+            end = separator.end()
+            if sqlite3.complete_statement(value[start:end]):
+                statements.append(value[start:end])
+                start = end
+        if value[start:].strip():
+            statements.append(value[start:])
+        for statement in statements:
+            statement = statement.strip()
+            if statement:
+                # A changed data statement in the same migration batch also
+                # deserves review. Do not normalize whitespace inside values.
+                expressions[statement.rstrip(";") + ";"] += 1
+    return expressions
+
+
+def database_risk(root: Path, previous: str, target: str) -> tuple[str, list[str]]:
+    """Source-to-source review of actual schema changes, including siblings.
+
+    Normal source edits and additive plain non-unique cache indexes need no
+    backup. Explicit migration files and changed schema SQL still need review.
+    This is a conservative static comparison, not a SQL execution engine.
     """
-    # The daemon binary is replaceable. A previous source commit need not be
-    # an ancestor: git diff A B works for diverged branches as well. Inspect
-    # the *actual* old-to-new change for schema risk, not commit topology.
-    # Reusable builds remain keyed only by the requested target SHA.
-    changed = subprocess.run(["git", "diff", "--name-only", "-z", previous, target],
-                             cwd=root, capture_output=True, check=False)
+    changed = subprocess.run(
+        ["git", "diff", "--no-renames", "--name-only", "-z", previous, target],
+        cwd=root, capture_output=True, check=False)
     require(changed.returncode == 0, "SOURCE_DIFF_FAILED")
     flagged = []
     for pathbytes in changed.stdout.split(b"\0"):
@@ -130,16 +186,36 @@ def database_risk(root: Path, previous: str, target: str) -> tuple[str, list[str
             continue
         path = pathbytes.decode("utf-8")
         pl = path.lower()
-        if (pl.startswith("core/sqlite/") or "/migrations/" in pl or
-                "/schema/" in pl or pl.endswith(".sql")):
+        # Test fixtures and separate VDR plugins are not installed by apply.
+        if "/tests/" in pl or pl.startswith("vdr-plugin-"):
+            continue
+        if "/migrations/" in pl or "/schema/" in pl or pl.endswith(".sql"):
             flagged.append(path)
             continue
-        if not (pl.endswith((".cpp", ".h", ".hpp", ".cc", ".cxx"))):
+        if not pl.endswith((".cpp", ".h", ".hpp", ".cc", ".cxx")):
             continue
-        old = git_bytes(root, previous, path)
-        new = git_bytes(root, target, path)
-        if SCHEMA.search(old.decode("utf-8", errors="replace")) or \
-                SCHEMA.search(new.decode("utf-8", errors="replace")):
+        old = git_bytes(root, previous, path).decode("utf-8", errors="replace")
+        new = git_bytes(root, target, path).decode("utf-8", errors="replace")
+        before, after = schema_expressions(old), schema_expressions(new)
+        if before - after or any(not SAFE_INDEX.fullmatch(sql)
+                                for sql in after - before):
+            flagged.append(path)
+            continue
+        # Also notice changed migration dispatch / dynamic SQL construction,
+        # without treating an unchanged schema declaration elsewhere as risk.
+        def code_lines(source):
+            # DDL content was compared above; remove whole literal runs so
+            # adding a safe index on an extra source line is not mistaken
+            # for a changed ensureSchema call.
+            source = CPP_STRINGS.sub(
+                lambda m: '""' if SCHEMA_SQL.search(literal_value(m))
+                else m.group(), cpp_without_comments(source))
+            return [line.strip() for line in source.splitlines() if line.strip()]
+        old_lines, new_lines = code_lines(old), code_lines(new)
+        # Compare actual migration-related lines, not unrelated code in
+        # SQL-bearing files. The full SQL expressions were checked above.
+        if (Counter(line for line in old_lines if MIGRATION_CODE.search(line)) !=
+                Counter(line for line in new_lines if MIGRATION_CODE.search(line))):
             flagged.append(path)
     return ("REVIEW_REQUIRED" if flagged else "NOT_REQUIRED", flagged)
 
@@ -298,29 +374,54 @@ def apply(root: Path, sha: str, args: argparse.Namespace,
                "candidate_sha256": digest(built),
                "db_risk": risk,
                "db_review": args.db_review or "not-required"}
-    require(not backup_binary.is_symlink() and
-            not backup_receipt.is_symlink(), "ROLLBACK_FILE_SYMLINK")
-    if backup_binary.exists():
-        require(backup_binary.stat().st_nlink == 1, "ROLLBACK_BINARY_HARDLINK")
-        require(digest(backup_binary) == digest(args.live),
-                "ROLLBACK_BINARY_COLLISION")
-        require(backup_receipt.is_file() and not backup_receipt.is_symlink() and
-                json.loads(backup_receipt.read_text()) == receipt,
-                "ROLLBACK_RECEIPT_MISMATCH")
-    else:
-        require(not backup_receipt.exists(), "ROLLBACK_RECEIPT_COLLISION")
-        shutil.copy2(args.live, backup_binary)
-        require(digest(backup_binary) == digest(args.live),
-                "ROLLBACK_BINARY_FAILED")
-        backup_receipt.write_text(json.dumps(receipt, sort_keys=True) + "\n")
-        require(json.loads(backup_receipt.read_text()) == receipt,
-                "ROLLBACK_RECEIPT_WRITE_FAILED")
-    # Cross-candidate serialization. Lock is set before service stop.
-    lockfile = INSTALL_LOCK
-    with lockfile.open("a+b") as lock:
+    # Serialize receipt preparation and deployment together. A failed
+    # attempt must not require manual file moves before a retry.
+    with INSTALL_LOCK.open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         service_bin_identity(args.service, args.live)
-        require(digest(args.live) == digest(backup_binary), "LIVE_BINARY_CHANGED_DURING_PREFLIGHT")
+        require(digest(args.live) == receipt["previous_sha256"],
+                "LIVE_BINARY_CHANGED_DURING_PREFLIGHT")
+        require(not backup_binary.is_symlink() and
+                not backup_receipt.is_symlink(), "ROLLBACK_FILE_SYMLINK")
+        if backup_binary.exists():
+            require(backup_binary.stat().st_nlink == 1, "ROLLBACK_BINARY_HARDLINK")
+            require(digest(backup_binary) == digest(args.live),
+                    "ROLLBACK_BINARY_COLLISION")
+            require(backup_receipt.is_file(), "ROLLBACK_RECEIPT_MISSING")
+            recorded = json.loads(backup_receipt.read_text())
+            require(recorded == {**receipt, "db_risk": recorded.get("db_risk"),
+                                 "db_review": recorded.get("db_review")},
+                    "ROLLBACK_RECEIPT_MISMATCH")
+            require(recorded.get("db_risk") in ("NOT_REQUIRED", "REVIEW_REQUIRED") and
+                    recorded.get("db_review") in ("not-required", "backup", "no-backup"),
+                    "ROLLBACK_RECEIPT_MISMATCH")
+            previous_database = directory / "database-before.sqlite"
+            if recorded != receipt or previous_database.exists() or previous_database.is_symlink():
+                # The exact old binary is running again. Retain the old
+                # receipt and any completed database backup, then publish
+                # the current reviewed decision atomically. A fresh explicit
+                # backup must reflect the current state, not the last attempt.
+                archive = Path(tempfile.mkdtemp(prefix="previous-attempt.", dir=directory))
+                shutil.copy2(backup_binary, archive / backup_binary.name)
+                shutil.copy2(backup_receipt, archive / backup_receipt.name)
+                if previous_database.exists() or previous_database.is_symlink():
+                    require(previous_database.is_file() and not previous_database.is_symlink(),
+                            "DATABASE_BACKUP_COLLISION")
+                    shutil.move(previous_database, archive / previous_database.name)
+                temporary = archive / "new-receipt.json"
+                temporary.write_text(json.dumps(receipt, sort_keys=True) + "\n")
+                os.replace(temporary, backup_receipt)
+                print("ROLLBACK_RETRY=PASS", flush=True)
+        else:
+            require(not backup_receipt.exists(), "ROLLBACK_RECEIPT_COLLISION")
+            shutil.copy2(args.live, backup_binary)
+            require(digest(backup_binary) == digest(args.live),
+                    "ROLLBACK_BINARY_FAILED")
+            backup_receipt.write_text(json.dumps(receipt, sort_keys=True) + "\n")
+            require(json.loads(backup_receipt.read_text()) == receipt,
+                    "ROLLBACK_RECEIPT_WRITE_FAILED")
+        require(digest(args.live) == digest(backup_binary),
+                "LIVE_BINARY_CHANGED_DURING_PREFLIGHT")
         before = args.live.stat()
         changed = False
         try:
@@ -402,7 +503,14 @@ def rollback(root: Path, sha: str, args: argparse.Namespace,
         original_risk, original_paths = "REVIEW_REQUIRED", []
     else:
         original_risk, original_paths = database_risk(root, old_source, sha)
-    require(record["db_risk"] == original_risk, "ROLLBACK_DB_RISK_MISMATCH")
+    # Older installers recorded REVIEW_REQUIRED for unchanged SQL elsewhere
+    # in a changed file. A newly proven non-destructive comparison may
+    # accept that historic receipt without demanding another DB decision.
+    require(record["db_risk"] == original_risk or
+            (original_risk == "NOT_REQUIRED" and
+             record["db_risk"] == "REVIEW_REQUIRED" and
+             record["db_review"] == "no-backup"),
+            "ROLLBACK_DB_RISK_MISMATCH")
     if original_risk == "REVIEW_REQUIRED":
         require(record["db_review"] in (("backup",) if old_source == LEGACY_SOURCE else ("no-backup",)) and
                 args.db_review == "no-backup" and
@@ -412,7 +520,7 @@ def rollback(root: Path, sha: str, args: argparse.Namespace,
         print("ROLLBACK_DB_REVIEW_PATHS=" + ",".join(original_paths),
               flush=True)
     else:
-        require(record["db_review"] == "not-required" and
+        require(record["db_review"] in ("not-required", "no-backup") and
                 args.db_review is None, "ROLLBACK_DB_REVIEW_UNEXPECTED")
     with INSTALL_LOCK.open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -78,6 +78,7 @@ public:
     mutable int lastSelectiveChannelEventLimit = 0;
     mutable int changeStateReadCount = 0;
     bool failChangeStateRead = false;
+    bool failChannelsRead = false;
 
     VdrChangeState changeState;
 
@@ -119,6 +120,7 @@ public:
     std::vector<VdrChannel> getChannels() const override
     {
         ++channelsReadCount;
+        if (failChannelsRead) throw std::runtime_error("channel read failed");
 
         VdrChannel channel;
         channel.id = "channel-1";
@@ -589,6 +591,69 @@ static void test_failed_poll_preserves_snapshot_logs_warning_and_recovers()
     assert(pollingService.lastUpdatePlan().shouldRefreshChannels() == true);
 }
 
+static void test_unavailable_change_state_does_not_repeat_or_reset_counters()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots);
+
+    adapter.changeState.channelsVersion = 10;
+    adapter.changeState.timersVersion = 20;
+    polling.poll();
+    adapter.changeState.channelsVersion = 11;
+    polling.poll();
+    assert(polling.changeEvents().size() == 1);
+    const int generation = snapshots.generation();
+    const int domainReads = adapter.totalDomainReadCount();
+
+    // A non-200 response from the actual RESTfulAPI adapter has the old
+    // empty counter shape but carries its separate transport result.
+    adapter.changeState = VdrChangeState{};
+    adapter.changeState.readAvailable = false;
+    polling.poll();
+    assert(polling.changeEvents().empty());
+    assert(!polling.lastUpdatePlan().hasRefreshWork());
+    assert(snapshots.generation() == generation);
+    assert(adapter.totalDomainReadCount() == domainReads);
+
+    adapter.changeState.readAvailable = true;
+    adapter.changeState.channelsVersion = 11;
+    adapter.changeState.timersVersion = 20;
+    polling.poll();
+    assert(polling.changeEvents().empty());
+    assert(adapter.totalDomainReadCount() == domainReads);
+
+    adapter.changeState.channelsVersion = 12;
+    polling.poll();
+    assert(polling.changeEvents().size() == 1);
+    const int recoveredReads = adapter.totalDomainReadCount();
+    adapter.failChangeStateRead = true;
+    polling.poll();
+    assert(polling.changeEvents().empty());
+    assert(!polling.lastUpdatePlan().hasRefreshWork());
+    assert(adapter.totalDomainReadCount() == recoveredReads);
+
+    // Older/MLD providers lacking /change-state.json still get the
+    // original lightweight startup snapshot and do not need a new gate.
+    CountingVdrAdapter legacyAdapter;
+    legacyAdapter.changeState.readAvailable = false;
+    VdrService legacyService(legacyAdapter);
+    VdrSnapshotBuilder legacyBuilder(legacyService);
+    SnapshotCache legacyCache;
+    SnapshotCacheService legacySnapshots(legacyCache);
+    PollingService legacy(legacyBuilder, legacyService, legacySnapshots);
+    legacy.poll();
+    assert(legacyCache.hasSnapshot());
+    const int legacyReads = legacyAdapter.totalDomainReadCount();
+    legacy.poll();
+    assert(legacy.changeEvents().empty());
+    assert(legacyAdapter.totalDomainReadCount() == legacyReads);
+    std::cout << "POLL_UNAVAILABLE_CHANGE_STATE_NO_FALSE_REFRESH=PASS" << std::endl;
+}
+
 static void test_polling_change_events_can_feed_snapshot_change_feed()
 {
     CountingVdrAdapter adapter;
@@ -678,8 +743,130 @@ static void test_multiple_polling_change_events_feed_multiple_domains()
     assert(feed.entries()[0].changedDomains()[2] == "recordings");
 }
 
+static void test_late_provider_failure_does_not_publish_partial_snapshot()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots);
+
+    adapter.changeState.recordingsVersion = 1;
+    adapter.changeState.channelsVersion = 1;
+    polling.poll();
+    const int generation = snapshots.generation();
+    assert(polling.snapshot().recordings.empty());
+
+    adapter.changeState.recordingsVersion = 2;
+    adapter.changeState.channelsVersion = 2;
+    adapter.failChannelsRead = true;
+    polling.poll();
+
+    // Recording acquisition precedes channel acquisition. Its successful
+    // read must not escape when the later provider call throws.
+    assert(adapter.recordingsReadCount == 1);
+    assert(adapter.channelsReadCount == 2);
+    assert(snapshots.generation() == generation);
+    assert(polling.snapshot().recordings.empty());
+    assert(polling.changeEvents().empty());
+    assert(!polling.lastUpdatePlan().hasRefreshWork());
+
+    adapter.failChannelsRead = false;
+    polling.poll();
+    assert(adapter.recordingsReadCount == 2);
+    assert(adapter.channelsReadCount == 3);
+    assert(snapshots.generation() == generation + 2);
+    assert(polling.snapshot().recordings.size() == 1);
+    assert(polling.changeEvents().size() == 2);
+    std::cout << "POLL_LATE_PROVIDER_FAILURE_NO_PARTIAL_PUBLICATION=PASS" << std::endl;
+}
+
+static void test_poll_completion_revisions_are_backend_and_domain_scoped()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots, "a");
+    adapter.changeState.timersVersion = 1;
+    polling.poll();
+
+    adapter.changeState.timersVersion = 2;
+    auto stale = polling.collectPoll(polling.beginPoll());
+    VdrTimer newer;
+    newer.id = "verified-native-timer";
+    snapshots.updateTimersForBackend("a", {newer});
+    const auto generation = snapshots.generation();
+    assert(!polling.publishPoll(stale));
+    assert(snapshots.generation() == generation);
+    assert(cache.snapshotForBackend("a")->timers.front().id == newer.id);
+    assert(polling.changeEvents().empty());
+
+    // Rejected observations cannot advance the change-state baseline.
+    auto retry = polling.collectPoll(polling.beginPoll());
+    assert(retry.plan.shouldRefreshTimers());
+    VdrStatus status;
+    status.state = "independent";
+    snapshots.updateStatusForBackend("a", status);
+    snapshots.updateTimersForBackend("b", {newer});
+    assert(polling.publishPoll(retry));
+    assert(cache.snapshotForBackend("a")->status.state == status.state);
+    assert(cache.snapshotForBackend("b")->timers.front().id == newer.id);
+    assert(polling.changeEvents().size() == 1);
+    const auto after = snapshots.generation();
+    assert(!polling.publishPoll(retry));
+    assert(!polling.publishPoll(stale));
+    assert(snapshots.generation() == after);
+    assert(polling.changeEvents().size() == 1);
+
+    // Clearing the cache cannot re-use the public generation as a fence.
+    adapter.changeState.timersVersion = 3;
+    auto cleared = polling.collectPoll(polling.beginPoll());
+    snapshots.clear();
+    assert(!polling.publishPoll(cleared));
+    assert(!cache.hasSnapshotForBackend("a"));
+    assert(polling.changeEvents().empty());
+    polling.poll();
+    assert(cache.hasSnapshotForBackend("a"));
+    assert(polling.changeEvents().empty());
+    std::cout << "POLL_COMPLETION_REVISION_FENCE=PASS" << std::endl;
+}
+
+static void test_provider_restart_refreshes_repeated_native_counters()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots);
+
+    adapter.changeState.bootId = "boot-a";
+    polling.poll();
+    adapter.changeState.bootId = "boot-b";
+    // Versions are identical across the restart.
+    polling.poll();
+    assert(polling.changeEvents().size() == 6);
+    assert(adapter.statusReadCount == 2);
+    assert(adapter.channelsReadCount == 2);
+    assert(adapter.timersReadCount == 2);
+    assert(adapter.recordingsReadCount == 1);
+    assert(adapter.selectiveEventsReadCount == 1);
+    assert(adapter.eventsReadCount == 0);
+    const auto generation = snapshots.generation();
+    polling.poll();
+    assert(polling.changeEvents().empty());
+    assert(snapshots.generation() == generation);
+    std::cout << "POLL_PROVIDER_BOOT_REPEATED_COUNTERS_REFRESH=PASS" << std::endl;
+}
+
 int main()
 {
+    test_provider_restart_refreshes_repeated_native_counters();
+    test_poll_completion_revisions_are_backend_and_domain_scoped();
+    test_late_provider_failure_does_not_publish_partial_snapshot();
     test_first_poll_builds_lightweight_startup_snapshot_without_change_events();
     test_first_poll_records_initial_poll_measurements();
     test_unchanged_change_state_keeps_existing_snapshot_without_change_events();
@@ -695,6 +882,7 @@ int main()
     test_change_events_are_cleared_before_next_poll();
     test_polling_service_updates_backend_startup_snapshot_without_recordings();
     test_failed_poll_preserves_snapshot_logs_warning_and_recovers();
+    test_unavailable_change_state_does_not_repeat_or_reset_counters();
     test_polling_change_events_can_feed_snapshot_change_feed();
     test_unchanged_poll_does_not_add_snapshot_change_feed_entry();
     test_multiple_polling_change_events_feed_multiple_domains();

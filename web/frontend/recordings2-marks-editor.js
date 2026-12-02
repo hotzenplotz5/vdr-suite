@@ -1,7 +1,6 @@
 // Native editing controls attached to the existing Recording detail/playback owner.
 (function (global) {
   'use strict';
-  const VERIFY_ATTEMPTS = 16, VERIFY_DELAY_MS = 350;
   const STYLE_ID = 'vdr-suite-recordings2-marks-editor-style';
   function installStyles() {
     if (!global.document || !global.document.head || global.document.getElementById(STYLE_ID)) return;
@@ -42,16 +41,16 @@
     actions.className = 'recordings2-marks-editor-actions'; confirmation.className = 'recordings2-marks-editor-confirmation'; cutStateView.className = 'recordings2-cut-state'; status.className = 'recordings2-marks-editor-status';
     confirmation.setAttribute('role', 'group'); confirmation.setAttribute('aria-label', 'Schnitt bestätigen'); cutStateView.setAttribute('role', 'status'); cutStateView.setAttribute('aria-live', 'polite'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
     root.insertBefore(cutStateView, root.firstChild); panel.section.appendChild(controls); controls.appendChild(positionHint); controls.appendChild(selectionHint); controls.appendChild(status); controls.appendChild(actions); controls.appendChild(confirmation);
-    let payload = initial, busy = false, pending = null, cutState = null, selectedFrame = null, destroyed = false, unsubscribe = null, owner = null, lifecycleKey = '', verificationTimer = null, cutStateTimer = null, verificationAttempts = 0, externalRefreshPending = false;
+    let payload = initial, busy = false, pending = null, cutState = null, selectedFrame = null, destroyed = false, unsubscribe = null, owner = null, lifecycleKey = '', verificationPending = false, cutReadInFlight = false, cutRefreshPending = false, externalRefreshPending = false;
     function setStatus(type, text) { status.className = 'recordings2-marks-editor-status' + (type ? ' ' + type : ''); status.textContent = String(text || ''); }
-    function request(path, body) {
+    function request(path, body, operationId) {
       const api = global.VdrSuiteClientApi; if (!api || typeof api.requestJson !== 'function') return Promise.reject(new Error('client_unavailable'));
       const config = {cache: 'no-store', credentials: 'same-origin', query: {backendId: identity.backendId}};
       if (body) {
         const session = global.VdrSuiteBrowserSession; config.method = 'POST';
         config.headers = Object.assign({'Content-Type': 'application/json'}, session && typeof session.csrfHeaders === 'function' ? session.csrfHeaders() : {});
         config.body = JSON.stringify(body);
-      }
+      } else if (operationId) config.query.operationId = operationId;
       return api.requestJson(path, config);
     }
     function button(label, action, disabled, parent, className) {
@@ -60,7 +59,6 @@
     }
     function group(label, className) { const value = node('div'); value.className = 'recordings2-marks-editor-group ' + className; value.setAttribute('role', 'group'); value.setAttribute('aria-label', label); actions.appendChild(value); return value; }
     function cutPending() { return Boolean(pending && pending.path && pending.path.endsWith('/cut')); }
-    function clearCutStateTimer() { if (cutStateTimer !== null && typeof global.clearTimeout === 'function') global.clearTimeout(cutStateTimer); cutStateTimer = null; }
     function nativeCutRunning() { return Boolean(cutState && (cutState.operationPending === true || cutState.operationVerified === true) && Number(cutState.handlerUsage) > 0); }
     function cutStateActive() { return Boolean(cutPending() || nativeCutRunning() || (cutState && (cutState.operationPending === true || (cutState.operationVerified === true && cutState.editedRecordingFound === true && !cutState.editedRecording)))); }
     function renderCutState() {
@@ -72,9 +70,15 @@
       }
       cutStateView.appendChild(node('strong', 'Schnitt läuft …')); const progress = node('progress'); progress.className = 'recordings2-cut-progress'; progress.setAttribute('aria-label', 'Nativer VDR-Schnitt läuft'); cutStateView.appendChild(progress); cutStateView.appendChild(node('p', 'Der gestartete Schnitt für genau diese Aufnahme ist noch nicht verifiziert abgeschlossen. Der native Cutter liefert keinen verlässlichen Prozentwert.'));
     }
-    function scheduleCutStatePoll() { clearCutStateTimer(); if (destroyed || !cutStateActive() || typeof global.setTimeout !== 'function') return; cutStateTimer = global.setTimeout(function () { cutStateTimer = null; syncCutState().catch(function () { if (!destroyed) scheduleCutStatePoll(); }); }, 1500); }
-    function syncCutState() { return request(cutPath).then(function (next) { if (destroyed) return null; if (!next || next.availability !== 'available' || next.backendId !== identity.backendId || String(next.recordingId) !== identity.recordingId) throw new Error('recording_cut_state_invalid'); if (next.operationState === 'failed' && cutPending()) { pending = null; clearVerificationTimer(); verificationAttempts = 0; setStatus('error', 'Der native Schnittauftrag läuft nicht mehr; es wurde keine Schnittfassung bestätigt.'); } cutState = next; renderCutState(); scheduleCutStatePoll(); return next; }); }
-    function syncOperationState(operation) { if (!operation || !operation.path || !operation.path.endsWith('/cut')) return syncCanonical(operation); return syncCanonical(operation).then(function (next) { syncCutState().catch(function () {}); return next; }); }
+    function syncCutState() {
+      if (destroyed) return; cutRefreshPending = true; if (cutReadInFlight) return;
+      cutRefreshPending = false; cutReadInFlight = true;
+      request(cutPath).then(function (next) {
+        if (destroyed) return; if (!next || next.availability !== 'available' || next.backendId !== identity.backendId || String(next.recordingId) !== identity.recordingId) throw new Error('recording_cut_state_invalid');
+        cutState = next; renderCutState();
+      }).catch(function () {}).finally(function () { cutReadInFlight = false; if (cutRefreshPending && !destroyed) syncCutState(); });
+    }
+    function syncOperationState(operation) { return syncCanonical(operation); }
     function frame(value) { const number = Number(value); return String(value).trim() && Number.isSafeInteger(number) && number >= 0 && number <= 2147483647 ? number : null; }
     function editable() { return !busy && !pending && payload && payload.availability === 'available' && payload.inUse === false; }
     function playback() { return root.__vdrSuiteRecordingPlaybackOwner; }
@@ -98,87 +102,62 @@
       const timeline = global.VdrSuiteRecordings2MarksTimeline; if (timeline) timeline.bind(root, recording, payload);
     }
     function syncCanonical(operation) { return request(marksPath).then(function (next) { if (destroyed) return null; apply(next, operation); return next; }); }
-    function finishBusy() {
-      busy = false;
-      if (destroyed) return;
-      render();
-      if (externalRefreshPending) { drainExternalRefresh(); return; }
-      if (pending && verificationTimer === null) scheduleVerification();
-    }
+    function finishBusy() { busy = false; if (destroyed) return; render(); drainExternalRefresh(); }
     function drainExternalRefresh() {
-      if (destroyed || busy || !externalRefreshPending) return;
-      externalRefreshPending = false;
-      busy = true;
-      syncCanonical(pending).then(function () {
-        if (destroyed) return;
-        setStatus(
-          pending ? 'pending' : '',
-          pending
-            ? 'Externe Schnittmarkenänderung geladen. Die Bestätigung des bestehenden Auftrags läuft unverändert weiter.'
-            : 'Schnittmarken von VDR aktualisiert.'
-        );
-      }).catch(function (error) {
-        if (!destroyed) setStatus('error', message(error));
-      }).finally(finishBusy);
+      if (destroyed || busy) return;
+      if (verificationPending && pending) { verificationPending = externalRefreshPending = false; check(true); return; }
+      verificationPending = false; if (!externalRefreshPending) return; externalRefreshPending = false; busy = true;
+      syncCanonical(null).then(function () { if (!destroyed && !pending) setStatus('', 'Schnittmarken von VDR aktualisiert.'); })
+        .catch(function (error) { if (!destroyed && !pending) setStatus('error', message(error)); }).finally(finishBusy);
     }
-    function notifyExternalMarksChanged() {
-      if (destroyed) return;
-      externalRefreshPending = true;
-      drainExternalRefresh();
+    function notifyExternalMarksChanged(reason) {
+      if (destroyed) return; const broad = reason === 'resync' || reason === 'reconnect' || reason === 'visibility', marks = !reason || reason === 'marks' || broad;
+      const cut = reason === 'cut' || broad || (reason === 'recordings' && (!cutState || cutStateActive() || cutState.operationVerified));
+      if (marks) externalRefreshPending = true;
+      if (pending && (cutPending() ? cut : marks)) verificationPending = true;
+      if (cut) syncCutState(); drainExternalRefresh();
     }
     function reload() {
-      if (busy) return; busy = true; confirmation.replaceChildren(); render();
-      syncCanonical(null).then(function () { if (!destroyed) setStatus('', pending ? 'Aktueller VDR-Stand geladen. Die Bestätigung des bestehenden Auftrags läuft weiter.' : 'Aktueller VDR-Stand geladen.'); })
-        .catch(function (error) { if (!destroyed) setStatus('error', message(error)); }).finally(finishBusy);
+      if (busy) return; confirmation.replaceChildren(); syncCutState(); externalRefreshPending = true;
+      if (pending) verificationPending = true; drainExternalRefresh();
     }
     function token() {
       if (!global.crypto || typeof global.crypto.getRandomValues !== 'function') throw new Error('operation_identity_unavailable');
       return 'edit-' + Array.from(global.crypto.getRandomValues(new Uint32Array(4))).map(function (part) { return part.toString(16).padStart(8, '0'); }).join('');
-    }
-    function clearVerificationTimer() { if (verificationTimer !== null && typeof global.clearTimeout === 'function') global.clearTimeout(verificationTimer); verificationTimer = null; }
-    function scheduleVerification() {
-      if (!pending || destroyed || verificationTimer !== null) return;
-      if ((cutPending() && verificationAttempts >= VERIFY_ATTEMPTS) || typeof global.setTimeout !== 'function') return;
-      const delay = cutPending() ? VERIFY_DELAY_MS : (verificationAttempts < VERIFY_ATTEMPTS ? VERIFY_DELAY_MS : 5000);
-      verificationTimer = global.setTimeout(function () { verificationTimer = null; check(true); }, delay);
     }
     function definitiveFailure(error) { return /recording_cut_not_running|recording_cut_rejected|active_agent_lease_required|capability_unavailable|assignment_not_found|assignment_conflict|backend_write_unavailable|recording_marks_modify_rejected|revision_conflict|recording_in_use|permission|forbidden|read.only|denied|Authentication|CSRF/.test(String(error && error.message || error || '')); }
     function submit(path, fields) {
       if (!editable()) return;
       try { pending = {path: path, body: Object.assign({}, identity, {operationId: token(), operationRevision: '1', expectedMarksRevision: payload.marksRevision}, fields || {})}; }
       catch (error) { setStatus('error', message(error)); return; }
-      verificationAttempts = 0; clearVerificationTimer(); check(false);
+      check(false);
     }
     function check(automatic) {
-      if (!pending || busy) return; const operation = pending; if (automatic) verificationAttempts += 1; else { verificationAttempts = 0; clearVerificationTimer(); }
-      busy = true; confirmation.replaceChildren(); render();
-      request(operation.path, operation.body).then(function (result) {
+      if (!pending || busy) return; const operation = pending, isCut = cutPending(); busy = true; confirmation.replaceChildren(); render();
+      const readback = automatic ? request(operation.path, null, operation.body.operationId) : request(operation.path, operation.body);
+      readback.then(function (result) {
         if (destroyed || pending !== operation) return null;
-        if (!result || result.operationId !== operation.body.operationId || result.accepted !== true) throw new Error('operation_response_invalid');
-        if (result.verification !== 'verified') {
-          return syncOperationState(operation).catch(function () { return null; }).then(function () {
-            if (destroyed || pending !== operation) return;
-            setStatus('pending', operation.path.endsWith('/cut') ? 'Schnittauftrag angenommen. Der native VDR-Schnitt wird automatisch überwacht.' : 'Änderung an VDR übergeben. Der aktuelle native Stand wird angezeigt; die Bestätigung wird automatisch geprüft.');
-            renderCutState(); scheduleVerification();
-          });
-        }
+        if (!result || result.operationId !== operation.body.operationId || result.accepted !== true ||
+            result.backendId !== identity.backendId || String(result.recordingId) !== identity.recordingId ||
+            !result.commandId || !result.requestFingerprint || (operation.commandId && (operation.commandId !== result.commandId || operation.requestFingerprint !== result.requestFingerprint))) throw new Error('operation_response_invalid');
+        operation.commandId = result.commandId; operation.requestFingerprint = result.requestFingerprint;
+        if (isCut && !automatic) syncCutState();
         return syncOperationState(operation).then(function (next) {
-          if (destroyed || pending !== operation || !next) return; pending = null; clearVerificationTimer(); verificationAttempts = 0;
-          setStatus('success', operation.path.endsWith('/cut') ? 'Native geschnittene Ausgabe bestätigt. Das Original bleibt erhalten.' :
+          if (destroyed || pending !== operation || !next) return;
+          if (result.verification !== 'verified') {
+            setStatus('pending', isCut ? 'Schnittauftrag noch nicht bestätigt. Der Zustand wird bei VDR-Ereignissen automatisch geprüft.' : 'Auftrag noch nicht bestätigt. Der native Stand wurde geladen; die Bestätigung wird bei VDR-Ereignissen geprüft.');
+            if (!automatic) verificationPending = true; return;
+          }
+          pending = null; setStatus('success', isCut ? 'Native geschnittene Ausgabe bestätigt. Das Original bleibt erhalten.' :
             (next.marksRevision === result.canonicalMarksRevision ? 'Schnittmarken von VDR bestätigt.' : 'Auftrag bestätigt; danach wurden die nativen Marken erneut geändert. Der aktuelle VDR-Stand wird angezeigt.'));
-          renderCutState();
         });
       }).catch(function (error) {
         if (destroyed || pending !== operation) return;
-        if (definitiveFailure(error)) {
-          pending = null; clearVerificationTimer(); verificationAttempts = 0;
-          return syncCanonical(null).catch(function () { return null; }).then(function () { if (!destroyed) setStatus('error', message(error)); });
-        }
-        if (operation.path.endsWith('/cut')) {
-          setStatus('pending', 'Schnittstatus konnte kurzzeitig nicht bestätigt werden. Derselbe Auftrag wird weiter geprüft.');
-          syncCutState().catch(function () {});
-        } else setStatus('error', message(error));
-        scheduleVerification();
+        const terminal = /recording_cut_not_running|recording_cut_rejected|recording_marks_modify_rejected/.test(String(error && error.message || error || ''));
+        if (terminal || (!automatic && definitiveFailure(error))) { pending = null; if (isCut) syncCutState(); return syncCanonical(null).catch(function () {}).then(function () { if (!destroyed) setStatus('error', message(error)); }); }
+        setStatus('pending', 'Auftrag noch nicht bestätigt. Keine erneute Ausführung. Status bei VDR-Ereignissen oder über Neu laden prüfen.');
+        if (!automatic) { verificationPending = true; if (isCut) syncCutState(); }
+        else return syncCanonical(operation).catch(function () {});
       }).finally(finishBusy);
     }
     function confirm(label, action) {
@@ -260,8 +239,8 @@
         const key = JSON.stringify([state && state.sessionId, state && state.state, state && state.transition]); if (!destroyed && key !== lifecycleKey) { lifecycleKey = key; render(); }
       }) : null;
     }
-    function destroy() { destroyed = true; externalRefreshPending = false; clearVerificationTimer(); clearCutStateTimer(); if (unsubscribe) unsubscribe(); unsubscribe = null; confirmation.replaceChildren(); }
-    const result = Object.freeze({reload: reload, destroy: destroy, observe: observe, notifyExternalMarksChanged: notifyExternalMarksChanged}); root.__vdrSuiteMarksEditor = result; observe(); render(); syncCutState().catch(function () {}); return result;
+    function destroy() { destroyed = true; externalRefreshPending = verificationPending = cutRefreshPending = false; if (unsubscribe) unsubscribe(); unsubscribe = null; confirmation.replaceChildren(); }
+    const result = Object.freeze({reload: reload, destroy: destroy, observe: observe, notifyExternalMarksChanged: notifyExternalMarksChanged}); root.__vdrSuiteMarksEditor = result; observe(); render(); syncCutState(); return result;
   }
   global.VdrSuiteRecordings2MarksEditor = Object.freeze({attach: attach});
 }(window));

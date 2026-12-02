@@ -276,5 +276,34 @@ int main()
             "suitebridge:nmarks:transport-outcome-unknown");
     }
 
+    {
+        OneShotServer server("557 vdr-suite-nmarks-result/2 cmd_1 " + std::string(fingerprintToken()) +
+            " vdr.recording.marks.modify 2 pie_1 1 2 accepted_unverified "
+            "callback_applied nmarks:test:exact\r\n");
+        SuiteBridgeRecordingMarksModifyTransport transport(config(server.port()));
+        const auto reply = transport.lookupOperation(validRequest());
+        server.wait();
+        assert(reply.disposition == BackendAgentRecordingMarksModifyTransportDisposition::acceptedUnverified);
+        assert(reply.evidenceReference == "nmarks:test:exact");
+        assert(server.request().find("PLUG suitebridge NMARKS LOOKUP vdr-suite-native/1 ") == 0);
+        assert(server.request().find(" EXEC ") == std::string::npos);
+    }
+    {
+        OneShotServer server("555 vdr-suite-nmarks-result/2 cmd_1 " + std::string(fingerprintToken()) +
+            " vdr.recording.marks.modify 2 pie_old 1 2 rejected_without_effect "
+            "stale nmarks:stale:cmd_1\r\n");
+        SuiteBridgeRecordingMarksModifyTransport transport(config(server.port()));
+        const auto reply = transport.lookupOperation(validRequest());
+        server.wait();
+        assert(reply.disposition == BackendAgentRecordingMarksModifyTransportDisposition::outcomeUnknown);
+    }
+    {
+        OneShotServer server("501 unsupported\r\n");
+        SuiteBridgeRecordingMarksModifyTransport transport(config(server.port()));
+        const auto reply = transport.lookupOperation(validRequest());
+        server.wait();
+        assert(reply.disposition == BackendAgentRecordingMarksModifyTransportDisposition::outcomeUnknown);
+    }
+
     return 0;
 }

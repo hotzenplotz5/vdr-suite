@@ -12,6 +12,7 @@
 #include "VdrSnapshotReadService.h"
 
 #include <cassert>
+#include <chrono>
 #include <iostream>
 #include <string>
 
@@ -724,8 +725,143 @@ static void test_vdr_controller_returns_backend_snapshot_health()
            != std::string::npos);
 }
 
+class CountingSummaryAccess final : public SnapshotAccessService
+{
+public:
+    using SnapshotAccessService::SnapshotAccessService;
+    mutable int reads = 0;
+    mutable int fullCollectionReads = 0;
+    std::vector<VdrSnapshot> snapshots() const override
+    {
+        ++fullCollectionReads;
+        return SnapshotAccessService::snapshots();
+    }
+    const VdrSnapshot* snapshot() const override
+    {
+        ++reads;
+        return SnapshotAccessService::snapshot();
+    }
+    const VdrSnapshot* snapshotForBackend(const std::string& backendId) const override
+    {
+        ++reads;
+        return SnapshotAccessService::snapshotForBackend(backendId);
+    }
+};
+
+static void test_summary_routes_read_only_one_snapshot()
+{
+    SnapshotCache cache;
+    SnapshotCacheService cacheService(cache);
+    CountingSummaryAccess accessService(cacheService);
+    auto home = makeControllerSnapshot();
+    home.backendId = "home";
+    home.status.diskFreeMb = 500;
+    cache.updateForBackend("home", home);
+    auto remote = makeControllerSnapshot();
+    remote.backendId = "remote";
+    remote.status.diskFreeMb = 0;
+    remote.channels.clear();
+    remote.recordings.clear();
+    remote.events.resize(4096, remote.events.front());
+    remote.events.front().description = std::string(8192, 'x');
+    cache.updateForBackend("remote", remote);
+
+    VdrOverviewService overviewService(accessService);
+    VdrOverviewJsonSerializer jsonSerializer;
+    VdrSnapshotReadService readService(accessService);
+    VdrSnapshotReadJsonSerializer serializer;
+    auto controller = makeLiveController(
+        overviewService, jsonSerializer, readService, serializer);
+
+    const auto check = [&](const ApiResponse& response, const std::string& expected) {
+        assertJsonResponse(response);
+        assert(response.body == expected);
+        assert(accessService.reads == 1);
+        accessService.reads = 0;
+    };
+    // Legacy unscoped routes retain the last-backend view and default label.
+    check(controller.getHealth(),
+          serializer.serializeHealth(true, remote.status, 0, 4096, 1, 0));
+    check(controller.getSnapshotSummary(),
+          serializer.serializeSnapshotSummary(true, 0, 4096, 1, 0, "default", 0));
+    check(controller.getHealthForBackend("home"),
+          serializer.serializeHealth(true, home.status, 1, 1, 1, 1, "home"));
+    check(controller.getSnapshotSummaryForBackend("home"),
+          serializer.serializeSnapshotSummary(true, 1, 1, 1, 1, "home", 500));
+    check(controller.getSnapshotSummaryForBackend("remote"),
+          serializer.serializeSnapshotSummary(true, 0, 4096, 1, 0, "remote", 0));
+    const VdrStatus missing{false, "", "", 0, ""};
+    check(controller.getHealthForBackend("missing"),
+          serializer.serializeHealth(false, missing, 0, 0, 0, 0, "missing"));
+    check(controller.getSnapshotSummaryForBackend("missing"),
+          serializer.serializeSnapshotSummary(false, 0, 0, 0, 0, "missing"));
+    const auto collection = controller.getSnapshots();
+    assertJsonResponse(collection);
+    assert(collection.body == serializer.serializeSnapshots({home, remote}));
+    assert(accessService.reads == 2);
+    assert(accessService.fullCollectionReads == 0);
+    accessService.reads = 0;
+    cache.clearBackend("home");
+    const auto single = controller.getSnapshots();
+    assertJsonResponse(single);
+    assert(single.body == serializer.serializeSnapshots({remote}));
+    assert(accessService.reads == 1);
+    assert(accessService.fullCollectionReads == 0);
+    accessService.reads = 0;
+    cache.clear();
+    const auto empty = controller.getSnapshots();
+    assertJsonResponse(empty);
+    assert(empty.body == serializer.serializeSnapshots({}));
+    assert(accessService.reads == 0);
+    assert(accessService.fullCollectionReads == 0);
+    std::cout << "VDR_SNAPSHOT_COLLECTION_NO_DOMAIN_COPIES=PASS\n";
+    check(controller.getHealth(),
+          serializer.serializeHealth(false, missing, 0, 0, 0, 0));
+    check(controller.getSnapshotSummary(),
+          serializer.serializeSnapshotSummary(false, 0, 0, 0, 0));
+    std::cout << "VDR_SNAPSHOT_SUMMARY_SINGLE_READ=PASS\n";
+}
+
+static void test_live_timer_deferred_body_matches_synchronous_read()
+{
+    MockVdrAdapter adapter;
+    VdrService service(adapter);
+    SnapshotCache cache;
+    SnapshotCacheService cacheService(cache);
+    SnapshotAccessService access(cacheService);
+    VdrOverviewService overview(access);
+    VdrOverviewJsonSerializer overviewJson;
+    VdrSnapshotReadService snapshotRead(access);
+    VdrSnapshotReadJsonSerializer snapshotJson;
+    VdrController controller(overview, overviewJson, snapshotRead, snapshotJson, &service);
+    std::function<void()> work;
+    controller.setLiveReadScheduler([&](std::function<void()> read) {
+        work = std::move(read);
+        return true;
+    });
+    for (bool conflicts : {false, true}) {
+        std::shared_future<std::string> result;
+        assert(controller.tryDeferLiveRead(conflicts, result));
+        assert(result.wait_for(std::chrono::seconds(0)) == std::future_status::timeout);
+        work();
+        assert(result.get() == (conflicts ? controller.getLiveTimerConflicts().body
+                                         : controller.getLiveTimers().body));
+    }
+    controller.setLiveReadScheduler([](std::function<void()>) { return false; });
+    std::shared_future<std::string> result;
+    assert(!controller.tryDeferLiveRead(false, result));
+    assert(!result.valid());
+    VdrController noLive(overview, overviewJson, snapshotRead, snapshotJson);
+    noLive.setLiveReadScheduler([](std::function<void()>) { assert(false); return false; });
+    assert(!noLive.tryDeferLiveRead(false, result));
+    assert(!noLive.tryDeferLiveRead(true, result));
+    std::cout << "VDR_LIVE_TIMER_DEFERRED_BODY_EQUIVALENCE=PASS" << std::endl;
+}
+
 int main()
 {
+    test_live_timer_deferred_body_matches_synchronous_read();
+    test_summary_routes_read_only_one_snapshot();
     test_vdr_controller_returns_live_overview();
     test_vdr_controller_returns_snapshot_backed_overview();
     test_vdr_controller_returns_empty_snapshot_overview_defaults();

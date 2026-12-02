@@ -28,7 +28,7 @@ function makeHarness(publicMode = false, pushAvailable = true) {
   const sources = [];
   const renders = [];
   const modules = new Map();
-  const marksNotifications = [];
+  const marksNotifications = [], editingNotifications = [];
   const metadataRefreshes = [];
   const detailRoot = {};
   const target = {
@@ -112,7 +112,7 @@ function makeHarness(publicMode = false, pushAvailable = true) {
       }
     },
     VdrSuiteRecordings2MarksDetail: {
-      notifyExternalMarksChanged(root) { marksNotifications.push(root); }
+      notifyExternalMarksChanged(root, reason) { editingNotifications.push({root, reason}); if (reason === 'marks' || reason === 'resync') marksNotifications.push(root); }
     },
     VdrSuiteRecordings2MetadataDetail: {
       refresh(root, recording, backendId) {
@@ -165,7 +165,7 @@ function makeHarness(publicMode = false, pushAvailable = true) {
     await flush();
   }
   return {measured, leafReads, sources, api, owner: () => owner, requests, renders, timers, document, listeners,
-    marksNotifications, metadataRefreshes, detailRoot, advance, page, respond, failNextLeaves() { failLeaves = true; },
+    marksNotifications, editingNotifications, metadataRefreshes, detailRoot, advance, page, respond, failNextLeaves() { failLeaves = true; },
     setBackend(value) { backend = value; }};
 }
 
@@ -208,7 +208,12 @@ async function testLiveUpdates() {
   assert.strictEqual(h.marksNotifications.length, 1, 'matching backend marks hint reaches detail');
   assert.strictEqual(h.marksNotifications[0], h.detailRoot);
   assert.strictEqual(h.requests.length, 4, 'marks hint does not refresh the recording folder');
-  source.emit(8, 'default', ['recordings']);
+  source.emit(8, 'other', ['recordingCut']);
+  source.emit(9, 'default', ['recordingCut']);
+  assert.strictEqual(h.editingNotifications.at(-1).reason, 'cut');
+  assert.strictEqual(h.editingNotifications.at(-1).root, h.detailRoot);
+  assert.strictEqual(h.editingNotifications.filter(x => x.reason === 'cut').length, 1);
+  source.emit(10, 'default', ['recordings']);
   await h.advance(0);
   assert.strictEqual(h.requests.length, 4, 'folder refresh remains suspended while detail is open');
   assert.strictEqual(h.metadataRefreshes.length, 1,
@@ -218,10 +223,13 @@ async function testLiveUpdates() {
   assert.strictEqual(h.metadataRefreshes[0].recording,
     h.owner().getState().selectedRecording,
     'detail refresh reuses the existing Recording and its playback owner');
-  source.emit(9, 'other', ['recordings']);
+  assert.strictEqual(h.editingNotifications.at(-1).reason, 'recordings');
+  source.emit(11, 'other', ['recordings']);
   await h.advance(0);
   assert.strictEqual(h.metadataRefreshes.length, 1,
     'an unrelated backend cannot replace the visible detail poster');
+  source.onerror(); source.onopen();
+  assert.strictEqual(h.editingNotifications.at(-1).reason, 'reconnect');
   h.owner().closeDetail();
   await h.advance(0);
   assert.strictEqual(h.requests.length, 5, 'deferred folder hint is recovered after closing detail');
@@ -297,8 +305,23 @@ async function testReconnectAndRecovery() {
   noPush.api.activate();
   await noPush.respond(0, noPush.page('', []));
   await noPush.advance(30000);
-  assert.strictEqual(noPush.requests.length, 1, 'unavailable push must not create periodic requests');
+  assert.strictEqual(noPush.requests.length, 1, 'missing push never starts network polling');
+  noPush.api.activate();
+  await noPush.advance(0);
+  assert.strictEqual(noPush.requests.length, 2, 'explicit activation still reads current state');
+  await noPush.respond(1, noPush.page('', []));
   noPush.api.deactivate();
+
+  const warming = makeHarness();
+  warming.api.activate();
+  await warming.respond(0, Object.assign(warming.page('', []), {cacheReady: false, cacheState: 'loading'}));
+  await warming.advance(90000);
+  assert.strictEqual(warming.requests.length, 1, 'incomplete cache waits for Core completion');
+  warming.sources[0].emit(1, 'default', ['recordings']);
+  await warming.advance(0);
+  assert.strictEqual(warming.requests.length, 2);
+  await warming.respond(1, Object.assign(warming.page('', []), {cacheReady: true, cacheState: 'ready'}));
+  warming.api.deactivate();
 }
 
 async function testHintWhileLoadingMore() {
@@ -420,12 +443,17 @@ async function run() {
   assert.strictEqual(renders.length, beforeFailure);
   assert.strictEqual(h.owner().getState().error, null);
   await h.advance(90000);
-  assert.strictEqual(requests.length, 12, 'failed read must not start a retry poll');
-  await hint();
+  assert.strictEqual(requests.length, 12, 'failed reads do not start a timer');
+  h.sources.at(-1).onerror();
+  h.sources.at(-1).onopen();
+  await h.advance(0);
+  assert.strictEqual(requests.length, 13, 'unresolved read recovers once on reconnect');
   h.failNextLeaves();
   await h.respond(12, h.page('Brisant', [original, edited]));
   assert.strictEqual(h.owner().getState().serverSignature, '');
   assert.strictEqual(renders.at(-1), 'folder');
+  await h.advance(90000);
+  assert.strictEqual(requests.length, 13, 'leaf failure does not poll');
   await hint();
   await h.respond(13, h.page('Brisant', [original, edited]));
   assert.notStrictEqual(h.owner().getState().serverSignature, '');

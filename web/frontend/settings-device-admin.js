@@ -49,7 +49,15 @@
   function isBackendId(id) {
     return typeof id === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(id);
   }
+  let refreshOwner = null;
+  function deactivate() {
+    if (refreshOwner) refreshOwner.dispose();
+  }
+  function setVisible(visible) {
+    if (refreshOwner) refreshOwner.setVisible(Boolean(visible));
+  }
   function render(parent) {
+    deactivate();
     const api = global.VdrSuiteDeviceAdminClientApi;
     if (!api || !parent || typeof api.listDevices !== 'function') {
       return Promise.resolve(null);
@@ -64,7 +72,7 @@
     pendingSection.appendChild(text('p',
       'Hier erscheinen offene Kopplungsanfragen. Prüfe Gerätetyp und Ablaufzeit am Fernseher. ' +
       'Der TV-Kopplungscode wird aus Sicherheitsgründen nicht an die Administrator-Liste übertragen. ' +
-      'Listen aktualisieren sich automatisch alle 10 Sekunden, solange Einstellungen geöffnet sind.',
+      'Offene Kopplungsanfragen und selbst genehmigte, noch nicht aktivierte Kopplungen werden in der sichtbaren Gerätekategorie alle 10 Sekunden geprüft.',
       'settings-account-admin-meta'));
     const pendingRefresh = button('Anfragen aktualisieren', function() {
       loadPending(false);
@@ -80,6 +88,7 @@
     pendingSection.appendChild(pendingList);
     card.appendChild(pendingSection);
     const pending = {busy: false, loading: false, cursor: '', items: []};
+    const activating = new Map();
 
     function pendingError(error) {
       if (error && error.status === 403)
@@ -124,6 +133,11 @@
           return null;
         return api.decidePairing(request.pairingRequestId, reply.etag, decision);
       }).then(function(result) {
+        if (result && decision === 'approve' && result.data &&
+            result.data.pairingRequestId === request.pairingRequestId &&
+            result.data.status === 'approved') {
+          activating.set(request.pairingRequestId, Date.parse(request.expiresAt));
+        }
         if (result) pendingStatus.textContent =
           decision === 'approve'
             ? 'Genehmigt. Jetzt auf dem TV „Status prüfen“ und „Gerät aktivieren“ wählen.'
@@ -213,6 +227,7 @@
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
     card.appendChild(status);
+    card.appendChild(button('Geräte aktualisieren', function() { loadDevices(false); }));
     const layout = document.createElement('div');
     layout.className = 'settings-account-admin-layout';
     const list = document.createElement('div');
@@ -583,26 +598,97 @@
       });
     }
 
-    // One short-lived refresh owner per Settings card. A card removed by the
-    // Settings renderer is never polled or rescheduled, even on tab changes.
-    // No global listeners, background requests, navigation or page reload.
+    // Only bootstrap pairing may be polled. Registered identities are read on
+    // entry, explicit refresh, local mutation or exact pairing consumption.
+    // No inference of activation from a non-unique device display name.
     const AUTO_REFRESH_MS = 10000;
+    let activationReadPending = false;
+    function refreshActivations() {
+      const checks = [];
+      let consumed = false;
+      for (const [id, expiry] of activating) {
+        if (!Number.isFinite(expiry) || expiry <= Date.now()) {
+          activating.delete(id);
+          continue;
+        }
+        checks.push(api.loadPendingPairing(id).then(function(reply) {
+          const item = reply && reply.data;
+          if (!item || item.pairingRequestId !== id) return;
+          if (item.status === 'consumed') consumed = true;
+          if (item.status === 'consumed' || item.status === 'rejected' ||
+              item.status === 'expired') activating.delete(id);
+        }).catch(function(error) {
+          if (error && [401, 403, 404, 410].includes(error.status)) activating.delete(id);
+        }));
+      }
+      return Promise.all(checks).then(function() {
+        if (consumed) activationReadPending = true;
+        if (activationReadPending && canRefresh()) {
+          activationReadPending = false;
+          return loadDevices(false, true);
+        }
+      });
+    }
     let refreshTimer = null;
+    let categoryVisible = true;
+    let initialReady = false;
+    let refreshing = false;
+    let disposed = false;
+    function cancelRefresh() {
+      if (refreshTimer !== null && typeof global.clearTimeout === 'function')
+        global.clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+    function canRefresh() {
+      if (disposed) return false;
+      if (card.isConnected === false) {
+        dispose();
+        return false;
+      }
+      return categoryVisible && document.visibilityState !== 'hidden';
+    }
     function scheduleRefresh() {
-      if (refreshTimer !== null || typeof global.setTimeout !== 'function') return;
+      if (!initialReady || !canRefresh() || refreshing || refreshTimer !== null ||
+          typeof global.setTimeout !== 'function') return;
       refreshTimer = global.setTimeout(refreshVisibleLists, AUTO_REFRESH_MS);
     }
     function refreshVisibleLists() {
       refreshTimer = null;
-      if (card.isConnected === false) return;
-      if (document.visibilityState === 'hidden' ||
-          pending.busy || pending.loading || state.loading || state.listing) {
+      if (!initialReady || !canRefresh() || refreshing) return;
+      if (pending.busy || pending.loading || state.loading || state.listing) {
         scheduleRefresh();
         return;
       }
-      Promise.all([loadPending(false, false, true), loadDevices(false, true)])
-        .then(scheduleRefresh, scheduleRefresh);
+      refreshing = true;
+      function finished() {
+        refreshing = false;
+        scheduleRefresh();
+      }
+      Promise.all([loadPending(false, false, true), refreshActivations()])
+        .then(finished, finished);
     }
+    function visibilityChanged() {
+      cancelRefresh();
+      if (canRefresh()) refreshVisibleLists();
+    }
+    function dispose() {
+      disposed = true;
+      cancelRefresh();
+      if (typeof document.removeEventListener === 'function')
+        document.removeEventListener('visibilitychange', visibilityChanged);
+      if (refreshOwner === lifecycle) refreshOwner = null;
+    }
+    const lifecycle = {
+      dispose: dispose,
+      setVisible(visible) {
+        if (categoryVisible === visible) return;
+        categoryVisible = visible;
+        visibilityChanged();
+      }
+    };
+    refreshOwner = lifecycle;
+    if (typeof document.addEventListener === 'function')
+      document.addEventListener('visibilitychange', visibilityChanged);
     // Listing identities must remain useful if backend discovery itself is
     // unavailable; the grant button remains disabled without exact scopes.
     return Promise.resolve().then(function() {
@@ -612,11 +698,14 @@
     }).catch(function() {
       state.backends = [];
     }).then(function() {
-      return loadDevices(false);
+      if (!disposed) return loadDevices(false);
     }).then(function() {
+      initialReady = true;
       scheduleRefresh();
       return card;
     });
   }
-  global.VdrSuiteDeviceAdminSettings = Object.freeze({render: render});
+  global.VdrSuiteDeviceAdminSettings = Object.freeze({
+    render: render, setVisible: setVisible, deactivate: deactivate
+  });
 })(window);

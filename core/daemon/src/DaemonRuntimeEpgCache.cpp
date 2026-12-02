@@ -2,6 +2,7 @@
 
 #include "DaemonCacheRefreshExecutionGate.h"
 #include "GenreBrowserApiRuntime.h"
+#include "EpgMetadataMaterializationQueue.h"
 #include "VdrChannelCacheRepository.h"
 #include "VdrEventQuery.h"
 
@@ -191,6 +192,7 @@ void DaemonRuntime::startEpgCacheWarmupWorker()
 void DaemonRuntime::stopEpgCacheWarmupWorker()
 {
     epgCacheWarmupStopRequested_.store(true);
+    EpgMetadataMaterializationQueue::instance().notifyStop();
 
     if (epgCacheWarmupThread_.joinable()) {
         epgCacheWarmupThread_.join();
@@ -210,16 +212,10 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
             << " seconds"
             << std::endl;
 
-        const auto waitForStop = [this](int seconds) -> bool {
-            for (int elapsed = 0; elapsed < seconds; ++elapsed) {
-                if (epgCacheWarmupStopRequested_.load()) {
-                    return true;
-                }
-
-                std::this_thread::sleep_for(std::chrono::seconds(1));
-            }
-
-            return epgCacheWarmupStopRequested_.load();
+        auto& metadataQueue = EpgMetadataMaterializationQueue::instance();
+        const auto waitForStop = [this, &metadataQueue](int seconds) -> bool {
+            return metadataQueue.waitForStop(std::chrono::seconds(seconds),
+                                             epgCacheWarmupStopRequested_);
         };
 
         if (waitForStop(initialDelaySeconds)) {
@@ -256,6 +252,7 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
 
         auto lastRefresh = std::chrono::steady_clock::now();
         auto lastEpgContinuation = lastRefresh;
+        auto nextDemand = lastRefresh;
 
         using SnapshotCompletionTime =
             std::chrono::steady_clock::time_point;
@@ -275,11 +272,13 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
         }
 
         while (!epgCacheWarmupStopRequested_.load()) {
-            if (waitForStop(1)) {
-                return;
-            }
+            metadataQueue.waitUntil(
+                lastEpgContinuation + std::chrono::seconds(PeriodicEpgContinuationSeconds),
+                nextDemand, epgCacheWarmupStopRequested_);
+            if (epgCacheWarmupStopRequested_.load()) return;
 
-            {
+            if (std::chrono::steady_clock::now() >= nextDemand &&
+                metadataQueue.hasQueuedRequests()) {
                 auto refreshLease =
                     DaemonCacheRefreshExecutionGate::acquire();
                 if (epgCacheWarmupStopRequested_.load()) {
@@ -289,6 +288,8 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
                 const int processed = GenreBrowserApiRuntime::instance()
                     .processRequestedEpgMetadata(4);
                 if (processed > 0) {
+                    nextDemand = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+                    recordingCompletionWakeup_.notify();
                     std::cout
                         << "EPG metadata demand materialization finished: requests="
                         << processed
@@ -496,8 +497,14 @@ void DaemonRuntime::refreshEpgCacheForAllBackends(const std::string& reason)
         GenreWindowSeconds + PastOverlapSeconds);
     query.channelEventLimit = 160;
 
-    VdrChannelCacheRepository channelCache(database_);
-    const bool channelCacheReady = channelCache.ensureSchema();
+    // This background writer must not participate in the Core connection's
+    // transaction. Use a short-lived connection to the same configured file
+    // for the existing channel-cache persistence only.
+    Database channelDatabase;
+    const bool channelCacheReady = channelDatabase.open(config_.databasePath());
+    if (!channelCacheReady)
+        std::cerr << "EPG channel cache connection unavailable" << std::endl;
+    VdrChannelCacheRepository channelCache(channelDatabase);
 
     for (const auto& backendRuntimeContext : backendRuntimeContexts_) {
         if (epgCacheWarmupStopRequested_.load()) {
@@ -511,14 +518,13 @@ void DaemonRuntime::refreshEpgCacheForAllBackends(const std::string& reason)
         bool channelsStored = false;
         std::size_t channelCount = 0;
         if (channelCacheReady && snapshotCacheService_) {
-            const VdrSnapshot* snapshot =
-                snapshotCacheService_->cache().snapshotForBackend(
-                    backendRuntimeContext->backendId);
-            if (snapshot != nullptr) {
-                channelCount = snapshot->channels.size();
+            const auto channels = snapshotCacheService_->cache()
+                .copyChannelsForBackend(backendRuntimeContext->backendId);
+            if (channels) {
+                channelCount = channels->size();
+                // The copy's synchronization has already ended here.
                 channelsStored = channelCache.replaceChannelsForBackend(
-                    backendRuntimeContext->backendId,
-                    snapshot->channels);
+                    backendRuntimeContext->backendId, *channels);
             }
         }
 
@@ -589,5 +595,19 @@ void DaemonRuntime::refreshEpgCacheForAllBackends(const std::string& reason)
             << ", genreIndexed="
             << (genreIndexed ? "true" : "false")
             << std::endl;
+    }
+}
+
+void DaemonRuntime::publishCompletedEpgMetadata()
+{
+    if (!snapshotChangeFeed_ || !snapshotChangeFeedService_ ||
+        !liveTransportService_ || !snapshotCacheService_) return;
+    for (const auto& backendId :
+         EpgMetadataMaterializationQueue::instance().takeCompletedBackends()) {
+        snapshotChangeFeedService_->appendChanges(
+            *snapshotChangeFeed_, snapshotCacheService_->generation(),
+            {VdrChangeEvent(VdrChangeType::EpgMetadataChanged)}, backendId);
+        liveTransportService_->publishChangeFeedEntry(
+            snapshotChangeFeed_->entries().back());
     }
 }

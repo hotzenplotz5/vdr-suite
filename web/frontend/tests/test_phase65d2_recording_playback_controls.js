@@ -173,6 +173,7 @@ function createRuntime(options) {
       return {
         positionSeconds: position || 0,
         durationSeconds: null,
+        resume: {supported: false, preparing: true},
         seek: {supported: false, preparing: true}
       };
     }
@@ -186,6 +187,7 @@ function createRuntime(options) {
     return {
       positionSeconds: position || 0,
       durationSeconds: settings.durationSeconds,
+      resume: {supported: true, preparing: false},
       seek: {
         supported: true,
         preparing: false,
@@ -561,6 +563,11 @@ function createRuntime(options) {
   assert.strictEqual(createRequests.length, 1, 'lazy index activation must not create a second MediaSession');
   assert.strictEqual(indexRequests().length, 1, 'pending index gets only its initial readback');
   assert.strictEqual(preparing.indexSources.length, 1);
+  const resumeChanges = [];
+  const releaseResume = preparingPlayback.subscribe(snapshot => {
+    if (preparingPlayback.canResume()) resumeChanges.push(snapshot);
+  });
+  assert.strictEqual(resumeChanges.length, 0);
   const indexSource = preparing.indexSources[0];
   indexSource.emit('update', {backendId: 'other', changedDomains: ['recordingIndex']});
   indexSource.emit('update', {backendId: 'living-room', changedDomains: ['recordings']});
@@ -576,6 +583,10 @@ function createRuntime(options) {
   assert.strictEqual(statusRequests[0].body.sessionId, preparingId);
   assert.strictEqual(preparingPlayback.sessionId(), preparingId, 'index activation must preserve MediaSession identity');
   assert.strictEqual(preparingPlayback.duration(), 5530, 'duration must become available after index activation');
+  assert.strictEqual(resumeChanges.length, 1, 'canonical lifecycle publishes index capability readiness');
+  assert.strictEqual(resumeChanges[0].sessionId, preparingId);
+  assert.strictEqual(resumeChanges[0].transition, 'state-changed');
+  releaseResume();
   const preparingTimeline = find(
     preparingPlayback.element,
     item => item.tagName === 'INPUT' && item.type === 'range'

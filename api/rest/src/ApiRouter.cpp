@@ -990,7 +990,8 @@ ApiResponse ApiRouter::handlePost(
 
 ApiResponse ApiRouter::handleGet(
     const std::string& requestTarget,
-    const std::string& lastEventId)
+    const std::string& lastEventId,
+    std::shared_future<std::string>* deferredLiveRead)
 {
     const std::string path =
         requestPath(requestTarget);
@@ -1228,12 +1229,16 @@ ApiResponse ApiRouter::handleGet(
 
     if (path == "/api/vdr/timers/live")
     {
+        if (deferredLiveRead && vdrController_.tryDeferLiveRead(false, *deferredLiveRead))
+            return ApiResponse{};
         return vdrController_.getLiveTimers();
     }
 
     if (path == "/api/vdr/timer-conflicts/live" ||
         path == "/api/vdr/timers/conflicts/live")
     {
+        if (deferredLiveRead && vdrController_.tryDeferLiveRead(true, *deferredLiveRead))
+            return ApiResponse{};
         return vdrController_.getLiveTimerConflicts();
     }
 

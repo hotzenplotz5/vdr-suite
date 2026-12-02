@@ -6,7 +6,6 @@
   'use strict';
 
   const marker = '__vdrSuiteRecordingFallbackControlsBound';
-  const INDEX_POLL_MS = 750;
   const INDEX_STATUS_MAX_FAILURES = 5;
   if (!global || !global.document || global[marker] === true) return;
 
@@ -245,8 +244,7 @@
     let stoppedPosition = 0;
     let stoppedDuration = 0;
     let stoppedResumeSupported = false;
-    let indexTimer = null;
-    let indexFailures = 0;
+    let indexStatusOwner = null;
     let preferredAudioTrackId = '';
     let audioSelectionInFlight = false;
     let publishedSessionCount = 0;
@@ -341,37 +339,83 @@
       updatePosition();
     }
 
-    function clearIndexPoll() {
-      if (indexTimer !== null && typeof global.clearTimeout === 'function') {
-        global.clearTimeout(indexTimer);
-      }
-      indexTimer = null;
+    function clearIndexStatusEvents() {
+      const owner = indexStatusOwner;
+      indexStatusOwner = null;
+      if (owner && owner.source) owner.source.close();
     }
 
-    function scheduleIndexPoll() {
-      if (!resumePreparing || stopped || destroyed || !activeSessionId ||
-          indexTimer !== null || typeof global.setTimeout !== 'function') return;
-      indexTimer = global.setTimeout(function () {
-        indexTimer = null;
-        playbackStatus(backendId, activeSessionId).then(function (session) {
-          if (stopped || destroyed) return;
+    function indexStatusCurrent(owner) {
+      return indexStatusOwner === owner && resumePreparing && !stopped &&
+        !destroyed && owner.sessionId === activeSessionId;
+    }
+
+    function kickIndexStatus(owner) {
+      if (!indexStatusCurrent(owner)) return;
+      owner.pending = true;
+      if (owner.reading || owner.scheduled) return;
+      owner.scheduled = true;
+      Promise.resolve().then(function () {
+        owner.scheduled = false;
+        if (!indexStatusCurrent(owner) || !owner.pending || owner.reading) return;
+        owner.pending = false;
+        owner.reading = true;
+        return playbackStatus(owner.backendId, owner.sessionId).then(function (session) {
+          if (!indexStatusCurrent(owner)) return;
           const mediaSession = session && session.mediaSession;
-          if (safeSessionId(mediaSession && mediaSession.id) !== activeSessionId) {
+          if (safeSessionId(mediaSession && mediaSession.id) !== owner.sessionId) {
             throw new Error('Recording-Indexstatus gehört zu einer anderen MediaSession.');
           }
+          owner.failures = 0;
+          const previousResume = resumeSupported;
           applyPlaybackContract(mediaSession, false);
-          indexFailures = 0;
+          if (resumeSupported !== previousResume) {
+            publishLifecycle('state-changed', {state: state(), sessionId: activeSessionId});
+          }
         }).catch(function () {
-          indexFailures += 1;
-          if (indexFailures >= INDEX_STATUS_MAX_FAILURES) {
+          if (!indexStatusCurrent(owner)) return;
+          owner.failures += 1;
+          if (owner.failures >= INDEX_STATUS_MAX_FAILURES) {
             resumePreparing = false;
+            clearIndexStatusEvents();
             setContractNotice();
             updateControls();
-            return;
+          } else {
+            notice.textContent = 'Kompatibilitätsmodus · Indexstatus vorübergehend nicht verfügbar.';
           }
-          scheduleIndexPoll();
+        }).finally(function () {
+          owner.reading = false;
+          if (owner.pending && indexStatusCurrent(owner)) kickIndexStatus(owner);
         });
-      }, INDEX_POLL_MS);
+      });
+    }
+
+    function startIndexStatusEvents() {
+      if (!resumePreparing || stopped || destroyed || !activeSessionId) return;
+      if (indexStatusOwner && indexStatusCurrent(indexStatusOwner)) return;
+      clearIndexStatusEvents();
+      const owner = {sessionId: activeSessionId, backendId: text(backendId || 'default'),
+        source: null, reading: false, pending: false, scheduled: false, failures: 0};
+      indexStatusOwner = owner;
+      const api = global.VdrSuiteClientApi;
+      const source = api && typeof api.createClientLiveUpdateSource === 'function'
+        ? api.createClientLiveUpdateSource() : null;
+      if (source && typeof source.addEventListener === 'function') {
+        owner.source = source;
+        source.onopen = function () { kickIndexStatus(owner); };
+        source.addEventListener('resync', function () { kickIndexStatus(owner); });
+        source.addEventListener('update', function (event) {
+          if (!indexStatusCurrent(owner)) return;
+          let data;
+          try { data = JSON.parse(event.data); } catch (_) { return; }
+          if (data && data.backendId === owner.backendId && Array.isArray(data.changedDomains) &&
+              data.changedDomains.includes('recordingIndex')) kickIndexStatus(owner);
+        });
+      } else {
+        notice.textContent = 'Kompatibilitätsmodus · Aufnahmeindex wird erstellt · Live-Status nicht verfügbar.';
+      }
+      // Subscribe before the one canonical read; the shared socket may already be open.
+      kickIndexStatus(owner);
     }
 
     function applyPlaybackContract(mediaSession, updateBase) {
@@ -393,8 +437,11 @@
       }
       setContractNotice();
       updateControls();
-      if (resumePreparing) scheduleIndexPoll();
-      else clearIndexPoll();
+      if (resumePreparing) {
+        startIndexStatusEvents();
+        if (indexStatusOwner && !indexStatusOwner.source)
+          notice.textContent = 'Kompatibilitätsmodus · Aufnahmeindex wird erstellt · Live-Status nicht verfügbar.';
+      } else clearIndexStatusEvents();
     }
 
     function bindVideo() {
@@ -427,7 +474,7 @@
           Boolean(resumeSupported && stoppedPosition > 0);
         started = false;
         stopped = true;
-        clearIndexPoll();
+        clearIndexStatusEvents();
         notice.textContent = 'Wiedergabe beendet · Wiedergabe von vorn möglich.';
         updateControls();
         publishLifecycle('stopped', {state: 'stopped', sessionId: null});
@@ -482,7 +529,7 @@
       durationSeconds = stoppedDuration || durationSeconds;
       resumeSupported = false;
       resumePreparing = false;
-      indexFailures = 0;
+      clearIndexStatusEvents();
       stoppedPosition = 0;
       stoppedDuration = 0;
       stoppedResumeSupported = false;
@@ -502,6 +549,7 @@
       }).catch(function (error) {
         started = false;
         stopped = true;
+        clearIndexStatusEvents();
         stoppedPosition = target;
         stoppedDuration = durationSeconds;
         notice.textContent = error && error.message
@@ -549,7 +597,7 @@
       stoppedPosition = position();
       stoppedDuration = durationSeconds;
       stoppedResumeSupported = Boolean(resumeSupported);
-      clearIndexPoll();
+      clearIndexStatusEvents();
       publishLifecycle('stop-requested', {state: 'stopping', sessionId: activeSessionId});
       if (typeof inner.destroy === 'function') inner.destroy();
       started = false;
@@ -614,13 +662,14 @@
 
     function pageHide() {
       if (destroyed) return;
+      clearIndexStatusEvents();
       publishLifecycle('page-teardown', {state: 'stopping', sessionId: activeSessionId});
     }
 
     function destroy() {
       if (destroyed) return;
       destroyed = true;
-      clearIndexPoll();
+      clearIndexStatusEvents();
       if (typeof global.removeEventListener === 'function') {
         global.removeEventListener('pagehide', pageHide);
       }
@@ -678,7 +727,7 @@
         return inner && typeof inner.sessionId === 'function' ? inner.sessionId() : activeSessionId;
       },
       relinquishForReplacement: function () {
-        clearIndexPoll();
+        clearIndexStatusEvents();
         publishLifecycle('relinquishing', {state: 'replacing', sessionId: activeSessionId});
         if (inner && typeof inner.relinquishForReplacement === 'function') {
           return Promise.resolve(inner.relinquishForReplacement()).then(function (sessionId) {

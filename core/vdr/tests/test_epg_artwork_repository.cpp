@@ -3,6 +3,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <iostream>
 #include <sqlite3.h>
 
 namespace
@@ -69,6 +70,33 @@ void testMetadataPeopleAreNormalizedReplacedAndEventGuarded()
         "SELECT COUNT(*) FROM epg_scraper_metadata_people "
         "WHERE name_folded='joehn travoelta' AND role='actor';") == 1);
 
+    const int originalChanges = sqlite3_total_changes(database.handle());
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {actor, director}));
+    assert(sqlite3_total_changes(database.handle()) == originalChanges);
+
+    // Empty-name entries are skipped, but retained people keep their
+    // original ordinals. A changed gap must not be mistaken for a no-op.
+    EpgScraperPerson invalid;
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {actor, invalid, director}));
+    assert(countRows(database,
+        "SELECT COUNT(*) FROM epg_scraper_metadata_people WHERE ordinal=2 "
+        "AND role='director';") == 1);
+    const int gapChanges = sqlite3_total_changes(database.handle());
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {actor, invalid, director}));
+    assert(sqlite3_total_changes(database.handle()) == gapChanges);
+
+    // An outdated normalized search projection must still be repaired.
+    assert(database.execute("UPDATE epg_scraper_metadata_people "
+        "SET name_folded='outdated' WHERE ordinal=0;"));
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {actor, invalid, director}));
+    assert(countRows(database,
+        "SELECT COUNT(*) FROM epg_scraper_metadata_people "
+        "WHERE name_folded='joehn travoelta' AND role='actor';") == 1);
+
     assert(repository.replaceMetadataPeople(
         "default", "channel-1", "event-1", {director}));
     assert(countRows(database,
@@ -76,6 +104,60 @@ void testMetadataPeopleAreNormalizedReplacedAndEventGuarded()
         "WHERE backend_id='default' AND channel_id='channel-1' AND event_id='event-1';") == 1);
     assert(!repository.replaceMetadataPeople(
         "default", "channel-1", "retired-event", {actor}));
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {}));
+    assert(countRows(database,
+        "SELECT COUNT(*) FROM epg_scraper_metadata_people;") == 0);
+    const int emptyChanges = sqlite3_total_changes(database.handle());
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {}));
+    assert(sqlite3_total_changes(database.handle()) == emptyChanges);
+    std::cout << "EPG_METADATA_PEOPLE_UNCHANGED_NO_WRITES=PASS\n";
+}
+
+void testSchemaFastPathAndRollbackRecovery()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    EpgArtworkRepository repository(database);
+
+    // Successful DDL inside a transaction is not durable yet.
+    assert(database.execute("BEGIN;"));
+    assert(repository.ensureSchema());
+    assert(database.tableExists("epg_event_artwork"));
+    assert(database.execute("ROLLBACK;"));
+    assert(!database.tableExists("epg_event_artwork"));
+    assert(!repository.find("home", "channel", "event").valid());
+    assert(database.tableExists("epg_event_artwork"));
+
+    const auto artwork = makeArtwork("home", "channel", "event", "/test.jpg");
+    assert(repository.upsert(artwork));
+    assert(repository.upsertMetadataJson("home", "channel", "event", "{}", 1));
+    assert(repository.upsertMetadataImage(
+        "home", "channel", "event", "preferred", 0, artwork));
+
+    int schemaStatements = 0;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+        [](unsigned, void* context, void* statement, void*) -> int {
+            const char* sql = sqlite3_sql(static_cast<sqlite3_stmt*>(statement));
+            if (sql && std::string(sql).rfind("CREATE ", 0) == 0)
+                ++*static_cast<int*>(context);
+            return 0;
+        }, &schemaStatements) == SQLITE_OK);
+    for (int i = 0; i < 10; ++i)
+    {
+        assert(repository.find("home", "channel", "event").valid());
+        assert(repository.findMany("home", {{"channel", "event"}}).size() == 1);
+        assert(repository.findMetadataJson("home", "channel", "event") == "{}");
+        assert(repository.findMetadataImage(
+            "home", "channel", "event", "preferred", 0).valid());
+    }
+    assert(schemaStatements == 0);
+    // Explicit schema preparation is not silently suppressed.
+    assert(repository.ensureSchema());
+    assert(schemaStatements == 8);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+    std::cout << "EPG_ARTWORK_SCHEMA_FAST_PATH=PASS\n";
 }
 
 void testArtworkIsPersistedAndBackendScoped()
@@ -284,6 +366,7 @@ void testArtworkRejectsRetiredEventWhenEventCacheExists()
 
 int main()
 {
+    testSchemaFastPathAndRollbackRecovery();
     testArtworkIsPersistedAndBackendScoped();
     testArtworkBatchLookupIsBoundedAndBackendScoped();
     testArtworkUpsertAndRemoval();

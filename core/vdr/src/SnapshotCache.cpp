@@ -1,8 +1,25 @@
 #include "SnapshotCache.h"
 
+#include <utility>
+
 SnapshotCache::SnapshotCache()
     : hasSnapshot_(false)
 {
+}
+
+SnapshotCache::Revision SnapshotCache::revisionForBackend(const std::string& backendId) const
+{
+    const auto it = revisionsByBackend_.find(backendId);
+    auto result = it == revisionsByBackend_.end() ? Revision{} : it->second;
+    result.reset = resetRevision_;
+    return result;
+}
+
+void SnapshotCache::markFullRevision(const std::string& backendId)
+{
+    Revision revision;
+    revision.full = ++revisionClock_;
+    revisionsByBackend_[backendId] = revision;
 }
 
 bool SnapshotCache::hasSnapshot() const
@@ -25,15 +42,25 @@ void SnapshotCache::update(const VdrSnapshot& snapshot)
             ? "default"
             : snapshot.backendId;
 
-    snapshotsByBackend_[backendId] = snapshot_;
-    snapshotsByBackend_[backendId].backendId = backendId;
+    VdrSnapshot scoped = snapshot_;
+    scoped.backendId = backendId;
+    {
+        std::lock_guard<std::mutex> lock(channelCopyMutex_);
+        snapshotsByBackend_[backendId] = std::move(scoped);
+    }
+    markFullRevision(backendId);
 }
 
 void SnapshotCache::clear()
 {
     snapshot_ = VdrSnapshot{};
     hasSnapshot_ = false;
-    snapshotsByBackend_.clear();
+    {
+        std::lock_guard<std::mutex> lock(channelCopyMutex_);
+        snapshotsByBackend_.clear();
+    }
+    revisionsByBackend_.clear();
+    resetRevision_ = ++revisionClock_;
 }
 
 bool SnapshotCache::hasSnapshotForBackend(
@@ -55,6 +82,15 @@ const VdrSnapshot* SnapshotCache::snapshotForBackend(
     return &it->second;
 }
 
+std::optional<std::vector<VdrChannel>> SnapshotCache::copyChannelsForBackend(
+    const std::string& backendId) const
+{
+    std::lock_guard<std::mutex> lock(channelCopyMutex_);
+    const auto it = snapshotsByBackend_.find(backendId);
+    if (it == snapshotsByBackend_.end()) return std::nullopt;
+    return it->second.channels;
+}
+
 void SnapshotCache::updateForBackend(
     const std::string& backendId,
     const VdrSnapshot& snapshot)
@@ -62,16 +98,23 @@ void SnapshotCache::updateForBackend(
     VdrSnapshot backendSnapshot = snapshot;
     backendSnapshot.backendId = backendId;
 
-    snapshotsByBackend_[backendId] = backendSnapshot;
-
     snapshot_ = backendSnapshot;
+    {
+        std::lock_guard<std::mutex> lock(channelCopyMutex_);
+        snapshotsByBackend_[backendId] = std::move(backendSnapshot);
+    }
     hasSnapshot_ = true;
+    markFullRevision(backendId);
 }
 
 void SnapshotCache::clearBackend(
     const std::string& backendId)
 {
-    snapshotsByBackend_.erase(backendId);
+    {
+        std::lock_guard<std::mutex> lock(channelCopyMutex_);
+        snapshotsByBackend_.erase(backendId);
+    }
+    markFullRevision(backendId);
 
     if (snapshot_.backendId == backendId)
     {

@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
 #include <exception>
@@ -511,12 +512,23 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
         auto nextMaintenance = lastMetadataRefresh + std::chrono::seconds(1);
 
         while (!recordingCacheWarmupStopRequested_.load()) {
+            // With no queued inventory/retry or artwork work, only the
+            // existing metadata refresh deadline requires a wakeup. A new
+            // deferred request wakes this idle wait to restore the normal
+            // one-second maintenance cadence, not to bypass that cadence.
+            const bool idle = pendingArtwork.empty() &&
+                !recordingCacheRefreshQueue_.hasPending();
+            const auto deadline = idle
+                ? lastMetadataRefresh + std::chrono::seconds(metadataRefreshSeconds)
+                : nextMaintenance;
             recordingCacheRefreshQueue_.waitUntil(
-                nextMaintenance, recordingCacheWarmupStopRequested_);
+                deadline, recordingCacheWarmupStopRequested_, idle);
             if (recordingCacheWarmupStopRequested_.load()) return;
 
             const auto metadataNow = std::chrono::steady_clock::now();
-            const bool maintenanceDue = metadataNow >= nextMaintenance;
+            const bool maintenanceDue = metadataNow >= deadline;
+            if (idle && !maintenanceDue)
+                nextMaintenance = metadataNow + std::chrono::seconds(1);
 
             const auto secondsSinceMetadataRefresh =
                 std::chrono::duration_cast<std::chrono::seconds>(
@@ -571,8 +583,10 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
                             backendRuntimeContext->backendId);
                 }
 
-                lastMetadataRefresh = metadataNow;
             }
+            // Advance the deadline even if the repository is unavailable.
+            if (maintenanceDue && secondsSinceMetadataRefresh >= metadataRefreshSeconds)
+                lastMetadataRefresh = metadataNow;
 
             for (const auto& backendId : recordingCacheRefreshQueue_.takePending(
                      std::chrono::steady_clock::now(), !maintenanceDue)) {
@@ -724,9 +738,9 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
                         mutationOperationRepository_->listByActionFamilyAndStates(
                             "media.shrink.publish", {State::outcomeUnknown}, 128);
                     if (pending.ok()) {
-                        const auto nativeRecordings =
-                            vdrRecordingCacheRepository_->findAllForBackend(
-                                backendRuntimeContext->backendId);
+                        // Only eligible unknown Publish operations need a native
+                        // inventory. Load it once, after their identity checks.
+                        std::optional<std::vector<VdrRecording>> nativeRecordings;
                         for (const auto& op : pending.operations) {
                             if (op.backendId != backendRuntimeContext->backendId ||
                                 op.resourceType != "MediaShrinkReview" ||
@@ -783,6 +797,10 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
                                           << " reason=source_resolution" << std::endl;
                                 continue;
                             }
+                            if (!nativeRecordings)
+                                nativeRecordings.emplace(
+                                    vdrRecordingCacheRepository_->findAllForBackend(
+                                        backendRuntimeContext->backendId));
                             // Publish originally used _HEVC before the
                             // sibling title changed to .shrink. Read back
                             // either actual native VDR directory; prefer the
@@ -802,7 +820,7 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
                             for (const fs::path& candidateRelative :
                                  {publishedRelative, legacyPublishedRelative}) {
                                 publishedNative = source->videoRoot / candidateRelative;
-                                for (const auto& recording : nativeRecordings) {
+                                for (const auto& recording : *nativeRecordings) {
                                     // RESTfulAPI path is usually relative_file_name;
                                     // only backendNativeId is the absolute VDR .rec
                                     // directory read from provider file_name.
@@ -859,19 +877,55 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
                                 }
                                 vdrsuite::mediatools::NativeProcessRunner probe(
                                     std::chrono::seconds(120));
-                                const auto codec = probe.run({
-                                    "/usr/bin/ffprobe", "-v", "error",
-                                    "-select_streams", "v:0",
-                                    "-show_entries", "stream=codec_name",
-                                    "-of", "default=nw=1:nk=1",
-                                    (publishedNative / "00001.ts").string()
-                                }, true);
+                                // The recording worker is still the sole owner of
+                                // this reconciliation. Only the external read-only
+                                // probe runs outside the cache-write lease, so EPG
+                                // work can progress during its potentially long wait.
+                                const auto codec = DaemonCacheRefreshExecutionGate::
+                                    runOutsideLease(refreshLease, [&] {
+                                        return probe.run({
+                                            "/usr/bin/ffprobe", "-v", "error",
+                                            "-select_streams", "v:0",
+                                            "-show_entries", "stream=codec_name",
+                                            "-of", "default=nw=1:nk=1",
+                                            (publishedNative / "00001.ts").string()
+                                        }, true);
+                                    });
                                 // MPEG-TS program tables can cause FFprobe to
                                 // report the same video codec multiple times.
                                 // Reuse the existing strict multi-stream parser.
                                 if (codec.exitCode != 0 ||
                                     vdrsuite::mediatools::parseProbedVideoCodec(
                                         codec.output) != "hevc") {
+                                    std::cerr << "HEVC_PUBLISH_PENDING operation="
+                                              << op.operationId
+                                              << " reason=hevc_codec_readback" << std::endl;
+                                    continue;
+                                }
+                                // Recheck the existing native inventory and the
+                                // probed segment after reacquiring the lease. A
+                                // stale probe cannot confirm a replacement file.
+                                VdrRecording currentNative;
+                                std::error_code identityError;
+                                if (!vdrRecordingCacheRepository_->findByBackendNativeId(
+                                        op.backendId, matchedNative, currentNative) ||
+                                    currentNative.title.empty() ||
+                                    !fs::equivalent(fs::path(matchedNative), publishedNative,
+                                                    identityError)) {
+                                    std::cerr << "HEVC_PUBLISH_PENDING operation="
+                                              << op.operationId
+                                              << " reason=native_inventory_missing" << std::endl;
+                                    continue;
+                                }
+                                const auto currentPublished = vdrsuite::mediatools::
+                                    inspectShrink(source->videoRoot, matchedRelative);
+                                if (currentPublished.segments.empty()) continue;
+                                const auto& before = published.segments.front();
+                                const auto& after = currentPublished.segments.front();
+                                if (before.filename != after.filename ||
+                                    before.device != after.device || before.inode != after.inode ||
+                                    before.bytes != after.bytes || before.seconds != after.seconds ||
+                                    before.nanoseconds != after.nanoseconds) {
                                     std::cerr << "HEVC_PUBLISH_PENDING operation="
                                               << op.operationId
                                               << " reason=hevc_codec_readback" << std::endl;

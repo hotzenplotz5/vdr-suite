@@ -1,5 +1,21 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music private catalog query (development)
+
+- Asynchronous private MP3 catalog page transport over SuiteBridge: native main-thread submission, correlated borrowed-row copy, bounded socket response and Agent typed codec. Existing service lanes stay free. CI pending.
+
+## 2026-12-01 — Music native change hints (development)
+
+- Private MP3 event invalidation via the existing SuiteBridge event worker and Agent subscription; initial/reconnect snapshot hint and domain isolation. No public SSE or runtime activation. Verification pending.
+
+## 2026-12-01 — Music native snapshot (development)
+
+- Private read-only SuiteBridge MP3 capability/playback snapshot and matching Agent transport operation; no public route, activation, stream or catalog mutation. Focused control-plane regressions added; verification pending.
+
+## 2026-12-01 — Music workstream planning
+
+- Start the independent [Music roadmap](addons/music/ROADMAP.md) and document native MP3 v1 service inventory and remaining integration gaps. No runtime, package activation or daemon change.
+
 ## 2026-10-11 — main documentation reconciliation (post-Phase 69)
 
 The repository's `main` history has advanced beyond the July 2026 Phase-61 documentation entry below. Verified source baseline: `8d8dcfbf26d0b6760ad81dc4b2af4fbbd15d55b0` (merge: R2 Recording Device audio/index/SRT/WebVTT). This section reports **source merged to `main`**, not installed binary identity, live yaVDR acceptance or Phase-69.F compatibility acceptance.

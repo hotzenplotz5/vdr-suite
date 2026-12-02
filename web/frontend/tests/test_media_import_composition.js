@@ -253,6 +253,12 @@ function transport(url, options) {
       previewMode = 'ready';
       return new Promise(function (resolve) { resolveDelayedPreview = resolve; });
     }
+    if (previewMode === 'pending-repair-once' && id === SOURCE) {
+      previewMode = 'ready';
+      return Promise.resolve(reply(202, {
+        backendId: 'backend-a', sourceId: id, state: 'pending'
+      }));
+    }
     if (previewMode === 'pending-first' && id === SOURCE_B) {
       previewMode = 'ready';
       return Promise.resolve(reply(202, {
@@ -758,7 +764,7 @@ vm.createContext(context);
 // production testing hook or modifying the official browser API.
 vm.runInContext(view.replace('})(window);',
   "global.__meta6Contract = {importMetadataSelection,applyImportedMetadata,frozenImportMetadata," +
-  "resolveExistingRecordingMetadataSelection,activateForTest:function(v){" +
+  "resolveExistingRecordingMetadataSelection,signalPreviewChange,activateForTest:function(v){" +
   "current=v;owner=1;}};})(window);"),
   context);
 
@@ -861,17 +867,27 @@ async function verifyMeta6Handoff() {
   // read-only Agent preview; it must not start a media import.
   const viewForRepair = Object.assign({}, metaView, {
     backendId: 'backend-a', owner: 1, previewGeneration: 4,
+    previewEventRevision: 0, metadataPreviewOwner: null, metadataPreviewWait: null,
     select: {value: SOURCE}
   });
   context.__meta6Contract.activateForTest(viewForRepair);
   const originalStatus = previewInspectionStatus;
   previewInspectionStatus = 'duplicate';
   const initialPosts = submits;
-  const resolution = await context.__meta6Contract
+  previewMode = 'pending-repair-once';
+  const repairReadsBefore = requests.filter(r => r.path.includes('/' + SOURCE + '/preview')).length;
+  const pendingResolution = context.__meta6Contract
     .resolveExistingRecordingMetadataSelection(viewForRepair,
       {sourceId: SOURCE, status: 'duplicate', title: 'Andor S01E01',
        targetFolder: ''},
       {sourceId: SOURCE, folder: 'Serien/Andor', label: 'Andor S01E01'});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE + '/preview')).length,
+    repairReadsBefore + 1, 'pending metadata target does not poll');
+  context.__meta6Contract.signalPreviewChange(viewForRepair);
+  const resolution = await pendingResolution;
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE + '/preview')).length,
+    repairReadsBefore + 2, 'one accepted preview completion resolves metadata target');
   assert(resolution && resolution.folder === 'Die Herrschaft des Feuers' &&
     resolution.candidate.externalId === '221',
     'explicit repair resolves the exact backend target for an already imported episode');
@@ -1655,18 +1671,23 @@ function renderHevcHomeActivity() {}
   // The Core readback can precede the Agent's next fresh source observation.
   // The owner must retry automatically, not ask for a manual scan.
   sourceStale = true;
-  const beforeAgentRetry = timerCallbacks.length;
   const beforeConfirmedScan = requests.filter(r =>
     r.path.endsWith('/media-import-sources')).length;
   await findClass(mount, 'media-import-refresh').listeners.click();
   await settle();
-  assert(timerCallbacks.length > beforeAgentRetry,
-    'a stale post-import catalog schedules another read-only inventory GET');
+  const afterInitialScan = requests.filter(r =>
+    r.path.endsWith('/media-import-sources')).length;
+  await settle();
+  assert.strictEqual(requests.filter(r =>
+    r.path.endsWith('/media-import-sources')).length, afterInitialScan,
+    'a stale catalog waits for an actual inventory event');
   sourceStale = false;
-  timerCallbacks[timerCallbacks.length - 1]();
+  sourceStreams[sourceStreams.length - 1].listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportSources']
+  })});
   await settle();
   assert(requests.filter(r => r.path.endsWith('/media-import-sources')).length >
-    beforeConfirmedScan + 1, 'Agent catch-up is retried without a user rescan');
+    beforeConfirmedScan + 1, 'Agent catch-up is reconciled on the existing inventory event');
   assert(requests.filter(r => r.path.endsWith('/media-import-sources')).length >
     beforeConfirmedScan,
     'completed VDR readback automatically refreshes the inventory');

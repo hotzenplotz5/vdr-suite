@@ -129,6 +129,18 @@ std::unique_ptr<BackendRuntimeContext> DaemonRuntime::createBackendRuntimeContex
                 const std::string& channelId,
                 long long fromEpoch,
                 int eventLimit) -> std::vector<VdrEvent> {
+                // Use the existing backend-scoped cache read connection
+                // instead of waiting for the EPG refresh repository mutex.
+                if (epgCacheServiceRegistry_) {
+                    const auto* service =
+                        epgCacheServiceRegistry_->findService(backendId);
+                    if (service != nullptr) {
+                        return service->findNowNextForBackend(
+                            backendId, channelId,
+                            std::to_string(fromEpoch), eventLimit);
+                    }
+                }
+                // Preserve startup and unavailable-reader compatibility.
                 if (!epgEventRepository_) {
                     return {};
                 }

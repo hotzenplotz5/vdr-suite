@@ -34,7 +34,7 @@ int main()
       1,
       snapshot);
   const char *expected =
-      "{\"contract_schema\":4,\"capability_schema\":1,\"snapshot_schema\":4,\"active\":true,\"total\":32,\"channel_switch\":12,\"recording\":2,\"recording_list\":6,\"replaying\":3,\"timer_change\":4,\"marks_modified\":5,\"counter_epoch\":\"0123456789abcdef0123456789abcdef\",\"counter_overflow\":false}";
+      "{\"contract_schema\":4,\"capability_schema\":1,\"snapshot_schema\":4,\"active\":true,\"total\":32,\"channel_switch\":12,\"recording\":2,\"recording_list\":6,\"replaying\":3,\"timer_change\":4,\"marks_modified\":5,\"handler_change\":0,\"counter_epoch\":\"0123456789abcdef0123456789abcdef\",\"counter_overflow\":false}";
 
   assert(reply.Handled());
   assert(reply.HasPayload());

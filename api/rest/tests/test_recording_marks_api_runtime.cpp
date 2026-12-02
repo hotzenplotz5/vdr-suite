@@ -486,6 +486,16 @@ int main()
             result.commandId = "cmd-marks-public";
             result.requestFingerprint = "fp-marks-public";
             return result;
+        },
+        [](const std::string& backend, const std::string& key, const std::string& operationId) {
+            assert(backend == "default");
+            assert(key == VdrRecordingNativeIdentity::keyForNativeId(makeRecording().backendNativeId));
+            assert(operationId == "known-public-marks");
+            RecordingMarksMutationDispatchResult result;
+            result.accepted = result.replayed = true;
+            result.commandId = "cmd-public-read";
+            result.requestFingerprint = "fp-public-read";
+            return result;
         }));
     runtime.setPublicRecordingResolver(
         [](const std::string& backend,
@@ -512,6 +522,14 @@ int main()
     assert(publicMarksDispatches == 1);
     assert(response.body.find("\"recordingId\":\"rec_0123456789abcdef0123456789abcdef\"") !=
         std::string::npos);
+
+    assert(runtime.tryHandleGet(publicTarget + "&operationId=known-public-marks", response));
+    assert(response.statusCode == 202);
+    assert(response.body.find("\"operationId\":\"known-public-marks\"") != std::string::npos);
+    assert(response.body.find("\"recordingId\":\"" + publicRecId + "\"") != std::string::npos);
+    assert(runtime.tryHandleGet(publicTarget + "&operationId=known-public-marks&operationId=other", response));
+    assert(response.statusCode == 400);
+    assert(publicMarksDispatches == 1);
 
     runtime.reset();
     return 0;

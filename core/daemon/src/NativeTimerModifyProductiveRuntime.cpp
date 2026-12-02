@@ -225,14 +225,30 @@ void advanceFamily(
     NativeTimerModifyReadbackVerificationService& verifier,
     NativeTimerModifyOperationCompletionService& completion,
     const NativeModifyReadbackAcquirer& readback,
-    std::int64_t now)
+    std::int64_t now,
+    const std::string& readbackOperationId,
+    const std::string& readbackOperationRevision)
 {
-    const auto candidates = operations.listByActionFamilyAndStates(
-        family,
-        {MutationOperationState::accepted,
-         MutationOperationState::dispatching,
-         MutationOperationState::executedUnverified,
-         MutationOperationState::outcomeUnknown}, 256);
+    const auto candidates = [&] {
+        if (readbackOperationId.empty()) {
+            return operations.listByActionFamilyAndStates(
+                family,
+                {MutationOperationState::accepted,
+                 MutationOperationState::dispatching,
+                 MutationOperationState::executedUnverified,
+                 MutationOperationState::outcomeUnknown}, 256);
+        }
+        MutationOperationRepositoryListResult selected;
+        const auto found = operations.findById(readbackOperationId);
+        selected.status = found.status;
+        if (found.ok() &&
+            found.operation.actionFamily == family &&
+            found.operation.operationRevision == readbackOperationRevision &&
+            (found.operation.state == MutationOperationState::executedUnverified ||
+             found.operation.state == MutationOperationState::outcomeUnknown))
+            selected.operations.push_back(found.operation);
+        return selected;
+    }();
     if (!candidates.ok()) return;
     summary.discovered += candidates.operations.size();
 
@@ -445,7 +461,10 @@ void advanceFamily(
                 std::cerr << "NATIVE_MODIFY_RECONCILE stage=no_effect_resolution"
                           << " status=" << static_cast<int>(unchanged.status)
                           << std::endl;
-            if (unchanged.ok()) ++summary.completed;
+            if (unchanged.ok()) {
+                ++summary.completed;
+                summary.completedBackends.insert(op.backendId);
+            }
             else ++summary.deferred;
             continue;
         }
@@ -462,8 +481,10 @@ void advanceFamily(
         if (completed.ok())
         {
             if (completed.status ==
-                NativeTimerModifyOperationCompletionStatus::completed)
+                NativeTimerModifyOperationCompletionStatus::completed) {
                 ++summary.completed;
+                summary.completedBackends.insert(op.backendId);
+            }
         }
         else ++summary.deferred;
     }
@@ -482,16 +503,18 @@ NativeTimerModifyProductiveSummary advanceNativeTimerModifyRuntimeOnce(
     NativeTimerModifyReadbackVerificationService& verifier,
     NativeTimerModifyOperationCompletionService& completion,
     const NativeModifyReadbackAcquirer& readback,
-    std::int64_t now)
+    std::int64_t now,
+    const std::string& readbackOperationId,
+    const std::string& readbackOperationRevision)
 {
     NativeTimerModifyProductiveSummary summary;
     if (now <= 0 || !readback) return summary;
     advanceFamily("timer.update", summary, operations, commands, agents,
         intents, assignments, bindings, assigner, dispatcher, verifier,
-        completion, readback, now);
+        completion, readback, now, readbackOperationId, readbackOperationRevision);
     advanceFamily("timer.toggle", summary, operations, commands, agents,
         intents, assignments, bindings, assigner, dispatcher, verifier,
-        completion, readback, now);
+        completion, readback, now, readbackOperationId, readbackOperationRevision);
     return summary;
 }
 }

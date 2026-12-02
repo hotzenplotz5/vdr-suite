@@ -118,6 +118,8 @@ test-epg-event-repository:
 		$(LDFLAGS) \
 		-o $(BUILD_DIR)/test_epg_event_repository
 	$(BUILD_DIR)/test_epg_event_repository
+	$(BUILD_DIR)/test_epg_event_repository --perf-trace
+	$(BUILD_DIR)/test_epg_event_repository --perf-no-trace
 
 
 test-vdr-domain-objects:

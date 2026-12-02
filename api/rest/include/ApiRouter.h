@@ -24,6 +24,7 @@
 #include "VdrSnapshotReadService.h"
 
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -351,7 +352,8 @@ public:
 
     ApiResponse handleGet(
         const std::string& path,
-        const std::string& lastEventId = "");
+        const std::string& lastEventId = "",
+        std::shared_future<std::string>* deferredLiveRead = nullptr);
 
     ApiResponse handlePost(
         const std::string& path,
@@ -371,7 +373,9 @@ public:
         const std::vector<std::string>& authorizedBackendRefs = {},
         const std::string& pairingToken = "",
         const std::string& lastEventId = "",
-        bool browserAuthenticated = false)
+        bool browserAuthenticated = false,
+        MediaShrinkPlanApiRuntime::DeferredReviewBody* deferredReview = nullptr,
+        std::shared_future<std::string>* deferredLiveRead = nullptr)
     {
         ApiResponse response;
 
@@ -400,7 +404,7 @@ public:
 
         if (MediaShrinkPlanApiRuntime::instance().tryHandleGet(
                 requestTarget, actorRef, authorizedBackendRef,
-                authorizedBackendRefs, response))
+                authorizedBackendRefs, response, deferredReview))
         {
             return response;
         }
@@ -517,6 +521,8 @@ public:
         if (!lastEventId.empty() &&
             requestTarget.substr(0, requestTarget.find('?')) == "/api/vdr/live")
             return handleGet(requestTarget, lastEventId);
+        if (deferredLiveRead)
+            return handleGet(requestTarget, "", deferredLiveRead);
         return handleGet(requestTarget);
     }
 

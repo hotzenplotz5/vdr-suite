@@ -3,9 +3,11 @@
 #include "BackendAgentRecordingCut.h"
 
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <iostream>
 #include <map>
+#include <sqlite3.h>
 
 using namespace vdrsuite::agent;
 
@@ -63,6 +65,8 @@ struct Transport final :
     bool reject = false;
     bool loseReply = false;
     bool stale = false;
+    bool lookupEnabled = false;
+    int lookups = 0;
 
     int calls = 0;
     int effects = 0;
@@ -86,6 +90,15 @@ struct Transport final :
             {kBackendAgentRecordingCutCapability}};
 
         return available;
+    }
+
+    BackendAgentRecordingCutTransportReply lookupOperation(
+        const BackendAgentRecordingCutTransportRequest& request) override
+    {
+        ++lookups;
+        const auto existing = ledger.find(request.command.commandId);
+        return lookupEnabled && !stale && existing != ledger.end()
+            ? existing->second : BackendAgentRecordingCutTransportReply{};
     }
 
     BackendAgentRecordingCutTransportReply
@@ -194,6 +207,80 @@ int main()
 
     assert(runtime.ensureSchema());
 
+    // A native hint and the existing start grace reconcile a persisted cut
+    // without browser reads, operation replay or a second dispatch.
+    {
+        Database backgroundDb;
+        assert(backgroundDb.open(":memory:"));
+        Resolver backgroundResolver;
+        Transport backgroundTransport;
+        EmbeddedRecordingCutRuntime background(
+            backgroundDb, "default", backgroundTransport, backgroundResolver);
+        assert(background.ensureSchema());
+        auto queued = request("background-cut");
+        assert(background.dispatch(queued).accepted);
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        auto first = background.reconcileAccepted(now);
+        assert(!first.changed);
+        assert(first.nextCheckAt > now);
+        backgroundResolver.handlerUsage = 36;
+        backgroundResolver.complete = true;
+        const auto running = background.reconcileAccepted(first.nextCheckAt + 3600);
+        assert(!running.changed);
+        assert(running.nextCheckAt == 0);
+        EmbeddedRecordingCutRepository journal(backgroundDb);
+        EmbeddedRecordingCutRecord row;
+        assert(journal.find("default", queued.operationId, row));
+        assert(row.state == "accepted");
+        backgroundResolver.handlerUsage = 0;
+        const auto completed = background.reconcileAccepted(first.nextCheckAt + 3601);
+        assert(completed.changed && completed.nextCheckAt == 0);
+        assert(journal.find("default", queued.operationId, row));
+        assert(row.state == "verified");
+        assert(!background.reconcileAccepted(first.nextCheckAt + 3602).changed);
+        assert(backgroundTransport.effects == 1);
+
+        backgroundResolver.complete = false;
+        auto canceled = request("background-canceled");
+        assert(background.dispatch(canceled).accepted);
+        const auto failure = background.reconcileAccepted(first.nextCheckAt + 3600);
+        assert(failure.changed);
+        assert(journal.find("default", canceled.operationId, row));
+        assert(row.state == "failed");
+        assert(backgroundTransport.effects == 2);
+    }
+
+    // Lost native reply: the background owner consults the exact ledger,
+    // never EXEC. A provider restart/miss cannot prove success or rejection.
+    {
+        Database db;
+        assert(db.open(":memory:"));
+        Resolver native;
+        Transport wire;
+        wire.lookupEnabled = true;
+        wire.loseReply = true;
+        EmbeddedRecordingCutRuntime runtime(db, "default", wire, native);
+        assert(runtime.ensureSchema());
+        auto lost = request("lookup-lost-cut");
+        assert(runtime.dispatch(lost).accepted);
+        assert(wire.calls == 1 && wire.effects == 1);
+        native.complete = true;
+        auto recovered = runtime.reconcileAccepted(0);
+        assert(recovered.changed && recovered.nextCheckAt == 0);
+        assert(runtime.readOperation(sourceKey, lost.operationId).verified);
+        assert(wire.lookups == 1 && wire.calls == 1 && wire.effects == 1);
+
+        native.complete = false;
+        auto missing = request("lookup-missing-cut");
+        assert(runtime.dispatch(missing).accepted);
+        wire.stale = true;
+        recovered = runtime.reconcileAccepted(0);
+        assert(!recovered.changed && recovered.nextCheckAt == 0);
+        assert(!runtime.readOperation(sourceKey, missing.operationId).verified);
+        assert(wire.calls == 2 && wire.effects == 2);
+    }
+
     auto cut = request("cut-one");
 
     auto result =
@@ -204,6 +291,11 @@ int main()
     assert(!result.verified);
     assert(transport.calls == 1);
     assert(transport.effects == 1);
+    assert(runtime.readOperation(sourceKey, cut.operationId).accepted);
+    assert(!runtime.readOperation(sourceKey, cut.operationId).verified);
+    assert(!runtime.readOperation(std::string(32, 'f'), cut.operationId).accepted);
+    assert(!runtime.readOperation(sourceKey, "missing").accepted);
+    assert(transport.calls == 1);
 
     result = runtime.dispatch(cut);
 
@@ -236,6 +328,17 @@ int main()
     assert(result.replayed);
     assert(result.verified);
     assert(result.editedRecordingKey == editedKey);
+    assert(transport.calls == 1);
+
+    // A confirmed and unchanged cut is a read, not a journal mutation.
+    // Both the canonical state route and exact operation replay must retain
+    // native readback without rewriting the same persisted terminal state.
+    const int verifiedChanges = sqlite3_total_changes(database.handle());
+    assert(runtime.operationState(sourceKey) == "verified");
+    assert(runtime.readOperation(sourceKey, cut.operationId).verified);
+    assert(runtime.dispatch(cut).verified);
+    assert(runtime.deleteBlockReason(sourceKey).empty());
+    assert(sqlite3_total_changes(database.handle()) == verifiedChanges);
     assert(transport.calls == 1);
 
     // Deleting the already verified derived Recording later must not resurrect
@@ -326,6 +429,11 @@ int main()
 
     const int effectsAfterLostReply =
         transport.effects;
+    const int callsAfterLostReply = transport.calls;
+    assert(runtime.readOperation(sourceKey, lost.operationId).accepted);
+    assert(!runtime.readOperation(sourceKey, lost.operationId).verified);
+    assert(transport.calls == callsAfterLostReply);
+    assert(transport.effects == effectsAfterLostReply);
 
     transport.loseReply = false;
     resolver.complete = true;
@@ -433,6 +541,13 @@ int main()
 
         auto diskRequest =
             request("disk-restart");
+
+        const auto recoveredJournal = recovered.reconcileAccepted(0);
+        assert(recoveredJournal.changed);
+        EmbeddedRecordingCutRepository persisted(reopened);
+        EmbeddedRecordingCutRecord saved;
+        assert(persisted.find("default", diskRequest.operationId, saved));
+        assert(saved.state == "verified");
 
         const auto recoveredResult =
             recovered.dispatch(

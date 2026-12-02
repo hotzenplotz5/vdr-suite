@@ -107,6 +107,7 @@ bool SuiteBridgeControlPlane::Start(Handler handler, Logger logger)
     latestPresentationFrameRevision_ = 0;
     presentationEventDirty_ = false;
     statusEventDirty_ = false;
+    musicEventDirty_ = false;
   }
 
   listenFd_ = socket(
@@ -232,6 +233,20 @@ bool SuiteBridgeControlPlane::TryPublishStatusChanged()
     if (!guard.owns_lock())
       return false;
     statusEventDirty_ = true;
+  }
+  presentationEventChanged_.notify_one();
+  return true;
+}
+
+bool SuiteBridgeControlPlane::TryPublishMusicChanged()
+{
+  if (!running_.load())
+    return false;
+  {
+    std::unique_lock<std::mutex> guard(presentationEventMutex_, std::try_to_lock);
+    if (!guard.owns_lock())
+      return false;
+    musicEventDirty_ = true;
   }
   presentationEventChanged_.notify_one();
   return true;
@@ -383,9 +398,47 @@ void SuiteBridgeControlPlane::log(
   logger_(message.str());
 }
 
+void SuiteBridgeControlPlane::DispatchMusicCatalog(const SuiteBridgeMusicCatalog::Caller &call)
+{
+  if (!Running()) return;
+  musicCatalog_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicCatalogQuery)];
+    return call(id, data);
+  });
+}
+
+bool SuiteBridgeControlPlane::AcceptMusicCatalogResult(const MP3CatalogResultV1 &result)
+{
+  return musicCatalog_.OnResult(result);
+}
+
+void SuiteBridgeControlPlane::finishMusicCatalog(bool stopping)
+{
+  auto job = musicCatalog_.Take(stopping);
+  if (!job) return;
+  auto result = job->result;
+  std::string payload;
+  if ((result == Result::Success || result == Result::NativeRejected) &&
+      !SuiteBridgeMusicCatalog::Encode(*job, payload)) {
+    result = Result::InternalFailure;
+    payload.clear();
+  }
+  if (result != Result::Success) ++rejected_;
+  if (result == Result::DeadlineExpired &&
+      job->phase == SuiteBridgeMusicCatalog::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  sendResult(job->fd, job->request, result,
+      result == Result::Success ? 900 : result == Result::NativeRejected ? 451 : 0,
+      payload, "music_catalog_completion");
+  close(job->fd);
+}
+
 void SuiteBridgeControlPlane::acceptLoop()
 {
   while (!stopRequested_.load()) {
+    // Reuse existing socket readiness loop; no additional poller or
+    // shared service-lane wait for the asynchronous native query.
+    finishMusicCatalog();
     pollfd descriptor{};
     descriptor.fd = listenFd_;
     descriptor.events = POLLIN;
@@ -454,8 +507,24 @@ void SuiteBridgeControlPlane::acceptLoop()
       continue;
     }
 
+    if (request.operation == Operation::MusicCatalogQuery) {
+      const auto admitted = musicCatalog_.Admit(client, request);
+      if (admitted == SuiteBridgeMusicCatalog::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy = admitted == SuiteBridgeMusicCatalog::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client, request, busy ? Result::Overloaded : Result::NativeRejected,
+            busy ? 0 : 501, {}, busy ? "music_catalog_busy" : "music_catalog_invalid");
+        close(client);
+      }
+      continue;
+    }
+
     if (request.operation == Operation::HbbtvPresentationSubscribe ||
-        request.operation == Operation::StatusSubscribe) {
+        request.operation == Operation::StatusSubscribe ||
+        request.operation == Operation::MusicSubscribe) {
       ++admittedByOperation_[operationIndex(request.operation)];
       {
         std::lock_guard<std::mutex> guard(presentationEventMutex_);
@@ -464,6 +533,8 @@ void SuiteBridgeControlPlane::acceptLoop()
         const std::string payload =
             request.operation == Operation::StatusSubscribe
                 ? std::string(StatusChangedHint)
+                : request.operation == Operation::MusicSubscribe
+                ? std::string(MusicChangedHint)
                 : latestPresentationSessionId_.empty() ||
                     latestPresentationFrameRevision_ == 0
                 ? std::string()
@@ -482,7 +553,9 @@ void SuiteBridgeControlPlane::acceptLoop()
             900,
             payload,
             request.operation == Operation::StatusSubscribe
-                ? "status_subscribed" : "hbbtv_presentation_subscribed");
+                ? "status_subscribed"
+                : request.operation == Operation::MusicSubscribe
+                ? "music_subscribed" : "hbbtv_presentation_subscribed");
       }
       continue;
     }
@@ -529,6 +602,7 @@ void SuiteBridgeControlPlane::acceptLoop()
 
     queueChanged_[lane].notify_one();
   }
+  finishMusicCatalog(true);
 }
 
 void SuiteBridgeControlPlane::presentationEventLoop()
@@ -539,7 +613,7 @@ void SuiteBridgeControlPlane::presentationEventLoop()
     {
       std::unique_lock<std::mutex> lock(presentationEventMutex_);
       presentationEventChanged_.wait(lock, [this] {
-        return stopRequested_.load() || presentationEventDirty_ || statusEventDirty_;
+        return stopRequested_.load() || presentationEventDirty_ || statusEventDirty_ || musicEventDirty_;
       });
 
       if (stopRequested_.load())
@@ -551,11 +625,14 @@ void SuiteBridgeControlPlane::presentationEventLoop()
             std::to_string(latestPresentationFrameRevision_);
       for (const auto &subscriber : presentationEventSubscribers_) {
         if (subscriber.operation == Operation::StatusSubscribe
-                ? statusEventDirty_ : !payload.empty())
+                ? statusEventDirty_
+                : subscriber.operation == Operation::MusicSubscribe
+                ? musicEventDirty_ : !payload.empty())
           subscribers.push_back(subscriber);
       }
       presentationEventDirty_ = false;
       statusEventDirty_ = false;
+      musicEventDirty_ = false;
     }
 
     if (subscribers.empty())
@@ -568,7 +645,9 @@ void SuiteBridgeControlPlane::presentationEventLoop()
       response.requestId = subscriber.requestId;
       response.replyCode = 900;
       response.payload = subscriber.operation == Operation::StatusSubscribe
-          ? StatusChangedHint : payload;
+          ? StatusChangedHint
+          : subscriber.operation == Operation::MusicSubscribe
+          ? MusicChangedHint : payload;
 
       std::vector<std::uint8_t> frame;
       if (!encodeResponse(response, frame)) {

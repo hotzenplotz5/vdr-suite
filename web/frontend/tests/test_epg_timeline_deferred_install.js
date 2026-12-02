@@ -10,8 +10,14 @@ const source = fs.readFileSync(
   'utf8'
 );
 
+const hookSource = fs.readFileSync(
+  path.resolve(__dirname, '..', 'epg-metadata-detail-hook.js'), 'utf8'
+);
 const scheduled = [];
+const readyListeners = [];
+let enhanced = 0;
 const document = {
+  readyState: 'loading',
   documentElement: {dataset: {}},
   head: {
     children: [],
@@ -36,9 +42,15 @@ const document = {
     };
   },
   querySelector() { return null; },
-  addEventListener() {}
+  addEventListener(name, callback, options) {
+    if (name === 'DOMContentLoaded') {
+      assert.strictEqual(options.once, true);
+      readyListeners.push(callback);
+    }
+  }
 };
 const window = {
+  VdrSuiteEpgMetadataDetail: {enhance(detail) { enhanced += 1; detail.metadata = true; }},
   VdrSuitePlatform: {
     getSelectedBackendId() {
       return 'default';
@@ -73,7 +85,10 @@ const context = vm.createContext({
 vm.runInContext(source, context, {filename: 'epg-searchtimer-actions.js'});
 assert.ok(window.VdrSuiteEpgSearchTimerActions);
 assert.strictEqual(window.VdrSuiteEpgSearchTimerActions.timelineEnhancementsReady(), false);
-assert.strictEqual(scheduled.length, 1);
+vm.runInContext(hookSource, context, {filename: 'epg-metadata-detail-hook.js'});
+assert.strictEqual(window.VdrSuiteEpgMetadataDetailHook.installed(), false);
+assert.strictEqual(scheduled.length, 0);
+assert.strictEqual(readyListeners.length, 2);
 
 vm.runInContext(`
   let epgChannelOffset = 0;
@@ -86,7 +101,13 @@ vm.runInContext(`
   function loadEpgTimeline() {}
 `, context);
 
-scheduled.shift()();
+document.readyState = 'interactive';
+readyListeners.splice(0).forEach(listener => listener());
+assert.strictEqual(window.VdrSuiteEpgMetadataDetailHook.installed(), true);
+assert.strictEqual(document.documentElement.dataset.epgMetadataDetailHook, 'true');
+const detail = vm.runInContext('createEpgEventDetailCard({}, {})', context);
+assert.strictEqual(detail.metadata, true);
+assert.strictEqual(enhanced, 1);
 assert.strictEqual(window.VdrSuiteEpgSearchTimerActions.timelineEnhancementsReady(), true);
 assert.strictEqual(document.documentElement.dataset.epgTimelineEnhancements, 'true');
 assert.strictEqual(document.documentElement.dataset.epgVerticalQuarterScale, undefined);

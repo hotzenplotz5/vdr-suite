@@ -1,10 +1,12 @@
 #include "RecordingMarksChangeTracker.h"
+#include "EpgMetadataMaterializationQueue.h"
 #include "SnapshotChangeFeed.h"
 #include "SnapshotChangeFeedService.h"
 #include "VdrChangeEvent.h"
 #include "EpgMetadataMaterializationQueue.h"
 
 #include <cassert>
+#include <future>
 #include <initializer_list>
 #include <iostream>
 #include <string>
@@ -134,6 +136,81 @@ static void test_media_import_preview_change_uses_narrow_backend_domain()
     assert(entry.backendId() == "backend-a");
     assert(entry.recordingNativeIds().empty());
     assertDomains(entry, {"mediaImportPreview"});
+    const auto mediaCheck = service.createEntry(24, 48,
+        {VdrChangeEvent(VdrChangeType::MediaCheckCompleted)}, "backend-a");
+    assert(mediaCheck.backendId() == "backend-a");
+    assert(mediaCheck.recordingNativeIds().empty());
+    assertDomains(mediaCheck, {"mediaCheck"});
+}
+
+static void test_epg_metadata_worker_wakes_on_demand_and_stop()
+{
+    using namespace std::chrono;
+    auto& queue = EpgMetadataMaterializationQueue::instance();
+    using Clock = EpgMetadataMaterializationQueue::Clock;
+    queue.reset();
+    std::atomic<bool> stop{false};
+    std::promise<void> entered;
+    auto waiter = std::async(std::launch::async, [&] {
+        entered.set_value();
+        queue.waitUntil(Clock::now() + seconds(10), Clock::now(), stop);
+    });
+    entered.get_future().wait();
+    assert(waiter.wait_for(milliseconds(20)) == std::future_status::timeout);
+    assert(queue.request("backend-a", "channel", "first"));
+    assert(waiter.wait_for(seconds(2)) == std::future_status::ready);
+    waiter.get();
+    assert(queue.hasQueuedRequests());
+    auto requests = queue.take(4);
+    assert(requests.size() == 1);
+    assert(!queue.hasQueuedRequests());
+    queue.complete(requests[0], EpgMetadataMaterializationOutcome::Success);
+    assert(queue.request("backend-a", "channel", "second"));
+    const auto notBefore = Clock::now() + milliseconds(60);
+    queue.waitUntil(Clock::now() + seconds(2), notBefore, stop);
+    assert(Clock::now() >= notBefore);
+    assert(queue.hasQueuedRequests());
+    auto backoff = std::async(std::launch::async, [&] {
+        return queue.waitForStop(seconds(120), stop);
+    });
+    assert(backoff.wait_for(milliseconds(20)) == std::future_status::timeout);
+    stop.store(true);
+    queue.notifyStop();
+    assert(backoff.wait_for(seconds(2)) == std::future_status::ready);
+    assert(backoff.get());
+    queue.reset();
+    stop.store(false);
+    const auto maintenance = Clock::now() + milliseconds(40);
+    queue.waitUntil(maintenance, Clock::now(), stop);
+    assert(Clock::now() >= maintenance);
+}
+
+static void test_epg_metadata_completion_uses_narrow_backend_domain()
+{
+    auto& queue = EpgMetadataMaterializationQueue::instance();
+    queue.reset();
+    assert(queue.request("backend-a", "channel", "one"));
+    assert(queue.request("backend-a", "channel", "two"));
+    assert(queue.request("backend-b", "channel", "three"));
+    const auto requests = queue.take(4);
+    assert(requests.size() == 3);
+    assert(queue.takeCompletedBackends().empty());
+    queue.complete(requests[0], EpgMetadataMaterializationOutcome::Success);
+    queue.complete(requests[1], EpgMetadataMaterializationOutcome::NotFound);
+    queue.complete(requests[2], EpgMetadataMaterializationOutcome::TransportFailure);
+    const auto backends = queue.takeCompletedBackends();
+    assert(backends.size() == 2);
+    assert(backends.count("backend-a") == 1 && backends.count("backend-b") == 1);
+    assert(queue.takeCompletedBackends().empty());
+    assert(!queue.request("backend-a", "channel", "two"));
+    assert(!queue.request("backend-b", "channel", "three"));
+    SnapshotChangeFeedService service;
+    const auto entry = service.createEntry(
+        24, 48, {VdrChangeEvent(VdrChangeType::EpgMetadataChanged)}, "backend-a");
+    assert(entry.backendId() == "backend-a");
+    assert(entry.recordingNativeIds().empty());
+    assertDomains(entry, {"epgMetadata"});
+    queue.reset();
 }
 
 static void test_media_import_sources_change_uses_narrow_backend_domain()
@@ -162,6 +239,18 @@ static void test_recording_marks_change_uses_narrow_domain()
 
     assert(entry.hasChanges());
     assertDomains(entry, {"recordingMarks"});
+}
+
+static void test_recording_cut_change_uses_narrow_domain()
+{
+    SnapshotChangeFeedService service;
+    const auto entry = service.createEntry(
+        22, 48, {VdrChangeEvent(VdrChangeType::RecordingCutChanged),
+                 VdrChangeEvent(VdrChangeType::RecordingCutChanged)}, "backend-a");
+    assert(entry.hasChanges());
+    assert(entry.backendId() == "backend-a");
+    assert(entry.recordingNativeIds().empty());
+    assertDomains(entry, {"recordingCut"});
 }
 
 static void test_append_changes_adds_next_sequence_number()
@@ -402,8 +491,11 @@ int main()
     test_continue_watching_change_uses_narrow_backend_domain();
     test_media_import_sources_change_uses_narrow_backend_domain();
     test_media_import_preview_change_uses_narrow_backend_domain();
+    test_epg_metadata_worker_wakes_on_demand_and_stop();
+    test_epg_metadata_completion_uses_narrow_backend_domain();
     test_recording_index_change_uses_narrow_backend_domain();
     test_recording_marks_change_uses_narrow_domain();
+    test_recording_cut_change_uses_narrow_domain();
     test_append_changes_adds_next_sequence_number();
     test_append_changes_increments_sequence_number();
     test_append_changes_does_not_add_empty_entry();

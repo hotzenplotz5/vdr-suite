@@ -39,6 +39,10 @@ public:
 
     virtual BackendAgentRecordingCutTransportReply startCut(
         const BackendAgentRecordingCutTransportRequest& request) = 0;
+
+    // Old providers and test doubles cannot infer an outcome by replaying EXEC.
+    virtual BackendAgentRecordingCutTransportReply lookupOperation(
+        const BackendAgentRecordingCutTransportRequest&) { return {}; }
 };
 
 }

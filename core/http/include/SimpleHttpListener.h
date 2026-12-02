@@ -62,9 +62,12 @@ private:
     bool prepareClientResponse(
         int clientSocket,
         bool localOsdPeer,
+        HttpServerRequest request,
         std::string& rawResponse,
         bool& imageResponse,
         std::function<std::string()>& deferredImageResponse,
+        std::function<std::string()>& deferredMediaShrinkReview,
+        HttpServerResponse& deferredLiveTimerResponse,
         std::string& streamBodyPath,
         std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
         std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,

@@ -17,6 +17,7 @@ int main()
   const SuiteBridgeStatusSnapshot initial = events.CaptureSnapshot(false);
   assert(!initial.MonitorActive());
   assert(initial.TotalCount() == 0);
+  assert(initial.RecordingHandlerCount() == 0);
   assert(std::strlen(initial.CounterEpoch()) == 32);
   assert(!initial.CounterOverflow());
 
@@ -28,6 +29,8 @@ int main()
   events.Record(SuiteBridgeStatusEventKind::TimerChange);
   events.Record(SuiteBridgeStatusEventKind::MarksModified);
 
+  events.Record(SuiteBridgeStatusEventKind::RecordingHandler);
+  events.Record(SuiteBridgeStatusEventKind::RecordingHandler);
   const SuiteBridgeStatusSnapshot active = events.CaptureSnapshot(true);
   assert(active.MonitorActive());
   assert(active.ChannelSwitchCount() == 2);
@@ -37,6 +40,7 @@ int main()
   assert(active.TimerChangeCount() == 1);
   assert(active.MarksModifiedCount() == 1);
   assert(active.TotalCount() == 7);
+  assert(active.RecordingHandlerCount() == 2);
   assert(std::strcmp(active.CounterEpoch(), initial.CounterEpoch()) == 0);
   assert(!active.CounterOverflow());
 
@@ -48,6 +52,7 @@ int main()
   assert(active.TimerChangeCount() == 1);
   assert(active.MarksModifiedCount() == 1);
   assert(active.TotalCount() == 7);
+  assert(active.RecordingHandlerCount() == 2);
 
   const SuiteBridgeStatusSnapshot later = events.CaptureSnapshot(false);
   assert(!later.MonitorActive());

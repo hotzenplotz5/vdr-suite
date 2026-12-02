@@ -5,6 +5,9 @@
 
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -415,6 +418,61 @@ static void test_authoritative_window_removes_only_missing_native_ids()
         "WHERE metadata_target_id='target-old' AND assignment_state='stale';") == 1);
 }
 
+// A failed cleanup after an earlier key has been removed must restore the
+// entire authoritative window and its dependent metadata/evidence.
+static void test_authoritative_cleanup_reuses_statements_and_rolls_back_batch()
+{
+    Database db;
+    assert(db.open(":memory:"));
+    EpgEventRepository repo(db);
+    assert(repo.ensureSchema());
+    assert(db.execute(
+        "CREATE TABLE epg_event_artwork("
+        "backend_id TEXT,channel_id TEXT,event_id TEXT,"
+        "PRIMARY KEY(backend_id,channel_id,event_id));"));
+    std::vector<VdrEvent> events;
+    for (int i = 0; i < 128; ++i)
+        events.push_back(make_event("old-" + std::to_string(i), "ch", "Old", "1000", "2000"));
+    assert(repo.upsertEventsForBackend("home", events));
+    assert(repo.upsertEventsForBackend("remote", {events.front()}));
+    assert(db.execute(
+        "INSERT INTO epg_event_artwork SELECT backend_id,channel_id,event_id FROM epg_events;"
+        "CREATE TRIGGER fail_second_cleanup BEFORE DELETE ON epg_event_artwork "
+        "WHEN OLD.backend_id='home' AND OLD.event_id='old-1' "
+        "BEGIN SELECT RAISE(ABORT,'injected cleanup failure'); END;"));
+    const auto replacement = make_event("new", "ch", "New", "1000", "2000");
+    const auto failed = repo.replaceAuthoritativeWindowForBackend(
+        "home", "900", "2100", {"ch"}, {replacement});
+    assert(!failed.stored && failed.removedEvents.empty());
+    assert(repo.countForBackend("home") == 128);
+    assert(repo.countForBackend("remote") == 1);
+    assert(!repo.containsEventForBackend("home", "ch", "new"));
+    assert(repo.hasSourceEventIdForBackend("home", "ch", "old-0"));
+    assert(scalar_int(db, "SELECT COUNT(*) FROM epg_event_artwork;") == 129);
+
+    assert(db.execute("DROP TRIGGER fail_second_cleanup;"));
+    // Count statement preparations via SQLite's authorizer. It is called
+    // while compiling DELETE statements, not for each sqlite3_step.
+    int artworkDeletePreparations = 0;
+    assert(sqlite3_set_authorizer(db.handle(),
+        [](void* data, int action, const char* table, const char*, const char*, const char*) {
+            if (action == SQLITE_DELETE && table && std::string(table) == "epg_event_artwork")
+                ++*static_cast<int*>(data);
+            return SQLITE_OK;
+        }, &artworkDeletePreparations) == SQLITE_OK);
+    const auto stored = repo.replaceAuthoritativeWindowForBackend(
+        "home", "900", "2100", {"ch"}, {replacement});
+    assert(sqlite3_set_authorizer(db.handle(), nullptr, nullptr) == SQLITE_OK);
+    assert(stored.stored && stored.removedEvents.size() == 128);
+    assert(artworkDeletePreparations == 1);
+    assert(repo.countForBackend("home") == 1);
+    assert(repo.countForBackend("remote") == 1);
+    assert(repo.containsEventForBackend("home", "ch", "new"));
+    assert(!repo.hasSourceEventIdForBackend("home", "ch", "old-0"));
+    assert(scalar_int(db, "SELECT COUNT(*) FROM epg_event_artwork;") == 1);
+    std::cout << "EPG_AUTHORITATIVE_CLEANUP_PREPARE_ONCE_ATOMIC_BATCH=PASS\n";
+}
+
 static void test_now_next_per_channel_is_bounded()
 {
     const std::string filename =
@@ -570,6 +628,40 @@ static void test_now_next_per_channel_is_bounded()
             "",
             "1500",
             2).empty());
+}
+
+static void test_now_next_identity_projection_preserves_numeric_order()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    EpgEventRepository repository(database);
+    assert(repository.ensureSchema());
+    auto first = make_event("a", "ch1", "First", "90", "120");
+    first.description = std::string(4096, 'x');
+    first.parentalRating = 12;
+    const auto tied = make_event("b", "ch1", "Tied", "090", "130");
+    const auto later = make_event("c", "ch1", "Later", "100", "140");
+    const auto expired = make_event("expired", "ch1", "Expired", "50", "90");
+    const auto other = make_event("a", "ch2", "Other channel", "95", "125");
+    assert(repository.upsertEventsForBackend("home", {later, tied, first, expired, other}));
+    assert(repository.upsertEventsForBackend("foreign", {
+        make_event("a", "ch1", "Foreign payload", "90", "120")
+    }));
+    const auto rows = repository.findNowNextPerChannelForBackend(
+        "home", "ch2,ch1,ch1,missing", "90", 2);
+    assert(rows.size() == 3);
+    assert(rows[0].id == "a" && rows[0].channelId == "ch1");
+    assert(rows[0].title == first.title && rows[0].subtitle == first.subtitle);
+    assert(rows[0].description == first.description);
+    assert(rows[0].startTime == first.startTime && rows[0].endTime == first.endTime);
+    assert(rows[0].parentalRating == first.parentalRating);
+    assert(rows[0].durationSeconds == first.durationSeconds);
+    assert(rows[0].contentDescriptors == first.contentDescriptors);
+    assert(rows[1].id == "b" && rows[1].channelId == "ch1");
+    assert(rows[2].id == "a" && rows[2].channelId == "ch2");
+    const auto larger = repository.findNowNextPerChannelForBackend(
+        "home", "ch1,ch2", "90", 3);
+    assert(larger.size() == 4 && larger.back().id == "c");
 }
 
 static void test_window_and_cleanup_are_backend_scoped()
@@ -838,8 +930,90 @@ static void test_epg_window_keyset_multi_day_and_stale_cursor()
     std::remove(filename.c_str());
 }
 
-int main()
+static void test_separate_writer_preserves_core_read_transaction()
 {
+    const std::string filename =
+        "/tmp/vdr-suite-epg-separate-writer-test.db";
+    std::remove(filename.c_str());
+    {
+        Database core, writer;
+        assert(core.open(filename));
+        assert(core.execute("PRAGMA journal_mode=WAL;"));
+        assert(writer.open(core.filename()));
+        EpgEventRepository coreRepo(core), writerRepo(writer);
+        assert(writerRepo.ensureSchema());
+        assert(writerRepo.upsertEventsForBackend("home", {
+            make_event("old", "ch", "Old", "1000", "2000")}));
+        assert(writerRepo.upsertEventsForBackend("remote", {
+            make_event("old", "ch", "Remote", "1000", "2000")}));
+
+        assert(core.execute("BEGIN;"));
+        assert(coreRepo.containsEventForBackend("home", "ch", "old"));
+        const auto stored = writerRepo.replaceAuthoritativeWindowForBackend(
+            "home", "900", "2100", {"ch"}, {
+                make_event("new", "ch", "New", "1000", "2000")});
+        assert(stored.stored && stored.removedEvents.size() == 1);
+        assert(core.transactionActive());
+        assert(!writer.transactionActive());
+        assert(coreRepo.containsEventForBackend("home", "ch", "old"));
+        assert(!coreRepo.containsEventForBackend("home", "ch", "new"));
+        assert(core.execute("ROLLBACK;"));
+        assert(!coreRepo.containsEventForBackend("home", "ch", "old"));
+        assert(coreRepo.containsEventForBackend("home", "ch", "new"));
+        assert(coreRepo.containsEventForBackend("remote", "ch", "old"));
+    }
+    std::remove(filename.c_str());
+    std::cout << "EPG_SEPARATE_WRITER_CORE_TRANSACTION=PASS\n";
+}
+
+static void test_epg_write_perf_trace(bool enabled)
+{
+    if (enabled)
+        assert(setenv("VDR_SUITE_CORE_PERF_TRACE", "1", 1) == 0);
+    else
+        assert(unsetenv("VDR_SUITE_CORE_PERF_TRACE") == 0);
+
+    std::ostringstream trace;
+    auto* previous = std::cerr.rdbuf(trace.rdbuf());
+    Database db;
+    assert(db.open(":memory:"));
+    EpgEventRepository repo(db);
+    assert(repo.ensureSchema());
+    assert(repo.upsertEventsForBackend("trace-test-backend", {
+        make_event("trace-test-old", "trace-test-channel", "trace-test-title",
+                   "1000", "2000")}));
+    const auto stored = repo.replaceAuthoritativeWindowForBackend(
+        "trace-test-backend", "900", "2100", {"trace-test-channel"}, {
+            make_event("trace-test-new", "trace-test-channel", "trace-test-title",
+                       "1000", "2000")});
+    std::cerr.rdbuf(previous);
+
+    assert(stored.stored && stored.removedEvents.size() == 1);
+    assert(repo.containsEventForBackend(
+        "trace-test-backend", "trace-test-channel", "trace-test-new"));
+    const std::string output = trace.str();
+    for (const char* phase : {
+             "upsert.lease_wait", "upsert.transaction",
+             "authoritative_window.lease_wait", "authoritative_window.transaction"}) {
+        const bool present = output.find(
+            std::string("CORE_PERF phase=sqlite.epg.") + phase +
+            " duration_us=") != std::string::npos;
+        assert(present == enabled);
+    }
+    assert(output.find("trace-test-") == std::string::npos);
+    std::cout << (enabled ? "EPG_PERF_TRACE_ON=PASS\n" : "EPG_PERF_TRACE_OFF=PASS\n");
+}
+
+int main(int argc, char** argv)
+{
+    if (argc == 2) {
+        const std::string mode(argv[1]);
+        if (mode == "--perf-trace" || mode == "--perf-no-trace") {
+            test_epg_write_perf_trace(mode == "--perf-trace");
+            return 0;
+        }
+    }
+    test_separate_writer_preserves_core_read_transaction();
     test_epg_window_keyset_multi_day_and_stale_cursor();
     test_exact_native_epg_event_read_respects_source_provenance();
     test_event_id_source_evidence_is_durable_and_fail_closed();
@@ -848,7 +1022,9 @@ int main()
     test_repository_is_backend_scoped();
     test_upsert_updates_only_matching_backend();
     test_authoritative_window_removes_only_missing_native_ids();
+    test_authoritative_cleanup_reuses_statements_and_rolls_back_batch();
     test_now_next_per_channel_is_bounded();
+    test_now_next_identity_projection_preserves_numeric_order();
     test_window_and_cleanup_are_backend_scoped();
 
     return 0;

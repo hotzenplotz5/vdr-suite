@@ -64,6 +64,7 @@
     }).catch(function (error) { console.error('VDR-Suite Recordings 2 playback runtime failed', error); });
     return playbackRuntimePromise;
   }
+  function notifyRecordingEditingChanged(reason) { const detail = global.VdrSuiteRecordings2MarksDetail; const target = shared.mountTarget(); const root = target && typeof target.querySelector === 'function' ? target.querySelector('.recordings2-detail') : null; if (detail && typeof detail.notifyExternalMarksChanged === 'function' && root) detail.notifyExternalMarksChanged(root, reason); }
   const folderRefresh = refreshRuntime.create({
     getState: function () { return state; },
     fetchClientRecordingFolder: function (options) {
@@ -86,7 +87,7 @@
     normalizeRecording: normalizeRecording,
     render: render,
     loadFolder: loadFolder,
-    onRecordingMarksChanged: function () { const detail = global.VdrSuiteRecordings2MarksDetail; const target = shared.mountTarget(); const root = target && typeof target.querySelector === 'function' ? target.querySelector('.recordings2-detail') : null; if (detail && typeof detail.notifyExternalMarksChanged === 'function' && root) detail.notifyExternalMarksChanged(root); },
+    onRecordingMarksChanged: notifyRecordingEditingChanged,
     onRecordingPresentationChanged: function () {
       // An open detail owns playback: update only metadata and its poster,
       // never tear down/recreate the Recording or video session.
@@ -304,7 +305,7 @@
       global.document.addEventListener('visibilitychange', function () {
         if (state.active && !state.selectedRecording && !global.document.hidden) {
           scheduleFolderRefresh(0);
-        }
+        } else if (state.active && state.selectedRecording && !global.document.hidden) notifyRecordingEditingChanged('visibility');
       });
     }
   }

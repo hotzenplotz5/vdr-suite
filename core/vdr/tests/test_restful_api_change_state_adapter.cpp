@@ -37,6 +37,7 @@ static void test_restful_api_vdr_adapter_requests_change_state_endpoint()
     RestfulApiVdrAdapter adapter(config, httpClient);
     VdrChangeState state = adapter.getChangeState();
 
+    assert(state.readAvailable);
     assert(state.bootId == "654d74f6db4b49fba310b4ba43627617");
     assert(state.channelsVersion == 0);
     assert(httpClient.requestCount() == 1);
@@ -91,6 +92,12 @@ static void test_restful_api_vdr_adapter_ignores_http_error_for_change_state()
     VdrChangeState state = adapter.getChangeState();
 
     assert(state.isEmpty() == true);
+    assert(!state.readAvailable);
+    // MLD/older providers may not expose this optional endpoint.
+    response.statusCode = 404;
+    httpClient.setResponse(response);
+    state = adapter.getChangeState();
+    assert(state.isEmpty() && !state.readAvailable);
 }
 
 static void test_restful_api_vdr_adapter_tolerates_invalid_change_state_json()

@@ -1,4 +1,6 @@
 #include "../suitebridge_control_plane.h"
+#include "../suitebridge_music_snapshot.h"
+#include <cstring>
 
 #include <algorithm>
 #include <cassert>
@@ -126,6 +128,58 @@ Response receivePresentationEvent(int fd)
 
 int main()
 {
+  MP3EventV1 nativeEvent{};
+  nativeEvent.size = sizeof(nativeEvent); nativeEvent.kind = 2;
+  nativeEvent.state.size = sizeof(nativeEvent.state); nativeEvent.state.sequence = 42;
+  assert(IsSuiteBridgeMusicEvent(nativeEvent));
+  nativeEvent.state.size--;
+  assert(!IsSuiteBridgeMusicEvent(nativeEvent));
+  nativeEvent.state.size++;
+  nativeEvent.state.sequence = 0;
+  assert(!IsSuiteBridgeMusicEvent(nativeEvent));
+
+  // Exercise the same provider adapter as production via a service fixture.
+  int providerCalls = 0;
+  bool present = true, stateSupported = true, badSize = false;
+  auto provider = [&](const char *id, void *data) {
+    ++providerCalls;
+    if (!present) return false;
+    if (std::strcmp(id, "MP3-Capabilities-v1") == 0) {
+      auto &caps = *static_cast<MP3CapabilitiesV1 *>(data);
+      assert(caps.size == sizeof(caps));
+      caps.flags = stateSupported ? 7 : 0;
+      if (badSize) --caps.size;
+      return true;
+    }
+    assert(std::strcmp(id, "MP3-PlaybackState-v1") == 0);
+    auto &state = *static_cast<MP3PlaybackStateV1 *>(data);
+    assert(state.size == sizeof(state));
+    state.mode = 2; state.sequence = 42; state.trackId = 9;
+    state.positionMs = 1234; state.durationMs = 5678;
+    state.selected = 1; state.count = 2;
+    std::strcpy(state.title, "Grüße \"Test\"\n");
+    state.artist[0] = static_cast<char>(0xff);
+    std::strcpy(state.filename, "/private/music.flac");
+    return true;
+  };
+  auto snapshot = ReadSuiteBridgeMusicSnapshot("bad", provider);
+  assert(snapshot.replyCode == 501 && providerCalls == 0);
+  present = false;
+  assert(!ReadSuiteBridgeMusicSnapshot("", provider).handled);
+  present = true; badSize = true;
+  assert(ReadSuiteBridgeMusicSnapshot("", provider).replyCode == 451);
+  badSize = false; stateSupported = false;
+  assert(ReadSuiteBridgeMusicSnapshot("", provider).payload ==
+         "{\"schema\":1,\"flags\":0,\"playback\":null}");
+  stateSupported = true;
+  snapshot = ReadSuiteBridgeMusicSnapshot("", provider);
+  assert(snapshot.replyCode == 900);
+  assert(snapshot.payload.find("\"sequence\":42") != std::string::npos);
+  assert(snapshot.payload.find("\"title\":\"Grüße \\\"Test\\\"\\u000a\"") != std::string::npos);
+  assert(snapshot.payload.find("\\ufffd") != std::string::npos);
+  assert(snapshot.payload.find("/private/") == std::string::npos);
+  assert(requestPayloadLimit(Operation::MusicSnapshot) == 0);
+  assert(serviceClass(Operation::MusicSnapshot) == ServiceClass::ExternalPluginInteractive);
   const std::string path =
       "/tmp/vdr-suite-control-plane-" +
       std::to_string(getpid()) + ".sock";
@@ -148,7 +202,9 @@ int main()
 
   SuiteBridgeControlPlane server(path, 1, 1, 1, 1);
   assert(server.Start(
-      [&](Operation operation, const std::string&) {
+      [&](Operation operation, const std::string& payload) {
+        if (operation == Operation::MusicSnapshot)
+          return ReadSuiteBridgeMusicSnapshot(payload, provider);
         SuiteBridgeCommandResult result{true, 250, "{}"};
 
         if (operation == Operation::LiveStatus) {
@@ -453,7 +509,118 @@ int main()
   const int nextStatusFd = openPresentationSubscription(
       path, 17, longDeadline, reconnectedStatus, Operation::StatusSubscribe);
   assert(reconnectedStatus.payload == StatusChangedHint);
+  // Music is a separate invalidation domain; initial/reconnect always
+  // request a fresh snapshot and neither status nor HbbTV hints leak.
+  assert(requestPayloadLimit(Operation::MusicSubscribe) == 0);
+  Response musicInitial;
+  const auto musicDeadline = monotonicNowNanoseconds() + 2000000000ULL;
+  const int musicFd = openPresentationSubscription(
+      path, 19, musicDeadline, musicInitial, Operation::MusicSubscribe);
+  assert(musicInitial.payload == MusicChangedHint);
+  bool musicPublished = false;
+  const auto musicHintDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (!musicPublished && std::chrono::steady_clock::now() < musicHintDeadline) {
+    musicPublished = server.TryPublishMusicChanged();
+    if (!musicPublished) std::this_thread::yield();
+  }
+  assert(musicPublished);
+  assert(receivePresentationEvent(musicFd).payload == MusicChangedHint);
+  pollfd statusOnly{nextStatusFd, POLLIN, 0};
+  assert(poll(&statusOnly, 1, 50) == 0);
+  published = false;
+  const auto statusHintDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (!published && std::chrono::steady_clock::now() < statusHintDeadline) {
+    published = server.TryPublishStatusChanged();
+    if (!published) std::this_thread::yield();
+  }
+  assert(published);
+  assert(receivePresentationEvent(nextStatusFd).payload == StatusChangedHint);
+  pollfd musicOnly{musicFd, POLLIN, 0};
+  assert(poll(&musicOnly, 1, 50) == 0);
+  assert(server.PublishHbbtvPresentationChanged("session-b", 3));
+  assert(poll(&musicOnly, 1, 50) == 0);
   close(nextStatusFd);
+  close(musicFd);
+  Response reconnectedMusic;
+  const int musicReconnectFd = openPresentationSubscription(
+      path, 20, monotonicNowNanoseconds() + 1000000000ULL,
+      reconnectedMusic, Operation::MusicSubscribe);
+  assert(reconnectedMusic.payload == MusicChangedHint);
+  close(musicReconnectFd);
+  assert(server.SnapshotMetrics().executedByOperation[26] == 2);
+
+  const auto music = transact(path, Operation::MusicSnapshot, 18,
+      monotonicNowNanoseconds() + 1000000000ULL);
+  assert(music.result == Result::Success && music.payload == snapshot.payload);
+  assert(server.SnapshotMetrics().executedByOperation[25] == 1);
+
+  // Actual socket pending while the native catalog worker runs. Shared
+  // external-plugin reads still complete; borrowed rows are copied.
+  {
+    using namespace vdrsuite::agent::music;
+    Query query; query.kind=Albums; query.flags=ArtworkId;
+    query.artist="Künstler\nName"; query.limit=2;
+    std::string payload;
+    assert(encodeQuery(query,payload));
+    Query decoded;
+    assert(decodeQuery(payload,decoded) && decoded.artist==query.artist);
+    auto pending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,21,
+          monotonicNowNanoseconds()+3000000000ULL,payload);
+    });
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    while(server.SnapshotMetrics().admittedByOperation[27]==0 &&
+          std::chrono::steady_clock::now()<until) std::this_thread::yield();
+    assert(server.SnapshotMetrics().admittedByOperation[27]==1);
+    bool submitted=false;
+    while(!submitted && std::chrono::steady_clock::now()<until)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
+        auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
+        assert(q.kind==Albums && q.flags==ArtworkId && q.limit==2);
+        assert(std::string(q.artist)==query.artist);
+        q.status=0; q.requestId=91; submitted=true; return true;
+      });
+    assert(submitted);
+    assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    assert(transact(path,Operation::MusicSnapshot,22,
+        monotonicNowNanoseconds()+1000000000ULL).result==Result::Success);
+    assert(transact(path,Operation::MusicCatalogQuery,23,
+        monotonicNowNanoseconds()+1000000000ULL,payload).result==Result::Overloaded);
+    MP3CatalogRowV1 borrowed{};
+    borrowed.id=17; borrowed.count=8; borrowed.flags=ArtworkId;
+    std::strcpy(borrowed.source,"local"); std::strcpy(borrowed.title,"Album");
+    std::strcpy(borrowed.path,"/private/native.flac");
+    MP3CatalogResultV1 result{};
+    result.size=sizeof(result); result.kind=Albums; result.requestId=90;
+    result.rows=&borrowed; result.count=1; result.flags=ArtworkId|16U;
+    assert(!server.AcceptMusicCatalogResult(result));
+    result.requestId=91;
+    assert(server.AcceptMusicCatalogResult(result));
+    std::strcpy(borrowed.title,"overwritten");
+    auto catalog=pending.get();
+    Page page;
+    assert(catalog.result==Result::Success && catalog.replyCode==900);
+    assert(decodePage(catalog.payload,query,page) && page.rows.size()==1);
+    assert(page.rows[0].id==17 && page.rows[0].count==8 && page.rows[0].title=="Album");
+    assert(page.flags==(ArtworkId|16U));
+    assert(catalog.payload.find("/private/native.flac")==std::string::npos);
+    assert(server.SnapshotMetrics().executedByOperation[27]==1);
+    assert(transact(path,Operation::MusicCatalogQuery,24,
+        monotonicNowNanoseconds()+150000000ULL,payload).result==Result::DeadlineExpired);
+    assert(!server.AcceptMusicCatalogResult(result));
+    assert(transact(path,Operation::MusicCatalogQuery,25,
+        monotonicNowNanoseconds()+1000000000ULL,"broken").result==Result::NativeRejected);
+    Page largest; largest.kind=Tracks; largest.status=0;
+    Row full;
+    full.source=std::string(SourceMax,'s');
+    full.title=full.artist=full.album=full.albumArtist=full.genre=std::string(TextMax,'x');
+    largest.rows.assign(MaxRows,full);
+    assert(encodePage(largest,payload));
+    Query maxQuery;
+    assert(decodePage(payload,maxQuery,page) && page.rows.size()==MaxRows);
+    assert(payload.size()<MaximumResponsePayloadBytes);
+  }
 
   const auto metrics = server.SnapshotMetrics();
   assert(metrics.overloaded >= 1);

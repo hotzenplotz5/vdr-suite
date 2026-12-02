@@ -41,12 +41,10 @@ bool daemonRecordingCutAcceptedStartExpired(
     std::int64_t now,
     const VdrRecordingNativeCutState& state) noexcept
 {
-    constexpr std::int64_t StartGraceSeconds = 30;
-
     return VdrRecordingNativeIdentity::isValidKey(expectedSourceRecordingKey) &&
         VdrRecordingNativeIdentity::isValidKey(expectedEditedRecordingKey) &&
         claimedAt > 0 &&
-        now >= claimedAt + StartGraceSeconds &&
+        now >= claimedAt + DaemonRecordingCutStartGraceSeconds &&
         state.availability == VdrRecordingNativeCutStateAvailability::Available &&
         state.found &&
         state.recordingKey == expectedSourceRecordingKey &&

@@ -455,6 +455,24 @@ std::string VdrSnapshotReadJsonSerializer::serializeSnapshots(
     return json.str();
 }
 
+std::string VdrSnapshotReadJsonSerializer::serializeSnapshotSummaries(
+    const std::vector<VdrSnapshotSummary>& summaries) const
+{
+    std::ostringstream json;
+    json << "{\"snapshots\":[";
+    for (std::size_t index = 0; index < summaries.size(); ++index)
+    {
+        const auto& summary = summaries[index];
+        if (index > 0) json << ",";
+        // The established collection projection intentionally omits disk free.
+        json << serializeSnapshotSummary(
+            summary.available, summary.channelCount, summary.eventCount,
+            summary.timerCount, summary.recordingCount, summary.backendId);
+    }
+    json << "]}";
+    return json.str();
+}
+
 std::string VdrSnapshotReadJsonSerializer::serializeCapabilities(
     const VdrCapabilitySet& capabilities) const
 {

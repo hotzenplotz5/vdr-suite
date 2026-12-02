@@ -70,7 +70,7 @@ def main():
         "settings-account-admin-guide",
         "settings-account-admin-guide-step",
         "settings-account-admin-technical",
-        "settings-account-admin-grant-permission-input",
+        "settings-account-admin-grant-permission-checkbox",
         "settings-account-admin-grant-backend-input",
         "document.createElement('select')",
         "supportedPermissionOptions",
@@ -116,7 +116,7 @@ def main():
             require(locale, marker)
 
     for marker in (
-        "grant permission must be a server-backed selector, not free text",
+        "grant permission must be server-backed checkboxes, not free text",
         "grant scope must be a selector, not free text",
         "backend selector must use canonical Public-v1 backend discovery",
         "supportedPermissionOptions",

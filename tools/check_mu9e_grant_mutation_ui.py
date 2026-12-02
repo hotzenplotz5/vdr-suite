@@ -42,7 +42,7 @@ def main():
 
     for marker in (
         "grantMutationErrorText",
-        "settings-account-admin-grant-ensure",
+        "settings-account-admin-grant-permission-checkbox",
         "settings-account-admin-grant-revoke",
         "overview.grantsEtag",
         "status === 409",

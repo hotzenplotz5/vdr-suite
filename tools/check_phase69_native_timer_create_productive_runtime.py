@@ -194,5 +194,64 @@ for forbidden_path in [
     if not forbidden_path.exists():
         continue
 
+# The existing productive completion summaries carry exact backend IDs.
+# The same lifecycle must never reread unaffected or already refreshed
+# providers just because an independent provider is unavailable.
+for name, completion_id in (("Create", "current"), ("Delete", "candidate"),
+                            ("Modify", "op")):
+    source = (ROOT / f"core/daemon/src/NativeTimer{name}ProductiveRuntime.cpp").read_text()
+    assert f"summary.completedBackends.insert({completion_id}.backendId);" in source
+assert polling.count("for (const auto& backendId : summary.completedBackends)") == 3
+assert polling.count("++nativeTimerSnapshotRefreshSequence_") == 3
+refresh = polling[polling.index("// RESTfulAPI's change-state counter"):
+                  polling.index('reportSlowStage("timer_snapshot_refresh")')]
+assert refresh.index("nativeTimerSnapshotRefreshPendingBackends_.count(context->backendId)") < refresh.index("reader.read(request)")
+assert refresh.index("snapshotCacheService_->updateTimersForBackend(") < refresh.index("nativeTimerSnapshotRefreshPendingBackends_.erase(backendId)")
+assert refresh.count("nativeTimerSnapshotRefreshPendingBackends_.erase(") == 1
+assert "refreshedAll" not in refresh
+for marker in (
+    "pending->second != ticket",
+    "stillAgent->backendGeneration != backendGeneration",
+    "current.reset != revision.reset",
+    "current.full != revision.full",
+    "current.timers != revision.timers",
+    "timers.size() != inventoryIds.size() || liveIds != inventoryIds",
+    "readbackCandidates.push_back({",
+    "ReadbackLane::explicitSnapshot",
+    "backendPollingCoordinator_->requestReadbacks(",
+):
+    assert marker in refresh, marker
+acquisition = refresh[refresh.index("const auto acquire ="):refresh.index("const auto publish =")]
+assert "snapshotCacheService_" not in acquisition and "backendAgentRepository_" not in acquisition
+assert refresh.index("if (!publish(result)) return;") < refresh.index("snapshotChangeFeedService_->appendChanges(")
+
+# The exact same productive owners resume a durable readback continuation;
+# a worker cannot claim, activate, reconcile or complete operations itself.
+for family in ("Create", "Delete", "Modify"):
+    runner = (ROOT / f"core/daemon/src/NativeTimer{family}ProductiveRuntime.cpp").read_text(encoding="utf-8")
+    selector = runner[runner.index("const auto candidates = [&]"):
+                      runner.index("if (!candidates.ok())")]
+    for token in ("findById(readbackOperationId)",
+                  "found.operation.operationRevision == readbackOperationRevision",
+                  "found.operation.state == MutationOperationState::executedUnverified",
+                  "found.operation.state == MutationOperationState::outcomeUnknown"):
+        assert token in selector, (family, token)
+    assert "found.operation.state == MutationOperationState::accepted" not in selector
+    assert "found.operation.state == MutationOperationState::dispatching" not in selector
+    assert f"advance{family}" in polling
+    assert f"expectation, acquire, advance{family}" in polling
+for marker in (
+    "operation.operation.operationRevision",
+    "ReadbackLane::mutationVerification",
+    "current.operationId != expectation.operationId",
+    "current.operationState != expectation.operationState",
+    "current.readbackNotBefore != expectation.readbackNotBefore",
+    "evidence.backendGeneration != backendGeneration",
+    "evidence.observedAt < expectation.readbackNotBefore",
+    "now - evidence.observedAt > 30",
+    "expectation.operationId, revision",
+):
+    assert marker in polling, marker
+
 print("Phase-69.C productive Native Timer CREATE runtime check passed")
 print("Boundary: existing daemon poll advances durable CREATE exactly once per state; native effect is reachable and requires real yaVDR acceptance")

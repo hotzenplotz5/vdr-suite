@@ -2229,6 +2229,8 @@ HttpServerResponse TestHttpServer::handleRequest(
     }
 
     ApiResponse apiResponse;
+    MediaShrinkPlanApiRuntime::DeferredReviewBody deferredMediaShrinkReviewBody;
+    std::shared_future<std::string> deferredLiveTimerBody;
     std::string playbackBindingDeviceId;
     if (devicePlaybackAccountPath(pathWithoutQuery(request.path),
                                   playbackBindingDeviceId) &&
@@ -2372,7 +2374,9 @@ HttpServerResponse TestHttpServer::handleRequest(
                     request,
                     "X-VDR-Suite-Pairing-Token"),
                 requestHeaderValue(request, "Last-Event-ID"),
-                gate.browserAuthenticated);
+                gate.browserAuthenticated,
+                request.deferMediaShrinkReview ? &deferredMediaShrinkReviewBody : nullptr,
+                request.deferLiveTimerRead ? &deferredLiveTimerBody : nullptr);
         }
     }
     else if (request.method == "POST")
@@ -2503,6 +2507,10 @@ HttpServerResponse TestHttpServer::handleRequest(
         apiResponse.contentType,
         apiResponse.body,
         apiResponse.headers);
+    if (response.statusCode == 200 && deferredMediaShrinkReviewBody)
+        response.deferredMediaShrinkReviewBody = std::move(deferredMediaShrinkReviewBody);
+    if (response.statusCode == 200 && deferredLiveTimerBody.valid())
+        response.deferredLiveTimerBody = std::move(deferredLiveTimerBody);
     vdrsuite::http::addHomeCacheScope(request, response, gate.context,
         gate.browserAuthenticated, gate.authorizationDecision.backendId);
     vdrsuite::http::addDirectHomeArtworkFallbackScope(request, response,

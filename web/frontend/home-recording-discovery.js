@@ -12,9 +12,6 @@
   const SERIES_METADATA_CONCURRENCY = 4;
   const SERIES_METADATA_TOTAL_CONCURRENCY = SERIES_METADATA_CONCURRENCY;
   const SERIES_WARM_TTL_MS = 60000;
-  const SERIES_METADATA_RETRY_MS = 60000;
-  const SERIES_DETAIL_METADATA_RETRY_MS = 2000;
-  const SERIES_METADATA_RETRY_BATCH = 8;
   const FOLDER_LIMIT = 100;
   const HOME_RESUME_EVENT = 'vdr-suite:home-resume';
   const state = {
@@ -24,7 +21,6 @@
     armed: false,
     refreshInFlight: null,
     seriesCompletionInFlight: null,
-    seriesMetadataRetryTimer: null,
     seriesInvalidatedGeneration: -1,
     seriesProjection: [],
     seriesBackendId: '',
@@ -3365,10 +3361,6 @@
       }
 
       refreshFolderSeries(backendId);
-      if (!seriesMetadataComplete(recordings, generation, backendId)) {
-        scheduleSeriesMetadataRetry(client, recordings, backendId, generation,
-          SERIES_DETAIL_METADATA_RETRY_MS);
-      }
       if (surface) {
         // The shared projection refresh only updates the still-mounted view.
         // Update the upper view only if it already displays this series.
@@ -4221,14 +4213,6 @@
     return renderSeriesRail(projection, backendId);
   }
 
-  function clearSeriesMetadataRetry() {
-    const timer = state.seriesMetadataRetryTimer;
-    state.seriesMetadataRetryTimer = null;
-    if (timer !== null && timer !== undefined && typeof global.clearTimeout === 'function') {
-      global.clearTimeout(timer);
-    }
-  }
-
   function invalidateSeriesForHomeExit(generation) {
     if (generation !== state.generation || generation <= 0) return false;
     state.seriesInvalidatedGeneration = generation;
@@ -4271,7 +4255,6 @@
       clearSeriesWarm();
       return false;
     }
-    clearSeriesMetadataRetry();
     state.seriesWarmBackendId = backendId;
     state.seriesWarmCompletedAt = Date.now();
     return true;
@@ -4681,133 +4664,6 @@
     return resolved;
   }
 
-  function seriesMetadataRetryDelay(value) {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      return SERIES_METADATA_RETRY_MS;
-    }
-    return Math.max(
-      SERIES_DETAIL_METADATA_RETRY_MS,
-      Math.min(parsed, SERIES_METADATA_RETRY_MS)
-    );
-  }
-
-  function scheduleSeriesMetadataRetry(
-    client,
-    recordings,
-    backendId,
-    generation,
-    delayMs
-  ) {
-    const cache = state.seriesMetadataCache;
-    if (!cache ||
-        cache.generation !== generation ||
-        cache.backendId !== backendId ||
-        !cache.unsettledNativeIds.size ||
-        generation !== state.generation ||
-        backendId !== selectedBackendId()) {
-      clearSeriesMetadataRetry();
-      return false;
-    }
-    if (state.seriesMetadataRetryTimer !== null) return true;
-    if (typeof global.setTimeout !== 'function') return false;
-
-    const retryDelay = seriesMetadataRetryDelay(delayMs);
-
-    state.seriesMetadataRetryTimer = global.setTimeout(function () {
-      state.seriesMetadataRetryTimer = null;
-      retryUnsettledSeriesMetadata(
-        client,
-        recordings,
-        backendId,
-        generation,
-        retryDelay
-      );
-    }, retryDelay);
-    return true;
-  }
-
-  function retryUnsettledSeriesMetadata(
-    client,
-    recordings,
-    backendId,
-    generation,
-    delayMs
-  ) {
-    const retryDelay = seriesMetadataRetryDelay(delayMs);
-    const nextRetryDelay = Math.min(
-      retryDelay * 2,
-      SERIES_METADATA_RETRY_MS
-    );
-    if (generation !== state.generation || backendId !== selectedBackendId()) {
-      clearSeriesMetadataRetry();
-      return Promise.resolve(false);
-    }
-    if (!homeIsActive()) {
-      scheduleSeriesMetadataRetry(
-        client,
-        recordings,
-        backendId,
-        generation,
-        nextRetryDelay
-      );
-      return Promise.resolve(false);
-    }
-    if (state.seriesInvalidatedGeneration === generation) {
-      state.seriesInvalidatedGeneration = -1;
-    }
-    const cache = state.seriesMetadataCache;
-    if (!cache || cache.generation !== generation || cache.backendId !== backendId) {
-      clearSeriesMetadataRetry();
-      return Promise.resolve(false);
-    }
-
-    const recordingsByNativeId = new Map();
-    (recordings || []).forEach(function (recording) {
-      if (recordingBackendId(recording, backendId) !== backendId) return;
-      const nativeId = recordingBackendNativeId(recording);
-      if (nativeId) recordingsByNativeId.set(nativeId, recording);
-    });
-    const retryNativeIds = Array.from(cache.unsettledNativeIds).filter(function (nativeId) {
-      return recordingsByNativeId.has(nativeId);
-    }).slice(0, SERIES_METADATA_RETRY_BATCH);
-
-    if (!retryNativeIds.length) {
-      clearSeriesMetadataRetry();
-      return Promise.resolve(false);
-    }
-
-    const pending = retryNativeIds.map(function (nativeId) {
-      cache.unsettledNativeIds.delete(nativeId);
-      cache.failedNativeIds.delete(nativeId);
-      cache.resolved.delete(nativeId);
-      return requestSeriesRecordingMetadata(client, backendId, nativeId, generation,
-        {recording: recordingsByNativeId.get(nativeId)});
-    });
-
-    return Promise.allSettled(pending).then(function () {
-      if (generation !== state.generation || backendId !== selectedBackendId()) {
-        clearSeriesMetadataRetry();
-        return false;
-      }
-      if (!homeIsActive()) {
-        scheduleSeriesMetadataRetry(client, recordings, backendId, generation);
-        return false;
-      }
-      if (state.seriesInvalidatedGeneration === generation) {
-        state.seriesInvalidatedGeneration = -1;
-      }
-      const rich = resolvedSeriesMetadata(generation, backendId);
-      const rendered = applySeriesProjection(recordings, backendId, rich);
-      if (rendered && seriesMetadataComplete(recordings, generation, backendId)) {
-        markSeriesWarm(backendId);
-        return true;
-      }
-      scheduleSeriesMetadataRetry(client, recordings, backendId, generation);
-      return false;
-    });
-  }
-
   function fetchAllSeriesRecordings(client, backendId, genreId, generation, onProgress, isRevisionCurrent, cache) {
     const recordings = [];
     const publicRead = typeof client.fetchPublicGenreRecordings === 'function';
@@ -5088,7 +4944,6 @@
         return false;
       }
       if (!seriesMetadataComplete(recordings, generation, backendId)) {
-        scheduleSeriesMetadataRetry(client, recordings, backendId, generation);
         return false;
       }
       const rich = resolvedSeriesMetadata(generation, backendId);
@@ -5412,7 +5267,6 @@
 
     if (!seriesGenre) {
       state.seriesFolderSettledBackendId = backendId;
-      clearSeriesMetadataRetry();
       clearSeriesWarm();
       state.seriesProjection = [];
       state.seriesBackendId = '';
@@ -5483,7 +5337,6 @@
       state.seriesFolderSettledBackendId = backendId;
       if (!recordings.length) {
         if (cache) cache.finish([]);
-        clearSeriesMetadataRetry();
         clearSeriesWarm();
         state.seriesProjection = [];
         state.seriesBackendId = '';
@@ -5549,7 +5402,7 @@
         );
 
         if (changedRecordings.length) {
-          Promise.allSettled(changedRecordings.map(function (recording) {
+          return Promise.allSettled(changedRecordings.map(function (recording) {
             const nativeId = recordingBackendNativeId(recording);
             if (!explicitNativeIds.has(nativeId)) {
               // Fresh member: reuse the bounded existing metadata queue.
@@ -5563,16 +5416,34 @@
               ? config.readChangedMetadata
               : function (id, item) { return readFreshRecordingMetadata(client, backendId, id, item); };
             return readChangedMetadata(nativeId, recording).then(function (metadata) {
-              if (!seriesCurrent() || !metadata || metadata.available !== true) return false;
+              if (!seriesCurrent() || !metadata) return false;
               const cache = seriesMetadataCache(generation, backendId);
-              cache.resolved.set(nativeId, metadata);
               cache.failedNativeIds.delete(nativeId);
-              cache.unsettledNativeIds.delete(nativeId);
+              if (metadata.available === true) {
+                cache.resolved.set(nativeId, metadata);
+                cache.unsettledNativeIds.delete(nativeId);
+              } else if (metadata.settled === false) {
+                // Keep a last confirmed projection, but remember that the
+                // provider still owes a terminal result.
+                if (!cache.resolved.has(nativeId)) cache.resolved.set(nativeId, null);
+                cache.unsettledNativeIds.add(nativeId);
+              } else {
+                // Not-found is terminal too; stop showing a provisional
+                // hierarchy as loading after the authoritative negative result.
+                cache.resolved.set(nativeId, null);
+                cache.unsettledNativeIds.delete(nativeId);
+              }
               return true;
-            }).catch(function () { return false; });
+            }).catch(function () {
+              if (seriesCurrent()) {
+                const cache = seriesMetadataCache(generation, backendId);
+                cache.failedNativeIds.add(nativeId);
+              }
+              return false;
+            });
           })).then(function () {
-            if (!seriesCurrent()) return;
-            applySeriesProjection(
+            if (!seriesCurrent()) return false;
+            return applySeriesProjection(
               recordings,
               backendId,
               resolvedSeriesMetadata(generation, backendId)
@@ -5585,7 +5456,6 @@
       if (cache) cache.cancel();
       if (!seriesCurrent()) return false;
 
-      clearSeriesMetadataRetry();
       clearSeriesWarm();
       state.seriesFolderSettledBackendId = backendId;
 
@@ -5794,7 +5664,6 @@
         state.seriesInvalidatedGeneration !== state.generation) {
       return state.seriesCompletionInFlight.promise;
     }
-    clearSeriesMetadataRetry();
     const generation = ++state.generation;
     state.loadedBackendId = backendId;
     state.homeReadyBackendId = '';
@@ -5846,6 +5715,7 @@
   let recordingSource = null;
   let recordingSequence = 0;
   let recordingConnectionSequence = 0;
+  let recordingDisconnected = false;
   let newlyPublicBackend = '';
   let recordingRefreshPending = false;
   let recordingRefreshScheduled = false;
@@ -5854,7 +5724,33 @@
   let seriesRefreshPending = false;
   let seriesRefreshScheduled = false;
   const seriesChangedNativeIds = new Set();
+  let seriesChangeBackendId = '';
   const recordingTileRevisions = new Map();
+
+  // On reconnect/resume, revalidate only previously unresolved metadata.
+  // Normal completion comes from the existing recordings feed, which carries
+  // both Found and NotFound commits from the Core enrichment worker.
+  function scopeSeriesChanges() {
+    const backendId = selectedBackendId();
+    if (seriesChangeBackendId !== backendId) {
+      seriesChangedNativeIds.clear();
+      seriesChangeBackendId = backendId;
+    }
+  }
+
+  function retainUnsettledSeriesChanges(inFlightOnly) {
+    scopeSeriesChanges();
+    const cache = state.seriesMetadataCache;
+    if (!cache || cache.backendId !== selectedBackendId() ||
+        cache.generation !== state.generation) return false;
+    const ids = new Set(cache.inflight.keys());
+    if (!inFlightOnly) {
+      cache.unsettledNativeIds.forEach(id => ids.add(id));
+      cache.failedNativeIds.forEach(id => ids.add(id));
+    }
+    ids.forEach(function (id) { seriesChangedNativeIds.add(id); });
+    return ids.size > 0;
+  }
 
   // Revalidate only canonical Series membership and its affected metadata.
   function scheduleSeriesChangeRefresh() {
@@ -5868,16 +5764,40 @@
       const client = clientApi();
       if (!client || (typeof client.fetchPublicGenreRecordings !== 'function' &&
           typeof client.fetchClientGenreRecordings !== 'function')) return;
+      // Keep IDs until this revision has actually read back. A newer event
+      // supersedes the older batch, but must carry its still-unconsumed IDs.
+      scopeSeriesChanges();
       const changedNativeIds = Array.from(seriesChangedNativeIds);
-      seriesChangedNativeIds.clear();
       const backendId = selectedBackendId();
       const generation = state.generation;
-      // Share only this SSE batch's fresh read promises. A later event gets a
-      // new batch, never a cached result from an earlier metadata correction.
+      const revision = seriesRefreshRevision;
+      // Share one fresh promise per ID across the two existing consumers.
+      // Reconnect may have many unsettled IDs; bound its readback fan-out.
       const reads = new Map();
+      const queued = [];
+      let active = 0;
+      const batchCurrent = function () {
+        return current(generation, backendId) && revision === seriesRefreshRevision;
+      };
+      function pump() {
+        while (active < SERIES_METADATA_TOTAL_CONCURRENCY && queued.length) {
+          const task = queued.shift();
+          if (!batchCurrent()) { task.resolve(null); continue; }
+          active += 1;
+          readFreshRecordingMetadata(client, backendId, task.nativeId, task.recording)
+            .then(task.resolve, task.reject).finally(function () {
+              active -= 1;
+              pump();
+            });
+        }
+      }
       function readChangedMetadata(nativeId, recording) {
         if (!reads.has(nativeId)) {
-          reads.set(nativeId, readFreshRecordingMetadata(client, backendId, nativeId, recording));
+          const promise = new Promise(function (resolve, reject) {
+            queued.push({nativeId: nativeId, recording: recording, resolve: resolve, reject: reject});
+          });
+          reads.set(nativeId, promise);
+          pump();
         }
         return reads.get(nativeId);
       }
@@ -5889,6 +5809,10 @@
         sse: true,
         changedNativeIds: changedNativeIds,
         readChangedMetadata: readChangedMetadata
+      }).then(function (rendered) {
+        if (rendered && batchCurrent()) {
+          changedNativeIds.forEach(function (id) { seriesChangedNativeIds.delete(id); });
+        }
       });
     });
   }
@@ -6047,7 +5971,8 @@
       recordingSource = null;
       // Catch up after returning, even if the finite feed has rolled over.
       recordingRefreshPending = true;
-      if (doc && doc.hidden) seriesRefreshPending = true;
+      if (retainUnsettledSeriesChanges() || seriesChangedNativeIds.size ||
+          (doc && doc.hidden)) seriesRefreshPending = true;
     }
     recordingRefreshRevision += 1;
     seriesRefreshRevision += 1;
@@ -6060,7 +5985,19 @@
     const source = client.createClientLiveUpdateSource();
     if (!source) return;
     recordingSource = source;
-    source.onopen = function () { recordingConnectionSequence = 0; };
+    scopeSeriesChanges();
+    source.onopen = function () {
+      if (recordingSource !== source) return;
+      recordingConnectionSequence = 0;
+      if (recordingDisconnected) {
+        recordingDisconnected = false;
+        if (retainUnsettledSeriesChanges() || seriesChangedNativeIds.size) {
+          seriesRefreshRevision += 1;
+          seriesRefreshPending = true;
+          scheduleSeriesChangeRefresh();
+        }
+      }
+    };
     source.addEventListener('update', function (event) {
       if (recordingSource !== source) return;
       let data;
@@ -6086,6 +6023,9 @@
         recordingRefreshPending = true;
         scheduleRecordingChangeRefresh();
       }
+      // This revision fences older in-flight metadata reads. Carry their
+      // identities forward, but do not reread unrelated settled/pending IDs.
+      retainUnsettledSeriesChanges(true);
       seriesRefreshRevision += 1;
       seriesRefreshPending = true;
       ids.forEach(function (id) { seriesChangedNativeIds.add(id); });
@@ -6095,6 +6035,7 @@
       if (recordingSource !== source) return;
       recordingSequence = 0;
       recordingConnectionSequence = 0;
+      retainUnsettledSeriesChanges();
       recordingRefreshPending = true;
       scheduleRecordingChangeRefresh();
       seriesRefreshRevision += 1;
@@ -6103,10 +6044,12 @@
     });
     source.onerror = function () {
       if (recordingSource !== source) return;
-      // This endpoint replays a finite feed, then reconnects. Only a sequence
-      // reset needs a catch-up read, not every normal stream termination.
+      recordingDisconnected = true;
+      // Cursor replay handles ordinary reconnects; only previously unresolved
+      // metadata is revalidated once when the connection returns.
       if (recordingConnectionSequence > 0 && recordingConnectionSequence < recordingSequence) {
         recordingSequence = recordingConnectionSequence;
+        retainUnsettledSeriesChanges();
         recordingRefreshPending = true;
         scheduleRecordingChangeRefresh();
         seriesRefreshRevision += 1;
@@ -6157,7 +6100,6 @@
       state.homeReadyGeneration = -1;
       state.refreshInFlight = null;
       state.seriesCompletionInFlight = null;
-      clearSeriesMetadataRetry();
       clearSeriesWarm();
       state.seriesProjection = [];
       state.seriesBackendId = '';

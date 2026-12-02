@@ -8,6 +8,9 @@
 #include "VdrSnapshotReadService.h"
 #include "VdrService.h"
 
+#include <memory>
+#include <utility>
+
 VdrController::VdrController(
     VdrOverviewService& overviewService,
     VdrOverviewJsonSerializer& jsonSerializer,
@@ -67,17 +70,18 @@ ApiResponse VdrController::getStatusForBackend(
 ApiResponse VdrController::getHealth()
 {
     ApiResponse response;
+    const auto summary = snapshotReadService_.getSummary();
 
     response.statusCode = 200;
     response.contentType = "application/json";
     response.body =
         snapshotReadJsonSerializer_.serializeHealth(
-            snapshotReadService_.hasSnapshot(),
-            snapshotReadService_.getStatus(),
-            snapshotReadService_.getChannels().size(),
-            snapshotReadService_.getEvents().size(),
-            snapshotReadService_.getTimers().size(),
-            snapshotReadService_.getRecordings().size());
+            summary.available,
+            summary.status,
+            summary.channelCount,
+            summary.eventCount,
+            summary.timerCount,
+            summary.recordingCount);
 
     return response;
 }
@@ -86,17 +90,18 @@ ApiResponse VdrController::getHealthForBackend(
     const std::string& backendId)
 {
     ApiResponse response;
+    const auto summary = snapshotReadService_.getSummaryForBackend(backendId);
 
     response.statusCode = 200;
     response.contentType = "application/json";
     response.body =
         snapshotReadJsonSerializer_.serializeHealth(
-            snapshotReadService_.hasSnapshotForBackend(backendId),
-            snapshotReadService_.getStatusForBackend(backendId),
-            snapshotReadService_.getChannelsForBackend(backendId).size(),
-            snapshotReadService_.getEventsForBackend(backendId).size(),
-            snapshotReadService_.getTimersForBackend(backendId).size(),
-            snapshotReadService_.getRecordingsForBackend(backendId).size(),
+            summary.available,
+            summary.status,
+            summary.channelCount,
+            summary.eventCount,
+            summary.timerCount,
+            summary.recordingCount,
             backendId);
 
     return response;
@@ -144,8 +149,8 @@ ApiResponse VdrController::getSnapshots()
     response.statusCode = 200;
     response.contentType = "application/json";
     response.body =
-        snapshotReadJsonSerializer_.serializeSnapshots(
-            snapshotReadService_.getSnapshots());
+        snapshotReadJsonSerializer_.serializeSnapshotSummaries(
+            snapshotReadService_.getSummaries());
 
     return response;
 }
@@ -158,7 +163,7 @@ ApiResponse VdrController::getSnapshotSummary()
     response.contentType = "application/json";
     response.body = snapshotReadJsonSerializer_.serializeSnapshotSummary(
         summary.available, summary.channelCount, summary.eventCount,
-        summary.timerCount, summary.recordingCount, "default", summary.diskFreeMb);
+        summary.timerCount, summary.recordingCount, "default", summary.status.diskFreeMb);
     return response;
 }
 
@@ -171,7 +176,7 @@ ApiResponse VdrController::getSnapshotSummaryForBackend(
     response.contentType = "application/json";
     response.body = snapshotReadJsonSerializer_.serializeSnapshotSummary(
         summary.available, summary.channelCount, summary.eventCount,
-        summary.timerCount, summary.recordingCount, backendId, summary.diskFreeMb);
+        summary.timerCount, summary.recordingCount, backendId, summary.status.diskFreeMb);
     return response;
 }
 
@@ -199,6 +204,25 @@ ApiResponse VdrController::getTimers()
             snapshotReadService_.getTimers());
 
     return response;
+}
+
+void VdrController::setLiveReadScheduler(LiveReadScheduler scheduler)
+{
+    liveReadScheduler_ = std::move(scheduler);
+}
+
+bool VdrController::tryDeferLiveRead(bool conflicts, std::shared_future<std::string>& body)
+{
+    // Do not move the snapshot fallback onto a provider thread.
+    if (!liveService_ || !liveReadScheduler_) return false;
+    auto task = std::make_shared<std::packaged_task<std::string()>>(
+        [this, conflicts] {
+            return conflicts ? getLiveTimerConflicts().body : getLiveTimers().body;
+        });
+    auto result = task->get_future().share();
+    if (!liveReadScheduler_([task] { (*task)(); })) return false;
+    body = std::move(result);
+    return true;
 }
 
 ApiResponse VdrController::getLiveTimers()

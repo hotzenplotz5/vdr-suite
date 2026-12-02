@@ -50,6 +50,20 @@ std::vector<VdrSnapshot> SnapshotAccessService::snapshots() const
     return result;
 }
 
+std::vector<VdrSnapshotSummary> SnapshotAccessService::snapshotSummaries() const
+{
+    const auto ids = cacheService_.cache().backendIds();
+    std::vector<VdrSnapshotSummary> result;
+    result.reserve(ids.size());
+    for (const auto& backendId : ids)
+    {
+        const auto* snapshot = snapshotForBackend(backendId);
+        if (snapshot != nullptr)
+            result.push_back(VdrSnapshotSummary::fromSnapshot(snapshot));
+    }
+    return result;
+}
+
 SearchTimerPreviewEpgCache& SnapshotAccessService::searchTimerPreviewEpgCache()
 {
     return cacheService_.searchTimerPreviewEpgCache();

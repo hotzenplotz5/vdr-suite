@@ -95,6 +95,9 @@ SQLITE_ALLOWED_CONTRACT_TESTS = {
     "core/agent/tests/test_backend_agent_lifecycle.cpp",
     "core/agent/tests/test_backend_agent_native_probe_delivery.cpp",
     "core/daemon/tests/test_daemon_sqlite_shutdown_cancellation.cpp",
+    # Disposable embedded-cut fixture checks unchanged verified journal reads
+    # with sqlite3_total_changes; no production SQLite boundary exemption.
+    "core/daemon/tests/test_embedded_recording_cut_runtime.cpp",
     "core/security/tests/test_device_pairing_request_service.cpp",
     "core/daemon/tests/test_series_artwork_backend_settings_service.cpp",
     "core/metadata/tests/test_genre_epg_refresh_fast_path.cpp",
@@ -249,6 +252,7 @@ def check_sqlite_boundary_contract() -> list[str]:
         "core/timers/tests/test_timer_assignment_reassignment_service.cpp",
         "core/agent/tests/test_backend_agent_native_probe_delivery.cpp",
         "core/daemon/tests/test_series_artwork_backend_settings_service.cpp",
+        "core/daemon/tests/test_embedded_recording_cut_runtime.cpp",
         "core/metadata/tests/test_manual_recording_metadata_assignment_repository.cpp",
         "core/metadata/tests/test_recording_series_hierarchy_override_repository.cpp",
         "core/metadata/tests/test_metadata_schema_contract.cpp",

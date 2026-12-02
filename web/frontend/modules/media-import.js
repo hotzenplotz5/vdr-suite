@@ -32,7 +32,6 @@
   const confirmedDeletedSources = Object.create(null);
   // Avoid repeated automatic duplicate operations for a single source observation.
   const automaticDuplicates = Object.create(null);
-  const POLL_MS = 4000; // Technical read-only previews, never Operation status.
   const MAX_IMPORT_FILMS = 100;
   const BACKGROUND_PREVIEW_WAIT_MS = 56000;
   // Sort human-readable labels naturally (S01E02 before S01E10);
@@ -144,13 +143,6 @@
     view.message.className = error ? 'status error' : 'status';
   }
 
-  function clearPolling(view) {
-    if (view.timer !== null) {
-      global.clearTimeout(view.timer);
-      view.timer = null;
-    }
-  }
-
   function clearSelectedPreviewWait(view) {
     if (view.previewTimer !== null) global.clearTimeout(view.previewTimer);
     view.previewTimer = null;
@@ -188,12 +180,20 @@
     });
   }
 
+  function cancelMetadataPreview(view) {
+    const request = view.metadataPreviewOwner;
+    view.metadataPreviewOwner = null;
+    cancelPreviewWait(view, 'metadataPreviewWait');
+    if (request) request.resolve();
+  }
+
   function signalPreviewChange(view) {
     if (!isCurrent(view)) return;
     ++view.previewEventRevision;
     const wake = view.previewWake;
     if (wake) wake();
     if (view.batchPreviewWait) view.batchPreviewWait.finish(true);
+    if (view.metadataPreviewWait) view.metadataPreviewWait.finish(true);
     if (view.backgroundPreviewWait) view.backgroundPreviewWait.finish(true);
     resumeBackgroundChecks(view);
   }
@@ -227,7 +227,7 @@
     }
     view.sourceRefreshBusy = true;
     view.sourceRefreshPending = false;
-    Promise.resolve(loadSources(view, true)).catch(function () {
+    return Promise.resolve(loadSources(view, true)).catch(function () {
       // A failed read leaves the last valid inventory visible. Reconnect or
       // another genuine change can retry without any scheduled GET.
     }).finally(function () {
@@ -509,10 +509,10 @@
   function deactivate() {
     ++owner;
     if (current) {
-      clearPolling(current);
       closeSourceEvents(current);
       closeOperationEvents(current);
       clearSelectedPreviewWait(current);
+      cancelMetadataPreview(current);
       cancelPreviewWait(current, 'batchPreviewWait');
       suspendBackgroundPreview(current);
       if (current.backgroundTimer !== null) global.clearTimeout(current.backgroundTimer);
@@ -755,7 +755,6 @@
                attempt.sourceCleanup !== 'pending'))) {
       // Finished receipt remains visible in completedOperations. Releasing
       // the transient view is not a retry and never changes Core state.
-      clearPolling(view);
       if (activeAttempts[view.backendId] === attempt)
         delete activeAttempts[view.backendId];
       view.attempt = null;
@@ -983,7 +982,6 @@
     // Preserve the exact operation ID and idempotency identity for manual
     // GET readback. Never retry its source or silently clear its status.
     unresolvedAttempts[unresolvedKey(view, attempt.sourceId)] = attempt;
-    clearPolling(view);
     closeOperationEvents(view);
     if (activeAttempts[view.backendId] === attempt)
       delete activeAttempts[view.backendId];
@@ -1014,7 +1012,6 @@
         (attempt.state === 'succeeded' && attempt.sourceCleanup === 'pending') ||
         !sourceId || sourceId === attempt.sourceId ||
         !view.sources.includes(sourceId)) return false;
-    clearPolling(view);
     if (activeAttempts[view.backendId] === attempt)
       delete activeAttempts[view.backendId];
     view.attempt = null;
@@ -1434,7 +1431,6 @@
     // The previous operation is complete; opening a deferred film starts a
     // new explicit review, never a retry of an uncertain admission.
     if (view.attempt) {
-      clearPolling(view);
       delete activeAttempts[view.backendId];
       view.attempt = null;
       view.reads = 0;
@@ -1577,8 +1573,12 @@
     // A user-selected preview retains the single Core slot until it
     // settles. An explicit new selection cancels this ephemeral review.
     function awaitSelectedIdle() {
-      if (!valid() || !view.selectedPreviewPending) return Promise.resolve(valid());
-      return view.selectedPreviewSettled.then(awaitSelectedIdle);
+      if (!valid()) return Promise.resolve(false);
+      if (view.selectedPreviewPending)
+        return view.selectedPreviewSettled.then(awaitSelectedIdle);
+      if (view.metadataPreviewOwner)
+        return view.metadataPreviewOwner.settled.then(awaitSelectedIdle);
+      return Promise.resolve(true);
     }
     function read(deadline) {
       if (!valid()) return Promise.resolve({state: 'pending'});
@@ -1942,7 +1942,6 @@
     }
     const checkedAttempt = view.attempt;
     view.reading = true;
-    clearPolling(view);
     if (manual) {
       view.manualCheckQueued = false;
       view.importFeedbackText.textContent = 'Vorgangsstatus wird abgefragt …';
@@ -2149,39 +2148,10 @@
       if (terminalState(operation.state) && !awaitingCleanup)
         closeOperationEvents(view);
       if (refreshImportedSources) {
-        const confirmedReport = view.message.textContent;
-        // The Agent's next authenticated source observation may lag behind
-        // the Core recording readback, or one inventory GET may fail. Retry
-        // ONLY read-only source GETs; never submit another operation.
-        const refreshAfterImport = function () {
-          if (!isCurrent(view) || view.attempt !== checkedAttempt) return Promise.resolve();
-          return loadSources(view).then(function (refreshed) {
-            if (!isCurrent(view) || view.attempt !== checkedAttempt) return;
-            const stillPresent = view.allOrdinary.find(function (item) {
-              return item.sourceId === checkedAttempt.sourceId;
-            });
-            const reconciled = refreshed === true &&
-              (!stillPresent || stillPresent.recordingPresent);
-            checkedAttempt.inventoryRefreshCompleted = reconciled;
-            updateInlineDeleteAvailability(view);
-            // The durable VDR readback and source cleanup are already
-            // confirmed. A lagging Agent catalog must never replace their
-            // success receipt with an unrelated source-count message.
-            // The scan notice independently reports stale/error status.
-            report(view, confirmedReport +
-              (reconciled ? '' : ' Quellenabgleich läuft im Hintergrund.'), false);
-            if (!reconciled &&
-                (checkedAttempt.inventoryRefreshRetries || 0) < 12) {
-              checkedAttempt.inventoryRefreshRetries =
-                (checkedAttempt.inventoryRefreshRetries || 0) + 1;
-              view.timer = global.setTimeout(function () {
-                view.timer = null;
-                void refreshAfterImport();
-              }, POLL_MS);
-            }
-          });
-        };
-        return refreshAfterImport();
+        checkedAttempt.inventoryRefreshReport = view.message.textContent;
+        // The Agent catalog may lag Core success. Use its already established
+        // change event and one initial readback, not a second retry loop.
+        return queueSourceRefresh(view);
       }
     }).catch(function (error) {
       if (!isCurrent(view) || view.attempt !== checkedAttempt) return;
@@ -2394,18 +2364,40 @@
     const sourceId = source.sourceId;
     const generation = view.previewGeneration;
     const candidate = view.onlineSelected;
-    function read(remaining) {
-      if (!isCurrent(view) || view.previewGeneration !== generation ||
-          view.select.value !== sourceId || view.onlineSelected !== candidate)
+    const selectionCurrent = function () {
+      return isCurrent(view) && view.previewGeneration === generation &&
+        view.select.value === sourceId && view.onlineSelected === candidate;
+    };
+    if (!selectionCurrent())
+      return Promise.reject(new Error('Die Medienauswahl hat sich geändert'));
+    cancelReviewForManualPreview(view);
+    suspendBackgroundPreview(view);
+    cancelMetadataPreview(view);
+    const request = {};
+    request.settled = new Promise(function (resolve) { request.resolve = resolve; });
+    view.metadataPreviewOwner = request;
+    const valid = function () {
+      return selectionCurrent() && view.metadataPreviewOwner === request;
+    };
+    const deadline = Date.now() + 80000;
+    function read() {
+      if (!valid())
         return Promise.reject(new Error('Die Medienauswahl hat sich geändert'));
+      const revision = view.previewEventRevision;
       return Promise.resolve(publicClient().getMediaImportSourcePreview({
         backendId: view.backendId, sourceId: sourceId,
         credentials: 'same-origin', cache: 'no-store'
       })).then(function (response) {
-        if (response && response.state === 'pending' && remaining > 0)
-          return new Promise(function (resolve) {
-            global.setTimeout(resolve, 4000);
-          }).then(function () { return read(remaining - 1); });
+        if (!valid()) throw new Error('Die Medienauswahl hat sich geändert');
+        if (!response || response.backendId !== view.backendId ||
+            response.sourceId !== sourceId)
+          throw new Error('Aufnahmeziel nicht eindeutig bestätigt');
+        if (response.state === 'pending')
+          return waitForPreviewChange(view, 'metadataPreviewWait', revision, deadline, valid)
+            .then(function (changed) {
+              if (!changed) throw new Error('Aufnahmeziel nicht eindeutig bestätigt');
+              return read();
+            });
         if (!validMediaImportPreview(response, view.backendId, sourceId) ||
             response.status !== 'duplicate' || !response.targetFolder)
           throw new Error('Aufnahmeziel nicht eindeutig bestätigt');
@@ -2414,7 +2406,19 @@
         return selection;
       });
     }
-    return read(20);
+    function awaitSelectedIdle() {
+      if (!valid())
+        return Promise.reject(new Error('Die Medienauswahl hat sich geändert'));
+      if (view.selectedPreviewPending)
+        return view.selectedPreviewSettled.then(awaitSelectedIdle);
+      return read();
+    }
+    return awaitSelectedIdle().finally(function () {
+      if (view.metadataPreviewOwner === request) {
+        cancelMetadataPreview(view);
+        resumeBackgroundChecks(view);
+      }
+    });
   }
 
   // The import has already succeeded in the native Recording readback.
@@ -3644,7 +3648,7 @@
   function backgroundBlocked(view) {
     return Boolean(view.batch || view.submitting || view.inspectingBatch ||
       (view.attempt && !terminalState(view.attempt.state)) ||
-      view.selectedPreviewPending ||
+      view.selectedPreviewPending || view.metadataPreviewOwner ||
       (view.select.value && !view.previewResult && !view.previewFailed));
   }
 
@@ -3788,6 +3792,7 @@
       }) ? view.select.value : '';
     if (!retainedId) {
       clearSelectedPreviewWait(view);
+      cancelMetadataPreview(view);
       ++view.previewGeneration;
       resetOnline(view);
       view.previewResult = null;
@@ -4110,6 +4115,27 @@
     filterVisibleSources(view);
   }
 
+  function reconcileImportedSource(view, fresh) {
+    const attempt = view.attempt;
+    if (!attempt || !attempt.inventoryRefreshStarted ||
+        attempt.inventoryRefreshCompleted || attempt.state !== 'succeeded' ||
+        (attempt.videoDecision && attempt.videoDecision !== 'local') ||
+        attempt.sourceCleanup === 'pending') return;
+    if (fresh === true) {
+      const candidate = view.allOrdinary.find(function (item) {
+        return item.sourceId === attempt.sourceId;
+      });
+      if (!candidate || candidate.recordingPresent)
+        attempt.inventoryRefreshCompleted = true;
+    }
+    updateInlineDeleteAvailability(view);
+    // Keep the durable VDR success receipt independent of a lagging or
+    // temporarily unavailable source catalog.
+    if (attempt.inventoryRefreshReport)
+      report(view, attempt.inventoryRefreshReport +
+        (attempt.inventoryRefreshCompleted ? '' : ' Quellenabgleich läuft im Hintergrund.'), false);
+  }
+
   function loadSources(view, passive) {
     if (!isCurrent(view) ||
         (view.attempt && !mayBrowseDuringOperation(view)))
@@ -4222,6 +4248,7 @@
         checkedPreviewsByBackend[view.backendId] = retainedPreviews;
         if (!preserveSelected) {
           clearSelectedPreviewWait(view);
+          cancelMetadataPreview(view);
           ++view.previewGeneration;
           resetOnline(view);
           view.previewResult = null;
@@ -4268,20 +4295,6 @@
             recordingPresent: item.recordingStatus === 'recording_present'};
         }).sort(compareSources);
         view.allMarked = marked.slice().sort(compareSources);
-        // A fresh manual GET can also complete reconciliation if all
-        // automatic attempts encountered a transient Agent outage.
-        const finishedImport = view.attempt;
-        if (!(response.meta && response.meta.stale) && finishedImport &&
-            finishedImport.inventoryRefreshStarted &&
-            finishedImport.state === 'succeeded' &&
-            (!finishedImport.videoDecision || finishedImport.videoDecision === 'local') &&
-            finishedImport.sourceCleanup !== 'pending') {
-          const candidate = view.allOrdinary.find(function (item) {
-            return item.sourceId === finishedImport.sourceId;
-          });
-          if (!candidate || candidate.recordingPresent)
-            finishedImport.inventoryRefreshCompleted = true;
-        }
         view.sourceTitles = Object.create(null);
         view.allOrdinary.forEach(function (item) {
           view.sourceTitles[item.sourceId] = item.label;
@@ -4361,23 +4374,30 @@
             'Quellenliste bleibt erhalten und ist weiter durchsuchbar.'
           : message, true);
         return false;
+      }).then(function (fresh) {
+        if (isCurrent(view) && generation === view.sourcesGeneration)
+          reconcileImportedSource(view, fresh);
+        return fresh;
       });
   }
 
   // Exactly one selected source, using the canonical Public-v1 actor/backend
   // gate. The control plane can answer "pending" until the next Agent scan.
   // This is read-only; it never creates an import operation or writes a marker.
+  function cancelReviewForManualPreview(view) {
+    if (!view.inspectingBatch) return;
+    // Manual preview supersedes only the unconfirmed batch review.
+    resetBatchReview(view);
+    view.seasonFilter.disabled = Boolean(view.batch) || Boolean(view.attempt);
+    view.batchButton.disabled = Boolean(view.attempt) || importableSourceIds(view).length < 2;
+    updateSelectionCount(view);
+  }
+
   function refreshSelectedPreview(view, force) {
     if (!isCurrent(view)) return;
     suspendBackgroundPreview(view);
-    if (view.inspectingBatch) {
-      // A new manual selection supersedes only the unconfirmed batch review.
-      // No submitted operation or durable import attempt is cancelled.
-      resetBatchReview(view);
-      view.seasonFilter.disabled = Boolean(view.batch) || Boolean(view.attempt);
-      view.batchButton.disabled = Boolean(view.attempt) || importableSourceIds(view).length < 2;
-      updateSelectionCount(view);
-    }
+    cancelReviewForManualPreview(view);
+    cancelMetadataPreview(view);
     clearSelectedPreviewWait(view);
     const id = view.select.value;
     // An unchanged opaque source identity retains both manually selected
@@ -5765,14 +5785,15 @@
       backgroundTimer: null, backgroundGeneration: 0, backgroundBusy: false,
       backgroundStates: new Map(), backgroundPreviewWait: null,
       backgroundReadOwner: null, backgroundResumeNeeded: false,
-      metadataReview: Object.create(null),
+      metadataReview: Object.create(null), metadataPreviewOwner: null,
+      metadataPreviewWait: null,
       onlineSeq: 0, onlineItems: [], onlineSelected: null,
       onlineSeries: null, onlineSeason: null, onlineMode: 'search',
       onlineKind: 'movie', onlineQuery: '', onlineStatus: '', onlinePending: false,
       onlineSourceId: '', onlineUserControlled: false,
       onlineAuto: false, onlineAutoSelected: false,
       sources: [], sourcesGeneration: 0, submitting: false, reading: false,
-      reads: 0, timer: null, manualCheckQueued: false, lastManualCheck: '',
+      reads: 0, manualCheckQueued: false, lastManualCheck: '',
       operationEventSource: null, operationEventId: '', operationReadQueued: false,
       operationBrowsingEnabled: false,
       sourceEventSource: null, sourceEventsOpened: false,
@@ -5917,7 +5938,6 @@
       const nextSource = view.select.value &&
         view.select.value !== view.attempt.sourceId &&
         view.sources.includes(view.select.value) ? view.select.value : '';
-      clearPolling(view);
       closeOperationEvents(view);
       delete activeAttempts[backendId];
       view.attempt = null;

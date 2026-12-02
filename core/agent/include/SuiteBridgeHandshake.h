@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,8 @@ struct SuiteBridgeSnapshotBaseline
     std::uint64_t marksModified = 0;
     std::string counterEpoch;
     bool counterOverflow = false;
+    // Optional additive schema-4 field; old SuiteBridge builds omit it.
+    std::optional<std::uint64_t> recordingHandler;
 
     bool canCalculateDeltaFrom(
         const SuiteBridgeSnapshotBaseline& previous) const;

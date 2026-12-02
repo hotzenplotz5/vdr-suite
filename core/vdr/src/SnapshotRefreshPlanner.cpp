@@ -36,6 +36,9 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
             // Materialized detail data is a narrow presentation invalidation.
             // It never refreshes VDR snapshot domains.
             break;
+        case VdrChangeType::MediaCheckCompleted:
+            // Completed reports are actor-authorized independent readbacks.
+            break;
         case VdrChangeType::RecordingIndexChanged:
             // Playback index readiness is an independent narrow readback.
             break;
@@ -48,6 +51,7 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
             // Actor-owned playback progress is stored independently of VDR
             // snapshots; this narrow hint must not trigger a VDR refresh.
             break;
+        case VdrChangeType::RecordingCutChanged:
         case VdrChangeType::RecordingMarksChanged:
             // Recording marks are resolved independently from the cached
             // recording snapshot. Their change event is a narrow SSE hint and

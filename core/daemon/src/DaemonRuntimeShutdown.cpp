@@ -21,11 +21,15 @@ void DaemonRuntime::shutdown()
         return;
     }
 
+    stopProviderPolling();
+
     recordingCacheWarmupStopRequested_.store(true);
     epgCacheWarmupStopRequested_.store(true);
     {
         DaemonSqliteShutdownCancellation sqliteCancellation(
             database_.handle());
+        DaemonSqliteShutdownCancellation epgSqliteCancellation(
+            epgEventDatabase_.handle());
         stopRecordingCacheWarmupWorker();
         stopEpgCacheWarmupWorker();
     }
@@ -203,8 +207,10 @@ void DaemonRuntime::shutdown()
     snapshotChangeFeed_.reset();
     backendPollingCoordinator_.reset();
     backendRuntimeContexts_.clear();
+    nativeTimerSnapshotRefreshPendingBackends_.clear();
     epgCacheServiceRegistry_.reset();
     epgEventRepository_.reset();
+    epgEventDatabase_.close();
     searchTimerPreviewEpgCacheRefreshServiceRegistry_.reset();
     searchTimerPreviewEpgCache_.reset();
     vdrSnapshotReadJsonSerializer_.reset();

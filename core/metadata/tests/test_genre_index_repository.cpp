@@ -433,6 +433,27 @@ int main()
         assert(sports.totalCount == 2);
         assert(pageContainsTitle(sports, "Live sport"));
         assert(pageContainsTitle(sports, "Sportschau"));
+        // Pagination is applied to canonical identities before projection.
+        const auto firstSport = repository.epgByBrowse(
+            "a", "sports", "", 900, 8000, 1, 0);
+        const auto nextSport = repository.epgByBrowse(
+            "a", "sports", "", 900, 8000, 1, 1);
+        const auto endSport = repository.epgByBrowse(
+            "a", "sports", "", 900, 8000, 1, 2);
+        assert(firstSport.totalCount == 2 && firstSport.events.size() == 1);
+        assert(nextSport.totalCount == 2 && nextSport.events.size() == 1);
+        assert(endSport.totalCount == 2 && endSport.events.empty());
+        assert(firstSport.events.front().eventId == sports.events[0].eventId);
+        assert(nextSport.events.front().eventId == sports.events[1].eventId);
+        assert(firstSport.events.front().description == sports.events[0].description);
+        assert(nextSport.events.front().genreIds == sports.events[1].genreIds);
+        const auto overlap = repository.epgByBrowse(
+            "a", "sports", "", 2800, 2850, 1, 0);
+        assert(overlap.totalCount == 1 && overlap.events.size() == 1);
+        assert(overlap.events.front().eventId == "60");
+        const auto noWindow = repository.epgByBrowse(
+            "a", "sports", "", 2850, 3000, 1, 0);
+        assert(noWindow.totalCount == 0 && noWindow.events.empty());
 
         GenreEpgPage documentary = repository.epgByBrowse(
             "a", "documentary", "", 900, 8000, 50, 0);

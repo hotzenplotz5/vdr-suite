@@ -291,7 +291,9 @@ bool VdrRecordingCacheRepository::ensureSchema()
             "ON vdr_recording_cache (backend_id, start_time);"
             "CREATE INDEX IF NOT EXISTS idx_vdr_recording_cache_backend_path "
             "ON vdr_recording_cache (backend_id, path);"
-            "CREATE INDEX IF NOT EXISTS idx_vdr_recording_cache_backend_native "
+            "CREATE INDEX IF NOT EXISTS idx_vdr_recording_cache_backend_recording_id "
+            "ON vdr_recording_cache (backend_id, recording_id);"
+            "CREATE INDEX IF NOT EXISTS idx_vdr_recording_cache_backend_native_id "
             "ON vdr_recording_cache (backend_id, backend_native_id);"
             "CREATE TABLE IF NOT EXISTS vdr_recording_cache_status ("
             "backend_id TEXT PRIMARY KEY,"
@@ -692,21 +694,51 @@ bool VdrRecordingCacheRepository::upsertRecordingsForBackendLocked(
 std::vector<VdrRecording> VdrRecordingCacheRepository::findAllForBackend(
     const std::string& backendId) const
 {
+    return findForBackend(backendId, nullptr);
+}
+
+std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackendRecordingIds(
+    const std::string& backendId,
+    const std::set<std::string>& recordingIds) const
+{
+    if (recordingIds.empty()) return {};
+    return findForBackend(backendId, &recordingIds);
+}
+
+std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackend(
+    const std::string& backendId,
+    const std::set<std::string>* recordingIds) const
+{
     std::lock_guard<std::recursive_mutex> lock(mutex_);
 
     sqlite3_stmt* stmt = nullptr;
 
-    const char* sql =
+    std::string sql =
         "SELECT recording_id, backend_id, backend_native_id, "
         "title, path, start_time, duration_seconds, size_mb, metadata_payload, "
         "recording_duration_known "
         "FROM vdr_recording_cache "
-        "WHERE backend_id = ? "
-        "ORDER BY title COLLATE NOCASE ASC, path COLLATE NOCASE ASC;";
+        "WHERE backend_id = ? ";
+    // Use one indexed SQL statement for ordinary history lists. For unusually
+    // large lists exceeding SQLite's variable limit, retain a single sorted
+    // snapshot and filter before decoding rather than truncate any items.
+    const int variableLimit = recordingIds && database_.handle()
+        ? sqlite3_limit(database_.handle(), SQLITE_LIMIT_VARIABLE_NUMBER, -1)
+        : 0;
+    const bool indexedSubset = recordingIds && variableLimit > 1 &&
+        recordingIds->size() <= static_cast<std::size_t>(variableLimit - 1);
+    if (indexedSubset)
+    {
+        sql += "AND recording_id IN (";
+        for (std::size_t i = 0; i < recordingIds->size(); ++i)
+            sql += i == 0 ? "?" : ",?";
+        sql += ") ";
+    }
+    sql += "ORDER BY title COLLATE NOCASE ASC, path COLLATE NOCASE ASC;";
 
     if (sqlite3_prepare_v2(
             database_.handle(),
-            sql,
+            sql.c_str(),
             -1,
             &stmt,
             nullptr) != SQLITE_OK)
@@ -715,17 +747,72 @@ std::vector<VdrRecording> VdrRecordingCacheRepository::findAllForBackend(
     }
 
     bindText(stmt, 1, normalizeBackendId(backendId));
+    if (indexedSubset)
+    {
+        int parameter = 2;
+        for (const auto& id : *recordingIds)
+            bindText(stmt, parameter++, id);
+    }
 
     std::vector<VdrRecording> recordings;
 
     while (sqlite3_step(stmt) == SQLITE_ROW)
     {
+        if (recordingIds && !indexedSubset &&
+            recordingIds->count(columnText(stmt, 0)) == 0)
+            continue;
         recordings.push_back(readRecording(stmt));
     }
 
     sqlite3_finalize(stmt);
 
     return recordings;
+}
+
+bool VdrRecordingCacheRepository::findByRecordingId(
+    const std::string& backendId,
+    const std::string& recordingId,
+    VdrRecording& recording) const
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    recording = {};
+
+    if (recordingId.empty())
+    {
+        return false;
+    }
+
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "SELECT recording_id, backend_id, backend_native_id, "
+        "title, path, start_time, duration_seconds, size_mb, metadata_payload, "
+        "recording_duration_known "
+        "FROM vdr_recording_cache "
+        "WHERE backend_id = ? AND recording_id = ? "
+        "ORDER BY title COLLATE NOCASE ASC, path COLLATE NOCASE ASC "
+        "LIMIT 1;";
+
+    if (sqlite3_prepare_v2(
+            database_.handle(),
+            sql,
+            -1,
+            &stmt,
+            nullptr) != SQLITE_OK)
+    {
+        return false;
+    }
+
+    bindText(stmt, 1, normalizeBackendId(backendId));
+    bindText(stmt, 2, recordingId);
+
+    const bool found = sqlite3_step(stmt) == SQLITE_ROW;
+    if (found)
+    {
+        recording = readRecording(stmt);
+    }
+
+    sqlite3_finalize(stmt);
+    return found;
 }
 
 bool VdrRecordingCacheRepository::findByBackendNativeId(
@@ -748,6 +835,7 @@ bool VdrRecordingCacheRepository::findByBackendNativeId(
         "recording_duration_known "
         "FROM vdr_recording_cache "
         "WHERE backend_id = ? AND backend_native_id = ? "
+        "ORDER BY title COLLATE NOCASE ASC, path COLLATE NOCASE ASC "
         "LIMIT 1;";
 
     if (sqlite3_prepare_v2(

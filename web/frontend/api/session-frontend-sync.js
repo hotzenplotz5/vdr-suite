@@ -69,23 +69,10 @@
   }
 
   function start() {
-    if (bindSession()) {
-      return;
-    }
-
-    let attempts = 0;
-
-    function retry() {
-      attempts += 1;
-
-      if (bindSession() || attempts >= 20 || typeof global.setTimeout !== 'function') {
-        return;
-      }
-
-      global.setTimeout(retry, 50);
-    }
-
-    retry();
+    // The production client-api bundle publishes BrowserSession synchronously,
+    // before the channel-day/playback bundle. DOMContentLoaded covers early
+    // shell execution; later deferred loads can subscribe immediately.
+    bindSession();
   }
 
   if (global.document && global.document.readyState === 'loading') {
@@ -1977,6 +1964,7 @@
             throw new Error('MediaSession hat während der Index-Erstellung ihre Playback-Identität geändert.');
           }
 
+          const previousResume = resumeSupported;
           applyPlaybackContract(mediaSession);
           owner.failures = 0;
           if (seekSupported) {
@@ -1993,6 +1981,11 @@
             setSeekCapabilityStatus('Spulen/Springen derzeit nicht verfügbar.');
           }
           updateControls();
+          if (resumeSupported !== previousResume) {
+            publishLifecycle('state-changed', {
+              state: playbackState(), sessionId: activeSessionId, transport: 'progressive-fmp4'
+            });
+          }
           return seekSupported;
         }).catch(function () {
           if (!indexStatusCurrent(owner)) return false;

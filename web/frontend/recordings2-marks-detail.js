@@ -175,8 +175,8 @@
     panel.body.replaceChildren(node('p', 'recordings2-marks-note', errorText(error)));
     panel.body.children[0].setAttribute('role', 'status');
   }
-  function notifyExternalMarksChanged(root) {
-    const editor = root && root.__vdrSuiteMarksEditor; if (editor && typeof editor.notifyExternalMarksChanged === 'function') { editor.notifyExternalMarksChanged(); return true; }
+  function notifyExternalMarksChanged(root, reason) {
+    const editor = root && root.__vdrSuiteMarksEditor; if (editor && typeof editor.notifyExternalMarksChanged === 'function') { editor.notifyExternalMarksChanged(reason); return true; }
     if (root) root.__vdrSuiteExternalMarksRefreshPending = true; return false;
   }
   function enhance(root, recording, selectedBackendId) {
@@ -201,7 +201,7 @@
         ? editor.attach(root, panel, recording, selectedBackendId, payload, {renderPayload: renderPayload})
         : null;
       if (root.__vdrSuiteExternalMarksRefreshPending && attached && typeof attached.notifyExternalMarksChanged === 'function') {
-        delete root.__vdrSuiteExternalMarksRefreshPending; attached.notifyExternalMarksChanged();
+        delete root.__vdrSuiteExternalMarksRefreshPending; attached.notifyExternalMarksChanged('resync');
       }
       ensureTimelineRuntime().then(function (timeline) {
         if (!timeline) return;

@@ -4,22 +4,20 @@
   function create(options) {
     const state = options.getState;
     let timer = null;
-    let busy = null;
-    let source = null;
+    let busy = null, retry = false;
+    let source = null, disconnected = false;
     let pending = false, measurement = null;
     let lastSequence = 0;
     let connectionSequence = 0;
 
-    function notifyRecordingMarksChanged() {
-      if (typeof options.onRecordingMarksChanged === 'function') {
-        options.onRecordingMarksChanged();
-      }
+    function notifyRecordingMarksChanged(reason) {
+      if (typeof options.onRecordingMarksChanged === 'function') options.onRecordingMarksChanged(reason);
     }
 
     function invalidatePresentation(resync) {
       pending = true;
       if (state().selectedRecording) {
-        if (resync) notifyRecordingMarksChanged();
+        if (resync) notifyRecordingMarksChanged('resync');
         if (typeof options.onRecordingPresentationChanged === 'function') options.onRecordingPresentationChanged();
       }
       schedule();
@@ -34,7 +32,11 @@
       source.onopen = function () {
         if (source !== currentSource || !state().active) return;
         connectionSequence = 0;
-        // The shared stream replays its cursor or emits resync; open alone is not a change.
+        // Healthy reconnects replay their cursor; recover unresolved reads only.
+        const value = state();
+        if (disconnected && (retry || value.error || !value.data || value.data.cacheReady === false)) schedule(0);
+        if (disconnected && value.selectedRecording) notifyRecordingMarksChanged('reconnect');
+        disconnected = false;
       };
       source.addEventListener('update', function (event) {
         if (source !== currentSource || !state().active) return;
@@ -47,10 +49,10 @@
         lastSequence = sequence;
         if (String(data.backendId || 'default') !== state().backendId ||
             !Array.isArray(data.changedDomains)) return;
-        if (data.changedDomains.includes('recordingMarks')) {
-          notifyRecordingMarksChanged();
-        }
+        if (data.changedDomains.includes('recordingMarks')) notifyRecordingMarksChanged('marks');
+        if (state().selectedRecording && data.changedDomains.includes('recordingCut')) notifyRecordingMarksChanged('cut');
         if (!data.changedDomains.includes('recordings')) return;
+        if (state().selectedRecording) notifyRecordingMarksChanged('recordings');
         const probe = global.VdrSuiteArtworkProbe;
         if (!measurement && !state().selectedRecording && probe?.beginRecordingRefresh) measurement = probe.beginRecordingRefresh();
         invalidatePresentation(false);
@@ -61,6 +63,7 @@
       });
       source.onerror = function () {
         if (source !== currentSource || !state().active) return;
+        disconnected = true;
         if (connectionSequence > 0 && connectionSequence < lastSequence) {
           lastSequence = connectionSequence; invalidatePresentation(true);
         }
@@ -146,7 +149,7 @@
       if (source) { source.close(); source = null; }
       lastSequence = 0;
       connectionSequence = 0;
-      pending = false;
+      pending = retry = disconnected = false;
       busy = measurement = null;
     }
 
@@ -190,7 +193,7 @@
       };
       const request = {}, measure = measurement;
       measurement = null; busy = request;
-      pending = false;
+      pending = retry = false;
       let applied = false;
       requestFolder(target, 0, limit, backendId)
         .then(function (data) {
@@ -209,6 +212,7 @@
         })
         .catch(function (error) {
           // Keep the usable folder; retry on the next SSE hint or explicit read.
+          if (current()) retry = true;
           if (current() && applied) {
             state().serverSignature = '';
             options.render();

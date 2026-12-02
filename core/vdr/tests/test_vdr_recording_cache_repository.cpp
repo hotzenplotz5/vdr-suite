@@ -479,8 +479,58 @@ static void test_distribution_independent_recording_paths()
     assert(original.path == second.path);
 }
 
+static void test_exact_recording_lookup_preserves_catalog_order_and_scope()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    VdrRecordingCacheRepository repository(database);
+    assert(repository.ensureSchema());
+    assert(repository.ensureSchema());
+    const auto alpha = makeRecording("shared-id", "/native/shared.rec",
+        "Alpha", "/Alpha/one.rec", "123", 600, 42, true);
+    const auto zeta = makeRecording("shared-id", "/native/shared.rec",
+        "Zeta", "/Zeta/two.rec", "124", 100, 12);
+    const auto other = makeRecording("shared-id", "/native/shared.rec",
+        "Aardvark", "/Other/one.rec", "125", 200, 21);
+    assert(repository.replaceRecordingsForBackend("home-vdr", {zeta, alpha}));
+    assert(repository.replaceRecordingsForBackend("other-vdr", {other}));
+    assert(repository.countForBackend("home-vdr") == 2);
+    const auto catalog = repository.findAllForBackend("home-vdr");
+    assert(catalog.front().path == alpha.path);
+    const auto subset = repository.findForBackendRecordingIds(
+        "home-vdr", {"shared-id", "missing"});
+    assert(subset.size() == 2 && subset[0].path == alpha.path &&
+           subset[1].path == zeta.path);
+    assert(repository.findForBackendRecordingIds("home-vdr", {}).empty());
+    assert(repository.findForBackendRecordingIds("home-vdr", {"missing"}).empty());
+    const auto otherSubset = repository.findForBackendRecordingIds(
+        "other-vdr", {"shared-id"});
+    assert(otherSubset.size() == 1 && otherSubset[0].path == other.path);
+    VdrRecording found;
+    assert(repository.findByRecordingId("home-vdr", "shared-id", found));
+    assert(found.path == catalog.front().path);
+    assert(found.durationSeconds == 600 && found.recordingDurationKnown);
+    assert(repository.findByBackendNativeId("home-vdr", "/native/shared.rec", found));
+    assert(found.path == catalog.front().path);
+    assert(repository.findByRecordingId("other-vdr", "shared-id", found));
+    assert(found.backendId == "other-vdr" && found.path == other.path);
+    assert(repository.findByBackendNativeId("other-vdr", "/native/shared.rec", found));
+    assert(found.path == other.path);
+    assert(!repository.findByRecordingId("unknown-vdr", "shared-id", found));
+    assert(found.id.empty());
+    assert(!repository.findByRecordingId("home-vdr", "missing", found));
+    assert(!repository.findByRecordingId("home-vdr", "", found));
+    assert(!repository.findByBackendNativeId("unknown-vdr", "/native/shared.rec", found));
+    assert(repository.replaceRecordingsForBackend("home-vdr", {zeta}));
+    assert(repository.findByRecordingId("home-vdr", "shared-id", found));
+    assert(found.path == zeta.path);
+    assert(repository.findByBackendNativeId("home-vdr", "/native/shared.rec", found));
+    assert(found.path == zeta.path);
+}
+
 int main()
 {
+    test_exact_recording_lookup_preserves_catalog_order_and_scope();
     test_distribution_independent_recording_paths();
     test_flat_recordings_warmed_cache_not_startup_snapshot();
     test_public_root_leaf_preserves_backend_scope_after_replace();

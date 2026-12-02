@@ -58,6 +58,9 @@ public:
     std::string serializeSnapshots(
         const std::vector<VdrSnapshot>& snapshots) const;
 
+    std::string serializeSnapshotSummaries(
+        const std::vector<VdrSnapshotSummary>& summaries) const;
+
     std::string serializeCapabilities(
         const VdrCapabilitySet& capabilities) const;
 };

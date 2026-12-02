@@ -38,22 +38,24 @@ int main()
   assert(std::strcmp(events.CounterEpoch(), otherEvents.CounterEpoch()) != 0);
   assert(!events.CounterOverflowed());
 
-  const std::array<SuiteBridgeStatusEventKind, 6> kinds = {{
+  const std::array<SuiteBridgeStatusEventKind, 7> kinds = {{
       SuiteBridgeStatusEventKind::ChannelSwitch,
       SuiteBridgeStatusEventKind::Recording,
       SuiteBridgeStatusEventKind::RecordingList,
       SuiteBridgeStatusEventKind::Replaying,
       SuiteBridgeStatusEventKind::TimerChange,
       SuiteBridgeStatusEventKind::MarksModified,
+      SuiteBridgeStatusEventKind::RecordingHandler,
   }};
 
-  const std::array<const char *, 6> names = {{
+  const std::array<const char *, 7> names = {{
       "channel-switch",
       "recording",
       "recording-list",
       "replaying",
       "timer-change",
       "marks-modified",
+      "recording-handler",
   }};
 
   for (std::size_t index = 0; index < kinds.size(); ++index) {

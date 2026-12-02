@@ -2,6 +2,9 @@
 #include "DaemonRuntime.h"
 
 #include "DaemonRuntimeRecordingCut.h"
+#include "DaemonRuntimeRecordingMarks.h"
+#include "BackendAgentRecordingCut.h"
+#include "BackendAgentRecordingMarksModify.h"
 #include "EpgTimerIntentAdmissionRepository.h"
 #include "EpgTimerIntentAtomicAdmissionService.h"
 #include "EpgNativeTimerClockAttestation.h"
@@ -816,6 +819,17 @@ bool DaemonRuntime::initialize()
             *backendAgentAccountabilityRepository_,
             backendAgentCommandPollRepository_.get());
 
+    backendAgentCommandDeliveryService_->setRecordingEditingResultPublished(
+        [](const BackendAgentCommandAssignment& assignment) {
+            if (assignment.commandType == vdrsuite::agent::kBackendAgentRecordingCutCommandType) {
+                notifyDaemonRecordingCutChanged(assignment.backendId);
+                requestDaemonRecordingCutReconciliation(assignment.backendId);
+            } else if (assignment.commandType == vdrsuite::agent::kBackendAgentRecordingMarksModifyCommandType) {
+                notifyDaemonRecordingMarksChanged(assignment.backendId);
+                requestDaemonRecordingMarksReconciliation(assignment.backendId);
+            }
+        });
+
     // A6: bind the real Core operation and effective grant authorities at
     // the Agent receipt boundary. This does not advertise or execute Media
     // Tools: the production Agent still injects no Media Import executor.
@@ -1194,11 +1208,23 @@ bool DaemonRuntime::initialize()
     searchTimerPreviewEpgCache_ = std::make_unique<SearchTimerPreviewEpgCache>();
     searchTimerPreviewEpgCacheRefreshServiceRegistry_ =
         std::make_unique<SearchTimerPreviewEpgCacheRefreshServiceRegistry>();
+    // Preserve the established schema initialization and startup outcome.
     epgEventRepository_ = std::make_unique<EpgEventRepository>(database_);
-
     if (!epgEventRepository_->ensureSchema()) {
         std::cerr << "failed to initialize EPG cache repository schema" << std::endl;
         return false;
+    }
+
+    // Isolate EPG refresh transactions on the same state file. No change
+    // to the existing repository or file lease. In-memory databases and
+    // failed connection setup retain the already initialized repository.
+    const std::string epgDatabaseFilename = database_.filename();
+    if (!epgDatabaseFilename.empty() &&
+        epgEventDatabase_.open(epgDatabaseFilename)) {
+        epgEventRepository_ =
+            std::make_unique<EpgEventRepository>(epgEventDatabase_);
+    } else {
+        epgEventDatabase_.close();
     }
 
     epgArtworkRepository_ = std::make_unique<EpgArtworkRepository>(database_);
@@ -1244,6 +1270,13 @@ bool DaemonRuntime::initialize()
             std::move(backendRuntimeContext));
     }
 
+    // Genre runtime has established the existing WAL/NORMAL policy by now.
+    // Match its connection-local synchronous setting for cache writes.
+    if (epgEventDatabase_.isOpen() &&
+        GenreBrowserApiRuntime::instance().configured()) {
+        epgEventDatabase_.execute("PRAGMA synchronous=NORMAL;");
+    }
+
     snapshotChangeFeed_ = std::make_unique<SnapshotChangeFeed>();
     snapshotChangeFeedService_ = std::make_unique<SnapshotChangeFeedService>();
     snapshotChangeFeedJsonSerializer_ = std::make_unique<SnapshotChangeFeedJsonSerializer>();
@@ -1264,6 +1297,13 @@ bool DaemonRuntime::initialize()
         backendRuntimeContexts_.empty()
             ? nullptr
             : backendRuntimeContexts_.front()->service.get());
+
+    vdrController_->setLiveReadScheduler([this](std::function<void()> read) {
+        if (!providerPollingAsync_ || backendRuntimeContexts_.empty()) return false;
+        return backendPollingCoordinator_->requestForegroundRead(
+            backendRuntimeContexts_.front()->backendId, std::move(read),
+            [this] { recordingCompletionWakeup_.notify(); });
+    });
 
     if (!backendRuntimeContexts_.empty()) {
         vdrRecordingQueryService_ = std::make_unique<VdrRecordingQueryService>(
@@ -6653,7 +6693,7 @@ bool DaemonRuntime::initialize()
             return selected && selected->enabled && selected->online &&
                 vdrSnapshotReadService_->hasSnapshotForBackend(backend);
         },
-        database_);
+        database_, [this] { recordingCompletionWakeup_.notify(); });
     if (!mediaCheckRuntime_->ensurePersistence()) {
         std::cerr << "failed to initialize Media Check report persistence"
                   << std::endl;
@@ -6736,7 +6776,8 @@ bool DaemonRuntime::initialize()
             return mediaShrinkPlanRuntime_->capability(backend, enabled);
         },
         [this](const std::string& actor, const std::string& backend,
-               const std::string& review)
+               const std::string& review,
+               MediaShrinkPlanApiRuntime::DeferredReviewBody* deferredReview)
         {
             std::uint64_t generation = 0;
             std::string reason;
@@ -6748,7 +6789,7 @@ bool DaemonRuntime::initialize()
                     vdrsuite::mediatools::kMediaShrinkPublishCommandType,
                     now, generation, reason);
             return mediaShrinkPlanRuntime_->reviewStatus(
-                actor, backend, review, enabled);
+                actor, backend, review, enabled, deferredReview);
         },
         [this](const std::string& actor, const std::string& backend,
                const std::string& operationId)

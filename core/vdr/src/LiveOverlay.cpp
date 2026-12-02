@@ -1,6 +1,7 @@
 #include "LiveOverlay.h"
 
 #include <algorithm>
+#include <iterator>
 #include <cstdlib>
 #include <ctime>
 #include <limits>
@@ -148,18 +149,10 @@ LiveOverlaySnapshot LiveOverlayService::getSnapshot(
         return snapshot;
     }
 
-    const std::vector<VdrChannel> channels =
-        snapshotReadService_.getChannelsForBackend(backendId);
+    const auto channel = snapshotReadService_.getChannelForBackend(
+        backendId, state.channelId);
 
-    const auto channel = std::find_if(
-        channels.begin(),
-        channels.end(),
-        [&state](const VdrChannel& candidate)
-        {
-            return candidate.id == state.channelId;
-        });
-
-    if (channel == channels.end())
+    if (!channel)
     {
         snapshot.message = "live channel is not present in the Suite snapshot";
         return snapshot;
@@ -181,12 +174,12 @@ LiveOverlaySnapshot LiveOverlayService::getSnapshot(
             2);
     }
 
-    const std::vector<VdrEvent> snapshotEvents =
-        snapshotReadService_.getEventsForBackend(backendId);
+    auto snapshotEvents =
+        snapshotReadService_.getEventsForChannel(backendId, state.channelId);
     events.insert(
         events.end(),
-        snapshotEvents.begin(),
-        snapshotEvents.end());
+        std::make_move_iterator(snapshotEvents.begin()),
+        std::make_move_iterator(snapshotEvents.end()));
 
     const VdrEvent* present = nullptr;
     const VdrEvent* following = nullptr;

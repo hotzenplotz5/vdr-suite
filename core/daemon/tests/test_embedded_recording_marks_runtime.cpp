@@ -28,7 +28,8 @@ struct Transport final : IBackendAgentRecordingMarksModifyTransport
     Resolver& resolver;
     bool available = true, reject = false, loseReply = false, mismatch = false;
     int calls = 0, effects = 0;
-    bool stale = false;
+    bool stale = false, lookupEnabled = false;
+    int lookups = 0;
     std::map<std::string, BackendAgentRecordingMarksModifyTransportReply> ledger;
     std::string firstCommand;
     explicit Transport(Resolver& r) : resolver(r) {}
@@ -38,6 +39,14 @@ struct Transport final : IBackendAgentRecordingMarksModifyTransport
             kBackendAgentRecordingMarksModifyProviderKind, "epoch-1", 1, 2,
             available, {kBackendAgentRecordingMarksModifyCapability}};
         return available;
+    }
+    BackendAgentRecordingMarksModifyTransportReply lookupOperation(
+        const BackendAgentRecordingMarksModifyTransportRequest& r) override
+    {
+        ++lookups;
+        const auto found = ledger.find(r.command.commandId);
+        return lookupEnabled && !stale && found != ledger.end()
+            ? found->second : BackendAgentRecordingMarksModifyTransportReply{};
     }
     BackendAgentRecordingMarksModifyTransportReply modifyMarks(
         const BackendAgentRecordingMarksModifyTransportRequest& r) override
@@ -77,6 +86,43 @@ int main()
     Transport transport(resolver);
     EmbeddedRecordingMarksRuntime runtime(db, "default", transport, resolver);
     assert(runtime.ensureSchema());
+    {
+        Database backgroundDb;
+        assert(backgroundDb.open(":memory:"));
+        Resolver native;
+        Transport wire(native);
+        wire.lookupEnabled = true;
+        wire.loseReply = true;
+        EmbeddedRecordingMarksRuntime background(backgroundDb, "default", wire, native);
+        assert(background.ensureSchema());
+        const auto lost = request("background-lost-marks");
+        assert(background.dispatch(lost).accepted);
+        assert(wire.calls == 1 && wire.effects == 1);
+        // No browser request: the existing worker owns exact native readback.
+        assert(background.reconcilePending(100).changed);
+        assert(background.readOperation(key, lost.operationId).verified);
+        assert(wire.lookups == 1 && wire.calls == 1 && wire.effects == 1);
+        assert(!background.reconcilePending(200).changed);
+        assert(wire.lookups == 1);
+
+        wire.loseReply = false;
+        wire.mismatch = true;
+        const auto pending = request("background-accepted");
+        assert(background.dispatch(pending).accepted);
+        assert(background.reconcilePending(200).pending);
+        native.revision = after;
+        assert(background.reconcilePending(201).changed);
+        assert(background.readOperation(key, pending.operationId).verified);
+        assert(wire.calls == 2 && wire.effects == 2);
+
+        wire.loseReply = true; wire.mismatch = false;
+        const auto uncertain = request("background-unknown-epoch");
+        assert(background.dispatch(uncertain).accepted);
+        wire.stale = true;
+        assert(!background.reconcilePending(202).changed);
+        assert(!background.readOperation(key, uncertain.operationId).verified);
+        assert(wire.calls == 3 && wire.effects == 3);
+    }
     auto r = request("add-one");
     auto result = runtime.dispatch(r);
     assert(result.accepted && result.verified && !result.replayed && transport.effects == 1);
@@ -105,12 +151,19 @@ int main()
     result = runtime.dispatch(r);
     assert(!result.verified && transport.calls == calls);
     resolver.revision = after;
+    assert(runtime.readOperation(key, r.operationId).verified && transport.calls == calls);
+    assert(!runtime.readOperation(std::string(32, 'f'), r.operationId).accepted);
+    assert(!runtime.readOperation(key, "missing").accepted);
     assert(runtime.dispatch(r).verified && transport.calls == calls);
     transport.mismatch = false; transport.loseReply = true;
     r = request("lost-reply");
     result = runtime.dispatch(r);
     assert(result.accepted && !result.verified);
     int effects = transport.effects;
+    calls = transport.calls;
+    assert(runtime.readOperation(key, r.operationId).accepted);
+    assert(!runtime.readOperation(key, r.operationId).verified);
+    assert(transport.calls == calls && transport.effects == effects);
     {
         // Recreate the owner over its durable journal, as after daemon restart.
         EmbeddedRecordingMarksRuntime restarted(db, "default", transport, resolver);
@@ -173,7 +226,10 @@ int main()
     assert(api.configure([&](const std::string&) { return std::vector<VdrRecording>{recording}; },
         [&](const std::string&) { return RecordingMarksBackendAccess{RecordingMarksBackendAvailability::Available, &resolver}; },
         [](const std::string&) { RecordingMarksBackendWriteAccess a; a.allowed = true; return a; },
-        [&](const RecordingMarksMutationRequest& req) { return runtime.dispatch(req); }));
+        [&](const RecordingMarksMutationRequest& req) { return runtime.dispatch(req); },
+        [&](const std::string&, const std::string& recordingKey, const std::string& operationId) {
+            return runtime.readOperation(recordingKey, operationId);
+        }));
     resolver.revision = before;
     const std::string body = "{\"backendId\":\"default\",\"recordingId\":\"7\",\"operationId\":\"api-one\","
         "\"operationRevision\":\"1\",\"expectedMarksRevision\":\"" + before + "\",\"kind\":\"add\",\"targetFrame\":250}";
@@ -181,6 +237,9 @@ int main()
     assert(api.tryHandlePost("/api/vdr/recordings/marks", body, response));
     assert(response.statusCode == 200 && response.body.find("\"verification\":\"verified\"") != std::string::npos);
     calls = transport.calls;
+    assert(api.tryHandleGet("/api/vdr/recordings/marks?backend=default&recordingId=7&operationId=api-one", response));
+    assert(response.statusCode == 200 && transport.calls == calls);
+    assert(response.body.find("\"operationId\":\"api-one\"") != std::string::npos);
     assert(api.tryHandlePost("/api/vdr/recordings/marks", body, response));
     assert(response.statusCode == 200 && transport.calls == calls);
     api.reset();

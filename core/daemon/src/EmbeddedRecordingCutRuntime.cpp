@@ -95,6 +95,100 @@ bool EmbeddedRecordingCutRuntime::ensureSchema()
     return repository_.ensureSchema();
 }
 
+EmbeddedRecordingCutReconciliationResult EmbeddedRecordingCutRuntime::reconcileAccepted(
+    std::int64_t now)
+{
+    std::unique_lock<std::mutex> lock(mutex_);
+    EmbeddedRecordingCutReconciliationResult result;
+    const auto schedule = [&result](std::int64_t deadline) {
+        if (result.nextCheckAt == 0 || deadline < result.nextCheckAt)
+            result.nextCheckAt = deadline;
+    };
+    std::vector<EmbeddedRecordingCutRecord> records;
+    if (!repository_.listForBackend(backendId_, records, true))
+    {
+        schedule(now + 5);
+        return result;
+    }
+
+    bool snapshotMayHaveChanged = false;
+    for (auto& record : records)
+    {
+        if (snapshotMayHaveChanged)
+        {
+            const auto operationId = record.operationId;
+            if (!repository_.find(backendId_, operationId, record))
+            {
+                schedule(now + 5);
+                continue;
+            }
+            if (!record.found || (record.state != "accepted" && record.state != "starting" &&
+                record.state != "unknown" && record.state != "uncertain")) continue;
+        }
+        BackendAgentRecordingCutPayload payload;
+        std::string reason;
+        if (!backendAgentRecordingCutParsePayload(record.payload, payload, reason) ||
+            payload.backendId != backendId_ ||
+            !VdrRecordingNativeIdentity::isValidKey(payload.recordingKey))
+            continue;
+
+        if (record.state != "accepted")
+        {
+            // Recover only an exact terminal native ledger entry. Release the
+            // runtime mutex before using its existing read-only operation owner.
+            const auto previousState = record.state;
+            const auto operationId = record.operationId;
+            lock.unlock();
+            const auto readback = readOperation(payload.recordingKey, operationId);
+            lock.lock();
+            snapshotMayHaveChanged = true;
+            if (readback.reasonCode == "recording_cut_lookup_retry" ||
+                readback.reasonCode == "recording_cut_journal_unavailable")
+                schedule(now + 5);
+            if (!repository_.find(backendId_, operationId, record))
+            {
+                schedule(now + 5);
+                continue;
+            }
+            if (!record.found) continue;
+            if (record.state != previousState) result.changed = true;
+            if (record.state != "accepted") continue;
+        }
+        if (!VdrRecordingNativeIdentity::isValidKey(record.editedRecordingKey))
+            continue;
+
+        const auto native = resolver_.resolve(payload.recordingKey);
+        if (daemonRecordingCutResultMatches(
+                payload.recordingKey, record.editedRecordingKey, native))
+            record.state = "verified";
+        else if (daemonRecordingCutAcceptedStartExpired(
+                     payload.recordingKey, record.editedRecordingKey,
+                     payload.controlPlaneClaimedAt, now, native))
+            record.state = "failed";
+        else
+        {
+            result.pending = true;
+            // The one-shot start grace also covers a canceled/failed queue
+            // entry whose last native event arrived before the grace elapsed.
+            const auto deadline = payload.controlPlaneClaimedAt +
+                DaemonRecordingCutStartGraceSeconds;
+            if (deadline > now)
+                schedule(deadline);
+            // Recover a failed transport read, not a healthy running cut.
+            if (native.availability == VdrRecordingNativeCutStateAvailability::TransportError ||
+                native.availability == VdrRecordingNativeCutStateAvailability::InvalidPayload)
+                schedule(now + 5);
+            continue;
+        }
+
+        if (repository_.update(record))
+            result.changed = true;
+        else
+            schedule(now + 5);
+    }
+    return result;
+}
+
 std::string EmbeddedRecordingCutRuntime::operationState(
     const std::string& recordingKey)
 {
@@ -143,9 +237,12 @@ std::string EmbeddedRecordingCutRuntime::operationState(
                     record.editedRecordingKey,
                     native))
             {
-                record.state = "verified";
-                if (!repository_.update(record))
-                    return "journal_unavailable";
+                if (record.state != "verified")
+                {
+                    record.state = "verified";
+                    if (!repository_.update(record))
+                        return "journal_unavailable";
+                }
                 terminalState = "verified";
                 continue;
             }
@@ -224,6 +321,36 @@ std::string EmbeddedRecordingCutRuntime::deleteBlockReason(
     return std::string();
 }
 
+RecordingCutDispatchResult EmbeddedRecordingCutRuntime::readOperation(
+    const std::string& recordingKey, const std::string& operationId)
+{
+    RecordingCutStartRequest request;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        EmbeddedRecordingCutRecord record;
+        if (!repository_.find(backendId_, operationId, record))
+            return failure("recording_cut_journal_unavailable");
+        BackendAgentRecordingCutPayload payload;
+        std::string reason;
+        if (!record.found)
+            return failure("recording_cut_assignment_not_found");
+        if (!backendAgentRecordingCutParsePayload(record.payload, payload, reason))
+            return failure("recording_cut_journal_invalid");
+        if (payload.backendId != backendId_ || payload.recordingKey != recordingKey)
+            return failure("recording_cut_assignment_not_found");
+        request.backendId = backendId_;
+        request.recordingKey = recordingKey;
+        request.operationId = operationId;
+        request.operationRevision = payload.operationRevision;
+        request.expectedMarksRevision = payload.expectedMarksRevision;
+        request.replayOnly = true;
+        request.readbackOnly = true;
+    }
+    // Existing operation identity is immutable. Dispatch's readback-only
+    // branch can reconcile native evidence but cannot execute a command.
+    return dispatch(request);
+}
+
 RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
     const RecordingCutStartRequest& request)
 {
@@ -285,7 +412,7 @@ RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
     }
     else
     {
-        if (request.replayOnly)
+        if (request.replayOnly || request.readbackOnly)
             return failure(
                 "recording_cut_assignment_not_found");
 
@@ -432,8 +559,35 @@ RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
         return repository_.update(record);
     };
 
-    if (state == "starting" ||
-        state == "unknown")
+    bool lookupRetry = false;
+    if (request.readbackOnly && (state == "starting" || state == "unknown" || state == "uncertain"))
+    {
+        BackendAgentRecordingCutTransportRequest wire;
+        wire.command = command;
+        wire.localStartingPersistedAt = payload.controlPlaneClaimedAt;
+        const auto reply = transport_.lookupOperation(wire);
+        std::string recoveredKey;
+        if (reply.disposition == BackendAgentRecordingCutTransportDisposition::acceptedUnverified &&
+            editedKeyFromEvidence(reply.evidenceReference, command.commandId, recoveredKey) &&
+            recoveredKey != request.recordingKey)
+        {
+            evidence = reply.evidenceReference;
+            editedRecordingKey = recoveredKey;
+            state = "accepted";
+            if (!persist()) return failure("recording_cut_journal_unavailable");
+        }
+        else if (reply.disposition == BackendAgentRecordingCutTransportDisposition::rejectedWithoutEffect)
+        {
+            // Only LOOKUP's exact terminal callback rejection can prove this.
+            evidence = reply.evidenceReference;
+            state = "rejected";
+            if (!persist()) return failure("recording_cut_journal_unavailable");
+        }
+        else lookupRetry = reply.evidenceReference == "suitebridge:ncut:lookup-pending" ||
+            reply.evidenceReference == "suitebridge:ncut:transport-outcome-unknown";
+    }
+    if (!request.readbackOnly && (state == "starting" ||
+        state == "unknown"))
     {
         BackendAgentRecordingCutTransportRequest wire;
         wire.command = command;
@@ -513,11 +667,13 @@ RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
                 editedRecordingKey,
                 native))
         {
-            state = "verified";
-
-            if (!persist())
-                return failure(
-                    "recording_cut_journal_unavailable");
+            if (state != "verified")
+            {
+                state = "verified";
+                if (!persist())
+                    return failure(
+                        "recording_cut_journal_unavailable");
+            }
         }
         else if (state == "verified" &&
                  daemonRecordingCutVerifiedResultWasRemoved(
@@ -551,6 +707,7 @@ RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
     }
 
     if (state != "accepted" &&
+        !(request.readbackOnly && state == "starting") &&
         state != "unknown" &&
         state != "uncertain" &&
         state != "verified")
@@ -576,7 +733,7 @@ RecordingCutDispatchResult EmbeddedRecordingCutRuntime::dispatch(
     result.reasonCode =
         result.verified
             ? "recording_cut_verified_replayed"
-            : "recording_cut_pending";
+            : (lookupRetry ? "recording_cut_lookup_retry" : "recording_cut_pending");
 
     return result;
 }

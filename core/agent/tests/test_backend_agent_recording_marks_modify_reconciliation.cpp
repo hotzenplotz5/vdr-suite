@@ -1,3 +1,4 @@
+#include "AccountabilityEventRepository.h"
 #include "BackendAgentCommandDelivery.h"
 #include "BackendAgentLifecycle.h"
 #include "BackendAgentRecordingMarksModifyAssignment.h"
@@ -118,7 +119,8 @@ void acceptAgentResult(
     const BackendAgentCommandAssignment& assignment,
     const std::string& dispatchState,
     std::int64_t completedAt,
-    const std::string& postRevision = {})
+    const std::string& postRevision = {},
+    BackendAgentCommandDeliveryService* delivery = nullptr)
 {
     BackendAgentCommandResult result;
     result.commandId = assignment.commandId;
@@ -147,8 +149,17 @@ void acceptAgentResult(
             assignment.commandId;
     }
     result.completedAt = completedAt;
-    const auto accepted = commands.acceptResult(result);
-    assert(accepted.accepted);
+    if (!delivery) {
+        assert(commands.acceptResult(result).accepted);
+        return;
+    }
+    auto context = systemContext();
+    assert(!delivery->result(context, result, completedAt).accepted);
+    context.actor = ActorIdentity{"actor_marks", ActorType::Agent, "test", true};
+    const auto accepted = delivery->result(context, result, completedAt);
+    assert(accepted.accepted && !accepted.replayed);
+    const auto replay = delivery->result(context, result, completedAt);
+    assert(replay.accepted && replay.replayed);
 }
 
 void acceptRejectedAgentResult(
@@ -204,6 +215,16 @@ int main()
     assert(database.open(":memory:"));
     BackendAgentRepository agents(database);
     BackendAgentCommandRepository commands(database);
+    AccountabilityEventRepository accountability(database);
+    assert(accountability.ensureSchema());
+    BackendAgentCommandDeliveryService delivery(commands, agents, accountability);
+    int editingHints = 0;
+    delivery.setRecordingEditingResultPublished([&](const BackendAgentCommandAssignment& assignment) {
+        assert(assignment.backendId == "default");
+        assert(assignment.commandType == kBackendAgentRecordingMarksModifyCommandType);
+        assert(commands.resultForCommand(assignment.commandId).has_value());
+        ++editingHints;
+    });
     assert(agents.ensureSchema());
     assert(commands.ensureSchema());
     assert(commands.ensureRecordingMarksModifyReconciliationSchema());
@@ -256,10 +277,16 @@ int main()
         acceptReceipt(commands, accepted, clock + 2);
         acceptAgentResult(
             commands, accepted, "accepted_by_executor", clock + 3,
-            test.postRevision);
+            test.postRevision, &delivery);
+        assert(editingHints == static_cast<int>(&test - cases.data()) + 1);
 
         auto candidates = commands.recordingMarksModifyReconciliationCandidates();
         assert(candidates.size() == 1);
+        bool querySucceeded = false;
+        assert(commands.recordingMarksModifyReconciliationCandidates("other", &querySucceeded).empty());
+        assert(querySucceeded);
+        assert(commands.recordingMarksModifyReconciliationCandidates("default", &querySucceeded).size() == 1);
+        assert(querySucceeded);
         assert(candidates.front().assignment.commandId == accepted.commandId);
         assert(candidates.front().assignment.requestFingerprint ==
             accepted.requestFingerprint);

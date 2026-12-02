@@ -135,11 +135,11 @@ void DaemonRuntime::runMediaShrinkRecoveryWorker()
     // operate on the ORIGINAL durable Agent assignment and exact candidate.
     // No new command or FFmpeg execution can be dispatched from this worker.
     const auto waitForStop = [this](int seconds) {
-        for (int i = 0; i < seconds; ++i) {
-            if (mediaShrinkRecoveryStopRequested_.load()) return true;
-            std::this_thread::sleep_for(std::chrono::seconds(1));
-        }
-        return mediaShrinkRecoveryStopRequested_.load();
+        std::unique_lock<std::mutex> lock(mediaShrinkRecoveryWaitMutex_);
+        return mediaShrinkRecoveryChanged_.wait_for(
+            lock, std::chrono::seconds(seconds), [this] {
+                return mediaShrinkRecoveryStopRequested_.load();
+            });
     };
     if (waitForStop(2)) return;
     // Report a reason once per distinct operation/reason. A long-lived
@@ -325,5 +325,39 @@ void DaemonRuntime::pollScheduledMediaImport()
         // reconciliation of this operation before selecting another source.
         (void)admitMediaImport(request);
         return;
+    }
+}
+
+void DaemonRuntime::publishMediaImportChanges()
+{
+    // The Agent already publishes its bounded source inventory.
+    // Emit one backend-scoped SSE invalidation only when the actual
+    // catalog contents changed, never on every Agent heartbeat.
+    // Clients read their normal authenticated source list afterward.
+    if (mediaImportCatalog_ && snapshotChangeFeed_ &&
+        snapshotChangeFeedService_ && liveTransportService_ &&
+        snapshotCacheService_) {
+        for (const auto& backendId :
+             mediaImportCatalog_->takeChangedSourceBackends()) {
+            snapshotChangeFeedService_->appendChanges(
+                *snapshotChangeFeed_,
+                snapshotCacheService_->generation(),
+                {VdrChangeEvent(VdrChangeType::MediaImportSourcesChanged)},
+                backendId);
+            liveTransportService_->publishChangeFeedEntry(
+                snapshotChangeFeed_->entries().back());
+        }
+        // Preview completion is independent of source inventory.
+        // Keep the existing authenticated readback as the authority.
+        for (const auto& backendId :
+             mediaImportCatalog_->takeChangedPreviewBackends()) {
+            snapshotChangeFeedService_->appendChanges(
+                *snapshotChangeFeed_,
+                snapshotCacheService_->generation(),
+                {VdrChangeEvent(VdrChangeType::MediaImportPreviewChanged)},
+                backendId);
+            liveTransportService_->publishChangeFeedEntry(
+                snapshotChangeFeed_->entries().back());
+        }
     }
 }

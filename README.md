@@ -21,6 +21,8 @@
 
 **Ubuntu installation (experimental):** a maintainer-operated [VDR-Suite test PPA](https://launchpad.net/~hotzenplotz5/+archive/ubuntu/vdr-suite) and an active [Ubuntu/Debian packaging workstream](https://github.com/hotzenplotz5/vdr-suite/tree/work/packaging-debian-ubuntu-install) exist. These are **not a generally supported production installer or a verified in-place migration for existing yaVDR/manual installations**. Check the actual PPA package versions and platform/ABI compatibility before installing. Start with **[Erste Schritte nach der Installation](docs/erste-schritte-nach-installation.md)**; see also [packaging status](packaging/README.md) and the [deployment contract](docs/development/install-runtime-deployment-reliability.md).
 
+Music add-on development (not yet available): [roadmap](addons/music/ROADMAP.md).
+
 ## What you get
 
 - **Live TV and programme guide:** Channels, EPG, metadata and playback on supported client/source combinations.

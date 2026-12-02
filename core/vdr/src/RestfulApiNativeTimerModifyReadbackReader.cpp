@@ -47,6 +47,18 @@ RestfulApiNativeTimerModifyReadbackReader(IHttpClient& httpClient)
 NativeTimerModifyReadResult RestfulApiNativeTimerModifyReadbackReader::read(
     const NativeTimerModifyReadRequest& request) const
 {
+    return readImpl(request, nullptr);
+}
+
+NativeTimerModifyReadResult RestfulApiNativeTimerModifyReadbackReader::readPassive(
+    const NativeTimerModifyReadRequest& request, PassiveInventory& inventory) const
+{
+    return readImpl(request, request.allowIdentityChange ? nullptr : &inventory);
+}
+
+NativeTimerModifyReadResult RestfulApiNativeTimerModifyReadbackReader::readImpl(
+    const NativeTimerModifyReadRequest& request, PassiveInventory* passive) const
+{
     NativeTimerModifyReadResult result;
     if (request.backendId.empty() || request.backendId.size() > 160 ||
         request.backendNativeTimerId.empty() ||
@@ -59,6 +71,42 @@ NativeTimerModifyReadResult RestfulApiNativeTimerModifyReadbackReader::read(
     {
         result.status = NativeTimerModifyReadStatus::invalidRequest;
         return result;
+    }
+
+    // Reuse only the two already validated inventories from this passive
+    // pass, and preserve the original observation time. Never manufacture
+    // fresher evidence or reuse it across backend/generation boundaries.
+    if (passive)
+    {
+        if (passive->backendId == request.backendId &&
+            passive->generation == request.backendGeneration &&
+            passive->observedAt >= request.notBefore &&
+            passive->observedAt <= request.observedAt &&
+            request.observedAt - passive->observedAt <= 30)
+        {
+            const auto timer = std::find_if(
+                passive->timers.begin(), passive->timers.end(),
+                [&request](const VdrTimer& value) {
+                    return value.id == request.backendNativeTimerId;
+                });
+            if (timer == passive->timers.end())
+            {
+                result.status = NativeTimerModifyReadStatus::notFound;
+                return result;
+            }
+            const auto mapped = VdrNativeTimerObservationMapper::map(
+                request.backendId, request.backendGeneration,
+                passive->observedAt, *timer);
+            if (!mapped.ok())
+            {
+                result.status = NativeTimerModifyReadStatus::inconsistent;
+                return result;
+            }
+            result.observation = mapped.observation;
+            result.status = NativeTimerModifyReadStatus::observed;
+            return result;
+        }
+        *passive = PassiveInventory{};
     }
 
     RestfulApiNativeTimerInventoryReader strict(httpClient_);
@@ -125,6 +173,15 @@ NativeTimerModifyReadResult RestfulApiNativeTimerModifyReadbackReader::read(
     {
         result.status = NativeTimerModifyReadStatus::inconsistent;
         return result;
+    }
+
+    if (passive)
+    {
+        // Only a complete, mutually consistent pair is reusable.
+        passive->backendId = request.backendId;
+        passive->generation = request.backendGeneration;
+        passive->observedAt = request.observedAt;
+        passive->timers = timers;
     }
 
     const auto it = std::find_if(

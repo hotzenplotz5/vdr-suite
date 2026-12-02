@@ -83,8 +83,12 @@ assert(source.includes('const SERIES_METADATA_CONCURRENCY = 4'));
 assert(source.includes('const SERIES_METADATA_TOTAL_CONCURRENCY = SERIES_METADATA_CONCURRENCY'));
 assert(source.includes('cache.active < SERIES_METADATA_TOTAL_CONCURRENCY'));
 assert(source.includes('cache.inflight.has(nativeId)'));
-assert(source.includes('requestSeriesRecordingMetadata(client, backendId, nativeId, generation,'));
-assert(source.includes('recording: recordingsByNativeId.get(nativeId)'));
+assert(source.includes('function requestSeriesRecordingMetadata(client, backendId, nativeId, generation, options)'));
+// Committed metadata changes use the scoped SSE readback, not the retired retry loop.
+assert(source.includes('function scheduleSeriesChangeRefresh()'));
+assert(source.includes('readFreshRecordingMetadata(client, backendId, task.nativeId, task.recording)'));
+assert(source.includes('readChangedMetadata: readChangedMetadata'));
+assert(!source.includes('scheduleSeriesMetadataRetry('));
 assert(source.includes('richProviderId !== 0'));
 assert(source.includes('rich.get(nativeId) || null'));
 assert(!source.includes('fetch("https://'));

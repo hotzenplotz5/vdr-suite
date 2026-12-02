@@ -32,7 +32,8 @@ SuiteBridgeStatusSnapshot::SuiteBridgeStatusSnapshot(
     unsigned long long timerChangeCount,
     unsigned long long marksModifiedCount,
     const char *counterEpoch,
-    bool counterOverflow) noexcept
+    bool counterOverflow,
+    unsigned long long recordingHandlerCount) noexcept
     : monitorActive_(monitorActive),
       channelSwitchCount_(channelSwitchCount),
       recordingCount_(recordingCount),
@@ -40,6 +41,7 @@ SuiteBridgeStatusSnapshot::SuiteBridgeStatusSnapshot(
       replayingCount_(replayingCount),
       timerChangeCount_(timerChangeCount),
       marksModifiedCount_(marksModifiedCount),
+      recordingHandlerCount_(recordingHandlerCount),
       totalCount_(0),
       counterEpoch_{{0}},
       counterOverflow_(counterOverflow)
@@ -107,6 +109,11 @@ unsigned long long SuiteBridgeStatusSnapshot::TimerChangeCount() const noexcept
 unsigned long long SuiteBridgeStatusSnapshot::MarksModifiedCount() const noexcept
 {
   return marksModifiedCount_;
+}
+
+unsigned long long SuiteBridgeStatusSnapshot::RecordingHandlerCount() const noexcept
+{
+  return recordingHandlerCount_;
 }
 
 unsigned long long SuiteBridgeStatusSnapshot::TotalCount() const noexcept

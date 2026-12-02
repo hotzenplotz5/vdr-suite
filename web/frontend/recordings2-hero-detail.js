@@ -406,6 +406,81 @@
     return summary;
   }
 
+  // One logical subscriber of the shared Browser SSE owner. The hint only
+  // invalidates; the exact actor-authorized report GET remains authoritative.
+  function watchMediaCheck(client, backendId, checkId, current, onResult, onError) {
+    let source = null, closed = false, inFlight = false, pending = false;
+    let observer = null;
+    function close() {
+      if (closed) return;
+      closed = true; pending = false;
+      if (source && typeof source.close === 'function') source.close();
+      source = null;
+      if (observer) observer.disconnect();
+      observer = null;
+      if (typeof global.removeEventListener === 'function')
+        global.removeEventListener('pagehide', close);
+    }
+    function alive() {
+      if (closed) return false;
+      if (!current()) { close(); return false; }
+      return true;
+    }
+    function kick() {
+      if (!alive()) return;
+      if (inFlight) { pending = true; return; }
+      inFlight = true;
+      return Promise.resolve().then(function () {
+        if (!alive()) return null;
+        return client.getMediaCheckStatus({
+          backendId: backendId, checkId: checkId,
+          credentials: 'same-origin', cache: 'no-store'
+        });
+      }).then(function (result) {
+        if (!alive()) return;
+        if (!result || result.checkId !== checkId || result.backendId !== backendId)
+          throw new Error('Unbekannter Prüfstatus.');
+        if (result.state === 'running') { onResult(result); return; }
+        if (result.state !== 'completed' || !result.report)
+          throw new Error('Prüfbericht unvollständig.');
+        close();
+        onResult(result);
+      }).catch(function (error) {
+        if (alive()) onError(error);
+      }).finally(function () {
+        inFlight = false;
+        if (pending && alive()) { pending = false; kick(); }
+      });
+    }
+    const updates = shared.clientApi();
+    if (updates && typeof updates.createClientLiveUpdateSource === 'function') {
+      source = updates.createClientLiveUpdateSource();
+      if (source && typeof source.addEventListener === 'function') {
+        source.onopen = kick;
+        source.addEventListener('resync', kick);
+        source.addEventListener('update', function (event) {
+          if (!alive()) return;
+          let update;
+          try { update = JSON.parse(event.data); } catch (_) { return; }
+          if (update && update.backendId === backendId &&
+              Array.isArray(update.changedDomains) &&
+              update.changedDomains.includes('mediaCheck')) kick();
+        });
+      }
+    }
+    if (typeof global.MutationObserver === 'function' && global.document &&
+        global.document.documentElement) {
+      observer = new global.MutationObserver(alive);
+      observer.observe(global.document.documentElement, {subtree: true, childList: true});
+    }
+    if (typeof global.addEventListener === 'function')
+      global.addEventListener('pagehide', close);
+    // Subscribe before the first read, including the completion-before-POST
+    // race. Reconnect and resync recover missed hints, with no request timer.
+    kick();
+    return {refresh: kick, close: close};
+  }
+
   function renderMediaCheck(root, copy, recording, backendId, actions) {
     const client = mediaCheckClient();
     if (!client || !/^[-A-Za-z0-9._]{1,128}$/.test(text(backendId))) return;
@@ -435,6 +510,11 @@
       decode.value = 'decode';
       decode.textContent = 'Vollständige FFmpeg-Prüfung';
       selector.appendChild(decode);
+      let reportWatcher = null;
+      const refreshReport = makeButton('Prüfstatus aktualisieren', function () {
+        if (reportWatcher) reportWatcher.refresh();
+      });
+      refreshReport.hidden = true;
       const launch = makeButton('Prüfung starten', function () {
         launch.disabled = true;
         selector.disabled = true;
@@ -460,37 +540,31 @@
               created.state !== 'running')
             throw new Error('Unbekannte Media-Check-Antwort.');
           const checkId = created.checkId;
-          let reads = 0;
-          function poll() {
-            if (root.isConnected === false || !panel.parentNode || reads++ >= 500) {
-              status.textContent = 'Statusabfrage beendet. Serverprüfung kann weiterlaufen.';
-              return;
-            }
-            return client.getMediaCheckStatus({
-              backendId: backendId, checkId: checkId,
-              credentials: 'same-origin', cache: 'no-store'
-            }).then(function (result) {
-              if (!result || result.checkId !== checkId ||
-                  result.backendId !== backendId)
-                throw new Error('Unbekannter Prüfstatus.');
+          const current = function () {
+            return root.isConnected !== false && Boolean(panel.parentNode) &&
+              (typeof root.contains !== 'function' || root.contains(panel));
+          };
+          if (!current()) return;
+          status.textContent = 'Aufnahmeprüfung läuft …';
+          refreshReport.hidden = false;
+          reportWatcher = watchMediaCheck(client, backendId, checkId, current,
+            function (result) {
               if (result.state === 'running') {
                 status.textContent = 'Aufnahmeprüfung läuft …';
-                global.setTimeout(poll, 2000);
                 return;
               }
-              if (result.state !== 'completed' || !result.report)
-                throw new Error('Prüfbericht unvollständig.');
               status.textContent = mediaCheckSummary(result.report);
               output.textContent = JSON.stringify(result.report, null, 2);
+              refreshReport.hidden = true;
+              reportWatcher = null;
               launch.disabled = false;
               selector.disabled = false;
-            }).catch(function (error) {
+            },
+            function (error) {
               status.textContent = 'Statusabfrage fehlgeschlagen: ' +
-                text(error && error.message ? error.message : error);
+                text(error && error.message ? error.message : error) +
+                ' · Prüfung kann weiterlaufen. Status erneut abrufen.';
             });
-          }
-          status.textContent = 'Aufnahmeprüfung läuft …';
-          return poll();
         }).catch(function (error) {
           status.textContent = 'Prüfung nicht gestartet: ' +
             text(error && error.message ? error.message : error);
@@ -508,6 +582,7 @@
       panel.appendChild(heading);
       panel.appendChild(selector);
       panel.appendChild(launch);
+      panel.appendChild(refreshReport);
       panel.appendChild(status);
       panel.appendChild(details);
       actions.appendChild(action);
@@ -1567,6 +1642,7 @@
       trailerIdentity,
       validYoutubeVideoId,
       mediaCheckSummary,
+      renderMediaCheck,
       placeTrailerAfterRelated
     })
   });

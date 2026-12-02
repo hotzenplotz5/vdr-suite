@@ -83,8 +83,17 @@ public:
     std::vector<ContinueWatchingState> findForActorBackend(
         const std::string& actorId,
         const std::string& backendId) const;
+    // Keep tombstones and the existing activity ordering for revision reads.
+    std::vector<ContinueWatchingState> findForActorBackendNative(
+        const std::string& actorId,
+        const std::string& backendId,
+        const std::string& backendNativeId) const;
 
 private:
+    std::vector<ContinueWatchingState> findScoped(
+        const std::string& actorId,
+        const std::string& backendId,
+        const std::string* backendNativeId) const;
     Database& database_;
 };
 

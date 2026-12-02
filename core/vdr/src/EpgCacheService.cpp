@@ -5,8 +5,8 @@
 
 #include <chrono>
 #include <map>
-#include <set>
 #include <sstream>
+#include <utility>
 
 namespace
 {
@@ -42,7 +42,9 @@ std::vector<std::string> authoritativeChannelsFor(
     const VdrEventQuery& query,
     const std::vector<VdrEvent>& events)
 {
-    std::map<std::string, int> counts;
+    // The ordered count map also represents explicitly requested channels
+    // with no returned events. No second tree of channel IDs is needed.
+    std::map<std::string, std::size_t> counts;
     for (const VdrEvent& event : events)
     {
         if (!event.channelId.empty())
@@ -51,24 +53,19 @@ std::vector<std::string> authoritativeChannelsFor(
         }
     }
 
-    std::set<std::string> candidates;
-    for (const auto& entry : counts)
-    {
-        candidates.insert(entry.first);
-    }
     for (const std::string& channelId : splitChannelIds(query.channelId))
     {
-        candidates.insert(channelId);
+        counts.try_emplace(channelId, 0);
     }
 
     std::vector<std::string> authoritative;
-    for (const std::string& channelId : candidates)
+    authoritative.reserve(counts.size());
+    for (const auto& entry : counts)
     {
-        const int count = counts[channelId];
         if (query.channelEventLimit <= 0 ||
-            count < query.channelEventLimit)
+            entry.second < static_cast<std::size_t>(query.channelEventLimit))
         {
-            authoritative.push_back(channelId);
+            authoritative.push_back(entry.first);
         }
     }
     return authoritative;
@@ -116,7 +113,7 @@ EpgCacheRefreshResult EpgCacheService::refreshBackendWindow(
         return result;
     }
 
-    const std::vector<VdrEvent> events = vdrService_.getEvents(query);
+    std::vector<VdrEvent> events = vdrService_.getEvents(query);
 
     result.fetched = true;
     result.eventCount = events.size();
@@ -157,17 +154,21 @@ EpgCacheRefreshResult EpgCacheService::refreshBackendWindow(
     // The EPG warmup already fetched this bounded native event window.
     // Reuse its successful authoritative payload for SearchTimer matching.
     // Selective reads must never replace the full preview catalogue.
+    std::shared_ptr<const std::vector<VdrEvent>> publishedEvents;
     if (publishSearchTimerPreview && searchTimerPreviewEpgCache_ &&
         result.stored && query.channelId.empty() &&
         isAuthoritativeRefreshQuery(query))
     {
-        searchTimerPreviewEpgCache_->updateReady(normalizedBackendId, events);
+        publishedEvents = searchTimerPreviewEpgCache_->updateReadyOwned(
+            normalizedBackendId, std::move(events));
     }
 
     if (result.stored && artworkEnrichmentService_ != nullptr)
     {
+        // Use the exact generation just published, not a second cache read.
         const EpgArtworkEnrichmentResult artworkResult =
-            artworkEnrichmentService_->enrich(normalizedBackendId, events);
+            artworkEnrichmentService_->enrich(normalizedBackendId,
+                publishedEvents ? *publishedEvents : events);
         result.artworkQueueAvailable = artworkResult.queueAvailable;
         result.artworkQueued = artworkResult.queued;
         result.artworkDeduplicated = artworkResult.deduplicated;

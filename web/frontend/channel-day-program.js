@@ -410,29 +410,15 @@
     return true;
   }
 
-  function waitFor(find, timeoutMs) {
-    return new Promise((resolve, reject) => {
-      const started = Date.now();
-      const poll = () => {
-        let value = null;
-        try { value = find(); } catch (error) { reject(error); return; }
-        if (value) { resolve(value); return; }
-        if (Date.now() - started >= timeoutMs) { reject(new Error('SearchTimer-Editor konnte nicht rechtzeitig geöffnet werden.')); return; }
-        global.setTimeout(poll, 100);
-      };
-      poll();
-    });
-  }
-
-  const optionExists = (select, value) => Boolean(select && Array.from(select.options || []).some(option => option.value === value));
-
   function prepareSearchTimer(event, channel, detail) {
     const feedback = detail.querySelector('.channels2-feedback');
     const title = eventTitle(event);
     const selectedChannelId = eventChannelId(event) || channelId(channel);
     const selectedGroup = channelGroup(channel);
     const navigation = document.querySelector('[data-module="searchtimers"]');
-    if (!navigation || typeof navigation.click !== 'function') {
+    const owner = global.VdrSuiteSearchTimerBrowser;
+    if (!navigation || typeof navigation.click !== 'function' ||
+        !owner || typeof owner.waitForCreateForm !== 'function') {
       feedback.className = 'channels2-feedback error';
       feedback.textContent = 'SearchTimer-Bereich ist nicht verfügbar.';
       return;
@@ -440,7 +426,7 @@
     feedback.className = 'channels2-feedback';
     feedback.textContent = 'SearchTimer-Editor wird geöffnet …';
     navigation.click();
-    waitFor(() => document.querySelector('form[data-searchtimer-editor-form="create"]'), 10000).then(form => {
+    owner.waitForCreateForm(10000).then(form => {
       const panel = form.closest('.searchtimer-create-panel');
       if (panel) panel.open = true;
       setFormValue(form, 'name', title);
@@ -450,22 +436,9 @@
       setFormValue(form, 'compareSubtitle', false, 'change');
       setFormValue(form, 'compareSummary', false, 'change');
       setFormValue(form, 'avoidRepeats', true, 'change');
-      setFormValue(form, 'channelFilterMode', 1, 'change');
-      setFormValue(form, 'manualUseChannel', 1);
-      setFormValue(form, 'manualChannelMin', selectedChannelId);
-      setFormValue(form, 'manualChannelMax', selectedChannelId);
-      return waitFor(() => {
-        const group = form.elements.channelSelectorGroup;
-        return group && !group.disabled && group.options.length > 0 ? group : null;
-      }, 5000).then(group => {
-        if (!selectedGroup || !optionExists(group, selectedGroup)) return null;
-        setFormValue(form, 'channelSelectorGroup', selectedGroup, 'change');
-        return waitFor(() => {
-          const select = form.elements.channelId;
-          return select && !select.disabled && optionExists(select, selectedChannelId) ? select : null;
-        }, 5000).then(() => setFormValue(form, 'channelId', selectedChannelId, 'change'));
-      });
-    }).catch(() => null).then(() => waitFor(() => document.querySelector('form[data-searchtimer-editor-form="create"]'), 1000)).then(form => {
+      return owner.prepareEpgChannelFilter(form, selectedChannelId, selectedGroup, 5000)
+        .then(() => form);
+    }).then(form => {
       form.scrollIntoView({behavior: 'smooth', block: 'start'});
       const first = form.elements.query || form.elements.name;
       if (first && typeof first.focus === 'function') first.focus();

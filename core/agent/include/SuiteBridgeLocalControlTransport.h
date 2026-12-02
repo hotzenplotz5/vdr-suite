@@ -10,6 +10,7 @@
 #include "ISuiteBridgeRecordingMetadataTransport.h"
 #include "ISuiteBridgeLocalTransport.h"
 #include "SuiteBridgeControlPlaneProtocol.h"
+#include "SuiteBridgeMusicCatalogProtocol.h"
 #include "SuiteBridgeControlSocketPath.h"
 #include "SuiteBridgeLiveSourceTransport.h"
 
@@ -54,6 +55,8 @@ public:
     void stopHbbtvPresentationEvents();
     bool startStatusEvents(std::function<void()> handler);
     void stopStatusEvents();
+    bool startMusicEvents(std::function<void()> handler);
+    void stopMusicEvents();
 
     SuiteBridgeCommandReply execute(
         SuiteBridgeLocalCommand command) override;
@@ -62,6 +65,11 @@ public:
     SuiteBridgeCommandReply executeLegacyOsdInput(
         const LegacyOsdInputCommand& request,
         const std::string& requestFingerprint) override;
+
+    // Private read-only native provider snapshot, not an activation grant.
+    SuiteBridgeCommandReply readMusicSnapshot();
+    // Private result projection; native status is distinct from transport success.
+    SuiteBridgeCommandReply queryMusicCatalog(const music::Query &query, music::Page &page);
 
     // One-shot, private SO_PEERCRED control-plane only; never a SVDRP writer.
     SuiteBridgeCommandReply discoverSearchTimerCas();

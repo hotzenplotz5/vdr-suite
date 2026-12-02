@@ -3,6 +3,9 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <sys/socket.h>
@@ -11,8 +14,13 @@
 
 using namespace std::chrono_literals;
 
-int main()
+int main(int argc, char**)
 {
+    const bool traceEnabled = argc == 1;
+    if (traceEnabled) assert(setenv("VDR_SUITE_CORE_PERF_TRACE", "1", 1) == 0);
+    else assert(unsetenv("VDR_SUITE_CORE_PERF_TRACE") == 0);
+    std::ostringstream traceOutput;
+    auto* previous = std::cerr.rdbuf(traceOutput.rdbuf());
     int listener = socket(AF_INET, SOCK_STREAM, 0);
     assert(listener >= 0);
     sockaddr_in address{};
@@ -50,11 +58,30 @@ int main()
         timedOut = std::string(error.what()) == "HTTP request timed out";
     }
     assert(timedOut);
+    const std::string failedTrace = traceOutput.str();
+    if (traceEnabled) {
+        for (const char* phase : {"dns", "connect", "send", "receive", "total", "failure"})
+            assert(failedTrace.find(std::string("CORE_PERF phase=provider.http.") +
+                phase + " duration_us=") != std::string::npos);
+        assert(failedTrace.find("provider.http.parse") == std::string::npos);
+        assert(failedTrace.find(request.url) == std::string::npos);
+    } else assert(failedTrace.empty());
+    traceOutput.str("");
+    traceOutput.clear();
     assert(std::chrono::steady_clock::now() - started < 1000ms);
     BasicHttpClient normal("127.0.0.1", port);
     const auto response = normal.execute(request);
     assert(response.statusCode == 200);
     assert(response.body == "{}");
+    const std::string successfulTrace = traceOutput.str();
+    if (traceEnabled) {
+        for (const char* phase : {"dns", "connect", "send", "receive", "parse", "total"})
+            assert(successfulTrace.find(std::string("CORE_PERF phase=provider.http.") +
+                phase + " duration_us=") != std::string::npos);
+        assert(successfulTrace.find("provider.http.failure") == std::string::npos);
+        assert(successfulTrace.find(request.url) == std::string::npos);
+    } else assert(successfulTrace.empty());
+    std::cerr.rdbuf(previous);
     server.join();
     bool rejected = false;
     try { BasicHttpClient invalid("127.0.0.1", port, nullptr, nullptr, {}, 0ms); }

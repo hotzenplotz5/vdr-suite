@@ -3,6 +3,8 @@
 #include "DashboardController.h"
 
 #include <string>
+#include <functional>
+#include <future>
 
 class VdrOverviewService;
 class VdrOverviewJsonSerializer;
@@ -33,6 +35,9 @@ public:
     ApiResponse getTimers();
     ApiResponse getLiveTimers();
     ApiResponse getLiveTimerConflicts();
+    using LiveReadScheduler = std::function<bool(std::function<void()>)>;
+    void setLiveReadScheduler(LiveReadScheduler scheduler);
+    bool tryDeferLiveRead(bool conflicts, std::shared_future<std::string>& body);
     ApiResponse getSearchTimers();
     ApiResponse getChannels();
     ApiResponse getEvents();
@@ -43,4 +48,5 @@ private:
     VdrSnapshotReadService& snapshotReadService_;
     VdrSnapshotReadJsonSerializer& snapshotReadJsonSerializer_;
     VdrService* liveService_;
+    LiveReadScheduler liveReadScheduler_;
 };

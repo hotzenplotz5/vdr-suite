@@ -182,6 +182,11 @@ bool directTrustedLanPeer(int clientSocket)
 }
 
 constexpr auto DEFAULT_CLIENT_IO_TIMEOUT = std::chrono::seconds(5);
+// Use the existing kernel listen backlog as the size of each transport's
+// in-flight receive set. When full, leave new sockets in that backlog;
+// there is no new HTTP rejection or request-size restriction.
+constexpr int LISTEN_BACKLOG = 16;
+constexpr std::size_t READ_QUANTUM_BYTES = 64U * 1024U;
 constexpr std::size_t IMAGE_WRITER_THREAD_COUNT = 4;
 constexpr std::size_t IMAGE_WRITER_MAX_PENDING = 16;
 constexpr std::size_t STREAM_WRITER_THREAD_COUNT = 4;
@@ -336,9 +341,8 @@ HttpServerRequest parseRequest(const std::string& rawRequest)
 
     const std::size_t headerEnd = rawRequest.find("\r\n\r\n");
 
-    std::string headerBlock = rawRequest;
+    const std::string headerBlock = rawRequest.substr(0, headerEnd);
     if (headerEnd != std::string::npos) {
-        headerBlock = rawRequest.substr(0, headerEnd);
         request.body = rawRequest.substr(headerEnd + 4);
     }
 
@@ -427,9 +431,11 @@ std::string serializeResponse(
 
     stream << "Connection: close\r\n";
     stream << "\r\n";
-    if (!streaming) stream << response.body;
-
-    return stream.str();
+    // Keep the stream header-only: avoid copying a large payload through
+    // both the stream buffer and the returned string on the listener thread.
+    std::string serialized = stream.str();
+    if (!streaming) serialized.append(response.body);
+    return serialized;
 }
 
 bool hasCompleteHeaders(const std::string& rawRequest)
@@ -461,6 +467,56 @@ bool hasCompleteBody(
 {
     return request.body.size() >= expectedContentLength;
 }
+
+// Socket ownership stays on the listener until a complete request is
+// dispatched. Only byte assembly is multiplexed, never API handlers.
+struct PendingHttpRequest {
+    using Clock = std::chrono::steady_clock;
+    const bool local;
+    int socket;
+    const Clock::time_point started = Clock::now();
+    Clock::time_point lastProgress = started;
+    std::string headers;
+    HttpServerRequest request;
+    std::size_t expectedContentLength = 0;
+    bool parsed = false;
+
+    PendingHttpRequest(int fd, bool localPeer) : local(localPeer), socket(fd) {}
+    ~PendingHttpRequest() { if (socket >= 0) ::close(socket); }
+    PendingHttpRequest(const PendingHttpRequest&) = delete;
+    PendingHttpRequest& operator=(const PendingHttpRequest&) = delete;
+
+    enum class Read { incomplete, complete, disconnected };
+    Read advance()
+    {
+        char buffer[4096];
+        std::size_t readBytes = 0;
+        while (readBytes < READ_QUANTUM_BYTES) {
+            const ssize_t count = ::recv(socket, buffer, sizeof(buffer), MSG_DONTWAIT);
+            if (count < 0 && errno == EINTR) continue;
+            if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                return Read::incomplete;
+            if (count <= 0) return Read::disconnected;
+            lastProgress = Clock::now();
+            readBytes += static_cast<std::size_t>(count);
+            if (!parsed) {
+                headers.append(buffer, static_cast<std::size_t>(count));
+                if (!hasCompleteHeaders(headers)) continue;
+                request = parseRequest(headers);
+                expectedContentLength = contentLength(request);
+                parsed = true;
+                std::string{}.swap(headers);
+            } else {
+                request.body.append(buffer, static_cast<std::size_t>(count));
+            }
+            if (hasCompleteBody(request, expectedContentLength))
+                return Read::complete;
+        }
+        return Read::incomplete;
+    }
+
+    int release() noexcept { return std::exchange(socket, -1); }
+};
 
 bool writeAll(int socketFd, const char* data, std::size_t size,
               const HttpListenerWakeup* wakeup = nullptr,
@@ -508,13 +564,13 @@ std::string streamQueueBusyResponse()
     return serializeResponse(response, false);
 }
 
-class ImageResponseWriterPool
+class BufferedResponseWriterPool
 {
 public:
-    ImageResponseWriterPool(
+    BufferedResponseWriterPool(
         std::size_t workerCount,
-        std::size_t maximumPending)
-        : maximumPending_(maximumPending)
+        std::size_t maximumPending, bool drainOnShutdown = false)
+        : maximumPending_(maximumPending), drainOnShutdown_(drainOnShutdown)
     {
         workers_.reserve(workerCount);
         for (std::size_t index = 0; index < workerCount; ++index) {
@@ -522,10 +578,10 @@ public:
         }
     }
 
-    ~ImageResponseWriterPool() { shutdown(); }
+    ~BufferedResponseWriterPool() { shutdown(); }
 
-    ImageResponseWriterPool(const ImageResponseWriterPool&) = delete;
-    ImageResponseWriterPool& operator=(const ImageResponseWriterPool&) = delete;
+    BufferedResponseWriterPool(const BufferedResponseWriterPool&) = delete;
+    BufferedResponseWriterPool& operator=(const BufferedResponseWriterPool&) = delete;
 
     bool enqueue(int socketFd, std::string response,
                  std::function<std::string()> deferred = {})
@@ -537,6 +593,23 @@ public:
         return true;
     }
 
+    // Transfer only after capacity is confirmed; otherwise retain the
+    // original bytes and socket for the synchronous transport fallback.
+    bool enqueueRemainder(int socketFd, std::string& response, std::size_t offset)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stopping_ || jobs_.size() >= maximumPending_) return false;
+        jobs_.emplace_back();
+        Job& job = jobs_.back();
+        job.socketFd = socketFd;
+        job.response.swap(response);
+        job.offset = offset;
+        job.ordinary = true;
+        job.queuedAt = std::chrono::steady_clock::now();
+        condition_.notify_one();
+        return true;
+    }
+
     void shutdown()
     {
         std::deque<Job> pending;
@@ -544,7 +617,7 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             if (stopping_) return;
             stopping_ = true;
-            pending.swap(jobs_);
+            if (!drainOnShutdown_) pending.swap(jobs_);
         }
         for (const Job& job : pending) {
             if (job.socketFd >= 0) close(job.socketFd);
@@ -562,6 +635,9 @@ private:
         int socketFd = -1;
         std::string response;
         std::function<std::string()> deferred;
+        std::size_t offset = 0;
+        bool ordinary = false;
+        std::chrono::steady_clock::time_point queuedAt{};
     };
 
     void runWorker()
@@ -578,12 +654,17 @@ private:
                 jobs_.pop_front();
             }
             if (job.deferred) job.response = job.deferred();
-            writeAll(job.socketFd, job.response);
+            if (job.ordinary) reportCorePerf("http.socket_write_queue", job.queuedAt);
+            const auto started = std::chrono::steady_clock::now();
+            writeAll(job.socketFd, job.response.data() + job.offset,
+                     job.response.size() - job.offset);
+            if (job.ordinary) reportCorePerf("http.socket_write_async", started);
             close(job.socketFd);
         }
     }
 
     const std::size_t maximumPending_;
+    const bool drainOnShutdown_;
     std::mutex mutex_;
     std::condition_variable condition_;
     std::deque<Job> jobs_;
@@ -1031,7 +1112,7 @@ int SimpleHttpListener::createLocalOsdSocket() const
     }
     if (::chmod(localOsdPath_.c_str(), 0600) != 0 ||
         ::chown(localOsdPath_.c_str(), localOsdUid_, static_cast<gid_t>(-1)) != 0 ||
-        ::listen(fd, 16) != 0) {
+        ::listen(fd, LISTEN_BACKLOG) != 0) {
         std::cerr << "Local OSD socket setup failed: " << std::strerror(errno) << std::endl;
         ::close(fd);
         ::unlink(localOsdPath_.c_str());
@@ -1052,6 +1133,7 @@ void SimpleHttpListener::runLifecycleTick() const
     if (onTick_) {
         const auto started = std::chrono::steady_clock::now();
         onTick_();
+        reportCorePerf("http.lifecycle_tick", started);
         reportSlowListenerPhase("tick", started);
     }
 }
@@ -1064,9 +1146,16 @@ int SimpleHttpListener::runUntilStopped()
     bool preferLocal = true;
     if (localSocket >= 0) std::cout << "Local OSD HTTP socket ready" << std::endl;
 
-    ImageResponseWriterPool imageWriters(
+    BufferedResponseWriterPool imageWriters(
         IMAGE_WRITER_THREAD_COUNT,
         IMAGE_WRITER_MAX_PENDING);
+    // Allocate a separate writer only on ordinary response backpressure.
+    // Never consume artwork, stream or SSE writer capacity for this traffic.
+    std::unique_ptr<BufferedResponseWriterPool> ordinaryWriters;
+    // Staged HEVC reviews can independently probe media for a long time.
+    // Reuse the buffered writer type with separate lazy capacity so this
+    // readback never consumes artwork, ordinary-response or SSE workers.
+    std::unique_ptr<BufferedResponseWriterPool> reviewWriters;
     StreamResponseWriterPool streamWriters(
         STREAM_WRITER_THREAD_COUNT,
         STREAM_WRITER_MAX_PENDING);
@@ -1085,83 +1174,189 @@ int SimpleHttpListener::runUntilStopped()
         << port_
         << std::endl;
 
+    const auto sendOrdinaryResponse = [&](int clientSocket, std::string& rawResponse) {
+        // Fast responses stay inline; only socket backpressure uses a writer.
+        // Transfer only the unsent suffix of an already authorized response.
+        const auto started = std::chrono::steady_clock::now();
+        ssize_t firstWrite;
+        do {
+            firstWrite = send(clientSocket, rawResponse.data(), rawResponse.size(),
+                              noSignalSendFlags() | MSG_DONTWAIT);
+        } while (firstWrite < 0 && errno == EINTR);
+        if (firstWrite >= 0 || errno == EAGAIN || errno == EWOULDBLOCK) {
+            const auto offset = firstWrite > 0 ? static_cast<std::size_t>(firstWrite) : 0U;
+            if (offset < rawResponse.size()) {
+                bool transferred = false;
+                try {
+                    if (!ordinaryWriters)
+                        ordinaryWriters = std::make_unique<BufferedResponseWriterPool>(1, 4, true);
+                    transferred = ordinaryWriters->enqueueRemainder(clientSocket, rawResponse, offset);
+                } catch (...) { /* Preserve the original synchronous transport fallback. */ }
+                if (transferred) {
+                    reportCorePerf("http.socket_write", started);
+                    return;
+                }
+                writeAll(clientSocket, rawResponse.data() + offset,
+                         rawResponse.size() - offset, lifecycleWakeup_,
+                         [this] { runLifecycleTick(); });
+            }
+        }
+        reportCorePerf("http.socket_write", started);
+        close(clientSocket);
+    };
+    struct PendingLiveTimer {
+        std::unique_ptr<PendingHttpRequest> client;
+        HttpServerResponse response;
+    };
+    std::vector<PendingLiveTimer> liveTimers;
+    std::vector<std::unique_ptr<PendingHttpRequest>> receiving;
     while (!shouldStop_()) {
         runLifecycleTick();
+        if (shouldStop_()) break;
 
-        fd_set readSet;
-        FD_ZERO(&readSet);
-        FD_SET(listenSocket, &readSet);
-        if (localSocket >= 0) FD_SET(localSocket, &readSet);
-        int maxDescriptor = std::max(listenSocket, localSocket);
-        if (lifecycleWakeup_)
-            maxDescriptor = lifecycleWakeup_->includeIn(readSet, maxDescriptor);
+        // Worker completion uses the existing lifecycle eventfd. No wait on
+        // a future, provider I/O or router re-entry on the listener.
+        for (auto it = liveTimers.begin(); it != liveTimers.end();) {
+            auto& response = it->response;
+            if (response.deferredLiveTimerBody.wait_for(std::chrono::seconds(0)) !=
+                std::future_status::ready) {
+                ++it;
+                continue;
+            }
+            try {
+                response.body = response.deferredLiveTimerBody.get();
+            } catch (...) {
+                response.statusCode = 503;
+                response.body = "{\"error\":\"live timer provider unavailable\"}";
+            }
+            auto raw = serializeResponse(response, false);
+            sendOrdinaryResponse(it->client->release(), raw);
+            it = liveTimers.erase(it);
+        }
 
-        timeval timeout{};
-        timeout.tv_sec = 1;
-        timeout.tv_usec = 0;
+        // One poll owns the kernel accept queues, lifecycle wake and every
+        // incomplete request. A stalled header/body no longer holds the
+        // dispatcher. Keep the existing per-read inactivity timeout.
+        std::size_t localReceiving = 0;
+        for (const auto& pending : receiving)
+            if (pending->local) ++localReceiving;
+        std::vector<pollfd> reads;
+        reads.reserve(3 + receiving.size());
+        reads.push_back({receiving.size() - localReceiving < LISTEN_BACKLOG
+                            ? listenSocket : -1, POLLIN, 0});
+        reads.push_back({localReceiving < LISTEN_BACKLOG ? localSocket : -1,
+                         POLLIN, 0});
+        reads.push_back({lifecycleWakeup_ ? lifecycleWakeup_->descriptor() : -1,
+                         POLLIN, 0});
+        int timeoutMs = 1000;
+        const auto now = PendingHttpRequest::Clock::now();
+        for (const auto& pending : receiving) {
+            reads.push_back({pending->socket, POLLIN, 0});
+            if (clientIoTimeout_.count() > 0) {
+                const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(
+                    pending->lastProgress + clientIoTimeout_ - now).count();
+                timeoutMs = std::min(timeoutMs, static_cast<int>(
+                    std::max<std::int64_t>(0, std::min<std::int64_t>(1000, remaining))));
+            }
+        }
 
-        const int ready = select(
-            maxDescriptor + 1,
-            &readSet,
-            nullptr,
-            nullptr,
-            &timeout);
-
+        const int ready = ::poll(reads.data(), reads.size(), timeoutMs);
         if (ready < 0) {
             if (errno == EINTR) break;
-            std::cerr
-                << "select failed: "
-                << std::strerror(errno)
-                << std::endl;
+            std::cerr << "poll failed: " << std::strerror(errno) << std::endl;
             continue;
         }
-        if (ready == 0) continue;
-        const bool workerReady =
-            lifecycleWakeup_ && lifecycleWakeup_->consumeIfReady(readSet);
-        // A worker-only wake-up returns directly to the existing lifecycle
-        // tick; accept() is valid only for a ready listening socket.
-        if (!FD_ISSET(listenSocket, &readSet) &&
-            !(localSocket >= 0 && FD_ISSET(localSocket, &readSet))) continue;
 
-        // If both are ready, drain committed worker results before starting
-        // another potentially blocking request. Still accept one ready client
-        // in this iteration, even if another worker notification arrives.
-        if (workerReady) {
+        // Publish committed results before dispatching a simultaneously
+        // ready request. A wake never consumes or admits client bytes.
+        if (lifecycleWakeup_ && (reads[2].revents & POLLIN) &&
+            lifecycleWakeup_->consume()) {
             runLifecycleTick();
             if (shouldStop_()) break;
         }
 
-        const bool useLocal = localSocket >= 0 && FD_ISSET(localSocket,&readSet) &&
-            (preferLocal || !FD_ISSET(listenSocket,&readSet));
-        preferLocal = !useLocal;
-        const int clientSocket = accept(useLocal ? localSocket : listenSocket, nullptr, nullptr);
-        if (clientSocket < 0) {
-            if (errno == EINTR) break;
-            std::cerr
-                << "accept failed: "
-                << std::strerror(errno)
-                << std::endl;
-            continue;
-        }
-
-        if (useLocal) {
-            struct ucred peer{};
-            socklen_t peerLength = sizeof(peer);
-            if (::getsockopt(clientSocket,SOL_SOCKET,SO_PEERCRED,&peer,&peerLength) != 0 ||
-                peerLength != sizeof(peer) || peer.uid != localOsdUid_) {
-                ::close(clientSocket);
+        // Snapshot readiness corresponds to the pre-accept receive set.
+        // Move at most one complete request to the single dispatch owner.
+        std::unique_ptr<PendingHttpRequest> completed;
+        std::size_t pollIndex = 3;
+        for (auto it = receiving.begin(); it != receiving.end();) {
+            auto& pending = *it;
+            const auto events = reads[pollIndex++].revents;
+            if (events && !completed) {
+                const auto state = pending->advance();
+                if (state == PendingHttpRequest::Read::complete) {
+                    completed = std::move(pending);
+                    it = receiving.erase(it);
+                    continue;
+                }
+                if (state == PendingHttpRequest::Read::disconnected ||
+                    (events & (POLLERR | POLLNVAL))) {
+                    it = receiving.erase(it);
+                    continue;
+                }
+            }
+            // Do not discard ready data simply because an unrelated
+            // handler or a completed request delayed this iteration.
+            if (!events && clientIoTimeout_.count() > 0 &&
+                PendingHttpRequest::Clock::now() - pending->lastProgress >= clientIoTimeout_) {
+                it = receiving.erase(it);
                 continue;
             }
+            ++it;
         }
-        configureClientSocketTimeouts(clientSocket, clientIoTimeout_);
+
+        const bool tcpReady = (reads[0].revents & POLLIN) != 0;
+        const bool localReady = (reads[1].revents & POLLIN) != 0;
+        if (tcpReady || localReady) {
+            const bool useLocal = localReady && (preferLocal || !tcpReady);
+            preferLocal = !useLocal;
+            const int accepted = ::accept(useLocal ? localSocket : listenSocket,
+                                          nullptr, nullptr);
+            if (accepted >= 0) {
+                auto pending = std::make_unique<PendingHttpRequest>(accepted, useLocal);
+                bool admitted = true;
+                if (useLocal) {
+                    struct ucred peer{};
+                    socklen_t peerLength = sizeof(peer);
+                    admitted = ::getsockopt(accepted, SOL_SOCKET, SO_PEERCRED,
+                                &peer, &peerLength) == 0 &&
+                        peerLength == sizeof(peer) && peer.uid == localOsdUid_;
+                }
+                if (admitted) {
+                    configureClientSocketTimeouts(accepted, clientIoTimeout_);
+                    if (!completed) {
+                        const auto state = pending->advance();
+                        if (state == PendingHttpRequest::Read::complete)
+                            completed = std::move(pending);
+                        else if (state == PendingHttpRequest::Read::incomplete)
+                            receiving.push_back(std::move(pending));
+                    } else {
+                        receiving.push_back(std::move(pending));
+                    }
+                }
+            } else if (errno != EINTR) {
+                std::cerr << "accept failed: " << std::strerror(errno) << std::endl;
+            }
+        }
+
+        if (!completed) continue;
+        if (shouldStop_()) break;
+        reportCorePerf("http.request_read_parse", completed->started);
+        const bool useLocal = completed->local;
+        const int clientSocket = completed->release();
         const auto writeClientResponse = [&](const std::string& response) {
-            return writeAll(clientSocket, response, lifecycleWakeup_,
-                            [this] { runLifecycleTick(); });
+            const auto started = std::chrono::steady_clock::now();
+            const bool written = writeAll(clientSocket, response, lifecycleWakeup_,
+                                          [this] { runLifecycleTick(); });
+            reportCorePerf("http.socket_write", started);
+            return written;
         };
 
         std::string rawResponse;
         bool imageResponse = false;
         std::function<std::string()> deferredImageResponse;
+        std::function<std::string()> deferredMediaShrinkReview;
+        HttpServerResponse deferredLiveTimerResponse;
         std::string streamBodyPath;
         std::shared_ptr<DeviceLiveEventSubscription> deviceEvents;
         std::shared_ptr<BrowserLiveEventSubscription> browserEvents;
@@ -1170,13 +1365,37 @@ int SimpleHttpListener::runUntilStopped()
         if (!prepareClientResponse(
                 clientSocket,
                 useLocal,
+                std::move(completed->request),
                 rawResponse,
                 imageResponse,
                 deferredImageResponse,
+                deferredMediaShrinkReview,
+                deferredLiveTimerResponse,
                 streamBodyPath,
                 deviceEvents,
                 browserEvents,
                 agentCommandEvents)) {
+            close(clientSocket);
+            continue;
+        }
+
+        if (deferredLiveTimerResponse.deferredLiveTimerBody.valid()) {
+            completed->socket = clientSocket;
+            liveTimers.push_back({std::move(completed), std::move(deferredLiveTimerResponse)});
+            continue;
+        }
+
+        if (deferredMediaShrinkReview) {
+            bool transferred = false;
+            try {
+                if (!reviewWriters)
+                    reviewWriters = std::make_unique<BufferedResponseWriterPool>(1, 4);
+                // Copy the small callback until the queue accepts ownership.
+                transferred = reviewWriters->enqueue(
+                    clientSocket, {}, deferredMediaShrinkReview);
+            } catch (...) { /* Preserve synchronous review delivery on resource failure. */ }
+            if (transferred) continue;
+            writeClientResponse(deferredMediaShrinkReview());
             close(clientSocket);
             continue;
         }
@@ -1236,15 +1455,18 @@ int SimpleHttpListener::runUntilStopped()
             continue;
         }
 
-        writeClientResponse(rawResponse);
-        close(clientSocket);
+        sendOrdinaryResponse(clientSocket, rawResponse);
     }
 
+    liveTimers.clear();
+    receiving.clear();
     if (agentCommandWriters) agentCommandWriters->shutdown();
     browserEventWriters.shutdown();
     deviceEventWriters.shutdown();
     streamWriters.shutdown();
     imageWriters.shutdown();
+    if (ordinaryWriters) ordinaryWriters->shutdown();
+    if (reviewWriters) reviewWriters->shutdown();
     if (localSocket >= 0) {
         ::close(localSocket);
         ::unlink(localOsdPath_.c_str());
@@ -1314,7 +1536,7 @@ int SimpleHttpListener::createListeningSocket() const
         return -1;
     }
 
-    if (listen(listenSocket, 16) != 0) {
+    if (listen(listenSocket, LISTEN_BACKLOG) != 0) {
         std::cerr
             << "listen failed: "
             << std::strerror(errno)
@@ -1329,39 +1551,17 @@ int SimpleHttpListener::createListeningSocket() const
 bool SimpleHttpListener::prepareClientResponse(
     int clientSocket,
     bool localOsdPeer,
+    HttpServerRequest request,
     std::string& rawResponse,
     bool& imageResponse,
     std::function<std::string()>& deferredImageResponse,
+    std::function<std::string()>& deferredMediaShrinkReview,
+    HttpServerResponse& deferredLiveTimerResponse,
     std::string& streamBodyPath,
     std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
     std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
     std::shared_ptr<BrowserLiveEventSubscription>& agentCommandEvents) const
 {
-    std::string rawRequest;
-    char buffer[4096];
-    const auto receive = [&]() {
-        if (lifecycleWakeup_)
-            return lifecycleWakeup_->receive(clientSocket, buffer, sizeof(buffer),
-                [this] { runLifecycleTick(); });
-        return recv(clientSocket, buffer, sizeof(buffer), 0);
-    };
-
-    while (!hasCompleteHeaders(rawRequest)) {
-        const ssize_t received = receive();
-        if (received <= 0) return false;
-        rawRequest.append(buffer, static_cast<std::size_t>(received));
-    }
-
-    HttpServerRequest request = parseRequest(rawRequest);
-    const std::size_t expectedContentLength = contentLength(request);
-
-    while (!hasCompleteBody(request, expectedContentLength)) {
-        const ssize_t received = receive();
-        if (received <= 0) return false;
-        rawRequest.append(buffer, static_cast<std::size_t>(received));
-        request = parseRequest(rawRequest);
-    }
-
     request.peerIsTrustedLan = directTrustedLanPeer(clientSocket);
     if (request.peerIsTrustedLan) {
         sockaddr_storage peer{};
@@ -1381,6 +1581,8 @@ bool SimpleHttpListener::prepareClientResponse(
     }
     request.localOsdPeer = localOsdPeer;
     request.deferArtworkPreview = true;
+    request.deferMediaShrinkReview = true;
+    request.deferLiveTimerRead = lifecycleWakeup_ && lifecycleWakeup_->available();
     const auto handlerStarted = std::chrono::steady_clock::now();
     HttpServerResponse response = server_.handleRequest(request);
     if (corePerfTrace()) reportCorePerf(coreHandlerPhase(request.path), handlerStarted);
@@ -1388,6 +1590,30 @@ bool SimpleHttpListener::prepareClientResponse(
         request.path.rfind("/api/agent/v1/", 0) == 0
             ? "agent-handler" : "http-handler",
         handlerStarted);
+    if (response.deferredLiveTimerBody.valid()) {
+        deferredLiveTimerResponse = std::move(response);
+        return true;
+    }
+    if (response.deferredMediaShrinkReviewBody) {
+        auto body = std::move(response.deferredMediaShrinkReviewBody);
+        response.deferredMediaShrinkReviewBody = {};
+        const auto queued = std::chrono::steady_clock::now();
+        deferredMediaShrinkReview =
+            [authorized = std::move(response), body = std::move(body), queued]()
+                mutable -> std::string {
+                reportCorePerf("http.media_shrink_review_queue", queued);
+                const auto started = std::chrono::steady_clock::now();
+                try {
+                    authorized.body = body();
+                } catch (...) {
+                    authorized.statusCode = 503;
+                    authorized.body = "{\"error\":\"Media Shrink review unavailable.\"}";
+                }
+                reportCorePerf("http.media_shrink_review_readback", started);
+                return serializeResponse(authorized, false);
+            };
+        return true;
+    }
     if (response.deferredArtworkPreview && isImageResponse(response)) {
         auto transform = std::move(response.deferredArtworkPreview);
         response.deferredArtworkPreview = {};

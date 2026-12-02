@@ -24,6 +24,7 @@
 #include "suitebridge_status_monitor.h"
 #include "suitebridge_teletext_adapter.h"
 #include "suitebridge_teletext_command.h"
+#include <atomic>
 
 #define MUTE_DEPRECATED_MAINTHREADHOOK
 #include <vdr/plugin.h>
@@ -53,6 +54,7 @@ public:
 private:
   SuiteBridgeLifecycle lifecycle_;
   SuiteBridgeControlPlane controlPlane_;
+  std::atomic<bool> musicEventPending_{false};
   SuiteBridgeEpgsearchCasControl searchCasControl_;
   SuiteBridgeStatusMonitor statusMonitor_;
   SuiteBridgeNativeProbeService nativeProbe_;
