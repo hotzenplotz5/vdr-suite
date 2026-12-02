@@ -1,4 +1,4 @@
-# Music Add-on — private backend runtime
+# Music Add-on — native MP3 integration
 
 Native VDR MP3 remains the sole owner of music metadata, playback, favorites,
 playlists, artwork and scans. MusicRuntime is the internal domain facade over
@@ -8,9 +8,9 @@ backend. An external SVDRP backend cannot be aliased to the local Unix socket.
 
 The constructor has no external side effects. Core owns the explicit lifecycle,
 backend scoping, installed package activation and actor permissions. This
-slice does not activate the metadata-only package, expose any API or subscribe
-automatically. Future API composition must use existing authorization and
-change-feed lifecycle, not treat native capability flags as grants.
+metadata-only package cannot activate itself. Development Public-v1 routes
+and the optional native remote UI reuse existing authorization and change-feed
+lifecycle; native capability flags are not grants.
 
 Snapshot results are typed, with separate missing/unavailable/failed outcomes;
 the private sequence/revisions are uint64 and the reported position is the
@@ -29,5 +29,10 @@ See [ROADMAP](ROADMAP.md) and [ADR-0068](../../docs/adr/ADR-0068-optional-addons
 The existing SuiteBridge control-plane Agent test covers the actual local
 socket facade, snapshot validation, absent provider and reconnect hints.
 
-First development HTTP read contract: [API-v1.md](API-v1.md). Route wiring
-is present; the package and activation remain inactive, as above.
+Development HTTP contract: [API-v1.md](API-v1.md). The optional Music tab
+browses native library pages and controls the native player, queue, favorites
+and current-track lyrics. Stage metadata and the UI together in an isolated
+root with `make stage-music-runtime DESTDIR=/isolated/root PREFIX=/usr`.
+The normal base install remains independent. The admin settings card changes
+existing desired intent; no automatic activation or browser audio. The complete
+Debian package and real-VDR/remote Agent acceptance remain open.

@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music native web view and optional staging (development)
+
+- Optional German/English library, native transport, queue and lyrics view through the canonical public-v1 client and shared SSE. Existing administrator activation and separate isolated runtime staging; base updates preserve the optional Music asset. No automatic activation, independent client audio or real-VDR acceptance yet.
+
 ## 2026-12-02 — Music web scan controls (development)
 
 - Native incremental/full scan and cancellation in the Music view, using existing provider capabilities, authorized mutation API and shared Music SSE state readback. No separate scanner or polling. CI pending.
