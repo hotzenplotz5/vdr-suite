@@ -42,6 +42,27 @@ async function run(){
   fail=false;byText('Stop').emit('click');await flush();assert(calls.some(c=>c[0]==='control'&&c[2].action==='stop'));assert(byText('Song'),'stop restores library context');
   mounted.dispose();assert(source.closed);assert.equal(host.children.length,0);
   const before=calls.length;handlers.resync({});await flush();assert.equal(calls.length,before);
+  // Exercise the real administrator card, including exact revision and CSRF.
+  const settingsHost=doc.createElement('section'), requests=[],notifications=[];
+  doc.documentElement={lang:'en'};
+  let intent={backendId:'local',revision:4,desiredEnabled:false,installationState:'present'};
+  window.document=doc;window.CustomEvent=class {constructor(type,init){this.type=type;this.detail=init.detail;}};
+  window.dispatchEvent=e=>notifications.push(e);
+  window.VdrSuiteBrowserSession={restore:async()=>{},csrfHeaders:()=>({'X-CSRF-Token':'fixture'})};
+  window.fetch=async(url,init)=>{
+    requests.push({url,init});
+    if(init.method==='POST') {assert.equal(url,'/api/v1/addons/music/activation');assert.equal(init.headers['X-CSRF-Token'],'fixture');
+      const body=JSON.parse(init.body);assert.equal(body.expectedRevision,4);assert.equal(body.backendId,'local');
+      intent={...intent,desiredEnabled:body.desiredEnabled,revision:5};
+    }else assert.equal(url,'/api/v1/addons/music/activation?backendId=local');
+    return {ok:true,status:200,text:async()=>JSON.stringify(intent)};
+  };
+  vm.runInNewContext(fs.readFileSync('web/frontend/settings-addons.js','utf8'),{window});
+  const card=window.VdrSuiteAddonSettings.renderMusic(settingsHost,'local');await flush();
+  assert.equal(card.hidden,false);card.find(e=>e.tagName==='button').emit('click');await flush();
+  assert.equal(requests.length,2);assert.equal(intent.desiredEnabled,true);
+  assert.equal(notifications[0].type,'vdr-suite:music-activation-changed');
+  assert.equal(notifications[0].detail.backendId,'local');
   console.log('test_music_mount passed');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

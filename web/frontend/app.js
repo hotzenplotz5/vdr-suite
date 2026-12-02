@@ -4255,6 +4255,7 @@ function renderSettingsView(data) {
     inCategory('addons', panel => {
       addonsSettings.render(panel, selectedBackendId);
       if (typeof addonsSettings.renderImageGallery === 'function') addonsSettings.renderImageGallery(panel, selectedBackendId);
+      if (typeof addonsSettings.renderMusic === 'function') addonsSettings.renderMusic(panel, selectedBackendId);
     });
   }
 

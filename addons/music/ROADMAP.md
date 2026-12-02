@@ -369,6 +369,8 @@ transient failures and discards obsolete navigation responses. No client audio,
 new permission, timer or replay of uncertain mutations. Display the reported
 position anchor explicitly, not a fictional live clock. Initial DOM regression
 covers native command dispatch, backend-filtered hints, failure retention,
-Stop returns to library, and disposal. Admin UI, full visual/remote parity,
+Stop returns to library, and disposal. The existing administrator settings
+card now calls the same Music activation GET/POST with revision/CSRF and
+notifies the shell after confirmed intent changes. Full visual/remote parity,
 optional package/staging, PWA cache integration and physical acceptance remain
 open. Exact-head CI pending.
