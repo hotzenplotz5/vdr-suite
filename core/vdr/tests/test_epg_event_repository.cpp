@@ -5,6 +5,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -413,6 +414,61 @@ static void test_authoritative_window_removes_only_missing_native_ids()
         database,
         "SELECT COUNT(*) FROM suite_metadata_genre_assignments "
         "WHERE metadata_target_id='target-old' AND assignment_state='stale';") == 1);
+}
+
+// A failed cleanup after an earlier key has been removed must restore the
+// entire authoritative window and its dependent metadata/evidence.
+static void test_authoritative_cleanup_reuses_statements_and_rolls_back_batch()
+{
+    Database db;
+    assert(db.open(":memory:"));
+    EpgEventRepository repo(db);
+    assert(repo.ensureSchema());
+    assert(db.execute(
+        "CREATE TABLE epg_event_artwork("
+        "backend_id TEXT,channel_id TEXT,event_id TEXT,"
+        "PRIMARY KEY(backend_id,channel_id,event_id));"));
+    std::vector<VdrEvent> events;
+    for (int i = 0; i < 128; ++i)
+        events.push_back(make_event("old-" + std::to_string(i), "ch", "Old", "1000", "2000"));
+    assert(repo.upsertEventsForBackend("home", events));
+    assert(repo.upsertEventsForBackend("remote", {events.front()}));
+    assert(db.execute(
+        "INSERT INTO epg_event_artwork SELECT backend_id,channel_id,event_id FROM epg_events;"
+        "CREATE TRIGGER fail_second_cleanup BEFORE DELETE ON epg_event_artwork "
+        "WHEN OLD.backend_id='home' AND OLD.event_id='old-1' "
+        "BEGIN SELECT RAISE(ABORT,'injected cleanup failure'); END;"));
+    const auto replacement = make_event("new", "ch", "New", "1000", "2000");
+    const auto failed = repo.replaceAuthoritativeWindowForBackend(
+        "home", "900", "2100", {"ch"}, {replacement});
+    assert(!failed.stored && failed.removedEvents.empty());
+    assert(repo.countForBackend("home") == 128);
+    assert(repo.countForBackend("remote") == 1);
+    assert(!repo.containsEventForBackend("home", "ch", "new"));
+    assert(repo.hasSourceEventIdForBackend("home", "ch", "old-0"));
+    assert(scalar_int(db, "SELECT COUNT(*) FROM epg_event_artwork;") == 129);
+
+    assert(db.execute("DROP TRIGGER fail_second_cleanup;"));
+    // Count statement preparations via SQLite's authorizer. It is called
+    // while compiling DELETE statements, not for each sqlite3_step.
+    int artworkDeletePreparations = 0;
+    assert(sqlite3_set_authorizer(db.handle(),
+        [](void* data, int action, const char* table, const char*, const char*, const char*) {
+            if (action == SQLITE_DELETE && table && std::string(table) == "epg_event_artwork")
+                ++*static_cast<int*>(data);
+            return SQLITE_OK;
+        }, &artworkDeletePreparations) == SQLITE_OK);
+    const auto stored = repo.replaceAuthoritativeWindowForBackend(
+        "home", "900", "2100", {"ch"}, {replacement});
+    assert(sqlite3_set_authorizer(db.handle(), nullptr, nullptr) == SQLITE_OK);
+    assert(stored.stored && stored.removedEvents.size() == 128);
+    assert(artworkDeletePreparations == 1);
+    assert(repo.countForBackend("home") == 1);
+    assert(repo.countForBackend("remote") == 1);
+    assert(repo.containsEventForBackend("home", "ch", "new"));
+    assert(!repo.hasSourceEventIdForBackend("home", "ch", "old-0"));
+    assert(scalar_int(db, "SELECT COUNT(*) FROM epg_event_artwork;") == 1);
+    std::cout << "EPG_AUTHORITATIVE_CLEANUP_PREPARE_ONCE_ATOMIC_BATCH=PASS\n";
 }
 
 static void test_now_next_per_channel_is_bounded()
@@ -882,6 +938,7 @@ int main()
     test_repository_is_backend_scoped();
     test_upsert_updates_only_matching_backend();
     test_authoritative_window_removes_only_missing_native_ids();
+    test_authoritative_cleanup_reuses_statements_and_rolls_back_batch();
     test_now_next_per_channel_is_bounded();
     test_now_next_identity_projection_preserves_numeric_order();
     test_window_and_cleanup_are_backend_scoped();
