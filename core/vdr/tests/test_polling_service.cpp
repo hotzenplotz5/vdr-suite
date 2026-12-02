@@ -78,6 +78,7 @@ public:
     mutable int lastSelectiveChannelEventLimit = 0;
     mutable int changeStateReadCount = 0;
     bool failChangeStateRead = false;
+    bool failChannelsRead = false;
 
     VdrChangeState changeState;
 
@@ -119,6 +120,7 @@ public:
     std::vector<VdrChannel> getChannels() const override
     {
         ++channelsReadCount;
+        if (failChannelsRead) throw std::runtime_error("channel read failed");
 
         VdrChannel channel;
         channel.id = "channel-1";
@@ -741,8 +743,48 @@ static void test_multiple_polling_change_events_feed_multiple_domains()
     assert(feed.entries()[0].changedDomains()[2] == "recordings");
 }
 
+static void test_late_provider_failure_does_not_publish_partial_snapshot()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots);
+
+    adapter.changeState.recordingsVersion = 1;
+    adapter.changeState.channelsVersion = 1;
+    polling.poll();
+    const int generation = snapshots.generation();
+    assert(polling.snapshot().recordings.empty());
+
+    adapter.changeState.recordingsVersion = 2;
+    adapter.changeState.channelsVersion = 2;
+    adapter.failChannelsRead = true;
+    polling.poll();
+
+    // Recording acquisition precedes channel acquisition. Its successful
+    // read must not escape when the later provider call throws.
+    assert(adapter.recordingsReadCount == 1);
+    assert(adapter.channelsReadCount == 2);
+    assert(snapshots.generation() == generation);
+    assert(polling.snapshot().recordings.empty());
+    assert(polling.changeEvents().empty());
+    assert(!polling.lastUpdatePlan().hasRefreshWork());
+
+    adapter.failChannelsRead = false;
+    polling.poll();
+    assert(adapter.recordingsReadCount == 2);
+    assert(adapter.channelsReadCount == 3);
+    assert(snapshots.generation() == generation + 2);
+    assert(polling.snapshot().recordings.size() == 1);
+    assert(polling.changeEvents().size() == 2);
+    std::cout << "POLL_LATE_PROVIDER_FAILURE_NO_PARTIAL_PUBLICATION=PASS" << std::endl;
+}
+
 int main()
 {
+    test_late_provider_failure_does_not_publish_partial_snapshot();
     test_first_poll_builds_lightweight_startup_snapshot_without_change_events();
     test_first_poll_records_initial_poll_measurements();
     test_unchanged_change_state_keeps_existing_snapshot_without_change_events();
