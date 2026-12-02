@@ -1174,10 +1174,65 @@ int SimpleHttpListener::runUntilStopped()
         << port_
         << std::endl;
 
+    const auto sendOrdinaryResponse = [&](int clientSocket, std::string& rawResponse) {
+        // Fast responses stay inline; only socket backpressure uses a writer.
+        // Transfer only the unsent suffix of an already authorized response.
+        const auto started = std::chrono::steady_clock::now();
+        ssize_t firstWrite;
+        do {
+            firstWrite = send(clientSocket, rawResponse.data(), rawResponse.size(),
+                              noSignalSendFlags() | MSG_DONTWAIT);
+        } while (firstWrite < 0 && errno == EINTR);
+        if (firstWrite >= 0 || errno == EAGAIN || errno == EWOULDBLOCK) {
+            const auto offset = firstWrite > 0 ? static_cast<std::size_t>(firstWrite) : 0U;
+            if (offset < rawResponse.size()) {
+                bool transferred = false;
+                try {
+                    if (!ordinaryWriters)
+                        ordinaryWriters = std::make_unique<BufferedResponseWriterPool>(1, 4, true);
+                    transferred = ordinaryWriters->enqueueRemainder(clientSocket, rawResponse, offset);
+                } catch (...) { /* Preserve the original synchronous transport fallback. */ }
+                if (transferred) {
+                    reportCorePerf("http.socket_write", started);
+                    return;
+                }
+                writeAll(clientSocket, rawResponse.data() + offset,
+                         rawResponse.size() - offset, lifecycleWakeup_,
+                         [this] { runLifecycleTick(); });
+            }
+        }
+        reportCorePerf("http.socket_write", started);
+        close(clientSocket);
+    };
+    struct PendingLiveTimer {
+        std::unique_ptr<PendingHttpRequest> client;
+        HttpServerResponse response;
+    };
+    std::vector<PendingLiveTimer> liveTimers;
     std::vector<std::unique_ptr<PendingHttpRequest>> receiving;
     while (!shouldStop_()) {
         runLifecycleTick();
         if (shouldStop_()) break;
+
+        // Worker completion uses the existing lifecycle eventfd. No wait on
+        // a future, provider I/O or router re-entry on the listener.
+        for (auto it = liveTimers.begin(); it != liveTimers.end();) {
+            auto& response = it->response;
+            if (response.deferredLiveTimerBody.wait_for(std::chrono::seconds(0)) !=
+                std::future_status::ready) {
+                ++it;
+                continue;
+            }
+            try {
+                response.body = response.deferredLiveTimerBody.get();
+            } catch (...) {
+                response.statusCode = 503;
+                response.body = "{\"error\":\"live timer provider unavailable\"}";
+            }
+            auto raw = serializeResponse(response, false);
+            sendOrdinaryResponse(it->client->release(), raw);
+            it = liveTimers.erase(it);
+        }
 
         // One poll owns the kernel accept queues, lifecycle wake and every
         // incomplete request. A stalled header/body no longer holds the
@@ -1301,6 +1356,7 @@ int SimpleHttpListener::runUntilStopped()
         bool imageResponse = false;
         std::function<std::string()> deferredImageResponse;
         std::function<std::string()> deferredMediaShrinkReview;
+        HttpServerResponse deferredLiveTimerResponse;
         std::string streamBodyPath;
         std::shared_ptr<DeviceLiveEventSubscription> deviceEvents;
         std::shared_ptr<BrowserLiveEventSubscription> browserEvents;
@@ -1314,11 +1370,18 @@ int SimpleHttpListener::runUntilStopped()
                 imageResponse,
                 deferredImageResponse,
                 deferredMediaShrinkReview,
+                deferredLiveTimerResponse,
                 streamBodyPath,
                 deviceEvents,
                 browserEvents,
                 agentCommandEvents)) {
             close(clientSocket);
+            continue;
+        }
+
+        if (deferredLiveTimerResponse.deferredLiveTimerBody.valid()) {
+            completed->socket = clientSocket;
+            liveTimers.push_back({std::move(completed), std::move(deferredLiveTimerResponse)});
             continue;
         }
 
@@ -1392,36 +1455,10 @@ int SimpleHttpListener::runUntilStopped()
             continue;
         }
 
-        // Fast responses stay inline; all handlers retain their original thread.
-        // Transfer only the unsent suffix of an already authorized response.
-        const auto started = std::chrono::steady_clock::now();
-        ssize_t firstWrite;
-        do {
-            firstWrite = send(clientSocket, rawResponse.data(), rawResponse.size(),
-                              noSignalSendFlags() | MSG_DONTWAIT);
-        } while (firstWrite < 0 && errno == EINTR);
-        if (firstWrite >= 0 || errno == EAGAIN || errno == EWOULDBLOCK) {
-            const auto offset = firstWrite > 0 ? static_cast<std::size_t>(firstWrite) : 0U;
-            if (offset < rawResponse.size()) {
-                bool transferred = false;
-                try {
-                    if (!ordinaryWriters)
-                        ordinaryWriters = std::make_unique<BufferedResponseWriterPool>(1, 4, true);
-                    transferred = ordinaryWriters->enqueueRemainder(clientSocket, rawResponse, offset);
-                } catch (...) { /* Preserve the original synchronous transport fallback. */ }
-                if (transferred) {
-                    reportCorePerf("http.socket_write", started);
-                    continue;
-                }
-                writeAll(clientSocket, rawResponse.data() + offset,
-                         rawResponse.size() - offset, lifecycleWakeup_,
-                         [this] { runLifecycleTick(); });
-            }
-        }
-        reportCorePerf("http.socket_write", started);
-        close(clientSocket);
+        sendOrdinaryResponse(clientSocket, rawResponse);
     }
 
+    liveTimers.clear();
     receiving.clear();
     if (agentCommandWriters) agentCommandWriters->shutdown();
     browserEventWriters.shutdown();
@@ -1519,6 +1556,7 @@ bool SimpleHttpListener::prepareClientResponse(
     bool& imageResponse,
     std::function<std::string()>& deferredImageResponse,
     std::function<std::string()>& deferredMediaShrinkReview,
+    HttpServerResponse& deferredLiveTimerResponse,
     std::string& streamBodyPath,
     std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
     std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
@@ -1544,6 +1582,7 @@ bool SimpleHttpListener::prepareClientResponse(
     request.localOsdPeer = localOsdPeer;
     request.deferArtworkPreview = true;
     request.deferMediaShrinkReview = true;
+    request.deferLiveTimerRead = lifecycleWakeup_ && lifecycleWakeup_->available();
     const auto handlerStarted = std::chrono::steady_clock::now();
     HttpServerResponse response = server_.handleRequest(request);
     if (corePerfTrace()) reportCorePerf(coreHandlerPhase(request.path), handlerStarted);
@@ -1551,6 +1590,10 @@ bool SimpleHttpListener::prepareClientResponse(
         request.path.rfind("/api/agent/v1/", 0) == 0
             ? "agent-handler" : "http-handler",
         handlerStarted);
+    if (response.deferredLiveTimerBody.valid()) {
+        deferredLiveTimerResponse = std::move(response);
+        return true;
+    }
     if (response.deferredMediaShrinkReviewBody) {
         auto body = std::move(response.deferredMediaShrinkReviewBody);
         response.deferredMediaShrinkReviewBody = {};

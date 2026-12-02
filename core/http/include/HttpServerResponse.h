@@ -2,6 +2,7 @@
 #define HTTP_SERVER_RESPONSE_H
 
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 
@@ -37,6 +38,9 @@ struct HttpServerResponse {
 
     // Private Agent command-ready SSE: separate capacity, same bounded writer.
     std::shared_ptr<BrowserLiveEventSubscription> agentCommandEventSubscription;
+
+    // Already authorized live Timer read; completed by the backend worker.
+    std::shared_future<std::string> deferredLiveTimerBody = {};
 };
 
 #endif

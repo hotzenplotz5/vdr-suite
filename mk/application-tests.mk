@@ -75,6 +75,7 @@ test-dashboard-controller: prepare-test-db
 test-vdr-controller:
 	$(BUILD_CXX) $(CXXFLAGS) -pthread \
 		core/vdr/src/MockVdrAdapter.cpp \
+		core/vdr/src/VdrChangeState.cpp \
 		core/vdr/src/VdrService.cpp \
 		core/vdr/src/VdrOverviewService.cpp \
 		core/vdr/src/VdrOverviewJsonSerializer.cpp \

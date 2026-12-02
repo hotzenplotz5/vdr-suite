@@ -382,8 +382,60 @@ static void test_readback_candidates_rotate_lanes_and_operation_keys()
     std::cout << "POLL_READBACK_LANE_AND_OPERATION_FAIRNESS=PASS" << std::endl;
 }
 
+static void test_foreground_reads_share_backend_worker()
+{
+    ProviderGate held;
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots, "backend");
+    BackendPollingCoordinator coordinator;
+    coordinator.addPollingService("backend", polling);
+    std::thread::id worker;
+    std::mutex mutex;
+    std::condition_variable changed;
+    int wakes = 0;
+    const auto wake = [&] {
+        std::lock_guard<std::mutex> lock(mutex);
+        ++wakes;
+        changed.notify_all();
+    };
+    assert(coordinator.requestForegroundRead("backend", [&] {
+        worker = std::this_thread::get_id();
+        held.hold();
+    }, wake));
+    held.waitEntered();
+    const auto generation = [](const std::string&) { return std::string("g1"); };
+    std::vector<int> order;
+    assert(coordinator.requestReadback("backend", "g1", [&] {
+        assert(std::this_thread::get_id() == worker);
+        order.push_back(1);
+        return BackendPollingCoordinator::ReadbackPublication([] {});
+    }, wake));
+    coordinator.requestAll(generation, wake);
+    for (int i = 0; i < 4; ++i)
+        assert(coordinator.requestForegroundRead("backend", [&, i] {
+            assert(std::this_thread::get_id() == worker);
+            order.push_back(i + 2);
+        }, wake));
+    assert(!coordinator.requestForegroundRead("backend", [] {}, wake));
+    held.release();
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(changed.wait_for(lock, std::chrono::seconds(5), [&] { return wakes == 7; }));
+    }
+    assert((order == std::vector<int>{1, 2, 3, 4, 5}));
+    assert(coordinator.publishCompleted(generation).size() == 1);
+    coordinator.publishCompletedReadbacks(generation);
+    coordinator.stop();
+    std::cout << "POLL_FOREGROUND_SAME_WORKER_FAIRNESS=PASS" << std::endl;
+}
+
 int main()
 {
+    test_foreground_reads_share_backend_worker();
     test_readback_candidates_rotate_lanes_and_operation_keys();
     test_readback_slot_is_bounded_generation_fenced_and_owner_only();
     test_provider_workers_publish_only_on_owner_and_isolate_backends();

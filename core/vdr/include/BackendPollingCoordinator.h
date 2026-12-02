@@ -45,6 +45,10 @@ public:
     void requestReadbacks(std::vector<ReadbackCandidate> candidates,
         std::function<void()> wake);
     void publishCompletedReadbacks(const GenerationStamp& generation);
+    // Already admitted, read-only client request. No snapshot publication or
+    // mutation; execute on the same backend acquisition worker.
+    bool requestForegroundRead(const std::string& backendId,
+        std::function<void()> read, std::function<void()> wake);
     void stop();
 
     int backendCount() const;
