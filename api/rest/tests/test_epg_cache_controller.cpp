@@ -7,6 +7,7 @@
 #include "VdrService.h"
 
 #include <cassert>
+#include <iostream>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -556,8 +557,53 @@ static void test_window_read_filters_multiple_channel_ids()
 }
 
 
+static void test_deferred_epg_refresh_publishes_only_on_owner()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    EpgEventRepository repository(database);
+    assert(repository.ensureSchema());
+    MockEventAdapter adapter;
+    VdrService vdr(adapter);
+    EpgCacheService service(repository, vdr);
+    EpgCacheController controller(service);
+    VdrEventQuery query;
+    query.channelId = "channel-1";
+    query.from = 100;
+    query.timespan = 7200;
+    query.channelEventLimit = 5;
+    std::function<void()> work;
+    CacheRefreshScheduler schedule = [&](const std::string& id, std::function<void()> read) {
+        assert(id == "home");
+        work = std::move(read);
+        return true;
+    };
+    DeferredCacheRefresh complete;
+    assert(controller.tryDeferRefreshBackendWindow("home", query, schedule, complete));
+    assert(!work);
+    assert(!complete(false));
+    assert(work && adapter.boundedEventCalls == 0);
+    work();
+    assert(adapter.boundedEventCalls == 1);
+    assert(!service.getStatusForBackend("home").lastRefreshKnown);
+    const auto response = complete(false);
+    assert(response && response->statusCode == 200);
+    assert(service.getStatusForBackend("home").lastRefreshStored);
+    assert(controller.tryDeferRefreshBackendWindow("home", query, schedule, complete));
+    const auto cancelled = complete(true);
+    assert(cancelled && cancelled->statusCode == 503);
+    assert(adapter.boundedEventCalls == 1);
+    CacheRefreshScheduler unavailable = [](const std::string&, std::function<void()>) { return false; };
+    assert(controller.tryDeferRefreshBackendWindow("home", query, unavailable, complete));
+    const auto synchronous = complete(false);
+    assert(synchronous && synchronous->body == response->body);
+    assert(adapter.boundedEventCalls == 2);
+    std::cout << "EPG_EXPLICIT_REFRESH_ACQUIRE_BEFORE_PUBLICATION=PASS\n";
+}
+
 int main()
 {
+    test_deferred_epg_refresh_publishes_only_on_owner();
     test_unbounded_refresh_returns_bad_request_without_adapter_fetch();
     test_bounded_refresh_and_now_next_read_return_backend_scoped_json();
     test_per_channel_now_next_is_compact_and_bounded();
