@@ -229,6 +229,7 @@ inline std::string capabilities(const Snapshot &s)
     add("filteredAlbums",s.supports(LibraryEnabled|CatalogQuery|FilteredAlbums));
     add("albumArtworkId",s.supports(LibraryEnabled|CatalogQuery|AlbumArtworkId));
     add("albumIdentity",s.supports(LibraryEnabled|CatalogQuery|AlbumSourceAlias));
+    add("albumPlay",s.supports(LibraryEnabled|CatalogPlay|AlbumSourceAlias|AlbumAliasPlay));
     // Provider features only; do not imply that public mutation routes,
     // a public event stream or independent audio transport already exist.
     return out+'}';

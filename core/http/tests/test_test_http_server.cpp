@@ -656,6 +656,28 @@ int main()
         assert(server.handleRequest(music).statusCode==400 && musicReads==before+1);
     }
 
+    unsigned musicWrites=0;
+    server.setMusicMutationApi([&](const RequestSecurityContext& actor,const std::string& path,
+                                    const std::string& body,const std::string& backend) {
+        assert(actor.authenticated() && backend=="default");
+        assert(path.find("?backendId=default")!=std::string::npos);
+        assert(body==R"({"action":"pause"})");
+        ++musicWrites;
+        return ApiResponse{202,"application/json",R"({"status":"accepted"})",{{"Cache-Control","no-store"}}};
+    });
+    for(const std::string endpoint:{"control","play","edit","scan"}) {
+        HttpServerRequest music;
+        music.method="POST"; music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
+        music.body=R"({"action":"pause"})";
+        const auto before=musicWrites;
+        assert(server.handleRequest(music).statusCode==401 && musicWrites==before);
+        authorize(music);
+        const auto accepted=server.handleRequest(music);
+        assert(accepted.statusCode==202 && musicWrites==before+1);
+        music.path+="&backendId=secondary";
+        assert(server.handleRequest(music).statusCode==400 && musicWrites==before+1);
+    }
+
     // Verify the productive browser route and existing admission gate.
     HttpServerRequest unauthenticatedLive;
     unauthenticatedLive.method = "GET";

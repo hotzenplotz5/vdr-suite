@@ -135,6 +135,31 @@ int main()
     fixture.addBrowserAuthentication(deniedMusic);
     assert(fixture.gate.evaluate(deniedMusic).rejection.statusCode==403);
 
+    // Native music mutations reuse existing remote.control and Browser CSRF.
+    assert(fixture.grantRepository.ensureGrant(fixture.actorId,"recordings.view","default"));
+    for (const std::string endpoint : {"control","play","edit","scan"}) {
+        auto music=getRequest(); music.method="POST";
+        music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
+        music.body=R"({"action":"pause"})";
+        assert(fixture.gate.evaluate(music).rejection.statusCode==401);
+        fixture.addBrowserAuthentication(music,true);
+        assert(fixture.gate.evaluate(music).rejection.statusCode==403);
+        assert(fixture.grantRepository.ensureGrant(fixture.actorId,"remote.control","default"));
+        const auto permitted=fixture.gate.evaluate(music);
+        assert(permitted.allowed && permitted.protectedMutation &&
+               permitted.authorizationDecision.backendId=="default" &&
+               permitted.authorizationDecision.permission=="remote.control");
+        const auto original=music.path;
+        music.path=original+"&backendId=default";
+        assert(fixture.gate.evaluate(music).rejection.statusCode==400);
+        music.path="/api/v1/addons/music/"+endpoint+"?backendId=secondary";
+        assert(fixture.gate.evaluate(music).rejection.statusCode==403);
+        music.path=original; music.headers.erase("X-CSRF-Token");
+        assert(fixture.gate.evaluate(music).rejection.statusCode==403);
+        assert(fixture.grantRepository.revokeGrant(fixture.actorId,"remote.control","default"));
+    }
+    assert(fixture.grantRepository.revokeGrant(fixture.actorId,"recordings.view","default"));
+
     // Existing admin/CSRF rules, not a new gallery-specific role.
     for (const std::string endpoint : {"activation","sources"}) {
         const auto path = "/api/v1/addons/image/" + endpoint;

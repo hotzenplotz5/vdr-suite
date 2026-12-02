@@ -294,3 +294,14 @@ additional catalog/index. Legacy provider rows still browse; albumId is null.
 Socket and bridge regressions cover duplicate title/artist, stable ID when
 cover changes, exact source filter and invalid inputs. Playback mutation,
 activation, remote forwarding and real-VDR acceptance remain open. CI pending.
+
+### MUSIC.2 — native mutation routes (2026-12-02)
+
+Public control/play/edit/scan POST routes use existing remote.control,
+exact backend scope, Browser CSRF and protected mutation audit. Native
+control/scan admission, queued play and completed catalog edits are reported
+separately. No automatic replay, extra provider preflight or new permission.
+MP3 [4b5a42e](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/4b5a42ee37e1f98cabd593209fd486b5509c70cb)
+resolves exact album aliases in the existing native play worker. Socket,
+HTTP and admission fixtures cover positive/negative paths. SSE, activation,
+remote Agent and actual VDR acceptance remain open; CI pending.

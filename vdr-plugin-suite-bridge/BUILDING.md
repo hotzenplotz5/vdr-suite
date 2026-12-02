@@ -188,3 +188,7 @@ MusicCatalogQuery also carries the opt-in native album source alias flag
 an opaque source alias; exact track expansion sends it with the original
 album and effective artist. The bridge preserves native flags and identity
 without exposing the private cover path or changing any frame/ABI layout.
+
+MusicCatalogPlay supports optional native AlbumAlias kind 4 (capability
+4096), with the provider's source alias and exact album/artist instead of
+a source path. Existing queue worker and ABI layout remain unchanged.

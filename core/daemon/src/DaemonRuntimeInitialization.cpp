@@ -26,7 +26,7 @@
 #include "AddonActivationHttpPayload.h"
 #include "LocalMediaImportSourceAdmin.h"
 #include "../../../addons/image-gallery/include/ImageGalleryApi.h"
-#include "../../../addons/music/include/MusicReadApi.h"
+#include "../../../addons/music/include/MusicMutationApi.h"
 #include <fstream>
 #include <filesystem>
 
@@ -6523,24 +6523,21 @@ bool DaemonRuntime::initialize()
                 return ApiResponse{503, "application/json", "{\"error\":\"activation_unavailable\"}", {}};
             return imageApi->get(uri, intent.intent.desiredEnabled && imagePayloadAvailable());
         });
-    browserHttpServer->setMusicReadApi(
-        [this](const RequestSecurityContext&,const std::string& uri) -> ApiResponse {
+    auto musicAdmission=[this](const std::string& backendId,
+        vdrsuite::musicaddon::MusicRuntime*& runtime,bool& enabled) -> std::optional<ApiResponse> {
             using namespace vdrsuite::musicaddon;
-            ReadRequest request;
-            if (!parseReadRequest(uri,request))
-                return read_detail::error(400,"invalid_music_query");
             if (!backendRegistryService_ || !mediaImportActivationIntents_)
                 return read_detail::error(503,"activation_unavailable");
-            const auto backend=backendRegistryService_->getBackend(request.backendId);
+            const auto backend=backendRegistryService_->getBackend(backendId);
             if (!backend || !backend->enabled)
                 return read_detail::error(404,"music_backend_unavailable");
             const auto intent=mediaImportActivationIntents_->readForAdmission(
-                "music",request.backendId);
+                "music",backendId);
             if (intent.status!=vdrsuite::addons::IntentStatus::ok)
                 return read_detail::error(503,"activation_unavailable");
-            MusicRuntime *runtime=nullptr;
+            runtime=nullptr;
             for (const auto& context:backendRuntimeContexts_) {
-                if (context && context->backendId==request.backendId) {
+                if (context && context->backendId==backendId) {
                     runtime=context->musicRuntime.get();
                     break;
                 }
@@ -6560,13 +6557,33 @@ bool DaemonRuntime::initialize()
                     payloadAvailable=true; break;
                 }
             }
-            const bool enabled=intent.intent.desiredEnabled && payloadAvailable && runtime;
+            enabled=intent.intent.desiredEnabled && payloadAvailable && runtime;
+            return std::nullopt;
+        };
+    browserHttpServer->setMusicReadApi(
+        [musicAdmission](const RequestSecurityContext&,const std::string& uri) -> ApiResponse {
+            using namespace vdrsuite::musicaddon;
+            ReadRequest request;
+            if (!parseReadRequest(uri,request)) return read_detail::error(400,"invalid_music_query");
+            MusicRuntime *runtime=nullptr; bool enabled=false;
+            if (auto failure=musicAdmission(request.backendId,runtime,enabled)) return *failure;
             return readMusicApi(request,enabled,[runtime] { return runtime->snapshot(); },
                 [runtime](const native::Query& q,native::Page& page) {
                     return runtime->catalog(q,page);
                 },[runtime](std::int64_t id,native::ArtworkResult& image) {
                     return runtime->artwork(id,image);
                 });
+        });
+    browserHttpServer->setMusicMutationApi(
+        [musicAdmission](const RequestSecurityContext&,const std::string& uri,
+                         const std::string& body,const std::string& admittedBackend) -> ApiResponse {
+            using namespace vdrsuite::musicaddon;
+            MutationRequest request;
+            if (!parseMutationRequest(uri,body,request)||request.backendId!=admittedBackend)
+                return read_detail::error(400,"invalid_music_mutation");
+            MusicRuntime *runtime=nullptr; bool enabled=false;
+            if (auto failure=musicAdmission(request.backendId,runtime,enabled)) return *failure;
+            return mutateMusicApi(request,enabled,runtime);
         });
     auto clientHttpServer = std::make_unique<RecordingArtworkHttpServer>(
         std::move(browserHttpServer), recordingArtworkService_);

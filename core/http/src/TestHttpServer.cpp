@@ -2414,6 +2414,15 @@ HttpServerResponse TestHttpServer::handleRequest(
                 : ApiResponse{503, "application/json",
                       "{\"error\":\"addon_sources_unavailable\"}", {}};
         } 
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/music/control" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/play" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/edit" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/scan")
+        {
+            apiResponse = musicMutationLookup_
+                ? musicMutationLookup_(gate.context,request.path,request.body,gate.authorizationDecision.backendId)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"music_runtime_unavailable"}})",{}};
+        }
         else if (pathWithoutQuery(request.path) ==
                 "/api/v1/addons/media-tools/encoding")
         {

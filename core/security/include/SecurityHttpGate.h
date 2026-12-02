@@ -166,6 +166,9 @@ public:
              path == "/api/v1/addons/music/genres" ||
              path == "/api/v1/addons/music/playlists" ||
               path == "/api/v1/addons/music/artwork");
+        const bool isMusicMutation = isPost &&
+            (path == "/api/v1/addons/music/control" || path == "/api/v1/addons/music/play" ||
+             path == "/api/v1/addons/music/edit" || path == "/api/v1/addons/music/scan");
         const bool isAddonEncodingMutation =
             isPost && path == "/api/v1/addons/media-tools/encoding";
         const bool isAddonEncodingRead =
@@ -1327,7 +1330,7 @@ public:
             isPublicNativeTimerModify ||
             isAddonActivationMutation || isAddonSourceMutation ||
             isAddonEncodingMutation ||
-            isRemoteAction || isTimerCreateAction ||
+            isRemoteAction || isMusicMutation || isTimerCreateAction ||
             isPublicDevicePairingDecision ||
             isPublicAccountCreate ||
             isPublicAccountMutation ||
@@ -3266,10 +3269,28 @@ public:
                 requestToAuthorize.action = "media.recording.play";
             }
         }
-        else if (isRemoteAction)
+        else if (isRemoteAction || isMusicMutation)
         {
             requestToAuthorize.permission = "remote.control";
             requestToAuthorize.action = "remote.control";
+            if (isMusicMutation)
+            {
+                if (!gate.context.authenticated()) return rejectAuthentication(gate);
+                const auto scopes=queryStringValues(request.path,"backendId");
+                const bool valid=scopes.size()==1U && !scopes.front().empty() &&
+                    scopes.front().size()<=128U && scopes.front()!="." && scopes.front()!=".." &&
+                    std::all_of(scopes.front().begin(),scopes.front().end(),[](unsigned char c) {
+                        return std::isalnum(c)||c=='.'||c=='-'||c=='_';
+                    });
+                if (!valid)
+                {
+                    AuthorizationDecision denial;
+                    denial.permission="remote.control"; denial.action="remote.control";
+                    denial.backendId="*"; denial.reasonCode="invalid_backend_scope";
+                    return rejectWithAudit(gate,denial,400,"A single valid backendId is required.","");
+                }
+                requestToAuthorize.backendId=scopes.front();
+            }
         }
         else if (isPublicSearchTimerCreate)
         {
@@ -3458,7 +3479,7 @@ public:
             }
         }
 
-        const std::string operationId = jsonStringValue(request.body, "operationId");
+        const std::string operationId = isMusicMutation ? std::string{} : jsonStringValue(request.body, "operationId");
 
         if (gate.browserAuthenticated &&
             (browserSessionAuthenticator_ == nullptr ||

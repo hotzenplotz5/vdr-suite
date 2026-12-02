@@ -1,5 +1,5 @@
 #include "SuiteBridgeLocalControlTransport.h"
-#include "../../../addons/music/include/MusicReadApi.h"
+#include "../../../addons/music/include/MusicMutationApi.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1316,18 +1316,34 @@ int main()
         });
         waitForSocket(path);
         hbbtvEventConfig.socketPath=path;
-        SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
-        music::ControlStatus status=music::ControlStatus::Invalid;
-        const auto reply=transport.controlMusicPlayback(request,status);
-        assert(reply.transportSucceeded() && reply.replyCode==451 &&
-               status==music::ControlStatus::Inactive);
+        namespace addon=vdrsuite::musicaddon;
+        addon::MusicRuntime runtime("default",hbbtvEventConfig);
+        addon::MutationRequest api;
+        const std::string uri="/api/v1/addons/music/control?backendId=default";
+        assert(!addon::parseMutationRequest(uri,R"({"action":"next","action":"stop"})",api));
+        assert(!addon::parseMutationRequest(uri,R"({"action":"seekRelative","seconds":0})",api));
+        assert(!addon::parseMutationRequest(uri,R"({"action":"setShuffle","enabled":1})",api));
+        assert(!addon::parseMutationRequest(uri,R"({"action":"next","backendId":"other"})",api));
+        assert(!addon::parseMutationRequest(uri+"&backendId=other",R"({"action":"next"})",api));
+        assert(addon::parseMutationRequest(uri,R"({"enabled":true,"action":"setShuffle"})",api));
+        assert(addon::mutateMusicApi(api,false,&runtime).statusCode==404);
+        assert(addon::mutateMusicApi(api,true,&runtime).statusCode==409);
         provider.join();
+        assert(addon::mutateMusicApi(api,true,&runtime).body.find("music_outcome_unknown")!=std::string::npos);
+        std::thread accepted([&] { serveOperation(path,Operation::MusicPlaybackControl,900,"0",0,payload); });
+        waitForSocket(path);
+        assert(addon::mutateMusicApi(api,true,&runtime).statusCode==202);
+        accepted.join();
     }
 
     {
         namespace music = vdrsuite::agent::music;
         const std::string path = hbbtvEventPath + "-music-play";
-        const music::Play request{music::PlayKind::Playlist,true,23,{},{},{}};
+        namespace addon=vdrsuite::musicaddon;
+        music::Row album; album.source="0123456789abcdef0123456789abcdef";
+        album.title="Same Album"; album.albumArtist=""; album.flags=music::AlbumSourceAlias;
+        const std::string albumId=addon::albumIdentity(album);
+        const music::Play request{music::PlayKind::AlbumAlias,true,0,album.source,album.title,album.albumArtist};
         std::string payload, response;
         assert(music::encodePlay(request,payload));
         assert(music::encodePlayResult({0,12},response));
@@ -1336,11 +1352,17 @@ int main()
         });
         waitForSocket(path);
         hbbtvEventConfig.socketPath=path;
-        SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
-        music::PlayResult result;
-        const auto reply=transport.playMusicCatalog(request,result);
-        assert(reply.transportSucceeded() && reply.replyCode==900 &&
-               result.status==0 && result.count==12);
+        addon::MusicRuntime runtime("default",hbbtvEventConfig);
+        addon::MutationRequest api;
+        const std::string uri="/api/v1/addons/music/play?backendId=default";
+        assert(!addon::parseMutationRequest(uri,R"({"kind":"album","albumId":"17","enqueue":false})",api));
+        assert(!addon::parseMutationRequest(uri,R"({"kind":"track","trackId":17,"enqueue":false})",api));
+        assert(addon::parseMutationRequest(uri,R"({"kind":"playlist","playlistId":"23","enqueue":true})",api));
+        assert(addon::parseMutationRequest(uri,R"({"kind":"track","trackId":"9223372036854775807","enqueue":false})",api));
+        assert(addon::parseMutationRequest(uri,"{\"kind\":\"album\",\"albumId\":\""+albumId+"\",\"enqueue\":true}",api));
+        const auto queued=addon::mutateMusicApi(api,true,&runtime);
+        assert(queued.statusCode==202 && queued.body.find("\"count\":12")!=std::string::npos &&
+               queued.body.find("\"status\":\"queued\"")!=std::string::npos);
         provider.join();
     }
 
@@ -1410,11 +1432,24 @@ int main()
         });
         waitForSocket(path);
         hbbtvEventConfig.socketPath=path;
-        SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
-        music::CatalogStatus status=music::CatalogStatus::Failed;
-        const auto reply=transport.editMusicCatalog(edit,status);
-        assert(reply.transportSucceeded() && reply.replyCode==900 &&
-               status==music::CatalogStatus::Accepted);
+        namespace addon=vdrsuite::musicaddon;
+        addon::MusicRuntime runtime("default",hbbtvEventConfig);
+        addon::MutationRequest api;
+        const std::string uri="/api/v1/addons/music/edit?backendId=default";
+        assert(!addon::parseMutationRequest(uri,R"({"action":"deletePlaylist","playlistId":"0"})",api));
+        assert(!addon::parseMutationRequest(uri,R"({"action":"createPlaylist","name":"Mix","trackId":"2"})",api));
+        for(const std::string &body:{
+            std::string(R"({"action":"createPlaylist","name":"Mix"})"),
+            std::string(R"({"action":"appendTrack","trackId":"17","name":"Mix"})"),
+            std::string(R"({"action":"renamePlaylist","playlistId":"2","name":"New"})"),
+            std::string(R"({"action":"deletePlaylist","playlistId":"2"})"),
+            std::string(R"({"action":"removeTrack","playlistId":"2","trackId":"17"})"),
+            std::string(R"({"action":"moveUp","playlistId":"2","trackId":"17"})"),
+            std::string(R"({"action":"moveDown","playlistId":"2","trackId":"17"})")})
+            assert(addon::parseMutationRequest(uri,body,api));
+        assert(addon::parseMutationRequest(uri,R"({"action":"setFavorite","trackId":"17","favorite":true})",api));
+        const auto completed=addon::mutateMusicApi(api,true,&runtime);
+        assert(completed.statusCode==200 && completed.body.find("\"status\":\"completed\"")!=std::string::npos);
         provider.join();
     }
     {
@@ -1427,11 +1462,16 @@ int main()
         });
         waitForSocket(path);
         hbbtvEventConfig.socketPath=path;
-        SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
-        music::CatalogStatus status=music::CatalogStatus::Failed;
-        const auto reply=transport.scanMusicCatalog(music::ScanAction::Full,status);
-        assert(reply.transportSucceeded() && reply.replyCode==451 &&
-               status==music::CatalogStatus::Busy);
+        namespace addon=vdrsuite::musicaddon;
+        addon::MusicRuntime runtime("default",hbbtvEventConfig);
+        addon::MutationRequest api;
+        const std::string uri="/api/v1/addons/music/scan?backendId=default";
+        assert(!addon::parseMutationRequest(uri,R"({"action":"full","path":"/private"})",api));
+        assert(addon::parseMutationRequest(uri,R"({"action":"cancel"})",api));
+        assert(addon::parseMutationRequest(uri,R"({"action":"incremental"})",api));
+        assert(addon::parseMutationRequest(uri,R"({"action":"full"})",api));
+        const auto busy=addon::mutateMusicApi(api,true,&runtime);
+        assert(busy.statusCode==503 && busy.body.find("music_native_busy")!=std::string::npos);
         provider.join();
     }
 

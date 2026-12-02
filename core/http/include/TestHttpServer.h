@@ -99,6 +99,10 @@ public:
         musicReadLookup_ = std::move(lookup);
     }
 
+    using MusicMutationLookup = std::function<ApiResponse(const RequestSecurityContext&,
+        const std::string&,const std::string&,const std::string&)>;
+    void setMusicMutationApi(MusicMutationLookup lookup) { musicMutationLookup_=std::move(lookup); }
+
     HttpServerResponse handleRequest(
         const HttpServerRequest& request) const override;
 
@@ -136,6 +140,7 @@ private:
     AddonSourceMutation imageSourcesMutation_;
     AddonSourceLookup imageGalleryLookup_;
     AddonSourceLookup musicReadLookup_;
+    MusicMutationLookup musicMutationLookup_;
     std::unique_ptr<Database> securityDatabase_;
     std::unique_ptr<AccountabilityEventRepository>
         accountabilityEventRepository_;

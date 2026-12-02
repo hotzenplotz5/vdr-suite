@@ -3,7 +3,7 @@
 #include "SuiteBridgeMusicCatalogProtocol.h"
 
 namespace vdrsuite::agent::music {
-enum class PlayKind : std::uint32_t { Track=1, Album=2, Playlist=3 };
+enum class PlayKind : std::uint32_t { Track=1, Album=2, Playlist=3, AlbumAlias=4 };
 struct Play {
     PlayKind kind=PlayKind::Track;
     bool enqueue=false;
@@ -17,7 +17,8 @@ inline bool validPlay(const Play &p)
 {
     if(p.kind==PlayKind::Track || p.kind==PlayKind::Playlist)
         return p.id>0 && p.source.empty() && p.album.empty() && p.albumArtist.empty();
-    return p.kind==PlayKind::Album && p.id==0 &&
+    return (p.kind==PlayKind::Album||p.kind==PlayKind::AlbumAlias) && p.id==0 &&
+        (p.kind!=PlayKind::AlbumAlias||validAlbumSourceAlias(p.source)) &&
         !p.source.empty() && !p.album.empty() &&
         validText(p.source,SourceMax) && validText(p.album,TextMax) &&
         validText(p.albumArtist,TextMax);

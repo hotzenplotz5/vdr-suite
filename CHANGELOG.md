@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music API v1 native mutations (development)
+
+- Backend-scoped player control, track/album/playlist play and enqueue, favorites, playlist edits and scans through existing native MP3 workers and remote.control/CSRF/audit. No automatic replay or new database.
+
 ## 2026-12-02 — Music API v1 exact album expansion (development)
 
 - Stable native album source alias and opaque albumId separate from artwork; exact paged track expansion through existing provider. Older providers retain browsing. No database or path exposure.

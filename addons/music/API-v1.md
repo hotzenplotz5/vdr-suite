@@ -26,7 +26,7 @@ OpenAPI inventory is not promoted until activation/production acceptance.
 providerFeatures lists native capability evidence, not permissions or
 availability of unimplemented public routes: playbackState, nativeControl,
 changeHints, library, catalog, catalogPlay, catalogEdit, artwork, scan,
-filteredAlbums, albumArtworkId, albumIdentity. No independent client audio claim.
+filteredAlbums, albumArtworkId, albumIdentity, albumPlay. No independent client audio claim.
 
 playback includes mode, sequence, queueRevision, libraryRevision, trackId,
 positionAnchorMs, durationMs, selected, count, repeat, shuffle, stream,
@@ -38,7 +38,7 @@ the native signed value. No filename or source paths. Reconnect and event
 hints require a fresh authoritative read, not assumptions about a monotonic
 provider sequence across restart.
 
-Mutations, SSE, remote Agent forwarding,
+SSE, remote Agent forwarding,
 package activation and real-VDR acceptance remain future slices.
 
 ## Catalog collections (development)
@@ -85,4 +85,41 @@ it contains a native source alias and lossless album metadata, no path or
 credential. Native source resolution uses existing indexed source keys, not
 a full track walk or second database. Missing source/group returns an empty
 page; unsupported old provider returns 409 only for album expansion. Ordinary
-catalog browsing stays available. Exact album playback remains a later slice.
+catalog browsing stays available. Exact album playback uses the same opaque ID.
+
+## Native player, library edits and scans (development)
+
+POST under /api/v1/addons/music/{control,play,edit,scan}?backendId=ID uses
+existing backend-scoped remote.control (the same native VDR remote access),
+Browser CSRF and accountability. No new permission, session/lease, worker,
+player, database or replay. The authenticated exact query scope is authoritative;
+JSON fields are typed, unique and unordered. Native admission is authoritative,
+without an extra provider snapshot preflight. Responses do not claim decoded audio.
+
+| Endpoint | JSON example | Success |
+| --- | --- | --- |
+| control | {"action":"pause"} | 202 accepted |
+| control | {"action":"seekRelative","seconds":-10} | 202 accepted |
+| control | {"action":"setShuffle","enabled":true} | 202 accepted |
+| play | {"kind":"track","trackId":"17","enqueue":false} | 202 queued, count |
+| play | {"kind":"album","albumId":"opaque ID","enqueue":false} | 202 queued, count |
+| play | {"kind":"playlist","playlistId":"2","enqueue":true} | 202 queued, count |
+| edit | {"action":"setFavorite","trackId":"17","favorite":true} | 200 completed |
+| edit | {"action":"createPlaylist","name":"Mix"} | 200 completed |
+| edit | {"action":"appendTrack","name":"Mix","trackId":"17"} | 200 completed |
+| edit | {"action":"renamePlaylist","playlistId":"2","name":"New"} | 200 completed |
+| edit | {"action":"deletePlaylist","playlistId":"2"} | 200 completed |
+| edit | {"action":"removeTrack","playlistId":"2","trackId":"17"} | 200 completed |
+| edit | {"action":"moveUp","playlistId":"2","trackId":"17"} | 200 completed |
+| edit | {"action":"moveDown","playlistId":"2","trackId":"17"} | 200 completed |
+| scan | {"action":"incremental"} | 202 accepted |
+
+Control also supports play, stop, next, previous and setRepeat (enabled bool).
+Scan also supports full and cancel. Album play uses provider capability 4096
+and native play kind 4, not a separate source lookup or cover track.
+Native queue admission is not playback confirmation; scan admission is not
+scan completion. Edit completion reflects the native result. On uncertain
+transport outcome, return 503 music_outcome_unknown; never automatically
+replay mutations. Read the authoritative state; public SSE integration follows.
+Invalid input is 400, inactive control 409, disabled add-on 404, native busy
+or failed/unavailable 503. Actual runtime activation and real-VDR remain open.

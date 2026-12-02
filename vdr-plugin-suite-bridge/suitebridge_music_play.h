@@ -7,7 +7,8 @@
 #include <memory>
 #include <mutex>
 
-// Native service.h ABI at MP3 9e84f05a35a3fad755007648c66959285196fd18.
+// Native service.h ABI at MP3 4b5a42ee37e1f98cabd593209fd486b5509c70cb.
+// Opt-in AlbumAlias kind 4 reuses the same exact album fields.
 struct MP3CatalogPlayV1 {
     uint32_t size, kind, enqueue, status;
     int64_t id;
