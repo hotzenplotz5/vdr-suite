@@ -1204,11 +1204,11 @@ int SimpleHttpListener::runUntilStopped()
         reportCorePerf("http.socket_write", started);
         close(clientSocket);
     };
-    struct PendingLiveTimer {
+    struct PendingProviderResponse {
         std::unique_ptr<PendingHttpRequest> client;
         HttpServerResponse response;
     };
-    std::vector<PendingLiveTimer> liveTimers;
+    std::vector<PendingProviderResponse> pendingProviderResponses;
     std::vector<std::unique_ptr<PendingHttpRequest>> receiving;
     while (!shouldStop_()) {
         runLifecycleTick();
@@ -1216,22 +1216,43 @@ int SimpleHttpListener::runUntilStopped()
 
         // Worker completion uses the existing lifecycle eventfd. No wait on
         // a future, provider I/O or router re-entry on the listener.
-        for (auto it = liveTimers.begin(); it != liveTimers.end();) {
+        bool refreshPending = false;
+        for (auto it = pendingProviderResponses.begin(); it != pendingProviderResponses.end();) {
             auto& response = it->response;
-            if (response.deferredLiveTimerBody.wait_for(std::chrono::seconds(0)) !=
-                std::future_status::ready) {
-                ++it;
-                continue;
-            }
-            try {
-                response.body = response.deferredLiveTimerBody.get();
-            } catch (...) {
-                response.statusCode = 503;
-                response.body = "{\"error\":\"live timer provider unavailable\"}";
+            if (response.deferredCacheRefresh) {
+                // Keep the original serial ordering of explicit refreshes.
+                // The provider-only wait does not prevent other HTTP work.
+                if (refreshPending) {
+                    ++it;
+                    continue;
+                }
+                auto complete = std::move(response.deferredCacheRefresh);
+                const auto started = std::chrono::steady_clock::now();
+                if (!complete(response, false)) {
+                    response.deferredCacheRefresh = std::move(complete);
+                    refreshPending = true;
+                    ++it;
+                    continue;
+                }
+                reportCorePerf("http.deferred_cache_refresh_owner", started);
+                reportCorePerf("http.deferred_cache_refresh_total", it->client->started);
+                reportSlowListenerPhase("deferred-cache-refresh", started);
+            } else {
+                if (response.deferredLiveTimerBody.wait_for(std::chrono::seconds(0)) !=
+                    std::future_status::ready) {
+                    ++it;
+                    continue;
+                }
+                try {
+                    response.body = response.deferredLiveTimerBody.get();
+                } catch (...) {
+                    response.statusCode = 503;
+                    response.body = "{\"error\":\"live timer provider unavailable\"}";
+                }
             }
             auto raw = serializeResponse(response, false);
             sendOrdinaryResponse(it->client->release(), raw);
-            it = liveTimers.erase(it);
+            it = pendingProviderResponses.erase(it);
         }
 
         // One poll owns the kernel accept queues, lifecycle wake and every
@@ -1240,11 +1261,20 @@ int SimpleHttpListener::runUntilStopped()
         std::size_t localReceiving = 0;
         for (const auto& pending : receiving)
             if (pending->local) ++localReceiving;
+        // Pending explicit refresh sockets use the existing per-listener
+        // receive budget; no unbounded second admission queue.
+        std::size_t localRefreshes = 0;
+        std::size_t tcpRefreshes = 0;
+        for (const auto& pending : pendingProviderResponses) {
+            if (!pending.response.deferredCacheRefresh) continue;
+            if (pending.client->local) ++localRefreshes;
+            else ++tcpRefreshes;
+        }
         std::vector<pollfd> reads;
         reads.reserve(3 + receiving.size());
-        reads.push_back({receiving.size() - localReceiving < LISTEN_BACKLOG
+        reads.push_back({receiving.size() - localReceiving + tcpRefreshes < LISTEN_BACKLOG
                             ? listenSocket : -1, POLLIN, 0});
-        reads.push_back({localReceiving < LISTEN_BACKLOG ? localSocket : -1,
+        reads.push_back({localReceiving + localRefreshes < LISTEN_BACKLOG ? localSocket : -1,
                          POLLIN, 0});
         reads.push_back({lifecycleWakeup_ ? lifecycleWakeup_->descriptor() : -1,
                          POLLIN, 0});
@@ -1356,7 +1386,7 @@ int SimpleHttpListener::runUntilStopped()
         bool imageResponse = false;
         std::function<std::string()> deferredImageResponse;
         std::function<std::string()> deferredMediaShrinkReview;
-        HttpServerResponse deferredLiveTimerResponse;
+        HttpServerResponse deferredProviderResponse;
         std::string streamBodyPath;
         std::shared_ptr<DeviceLiveEventSubscription> deviceEvents;
         std::shared_ptr<BrowserLiveEventSubscription> browserEvents;
@@ -1370,7 +1400,7 @@ int SimpleHttpListener::runUntilStopped()
                 imageResponse,
                 deferredImageResponse,
                 deferredMediaShrinkReview,
-                deferredLiveTimerResponse,
+                deferredProviderResponse,
                 streamBodyPath,
                 deviceEvents,
                 browserEvents,
@@ -1379,9 +1409,10 @@ int SimpleHttpListener::runUntilStopped()
             continue;
         }
 
-        if (deferredLiveTimerResponse.deferredLiveTimerBody.valid()) {
+        if (deferredProviderResponse.deferredLiveTimerBody.valid() ||
+            deferredProviderResponse.deferredCacheRefresh) {
             completed->socket = clientSocket;
-            liveTimers.push_back({std::move(completed), std::move(deferredLiveTimerResponse)});
+            pendingProviderResponses.push_back({std::move(completed), std::move(deferredProviderResponse)});
             continue;
         }
 
@@ -1458,7 +1489,15 @@ int SimpleHttpListener::runUntilStopped()
         sendOrdinaryResponse(clientSocket, rawResponse);
     }
 
-    liveTimers.clear();
+    // Provider acquisition cannot mutate the cache. Account for cancelled
+    // refreshes on the serial owner before closing their client sockets.
+    for (auto& pending : pendingProviderResponses) {
+        if (pending.response.deferredCacheRefresh) {
+            auto complete = std::move(pending.response.deferredCacheRefresh);
+            complete(pending.response, true);
+        }
+    }
+    pendingProviderResponses.clear();
     receiving.clear();
     if (agentCommandWriters) agentCommandWriters->shutdown();
     browserEventWriters.shutdown();
@@ -1556,7 +1595,7 @@ bool SimpleHttpListener::prepareClientResponse(
     bool& imageResponse,
     std::function<std::string()>& deferredImageResponse,
     std::function<std::string()>& deferredMediaShrinkReview,
-    HttpServerResponse& deferredLiveTimerResponse,
+    HttpServerResponse& deferredProviderResponse,
     std::string& streamBodyPath,
     std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
     std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
@@ -1583,6 +1622,7 @@ bool SimpleHttpListener::prepareClientResponse(
     request.deferArtworkPreview = true;
     request.deferMediaShrinkReview = true;
     request.deferLiveTimerRead = lifecycleWakeup_ && lifecycleWakeup_->available();
+    request.deferCacheRefresh = request.deferLiveTimerRead;
     const auto handlerStarted = std::chrono::steady_clock::now();
     HttpServerResponse response = server_.handleRequest(request);
     if (corePerfTrace()) reportCorePerf(coreHandlerPhase(request.path), handlerStarted);
@@ -1590,8 +1630,8 @@ bool SimpleHttpListener::prepareClientResponse(
         request.path.rfind("/api/agent/v1/", 0) == 0
             ? "agent-handler" : "http-handler",
         handlerStarted);
-    if (response.deferredLiveTimerBody.valid()) {
-        deferredLiveTimerResponse = std::move(response);
+    if (response.deferredLiveTimerBody.valid() || response.deferredCacheRefresh) {
+        deferredProviderResponse = std::move(response);
         return true;
     }
     if (response.deferredMediaShrinkReviewBody) {

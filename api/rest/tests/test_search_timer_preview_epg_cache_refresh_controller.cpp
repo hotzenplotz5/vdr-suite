@@ -148,8 +148,49 @@ static void test_controller_returns_unavailable_when_refresh_fails()
     assert(adapter.selectiveEventsReadCount == 1);
 }
 
+static void test_deferred_preview_refresh_preserves_cache_state_and_result()
+{
+    RefreshControllerCountingAdapter adapter;
+    VdrService service(adapter);
+    SearchTimerPreviewEpgCache cache;
+    SearchTimerPreviewEpgCacheRefreshService refreshService(cache, service);
+    SearchTimerPreviewEpgCacheRefreshServiceRegistry registry;
+    registry.registerService("remote", refreshService);
+    SearchTimerPreviewEpgCacheRefreshController controller(registry);
+    std::function<void()> work;
+    CacheRefreshScheduler schedule = [&](const std::string& id, std::function<void()> read) {
+        assert(id == "remote");
+        work = std::move(read);
+        return true;
+    };
+    DeferredCacheRefresh complete;
+    controller.refreshBackend("remote", 100, 7200, -1, 0, 33, schedule, &complete);
+    assert(complete && !work);
+    assert(!complete(false));
+    assert(cache.statusForBackend("remote") == SearchTimerPreviewEpgCacheStatus::Warming);
+    work();
+    assert(adapter.selectiveEventsReadCount == 1);
+    assert(cache.statusForBackend("remote") == SearchTimerPreviewEpgCacheStatus::Warming);
+    auto response = complete(false);
+    assert(response && response->statusCode == 200);
+    assert(cache.readyEventCountForBackend("remote") == 1);
+    controller.refreshBackend("remote", 100, 7200, -1, 0, 33, schedule, &complete);
+    response = complete(true);
+    assert(response && response->statusCode == 503);
+    assert(cache.readyEventCountForBackend("remote") == 1);
+    adapter.throwOnSelectiveEvents = true;
+    controller.refreshBackend("remote", 100, 7200, -1, 0, 33, schedule, &complete);
+    assert(!complete(false));
+    work();
+    response = complete(false);
+    assert(response && response->statusCode == 503);
+    assert(cache.statusForBackend("remote") == SearchTimerPreviewEpgCacheStatus::Unavailable);
+    std::cout << "SEARCHTIMER_EXPLICIT_REFRESH_ACQUIRE_BEFORE_PUBLICATION=PASS\n";
+}
+
 int main()
 {
+    test_deferred_preview_refresh_preserves_cache_state_and_result();
     test_controller_refreshes_registered_backend();
     test_controller_returns_not_found_for_unknown_backend();
     test_controller_returns_unavailable_when_refresh_fails();

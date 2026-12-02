@@ -209,6 +209,8 @@ Implementation order and acceptance: [PWA plan](../development/pwa-local-first-f
 
 **PERF-FINAL.1 — shared diagnostics prerequisite:** serialize concurrent sample append/eviction and snapshot reads on the existing RuntimeDiagnosticsService; aggregate outside the lock from a bounded value snapshot. Extend the existing native regression with concurrent writers and readers. No provider or lifecycle ownership change; full CI and real E2E remain open.
 
+**PERF-FINAL.2 — explicit EPG refresh:** acquire native data for the existing protected EPG and SearchTimer preview POST routes on the existing per-backend worker, publish and account for the actual result on the serial owner. Preserve explicit refresh order, fallback and query/backend semantics, use the existing listener receive budget for pending sockets, cancel without publication. Native controller, listener and actual security outcome tests added. Hosted CI and real latency pending.
+
 **PERF-FINAL.2 — EPG acquisition boundary:** split the existing refresh into owned native acquisition and original cache persistence/publication. Background warmup releases its shared execution lease around only provider acquisition, reacquires before cache/Genre work, and checks shutdown before publication. Native no-side-effect regression added; explicit HTTP deferral, hosted CI and runtime timing pending.
 
 **PERF-FINAL.2 — preview cache retirement:** release replaced immutable EPG payloads and retired map nodes outside the existing cache mutex on warming, unavailable and clear paths; preserve atomic status and reader lifetimes. Avoid replay-history scan on each HbbTV frame hint. Native retirement regression added; CI and runtime contention measurements pending.

@@ -5503,6 +5503,13 @@ bool DaemonRuntime::initialize()
 
     apiRouter_->setSearchTimerPreviewEpgCache(
         searchTimerPreviewEpgCache_.get());
+    apiRouter_->setCacheRefreshScheduler([this](const std::string& backendId,
+        std::function<void()> read) {
+        if (!providerPollingAsync_) return false;
+        return backendPollingCoordinator_->requestForegroundRead(
+            backendId, std::move(read),
+            [this] { recordingCompletionWakeup_.notify(); });
+    });
     // MLD.F2.4: optional install-owned, read-only local Backend status.
     // Never advertise "ready" solely from BackendRegistry::online: the
     // registered Agent and both observations must match the current lease.

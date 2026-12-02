@@ -571,6 +571,7 @@ static void test_owned_epg_acquisition_has_no_cache_side_effects()
     query.timespan = 7200;
     query.channelEventLimit = 5;
 
+    adapter.events = {make_event("owned", "channel-1", "Owned", "120", "180")};
     auto acquired = service.acquireBackendWindow(query);
     assert(adapter.boundedEventCalls == 1);
     assert(service.countForBackend("home") == 0);
@@ -578,7 +579,8 @@ static void test_owned_epg_acquisition_has_no_cache_side_effects()
     const auto expectedCount = acquired.events.size();
     const auto result = service.completeBackendWindow("home", query, std::move(acquired));
     assert(result.accepted && result.fetched && result.stored);
-    assert(result.eventCount == expectedCount);
+    assert(expectedCount == 1 && result.eventCount == expectedCount);
+    assert(service.countForBackend("home") == 1);
     assert(service.getStatusForBackend("home").lastRefreshStored);
     assert(adapter.boundedEventCalls == 1);
 

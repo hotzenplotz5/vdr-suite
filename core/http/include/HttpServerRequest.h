@@ -22,6 +22,7 @@ struct HttpServerRequest {
     bool localOsdPeer = false;
     // Native listener opt-in, not an HTTP header.
     bool deferLiveTimerRead = false;
+    bool deferCacheRefresh = false;
 };
 
 #endif

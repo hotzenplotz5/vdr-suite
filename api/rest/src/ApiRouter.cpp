@@ -376,7 +376,8 @@ ApiResponse ApiRouter::handlePost(
     const std::string& body,
     const std::string& ifMatch,
     const std::string& requestId,
-    const std::string& correlationId)
+    const std::string& correlationId,
+    DeferredCacheRefresh* deferredCacheRefresh)
 {
     (void)body;
 
@@ -476,9 +477,11 @@ ApiResponse ApiRouter::handlePost(
         query.onlyCount = isTruthy(queryParameters.get("only_count")) ||
             isTruthy(queryParameters.get("onlyCount"));
 
-        return epgCacheController_->refreshBackendWindow(
-            normalizeBackendId(queryParameters.get("backend")),
-            query);
+        const auto backendId = normalizeBackendId(queryParameters.get("backend"));
+        if (deferredCacheRefresh && epgCacheController_->tryDeferRefreshBackendWindow(
+                backendId, query, cacheRefreshScheduler_, *deferredCacheRefresh))
+            return ApiResponse{};
+        return epgCacheController_->refreshBackendWindow(backendId, query);
     }
 
     if (path == "/api/searchtimers/preview/cache/refresh" ||
@@ -502,7 +505,8 @@ ApiResponse ApiRouter::handlePost(
             queryParameters.getInt("limit", 0),
             queryParameters.getInt(
                 "channelEventLimit",
-                queryParameters.getInt("chevents", 50)));
+                queryParameters.getInt("chevents", 50)),
+            cacheRefreshScheduler_, deferredCacheRefresh);
     }
 
     if (path == "/api/searchtimers/real-test" ||

@@ -41,6 +41,9 @@ struct HttpServerResponse {
 
     // Already authorized live Timer read; completed by the backend worker.
     std::shared_future<std::string> deferredLiveTimerBody = {};
+    // Serial-owner completion after provider-only EPG acquisition. False
+    // means pending; cancellation performs no acquired-data publication.
+    std::function<bool(HttpServerResponse&, bool)> deferredCacheRefresh = {};
 };
 
 #endif
