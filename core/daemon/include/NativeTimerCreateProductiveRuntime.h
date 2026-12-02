@@ -68,6 +68,8 @@ advanceNativeTimerCreateRuntimeOnce(
     vdrsuite::timers::NativeTimerCreateOperationCompletionService&
         completionService,
     const NativeTimerCreateReadbackAcquirer& readbackAcquirer,
-    std::int64_t now);
+    std::int64_t now,
+    const std::string& readbackOperationId = {},
+    const std::string& readbackOperationRevision = {});
 
 } // namespace vdrsuite::daemon

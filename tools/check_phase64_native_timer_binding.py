@@ -182,7 +182,9 @@ passive_refresh_valid = (
         "service.applyPresentObservation(",
         "observed.observation, true,",
         "item.bindingId, item.bindingRevision",
-        "backendPollingCoordinator_->requestReadback(",
+        "readbackCandidates.push_back({",
+        "ReadbackLane::passiveFreshness",
+        "backendPollingCoordinator_->requestReadbacks(",
         "backendPollingCoordinator_->publishCompletedReadbacks(",
     ]) and
     all(t in passive_repo.read_text(encoding="utf-8") for t in [

@@ -1,5 +1,6 @@
 #include "BackendPollingCoordinator.h"
 
+#include <array>
 #include <condition_variable>
 #include <exception>
 #include <iostream>
@@ -41,6 +42,8 @@ struct BackendPollingCoordinator::Entry
     // busy belongs only to the serial caller; worker communicates via slots.
     bool busy = false;
     bool readbackBusy = false;
+    std::size_t nextReadbackLane = 0;
+    std::array<std::string, 3> readbackCursors;
     std::optional<std::string> lastScheduledGeneration;
     bool refreshAfterGenerationChange = false;
     bool stopping = false;
@@ -254,6 +257,38 @@ bool BackendPollingCoordinator::requestReadback(
         }
     }
     return false;
+}
+
+void BackendPollingCoordinator::requestReadbacks(
+    std::vector<ReadbackCandidate> candidates, std::function<void()> wake)
+{
+    for (auto& entry : entries_) {
+        if (entry->readbackBusy) continue;
+        constexpr std::size_t laneCount = 3;
+        for (std::size_t offset = 0; offset < laneCount; ++offset) {
+            const auto lane = (entry->nextReadbackLane + offset) % laneCount;
+            const auto& cursor = entry->readbackCursors[lane];
+            ReadbackCandidate* first = nullptr;
+            ReadbackCandidate* next = nullptr;
+            for (auto& candidate : candidates) {
+                if (candidate.backendId != entry->backendId ||
+                    static_cast<std::size_t>(candidate.lane) != lane ||
+                    !candidate.acquire)
+                    continue;
+                if (!first || candidate.key < first->key) first = &candidate;
+                if (candidate.key > cursor && (!next || candidate.key < next->key))
+                    next = &candidate;
+            }
+            auto* selected = next ? next : first;
+            if (!selected) continue;
+            if (requestReadback(entry->backendId, std::move(selected->generation),
+                    std::move(selected->acquire), wake)) {
+                entry->readbackCursors[lane] = std::move(selected->key);
+                entry->nextReadbackLane = (lane + 1) % laneCount;
+            }
+            break;
+        }
+    }
 }
 
 void BackendPollingCoordinator::publishCompletedReadbacks(

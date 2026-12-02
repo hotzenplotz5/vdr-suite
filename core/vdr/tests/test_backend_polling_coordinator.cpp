@@ -334,8 +334,57 @@ static void test_readback_slot_is_bounded_generation_fenced_and_owner_only()
     std::cout << "POLL_READBACK_SLOT_OWNER_GENERATION_ISOLATION=PASS" << std::endl;
 }
 
+static void test_readback_candidates_rotate_lanes_and_operation_keys()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots, "backend");
+    BackendPollingCoordinator coordinator;
+    coordinator.addPollingService("backend", polling);
+
+    using Lane = BackendPollingCoordinator::ReadbackLane;
+    using Candidate = BackendPollingCoordinator::ReadbackCandidate;
+    std::mutex mutex;
+    std::condition_variable changed;
+    int wakes = 0;
+    std::vector<std::string> publications;
+    const auto wake = [&] {
+        std::lock_guard<std::mutex> lock(mutex);
+        ++wakes;
+        changed.notify_all();
+    };
+    const auto generation = [](const std::string&) { return std::string("g1"); };
+    const auto candidate = [&](Lane lane, std::string key) {
+        return Candidate{"backend", lane, key, "g1", [&, key] {
+            return BackendPollingCoordinator::ReadbackPublication(
+                [&, key] { publications.push_back(key); });
+        }};
+    };
+    for (int i = 0; i < 6; ++i) {
+        coordinator.requestReadbacks({
+            candidate(Lane::passiveFreshness, "passive"),
+            candidate(Lane::mutationVerification, "op-b"),
+            candidate(Lane::explicitSnapshot, "snapshot"),
+            candidate(Lane::mutationVerification, "op-a")}, wake);
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            assert(changed.wait_for(lock, std::chrono::seconds(5),
+                [&] { return wakes >= i + 1; }));
+        }
+        coordinator.publishCompletedReadbacks(generation);
+    }
+    assert((publications == std::vector<std::string>{
+        "snapshot", "op-a", "passive", "snapshot", "op-b", "passive"}));
+    coordinator.stop();
+    std::cout << "POLL_READBACK_LANE_AND_OPERATION_FAIRNESS=PASS" << std::endl;
+}
+
 int main()
 {
+    test_readback_candidates_rotate_lanes_and_operation_keys();
     test_readback_slot_is_bounded_generation_fenced_and_owner_only();
     test_provider_workers_publish_only_on_owner_and_isolate_backends();
     test_coordinator_tracks_backend_count();

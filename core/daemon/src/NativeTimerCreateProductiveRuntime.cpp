@@ -228,22 +228,37 @@ advanceNativeTimerCreateRuntimeOnce(
     TimerAssignmentFulfillmentService& fulfillmentService,
     NativeTimerCreateOperationCompletionService& completionService,
     const NativeTimerCreateReadbackAcquirer& readbackAcquirer,
-    std::int64_t now)
+    std::int64_t now,
+    const std::string& readbackOperationId,
+    const std::string& readbackOperationRevision)
 {
     NativeTimerCreateProductiveRuntimeSummary summary;
     if (now <= 0 || !readbackAcquirer)
         return summary;
 
-    const auto candidates =
-        operationRepository.listByActionFamilyAndStates(
-            "timer.create",
-            {
-                MutationOperationState::accepted,
-                MutationOperationState::dispatching,
-                MutationOperationState::executedUnverified,
-                MutationOperationState::outcomeUnknown,
-            },
-            kMaximumRuntimeCandidates);
+    const auto candidates = [&] {
+        if (readbackOperationId.empty()) {
+            return operationRepository.listByActionFamilyAndStates(
+                    "timer.create",
+                    {
+                        MutationOperationState::accepted,
+                        MutationOperationState::dispatching,
+                        MutationOperationState::executedUnverified,
+                        MutationOperationState::outcomeUnknown,
+                    },
+                    kMaximumRuntimeCandidates);
+        }
+        MutationOperationRepositoryListResult selected;
+        const auto found = operationRepository.findById(readbackOperationId);
+        selected.status = found.status;
+        if (found.ok() &&
+            found.operation.actionFamily == "timer.create" &&
+            found.operation.operationRevision == readbackOperationRevision &&
+            (found.operation.state == MutationOperationState::executedUnverified ||
+             found.operation.state == MutationOperationState::outcomeUnknown))
+            selected.operations.push_back(found.operation);
+        return selected;
+    }();
     if (!candidates.ok())
         return summary;
 

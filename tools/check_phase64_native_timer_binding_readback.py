@@ -167,7 +167,9 @@ for scan_root in [
                     "service.applyPresentObservation(",
                     "observed.observation, true,",
                     "item.bindingId, item.bindingRevision",
-                    "backendPollingCoordinator_->requestReadback(",
+                    "readbackCandidates.push_back({",
+                    "ReadbackLane::passiveFreshness",
+                    "backendPollingCoordinator_->requestReadbacks(",
                     "backendPollingCoordinator_->publishCompletedReadbacks(",
                 ]):
                     continue

@@ -18,6 +18,14 @@ public:
     // The returned publication action is invoked exclusively by the Core.
     using ReadbackPublication = std::function<void()>;
     using ReadbackAcquisition = std::function<ReadbackPublication()>;
+    enum class ReadbackLane { explicitSnapshot, mutationVerification, passiveFreshness };
+    struct ReadbackCandidate {
+        std::string backendId;
+        ReadbackLane lane;
+        std::string key;
+        std::string generation;
+        ReadbackAcquisition acquire;
+    };
     BackendPollingCoordinator();
     ~BackendPollingCoordinator();
 
@@ -31,6 +39,11 @@ public:
     std::vector<std::string> publishCompleted(const GenerationStamp& generation);
     bool requestReadback(const std::string& backendId, std::string generation,
         ReadbackAcquisition acquire, std::function<void()> wake);
+    // Select at most one candidate per idle backend from this maintenance
+    // pass; no backlog survives it. Rotate lanes and operation keys so
+    // uncertain work cannot starve independent refreshes.
+    void requestReadbacks(std::vector<ReadbackCandidate> candidates,
+        std::function<void()> wake);
     void publishCompletedReadbacks(const GenerationStamp& generation);
     void stop();
 
