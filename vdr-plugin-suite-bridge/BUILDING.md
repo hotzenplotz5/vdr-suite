@@ -170,4 +170,6 @@ accept poll loop makes nonblocking one-frame progress alongside other
 requests. At most one native request and one transfer are live; no persistent
 cover cache, transcoder, path input or larger shared frame. Empty successful
 image is distinct from failure; partial/mismatched transfers never publish a
-partial result. Existing configured operation deadline covers the full stream.
+partial result. The separate configurable artwork operation deadline defaults
+to seven seconds (native converter child deadline is five seconds plus query,
+main-thread handoff and transfer). Other operation deadlines are unchanged.

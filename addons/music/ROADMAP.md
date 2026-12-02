@@ -211,3 +211,11 @@ truncated Agent stream; native image decoding not retested by synthetic fixture.
 Prior playback commit f32632c: Suite CI 46802379054 6/6, package CI 46802378941
 23/23, actual fast-regression log job 143191934730 passed both transport tests.
 New artwork CI pending. No runtime activation or public API.
+
+Artwork cold-render review: native music-replay-artwork.h at 9e84f05 contains
+a five-second converter child deadline. Dedicated configurable seven-second
+artwork request budget covers conversion plus handoff/transfer; does not
+increase other control-plane timeouts. Agent socket regression delays first
+cover frame beyond the ordinary fixture budget. Native timing remains to be
+measured on real VDR. Explicit mutation deadline replies no longer imply
+that a dispatched operation was never executed.

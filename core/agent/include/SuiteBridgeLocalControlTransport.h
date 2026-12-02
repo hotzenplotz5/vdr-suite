@@ -33,6 +33,8 @@ struct SuiteBridgeLocalControlTransportConfig
     std::chrono::milliseconds connectTimeout{250};
     std::chrono::milliseconds ioTimeout{500};
     std::chrono::milliseconds operationTimeout{1000};
+    // Native preview conversion alone has a five-second child deadline.
+    std::chrono::milliseconds musicArtworkTimeout{7000};
 };
 
 class SuiteBridgeLocalControlTransport final :

@@ -341,7 +341,8 @@ void serveOperation(
     std::string payload,
     std::size_t expectedNewlines = 0,
     const std::string& expectedPayload = {},
-    const std::vector<std::string>& morePayloads = {})
+    const std::vector<std::string>& morePayloads = {},
+    std::chrono::milliseconds responseDelay = std::chrono::milliseconds(0))
 {
     const int listener =
         socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
@@ -389,6 +390,7 @@ void serveOperation(
     response.requestId = request.requestId;
     response.replyCode = replyCode;
     response.payload = std::move(payload);
+    if (responseDelay.count()>0) std::this_thread::sleep_for(responseDelay);
 
     assert(encodeResponse(response, bytes));
     assert(send(client, bytes.data(), bytes.size(), 0) ==
@@ -1196,11 +1198,15 @@ int main()
             std::vector<std::string> more;
             if(!truncated) more.assign(frames.begin()+1,frames.end());
             std::thread provider([&] {
-                serveOperation(path,Operation::MusicCatalogArtwork,900,frames.front(),0,request,more);
+                // A cold native render can exceed the ordinary 300ms fixture deadline.
+                serveOperation(path,Operation::MusicCatalogArtwork,900,frames.front(),0,request,more,
+                    truncated?std::chrono::milliseconds(0):std::chrono::milliseconds(400));
             });
             waitForSocket(path);
             hbbtvEventConfig.socketPath=path;
-            SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
+            auto artworkConfig=hbbtvEventConfig;
+            artworkConfig.musicArtworkTimeout=std::chrono::milliseconds(1500);
+            SuiteBridgeLocalControlTransport transport(artworkConfig);
             music::ArtworkResult result;
             const auto reply=transport.readMusicArtwork(17,result);
             if(truncated) assert(!reply.transportSucceeded() && result.png.empty());

@@ -2,7 +2,7 @@
 
 ## 2026-12-02 — Music native artwork transport (development)
 
-- Transfer native PNG previews by track identity over bounded nonblocking same-socket frames. Complete images only, no second renderer or persistent cover cache.
+- Transfer native PNG previews by track identity over bounded nonblocking same-socket frames. Complete images only, no second renderer or persistent cover cache. Dedicated artwork timeout accounts for native cold conversion.
 
 ## 2026-12-02 — Music native catalog playback (development)
 
