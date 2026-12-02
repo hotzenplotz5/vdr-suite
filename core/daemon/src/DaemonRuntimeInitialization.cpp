@@ -3672,7 +3672,8 @@ bool DaemonRuntime::initialize()
                     request.movieReleaseYearFrom, request.movieReleaseYearTo,
                     static_cast<int>(request.limit), static_cast<int>(request.offset));
                 GenreRecordingPage cardPage;
-                if (request.homeView == "new")
+                // Movies need the same persisted native poster selection as
+                // newly recorded cards, not only provider snapshot artwork.
                 {
                     std::vector<std::string> nativeIds;
                     for (const auto& row : page.items)
@@ -6666,9 +6667,8 @@ bool DaemonRuntime::initialize()
                     result.status = PublicRecordingArtworkStatus::notFound;
                     return result;
                 }
-                const auto image = recordingArtworkService_->loadPath(
-                    VdrRecordingArtworkIdentity::publicUrl(
-                        found.recording, *selected));
+                const auto image = recordingArtworkService_->loadResolvedRecordingArtwork(
+                    found.recording, *selected);
                 if (!image.found())
                 {
                     result.status = PublicRecordingArtworkStatus::notFound;

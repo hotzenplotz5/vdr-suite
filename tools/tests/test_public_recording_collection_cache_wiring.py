@@ -23,6 +23,19 @@ class RecordingCacheWiringTest(unittest.TestCase):
         self.assertIn("page.singleRecordingLeafCount", section)
         self.assertIn("projectPublicRecordingCard(request.backendId, recording, manual, cardPage, entry)", section)
 
+    def test_home_movies_use_persisted_card_artwork_and_public_bytes_owner(self):
+        source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
+        home = source.split("if (!request.homeView.empty())", 1)[1].split(
+            "const auto cached =", 1)[0]
+        self.assertIn("recordingCards(", home)
+        self.assertNotIn('if (request.homeView == "new")', home)
+        self.assertIn("projectPublicRecordingCard(", home)
+        artwork = source.split("registerRecordingArtworkLookup(", 1)[1].split(
+            "// ADR-0035:", 1)[0]
+        self.assertIn("resolver.resolveForRead(", artwork)
+        self.assertIn("loadPublicMetadataArtwork(", artwork)
+        self.assertIn("loadResolvedRecordingArtwork(", artwork)
+
     def test_startup_snapshot_stays_lightweight(self):
         source = (ROOT / "core/vdr/include/VdrSnapshotBuilder.h").read_text()
         startup = source.split("VdrSnapshot buildStartupSnapshot() const", 1)[1].split(
