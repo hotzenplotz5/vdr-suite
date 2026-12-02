@@ -70,6 +70,33 @@ void testMetadataPeopleAreNormalizedReplacedAndEventGuarded()
         "SELECT COUNT(*) FROM epg_scraper_metadata_people "
         "WHERE name_folded='joehn travoelta' AND role='actor';") == 1);
 
+    const int originalChanges = sqlite3_total_changes(database.handle());
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {actor, director}));
+    assert(sqlite3_total_changes(database.handle()) == originalChanges);
+
+    // Empty-name entries are skipped, but retained people keep their
+    // original ordinals. A changed gap must not be mistaken for a no-op.
+    EpgScraperPerson invalid;
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {actor, invalid, director}));
+    assert(countRows(database,
+        "SELECT COUNT(*) FROM epg_scraper_metadata_people WHERE ordinal=2 "
+        "AND role='director';") == 1);
+    const int gapChanges = sqlite3_total_changes(database.handle());
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {actor, invalid, director}));
+    assert(sqlite3_total_changes(database.handle()) == gapChanges);
+
+    // An outdated normalized search projection must still be repaired.
+    assert(database.execute("UPDATE epg_scraper_metadata_people "
+        "SET name_folded='outdated' WHERE ordinal=0;"));
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {actor, invalid, director}));
+    assert(countRows(database,
+        "SELECT COUNT(*) FROM epg_scraper_metadata_people "
+        "WHERE name_folded='joehn travoelta' AND role='actor';") == 1);
+
     assert(repository.replaceMetadataPeople(
         "default", "channel-1", "event-1", {director}));
     assert(countRows(database,
@@ -77,6 +104,15 @@ void testMetadataPeopleAreNormalizedReplacedAndEventGuarded()
         "WHERE backend_id='default' AND channel_id='channel-1' AND event_id='event-1';") == 1);
     assert(!repository.replaceMetadataPeople(
         "default", "channel-1", "retired-event", {actor}));
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {}));
+    assert(countRows(database,
+        "SELECT COUNT(*) FROM epg_scraper_metadata_people;") == 0);
+    const int emptyChanges = sqlite3_total_changes(database.handle());
+    assert(repository.replaceMetadataPeople(
+        "default", "channel-1", "event-1", {}));
+    assert(sqlite3_total_changes(database.handle()) == emptyChanges);
+    std::cout << "EPG_METADATA_PEOPLE_UNCHANGED_NO_WRITES=PASS\n";
 }
 
 void testSchemaFastPathAndRollbackRecovery()
