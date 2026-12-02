@@ -85,6 +85,19 @@ LiveOverlaySnapshot LiveOverlayService::getSnapshot(
     const std::string& backendId,
     long long requestedNow) const
 {
+    auto snapshot = prepareSnapshot(backendId, requestedNow);
+    if (!snapshot.success) return snapshot;
+    const auto provider = providerRegistry_.findProvider(backendId);
+    if (!provider) {
+        snapshot.message = "live channel source is unavailable";
+        return snapshot;
+    }
+    return completeSnapshot(std::move(snapshot), provider->getState());
+}
+
+LiveOverlaySnapshot LiveOverlayService::prepareSnapshot(
+    const std::string& backendId, long long requestedNow) const
+{
     LiveOverlaySnapshot snapshot;
     snapshot.backendId = backendId;
     snapshot.revision = snapshotCacheService_.generation();
@@ -130,17 +143,14 @@ LiveOverlaySnapshot LiveOverlayService::getSnapshot(
     }
 
     snapshot.success = true;
+    return snapshot;
+}
 
-    const auto provider = providerRegistry_.findProvider(backendId);
-
-    if (!provider)
-    {
-        snapshot.message = "live channel source is unavailable";
-        return snapshot;
-    }
-
-    const LiveChannelState state = provider->getState();
-
+LiveOverlaySnapshot LiveOverlayService::completeSnapshot(
+    LiveOverlaySnapshot snapshot, const LiveChannelState& state) const
+{
+    if (!snapshot.success) return snapshot;
+    const auto& backendId = snapshot.backendId;
     if (!state.available || state.channelId.empty())
     {
         snapshot.message = state.message.empty()

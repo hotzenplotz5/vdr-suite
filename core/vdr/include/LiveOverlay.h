@@ -105,6 +105,12 @@ public:
         const std::string& backendId,
         long long now = 0) const;
 
+    // Serial-owner admission and projection around the provider-only read.
+    LiveOverlaySnapshot prepareSnapshot(const std::string& backendId,
+        long long now = 0) const;
+    LiveOverlaySnapshot completeSnapshot(LiveOverlaySnapshot snapshot,
+        const LiveChannelState& state) const;
+
 private:
     BackendRegistryService& backendRegistryService_;
     VdrSnapshotReadService& snapshotReadService_;

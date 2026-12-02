@@ -913,6 +913,15 @@ void testDeferredCacheRefreshCompletesOnListenerOwnerInOrder()
             }
             assert(request.deferCacheRefresh);
             auto owner = std::this_thread::get_id();
+            if (request.path == "/read") {
+                response.deferredProviderRead = [this, owner](HttpServerResponse& out, bool cancelled) {
+                    assert(std::this_thread::get_id() == owner && !cancelled);
+                    assert(completed.load() == 0);
+                    out.body = "independent-read";
+                    return true;
+                };
+                return response;
+            }
             int number = request.path == "/refresh/1" ? 1 :
                          request.path == "/refresh/2" ? 2 : 3;
             response.deferredCacheRefresh = [this, owner, number](HttpServerResponse& out, bool cancelled) {
@@ -962,6 +971,12 @@ void testDeferredCacheRefreshCompletesOnListenerOwnerInOrder()
     const int denied = request("/refresh/1", false);
     assert(receiveAll(denied).find("HTTP/1.1 401 Unauthorized") == 0);
     close(denied);
+    assert(server.completed.load() == 0 && !server.secondStarted.load());
+    const int independent = connectWithRetry(port);
+    sendAll(independent, "GET /read HTTP/1.1\r\nHost: localhost\r\n"
+        "Authorization: Basic accepted\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(independent).find("\r\n\r\nindependent-read") != std::string::npos);
+    close(independent);
     assert(server.completed.load() == 0 && !server.secondStarted.load());
     server.ready.store(true);
     wakeup.notify();

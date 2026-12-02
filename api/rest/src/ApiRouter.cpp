@@ -995,7 +995,8 @@ ApiResponse ApiRouter::handlePost(
 ApiResponse ApiRouter::handleGet(
     const std::string& requestTarget,
     const std::string& lastEventId,
-    std::shared_future<std::string>* deferredLiveRead)
+    std::shared_future<std::string>* deferredLiveRead,
+    DeferredProviderRead* deferredProviderRead)
 {
     const std::string path =
         requestPath(requestTarget);
@@ -1261,64 +1262,38 @@ ApiResponse ApiRouter::handleGet(
         return vdrController_.getEvents();
     }
 
-    if (path == "/api/epg/search")
+    if (path == "/api/epg/search" || path == "/api/epg/now-next" ||
+        path == "/api/epg/time-window" || path == "/api/epg/channel-window")
     {
         if (epgController_ == nullptr)
-        {
             return makeEpgUnavailableResponse();
-        }
 
-        return epgController_->search(
-            queryParameters.get("query"),
-            queryParameters.get("backend"),
-            queryParameters.get("channelId"),
-            queryParameters.getInt("from", -1),
-            queryParameters.getInt("timespan", 7200),
-            queryParameters.getInt("limit", 0),
-            queryParameters.getInt("offset", 0),
-            queryParameters.get("sort"),
-            queryParameters.get("order"),
-            queryParameters.get("mode"),
-            queryParameters.get("tolerance"));
-    }
-
-    if (path == "/api/epg/now-next")
-    {
-        if (epgController_ == nullptr)
-        {
-            return makeEpgUnavailableResponse();
-        }
-
-        return epgController_->getNowNext(
-            queryParameters.get("channelId"),
-            queryParameters.getInt("from", -1));
-    }
-
-    if (path == "/api/epg/time-window")
-    {
-        if (epgController_ == nullptr)
-        {
-            return makeEpgUnavailableResponse();
-        }
-
-        return epgController_->getTimeWindow(
-            queryParameters.get("channelId"),
-            queryParameters.getInt("from", -1),
-            queryParameters.getInt("timespan", 7200));
-    }
-
-    if (path == "/api/epg/channel-window")
-    {
-        if (epgController_ == nullptr)
-        {
-            return makeEpgUnavailableResponse();
-        }
-
-        return epgController_->getChannelWindow(
-            queryParameters.get("channelId"),
-            queryParameters.getInt("from", -1),
-            queryParameters.getInt("timespan", 7200),
-            queryParameters.getInt("limit", 5));
+        // The legacy controller is bound to the first configured backend,
+        // not to a newly inferred backend query. Preserve that contract.
+        const auto read = [controller = epgController_, path, queryParameters]() {
+            if (path == "/api/epg/search")
+                return controller->search(
+                    queryParameters.get("query"), queryParameters.get("backend"),
+                    queryParameters.get("channelId"), queryParameters.getInt("from", -1),
+                    queryParameters.getInt("timespan", 7200), queryParameters.getInt("limit", 0),
+                    queryParameters.getInt("offset", 0), queryParameters.get("sort"),
+                    queryParameters.get("order"), queryParameters.get("mode"),
+                    queryParameters.get("tolerance"));
+            if (path == "/api/epg/now-next")
+                return controller->getNowNext(queryParameters.get("channelId"),
+                    queryParameters.getInt("from", -1));
+            if (path == "/api/epg/time-window")
+                return controller->getTimeWindow(queryParameters.get("channelId"),
+                    queryParameters.getInt("from", -1), queryParameters.getInt("timespan", 7200));
+            return controller->getChannelWindow(queryParameters.get("channelId"),
+                queryParameters.getInt("from", -1), queryParameters.getInt("timespan", 7200),
+                queryParameters.getInt("limit", 5));
+        };
+        if (deferredProviderRead && !legacyEpgBackend_.empty() &&
+            tryDeferProviderRead<ApiResponse>(cacheRefreshScheduler_, legacyEpgBackend_, read,
+                [](ApiResponse result) { return result; }, *deferredProviderRead))
+            return ApiResponse{};
+        return read();
     }
 
     if (path == "/api/epg/cache/status")

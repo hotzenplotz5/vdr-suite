@@ -1237,6 +1237,17 @@ int SimpleHttpListener::runUntilStopped()
                 reportCorePerf("http.deferred_cache_refresh_owner", started);
                 reportCorePerf("http.deferred_cache_refresh_total", it->client->started);
                 reportSlowListenerPhase("deferred-cache-refresh", started);
+            } else if (response.deferredProviderRead) {
+                auto complete = std::move(response.deferredProviderRead);
+                const auto started = std::chrono::steady_clock::now();
+                if (!complete(response, false)) {
+                    response.deferredProviderRead = std::move(complete);
+                    ++it;
+                    continue;
+                }
+                reportCorePerf("http.deferred_provider_read_owner", started);
+                reportCorePerf("http.deferred_provider_read_total", it->client->started);
+                reportSlowListenerPhase("deferred-provider-read", started);
             } else {
                 if (response.deferredLiveTimerBody.wait_for(std::chrono::seconds(0)) !=
                     std::future_status::ready) {
@@ -1410,7 +1421,8 @@ int SimpleHttpListener::runUntilStopped()
         }
 
         if (deferredProviderResponse.deferredLiveTimerBody.valid() ||
-            deferredProviderResponse.deferredCacheRefresh) {
+            deferredProviderResponse.deferredCacheRefresh ||
+            deferredProviderResponse.deferredProviderRead) {
             completed->socket = clientSocket;
             pendingProviderResponses.push_back({std::move(completed), std::move(deferredProviderResponse)});
             continue;
@@ -1630,7 +1642,8 @@ bool SimpleHttpListener::prepareClientResponse(
         request.path.rfind("/api/agent/v1/", 0) == 0
             ? "agent-handler" : "http-handler",
         handlerStarted);
-    if (response.deferredLiveTimerBody.valid() || response.deferredCacheRefresh) {
+    if (response.deferredLiveTimerBody.valid() || response.deferredCacheRefresh ||
+        response.deferredProviderRead) {
         deferredProviderResponse = std::move(response);
         return true;
     }
