@@ -1152,6 +1152,26 @@ int main()
         provider.join();
     }
 
+    {
+        namespace music = vdrsuite::agent::music;
+        const std::string path = hbbtvEventPath + "-music-play";
+        const music::Play request{music::PlayKind::Playlist,true,23,{},{},{}};
+        std::string payload, response;
+        assert(music::encodePlay(request,payload));
+        assert(music::encodePlayResult({0,12},response));
+        std::thread provider([&] {
+            serveOperation(path,Operation::MusicCatalogPlay,900,response,0,payload);
+        });
+        waitForSocket(path);
+        hbbtvEventConfig.socketPath=path;
+        SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
+        music::PlayResult result;
+        const auto reply=transport.playMusicCatalog(request,result);
+        assert(reply.transportSucceeded() && reply.replyCode==900 &&
+               result.status==0 && result.count==12);
+        provider.join();
+    }
+
     const std::string musicEventPath = hbbtvEventPath + "-music";
     std::thread musicEventServer([&] {
         servePresentationEventStream(musicEventPath, Operation::MusicSubscribe);

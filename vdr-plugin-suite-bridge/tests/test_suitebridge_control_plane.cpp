@@ -566,7 +566,7 @@ int main()
     assert(decodeQuery(payload,decoded) && decoded.artist==query.artist);
     auto pending=std::async(std::launch::async,[&] {
       return transact(path,Operation::MusicCatalogQuery,21,
-          monotonicNowNanoseconds()+6000000000ULL,payload);
+          monotonicNowNanoseconds()+9000000000ULL,payload);
     });
     const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
     while(server.SnapshotMetrics().admittedByOperation[27]==0 &&
@@ -622,6 +622,45 @@ int main()
     const auto rejected=inactive.get();
     assert(rejected.result==Result::NativeRejected && rejected.replyCode==451 && rejected.payload=="1");
     assert(server.SnapshotMetrics().executedByOperation[28]==2);
+    // Native album identity is exact and independent of artwork candidate IDs.
+    Play play; play.kind=PlayKind::Album; play.enqueue=true;
+    play.source="/music/source"; play.album="Album"; play.albumArtist="";
+    std::string playPayload;
+    assert(encodePlay(play,playPayload));
+    Play decodedPlay;
+    assert(decodePlay(playPayload,decodedPlay) && decodedPlay.source==play.source &&
+           decodedPlay.albumArtist.empty() && decodedPlay.enqueue);
+    auto playPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogPlay,28,
+          monotonicNowNanoseconds()+2000000000ULL,playPayload);
+    });
+    const auto playUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool playSubmitted=false;
+    while(!playSubmitted && std::chrono::steady_clock::now()<playUntil)
+      server.DispatchMusicPlay([&](const char *id,void *data) {
+        auto &n=*static_cast<MP3CatalogPlayV1 *>(data);
+        assert(std::strcmp(id,"MP3-CatalogPlay-v1")==0);
+        assert(n.size==sizeof(n) && n.kind==2 && n.id==0 && n.enqueue==1);
+        assert(std::string(n.source)==play.source && std::string(n.album)==play.album);
+        n.status=0; n.requestId=91; playSubmitted=true; return true;
+      });
+    assert(playSubmitted);
+    assert(playPending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    MP3CatalogPlayResultV1 completion{};
+    completion.size=sizeof(completion); completion.requestId=90; completion.count=8;
+    assert(!server.AcceptMusicPlayResult(completion));
+    completion.requestId=91;
+    assert(server.AcceptMusicPlayResult(completion));
+    auto played=playPending.get();
+    PlayResult playResult;
+    assert(played.result==Result::Success && played.replyCode==900);
+    assert(decodePlayResult(played.payload,playResult) && playResult.count==8);
+    assert(server.SnapshotMetrics().executedByOperation[29]==1);
+    assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    assert(!encodePlay({PlayKind::Track,false,0,{},{},{}},playPayload));
+    assert(!encodePlay({PlayKind::Album,false,17,play.source,play.album,{}},playPayload));
+    assert(encodePlay({PlayKind::Track,false,17,{},{},{}},playPayload));
+    assert(encodePlay({PlayKind::Playlist,true,23,{},{},{}},playPayload));
     assert(transact(path,Operation::MusicSnapshot,22,
         monotonicNowNanoseconds()+1000000000ULL).result==Result::Success);
     assert(transact(path,Operation::MusicCatalogQuery,23,

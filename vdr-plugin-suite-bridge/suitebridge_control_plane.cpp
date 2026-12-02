@@ -398,6 +398,41 @@ void SuiteBridgeControlPlane::log(
   logger_(message.str());
 }
 
+void SuiteBridgeControlPlane::DispatchMusicPlay(const SuiteBridgeMusicPlay::Caller &call)
+{
+  if (!Running()) return;
+  musicPlay_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicCatalogPlay)];
+    return call(id, data);
+  });
+}
+
+bool SuiteBridgeControlPlane::AcceptMusicPlayResult(const MP3CatalogPlayResultV1 &result)
+{
+  return musicPlay_.OnResult(result);
+}
+
+void SuiteBridgeControlPlane::finishMusicPlay(bool stopping)
+{
+  auto job = musicPlay_.Take(stopping);
+  if (!job) return;
+  auto result = job->result;
+  std::string payload;
+  if ((result == Result::Success || result == Result::NativeRejected) &&
+      !vdrsuite::agent::music::encodePlayResult(job->outcome,payload)) {
+    result = Result::InternalFailure;
+    payload.clear();
+  }
+  if (result != Result::Success) ++rejected_;
+  if (result == Result::DeadlineExpired &&
+      job->phase == SuiteBridgeMusicPlay::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  sendResult(job->fd, job->request, result,
+      result == Result::Success ? 900 : result == Result::NativeRejected ? 451 : 0,
+      payload,"music_play_completion");
+  close(job->fd);
+}
+
 void SuiteBridgeControlPlane::DispatchMusicControl(const SuiteBridgeMusicControl::Caller &call)
 {
   if (!Running()) return;
@@ -465,6 +500,7 @@ void SuiteBridgeControlPlane::acceptLoop()
     // Reuse existing socket readiness loop; no additional poller or
     // shared service-lane wait for the asynchronous native query.
     finishMusicControl();
+    finishMusicPlay();
     finishMusicCatalog();
     pollfd descriptor{};
     descriptor.fd = listenFd_;
@@ -531,6 +567,21 @@ void SuiteBridgeControlPlane::acceptLoop()
           {},
           "deadline_expired_at_admission");
       close(client);
+      continue;
+    }
+
+    if (request.operation == Operation::MusicCatalogPlay) {
+      const auto admitted = musicPlay_.Admit(client,request);
+      if (admitted == SuiteBridgeMusicPlay::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy = admitted == SuiteBridgeMusicPlay::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client, request, busy ? Result::Overloaded : Result::NativeRejected,
+            busy ? 0 : 501, {}, busy ? "music_play_busy" : "music_play_invalid");
+        close(client);
+      }
       continue;
     }
 
@@ -645,6 +696,7 @@ void SuiteBridgeControlPlane::acceptLoop()
     queueChanged_[lane].notify_one();
   }
   finishMusicControl(true);
+  finishMusicPlay(true);
   finishMusicCatalog(true);
 }
 

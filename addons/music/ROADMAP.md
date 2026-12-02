@@ -185,3 +185,14 @@ confirmation; consume the existing events/snapshot. No independent client audio.
 Socket regressions cover negative seek, invalid args, native inactive rejection,
 and concurrent pending catalog. Catalog package build on 92f0a89 passed on
 Resolute VDR 2.8.3 (job 143176127681); overall CI incomplete. New slice CI pending.
+
+### MUSIC.1 — native catalog playback (2026-12-02)
+
+Private operation 30 submits track/playlist ID or exact native album identity,
+replace/enqueue, and correlates native play completion separately from catalog
+reads and synchronous controls. Cover candidate ID is not album identity.
+Returns native status and admitted track count, never treats admission as
+successful decoding; use playback events/snapshot. No replay of uncertain
+mutations. Previous playback-control Suite CI 46799777189 passed 6/6; actual
+fast-regression log includes both local control-plane transport tests. Catalog
+package CI 46797807495 passed 23/23. New native playback slice CI pending.

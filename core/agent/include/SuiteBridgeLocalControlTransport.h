@@ -12,6 +12,7 @@
 #include "SuiteBridgeControlPlaneProtocol.h"
 #include "SuiteBridgeMusicCatalogProtocol.h"
 #include "SuiteBridgeMusicControlProtocol.h"
+#include "SuiteBridgeMusicPlayProtocol.h"
 #include "SuiteBridgeControlSocketPath.h"
 #include "SuiteBridgeLiveSourceTransport.h"
 
@@ -69,6 +70,7 @@ public:
 
     // Private read-only native provider snapshot, not an activation grant.
     SuiteBridgeCommandReply readMusicSnapshot();
+    SuiteBridgeCommandReply playMusicCatalog(const music::Play &request, music::PlayResult &result);
     SuiteBridgeCommandReply controlMusicPlayback(const music::Control &control, music::ControlStatus &status);
     // Private result projection; native status is distinct from transport success.
     SuiteBridgeCommandReply queryMusicCatalog(const music::Query &query, music::Page &page);

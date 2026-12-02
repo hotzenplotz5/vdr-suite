@@ -153,3 +153,11 @@ independent of an outstanding catalog query. Supports play/resume, pause,
 stop, next/previous, relative seek and explicit loop/shuffle. Native result
 is not decoder confirmation. No fallback/replay on timeout. Existing music
 change hints and snapshot remain the authoritative playback observations.
+
+MusicCatalogPlay (30) passes a positive track/playlist ID or exact native
+source/album/albumArtist tuple (album ID zero), replace or enqueue. Native
+query admission is not completion; the socket response waits for the matching
+MP3-CatalogPlayResult-v1 callback, independently of catalog and playback
+control slots. Returns native status and admitted track count, not decoder
+success. Timeout after dispatch is uncertain; no automatic replay. Observe
+actual playback via existing music hints/snapshot. No native paths in errors.

@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-02 — Music native catalog playback (development)
+
+- Play or enqueue track, exact album or playlist through native asynchronous completion with typed status/count, independently of catalog reads. No replay on uncertain timeout.
+
 ## 2026-12-02 — Music native playback control (development)
 
 - Private typed MP3 playback control through native main-thread handoff, independently of pending catalog queries. Accepted is not decoder success; no replay after timeout. Development continues on work/music-addon.

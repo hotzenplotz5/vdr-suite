@@ -5,6 +5,7 @@
 #include "suitebridge_command_result.h"
 #include "suitebridge_music_catalog.h"
 #include "suitebridge_music_control.h"
+#include "suitebridge_music_play.h"
 
 #include <array>
 #include <atomic>
@@ -27,7 +28,7 @@ public:
       Operation, const std::string &)>;
   using Logger = std::function<void(const std::string &)>;
 
-  static constexpr std::size_t OperationCount = 29;
+  static constexpr std::size_t OperationCount = 30;
   static constexpr std::size_t ServiceClassCount = 4;
 
   struct Metrics final {
@@ -65,6 +66,8 @@ public:
   bool TryPublishStatusChanged();
   bool TryPublishMusicChanged();
   void DispatchMusicControl(const SuiteBridgeMusicControl::Caller &call);
+  void DispatchMusicPlay(const SuiteBridgeMusicPlay::Caller &call);
+  bool AcceptMusicPlayResult(const MP3CatalogPlayResultV1 &result);
   void DispatchMusicCatalog(const SuiteBridgeMusicCatalog::Caller &call);
   bool AcceptMusicCatalogResult(const MP3CatalogResultV1 &result);
   Metrics SnapshotMetrics() const;
@@ -89,6 +92,7 @@ private:
   void acceptLoop();
   void finishMusicCatalog(bool stopping = false);
   void finishMusicControl(bool stopping = false);
+  void finishMusicPlay(bool stopping = false);
   void presentationEventLoop();
   void workerLoop(ServiceClass serviceClass);
   bool validatePeer(int fd);
@@ -116,6 +120,7 @@ private:
   Handler handler_;
   SuiteBridgeMusicCatalog musicCatalog_;
   SuiteBridgeMusicControl musicControl_;
+  SuiteBridgeMusicPlay musicPlay_;
   Logger logger_;
   int listenFd_ = -1;
   std::atomic<bool> running_{false};
