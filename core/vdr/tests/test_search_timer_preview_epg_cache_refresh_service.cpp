@@ -16,6 +16,7 @@ public:
     mutable int selectiveEventsReadCount = 0;
     mutable VdrEventQuery lastQuery;
     bool throwOnSelectiveEvents = false;
+    bool failStrictRefresh = false;
 
     VdrStatus getStatus() const override
     {
@@ -46,6 +47,12 @@ public:
         second.title = "Preview Cache Event 2";
 
         return {first, second};
+    }
+
+    std::vector<VdrEvent> getEventsForRefresh(const VdrEventQuery& query) const override
+    {
+        if (failStrictRefresh) throw std::runtime_error("HTTP error during refresh");
+        return getEvents(query);
     }
 
     std::vector<VdrChannel> getChannels() const override
@@ -189,8 +196,30 @@ static void test_manual_refresh_uses_dedicated_epg_service()
     assert(epgAdapter.lastQuery.timespan == 7200);
 }
 
+static void test_refresh_uses_failure_preserving_read()
+{
+    PreviewCacheRefreshCountingAdapter adapter;
+    VdrService service(adapter);
+    SearchTimerPreviewEpgCache cache;
+    VdrSnapshotBuilder builder(service, "default", nullptr, nullptr);
+    SearchTimerPreviewEpgCacheRefreshService direct(cache, service);
+    SearchTimerPreviewEpgCacheRefreshService viaBuilder(cache, builder);
+    SearchTimerPreviewEpgCacheRefreshRequest request;
+    request.timespan = 7200;
+    assert(direct.refreshBackend(request).available);
+    adapter.failStrictRefresh = true;
+    assert(!direct.refreshBackend(request).available);
+    assert(cache.statusForBackend("default") == SearchTimerPreviewEpgCacheStatus::Unavailable);
+    assert(!viaBuilder.refreshBackend(request).available);
+    assert(cache.statusForBackend("default") == SearchTimerPreviewEpgCacheStatus::Unavailable);
+    adapter.failStrictRefresh = false;
+    assert(viaBuilder.refreshBackend(request).available);
+    std::cout << "SEARCHTIMER_REFRESH_NATIVE_FAILURE_NOT_READY=PASS\n";
+}
+
 int main()
 {
+    test_refresh_uses_failure_preserving_read();
     test_manual_refresh_uses_dedicated_epg_service();
     test_refresh_marks_backend_ready_with_selective_events();
     test_default_request_uses_default_backend_and_bounded_channel_events();

@@ -25,6 +25,7 @@ public:
     std::vector<VdrChannel> getChannels() const;
     std::vector<VdrEvent> getEvents() const;
     std::vector<VdrEvent> getEvents(const VdrEventQuery& query) const;
+    std::vector<VdrEvent> getEventsForRefresh(const VdrEventQuery& query) const;
     std::vector<VdrTimer> getTimers() const;
     VdrTimerConflictReport getTimerConflictReport() const;
     std::vector<VdrRecording> getRecordings() const;

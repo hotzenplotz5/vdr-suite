@@ -14,6 +14,7 @@
 #include "EpgController.h"
 #include "EpgCacheService.h"
 #include "SearchTimerPreviewEpgCacheRefreshServiceRegistry.h"
+#include "SearchTimerPreviewEpgCacheRefreshController.h"
 #include "EpgSearchResultJsonSerializer.h"
 #include "EpgSearchService.h"
 #include "EpgQueryService.h"
