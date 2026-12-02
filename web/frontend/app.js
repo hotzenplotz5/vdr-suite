@@ -13,6 +13,44 @@ let mediaImportKnownBackendId = '';
 let mediaToolsHomeAllowedBackendId = '';
 const mediaImportTab = document.querySelector('.module-tab[data-module="media-import"]');
 const imageGalleryTab = document.querySelector('.module-tab[data-module="image-gallery"]');
+const musicTab = document.querySelector('.module-tab[data-module="music"]');
+let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null;
+function disposeMusic() {
+  if(musicMount) musicMount.dispose();
+  musicMount=null;
+}
+function resetMusicVisibility() {
+  ++musicEpoch;musicBackend='';musicClient=null;disposeMusic();
+  if(musicTab) {musicTab.hidden=true;musicTab.disabled=true;}
+}
+function refreshMusicVisibility(backendId) {
+  const factory=window.VdrSuitePublicV1Client;
+  if(!musicTab||!factory||!browserSessionFrontendActive||!backendId) return;
+  const epoch=++musicEpoch;
+  const api=factory.createClient({baseUrl:window.location.origin,credentials:'same-origin'});
+  const current=()=>epoch===musicEpoch&&backendId===selectedBackendId&&browserSessionFrontendActive;
+  api.getMusicCapabilities({backendId,cache:'no-store'}).then(async data=>{
+    if(!current()) return;
+    if(data.enabled===true&&!window.VdrSuiteMusic)
+      await window.VdrSuiteDeferredFrontendRuntimes.loadMusic();
+    if(!current()) return;
+    if(data.enabled===true&&window.VdrSuiteMusic) {
+      musicBackend=backendId;musicClient=api;musicTab.hidden=false;musicTab.disabled=false;
+      if(selectedModule==='music') renderSelectedModule(currentSnapshot);
+    } else {
+      resetMusicVisibility();
+      if(selectedModule==='music') selectModule('overview');
+    }
+  }).catch(error=>{
+    if(current()&&[401,403,404].includes(error.status)) {
+      resetMusicVisibility();
+      if(selectedModule==='music') selectModule('overview');
+    }
+  });
+}
+if(typeof window.addEventListener==='function') window.addEventListener('vdr-suite:music-activation-changed',event=>{
+  if(event.detail&&event.detail.backendId===selectedBackendId) refreshMusicVisibility(selectedBackendId);
+});
 let imageGalleryMount = null, imageGalleryEpoch = 0, imageGalleryBackend = '';
 let imageGalleryHome = null, imageGalleryInitialPhoto = null;
 function disposeImageGallery() {
@@ -426,7 +464,8 @@ const moduleLabels = {
   recordings: frontendTranslate('module.recordings', 'Aufnahmen'),
   searchtimers: frontendTranslate('module.searchTimers', 'Suchtimer'),
   'media-import': 'Media Tools',
-  'image-gallery': frontendTranslate('module.imageGallery', 'Bilder')
+  'image-gallery': frontendTranslate('module.imageGallery', 'Bilder'),
+  music: frontendTranslate('module.music', 'Musik')
 };
 
 function addText(element, text) {
@@ -4516,6 +4555,23 @@ document.addEventListener('vdr-suite:hevc-activity-changed', function () {
 });
 
 function renderSelectedModule(data) {
+  if(selectedModule==='music') {
+    if(!musicMount&&musicBackend===selectedBackendId&&window.VdrSuiteMusic&&musicClient) {
+      musicMount=window.VdrSuiteMusic.mount(detailDataElement,{
+        api:musicClient,backendId:selectedBackendId,locale:document.documentElement.lang,
+        createSource:()=>{
+          const client=window.VdrSuiteClientApi;
+          return client&&typeof client.createClientLiveUpdateSource==='function'?client.createClientLiveUpdateSource():null;
+        },
+        mutationHeaders:()=>{
+          const session=window.VdrSuiteBrowserSession;
+          return session&&typeof session.csrfHeaders==='function'?session.csrfHeaders():{};
+        },
+        onRevoked:()=>{resetMusicVisibility();selectModule('overview');}
+      });
+    }
+    return;
+  }
   if (selectedModule === 'image-gallery') {
     if (!imageGalleryMount && imageGalleryBackend===selectedBackendId && window.VdrSuiteImageGallery) {
       detailDataElement.replaceChildren();
@@ -4662,6 +4718,7 @@ function selectModule(moduleName) {
   if (moduleName === 'media-import' &&
       (!mediaImportTab || mediaImportTab.hidden || mediaImportTab.disabled)) return;
   if (moduleName === 'image-gallery' && (!imageGalleryTab || imageGalleryTab.hidden || imageGalleryTab.disabled)) return;
+  if(moduleName==='music'&&(!musicTab||musicTab.hidden||musicTab.disabled)) return;
   const previousModule = selectedModule;
   if (previousModule === 'settings' && moduleName !== 'settings') {
     const deviceAdminSettings = window.VdrSuiteDeviceAdminSettings;
@@ -4669,6 +4726,7 @@ function selectModule(moduleName) {
       deviceAdminSettings.deactivate();
   }
   if (previousModule === 'image-gallery' && moduleName !== 'image-gallery') disposeImageGallery();
+  if(previousModule==='music'&&moduleName!=='music') disposeMusic();
   if (previousModule === 'media-import') {
     const moduleApi = mediaImportModule();
     if (moduleApi && typeof moduleApi.deactivate === 'function') moduleApi.deactivate();
@@ -4750,6 +4808,7 @@ function loadBackendDetails(backend) {
   const sequence = ++backendDetailSequence;
   resetMediaImportVisibility(false);
   resetImageGalleryVisibility();
+  resetMusicVisibility();
   selectedBackend = backend;
   const selector = backend.frontendSelector || backend;
   const backendId = selector.id || backend.backendId || 'default';
@@ -4766,6 +4825,7 @@ function loadBackendDetails(backend) {
     markHomeStartup('home-navigation-ready');
     refreshMediaImportVisibility(backendId);
     refreshImageGalleryVisibility(backendId);
+    refreshMusicVisibility(backendId);
   }
 
   if (!clientApi || typeof clientApi.fetchClientBackendSnapshot !== 'function') {
@@ -5041,6 +5101,7 @@ function renderAuthenticationRequiredFrontend() {
   closeHomeHevcStream();
   resetMediaImportVisibility(true);
   resetImageGalleryVisibility();
+  resetMusicVisibility();
   selectedBackendId = '';
   selectedBackend = null;
   currentSnapshot = null;

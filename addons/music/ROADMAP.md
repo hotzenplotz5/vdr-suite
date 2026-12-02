@@ -355,5 +355,20 @@ remain strings; caller-supplied existing CSRF/correlation headers are preserved;
 unknown command outcomes are not replayed. Contract regression is attached to
 the existing frontend suite. MusicChanged explicitly produces no VDR snapshot
 refresh, including mixed hints. No additional polling, permission, endpoint,
-workflow or automatic activation. Exact-head tests pending; this is a client
-foundation, not the actual Music navigation/player or physical acceptance.
+workflow or automatic activation. Shared-client symlink restored by aa147f0;
+module-identity regression 108a41b passed with Suite CI 46832866806 (6/6).
+
+### MUSIC.3 — first production navigation and native library view (2026-12-02)
+
+Optional deferred Music module and shell tab use the existing capability read,
+backend/session lifecycle, shared public client and shared browser SSE source.
+Native album/artist/track/genre/playlist/favorite browsing, search, pagination,
+focused cover, replace/enqueue, favorite mutation, native transport, queue and
+current lyrics views; serial read owner preserves the last successful page on
+transient failures and discards obsolete navigation responses. No client audio,
+new permission, timer or replay of uncertain mutations. Display the reported
+position anchor explicitly, not a fictional live clock. Initial DOM regression
+covers native command dispatch, backend-filtered hints, failure retention,
+Stop returns to library, and disposal. Admin UI, full visual/remote parity,
+optional package/staging, PWA cache integration and physical acceptance remain
+open. Exact-head CI pending.
