@@ -705,9 +705,18 @@ std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackendRecordingId
     return findForBackend(backendId, &recordingIds);
 }
 
+std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackendNativeIds(
+    const std::string& backendId,
+    const std::set<std::string>& nativeIds) const
+{
+    if (nativeIds.empty()) return {};
+    return findForBackend(backendId, &nativeIds, true);
+}
+
 std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackend(
     const std::string& backendId,
-    const std::set<std::string>* recordingIds) const
+    const std::set<std::string>* recordingIds,
+    bool nativeIds) const
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
 
@@ -729,7 +738,7 @@ std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackend(
         recordingIds->size() <= static_cast<std::size_t>(variableLimit - 1);
     if (indexedSubset)
     {
-        sql += "AND recording_id IN (";
+        sql += nativeIds ? "AND backend_native_id IN (" : "AND recording_id IN (";
         for (std::size_t i = 0; i < recordingIds->size(); ++i)
             sql += i == 0 ? "?" : ",?";
         sql += ") ";
@@ -759,7 +768,7 @@ std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackend(
     while (sqlite3_step(stmt) == SQLITE_ROW)
     {
         if (recordingIds && !indexedSubset &&
-            recordingIds->count(columnText(stmt, 0)) == 0)
+            recordingIds->count(columnText(stmt, nativeIds ? 2 : 0)) == 0)
             continue;
         recordings.push_back(readRecording(stmt));
     }

@@ -503,6 +503,15 @@ static void test_exact_recording_lookup_preserves_catalog_order_and_scope()
            subset[1].path == zeta.path);
     assert(repository.findForBackendRecordingIds("home-vdr", {}).empty());
     assert(repository.findForBackendRecordingIds("home-vdr", {"missing"}).empty());
+    const auto nativeSubset = repository.findForBackendNativeIds(
+        "home-vdr", {"/native/shared.rec", "/missing"});
+    assert(nativeSubset.size() == 2 && nativeSubset[0].path == alpha.path &&
+           nativeSubset[1].path == zeta.path);
+    assert(repository.findForBackendNativeIds("home-vdr", {}).empty());
+    assert(repository.findForBackendNativeIds("home-vdr", {"/missing"}).empty());
+    const auto nativeOther = repository.findForBackendNativeIds(
+        "other-vdr", {"/native/shared.rec"});
+    assert(nativeOther.size() == 1 && nativeOther.front().path == other.path);
     const auto otherSubset = repository.findForBackendRecordingIds(
         "other-vdr", {"shared-id"});
     assert(otherSubset.size() == 1 && otherSubset[0].path == other.path);
@@ -526,6 +535,9 @@ static void test_exact_recording_lookup_preserves_catalog_order_and_scope()
     assert(found.path == zeta.path);
     assert(repository.findByBackendNativeId("home-vdr", "/native/shared.rec", found));
     assert(found.path == zeta.path);
+    const auto refreshed = repository.findForBackendNativeIds(
+        "home-vdr", {"/native/shared.rec"});
+    assert(refreshed.size() == 1 && refreshed.front().path == zeta.path);
 }
 
 int main()

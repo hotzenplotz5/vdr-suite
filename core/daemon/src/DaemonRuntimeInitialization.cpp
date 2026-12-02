@@ -4019,15 +4019,27 @@ bool DaemonRuntime::initialize()
                 // scoped, current inventory instead of the empty snapshot.
                 if (!vdrRecordingCacheRepository_)
                     return result;
+                std::set<std::string> nativeIds;
                 for (const auto& item : page.recordings)
                 {
                     if (item.backendId != request.backendId ||
                         item.backendNativeId.empty())
                         return PublicGenreCollectionResult{};
-                    VdrRecording found;
-                    if (!vdrRecordingCacheRepository_->findByBackendNativeId(
-                            request.backendId, item.backendNativeId, found) ||
-                        found.backendId != request.backendId ||
+                    nativeIds.insert(item.backendNativeId);
+                }
+                // Read the bounded page in one indexed statement. Preserve
+                // the previous first catalog-sorted match for duplicate IDs.
+                std::map<std::string, VdrRecording> inventory;
+                for (auto& recording : vdrRecordingCacheRepository_->findForBackendNativeIds(
+                         request.backendId, nativeIds))
+                    inventory.try_emplace(recording.backendNativeId, std::move(recording));
+                for (const auto& item : page.recordings)
+                {
+                    const auto match = inventory.find(item.backendNativeId);
+                    if (match == inventory.end())
+                        return PublicGenreCollectionResult{};
+                    const auto& found = match->second;
+                    if (found.backendId != request.backendId ||
                         found.backendNativeId != item.backendNativeId ||
                         found.title.empty() ||
                         (found.durationSeconds < 0 && found.recordingDurationKnown))

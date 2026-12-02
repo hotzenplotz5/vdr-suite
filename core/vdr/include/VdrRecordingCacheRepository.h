@@ -76,6 +76,11 @@ public:
         const std::string& backendId,
         const std::set<std::string>& recordingIds) const;
 
+    // Same indexed catalog read, restricted to native IDs for a public page.
+    std::vector<VdrRecording> findForBackendNativeIds(
+        const std::string& backendId,
+        const std::set<std::string>& nativeIds) const;
+
     // Legacy recording IDs can repeat; preserve the first catalog-sorted match.
     bool findByRecordingId(
         const std::string& backendId,
@@ -150,7 +155,8 @@ private:
 
     std::vector<VdrRecording> findForBackend(
         const std::string& backendId,
-        const std::set<std::string>* recordingIds) const;
+        const std::set<std::string>* recordingIds,
+        bool nativeIds = false) const;
 
     Database& database_;
     mutable std::recursive_mutex mutex_;
