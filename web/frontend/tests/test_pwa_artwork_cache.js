@@ -563,7 +563,23 @@ async function run(prefix) {
       assert.equal(invoke('artworkRequest',[req]),false);
     }
   }
+  // Production Home now starts with the Public-v1 snapshot. It must
+  // admit both existing cache partitions before the later recording reads.
+  const snapshotTab = 'public-snapshot-images';
+  const publicSnapshot = publicRoot+'backends/default/snapshot';
+  await proof(snapshotTab, publicSnapshot);
+  const snapshotReadsBefore = imageReads;
+  for (const address of [publicPoster, publicEpg, publicPreferred])
+    assert.equal((await image(address,snapshotTab)).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert.equal(imageReads,snapshotReadsBefore,'public snapshot must restore warm recording and EPG artwork');
+  assert.equal(measurement(snapshotTab).counters.snapshotProofReads,1);
+  assert.equal(measurement(snapshotTab).counters.snapshotProofAccepted,1);
+  assert.equal(measurement(snapshotTab).counters.imageHttpRequests,0);
+  assert.equal(invoke('proofBackend',[new Request(publicSnapshot+'?backendId=other',{credentials:'same-origin'})]),'');
   recordingAuthorized=false; epgAuthorized=true;
+  await proof(snapshotTab, publicSnapshot);
+  assert.notEqual((await image(publicPoster,snapshotTab)).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert.equal((await image(publicEpg,snapshotTab)).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
   await proof('public-images');
   assert.notEqual((await image(publicPoster,'public-images')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
   assert.equal((await image(publicEpg,'public-images')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');

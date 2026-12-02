@@ -239,8 +239,8 @@ function proofBackend(request) {
   const url = new URL(request.url);
   if (url.origin !== scope.origin || !url.pathname.startsWith(installationPath + '/api/')) return '';
   const path = url.pathname.slice(installationPath.length);
-  const snapshot = /^\/api\/backends\/([A-Za-z0-9_.-]{1,128})\/snapshot$/.exec(path);
-  if (snapshot && !url.search) return snapshot[1];
+  const snapshot = /^\/api\/(?:v1\/)?backends\/([A-Za-z0-9_.-]{1,128})\/snapshot$/.exec(path);
+  if (snapshot && !url.search && snapshot[1] !== '.' && snapshot[1] !== '..') return snapshot[1];
   // Match the existing server-side HomeCacheScope projections. Only the
   // returned authenticated scope header, never the URL alone, admits reuse.
   if (publicRecordingProofRoutes.has(path)) {
@@ -269,7 +269,7 @@ function proofBackend(request) {
 function proofKey(clientId, backend, kind = 'recording') { return JSON.stringify([clientId, backend, kind]); }
 function proofKinds(request) {
   const path = new URL(request.url).pathname.slice(installationPath.length);
-  if (/^\/api\/backends\/[^/]+\/snapshot$/.test(path)) return ['recording', 'epg'];
+  if (/^\/api\/(?:v1\/)?backends\/[^/]+\/snapshot$/.test(path)) return ['recording', 'epg'];
   return epgProofRoutes.has(path) ? ['epg'] : ['recording'];
 }
 
@@ -348,7 +348,7 @@ async function observeArtworkProof(event, backend) {
   countArtwork(event, 'proofReads');
   const proofStarted = Date.now();
   const measurement = artworkMeasurement(event);
-  const snapshotRead = /^\/api\/backends\/[^/]+\/snapshot$/.test(
+  const snapshotRead = /^\/api\/(?:v1\/)?backends\/[^/]+\/snapshot$/.test(
     new URL(event.request.url).pathname.slice(installationPath.length));
   if (measurement) {
     measurement[snapshotRead ? 'snapshotProofReads' : 'otherProofReads']++;
