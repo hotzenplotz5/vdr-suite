@@ -5200,9 +5200,15 @@
         );
         positionRandomGenreRail();
 
-        // Public cards have no native IDs. Enrich through the same public
-        // detail projection as the Genre browser; never invent a native path.
-        const publicItems = recordings.filter(isPublicHomeRecording);
+        // A complete canonical card already contains the presentation
+        // needed by this rail. Only incomplete cards need public detail;
+        // never fetch cast/gallery data for every already resolved poster.
+        const publicItems = recordings.filter(function (recording) {
+          if (!isPublicHomeRecording(recording)) return false;
+          const card = recording.cardMetadata || {};
+          return !recordingPosterUrl(recording) || !text(card.title) ||
+            (card.mediaType === 'series' && !text(card.episodeName));
+        });
         if (publicItems.length && typeof client.requestJson === 'function') {
           const helpers = global.VdrSuiteFrontendHelpers;
           if (helpers && typeof helpers.publicRecordingMetadataView === 'function') {

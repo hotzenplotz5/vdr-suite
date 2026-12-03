@@ -450,11 +450,19 @@ function createHarness() {
     preferredArtworkId: artworkId};
   const publicCalls = [];
   const detailCalls = [];
+  const publicDetailCalls = [];
+  const incompleteId = 'rec_' + 'c'.repeat(32);
+  const incompleteItem = {recordingId: incompleteId, backendId: 'default',
+    recordedAt: publicItem.recordedAt, title: 'Unresolved'};
   const opened = [];
   const publicClient = {
     fetchPublicGenreRecordings(request) {
       publicCalls.push(request);
-      return Promise.resolve({recordings: [publicItem], total: 1, hasMore: false});
+      return Promise.resolve({recordings: [publicItem, incompleteItem], total: 2, hasMore: false});
+    },
+    requestJson(url) {
+      publicDetailCalls.push(url);
+      return Promise.resolve({recordingId: incompleteId, backendId: 'default'});
     },
     fetchClientGenreRecordings() { throw new Error('unexpected legacy membership'); },
     fetchClientRecordingForPublicId(request) {
@@ -463,6 +471,9 @@ function createHarness() {
     }
   };
   publicHarness.window.VdrSuiteClientApi = publicClient;
+  publicHarness.window.VdrSuiteFrontendHelpers = {
+    publicRecordingMetadataView() { return {available: true, title: 'Recovered title'}; }
+  };
   publicHarness.window.VdrSuiteRecordings2.openRecording = (recording) => opened.push(recording);
   assert.strictEqual(await publicApi.loadRandomGenre(publicClient, 'default', 0,
     {id: 'drama', label: 'Drama', count: 1}), true);
@@ -471,9 +482,12 @@ function createHarness() {
   assert.strictEqual(publicCalls.length, 1);
   assert.strictEqual(publicCalls[0].limit, 12);
   assert.strictEqual(publicCalls[0].backendId, 'default');
+  assert.deepStrictEqual(publicDetailCalls, ['/api/v1/recordings/' + incompleteId],
+    'complete canonical cards must not request full details');
   const publicSection = publicHarness.host.querySelector('[data-home-discovery-rail="random-genre"]');
   assert.strictEqual(textNodes(publicSection, 'Film / Original').length, 1);
   assert.strictEqual(textNodes(publicSection, 'Episode').length, 1);
+  assert.strictEqual(textNodes(publicSection, 'Recovered title').length, 1);
   assert.strictEqual(publicApi.recordingPosterUrl(publicItem),
     '/api/v1/recordings/' + id + '/artwork/' + artworkId + '?backendId=default');
   const publicCard = findElement(publicSection, el => el.dataset && el.dataset.recordingId === id);
