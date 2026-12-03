@@ -772,6 +772,7 @@ function wait(milliseconds) {
   const missingRecording='rec_'+'e'.repeat(32);
   const recoveredArtwork='f'.repeat(32);
   const publicCalls=[], recoveryCalls=[];
+  let sameIdOnly = true;
   client.requestJson=(url,options)=>{
     const id=url.slice('/api/v1/recordings/'.length);
     assert([publicRecording,missingRecording].includes(id));
@@ -780,8 +781,10 @@ function wait(milliseconds) {
     recoveryCalls.push(id);
     return Promise.resolve({recordingId:id,backendId:'backend-a',metadata:{
       state:'available',source:'restfulapi-scraper-bridge',contentKind:'movie',
+      images:id===publicRecording?[{orientation:'portrait',image:{available:true,
+        url:'/api/v1/recordings/'+id+'/artwork/'+artwork+'?backendId=backend-a'}}]:[],
       preferredArtwork:{available:true,url:'/api/v1/recordings/'+id+
-        '/artwork/'+recoveredArtwork+'?backendId=backend-a'}
+        '/artwork/'+(sameIdOnly && id===publicRecording ? artwork : recoveredArtwork)+'?backendId=backend-a'}
     }});
   };
   const publicCard=makeCard('folder',publicRoot,'Public root');
@@ -806,6 +809,14 @@ function wait(milliseconds) {
   assert(publicNested);
   assert.strictEqual(publicNested.dataset.inlineFolderPath,publicChild);
   assert.strictEqual(publicNested.querySelector('strong').textContent,'Nested child');
+  publicNested.querySelector('img').emit('error');
+  await settle(); await settle();
+  assert.strictEqual(publicNested.querySelector('img').src,
+    '/api/v1/recordings/'+publicRecording+'/artwork/'+artwork+'?backendId=backend-a',
+    'same-ID preview failure must try original bytes, also for representative folder artwork');
+  assert.deepStrictEqual(recoveryCalls,[publicRecording]);
+  recoveryCalls.length=0;
+  sameIdOnly=false;
   clickElement(publicNested); await settle(); await settle();
   publicExpansion=publicSection.querySelector('.media-home-inline-expansion');
   const publicCards=publicExpansion.querySelectorAll('.media-home-discovery-card.recording');

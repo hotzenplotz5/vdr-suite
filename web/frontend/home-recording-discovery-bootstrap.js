@@ -601,7 +601,7 @@
     return {folders: folders, recordings: recordings};
   }
 
-  function createInlineArtwork(recording, target, recover) {
+  function createInlineArtwork(recording, target, recover, originalBytes) {
     const artwork = target || doc.createElement('div');
     let recoveryRequested = false;
     function recoverOnce() {
@@ -624,7 +624,7 @@
     }
     const image = doc.createElement('img');
     const helpers = global.VdrSuiteFrontendHelpers;
-    const preview = helpers && typeof helpers.homeArtworkPreviewUrl === 'function'
+    const preview = !originalBytes && helpers && typeof helpers.homeArtworkPreviewUrl === 'function'
       ? helpers.homeArtworkPreviewUrl(poster) : poster;
     image.alt = 'Poster zu ' + title;
     image.loading = 'lazy';
@@ -722,7 +722,7 @@
       ? shared.decodeDisplayText(label) : label.replace(/_/g, ' ');
   }
 
-  function createInlineFolderCard(entry, onOpen, backendId) {
+  function createInlineFolderCard(entry, onOpen, backendId, recover) {
     const path = folderPath(entry);
     const card = doc.createElement('button');
     card.type = 'button';
@@ -731,8 +731,12 @@
     const discovery = global.VdrSuiteHomeRecordingDiscovery;
     const series = discovery && typeof discovery.folderSeriesCard === 'function'
       ? discovery.folderSeriesCard(entry, backendId) : null;
+    const representative = entry.representativeRecording;
+    const poster = series ? series.posterUrl : text(entry.representativePosterUrl) || recordingPosterUrl(representative);
+    const recovery = !series && representative && poster === recordingPosterUrl(representative) &&
+      typeof recover === 'function' ? artwork => recover(representative, artwork) : null;
     const artwork = createInlineArtwork({title: series ? series.title : folderLabel(entry),
-      metadata:{presentation:{posterUrl: series ? series.posterUrl : text(entry.representativePosterUrl) || recordingPosterUrl(entry.representativeRecording)}}});
+      metadata:{presentation:{posterUrl: poster}}}, null, recovery);
     card.appendChild(artwork);
 
     const copy = doc.createElement('span');
@@ -1261,16 +1265,21 @@
           const helpers = global.VdrSuiteFrontendHelpers;
           if (!helpers || typeof helpers.publicRecordingMetadataView !== 'function') return;
           const rich = helpers.publicRecordingMetadataView(detail);
-          const poster = recordingMetadataPosterUrl(rich);
+          const posters = typeof helpers.recordingMetadataPosterCandidates === 'function'
+            ? helpers.recordingMetadataPosterCandidates(rich) : [recordingMetadataPosterUrl(rich)];
           const prefix = '/api/v1/recordings/' + item.id + '/artwork/';
           const suffix = '?backendId=' + encodeURIComponent(paging.backendId);
-          if (!poster.startsWith(prefix) || !poster.endsWith(suffix)) return;
-          const artworkId = poster.slice(prefix.length, -suffix.length);
-          if (!/^[0-9a-f]{32}$/.test(artworkId)) return;
-          // Repaint only this tile; no retry loop, even if the second image
-          // fails. The original recording/click identity remains untouched.
+          const ids = posters.filter(poster => poster.startsWith(prefix) && poster.endsWith(suffix))
+            .map(poster => poster.slice(prefix.length, -suffix.length))
+            .filter(id => /^[0-9a-f]{32}$/.test(id));
+          const failed = text(item.recording.preferredArtworkId);
+          const artworkId = ids.find(id => id !== failed) || ids[0];
+          if (!artworkId) return;
+          // Prefer another confirmed candidate over repeating a failed image.
+          // If only the same ID remains, try the original bytes instead of
+          // requesting the same preview again. Never loop or reload the page.
           createInlineArtwork(Object.assign({}, item.recording,
-            {preferredArtworkId: artworkId}), item.artwork);
+            {preferredArtworkId: artworkId}), item.artwork, null, artworkId === failed);
         }).catch(function () {
           // Optional metadata failure leaves the valid recording accessible.
         }).then(function () {
@@ -1295,7 +1304,8 @@
       const key = 'f:' + folderPath(entry);
       if (paging.seen.has(key)) return;
       paging.seen.add(key);
-      const item = createInlineFolderCard(entry, openFolderPathInline, backendId);
+      const item = createInlineFolderCard(entry, openFolderPathInline, backendId,
+        (recording, artwork) => recoverPublicFolderArtwork(paging, recording, artwork));
       paging.rail.appendChild(item.card);
       addedFolders.push(item);
     });
@@ -1305,7 +1315,7 @@
       paging.seen.add(key);
       const projected = recordingMetadataProjection(recording, recording.nativeMetadata);
       paging.rail.appendChild(createInlineRecordingCard(projected, backendId, recording,
-        artwork => recoverPublicFolderArtwork(paging, recording, artwork)));
+        artwork => recoverPublicFolderArtwork(paging, projected, artwork)));
     });
     releaseFolderHeight(paging.expansion);
     prioritizeFolderRail(paging.rail);

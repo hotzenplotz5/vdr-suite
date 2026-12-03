@@ -75,9 +75,12 @@
     return artwork && artwork.available === true ? normalizedText(artwork.url) : '';
   }
 
-  function recordingMetadataPosterUrl(value) {
+  function recordingMetadataPosterCandidates(value) {
     const manual = value && value.manualAssignment && value.manualAssignment.active === true;
-    if (manual) return preferredRecordingMetadataArtworkUrl(value);
+    const preferred = preferredRecordingMetadataArtworkUrl(value);
+    if (manual) return preferred ? [preferred] : [];
+
+    const candidates = [];
 
     const images = Array.isArray(value && value.images) ? value.images : [];
     for (let index = 0; index < images.length; index += 1) {
@@ -87,10 +90,15 @@
           !isPublicRecordingMetadataImageUrl(entry.image.url)) {
         continue;
       }
-      return normalizedText(entry.image.url);
+      candidates.push(normalizedText(entry.image.url));
     }
 
-    return preferredRecordingMetadataArtworkUrl(value);
+    if (preferred) candidates.push(preferred);
+    return Array.from(new Set(candidates));
+  }
+
+  function recordingMetadataPosterUrl(value) {
+    return recordingMetadataPosterCandidates(value)[0] || '';
   }
 
   // Keep the existing metadata view and DOM owners. This is a pure
@@ -153,6 +161,7 @@
     isPublicRecordingMetadataImageUrl: isPublicRecordingMetadataImageUrl,
     preferredRecordingMetadataArtworkUrl: preferredRecordingMetadataArtworkUrl,
     recordingMetadataPosterUrl: recordingMetadataPosterUrl,
+    recordingMetadataPosterCandidates: recordingMetadataPosterCandidates,
     publicRecordingMetadataView: publicRecordingMetadataView
   });
 
