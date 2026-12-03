@@ -16,8 +16,9 @@ constexpr std::size_t SourceMax = 4095, TextMax = 1023, LyricsLineMax = 8192;
 static_assert(48 + MaxRows * (8 + LyricsLineMax) < control::MaximumResponsePayloadBytes);
 static_assert(20 + MaxRows * (68 + SourceMax + 5 * TextMax) <
               control::MaximumResponsePayloadBytes);
-enum Kind : std::uint32_t { Tracks=1, Artists=2, Albums=3, Genres=4, Playlists=5, Queue=6, Lyrics=7, TrackSource=8, TrackAudio=9 };
-inline bool isExactTrack(std::uint32_t kind) {return kind==TrackSource || kind==TrackAudio;}
+enum Kind : std::uint32_t { Tracks=1, Artists=2, Albums=3, Genres=4, Playlists=5, Queue=6, Lyrics=7, TrackSource=8, TrackAudio=9, TrackHistory=10 };
+inline bool isSourceTrack(std::uint32_t kind) {return kind==TrackSource || kind==TrackAudio;}
+inline bool isExactTrack(std::uint32_t kind) {return isSourceTrack(kind) || kind==TrackHistory;}
 struct Query {
     std::uint32_t kind=Tracks, flags=0, limit=MaxRows, offset=0;
     std::int64_t playlistId=0;
@@ -57,7 +58,7 @@ inline bool validAlbumSourceAlias(const std::string &alias)
 }
 inline bool validQuery(const Query &q)
 {
-    if(q.kind<Tracks || q.kind>TrackAudio || !q.limit || q.limit>MaxRows ||
+    if(q.kind<Tracks || q.kind>TrackHistory || !q.limit || q.limit>MaxRows ||
        q.offset>static_cast<std::uint32_t>(std::numeric_limits<int>::max()-128) ||
        q.playlistId<0 || !validText(q.source,SourceMax) ||
        !validText(q.artist,TextMax) || !validText(q.album,TextMax) ||
@@ -171,6 +172,13 @@ inline bool validTrackSource(const Row &r)
     }
     return true;
 }
+inline bool validHistoryTrack(const Row &r)
+{
+    if(r.id<=0 || (r.flags&LocalSource) || !r.relativePath.empty()) return false;
+    return (r.flags&AlbumSourceAlias)
+        ? validAlbumSourceAlias(r.source) && !r.album.empty()
+        : r.source.empty();
+}
 inline bool validAudioGain(const Row &r)
 {
     auto gain=[](bool present,std::int64_t n) {return present?n>=-60000&&n<=60000:n==0;};
@@ -191,7 +199,7 @@ inline bool validLyrics(const Page &p)
 }
 inline bool encodePage(const Page &p,std::string &out)
 {
-    if(p.kind<Tracks || p.kind>TrackAudio || p.status>5 || p.rows.size()>MaxRows ||
+    if(p.kind<Tracks || p.kind>TrackHistory || p.status>5 || p.rows.size()>MaxRows ||
        (p.status && (!p.rows.empty()||!p.lines.empty()))) return false;
     if(p.kind!=Lyrics && !p.lines.empty()) return false;
     if(isExactTrack(p.kind) && (p.rows.size()>1 || (p.flags&16U))) return false;
@@ -209,7 +217,8 @@ inline bool encodePage(const Page &p,std::string &out)
         w.u64(p.queueRevision); w.u32(p.selected); w.u32(p.total);
     }
     for(const auto &r:p.rows) {
-        if(!validRow(r) || (isExactTrack(p.kind)?!validTrackSource(r):!r.relativePath.empty()) ||
+        if(!validRow(r) || (isSourceTrack(p.kind)?!validTrackSource(r):!r.relativePath.empty()) ||
+            (p.kind==TrackHistory&&!validHistoryTrack(r)) ||
             (p.kind==TrackAudio?!validAudioGain(r):bool(r.flags&GainMask))) return false;
         w.u64(r.id); w.u64(r.durationMs); w.u64(r.count);
         w.u32(r.flags); w.u32(r.favorite);
@@ -218,7 +227,7 @@ inline bool encodePage(const Page &p,std::string &out)
         w.u32(static_cast<std::uint32_t>(r.year));
         w.str(r.source); w.str(r.title); w.str(r.artist);
         w.str(r.album); w.str(r.albumArtist); w.str(r.genre);
-        if(isExactTrack(p.kind)) w.str(r.relativePath);
+        if(isSourceTrack(p.kind)) w.str(r.relativePath);
     }
     out=w.finish(); return out.size()<=control::MaximumResponsePayloadBytes;
 }
@@ -249,8 +258,9 @@ inline bool decodePage(const std::string &in,const Query &q,Page &out)
            !r.str(row.artist,TextMax) || !r.str(row.album,TextMax) ||
            !r.str(row.albumArtist,TextMax) || !r.str(row.genre,TextMax) ||
            !validRow(row)) return false;
-        if(isExactTrack(p.kind) && (!r.str(row.relativePath,SourceMax) || !validTrackSource(row) ||
-            row.id!=q.trackId)) return false;
+        if(isSourceTrack(p.kind) && (!r.str(row.relativePath,SourceMax) || !validTrackSource(row))) return false;
+        if(isExactTrack(p.kind) && row.id!=q.trackId) return false;
+        if(p.kind==TrackHistory && !validHistoryTrack(row)) return false;
         if(p.kind==TrackAudio?!validAudioGain(row):bool(row.flags&GainMask)) return false;
     }
     if(isExactTrack(p.kind) && (count>1 || (p.flags&16U))) return false;

@@ -913,6 +913,29 @@ int main()
     assert(page.rows.size()==1 && page.rows[0].disc==-6250 &&
            page.rows[0].durationMs==750000 && page.rows[0].number==0 &&
            page.rows[0].count==1250000 && (page.rows[0].flags&AlbumGain));
+    exact.kind=TrackHistory;assert(encodeQuery(exact,payload));
+    auto historyPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,45,
+          monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    const auto historyUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool historyRead=false;
+    while(!historyRead && std::chrono::steady_clock::now()<historyUntil)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
+        auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
+        assert(q.kind==8 && q.trackId==17 && q.limit==1);
+        q.status=0;q.requestId=2028;historyRead=true;return true;
+      });
+    assert(historyRead);
+    track={};track.id=17;track.flags=AlbumSourceAlias;
+    std::strcpy(track.source,"0123456789abcdef0123456789abcdef");
+    std::strcpy(track.album,"Sampler");std::strcpy(track.albumArtist,"Various Artists");
+    sourceResult.kind=8;sourceResult.requestId=2028;sourceResult.flags=track.flags;
+    assert(server.AcceptMusicCatalogResult(sourceResult));
+    auto historyResponse=historyPending.get();
+    assert(historyResponse.result==Result::Success && decodePage(historyResponse.payload,exact,page));
+    assert(page.rows.size()==1 && page.rows[0].source==track.source && page.rows[0].relativePath.empty());
     nativeEvent.kind=7; nativeEvent.state.sequence=43;
     assert(IsSuiteBridgeMusicEvent(nativeEvent));
     Page largest; largest.kind=Tracks; largest.status=0;

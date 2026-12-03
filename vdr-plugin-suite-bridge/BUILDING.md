@@ -207,3 +207,5 @@ MusicCatalogQuery private kind 8 maps to native TRACK_BY_ID kind 6 (MP3 a410618)
 
 
 Development MUSIC.H: the existing MP3 catalog ABI and SuiteBridge transport pass optional genre filters for grouped artist/album queries and the request-only random album sample flag without changing struct or wire layout. Capability bits originate from the native provider; the control-plane and Core socket regressions cover the additive query path.
+
+MUSIC.H5 metadata-only TrackHistory maps private kind 10 to native kind 8, preserves exact native album alias, and rejects raw paths. Existing control-plane regression covers the real request and callback path; provider commit ce8d1645467b2693fdce91f981fb9d63c382fe27.

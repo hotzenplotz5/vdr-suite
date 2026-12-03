@@ -143,6 +143,7 @@ public:
         // Native kind 6 is exact track; private kind 6 remains queue pages.
         if(q.kind==vdrsuite::agent::music::TrackSource) q.kind=6;
         else if(q.kind==vdrsuite::agent::music::TrackAudio) q.kind=7;
+        else if(q.kind==vdrsuite::agent::music::TrackHistory) q.kind=8;
         const bool available=call("MP3-CatalogQuery-v1",&q);
         std::lock_guard<std::mutex> guard(mutex_);
         if(!job_ || job_->serial!=serial) return;
@@ -161,7 +162,8 @@ public:
         std::lock_guard<std::mutex> guard(mutex_);
         if(!job_ || job_->phase!=Job::Awaiting || r.requestId!=job_->query.requestId ||
            r.kind!=(job_->query.kind==vdrsuite::agent::music::TrackSource?6U:
-                    job_->query.kind==vdrsuite::agent::music::TrackAudio?7U:job_->query.kind)) return false;
+                    job_->query.kind==vdrsuite::agent::music::TrackAudio?7U:
+                    job_->query.kind==vdrsuite::agent::music::TrackHistory?8U:job_->query.kind)) return false;
         if(r.status>5 || r.count>job_->query.limit || (r.count && !r.rows) ||
            (r.status && r.count) ||
            (vdrsuite::agent::music::isExactTrack(job_->query.kind) && r.count &&
@@ -227,10 +229,10 @@ public:
             r.album=bounded(n.album); r.albumArtist=bounded(n.albumArtist); r.genre=bounded(n.genre);
             // Only the explicit private source lookup carries a relative path.
             // Legacy catalog rows never forward native paths or provider errors.
-            if(vdrsuite::agent::music::isExactTrack(p.kind)) {
+            if(vdrsuite::agent::music::isSourceTrack(p.kind)) {
                 if(r.flags&vdrsuite::agent::music::LocalSource) r.relativePath=bounded(n.path);
                 else r.source.clear();
-            }
+            } else if(p.kind==vdrsuite::agent::music::TrackHistory && n.path[0]) return false;
             p.rows.push_back(std::move(r));
         }
         return vdrsuite::agent::music::encodePage(p,payload);
