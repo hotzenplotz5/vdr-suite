@@ -589,8 +589,50 @@ static void test_recording_refresh_distinguishes_http_failure_from_empty_success
     std::cout << "RECORDING_NATIVE_HTTP_FAILURE_NOT_EMPTY_SUCCESS=PASS\n";
 }
 
+static void test_recording_refresh_distinguishes_invalid_json_from_empty_success()
+{
+    VdrConfig config = make_restfulapi_config();
+    MockHttpClient client;
+    HttpResponse response;
+    response.statusCode = 200;
+    RestfulApiVdrAdapter adapter(config, client);
+    for (const char* body : {
+        "", "not json", "<html>error</html>", "{}", "{\"error\":[]}",
+        "{\"recordings\":null}", "{\"recordings\":{}}",
+        "{\"nested\":{\"recordings\":[]}}", "{\"recordings\":[}",
+        "{\"recordings\":[null]}", "{\"recordings\":[{}]}",
+        "{\"recordings\":[],}", "{\"recordings\":[]} trailing",
+        "{\"recordings\":[],\"recordings\":[]}",
+        "{\"recordings\":[{\"number\":0},{}]}",
+        "{\"recordings\":[{\"number\":0} {\"number\":1}]}"})
+    {
+        response.body = body;
+        client.setResponse(response);
+        bool failed = false;
+        try { adapter.getRecordingsForRefresh(); }
+        catch (const std::runtime_error&) { failed = true; }
+        assert(failed);
+    }
+    for (const char* body : {
+        "[]", "{\"recordings\":[]}",
+        " { \"count\":0, \"recordings\": [ \n ], \"total\":0 } "})
+    {
+        response.body = body;
+        client.setResponse(response);
+        assert(adapter.getRecordingsForRefresh().empty());
+    }
+    response.body =
+        "{\"recordings\":[{\"number\":0,\"name\":\"Example\","
+        "\"file_name\":\"/video/example.rec\",\"duration\":10}],\"count\":1}";
+    client.setResponse(response);
+    const auto inventory = adapter.getRecordingsForRefresh();
+    assert(inventory.size() == 1 && inventory[0].id == "0");
+    std::cout << "RECORDING_NATIVE_INVALID_JSON_NOT_EMPTY_SUCCESS=PASS\n";
+}
+
 int main()
 {
+    test_recording_refresh_distinguishes_invalid_json_from_empty_success();
     test_refresh_distinguishes_http_failure_from_empty_success();
     test_recording_refresh_distinguishes_http_failure_from_empty_success();
     test_restful_api_vdr_adapter_reports_status();

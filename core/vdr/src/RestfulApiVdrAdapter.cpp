@@ -288,7 +288,8 @@ std::vector<VdrRecording> RestfulApiVdrAdapter::readRecordings(bool refresh) con
     }
 
     std::vector<VdrRecording> recordings =
-        RestfulApiRecordingMapper::parseRecordings(response.body);
+        refresh ? RestfulApiRecordingMapper::parseRecordingsForRefresh(response.body)
+                : RestfulApiRecordingMapper::parseRecordings(response.body);
 
     RestfulApiRecordingMetadataEnricher::enrich(
         response.body,
