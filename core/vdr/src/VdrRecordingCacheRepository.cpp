@@ -1049,7 +1049,6 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
 
     VdrRecordingCacheStatus status;
     status.backendId = normalizeBackendId(backendId);
-    status.totalCount = countForBackend(status.backendId);
 
     sqlite3_stmt* stmt = nullptr;
 
@@ -1065,13 +1064,15 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
             &stmt,
             nullptr) != SQLITE_OK)
     {
+        status.totalCount = countForBackend(status.backendId);
         status.state = status.totalCount > 0 ? "ready" : "empty";
         return status;
     }
 
     bindText(stmt, 1, status.backendId);
 
-    if (sqlite3_step(stmt) == SQLITE_ROW)
+    const bool hasStatus = sqlite3_step(stmt) == SQLITE_ROW;
+    if (hasStatus)
     {
         status.state = columnText(stmt, 0);
         status.totalCount = sqlite3_column_int(stmt, 1);
@@ -1079,17 +1080,14 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
         status.finishedAt = columnText(stmt, 3);
         status.lastError = columnText(stmt, 4);
     }
-    else
-    {
-        status.state = status.totalCount > 0 ? "ready" : "empty";
-    }
-
     sqlite3_finalize(stmt);
 
-    if (status.totalCount <= 0)
-    {
+    // A positive committed status already supplies the count. Only query
+    // the catalog for missing/zero-count status rows, preserving fallback.
+    if (!hasStatus || status.totalCount <= 0)
         status.totalCount = countForBackend(status.backendId);
-    }
+    if (!hasStatus)
+        status.state = status.totalCount > 0 ? "ready" : "empty";
 
     return status;
 }

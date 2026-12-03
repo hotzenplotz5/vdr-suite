@@ -26,6 +26,14 @@ struct VdrRecordingCacheStatus
     {
         return state == "ready" || (state == "warming" && totalCount > 0);
     }
+
+    // Only for already identified artwork bytes. A failed refresh does not
+    // erase the committed images; inventory freshness and mutation rules
+    // remain unchanged. The caller still validates backend and asset identity.
+    bool hasReadableArtworkInventory() const
+    {
+        return hasReadableInventory() || (state == "stale" && totalCount > 0);
+    }
 };
 
 struct VdrRecordingFolderEntry

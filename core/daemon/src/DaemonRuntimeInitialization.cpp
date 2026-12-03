@@ -6519,10 +6519,14 @@ bool DaemonRuntime::initialize()
             const auto backend =
                 backendRegistryService_->getBackend(request.backendId);
             if (!backend.has_value() || !backend->enabled || !backend->online ||
-                !vdrSnapshotReadService_->hasSnapshotForBackend(
-                    request.backendId) ||
-                !vdrRecordingCacheRepository_->statusForBackend(
-                    request.backendId).hasReadableInventory())
+                !vdrSnapshotReadService_->hasSnapshotForBackend(request.backendId))
+                return result;
+            const auto cacheStatus =
+                vdrRecordingCacheRepository_->statusForBackend(request.backendId);
+            // Existing image IDs remain readable after a failed refresh.
+            // New inventory listings retain the ordinary freshness contract.
+            if (request.artworkId.empty() ? !cacheStatus.hasReadableInventory()
+                                         : !cacheStatus.hasReadableArtworkInventory())
                 return result;
             PublicRecordingPlaybackTargetResolver resolver(
                 *publicRecordingIdentities_, *vdrRecordingCacheRepository_);
@@ -6555,9 +6559,22 @@ bool DaemonRuntime::initialize()
                 ? metadataRepository_->getManualRecordingMetadataReadOnly(
                     request.backendId, found.recording.backendNativeId)
                 : ManualRecordingMetadataAssignment{};
-            if (!request.artworkId.empty() && vdrRecordingFolderController_)
+            const auto& cachedAssets = found.recording.metadata.artwork;
+            const auto cachedArtwork = request.artworkId.empty() ? cachedAssets.end() :
+                std::find_if(cachedAssets.begin(), cachedAssets.end(),
+                    [&request, &found](const VdrRecordingArtworkRef& artwork) {
+                        return artwork.isValid() &&
+                            VdrRecordingArtworkIdentity::assetId(
+                                found.recording, artwork) == request.artworkId;
+                    });
+            const bool hasLockedAssignment = selected.found && selected.relationshipLocked;
+            // Native detail IDs use a distinct metadata-image-v1 reference.
+            // A known compact-cache ID needs neither native gallery nor cast
+            // lookup. A locked manual assignment still owns all artwork.
+            if (!request.artworkId.empty() && vdrRecordingFolderController_ &&
+                (hasLockedAssignment || cachedArtwork == cachedAssets.end()))
             {
-                const auto native = selected.found && selected.relationshipLocked
+                const auto native = hasLockedAssignment
                     ? VdrRecordingNativeMetadataRecord{}
                     : readNativeRecordingArtwork(
                         request.backendId, found.recording.backendNativeId, true);
@@ -6654,21 +6671,13 @@ bool DaemonRuntime::initialize()
                     result.status = PublicRecordingArtworkStatus::notFound;
                     return result;
                 }
-                const auto selected = std::find_if(
-                    found.recording.metadata.artwork.begin(),
-                    found.recording.metadata.artwork.end(),
-                    [&request, &found](const VdrRecordingArtworkRef& artwork) {
-                        return artwork.isValid() &&
-                            VdrRecordingArtworkIdentity::assetId(
-                                found.recording, artwork) == request.artworkId;
-                    });
-                if (selected == found.recording.metadata.artwork.end())
+                if (cachedArtwork == cachedAssets.end())
                 {
                     result.status = PublicRecordingArtworkStatus::notFound;
                     return result;
                 }
                 const auto image = recordingArtworkService_->loadResolvedRecordingArtwork(
-                    found.recording, *selected);
+                    found.recording, *cachedArtwork);
                 if (!image.found())
                 {
                     result.status = PublicRecordingArtworkStatus::notFound;

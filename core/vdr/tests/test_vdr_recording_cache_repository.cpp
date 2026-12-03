@@ -1,6 +1,7 @@
 #include "Database.h"
 #include "VdrRecordingCacheRepository.h"
 
+#include <sqlite3.h>
 #include <cassert>
 #include <cstdio>
 #include <iostream>
@@ -427,7 +428,18 @@ static void test_flat_recordings_warmed_cache_not_startup_snapshot()
                       "1792595700", 0, 57)
     }));
     assert(cache.markRefreshFinished("default", 1));
+    int catalogCountQueries = 0;
+    assert(sqlite3_trace_v2(db.handle(), SQLITE_TRACE_STMT,
+        [](unsigned int, void* context, void* statement, void*) -> int {
+            const char* sql = sqlite3_sql(static_cast<sqlite3_stmt*>(statement));
+            if (sql && std::string(sql).find("SELECT COUNT(*) FROM vdr_recording_cache ") !=
+                    std::string::npos)
+                ++*static_cast<int*>(context);
+            return 0;
+        }, &catalogCountQueries) == SQLITE_OK);
     const auto ready = cache.statusForBackend("default");
+    assert(sqlite3_trace_v2(db.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+    assert(catalogCountQueries == 0);
     assert(ready.state == "ready");
     assert(ready.totalCount == 1);
     const auto records = cache.findAllForBackend("default");
@@ -449,10 +461,18 @@ static void test_flat_recordings_warmed_cache_not_startup_snapshot()
     assert(cache.findByBackendNativeId("default", nativeId, current));
     assert(current.id == records.front().id && current.path == records.front().path);
     assert(!cache.statusForBackend("other-backend").hasReadableInventory());
-    // An actual failed refresh retains its distinct unavailable status.
+    // Failure retains the committed image inventory but must not claim
+    // a fresh catalog. Cold/empty and foreign backends have no such bytes.
     assert(cache.markRefreshFailed("default", "fixture failed refresh"));
-    assert(cache.statusForBackend("default").state == "stale");
-    assert(!cache.statusForBackend("default").hasReadableInventory());
+    const auto stale = cache.statusForBackend("default");
+    assert(stale.state == "stale");
+    assert(!stale.hasReadableInventory());
+    assert(stale.hasReadableArtworkInventory());
+    assert(cache.findByBackendNativeId("default", nativeId, current));
+    assert(current.id == records.front().id && current.path == records.front().path);
+    assert(!cache.statusForBackend("other-backend").hasReadableArtworkInventory());
+    assert(cache.markRefreshFailed("other-backend", "fixture cold failure"));
+    assert(!cache.statusForBackend("other-backend").hasReadableArtworkInventory());
 
     assert(cache.replaceRecordingsForBackend("default", {}));
     assert(cache.markRefreshFinished("default", 0));
