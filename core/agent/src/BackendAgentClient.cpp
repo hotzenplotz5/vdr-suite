@@ -2367,16 +2367,19 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
     std::vector<vdrsuite::mediatools::MediaImportSourceLabel> described;
     vdrsuite::mediatools::MediaImportSourcePreview selectedPreview;
     bool partial = true;
+    std::string scanError;
     if (!config_.mediaImportExecutor->listTrustedSourceObservationWithEvidence(
             ids, described, partial, pendingMediaImportPreviewSourceId_,
             pendingMediaImportPreviewCodecHint_,
             pendingMediaImportPreviewDurationHint_, selectedPreview, installed) ||
         installed.sha256.empty()) {
-        ids.clear(); // Withdrawal/unreadable ledger removes all listings.
+        scanError = installed.sha256.empty() ? "handler_unavailable" : "source_unavailable";
+        ids.clear();
         described.clear();
         partial = true;
     }
     if (ids.size() > 100U) {
+        scanError = "invalid_source_snapshot";
         ids.clear();
         described.clear();
         partial = true;
@@ -2390,6 +2393,7 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
             ids.clear();
             described.clear();
             partial = true;
+            scanError = "invalid_source_snapshot";
             break;
         }
     // Display labels and relative folder metadata must match the exact
@@ -2471,9 +2475,11 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
          << "\",\"handlerVersion\":\"" << jsonEscape(installed.version)
          << "\",\"handlerSha256\":\"" << jsonEscape(installed.sha256)
          << "\"";
+    if (!scanError.empty())
+        body << ",\"scanError\":\"" << scanError << "\"";
     // The Core may request ONE previously authorized opaque source ID in
     // the previous observation response. Never accept a path from the wire.
-    if (!pendingMediaImportPreviewSourceId_.empty()) {
+    if (scanError.empty() && !pendingMediaImportPreviewSourceId_.empty()) {
         // The optional preview comes from the same bounded scan as ids and
         // labels. Do not resolve the selected ID through a second tree walk.
         auto preview = std::move(selectedPreview);

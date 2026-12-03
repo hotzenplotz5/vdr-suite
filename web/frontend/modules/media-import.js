@@ -3225,6 +3225,7 @@
     const seen = new Set();
     let partial = false;
     let stale = false;
+    let scanError = '';
     const prefix = '/api/v1/backends/' + backendId + '/media-import-sources?cursor=';
     function page(cursor, count) {
       const options = readOptions(backendId);
@@ -3253,7 +3254,8 @@
         partial = partial || Boolean(response.meta && response.meta.partial);
         stale = stale || Boolean(response.meta && response.meta.stale);
         const link = response.links && response.links.next;
-        if (!link) return {items: all, meta: {partial: partial, stale: stale}};
+        scanError = (response.meta && response.meta.scanError) || scanError;
+        if (!link) return {items: all, meta: {partial: partial, stale: stale, scanError: scanError}};
         if (typeof link !== 'string' || !link.startsWith(prefix) ||
             response.items.length !== 32 || count >= 3)
           throw new Error('Ungültige Scan-Fortsetzung');
@@ -4162,10 +4164,18 @@
         }
         // A stale read is usable for navigation, not a newer scan. Preserve
         // the active episode and preview when we already display that catalog.
-        if (response.meta && response.meta.stale &&
+        const scanError = response.meta && response.meta.scanError;
+        const scanMessage = ({
+          handler_unavailable: 'Media Tools nicht verfügbar: Installation oder Handler konnte nicht verifiziert werden.',
+          source_unavailable: 'Importquellen nicht verfügbar: Verzeichnis oder Quellenkonfiguration prüfen.',
+          invalid_source_snapshot: 'Der Backend-Agent hat eine ungültige Quellenliste geliefert.',
+          agent_unavailable: 'Backend-Agent nicht erreichbar oder nicht bereit.'
+        })[scanError] || (scanError ? 'Quellen konnten nicht geprüft werden.' : '');
+        const uncertainEmpty = items.length === 0 && response.meta && response.meta.partial;
+        if ((scanMessage || uncertainEmpty || (response.meta && response.meta.stale)) &&
             (view.allOrdinary.length || view.allMarked.length)) {
           view.scanNotice.textContent = 'Zuletzt geladene Quellenliste. ' +
-            'Aktualisierung momentan nicht möglich; Ordner und Filter bleiben nutzbar.';
+            (scanMessage || 'Aktualisierung momentan nicht möglich; Ordner und Filter bleiben nutzbar.');
           report(view, 'Quellenliste weiterhin sichtbar (zuletzt geladen). ' +
             'Import/Löschen wird beim Ausführen vom Backend geprüft.');
           return false;
@@ -4173,7 +4183,7 @@
         // A heartbeat/resync must not reset a valid active preview when the
         // authenticated inventory is unchanged. Comparing source metadata
         // instead of merely counting entries also catches file replacements.
-        if (passive) {
+        if (passive && !scanMessage && !uncertainEmpty && !(response.meta && response.meta.stale)) {
           const old = view.allOrdinary.concat(view.allMarked);
           const byId = new Map(old.map(function (item) {
             return [item.sourceId, item];
@@ -4253,10 +4263,12 @@
         const marked = items.filter(function (item) {
           return Boolean(markerSuffix(item));
         });
-        lastGoodSourceInventories[view.backendId] = {
-          ordinary: ordinary.map(function (item) { return Object.assign({}, item); }),
-          marked: marked.map(function (item) { return Object.assign({}, item); })
-        };
+        if (!scanMessage && !uncertainEmpty && !(response.meta && response.meta.stale)) {
+          lastGoodSourceInventories[view.backendId] = {
+            ordinary: ordinary.map(function (item) { return Object.assign({}, item); }),
+            marked: marked.map(function (item) { return Object.assign({}, item); })
+          };
+        }
         // Only the verified Agent snapshot can supply selectable opaque IDs.
         // Browser search/status filtering is a view, never a new authority.
         view.allOrdinary = ordinary.map(function (item, index) {
@@ -4292,9 +4304,15 @@
         view.scanNotice.textContent = waitingForAgentInventory
           ? 'Löschung bestätigt: Die entfernte Quelle ist aus der Liste genommen. ' +
             'Der Agent-Quellkatalog wird noch aktualisiert.'
+          : scanMessage
+          ? scanMessage
           : response.meta && response.meta.stale
           ? 'Zuletzt geladene Quellenliste. Ordner und Filter sind nutzbar; ' +
             'eine Aktualisierung ist momentan nicht möglich.'
+          : uncertainEmpty
+          ? 'Keine Quellen verfügbar. Der Scanstatus ist unklar; Installation, Agent und Quellenkonfiguration prüfen.'
+          : items.length === 0
+          ? 'Scan abgeschlossen: Keine unterstützten Filme gefunden.'
           : bounded && items.length >= MAX_IMPORT_FILMS
           ? 'Importgrenze: Höchstens 100 Filme pro Durchlauf. ' +
             '100 geprüfte Quellen werden angezeigt. Der Scan ist nicht ' +
@@ -4312,12 +4330,12 @@
             return item.recordingStatus === 'recording_present';
           }).length + ' bereits importiert), ' + marked.length +
           ' bereits markiert.' +
-          (bounded ? ' Scan unvollständig.' : '') +
+          (scanMessage ? ' ' + scanMessage : uncertainEmpty ? ' Scanstatus unklar.' : bounded ? ' Scan unvollständig.' : '') +
           (waitingForAgentInventory ? ' Löschung bestätigt; Agent-Katalog noch nicht aktualisiert.' : '') +
           (mayBrowseWithUnknownOutcome(view)
             ? ' Bestehender Auftrag weiterhin ungewiss; nur lesende Prüfung anderer Quellen.'
             : ''));
-        return !(response.meta && response.meta.stale);
+        return !scanMessage && !uncertainEmpty && !(response.meta && response.meta.stale);
       }).catch(function (error) {
         if (!isCurrent(view) || generation !== view.sourcesGeneration) return;
         const exceeded = error && typeof error.message === 'string' &&

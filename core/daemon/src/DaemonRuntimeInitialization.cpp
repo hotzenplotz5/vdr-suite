@@ -847,8 +847,14 @@ bool DaemonRuntime::initialize()
             // treat this cached presentation as fresh or as import authority.
             if (mediaImportCatalog_->listLastObserved(
                     backendId, result.ids, result.labels,
-                    &result.partial, &result.folders, &result.statuses))
+                    &result.partial, &result.folders, &result.statuses,
+                    &result.scanError))
             {
+                result.status = API::MediaImportSourceStatus::ok;
+                result.stale = true;
+            }
+            if (!live || live->revoked || live->incompatible || live->leaseExpiresAt < now) {
+                result.scanError = "agent_unavailable";
                 result.status = API::MediaImportSourceStatus::ok;
                 result.stale = true;
             }

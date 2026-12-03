@@ -164,6 +164,7 @@ let batchSources = null;
 let markedSources = [];
 let sourcePartial = false;
 let sourceStale = false;
+let sourceScanError = '';
 // Model a confirmed cleanup before the Agent's next inventory heartbeat.
 let delayedDeleteObservation = false;
 let sourceDisplayOverride = null;
@@ -340,7 +341,7 @@ function transport(url, options) {
           ...(Object.prototype.hasOwnProperty.call(sourceFolders, id)
             ? {folder: sourceFolders[id]} : {}),
           ...(recordingStatuses[id] ? {recordingStatus: recordingStatuses[id]} : {})};
-      }), meta: {partial: sourcePartial, stale: sourceStale}})
+      }), meta: {partial: sourcePartial, stale: sourceStale, scanError: sourceScanError}})
       : reply(sourcesStatus, {detail: 'Source unavailable'}));
   }
   if (path.endsWith('/media-imports')) {
@@ -1803,6 +1804,14 @@ function renderHevcHomeActivity() {}
     'Zuletzt geladene Quellenliste'));
   assert.strictEqual(submits, stalePosts,
     'stale read never retries a mutation');
+  sourceStale = false;
+  sourceScanError = 'handler_unavailable';
+  sourceStale = true;
+  await findClass(mount, 'media-import-reload').listeners.click();
+  await settle();
+  assert(findClass(mount, 'media-import-scan-notice').textContent.includes('Handler konnte nicht verifiziert'));
+  assert.strictEqual(staleSelection.value, SOURCE);
+  sourceScanError = '';
   sourceStale = false;
 
   // Agent command/lease trouble must NOT wipe an already loaded library.

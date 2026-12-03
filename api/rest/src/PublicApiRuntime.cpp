@@ -9488,6 +9488,8 @@ bool PublicApiRuntime::tryHandleGet(
         mix(actorRef);
         mix(sourceBackendId);
         mix(r.partial ? "partial" : "complete");
+        mix(r.stale ? "stale" : "fresh");
+        mix(r.scanError);
         for (std::size_t index = 0; index < r.ids.size(); ++index)
         {
             const auto& id = r.ids[index];
@@ -9578,6 +9580,8 @@ bool PublicApiRuntime::tryHandleGet(
         body += "],\"meta\":{\"partial\":" +
             std::string(partial ? "true" : "false") +
             (r.stale ? ",\"stale\":true" : "") +
+            (r.scanError.empty() ? "" :
+                ",\"scanError\":\"" + jsonEscape(r.scanError) + "\"") +
             "},\"links\":{\"self\":\"" +
             jsonEscape(requestTarget) + "\"";
         if (finish < r.ids.size()) {

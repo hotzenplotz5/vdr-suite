@@ -290,7 +290,8 @@ public:
                  const std::vector<std::string>& labels = {},
                  bool partial = true,
                  const std::vector<std::string>& folders = {},
-                 const std::vector<std::string>& statuses = {})
+                 const std::vector<std::string>& statuses = {},
+                 const std::string& scanError = {})
     {
         if (!actor.authenticated() || actor.actor.type != ActorType::Agent ||
             live.actorId != actor.actor.actorId ||
@@ -310,6 +311,11 @@ public:
         if (!absent &&
             ((handlerOrigin != "manual" && handlerOrigin != "debian") ||
              handlerVersion != "0.1.0" || !validDigest)) return false;
+        if (!scanError.empty() &&
+            ((scanError != "handler_unavailable" &&
+              scanError != "source_unavailable" &&
+              scanError != "invalid_source_snapshot") || !ids.empty()))
+            return false;
         std::vector<std::string> sorted = ids;
         for (const auto& id : sorted)
             if (!validSourceId(id)) return false;
@@ -370,6 +376,30 @@ public:
             checked_.erase(backendId);
             attempted_.erase(backendId);
         }
+        // A failed observation is not a successful empty scan. Keep the last
+        // directory for browsing only, never for a new preview or command.
+        if (!scanError.empty()) {
+            const bool sameAgent = previous != snapshots_.end() &&
+                previous->second.agentId == live.agentId &&
+                previous->second.actorId == live.actorId;
+            const bool changed = !sameAgent ||
+                previous->second.scanError != scanError ||
+                previous->second.generation != generation ||
+                previous->second.instanceId != instanceId;
+            Snapshot failed = sameAgent ? previous->second : Snapshot{};
+            failed.agentId = live.agentId;
+            failed.actorId = live.actorId;
+            failed.instanceId = instanceId;
+            failed.generation = generation;
+            failed.capturedAt = now;
+            failed.handlerOrigin.clear();
+            failed.handlerVersion.clear();
+            failed.handlerSha256.clear();
+            failed.scanError = scanError;
+            snapshots_[backendId] = std::move(failed);
+            if (changed) changedSourceBackends_.insert(backendId);
+            return true;
+        }
         // Drop completed imports and vanished sources from the disk cache.
         // Missing rows in a partial inventory are NOT evidence of deletion.
         prunePersistentPreviews(backendId, sorted, byStatus, partial);
@@ -411,12 +441,13 @@ public:
             previous->second.labels != byId ||
             previous->second.folders != byFolder ||
             previous->second.statuses != byStatus ||
-            previous->second.partial != partial;
+            previous->second.partial != partial ||
+            !previous->second.scanError.empty();
         snapshots_[backendId] = Snapshot{
             live.agentId, live.actorId, instanceId, generation, now,
             std::move(sorted), handlerOrigin, handlerVersion, handlerSha256,
             std::move(byId), std::move(byFolder), partial,
-            std::move(byStatus)};
+            std::move(byStatus), {}};
         if (inventoryChanged) changedSourceBackends_.insert(backendId);
         return true;
     }
@@ -462,12 +493,7 @@ public:
         const auto i = snapshots_.find(backendId);
         if (i == snapshots_.end()) return false;
         const Snapshot& current = i->second;
-        if (current.agentId != live.agentId ||
-            current.actorId != live.actorId ||
-            current.instanceId != live.agentInstanceId ||
-            current.generation != live.backendGeneration ||
-            current.capturedAt > now ||
-            now - current.capturedAt > 90)
+        if (!liveSnapshot(current, live, backendId, now))
             return false;
         ids = current.ids;
         if (partial) *partial = current.partial;
@@ -527,8 +553,10 @@ public:
                           std::vector<std::string>& labels,
                           bool* partial = nullptr,
                           std::vector<std::string>* folders = nullptr,
-                          std::vector<std::string>* statuses = nullptr) const
+                          std::vector<std::string>* statuses = nullptr,
+                          std::string* scanError = nullptr) const
     {
+        if (scanError) scanError->clear();
         ids.clear();
         labels.clear();
         if (folders) folders->clear();
@@ -538,6 +566,7 @@ public:
         const auto found = snapshots_.find(backendId);
         if (found == snapshots_.end()) return false;
         const auto& snapshot = found->second;
+        if (scanError) *scanError = snapshot.scanError;
         // publish() already validated and associated this bounded snapshot
         // with the authenticated Agent at capture time.
         ids = snapshot.ids;
@@ -659,6 +688,7 @@ private:
         std::map<std::string, std::string> folders;
         bool partial = true;
         std::map<std::string, std::string> statuses;
+        std::string scanError;
     };
     static bool liveSnapshot(const Snapshot& snapshot,
                              const BackendAgentRecord& live,
@@ -668,6 +698,7 @@ private:
         return now > 0 && live.backendId == backendId &&
             !live.revoked && !live.incompatible &&
             live.leaseExpiresAt >= now &&
+            snapshot.scanError.empty() &&
             snapshot.agentId == live.agentId &&
             snapshot.actorId == live.actorId &&
             snapshot.instanceId == live.agentInstanceId &&
