@@ -149,7 +149,7 @@ def prepare_distribution_payload(root: Path, source: str) -> None:
         if not regular(file) or file.parent.resolve() != root / WORKER_REL:
             raise ValueError("missing package worker: " + worker)
         with file.open("rb") as stream:
-            if stream.read(4) != b"\\x7fELF":
+            if stream.read(4) != b"\x7fELF":
                 raise ValueError("package worker is not ELF: " + worker)
     expected_sha = digest(root / WORKER_REL / WORKERS[0])
     write_packaged_manifest(root, expected_sha)

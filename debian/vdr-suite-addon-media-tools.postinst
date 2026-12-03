@@ -9,6 +9,14 @@ if [ "$1" = configure ]; then
         if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
             mkdir -m 0755 "$dir"
         fi
+        # Do not write through an existing unsafe or redirected directory.
+        # Leave it untouched; the runtime's existing trust check rejects it.
+        if [ -L "$dir" ] || [ ! -d "$dir" ] ||
+           [ "$(stat -c %u "$dir")" != 0 ] ||
+           [ -n "$(find "$dir" -maxdepth 0 -perm /022 -print)" ]; then
+            echo "Media Tools: existing configuration directory is unsafe: $dir" >&2
+            exit 0
+        fi
     done
     lock=/etc/vdr-suite/addon-approvals/rectools.import-running.lock
     if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
