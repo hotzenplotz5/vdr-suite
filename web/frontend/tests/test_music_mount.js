@@ -6,6 +6,10 @@ class El{
   append(...els){els.forEach(e=>this.appendChild(e));}
   replaceChildren(...els){this.children.forEach(e=>e.parentNode=null);this.children=[];this.append(...els);}
   setAttribute(k,v){this[k]=v;}
+  removeAttribute(k){delete this[k];}
+  pause(){this.paused=true;}
+  play(){this.paused=false;return Promise.resolve();}
+  load(){}
   addEventListener(k,f){(this.handlers[k]||=[]).push(f);}
   emit(k,event={}){for(const f of this.handlers[k]||[])f({preventDefault(){},...event});}
   contains(el){return this===el||this.children.some(e=>e.contains(el));}
@@ -106,7 +110,14 @@ async function run(){
   function extract(from,to){const a=app.indexOf(from),b=app.indexOf(to,a);assert(a>=0&&b>a);return app.slice(a,b);}
   const tab={hidden:true,disabled:true}, shellSource={closed:false,addEventListener(){},close(){this.closed=true;}};
   let capability=()=>Promise.resolve({enabled:true,providerFeatures:{scan:true,catalog:true,catalogEdit:true,nativeControl:true,artwork:true,catalogPlay:true,albumIdentity:true,albumPlay:true,filteredAlbums:true,queue:true,lyrics:true}});
-  const shellApi={...api,getMusicCapabilities:()=>capability()};
+  const localCalls=[],created=[];
+  let delayedCreate=null;
+  const shellApi={...api,getMusicCapabilities:()=>capability(),
+    createMusicSession:async(o,id)=>{localCalls.push(['create',id,o.headers]);const session={id:'ms_'+String(created.length+1).padStart(32,'0'),trackId:id};created.push(session);if(delayedCreate)await delayedCreate;return {mediaSession:session};},
+    stopMusicSession:async(o,id)=>localCalls.push(['stop',id,o.keepalive]),
+    musicAudioUrl:session=>'/audio/'+session.id};
+  const baseCapability=capability;
+  capability=async()=>{const value=await baseCapability();value.providerFeatures.independentAudio=true;return value;};
   const shellWindow={...window,location:{origin:'https://suite.invalid'},VdrSuitePublicV1Client:{createClient:()=>shellApi},
     VdrSuiteClientApi:{createClientLiveUpdateSource:()=>shellSource}};
   const ctx={window:shellWindow,document:{documentElement:{lang:'en'},querySelector:()=>tab,querySelectorAll:()=>[]},
@@ -123,10 +134,32 @@ async function run(){
   assert(byText('Album · Artist · 2 tracks'),'production selection mounts actual Music view');
   const shellBefore=calls.length;byText('Album · Artist · 2 tracks').emit('click');await flush();
   assert(calls.slice(shellBefore).some(c=>c[0]==='tracks'&&c[2].albumId==='opaque'));
+  const nativeBefore=calls.filter(c=>c[0]==='play'||c[0]==='control').length;
+  byText('Play here').emit('click');await flush();await flush();
+  const audio=host.find(e=>e.tagName==='audio');assert(audio && !audio.paused);
+  assert.equal(audio.src,'/audio/'+created[0].id);
+  assert.equal(localCalls[0][1],'9223372036854775807');
+  assert.equal(localCalls[0][2]['X-CSRF-Token'],'fixture');
+  byText('Queue here').emit('click');await flush();
+  byText('Local next').emit('click');await flush();await flush();
+  assert(localCalls.some(c=>c[0]==='stop'&&c[1]===created[0].id));
+  assert.equal(audio.src,'/audio/'+created[1].id);
+  byText('Stop local').emit('click');await flush();await flush();
+  assert(audio.paused && audio.src===undefined);
+  assert(localCalls.some(c=>c[0]==='stop'&&c[1]===created[1].id));
+  byText('Play here').emit('click');await flush();await flush();
+  assert.equal(calls.filter(c=>c[0]==='play'||c[0]==='control').length,nativeBefore);
   capability=()=>Promise.reject(Object.assign(Error('offline'),{status:503}));
   ctx.refreshMusicVisibility('local');await flush();assert.equal(tab.hidden,false);
   assert(byText('Song'),'transient capability failure leaves the mounted view intact');
-  ctx.selectModule('overview');assert(shellSource.closed);assert.equal(host.children.length,0);
+  ctx.selectModule('overview');assert(shellSource.closed);assert.equal(host.children.length,0);await flush();
+  assert(localCalls.some(c=>c[0]==='stop'&&c[1]===created[2].id&&c[2]===true));
+  // Late create after disposal must also be retired without starting audio.
+  let releaseCreate;delayedCreate=new Promise(resolve=>{releaseCreate=resolve;});
+  const late=window.VdrSuiteMusic.mount(host,{api:shellApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,independentAudio:true}});
+  await flush();byText('Tracks').emit('click');await flush();byText('Play here').emit('click');await flush();
+  late.dispose();releaseCreate();await flush();await flush();
+  assert(localCalls.some(c=>c[0]==='stop'&&c[1]===created[3].id&&c[2]===true));
   let resolveOld;
   capability=()=>new Promise(resolve=>{resolveOld=resolve;});
   ctx.refreshMusicVisibility('local');ctx.resetMusicVisibility();ctx.selectedBackendId='other';

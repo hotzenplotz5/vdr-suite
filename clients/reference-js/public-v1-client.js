@@ -651,7 +651,7 @@
       genres: ['limit', 'offset', 'search'],
       playlists: ['limit', 'offset', 'search'],
       queue: ['limit', 'offset'], lyrics: ['limit', 'offset', 'trackId'],
-      control: [], play: [], edit: [], scan: []
+      control: [], play: [], edit: [], scan: [], session: []
     };
     if (!Object.prototype.hasOwnProperty.call(fields, resource))
       throw new Error('Unknown Music resource');
@@ -739,7 +739,7 @@
       return fetchImpl(buildUrl(baseUrl, path), {
         method: 'POST', headers,
         credentials: input.credentials !== undefined ? input.credentials : normalized.credentials,
-        cache: input.cache, signal: input.signal, body: JSON.stringify(body)
+        cache: input.cache, signal: input.signal, ...(input.keepalive===true?{keepalive:true}:{}), body: JSON.stringify(body)
       }).then(response => parseJsonBody(response).then(payload => {
         if (!response.ok) throw new VdrSuitePublicClientError(path,response.status,payload,response);
         return payload;
@@ -2199,6 +2199,22 @@
       },
       scanMusic(options, body) {
         return requestMusicMutation('scan', options, body);
+      },
+      createMusicSession(options, trackId) {
+        if(typeof trackId!=='string' || !/^[1-9][0-9]*$/.test(trackId))
+          throw new Error('Music requires opaque trackId');
+        return requestMusicMutation('session',options,{action:'create',trackId});
+      },
+      stopMusicSession(options, sessionId) {
+        if(typeof sessionId!=='string' || !/^ms_[0-9a-f]{32}$/.test(sessionId))
+          throw new Error('Music requires opaque mediaSessionId');
+        return requestMusicMutation('session',options,{action:'stop',sessionId});
+      },
+      musicAudioUrl(session) {
+        if(!session || typeof session.id!=='string' || !/^ms_[0-9a-f]{32}$/.test(session.id) ||
+            session.streamUrl!=='/api/media/sessions/'+session.id+'/music/audio')
+          throw new Error('Invalid Music media-session URL');
+        return buildUrl(baseUrl,session.streamUrl);
       },
       getImageGalleryLibrary(options) {
         return request(imageGalleryPath(options, 'library'), options);

@@ -51,6 +51,21 @@ async function run() {
   await api.controlMusic(mutation,{action:'pause'});
   await api.editMusic(mutation,{action:'setFavorite',trackId,favorite:true});
   await api.scanMusic(mutation,{action:'incremental'});
+  const sessionId='ms_'+'a'.repeat(32);
+  const session={id:sessionId,streamUrl:'/api/media/sessions/'+sessionId+'/music/audio'};
+  status=201;payload={mediaSession:session};
+  assert.deepEqual((await api.createMusicSession(mutation,trackId)).mediaSession,session);
+  assert.equal(calls.at(-1).url,'https://suite.invalid/api/v1/addons/music/session?backendId=local');
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body),{action:'create',trackId});
+  assert.equal(api.musicAudioUrl(session),'https://suite.invalid'+session.streamUrl);
+  const prefixed=createClient({baseUrl:'https://suite.invalid/vdr-suite',fetch:async()=>{}});
+  assert.equal(prefixed.musicAudioUrl(session),'https://suite.invalid/vdr-suite'+session.streamUrl);
+  assert.throws(()=>api.musicAudioUrl({...session,streamUrl:'https://other.invalid/file'}));
+  assert.throws(()=>api.createMusicSession(mutation,123));
+  status=200;payload={mediaSession:{id:sessionId,state:'ended'}};
+  await api.stopMusicSession({...mutation,keepalive:true},sessionId);
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body),{action:'stop',sessionId});
+  assert.equal(calls.at(-1).init.keepalive,true);
   status=503;payload={error:{code:'music_outcome_unknown'},outcome:'unknown'};
   const count = calls.length;
   await assert.rejects(api.controlMusic(mutation,{action:'next'}),
