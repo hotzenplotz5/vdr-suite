@@ -4485,6 +4485,14 @@ function selectModule(moduleName) {
       (!mediaImportTab || mediaImportTab.hidden || mediaImportTab.disabled)) return;
   if (moduleName === 'image-gallery' && (!imageGalleryTab || imageGalleryTab.hidden || imageGalleryTab.disabled)) return;
   const previousModule = selectedModule;
+  // Home's capture-phase navigation and programmatic returns do not reach
+  // the old Recording tab click listeners. Release the shared mount here,
+  // before Home metrics or any other module take ownership.
+  if (previousModule === 'recordings2' && moduleName !== 'recordings2') {
+    const recordings = window.VdrSuiteRecordings2;
+    if (recordings && typeof recordings.deactivate === 'function')
+      recordings.deactivate();
+  }
   if (previousModule === 'settings' && moduleName !== 'settings') {
     const deviceAdminSettings = window.VdrSuiteDeviceAdminSettings;
     if (deviceAdminSettings && typeof deviceAdminSettings.deactivate === 'function')

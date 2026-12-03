@@ -41,8 +41,14 @@
     return title ? Object.assign({}, recording, {title: title}) : recording;
   }
   function normalizeRecordings(recordings) { return (Array.isArray(recordings) ? recordings : []).map(normalizeRecording); }
+  function ownsSelectedModule() {
+    const boundary = shared.platform();
+    const selected = boundary && typeof boundary.getSelectedModule === 'function'
+      ? boundary.getSelectedModule() : '';
+    return !selected || selected === 'recordings2';
+  }
   function render() {
-    if (!state.active || !view) return;
+    if (!state.active || !view || !ownsSelectedModule()) return;
     if (state.loading) return view.renderLoading();
     if (state.error) return view.renderError();
     if (state.selectedRecording) return view.renderDetail();
@@ -191,6 +197,8 @@
   });
   const moduleApi = Object.freeze({
     activate: function () {
+      // A deferred tab activation can arrive after Home has taken the mount.
+      if (!ownsSelectedModule()) return;
       const backend = shared.selectedBackendId();
       if (!state.active || state.backendId !== backend || !state.data) {
         state.backendId = backend;
@@ -203,9 +211,10 @@
     },
     deactivate: function () {
       stopFolderRefresh();
-      if (view && typeof view.destroy === 'function') view.destroy();
+      const wasActive = state.active;
       state.active = false;
       state.requestSequence += 1;
+      if (wasActive && view && typeof view.destroy === 'function') view.destroy();
       state.selectedRecording = null;
       clearExternalDetailReturn();
       const target = shared.mountTarget();
