@@ -197,7 +197,6 @@
   });
   const moduleApi = Object.freeze({
     activate: function () {
-      // A deferred tab activation can arrive after Home has taken the mount.
       if (!ownsSelectedModule()) return;
       const backend = shared.selectedBackendId();
       if (!state.active || state.backendId !== backend || !state.data) {
