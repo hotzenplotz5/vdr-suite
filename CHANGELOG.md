@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-03 — Persistent local Music player (development)
+
+- Extract the existing independent browser playback owner from Music view mounting and retain it across internal navigation. Global bottom controls, queue access and full-view Gapless/ReplayGain controls; owner cleanup on backend/add-on/session reset. CI and real-browser acceptance pending.
+
 ## 2026-12-03 — Music Home catalog rails (development)
 
 - Optional genre, favorites and playlists rails above pictures; bounded native catalog queries and existing playback/navigation paths. Initial genre track navigation; grouped discovery and global playback remain pending. CI pending.

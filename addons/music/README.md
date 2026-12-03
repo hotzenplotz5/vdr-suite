@@ -50,3 +50,5 @@ Optional offline PCM regression (not a mandatory CI gate): from the repository r
 
 
 Development MUSIC.H: Media Home exposes optional genre, favorite-track and playlist rails above the image gallery. Native catalog pages are bounded and loaded separately from the core Home; playback actions use the existing Music view and its native/local playback commands. Genre expansion currently opens tracks; grouped genre browsing, random album discovery, persistent playback and history are still pending. Runtime acceptance is pending.
+
+Development MUSIC.H4: the existing local audio/Gapless/ReplayGain queue has one independent browser owner. The production shell retains the same media element on navigation and presents a bottom player; the full Music view exposes advanced controls. Logout, backend reset and add-on revocation dispose the owner. Cross-player arbitration and real browser acceptance remain to be verified.

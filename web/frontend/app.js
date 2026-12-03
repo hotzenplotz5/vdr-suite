@@ -14,7 +14,7 @@ let mediaToolsHomeAllowedBackendId = '';
 const mediaImportTab = document.querySelector('.module-tab[data-module="media-import"]');
 const imageGalleryTab = document.querySelector('.module-tab[data-module="image-gallery"]');
 const musicTab = document.querySelector('.module-tab[data-module="music"]');
-let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null,musicFeatures=null,musicHome=null;
+let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null,musicFeatures=null,musicHome=null,musicBrowserOwner=null;
 function clearMusicHome(){
   if(musicHome)musicHome.dispose();
   musicHome=null;
@@ -42,9 +42,11 @@ function renderMusicHome(){
 function disposeMusic() {
   if(musicMount) musicMount.dispose();
   musicMount=null;
+  if(musicBrowserOwner)musicBrowserOwner.setExpanded(false);
 }
 function resetMusicVisibility() {
   ++musicEpoch;musicBackend='';musicClient=null;musicFeatures=null;clearMusicHome();disposeMusic();
+  if(musicBrowserOwner){musicBrowserOwner.dispose();musicBrowserOwner=null;}
   if(musicTab) {musicTab.hidden=true;musicTab.disabled=true;}
 }
 function refreshMusicVisibility(backendId) {
@@ -59,6 +61,9 @@ function refreshMusicVisibility(backendId) {
       await window.VdrSuiteDeferredFrontendRuntimes.loadMusic();
     if(!current()) return;
     if(data.enabled===true&&window.VdrSuiteMusic) {
+      if(musicBrowserOwner&&(!data.providerFeatures||data.providerFeatures.independentAudio!==true)){
+        disposeMusic();musicBrowserOwner.dispose();musicBrowserOwner=null;
+      }
       musicBackend=backendId;musicClient=api;musicFeatures=data.providerFeatures;musicTab.hidden=false;musicTab.disabled=false;
       if(selectedModule==='music') renderSelectedModule(currentSnapshot);
       else renderMusicHome();
@@ -4583,18 +4588,22 @@ document.addEventListener('vdr-suite:hevc-activity-changed', function () {
 function renderSelectedModule(data) {
   if(selectedModule==='music') {
     if(!musicMount&&musicBackend===selectedBackendId&&window.VdrSuiteMusic&&musicClient) {
-      musicMount=window.VdrSuiteMusic.mount(detailDataElement,{
+      const options={
         api:musicClient,backendId:selectedBackendId,locale:document.documentElement.lang,providerFeatures:musicFeatures,
-        createSource:()=>{
-          const client=window.VdrSuiteClientApi;
-          return client&&typeof client.createClientLiveUpdateSource==='function'?client.createClientLiveUpdateSource():null;
-        },
+        createSource:musicChangeSource,
         mutationHeaders:()=>{
           const session=window.VdrSuiteBrowserSession;
           return session&&typeof session.csrfHeaders==='function'?session.csrfHeaders():{};
         },
         onRevoked:()=>{resetMusicVisibility();selectModule('overview');}
-      });
+      };
+      const playerHost=document.querySelector('[data-music-playback-host]');
+      if(!musicBrowserOwner&&playerHost&&musicFeatures&&musicFeatures.independentAudio===true)
+        musicBrowserOwner=window.VdrSuiteMusic.createBrowserOwner(playerHost,{
+          ...options,persistent:true,openMusic:()=>selectModule('music')
+        });
+      if(musicBrowserOwner)musicBrowserOwner.setExpanded(true);
+      musicMount=window.VdrSuiteMusic.mount(detailDataElement,{...options,browserOwner:musicBrowserOwner});
     }
     return;
   }

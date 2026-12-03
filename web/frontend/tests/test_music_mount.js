@@ -34,7 +34,8 @@ async function run(){
     scanMusic:async(o,b)=>calls.push(['scan',o.backendId,{...b},o.headers])
   };
   const mounted=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:true,catalog:true,catalogEdit:true,nativeControl:true,artwork:true,catalogPlay:true,albumIdentity:true,albumPlay:true,filteredAlbums:true,queue:true,lyrics:true},createSource:()=>source,mutationHeaders:()=>({'X-CSRF-Token':'fixture'})});
-  const byText=t=>host.find(e=>e.tagName==='button'&&e.textContent===t);
+  let extraHost=null;
+  const byText=t=>host.find(e=>e.tagName==='button'&&e.textContent===t)||(extraHost&&extraHost.find(e=>e.tagName==='button'&&e.textContent===t));
   await flush();assert.equal(calls.filter(c=>c[0]==='albums').length,1);
   const album=byText('Album · Artist · 2 tracks');assert(album);album.focus();
   const playerCover=host.find(e=>e.tagName==='img'&&e.className==='suite-music-cover');
@@ -139,7 +140,8 @@ async function run(){
   capability=async()=>{const value=await baseCapability();value.providerFeatures.independentAudio=true;return value;};
   const shellWindow={...window,location:{origin:'https://suite.invalid'},VdrSuitePublicV1Client:{createClient:()=>shellApi},
     VdrSuiteClientApi:{createClientLiveUpdateSource:()=>shellSource}};
-  const ctx={window:shellWindow,document:{documentElement:{lang:'en'},querySelector:s=>s.includes('data-home-zone')?null:tab,querySelectorAll:()=>[]},
+  const persistentHost=doc.createElement('section');extraHost=persistentHost;
+  const ctx={window:shellWindow,document:{documentElement:{lang:'en'},querySelector:s=>s.includes('data-home-zone')?null:s.includes('data-music-playback-host')?persistentHost:tab,querySelectorAll:()=>[]},
     selectedBackendId:'local',selectedModule:'overview',selectedBackend:{id:'local'},currentSnapshot:{},
     browserSessionFrontendActive:true,detailDataElement:host,
     placeMediaImportTab(){},placeImageGalleryTab(){},closeHomeHevcStream(){},clearImageGalleryHome(){},
@@ -155,9 +157,10 @@ async function run(){
   assert(calls.slice(shellBefore).some(c=>c[0]==='tracks'&&c[2].albumId==='opaque'));
   const nativeBefore=calls.filter(c=>c[0]==='play'||c[0]==='control').length;
   byText('Play here').emit('click');await flush();await flush();
-  const audio=host.find(e=>e.tagName==='audio');assert(audio && !audio.paused);
+  const audio=persistentHost.find(e=>e.tagName==='audio');assert(audio && !audio.paused);
+  assert.equal(host.find(e=>e.tagName==='audio'),null,'no second music-view audio element');
   assert.equal(audio.src,'/audio/'+created[0].id);
-  const localCover=host.find(e=>e.className==='suite-music-cover suite-music-browser-cover');
+  const localCover=persistentHost.find(e=>e.className==='suite-music-cover suite-music-browser-cover');
   assert.equal(localCover.src,'/art/9223372036854775807');assert.equal(localCover.hidden,false);
   localCover.emit('error');assert.equal(localCover.hidden,true);
   byText('Shuffle local').emit('click');assert.equal(byText('Shuffle local')['aria-pressed'],'true');
@@ -178,7 +181,16 @@ async function run(){
   ctx.refreshMusicVisibility('local');await flush();assert.equal(tab.hidden,false);
   assert(byText('Song'),'transient capability failure leaves the mounted view intact');
   ctx.selectModule('overview');assert(shellSource.closed);assert.equal(host.children.length,0);await flush();
+  assert.equal(persistentHost.hidden,false);assert.equal(persistentHost.dataset.musicExpanded,'false');
+  assert.equal(persistentHost.find(e=>e.tagName==='audio'),audio);
+  assert.equal(audio.src,'/audio/'+created[2].id);assert.equal(audio.paused,false);
+  assert(!localCalls.some(c=>c[0]==='stop'&&c[1]===created[2].id),'navigation must not retire active local playback');
+  byText('Open music').emit('click');await flush();assert.equal(ctx.selectedModule,'music');
+  assert.equal(persistentHost.find(e=>e.tagName==='audio'),audio);assert.equal(created.length,3);
+  assert.equal(persistentHost.dataset.musicExpanded,'true');
+  ctx.resetMusicVisibility();await flush();
   assert(localCalls.some(c=>c[0]==='stop'&&c[1]===created[2].id&&c[2]===true));
+  assert(persistentHost.hidden);assert.equal(persistentHost.children.length,0);extraHost=null;
   // Late create after disposal must also be retired without starting audio.
   let releaseCreate;delayedCreate=new Promise(resolve=>{releaseCreate=resolve;});
   const late=window.VdrSuiteMusic.mount(host,{api:shellApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,independentAudio:true}});
