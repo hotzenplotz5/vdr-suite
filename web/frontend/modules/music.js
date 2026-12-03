@@ -18,12 +18,15 @@
   const BUFFER_MAX_ENCODED=48*1024*1024,BUFFER_MAX_PCM=96*1024*1024;
   async function decodeBounded(context,url,session,item,signal){
     const length=Number(session.byteLength),duration=Number(item.durationMs)/1000;
-    if(!Number.isSafeInteger(length)||length<=0||length>BUFFER_MAX_ENCODED||
-       !Number.isFinite(duration)||duration<=0||duration*context.sampleRate*8>BUFFER_MAX_PCM)
+    if(typeof session.byteLength!=='string'||!/^[1-9][0-9]*$/.test(session.byteLength)||
+       !Number.isSafeInteger(length)||length<=0||length>BUFFER_MAX_ENCODED||
+       !Number.isFinite(duration)||duration<=0||duration*context.sampleRate*8>BUFFER_MAX_PCM||signal.aborted)
       throw Error('Track exceeds buffered playback budget');
     const response=await global.fetch(url,{credentials:'same-origin',cache:'no-store',signal});
-    if(response.status!==200||!response.body||typeof response.body.getReader!=='function')
+    if(response.status!==200||!response.body||typeof response.body.getReader!=='function'||signal.aborted){
+      if(response.body&&typeof response.body.cancel==='function')try{await response.body.cancel();}catch(_){}
       throw Error('Buffered audio response unavailable');
+    }
     const reader=response.body.getReader(),encoded=new Uint8Array(length);
     let offset=0;
     try{
@@ -38,7 +41,8 @@
     finally{reader.releaseLock();}
     const buffer=await context.decodeAudioData(encoded.buffer);
     if(signal.aborted||!buffer||!Number.isFinite(buffer.duration)||buffer.duration<=0||
-       buffer.numberOfChannels<1||buffer.numberOfChannels>2||
+       !Number.isInteger(buffer.numberOfChannels)||buffer.numberOfChannels<1||buffer.numberOfChannels>2||
+       !Number.isSafeInteger(buffer.length)||buffer.length<=0||buffer.sampleRate!==context.sampleRate||
        buffer.length*buffer.numberOfChannels*4>BUFFER_MAX_PCM)
       throw Error('Decoded audio exceeds buffered playback budget');
     return buffer;
@@ -56,7 +60,7 @@
       const source=context.createBufferSource(),gain=context.createGain();
       source.buffer=data.buffer;gain.gain.value=replayMultiplier(data.replayGain,mode);
       source.connect(gain);gain.connect(master);
-      const slot={data,source,gain,when,offset,end:when+data.buffer.duration-offset};
+      const slot={data,source,gain,when,offset,end:when+data.buffer.length/data.buffer.sampleRate-offset};
       source.onended=()=>{
         if(current!==slot)return;
         release(slot,false);
@@ -280,7 +284,9 @@
           prepareBufferedNext();
         },()=>{
           if(disposed||bufferEngine!==engine||epoch!==browserEpoch)return;
-          browserStep(1);
+          // No scheduled successor: start the next title directly instead of
+          // making a late decode extend the already broken transition.
+          browserStep(1,true);
         });
         bufferEngine=engine;
         engine.setMode(replayMode);engine.setVolume(audio.muted?0:Number.isFinite(audio.volume)?audio.volume:1);
@@ -392,7 +398,7 @@
         if(!disposed&&epoch===browserEpoch)browserStatus.textContent=word('Lokale Wiedergabe fehlgeschlagen: ','Local playback failed: ')+errorText(error);
       });
     }
-    async function loadBrowserTrack(item,epoch){
+    async function loadBrowserTrack(item,epoch,forceDirect=false){
       paintBrowserTrack(item);
       browserStatus.textContent=word('Wird geöffnet …','Opening …');
       const result=await api.createMusicSession(browserOpts(false),item.trackId);
@@ -400,9 +406,13 @@
       if(disposed||epoch!==browserEpoch){await retireBrowser(session,epoch,true);return;}
       if(!session)throw Error('Missing media session');
       browserSession=session;applyReplayGain();
-      if(await startBuffered(item,session,epoch))return;
+      if(!forceDirect&&await startBuffered(item,session,epoch))return;
       if(disposed||epoch!==browserEpoch)return;
       try{
+        if(replayMode!=='off'&&!directGain){
+          try{ensureDirectGain();applyReplayGain();}catch(_){applyReplayGain();}
+        }
+        if(forceDirect&&gaplessRequested)gaplessStatus.textContent=word('Direktwiedergabe – Übergang nicht nahtlos','Direct playback – transition not gapless');
         audio.src=api.musicAudioUrl(session);
         // Do not block subsequent owner commands on an unresolved play()
         // promise (for example browser autoplay policy or slow buffering).
@@ -419,12 +429,12 @@
         throw error;
       }
     }
-    function browserPlayIndex(index){
+    function browserPlayIndex(index,forceDirect=false){
       const item=browserQueue[index];if(!item)return;
       browserIndex=index;renderBrowserQueue();
-      browserAction(epoch=>loadBrowserTrack(item,epoch));
+      browserAction(epoch=>loadBrowserTrack(item,epoch,forceDirect));
     }
-    function browserStep(delta){
+    function browserStep(delta,forceDirect=false){
       let next=browserIndex+delta;
       if(browserRepeat&&browserQueue.length){
         if(delta>0&&next===browserQueue.length&&browserShuffle&&browserQueue.length>1){
@@ -438,12 +448,12 @@
         if(delta>0)stopBrowser();
         return;
       }
-      browserPlayIndex(next);
+      browserPlayIndex(next,forceDirect);
     }
     function stopBrowser(){
       browserAction(async()=>{
         browserIndex=-1;paintBrowserTrack(null);reorderUpcoming();
-        browserStatus.textContent='';renderBrowserQueue();
+        browserStatus.textContent='';gaplessStatus.textContent=gaplessRequested?word('Gapless ab dem nächsten Titel','Gapless from next track'):'';renderBrowserQueue();
       });
     }
     async function browserItems(kind,item,epoch){

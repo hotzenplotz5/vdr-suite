@@ -187,6 +187,103 @@ async function run(){
   byText('ReplayGain album').emit('click');assert.equal(gainNodes[0].gain.value,0.4995);
   byText('ReplayGain off').emit('click');assert.equal(gainNodes[0].gain.value,1);
   gainMount.dispose();delete window.AudioContext;
+
+  // Real production mount, deterministic Web Audio clock and exact byte
+  // responses. This verifies scheduled sample intervals, not a physical DAC.
+  const tracks=[
+    {trackId:'101',title:'First',artist:'A',album:'Release',durationMs:4000},
+    {trackId:'102',title:'Second',artist:'A',album:'Release',durationMs:4000},
+    {trackId:'103',title:'Third',artist:'A',album:'Release',durationMs:4000}
+  ];
+  const contexts=[],bufferCalls=[],bufferSessions=[],decoded=[];
+  let encodedSize='4';
+  window.AbortController=AbortController;
+  window.AudioContext=class {
+    constructor(){this.state='running';this.destination={};this.currentTime=10;this.sampleRate=48000;this.sources=[];this.gains=[];contexts.push(this);}
+    createGain(){const node={gain:{value:1},connect(){},disconnect(){}};this.gains.push(node);return node;}
+    createMediaElementSource(){return {connect(){}};}
+    createBufferSource(){
+      const node={onended:null,connect(gain){this.gainNode=gain;},disconnect(){this.disconnected=true;},
+        start(when,offset){this.when=when;this.offset=offset;},stop(){this.stopped=true;}};
+      this.sources.push(node);return node;
+    }
+    decodeAudioData(bytes){
+      decoded.push(Array.from(new Uint8Array(bytes)));
+      return Promise.resolve({duration:4,length:192000,numberOfChannels:2,sampleRate:48000});
+    }
+    resume(){this.state='running';return Promise.resolve();}
+    suspend(){this.state='suspended';return Promise.resolve();}
+    close(){this.state='closed';return Promise.resolve();}
+  };
+  window.fetch=async(url,init)=>{
+    assert.equal(init.credentials,'same-origin');assert.equal(init.cache,'no-store');
+    bufferCalls.push(['fetch',url]);
+    let read=0;
+    return {status:200,body:{getReader:()=>({
+      read:async()=>read++?{done:true}:{done:false,value:new Uint8Array([1,2,3,4])},
+      cancel:async()=>{},releaseLock(){}
+    })}};
+  };
+  const bufferedApi={...api,
+    getMusicCatalog:async(kind,o)=>kind==='tracks'?{items:tracks,more:false}:kind==='albums'?
+      {items:[{title:'Release',albumId:'album',albumArtist:'A',trackCount:3}],more:false}:{items:[],more:false},
+    createMusicSession:async(o,id)=>{
+      const session={id:'ms_'+String(bufferSessions.length+1).padStart(32,'0'),trackId:id,byteLength:encodedSize,
+        replayGain:{trackGainMilliDb:id==='101'?-6000:6000,trackPeakMillionths:2000000,
+          albumGainMilliDb:null,albumPeakMillionths:null}};
+      bufferSessions.push(session);bufferCalls.push(['create',id,session.id]);return {mediaSession:session};
+    },
+    stopMusicSession:async(o,id)=>bufferCalls.push(['stop',id]),
+    musicAudioUrl:session=>'/audio/'+session.id
+  };
+  const bufferedMount=window.VdrSuiteMusic.mount(host,{api:bufferedApi,backendId:'local',locale:'en',
+    providerFeatures:{catalog:true,albumIdentity:true,independentAudio:true,replayGain:true,artwork:true}});
+  await flush();
+  byText('ReplayGain album').emit('click');byText('Gapless').emit('click');
+  byText('Play here').emit('click');
+  for(let i=0;i<8;i++)await flush();
+  const context=contexts.at(-1),first=context.sources[0],second=context.sources[1];
+  assert(first&&second,'both decoded tracks scheduled');
+  assert.equal(first.when,10.035);assert.equal(second.when,first.when+192000/48000);
+  assert.equal(first.offset,0);assert.equal(second.offset,0);
+  assert.equal(first.gainNode.gain.value,0.4995); // album tag absent; track peak clamp
+  assert.equal(second.gainNode.gain.value,0.4995);
+  assert.deepEqual(decoded.slice(0,2),[[1,2,3,4],[1,2,3,4]]);
+  const bufferedAudio=host.find(e=>e.tagName==='audio');assert.equal(bufferedAudio.hidden,true);
+  const localSeek=host.find(e=>e['aria-label']==='Local playback position');
+  const localVolume=host.find(e=>e['aria-label']==='Local volume');
+  const bufferedPlay=localSeek.parentNode.children[0];
+  bufferedPlay.emit('click');await flush();assert.equal(context.state,'suspended');
+  context.currentTime=11;localSeek.value='2';localSeek.emit('change');
+  assert(first.stopped&&second.stopped);
+  const resumed=context.sources[2],scheduled=context.sources[3];
+  assert.equal(resumed.offset,2);assert.equal(scheduled.when,resumed.when+2);
+  assert.equal(context.state,'suspended');
+  bufferedPlay.emit('click');await flush();assert.equal(context.state,'running');
+  localVolume.value='0.25';localVolume.emit('input');
+  assert(context.gains.some(g=>g.gain.value===0.25));
+  context.currentTime=scheduled.when;resumed.onended();
+  for(let i=0;i<6;i++)await flush();
+  assert.equal(bufferedAudio.hidden,true);
+  const playingCover=host.find(e=>e.className==='suite-music-cover suite-music-browser-cover');
+  assert.equal(playingCover.src,'/art/102');
+  assert.equal(bufferCalls.filter(c=>c[0]==='create'&&c[1]==='102').length,1);
+  assert(context.sources[4]&&context.sources[4].when===scheduled.when+4);
+  // Shuffle toggles preserve the current track; turning it off restores
+  // the upcoming original order. Stop cancels both scheduled sources.
+  byText('Shuffle local').emit('click');byText('Shuffle local').emit('click');
+  byText('Stop local').emit('click');for(let i=0;i<5;i++)await flush();
+  assert(scheduled.stopped);assert.equal(bufferedAudio.hidden,false);assert.equal(playingCover.hidden,true);
+  assert(bufferSessions.every(s=>bufferCalls.some(c=>c[0]==='stop'&&c[1]===s.id)));
+  // A large source uses direct playback, without fetching/decoding it.
+  encodedSize=String(49*1024*1024);
+  const fetchBefore=bufferCalls.filter(c=>c[0]==='fetch').length;
+  byText('Tracks').emit('click');await flush();byText('Play here').emit('click');
+  for(let i=0;i<5;i++)await flush();
+  assert.equal(bufferedAudio.hidden,false);assert.equal(bufferedAudio.paused,false);
+  assert.equal(bufferCalls.filter(c=>c[0]==='fetch').length,fetchBefore);
+  bufferedMount.dispose();await flush();assert.equal(context.state,'closed');
+  delete window.AudioContext;delete window.AbortController;
   let resolveOld;
   capability=()=>new Promise(resolve=>{resolveOld=resolve;});
   ctx.refreshMusicVisibility('local');ctx.resetMusicVisibility();ctx.selectedBackendId='other';

@@ -42,3 +42,5 @@ The independent Browser player has its own cover, track metadata, shuffle and re
 ReplayGain (Off/Track/Album) uses the native library's exact gain and peak values and Web Audio on compatible browsers. Without metadata or Web Audio, direct playback is retained. Browser and native volume/normalization settings are independent.
 
 Optional Gapless mode uses Web Audio to decode current/next tracks and schedule adjacent PCM intervals without crossfade. It is off by default, applies from the next title, and requires compatible browser decoding and bounded local files. Direct streaming remains available for unsupported or oversized tracks. Actual audio-device continuity and codec-specific padding/priming are not yet runtime-accepted.
+
+A late or unavailable buffered successor uses the ordinary direct player for the next track. The application does not report that transition as gapless. Browser-local Pause, Seek and volume remain available while buffered playback is active.
