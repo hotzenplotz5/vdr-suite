@@ -138,6 +138,10 @@ async function run(){
   byText('Play here').emit('click');await flush();await flush();
   const audio=host.find(e=>e.tagName==='audio');assert(audio && !audio.paused);
   assert.equal(audio.src,'/audio/'+created[0].id);
+  const localCover=host.find(e=>e.className==='suite-music-cover suite-music-browser-cover');
+  assert.equal(localCover.src,'/art/9223372036854775807');assert.equal(localCover.hidden,false);
+  localCover.emit('error');assert.equal(localCover.hidden,true);
+  byText('Shuffle local').emit('click');assert.equal(byText('Shuffle local')['aria-pressed'],'true');
   assert.equal(localCalls[0][1],'9223372036854775807');
   assert.equal(localCalls[0][2]['X-CSRF-Token'],'fixture');
   byText('Queue here').emit('click');await flush();
@@ -146,6 +150,8 @@ async function run(){
   assert.equal(audio.src,'/audio/'+created[1].id);
   byText('Stop local').emit('click');await flush();await flush();
   assert(audio.paused && audio.src===undefined);
+  assert.equal(localCover.hidden,true);assert.equal(localCover.src,undefined);
+  byText('Shuffle local').emit('click');assert.equal(byText('Shuffle local')['aria-pressed'],'false');
   assert(localCalls.some(c=>c[0]==='stop'&&c[1]===created[1].id));
   byText('Play here').emit('click');await flush();await flush();
   assert.equal(calls.filter(c=>c[0]==='play'||c[0]==='control').length,nativeBefore);

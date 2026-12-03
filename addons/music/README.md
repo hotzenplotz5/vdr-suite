@@ -36,3 +36,5 @@ root with `make stage-music-runtime DESTDIR=/isolated/root PREFIX=/usr`.
 The normal base install remains independent. The admin settings card changes
 existing desired intent; no automatic activation or browser audio. The complete
 Debian package and real-VDR/remote Agent acceptance remain open.
+
+The independent Browser player has its own cover, track metadata, shuffle and repeat controls. Native VDR state and artwork remain independent. Actual browser decode/gapless acceptance remains pending.
