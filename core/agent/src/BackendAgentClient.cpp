@@ -2373,7 +2373,10 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
             pendingMediaImportPreviewCodecHint_,
             pendingMediaImportPreviewDurationHint_, selectedPreview, installed) ||
         installed.sha256.empty()) {
-        scanError = installed.sha256.empty() ? "handler_unavailable" : "source_unavailable";
+        scanError = installed.sha256.empty()
+            ? (installed.diagnostic == "addon_not_installed" ?
+               "addon_not_installed" : "handler_unavailable")
+            : "source_unavailable";
         ids.clear();
         described.clear();
         partial = true;

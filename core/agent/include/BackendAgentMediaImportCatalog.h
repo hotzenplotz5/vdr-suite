@@ -314,6 +314,7 @@ public:
              handlerVersion != "0.1.0" || !validDigest)) return false;
         if (!scanError.empty() &&
             ((scanError != "handler_unavailable" &&
+              scanError != "addon_not_installed" &&
               scanError != "source_unavailable" &&
               scanError != "invalid_source_snapshot") || !ids.empty()))
             return false;

@@ -4166,6 +4166,7 @@
         // the active episode and preview when we already display that catalog.
         const scanError = response.meta && response.meta.scanError;
         const scanMessage = ({
+          addon_not_installed: 'Media Tools ist auf diesem Backend nicht installiert.',
           handler_unavailable: 'Media Tools nicht verfügbar: Installation oder Handler konnte nicht verifiziert werden.',
           source_unavailable: 'Importquellen nicht verfügbar: Verzeichnis oder Quellenkonfiguration prüfen.',
           invalid_source_snapshot: 'Der Backend-Agent hat eine ungültige Quellenliste geliefert.',

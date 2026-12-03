@@ -323,10 +323,10 @@ int main() {
     // Core's default is still null; even a hand-populated command allowlist
     // does not advertise anything without a separately injected executor.
     assert(discoverBackendAgentCommandAvailability(config).commandTypes.empty());
-    assert(shouldRegisterMediaToolsAutomatically(f.root.string(), true, false, false));
-    assert(!shouldRegisterMediaToolsAutomatically(f.root.string(), false, false, false));
-    assert(!shouldRegisterMediaToolsAutomatically(f.root.string(), true, true, false));
-    assert(!shouldRegisterMediaToolsAutomatically(f.root.string(), true, false, true));
+    assert(shouldRegisterMediaToolsAutomatically(true, false, false));
+    assert(!shouldRegisterMediaToolsAutomatically(false, false, false));
+    assert(!shouldRegisterMediaToolsAutomatically(true, true, false));
+    assert(!shouldRegisterMediaToolsAutomatically(true, false, true));
     config.mediaImportExecutor=&runtime;
     assert(runtime.available());
     assert(discoverBackendAgentCommandAvailability(config).commandTypes.size()==1);
@@ -466,7 +466,6 @@ int main() {
     assert(!runtime.available() || !runtime.authorize(a,"backend",19));
     current.backendGeneration=19;
     f.writeApproval(true);
-    assert(!shouldRegisterMediaToolsAutomatically(f.root.string(), true, false, false));
     assert(!runtime.available());
     assert(discoverBackendAgentCommandAvailability(config).commandTypes.empty());
     assert(!runtime.authorize(a,"backend",19));
@@ -477,7 +476,6 @@ int main() {
     assert(::chmod(f.ledger.c_str(),0644)==0);
     assert(runtime.available());
     fs::remove(f.manifest);
-    assert(!shouldRegisterMediaToolsAutomatically(f.root.string(), true, false, false));
     assert(!runtime.available());
     assert(discoverBackendAgentCommandAvailability(config).commandTypes.empty());
     f.writeManifest();

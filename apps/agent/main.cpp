@@ -366,14 +366,14 @@ int main(int argc, char** argv)
 
     CurlBackendAgentControlPlaneTransport transport(config);
 
-    // A verified local installation registers the fixed Media Tools runtime
-    // in normal service mode. Registration is not activation: Core intent,
-    // backend authority, current handler trust and grants still gate use.
+    // Register the fixed runtime in normal service mode. Its existing
+    // availability checks discover package installation/removal on every
+    // observation, without restarting an active Agent or granting rights.
     const bool probeNoop = std::find(config.commandTypes.begin(),
         config.commandTypes.end(), "probe.noop") != config.commandTypes.end();
     const bool automaticMediaTools =
         vdrsuite::agent::shouldRegisterMediaToolsAutomatically(
-            "/", !once && !rotateCredential && !nativeProbe,
+            !once && !rotateCredential && !nativeProbe,
             osdReadOnlyConfiguration, probeNoop);
     BackendAgentClientRuntime* runtimeAccess = nullptr;
     // A single read of the current authenticated Agent context is shared by
@@ -463,7 +463,7 @@ int main(int argc, char** argv)
         {
             std::cerr << "MEDIA_SHRINK_UNAVAILABLE=approved_installation_or_private_state_directory"
                       << std::endl;
-            if (enableMediaShrink) return 78;
+            // Optional add-on failure must not stop the rest of the Agent.
         }
     }
     if (shrinkReady)
