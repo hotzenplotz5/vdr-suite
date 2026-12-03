@@ -414,8 +414,10 @@ static void test_flat_recordings_warmed_cache_not_startup_snapshot()
     assert(db.open(":memory:"));
     VdrRecordingCacheRepository cache(db);
     assert(cache.statusForBackend("default").state != "ready");
+    assert(!cache.statusForBackend("default").hasReadableInventory());
     assert(cache.markRefreshStarted("default"));
     assert(cache.statusForBackend("default").state == "warming");
+    assert(!cache.statusForBackend("default").hasReadableInventory());
 
     const std::string nativeId =
         "/srv/vdr/video/Brisant/2026-10-21.17.15.1-0.rec";
@@ -434,10 +436,28 @@ static void test_flat_recordings_warmed_cache_not_startup_snapshot()
     assert(records.front().backendNativeId == nativeId);
     assert(records.front().sizeMb == 57);
     assert(cache.findAllForBackend("other-backend").empty());
+    assert(ready.hasReadableInventory());
+
+    // A normal subsequent refresh must not temporarily hide any committed
+    // Recording from Public-v1 Home, search, details, or artwork reads.
+    assert(cache.markRefreshStarted("default"));
+    const auto warming = cache.statusForBackend("default");
+    assert(warming.state == "warming");
+    assert(warming.totalCount == 1);
+    assert(warming.hasReadableInventory());
+    VdrRecording current;
+    assert(cache.findByBackendNativeId("default", nativeId, current));
+    assert(current.id == records.front().id && current.path == records.front().path);
+    assert(!cache.statusForBackend("other-backend").hasReadableInventory());
+    // An actual failed refresh retains its distinct unavailable status.
+    assert(cache.markRefreshFailed("default", "fixture failed refresh"));
+    assert(cache.statusForBackend("default").state == "stale");
+    assert(!cache.statusForBackend("default").hasReadableInventory());
 
     assert(cache.replaceRecordingsForBackend("default", {}));
     assert(cache.markRefreshFinished("default", 0));
     assert(cache.statusForBackend("default").state == "ready");
+    assert(cache.statusForBackend("default").hasReadableInventory());
     assert(cache.findAllForBackend("default").empty());
 }
 

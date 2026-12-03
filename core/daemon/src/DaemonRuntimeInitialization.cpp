@@ -3428,7 +3428,7 @@ bool DaemonRuntime::initialize()
                 // portrait owners from the same warmed cache as Web/detail.
                 if (vdrRecordingCacheRepository_ &&
                     vdrRecordingCacheRepository_->statusForBackend(
-                        request.backendId).state == "ready")
+                        request.backendId).hasReadableInventory())
                 {
                     std::set<std::string> owners, personKeys;
                     for (const auto& hit : searched->recordings)
@@ -3674,7 +3674,7 @@ bool DaemonRuntime::initialize()
             }
             const auto cacheStatus =
                 vdrRecordingCacheRepository_->statusForBackend(request.backendId);
-            if (cacheStatus.state != "ready")
+            if (!cacheStatus.hasReadableInventory())
             {
                 result.status = PublicRecordingCollectionStatus::unavailable;
                 return result;
@@ -3807,8 +3807,8 @@ bool DaemonRuntime::initialize()
                 !backend->online ||
                 !vdrSnapshotReadService_->hasSnapshotForBackend(
                     request.backendId) ||
-                vdrRecordingCacheRepository_->statusForBackend(
-                    request.backendId).state != "ready")
+                !vdrRecordingCacheRepository_->statusForBackend(
+                    request.backendId).hasReadableInventory())
                 return result;
 
             PublicRecordingPlaybackTargetResolver resolver(
@@ -6521,8 +6521,8 @@ bool DaemonRuntime::initialize()
             if (!backend.has_value() || !backend->enabled || !backend->online ||
                 !vdrSnapshotReadService_->hasSnapshotForBackend(
                     request.backendId) ||
-                vdrRecordingCacheRepository_->statusForBackend(
-                    request.backendId).state != "ready")
+                !vdrRecordingCacheRepository_->statusForBackend(
+                    request.backendId).hasReadableInventory())
                 return result;
             PublicRecordingPlaybackTargetResolver resolver(
                 *publicRecordingIdentities_, *vdrRecordingCacheRepository_);

@@ -18,6 +18,14 @@ struct VdrRecordingCacheStatus
     std::string startedAt;
     std::string finishedAt;
     std::string lastError;
+
+    // During an ordinary refresh the previous committed inventory remains
+    // readable until the replacement transaction commits. This does not
+    // authorize playback, mutation, or reads of an unavailable backend.
+    bool hasReadableInventory() const
+    {
+        return state == "ready" || (state == "warming" && totalCount > 0);
+    }
 };
 
 struct VdrRecordingFolderEntry

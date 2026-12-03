@@ -13,7 +13,7 @@ class RecordingCacheWiringTest(unittest.TestCase):
             "// Same Suite Genre index", 1)[0]
         flat = section.split("            // ADR-0035 intentionally skips recordings", 1)[1]
         self.assertIn("statusForBackend(request.backendId)", flat)
-        self.assertIn('cacheStatus.state != "ready"', flat)
+        self.assertIn("!cacheStatus.hasReadableInventory()", flat)
         self.assertIn("findAllForBackend(request.backendId)", flat)
         self.assertIn("cached.empty() && cacheStatus.totalCount > 0", flat)
         self.assertIn("projection.project(request.backendId, cached)", flat)
@@ -62,6 +62,20 @@ class RecordingCacheWiringTest(unittest.TestCase):
             "// ADR-0035:", 1)[0]
         self.assertIn("loadPublicMetadataArtwork(", artwork)
         self.assertIn("loadResolvedRecordingArtwork(", artwork)
+
+    def test_warming_does_not_hide_committed_artwork_details_or_search(self):
+        source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
+        detail = source.split("registerRecordingDetailLookup(", 1)[1].split(
+            "registerGenreCollectionLookup(", 1)[0]
+        artwork = source.split("registerRecordingArtworkLookup(", 1)[1].split(
+            "// ADR-0035:", 1)[0]
+        for section in (detail, artwork):
+            self.assertIn(".hasReadableInventory()", section)
+            self.assertNotIn('.state != "ready"', section)
+            self.assertIn("resolver.resolveForRead(", section)
+        search = source.split("GlobalSearchApiRuntime::instance().searchPublic(", 1)[1].split(
+            "registerRecordingCollectionLookup(", 1)[0]
+        self.assertIn(".hasReadableInventory()", search)
 
     def test_startup_snapshot_stays_lightweight(self):
         source = (ROOT / "core/vdr/include/VdrSnapshotBuilder.h").read_text()
