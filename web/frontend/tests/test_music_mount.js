@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 class El{
-  constructor(doc,tag){this.ownerDocument=doc;this.tagName=tag;this.children=[];this.dataset={};this.handlers={};this.textContent='';}
+  constructor(doc,tag){this.ownerDocument=doc;this.tagName=tag;this.children=[];this.dataset={};this.handlers={};this.style={};this.textContent='';}
   appendChild(e){this.children.push(e);e.parentNode=this;return e;}
   append(...els){els.forEach(e=>this.appendChild(e));}
   replaceChildren(...els){this.children.forEach(e=>e.parentNode=null);this.children=[];this.append(...els);}
@@ -84,6 +84,25 @@ async function run(){
   const unsupported=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:false,catalog:true}});await flush();
   assert.equal(byText('Update library'),null);byText('Tracks').emit('click');await flush();assert.equal(byText('Add to playlist'),null);assert.equal(byText('Queue'),null);assert.equal(byText('Lyrics'),null);unsupported.dispose();
   const noCatalog=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{nativeControl:true}});const noCatalogBefore=calls.length;await flush();assert.equal(byText('Albums'),null);assert.equal(byText('Tracks'),null);assert(calls.slice(noCatalogBefore).every(c=>c[0]==='state'));noCatalog.dispose();
+  // Bounded optional Home rails and exact navigation identity, with
+  // library revision invalidation rather than replaying every catalog read.
+  const home=doc.createElement('section'),homeCalls=[],homeOpens=[],homeEvents={};
+  let homeRevision='1',homeOffline=false;
+  const homeSource={closed:false,addEventListener(k,f){homeEvents[k]=f;},close(){this.closed=true;}};
+  const homeApi={...api,getMusicPlayback:async()=>({playback:{libraryRevision:homeRevision}}),
+    getMusicCatalog:async(kind,o)=>{homeCalls.push([kind,o.backendId,{...o.query}]);if(homeOffline)throw Error('offline');
+      return {items:kind==='genres'?[{title:'Jazz',trackCount:4}]:kind==='playlists'?[{title:'Mix',playlistId:'12'}]:[{title:'Favorite',trackId:'42'}]};}};
+  const homeView=window.VdrSuiteMusic.mountHome(home,{api:homeApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,catalogPlay:true,independentAudio:true,artwork:true},createSource:()=>homeSource,open:(...args)=>homeOpens.push(args)});
+  await flush();assert.equal(home.hidden,false);assert.equal(homeCalls.length,3);
+  assert(homeCalls.every(c=>c[1]==='local'&&c[2].limit===12));
+  assert.equal(homeCalls[1][2].favorites,true);
+  const genre=home.find(e=>e.tagName==='span'&&e.textContent==='Jazz');genre.parentNode.emit('click');
+  assert.equal(homeOpens[0][0],'genres');assert.equal(homeOpens[0][1].title,'Jazz');
+  home.find(e=>e.textContent==='Play here').emit('click');assert.equal(homeOpens[1][2],'local');
+  homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(homeCalls.length,3);
+  homeRevision='2';homeOffline=true;homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();
+  assert(home.find(e=>e.textContent==='Jazz'),'retain previous rails on transient failure');
+  homeView.dispose();assert(homeSource.closed);assert(home.hidden);assert.equal(home.children.length,0);
   // Exercise the real administrator card, including exact revision and CSRF.
   const settingsHost=doc.createElement('section'), requests=[],notifications=[];
   doc.documentElement={lang:'en'};
@@ -120,7 +139,7 @@ async function run(){
   capability=async()=>{const value=await baseCapability();value.providerFeatures.independentAudio=true;return value;};
   const shellWindow={...window,location:{origin:'https://suite.invalid'},VdrSuitePublicV1Client:{createClient:()=>shellApi},
     VdrSuiteClientApi:{createClientLiveUpdateSource:()=>shellSource}};
-  const ctx={window:shellWindow,document:{documentElement:{lang:'en'},querySelector:()=>tab,querySelectorAll:()=>[]},
+  const ctx={window:shellWindow,document:{documentElement:{lang:'en'},querySelector:s=>s.includes('data-home-zone')?null:tab,querySelectorAll:()=>[]},
     selectedBackendId:'local',selectedModule:'overview',selectedBackend:{id:'local'},currentSnapshot:{},
     browserSessionFrontendActive:true,detailDataElement:host,
     placeMediaImportTab(){},placeImageGalleryTab(){},closeHomeHevcStream(){},clearImageGalleryHome(){},

@@ -299,7 +299,13 @@
       display: block;
     }
 
-    #detail [data-home-zone="image-gallery"][hidden] { display: none; }
+    #detail [data-home-zone="image-gallery"][hidden], #detail [data-home-zone="music"][hidden] { display: none; }
+    .suite-music-home-card { flex: 0 0 176px; min-width: 0; }
+    .suite-music-home-card > button { width: 100%; }
+    .suite-music-home-card > button img { width: 100%; }
+    .suite-music-home-card > button span, .suite-music-home-card > button small { display: block; overflow-wrap: anywhere; }
+    .suite-music-home-card > div { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
+    .suite-music-home section[hidden] { display: none; }
 
     .media-home-hero {
       position: relative;
@@ -808,6 +814,7 @@
         </section>
         <section id="detail-data" class="metric-grid" data-i18n="shell.clickBackend"><div class="media-home-state">Wähle ein Backend, um Media Home zu laden.</div></section>
         <section class="media-home-only media-home-additional-sections" data-home-zone="additional-sections" aria-label="Weitere Media-Home-Bereiche"></section>
+        <section class="media-home-only media-home-discovery" data-home-zone="music" hidden></section>
         <section class="media-home-only media-home-discovery" data-home-zone="image-gallery" hidden></section>
       </section>
     </section>

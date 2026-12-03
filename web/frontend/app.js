@@ -14,13 +14,37 @@ let mediaToolsHomeAllowedBackendId = '';
 const mediaImportTab = document.querySelector('.module-tab[data-module="media-import"]');
 const imageGalleryTab = document.querySelector('.module-tab[data-module="image-gallery"]');
 const musicTab = document.querySelector('.module-tab[data-module="music"]');
-let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null,musicFeatures=null;
+let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null,musicFeatures=null,musicHome=null;
+function clearMusicHome(){
+  if(musicHome)musicHome.dispose();
+  musicHome=null;
+}
+function musicChangeSource(){
+  const client=window.VdrSuiteClientApi;
+  return client&&typeof client.createClientLiveUpdateSource==='function'?client.createClientLiveUpdateSource():null;
+}
+function renderMusicHome(){
+  if(!browserSessionFrontendActive||selectedModule!=='overview'||musicBackend!==selectedBackendId||!musicClient||!musicFeatures||musicFeatures.catalog!==true){clearMusicHome();return;}
+  if(musicHome)return;
+  const host=document.querySelector('[data-home-zone="music"]');
+  if(!host)return;
+  const backendId=selectedBackendId;
+  musicHome=window.VdrSuiteMusic.mountHome(host,{
+    api:musicClient,backendId,locale:document.documentElement.lang,providerFeatures:musicFeatures,createSource:musicChangeSource,
+    open(kind,item,action){
+      if(selectedModule!=='overview'||selectedBackendId!==backendId||musicBackend!==backendId)return;
+      selectModule('music');
+      if(selectedModule==='music'&&musicMount)musicMount.openHome(kind,item,action);
+    },
+    onRevoked:()=>resetMusicVisibility()
+  });
+}
 function disposeMusic() {
   if(musicMount) musicMount.dispose();
   musicMount=null;
 }
 function resetMusicVisibility() {
-  ++musicEpoch;musicBackend='';musicClient=null;musicFeatures=null;disposeMusic();
+  ++musicEpoch;musicBackend='';musicClient=null;musicFeatures=null;clearMusicHome();disposeMusic();
   if(musicTab) {musicTab.hidden=true;musicTab.disabled=true;}
 }
 function refreshMusicVisibility(backendId) {
@@ -37,6 +61,7 @@ function refreshMusicVisibility(backendId) {
     if(data.enabled===true&&window.VdrSuiteMusic) {
       musicBackend=backendId;musicClient=api;musicFeatures=data.providerFeatures;musicTab.hidden=false;musicTab.disabled=false;
       if(selectedModule==='music') renderSelectedModule(currentSnapshot);
+      else renderMusicHome();
     } else {
       resetMusicVisibility();
       if(selectedModule==='music') selectModule('overview');
@@ -4588,6 +4613,7 @@ function renderSelectedModule(data) {
     renderSnapshotMetrics(data);
     renderHevcHomeActivity();
     renderMediaToolsHomeShortcut();
+    renderMusicHome();
     renderImageGalleryHome();
     return;
   }
@@ -4743,7 +4769,7 @@ function selectModule(moduleName) {
   }
 
   selectedModule = moduleName;
-  if (moduleName !== 'overview') { closeHomeHevcStream(); clearImageGalleryHome(); }
+  if (moduleName !== 'overview') { closeHomeHevcStream(); clearMusicHome(); clearImageGalleryHome(); }
   renderMediaToolsHomeShortcut();
 
   if (moduleName === 'channels') {

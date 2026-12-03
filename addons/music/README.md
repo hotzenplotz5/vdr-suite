@@ -47,3 +47,6 @@ Optional Gapless mode uses Web Audio to decode current/next tracks and schedule 
 A late or unavailable buffered successor uses the ordinary direct player for the next track. The application does not report that transition as gapless. Browser-local Pause, Seek and volume remain available while buffered playback is active.
 
 Optional offline PCM regression (not a mandatory CI gate): from the repository root, `python3 web/frontend/tests/test_music_gapless_pcm.py --chromium /usr/bin/chromium`. Requires locally available Playwright and ffmpeg; generates disposable fixtures, no VDR or server required. Run with `--no-sandbox` only in an isolated disposable environment when necessary.
+
+
+Development MUSIC.H: Media Home exposes optional genre, favorite-track and playlist rails above the image gallery. Native catalog pages are bounded and loaded separately from the core Home; playback actions use the existing Music view and its native/local playback commands. Genre expansion currently opens tracks; grouped genre browsing, random album discovery, persistent playback and history are still pending. Runtime acceptance is pending.

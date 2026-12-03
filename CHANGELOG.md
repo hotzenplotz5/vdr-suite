@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-03 — Music Home catalog rails (development)
+
+- Optional genre, favorites and playlists rails above pictures; bounded native catalog queries and existing playback/navigation paths. Initial genre track navigation; grouped discovery and global playback remain pending. CI pending.
+
 ## 2026-12-02 — Music provider-aware web controls (development)
 
 - Select supported native functions from capability evidence, and mark timed lyrics at the authoritative position anchor without a synthetic playback clock.
