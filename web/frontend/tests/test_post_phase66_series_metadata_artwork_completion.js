@@ -466,6 +466,31 @@ async function proveInitialHomeDefersNativeMetadata() {
   assert.strictEqual(canonicalCard.__vdrSuiteSeries.episodes[0].episodeTitle, 'Kanonischer Pilot');
   assert.strictEqual(canonicalCard.__vdrSuiteSeries.nativeMetadataAvailable, true);
   assert.strictEqual(seriesImage(canonical).src, publicArtwork + '&variant=home');
+  // The actual Public-v1 DTO has no native identity or path. Opening the
+  // Series must use its rec_ identity and hydrate missing poster/hierarchy
+  // without requesting any native metadata or catalog inventory.
+  const opaqueCard = {
+    recordingId: publicId, backendId: 'default', recordedAt: '2026-10-20T20:15:00Z',
+    title: 'Pilot', cardMetadata: {title: 'Testserie', mediaType: 'series'},
+    seriesGrouping: {groupKey: 'sg1_' + 'c'.repeat(32), folderTitle: 'Testserie'}
+  };
+  const opaque = createHarness(publicDetail, [opaqueCard], publicId);
+  assert.strictEqual(await opaque.api.refreshForHome(), true);
+  await flush();
+  assert.strictEqual(opaque.metadataCalls(), 0, 'no eager public detail fan-out');
+  const opaqueSeries = findElement(opaque.host, element => Boolean(element.__vdrSuiteSeries));
+  assert(opaqueSeries, 'opaque Series card must render before detail');
+  opaqueSeries.listeners.click[0]();
+  await flush(16);
+  assert.strictEqual(opaque.metadataCalls(), 1, 'open Series resolves only missing public detail');
+  const enrichedMember = opaque.api.seriesMemberProjection(opaqueCard,
+    {available:true, mediaType:'episode', episodeName:'Kanonischer Pilot',
+      seasonNumber:1, episodeNumber:1, preferredArtwork:{available:true,url:publicArtwork}}, 'default');
+  assert.strictEqual(enrichedMember.seriesKey, opaqueCard.seriesGrouping.groupKey);
+  assert.strictEqual(enrichedMember.posterUrl, publicArtwork);
+  assert.strictEqual(enrichedMember.episodeTitle, 'Kanonischer Pilot');
+  assert.strictEqual(enrichedMember.seasonNumber, 1);
+  assert.strictEqual(enrichedMember.episodeNumber, 1);
   const denied = createHarness(Object.assign(new Error('forbidden'), {status: 403}), [legacyCard], publicId);
   assert.strictEqual(await denied.api.refreshForHome(), true);
   await flush();

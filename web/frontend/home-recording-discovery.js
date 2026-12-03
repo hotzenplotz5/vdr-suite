@@ -158,6 +158,13 @@
       !recordingBackendNativeId(recording) && !recordingPath(recording);
   }
 
+  // Use the canonical public identity for on-demand Series detail reads.
+  // Native IDs remain confined to the existing compatibility path.
+  function seriesMetadataReadKey(recording) {
+    return isPublicHomeRecording(recording)
+      ? recordingId(recording) : recordingBackendNativeId(recording);
+  }
+
   function recordingTitle(recording) {
     if (isPublicHomeRecording(recording))
       return text(recording.cardMetadata && recording.cardMetadata.title) ||
@@ -1830,16 +1837,13 @@
     if (/^sg1_[0-9a-f]{32}$/.test(groupKey)) {
       const card = recording.cardMetadata || {};
       const token = episodeToken(recording);
-      const episodeTitle = text(card.episodeName) || episodeLeafTitle(recording) || 'Folge';
+      const rich = richMetadata && richMetadata.available === true ? richMetadata : {};
+      const episodeTitle = text(card.episodeName) || text(rich.episodeName) || episodeLeafTitle(recording) || 'Folge';
       const cardTitle = text(card.mediaType) === 'series' ? text(card.title) : '';
       const seriesTitle = cardTitle && cardTitle.toLocaleLowerCase() !== episodeTitle.toLocaleLowerCase()
-        ? cardTitle : text(grouping.folderTitle) || recordingTitle(recording);
-      const id = recordingId(recording);
+        ? cardTitle : text(rich.seriesTitle) || text(grouping.folderTitle) || recordingTitle(recording);
       const scopedBackend = recordingBackendId(recording, backendId);
-      const artworkId = text(recording.preferredArtworkId);
-      const posterUrl = /^rec_[0-9a-f]{32}$/.test(id) && /^[0-9a-f]{32}$/.test(artworkId)
-        ? '/api/v1/recordings/' + id + '/artwork/' + artworkId +
-          '?backendId=' + encodeURIComponent(scopedBackend) : '';
+      const posterUrl = recordingPosterUrl(recording) || recordingMetadataPosterUrl(rich);
       return {
         recording: recording,
         backendId: scopedBackend,
@@ -1847,10 +1851,11 @@
         seriesTitle: seriesTitle,
         seriesPath: '',
         posterUrl: posterUrl,
-        nativeMetadataAvailable: grouping.nativeMetadataAvailable === true,
-        nativeArtworkAvailable: Boolean(card.mediaType && posterUrl),
-        seasonNumber: Math.max(0, Number(card.seasonNumber) || token.seasonNumber || 0),
-        episodeNumber: Math.max(0, Number(card.episodeNumber) || token.episodeNumber || 0),
+        nativeMetadataAvailable: grouping.nativeMetadataAvailable === true ||
+          (rich.available === true && (rich.mediaType === 'series' || rich.mediaType === 'episode')),
+        nativeArtworkAvailable: Boolean(posterUrl),
+        seasonNumber: Math.max(0, Number(card.seasonNumber) || Number(rich.seasonNumber) || token.seasonNumber || 0),
+        episodeNumber: Math.max(0, Number(card.episodeNumber) || Number(rich.episodeNumber) || token.episodeNumber || 0),
         episodeTitle: episodeTitle
       };
     }
@@ -3300,10 +3305,21 @@
     const recordings = (canonical.episodes || []).map(function (member) {
       return member && member.recording;
     }).filter(Boolean);
+    // Public-v1 Home already projects complete cards in one bounded page.
+    // Only the opened group's missing facts need a detail read; never fan
+    // out across the complete catalog or reload successful cards.
+    const candidates = (canonical.episodes || []).filter(function (member) {
+      if (!member || !member.recording) return false;
+      if (!isPublicHomeRecording(member.recording))
+        return Boolean(recordingBackendNativeId(member.recording));
+      const incomplete = member.seriesHierarchyOverrideAvailable !== true &&
+        (Number(member.seasonNumber) <= 0 || Number(member.episodeNumber) <= 0);
+      return incomplete || !text(member.posterUrl);
+    }).map(member => member.recording);
     const canEnrich = Boolean(
       client &&
       typeof client.requestJson === 'function' &&
-      recordings.some(recordingBackendNativeId) &&
+      candidates.length &&
       current(generation, backendId)
     );
     const hierarchyIncomplete = (series.episodes || []).some(function (member) {
@@ -3327,7 +3343,7 @@
 
     fetchSeriesRecordingMetadata(
       client,
-      recordings,
+      candidates,
       backendId,
       generation,
       null,
@@ -3335,13 +3351,15 @@
         priority: true,
         foreground: true,
         refreshUnsettled: true,
-        refreshIncompleteHierarchy: true
+        refreshIncompleteHierarchy: true,
+        publicOnDemand: true
       }
-    ).then(function (rich) {
+    ).then(function () {
+      const rich = resolvedSeriesMetadata(generation, backendId);
       if (!current(generation, backendId) || seriesRevision !== seriesRefreshRevision) return false;
 
       const members = recordings.map(function (recording) {
-        const nativeId = recordingBackendNativeId(recording);
+        const nativeId = seriesMetadataReadKey(recording);
         return seriesMemberProjection(
           recording,
           nativeId ? rich.get(nativeId) || null : null,
@@ -3437,9 +3455,12 @@
       const signature = JSON.stringify([backendId, series.title, posterUrl, seriesCountLabel(series)]);
       const artworkSignature = JSON.stringify([backendId, series.title, posterUrl]);
       let card = existing.get(series.key);
-      const reuseArtwork = Boolean(card && card.dataset.artworkSignature === artworkSignature &&
+      const failedArtwork = Boolean(posterUrl && card && card.children[0] &&
+        card.children[0].className === 'media-home-discovery-artwork no-artwork');
+      const reuseArtwork = Boolean(card && !failedArtwork &&
+        card.dataset.artworkSignature === artworkSignature &&
         card.children[1] && card.children[1].children[1]);
-      if (!card || card.dataset.presentation !== signature) {
+      if (!card || card.dataset.presentation !== signature || failedArtwork) {
         if (!card) {
           card = doc.createElement('button');
           card.addEventListener('click', function () {
@@ -3501,9 +3522,7 @@
 
       if (hierarchyComplete) return false;
 
-      const nativeId = recordingBackendNativeId(
-        member.recording
-      );
+      const nativeId = seriesMetadataReadKey(member.recording);
 
       if (!nativeId) return false;
 
@@ -3977,7 +3996,9 @@
         member.seriesHierarchyGroupLabel,
         member.seriesHierarchyRevision
       ]);
-      if (card.dataset.presentation !== signature) {
+      const failedArtwork = Boolean(poster && card.children[0] &&
+        card.children[0].className === 'media-home-discovery-artwork no-artwork');
+      if (card.dataset.presentation !== signature || failedArtwork) {
         card.dataset.presentation = signature;
         card.dataset.episodeNumber = String(member.episodeNumber);
         card.replaceChildren();
@@ -4173,7 +4194,7 @@
     const rich = richMetadataByNativeId instanceof Map ? richMetadataByNativeId : null;
     const config = options && typeof options === 'object' ? options : {};
     const members = recordings.map(function (recording) {
-      const nativeId = recordingBackendNativeId(recording);
+      const nativeId = seriesMetadataReadKey(recording);
       return seriesMemberProjection(
         recording,
         rich && nativeId ? rich.get(nativeId) || null : null,
@@ -4184,7 +4205,7 @@
     if (config.requireRich === true && rich) {
       projection = projection.filter(function (series) {
         return series.episodes.some(function (member) {
-          const nativeId = recordingBackendNativeId(member.recording);
+          const nativeId = seriesMetadataReadKey(member.recording);
           return Boolean(nativeId && rich.has(nativeId));
         });
       });
@@ -4911,7 +4932,8 @@
     const pending = [];
     (recordings || []).forEach(function (recording) {
       if (recordingBackendId(recording, backendId) !== backendId) return;
-      const nativeId = recordingBackendNativeId(recording);
+      const nativeId = requestOptions && requestOptions.publicOnDemand === true
+        ? seriesMetadataReadKey(recording) : recordingBackendNativeId(recording);
       if (!nativeId || seen.has(nativeId)) return;
       seen.add(nativeId);
       pending.push(requestSeriesRecordingMetadata(
@@ -5838,7 +5860,12 @@
     // Reuse the canonical ID already projected by the Recording query/folder
     // owner. Never scan the inventory per metadata task or retry a denied
     // Public-v1 detail through the native compatibility transport.
-    const publicId = recording && recordingBackendId(recording) === backendId &&
+    const publicCard = isPublicHomeRecording(recording);
+    if (publicCard && (recordingBackendId(recording) !== backendId ||
+        recordingId(recording) !== nativeId))
+      return Promise.reject(new Error('Ungültige öffentliche Aufnahme-Identität.'));
+    const publicId = publicCard ? recordingId(recording) :
+      recording && recordingBackendId(recording) === backendId &&
       recordingBackendNativeId(recording) === nativeId &&
       [recording.publicRecordingId, recording.recordingId, recording.id].map(text).find(function (id) {
         return /^rec_[0-9a-f]{32}$/.test(id);

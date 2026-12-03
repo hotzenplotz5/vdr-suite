@@ -52,6 +52,17 @@ class RecordingCacheWiringTest(unittest.TestCase):
         self.assertIn("loadPublicMetadataArtwork(", artwork)
         self.assertIn("loadResolvedRecordingArtwork(", artwork)
 
+    def test_detail_reuses_shared_artwork_projection_and_bytes_owner(self):
+        source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
+        detail = source.split("registerRecordingDetailLookup(", 1)[1].split(
+            "registerGenreCollectionLookup(", 1)[0]
+        self.assertIn("VdrRecordingFolderController::publicMetadataArtwork(", detail)
+        self.assertNotIn("!(nativeDetail.exists() && nativeDetail.metadata.found)", detail)
+        artwork = source.split("registerRecordingArtworkLookup(", 1)[1].split(
+            "// ADR-0035:", 1)[0]
+        self.assertIn("loadPublicMetadataArtwork(", artwork)
+        self.assertIn("loadResolvedRecordingArtwork(", artwork)
+
     def test_startup_snapshot_stays_lightweight(self):
         source = (ROOT / "core/vdr/include/VdrSnapshotBuilder.h").read_text()
         startup = source.split("VdrSnapshot buildStartupSnapshot() const", 1)[1].split(
