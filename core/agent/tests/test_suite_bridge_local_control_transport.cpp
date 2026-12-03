@@ -1384,6 +1384,24 @@ int main()
         assert(sourceReply.transportSucceeded() && sourceReply.replyCode==900);
         assert(received.rows.size()==1 && received.rows[0].relativePath=="album/track.flac");
         sourceServer.join();
+        query.kind=catalog::TrackAudio;
+        expected.kind=query.kind; expected.rows={track};
+        auto &gain=expected.rows[0];
+        gain.flags|=catalog::TrackGain|catalog::TrackPeak|catalog::AlbumGain|catalog::AlbumPeak;
+        gain.disc=-6250;gain.number=0;gain.durationMs=750000;gain.count=1250000;
+        assert(catalog::encodeQuery(query,request)&&catalog::encodePage(expected,response));
+        assert(catalog::decodePage(response,query,received) && received.rows[0].disc==-6250);
+        gain.disc=-60001;assert(!catalog::encodePage(expected,invalid));gain.disc=-6250;
+        gain.flags&=~catalog::TrackPeak;assert(!catalog::encodePage(expected,invalid));gain.flags|=catalog::TrackPeak;
+        gain.durationMs=64000001;assert(!catalog::encodePage(expected,invalid));gain.durationMs=750000;
+        std::thread gainServer([&] {
+            serveOperation(catalogPath,Operation::MusicCatalogQuery,900,response,0,request);
+        });
+        waitForSocket(catalogPath);
+        const auto gainReply=transport.queryMusicCatalog(query,received);
+        assert(gainReply.transportSucceeded() && gainReply.replyCode==900);
+        assert(received.rows.size()==1 && received.rows[0].number==0 && received.rows[0].count==1250000);
+        gainServer.join();
     }
 
     {
