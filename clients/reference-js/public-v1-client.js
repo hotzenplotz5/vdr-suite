@@ -650,7 +650,7 @@
       tracks: ['limit', 'offset', 'search', 'artist', 'genre', 'albumId', 'playlistId', 'favorites'],
       genres: ['limit', 'offset', 'search'],
       playlists: ['limit', 'offset', 'search'],
-      queue: ['limit', 'offset'], lyrics: ['limit', 'offset', 'trackId'],
+      queue: ['limit', 'offset'], lyrics: ['limit', 'offset', 'trackId'], history: ['limit'],
       control: [], play: [], edit: [], scan: [], session: []
     };
     if (!Object.prototype.hasOwnProperty.call(fields, resource))
@@ -2186,6 +2186,9 @@
           throw new Error('Unknown Music collection');
         return request(musicPath(options, resource), options);
       },
+      getMusicHistory(options) {
+        return request(musicPath(options,'history'),options);
+      },
       musicArtworkUrl(options) {
         return buildUrl(baseUrl, musicPath(options, 'artwork'));
       },
@@ -2210,6 +2213,11 @@
         if(typeof sessionId!=='string' || !/^ms_[0-9a-f]{32}$/.test(sessionId))
           throw new Error('Music requires opaque mediaSessionId');
         return requestMusicMutation('session',options,{action:'stop',sessionId});
+      },
+      markMusicHeard(options, sessionId) {
+        if(typeof sessionId!=='string' || !/^ms_[0-9a-f]{32}$/.test(sessionId))
+          throw new Error('Music requires opaque mediaSessionId');
+        return requestMusicMutation('session',options,{action:'heard',sessionId});
       },
       musicAudioUrl(session) {
         if(!session || typeof session.id!=='string' || !/^ms_[0-9a-f]{32}$/.test(session.id) ||

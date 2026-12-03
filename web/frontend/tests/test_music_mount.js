@@ -132,6 +132,13 @@ async function run(){
   assert.equal(homeOpens.at(-1)[1].albumId,'sample-id');
   sampleView.dispose();const remount=window.VdrSuiteMusic.mountHome(home,sampleOptions);await flush();
   assert.equal(sampleCalls().length,1);assert(home.find(e=>e.textContent==='Discovery'));remount.dispose();
+  const historyCalls=[];
+  const historyView=window.VdrSuiteMusic.mountHome(home,{...sampleOptions,providerFeatures:{...sampleOptions.providerFeatures,recentlyListened:true,independentAudio:true},api:{...homeApi,getMusicHistory:async o=>{historyCalls.push(o);return {playbackMode:'local',items:[{trackId:'42',title:'Heard song',artist:'Artist',album:'Heard album',albumId:'opaque-heard'},{trackId:'43',title:'Other song',album:'Heard album',albumId:'opaque-heard'}]};}}});
+  await flush();assert.equal(historyCalls.length,1);assert.equal(historyCalls[0].query.limit,9);
+  home.find(e=>e.tagName==='span'&&e.textContent==='Heard song').parentNode.emit('click');
+  assert.equal(homeOpens.at(-1)[0],'tracks');assert.equal(homeOpens.at(-1)[1].trackId,'42');assert.equal(homeOpens.at(-1)[2],'local');
+  home.find(e=>e.tagName==='span'&&e.textContent==='Heard album').parentNode.emit('click');assert.equal(homeOpens.at(-1)[1].albumId,'opaque-heard');
+  historyView.refreshHistory();await flush();assert.equal(historyCalls.length,2);historyView.dispose();
   // Exercise the real administrator card, including exact revision and CSRF.
   const settingsHost=doc.createElement('section'), requests=[],notifications=[];
   doc.documentElement={lang:'en'};
@@ -163,9 +170,10 @@ async function run(){
   const shellApi={...api,getMusicCapabilities:()=>capability(),
     createMusicSession:async(o,id)=>{localCalls.push(['create',id,o.headers]);const session={id:'ms_'+String(created.length+1).padStart(32,'0'),trackId:id};created.push(session);if(delayedCreate)await delayedCreate;return {mediaSession:session};},
     stopMusicSession:async(o,id)=>localCalls.push(['stop',id,o.keepalive]),
+    markMusicHeard:async(o,id)=>localCalls.push(['heard',id,o.backendId]),
     musicAudioUrl:session=>'/audio/'+session.id};
   const baseCapability=capability;
-  capability=async()=>{const value=await baseCapability();value.providerFeatures.independentAudio=true;return value;};
+  capability=async()=>{const value=await baseCapability();value.providerFeatures.independentAudio=true;value.providerFeatures.recentlyListened=true;return value;};
   const shellWindow={...window,location:{origin:'https://suite.invalid'},VdrSuitePublicV1Client:{createClient:()=>shellApi},
     VdrSuiteClientApi:{createClientLiveUpdateSource:()=>shellSource}};
   const persistentHost=doc.createElement('section');extraHost=persistentHost;
@@ -188,6 +196,8 @@ async function run(){
   const audio=persistentHost.find(e=>e.tagName==='audio');assert(audio && !audio.paused);
   assert.equal(host.find(e=>e.tagName==='audio'),null,'no second music-view audio element');
   assert.equal(audio.src,'/audio/'+created[0].id);
+  assert(localCalls.some(c=>c[0]==='heard'&&c[1]===created[0].id&&c[2]==='local'));
+  audio.emit('playing');await flush();assert.equal(localCalls.filter(c=>c[0]==='heard'&&c[1]===created[0].id).length,1);
   const localCover=persistentHost.find(e=>e.className==='suite-music-cover suite-music-browser-cover');
   assert.equal(localCover.src,'/art/9223372036854775807');assert.equal(localCover.hidden,false);
   localCover.emit('error');assert.equal(localCover.hidden,true);
@@ -293,16 +303,18 @@ async function run(){
       bufferSessions.push(session);bufferCalls.push(['create',id,session.id]);return {mediaSession:session};
     },
     stopMusicSession:async(o,id)=>bufferCalls.push(['stop',id]),
+    markMusicHeard:async(o,id)=>bufferCalls.push(['heard',id]),
     musicAudioUrl:session=>'/audio/'+session.id
   };
   const bufferedMount=window.VdrSuiteMusic.mount(host,{api:bufferedApi,backendId:'local',locale:'en',
-    providerFeatures:{catalog:true,albumIdentity:true,independentAudio:true,replayGain:true,artwork:true}});
+    providerFeatures:{catalog:true,albumIdentity:true,independentAudio:true,replayGain:true,artwork:true,recentlyListened:true}});
   await flush();
   byText('ReplayGain album').emit('click');byText('Gapless').emit('click');
   byText('Play here').emit('click');
   for(let i=0;i<8;i++)await flush();
   const context=contexts.at(-1),first=context.sources[0],second=context.sources[1];
   assert(first&&second,'both decoded tracks scheduled');
+  assert.equal(bufferCalls.filter(c=>c[0]==='heard').length,0,'scheduled/prefetched is not heard');
   assert.equal(first.when,10.035);assert.equal(second.when,first.when+192000/48000);
   assert.equal(first.offset,0);assert.equal(second.offset,0);
   assert.equal(first.gainNode.gain.value,0.4995); // album tag absent; track peak clamp
@@ -326,6 +338,8 @@ async function run(){
   assert.equal(bufferedAudio.hidden,true);
   const playingCover=host.find(e=>e.className==='suite-music-cover suite-music-browser-cover');
   assert.equal(playingCover.src,'/art/102');
+  assert(bufferCalls.some(c=>c[0]==='heard'&&c[1]===bufferSessions[0].id));
+  assert(!bufferCalls.some(c=>c[0]==='heard'&&c[1]===bufferSessions[2].id),'prefetched successor is not heard');
   assert.equal(bufferCalls.filter(c=>c[0]==='create'&&c[1]==='102').length,1);
   assert(context.sources[4]&&context.sources[4].when===scheduled.when+4);
   // Shuffle toggles preserve the current track; turning it off restores

@@ -58,3 +58,6 @@ Development MUSIC.H1/H2: Media Home shows the Music library shortcut and up to n
 
 
 Development MUSIC.H5: local listening activity persistence uses the existing Core MediaSession repository and retains at most 100 current track identities per actor/backend. No new catalog or client-supplied metadata is stored. Session issuance/prefetch alone is not listening evidence; API/owner observation wiring and native/album history projection remain pending.
+
+
+Development H5: Media Home shows confirmed local listening history as track and album cards, using existing native identities and artwork. Direct playback reports only actual media playing; Gapless reports the current audible clock interval or its natural end, not prefetch. User/backend-scoped server persistence is refreshed on local owner observations and Home entry. Shared native VDR state is not falsely assigned to a user. Real browser and CI acceptance pending.

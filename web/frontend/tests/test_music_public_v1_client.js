@@ -70,6 +70,12 @@ async function run() {
   await api.stopMusicSession({...mutation,keepalive:true},sessionId);
   assert.deepEqual(JSON.parse(calls.at(-1).init.body),{action:'stop',sessionId});
   assert.equal(calls.at(-1).init.keepalive,true);
+  await api.markMusicHeard(mutation,sessionId);
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body),{action:'heard',sessionId});
+  assert.throws(()=>api.markMusicHeard(mutation,'invalid'));
+  await api.getMusicHistory({...options,query:{limit:9}});
+  assert.equal(calls.at(-1).url,'https://suite.invalid/api/v1/addons/music/history?backendId=local&limit=9');
+  assert.throws(()=>api.getMusicHistory({...options,query:{actorId:'other'}}));
   status=503;payload={error:{code:'music_outcome_unknown'},outcome:'unknown'};
   const count = calls.length;
   await assert.rejects(api.controlMusic(mutation,{action:'next'}),

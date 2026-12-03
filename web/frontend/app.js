@@ -4600,7 +4600,8 @@ function renderSelectedModule(data) {
       const playerHost=document.querySelector('[data-music-playback-host]');
       if(!musicBrowserOwner&&playerHost&&musicFeatures&&musicFeatures.independentAudio===true)
         musicBrowserOwner=window.VdrSuiteMusic.createBrowserOwner(playerHost,{
-          ...options,persistent:true,openMusic:()=>selectModule('music')
+          ...options,persistent:true,openMusic:()=>selectModule('music'),
+          onHistoryChanged:()=>{if(musicHome&&musicBackend===selectedBackendId)musicHome.refreshHistory();}
         });
       if(musicBrowserOwner)musicBrowserOwner.setExpanded(true);
       musicMount=window.VdrSuiteMusic.mount(detailDataElement,{...options,browserOwner:musicBrowserOwner});
