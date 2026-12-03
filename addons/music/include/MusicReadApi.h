@@ -4,11 +4,13 @@
 #include "DashboardController.h"
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
+#include <vector>
 #include <utility>
 
 namespace vdrsuite::musicaddon {
-enum class ReadEndpoint { Capabilities,Playback,Catalog,Artwork };
+enum class ReadEndpoint { Capabilities,Playback,Catalog,Artwork,History };
 struct ReadRequest {
     ReadEndpoint endpoint=ReadEndpoint::Capabilities;
     std::string backendId;
@@ -117,6 +119,7 @@ inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
     if(name=="capabilities") r.endpoint=ReadEndpoint::Capabilities;
     else if(name=="playback") r.endpoint=ReadEndpoint::Playback;
     else if(name=="artwork") r.endpoint=ReadEndpoint::Artwork;
+    else if(name=="history") r.endpoint=ReadEndpoint::History;
     else {
         r.endpoint=ReadEndpoint::Catalog;
         if(name=="tracks") r.query.kind=native::Tracks;
@@ -151,6 +154,15 @@ inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
            !n||!args.empty()) return false;
         r.artworkTrackId=static_cast<std::int64_t>(n);
         out=std::move(r); return true;
+    }
+    if(r.endpoint==ReadEndpoint::History) {
+        std::string limit;std::uint64_t n=0;
+        if(take("limit",limit)) {
+            if(!decimal(limit,native::MaxRows,n)||!n) return false;
+            r.query.limit=static_cast<std::uint32_t>(n);
+        }
+        if(!args.empty()) return false;
+        out=std::move(r);return true;
     }
     if(r.endpoint!=ReadEndpoint::Catalog) {
         if(!args.empty()) return false;
@@ -246,6 +258,8 @@ inline std::string capabilities(const Snapshot &s)
     add("lyrics",s.supports(LibraryEnabled|LyricsPage));
     add("independentAudio",s.supports(LibraryEnabled|CatalogQuery|ExactTrackQuery));
     add("replayGain",s.supports(LibraryEnabled|CatalogQuery|TrackAudioQuery));
+    add("recentlyListened",s.supports(LibraryEnabled|CatalogQuery|ExactTrackQuery));
+    add("historyAlbumIdentity",s.supports(LibraryEnabled|CatalogQuery|TrackHistoryQuery|AlbumSourceAlias));
     // Provider capabilities; the production Core owns session admission and
     // byte delivery. Each source can still be unavailable or unsupported.
     return out+'}';
@@ -358,7 +372,8 @@ inline std::string catalogJson(const ReadRequest &request,const native::Page &pa
 inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
                                 const std::function<SnapshotRead()> &read,
                                 const std::function<agent::SuiteBridgeCommandReply(const native::Query&,native::Page&)> &catalog={},
-                                const std::function<agent::SuiteBridgeCommandReply(std::int64_t,native::ArtworkResult&)> &artwork={})
+                                const std::function<agent::SuiteBridgeCommandReply(std::int64_t,native::ArtworkResult&)> &artwork={},
+                                const std::function<std::optional<std::vector<std::string>>(unsigned)> &history={})
 {
     using namespace read_detail;
     const std::string prefix="{\"backendId\":"+quote(request.backendId)+
@@ -375,6 +390,39 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
     const auto &s=*current.snapshot;
     if(request.endpoint==ReadEndpoint::Capabilities)
         return json(200,prefix+",\"providerAvailable\":true,\"providerFeatures\":"+capabilities(s)+"}");
+    if(request.endpoint==ReadEndpoint::History) {
+        if(!s.supports(LibraryEnabled|CatalogQuery|ExactTrackQuery)||!history||!catalog)
+            return error(503,"music_history_unavailable");
+        const auto ids=history(request.query.limit);
+        if(!ids || ids->size()>request.query.limit) return error(503,"music_history_unavailable");
+        std::string body=prefix+",\"playbackMode\":\"local\",\"items\":[";
+        bool first=true;
+        for(const auto &id:*ids) {
+            std::uint64_t parsed=0;
+            if(!decimal(id,std::numeric_limits<std::int64_t>::max(),parsed)||!parsed)
+                return error(503,"music_history_invalid");
+            native::Query q;q.trackId=static_cast<std::int64_t>(parsed);q.limit=1;
+            q.kind=s.supports(TrackHistoryQuery)?native::TrackHistory:native::TrackSource;
+            native::Page page;
+            const auto reply=catalog(q,page);
+            if(!reply.transportSucceeded()||reply.replyCode!=900||page.status||page.kind!=q.kind||page.rows.size()>1)
+                return error(503,"music_history_catalog_unavailable");
+            if(page.rows.empty()) continue; // deleted native identity
+            const auto &row=page.rows[0];
+            if(row.id!=q.trackId) return error(503,"music_history_invalid");
+            std::string albumId;
+            if(q.kind==native::TrackHistory && s.supports(AlbumSourceAlias)) {
+                if(!native::validHistoryTrack(row))return error(503,"music_history_invalid");
+                auto album=row;album.title=row.album;albumId=albumIdentity(album);
+            }
+            if(!first)body+=',';first=false;
+            body+="{\"trackId\":"+quote(id)+",\"title\":"+display(row.title)+
+                ",\"artist\":"+display(row.artist)+",\"album\":"+display(row.album)+
+                ",\"albumArtist\":"+display(row.albumArtist)+",\"albumId\":"+
+                (albumId.empty()?"null":quote(albumId))+"}";
+        }
+        return json(200,body+"]}");
+    }
     if(request.endpoint==ReadEndpoint::Artwork) {
         if(!s.supports(LibraryEnabled|Artwork)||!artwork)
             return error(503,"music_artwork_unavailable");

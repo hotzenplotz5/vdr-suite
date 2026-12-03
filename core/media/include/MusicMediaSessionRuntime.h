@@ -66,6 +66,15 @@ public:
         return finish(id,"client_closed")?Stop::Stopped:Stop::Failed;
     }
 
+    MediaSessionRepository::MusicActivity recordHeard(const std::string& actor,
+            const std::string& backend,const std::string& id) {
+        return repository_.recordMusicActivity(actor,backend,id);
+    }
+    std::optional<std::vector<std::string>> recentTracks(const std::string& actor,
+            const std::string& backend,unsigned limit) const {
+        return repository_.recentMusicTracks(actor,backend,limit);
+    }
+
     void revokeBackend(const std::string& backend) {
         for(auto it=active_.begin();it!=active_.end();) {
             auto current=it++;

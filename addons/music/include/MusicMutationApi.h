@@ -4,7 +4,7 @@
 #include <set>
 
 namespace vdrsuite::musicaddon {
-enum class MutationEndpoint { Control,Play,Edit,Scan,SessionCreate,SessionStop };
+enum class MutationEndpoint { Control,Play,Edit,Scan,SessionCreate,SessionStop,SessionHeard };
 struct MutationRequest {
     MutationEndpoint endpoint=MutationEndpoint::Control;
     std::string backendId;
@@ -178,8 +178,8 @@ inline bool parseMutationRequest(const std::string &uri,const std::string &body,
         if(action=="create") {
             r.endpoint=MutationEndpoint::SessionCreate;
             if(!fields.id("trackId",r.sessionTrackId)) return false;
-        } else if(action=="stop") {
-            r.endpoint=MutationEndpoint::SessionStop;
+        } else if(action=="stop"||action=="heard") {
+            r.endpoint=action=="stop"?MutationEndpoint::SessionStop:MutationEndpoint::SessionHeard;
             if(!fields.string("sessionId",r.sessionId)||!validBackendId(r.sessionId)) return false;
         } else return false;
         if(!fields.empty()) return false;
@@ -199,7 +199,8 @@ inline ApiResponse mutateMusicApi(const MutationRequest &request,bool enabled,Mu
     using namespace mutation_detail;
     if(!enabled) return error(404,"music_disabled");
     if(!runtime) return error(503,"music_runtime_unavailable");
-    if(request.endpoint==MutationEndpoint::SessionCreate || request.endpoint==MutationEndpoint::SessionStop)
+    if(request.endpoint==MutationEndpoint::SessionCreate || request.endpoint==MutationEndpoint::SessionStop ||
+       request.endpoint==MutationEndpoint::SessionHeard)
         return error(503,"music_session_unavailable");
     if(request.endpoint==MutationEndpoint::Control) {
         native::ControlStatus status=native::ControlStatus::Invalid;

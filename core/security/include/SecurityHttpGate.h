@@ -167,7 +167,7 @@ public:
              path == "/api/v1/addons/music/albums" ||
              path == "/api/v1/addons/music/genres" ||
              path == "/api/v1/addons/music/playlists" ||
-              path == "/api/v1/addons/music/artwork" || path == "/api/v1/addons/music/queue" || path == "/api/v1/addons/music/lyrics");
+              path == "/api/v1/addons/music/artwork" || path == "/api/v1/addons/music/queue" || path == "/api/v1/addons/music/lyrics" || path == "/api/v1/addons/music/history");
         const bool isMusicMutation = isPost &&
             (path == "/api/v1/addons/music/control" || path == "/api/v1/addons/music/play" ||
              path == "/api/v1/addons/music/edit" || path == "/api/v1/addons/music/scan" ||

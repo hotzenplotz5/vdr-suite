@@ -6600,7 +6600,7 @@ bool DaemonRuntime::initialize()
             return std::nullopt;
         };
     browserHttpServer->setMusicReadApi(
-        [musicAdmission](const RequestSecurityContext&,const std::string& uri) -> ApiResponse {
+        [this,musicAdmission](const RequestSecurityContext& context,const std::string& uri) -> ApiResponse {
             using namespace vdrsuite::musicaddon;
             ReadRequest request;
             if (!parseReadRequest(uri,request)) return read_detail::error(400,"invalid_music_query");
@@ -6611,6 +6611,9 @@ bool DaemonRuntime::initialize()
                     return runtime->catalog(q,page);
                 },[runtime](std::int64_t id,native::ArtworkResult& image) {
                     return runtime->artwork(id,image);
+                },[this,&context,&request](unsigned limit) -> std::optional<std::vector<std::string>> {
+                    if(!musicMediaSessionRuntime_)return std::nullopt;
+                    return musicMediaSessionRuntime_->recentTracks(context.actor.actorId,request.backendId,limit);
                 });
         });
     browserHttpServer->setMusicMutationApi(
@@ -6638,6 +6641,16 @@ bool DaemonRuntime::initialize()
             }
             MusicRuntime *runtime=nullptr; bool enabled=false;
             if (auto failure=musicAdmission(request.backendId,runtime,enabled)) return *failure;
+            if(request.endpoint==Endpoint::SessionHeard) {
+                if(!enabled)return read_detail::error(404,"music_disabled");
+                if(!musicMediaSessionRuntime_)return read_detail::error(503,"music_history_unavailable");
+                using Activity=MediaSessionRepository::MusicActivity;
+                const auto outcome=musicMediaSessionRuntime_->recordHeard(
+                    context.actor.actorId,request.backendId,request.sessionId);
+                if(outcome==Activity::NotFound)return read_detail::error(404,"music_session_not_found");
+                if(outcome==Activity::Failed)return read_detail::error(503,"music_history_unavailable");
+                return read_detail::json(200,R"({"status":"recorded","playbackMode":"local"})");
+            }
             if(request.endpoint==Endpoint::SessionCreate) {
                 if(!enabled) return read_detail::error(404,"music_disabled");
                 if(!runtime || !musicMediaSessionRuntime_)

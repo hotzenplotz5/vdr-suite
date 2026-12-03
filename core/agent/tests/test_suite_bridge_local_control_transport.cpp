@@ -763,6 +763,34 @@ int main()
         waitForSocket(musicPath);
         assert(addon::readMusicApi(request,true,getDiscovery,catalog).statusCode==200);
         artistProvider.join();
+        assert(!addon::parseReadRequest(base+"history?backendId=backend-music&actorId=other",request));
+        assert(!addon::parseReadRequest(base+"history?backendId=backend-music&limit=13",request));
+        assert(addon::parseReadRequest(base+"history?backendId=backend-music&limit=1",request));
+        discoveryRead.snapshot->flags|=addon::ExactTrackQuery|addon::TrackHistoryQuery;
+        native::Query historyQuery;historyQuery.kind=native::TrackHistory;historyQuery.trackId=71;historyQuery.limit=1;
+        native::Page historyPage;historyPage.kind=historyQuery.kind;historyPage.status=0;
+        auto historyRow=first;historyRow.id=71;historyRow.album=first.title;historyRow.title="Heard title";
+        historyRow.flags=native::AlbumSourceAlias;historyPage.rows={historyRow};
+        assert(native::encodeQuery(historyQuery,wire)&&native::encodePage(historyPage,response));
+        std::thread historyProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        auto historyIds=[](unsigned limit)->std::optional<std::vector<std::string>> {
+            assert(limit==1);return std::vector<std::string>{"71"};
+        };
+        assert(addon::readMusicApi(request,false,getDiscovery,catalog,{},historyIds).statusCode==404);
+        const auto historyResponse=addon::readMusicApi(request,true,getDiscovery,catalog,{},historyIds);
+        assert(historyResponse.statusCode==200 && historyResponse.body.find(firstId)!=std::string::npos &&
+               historyResponse.body.find("Heard title")!=std::string::npos &&
+               historyResponse.body.find("\"playbackMode\":\"local\"")!=std::string::npos);
+        historyProvider.join();
+        addon::MutationRequest heard;
+        assert(addon::parseMutationRequest(base+"session?backendId=backend-music",
+               R"({"action":"heard","sessionId":"ms_0123456789abcdef0123456789abcdef"})",heard));
+        assert(heard.endpoint==addon::MutationEndpoint::SessionHeard);
+        assert(!addon::parseMutationRequest(base+"session?backendId=backend-music",
+               R"({"action":"heard","sessionId":"ms_0123456789abcdef0123456789abcdef","trackId":"71"})",heard));
         const auto albumUri=base+"tracks?backendId=backend-music&albumId=";
         assert(!addon::parseReadRequest(albumUri+"17",request));
         assert(!addon::parseReadRequest(albumUri+firstId+"&albumId="+secondId,request));
