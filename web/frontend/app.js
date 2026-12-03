@@ -1283,10 +1283,10 @@ function clearEpgTimerSuccessFeedback(container) {
 
 function setEpgTimerDetailState(detail, matchingTimer) {
   const button = detail.querySelector('[data-epg-create-timer-action="true"]');
-  if (!button || button.classList.contains('pending')) {
-    return;
-  }
+  if (!button) return;
 
+  // Authoritative native readback may arrive before the POST response.
+  // Never ignore an already created timer because its button is pending.
   if (matchingTimer) {
     const timerId = String(firstValue(matchingTimer, ['timerId', 'id', 'nativeId'], ''));
     if (timerId !== '') {
@@ -1296,11 +1296,18 @@ function setEpgTimerDetailState(detail, matchingTimer) {
     detail.dataset.epgTimerState = 'present';
     detail.dataset.epgTimerSubmissionPending = 'false';
     button.disabled = true;
+    button.classList.remove('pending');
     button.classList.add('timer-present');
-    button.textContent = timerRecording(matchingTimer) ? 'Nimmt auf' : 'Timer vorhanden';
+    const recording = firstValue(matchingTimer, ['recording'], null);
+    const isRecording = recording === null
+      ? (Number(firstValue(matchingTimer, ['flags'], 0)) & 8) !== 0
+      : recording === true || recording === 1 || recording === '1' || recording === 'true';
+    button.textContent = isRecording ? 'Nimmt auf' : 'Timer vorhanden';
     button.title = 'Für diese EPG-Sendung existiert bereits ein Timer.';
     return;
   }
+
+  if (button.classList.contains('pending')) return;
 
   if (detail.dataset.epgTimerState === 'present') {
     clearEpgTimerSuccessFeedback(detail);
@@ -1557,6 +1564,7 @@ function createEpgTimerFromDetail(container, event, channel, button) {
   container.dataset.epgTimerSubmissionPending = 'true';
   return api.fetchClientEpgTimerIntentCreate(payload)
     .then(result => {
+      if (container.dataset.epgTimerState === 'present') return result;
       const operation = result && (result.operation || result);
       if (!operation || !operation.operationId) {
         throw new Error('Auftragsergebnis unklar. Bitte den Backend-Zustand prüfen.');
@@ -1578,6 +1586,7 @@ function createEpgTimerFromDetail(container, event, channel, button) {
       return result;
     })
     .catch(error => {
+      if (container.dataset.epgTimerState === 'present') return null;
       showEpgTimerStatus(
         container, false, 'Timerauftrag nicht bestätigt',
         String((error && error.message) || 'Das Ergebnis ist unklar.') +
@@ -1587,6 +1596,7 @@ function createEpgTimerFromDetail(container, event, channel, button) {
         button.classList.remove('pending');
         button.textContent = 'Auftrag prüfen';
       }
+      syncEpgTimerDetailStatesSoon();
       return null;
     });
 }
