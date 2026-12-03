@@ -733,6 +733,36 @@ int main()
         assert(aliased.statusCode==200 && aliased.body.find(firstId)!=std::string::npos &&
                aliased.body.find(secondId)!=std::string::npos && aliased.body.find("/private")==std::string::npos);
         aliasProvider.join();
+        // New provider capabilities use the existing typed socket transport.
+        auto discoveryRead=aliasRead;
+        discoveryRead.snapshot->flags|=addon::GroupGenre|addon::RandomAlbumSample;
+        auto getDiscovery=[&] { return discoveryRead; };
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&sample=1",request));
+        assert(!addon::parseReadRequest(base+"albums?backendId=backend-music&sample=1&offset=1",request));
+        assert(addon::parseReadRequest(base+"albums?backendId=backend-music&sample=1&limit=2",request));
+        assert(addon::readMusicApi(request,true,getAlias,catalog).statusCode==409);
+        auto sampleQuery=request.query; sampleQuery.flags|=native::ArtworkId|native::AlbumSourceAlias;
+        auto samplePage=page; samplePage.flags&=~16U;
+        assert(native::encodeQuery(sampleQuery,wire)&&native::encodePage(samplePage,response));
+        std::thread sampleProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        const auto sample=addon::readMusicApi(request,true,getDiscovery,catalog);
+        assert(sample.statusCode==200 && sample.body.find(firstId)!=std::string::npos &&
+               sample.body.find(secondId)!=std::string::npos && sample.body.find("\"more\":false")!=std::string::npos);
+        sampleProvider.join();
+        assert(addon::parseReadRequest(base+"artists?backendId=backend-music&genre=Jazz",request));
+        assert(addon::readMusicApi(request,true,getAlias,catalog).statusCode==409);
+        native::Page artistPage;artistPage.kind=native::Artists;artistPage.status=0;
+        native::Row artistRow;artistRow.title="Artist";artistRow.count=2;artistPage.rows={artistRow};
+        assert(native::encodeQuery(request.query,wire)&&native::encodePage(artistPage,response));
+        std::thread artistProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        assert(addon::readMusicApi(request,true,getDiscovery,catalog).statusCode==200);
+        artistProvider.join();
         const auto albumUri=base+"tracks?backendId=backend-music&albumId=";
         assert(!addon::parseReadRequest(albumUri+"17",request));
         assert(!addon::parseReadRequest(albumUri+firstId+"&albumId="+secondId,request));

@@ -572,7 +572,7 @@ int main()
   {
     using namespace vdrsuite::agent::music;
     Query query; query.kind=Albums; query.flags=ArtworkId|AlbumSourceAlias;
-    query.artist="Künstler\nName"; query.limit=2;
+    query.artist="Künstler\nName"; query.genre="Jazz"; query.limit=2;
     std::string payload;
     assert(encodeQuery(query,payload));
     Query decoded;
@@ -591,7 +591,7 @@ int main()
         assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
         auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
         assert(q.kind==Albums && q.flags==(ArtworkId|AlbumSourceAlias) && q.limit==2);
-        assert(std::string(q.artist)==query.artist);
+        assert(std::string(q.artist)==query.artist && std::string(q.genre)==query.genre);
         q.status=0; q.requestId=91; submitted=true; return true;
       });
     assert(submitted);

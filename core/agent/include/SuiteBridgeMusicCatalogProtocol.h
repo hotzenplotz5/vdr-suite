@@ -11,6 +11,7 @@ constexpr std::uint32_t MaxRows = 12;
 constexpr std::uint32_t ArtworkId = 64, AlbumSourceAlias = 128, LocalSource = 256;
 constexpr std::uint32_t TrackGain=512, TrackPeak=1024, AlbumGain=2048, AlbumPeak=4096;
 constexpr std::uint32_t GainMask=TrackGain|TrackPeak|AlbumGain|AlbumPeak;
+constexpr std::uint32_t RandomAlbums=8192; // Albums request flag only
 constexpr std::size_t SourceMax = 4095, TextMax = 1023, LyricsLineMax = 8192;
 static_assert(48 + MaxRows * (8 + LyricsLineMax) < control::MaximumResponsePayloadBytes);
 static_assert(20 + MaxRows * (68 + SourceMax + 5 * TextMax) <
@@ -66,12 +67,14 @@ inline bool validQuery(const Query &q)
         !q.flags && !q.playlistId && !q.lyricsTrackId && q.source.empty() && q.artist.empty() &&
         q.album.empty() && q.albumArtist.empty() && q.genre.empty() && q.search.empty();
     if(q.trackId) return false;
-    const auto allowed=q.kind==Tracks?(3U|AlbumSourceAlias):q.kind==Albums?(ArtworkId|AlbumSourceAlias):0U;
+    const auto allowed=q.kind==Tracks?(3U|AlbumSourceAlias):q.kind==Albums?(ArtworkId|AlbumSourceAlias|RandomAlbums):0U;
     if(q.flags & ~allowed) return false;
+    if((q.flags&RandomAlbums) && q.offset) return false;
     if(q.kind==Tracks && (q.flags&AlbumSourceAlias) &&
        (!(q.flags&1U)||q.album.empty()||!validAlbumSourceAlias(q.source))) return false;
     if(q.kind!=Tracks && ((!q.artist.empty() && q.kind!=Albums) ||
-       !q.album.empty() || !q.albumArtist.empty() || !q.genre.empty() ||
+       !q.album.empty() || !q.albumArtist.empty() ||
+       (!q.genre.empty() && q.kind!=Albums && q.kind!=Artists) ||
        !q.search.empty() || q.playlistId)) return false;
     if((q.kind==Playlists||q.kind==Queue||q.kind==Lyrics) && !q.source.empty()) return false;
     if(q.kind==Lyrics?q.lyricsTrackId<=0:q.lyricsTrackId!=0) return false;
@@ -251,6 +254,7 @@ inline bool decodePage(const std::string &in,const Query &q,Page &out)
         if(p.kind==TrackAudio?!validAudioGain(row):bool(row.flags&GainMask)) return false;
     }
     if(isExactTrack(p.kind) && (count>1 || (p.flags&16U))) return false;
+    if((q.flags&RandomAlbums) && (p.flags&16U)) return false;
     if(p.kind==Queue) {
         for(std::size_t i=0;i<p.rows.size();++i) {
             const auto &row=p.rows[i];

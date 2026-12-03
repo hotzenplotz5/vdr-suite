@@ -177,3 +177,8 @@ pagination; no paths or online credentials leave the provider.
 The shared JS client exposes `createMusicSession(options,trackId)`, `stopMusicSession(options,sessionId)` and `musicAudioUrl(mediaSession)`. The Music browser owns a separate HTMLAudioElement and local queue. No filesystem path, provider URL or credentials are passed in JavaScript. Independent audio does not alter native play/control calls.
 
 Music session creation also returns `byteLength` as a decimal string and `replayGain` with nullable integer `trackGainMilliDb`, `trackPeakMillionths`, `albumGainMilliDb`, `albumPeakMillionths`. `providerFeatures.replayGain` indicates the opt-in native audio query. Older native providers still resolve and stream exact sources with null gains. No extra scan or public path.
+
+
+## MUSIC.H catalog discovery (development)
+
+When `providerFeatures.groupGenre` is true, `artists` and `albums` accept the existing exact `genre` filter. Album grouping preserves complete release counts and exact album identity, including compilation and source distinctions; optional `artist` selects matching tracks within the requested genre. Exact album expansion remains a full release. When `providerFeatures.randomAlbums` is true, `albums?backendId=ID&sample=1&limit=9` returns one random sample of distinct native album groups, offset zero only, `more=false`. The existing catalog limit and authorization are unchanged. Older providers report the unsupported optional query as 409 without disabling ordinary browsing. No source path or new public identifier is exposed. Native sample selection runs on the existing cancellable MP3 catalog worker; no full-library transfer.

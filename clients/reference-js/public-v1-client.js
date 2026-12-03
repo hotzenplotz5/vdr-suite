@@ -646,7 +646,7 @@
     const fields = {
       capabilities: [], playback: [], artwork: ['trackId'],
       artists: ['limit', 'offset', 'search', 'genre'],
-      albums: ['limit', 'offset', 'search', 'artist', 'genre'],
+      albums: ['limit', 'offset', 'search', 'artist', 'genre', 'sample'],
       tracks: ['limit', 'offset', 'search', 'artist', 'genre', 'albumId', 'playlistId', 'favorites'],
       genres: ['limit', 'offset', 'search'],
       playlists: ['limit', 'offset', 'search'],
@@ -669,13 +669,14 @@
       } else if (key === 'trackId' || key === 'playlistId') {
         if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value))
           throw new Error('Music ID must be an opaque decimal string');
-      } else if (key === 'favorites') {
-        if (value !== true) throw new Error('Music favorites filter must be true');
+      } else if (key === 'favorites' || key === 'sample') {
+        if (value !== true) throw new Error('Music boolean filter must be true');
       } else if (typeof value !== 'string' || !value) {
         throw new Error('Music filter must be a non-empty string');
       }
-      pairs.push(encodeURIComponent(key) + '=' + encodeURIComponent(key === 'favorites' ? '1' : value));
+      pairs.push(encodeURIComponent(key) + '=' + encodeURIComponent(key === 'favorites' || key === 'sample' ? '1' : value));
     });
+    if (query.sample === true && query.offset) throw new Error('Music album samples are not paginated');
     if (['artwork','lyrics'].includes(resource) && !Object.prototype.hasOwnProperty.call(query,'trackId'))
       throw new Error('Music requires current trackId');
     return '/api/v1/addons/music/' + resource + '?' + pairs.join('&');

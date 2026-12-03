@@ -204,3 +204,6 @@ full bounded lines, current track ID, worker revision/state and lyric kind.
 Native event kind 7 is accepted by the existing Music hint path.
 
 MusicCatalogQuery private kind 8 maps to native TRACK_BY_ID kind 6 (MP3 a410618). It returns only exact configured-source evidence for the requested ID; ordinary catalog responses retain their previous layout and omit native paths. The local socket tests cover native dispatch, reply identity and malformed paths. No public media capability is activated.
+
+
+Development MUSIC.H: the existing MP3 catalog ABI and SuiteBridge transport pass optional genre filters for grouped artist/album queries and the request-only random album sample flag without changing struct or wire layout. Capability bits originate from the native provider; the control-plane and Core socket regressions cover the additive query path.

@@ -22,6 +22,10 @@ async function run() {
     assert.equal(calls.at(-1).url,'https://suite.invalid/api/v1/addons/music/'+resource+'?backendId=local&offset=12&limit=12');
   }
   const trackId = '9223372036854775807';
+  await api.getMusicCatalog('albums',{...options,query:{sample:true,limit:9}});
+  assert.equal(calls.at(-1).url,'https://suite.invalid/api/v1/addons/music/albums?backendId=local&sample=1&limit=9');
+  assert.throws(()=>api.getMusicCatalog('albums',{...options,query:{sample:true,offset:1}}));
+  assert.throws(()=>api.getMusicCatalog('tracks',{...options,query:{sample:true}}));
   await api.getMusicCatalog('lyrics',{...options,query:{trackId,limit:12}});
   assert.equal(new URL(calls.at(-1).url).searchParams.get('trackId'),trackId);
   await api.getMusicCatalog('tracks',{...options,query:{search:'A&B + ä',favorites:true}});

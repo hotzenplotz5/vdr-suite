@@ -186,6 +186,10 @@ inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
         if(!decimal(v,std::numeric_limits<std::int64_t>::max(),n)||!n) return false;
         r.query.playlistId=static_cast<std::int64_t>(n);
     }
+    if(take("sample",v)) {
+        if(r.query.kind!=native::Albums||v!="1") return false;
+        r.query.flags|=native::RandomAlbums;
+    }
     if(take("favorites",v)) {
         if(r.query.kind!=native::Tracks||v!="1") return false;
         r.query.flags|=2U;
@@ -234,6 +238,8 @@ inline std::string capabilities(const Snapshot &s)
     add("scan",s.supports(LibraryEnabled|ScanControl));
     add("filteredAlbums",s.supports(LibraryEnabled|CatalogQuery|FilteredAlbums));
     add("albumArtworkId",s.supports(LibraryEnabled|CatalogQuery|AlbumArtworkId));
+    add("groupGenre",s.supports(LibraryEnabled|CatalogQuery|GroupGenre));
+    add("randomAlbums",s.supports(LibraryEnabled|CatalogQuery|RandomAlbumSample));
     add("albumIdentity",s.supports(LibraryEnabled|CatalogQuery|AlbumSourceAlias));
     add("albumPlay",s.supports(LibraryEnabled|CatalogPlay|AlbumSourceAlias|AlbumAliasPlay));
     add("queue",s.supports(LibraryEnabled|QueuePage));
@@ -397,6 +403,10 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
         auto q=request.query;
         if((q.flags&native::AlbumSourceAlias)&&!s.supports(AlbumSourceAlias))
             return error(409,"music_album_identity_unavailable");
+        if((q.kind==native::Artists||q.kind==native::Albums)&&!q.genre.empty()&&!s.supports(GroupGenre))
+            return error(409,"music_group_genre_unavailable");
+        if((q.flags&native::RandomAlbums)&&!s.supports(RandomAlbumSample))
+            return error(409,"music_album_sample_unavailable");
         if(q.kind==native::Albums) {
             if(!q.artist.empty()&&!s.supports(FilteredAlbums))
                 return error(409,"music_filtered_albums_unavailable");
