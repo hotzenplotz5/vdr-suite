@@ -5146,12 +5146,13 @@
       if (cache) cache.cancel();
       if (!current(generation, backendId)) return false;
       if (retainVisible) return false;
-      return renderState(
+      renderState(
         'newly-recorded',
         'Neu aufgenommen',
         'Neu aufgenommene Inhalte sind vorübergehend nicht verfügbar.',
         true
       );
+      return false;
     });
   }
 
@@ -5393,7 +5394,8 @@
         state.seriesSeasonNumber = null;
         refreshFolderSeries(backendId, true);
         clearRail('series');
-        return false;
+        // A successful empty collection is settled, not a failed load.
+        return true;
       }
 
       // Domain-only invalidations carry no IDs. Compare canonical Series
@@ -5519,12 +5521,13 @@
       state.seriesSeasonNumber = null;
       refreshFolderSeries(backendId, true);
 
-      return renderState(
+      renderState(
         'series',
         'Serien',
         'Serien sind vorübergehend nicht verfügbar.',
         true
       );
+      return false;
     });
   }
 
@@ -5575,12 +5578,13 @@
       state.randomGenreGeneration = generation;
       state.randomGenreId = '';
       clearRail('random-genre');
-      return renderState(
+      renderState(
         'genres',
         'Genres',
         'Genres sind vorübergehend nicht verfügbar.',
         true
       );
+      return false;
     });
   }
 
@@ -5677,12 +5681,13 @@
       state.folderBackendId = '';
       state.randomFolderGeneration = generation;
       state.randomFolderPath = '';
-      return renderState(
+      renderState(
         'folders',
         'Aufnahmeordner',
         'Aufnahmeordner sind vorübergehend nicht verfügbar.',
         true
       );
+      return false;
     });
   }
 
@@ -5738,8 +5743,14 @@
         retainVisible: config.retainVisible === true
       })
     ];
-    const loadPromise = Promise.allSettled(loads).then(function () {
-      if (generation === state.generation &&
+    const loadPromise = Promise.allSettled(loads).then(function (results) {
+      // Rendering an error notice is not a successful data load. Preserve
+      // the public refresh completion contract, but do not certify a failed
+      // generation as warm on the next existing Home activation.
+      const complete = results.every(function (result) {
+        return result.status === 'fulfilled' && result.value === true;
+      });
+      if (complete && generation === state.generation &&
           backendId === selectedBackendId() &&
           homeIsActive()) {
         state.homeReadyBackendId = backendId;

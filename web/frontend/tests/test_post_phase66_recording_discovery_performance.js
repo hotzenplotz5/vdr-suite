@@ -477,6 +477,25 @@ async function proveRevalidationRetainsSelectionAndHandlesFailure() {
   );
 }
 
+async function proveFailedInitialLoadIsNotWarm() {
+  const harness = createHarness('available-false');
+  await harness.api.refreshForHome();
+  harness.setSeriesMode('reject');
+  assert.strictEqual(await harness.publicApi.refresh(), true);
+  const failedCalls = harness.seriesCalls('default').length;
+  harness.setSeriesMode('normal');
+  assert.strictEqual(await harness.api.refreshForHome(), true);
+  assert.strictEqual(harness.seriesCalls('default').length, failedCalls + 1,
+    'an incomplete Home generation must be eligible for recovery');
+  assert.strictEqual(harness.api.seriesWarm('default'), true);
+  harness.setSeriesMode('empty');
+  await harness.publicApi.refresh();
+  const emptyCalls = harness.seriesCalls('default').length;
+  await harness.api.refreshForHome();
+  assert.strictEqual(harness.seriesCalls('default').length, emptyCalls,
+    'authoritative empty series is a completed Home generation');
+}
+
 async function proveWarmProductionReturnAndForcedRefresh() {
   const harness = createHarness('available-false');
 
@@ -602,6 +621,7 @@ async function proveHomeExitDoesNotNeedMetadataFence() {
   await proveInFlightCoalescing();
   await proveExplicitRefreshStartsFreshGeneration();
   await proveRevalidationRetainsSelectionAndHandlesFailure();
+  await proveFailedInitialLoadIsNotWarm();
   await proveWarmProductionReturnAndForcedRefresh();
   await proveHomeExitDoesNotNeedMetadataFence();
 
