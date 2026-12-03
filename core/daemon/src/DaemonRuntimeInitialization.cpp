@@ -6633,7 +6633,7 @@ bool DaemonRuntime::initialize()
                     return read_detail::error(503,"music_session_stop_failed");
                 auto response=read_detail::json(200,"{\"mediaSession\":{\"id\":"+
                     read_detail::quote(request.sessionId)+",\"state\":\"ended\"}}");
-                response.headers["Set-Cookie"]=MediaAccessCredentialHttp::expiredSessionCookie(request.sessionId);
+                response.headers["Set-Cookie"]=MediaAccessCredentialHttp::expiredPublicV1SessionCookie(request.sessionId,"");
                 return response;
             }
             MusicRuntime *runtime=nullptr; bool enabled=false;
@@ -6655,8 +6655,8 @@ bool DaemonRuntime::initialize()
                     request.sessionTrackId,row.source,row.relativePath);
                 if(created.status!=201) return read_detail::error(created.status,created.reason.c_str());
                 auto& issued=created.issuance.session;
-                const auto cookie=MediaAccessCredentialHttp::sessionCookie(issued.sessionId,
-                    issued.accessCredential,MusicMediaSessionRuntime::LifetimeSeconds);
+                const auto cookie=MediaAccessCredentialHttp::publicV1SessionCookie(issued.sessionId,
+                    issued.accessCredential,MusicMediaSessionRuntime::LifetimeSeconds,"");
                 issued.clearSecret();
                 if(cookie.empty()) {
                     musicMediaSessionRuntime_->stop(context.actor.actorId,request.backendId,issued.sessionId);
@@ -6666,7 +6666,7 @@ bool DaemonRuntime::initialize()
                     ",\"backendId\":"+read_detail::quote(request.backendId)+
                     ",\"trackId\":"+read_detail::quote(std::to_string(request.sessionTrackId))+
                     ",\"state\":\"ready\",\"presentationProfileId\":\"music-audio-direct\",\"streamUrl\":"+
-                    read_detail::quote("/api/media/sessions/"+issued.sessionId+"/music/audio")+
+                    read_detail::quote("/api/v1/media/sessions/"+issued.sessionId+"/music/audio")+
                     ",\"contentType\":"+read_detail::quote(created.contentType)+
                     ",\"expiresAt\":"+read_detail::quote(issued.expiresAt)+"}}");
                 response.headers["Set-Cookie"]=cookie;

@@ -76,7 +76,7 @@ MediaPath parseMediaPath(const std::string& path)
         path.compare(path.size()-musicSuffix.size(),musicSuffix.size(),musicSuffix)==0) {
         result.sessionId=path.substr(prefix.size(),path.size()-prefix.size()-musicSuffix.size());
         result.musicAudio=true;
-        result.valid=safeIdentifier(result.sessionId);
+        result.valid=result.publicV1 && safeIdentifier(result.sessionId);
         return result;
     }
     const std::string directSuffix(RecordingDirectSuffix);

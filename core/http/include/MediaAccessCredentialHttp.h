@@ -44,8 +44,9 @@ public:
         return makeExpiredCookie(cookiePath(sessionId));
     }
 
-    // Explicitly opt in when a versioned Device MediaSession issuer is
-    // available. The legacy browser issuer must retain its old cookie path.
+    // Use for versioned MediaSession issuers. The legacy browser issuer
+    // retains its old cookie path. Browser proxy deployments rewrite the
+    // canonical cookie path through the existing Nginx public-origin setup.
     static std::string publicV1SessionCookie(
         const std::string& sessionId,
         const std::string& credential,
@@ -68,8 +69,8 @@ public:
 
     // The Browser MediaSession issuer is intentionally Secure by default.
     // Only the server's already-verified direct-HTTP LAN request may drop
-    // Secure for that single legacy Browser cookie. Device/Public-v1 cookies
-    // never use this transport exception.
+    // Secure for that single Browser-issued cookie. Device issuers never
+    // use this transport exception; the caller checks the exact Browser route.
     static std::string browserCookieForDirectHttpLan(
         const std::string& issuedCookie,
         bool allowDirectHttpLan)

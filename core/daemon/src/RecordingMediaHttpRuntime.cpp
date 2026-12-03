@@ -876,9 +876,16 @@ int runRecordingMediaHttpRuntime(
         mediaHlsArtifactReader,
         MediaSessionWorkspaceRoot,
         &recordingDirectSourceRegistry,
-        [&deviceSessions](const std::string& sessionId,
+        [&deviceSessions,&musicFileSources,&mediaSessionRepository](const std::string& sessionId,
             const std::string& actorId,
             const std::string& backendId, bool publicV1Path) {
+            // Music is a Browser-issued Public-v1 session, not a Device
+            // session. Only its registered source and exact owner qualify.
+            if(musicFileSources.lookup(sessionId)) {
+                const auto stored=mediaSessionRepository.findSession(sessionId);
+                return publicV1Path && stored && stored->resourceKind=="music-track" &&
+                    stored->actorId==actorId && stored->backendId==backendId;
+            }
             return deviceSessions.authorized(
                 sessionId, actorId, backendId, publicV1Path);
         }, &musicFileSources);

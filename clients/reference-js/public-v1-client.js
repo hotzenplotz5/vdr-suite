@@ -2212,7 +2212,7 @@
       },
       musicAudioUrl(session) {
         if(!session || typeof session.id!=='string' || !/^ms_[0-9a-f]{32}$/.test(session.id) ||
-            session.streamUrl!=='/api/media/sessions/'+session.id+'/music/audio')
+            session.streamUrl!=='/api/v1/media/sessions/'+session.id+'/music/audio')
           throw new Error('Invalid Music media-session URL');
         return buildUrl(baseUrl,session.streamUrl);
       },

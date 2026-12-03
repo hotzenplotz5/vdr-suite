@@ -162,8 +162,14 @@ int main()
             const std::string& actor,
             const std::string& backend,
             bool publicV1Path) {
-            // Fixture binds only the HLS issuance to Public-v1. The
-            // direct-progression and live legacy sessions are unchanged.
+            // Music Browser sessions have a registered source and exact owner.
+            if(fileSources.lookup(session)) {
+                const auto stored=sessionRepository.findSession(session);
+                return publicAuthorized && publicV1Path && stored &&
+                    stored->resourceKind=="music-track" && stored->actorId==actor &&
+                    stored->backendId==backend;
+            }
+            // The direct-progression and live legacy sessions are unchanged.
             if (session != issued.session.sessionId)
                 return !publicV1Path;
             return publicAuthorized && actor == "actor-1" &&
@@ -429,7 +435,7 @@ int main()
     assert(sessionRepository.activateBundle(music.session.sessionId));
     HttpServerRequest musicHttp;
     musicHttp.method="GET";
-    musicHttp.path="/api/media/sessions/"+music.session.sessionId+"/music/audio";
+    musicHttp.path="/api/v1/media/sessions/"+music.session.sessionId+"/music/audio";
     assert(gateway.handleRequest(musicHttp).statusCode==401);
     musicHttp.headers["Cookie"]="vdr_suite_media="+directIssued.session.accessCredential;
     assert(gateway.handleRequest(musicHttp).statusCode==401);
@@ -481,8 +487,11 @@ int main()
     assert(stored && stored->resourceKind=="music-track" && stored->resourceId=="17");
     assert(musicRuntime.stop("other","default",sessionId)==MusicMediaSessionRuntime::Stop::NotFound);
     assert(musicRuntime.stop("actor-1","other",sessionId)==MusicMediaSessionRuntime::Stop::NotFound);
-    musicHttp.path="/api/media/sessions/"+sessionId+"/music/audio";
+    musicHttp.path="/api/v1/media/sessions/"+sessionId+"/music/audio";
     musicHttp.headers["Cookie"]="vdr_suite_media="+owner.issuance.session.accessCredential;
+    publicAuthorized=false;
+    assert(gateway.handleRequest(musicHttp).statusCode==403);
+    publicAuthorized=true;
     auto ownedResponse=gateway.handleRequest(musicHttp);
     assert(ownedResponse.statusCode==200 && ownedResponse.streamBodyRead);
     assert(ownedResponse.streamBodyRead().size()==MediaFileSource::ChunkBytes);

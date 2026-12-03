@@ -52,7 +52,7 @@ async function run() {
   await api.editMusic(mutation,{action:'setFavorite',trackId,favorite:true});
   await api.scanMusic(mutation,{action:'incremental'});
   const sessionId='ms_'+'a'.repeat(32);
-  const session={id:sessionId,streamUrl:'/api/media/sessions/'+sessionId+'/music/audio'};
+  const session={id:sessionId,streamUrl:'/api/v1/media/sessions/'+sessionId+'/music/audio'};
   status=201;payload={mediaSession:session};
   assert.deepEqual((await api.createMusicSession(mutation,trackId)).mediaSession,session);
   assert.equal(calls.at(-1).url,'https://suite.invalid/api/v1/addons/music/session?backendId=local');
