@@ -152,16 +152,20 @@
     return text(recording && recording.path);
   }
 
-  function isPublicHomeRecording(recording) {
+  function hasPublicRecordingIdentity(recording) {
     return /^rec_[0-9a-f]{32}$/.test(recordingId(recording)) &&
-      typeof recording.recordedAt === 'string' &&
       !recordingBackendNativeId(recording) && !recordingPath(recording);
+  }
+
+  function isPublicHomeRecording(recording) {
+    return hasPublicRecordingIdentity(recording) &&
+      typeof recording.recordedAt === 'string';
   }
 
   // Use the canonical public identity for on-demand Series detail reads.
   // Native IDs remain confined to the existing compatibility path.
   function seriesMetadataReadKey(recording) {
-    return isPublicHomeRecording(recording)
+    return hasPublicRecordingIdentity(recording)
       ? recordingId(recording) : recordingBackendNativeId(recording);
   }
 
@@ -188,7 +192,9 @@
   }
 
   function recordingPosterUrl(recording) {
-    if (isPublicHomeRecording(recording)) {
+    // A compact Series projection may omit recordedAt; timestamps are not
+    // part of the opaque recording/artwork identity.
+    if (hasPublicRecordingIdentity(recording)) {
       const artworkId = text(recording.preferredArtworkId);
       const backendId = recordingBackendId(recording);
       return /^[0-9a-f]{32}$/.test(artworkId) && backendId
@@ -3310,7 +3316,7 @@
     // out across the complete catalog or reload successful cards.
     const candidates = (canonical.episodes || []).filter(function (member) {
       if (!member || !member.recording) return false;
-      if (!isPublicHomeRecording(member.recording))
+      if (!hasPublicRecordingIdentity(member.recording))
         return Boolean(recordingBackendNativeId(member.recording));
       const incomplete = member.seriesHierarchyOverrideAvailable !== true &&
         (Number(member.seasonNumber) <= 0 || Number(member.episodeNumber) <= 0);
@@ -5860,7 +5866,7 @@
     // Reuse the canonical ID already projected by the Recording query/folder
     // owner. Never scan the inventory per metadata task or retry a denied
     // Public-v1 detail through the native compatibility transport.
-    const publicCard = isPublicHomeRecording(recording);
+    const publicCard = hasPublicRecordingIdentity(recording);
     if (publicCard && (recordingBackendId(recording) !== backendId ||
         recordingId(recording) !== nativeId))
       return Promise.reject(new Error('Ungültige öffentliche Aufnahme-Identität.'));
