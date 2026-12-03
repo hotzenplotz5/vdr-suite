@@ -635,14 +635,26 @@
       }
     }
 
+    function claimRecordingPlayback() {
+      const shell = global.VdrSuitePlaybackShell;
+      if (!live && shell && typeof shell.claimRecording === 'function') shell.claimRecording(destroy);
+    }
+
+    function releaseRecordingPlayback() {
+      const shell = global.VdrSuitePlaybackShell;
+      if (!live && shell && typeof shell.releaseRecording === 'function') shell.releaseRecording(destroy);
+    }
+
     function handlePageHide() {
       if (destroyed) return;
+      releaseRecordingPlayback();
       pageHidden = true;
       stopActiveSession(true);
     }
 
     function handleEnded() {
       if (destroyed) return;
+      releaseRecordingPlayback();
       stopActiveSession(false);
     }
 
@@ -819,6 +831,7 @@
 
     function handlePlaying() {
       if (destroyed) return;
+      claimRecordingPlayback();
       playbackStarted = true;
       rebuffering = false;
       if (activeSourceBuffer) {
@@ -855,6 +868,7 @@
         return Promise.resolve('');
       }
 
+      if (shouldAutoPlay) claimRecordingPlayback();
       abortController = new global.AbortController();
       mediaSource = new global.MediaSource();
       objectUrl = global.URL.createObjectURL(mediaSource);
@@ -909,6 +923,7 @@
     function play() {
       if (destroyed || playbackFailed) return Promise.resolve(false);
       if (!started) return Promise.resolve(start()).then(function () { return true; });
+      claimRecordingPlayback();
       const request = video.play();
       return request && typeof request.then === 'function'
         ? request.then(function () { return true; })
@@ -917,6 +932,7 @@
 
     function destroy() {
       if (destroyed) return;
+      releaseRecordingPlayback();
       destroyed = true;
       if (typeof global.removeEventListener === 'function') {
         global.removeEventListener('pagehide', handlePageHide);

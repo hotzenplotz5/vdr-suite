@@ -172,3 +172,4 @@ Documentation changes:
 - [Post-Phase-61 Platform Closeout](docs/development/post-phase-61-platform-runtime-closeout.md)
 
 Future tagged releases can be summarized above this history without reintroducing branch-specific current-state claims.
+- Music: coordinate explicit local music/video playback through the existing browser playback shell; preserve music during navigation and automatic Live preview.

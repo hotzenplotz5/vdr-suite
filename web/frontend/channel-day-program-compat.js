@@ -220,6 +220,8 @@
   const doc = global.document || (typeof document !== 'undefined' ? document : null);
   const state = {
     owner: null,
+    musicOwner: null,
+    recordingOwners: new Set(),
     lastStopReason: '',
     deactivationDepth: 0,
     mini: null,
@@ -471,6 +473,41 @@
     if (current.actual && typeof current.actual.destroy === 'function') current.actual.destroy();
     return true;
   }
+  // Cross-resource exclusion lives in the existing browser playback shell.
+  // Never claim a transport on navigation or on paused recording prewarm.
+  // Live-to-live replacement remains governed by its existing handoff.
+  function releaseMusic(owner) {
+    if (state.musicOwner !== owner) return false;
+    state.musicOwner = null;
+    return true;
+  }
+  function stopMusic() {
+    const owner = state.musicOwner;
+    if (!owner) return false;
+    state.musicOwner = null;
+    owner();
+    return true;
+  }
+  function releaseRecording(owner) { return state.recordingOwners.delete(owner); }
+  function claimRecording(owner) {
+    if (typeof owner !== 'function') return;
+    stopMusic();
+    state.recordingOwners.add(owner);
+  }
+  function claimMusic(owner) {
+    if (typeof owner !== 'function' || state.musicOwner === owner) return;
+    stopMusic();
+    state.musicOwner = owner;
+    const recordings = Array.from(state.recordingOwners);
+    state.recordingOwners.clear();
+    recordings.forEach(function(releaseOwner) { releaseOwner(); });
+    const preview = global.VdrSuiteHomeLivePreview;
+    if (preview && typeof preview.cancel === 'function') preview.cancel('Lokale Musikwiedergabe');
+    // Also invalidates an in-flight Live-TV switch and releases HbbTV.
+    const live = global.VdrSuiteLiveTvView;
+    if (state.owner && live && typeof live.stop === 'function') live.stop();
+    if (state.owner) stop('local_music_started');
+  }
   function checkBackendBoundary() {
     if (!state.owner) return false;
     const selected = selectedBackend();
@@ -588,6 +625,9 @@
     const backend = text(backendId || 'default');
     const replacement = text(settings.replacesSessionId);
     checkBackendBoundary();
+    if (settings.ownerIntent === 'preview') {
+      if (state.musicOwner) throw new Error('Lokale Musikwiedergabe ist aktiv.');
+    } else stopMusic();
     if (sameOwner(channel, backend) && !replacement) return state.owner.proxy;
     if (state.owner) {
       if (!state.owner.yielded || !replacement || replacement !== state.owner.yieldedSessionId) {
@@ -686,6 +726,12 @@
     detach,
     attach,
     release,
+    claimMusic,
+    releaseMusic,
+    stopMusic,
+    hasMusic: function() { return Boolean(state.musicOwner); },
+    claimRecording,
+    releaseRecording,
     stop: function() { return stop('explicit_shell_stop'); },
     snapshot,
     __test: Object.freeze({pipSupported, checkBackendBoundary, bindBrowserSession, bindBackendBoundary, restoreIntoChannels, scheduleRestoreIntoChannels: scheduleRestore, wireLiveBrandEntry})

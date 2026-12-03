@@ -399,8 +399,17 @@
         throw error;
       }
     }
+    function claimLocalPlayback(){
+      const shell=global.VdrSuitePlaybackShell;
+      if(shell&&typeof shell.claimMusic==='function')shell.claimMusic(abandonBrowser);
+    }
+    function releaseLocalPlayback(){
+      const shell=global.VdrSuitePlaybackShell;
+      if(shell&&typeof shell.releaseMusic==='function')shell.releaseMusic(abandonBrowser);
+    }
     function browserPlayIndex(index,forceDirect=false){
-      const item=browserQueue[index];if(!item)return;
+      const item=browserQueue[index];if(!item||disposed)return;
+      claimLocalPlayback();
       browserIndex=index;renderBrowserQueue();
       browserAction(epoch=>loadBrowserTrack(item,epoch,forceDirect));
     }
@@ -421,6 +430,7 @@
       browserPlayIndex(next,forceDirect);
     }
     function stopBrowser(){
+      releaseLocalPlayback();
       browserAction(async()=>{
         browserIndex=-1;paintBrowserTrack(null);reorderUpcoming();
         browserStatus.textContent='';gaplessStatus.textContent=gaplessRequested?word('Gapless ab dem nächsten Titel','Gapless from next track'):'';renderBrowserQueue();
@@ -449,16 +459,18 @@
         }).catch(error=>{if(!disposed&&epoch===browserEpoch)browserStatus.textContent=errorText(error);});
         return;
       }
+      claimLocalPlayback();
       browserAction(async epoch=>{
         const items=await browserItems(kind,item,epoch);
         if(!items||disposed||epoch!==browserEpoch)return;
         browserQueue=[];browserIndex=-1;browserSequence=0;appendBrowserItems(items);
         browserIndex=browserQueue.length?0:-1;renderBrowserQueue();
         if(browserQueue.length)await loadBrowserTrack(browserQueue[0],epoch);
-        else browserStatus.textContent=word('Keine Titel','No tracks');
+        else {releaseLocalPlayback();browserStatus.textContent=word('Keine Titel','No tracks');}
       });
     }
     function abandonBrowser(){
+      releaseLocalPlayback();
       ++browserEpoch;stopBuffered();detachAudio();
       const session=browserSession;browserSession=null;applyReplayGain();
       void retireBrowser(session,browserEpoch,true);

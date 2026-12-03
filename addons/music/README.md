@@ -61,3 +61,5 @@ Development MUSIC.H5: local listening activity persistence uses the existing Cor
 
 
 Development H5: Media Home shows confirmed local listening history as track and album cards, using existing native identities and artwork. Direct playback reports only actual media playing; Gapless reports the current audible clock interval or its natural end, not prefetch. User/backend-scoped server persistence is refreshed on local owner observations and Home entry. Shared native VDR state is not falsely assigned to a user. Real browser and CI acceptance pending.
+
+Local music survives navigation. Explicit local Live-TV or recording playback replaces it; background Live preview does not. Starting local music releases the existing video owner. Native VDR playback is independent of this browser-local arbitration.

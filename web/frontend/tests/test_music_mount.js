@@ -226,14 +226,23 @@ async function run(){
   byText('Open music').emit('click');await flush();assert.equal(ctx.selectedModule,'music');
   assert.equal(persistentHost.find(e=>e.tagName==='audio'),audio);assert.equal(created.length,3);
   assert.equal(persistentHost.dataset.musicExpanded,'true');
+  // The actual owner registers the cancellation callback with the shared shell.
+  // Claiming another playback must stop immediately, not just hide the UI.
   ctx.resetMusicVisibility();await flush();
   assert(localCalls.some(c=>c[0]==='stop'&&c[1]===created[2].id&&c[2]===true));
   assert(persistentHost.hidden);assert.equal(persistentHost.children.length,0);extraHost=null;
   // Late create after disposal must also be retired without starting audio.
+  let localOwner;
+  window.VdrSuitePlaybackShell={
+    claimMusic(owner){localOwner=owner;},
+    releaseMusic(owner){if(localOwner===owner)localOwner=null;}
+  };
   let releaseCreate;delayedCreate=new Promise(resolve=>{releaseCreate=resolve;});
   const late=window.VdrSuiteMusic.mount(host,{api:shellApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,independentAudio:true}});
   await flush();byText('Tracks').emit('click');await flush();byText('Play here').emit('click');await flush();
-  late.dispose();releaseCreate();await flush();await flush();
+  assert.equal(typeof localOwner,'function');localOwner();
+  assert.equal(localOwner,null);late.dispose();releaseCreate();await flush();await flush();
+  delete window.VdrSuitePlaybackShell;
   assert(localCalls.some(c=>c[0]==='stop'&&c[1]===created[3].id&&c[2]===true));
   // A separate real mount with Web Audio verifies output gain, including
   // album fallback, missing peaks and independent native playback.
