@@ -412,7 +412,7 @@ const item = {
     const modules = [];
     Object.assign(ctx, {
       document:{querySelectorAll(){return [];}, querySelector(){return null;}},
-      placeMediaImportTab(){}, placeImageGalleryTab(){}, clearImageGalleryHome(){}, closeHomeHevcStream(){},
+      placeMediaImportTab(){}, placeImageGalleryTab(){}, clearMusicHome(){}, clearImageGalleryHome(){}, closeHomeHevcStream(){},
       renderSelectedModule(data){modules.push([ctx.selectedModule, data]);},
       shouldPublishHomeResume(){return false;}
     });
