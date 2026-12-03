@@ -34,13 +34,16 @@ browses native library pages and controls the native player, queue, favorites
 and current-track lyrics. Stage metadata and the UI together in an isolated
 root with `make stage-music-runtime DESTDIR=/isolated/root PREFIX=/usr`.
 The normal base install remains independent. The admin settings card changes
-existing desired intent; no automatic activation or browser audio. The complete
-Debian package and real-VDR/remote Agent acceptance remain open.
+existing desired intent; no automatic activation. Browser audio uses existing
+MediaSessions and the common Gateway, without native playback mutation. The
+complete Debian package and real-VDR/remote Agent acceptance remain open.
 
-The independent Browser player has its own cover, track metadata, shuffle and repeat controls. Native VDR state and artwork remain independent. Actual browser decode/gapless acceptance remains pending.
+The independent Browser player has its own cover, track metadata, shuffle and repeat controls. Native VDR state and artwork remain independent.
 
 ReplayGain (Off/Track/Album) uses the native library's exact gain and peak values and Web Audio on compatible browsers. Without metadata or Web Audio, direct playback is retained. Browser and native volume/normalization settings are independent.
 
-Optional Gapless mode uses Web Audio to decode current/next tracks and schedule adjacent PCM intervals without crossfade. It is off by default, applies from the next title, and requires compatible browser decoding and bounded local files. Direct streaming remains available for unsupported or oversized tracks. Actual audio-device continuity and codec-specific padding/priming are not yet runtime-accepted.
+Optional Gapless mode uses Web Audio to decode current/next tracks and schedule adjacent PCM intervals without crossfade. It is off by default, applies from the next title, and requires compatible browser decoding and bounded local files. Direct streaming remains available for unsupported or oversized tracks. Local Chromium offline PCM tests decoded and joined generated WAV, FLAC, MP3, Opus and AAC/M4A fixtures with exact frame placement. Actual real-VDR/network, physical audio-device continuity and general codec-specific padding/priming acceptance remain open.
 
 A late or unavailable buffered successor uses the ordinary direct player for the next track. The application does not report that transition as gapless. Browser-local Pause, Seek and volume remain available while buffered playback is active.
+
+Optional offline PCM regression (not a mandatory CI gate): from the repository root, `python3 web/frontend/tests/test_music_gapless_pcm.py --chromium /usr/bin/chromium`. Requires locally available Playwright and ffmpeg; generates disposable fixtures, no VDR or server required. Run with `--no-sandbox` only in an isolated disposable environment when necessary.
