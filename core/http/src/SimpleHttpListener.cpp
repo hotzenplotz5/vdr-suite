@@ -691,11 +691,12 @@ public:
     StreamResponseWriterPool(const StreamResponseWriterPool&) = delete;
     StreamResponseWriterPool& operator=(const StreamResponseWriterPool&) = delete;
 
-    bool enqueue(int socketFd, std::string headers, std::string streamPath)
+    bool enqueue(int socketFd, std::string headers, std::string streamPath,
+                 std::function<std::string()> streamRead = {})
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopping_ || jobs_.size() >= maximumPending_) return false;
-        jobs_.push_back(Job{socketFd, std::move(headers), std::move(streamPath)});
+        jobs_.push_back(Job{socketFd, std::move(headers), std::move(streamPath), std::move(streamRead)});
         condition_.notify_one();
         return true;
     }
@@ -725,6 +726,7 @@ private:
         int socketFd = -1;
         std::string headers;
         std::string streamPath;
+        std::function<std::string()> streamRead;
     };
 
     bool stopping() const
@@ -778,6 +780,15 @@ private:
     void stream(Job& job)
     {
         if (!writeAll(job.socketFd, job.headers)) return;
+        if (job.streamRead) {
+            try {
+                while (!stopping()) {
+                    const auto bytes = job.streamRead();
+                    if (bytes.empty() || !writeStreamAll(job.socketFd,bytes.data(),bytes.size(),"file")) break;
+                }
+            } catch (...) { /* Source loss terminates the current response. */ }
+            return;
+        }
 
         struct stat status {};
         if (::lstat(job.streamPath.c_str(), &status) != 0 || !S_ISFIFO(status.st_mode))
@@ -1399,6 +1410,7 @@ int SimpleHttpListener::runUntilStopped()
         std::function<std::string()> deferredMediaShrinkReview;
         HttpServerResponse deferredProviderResponse;
         std::string streamBodyPath;
+        std::function<std::string()> streamBodyRead;
         std::shared_ptr<DeviceLiveEventSubscription> deviceEvents;
         std::shared_ptr<BrowserLiveEventSubscription> browserEvents;
         std::shared_ptr<BrowserLiveEventSubscription> agentCommandEvents;
@@ -1413,6 +1425,7 @@ int SimpleHttpListener::runUntilStopped()
                 deferredMediaShrinkReview,
                 deferredProviderResponse,
                 streamBodyPath,
+                streamBodyRead,
                 deviceEvents,
                 browserEvents,
                 agentCommandEvents)) {
@@ -1474,11 +1487,11 @@ int SimpleHttpListener::runUntilStopped()
             continue;
         }
 
-        if (!streamBodyPath.empty()) {
+        if (!streamBodyPath.empty() || streamBodyRead) {
             if (streamWriters.enqueue(
                     clientSocket,
                     std::move(rawResponse),
-                    std::move(streamBodyPath))) {
+                    std::move(streamBodyPath), std::move(streamBodyRead))) {
                 continue;
             }
             writeClientResponse(streamQueueBusyResponse());
@@ -1609,6 +1622,7 @@ bool SimpleHttpListener::prepareClientResponse(
     std::function<std::string()>& deferredMediaShrinkReview,
     HttpServerResponse& deferredProviderResponse,
     std::string& streamBodyPath,
+    std::function<std::string()>& streamBodyRead,
     std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
     std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
     std::shared_ptr<BrowserLiveEventSubscription>& agentCommandEvents) const
@@ -1690,12 +1704,13 @@ bool SimpleHttpListener::prepareClientResponse(
     }
     imageResponse = isImageResponse(response);
     streamBodyPath = response.streamBodyPath;
+    streamBodyRead = std::move(response.streamBodyRead);
     deviceEvents = response.deviceEventSubscription;
     browserEvents = response.browserEventSubscription;
     agentCommandEvents = response.agentCommandEventSubscription;
     const auto serializationStarted = std::chrono::steady_clock::now();
     rawResponse = serializeResponse(
-        response, !streamBodyPath.empty() || static_cast<bool>(deviceEvents) ||
+        response, !streamBodyPath.empty() || static_cast<bool>(streamBodyRead) || static_cast<bool>(deviceEvents) ||
                   static_cast<bool>(browserEvents) || static_cast<bool>(agentCommandEvents));
     reportCorePerf("http.serialization", serializationStarted);
     return true;

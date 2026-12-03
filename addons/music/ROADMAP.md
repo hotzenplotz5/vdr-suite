@@ -403,3 +403,7 @@ Native capability evidence now selects available catalog, queue, lyrics, artwork
 - Native MP3 `eba6a684ccc6` and `a410618af561` implement opt-in exact indexed track lookup and configured local source evidence without starting native playback.
 - SuiteBridge reuses private MusicCatalogQuery operation 28, kind 8, maps to native kind 6 and returns the bounded source/root-relative path only to the internal media owner. Old catalog, queue and lyrics layouts remain unchanged. Internal transport regressions added; CI pending.
 - Next: existing MediaSession ownership and file-open/Range delivery, followed by browser playback and independent-session lifecycle tests. No browser audio readiness claim, no new public permission or service.
+
+### MUSIC.4 B — fixed-length audio gateway (in progress)
+
+The existing Media Gateway can deliver an internally registered `music-audio-direct` session with a single HTTP Range or a full GET. Reuse existing grant/route authorization and existing bounded stream writer. The pinned source is opened relative to the configured native root with no symlink traversal, read in bounded chunks and revoked by the owning runtime. The gateway and listener tests cover exact bytes, lengths, ranges, and revocation. No production session creation or UI capability is wired by this slice; next integrate creation, stop/reaping and browser admission with the existing Core owner. CI pending.

@@ -5,6 +5,7 @@
 #include "MediaHlsArtifactReader.h"
 #include "MediaRouteLeaseRepository.h"
 #include "RecordingDirectSourceRegistry.h"
+#include "MediaFileSourceRegistry.h"
 #include "SegmentedRecordingByteSource.h"
 
 #include <algorithm>
@@ -25,6 +26,7 @@ constexpr const char* HlsMarker = "/hls/";
 constexpr const char* LiveSuffix = "/live/stream.mp4";
 constexpr const char* RecordingDirectSuffix = "/recording/stream.ts";
 constexpr const char* RecordingStreamSuffix = "/recording/stream.mp4";
+constexpr const char* MusicAudioSuffix = "/music/audio";
 
 bool safeIdentifier(const std::string& value)
 {
@@ -44,6 +46,7 @@ struct MediaPath
     bool live = false;
     bool recordingDirect = false;
     bool recordingStream = false;
+    bool musicAudio = false;
     std::string sessionId;
     std::string artifactName;
 };
@@ -68,6 +71,14 @@ MediaPath parseMediaPath(const std::string& path)
         return result;
     }
 
+    const std::string musicSuffix(MusicAudioSuffix);
+    if (path.size() > prefix.size() + musicSuffix.size() &&
+        path.compare(path.size()-musicSuffix.size(),musicSuffix.size(),musicSuffix)==0) {
+        result.sessionId=path.substr(prefix.size(),path.size()-prefix.size()-musicSuffix.size());
+        result.musicAudio=true;
+        result.valid=safeIdentifier(result.sessionId);
+        return result;
+    }
     const std::string directSuffix(RecordingDirectSuffix);
     if (path.size() > prefix.size() + directSuffix.size() &&
         path.compare(
@@ -298,14 +309,16 @@ MediaGatewayHttpServer::MediaGatewayHttpServer(
     const MediaHlsArtifactReader& artifactReader,
     std::string workspaceRoot,
     const RecordingDirectSourceRegistry* directSourceRegistry,
-    PublicSessionAuthorizer publicSessionAuthorizer)
+    PublicSessionAuthorizer publicSessionAuthorizer,
+    const MediaFileSourceRegistry* fileSources)
     : inner_(std::move(inner)),
       authenticator_(authenticator),
       routeLeaseRepository_(routeLeaseRepository),
       artifactReader_(artifactReader),
       workspaceRoot_(std::move(workspaceRoot)),
       directSourceRegistry_(directSourceRegistry),
-      publicSessionAuthorizer_(std::move(publicSessionAuthorizer))
+      publicSessionAuthorizer_(std::move(publicSessionAuthorizer)),
+      fileSources_(fileSources)
 {
 }
 
@@ -359,6 +372,38 @@ HttpServerResponse MediaGatewayHttpServer::handleRequest(
             mediaPath.sessionId, authentication.actorId,
             lease->backendId, mediaPath.publicV1))) {
         return jsonError(403, "device_media_permission_denied");
+    }
+
+    if (mediaPath.musicAudio) {
+        if (lease->presentationProfileId!="music-audio-direct")
+            return jsonError(409,"media_presentation_not_music_audio");
+        const auto source=fileSources_?fileSources_->lookup(mediaPath.sessionId):nullptr;
+        if(!source || !source->available()) return jsonError(409,"music_source_unavailable");
+        const auto length=source->size();
+        const auto header=headerValue(request,"Range");
+        const auto range=header.empty()?ByteRange{RangeState::Valid,0,length-1}:
+            parseSingleByteRange(header,length);
+        if(range.state==RangeState::Malformed)
+            return rangeError(400,"media_byte_range_invalid",length);
+        if(range.state==RangeState::Unsatisfiable)
+            return rangeError(416,"media_byte_range_not_satisfiable",length);
+        const auto count=range.last-range.first+1;
+        HttpServerResponse response;
+        response.statusCode=header.empty()?200:206;
+        response.headers["Content-Type"]=source->contentType();
+        response.headers["Content-Length"]=std::to_string(count);
+        response.headers["Cache-Control"]="no-store";
+        response.headers["X-Content-Type-Options"]="nosniff";
+        response.headers["Cross-Origin-Resource-Policy"]="same-origin";
+        response.headers["Accept-Ranges"]="bytes";
+        if(!header.empty()) response.headers["Content-Range"]=
+            "bytes "+std::to_string(range.first)+"-"+std::to_string(range.last)+"/"+std::to_string(length);
+        response.streamBodyRead=[source,offset=range.first,remaining=count]() mutable {
+            auto bytes=source->read(offset,remaining);
+            offset+=bytes.size(); remaining-=bytes.size();
+            return bytes;
+        };
+        return response;
     }
 
     if (mediaPath.live) {
