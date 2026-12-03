@@ -85,6 +85,25 @@ async function run(){
   const unsupported=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:false,catalog:true}});await flush();
   assert.equal(byText('Update library'),null);byText('Tracks').emit('click');await flush();assert.equal(byText('Add to playlist'),null);assert.equal(byText('Queue'),null);assert.equal(byText('Lyrics'),null);unsupported.dispose();
   const noCatalog=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{nativeControl:true}});const noCatalogBefore=calls.length;await flush();assert.equal(byText('Albums'),null);assert.equal(byText('Tracks'),null);assert(calls.slice(noCatalogBefore).every(c=>c[0]==='state'));noCatalog.dispose();
+  // Grouped genre views route through the existing native catalog and
+  // preserve exact album identity when expanding an entire release.
+  const genreCalls=[];
+  const genreApi={...api,getMusicCatalog:async(kind,o)=>{
+    genreCalls.push([kind,{...o.query}]);
+    return {items:kind==='artists'?[{title:'Jazz Artist',trackCount:3}]:kind==='albums'?[{title:'Jazz Album',albumId:'opaque-jazz',albumArtist:'Jazz Artist',trackCount:4}]:[{title:'Jazz Song',trackId:'42'}]};
+  }};
+  const genreView=window.VdrSuiteMusic.mount(host,{api:genreApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,groupGenre:true,filteredAlbums:true,albumIdentity:true}});
+  await flush();genreView.openHome('genres',{title:'Jazz'},'browse');await flush();
+  assert.equal(genreCalls.at(-1)[0],'albums');assert.equal(genreCalls.at(-1)[1].genre,'Jazz');
+  const tabs=host.find(e=>e.className==='suite-music-controls suite-music-genre-tabs');
+  tabs.find(e=>e.textContent==='Artists').emit('click');await flush();
+  assert.equal(genreCalls.at(-1)[0],'artists');assert.equal(genreCalls.at(-1)[1].genre,'Jazz');
+  byText('Jazz Artist · 3 tracks').emit('click');await flush();
+  assert.equal(genreCalls.at(-1)[0],'albums');assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');assert.equal(genreCalls.at(-1)[1].genre,'Jazz');
+  byText('Jazz Album · Jazz Artist · 4 tracks').emit('click');await flush();
+  assert.equal(genreCalls.at(-1)[1].albumId,'opaque-jazz');assert.equal(genreCalls.at(-1)[1].genre,undefined);
+  tabs.find(e=>e.textContent==='Tracks').emit('click');await flush();
+  assert.equal(genreCalls.at(-1)[1].genre,'Jazz');genreView.dispose();
   // Bounded optional Home rails and exact navigation identity, with
   // library revision invalidation rather than replaying every catalog read.
   const home=doc.createElement('section'),homeCalls=[],homeOpens=[],homeEvents={};
@@ -92,7 +111,7 @@ async function run(){
   const homeSource={closed:false,addEventListener(k,f){homeEvents[k]=f;},close(){this.closed=true;}};
   const homeApi={...api,getMusicPlayback:async()=>({playback:{libraryRevision:homeRevision}}),
     getMusicCatalog:async(kind,o)=>{homeCalls.push([kind,o.backendId,{...o.query}]);if(homeOffline)throw Error('offline');
-      return {items:kind==='genres'?[{title:'Jazz',trackCount:4}]:kind==='playlists'?[{title:'Mix',playlistId:'12'}]:[{title:'Favorite',trackId:'42'}]};}};
+      return {items:kind==='albums'?[{title:'Discovery',albumId:'sample-id',albumArtist:'Artist',artworkTrackId:'99',trackCount:4}]:kind==='genres'?[{title:'Jazz',trackCount:4}]:kind==='playlists'?[{title:'Mix',playlistId:'12'}]:[{title:'Favorite',trackId:'42'}]};}};
   const homeView=window.VdrSuiteMusic.mountHome(home,{api:homeApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,catalogPlay:true,independentAudio:true,artwork:true},createSource:()=>homeSource,open:(...args)=>homeOpens.push(args)});
   await flush();assert.equal(home.hidden,false);assert.equal(homeCalls.length,3);
   assert(homeCalls.every(c=>c[1]==='local'&&c[2].limit===12));
@@ -104,6 +123,15 @@ async function run(){
   homeRevision='2';homeOffline=true;homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();
   assert(home.find(e=>e.textContent==='Jazz'),'retain previous rails on transient failure');
   homeView.dispose();assert(homeSource.closed);assert(home.hidden);assert.equal(home.children.length,0);
+  homeOffline=false;const sampleState={items:null,revision:null};
+  const sampleOptions={api:homeApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,randomAlbums:true,albumIdentity:true,artwork:true},sampleState,open:(...args)=>homeOpens.push(args)};
+  const sampleView=window.VdrSuiteMusic.mountHome(home,sampleOptions);await flush();
+  const sampleCalls=()=>homeCalls.filter(c=>c[0]==='albums'&&c[2].sample===true);
+  assert.equal(sampleCalls().length,1);assert.equal(sampleCalls()[0][2].limit,9);
+  home.find(e=>e.tagName==='span'&&e.textContent==='Discovery').parentNode.emit('click');
+  assert.equal(homeOpens.at(-1)[1].albumId,'sample-id');
+  sampleView.dispose();const remount=window.VdrSuiteMusic.mountHome(home,sampleOptions);await flush();
+  assert.equal(sampleCalls().length,1);assert(home.find(e=>e.textContent==='Discovery'));remount.dispose();
   // Exercise the real administrator card, including exact revision and CSRF.
   const settingsHost=doc.createElement('section'), requests=[],notifications=[];
   doc.documentElement={lang:'en'};

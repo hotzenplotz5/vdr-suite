@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-03 — Native Music discovery and genre navigation (development)
+
+- Native capability-aware random album discovery and grouped genre pages through existing SuiteBridge and API v1. Stable Home sample, album/artist/track genre navigation and direct exact release expansion; older providers retain ordinary browsing. CI pending.
+
 ## 2026-12-03 — Persistent local Music player (development)
 
 - Extract the existing independent browser playback owner from Music view mounting and retain it across internal navigation. Global bottom controls, queue access and full-view Gapless/ReplayGain controls; owner cleanup on backend/add-on/session reset. CI and real-browser acceptance pending.

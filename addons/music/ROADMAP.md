@@ -441,3 +441,5 @@ Gapless regression extends the real Music mount with a deterministic Web Audio c
 - H1 random discovery, H2 grouped artist/album queries, H4 persistent local player, H5 real history remain open. No new library or grants.
 
 - H4 implementation slice: extracted the existing local audio owner from the native Music view; app shell retains one owner and element across navigation, with a bottom player, full-view controls and queue toggle. Existing native view SSE closes on navigation; reset disposes local sessions. Production-composition regression extended; CI, cross-player arbitration and real-browser acceptance remain open.
+
+- H1/H2 integration slice: MP3 `da52013c9bb1b2ac6fe8d97f038ef09a53524556` adds native grouped genre and bounded random album samples. Suite uses the existing typed catalog transport/API, capability evidence, session-scoped sample retention, exact album navigation and dynamic genre tabs; existing track-only genre browsing remains available on older providers. Socket/JS regressions extended; CI pending. No duplicate library, transport, permission or scanner.

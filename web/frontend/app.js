@@ -14,7 +14,7 @@ let mediaToolsHomeAllowedBackendId = '';
 const mediaImportTab = document.querySelector('.module-tab[data-module="media-import"]');
 const imageGalleryTab = document.querySelector('.module-tab[data-module="image-gallery"]');
 const musicTab = document.querySelector('.module-tab[data-module="music"]');
-let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null,musicFeatures=null,musicHome=null,musicBrowserOwner=null;
+let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null,musicFeatures=null,musicHome=null,musicBrowserOwner=null,musicHomeSample={items:null,revision:null};
 function clearMusicHome(){
   if(musicHome)musicHome.dispose();
   musicHome=null;
@@ -30,7 +30,7 @@ function renderMusicHome(){
   if(!host)return;
   const backendId=selectedBackendId;
   musicHome=window.VdrSuiteMusic.mountHome(host,{
-    api:musicClient,backendId,locale:document.documentElement.lang,providerFeatures:musicFeatures,createSource:musicChangeSource,
+    api:musicClient,backendId,locale:document.documentElement.lang,providerFeatures:musicFeatures,createSource:musicChangeSource,sampleState:musicHomeSample,
     open(kind,item,action){
       if(selectedModule!=='overview'||selectedBackendId!==backendId||musicBackend!==backendId)return;
       selectModule('music');
@@ -45,7 +45,7 @@ function disposeMusic() {
   if(musicBrowserOwner)musicBrowserOwner.setExpanded(false);
 }
 function resetMusicVisibility() {
-  ++musicEpoch;musicBackend='';musicClient=null;musicFeatures=null;clearMusicHome();disposeMusic();
+  ++musicEpoch;musicBackend='';musicClient=null;musicFeatures=null;musicHomeSample={items:null,revision:null};clearMusicHome();disposeMusic();
   if(musicBrowserOwner){musicBrowserOwner.dispose();musicBrowserOwner=null;}
   if(musicTab) {musicTab.hidden=true;musicTab.disabled=true;}
 }
