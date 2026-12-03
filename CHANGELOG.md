@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-03 — Music history persistence foundation (development)
+
+- Extend existing media-session persistence with a bounded actor/backend-scoped confirmed local listening projection; idempotent observations and retention on existing session rows, no second music catalog. API and frontend integration pending.
+
 ## 2026-12-03 — Native Music discovery and genre navigation (development)
 
 - Native capability-aware random album discovery and grouped genre pages through existing SuiteBridge and API v1. Stable Home sample, album/artist/track genre navigation and direct exact release expansion; older providers retain ordinary browsing. CI pending.
