@@ -393,9 +393,12 @@ public:
             failed.instanceId = instanceId;
             failed.generation = generation;
             failed.capturedAt = now;
-            failed.handlerOrigin.clear();
-            failed.handlerVersion.clear();
-            failed.handlerSha256.clear();
+            // A missing/unreadable source does not revoke valid independent
+            // installation evidence (otherwise initial source setup can deadlock).
+            // Failed scans still cannot authorize a preview or a source ID.
+            failed.handlerOrigin = handlerOrigin;
+            failed.handlerVersion = handlerVersion;
+            failed.handlerSha256 = handlerSha256;
             failed.scanError = scanError;
             snapshots_[backendId] = std::move(failed);
             if (changed) changedSourceBackends_.insert(backendId);

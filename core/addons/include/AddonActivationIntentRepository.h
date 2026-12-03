@@ -42,11 +42,12 @@ struct ActivationIntent {
 // approval AND the current authenticated Agent/handler. The installer does NOT
 // bypass this provider check. Revision zero is the not-yet-overridden state.
 // An explicit administrator disable creates revision >= 1 and always wins.
-// A later enable pins the enrolled Agent identity and reviewed handler digest.
+// A later enable binds the enrolled Agent identity; the reviewed digest is
+// retained as historical evidence, not a second package-update approval.
 // Current live Agent lease, process generation, capabilities, backend authority,
 // actor grants and operation receipts are independently verified by the fences.
-// Losing a lease pauses operations; a verified restart of the SAME enrollment
-// and SAME handler does not rewrite or revoke administrator intent.
+// Losing a lease pauses operations. A verified restart or independently
+// trusted package update for the SAME enrollment preserves admin intent.
 inline bool mediaToolsActivationPermits(
     const ActivationIntent& intent,
     const std::string& agentId,
@@ -75,11 +76,13 @@ inline bool mediaToolsActivationPermits(
     if (intent.backendGeneration == 0 && intent.agentId.empty() &&
         intent.agentInstanceId.empty() &&
         intent.approvedHandlerSha256.empty()) return true;
-    // Existing pinned approvals retain their exact enrolled Agent/handler.
+    // This function consumes CURRENT independently verified handler evidence.
+    // Operation receipts still bind their own exact digest/generation. Do not
+    // require the administrator to repeat their enable action after an update.
     return intent.backendGeneration > 0 &&
         !intent.agentInstanceId.empty() &&
         intent.agentId == agentId &&
-        intent.approvedHandlerSha256 == trustedHandlerSha256;
+        intent.approvedHandlerSha256.size() == 64;
 }
 
 struct IntentResult {

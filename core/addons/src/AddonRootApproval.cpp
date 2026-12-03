@@ -121,7 +121,8 @@ bool parseApproval(const std::string& data, const std::string& backendId,
     if (schema == fields.end() || schema->second.kind != Field::Kind::number ||
         schema->second.text != "1" || !id || *id != "rectools" ||
         !package || *package != "vdr-suite-addon-media-tools" ||
-        !origin || (*origin != "manual" && *origin != "debian") ||
+        !origin || (*origin != "manual" && *origin != "debian" &&
+                    (*origin != "package" || backendId.empty())) ||
         !sha256 || !validDigest(*sha256) ||
         !version || !installed_manifest_detail::validVersion(*version) ||
         !state || (*state != "approved" && *state != "revoked"))
@@ -131,7 +132,8 @@ bool parseApproval(const std::string& data, const std::string& backendId,
         return true;
     }
     result.status = RootApprovalStatus::approved;
-    result.origin = *origin == "manual" ? InstallOrigin::manual : InstallOrigin::debian;
+    result.origin = *origin == "package" ? InstallOrigin::package :
+        *origin == "manual" ? InstallOrigin::manual : InstallOrigin::debian;
     result.version = *version;
     result.sha256 = *sha256;
     return true;
@@ -210,10 +212,11 @@ RootApprovalResult readRootMediaToolsApproval(
     // The distribution package supplies this checksum at build time, in
     // the existing protected manifest. Never compute an approval from the
     // live executable or an Agent observation.
-    if (installedMediaToolsManifestMatches(root, kMediaToolsHandlerVersion, &packageSha) &&
+    const std::string version(kMediaToolsHandlerVersion);
+    if (installedMediaToolsManifestMatches(root, version, &packageSha) &&
         !packageSha.empty())
         return {RootApprovalStatus::approved, InstallOrigin::package,
-                kMediaToolsHandlerVersion, packageSha};
+                version, packageSha};
     return legacy;
 }
 } // namespace vdrsuite::addons
