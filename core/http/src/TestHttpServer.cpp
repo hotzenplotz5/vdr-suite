@@ -2440,7 +2440,8 @@ HttpServerResponse TestHttpServer::handleRequest(
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/music/control" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/music/play" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/music/edit" ||
-                 pathWithoutQuery(request.path) == "/api/v1/addons/music/scan")
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/scan" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/session")
         {
             apiResponse = musicMutationLookup_
                 ? musicMutationLookup_(gate.context,request.path,request.body,gate.authorizationDecision.backendId)
@@ -2608,7 +2609,8 @@ HttpServerResponse TestHttpServer::handleRequest(
     // exception as Browser-session login. Never apply it to Public-v1 Device
     // playback, forwarded requests, errors or unrelated Set-Cookie headers.
     if (request.method == "POST" &&
-        request.path == "/api/media/sessions" &&
+        (request.path == "/api/media/sessions" ||
+         pathWithoutQuery(request.path) == "/api/v1/addons/music/session") &&
         response.statusCode == 201)
     {
         auto cookie = response.headers.find("Set-Cookie");

@@ -192,6 +192,7 @@
 #include <vector>
 
 class VdrRecordingArtworkService;
+class MusicMediaSessionRuntime;
 
 struct PublicMediaImportAdmissionRequest;
 struct PublicMediaImportAdmissionResult;
@@ -508,6 +509,7 @@ private:
 
     std::unique_ptr<ApiRouter> apiRouter_;
     std::unique_ptr<IHttpServer> httpServer_;
+    MusicMediaSessionRuntime* musicMediaSessionRuntime_ = nullptr;
     std::unique_ptr<SimpleHttpListener> httpListener_;
     std::unique_ptr<DaemonMediaCheckRuntime> mediaCheckRuntime_;
     std::unique_ptr<DaemonMediaShrinkPlanRuntime> mediaShrinkPlanRuntime_;

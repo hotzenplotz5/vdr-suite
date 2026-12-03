@@ -169,3 +169,7 @@ text and timeMs (null for plain). Complete lines up to 8192 UTF-8 bytes
 are carried, not truncated to catalog title size. Read again on the shared
 music SSE hint, not a periodic timer. On track or revision change restart
 pagination; no paths or online credentials leave the provider.
+
+## Independent local audio (MUSIC.4 B, development)
+
+`POST /api/v1/addons/music/session?backendId=ID` uses existing backend-scoped Music mutation authorization and CSRF. Create: `{"action":"create","trackId":"17"}`. Stop: `{"action":"stop","sessionId":"ms_…"}`. Creation returns 201 with `mediaSession.id`, `backendId`, `trackId`, `state`, `presentationProfileId`, `streamUrl`, `contentType`, `expiresAt`; credentials are issued only through the existing HttpOnly Browser MediaSession cookie. The returned browser media URL uses the existing `/api/media/sessions/ID/music/audio` namespace. GET without Range returns 200, valid single Range returns 206 and unsatisfiable range 416. Native root and path never enter public DTOs. Stop is actor/backend scoped and does not change the native queue. `providerFeatures.independentAudio` indicates exact native source lookup; individual files may be unavailable. Browser player integration, codec decode/transcoding and real runtime acceptance remain open. No remote Agent byte delivery is claimed.

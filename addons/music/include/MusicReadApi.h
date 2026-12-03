@@ -238,8 +238,9 @@ inline std::string capabilities(const Snapshot &s)
     add("albumPlay",s.supports(LibraryEnabled|CatalogPlay|AlbumSourceAlias|AlbumAliasPlay));
     add("queue",s.supports(LibraryEnabled|QueuePage));
     add("lyrics",s.supports(LibraryEnabled|LyricsPage));
-    // Provider features only; do not imply that public mutation routes,
-    // a public event stream or independent audio transport already exist.
+    add("independentAudio",s.supports(LibraryEnabled|CatalogQuery|ExactTrackQuery));
+    // Provider capabilities; the production Core owns session admission and
+    // byte delivery. Each source can still be unavailable or unsupported.
     return out+'}';
 }
 inline std::string playback(const Playback &p)

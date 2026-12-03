@@ -4,7 +4,7 @@
 #include <set>
 
 namespace vdrsuite::musicaddon {
-enum class MutationEndpoint { Control,Play,Edit,Scan };
+enum class MutationEndpoint { Control,Play,Edit,Scan,SessionCreate,SessionStop };
 struct MutationRequest {
     MutationEndpoint endpoint=MutationEndpoint::Control;
     std::string backendId;
@@ -12,6 +12,8 @@ struct MutationRequest {
     native::Play play;
     native::Edit edit;
     native::ScanAction scan=native::ScanAction::Incremental;
+    std::int64_t sessionTrackId=0;
+    std::string sessionId;
 };
 namespace mutation_detail {
 // Existing bounded JSON cursor, typed unordered unique public fields.
@@ -50,7 +52,7 @@ inline bool parseFields(const std::string &body,Fields &fields)
             std::int64_t value=0; if(!c.signedInteger(value)) return false;
             fields.integers.emplace(key,value);
         } else if(key=="action"||key=="kind"||key=="trackId"||key=="playlistId"||
-                  key=="albumId"||key=="name") {
+                  key=="albumId"||key=="name"||key=="sessionId") {
             std::string value; if(!c.string(value,key=="albumId"?8192:255)||
                 value.find('\0')!=std::string::npos) return false;
             fields.strings.emplace(key,std::move(value));
@@ -170,6 +172,17 @@ inline bool parseMutationRequest(const std::string &uri,const std::string &body,
     } else if(name=="edit") {
         r.endpoint=MutationEndpoint::Edit;
         if(!mutation_detail::edit(fields,r.edit)) return false;
+    } else if(name=="session") {
+        std::string action;
+        if(!fields.string("action",action)) return false;
+        if(action=="create") {
+            r.endpoint=MutationEndpoint::SessionCreate;
+            if(!fields.id("trackId",r.sessionTrackId)) return false;
+        } else if(action=="stop") {
+            r.endpoint=MutationEndpoint::SessionStop;
+            if(!fields.string("sessionId",r.sessionId)||!validBackendId(r.sessionId)) return false;
+        } else return false;
+        if(!fields.empty()) return false;
     } else if(name=="scan") {
         r.endpoint=MutationEndpoint::Scan;
         if(!mutation_detail::scan(fields,r.scan)) return false;
@@ -186,6 +199,8 @@ inline ApiResponse mutateMusicApi(const MutationRequest &request,bool enabled,Mu
     using namespace mutation_detail;
     if(!enabled) return error(404,"music_disabled");
     if(!runtime) return error(503,"music_runtime_unavailable");
+    if(request.endpoint==MutationEndpoint::SessionCreate || request.endpoint==MutationEndpoint::SessionStop)
+        return error(503,"music_session_unavailable");
     if(request.endpoint==MutationEndpoint::Control) {
         native::ControlStatus status=native::ControlStatus::Invalid;
         const auto reply=runtime->control(request.control,status);

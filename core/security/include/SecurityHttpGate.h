@@ -170,7 +170,8 @@ public:
               path == "/api/v1/addons/music/artwork" || path == "/api/v1/addons/music/queue" || path == "/api/v1/addons/music/lyrics");
         const bool isMusicMutation = isPost &&
             (path == "/api/v1/addons/music/control" || path == "/api/v1/addons/music/play" ||
-             path == "/api/v1/addons/music/edit" || path == "/api/v1/addons/music/scan");
+             path == "/api/v1/addons/music/edit" || path == "/api/v1/addons/music/scan" ||
+             path == "/api/v1/addons/music/session");
         const bool isAddonEncodingMutation =
             isPost && path == "/api/v1/addons/media-tools/encoding";
         const bool isAddonEncodingRead =

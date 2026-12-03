@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DaemonRuntime.h"
+#include "MusicMediaSessionRuntime.h"
 #include "VdrChangeEvent.h"
 
 #include <cstdlib>
@@ -38,6 +39,7 @@ void DaemonRuntime::publishPendingMusicChanges()
             intent.status == vdrsuite::addons::IntentStatus::ok &&
             intent.intent.desiredEnabled && musicPayloadAvailable();
         if (!enabled) {
+            if(musicMediaSessionRuntime_) musicMediaSessionRuntime_->revokeBackend(context->backendId);
             const bool wasStarted = context->musicEventsStarted;
             if (wasStarted) runtime.stopEvents();
             context->musicEventsStarted = false;

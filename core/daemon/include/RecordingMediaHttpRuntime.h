@@ -10,6 +10,7 @@ class IHttpServer;
 class SimpleHttpListener;
 class HttpListenerWakeup;
 class VdrRecordingQueryService;
+class MusicMediaSessionRuntime;
 
 int runRecordingMediaHttpRuntime(
     Database& database,
@@ -22,4 +23,5 @@ int runRecordingMediaHttpRuntime(
     std::function<bool()> shouldStop,
     std::function<void()> onTick,
     const HttpListenerWakeup& lifecycleWakeup,
-    std::function<void(const std::string&)> onIndexCompleted);
+    std::function<void(const std::string&)> onIndexCompleted,
+    MusicMediaSessionRuntime*& musicRuntime);

@@ -225,7 +225,7 @@ int DaemonRuntime::run()
                 backendId);
             liveTransportService_->publishChangeFeedEntry(
                 snapshotChangeFeed_->entries().back());
-        });
+        }, musicMediaSessionRuntime_);
     } catch (...) {
         stopProviderPolling();
         stopMediaShrinkRecovery();

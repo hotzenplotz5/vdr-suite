@@ -1548,6 +1548,14 @@ int main()
         addon::MutationRequest api;
         const std::string uri="/api/v1/addons/music/scan?backendId=default";
         assert(!addon::parseMutationRequest(uri,R"({"action":"full","path":"/private"})",api));
+        const std::string sessionUri="/api/v1/addons/music/session?backendId=default";
+        assert(addon::parseMutationRequest(sessionUri,R"({"action":"create","trackId":"9223372036854775807"})",api));
+        assert(api.endpoint==addon::MutationEndpoint::SessionCreate && api.sessionTrackId==INT64_MAX);
+        assert(addon::parseMutationRequest(sessionUri,R"({"action":"stop","sessionId":"ms_fixture"})",api));
+        assert(api.endpoint==addon::MutationEndpoint::SessionStop && api.sessionId=="ms_fixture");
+        assert(!addon::parseMutationRequest(sessionUri,R"({"action":"create","trackId":"17","path":"/private"})",api));
+        assert(!addon::parseMutationRequest(sessionUri,R"({"action":"create","trackId":"0"})",api));
+        assert(!addon::parseMutationRequest(sessionUri,R"({"action":"stop","sessionId":"../outside"})",api));
         assert(addon::parseMutationRequest(uri,R"({"action":"cancel"})",api));
         assert(addon::parseMutationRequest(uri,R"({"action":"incremental"})",api));
         assert(addon::parseMutationRequest(uri,R"({"action":"full"})",api));

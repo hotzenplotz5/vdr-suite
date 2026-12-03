@@ -27,6 +27,8 @@
 #include "LocalMediaImportSourceAdmin.h"
 #include "../../../addons/image-gallery/include/ImageGalleryApi.h"
 #include "../../../addons/music/include/MusicMutationApi.h"
+#include "MusicMediaSessionRuntime.h"
+#include "MediaAccessCredentialHttp.h"
 #include <fstream>
 #include <filesystem>
 
@@ -6612,14 +6614,64 @@ bool DaemonRuntime::initialize()
                 });
         });
     browserHttpServer->setMusicMutationApi(
-        [musicAdmission](const RequestSecurityContext&,const std::string& uri,
+        [this,musicAdmission](const RequestSecurityContext& context,const std::string& uri,
                          const std::string& body,const std::string& admittedBackend) -> ApiResponse {
             using namespace vdrsuite::musicaddon;
             MutationRequest request;
             if (!parseMutationRequest(uri,body,request)||request.backendId!=admittedBackend)
                 return read_detail::error(400,"invalid_music_mutation");
+            using Endpoint=MutationEndpoint;
+            // Stop stays available after disabling the add-on; exact actor,
+            // backend and music-session identity are checked by the owner.
+            if(request.endpoint==Endpoint::SessionStop) {
+                if(!musicMediaSessionRuntime_) return read_detail::error(503,"music_session_unavailable");
+                const auto stopped=musicMediaSessionRuntime_->stop(
+                    context.actor.actorId,request.backendId,request.sessionId);
+                if(stopped==MusicMediaSessionRuntime::Stop::NotFound)
+                    return read_detail::error(404,"music_session_not_found");
+                if(stopped==MusicMediaSessionRuntime::Stop::Failed)
+                    return read_detail::error(503,"music_session_stop_failed");
+                auto response=read_detail::json(200,"{\"mediaSession\":{\"id\":"+
+                    read_detail::quote(request.sessionId)+",\"state\":\"ended\"}}");
+                response.headers["Set-Cookie"]=MediaAccessCredentialHttp::expiredSessionCookie(request.sessionId);
+                return response;
+            }
             MusicRuntime *runtime=nullptr; bool enabled=false;
             if (auto failure=musicAdmission(request.backendId,runtime,enabled)) return *failure;
+            if(request.endpoint==Endpoint::SessionCreate) {
+                if(!enabled) return read_detail::error(404,"music_disabled");
+                if(!runtime || !musicMediaSessionRuntime_)
+                    return read_detail::error(503,"music_session_unavailable");
+                native::Page page;
+                const auto reply=runtime->resolveTrackSource(request.sessionTrackId,page);
+                if(!reply.transportSucceeded() || reply.replyCode!=900 || page.status)
+                    return read_detail::error(503,"music_source_lookup_failed");
+                if(page.rows.empty()) return read_detail::error(404,"music_track_not_found");
+                if(page.rows.size()!=1 || page.rows[0].id!=request.sessionTrackId ||
+                    !(page.rows[0].flags&native::LocalSource))
+                    return read_detail::error(409,"music_source_unavailable");
+                const auto& row=page.rows[0];
+                auto created=musicMediaSessionRuntime_->create(context.actor.actorId,request.backendId,
+                    request.sessionTrackId,row.source,row.relativePath);
+                if(created.status!=201) return read_detail::error(created.status,created.reason.c_str());
+                auto& issued=created.issuance.session;
+                const auto cookie=MediaAccessCredentialHttp::sessionCookie(issued.sessionId,
+                    issued.accessCredential,MusicMediaSessionRuntime::LifetimeSeconds);
+                issued.clearSecret();
+                if(cookie.empty()) {
+                    musicMediaSessionRuntime_->stop(context.actor.actorId,request.backendId,issued.sessionId);
+                    return read_detail::error(503,"music_session_cookie_failed");
+                }
+                auto response=read_detail::json(201,"{\"mediaSession\":{\"id\":"+read_detail::quote(issued.sessionId)+
+                    ",\"backendId\":"+read_detail::quote(request.backendId)+
+                    ",\"trackId\":"+read_detail::quote(std::to_string(request.sessionTrackId))+
+                    ",\"state\":\"ready\",\"presentationProfileId\":\"music-audio-direct\",\"streamUrl\":"+
+                    read_detail::quote("/api/media/sessions/"+issued.sessionId+"/music/audio")+
+                    ",\"contentType\":"+read_detail::quote(created.contentType)+
+                    ",\"expiresAt\":"+read_detail::quote(issued.expiresAt)+"}}");
+                response.headers["Set-Cookie"]=cookie;
+                return response;
+            }
             return mutateMusicApi(request,enabled,runtime);
         });
     auto clientHttpServer = std::make_unique<RecordingArtworkHttpServer>(
