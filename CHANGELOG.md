@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-03 — Direct Home music playback and catalog ordering (development)
+
+- Start local favorites, albums, playlists and recently listened tracks directly from Media Home on the persistent player. Serialize optional Music catalog/history reads across the local owner and views, skip obsolete queued requests and preserve backend scoping. Focused production composition regression extended; CI pending.
+
 ## 2026-12-03 — Recently listened (development)
 
 - Actor/backend-scoped local listening history through existing media-session persistence and exact native metadata. Media Home track and album cards; direct and Gapless playback evidence, not prefetched titles. No second catalog or new permission. CI pending.

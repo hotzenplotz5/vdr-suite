@@ -108,6 +108,19 @@
     };
     function clearNextIfNotStarted(){return !next||next.when>context.currentTime;}
   }
+  // The native provider admits one catalog request at a time. Home, Music
+  // views and the persistent browser queue share this client-side ordering;
+  // no cache, polling or transport is created here. Obsolete queued reads
+  // never reach the provider after a route change, logout or backend reset.
+  const catalogReads=new Map();
+  function readCatalog(backendId,current,read){
+    const previous=catalogReads.get(backendId)||Promise.resolve();
+    const result=previous.then(()=>current()?read():null);
+    const tail=result.then(()=>{},()=>{});
+    catalogReads.set(backendId,tail);
+    void tail.then(()=>{if(catalogReads.get(backendId)===tail)catalogReads.delete(backendId);});
+    return result;
+  }
   function createBrowserOwner(host,options) {
     const doc=host.ownerDocument,api=options.api,backendId=options.backendId;
     const en=String(options.locale||'').startsWith('en');
@@ -442,7 +455,9 @@
       const items=[];
       for(let offset=0;;offset+=12){
         if(disposed||epoch!==browserEpoch)return null;
-        const data=await api.getMusicCatalog('tracks',opts({...query,offset,limit:12}));
+        const data=await readCatalog(backendId,()=>!disposed&&epoch===browserEpoch,
+          ()=>api.getMusicCatalog('tracks',opts({...query,offset,limit:12})));
+        if(!data||disposed||epoch!==browserEpoch)return null;
         const page=Array.isArray(data.items)?data.items:[];
         items.push(...page.filter(track=>typeof track.trackId==='string'));
         if(!data.more)return items;
@@ -830,7 +845,8 @@
               q.trackId=playback.trackId;
             }
             try{
-              const data=await api.getMusicCatalog(request.kind,opts(q));if(disposed)return;if(version!==revision)continue;
+              const data=await readCatalog(backendId,()=>!disposed&&version===revision,
+                ()=>api.getMusicCatalog(request.kind,opts(q)));if(disposed)return;if(version!==revision||!data)continue;
               if(page&&request.offset&&((request.kind==='queue'&&page.queueRevision!==data.queueRevision)||(request.kind==='lyrics'&&page.revision!==data.revision))){route={...route,offset:0};++revision;pendingPage=true;continue;}
               page=data;pageStale=false;heading.textContent=route.label;paintPage(data);
             }catch(e){if(disposed)return;if(version!==revision)continue;if(revoked(e))return;pageStale=true;status.textContent=word('Abruf fehlgeschlagen – bisherige Daten bleiben erhalten: ','Read failed – previous data retained: ')+errorText(e);}
@@ -896,7 +912,7 @@
         if(!item||!item.title||(kind==='albums'&&!item.albumId)||(kind==='favorites'&&!item.trackId)||(kind==='playlists'&&!item.playlistId))continue;
         const itemKind=kind==='history'?(item.historyKind==='album'?'albums':'tracks'):kind;
         const card=node('div',undefined,'suite-music-home-card');
-        const b=button(card,undefined,()=>options.open(itemKind,item,kind==='history'&&itemKind==='tracks'?'local':'browse'));
+        const b=button(card,undefined,()=>options.open(itemKind,item,kind==='history'&&itemKind==='tracks'&&features.independentAudio===true?'local':'browse'));
         b.className='media-home-discovery-card';
         const id=itemKind==='favorites'||itemKind==='tracks'?item.trackId:item.artworkTrackId;
         if(kind==='genres'){
@@ -957,8 +973,9 @@
                     if(features.randomAlbums!==true||features.albumIdentity!==true)continue;
                     if(Array.isArray(sampleState.items)&&(revision===null||revision===sampleState.revision))continue;
                   }
-                  const data=await api.getMusicCatalog(collection,opts({...query,offset:0,limit:kind==='albums'?9:12}));
-                  if(disposed)return;
+                  const data=await readCatalog(options.backendId,()=>!disposed,
+                    ()=>api.getMusicCatalog(collection,opts({...query,offset:0,limit:kind==='albums'?9:12})));
+                  if(disposed||!data)return;
                   let items=Array.isArray(data.items)?data.items:[];
                   if(kind==='albums'){
                     const seen=new Set();items=items.filter(item=>item&&item.albumId&&!seen.has(item.albumId)&&seen.add(item.albumId)).slice(0,9);
@@ -973,7 +990,8 @@
             historyPending=false;if(!historyEnabled)continue;
             const title=definitions.find(d=>d[0]==='history')[3];
             try{
-              const data=await api.getMusicHistory(opts({limit:9}));if(disposed)return;
+              const data=await readCatalog(options.backendId,()=>!disposed,()=>api.getMusicHistory(opts({limit:9})));
+              if(disposed||!data)return;
               if(data.playbackMode!=='local'||!Array.isArray(data.items))throw Error('Invalid music history');
               const cards=[],seen=new Set();
               for(const item of data.items){

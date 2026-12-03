@@ -371,6 +371,42 @@ async function run(){
   ctx.refreshMusicVisibility('local');ctx.resetMusicVisibility();ctx.selectedBackendId='other';
   resolveOld({enabled:true,providerFeatures:{}});await flush();
   assert.equal(tab.hidden,true,'old backend response must not restore tab');
+  // Production Home action: start on the same persistent owner without
+  // mounting the full Music view. Hold an in-flight native Home read to
+  // verify that a local playlist queue does not overlap it.
+  ctx.selectedBackendId='local';ctx.selectedModule='overview';
+  const directHome=doc.createElement('section');
+  ctx.document.querySelector=s=>s.includes('data-home-zone')?directHome:s.includes('data-music-playback-host')?persistentHost:tab;
+  capability=async()=>({enabled:true,providerFeatures:{catalog:true,independentAudio:true,recentlyListened:true}});
+  let releaseCatalog,holdCatalog=false,activeReads=0,maxReads=0;
+  const originalCatalog=shellApi.getMusicCatalog;
+  shellApi.getMusicHistory=async()=>({playbackMode:'local',items:[{trackId:'42',title:'Previously heard'}]});
+  shellApi.getMusicCatalog=async(kind,o)=>{
+    ++activeReads;maxReads=Math.max(activeReads,maxReads);
+    try{
+      if(holdCatalog&&kind==='genres'){
+        holdCatalog=false;await new Promise(resolve=>{releaseCatalog=resolve;});
+      }
+      return await originalCatalog(kind,o);
+    }finally{--activeReads;}
+  };
+  ctx.refreshMusicVisibility('local');await flush();
+  const homeCount=created.length;
+  directHome.find(e=>e.tagName==='span'&&e.textContent==='Previously heard').parentNode.emit('click');
+  await flush();assert.equal(ctx.selectedModule,'overview');assert.equal(host.children.length,0);
+  assert.equal(created.length,homeCount+1);assert.equal(created.at(-1).trackId,'42');
+  const homeAudio=persistentHost.find(e=>e.tagName==='audio');
+  assert(homeAudio&&!homeAudio.paused);assert.equal(persistentHost.dataset.musicExpanded,'false');
+  assert(localCalls.some(c=>c[0]==='heard'&&c[1]===created.at(-1).id));
+  // Remount Home while music remains active, but hold a native read.
+  ctx.clearMusicHome();holdCatalog=true;ctx.renderMusicHome();await flush();
+  assert(releaseCatalog);ctx.ensureMusicBrowserOwner(ctx.musicViewOptions()).play('playlists',{playlistId:'opaque-list'},false);
+  await flush();assert.equal(activeReads,1);assert.equal(maxReads,1);
+  releaseCatalog();for(let i=0;i<5;i++)await flush();
+  assert.equal(maxReads,1);assert.equal(ctx.selectedModule,'overview');
+  assert.equal(persistentHost.find(e=>e.tagName==='audio'),homeAudio);
+  ctx.resetMusicVisibility();await flush();assert(persistentHost.hidden&&directHome.hidden);
+  shellApi.getMusicCatalog=originalCatalog;
   console.log('test_music_mount passed');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

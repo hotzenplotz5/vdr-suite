@@ -23,6 +23,27 @@ function musicChangeSource(){
   const client=window.VdrSuiteClientApi;
   return client&&typeof client.createClientLiveUpdateSource==='function'?client.createClientLiveUpdateSource():null;
 }
+function musicViewOptions(){
+  return {
+    api:musicClient,backendId:selectedBackendId,locale:document.documentElement.lang,providerFeatures:musicFeatures,
+    createSource:musicChangeSource,
+    mutationHeaders:()=>{
+      const session=window.VdrSuiteBrowserSession;
+      return session&&typeof session.csrfHeaders==='function'?session.csrfHeaders():{};
+    },
+    onRevoked:()=>{resetMusicVisibility();selectModule('overview');}
+  };
+}
+function ensureMusicBrowserOwner(options){
+  if(musicBrowserOwner)return musicBrowserOwner;
+  const playerHost=document.querySelector('[data-music-playback-host]');
+  if(playerHost&&musicFeatures&&musicFeatures.independentAudio===true)
+    musicBrowserOwner=window.VdrSuiteMusic.createBrowserOwner(playerHost,{
+      ...options,persistent:true,openMusic:()=>selectModule('music'),
+      onHistoryChanged:()=>{if(musicHome&&musicBackend===selectedBackendId)musicHome.refreshHistory();}
+    });
+  return musicBrowserOwner;
+}
 function renderMusicHome(){
   if(!browserSessionFrontendActive||selectedModule!=='overview'||musicBackend!==selectedBackendId||!musicClient||!musicFeatures||musicFeatures.catalog!==true){clearMusicHome();return;}
   if(musicHome)return;
@@ -33,6 +54,17 @@ function renderMusicHome(){
     api:musicClient,backendId,locale:document.documentElement.lang,providerFeatures:musicFeatures,createSource:musicChangeSource,sampleState:musicHomeSample,
     open(kind,item,action){
       if(selectedModule!=='overview'||selectedBackendId!==backendId||musicBackend!==backendId)return;
+      // Playback is a different action from navigation. The same persistent
+      // owner can start directly from Home, including the first local track
+      // of this browser session; the full view is not required.
+      if(action==='local'&&item&&['albums','playlists','favorites','tracks'].includes(kind)){
+        const owner=ensureMusicBrowserOwner(musicViewOptions());
+        if(owner&&owner.enabled){
+          owner.setExpanded(false);
+          owner.play(kind==='favorites'?'tracks':kind,item,false);
+          return;
+        }
+      }
       selectModule('music');
       if(selectedModule==='music'&&musicMount)musicMount.openHome(kind,item,action);
     },
@@ -4588,23 +4620,10 @@ document.addEventListener('vdr-suite:hevc-activity-changed', function () {
 function renderSelectedModule(data) {
   if(selectedModule==='music') {
     if(!musicMount&&musicBackend===selectedBackendId&&window.VdrSuiteMusic&&musicClient) {
-      const options={
-        api:musicClient,backendId:selectedBackendId,locale:document.documentElement.lang,providerFeatures:musicFeatures,
-        createSource:musicChangeSource,
-        mutationHeaders:()=>{
-          const session=window.VdrSuiteBrowserSession;
-          return session&&typeof session.csrfHeaders==='function'?session.csrfHeaders():{};
-        },
-        onRevoked:()=>{resetMusicVisibility();selectModule('overview');}
-      };
-      const playerHost=document.querySelector('[data-music-playback-host]');
-      if(!musicBrowserOwner&&playerHost&&musicFeatures&&musicFeatures.independentAudio===true)
-        musicBrowserOwner=window.VdrSuiteMusic.createBrowserOwner(playerHost,{
-          ...options,persistent:true,openMusic:()=>selectModule('music'),
-          onHistoryChanged:()=>{if(musicHome&&musicBackend===selectedBackendId)musicHome.refreshHistory();}
-        });
-      if(musicBrowserOwner)musicBrowserOwner.setExpanded(true);
-      musicMount=window.VdrSuiteMusic.mount(detailDataElement,{...options,browserOwner:musicBrowserOwner});
+      const options=musicViewOptions();
+      const owner=ensureMusicBrowserOwner(options);
+      if(owner)owner.setExpanded(true);
+      musicMount=window.VdrSuiteMusic.mount(detailDataElement,{...options,browserOwner:owner});
     }
     return;
   }

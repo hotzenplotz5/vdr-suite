@@ -57,9 +57,11 @@ Development MUSIC.H4: the existing local audio/Gapless/ReplayGain queue has one 
 Development MUSIC.H1/H2: Media Home shows the Music library shortcut and up to nine distinct randomly sampled albums when the native provider advertises sample/identity support. The sample is retained across navigation for the selected backend and refreshed on an observed library revision change. Genre tiles open native genre-filtered album, artist and track pages; exact album expansion remains a full release. Older providers retain their existing library and genre-track navigation. The required native MP3 extension is commit da52013c9bb1b2ac6fe8d97f038ef09a53524556; CI and runtime acceptance pending.
 
 
-Development MUSIC.H5: local listening activity persistence uses the existing Core MediaSession repository and retains at most 100 current track identities per actor/backend. No new catalog or client-supplied metadata is stored. Session issuance/prefetch alone is not listening evidence; API/owner observation wiring and native/album history projection remain pending.
+Development MUSIC.H5: local listening activity persistence uses the existing Core MediaSession repository and retains at most 100 current track identities per actor/backend. No new catalog or client-supplied metadata is stored. Session issuance/prefetch alone is not listening evidence. API/owner observation wiring and exact album projection are implemented.
 
 
 Development H5: Media Home shows confirmed local listening history as track and album cards, using existing native identities and artwork. Direct playback reports only actual media playing; Gapless reports the current audible clock interval or its natural end, not prefetch. User/backend-scoped server persistence is refreshed on local owner observations and Home entry. Shared native VDR state is not falsely assigned to a user. Real browser and CI acceptance pending.
 
 Local music survives navigation. Explicit local Live-TV or recording playback replaces it; background Live preview does not. Starting local music releases the existing video owner. Native VDR playback is independent of this browser-local arbitration.
+
+Local Home playback actions start the existing global player directly, without opening the full Music view. Album and playlist queue expansion, Home catalog/history reads and Music-view catalog reads share per-backend client-side serialization to respect the native single-request worker. Obsolete queued reads are skipped. Native VDR playback and local listening history remain distinct; physical acceptance remains open.
