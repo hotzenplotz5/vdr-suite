@@ -37,6 +37,7 @@
     randomFolderPath: '',
     homeReadyBackendId: '',
     homeReadyGeneration: -1,
+    homeReadyFence: null,
     seriesMetadataCache: null,
 
     seriesCoverBackendId: '',
@@ -5722,6 +5723,17 @@
     state.loadedBackendId = backendId;
     state.homeReadyBackendId = '';
     state.homeReadyGeneration = -1;
+    state.homeReadyFence = null;
+    // The existing shared SSE/cache owner tracks recording-domain changes
+    // even while another module is visible. All four rails share that domain.
+    const cache = global.VdrSuiteHomeCache;
+    const captureFence = function () {
+      return cache && typeof cache.captureRailFence === 'function'
+        ? cache.captureRailFence('series', backendId) : null;
+    };
+    const initialFence = captureFence();
+    const recordingRevision = recordingRefreshRevision;
+    const seriesRevision = seriesRefreshRevision;
     const entry = {
       backendId: backendId,
       generation: generation,
@@ -5755,6 +5767,11 @@
           homeIsActive()) {
         state.homeReadyBackendId = backendId;
         state.homeReadyGeneration = generation;
+        if (recordingRevision === recordingRefreshRevision &&
+            seriesRevision === seriesRefreshRevision &&
+            (!initialFence || initialFence())) {
+          state.homeReadyFence = initialFence || captureFence();
+        }
       }
       return true;
     });
@@ -6163,6 +6180,7 @@
       state.loadedBackendId = '';
       state.homeReadyBackendId = '';
       state.homeReadyGeneration = -1;
+      state.homeReadyFence = null;
       state.refreshInFlight = null;
       state.seriesCompletionInFlight = null;
       clearSeriesWarm();
@@ -6223,9 +6241,19 @@
     if (canonicalBackendSelected()) armLazyLoad();
     if (typeof doc.addEventListener === 'function') {
       doc.addEventListener(HOME_RESUME_EVENT, function () {
+        if (state.homeReadyBackendId === selectedBackendId() &&
+            state.homeReadyGeneration === state.generation &&
+            state.homeReadyFence && state.homeReadyFence()) {
+          // A channel-only navigation does not invalidate recording data.
+          // Keep the mounted cards and their images; the existing subscriber
+          // still resumes any outstanding scoped recording work.
+          refreshForHome();
+          return;
+        }
         subscribeRecordingChanges();
         state.homeReadyBackendId = '';
         state.homeReadyGeneration = -1;
+        state.homeReadyFence = null;
         clearSeriesWarm();
         Promise.resolve(refresh({
           reuseWarm: false,

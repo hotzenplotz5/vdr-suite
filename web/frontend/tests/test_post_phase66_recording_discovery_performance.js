@@ -298,6 +298,18 @@ function createHarness(initialMetadataMode) {
     setBackend(value) { backendId = value; },
     setMetadataMode(value) { metadataMode = value; },
     setSeriesMode(value) { seriesMode = value; },
+    enableRecordingFence() {
+      let revision = 0;
+      context.window.VdrSuiteHomeCache = {
+        begin() { return null; },
+        captureRailFence(rail, scope) {
+          assert.strictEqual(rail, 'series');
+          const captured = revision;
+          return () => scope === backendId && captured === revision;
+        }
+      };
+      return () => { revision++; };
+    },
     fireModuleClick,
     fireHomeClick() {
       fireModuleClick('overview');
@@ -585,6 +597,37 @@ async function proveWarmProductionReturnAndForcedRefresh() {
   assert.strictEqual(harness.metadataResolvers.length, 0);
 }
 
+async function proveActualHomeResumeRetainsVerifiedSeries() {
+  const harness = createHarness('available-false');
+  const invalidate = harness.enableRecordingFence();
+  await harness.api.refreshForHome();
+  const section = findRail(harness.host, 'series');
+  const rail = findElement(section, element =>
+    element.className === 'media-home-discovery-rail series');
+  const card = rail.children[0];
+  const artwork = card.children[0];
+  rail.scrollLeft = 280;
+  const before = harness.seriesCalls('default').length;
+  harness.fireModuleClick('channelsort');
+  harness.setModule('overview');
+  harness.fireHomeResume();
+  await flush();
+  assert.strictEqual(harness.seriesCalls('default').length, before,
+    'real same-backend Home resume must reuse the verified recording projection');
+  assert.strictEqual(rail.children[0], card);
+  assert.strictEqual(card.children[0], artwork);
+  assert.strictEqual(rail.scrollLeft, 280);
+  harness.fireModuleClick('channelsort');
+  invalidate();
+  harness.setModule('overview');
+  harness.fireHomeResume();
+  await flush();
+  assert.strictEqual(harness.seriesCalls('default').length, before + 1,
+    'recording invalidation while away must still revalidate on Home resume');
+  assert.strictEqual(rail.children[0], card);
+  assert.strictEqual(card.children[0], artwork);
+}
+
 async function proveHomeExitDoesNotNeedMetadataFence() {
   const harness = createHarness('deferred');
 
@@ -623,6 +666,7 @@ async function proveHomeExitDoesNotNeedMetadataFence() {
   await proveRevalidationRetainsSelectionAndHandlesFailure();
   await proveFailedInitialLoadIsNotWarm();
   await proveWarmProductionReturnAndForcedRefresh();
+  await proveActualHomeResumeRetainsVerifiedSeries();
   await proveHomeExitDoesNotNeedMetadataFence();
 
   console.log(
