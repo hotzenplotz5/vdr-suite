@@ -184,7 +184,7 @@ async function run(){
     imageGalleryTab:tab,imageGalleryHome:null,imageGalleryInitialPhoto:null,imageGalleryBackend:'default',
     selectedModule:'overview',selectedBackendId:'default',browserSessionFrontendActive:true,
     selectedBackend:{id:'default'},currentSnapshot:{},placeMediaImportTab(){},
-    closeHomeHevcStream(){},renderMediaToolsHomeShortcut(){},shouldPublishHomeResume(){return false;},
+    closeHomeHevcStream(){},clearMusicHome(){},renderMediaToolsHomeShortcut(){},shouldPublishHomeResume(){return false;},
     renderSelectedModule(){selectedModuleSeen=ctx.selectedModule;if(selectedModuleSeen==='overview')ctx.renderImageGalleryHome();},
     disposeImageGallery(){},mediaImportModule(){return null;}
   };

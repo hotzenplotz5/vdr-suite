@@ -225,6 +225,7 @@ const context = {
   // test. This isolated Phase-66 Home navigation fixture has no module-nav.
   placeMediaImportTab() {},
   placeImageGalleryTab() {},
+  clearMusicHome() {},
   clearImageGalleryHome() {}
 };
 vm.createContext(context);
