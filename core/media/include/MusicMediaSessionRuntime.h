@@ -18,6 +18,7 @@ public:
         std::string reason="music_session_unavailable";
         MediaSessionIssuanceResult issuance;
         std::string contentType;
+        std::uint64_t byteLength=0;
     };
     MusicMediaSessionRuntime(MediaSessionRepository& repository,
                              MediaSessionIssuanceService& issuer,
@@ -50,7 +51,7 @@ public:
             out.issuance.session.clearSecret();return out;
         }
         active_.emplace(id,Active{backend,out.issuance.session.grantId});
-        out.contentType=source->contentType();out.status=201;out.reason.clear();
+        out.contentType=source->contentType();out.byteLength=source->size();out.status=201;out.reason.clear();
         return out;
     }
 

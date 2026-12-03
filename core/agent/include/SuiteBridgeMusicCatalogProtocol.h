@@ -9,11 +9,14 @@ namespace vdrsuite::agent::music {
 // Length-prefixed fields preserve exact identities without JSON expansion.
 constexpr std::uint32_t MaxRows = 12;
 constexpr std::uint32_t ArtworkId = 64, AlbumSourceAlias = 128, LocalSource = 256;
+constexpr std::uint32_t TrackGain=512, TrackPeak=1024, AlbumGain=2048, AlbumPeak=4096;
+constexpr std::uint32_t GainMask=TrackGain|TrackPeak|AlbumGain|AlbumPeak;
 constexpr std::size_t SourceMax = 4095, TextMax = 1023, LyricsLineMax = 8192;
 static_assert(48 + MaxRows * (8 + LyricsLineMax) < control::MaximumResponsePayloadBytes);
 static_assert(20 + MaxRows * (68 + SourceMax + 5 * TextMax) <
               control::MaximumResponsePayloadBytes);
-enum Kind : std::uint32_t { Tracks=1, Artists=2, Albums=3, Genres=4, Playlists=5, Queue=6, Lyrics=7, TrackSource=8 };
+enum Kind : std::uint32_t { Tracks=1, Artists=2, Albums=3, Genres=4, Playlists=5, Queue=6, Lyrics=7, TrackSource=8, TrackAudio=9 };
+inline bool isExactTrack(std::uint32_t kind) {return kind==TrackSource || kind==TrackAudio;}
 struct Query {
     std::uint32_t kind=Tracks, flags=0, limit=MaxRows, offset=0;
     std::int64_t playlistId=0;
@@ -25,7 +28,9 @@ struct Row {
     std::uint32_t flags=0, favorite=0;
     std::int32_t disc=0, number=0, year=0;
     std::string source, title, artist, album, albumArtist, genre;
-    std::string relativePath; // private TrackSource only
+    // TrackAudio only: durationMs/count carry track/album peak millionths;
+    // disc/number carry track/album gain millidecibels. Presence flags above.
+    std::string relativePath; // private exact source kinds only
 };
 struct LyricLine { std::int32_t timeMs=-1; std::string text; };
 struct Page {
@@ -51,13 +56,13 @@ inline bool validAlbumSourceAlias(const std::string &alias)
 }
 inline bool validQuery(const Query &q)
 {
-    if(q.kind<Tracks || q.kind>TrackSource || !q.limit || q.limit>MaxRows ||
+    if(q.kind<Tracks || q.kind>TrackAudio || !q.limit || q.limit>MaxRows ||
        q.offset>static_cast<std::uint32_t>(std::numeric_limits<int>::max()-128) ||
        q.playlistId<0 || !validText(q.source,SourceMax) ||
        !validText(q.artist,TextMax) || !validText(q.album,TextMax) ||
        !validText(q.albumArtist,TextMax) || !validText(q.genre,TextMax) ||
        !validText(q.search,TextMax)) return false;
-    if(q.kind==TrackSource) return q.trackId>0 && q.limit==1 && !q.offset &&
+    if(isExactTrack(q.kind)) return q.trackId>0 && q.limit==1 && !q.offset &&
         !q.flags && !q.playlistId && !q.lyricsTrackId && q.source.empty() && q.artist.empty() &&
         q.album.empty() && q.albumArtist.empty() && q.genre.empty() && q.search.empty();
     if(q.trackId) return false;
@@ -121,7 +126,7 @@ inline bool encodeQuery(const Query &q,std::string &out)
 {
     if(!validQuery(q)) return false;
     detail::Writer w; w.u32(1); w.u32(q.kind); w.u32(q.flags);
-    w.u32(q.limit); w.u32(q.offset); w.u64(q.kind==TrackSource?q.trackId:q.playlistId);
+    w.u32(q.limit); w.u32(q.offset); w.u64(isExactTrack(q.kind)?q.trackId:q.playlistId);
     w.str(q.source); w.str(q.artist); w.str(q.album); w.str(q.albumArtist);
     w.str(q.genre); w.str(q.search);
     if(q.kind==Lyrics) w.u64(q.lyricsTrackId);
@@ -136,7 +141,7 @@ inline bool decodeQuery(const std::string &in,Query &out)
        !r.str(q.source,SourceMax) || !r.str(q.artist,TextMax) ||
        !r.str(q.album,TextMax) || !r.str(q.albumArtist,TextMax) ||
        !r.str(q.genre,TextMax) || !r.str(q.search,TextMax)) return false;
-    if(q.kind==TrackSource) { q.trackId=q.playlistId; q.playlistId=0; }
+    if(isExactTrack(q.kind)) { q.trackId=q.playlistId; q.playlistId=0; }
     if(q.kind==Lyrics && !r.i64(q.lyricsTrackId)) return false;
     if(!r.end() || !validQuery(q)) return false;
     out=std::move(q); return true;
@@ -163,6 +168,13 @@ inline bool validTrackSource(const Row &r)
     }
     return true;
 }
+inline bool validAudioGain(const Row &r)
+{
+    auto gain=[](bool present,std::int64_t n) {return present?n>=-60000&&n<=60000:n==0;};
+    auto peak=[](bool present,std::int64_t n) {return present?n>0&&n<=64000000:n==0;};
+    return gain(r.flags&TrackGain,r.disc) && gain(r.flags&AlbumGain,r.number) &&
+        peak(r.flags&TrackPeak,r.durationMs) && peak(r.flags&AlbumPeak,r.count);
+}
 inline bool validLyrics(const Page &p)
 {
     if(p.lyricsTrackId<=0 || p.lyricsState>2 || p.lyricsKind>4 || p.lyricsOrigin>4 ||
@@ -176,10 +188,10 @@ inline bool validLyrics(const Page &p)
 }
 inline bool encodePage(const Page &p,std::string &out)
 {
-    if(p.kind<Tracks || p.kind>TrackSource || p.status>5 || p.rows.size()>MaxRows ||
+    if(p.kind<Tracks || p.kind>TrackAudio || p.status>5 || p.rows.size()>MaxRows ||
        (p.status && (!p.rows.empty()||!p.lines.empty()))) return false;
     if(p.kind!=Lyrics && !p.lines.empty()) return false;
-    if(p.kind==TrackSource && (p.rows.size()>1 || (p.flags&16U))) return false;
+    if(isExactTrack(p.kind) && (p.rows.size()>1 || (p.flags&16U))) return false;
     detail::Writer w; w.u32(1); w.u32(p.kind); w.u32(p.status); w.u32(p.flags);
     w.u32(static_cast<std::uint32_t>(p.kind==Lyrics?p.lines.size():p.rows.size()));
     if(p.kind==Lyrics) {
@@ -194,7 +206,8 @@ inline bool encodePage(const Page &p,std::string &out)
         w.u64(p.queueRevision); w.u32(p.selected); w.u32(p.total);
     }
     for(const auto &r:p.rows) {
-        if(!validRow(r) || (p.kind==TrackSource?!validTrackSource(r):!r.relativePath.empty())) return false;
+        if(!validRow(r) || (isExactTrack(p.kind)?!validTrackSource(r):!r.relativePath.empty()) ||
+            (p.kind==TrackAudio?!validAudioGain(r):bool(r.flags&GainMask))) return false;
         w.u64(r.id); w.u64(r.durationMs); w.u64(r.count);
         w.u32(r.flags); w.u32(r.favorite);
         w.u32(static_cast<std::uint32_t>(r.disc));
@@ -202,7 +215,7 @@ inline bool encodePage(const Page &p,std::string &out)
         w.u32(static_cast<std::uint32_t>(r.year));
         w.str(r.source); w.str(r.title); w.str(r.artist);
         w.str(r.album); w.str(r.albumArtist); w.str(r.genre);
-        if(p.kind==TrackSource) w.str(r.relativePath);
+        if(isExactTrack(p.kind)) w.str(r.relativePath);
     }
     out=w.finish(); return out.size()<=control::MaximumResponsePayloadBytes;
 }
@@ -233,10 +246,11 @@ inline bool decodePage(const std::string &in,const Query &q,Page &out)
            !r.str(row.artist,TextMax) || !r.str(row.album,TextMax) ||
            !r.str(row.albumArtist,TextMax) || !r.str(row.genre,TextMax) ||
            !validRow(row)) return false;
-        if(p.kind==TrackSource && (!r.str(row.relativePath,SourceMax) || !validTrackSource(row) ||
+        if(isExactTrack(p.kind) && (!r.str(row.relativePath,SourceMax) || !validTrackSource(row) ||
             row.id!=q.trackId)) return false;
+        if(p.kind==TrackAudio?!validAudioGain(row):bool(row.flags&GainMask)) return false;
     }
-    if(p.kind==TrackSource && (count>1 || (p.flags&16U))) return false;
+    if(isExactTrack(p.kind) && (count>1 || (p.flags&16U))) return false;
     if(p.kind==Queue) {
         for(std::size_t i=0;i<p.rows.size();++i) {
             const auto &row=p.rows[i];

@@ -6643,7 +6643,9 @@ bool DaemonRuntime::initialize()
                 if(!runtime || !musicMediaSessionRuntime_)
                     return read_detail::error(503,"music_session_unavailable");
                 native::Page page;
-                const auto reply=runtime->resolveTrackSource(request.sessionTrackId,page);
+                const auto snapshot=runtime->snapshot();
+                const bool gainMetadata=snapshot.snapshot && snapshot.snapshot->supports(TrackAudioQuery);
+                const auto reply=runtime->resolveTrackSource(request.sessionTrackId,page,gainMetadata);
                 if(!reply.transportSucceeded() || reply.replyCode!=900 || page.status)
                     return read_detail::error(503,"music_source_lookup_failed");
                 if(page.rows.empty()) return read_detail::error(404,"music_track_not_found");
@@ -6662,12 +6664,23 @@ bool DaemonRuntime::initialize()
                     musicMediaSessionRuntime_->stop(context.actor.actorId,request.backendId,issued.sessionId);
                     return read_detail::error(503,"music_session_cookie_failed");
                 }
+                // Public values are fixed-point numbers, never native row
+                // fields or file paths. Missing tags are explicit nulls.
+                const auto gain=[&](std::uint32_t flag,std::int64_t value) {
+                    return gainMetadata&&(row.flags&flag)?std::to_string(value):std::string("null");
+                };
+                const auto replayGain=std::string("{\"trackGainMilliDb\":")+gain(native::TrackGain,row.disc)+
+                    ",\"trackPeakMillionths\":"+gain(native::TrackPeak,row.durationMs)+
+                    ",\"albumGainMilliDb\":"+gain(native::AlbumGain,row.number)+
+                    ",\"albumPeakMillionths\":"+gain(native::AlbumPeak,row.count)+"}";
                 auto response=read_detail::json(201,"{\"mediaSession\":{\"id\":"+read_detail::quote(issued.sessionId)+
                     ",\"backendId\":"+read_detail::quote(request.backendId)+
                     ",\"trackId\":"+read_detail::quote(std::to_string(request.sessionTrackId))+
                     ",\"state\":\"ready\",\"presentationProfileId\":\"music-audio-direct\",\"streamUrl\":"+
                     read_detail::quote("/api/v1/media/sessions/"+issued.sessionId+"/music/audio")+
                     ",\"contentType\":"+read_detail::quote(created.contentType)+
+                    ",\"byteLength\":"+read_detail::quote(std::to_string(created.byteLength))+
+                    ",\"replayGain\":"+replayGain+
                     ",\"expiresAt\":"+read_detail::quote(issued.expiresAt)+"}}");
                 response.headers["Set-Cookie"]=cookie;
                 return response;

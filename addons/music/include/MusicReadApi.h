@@ -239,6 +239,7 @@ inline std::string capabilities(const Snapshot &s)
     add("queue",s.supports(LibraryEnabled|QueuePage));
     add("lyrics",s.supports(LibraryEnabled|LyricsPage));
     add("independentAudio",s.supports(LibraryEnabled|CatalogQuery|ExactTrackQuery));
+    add("replayGain",s.supports(LibraryEnabled|CatalogQuery|TrackAudioQuery));
     // Provider capabilities; the production Core owns session admission and
     // byte delivery. Each source can still be unavailable or unsupported.
     return out+'}';
