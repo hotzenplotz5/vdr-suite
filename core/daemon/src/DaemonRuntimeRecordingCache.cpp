@@ -660,8 +660,13 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
             backendRuntimeContext->backendId);
 
         try {
-            std::vector<VdrRecording> recordings =
-                backendRuntimeContext->service->getRecordings();
+            // As with EPG acquisition, keep the shared cache-write lease
+            // out of the provider wait. This worker remains the inventory owner.
+            auto recordings = DaemonCacheRefreshExecutionGate::runOutsideLease(
+                refreshLease, [&] {
+                    return backendRuntimeContext->service->getRecordingsForRefresh();
+                });
+            if (recordingCacheWarmupStopRequested_.load()) return;
 
             vdrsuite::recording::normalizeForCatalog(recordings);
 

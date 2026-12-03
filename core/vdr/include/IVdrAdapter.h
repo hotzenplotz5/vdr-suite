@@ -31,5 +31,10 @@ public:
         return {};
     }
     virtual std::vector<VdrRecording> getRecordings() const = 0;
+    // Cache refresh must distinguish provider failure from an empty inventory.
+    virtual std::vector<VdrRecording> getRecordingsForRefresh() const
+    {
+        return getRecordings();
+    }
     virtual VdrChangeState getChangeState() const = 0;
 };

@@ -568,9 +568,31 @@ static void test_refresh_distinguishes_http_failure_from_empty_success()
     std::cout << "EPG_NATIVE_HTTP_FAILURE_NOT_EMPTY_SUCCESS=PASS\n";
 }
 
+static void test_recording_refresh_distinguishes_http_failure_from_empty_success()
+{
+    VdrConfig config = make_restfulapi_config();
+    MockHttpClient client;
+    HttpResponse response;
+    response.statusCode = 503;
+    response.body = "{\"recordings\":[]}";
+    client.setResponse(response);
+    RestfulApiVdrAdapter adapter(config, client);
+    assert(adapter.getRecordings().empty());
+    bool failed = false;
+    try { adapter.getRecordingsForRefresh(); }
+    catch (const std::runtime_error&) { failed = true; }
+    assert(failed && client.requestCount() == 2);
+    response.statusCode = 200;
+    client.setResponse(response);
+    assert(adapter.getRecordingsForRefresh().empty());
+    assert(client.requestCount() == 3);
+    std::cout << "RECORDING_NATIVE_HTTP_FAILURE_NOT_EMPTY_SUCCESS=PASS\n";
+}
+
 int main()
 {
     test_refresh_distinguishes_http_failure_from_empty_success();
+    test_recording_refresh_distinguishes_http_failure_from_empty_success();
     test_restful_api_vdr_adapter_reports_status();
     test_restful_api_vdr_adapter_reports_error_status();
     test_restful_api_vdr_adapter_reports_error_for_invalid_status_json();

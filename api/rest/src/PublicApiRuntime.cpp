@@ -8810,8 +8810,8 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
                 const std::size_t count = recordings ?
                     page.recordings.size() : page.genres.size();
                 if (count > query.limit ||
-                    page.totalCount < query.offset ||
-                    count > page.totalCount - query.offset ||
+                    (page.totalCount < query.offset ? count != 0U :
+                        count > page.totalCount - query.offset) ||
                     (recordings && !page.genres.empty()) ||
                     (!recordings && !page.recordings.empty()))
                 {

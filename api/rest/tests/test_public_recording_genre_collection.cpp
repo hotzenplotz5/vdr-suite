@@ -145,6 +145,21 @@ int main()
         "actor:tv","members-invalid-artwork","",badArtwork,"","",{"home"}));
     assert(badArtwork.statusCode == 503);
     assert(badArtwork.body.find("/private/poster.jpg") == std::string::npos);
+    // A collection can shrink while a client is moving between pages.
+    // An empty tail beyond the new total is a valid result, not a 503.
+    ApiResponse emptyTail;
+    assert(api.tryHandleGet(
+        "/api/v1/genres/recordings?backendId=home&genreId=crime&limit=1&offset=1034",
+        "actor:tv","members-empty-tail","",emptyTail,"","",{"home"}));
+    assert(emptyTail.statusCode == 200);
+    assert(emptyTail.body.find("\"items\":[]") != std::string::npos);
+    assert(emptyTail.body.find("\"hasMore\":false") != std::string::npos);
+    ApiResponse emptyGenres;
+    assert(api.tryHandleGet("/api/v1/genres?backendId=home&offset=2",
+        "actor:tv","genres-empty-tail","",emptyGenres,"","",{"home"}));
+    assert(emptyGenres.statusCode == 200);
+    assert(emptyGenres.body.find("\"items\":[]") != std::string::npos);
+    assert(emptyGenres.body.find("\"hasMore\":false") != std::string::npos);
     for (const auto& invalid : {
         "/api/v1/genres?backendId=home&limit=31",
         "/api/v1/genres/recordings?backendId=home&genreId=crime&limit=101",
