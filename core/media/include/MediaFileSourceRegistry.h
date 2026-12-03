@@ -51,7 +51,13 @@ public:
         while(n<0 && errno==EINTR);
         if(n<=0 || !available()) return {};
         bytes.resize(static_cast<std::size_t>(n));
+        lastRead_.store(Clock::now().time_since_epoch().count());
         return bytes;
+    }
+
+    bool recentlyRead(Clock::duration interval) const {
+        const auto last=lastRead_.load();
+        return last!=0 && Clock::now()-Clock::time_point(Clock::duration(last))<interval;
     }
 
     // Only the trusted native provider's configured root and relative track
@@ -112,6 +118,7 @@ private:
     const std::string type_;
     const Clock::time_point deadline_;
     std::atomic<bool> revoked_{false};
+    mutable std::atomic<Clock::duration::rep> lastRead_{0};
 };
 
 // The MediaSession runtime registers once, removes on stop/reap/rollback.

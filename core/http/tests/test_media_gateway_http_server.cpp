@@ -9,6 +9,7 @@
 #include "RecordingDirectSourceRegistry.h"
 #include "RecordingSourceFingerprint.h"
 #include "MediaFileSourceRegistry.h"
+#include "MusicMediaSessionRuntime.h"
 
 #include <cassert>
 #include <chrono>
@@ -468,6 +469,34 @@ int main()
     auto changed=MediaFileSource::openAudio(audioRoot.string(),"album/track.flac",deadline);
     writeFile(audioRoot/"album"/"track.flac","changed");
     assert(changed && !changed->available() && changed->read(0,7).empty());
+
+    // Real owner provisions a common MediaSession and binds only the
+    // requested track. Another actor/backend cannot stop it.
+    writeFile(audioRoot/"album"/"track.flac",audio);
+    MusicMediaSessionRuntime musicRuntime(sessionRepository,issuer,fileSources);
+    auto owner=musicRuntime.create("actor-1","default",17,audioRoot.string(),"album/track.flac");
+    assert(owner.status==201 && owner.issuance.issued);
+    const auto sessionId=owner.issuance.session.sessionId;
+    auto stored=sessionRepository.findSession(sessionId);
+    assert(stored && stored->resourceKind=="music-track" && stored->resourceId=="17");
+    assert(musicRuntime.stop("other","default",sessionId)==MusicMediaSessionRuntime::Stop::NotFound);
+    assert(musicRuntime.stop("actor-1","other",sessionId)==MusicMediaSessionRuntime::Stop::NotFound);
+    musicHttp.path="/api/media/sessions/"+sessionId+"/music/audio";
+    musicHttp.headers["Cookie"]="vdr_suite_media="+owner.issuance.session.accessCredential;
+    auto ownedResponse=gateway.handleRequest(musicHttp);
+    assert(ownedResponse.statusCode==200 && ownedResponse.streamBodyRead);
+    assert(ownedResponse.streamBodyRead().size()==MediaFileSource::ChunkBytes);
+    assert(musicRuntime.stop("actor-1","default",sessionId)==MusicMediaSessionRuntime::Stop::Stopped);
+    assert(ownedResponse.streamBodyRead().empty());
+    assert(gateway.handleRequest(musicHttp).statusCode==401);
+    auto concurrentA=musicRuntime.create("actor-1","default",17,audioRoot.string(),"album/track.flac");
+    auto concurrentB=musicRuntime.create("actor-2","default",17,audioRoot.string(),"album/track.flac");
+    assert(concurrentA.status==201 && concurrentB.status==201);
+    assert(concurrentA.issuance.session.sessionId!=concurrentB.issuance.session.sessionId);
+    assert(musicRuntime.stop("actor-1","default",concurrentA.issuance.session.sessionId)==MusicMediaSessionRuntime::Stop::Stopped);
+    assert(fileSources.lookup(concurrentB.issuance.session.sessionId)->available());
+    musicRuntime.revokeBackend("default");
+    assert(!fileSources.lookup(concurrentB.issuance.session.sessionId));
 
     auto streamIssued = issuer.issue(recordingRequest("progressive-fmp4"));
     assert(streamIssued.issued);

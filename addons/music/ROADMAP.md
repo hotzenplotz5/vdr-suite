@@ -407,3 +407,5 @@ Native capability evidence now selects available catalog, queue, lyrics, artwork
 ### MUSIC.4 B — fixed-length audio gateway (in progress)
 
 The existing Media Gateway can deliver an internally registered `music-audio-direct` session with a single HTTP Range or a full GET. Reuse existing grant/route authorization and existing bounded stream writer. The pinned source is opened relative to the configured native root with no symlink traversal, read in bounded chunks and revoked by the owning runtime. The gateway and listener tests cover exact bytes, lengths, ranges, and revocation. No production session creation or UI capability is wired by this slice; next integrate creation, stop/reaping and browser admission with the existing Core owner. CI pending.
+
+The common MediaSession issuer accepts the additive `music-track` resource. Its local runtime owns registered sources and stops/reaps each bundle using the existing repository. Tests cover two independent owners, actor/backend isolation and revoke cleanup. Production dispatch and exact-head CI still pending.
