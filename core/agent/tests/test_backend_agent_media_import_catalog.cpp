@@ -498,6 +498,16 @@ int main()
     coreApproval.origin = InstallOrigin::debian;
     assert(!catalog.matchesIndependentCoreApproval(
         live, "backend", 100, coreApproval));
+    {
+        BackendAgentMediaImportCatalog packageCatalog;
+        assert(packageCatalog.publish(actor, live, "backend", "instance", 7,
+            {exact100.front()}, 100, "package", "0.1.0", approvedSha));
+        RootApprovalResult packageApproval{
+            RootApprovalStatus::approved, InstallOrigin::package, "0.1.0", approvedSha};
+        assert(packageCatalog.matchesIndependentCoreApproval(live, "backend", 100, packageApproval));
+        packageApproval.sha256 = std::string(64, 'b');
+        assert(!packageCatalog.matchesIndependentCoreApproval(live, "backend", 100, packageApproval));
+    }
     coreApproval.origin = InstallOrigin::manual;
     coreApproval.version = "0.2.0";
     assert(!catalog.matchesIndependentCoreApproval(

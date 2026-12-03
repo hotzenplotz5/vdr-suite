@@ -309,7 +309,8 @@ public:
                     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
                 });
         if (!absent &&
-            ((handlerOrigin != "manual" && handlerOrigin != "debian") ||
+            ((handlerOrigin != "manual" && handlerOrigin != "debian" &&
+              handlerOrigin != "package") ||
              handlerVersion != "0.1.0" || !validDigest)) return false;
         if (!scanError.empty() &&
             ((scanError != "handler_unavailable" &&
@@ -636,12 +637,13 @@ public:
         using vdrsuite::addons::InstallOrigin;
         if (!coreApproval.approved() ||
             (coreApproval.origin != InstallOrigin::manual &&
-             coreApproval.origin != InstallOrigin::debian)) return false;
+             coreApproval.origin != InstallOrigin::debian &&
+             coreApproval.origin != InstallOrigin::package)) return false;
         std::string origin, version, sha256;
         if (!observedInstallation(live, backendId, now, origin, version, sha256))
             return false;
-        return origin == (coreApproval.origin == InstallOrigin::manual
-                              ? "manual" : "debian") &&
+        return origin == (coreApproval.origin == InstallOrigin::package ? "package" :
+                          coreApproval.origin == InstallOrigin::manual ? "manual" : "debian") &&
             version == coreApproval.version &&
             sha256 == coreApproval.sha256;
     }

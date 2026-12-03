@@ -66,8 +66,10 @@ bool BackendAgentMediaImportRuntime::verifiedInstallation(
         if (!snapshot.bytesVerified()) return false;
         using vdrsuite::addons::InstallOrigin;
         if (snapshot.origin != InstallOrigin::manual &&
-            snapshot.origin != InstallOrigin::debian) return false;
-        out.origin = snapshot.origin == InstallOrigin::manual ? "manual" : "debian";
+            snapshot.origin != InstallOrigin::debian &&
+            snapshot.origin != InstallOrigin::package) return false;
+        out.origin = snapshot.origin == InstallOrigin::package ? "package" :
+            snapshot.origin == InstallOrigin::manual ? "manual" : "debian";
         out.version = snapshot.approvedVersion;
         out.sha256 = snapshot.approvedSha256;
         return true;

@@ -201,4 +201,25 @@ int main()
            RootApprovalStatus::invalidRecord);
     assert(readRootMediaToolsApproval("../unsafe").status ==
            RootApprovalStatus::invalidRoot);
+
+    // Normal packages carry their independent checksum in existing metadata.
+    fixture.writeManifest();
+    std::ifstream originalManifest(fixture.manifest);
+    std::string packaged((std::istreambuf_iterator<char>(originalManifest)),
+                         std::istreambuf_iterator<char>());
+    originalManifest.close();
+    packaged.insert(packaged.rfind('}'), std::string(",\"packageSha256\":\"") + Digest + "\"");
+    std::ofstream(fixture.manifest, std::ios::trunc) << packaged;
+    fs::remove(fixture.approval);
+    assert(readRootMediaToolsApproval(fixture.root.string()).origin == InstallOrigin::package);
+    assert(inspectMediaToolsInstallSnapshot(fixture.root.string()).bytesVerified());
+    assert(!readRootMediaToolsApproval(fixture.root.string(), "backend-a").approved());
+    // Old positive hashes need not be rotated; explicit revocations remain.
+    fixture.write("approved", std::string(64, '0'));
+    assert(inspectMediaToolsInstallSnapshot(fixture.root.string()).bytesVerified());
+    fixture.write("revoked", Digest);
+    assert(!inspectMediaToolsInstallSnapshot(fixture.root.string()).bytesVerified());
+    fs::remove(fixture.approval);
+    std::ofstream(fixture.handler, std::ios::app) << "tampered";
+    assert(!inspectMediaToolsInstallSnapshot(fixture.root.string()).bytesVerified());
 }

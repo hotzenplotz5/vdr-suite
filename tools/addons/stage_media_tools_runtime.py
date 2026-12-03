@@ -96,9 +96,12 @@ def verify_media_tools_stage(stage: Path, approved_sha256: str, *,
             raise ValueError("Media Tools payload differs: " + rel)
     if entries[(WORKER_REL / WORKERS[0]).as_posix()]["sha256"] != approved_sha256:
         raise ValueError("Media Tools handler differs from independently approved bytes")
-    if (stage / WORKER_REL / "addon.json").read_bytes() != (
-            stage / SHARED_REL / "addon.json").read_bytes():
+    companion = json.loads((stage / WORKER_REL / "addon.json").read_text(encoding="utf-8"))
+    package_sha = companion.pop("packageSha256", None)
+    if companion != module or (package_sha is not None and package_sha != approved_sha256):
         raise ValueError("Media Tools metadata companion mismatch")
+    if recipe_source and package_sha != approved_sha256:
+        raise ValueError("Media Tools package checksum missing")
     return record
 
 
@@ -186,7 +189,13 @@ def compose(work: Path, output: Path, expected_sha: str, *,
         # verify a root-owned metadata companion beside the pinned handler.
         # Existing live /usr/share/vdr-suite modes are never changed.
         agent_manifest = worker_dir / "addon.json"
-        shutil.copyfile(source_metadata / "addon.json", agent_manifest)
+        if recipe_source:
+            # Hash finalized build bytes, before packaging; no runtime issuer.
+            agent_manifest.write_text(json.dumps(
+                dict(manifest, packageSha256=expected_sha), indent=2, sort_keys=True) + "\n",
+                encoding="utf-8")
+        else:
+            shutil.copyfile(source_metadata / "addon.json", agent_manifest)
         os.chmod(agent_manifest, 0o644)
         # One exact, versioned list for manual deployment and future .deb.
         # Neither private Suite state nor config files belong in this payload.

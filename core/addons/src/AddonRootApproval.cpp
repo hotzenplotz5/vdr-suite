@@ -138,7 +138,7 @@ bool parseApproval(const std::string& data, const std::string& backendId,
 }
 } // namespace
 
-RootApprovalResult readRootMediaToolsApproval(
+static RootApprovalResult readLegacyMediaToolsApproval(
     const std::string& root, const std::string& backendId)
 {
     if (!backendId.empty() && !validBackendId(backendId))
@@ -159,7 +159,8 @@ RootApprovalResult readRootMediaToolsApproval(
         Fd next(::openat(current.value, part.c_str(),
                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
         if (next.value < 0)
-            return {RootApprovalStatus::unsafeDirectory, InstallOrigin::absent, {}, {}};
+            return {errno == ENOENT ? RootApprovalStatus::missing :
+                RootApprovalStatus::unsafeDirectory, InstallOrigin::absent, {}, {}};
         current = std::move(next);
     }
     if (!safeDirectory(current.value))
@@ -167,7 +168,8 @@ RootApprovalResult readRootMediaToolsApproval(
     Fd record(::openat(current.value, approvalName.c_str(),
                        O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     if (record.value < 0)
-        return {RootApprovalStatus::missing, InstallOrigin::absent, {}, {}};
+        return {errno == ENOENT ? RootApprovalStatus::missing :
+            RootApprovalStatus::unsafeRecord, InstallOrigin::absent, {}, {}};
     struct stat first{};
     if (::fstat(record.value, &first) != 0)
         return {RootApprovalStatus::ioError, InstallOrigin::absent, {}, {}};
@@ -193,5 +195,25 @@ RootApprovalResult readRootMediaToolsApproval(
     if (!parseApproval(raw, backendId, result))
         return {RootApprovalStatus::invalidRecord, InstallOrigin::absent, {}, {}};
     return result;
+}
+
+RootApprovalResult readRootMediaToolsApproval(
+    const std::string& root, const std::string& backendId)
+{
+    const auto legacy = readLegacyMediaToolsApproval(root, backendId);
+    // Scoped administrator records remain independent Core evidence.
+    // Never use an Agent-local legacy record as a scoped fallback.
+    if (!backendId.empty() ||
+        (legacy.status != RootApprovalStatus::missing && !legacy.approved()))
+        return legacy;
+    std::string packageSha;
+    // The distribution package supplies this checksum at build time, in
+    // the existing protected manifest. Never compute an approval from the
+    // live executable or an Agent observation.
+    if (installedMediaToolsManifestMatches(root, kMediaToolsHandlerVersion, &packageSha) &&
+        !packageSha.empty())
+        return {RootApprovalStatus::approved, InstallOrigin::package,
+                kMediaToolsHandlerVersion, packageSha};
+    return legacy;
 }
 } // namespace vdrsuite::addons

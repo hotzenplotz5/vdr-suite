@@ -284,10 +284,23 @@ std::string DaemonRuntime::trustedMediaToolsHandlerDigest(
         return {};
     const auto agent = backendAgentRepository_->findAgentForBackend(backendId);
     if (!agent) return {};
-    const auto approval =
-        vdrsuite::addons::readRootMediaToolsApproval("/", backendId);
-    return mediaImportCatalog_->matchesIndependentCoreApproval(
-        *agent, backendId, now, approval) ? approval.sha256 : std::string{};
+    using namespace vdrsuite::addons;
+    const auto approval = readRootMediaToolsApproval("/", backendId);
+    if (mediaImportCatalog_->matchesIndependentCoreApproval(
+            *agent, backendId, now, approval))
+        return approval.sha256;
+    if (approval.status != RootApprovalStatus::missing && !approval.approved())
+        return {}; // explicit scoped revocation or unsafe record
+    // Core independently reads its own distribution-installed package.
+    // The authenticated Agent must report the same package version and
+    // digest; a different remote build still needs independently supplied
+    // scoped evidence. No remote checksum can manufacture local trust.
+    const auto package = readRootMediaToolsApproval("/");
+    if (package.origin == InstallOrigin::package &&
+        mediaImportCatalog_->matchesIndependentCoreApproval(
+            *agent, backendId, now, package))
+        return package.sha256;
+    return {};
 }
 
 bool DaemonRuntime::trustedMediaToolsProvider(

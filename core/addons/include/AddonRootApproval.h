@@ -21,7 +21,9 @@ struct RootApprovalResult {
     bool approved() const { return status == RootApprovalStatus::approved; }
 };
 
-// Reads only the fixed local or backend-scoped approval filename.
+// Local reads prefer the checksum shipped in the protected package manifest
+// over an old positive manual record. Explicit revocation or unsafe legacy
+// records still win. Scoped reads continue to use only the fixed scope.
 // Accepts the existing JSON fields independently of whitespace/key order,
 // with independently verified root ownership, safe modes and file identity.
 // An optional backendId is accepted only in the matching scoped record.
