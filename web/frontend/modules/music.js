@@ -1,5 +1,17 @@
 (function(global){
   'use strict';
+  // Same track/album semantics as native MP3. Never interpret missing tags
+  // as zero dB; no boost without a trustworthy matching peak.
+  function replayMultiplier(tags,mode){
+    if(!tags||!['track','album'].includes(mode))return 1;
+    const validGain=n=>Number.isInteger(n)&&n>=-60000&&n<=60000;
+    const validPeak=n=>Number.isInteger(n)&&n>0&&n<=64000000;
+    const album=mode==='album'&&validGain(tags.albumGainMilliDb);
+    const gain=album?tags.albumGainMilliDb:tags.trackGainMilliDb;
+    const peak=album?tags.albumPeakMillionths:tags.trackPeakMillionths;
+    if(!validGain(gain))return 1;
+    return Math.min(8,Math.pow(10,gain/20000),validPeak(peak)?999000/peak:1);
+  }
   function mount(host,options) {
     const doc=host.ownerDocument,api=options.api,backendId=options.backendId;
     const en=String(options.locale||'').startsWith('en');
@@ -91,6 +103,35 @@
     // One browser-local element and queue. Native status/SSE never controls
     // this player. Serialize creates/stops, and retire late create responses.
     let browserEpoch=0,browserWork=Promise.resolve(),browserSession=null;
+    const AudioContext=global.AudioContext||global.webkitAudioContext;
+    let audioContext=null,directGain=null,replayMode='off';
+    const replayStatus=node('p','');
+    function ensureAudioContext(){
+      if(!AudioContext)return null;
+      if(!audioContext)audioContext=new AudioContext();
+      if(audioContext.state!=='running')
+        Promise.resolve(audioContext.resume()).catch(()=>{});
+      return audioContext;
+    }
+    function ensureDirectGain(){
+      if(directGain)return directGain;
+      const context=ensureAudioContext();
+      if(!context)return null;
+      const gain=context.createGain();
+      const input=context.createMediaElementSource(audio);
+      input.connect(gain);gain.connect(context.destination);
+      directGain=gain;return gain;
+    }
+    function applyReplayGain(){
+      const tags=browserSession&&browserSession.replayGain;
+      const multiplier=replayMultiplier(tags,replayMode);
+      if(directGain)directGain.gain.value=multiplier;
+      replayStatus.textContent=replayMode==='off'?'':!directGain
+        ?word('ReplayGain nicht verfügbar','ReplayGain unavailable')
+        :!tags||!(Number.isInteger(tags.trackGainMilliDb)||replayMode==='album'&&Number.isInteger(tags.albumGainMilliDb))
+          ?word('Keine passenden ReplayGain-Tags','No matching ReplayGain tags')
+          :word('ReplayGain angewendet: ','ReplayGain applied: ')+(20*Math.log10(multiplier)).toFixed(1)+' dB';
+    }
     let browserQueue=[],browserIndex=-1,browserRepeat=false,browserShuffle=false,browserSequence=0;
     function appendBrowserItems(items){
       browserQueue.push(...items.map(item=>({...item,localOrder:++browserSequence})));
@@ -144,7 +185,7 @@
       const epoch=++browserEpoch;
       detachAudio();
       browserWork=browserWork.catch(()=>{}).then(async()=>{
-        const old=browserSession;browserSession=null;
+        const old=browserSession;browserSession=null;applyReplayGain();
         await retireBrowser(old,epoch);
         if(disposed||epoch!==browserEpoch)return;
         await action(epoch);
@@ -159,7 +200,7 @@
       const session=result&&result.mediaSession;
       if(disposed||epoch!==browserEpoch){await retireBrowser(session,epoch,true);return;}
       if(!session)throw Error('Missing media session');
-      browserSession=session;
+      browserSession=session;applyReplayGain();
       try{
         audio.src=api.musicAudioUrl(session);
         // Do not block subsequent owner commands on an unresolved play()
@@ -238,7 +279,7 @@
     }
     function abandonBrowser(){
       ++browserEpoch;detachAudio();
-      const session=browserSession;browserSession=null;
+      const session=browserSession;browserSession=null;applyReplayGain();
       void retireBrowser(session,browserEpoch,true);
     }
     if(browserEnabled){
@@ -256,6 +297,23 @@
       });
       shuffleLocal.setAttribute('aria-pressed','false');
       browserPanel.appendChild(transport);
+      if(features.replayGain===true&&AudioContext){
+        const gainControls=node('div',undefined,'suite-music-controls');
+        const choices=[];
+        for(const [mode,de,enLabel] of [['off','ReplayGain aus','ReplayGain off'],['track','ReplayGain Titel','ReplayGain track'],['album','ReplayGain Album','ReplayGain album']]){
+          const choice=button(gainControls,word(de,enLabel),()=>{
+            if(mode!=='off'){
+              try{if(!ensureDirectGain())throw Error('Web Audio unavailable');}
+              catch(error){replayStatus.textContent=word('ReplayGain nicht verfügbar','ReplayGain unavailable');return;}
+            }
+            replayMode=mode;
+            for(const [value,element] of choices)element.setAttribute('aria-pressed',String(value===mode));
+            applyReplayGain();
+          });
+          choice.setAttribute('aria-pressed',String(mode===replayMode));choices.push([mode,choice]);
+        }
+        browserPanel.append(gainControls,replayStatus);
+      }
       audio.addEventListener('ended',()=>{if(browserSession&&audio.ended)browserStep(1);});
       audio.addEventListener('error',()=>{if(browserSession&&audio.error)
         browserStatus.textContent=word('Datei oder Audioformat nicht verfügbar.','File or audio format unavailable.');});
@@ -444,7 +502,7 @@
       source.addEventListener('update',e=>{let hint;try{hint=JSON.parse(e.data);}catch(_){return;}if(hint&&hint.backendId===backendId&&Array.isArray(hint.changedDomains)&&hint.changedDomains.includes('music'))refresh(true,false);});
     }
     heading.textContent=route.label;root.dataset.musicView=route.kind;refresh();
-    return {dispose(){disposed=true;if(source)source.close();if(browserEnabled){abandonBrowser();if(typeof global.removeEventListener==='function')global.removeEventListener('pagehide',abandonBrowser);}if(root.parentNode===host)root.remove();}};
+    return {dispose(){disposed=true;if(source)source.close();if(browserEnabled){abandonBrowser();if(audioContext)Promise.resolve(audioContext.close()).catch(()=>{});if(typeof global.removeEventListener==='function')global.removeEventListener('pagehide',abandonBrowser);}if(root.parentNode===host)root.remove();}};
   }
   const api=Object.freeze({mount});
   global.VdrSuiteMusic=api;

@@ -166,6 +166,27 @@ async function run(){
   await flush();byText('Tracks').emit('click');await flush();byText('Play here').emit('click');await flush();
   late.dispose();releaseCreate();await flush();await flush();
   assert(localCalls.some(c=>c[0]==='stop'&&c[1]===created[3].id&&c[2]===true));
+  // A separate real mount with Web Audio verifies output gain, including
+  // album fallback, missing peaks and independent native playback.
+  const gainNodes=[];
+  window.AudioContext=class {
+    constructor(){this.state='running';this.destination={};}
+    createGain(){const node={gain:{value:1},connect(){}};gainNodes.push(node);return node;}
+    createMediaElementSource(element){assert.equal(element.tagName,'audio');return {connect(){}};}
+    resume(){return Promise.resolve();}
+    close(){this.state='closed';return Promise.resolve();}
+  };
+  delayedCreate=null;
+  const gainApi={...shellApi,createMusicSession:async(o,id)=>({mediaSession:{
+    id:'ms_'+'f'.repeat(32),trackId:id,replayGain:{trackGainMilliDb:-6000,trackPeakMillionths:750000,albumGainMilliDb:6000,albumPeakMillionths:2000000}
+  }})};
+  const gainMount=window.VdrSuiteMusic.mount(host,{api:gainApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,independentAudio:true,replayGain:true}});
+  await flush();byText('Tracks').emit('click');await flush();
+  byText('ReplayGain track').emit('click');byText('Play here').emit('click');await flush();
+  assert(Math.abs(gainNodes[0].gain.value-Math.pow(10,-0.3))<1e-8);
+  byText('ReplayGain album').emit('click');assert.equal(gainNodes[0].gain.value,0.4995);
+  byText('ReplayGain off').emit('click');assert.equal(gainNodes[0].gain.value,1);
+  gainMount.dispose();delete window.AudioContext;
   let resolveOld;
   capability=()=>new Promise(resolve=>{resolveOld=resolve;});
   ctx.refreshMusicVisibility('local');ctx.resetMusicVisibility();ctx.selectedBackendId='other';

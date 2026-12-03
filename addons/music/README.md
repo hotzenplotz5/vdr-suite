@@ -38,3 +38,5 @@ existing desired intent; no automatic activation or browser audio. The complete
 Debian package and real-VDR/remote Agent acceptance remain open.
 
 The independent Browser player has its own cover, track metadata, shuffle and repeat controls. Native VDR state and artwork remain independent. Actual browser decode/gapless acceptance remains pending.
+
+ReplayGain (Off/Track/Album) uses the native library's exact gain and peak values and Web Audio on compatible browsers. Without metadata or Web Audio, direct playback is retained. Browser and native volume/normalization settings are independent.
