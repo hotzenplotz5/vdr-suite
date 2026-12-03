@@ -601,8 +601,14 @@
     return {folders: folders, recordings: recordings};
   }
 
-  function createInlineArtwork(recording, target) {
+  function createInlineArtwork(recording, target, recover) {
     const artwork = target || doc.createElement('div');
+    let recoveryRequested = false;
+    function recoverOnce() {
+      if (recoveryRequested || typeof recover !== 'function') return;
+      recoveryRequested = true;
+      recover(artwork);
+    }
     artwork.textContent = '';
     artwork.className = 'media-home-discovery-artwork';
     function showNoArtwork() {
@@ -613,6 +619,7 @@
     const poster = recordingPosterUrl(recording);
     if (!poster) {
       showNoArtwork();
+      recoverOnce();
       return artwork;
     }
     const image = doc.createElement('img');
@@ -630,6 +637,7 @@
     image.addEventListener('error', function () {
       image.remove();
       showNoArtwork();
+      recoverOnce();
     });
     artwork.appendChild(image);
     if (discovery && typeof discovery.prioritizeVisibleArtwork === 'function') discovery.prioritizeVisibleArtwork(image);
@@ -674,14 +682,14 @@
     });
   }
 
-  function createInlineRecordingCard(recording, backendId, originalRecording) {
+  function createInlineRecordingCard(recording, backendId, originalRecording, recover) {
     const openValue = originalRecording || recording;
     const card = doc.createElement('button');
     card.type = 'button';
     card.className = 'media-home-discovery-card recording';
     card.dataset.recordingId = recordingId(openValue);
     card.dataset.backendId = recordingBackendId(openValue, backendId);
-    card.appendChild(createInlineArtwork(recording));
+    card.appendChild(createInlineArtwork(recording, null, recover));
 
     const copy = doc.createElement('span');
     copy.className = 'media-home-discovery-copy';
@@ -1223,6 +1231,57 @@
     };
   }
 
+  // Recover only missing or failed Public-v1 folder posters. Keep the
+  // combined page fast path for valid images, with no whole-catalog reads.
+  // Detail and image delivery already share the same scoped artwork owner.
+  function recoverPublicFolderArtwork(paging, recording, artwork) {
+    const id = recordingId(recording);
+    if (!folderPageCurrent(paging) || !/^rec_[0-9a-f]{32}$/.test(id) ||
+        recordingBackendId(recording) !== paging.backendId ||
+        typeof paging.client.requestJson !== 'function') return;
+    paging.artworkRecoveryQueue.push({id, recording, artwork});
+    function pump() {
+      if (!folderPageCurrent(paging)) {
+        paging.artworkRecoveryQueue.length = 0;
+        return;
+      }
+      while (paging.artworkRecoveryActive < INLINE_METADATA_CONCURRENCY &&
+          paging.artworkRecoveryQueue.length) {
+        const item = paging.artworkRecoveryQueue.shift();
+        paging.artworkRecoveryActive++;
+        Promise.resolve().then(function () {
+          if (!folderPageCurrent(paging)) return null;
+          return paging.client.requestJson('/api/v1/recordings/' + item.id, {
+            query: {backendId: paging.backendId}, cache: 'no-store',
+            credentials: 'same-origin'
+          });
+        }).then(function (detail) {
+          if (!folderPageCurrent(paging) || !detail ||
+              detail.recordingId !== item.id || detail.backendId !== paging.backendId) return;
+          const helpers = global.VdrSuiteFrontendHelpers;
+          if (!helpers || typeof helpers.publicRecordingMetadataView !== 'function') return;
+          const rich = helpers.publicRecordingMetadataView(detail);
+          const poster = recordingMetadataPosterUrl(rich);
+          const prefix = '/api/v1/recordings/' + item.id + '/artwork/';
+          const suffix = '?backendId=' + encodeURIComponent(paging.backendId);
+          if (!poster.startsWith(prefix) || !poster.endsWith(suffix)) return;
+          const artworkId = poster.slice(prefix.length, -suffix.length);
+          if (!/^[0-9a-f]{32}$/.test(artworkId)) return;
+          // Repaint only this tile; no retry loop, even if the second image
+          // fails. The original recording/click identity remains untouched.
+          createInlineArtwork(Object.assign({}, item.recording,
+            {preferredArtworkId: artworkId}), item.artwork);
+        }).catch(function () {
+          // Optional metadata failure leaves the valid recording accessible.
+        }).then(function () {
+          paging.artworkRecoveryActive--;
+          pump();
+        });
+      }
+    }
+    pump();
+  }
+
   function publishFolderPage(paging, page) {
     if (!page || !folderPageCurrent(paging)) return false;
     if (paging.offset === 0 && paging.ticket) {
@@ -1245,7 +1304,8 @@
       if (paging.seen.has(key)) return;
       paging.seen.add(key);
       const projected = recordingMetadataProjection(recording, recording.nativeMetadata);
-      paging.rail.appendChild(createInlineRecordingCard(projected, backendId, recording));
+      paging.rail.appendChild(createInlineRecordingCard(projected, backendId, recording,
+        artwork => recoverPublicFolderArtwork(paging, recording, artwork)));
     });
     releaseFolderHeight(paging.expansion);
     prioritizeFolderRail(paging.rail);
@@ -1318,7 +1378,8 @@
     notice.textContent = 'Ordnerinhalt wird geladen …';
     expansion.appendChild(notice);
     const paging = {client, backendId, path, request, expansion, rail, more,
-      offset: 0, hasMore: true, loading: null, prefetch: null, seen: new Set(), notice};
+      offset: 0, hasMore: true, loading: null, prefetch: null, seen: new Set(), notice,
+      artworkRecoveryQueue: [], artworkRecoveryActive: 0};
     inline.folder.paging = paging;
     const cache = global.VdrSuiteHomeCache;
     paging.ticket = cache && typeof cache.beginFolder === 'function'

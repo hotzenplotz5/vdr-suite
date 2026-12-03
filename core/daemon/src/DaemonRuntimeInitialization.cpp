@@ -3575,8 +3575,15 @@ bool DaemonRuntime::initialize()
                 for (const auto& recording : page.recordings) addNative(recording);
                 GenreRecordingPage cardPage;
                 if (!nativeIds.empty() &&
-                    (!GenreBrowserApiRuntime::instance().recordingCards(request.backendId, nativeIds, cardPage) ||
-                        cardPage.recordings.size() != nativeIds.size())) return result;
+                    !GenreBrowserApiRuntime::instance().recordingCards(request.backendId, nativeIds, cardPage))
+                    cardPage = GenreRecordingPage{};
+                // Folder membership is a browse snapshot, whereas the image
+                // endpoint resolves the current persisted recording. Mint
+                // artwork identities from the same current row as that owner.
+                std::map<std::string, VdrRecording> artworkInventory;
+                for (auto& recording : vdrRecordingCacheRepository_->findForBackendNativeIds(
+                         request.backendId, std::set<std::string>(nativeIds.begin(), nativeIds.end())))
+                    artworkInventory.try_emplace(recording.backendNativeId, std::move(recording));
                 const auto manualAssignments = metadataController_ && !nativeIds.empty()
                     ? metadataController_->findManualRecordingMetadataForBackend(request.backendId)
                     : std::map<std::string, ManualRecordingMetadataAssignment>{};
@@ -3615,7 +3622,16 @@ bool DaemonRuntime::initialize()
                         }
                     }
                     else entry.subtitle = VdrRecordingMetadataJsonSerializer::presentationSubtitle(recording);
-                    projectPublicRecordingCard(request.backendId, recording, manual, cardPage, entry);
+                    const auto current = artworkInventory.find(recording.backendNativeId);
+                    const auto& artworkRecording = current == artworkInventory.end()
+                        ? recording : current->second;
+                    projectPublicRecordingCard(request.backendId, artworkRecording, manual, cardPage, entry);
+                    // The compact Genre summary is not the authoritative
+                    // native artwork repository. Reuse the existing fallback
+                    // only for a missing ID, without loading cast or detail.
+                    if (entry.preferredArtworkId.empty())
+                        entry.preferredArtworkId = resolveContinueWatchingPreferredArtwork(
+                            artworkRecording, manual);
                     return true;
                 };
                 for (const auto& child : page.folders)

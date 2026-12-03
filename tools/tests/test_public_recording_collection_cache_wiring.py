@@ -21,7 +21,14 @@ class RecordingCacheWiringTest(unittest.TestCase):
         self.assertIn("folderPageForBackendByPublicId(", section)
         self.assertIn("static_cast<int>(request.offset), page, true)", section)
         self.assertIn("page.singleRecordingLeafCount", section)
-        self.assertIn("projectPublicRecordingCard(request.backendId, recording, manual, cardPage, entry)", section)
+        folder = section.split("if (request.browseFolders)", 1)[1].split(
+            "// ADR-0035 intentionally skips recordings", 1)[0]
+        self.assertNotIn("cardPage.recordings.size() != nativeIds.size()", folder)
+        self.assertIn("cardPage = GenreRecordingPage{};", folder)
+        self.assertIn("findForBackendNativeIds(", folder)
+        self.assertIn("projectPublicRecordingCard(request.backendId, artworkRecording, manual, cardPage, entry)", folder)
+        self.assertIn("if (entry.preferredArtworkId.empty())", folder)
+        self.assertIn("resolveContinueWatchingPreferredArtwork(", folder)
 
     def test_home_movies_use_persisted_card_artwork_and_public_bytes_owner(self):
         source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
