@@ -27,8 +27,9 @@ struct RootApprovalResult {
 // Accepts the existing JSON fields independently of whitespace/key order,
 // with independently verified root ownership, safe modes and file identity.
 // An optional backendId is accepted only in the matching scoped record.
-// Backend scope is mandatory for Core authority; empty scope is for the
-// existing backend-local installation approval, never a Core fallback.
+// Core may independently compare a distribution package's expected digest
+// with an authenticated observation for that backend. A local legacy record
+// is never a Core fallback.
 RootApprovalResult readRootMediaToolsApproval(
     const std::string& root, const std::string& backendId = {});
 

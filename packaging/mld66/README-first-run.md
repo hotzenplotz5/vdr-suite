@@ -13,35 +13,43 @@ an **MLD recipe integration contract**. The MLD BitBake recipe is **not stored
 in this repository**; it must explicitly adopt these source-level hooks.
 The MLD recipe remains an adapter to the [shared distribution first-run staging contract](../../docs/planning/distribution-first-run-setup.md). Debian/Ubuntu/yaVDR already include the common units and first-install package hooks. Their first-boot runtime behavior, like MLD's, still needs real system verification.
 
-## Media Tools: MLD-Funktionstest und Approval-Form (2. Dezember 2026)
+## Media Tools: distributionsübergreifende Paketinstallation (ADDON-SIM)
 
-Skippys erster MLD-Test belegte fehlendes `--enable-media-import`
-und zwei nicht ausgestellte Add-on-Freigaben. Der temporäre
-`/run`-Opt-in ließ den Agenten nach einem Neustart tatsächlich mit dem
-Import-Executor laufen. Pit meldete danach, dass er den Startparameter
-und die Build-Versionskennung im MLD-Nightbuild ergänzt hat; diese
-externen Binär-/Laufzeitergebnisse sind damit **noch nicht** abgenommen.
+Die bisherigen MLD-Laufzeittests sind noch nicht abgenommen. Der neue
+Agent benötigt im normalen Dienstbetrieb keine zusätzlichen Startparameter.
+Vorhandene Startparameter bleiben kompatibel.
 
-**Wichtig für das MLD-Media-Tools-BitBake-Rezept:** Die zwei
-`addon.json`-Kopien in `libexec` und `share` sind erwartete Metadaten.
-`/etc/vdr-suite/addon-approvals/rectools.json` und
-`rectools.<BACKEND_ID>.json` sind dagegen **Administratorfreigaben**,
-die nicht mit dem Add-on-Paket ausgeliefert oder beim Paketbau aus dem
-Handler-Hash automatisch ausgestellt werden sollen. Die im MLD-Thread
-gezeigte JSON-Struktur `addon/handler/backend_id/sha256` entspricht
-nicht dem kanonischen siebenfeldrigen VDR-Suite-Approval-Vertrag.
+Das reguläre Add-on-Paket liefert drei Worker, die bestehende
+`addon.json` im libexec-Verzeichnis mit dem beim Paketbau ermittelten
+`packageSha256` und die unveränderte beschreibende share-Metadatei samt
+Inventar. Die beiden bisherigen Administratorfreigaben sind für dasselbe
+vertrauenswürdig installierte Paket auf Core und Agent nicht mehr nötig.
+Widerrufene Freigaben und ausdrückliche Deaktivierung bleiben wirksam.
+Bei abweichenden Remote-Builds braucht Core weiterhin unabhängig
+beschaffte, backendbezogene Vertrauensdaten; die Meldung des Agents genügt nicht.
 
-Der [MLD Media-Tools-Laufzeittest](media-tools-temporary-runtime-test.md)
-beschreibt die bestehende separate Freigabe mit dem richtigen
-Issuer und dessen drei Python-Modulabhängigkeiten. Die **rein lesende**,
-standalone Diagnose
-`tools/addons/diagnose_mld_media_tools_approvals.py` unterscheidet
-fehlende, falsch formatierte und kanonisch strukturierte
-Freigabedateien, ohne Rechte zu erteilen oder Hashes offenzulegen.
-Sie kann auch ohne installierten `tools/addons/`-Quellbaum
-auf einem MLD-Testhost ausgeführt werden. Der frühere reversible
-Agent-Opt-in bleibt ausschließlich für Testhosts ohne diesen
-Startparameter dokumentiert.
+Das externe MLD-Rezept kann denselben Build-Schritt nach dem finalen
+Strippen der Worker auf dem isolierten Paketbaum ausführen:
+
+```sh
+python3 "${S}/tools/addons/stage_media_tools_runtime.py" \
+    --package-root "${D}" --source-commit "${SRCREV}"
+```
+
+Dieser Schritt gehört in den Paketbau (finale Bytes, nicht auf den
+installierten Host). Die normale Paketinstallation legt einmalig die
+root-eigenen Verzeichnisse `/etc/vdr-suite/addon-sources` und
+`/etc/vdr-suite/addon-approvals` und darin die vorhandene
+`rectools.import-running.lock` an. Die leere Lock-Datei muss bei Updates
+und Deinstallation erhalten bleiben; sie ist keine Freigabedatei.
+Der Debian-Postinst zeigt die wiederholsichere Initialisierung.
+Bestehende Quellenkonfiguration und Rechte bleiben erhalten.
+
+Die alten Issuer/Diagnose-Skripte bleiben für Legacy-Installationen
+verfügbar; sie gehören nicht mehr zum normalen Paketinstallationsablauf.
+Eigene Quell-/Videoverzeichnisse müssen wie bisher für das Agent-Konto
+und dessen systemd-Sandbox zugänglich sein. Die neue Paketierung und
+der tatsächliche Import müssen auf MLD noch getestet werden.
 
 ## MLD binary version identity (24 November 2026)
 

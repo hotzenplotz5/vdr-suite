@@ -121,6 +121,57 @@ def digest(path: Path) -> str:
     return h.hexdigest()
 
 
+def write_packaged_manifest(root: Path, expected_sha: str) -> None:
+    """Package-build metadata, never a live-system approval issuer."""
+    module = json.loads((root / SHARED_REL / "addon.json").read_text(encoding="utf-8"))
+    handler = root / WORKER_REL / WORKERS[0]
+    companion = root / WORKER_REL / "addon.json"
+    if not regular(handler) or digest(handler) != expected_sha:
+        raise ValueError("package handler changed before metadata publication")
+    if companion.is_symlink() or companion.parent.resolve() != root / WORKER_REL:
+        raise ValueError("invalid package metadata destination")
+    companion.write_text(json.dumps(
+        dict(module, packageSha256=expected_sha), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
+    companion.chmod(0o644)
+
+
+def prepare_distribution_payload(root: Path, source: str) -> None:
+    """Reuse the Debian payload contract for other distributions' build roots."""
+    if (not root.is_absolute() or root.resolve() != root or root == Path("/") or
+            not root.is_dir() or (root / MANIFEST_NAME).exists()):
+        raise ValueError("expected an isolated distribution package root")
+    if not valid_source_identity(source, recipe_source=True):
+        raise ValueError("expected the distribution recipe source revision")
+    module = validate_directory(root / SHARED_REL, "rectools")
+    for worker in WORKERS:
+        file = root / WORKER_REL / worker
+        if not regular(file) or file.parent.resolve() != root / WORKER_REL:
+            raise ValueError("missing package worker: " + worker)
+        with file.open("rb") as stream:
+            if stream.read(4) != b"\\x7fELF":
+                raise ValueError("package worker is not ELF: " + worker)
+    expected_sha = digest(root / WORKER_REL / WORKERS[0])
+    write_packaged_manifest(root, expected_sha)
+    inventory = {
+        "schema": 1, "module": "rectools", "package": module["package"],
+        "version": module["version"], "prepared_source_sha": source,
+        "approved_handler_sha256": expected_sha,
+        "files": {
+            rel: {"role": role, "sha256": digest(root / rel),
+                  "size": (root / rel).stat().st_size,
+                  "mode": stat.S_IMODE((root / rel).stat().st_mode)}
+            for rel, role in sorted(payload_roles().items())
+        }
+    }
+    target = root / INVENTORY_REL
+    if target.is_symlink() or target.parent.resolve() != root / SHARED_REL:
+        raise ValueError("invalid package inventory destination")
+    target.write_text(json.dumps(inventory, indent=2, sort_keys=True) + "\n",
+                      encoding="utf-8")
+    target.chmod(0o644)
+
+
 def compose(work: Path, output: Path, expected_sha: str, *,
             recipe_source: bool = False) -> None:
     if (len(expected_sha) != 64 or any(c not in "0123456789abcdef"
@@ -191,9 +242,7 @@ def compose(work: Path, output: Path, expected_sha: str, *,
         agent_manifest = worker_dir / "addon.json"
         if recipe_source:
             # Hash finalized build bytes, before packaging; no runtime issuer.
-            agent_manifest.write_text(json.dumps(
-                dict(manifest, packageSha256=expected_sha), indent=2, sort_keys=True) + "\n",
-                encoding="utf-8")
+            write_packaged_manifest(stage, expected_sha)
         else:
             shutil.copyfile(source_metadata / "addon.json", agent_manifest)
         os.chmod(agent_manifest, 0o644)
@@ -243,9 +292,21 @@ def main() -> int:
     parser.add_argument("--output-stage", type=Path)
     parser.add_argument("--verify-stage", type=Path,
                         help="read-only stage and add-on inventory verification")
-    parser.add_argument("--approved-handler-sha256", required=True)
+    parser.add_argument("--approved-handler-sha256")
+    parser.add_argument("--package-root", type=Path,
+                        help="prepare metadata in an isolated distribution build root")
+    parser.add_argument("--source-commit")
     args = parser.parse_args()
     try:
+        if args.package_root is not None:
+            if not args.source_commit or any((args.verify_stage, args.prepared_workdir,
+                                              args.output_stage, args.approved_handler_sha256)):
+                parser.error("--package-root requires only --source-commit")
+            prepare_distribution_payload(args.package_root, args.source_commit)
+            print("MEDIA_TOOLS_PACKAGE_METADATA=PASS")
+            return 0
+        if not args.approved_handler_sha256 or args.source_commit:
+            parser.error("manual staging requires --approved-handler-sha256")
         if args.verify_stage is not None:
             if args.prepared_workdir is not None or args.output_stage is not None:
                 parser.error("--verify-stage cannot compose a stage")

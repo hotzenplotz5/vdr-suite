@@ -478,11 +478,7 @@ create('/etc/vdr-suite/addon-approvals/rectools.import-running.lock', '')
 if source_ready and video_ready:
     create('/etc/vdr-suite/addon-sources/media-import.tsv',
            f'{backend}\tlocal-media-import\t{source}\t{video}\t*\n')
-override = ('[Service]\nExecStart=\n'
-            'ExecStart=/usr/sbin/vdr-suite-backend-agent --config '
-            '/etc/vdr-suite/backend-agent.conf --enable-media-import '
-            '--enable-media-shrink --media-shrink-state-dir '
-            '/var/lib/vdr-suite/backend-agent/media-shrink\n')
+override = '[Service]\n'
 if video_ready:
     override += 'ReadWritePaths=' + video + '\n'
 if source_ready:

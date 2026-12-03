@@ -90,14 +90,21 @@ if [ -f "$LEDGER" ]; then
     [[ "${entries[0]}" = "$BACKEND"$'\t'local-media-import$'\t'* ]] ||
     stop 'custom source inventory; refuse to overwrite'
 fi
-[ -f "$OVERRIDE" ] && grep -Fxq \
-  'ExecStart=/usr/sbin/vdr-suite-backend-agent --config /etc/vdr-suite/backend-agent.conf --enable-media-import --enable-media-shrink --media-shrink-state-dir /var/lib/vdr-suite/backend-agent/media-shrink' \
-  "$OVERRIDE" || stop 'unrecognized Backend Agent override'
+# The named drop-in may contain only the old Suite-generated service settings
+# or the new path-only form. Never replace another administrator's directives.
+if [ -f "$OVERRIDE" ]; then
+  while IFS= read -r line; do
+    case "$line" in
+      ''|'[Service]'|'ExecStart='|'ExecStart=/usr/sbin/vdr-suite-backend-agent --config /etc/vdr-suite/backend-agent.conf --enable-media-import --enable-media-shrink --media-shrink-state-dir /var/lib/vdr-suite/backend-agent/media-shrink'|ReadWritePaths=*) ;;
+      *) stop 'unrecognized Backend Agent override' ;;
+    esac
+  done < "$OVERRIDE"
+fi
 
 BACKUP=$(mktemp -d /root/vdr-suite-media-path-backup.XXXXXXXX) ||
   stop 'cannot create root backup'
 [ ! -f "$LEDGER" ] || cp -p -- "$LEDGER" "$BACKUP/media-import.tsv"
-cp -p -- "$OVERRIDE" "$BACKUP/20-media-tools.conf"
+[ ! -f "$OVERRIDE" ] || cp -p -- "$OVERRIDE" "$BACKUP/20-media-tools.conf"
 echo "CONFIG_BACKUP=$BACKUP"
 
 TEMP_LEDGER=$(mktemp "$LEDGER_DIR/.media-import.tsv.XXXXXXXX") ||
@@ -109,8 +116,6 @@ printf '%s\tlocal-media-import\t%s\t%s\t*\n' \
   "$BACKEND" "$SOURCE" "$VIDEO" > "$TEMP_LEDGER"
 printf '%s\n' \
   '[Service]' \
-  'ExecStart=' \
-  'ExecStart=/usr/sbin/vdr-suite-backend-agent --config /etc/vdr-suite/backend-agent.conf --enable-media-import --enable-media-shrink --media-shrink-state-dir /var/lib/vdr-suite/backend-agent/media-shrink' \
   "ReadWritePaths=$VIDEO" \
   "ReadWritePaths=$SOURCE" > "$TEMP_OVERRIDE"
 chmod 0644 "$TEMP_LEDGER" "$TEMP_OVERRIDE"

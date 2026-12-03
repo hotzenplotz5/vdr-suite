@@ -48,6 +48,26 @@ previews. No installed VDR path is touched. TVScraper metadata continues
 through the native SuiteBridge/Core provider integration (ADR-0036);
 existing installations are not modified by this source-only change.
 
+## ADDON-SIM: normal distribution packages
+
+Normal distribution packages generate `packageSha256` in the existing
+protected libexec companion during the build, after the worker bytes are
+final. The descriptive share manifest and payload inventory remain in
+their existing locations. Core independently reads its own trusted
+package metadata and compares version, origin and digest with the
+authenticated Agent for the selected backend. A different remote build
+still needs independently sourced scoped evidence. A reported remote
+digest is never an approval.
+
+Existing positive legacy records remain compatible; a package update
+does not require their rotation. A scoped or local explicit revocation
+is respected. Administrator enable is an enrollment-bound preference,
+not a permanently pinned historical package hash. Existing user grants,
+backend authority, command receipts and pinned execution checks remain.
+This section supersedes the earlier *manual installation* requirements
+below for the regular distribution package path. Real APT/MLD runtime
+and cross-distribution remote acceptance are still pending.
+
 ## Root-owned handler approval lifecycle checkpoint
 
 For the fixed Media Tools handler, an independently approved root record
