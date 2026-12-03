@@ -700,7 +700,11 @@
     const title = recordingTitle(recording);
     const nextUrl = publicPath(homePreview(posterUrl(recording)));
     const artwork = card.children[0];
-    if (card.__vdrSuiteMovieArtworkUrl !== nextUrl) {
+    // A prior image error removed the IMG. On the existing refresh path,
+    // retry that URL once, while retaining successful and pending images.
+    const failedArtwork = nextUrl && artwork &&
+      artwork.className === 'media-home-discovery-artwork no-artwork';
+    if (card.__vdrSuiteMovieArtworkUrl !== nextUrl || failedArtwork) {
       const replacement = createArtwork(recording);
       card.insertBefore(replacement, artwork);
       artwork.remove();

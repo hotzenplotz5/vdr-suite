@@ -1490,7 +1490,11 @@
     let artwork = directChildWithClass(card, 'media-home-discovery-artwork');
     let copy = directChildWithClass(card, 'media-home-discovery-copy');
 
-    if (!artwork || card.dataset.artworkSignature !== artworkSignature) {
+    // Keep a valid/pending image on refresh, but recover a previous
+    // transient image error even when the canonical poster URL is unchanged.
+    const failedArtwork = posterUrl && artwork &&
+      artwork.className === 'media-home-discovery-artwork no-artwork';
+    if (!artwork || card.dataset.artworkSignature !== artworkSignature || failedArtwork) {
       const nextArtwork = createPosterArtwork(
         projected.title,
         projected.posterUrl,

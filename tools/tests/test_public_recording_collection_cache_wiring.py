@@ -30,6 +30,15 @@ class RecordingCacheWiringTest(unittest.TestCase):
         self.assertIn("recordingCards(", home)
         self.assertNotIn('if (request.homeView == "new")', home)
         self.assertIn("projectPublicRecordingCard(", home)
+        # Card enrichment is optional; the authoritative Home page must not
+        # disappear because the secondary Genre query omits a recording.
+        self.assertNotIn("cardPage.recordings.size() != page.items.size()", home)
+        self.assertIn("cardPage = GenreRecordingPage{};", home)
+        self.assertIn("if (!nativeIds.empty()", home)
+        projector = source.split("void projectPublicRecordingCard(", 1)[1].split(
+            "entry.card.cardTitle", 1)[0]
+        self.assertIn("summary == cardPage.recordings.end()", projector)
+        self.assertIn("publicSearchPreferredArtworkId(", projector)
         artwork = source.split("registerRecordingArtworkLookup(", 1)[1].split(
             "// ADR-0035:", 1)[0]
         self.assertIn("resolver.resolveForRead(", artwork)

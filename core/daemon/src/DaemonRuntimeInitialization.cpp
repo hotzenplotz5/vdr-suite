@@ -3678,9 +3678,14 @@ bool DaemonRuntime::initialize()
                     std::vector<std::string> nativeIds;
                     for (const auto& row : page.items)
                         nativeIds.push_back(row.recording.backendNativeId);
-                    if (!GenreBrowserApiRuntime::instance().recordingCards(
-                            request.backendId, nativeIds, cardPage) ||
-                        cardPage.recordings.size() != page.items.size()) return result;
+                    // The authoritative Home page is already selected. Optional
+                    // card summaries may lag a cache refresh or be unavailable.
+                    // Keep the page and let projectPublicRecordingCard use its
+                    // existing manual/cached fallback for each missing summary.
+                    if (!nativeIds.empty() &&
+                        !GenreBrowserApiRuntime::instance().recordingCards(
+                            request.backendId, nativeIds, cardPage))
+                        cardPage = GenreRecordingPage{};
                 }
                 PublicRecordingCollectionProjection projection(*publicRecordingIdentities_);
                 for (const auto& row : page.items)
