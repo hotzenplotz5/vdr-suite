@@ -3720,6 +3720,11 @@ bool DaemonRuntime::initialize()
                     // query. No second metadata lookup or image request.
                     const auto& manual = row.manualAssignment;
                     projectPublicRecordingCard(request.backendId, row.recording, manual, cardPage, entry);
+                    // Same native-only artwork fallback as folder/Continue
+                    // Watching cards when the compact summary lacks an ID.
+                    if (entry.preferredArtworkId.empty())
+                        entry.preferredArtworkId = resolveContinueWatchingPreferredArtwork(
+                            row.recording, manual);
                     entry.recordedAt = item.recordedAt;
                     entry.durationSeconds = item.durationSeconds;
                     entry.durationKnown = item.durationKnown;
@@ -4067,6 +4072,12 @@ bool DaemonRuntime::initialize()
                     projectPublicGenreRecordingCard(request.backendId, found, item,
                         item.seriesManualRevision > 0, item.manualCardPosterReference,
                         item.seriesManualRevision, view);
+                    // A locked manual assignment is exclusive, including an
+                    // intentionally missing poster. Otherwise reuse the same
+                    // existing native artwork fallback as the Home cards.
+                    if (view.preferredArtworkId.empty() && item.seriesManualRevision <= 0)
+                        view.preferredArtworkId = resolveContinueWatchingPreferredArtwork(
+                            found, {});
                     if (!view.seriesGroupKey.empty() && view.seriesAncestorFolderIds.empty() &&
                         found.backendNativeId.empty()) return PublicGenreCollectionResult{};
                     result.recordings.push_back(std::move(view));

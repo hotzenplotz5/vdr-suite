@@ -62,6 +62,19 @@ require("VdrRecordingArtworkIdentity::assetId(", artwork_lookup,
         "device manual posters must use the existing opaque artwork ID")
 require("PublicRecordingArtworkStatus::notFound", artwork_lookup,
         "missing/manual-stale poster must have a deterministic missing result")
+collection_lookup = daemon_init[
+    daemon_init.index("registerRecordingCollectionLookup("):
+    daemon_init.index("registerRecordingDetailLookup(")]
+home_lookup = collection_lookup[collection_lookup.index("if (!request.homeView.empty())"):]
+require("resolveContinueWatchingPreferredArtwork(\n                            row.recording, manual)", home_lookup,
+        "Public Home must share the existing folder native-artwork fallback")
+genre_lookup = daemon_init[
+    daemon_init.index("registerGenreCollectionLookup("):
+    daemon_init.index("registerEpgGenreLookup(")]
+require("view.preferredArtworkId.empty() && item.seriesManualRevision <= 0", genre_lookup,
+        "Genre native artwork fallback must preserve exclusive manual assignment")
+require("resolveContinueWatchingPreferredArtwork(\n                            found, {})", genre_lookup,
+        "Genre must share the existing native artwork fallback")
 require("recordingCacheRefreshQueue_.request(", daemon_init,
         "native info correction must request existing Recording cache refresh")
 require("ManualRecordingMetadataApiRuntime::instance().reset();", daemon_shutdown,
