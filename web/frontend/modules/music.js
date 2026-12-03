@@ -12,6 +12,96 @@
     if(!validGain(gain))return 1;
     return Math.min(8,Math.pow(10,gain/20000),validPeak(peak)?999000/peak:1);
   }
+  // Optional buffered transport for genuinely adjacent PCM intervals. The
+  // same browser queue owns both direct and buffered playback. There is no
+  // crossfade and no second native player. Keep only current and next.
+  const BUFFER_MAX_ENCODED=48*1024*1024,BUFFER_MAX_PCM=96*1024*1024;
+  async function decodeBounded(context,url,session,item,signal){
+    const length=Number(session.byteLength),duration=Number(item.durationMs)/1000;
+    if(!Number.isSafeInteger(length)||length<=0||length>BUFFER_MAX_ENCODED||
+       !Number.isFinite(duration)||duration<=0||duration*context.sampleRate*8>BUFFER_MAX_PCM)
+      throw Error('Track exceeds buffered playback budget');
+    const response=await global.fetch(url,{credentials:'same-origin',cache:'no-store',signal});
+    if(response.status!==200||!response.body||typeof response.body.getReader!=='function')
+      throw Error('Buffered audio response unavailable');
+    const reader=response.body.getReader(),encoded=new Uint8Array(length);
+    let offset=0;
+    try{
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        if(!value||offset+value.byteLength>length)throw Error('Audio response length mismatch');
+        encoded.set(value,offset);offset+=value.byteLength;
+      }
+      if(offset!==length||signal.aborted)throw Error('Audio response incomplete');
+    }catch(error){try{await reader.cancel();}catch(_){}throw error;}
+    finally{reader.releaseLock();}
+    const buffer=await context.decodeAudioData(encoded.buffer);
+    if(signal.aborted||!buffer||!Number.isFinite(buffer.duration)||buffer.duration<=0||
+       buffer.numberOfChannels<1||buffer.numberOfChannels>2||
+       buffer.length*buffer.numberOfChannels*4>BUFFER_MAX_PCM)
+      throw Error('Decoded audio exceeds buffered playback budget');
+    return buffer;
+  }
+  function createGaplessTransport(context,onAdvance,onFinish){
+    const master=context.createGain();master.connect(context.destination);
+    let current=null,next=null,mode='off';
+    function release(slot,stop){
+      if(!slot)return;
+      slot.source.onended=null;
+      if(stop)try{slot.source.stop();}catch(_){}
+      slot.source.disconnect();slot.gain.disconnect();
+    }
+    function schedule(data,when,offset=0){
+      const source=context.createBufferSource(),gain=context.createGain();
+      source.buffer=data.buffer;gain.gain.value=replayMultiplier(data.replayGain,mode);
+      source.connect(gain);gain.connect(master);
+      const slot={data,source,gain,when,offset,end:when+data.buffer.duration-offset};
+      source.onended=()=>{
+        if(current!==slot)return;
+        release(slot,false);
+        const successor=next;current=successor;next=null;
+        if(successor)onAdvance(successor.data);
+        else onFinish();
+      };
+      try{source.start(when,offset);}
+      catch(error){release(slot,true);throw error;}
+      return slot;
+    }
+    function clearNext(){
+      // Once its clock interval starts, let the ended callback promote it.
+      if(next&&next.when<=context.currentTime)return false;
+      release(next,true);next=null;return true;
+    }
+    function stop(){release(next,true);release(current,true);current=next=null;}
+    return {
+      start(data){stop();current=schedule(data,context.currentTime+0.035);},
+      stage(data){
+        if(!current||!clearNext()||current.end<=context.currentTime+0.02)return false;
+        // Exact endpoint of the decoded current buffer, not an ended-event
+        // timestamp or HTMLMediaElement currentTime estimate.
+        next=schedule(data,current.end);return true;
+      },
+      clearNext,stop,
+      dispose(){stop();master.disconnect();},
+      data(){return current&&current.data;},
+      nextData(){return next&&next.data;},
+      position(){return current?Math.max(0,Math.min(current.data.buffer.duration,current.offset+context.currentTime-current.when)):0;},
+      seek(seconds){
+        if(!current||!clearNextIfNotStarted())return false;
+        const data=current.data,staged=next&&next.data;
+        const offset=Math.max(0,Math.min(data.buffer.duration-0.001,seconds));
+        stop();current=schedule(data,context.currentTime+0.035,offset);
+        if(staged)next=schedule(staged,current.end);return true;
+      },
+      setVolume(value){master.gain.value=Math.max(0,Math.min(1,value));},
+      setMode(value){
+        mode=value;
+        for(const slot of [current,next])if(slot)slot.gain.gain.value=replayMultiplier(slot.data.replayGain,mode);
+      }
+    };
+    function clearNextIfNotStarted(){return !next||next.when>context.currentTime;}
+  }
   function mount(host,options) {
     const doc=host.ownerDocument,api=options.api,backendId=options.backendId;
     const en=String(options.locale||'').startsWith('en');
@@ -105,6 +195,111 @@
     let browserEpoch=0,browserWork=Promise.resolve(),browserSession=null;
     const AudioContext=global.AudioContext||global.webkitAudioContext;
     let audioContext=null,directGain=null,replayMode='off';
+    const gaplessCapable=!!(AudioContext&&AudioContext.prototype.decodeAudioData&&
+      AudioContext.prototype.createBufferSource&&global.fetch&&global.AbortController);
+    let gaplessRequested=false,bufferEngine=null,bufferLoadAbort=null,bufferPrefetchAbort=null;
+    let bufferPrefetch=Promise.resolve(),bufferToken=0,bufferTarget=null,bufferTimer=null;
+    let bufferControls=null,bufferPlay=null,bufferSeek=null,bufferVolume=null,bufferClock=null;
+    const gaplessStatus=node('p','');gaplessStatus.setAttribute('role','status');
+    function refreshBufferedUi(){
+      if(!bufferControls)return;
+      const data=bufferEngine&&bufferEngine.data();
+      bufferControls.hidden=!data;audio.hidden=!!data;
+      if(data){
+        const duration=data.buffer.duration,position=bufferEngine.position();
+        bufferSeek.max=String(duration);bufferSeek.value=String(position);
+        bufferClock.textContent=clock(position*1000)+' / '+clock(duration*1000);
+        bufferPlay.textContent=audioContext.state==='running'?'Pause':word('Wiedergabe','Play');
+      }
+    }
+    function cancelPrefetch(){
+      ++bufferToken;
+      if(bufferPrefetchAbort)bufferPrefetchAbort.abort();
+      bufferPrefetchAbort=null;bufferTarget=null;
+    }
+    function stopBuffered(){
+      cancelPrefetch();
+      if(bufferLoadAbort)bufferLoadAbort.abort();
+      bufferLoadAbort=null;
+      if(bufferEngine){bufferEngine.dispose();bufferEngine=null;}
+      if(bufferTimer!==null){global.clearInterval(bufferTimer);bufferTimer=null;}
+      refreshBufferedUi();
+    }
+    function nextBufferedItem(){
+      if(browserIndex+1<browserQueue.length)return browserQueue[browserIndex+1];
+      // A shuffled repeat cycle is re-permuted at the actual boundary.
+      // Do not schedule an old first item in anticipation of that change.
+      if(browserRepeat&&(!browserShuffle||browserQueue.length===1))return browserQueue[0];
+      return null;
+    }
+    function prepareBufferedNext(){
+      if(!bufferEngine||!bufferEngine.data())return;
+      const item=gaplessRequested?nextBufferedItem():null;
+      if(item&&bufferTarget===item)return;
+      if(!bufferEngine.clearNext())return;
+      cancelPrefetch();
+      if(!item){gaplessStatus.textContent=word('Pufferwiedergabe','Buffered playback');return;}
+      bufferTarget=item;
+      const token=bufferToken,epoch=browserEpoch,engine=bufferEngine;
+      const controller=new global.AbortController();bufferPrefetchAbort=controller;
+      const valid=()=>!disposed&&epoch===browserEpoch&&token===bufferToken&&bufferEngine===engine&&!controller.signal.aborted;
+      const previous=bufferPrefetch;
+      gaplessStatus.textContent=word('Nächster Titel wird vorbereitet …','Preparing next track …');
+      bufferPrefetch=previous.catch(()=>{}).then(async()=>{
+        if(!valid())return;
+        let session=null;
+        try{
+          const result=await api.createMusicSession(browserOpts(false),item.trackId);
+          session=result&&result.mediaSession;
+          if(!valid())return;
+          if(!session||session.trackId!==item.trackId)throw Error('Unexpected music session');
+          const buffer=await decodeBounded(audioContext,api.musicAudioUrl(session),session,item,controller.signal);
+          if(!valid())return;
+          const ready=engine.stage({item,buffer,replayGain:session.replayGain});
+          gaplessStatus.textContent=ready?word('Gapless: nächster Titel bereit','Gapless: next track ready'):
+            word('Nächster Titel nicht rechtzeitig bereit','Next track not ready in time');
+        }catch(error){
+          if(valid())gaplessStatus.textContent=word('Kein nahtloser Übergang für diesen Titel','Gapless unavailable for this track');
+        }finally{
+          if(session)await retireBrowser(session,epoch,disposed||epoch!==browserEpoch);
+          if(token===bufferToken)bufferPrefetchAbort=null;
+        }
+      });
+    }
+    async function startBuffered(item,session,epoch){
+      if(!gaplessRequested||!gaplessCapable||!audioContext)return false;
+      const controller=new global.AbortController();bufferLoadAbort=controller;
+      try{
+        const buffer=await decodeBounded(audioContext,api.musicAudioUrl(session),session,item,controller.signal);
+        if(disposed||epoch!==browserEpoch||controller.signal.aborted)return false;
+        const engine=createGaplessTransport(audioContext,data=>{
+          if(disposed||bufferEngine!==engine||epoch!==browserEpoch)return;
+          browserIndex=browserQueue.indexOf(data.item);paintBrowserTrack(data.item);
+          bufferTarget=null;renderBrowserQueue();applyReplayGain();refreshBufferedUi();
+          gaplessStatus.textContent=word('Nahtloser Übergang geplant und ausgeführt','Gapless transition scheduled and executed');
+          prepareBufferedNext();
+        },()=>{
+          if(disposed||bufferEngine!==engine||epoch!==browserEpoch)return;
+          browserStep(1);
+        });
+        bufferEngine=engine;
+        engine.setMode(replayMode);engine.setVolume(audio.muted?0:Number.isFinite(audio.volume)?audio.volume:1);
+        engine.start({item,buffer,replayGain:session.replayGain});
+        if(bufferVolume)bufferVolume.value=String(audio.muted?0:Number.isFinite(audio.volume)?audio.volume:1);
+        browserSession=null;applyReplayGain();refreshBufferedUi();
+        browserStatus.textContent='';
+        gaplessStatus.textContent=word('Pufferwiedergabe','Buffered playback');
+        if(typeof global.setInterval==='function')bufferTimer=global.setInterval(refreshBufferedUi,250);
+        await retireBrowser(session,epoch,disposed||epoch!==browserEpoch);
+        if(!disposed&&epoch===browserEpoch&&bufferEngine===engine)prepareBufferedNext();
+        return true;
+      }catch(error){
+        if(!disposed&&epoch===browserEpoch){
+          stopBuffered();gaplessStatus.textContent=word('Gapless nicht verfügbar – Direktwiedergabe','Gapless unavailable – direct playback');
+        }
+        return false;
+      }finally{if(bufferLoadAbort===controller)bufferLoadAbort=null;}
+    }
     const replayStatus=node('p','');
     function ensureAudioContext(){
       if(!AudioContext)return null;
@@ -123,10 +318,12 @@
       directGain=gain;return gain;
     }
     function applyReplayGain(){
-      const tags=browserSession&&browserSession.replayGain;
+      const buffered=bufferEngine&&bufferEngine.data();
+      const tags=buffered?buffered.replayGain:browserSession&&browserSession.replayGain;
       const multiplier=replayMultiplier(tags,replayMode);
       if(directGain)directGain.gain.value=multiplier;
-      replayStatus.textContent=replayMode==='off'?'':!directGain
+      if(bufferEngine)bufferEngine.setMode(replayMode);
+      replayStatus.textContent=replayMode==='off'?'':!directGain&&!buffered
         ?word('ReplayGain nicht verfügbar','ReplayGain unavailable')
         :!tags||!(Number.isInteger(tags.trackGainMilliDb)||replayMode==='album'&&Number.isInteger(tags.albumGainMilliDb))
           ?word('Keine passenden ReplayGain-Tags','No matching ReplayGain tags')
@@ -183,10 +380,12 @@
     function browserAction(action){
       if(!browserEnabled||disposed)return;
       const epoch=++browserEpoch;
-      detachAudio();
+      const pendingBuffer=bufferPrefetch;stopBuffered();detachAudio();
+      if(audioContext)ensureAudioContext();
       browserWork=browserWork.catch(()=>{}).then(async()=>{
         const old=browserSession;browserSession=null;applyReplayGain();
         await retireBrowser(old,epoch);
+        await pendingBuffer.catch(()=>{});
         if(disposed||epoch!==browserEpoch)return;
         await action(epoch);
       }).catch(error=>{
@@ -201,6 +400,8 @@
       if(disposed||epoch!==browserEpoch){await retireBrowser(session,epoch,true);return;}
       if(!session)throw Error('Missing media session');
       browserSession=session;applyReplayGain();
+      if(await startBuffered(item,session,epoch))return;
+      if(disposed||epoch!==browserEpoch)return;
       try{
         audio.src=api.musicAudioUrl(session);
         // Do not block subsequent owner commands on an unresolved play()
@@ -264,7 +465,7 @@
         const epoch=browserEpoch;
         browserWork=browserWork.catch(()=>{}).then(async()=>{
           const items=await browserItems(kind,item,epoch);
-          if(items&&!disposed&&epoch===browserEpoch){appendBrowserItems(items);renderBrowserQueue();}
+          if(items&&!disposed&&epoch===browserEpoch){appendBrowserItems(items);renderBrowserQueue();prepareBufferedNext();}
         }).catch(error=>{if(!disposed&&epoch===browserEpoch)browserStatus.textContent=errorText(error);});
         return;
       }
@@ -278,7 +479,7 @@
       });
     }
     function abandonBrowser(){
-      ++browserEpoch;detachAudio();
+      ++browserEpoch;stopBuffered();detachAudio();
       const session=browserSession;browserSession=null;applyReplayGain();
       void retireBrowser(session,browserEpoch,true);
     }
@@ -288,22 +489,52 @@
       button(transport,word('Lokal stoppen','Stop local'),stopBrowser);
       button(transport,word('Lokal nächster Titel','Local next'),()=>browserStep(1));
       const repeatLocal=button(transport,word('Lokal wiederholen','Repeat local'),()=>{
-        browserRepeat=!browserRepeat;repeatLocal.setAttribute('aria-pressed',String(browserRepeat));
+        browserRepeat=!browserRepeat;repeatLocal.setAttribute('aria-pressed',String(browserRepeat));prepareBufferedNext();
       });
       repeatLocal.setAttribute('aria-pressed','false');
       const shuffleLocal=button(transport,word('Lokal Zufall','Shuffle local'),()=>{
         browserShuffle=!browserShuffle;shuffleLocal.setAttribute('aria-pressed',String(browserShuffle));
-        reorderUpcoming();renderBrowserQueue();
+        reorderUpcoming();renderBrowserQueue();prepareBufferedNext();
       });
       shuffleLocal.setAttribute('aria-pressed','false');
       browserPanel.appendChild(transport);
+      if(gaplessCapable){
+        const gapless=button(transport,'Gapless',()=>{
+          gaplessRequested=!gaplessRequested;
+          if(gaplessRequested){
+            try{if(!ensureAudioContext())throw Error('Web Audio unavailable');}
+            catch(error){gaplessRequested=false;gaplessStatus.textContent=word('Gapless nicht verfügbar','Gapless unavailable');return;}
+          }
+          gapless.setAttribute('aria-pressed',String(gaplessRequested));
+          gaplessStatus.textContent=gaplessRequested?word('Gapless ab dem nächsten Titel','Gapless from next track'):
+            word('Direktwiedergabe ab dem nächsten Titel','Direct playback from next track');
+          prepareBufferedNext();
+        });
+        gapless.setAttribute('aria-pressed','false');
+        bufferControls=node('div',undefined,'suite-music-controls');bufferControls.hidden=true;
+        bufferPlay=button(bufferControls,'Pause',()=>{
+          if(!bufferEngine)return;
+          const action=audioContext.state==='running'?audioContext.suspend():audioContext.resume();
+          Promise.resolve(action).then(refreshBufferedUi).catch(()=>{});
+        });
+        bufferSeek=node('input');bufferSeek.type='range';bufferSeek.min='0';bufferSeek.step='0.1';
+        bufferSeek.setAttribute('aria-label',word('Lokale Wiedergabeposition','Local playback position'));
+        bufferSeek.addEventListener('change',()=>{if(bufferEngine){bufferEngine.seek(Number(bufferSeek.value));refreshBufferedUi();}});
+        bufferVolume=node('input');bufferVolume.type='range';bufferVolume.min='0';bufferVolume.max='1';bufferVolume.step='0.01';bufferVolume.value='1';
+        bufferVolume.setAttribute('aria-label',word('Lokale Lautstärke','Local volume'));
+        bufferVolume.addEventListener('input',()=>{
+          const value=Number(bufferVolume.value);audio.volume=value;audio.muted=false;if(bufferEngine)bufferEngine.setVolume(value);
+        });
+        bufferClock=node('span','');bufferControls.append(bufferSeek,bufferClock,bufferVolume);
+        browserPanel.append(bufferControls,gaplessStatus);
+      }
       if(features.replayGain===true&&AudioContext){
         const gainControls=node('div',undefined,'suite-music-controls');
         const choices=[];
         for(const [mode,de,enLabel] of [['off','ReplayGain aus','ReplayGain off'],['track','ReplayGain Titel','ReplayGain track'],['album','ReplayGain Album','ReplayGain album']]){
           const choice=button(gainControls,word(de,enLabel),()=>{
             if(mode!=='off'){
-              try{if(!ensureDirectGain())throw Error('Web Audio unavailable');}
+              try{if(!bufferEngine&&!ensureDirectGain())throw Error('Web Audio unavailable');}
               catch(error){replayStatus.textContent=word('ReplayGain nicht verfügbar','ReplayGain unavailable');return;}
             }
             replayMode=mode;
