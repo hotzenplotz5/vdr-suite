@@ -63,6 +63,7 @@ static bool contains(
 struct SqlTraceState
 {
     int recordingInventoryReads = 0;
+    int recordingCountReads = 0;
 };
 
 static int traceSql(
@@ -88,7 +89,36 @@ static int traceSql(
             ->recordingInventoryReads += 1;
     }
 
+    if (sql != nullptr &&
+        std::strstr(sql, "SELECT COUNT(*) FROM vdr_recording_cache ") != nullptr)
+    {
+        static_cast<SqlTraceState*>(context)->recordingCountReads += 1;
+    }
+
     return 0;
+}
+
+// Count SQL at the already approved SQLite test boundary, not in production
+// instrumentation or another repository test.
+static void test_cache_status_reuses_committed_count()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    VdrRecordingCacheRepository repository(database);
+    assert(repository.replaceRecordingsForBackend("default", {
+        makeRecording("poster-fixture", "Poster", "/Movies/Poster.rec")
+    }));
+    assert(repository.markRefreshFinished("default", 1));
+    SqlTraceState trace;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+        traceSql, &trace) == SQLITE_OK);
+    const auto ready = repository.statusForBackend("default");
+    assert(ready.state == "ready" && ready.totalCount == 1);
+    assert(trace.recordingCountReads == 0);
+    const auto absent = repository.statusForBackend("other");
+    assert(absent.state == "empty" && absent.totalCount == 0);
+    assert(trace.recordingCountReads == 1);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
 }
 
 // The existing SQLite contract fixture owns direct connection instrumentation.
@@ -120,6 +150,7 @@ static void test_history_subset_sqlite_variable_limit()
 
 int main()
 {
+    test_cache_status_reuses_committed_count();
     test_history_subset_sqlite_variable_limit();
     std::remove("/tmp/test_vdr_recording_folder_controller.db");
     std::remove("/tmp/vdr-suite-movie-landscape.jpg");
