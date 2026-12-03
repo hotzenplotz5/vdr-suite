@@ -144,6 +144,68 @@ async function testNativeReadbackCompletesPendingButton() {
   assert.strictEqual(posts,2,'no automatic resubmission');
 }
 
+async function testNestedTechnicalDisclosureDoesNotBreakCreateFeedback() {
+  const feedbackStart = appSource.indexOf('function clearEpgTimerFeedback(');
+  const feedbackEnd = appSource.indexOf('function showEpgTimerPayloadPreview(', feedbackStart);
+  const statusStart = appSource.indexOf('function showEpgTimerStatus(');
+  const statusEnd = appSource.indexOf('function parseEpgTimerCreateResponse(', statusStart);
+  const createStart = appSource.indexOf('function createEpgTimerFromDetail(');
+  const createEnd = appSource.indexOf('function createEpgDetailAction(', createStart);
+  function node(tag) {
+    return {tag, dataset:{}, children:[], parentNode:null,
+      appendChild(child) { this.children.push(child); child.parentNode=this; return child; },
+      insertBefore(child,anchor) {
+        assert.strictEqual(anchor.parentNode,this,'insertBefore requires direct child');
+        this.children.splice(this.children.indexOf(anchor),0,child);
+        child.parentNode=this; return child;
+      },
+      remove() {
+        const parent=this.parentNode;
+        if(parent) parent.children.splice(parent.children.indexOf(this),1);
+        this.parentNode=null;
+      }
+    };
+  }
+  const detail=node('article'), disclosure=node('details'), line=node('p');
+  detail.appendChild(disclosure); disclosure.appendChild(line);
+  detail.querySelector=selector=>selector==='.epg-event-technical' ? line : null;
+  detail.querySelectorAll=()=>detail.children.filter(child=>child.dataset.epgTimerStatus);
+  const classes=new Set();
+  const button={textContent:'Timer erstellen',disabled:false,classList:{
+    add: key=>classes.add(key),remove:key=>classes.delete(key)
+  }};
+  let fail=false, readbacks=0;
+  const scope=vm.createContext({Promise, detail, button, document:{createElement:node},
+    addText:(element,value)=>{element.textContent=value;return element;},
+    buildEpgTimerCreatePayload:()=>identity,
+    validateEpgTimerPayload:()=>[],
+    syncEpgTimerDetailStatesSoon:()=>{readbacks++;},
+    window:{VdrSuiteClientApi:{fetchClientEpgTimerIntentCreate(){
+      return fail ? Promise.reject(new Error('response lost')) :
+        Promise.resolve({operation:{operationId:'op-7',state:'accepted'}});
+    }}}
+  });
+  vm.runInContext(appSource.slice(feedbackStart,feedbackEnd)+
+    appSource.slice(statusStart,statusEnd)+appSource.slice(createStart,createEnd),scope);
+  const create=()=>vm.runInContext('createEpgTimerFromDetail(detail, {}, {}, button)',scope);
+  await create();
+  assert.strictEqual(button.textContent,'Auftrag prüfen');
+  assert.strictEqual(classes.has('pending'),false);
+  assert.strictEqual(detail.children[0].className,'epg-timer-status success');
+  assert.strictEqual(detail.children[1],disclosure);
+  assert.strictEqual(readbacks,1);
+  // A separate submission whose response was lost must also render feedback
+  // without throwing or making the uncertain mutation repeatable.
+  detail.dataset.epgTimerSubmissionPending='false';
+  fail=true;
+  await create();
+  assert.strictEqual(button.textContent,'Auftrag prüfen');
+  assert.strictEqual(classes.has('pending'),false);
+  assert.strictEqual(detail.children[0].className,'epg-timer-status error');
+  assert.strictEqual(detail.children[1],disclosure);
+  assert.strictEqual(readbacks,2);
+}
+
 (async()=>{
   const result=await client.fetchClientEpgTimerIntentCreate(identity);
   assert.strictEqual(result.operation.state,'accepted');
@@ -199,5 +261,6 @@ async function testNativeReadbackCompletesPendingButton() {
   assert.ok(channelSource.includes('Auftrag prüfen'));
   await testEventDrivenDetailTimerReadback();
   await testNativeReadbackCompletesPendingButton();
+  await testNestedTechnicalDisclosureDoesNotBreakCreateFeedback();
   console.log('EPG browser public-v1 GET/ETag/POST contract passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -1295,6 +1295,9 @@ function setEpgTimerDetailState(detail, matchingTimer) {
 
     detail.dataset.epgTimerState = 'present';
     detail.dataset.epgTimerSubmissionPending = 'false';
+    detail.querySelectorAll('[data-epg-timer-status="true"].error').forEach(element => {
+      element.remove();
+    });
     button.disabled = true;
     button.classList.remove('pending');
     button.classList.add('timer-present');
@@ -1402,9 +1405,12 @@ function clearEpgTimerFeedback(container) {
 }
 
 function appendEpgTimerFeedback(container, element) {
-  const technical = container.querySelector('.epg-event-technical');
-  if (technical) {
-    container.insertBefore(element, technical);
+  // The technical line lives inside a disclosure <details>. insertBefore
+  // requires a direct child; using the nested line throws NotFoundError.
+  let anchor = container.querySelector('.epg-event-technical');
+  while (anchor && anchor.parentNode !== container) anchor = anchor.parentNode;
+  if (anchor) {
+    container.insertBefore(element, anchor);
     return;
   }
 
