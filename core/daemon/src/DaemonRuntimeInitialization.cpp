@@ -85,6 +85,7 @@
 #include "SimpleHttpListener.h"
 #include "TestHttpServer.h"
 #include "VdrRecordingCacheRepository.h"
+#include "VdrRecordingMetadataCacheCodec.h"
 #include "VdrRecordingNativePersonSearchService.h"
 #include "NativeTimerPublicDetailRevision.h"
 #include "NativeTimerBindingRepository.h"
@@ -4019,37 +4020,18 @@ bool DaemonRuntime::initialize()
                     page.recordings.size() > request.limit)
                     return result;
 
-                // The fast startup snapshot deliberately omits recordings.
-                // Genre membership is indexed from the persisted VDR recording
-                // cache, so resolve each member against that same backend-
-                // scoped, current inventory instead of the empty snapshot.
-                if (!vdrRecordingCacheRepository_)
-                    return result;
+                // The canonical Genre membership SELECT already joins the
+                // persisted recording cache and returns the selected row.
+                // Project that same row instead of rereading a possibly newer
+                // cache generation after the page was selected.
                 std::set<std::string> nativeIds;
                 for (const auto& item : page.recordings)
                 {
                     if (item.backendId != request.backendId ||
-                        item.backendNativeId.empty())
+                        item.backendNativeId.empty() || item.title.empty() ||
+                        (item.durationSeconds < 0 && item.recordingDurationKnown))
                         return PublicGenreCollectionResult{};
                     nativeIds.insert(item.backendNativeId);
-                }
-                // Read the bounded page in one indexed statement. Preserve
-                // the previous first catalog-sorted match for duplicate IDs.
-                std::map<std::string, VdrRecording> inventory;
-                for (auto& recording : vdrRecordingCacheRepository_->findForBackendNativeIds(
-                         request.backendId, nativeIds))
-                    inventory.try_emplace(recording.backendNativeId, std::move(recording));
-                for (const auto& nativeId : nativeIds)
-                {
-                    const auto match = inventory.find(nativeId);
-                    if (match == inventory.end())
-                        return PublicGenreCollectionResult{};
-                    const auto& found = match->second;
-                    if (found.backendId != request.backendId ||
-                        found.backendNativeId != nativeId ||
-                        found.title.empty() ||
-                        (found.durationSeconds < 0 && found.recordingDurationKnown))
-                        return PublicGenreCollectionResult{};
                 }
                 const auto publicIds = publicRecordingIdentities_->resolveOrCreatePage(
                     request.backendId, nativeIds);
@@ -4057,7 +4039,17 @@ bool DaemonRuntime::initialize()
                     return PublicGenreCollectionResult{};
                 for (const auto& item : page.recordings)
                 {
-                    const auto& found = inventory.at(item.backendNativeId);
+                    VdrRecording found;
+                    found.id = item.id;
+                    found.backendId = item.backendId;
+                    found.backendNativeId = item.backendNativeId;
+                    found.title = item.title;
+                    found.path = item.path;
+                    found.startTime = item.startTime;
+                    found.durationSeconds = item.durationSeconds;
+                    found.recordingDurationKnown = item.recordingDurationKnown;
+                    found.sizeMb = item.sizeMb;
+                    found.metadata = VdrRecordingMetadataCacheCodec::decode(item.metadataPayload);
                     PublicGenreRecordingItem view;
                     view.recordingId = publicIds.at(item.backendNativeId);
                     view.backendId = request.backendId;

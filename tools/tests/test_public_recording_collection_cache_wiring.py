@@ -77,6 +77,17 @@ class RecordingCacheWiringTest(unittest.TestCase):
             "registerRecordingCollectionLookup(", 1)[0]
         self.assertIn(".hasReadableInventory()", search)
 
+    def test_genre_projects_the_same_membership_cache_row(self):
+        source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
+        section = source.split("registerGenreCollectionLookup(", 1)[1].split(
+            "registerEpgGenreLookup(", 1)[0]
+        self.assertIn("genres.recordingPage(", section)
+        self.assertNotIn("findForBackendNativeIds(", section)
+        self.assertIn("found.recordingDurationKnown = item.recordingDurationKnown", section)
+        self.assertIn("VdrRecordingMetadataCacheCodec::decode(item.metadataPayload)", section)
+        self.assertIn("resolveOrCreatePage(", section)
+        self.assertIn("projectPublicGenreRecordingCard(", section)
+
     def test_startup_snapshot_stays_lightweight(self):
         source = (ROOT / "core/vdr/include/VdrSnapshotBuilder.h").read_text()
         startup = source.split("VdrSnapshot buildStartupSnapshot() const", 1)[1].split(

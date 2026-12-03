@@ -261,6 +261,13 @@ GenreRecordingPage GenreIndexRepository::recordingsByGenre(
     // Keep the large recording metadata payload out of the membership sort.
     // The target ID breaks otherwise unspecified equal-title/time ties in
     // both the page selection and projection, without changing primary order.
+    // Current caches persist the duration provenance. Older test/cache
+    // schemas without it retain the conservative unknown-duration fallback.
+    const bool hasDurationKnown = sqlite3_table_column_metadata(
+        database_.handle(), nullptr, "vdr_recording_cache",
+        "recording_duration_known", nullptr, nullptr, nullptr, nullptr, nullptr) == SQLITE_OK;
+    const std::string durationKnownColumn = hasDurationKnown ?
+        "c.recording_duration_known" : "0";
     const std::string sql =
         "WITH page_targets AS ("
         "SELECT b.metadata_target_id,b.backend_id,b.resource_key " +
@@ -275,7 +282,7 @@ GenreRecordingPage GenreIndexRepository::recordingsByGenre(
         "WHERE ma2.metadata_target_id=b.metadata_target_id "
         "AND ma2.assignment_state='selected' "
         "AND ma2.manual_assignment=1 "
-        "AND ma2.relationship_locked=1))) "
+        "AND ma2.relationship_locked=1))), " + durationKnownColumn + " "
         "FROM page_targets b "
         "JOIN vdr_recording_cache c ON c.backend_id=b.backend_id AND c.cache_key=b.resource_key "
         "ORDER BY CAST(c.start_time AS INTEGER) DESC,c.title,c.cache_key,b.metadata_target_id;";
@@ -299,6 +306,7 @@ GenreRecordingPage GenreIndexRepository::recordingsByGenre(
         item.sizeMb = sqlite3_column_int64(statement, 8);
         item.metadataPayload = columnText(statement, 9);
         item.genreIds = splitCommaList(columnText(statement, 10));
+        item.recordingDurationKnown = sqlite3_column_int(statement, 11) != 0;
         page.recordings.push_back(std::move(item));
     }
     sqlite3_finalize(statement);
