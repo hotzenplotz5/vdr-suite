@@ -37,9 +37,14 @@ inline const char* mediaImportSourceInspectionFailure(const std::exception& erro
     return "source_invalid";
 }
 
+// Automatic registration is limited to the regular service and a verified
+// local installation. It confers no effective capability or user grant.
+bool shouldRegisterMediaToolsAutomatically(
+    const std::string& trustedRoot, bool regularService,
+    bool readOnlyConfiguration, bool probeNoop);
+
 // The Agent composition's *only* local Media Import executor.
-// Not installed by COMMAND_TYPES, manifests, or package presence. The
-// shipped binary constructs it only after explicit CLI opt-in.
+// Not installed by COMMAND_TYPES or untrusted manifest presence.
 class BackendAgentMediaImportRuntime final
     : public vdrsuite::mediatools::IMediaImportAgentExecutor {
 public:

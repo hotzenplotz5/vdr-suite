@@ -8,6 +8,14 @@
 #include <limits>
 namespace vdrsuite::agent {
 
+bool shouldRegisterMediaToolsAutomatically(
+    const std::string& trustedRoot, bool regularService,
+    bool readOnlyConfiguration, bool probeNoop)
+{
+    return regularService && !readOnlyConfiguration && !probeNoop &&
+        vdrsuite::addons::inspectMediaToolsInstallSnapshot(trustedRoot).bytesVerified();
+}
+
 BackendAgentMediaImportRuntime::BackendAgentMediaImportRuntime(
     std::string trustedRoot, std::string backendId, std::string statePath,
     IBackendAgentControlPlaneTransport& transport,
