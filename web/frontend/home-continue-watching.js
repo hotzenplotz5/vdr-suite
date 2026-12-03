@@ -143,15 +143,26 @@
       return artwork;
     }
     const image = doc.createElement('img');
-    image.src = publicPath(homePreview(posterUrl));
+    const preview = homePreview(posterUrl);
+    const helpers = global.VdrSuiteFrontendHelpers;
+    let original = helpers && typeof helpers.publicRecordingOriginalArtworkUrl === 'function'
+      ? helpers.publicRecordingOriginalArtworkUrl(preview) : '';
     image.alt = 'Poster zu ' + (text(item && item.title) || 'Aufnahme');
     image.loading = 'lazy';
     image.decoding = 'async';
     image.fetchPriority = 'low';
     image.addEventListener('error', function () {
+      if (original) {
+        const retry = original;
+        original = '';
+        image.loading = 'eager';
+        image.src = publicPath(retry);
+        return;
+      }
       image.remove();
       useFallback(artwork, fallback);
     });
+    image.src = publicPath(preview);
     artwork.appendChild(image);
     return artwork;
   }

@@ -1266,11 +1266,22 @@
     image.alt = 'Poster zu ' + text(title);
     image.loading = 'lazy';
     image.decoding = 'async';
-    deferHomeArtworkImage(image, publicPath(homePreview(resolved)));
+    const preview = homePreview(resolved);
+    const helpers = global.VdrSuiteFrontendHelpers;
+    let original = helpers && typeof helpers.publicRecordingOriginalArtworkUrl === 'function'
+      ? helpers.publicRecordingOriginalArtworkUrl(preview) : '';
     image.addEventListener('error', function () {
+      if (original) {
+        const retry = original;
+        original = '';
+        image.loading = 'eager';
+        image.src = publicPath(retry);
+        return;
+      }
       image.remove();
       showNoArtwork();
     });
+    deferHomeArtworkImage(image, publicPath(preview));
     artwork.appendChild(image);
     prioritizeVisibleArtwork(image);
     return artwork;

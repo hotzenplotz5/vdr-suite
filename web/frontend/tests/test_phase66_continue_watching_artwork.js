@@ -161,6 +161,18 @@ assert.strictEqual(artwork.children.length, 0);
 assert.strictEqual(artwork.textContent, 'E');
 assert(artwork.className.split(/\s+/).includes('is-fallback'));
 
+const publicPoster = '/api/v1/recordings/rec_' + '1'.repeat(32) +
+  '/artwork/' + 'b'.repeat(32) + '?backendId=default';
+const publicArtwork = api._test.createArtwork(Object.assign({}, item, {posterUrl:publicPoster}));
+const publicImage = publicArtwork.children[0];
+assert.strictEqual(publicImage.src, '/vdr-suite' + publicPoster + '&variant=home');
+publicImage._dispatch('error');
+assert.strictEqual(publicArtwork.children[0], publicImage);
+assert.strictEqual(publicImage.src, '/vdr-suite' + publicPoster);
+publicImage._dispatch('error');
+assert.strictEqual(publicArtwork.children.length, 0);
+assert(publicArtwork.className.includes('is-fallback'));
+
 const fallback = api._test.createArtwork(api._test.normalizeItem({
   backendId: 'default',
   recordingId: 'recording-2',

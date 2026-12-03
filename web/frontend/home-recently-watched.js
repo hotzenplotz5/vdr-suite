@@ -183,17 +183,28 @@
       return artwork;
     }
     const image = doc.createElement('img');
-    const resolved = publicPath(homePreview(url));
+    const preview = homePreview(url);
+    const resolved = publicPath(preview);
+    const helpers = global.VdrSuiteFrontendHelpers;
+    let original = helpers && typeof helpers.publicRecordingOriginalArtworkUrl === 'function'
+      ? helpers.publicRecordingOriginalArtworkUrl(preview) : '';
     const discovery = global.VdrSuiteHomeRecordingDiscovery;
-    if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
-      discovery.deferHomeArtworkImage(image, resolved);
-    else image.src = resolved;
     image.alt = 'Poster zu ' + title(item);
     image.loading = 'lazy';
     image.addEventListener('error', function () {
+      if (original) {
+        const retry = original;
+        original = '';
+        image.loading = 'eager';
+        image.src = publicPath(retry);
+        return;
+      }
       image.remove();
       showNoArtwork();
     });
+    if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
+      discovery.deferHomeArtworkImage(image, resolved);
+    else image.src = resolved;
     artwork.appendChild(image);
     return artwork;
   }
@@ -652,19 +663,30 @@
       return artwork;
     }
     const image = doc.createElement('img');
-    const resolved = publicPath(homePreview(url));
+    const preview = homePreview(url);
+    const resolved = publicPath(preview);
+    const helpers = global.VdrSuiteFrontendHelpers;
+    let original = helpers && typeof helpers.publicRecordingOriginalArtworkUrl === 'function'
+      ? helpers.publicRecordingOriginalArtworkUrl(preview) : '';
     const discovery = global.VdrSuiteHomeRecordingDiscovery;
-    if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
-      discovery.deferHomeArtworkImage(image, resolved);
-    else image.src = resolved;
     image.alt = 'Poster zu ' + title;
     image.loading = 'lazy';
     image.decoding = 'async';
     image.fetchPriority = 'low';
     image.addEventListener('error', function () {
+      if (original) {
+        const retry = original;
+        original = '';
+        image.loading = 'eager';
+        image.src = publicPath(retry);
+        return;
+      }
       image.remove();
       showNoArtwork();
     });
+    if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
+      discovery.deferHomeArtworkImage(image, resolved);
+    else image.src = resolved;
     artwork.appendChild(image);
     return artwork;
   }
