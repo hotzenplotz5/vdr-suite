@@ -28,7 +28,8 @@ public:
         const std::string& unixSocketPath,
         const std::string& outputPath,
         FfmpegLiveStreamReadTimeoutPolicy readTimeoutPolicy =
-            FfmpegLiveStreamReadTimeoutPolicy::Bounded) const
+            FfmpegLiveStreamReadTimeoutPolicy::Bounded,
+        bool inheritedSocket = false) const
     {
         FfmpegLiveStreamCommandPlan plan;
         if (!profile.available ||
@@ -101,7 +102,7 @@ public:
 
         plan.argv.insert(plan.argv.end(), {
             "-f", "mpegts",
-            "-i", "unix://" + unixSocketPath
+            "-i", inheritedSocket ? "pipe:0" : "unix://" + unixSocketPath
         });
 
         if (!appendTrackMaps(plan.argv, profile)) {

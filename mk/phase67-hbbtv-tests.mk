@@ -156,5 +156,5 @@ test-phase67-hbbtv-session-http-foundation: \
 
 # Keep the HbbTV presentation resolver and SuiteBridge provider contract in
 # the fast CI graph; both are changed together by the bounded batch read.
-test-fast: test-phase67-hbbtv-presentation-batch
-test-ci-fast: test-phase67-hbbtv-presentation-batch
+test-fast: test-phase67-hbbtv-presentation-batch test-phase67-hbbtv-media-session-runtime
+test-ci-fast: test-phase67-hbbtv-presentation-batch test-phase67-hbbtv-media-session-runtime

@@ -39,7 +39,8 @@ public:
     pid_t spawnLogged(
         const std::vector<std::string>& argv,
         const std::string& workingDirectory,
-        const std::string& logPath) const;
+        const std::string& logPath,
+        int inputFd = -1) const;
 
     bool terminateAndWait(
         pid_t pid,

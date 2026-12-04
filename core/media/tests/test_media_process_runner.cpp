@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <sys/socket.h>
 
 namespace
 {
@@ -154,6 +155,23 @@ int main()
             std::chrono::milliseconds(1000)));
         ::close(inheritedFd);
         assert(readFile(logPath) == "closed");
+    }
+
+    {
+        int pair[2];
+        assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) == 0);
+        const std::string payload = "single-consumer TS prefix and remainder";
+        assert(::write(pair[0], payload.data(), payload.size()) ==
+               static_cast<ssize_t>(payload.size()));
+        assert(::shutdown(pair[0], SHUT_WR) == 0);
+        const auto log = testRoot / "inherited-input.log";
+        const pid_t pid = runner.spawnLogged({"/bin/cat"}, testRoot.string(),
+                                              log.string(), pair[1]);
+        assert(pid > 0);
+        ::close(pair[1]);
+        ::close(pair[0]);
+        assert(runner.terminateAndWait(pid, std::chrono::milliseconds(1000)));
+        assert(readFile(log) == payload);
     }
 
     std::filesystem::remove_all(testRoot, ignored);

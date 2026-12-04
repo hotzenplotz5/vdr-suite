@@ -1,4 +1,5 @@
 #include "HbbtvMediaSessionRuntime.h"
+#include "HbbtvMediaSocketProbe.h"
 
 #include "FfmpegLiveStreamCommandBuilder.h"
 #include "MediaSessionRepository.h"
@@ -115,11 +116,13 @@ HbbtvMediaSessionRuntime::HbbtvMediaSessionRuntime(
         workerSpawner_ =
             [](const std::vector<std::string>& argv,
                const std::string& workingDirectory,
-               const std::string& logPath) {
+               const std::string& logPath,
+               int inputFd) {
                 return MediaProcessRunner().spawnLogged(
                     argv,
                     workingDirectory,
-                    logPath);
+                    logPath,
+                    inputFd);
             };
     }
     if (!workerTerminator_)
@@ -216,8 +219,29 @@ HbbtvMediaSessionRuntime::provisionStream(
         return result;
     }
 
-    result.presentation =
-        transcodePolicy_.apply(hbbtvPresentation());
+    auto presentation = hbbtvPresentation();
+    const FfmpegLiveStreamCommandBuilder builder;
+    // Validate the existing private socket/output contract before connecting.
+    const auto initialPlan = builder.build(
+        presentation, media.unixSocketPath, workspace->liveStreamPath(),
+        FfmpegLiveStreamReadTimeoutPolicy::AllowIdle);
+    if (!initialPlan.valid)
+    {
+        result.reasonCode = initialPlan.reasonCode;
+        repository_.failBundle(mediaSessionId, result.reasonCode);
+        return result;
+    }
+
+    hbbtv_media::SocketProbe source(media.unixSocketPath);
+    if (source.videoCopy(workspace->directory(), clientCapabilities))
+    {
+        presentation.videoAction = MediaTrackAction::Copy;
+        presentation.deinterlaceVideo = false;
+        presentation.videoTranscodeWorkload = MediaTranscodeWorkload::None;
+        // Audio remains AAC-transcoded; this is not whole-stream passthrough.
+        presentation.reason = "hbbtv_progressive_h264_video_copy_selected";
+    }
+    result.presentation = transcodePolicy_.apply(presentation);
     if (!result.presentation.available)
     {
         result.reasonCode =
@@ -231,11 +255,12 @@ HbbtvMediaSessionRuntime::provisionStream(
     }
 
     const auto command =
-        FfmpegLiveStreamCommandBuilder().build(
+        builder.build(
             result.presentation,
             media.unixSocketPath,
             workspace->liveStreamPath(),
-            FfmpegLiveStreamReadTimeoutPolicy::AllowIdle);
+            FfmpegLiveStreamReadTimeoutPolicy::AllowIdle,
+            source.fd() >= 0);
     if (!command.valid)
     {
         result.reasonCode =
@@ -251,7 +276,8 @@ HbbtvMediaSessionRuntime::provisionStream(
     const pid_t pid = workerSpawner_(
         command.argv,
         workspace->directory(),
-        workspace->logPath());
+        workspace->logPath(),
+        source.fd());
     if (pid <= 0)
     {
         result.reasonCode =

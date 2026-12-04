@@ -250,7 +250,8 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
 pid_t MediaProcessRunner::spawnLogged(
     const std::vector<std::string>& argv,
     const std::string& workingDirectory,
-    const std::string& logPath) const
+    const std::string& logPath,
+    int inputFd) const
 {
     if (!validInvocation(argv, workingDirectory) ||
         logPath.empty() || logPath.front() != '/') {
@@ -270,18 +271,20 @@ pid_t MediaProcessRunner::spawnLogged(
             _exit(126);
         }
 
-        const int nullFd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        const int sourceFd = inputFd >= 0 ? inputFd :
+            ::open("/dev/null", O_RDONLY | O_CLOEXEC);
         const int logFd = ::open(
             logPath.c_str(),
             O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
             0600);
-        if (nullFd < 0 || logFd < 0 ||
-            ::dup2(nullFd, STDIN_FILENO) < 0 ||
+        if (sourceFd < 0 || logFd < 0 ||
+            ::dup2(sourceFd, STDIN_FILENO) < 0 ||
+            ::fcntl(STDIN_FILENO, F_SETFD, 0) < 0 ||
             ::dup2(logFd, STDOUT_FILENO) < 0 ||
             ::dup2(logFd, STDERR_FILENO) < 0) {
             _exit(126);
         }
-        ::close(nullFd);
+        if (sourceFd != STDIN_FILENO) ::close(sourceFd);
         ::close(logFd);
         closeInheritedDescriptors(maximumDescriptor);
         ::execv(argv.front().c_str(), arguments.data());
