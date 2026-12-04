@@ -25,6 +25,8 @@
 | Patched `vdr-plugin-web`, local `osdteletext` | Locally modified package versions on the host. | Compare custom patches and upstream candidate; produce a compatible successor without replacing those modifications blindly. |
 | Other third-party VDR plugins | 2.8.4 Seahawk PPA exists, but identical package version labels appear in both PPA indexes for several plugins. | Inspect the **candidate package Depends and ABI**, not just the PPA name or version string; coordinate missing 2.8.4 builds with the maintainer. |
 
+**2026-12-04 isolated build progress:** The existing experimental SuiteBridge workflow now exercises **both** Resolute ABI variants without turning the new 2.8.4 variant into a mandatory CI gate. [Run 47314878125](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47314878125), job `Ubuntu 26.04 Resolute VDR 2.8.4 API 14 plugin-only build` (job ID 144979245303), completed successfully at source SHA `ad7959d8d89eded6ec654fb30d4392ce974ea401`. This proves that scoped CI package job, **not** release publication or complete installed-plugin migration. SuiteOSD, Image-Next, MP3/MPlayer have independent 2.8.4-ABI CI paths; their current run results must be checked separately.
+
 VDR-Suite's plugin-only packaging profile already exists: `dpkg-buildpackage -B -Pplugin-only -us -uc` in an isolated build environment with matching `vdr-dev`. It must not compile the daemon/agent or install onto the real host. See [Debian packaging](../../debian/README.md), [SuiteBridge building](../../vdr-plugin-suite-bridge/BUILDING.md), and [package architecture](phase-56.29-packaging-boundary-guide.md).
 
 ## Read-only migration checks
