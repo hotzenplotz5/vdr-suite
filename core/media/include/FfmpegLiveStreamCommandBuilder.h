@@ -74,8 +74,15 @@ public:
         // socket. Give it enough probe budget to resolve DVB audio/video codec
         // parameters without an earlier ffprobe consumer disconnecting from the
         // SuiteBridge replay window.
+        // Preserve the probed packets on the HbbTV broadband path. Unlike
+        // broadcast Live-TV, the start of this finite media stream must not
+        // be discarded while FFmpeg discovers the stream parameters.
+        if (readTimeoutPolicy ==
+            FfmpegLiveStreamReadTimeoutPolicy::Bounded)
+        {
+            plan.argv.insert(plan.argv.end(), {"-fflags", "+nobuffer"});
+        }
         plan.argv.insert(plan.argv.end(), {
-            "-fflags", "+nobuffer",
             "-analyzeduration", "1000000",
             "-probesize", "1048576"
         });

@@ -215,6 +215,9 @@ int main()
             workerArgv.end(),
             "-rw_timeout") ==
         workerArgv.end());
+    assert(!pair(workerArgv, "-fflags", "+nobuffer"));
+    assert(pair(workerArgv, "-analyzeduration", "1000000"));
+    assert(pair(workerArgv, "-probesize", "1048576"));
     assert(pair(
         workerArgv,
         "-c:v",
