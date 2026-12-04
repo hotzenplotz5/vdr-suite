@@ -282,6 +282,75 @@ assert.deepStrictEqual(
     {'X-CSRF-Token': secondRecoveredToken}
   );
 
+  // A startup restore may still be in flight when the user submits login.
+  // Test both completion orders; the old anonymous 401 must never clear
+  // the new session or make login resolve to an anonymous state.
+  function deferred() {
+    let resolve, reject;
+    const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+    return {promise, resolve, reject};
+  }
+  const session = context.VdrSuiteBrowserSession;
+  const anonymous = () => response(401, {error: {code: 'authentication_required'}});
+  const signedInResponse = token => response(200, {
+    csrfToken: token, expiresAt: '2099-01-01T00:00:00Z'
+  });
+  for (const restoreFirst of [true, false]) {
+    session.clear('test_race');
+    const oldRestore = deferred(), newLogin = deferred();
+    fetchQueue.push(oldRestore.promise, newLogin.promise);
+    const restoring = session.restore();
+    const signingIn = session.login('vdr-suite', 'secret-password');
+    const token = (restoreFirst ? 'a' : 'b').repeat(48);
+    if (restoreFirst) {
+      oldRestore.resolve(anonymous());
+      await restoring;
+    }
+    newLogin.resolve(signedInResponse(token));
+    assert.strictEqual((await signingIn).authenticated, true,
+      'older anonymous response must not invalidate an in-flight login');
+    if (!restoreFirst) {
+      oldRestore.resolve(anonymous());
+      await restoring;
+    }
+    assert.strictEqual(session.isAuthenticated(), true,
+      'late anonymous restore must not clear the new session');
+    assert.strictEqual(session.csrfHeaders()['X-CSRF-Token'], token);
+  }
+
+  // Old authenticated API requests can also finish after logout/re-login.
+  const oldRead = deferred();
+  fetchQueue.push(oldRead.promise);
+  const oldReadResult = context.fetch('/api/vdr/status');
+  session.clear('logout');
+  const latestToken = 'n'.repeat(48);
+  fetchQueue.push(signedInResponse(latestToken));
+  await session.login('vdr-suite', 'secret-password');
+  oldRead.resolve(response(403, {error: {code: 'session_revoked'}}));
+  assert.strictEqual((await oldReadResult).status, 403);
+  assert.strictEqual(session.isAuthenticated(), true);
+  assert.strictEqual(session.csrfHeaders()['X-CSRF-Token'], latestToken);
+
+  // A superseded restore transport failure must not reject into app.js's
+  // anonymous bootstrap error handler after a successful login.
+  session.clear('test_restore_failure');
+  const staleRestore = deferred();
+  fetchQueue.push(staleRestore.promise);
+  const staleRestoreResult = session.restore();
+  fetchQueue.push(signedInResponse(latestToken));
+  await session.login('vdr-suite', 'secret-password');
+  staleRestore.reject(new Error('old network failure'));
+  assert.strictEqual((await staleRestoreResult).authenticated, true);
+
+  // Current authenticated revocation must still clear protected state.
+  fetchQueue.push(response(401, {error: {code: 'session_revoked'}}));
+  await context.fetch('/api/vdr/status');
+  assert.strictEqual(session.isAuthenticated(), false);
+  assert.strictEqual(session.snapshot().reason, 'session_revoked');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(session.csrfHeaders())), {});
+  fetchQueue.push(Promise.reject(new Error('current network failure')));
+  await assert.rejects(session.restore(), /current network failure/);
+
   context.VdrSuiteBrowserSession.clear('test_complete');
   console.log('browser session frontend runtime ok');
 }()).catch(function (error) {
