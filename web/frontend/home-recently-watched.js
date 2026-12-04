@@ -239,6 +239,51 @@
       return true;
     });
   }
+  function updateHistoryCard(card, item) {
+    const view = card.__vdrSuiteHistoryView;
+    const previous = card.__vdrSuiteHistoryItem;
+    if (!previous || posterUrl(previous) !== posterUrl(item)) {
+      const artwork = createArtwork(item);
+      if (view.artwork) {
+        card.insertBefore(artwork, view.artwork);
+        view.artwork.remove();
+      } else {
+        card.insertBefore(artwork, view.copy);
+      }
+      view.artwork = artwork;
+    } else if (title(previous) !== title(item)) {
+      const image = Array.from(view.artwork.children).find(node => node.tagName === 'IMG');
+      if (image) image.alt = 'Poster zu ' + title(item);
+    }
+    const detailText = subtitle(item);
+    if (view.label.textContent !== title(item)) view.label.textContent = title(item);
+    if (view.detail.textContent !== detailText) view.detail.textContent = detailText;
+    if (detailText && !view.detail.parentNode) view.copy.insertBefore(view.detail, view.activity);
+    else if (!detailText && view.detail.parentNode) view.detail.remove();
+    const activityText = activityLabel(item);
+    if (view.activity.textContent !== activityText) view.activity.textContent = activityText;
+    card.dataset.historyEvidence = item.sourceEvidence;
+    card.__vdrSuiteHistoryItem = item;
+    return card;
+  }
+  function createHistoryCard(item) {
+    const card = doc.createElement('button');
+    card.type = 'button';
+    card.className = 'media-home-discovery-card recording recently-watched';
+    card.dataset.recordingId = item.recordingId;
+    card.dataset.backendId = item.backendId;
+    const copy = doc.createElement('span');
+    copy.className = 'media-home-discovery-copy';
+    const label = doc.createElement('strong');
+    const detail = doc.createElement('span');
+    const activity = doc.createElement('span');
+    copy.appendChild(label);
+    copy.appendChild(activity);
+    card.appendChild(copy);
+    card.__vdrSuiteHistoryView = {copy, label, detail, activity, artwork: null};
+    card.addEventListener('click', function () { openItem(card.__vdrSuiteHistoryItem); });
+    return updateHistoryCard(card, item);
+  }
   function render(items) {
     if (!items.length) {
       clear();
@@ -246,44 +291,33 @@
     }
     const target = section();
     if (!target) return false;
-    target.replaceChildren();
-    const heading = doc.createElement('div');
-    heading.className = 'media-home-section-heading';
-    const name = doc.createElement('h3');
-    name.textContent = 'Zuletzt angesehen';
-    heading.appendChild(name);
-    target.appendChild(heading);
-    const rail = doc.createElement('div');
-    rail.className = 'media-home-discovery-rail';
-    items.forEach(function (item) {
-      const card = doc.createElement('button');
-      card.type = 'button';
-      card.className = 'media-home-discovery-card recording recently-watched';
-      card.dataset.recordingId = item.recordingId;
-      card.dataset.backendId = item.backendId;
-      card.dataset.historyEvidence = item.sourceEvidence;
-      card.appendChild(createArtwork(item));
-      const copy = doc.createElement('span');
-      copy.className = 'media-home-discovery-copy';
-      const label = doc.createElement('strong');
-      label.textContent = title(item);
-      copy.appendChild(label);
-      const detailText = subtitle(item);
-      if (detailText) {
-        const detail = doc.createElement('span');
-        detail.textContent = detailText;
-        copy.appendChild(detail);
+    let rail = Array.from(target.children).find(node => node.className === 'media-home-discovery-rail');
+    if (!rail) {
+      const heading = doc.createElement('div');
+      heading.className = 'media-home-section-heading';
+      const name = doc.createElement('h3');
+      name.textContent = 'Zuletzt angesehen';
+      heading.appendChild(name);
+      target.appendChild(heading);
+      rail = doc.createElement('div');
+      rail.className = 'media-home-discovery-rail';
+      target.appendChild(rail);
+    }
+    const scroll = rail.scrollLeft;
+    const existing = new Map(Array.from(rail.children).map(card =>
+      [JSON.stringify([card.dataset.backendId, card.dataset.recordingId]), card]));
+    items.forEach(function (item, index) {
+      const key = JSON.stringify([item.backendId, item.recordingId]);
+      const old = existing.get(key);
+      const card = old ? updateHistoryCard(old, item) : createHistoryCard(item);
+      existing.delete(key);
+      if (rail.children[index] !== card) {
+        if (rail.children[index]) rail.insertBefore(card, rail.children[index]);
+        else rail.appendChild(card);
       }
-      const activity = doc.createElement('span');
-      activity.textContent = activityLabel(item);
-      copy.appendChild(activity);
-      card.appendChild(copy);
-      card.addEventListener('click', function () { openItem(item); });
-      rail.appendChild(card);
     });
-    target.appendChild(rail);
-    const owner = host();
-    if (owner && owner.lastElementChild !== target) owner.appendChild(target);
+    Array.from(rail.children).slice(items.length).forEach(card => card.remove());
+    rail.scrollLeft = scroll;
     return true;
   }
   function refresh(options) {
@@ -355,6 +389,16 @@
     if (!doc) return false;
     installPlacementObserver();
     installModuleObserver();
+    const session = global.VdrSuiteBrowserSession;
+    if (session && typeof session.subscribe === 'function') {
+      session.subscribe(function (value) {
+        if (value && value.authenticated) return;
+        ++state.generation;
+        state.refreshInFlight = null;
+        state.refreshBackendId = '';
+        clear();
+      });
+    }
     if (typeof doc.addEventListener === 'function') {
       doc.addEventListener(HOME_RESUME_EVENT, function () {
         refresh({retainVisible: true});
