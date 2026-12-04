@@ -27,6 +27,8 @@ let statusReadCount = 0;
 let sessionNumber = 0;
 let session;
 let pendingInput = null;
+let pendingLaunch = null;
+let pendingClose = null;
 
 function style() {
   const values = new Map();
@@ -192,7 +194,8 @@ const client = {
     session = {sessionId: 'app_' + (++sessionNumber), backendId: 'default', channelId: 'zdf',
       applicationId: 1, descriptorRevision: 1, state: 'active',
       capabilities: {inputActions: ['ok', 'red', 'green', 'up', 'down', 'left', 'right']}};
-    return Promise.resolve(session);
+    const response = session;
+    return pendingLaunch ? pendingLaunch.then(() => response) : Promise.resolve(response);
   },
   fetchClientHbbtvSessionStatus() {
     statusReadCount++;
@@ -204,7 +207,13 @@ const client = {
     frameRevision++;
     return pendingInput || Promise.resolve(session);
   },
-  fetchClientHbbtvSessionClose() { mediaActive = false; session = {...session, state: 'closed'}; return Promise.resolve(session); },
+  fetchClientHbbtvSessionClose({payload}) {
+    requests.push({kind: 'close', payload});
+    mediaActive = false;
+    session = {...session, state: 'closed'};
+    const response = session;
+    return pendingClose ? pendingClose.then(() => response) : Promise.resolve(response);
+  },
   fetchClientHbbtvPresentation({query}) {
     presentationRequests.push({query: {...query}});
     const knownRevision = Number(query && query.revision) || 0;
@@ -554,6 +563,31 @@ async function run() {
   assert.strictEqual(canvas.style.width, oldWidth, 'late observer callback cannot revive a detached surface');
   assert.strictEqual(videos.length, 1, 'HbbTV never constructs a second video owner');
   assert.strictEqual(workerInstances.length, 1, 'reconnect and resync reuse the decoder worker');
+  // Stop while LAUNCH is still in flight, then reopen. The old launch
+  // response must be closed with its exact identity before the replacement
+  // application can acquire the same provider.
+  live.open(); await flush();
+  find('.vdr-suite-live-tv-channel').click(); await flush();
+  let finishLaunch;
+  pendingLaunch = new Promise(resolve => { finishLaunch = resolve; });
+  find('.vdr-suite-hbbtv-session-toggle').click(); await flush();
+  assert.strictEqual(session.sessionId, 'app_4');
+  live.stop(); await flush();
+  live.open(); await flush();
+  find('.vdr-suite-live-tv-channel').click(); await flush();
+  find('.vdr-suite-hbbtv-session-toggle').click(); await flush();
+  assert.strictEqual(sessionNumber, 4, 'replacement launch waits for the detached launch outcome');
+  let finishClose;
+  pendingClose = new Promise(resolve => { finishClose = resolve; });
+  pendingLaunch = null;
+  finishLaunch(); await flush();
+  assert.strictEqual(requests.filter(v => v.kind === 'close').at(-1).payload.sessionId, 'app_4');
+  assert.strictEqual(sessionNumber, 4, 'replacement launch waits for the old close request');
+  pendingClose = null;
+  finishClose(); await flush(); await tick();
+  assert.strictEqual(live.snapshot().hbbtvSessionId, 'app_5',
+    'late launch is released before the new application acquires its runtime');
+  live.stop(); await flush();
   console.log('HbbTV production input, media visibility, early layout, final resize and teardown ok');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
