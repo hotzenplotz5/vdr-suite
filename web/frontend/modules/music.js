@@ -954,8 +954,8 @@
       if(busy||disposed)return;busy=true;
       try{
         while((pending||historyPending)&&!disposed){
-          const readCatalog=pending;pending=false;const reload=force;force=false;
-          if(readCatalog){
+          const shouldReadCatalog=pending;pending=false;const reload=force;force=false;
+          if(shouldReadCatalog){
             let changed=reload;
             try{
               const data=await api.getMusicPlayback(opts());if(disposed)return;
