@@ -23,6 +23,7 @@
   const CATEGORY_SELECTOR = '.media-home-discovery-card.genre, .media-home-discovery-card.folder';
   const DRAG_CLASS = 'media-home-mouse-dragging';
   const INLINE_PAGE_LIMIT = 100;
+  const HOME_GENRE_PAGE_LIMIT = 12;
   const HOME_FOLDER_INITIAL = 12;
   const HOME_FOLDER_PREFETCH = 24;
   const HOME_FOLDER_PREFETCH_MS = 30000;
@@ -379,11 +380,11 @@
     state.backendId = '';
     state.card = null;
     state.section = null;
+    state.paging = null;
     if (kind === 'folder') {
       state.rootPath = '';
       state.path = '';
       state.paged = false;
-      state.paging = null;
     }
     if (section) {
       removeExpansion(section);
@@ -861,7 +862,7 @@
     expansion.__appendFolderArtwork(cards);
   }
 
-  function pageHasMore(payload, nextOffset, returnedCount) {
+  function pageHasMore(payload, nextOffset, returnedCount, limit = INLINE_PAGE_LIMIT) {
     if (payload && typeof payload.hasMore === 'boolean') return payload.hasMore;
     const candidates = [
       payload && payload.total,
@@ -872,7 +873,7 @@
       const value = Number(candidates[index]);
       if (Number.isFinite(value) && value >= 0) return nextOffset < Math.floor(value);
     }
-    return Number(returnedCount || 0) >= INLINE_PAGE_LIMIT;
+    return Number(returnedCount || 0) >= limit;
   }
 
   function folderHasMoreRecordings(payload, nextOffset, returnedCount) {
@@ -884,29 +885,22 @@
     return Number(returnedCount || 0) >= INLINE_PAGE_LIMIT;
   }
 
-  function fetchAllGenreRecordings(client, backendId, genreId) {
-    const recordings = [];
-
-    function page(offset) {
-      return Promise.resolve(client.fetchPublicGenreRecordings({
-        backendId: backendId,
-        genreId: genreId,
-        limit: INLINE_PAGE_LIMIT,
-        offset: offset,
-        cache: 'no-store',
-        credentials: 'same-origin'
-      })).then(function (payload) {
-        const raw = list(payload, 'recordings');
-        Array.prototype.push.apply(recordings, canonicalRecordings(payload, backendId));
-        const nextOffset = offset + raw.length;
-        const hasMore = pageHasMore(payload, nextOffset, raw.length);
-        if (!hasMore) return recordings;
-        if (!raw.length || nextOffset <= offset) throw new Error('genre inline pagination made no progress');
-        return page(nextOffset);
-      });
-    }
-
-    return page(0);
+  function fetchGenrePage(paging) {
+    const {client, backendId, genreId, offset} = paging;
+    return Promise.resolve(client.fetchPublicGenreRecordings({
+      backendId: backendId,
+      genreId: genreId,
+      limit: HOME_GENRE_PAGE_LIMIT,
+      offset: offset,
+      cache: 'no-store',
+      credentials: 'same-origin'
+    })).then(function (payload) {
+      const raw = list(payload, 'recordings');
+      const nextOffset = offset + raw.length;
+      const hasMore = pageHasMore(payload, nextOffset, raw.length, HOME_GENRE_PAGE_LIMIT);
+      if (hasMore && !raw.length) throw new Error('genre inline pagination made no progress');
+      return {recordings: canonicalRecordings(payload, backendId), nextOffset, hasMore};
+    });
   }
 
   function fetchFolderContents(client, backendId, path) {
@@ -942,17 +936,21 @@
     return page(0);
   }
 
-  function renderGenreContents(card, section, label, backendId, genreId, recordings, request, client) {
+  function genrePageCurrent(paging) {
     const state = inline.genre;
-    if (state.request !== request || state.key !== genreId || selectedBackendId() !== backendId) return Promise.resolve(false);
-    const expansion = makeInlineShell(section, 'genre', card, label);
-    if (!recordings.length) {
-      renderInlineState(expansion, 'Für dieses Genre sind keine Aufnahmen verfügbar.', false);
-      return Promise.resolve(true);
-    }
-    const rail = doc.createElement('div');
-    rail.className = 'media-home-discovery-rail media-home-inline-rail';
-    expansion.appendChild(rail);
+    const session = global.VdrSuiteBrowserSession;
+    return state.paging === paging && state.request === paging.request &&
+      state.key === paging.genreId && state.backendId === paging.backendId &&
+      selectedBackendId() === paging.backendId &&
+      findExpansion(state.section) === paging.expansion &&
+      paging.expansion.isConnected !== false &&
+      (!session || (typeof session.isAuthenticated === 'function' && session.isAuthenticated())) &&
+      (!platform() || typeof platform().getSelectedModule !== 'function' || platform().getSelectedModule() === 'overview');
+  }
+
+  function renderGenreContents(paging, recordings) {
+    const {rail, backendId, client} = paging;
+    if (!genrePageCurrent(paging)) return Promise.resolve(false);
 
     if (!client || typeof client.requestJson !== 'function') {
       recordings.forEach(function (recording) {
@@ -966,10 +964,7 @@
     let published = 0;
 
     function stillCurrent() {
-      return state.request === request &&
-        state.key === genreId &&
-        state.backendId === backendId &&
-        selectedBackendId() === backendId;
+      return genrePageCurrent(paging);
     }
 
     function publishReady() {
@@ -1024,6 +1019,49 @@
     });
   }
 
+  function loadMoreGenreCards(paging) {
+    if (!genrePageCurrent(paging) || !paging.hasMore) return Promise.resolve(false);
+    if (paging.loading) return paging.loading;
+    if (paging.notice) { paging.notice.remove(); paging.notice = null; }
+    const load = Promise.resolve().then(function () {
+      return genrePageCurrent(paging) ? fetchGenrePage(paging) : null;
+    }).then(function (page) {
+      if (!page || !genrePageCurrent(paging)) return false;
+      const recordings = page.recordings.filter(function (recording) {
+        const id = recordingId(recording);
+        if (!id || paging.seen.has(id)) return false;
+        paging.seen.add(id);
+        return true;
+      });
+      return renderGenreContents(paging, recordings).then(function (rendered) {
+        if (!rendered || !genrePageCurrent(paging)) return false;
+        paging.offset = page.nextOffset;
+        paging.hasMore = page.hasMore;
+        if (!paging.hasMore) {
+          paging.more.remove();
+          if (!paging.seen.size)
+            renderInlineState(paging.expansion, 'Für dieses Genre sind keine Aufnahmen verfügbar.', false);
+        }
+        prioritizeFolderRail(paging.rail);
+        return true;
+      });
+    }).catch(function () {
+      if (genrePageCurrent(paging)) {
+        const notice = doc.createElement('div');
+        notice.className = 'media-home-inline-state error';
+        notice.setAttribute('role', 'status');
+        notice.textContent = 'Die Aufnahmen dieses Genres sind vorübergehend nicht verfügbar. Erneut versuchen.';
+        paging.expansion.appendChild(notice);
+        paging.notice = notice;
+      }
+      return false;
+    }).finally(function () {
+      if (paging.loading === load) paging.loading = null;
+    });
+    paging.loading = load;
+    return load;
+  }
+
   function openGenreInline(card) {
     const section = categorySection(card, 'genre');
     const genreId = categoryKey(card, 'genre');
@@ -1048,16 +1086,19 @@
     state.card = card;
     const label = categoryLabel(card, genreId);
     const expansion = makeInlineShell(section, 'genre', card, label);
-    renderInlineState(expansion, 'Aufnahmen werden geladen …', false);
-
-    return fetchAllGenreRecordings(client, backendId, genreId).then(function (recordings) {
-      return renderGenreContents(card, section, label, backendId, genreId, recordings, request, client);
-    }).catch(function () {
-      if (state.request !== request || state.key !== genreId) return false;
-      const current = makeInlineShell(section, 'genre', card, label);
-      renderInlineState(current, 'Die Aufnahmen dieses Genres sind vorübergehend nicht verfügbar.', true);
-      return false;
-    });
+    const rail = doc.createElement('div');
+    rail.className = 'media-home-discovery-rail media-home-inline-rail';
+    expansion.appendChild(rail);
+    const more = doc.createElement('button');
+    more.type = 'button';
+    more.className = 'media-home-inline-back';
+    more.textContent = 'Weitere Aufnahmen';
+    expansion.appendChild(more);
+    const paging = {client, backendId, genreId, request, expansion, rail, more,
+      offset: 0, hasMore: true, loading: null, seen: new Set(), notice: null};
+    state.paging = paging;
+    more.addEventListener('click', () => loadMoreGenreCards(paging));
+    return loadMoreGenreCards(paging);
   }
 
   function parentPath(path) {
@@ -1404,6 +1445,9 @@
   }
 
   function handleFolderRailNearEnd(event) {
+    const genre = inline.genre.paging;
+    if (genre && event && event.detail && event.detail.rail === genre.rail)
+      return loadMoreGenreCards(genre);
     const paging = inline.folder.paging;
     if (!paging || !event || !event.detail || event.detail.rail !== paging.rail) return false;
     return loadMoreFolderCards(paging);
@@ -1589,6 +1633,7 @@
     if (session && typeof session.subscribe === 'function') {
       session.subscribe(function (value) {
         if (value && value.authenticated) return;
+        if (inline.genre.section) resetInline('genre', inline.genre.section);
         if (inline.folder.section) resetInline('folder', inline.folder.section);
       });
     }
@@ -1654,7 +1699,7 @@
       canonicalSelectedBackendId: canonicalSelectedBackendId,
       railNearEnd: railNearEnd,
       handleRailScroll: handleRailScroll,
-      fetchAllGenreRecordings: fetchAllGenreRecordings,
+      fetchGenrePage: fetchGenrePage,
       fetchFolderContents: fetchFolderContents,
       recordingMetadataProjection: recordingMetadataProjection,
       renderGenreContents: renderGenreContents,
