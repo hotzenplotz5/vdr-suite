@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Launchpad check: does VDR-Suite's PPA depend on Seahawk VDR 2.8.3?
+"""Read-only Launchpad check: does VDR-Suite's PPA use the chosen Seahawk VDR?
 
 This reads public HTTPS JSON. It never authenticates, edits PPAs, installs
 software, signs packages, changes APT sources, or touches the local VDR.
@@ -13,7 +13,11 @@ from urllib.error import HTTPError, URLError
 
 API = "https://api.launchpad.net/devel"
 TARGET = "ppa:hotzenplotz5/vdr-suite"
-DEPENDENCY = "ppa:seahawk1986-hotmail/vdr-2.8.3"
+DEPENDENCIES = {
+    "2.8.3": "ppa:seahawk1986-hotmail/vdr-2.8.3",
+    "2.8.4": "ppa:seahawk1986-hotmail/vdr-2.8.4",
+}
+DEPENDENCY = DEPENDENCIES["2.8.3"]
 MAX_BYTES = 2 * 1024 * 1024
 MAX_PAGES = 20
 
@@ -44,7 +48,8 @@ def archive(reference, loader=fetch):
     """
     locations = {
         TARGET: API + "/~hotzenplotz5/+archive/ubuntu/vdr-suite",
-        DEPENDENCY: API + "/~seahawk1986-hotmail/+archive/ubuntu/vdr-2.8.3",
+        **{reference: API + "/~seahawk1986-hotmail/+archive/ubuntu/vdr-" + version
+           for version, reference in DEPENDENCIES.items()},
     }
     if reference not in locations:
         raise ValueError("unsupported archive reference")
@@ -125,9 +130,9 @@ def archive_dependency_lookup(target, source, loader=fetch):
     return item
 
 
-def inspect(loader=fetch):
+def inspect(loader=fetch, dependency=DEPENDENCY):
     target = archive(TARGET, loader)
-    source = archive(DEPENDENCY, loader)
+    source = archive(dependency, loader)
     entries = dependency_records(target.get("dependencies_collection_link"), loader)
     # Publish only canonical *public archive paths* for diagnostics. Do not
     # log arbitrary API URL values or credentials returned by other services.
@@ -162,7 +167,7 @@ def inspect(loader=fetch):
     inconclusive = not matching and not entries
     result = {
         "target": TARGET,
-        "expected_dependency": DEPENDENCY,
+        "expected_dependency": dependency,
         "dependency_found": len(matching) > 0,
         "dependency_count": len(entries),
         "public_api_inconclusive": inconclusive,
@@ -173,7 +178,7 @@ def inspect(loader=fetch):
         "pockets": [x.get("pocket") for x in matching],
         "series_package_builds_verified": False,
         "note": ("Archive link verification only: confirms neither availability "
-                 "of VDR 2.8.3 binaries for noble/resolute nor actual build selection.")
+                 "of VDR binaries for noble/resolute nor actual build selection.")
     }
     return result
 
@@ -181,11 +186,13 @@ def inspect(loader=fetch):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="machine-readable output")
+    parser.add_argument("--vdr-version", choices=tuple(DEPENDENCIES), default="2.8.3",
+                        help="Seahawk VDR PPA dependency to inspect (default: 2.8.3)")
     parser.add_argument("--diagnose", action="store_true",
                         help="print only public archive identities and priorities on failure")
     args = parser.parse_args(argv)
     try:
-        result = inspect()
+        result = inspect(dependency=DEPENDENCIES[args.vdr_version])
     except (HTTPError, URLError, OSError, ValueError, KeyError,
             TypeError, json.JSONDecodeError) as exc:
         print("LAUNCHPAD_DEPENDENCY_CHECK=UNKNOWN (" + str(exc) + ")", file=sys.stderr)
@@ -194,7 +201,7 @@ def main(argv=None):
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
         print("TARGET_PPA=" + TARGET)
-        print("EXPECTED_BUILD_DEPENDENCY=" + DEPENDENCY)
+        print("EXPECTED_BUILD_DEPENDENCY=" + result["expected_dependency"])
         print("DEPENDENCY_PIN_PRIORITIES=" + ",".join(map(str, result["pin_priorities"])))
         if args.diagnose:
             print("OBSERVED_DEPENDENCY_COUNT=" + str(result["dependency_count"]))
