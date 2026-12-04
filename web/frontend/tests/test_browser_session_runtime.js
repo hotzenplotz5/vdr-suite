@@ -59,6 +59,7 @@ const fetchQueue = [];
 const fetchRequests = [];
 const apiRequests = [];
 const globalListeners = {};
+const cacheBoundaries = [];
 
 const document = {
   readyState: 'complete',
@@ -120,7 +121,8 @@ const context = {
     }
     return Promise.resolve(fetchQueue.shift());
   },
-  VdrSuiteClientApi: baseApi
+  VdrSuiteClientApi: baseApi,
+  VdrSuiteHomeCache: {sessionBoundary(retainMedia) { cacheBoundaries.push(retainMedia); }}
 };
 context.window = context;
 
@@ -177,6 +179,7 @@ assert.deepStrictEqual(
 
   fetchQueue.push(response(204, null));
   await context.VdrSuiteBrowserSession.logout();
+  assert.deepStrictEqual(cacheBoundaries, [true, true], 'normal logout fences but retains scoped media');
   assert.strictEqual(fetchRequests[1].input, '/api/security/browser-sessions/logout');
   assert.strictEqual(
     fetchRequests[1].init.headers['X-CSRF-Token'],
@@ -213,6 +216,7 @@ assert.deepStrictEqual(
     'secret-password'
   );
   assert.strictEqual(signedIn.authenticated, true);
+  assert.deepStrictEqual(cacheBoundaries, [true, true, true, true], 'login also fences both boundaries');
   assert.strictEqual(
     Object.prototype.hasOwnProperty.call(signedIn, 'csrfToken'),
     false
@@ -260,6 +264,7 @@ assert.deepStrictEqual(
     credentials: 'same-origin'
   });
   assert.strictEqual(denied.status, 401);
+  assert.strictEqual(cacheBoundaries.at(-1), false, 'credential revocation still purges media');
   assert.strictEqual(context.VdrSuiteBrowserSession.isAuthenticated(), false);
   assert.strictEqual(
     context.VdrSuiteBrowserSession.snapshot().reason,

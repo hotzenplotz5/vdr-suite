@@ -442,6 +442,13 @@ function serializeArtwork(action) {
   return result;
 }
 
+function fenceArtworkSession() {
+  artworkGeneration++;
+  forgetArtworkProofs();
+  // Serialize against previously admitted writes; keep scoped media bytes.
+  return serializeArtwork(async () => {});
+}
+
 function clearArtwork() {
   artworkGeneration++;
   forgetArtworkProofs();
@@ -779,6 +786,7 @@ self.addEventListener('message', event => {
       }));
     }
   }
+  if (event.data && event.data.type === 'vdr-suite-artwork-session-boundary') event.waitUntil(fenceArtworkSession());
   if (event.data && event.data.type === 'vdr-suite-artwork-proof-reset') forgetArtworkProofs();
   if (event.data && event.data.type === 'vdr-suite-artwork-measurement' &&
       event.source && event.source.id && event.ports && event.ports[0]) {
@@ -797,14 +805,19 @@ function artworkSessionMutation(request) {
 }
 
 async function handleArtworkSessionMutation(request) {
-  // Fence both ends, including overlapping or failed session mutations;
-  // neither an old 304 nor a delayed image write may survive the boundary.
+  // Fence both ends, retaining only already bounded scoped media bytes on
+  // normal login/logout. First-admin and failed mutations still clear.
+  const claim = new URL(request.url).pathname === installationPath + '/api/security/first-admin/claim';
   artworkSessionMutations++;
-  const clearing = clearArtwork();
-  try { return await fetch(request); }
-  finally {
-    await clearing;
-    await clearArtwork();
+  const fencing = claim ? clearArtwork() : fenceArtworkSession();
+  let succeeded = false;
+  try {
+    const response = await fetch(request);
+    succeeded = response.ok;
+    return response;
+  } finally {
+    await fencing;
+    await (claim || !succeeded ? clearArtwork() : fenceArtworkSession());
     artworkSessionMutations--;
   }
 }

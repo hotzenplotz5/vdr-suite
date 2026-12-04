@@ -6,6 +6,7 @@
   const MAX_BYTES = 256 * 1024;
   const MAX_SNAPSHOTS = 32;
   const RAILS = new Set(['newly-recorded', 'series', 'genres', 'folders', 'recent-movies', 'continue-watching', 'epg', 'live']);
+  const RETAINED_MEDIA_RAILS = new Set(['newly-recorded', 'series', 'genres', 'folders', 'recent-movies']);
   const folderKey = rail => typeof rail === 'string' && rail.startsWith('folders:') &&
     rail.length > 8 && rail.length <= 4104 && !/[\u0000-\u001f\u007f]/.test(rail);
   const validRail = rail => RAILS.has(rail) || folderKey(rail);
@@ -221,10 +222,10 @@
       }, false);
     }
 
-    // Synchronous local fence for backend/account transitions. Logout additionally
-    // advances a shared transaction epoch and purges this installation only.
+    // Always advance the durable fence. Normal login/logout may retain
+    // bounded media projections, never history/live. Full clear remains default.
     function invalidate() { generation++; }
-    function clear() {
+    function clear(retainMedia = false) {
       invalidate();
       return transaction('readwrite', (store, meta, set) => {
         const r = meta.get('epoch');
@@ -235,8 +236,21 @@
           session.onsuccess = () => {
             const previous = Number.isSafeInteger(session.result) && session.result >= 0 ? session.result : 0;
             meta.put(previous + 1, 'sessionEpoch');
-            store.clear();
-            set(true);
+            if (!retainMedia) {
+              store.clear();
+              set(true);
+              return;
+            }
+            const request = store.index('savedAt').openCursor();
+            request.onsuccess = () => {
+              const row = request.result;
+              if (!row) { set(true); return; }
+              try {
+                const [, rail] = JSON.parse(row.value.key);
+                if (!RETAINED_MEDIA_RAILS.has(rail) && !folderKey(rail)) row.delete();
+              } catch (error) { row.delete(); }
+              row.continue();
+            };
           };
         };
       }, false);

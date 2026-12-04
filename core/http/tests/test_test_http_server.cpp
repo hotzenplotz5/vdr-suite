@@ -277,7 +277,10 @@ int main()
         response = HttpServerResponse{};
         context.session = SessionIdentity{"session-b"};
         vdrsuite::http::addHomeCacheScope(request, response, context, true, {});
-        assert(original != response.headers.at("X-VDR-Suite-Home-Recording-Scope"));
+        assert(original == response.headers.at("X-VDR-Suite-Home-Recording-Scope"));
+        assert(original == response.headers.at("X-VDR-Suite-Home-History-Scope"));
+        context.session.reset();
+        assert(vdrsuite::http::browserHomeCacheScope(context, "default").empty());
         context.session = SessionIdentity{"session-a"};
         std::reverse(context.grants.begin(), context.grants.end());
         assert(original == vdrsuite::http::browserHomeCacheScope(context, "default"));

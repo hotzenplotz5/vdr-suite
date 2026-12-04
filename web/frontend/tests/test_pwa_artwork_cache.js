@@ -171,7 +171,7 @@ async function run(prefix) {
   assert.equal(await (await image()).text(),'new-session');
   assert.equal(last.headers.get('If-None-Match'),null);
   holdMutation.resolve(); await result; holdMutation = null;
-  assert.equal(stores.size,0);
+  assert(stores.size > 0, 'successful logout retains bounded scoped media bytes');
   await image();
   const claim = new Request('https://suite.test'+prefix+'/api/security/first-admin/claim',{method:'POST'});
   listeners.fetch({request:claim,respondWith:p=>{result=p;}}); await result;
@@ -433,9 +433,23 @@ async function run(prefix) {
   assert.notEqual((await image(selected,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local','same revision cannot reuse pre-mutation bytes');
   assert.equal(imageReads,afterChange+1);
   await proof();
+  const beforeSession = imageReads, beforeProofs = proofReads;
   listeners.fetch({request:logout,respondWith:p=>{result=p;}}); await result;
-  assert.equal(stores.size,0);
-  assert.notEqual((await image(url,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert(stores.size > 0, 'normal logout retains media, not proof');
+  const login = new Request('https://suite.test'+prefix+'/api/security/browser-sessions',{method:'POST'});
+  listeners.fetch({request:login,respondWith:p=>{result=p;}}); await result;
+  assert.equal(imageReads,beforeSession,'session mutations add no image requests');
+  assert.equal(proofReads,beforeProofs,'session mutations add no proof reads');
+  await proof();
+  const warmed = await image(url,'tab-a');
+  assert.equal(warmed.headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert.equal(imageReads,beforeSession,'same-scope re-login reuses a fresh cover without HTTP');
+  const pendingBoundary=[];
+  listeners.message({data:{type:'vdr-suite-artwork-session-boundary'},waitUntil:p=>pendingBoundary.push(p)});
+  await Promise.all(pendingBoundary);
+  assert.notEqual((await image(url,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local',
+    'old document proof cannot serve a local image after the boundary');
+  await proof();
 
   // PWA.15.19: the *incoming* browser priority hint is observed, but
   // missing browser support is explicitly counted as unknown. Nothing
