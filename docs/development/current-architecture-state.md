@@ -264,7 +264,7 @@ The Recording-detail presentation is a presentation layer over the existing Reco
 
 ## Public API and client boundary
 
-Current first-party clients use Suite-owned REST/client-wrapper semantics rather than private provider contracts. Stable independent third-party `/api/v1` compatibility remains governed by ADR-0048 and the Phase-69.F accepted contract inventory; it must not be inferred from internal transition endpoints.
+Current first-party clients use Suite-owned REST/client-wrapper semantics rather than private provider contracts. The agreed Public API v1 F1–F7 scope was integrated on `main` in PR #563 (04.12.2026). Independent external contracts are governed by ADR-0048, the [API guide](../../api/README.md) and the audited partial OpenAPI. A versioned URL alone does not promote browser-private/internal/legacy endpoints. The existing Feature-Freeze ends further URL-only migration; final F8 acceptance remains separate.
 
 The post-Phase-69 Recording R2 successor is implemented in the 2026-10-11 `main` code for backend-scoped Recording browse/identities and Device-owned Recording MediaSessions. Device status/index duration, track inventory and subtitle selection reuse the canonical media runtime while retaining Device identity, live playback-grant checks, owner/backend scope and private/native-path exclusion. Implementation in `main` is **not** evidence of a corresponding installed daemon or accepted Hisense behavior; the additive R2 candidate remains separately gated from the accepted Phase-69.F public compatibility baseline.
 

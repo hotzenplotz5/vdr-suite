@@ -22384,10 +22384,10 @@
         ],
         "operationId": "deletePublicNativeVdrTimer",
         "summary": "Delete a verified managed VDR native Timer asynchronously",
-        "description": "Exact backend-scoped Device or administrator Browser-session timers.delete mutation. Requires a matching strong ETag from GET and a unique Idempotency-Key. Reserves an ADR-0042 timer.delete operation, dispatched once through the current backend Agent and provider-fenced SuiteBridge. Completion requires a full native Timer absence inventory; uncertain outcomes are reconciled, never blindly retried. Externally owned and unbound Timers are refused pending explicit adoption. Only managed/adopted TimerAssignments with an exact durable Binding are eligible. When the exact bound native Timer is currently recording, the same durable DELETE stops its recorder through the VDR native record control before removing the timer. HTTP 202 is only admission; native absence readback confirms the result. Pending timers remain ineligible.",
+        "description": "Exact backend-scoped Device or authorized Human Browser-session timers.delete mutation. Requires a matching strong ETag from GET and a unique Idempotency-Key. Reserves an ADR-0042 timer.delete operation, dispatched once through the current backend Agent and provider-fenced SuiteBridge. Completion requires a full native Timer absence inventory; uncertain outcomes are reconciled, never blindly retried. Externally owned and unbound Timers are refused by this durable route; the separate direct editor contract handles verified external/unbound Timers without adoption. Only managed/adopted TimerAssignments with an exact durable Binding are eligible. When the exact bound native Timer is currently recording, the same durable DELETE stops its recorder through the VDR native record control before removing the timer. HTTP 202 is only admission; native absence readback confirms the result. Pending timers remain ineligible.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
-          "authorization": "Device credential with exact timers.delete@backendId, or existing administrator Browser session with CSRF and effective timers.delete@backendId; audited mutation"
+          "authorization": "Device credential with exact timers.delete@backendId, or authenticated Human Browser Session with CSRF and effective timers.delete for that backend via existing AuthorizationService; audited mutation. Administrator role is not required."
         },
         "parameters": [
           {
@@ -22457,7 +22457,7 @@
             "description": "Missing or invalid authentication"
           },
           "403": {
-            "description": "No verified Device credential or exact timers.delete grant"
+            "description": "Missing verified Device or Human Browser authority, required timers.delete permission or Browser CSRF"
           },
           "404": {
             "description": "Target Binding not found"
