@@ -1024,10 +1024,10 @@
 
   function artworkDistance(image, bounds) {
     if (!image.isConnected || (image.complete && !image.__vdrSuiteDeferredArtworkUrl) ||
-        typeof image.getBoundingClientRect !== 'function') return Infinity;
+        typeof image.getBoundingClientRect !== 'function' ||
+        bounds.right <= bounds.left || bounds.bottom <= bounds.top) return Infinity;
     const r = image.getBoundingClientRect();
-    if (bounds.right <= bounds.left || bounds.bottom <= bounds.top ||
-        r.width <= 0 || r.height <= 0 || r.bottom <= bounds.top || r.top >= bounds.bottom) return Infinity;
+    if (r.width <= 0 || r.height <= 0 || r.bottom <= bounds.top || r.top >= bounds.bottom) return Infinity;
     if (r.right > bounds.left && r.left < bounds.right) return 0;
     return Math.max(bounds.left - r.right, r.left - bounds.right, 1);
   }
@@ -1077,6 +1077,7 @@
     artworkPriorityFrame = true;
     global.requestAnimationFrame(function () {
       artworkPriorityFrame = false;
+      artworkDemandMicrotask = false;
       const images = Array.from(pendingArtworkPriority);
       const rails = Array.from(pendingArtworkRails);
       pendingArtworkPriority.clear();
@@ -1174,7 +1175,6 @@
         typeof global.queueMicrotask === 'function') {
       artworkDemandMicrotask = true;
       global.queueMicrotask(function () {
-        artworkDemandMicrotask = false;
         if (doc && doc.hidden) return;
         const boundsByRail = new Map(), visible = [];
         for (const pending of pendingArtworkPriority) {
@@ -6353,6 +6353,10 @@
     }
     return true;
   }
+
+  // History is an independent Home module. Share only artwork scheduling,
+  // not the recording discovery lifecycle or data owner.
+  global.VdrSuiteHomeArtwork = Object.freeze({deferImage: deferHomeArtworkImage});
 
   global.VdrSuiteHomeRecordingDiscovery = Object.freeze({
     install: install,

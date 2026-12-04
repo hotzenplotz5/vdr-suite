@@ -596,6 +596,8 @@ const firstWindow={innerWidth:800,innerHeight:600,
   IntersectionObserver:class{observe(){} unobserve(){}}};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','home-recording-discovery.js'),'utf8'),{window:firstWindow});
 const firstOwner=firstWindow.VdrSuiteHomeRecordingDiscovery;
+assert.equal(firstWindow.VdrSuiteHomeArtwork.deferImage,firstOwner.deferHomeArtworkImage,
+  'history uses the same artwork scheduler without owning discovery');
 const firstRail={getBoundingClientRect:()=>({left:0,right:500,top:0,bottom:400})};
 function firstPoster(id,left,top,connected){
   const node={isConnected:connected,complete:false,loading:'lazy',naturalWidth:0,
@@ -618,8 +620,11 @@ assert.equal(firstStarts.length,0);
 firstMicrotasks.shift()();
 assert.deepEqual(firstStarts,[{id:'visible',priority:'high',loading:'eager'}]);
 assert.equal(firstClipped.src,'');assert.equal(firstBelow.src,'');
+firstPoster('second-batch',30,40,true);
+assert.equal(firstMicrotasks.length,0,'at most one early layout pass per frame');
 while(firstFrames.length)firstFrames.shift()();
-assert.equal(firstStarts.length,1,'the frame must not reassign the started URL');
+assert.deepEqual(firstStarts.map(x=>x.id),['visible','second-batch'],
+  'later same-frame cards start without duplicate requests');
 
 // Exact authorized preview handoff keeps the loaded native IMG. An unrelated
 // identity, changed URL or incomplete source must never replace a live image.
@@ -642,7 +647,7 @@ firstOwner.reuseHomePreviewArtwork(
   {children:[{querySelector:()=>known},{querySelector:()=>changed},{querySelector:()=>unfinished}]},
   {children:[matched,changedLive,pendingLive,unrelated]},
   [{id:'same'},{id:'changed'},{id:'pending'}],card=>card.id);
-assert.equal(matched.art.image,known,'the already decoded preview IMG is retained');
+assert.equal(matched.art.image,known,'the already loaded preview IMG is retained');
 assert.equal(matched.image.__vdrSuiteDeferredArtworkUrl,'','cancel unstarted duplicate');
 assert.equal(known.alt,'same');
 assert.equal(changedLive.art.image,changedLive.image);

@@ -262,7 +262,7 @@
       const acceptedEpochs = [];
       const live = () => !done && local === generation && railVersion === version(rail) && backend === requestedBackend && active() && isCurrent();
       function dismiss(reuseArtwork = false) {
-        const proof = currentProof(rail);
+        const proof = reuseArtwork ? currentProof(rail) : null;
         const reuse = Boolean(reuseArtwork && live() && !invalid && accepted > 0 &&
           proof && proof.partition === proven && displayed && canPreview(rail, displayed));
         dismissed = true;

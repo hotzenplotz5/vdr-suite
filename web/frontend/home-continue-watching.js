@@ -163,9 +163,9 @@
       image.remove();
       useFallback(artwork, fallback);
     });
-    const discovery = global.VdrSuiteHomeRecordingDiscovery;
-    if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
-      discovery.deferHomeArtworkImage(image, publicPath(preview));
+    const artworkScheduler = global.VdrSuiteHomeArtwork;
+    if (artworkScheduler && typeof artworkScheduler.deferImage === 'function')
+      artworkScheduler.deferImage(image, publicPath(preview));
     else image.src = publicPath(preview);
     artwork.appendChild(image);
     return artwork;
