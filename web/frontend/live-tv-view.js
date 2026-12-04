@@ -563,6 +563,22 @@
       : null;
   }
 
+  // Match the application's aspect ratio inside the CSS video box.
+  // Its max-height or fullscreen aspect can leave letterbox/pillarbox bars.
+  // The QOI plane must share the painted viewport, not those black margins.
+  function hbbtvContainedViewport(rect, width, height) {
+    if (!(width > 0) || !(height > 0)) return rect;
+    const scale = Math.min(rect.width / width, rect.height / height);
+    const fittedWidth = width * scale;
+    const fittedHeight = height * scale;
+    return {
+      left: rect.left + (rect.width - fittedWidth) / 2,
+      top: rect.top + (rect.height - fittedHeight) / 2,
+      width: fittedWidth,
+      height: fittedHeight
+    };
+  }
+
   function alignHbbtvCanvas() {
     const canvas = hbbtvCanvas();
     const slot = hbbtvPlayerSlot();
@@ -584,10 +600,11 @@
       return false;
     }
 
-    canvas.style.left = Math.max(0, videoRect.left - slotRect.left) + 'px';
-    canvas.style.top = Math.max(0, videoRect.top - slotRect.top) + 'px';
-    canvas.style.width = videoRect.width + 'px';
-    canvas.style.height = videoRect.height + 'px';
+    const viewport = hbbtvContainedViewport(videoRect, canvas.width, canvas.height);
+    canvas.style.left = Math.max(0, viewport.left - slotRect.left) + 'px';
+    canvas.style.top = Math.max(0, viewport.top - slotRect.top) + 'px';
+    canvas.style.width = viewport.width + 'px';
+    canvas.style.height = viewport.height + 'px';
     applyHbbtvMediaVideoComposition(canvas, video, videoRect);
     return true;
   }
@@ -1313,10 +1330,15 @@
 
     const scaleX = target.width / frameWidth;
     const scaleY = target.height / frameHeight;
+    const viewport = hbbtvContainedViewport(baseVideoRect, frameWidth, frameHeight);
+    // Transform the actual video content, including its initial inset in
+    // the untransformed element. This keeps the video aligned with the hole.
     const translateX =
-      (target.x / frameWidth) * Number(baseVideoRect.width || 0);
+      (viewport.left - baseVideoRect.left) * (1 - scaleX) +
+      (target.x / frameWidth) * viewport.width;
     const translateY =
-      (target.y / frameHeight) * Number(baseVideoRect.height || 0);
+      (viewport.top - baseVideoRect.top) * (1 - scaleY) +
+      (target.y / frameHeight) * viewport.height;
 
     const identity =
       target.x === 0 &&

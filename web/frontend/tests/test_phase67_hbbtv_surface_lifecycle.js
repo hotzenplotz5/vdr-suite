@@ -15,6 +15,7 @@ const videos = [];
 let liveUpdateSource = null;
 let nextTimer = 0;
 let width = 640;
+let heightCap = Infinity;
 let frameRevision = 1;
 let frameAvailable = true;
 let mediaActive = false;
@@ -79,7 +80,7 @@ function node(tag) {
     getBoundingClientRect() {
       layoutReads++;
       const ratio = this.style.getPropertyValue('aspect-ratio').split('/').map(Number);
-      const height = ratio.length === 2 ? width * ratio[1] / ratio[0] : 150;
+      const height = ratio.length === 2 ? Math.min(heightCap, width * ratio[1] / ratio[0]) : 150;
       return {left: 0, top: 0, width, height};
     },
     getContext() { return {
@@ -356,6 +357,19 @@ async function run() {
   await tick();
   assert(layoutReads > layoutBeforeUnchanged);
   assert(video.style.getPropertyValue('transform').includes('translate(160px,80px)'));
+  // An embedded max-height makes the CSS video box wider than its painted
+  // 16:9 content. The native application plane and media hole stay centered.
+  const cappedObserver = observers.find(v => v.targets.includes(video));
+  heightCap = 270;
+  cappedObserver.fn();
+  assert.strictEqual(canvas.style.width, '480px');
+  assert.strictEqual(canvas.style.height, '270px');
+  assert.strictEqual(canvas.style.left, '80px');
+  assert(video.style.getPropertyValue('transform').includes('translate(160px,60px)'));
+  heightCap = Infinity;
+  cappedObserver.fn();
+  assert.strictEqual(canvas.style.width, '640px');
+  assert.strictEqual(canvas.style.left, '0px');
   mediaGeometry = null;
   await tick();
   assert.strictEqual(video.style.getPropertyValue('transform'), 'none');
