@@ -17,6 +17,7 @@ static VdrSnapshot makeTestSnapshot()
     snapshot.status.host = "snapshot-read-host";
     snapshot.status.port = 1234;
     snapshot.status.state = "connected";
+    snapshot.status.diskFreeMb = 12345;
 
     VdrChannel channel;
     channel.id = "channel-1";
@@ -84,6 +85,8 @@ static void test_snapshot_read_service_without_snapshot()
     VdrSnapshotReadService readService(accessService);
 
     assert(!readService.hasSnapshot());
+    const auto cold = readService.getSummary();
+    assert(!cold.available && cold.status.diskFreeMb == -1 && cold.recordingCount == 0);
 
     assert(readService.getChannels().empty());
     assert(readService.getEvents().empty());
@@ -126,6 +129,13 @@ static void test_snapshot_read_service_reads_matching_backend()
     VdrSnapshotReadService readService(accessService);
 
     assert(readService.hasSnapshotForBackend("default"));
+    const auto summary = readService.getSummaryForBackend("default");
+    assert(summary.available && summary.status.diskFreeMb == 12345);
+    assert(summary.channelCount == 1 && summary.eventCount == 1);
+    assert(summary.timerCount == 1 && summary.recordingCount == 1);
+    const auto missing = readService.getSummaryForBackend("missing");
+    assert(!missing.available && missing.status.diskFreeMb == -1);
+
     assert(readService.getChannelsForBackend("default").size() == 1);
     assert(readService.getEventsForBackend("default").size() == 1);
     assert(readService.getTimersForBackend("default").size() == 1);

@@ -64,7 +64,7 @@
   }
   function post(body) {
     const fetcher = global.fetch || fetch;
-    return fetcher('/api/media/recently-watched', {
+    return fetcher('/api/v1/browser/recording-playback-sessions/activity', {
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',
@@ -115,7 +115,7 @@
     ) || 'Aufnahme';
   }
   function subtitle(item) {
-    return text(presentation(item.recording).subtitle);
+    return text(presentation(item.recording).subtitle || item.recording.subtitle);
   }
   function posterUrl(item) {
     const metadata = recordingMetadata(item.recording);
@@ -183,17 +183,28 @@
       return artwork;
     }
     const image = doc.createElement('img');
-    const resolved = publicPath(homePreview(url));
+    const preview = homePreview(url);
+    const resolved = publicPath(preview);
+    const helpers = global.VdrSuiteFrontendHelpers;
+    let original = helpers && typeof helpers.publicRecordingOriginalArtworkUrl === 'function'
+      ? helpers.publicRecordingOriginalArtworkUrl(preview) : '';
     const discovery = global.VdrSuiteHomeRecordingDiscovery;
-    if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
-      discovery.deferHomeArtworkImage(image, resolved);
-    else image.src = resolved;
     image.alt = 'Poster zu ' + title(item);
     image.loading = 'lazy';
     image.addEventListener('error', function () {
+      if (original) {
+        const retry = original;
+        original = '';
+        image.loading = 'eager';
+        image.src = publicPath(retry);
+        return;
+      }
       image.remove();
       showNoArtwork();
     });
+    if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
+      discovery.deferHomeArtworkImage(image, resolved);
+    else image.src = resolved;
     artwork.appendChild(image);
     return artwork;
   }
@@ -479,7 +490,7 @@
   }
 
   function releaseYear(recording) {
-    const value = text(provider(recording).releaseDate);
+    const value = text(publicMovie(recording) ? recording.releaseDate : provider(recording).releaseDate);
     const match = value.match(/^(\d{4})(?:-(\d{2})-(\d{2}))?$/);
     if (!match) return 0;
     const year = Number(match[1]);
@@ -494,8 +505,14 @@
     return year;
   }
 
+  function publicMovie(recording) {
+    return Boolean(recording && recording.kind === 'recording' &&
+      /^rec_[0-9a-f]{32}$/.test(text(recording.recordingId)) &&
+      typeof recording.recordedAt === 'string' && typeof recording.releaseDate === 'string');
+  }
+
   function recentMovie(recording, currentYear) {
-    if (text(provider(recording).contentKind) !== 'movie') return false;
+    if (!publicMovie(recording) && text(provider(recording).contentKind) !== 'movie') return false;
     const year = releaseYear(recording);
     const nowYear = Number(currentYear);
     return Number.isInteger(nowYear) &&
@@ -540,7 +557,10 @@
 
   function fetchMoviePage(client, backendId, generation, currentYear, offset, limit, cache) {
     const owner = discoveryTestApi();
-    return Promise.resolve(client.fetchClientRecordings({
+    const read = typeof client.fetchPublicHomeMovies === 'function'
+      ? client.fetchPublicHomeMovies : client.fetchClientRecordings;
+    let receivedPage = false;
+    return Promise.resolve(read.call(client, {
       query: {
         backend: backendId,
         limit: limit,
@@ -551,14 +571,18 @@
         movieReleaseYearTo: currentYear
       },
       cache: 'no-store',
-      credentials: 'same-origin'
+      credentials: 'same-origin',
+      onPage: function (page) {
+        receivedPage = true;
+        if (cache) cache.accept(page);
+      }
     })).then(function (payload) {
       if (!currentLoad(backendId, generation)) return null;
       const rawPage = list(payload, 'recordings');
       const nextOffset = offset + rawPage.length;
       const total = pageTotal(payload, nextOffset);
       if (!rawPage.length && nextOffset < total) throw new Error('Incomplete movie page');
-      if (cache) cache.accept(payload);
+      if (cache && !receivedPage) cache.accept(payload);
       const seen = new Set();
       const movies = owner.canonicalRecordings(payload, backendId).filter(function (recording) {
         const id = recordingId(recording);
@@ -639,19 +663,30 @@
       return artwork;
     }
     const image = doc.createElement('img');
-    const resolved = publicPath(homePreview(url));
+    const preview = homePreview(url);
+    const resolved = publicPath(preview);
+    const helpers = global.VdrSuiteFrontendHelpers;
+    let original = helpers && typeof helpers.publicRecordingOriginalArtworkUrl === 'function'
+      ? helpers.publicRecordingOriginalArtworkUrl(preview) : '';
     const discovery = global.VdrSuiteHomeRecordingDiscovery;
-    if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
-      discovery.deferHomeArtworkImage(image, resolved);
-    else image.src = resolved;
     image.alt = 'Poster zu ' + title;
     image.loading = 'lazy';
     image.decoding = 'async';
     image.fetchPriority = 'low';
     image.addEventListener('error', function () {
+      if (original) {
+        const retry = original;
+        original = '';
+        image.loading = 'eager';
+        image.src = publicPath(retry);
+        return;
+      }
       image.remove();
       showNoArtwork();
     });
+    if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
+      discovery.deferHomeArtworkImage(image, resolved);
+    else image.src = resolved;
     artwork.appendChild(image);
     return artwork;
   }
@@ -687,7 +722,11 @@
     const title = recordingTitle(recording);
     const nextUrl = publicPath(homePreview(posterUrl(recording)));
     const artwork = card.children[0];
-    if (card.__vdrSuiteMovieArtworkUrl !== nextUrl) {
+    // A prior image error removed the IMG. On the existing refresh path,
+    // retry that URL once, while retaining successful and pending images.
+    const failedArtwork = nextUrl && artwork &&
+      artwork.className === 'media-home-discovery-artwork no-artwork';
+    if (card.__vdrSuiteMovieArtworkUrl !== nextUrl || failedArtwork) {
       const replacement = createArtwork(recording);
       card.insertBefore(replacement, artwork);
       artwork.remove();

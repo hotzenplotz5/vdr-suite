@@ -67,6 +67,12 @@ only when the optional BATCH verb is explicitly unsupported.
 
 ## Live VDR recording margins (read-only)
 
+The existing private NTCREATE EXEC request optionally accepts a trailing
+`aux <hex>` pair for opaque plugin metadata. Empty AUX keeps the original wire
+format. The callback appends the existing managed correlation marker and the
+Core verifies plugin bytes separately on readback. Older receivers reject the
+extended request rather than silently dropping metadata. No second writer.
+
 `PLUG suitebridge NTCREATE MARGINS 1` reads the running VDR's
 `Setup.MarginStart` and `Setup.MarginStop` values, which are also
 persisted in its `setup.conf`. The typed reply includes the plugin's
@@ -108,6 +114,18 @@ bit for the next native main-thread hook. Socket writes remain in the control
 plane, never in callbacks or the hook. The full SNAP is still authoritative;
 subscription/reconnect triggers a readback, and old/remote plugins retain the
 existing health cadence and backoff. No native mutation operation changed.
+
+
+## Public API v1 F5 – live Timer DELETE with recording stop
+
+SuiteBridge reuses the VDR 2.8.x `cRecordControls::Stop(timer)` path before
+removing a fingerprint-matched actively recording Timer under the existing
+native timer write lock, following VDR's own DELT behavior. The normal
+native DELETE operation remains responsible for actor/Backend/Agent fences,
+idempotency, no blind retry and authoritative absence readback. Pending
+Timers and unrelated native flag changes remain excluded. The real VDR
+stop/readback requires a separate operator-authorized test with a disposable
+recording; no such live write is implied by a successful build.
 
 
 ### Private native editing ledger readback

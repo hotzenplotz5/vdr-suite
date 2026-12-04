@@ -298,6 +298,18 @@ function createHarness(initialMetadataMode) {
     setBackend(value) { backendId = value; },
     setMetadataMode(value) { metadataMode = value; },
     setSeriesMode(value) { seriesMode = value; },
+    enableRecordingFence() {
+      let revision = 0;
+      context.window.VdrSuiteHomeCache = {
+        begin() { return null; },
+        captureRailFence(rail, scope) {
+          assert.strictEqual(rail, 'series');
+          const captured = revision;
+          return () => scope === backendId && captured === revision;
+        }
+      };
+      return () => { revision++; };
+    },
     fireModuleClick,
     fireHomeClick() {
       fireModuleClick('overview');
@@ -477,6 +489,25 @@ async function proveRevalidationRetainsSelectionAndHandlesFailure() {
   );
 }
 
+async function proveFailedInitialLoadIsNotWarm() {
+  const harness = createHarness('available-false');
+  await harness.api.refreshForHome();
+  harness.setSeriesMode('reject');
+  assert.strictEqual(await harness.publicApi.refresh(), true);
+  const failedCalls = harness.seriesCalls('default').length;
+  harness.setSeriesMode('normal');
+  assert.strictEqual(await harness.api.refreshForHome(), true);
+  assert.strictEqual(harness.seriesCalls('default').length, failedCalls + 1,
+    'an incomplete Home generation must be eligible for recovery');
+  assert.strictEqual(harness.api.seriesWarm('default'), true);
+  harness.setSeriesMode('empty');
+  await harness.publicApi.refresh();
+  const emptyCalls = harness.seriesCalls('default').length;
+  await harness.api.refreshForHome();
+  assert.strictEqual(harness.seriesCalls('default').length, emptyCalls,
+    'authoritative empty series is a completed Home generation');
+}
+
 async function proveWarmProductionReturnAndForcedRefresh() {
   const harness = createHarness('available-false');
 
@@ -566,6 +597,37 @@ async function proveWarmProductionReturnAndForcedRefresh() {
   assert.strictEqual(harness.metadataResolvers.length, 0);
 }
 
+async function proveActualHomeResumeRetainsVerifiedSeries() {
+  const harness = createHarness('available-false');
+  const invalidate = harness.enableRecordingFence();
+  await harness.api.refreshForHome();
+  const section = findRail(harness.host, 'series');
+  const rail = findElement(section, element =>
+    element.className === 'media-home-discovery-rail series');
+  const card = rail.children[0];
+  const artwork = card.children[0];
+  rail.scrollLeft = 280;
+  const before = harness.seriesCalls('default').length;
+  harness.fireModuleClick('channelsort');
+  harness.setModule('overview');
+  harness.fireHomeResume();
+  await flush();
+  assert.strictEqual(harness.seriesCalls('default').length, before,
+    'real same-backend Home resume must reuse the verified recording projection');
+  assert.strictEqual(rail.children[0], card);
+  assert.strictEqual(card.children[0], artwork);
+  assert.strictEqual(rail.scrollLeft, 280);
+  harness.fireModuleClick('channelsort');
+  invalidate();
+  harness.setModule('overview');
+  harness.fireHomeResume();
+  await flush();
+  assert.strictEqual(harness.seriesCalls('default').length, before + 1,
+    'recording invalidation while away must still revalidate on Home resume');
+  assert.strictEqual(rail.children[0], card);
+  assert.strictEqual(card.children[0], artwork);
+}
+
 async function proveHomeExitDoesNotNeedMetadataFence() {
   const harness = createHarness('deferred');
 
@@ -602,7 +664,9 @@ async function proveHomeExitDoesNotNeedMetadataFence() {
   await proveInFlightCoalescing();
   await proveExplicitRefreshStartsFreshGeneration();
   await proveRevalidationRetainsSelectionAndHandlesFailure();
+  await proveFailedInitialLoadIsNotWarm();
   await proveWarmProductionReturnAndForcedRefresh();
+  await proveActualHomeResumeRetainsVerifiedSeries();
   await proveHomeExitDoesNotNeedMetadataFence();
 
   console.log(

@@ -198,5 +198,36 @@ int main()
         assert(!invalid.allowed);
         assert(invalid.rejection.statusCode == 400);
     }
+    // Preserve the private Browser admission policy separately from public EPG.
+    for (const std::string& suffix : {std::string("now-next"), std::string("now-next-artwork")})
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+        const auto query = suffix + "?backend=home&channelIds=C-1%2CC-2&fromTime=1791565200&perChannelLimit=2";
+        const auto oldRead = fixture.gate.evaluate(browserRead(fixture, "/api/epg/cache/" + query));
+        const auto newRead = fixture.gate.evaluate(browserRead(fixture, "/api/v1/browser/epg/" + query));
+        assert(oldRead.allowed && newRead.allowed);
+        assert(oldRead.authorizedBackendIds == newRead.authorizedBackendIds);
+        assert(!newRead.protectedMutation);
+        HttpServerRequest anonymous;
+        anonymous.method = "GET";
+        anonymous.path = "/api/v1/browser/epg/" + query;
+        const auto denied = fixture.gate.evaluate(anonymous);
+        assert(!denied.allowed && denied.rejection.statusCode == 401);
+    }
+    for (const auto& pair : {std::vector<std::string>{"/api/epg/cache/window", "/api/v1/browser/epg/window"},
+                             std::vector<std::string>{"/api/epg/channel-window", "/api/v1/browser/epg/channel-window"},
+                             std::vector<std::string>{"/api/epg/cache/metadata", "/api/v1/browser/epg/metadata"}})
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+        const auto oldRead = fixture.gate.evaluate(browserRead(fixture, pair[0]));
+        const auto newRead = fixture.gate.evaluate(browserRead(fixture, pair[1]));
+        assert(oldRead.allowed && newRead.allowed);
+        assert(oldRead.authorizedBackendIds == newRead.authorizedBackendIds);
+        HttpServerRequest anonymous;
+        anonymous.method = "GET";
+        anonymous.path = pair[1];
+        const auto denied = fixture.gate.evaluate(anonymous);
+        assert(!denied.allowed && denied.rejection.statusCode == 401);
+    }
     return 0;
 }

@@ -188,7 +188,8 @@
       if (previouslyAuthenticated && !authenticated) {
         const controller = global.navigator.serviceWorker.controller;
         if (controller) {
-          try { controller.postMessage({type: 'vdr-suite-artwork-clear'}); } catch (error) {}
+          try { controller.postMessage({type: state.reason === 'logout'
+            ? 'vdr-suite-artwork-session-boundary' : 'vdr-suite-artwork-clear'}); } catch (error) {}
         }
       }
       previouslyAuthenticated = authenticated;

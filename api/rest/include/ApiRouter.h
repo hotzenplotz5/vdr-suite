@@ -138,6 +138,12 @@ public:
         std::function<ApiResponse(
             const std::string& body,
             const std::string& actorRef)>;
+    using BrowserRecordingPlaybackHandler =
+        std::function<ApiResponse(
+            const std::string& requestTarget,
+            const std::string& body,
+            const std::string& actorRef,
+            const std::string& authorizedBackendId)>;
     using DeviceRecordingPlaybackHandler =
         std::function<ApiResponse(
             const std::string& requestTarget,
@@ -149,7 +155,20 @@ public:
 
     void setPublicRecordingActionResolver(PublicRecordingActionResolver resolver)
     {
-        publicRecordingActionResolver_ = std::move(resolver);
+        // Reuse one persistent rec_ binding across all Recording owners.
+        publicRecordingActionResolver_ = resolver;
+        RecordingMarksApiRuntime::instance().setPublicRecordingResolver(resolver);
+        RecordingCutApiRuntime::instance().setPublicRecordingResolver(
+            std::move(resolver));
+    }
+
+    // Map a verified native cut result through the existing persistent
+    // public Recording identity repository, not a second result-ID store.
+    void setPublicRecordingEditedResultResolver(
+        RecordingCutApiRuntime::PublicEditedRecordingIdResolver resolver)
+    {
+        RecordingCutApiRuntime::instance().setPublicEditedRecordingIdResolver(
+            std::move(resolver));
     }
 
     using PublicRecordingFolderResolver =
@@ -211,6 +230,27 @@ public:
         RecordingMediaSessionHandler handler)
     {
         recordingMediaSessionHandler_ = std::move(handler);
+    }
+
+    void setBrowserRecordingPlaybackHandler(BrowserRecordingPlaybackHandler handler)
+    {
+        browserRecordingPlaybackHandler_ = std::move(handler);
+    }
+
+    ApiResponse handleBrowserRecordingPlayback(
+        const std::string& requestTarget,
+        const std::string& body,
+        const std::string& actorRef,
+        const std::string& authorizedBackendId)
+    {
+        if (browserRecordingPlaybackHandler_)
+            return browserRecordingPlaybackHandler_(requestTarget, body, actorRef, authorizedBackendId);
+        ApiResponse response;
+        response.statusCode = 503;
+        response.contentType = "application/json";
+        response.headers["Cache-Control"] = "no-store";
+        response.body = "{\"error\":{\"code\":\"media_session_runtime_unavailable\"}}";
+        return response;
     }
 
     void setDeviceRecordingPlaybackHandler(DeviceRecordingPlaybackHandler handler)
@@ -292,6 +332,20 @@ public:
             backendId, channelId, eventId, "preferred", 0);
     }
 
+    // Genre cards use the same persisted portrait selection as the legacy
+    // Genre controller, not an arbitrary client-supplied image kind/index.
+    ApiResponse getEpgGenreArtwork(
+        const std::string& backendId, const std::string& channelId,
+        const std::string& eventId) const
+    {
+        const auto poster = GenreBrowserApiRuntime::instance().epgPortraitArtwork(
+            backendId, channelId, eventId);
+        if (poster.available && epgCacheController_ != nullptr)
+            return epgCacheController_->getMetadataImage(
+                backendId, channelId, eventId, poster.kind, poster.imageIndex);
+        return getEpgArtwork(backendId, channelId, eventId);
+    }
+
     // Called only after the normal authenticated GET admission.
     std::shared_ptr<BrowserLiveEventSubscription> subscribeBrowserLive(
         const std::string& lastEventId) const;
@@ -335,6 +389,22 @@ public:
     {
         ApiResponse response;
 
+        if (isBrowserEventStreamTarget(requestTarget))
+            return handleBrowserEventStream(requestTarget, actorRef, lastEventId,
+                requestRef, correlationRef, "GET");
+
+        if (isBrowserBackendSelectorTarget(requestTarget))
+            return handleBrowserBackendSelector(requestTarget, actorRef,
+                requestRef, correlationRef, "GET");
+
+        if (isBrowserEpgCacheTarget(requestTarget))
+            return handleBrowserEpgCacheRead(requestTarget, actorRef,
+                requestRef, correlationRef, "GET");
+
+        if (isPublicBackendSnapshotTarget(requestTarget))
+            return handlePublicBackendSnapshot(requestTarget, actorRef,
+                authorizedBackendRefs, requestRef, correlationRef, "GET");
+
         if (MediaCheckApiRuntime::instance().tryHandleGet(
                 requestTarget, actorRef, authorizedBackendRef,
                 authorizedBackendRefs, response))
@@ -345,6 +415,31 @@ public:
         if (MediaShrinkPlanApiRuntime::instance().tryHandleGet(
                 requestTarget, actorRef, authorizedBackendRef,
                 authorizedBackendRefs, response, deferredReview))
+        {
+            return response;
+        }
+
+        // Native Recording edit handlers run before Public-v1's catch-all.
+        if (RecordingCutApiRuntime::instance().tryHandleGet(
+                requestTarget,
+                response))
+        {
+            return response;
+        }
+
+        if (RecordingMarksApiRuntime::instance().tryHandleGet(
+                requestTarget,
+                response))
+        {
+            return response;
+        }
+
+        // The existing metadata owner serves Public-v1 Genre reads before
+        // the general Public-v1 fallback and receives the admitted scope.
+        ManualRecordingMetadataApiRuntime::instance().registerController(
+            metadataController_);
+        if (ManualRecordingMetadataApiRuntime::instance().tryHandleGet(
+                requestTarget, response, authorizedBackendRefs))
         {
             return response;
         }
@@ -360,20 +455,6 @@ public:
                 authorizedBackendRefs,
                 pairingToken,
                 browserAuthenticated))
-        {
-            return response;
-        }
-
-        if (RecordingCutApiRuntime::instance().tryHandleGet(
-                requestTarget,
-                response))
-        {
-            return response;
-        }
-
-        if (RecordingMarksApiRuntime::instance().tryHandleGet(
-                requestTarget,
-                response))
         {
             return response;
         }
@@ -397,15 +478,6 @@ public:
         }
 
         if (TeletextApiRuntime::instance().tryHandleGet(
-                requestTarget,
-                response))
-        {
-            return response;
-        }
-
-        ManualRecordingMetadataApiRuntime::instance().registerController(
-            metadataController_);
-        if (ManualRecordingMetadataApiRuntime::instance().tryHandleGet(
                 requestTarget,
                 response))
         {
@@ -473,6 +545,14 @@ public:
         const std::string& backendId)
     {
         ApiResponse response;
+        if (isBrowserEventStreamTarget(target))
+            return handleBrowserEventStream(target, "", "", requestId, correlationId, "DELETE");
+        if (isBrowserBackendSelectorTarget(target))
+            return handleBrowserBackendSelector(target, "", requestId, correlationId, "DELETE");
+
+        if (isBrowserEpgCacheTarget(target))
+            return handleBrowserEpgCacheRead(target, "",
+                requestId, correlationId, "DELETE");
         if (PublicApiRuntime::instance().tryHandleDelete(
                 target, actorRef, requestId, correlationId,
                 ifMatch, idempotencyKey, backendId, response))
@@ -488,6 +568,22 @@ public:
         const std::string& correlationRef = "")
     {
         ApiResponse response;
+
+        if (isBrowserEventStreamTarget(requestTarget))
+            return handleBrowserEventStream(requestTarget, "", "",
+                requestRef, correlationRef, method);
+
+        if (isBrowserBackendSelectorTarget(requestTarget))
+            return handleBrowserBackendSelector(requestTarget, "",
+                requestRef, correlationRef, method);
+
+        if (isBrowserEpgCacheTarget(requestTarget))
+            return handleBrowserEpgCacheRead(requestTarget, "",
+                requestRef, correlationRef, method);
+
+        if (isPublicBackendSnapshotTarget(requestTarget))
+            return handlePublicBackendSnapshot(requestTarget, "", {},
+                requestRef, correlationRef, method);
 
         if (PublicApiRuntime::instance().tryHandleUnsupportedMethod(
                 method,
@@ -521,6 +617,22 @@ public:
     {
         ApiResponse response;
 
+        if (isBrowserEventStreamTarget(requestTarget))
+            return handleBrowserEventStream(requestTarget, "", "",
+                requestRef, correlationRef, "POST");
+
+        if (isBrowserBackendSelectorTarget(requestTarget))
+            return handleBrowserBackendSelector(requestTarget, "",
+                requestRef, correlationRef, "POST");
+
+        if (isBrowserEpgCacheTarget(requestTarget))
+            return handleBrowserEpgCacheRead(requestTarget, "",
+                requestRef, correlationRef, "POST");
+
+        if (isPublicBackendSnapshotTarget(requestTarget))
+            return handlePublicBackendSnapshot(requestTarget, "", {},
+                requestRef, correlationRef, "POST");
+
         if (MediaCheckApiRuntime::instance().tryHandlePost(
                 requestTarget, body, actorRef, authorizedBackendRef,
                 contentType, response))
@@ -548,6 +660,38 @@ public:
                     .resolveReadOnly(backendId, body, actorRef, resolved);
                 return resolved;
             });
+
+        // Reuse the protected, native Marks/Cut runtimes for public paths.
+        if (RecordingCutApiRuntime::instance().tryHandlePost(
+                requestTarget,
+                body,
+                response))
+        {
+            return response;
+        }
+
+        if (RecordingMarksApiRuntime::instance().tryHandlePost(
+                requestTarget,
+                body,
+                response))
+        {
+            return response;
+        }
+
+        if (requestTarget.substr(0, requestTarget.find('?')) ==
+            "/api/v1/channels/actions/move")
+        {
+            return handlePublicChannelMove(requestTarget, body, actorRef,
+                authorizedBackendRef, requestRef, correlationRef);
+        }
+
+        if (requestTarget.substr(0, requestTarget.find('?')) ==
+            "/api/v1/search-timers/preview-cache/refresh")
+        {
+            return handlePublicSearchTimerPreviewCacheRefresh(
+                requestTarget, body, actorRef, authorizedBackendRef,
+                requestRef, correlationRef);
+        }
 
         if (PublicApiRuntime::instance().tryHandlePost(
                 requestTarget,
@@ -587,22 +731,6 @@ public:
             return response;
         }
 
-        if (RecordingCutApiRuntime::instance().tryHandlePost(
-                requestTarget,
-                body,
-                response))
-        {
-            return response;
-        }
-
-        if (RecordingMarksApiRuntime::instance().tryHandlePost(
-                requestTarget,
-                body,
-                response))
-        {
-            return response;
-        }
-
         if (requestTarget == "/api/media/sessions")
         {
             if (!recordingMediaSessionHandler_)
@@ -631,7 +759,9 @@ public:
                 requestTarget,
                 body,
                 actorRef,
-                response))
+                response,
+                authorizedBackendRef,
+                contentType))
         {
             return response;
         }
@@ -640,7 +770,9 @@ public:
                 requestTarget,
                 body,
                 actorRef,
-                response))
+                response,
+                authorizedBackendRef,
+                contentType))
         {
             return response;
         }
@@ -677,6 +809,35 @@ public:
     }
 
 private:
+    static bool isBrowserEventStreamTarget(const std::string& requestTarget);
+    ApiResponse handleBrowserEventStream(
+        const std::string& requestTarget, const std::string& actorRef,
+        const std::string& lastEventId, const std::string& requestId,
+        const std::string& correlationId, const std::string& method);
+    static bool isBrowserBackendSelectorTarget(const std::string& requestTarget);
+    ApiResponse handleBrowserBackendSelector(
+        const std::string& requestTarget, const std::string& actorRef,
+        const std::string& requestId, const std::string& correlationId,
+        const std::string& method);
+    static bool isBrowserEpgCacheTarget(const std::string& requestTarget);
+    ApiResponse handleBrowserEpgCacheRead(
+        const std::string& requestTarget, const std::string& actorRef,
+        const std::string& requestId, const std::string& correlationId,
+        const std::string& method);
+    static bool isPublicBackendSnapshotTarget(const std::string& requestTarget);
+    ApiResponse handlePublicBackendSnapshot(
+        const std::string& requestTarget, const std::string& actorRef,
+        const std::vector<std::string>& authorizedBackendIds,
+        const std::string& requestId, const std::string& correlationId,
+        const std::string& method);
+    ApiResponse handlePublicChannelMove(
+        const std::string& requestTarget, const std::string& body,
+        const std::string& actorRef, const std::string& authorizedBackendId,
+        const std::string& requestId, const std::string& correlationId);
+    ApiResponse handlePublicSearchTimerPreviewCacheRefresh(
+        const std::string& requestTarget, const std::string& body,
+        const std::string& actorRef, const std::string& authorizedBackendId,
+        const std::string& requestId, const std::string& correlationId);
     ApiResponse handlePublicRecordingAction(
         const std::string& body, bool execute,
         const std::string& ifMatch,
@@ -720,6 +881,7 @@ private:
     VdrRecordingFolderController* vdrRecordingFolderController_;
     LocalBackendSetupStatusLookup localBackendSetupStatusLookup_;
     RecordingMediaSessionHandler recordingMediaSessionHandler_;
+    BrowserRecordingPlaybackHandler browserRecordingPlaybackHandler_;
     DeviceRecordingPlaybackHandler deviceRecordingPlaybackHandler_;
     DeviceRecordingPlaybackHandler deviceLivePlaybackHandler_;
 };

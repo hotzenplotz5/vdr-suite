@@ -128,8 +128,8 @@ async function testPublicPrefix() {
   await fixture.context.fetch('https://example.invalid/api/vdr/status');
   assert.strictEqual(fixture.calls.fetch[2].input, 'https://example.invalid/api/vdr/status');
 
-  const source = new fixture.context.EventSource('/api/vdr/live', {withCredentials: true});
-  assert.strictEqual(source.url, '/vdr-suite/api/vdr/live');
+  const source = new fixture.context.EventSource('/api/v1/browser/events', {withCredentials: true});
+  assert.strictEqual(source.url, '/vdr-suite/api/v1/browser/events');
 
   const image = new fixture.context.HTMLImageElement();
   image.src = '/channel-logos/zdf.png';

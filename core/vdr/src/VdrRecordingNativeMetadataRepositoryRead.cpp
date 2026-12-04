@@ -114,3 +114,43 @@ VdrRecordingNativeMetadataRepository::findByBackendNativeId(
         normalizedBackendId,
         columnText(statement.get(), 0));
 }
+
+VdrRecordingNativeMetadataRecord
+VdrRecordingNativeMetadataRepository::findArtworkByBackendNativeId(
+    const std::string& backendId,
+    const std::string& backendNativeId,
+    bool includePeople) const
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    VdrRecordingNativeMetadataRecord record;
+    if (backendNativeId.empty() || backendNativeId.size() > 4096 ||
+        !ensureSchemaLocked()) return record;
+
+    const auto normalizedBackendId = normalizeBackendId(backendId);
+    {
+        Statement statement(database_.handle(),
+            "SELECT recording_key,content_state,preferred_artwork_provider,"
+            "preferred_artwork_path,preferred_artwork_width,preferred_artwork_height "
+            "FROM vdr_recording_native_metadata WHERE backend_id=? AND backend_native_id=?;");
+        if (!statement.valid() || !bindText(statement.get(), 1, normalizedBackendId) ||
+            !bindText(statement.get(), 2, backendNativeId) ||
+            sqlite3_step(statement.get()) != SQLITE_ROW) return record;
+        record.backendId = normalizedBackendId;
+        record.backendNativeId = backendNativeId;
+        record.recordingKey = columnText(statement.get(), 0);
+        record.contentState = columnText(statement.get(), 1);
+        auto& preferred = record.metadata.preferredArtwork;
+        preferred.provider = columnText(statement.get(), 2);
+        preferred.path = columnText(statement.get(), 3);
+        preferred.width = sqlite3_column_int(statement.get(), 4);
+        preferred.height = sqlite3_column_int(statement.get(), 5);
+        preferred.available = !preferred.path.empty();
+    }
+    record.metadata.recordingKey = record.recordingKey;
+    record.metadata.found = record.contentState == "found";
+    if (!record.metadata.found) return record;
+    record.metadata.images = loadImages(database_.handle(), normalizedBackendId, record.recordingKey);
+    if (includePeople)
+        record.metadata.people = loadPeople(database_.handle(), normalizedBackendId, record.recordingKey);
+    return record;
+}

@@ -130,6 +130,15 @@ int main()
                 return result;
             }
 
+            if (request.fullCatalog)
+            {
+                assert(request.backendIds == std::vector<std::string>{"backend-a"});
+                assert(request.nativeChannelOrder);
+                for (int i = 1; i <= 151; ++i)
+                    result.channels.push_back(channel("backend-a", "catalog-" + std::to_string(i), i));
+                return result;
+            }
+
             if (request.nativeChannelOrder)
             {
                 // Deliberately scrambled channel IDs and duplicate VDR
@@ -312,6 +321,23 @@ int main()
         "actor:test", "channel-number-scope", "", nativeScopeMismatch, "", "",
         std::vector<std::string>{"backend-c"}));
     assert(nativeScopeMismatch.statusCode == 409);
+
+    ApiResponse catalog;
+    const std::string catalogTarget = "/api/v1/channels?backendId=backend-a&view=catalog";
+    assert(runtime.tryHandleGet(catalogTarget, "actor:test", "catalog", "", catalog, "", "",
+        std::vector<std::string>{"backend-a"}));
+    assert(catalog.statusCode == 200);
+    assert(catalog.body.find("\"channelId\":\"catalog-151\"") != std::string::npos);
+    assert(catalog.body.find("\"limit\":151,\"nextCursor\":null,\"hasMore\":false") != std::string::npos);
+    assert(catalog.body.find(catalogTarget) != std::string::npos);
+    for (const std::string suffix : {"&limit=100", "&cursor=abc", "&sort=backendId,channelId",
+            "&order=asc", "&view=catalog", "&relativeTo=id&direction=up"})
+    {
+        ApiResponse invalidCatalog;
+        assert(runtime.tryHandleGet(catalogTarget + suffix, "actor:test", "catalog-invalid", "",
+            invalidCatalog, "", "", std::vector<std::string>{"backend-a"}));
+        assert(invalidCatalog.statusCode == 400);
+    }
 
     // The old ch1_ pagination above is kept byte-compatible. A separate
     // single-row operation navigates real VDR number ordering with wrap.

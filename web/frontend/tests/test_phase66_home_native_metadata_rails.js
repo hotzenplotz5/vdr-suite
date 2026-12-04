@@ -598,6 +598,8 @@ async function proveForegroundMetadataPriority(api) {
   const detail = ask('background-5', {priority: true, foreground: true});
   const nextDetail = ask('detail-2', {priority: true, foreground: true});
   const promotedRepresentative = ask('representative', {priority: true, foreground: true});
+  // Both public and native metadata reads dispatch in a promise microtask.
+  await new Promise(resolve => setImmediate(resolve));
   assert.strictEqual(calls.length, 4);
   assert.strictEqual(detail, background[5], 'promote the existing promise, do not duplicate it');
   assert.strictEqual(promotedRepresentative, representative);

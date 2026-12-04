@@ -45,11 +45,10 @@
     const state = deps.state;
     const validate = deps.validate;
     const execute = deps.execute;
-    const moveReadback = deps.moveReadback;
     if (!shared || typeof editor !== 'function' || typeof textInput !== 'function' ||
         typeof renderFolderBrowser !== 'function' || typeof setStatus !== 'function' ||
         typeof state !== 'function' || typeof validate !== 'function' ||
-        typeof execute !== 'function' || typeof moveReadback !== 'function') {
+        typeof execute !== 'function') {
       throw new Error('Recordings 2 Move-Editor-Abhängigkeiten sind nicht verfügbar.');
     }
 
@@ -69,21 +68,32 @@
     const status = shared.node('p', 'recordings2-action-status', 'Zielordner auswählen und prüfen.');
     const buttons = document.createElement('div');
     buttons.className = 'recordings2-action-buttons';
-    let apply;
-    const root = shared.createButton('Hauptordner', function () {
-      input.value = '/';
+    let apply, selectedFolder = null;
+    function chooseTarget(path, folderId) {
+      input.value = path;
+      selectedFolder = folderId ? {path,folderId} : null;
       apply.disabled = true;
+    }
+    const root = shared.createButton('Hauptordner', function () {
+      chooseTarget('/', '');
       setStatus(status, '', 'Hauptordner ausgewählt – bitte prüfen.');
     });
     const browse = shared.createButton('Ordner auswählen', function () {
-      renderFolderBrowser(browser, input, status, '');
+      renderFolderBrowser(browser, input, status, {folderId:'',legacyPath:''},
+        recording.backendId, chooseTarget);
     });
 
     function resolvePendingTarget() {
-      const targetPath = resolveMoveTarget(input.value, newFolder.value, state().path);
+      const current = state();
+      const base = typeof current.folderId === 'string'
+        ? (current.breadcrumbs || []).map(crumb => crumb.name).join('/')
+        : current.path;
+      if (selectedFolder && selectedFolder.path === input.value && !String(newFolder.value || '').trim())
+        return selectedFolder.path;
+      const targetPath = resolveMoveTarget(input.value, newFolder.value, base);
       if (!targetPath) return '';
       if (String(newFolder.value || '').trim()) {
-        input.value = targetPath;
+        chooseTarget(targetPath, '');
         newFolder.value = '';
         setStatus(
           status,
@@ -93,6 +103,12 @@
         );
       }
       return targetPath;
+    }
+
+    function moveExtra(targetPath) {
+      return selectedFolder && selectedFolder.path === input.value &&
+        selectedFolder.path === targetPath
+        ? {targetPath, targetFolderId:selectedFolder.folderId} : {targetPath};
     }
 
     const createFolderTarget = shared.createButton('Neuen Ordner als Ziel', function () {
@@ -123,7 +139,7 @@
         );
         return;
       }
-      validate(recording, 'MOVE', {targetPath: targetPath}, status, apply)
+      validate(recording, 'MOVE', moveExtra(targetPath), status, apply)
         .catch(function () {});
     });
     apply = shared.createButton('Verschieben', function () {
@@ -136,15 +152,15 @@
       execute(
         recording,
         'MOVE',
-        {targetPath: targetPath},
+        moveExtra(targetPath),
         status,
         apply,
-        moveReadback(recording, targetPath),
         'Verschieben abgeschlossen.'
       ).catch(function () {});
     });
     apply.disabled = true;
     input.addEventListener('input', function () {
+      selectedFolder = null;
       apply.disabled = true;
       setStatus(status, '', 'Ziel geändert – bitte erneut prüfen.');
     });

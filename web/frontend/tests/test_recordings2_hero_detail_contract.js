@@ -9,6 +9,24 @@ const visibility = fs.readFileSync('web/frontend/recordings2-hero-visibility.js'
 const metadataDetail = fs.readFileSync('web/frontend/recordings2-metadata-detail.js', 'utf8');
 const packaging = fs.readFileSync('mk/recordings2.mk', 'utf8');
 
+// Public metadata settlement is additive and independent of availability.
+// Older servers omit it; do not turn that into an invented terminal result.
+const metadataWindow = {};
+vm.runInNewContext(fs.readFileSync('web/frontend/platform/helpers.js', 'utf8'),
+  {window: metadataWindow});
+const adaptMetadata = metadataWindow.VdrSuiteFrontendHelpers.publicRecordingMetadataView;
+for (const settled of [true, false, undefined]) {
+  const metadata = {state: 'absent'};
+  if (settled !== undefined) metadata.settled = settled;
+  const view = adaptMetadata({metadata});
+  assert.strictEqual(view.available, false);
+  assert.strictEqual(view.settled, settled);
+  assert.strictEqual(Object.hasOwn(view, 'settled'), settled !== undefined);
+}
+const readyMetadata = adaptMetadata({metadata: {state: 'available', settled: true}});
+assert.strictEqual(readyMetadata.available, true);
+assert.strictEqual(readyMetadata.settled, true);
+
 assert(source.includes('global.VdrSuiteRecordings2HeroDetail = Object.freeze'),
   'hero detail runtime must export a stable owner');
 assert(source.includes('position:fixed;inset:0;z-index:1200'),
@@ -171,10 +189,10 @@ assert(source.includes("entry.orientation === 'landscape' || entry.orientation =
   'hero backdrop must prefer landscape/banner metadata artwork');
 assert(source.includes('personOwner.findRecordings(actor, backendId, 20)'),
   'related rail must reuse the canonical Person Search owner first');
-assert(source.includes('fetchClientGenres'),
-  'related rail must be able to discover recording genres as fallback');
-assert(source.includes('fetchClientGenreRecordings'),
-  'related rail must load same-genre recordings as fallback');
+assert(source.includes('fetchPublicRecordingGenres'),
+  'related rail must discover canonical public recording genres');
+assert(source.includes('fetchPublicGenreRecordings') && !source.includes('fetchClientGenreRecordings'),
+  'related rail must load same-genre recordings without a private fallback');
 assert(source.includes("scope: 'recordings'"),
   'genre fallback must stay scoped to local recordings');
 assert(source.includes("'Mehr aus ' + text(genre.label || genre.id)"),
@@ -224,11 +242,19 @@ const trailerContext = vm.createContext({
     VdrSuiteRecordings2Shared: {
       text(value) {
         return value === undefined || value === null ? '' : String(value);
+      },
+      first(recording, keys, fallback) {
+        for (const key of keys) {
+          if (recording && recording[key] !== undefined && recording[key] !== null)
+            return recording[key];
+        }
+        return fallback;
       }
     }
   },
   console
 });
+vm.runInContext(fs.readFileSync('web/frontend/recordings2-shared.js', 'utf8'), trailerContext);
 vm.runInContext(source, trailerContext, {filename: 'recordings2-hero-detail.js'});
 const trailerRuntime = trailerContext.window.VdrSuiteRecordings2HeroDetail;
 assert(trailerRuntime && trailerRuntime.__test);
@@ -257,65 +283,118 @@ trailerRuntime.__test.showMode({
 assert.strictEqual(unchangedExits, 0, 'Already-visible Details should not recreate the owner');
 
 const trailerIdentity = trailerRuntime.__test.trailerIdentity;
-
-assert.deepStrictEqual(
-  JSON.parse(JSON.stringify(trailerIdentity({
-    available: true,
-    manualAssignment: {
-      active: true,
-      providerId: 'tmdb',
-      externalNamespace: 'movie',
-      externalId: '11120'
-    }
-  }))),
-  {mediaType: 'movie', externalId: '11120'}
-);
-assert.deepStrictEqual(
-  JSON.parse(JSON.stringify(trailerIdentity({
-    available: true,
-    manualAssignment: {
-      active: true,
-      providerId: 'tmdb',
-      externalNamespace: 'tv',
-      externalId: '19885'
-    }
-  }))),
-  {mediaType: 'series', externalId: '19885'}
-);
-assert.strictEqual(trailerIdentity({
-  available: true,
-  manualAssignment: {
-    active: true,
-    providerId: 'tmdb',
-    externalNamespace: 'tv-episode',
-    externalId: '123'
-  }
-}), null, 'episode assignments must not guess a parent TMDB series identity');
-assert.deepStrictEqual(
-  JSON.parse(JSON.stringify(trailerIdentity({
-    available: true,
-    provider: 'tvscraper',
-    mediaType: 'movie',
-    providerId: 11120
-  }))),
-  {mediaType: 'movie', externalId: '11120'}
-);
-assert.deepStrictEqual(
-  JSON.parse(JSON.stringify(trailerIdentity({
-    available: true,
-    provider: 'tvscraper',
-    mediaType: 'episode',
-    providerId: 19885
-  }))),
-  {mediaType: 'series', externalId: '19885'}
-);
-assert.strictEqual(trailerIdentity({
-  available: true,
-  provider: 'tvscraper',
-  mediaType: 'series',
-  providerId: -74205
-}), null, 'negative TVDB identity must not be sent to TMDB');
+const trailerRecordingId = 'rec_' + 'a'.repeat(32);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(trailerIdentity({
+  available:true, trailerLookupAvailable:true, recordingId:trailerRecordingId
+}))), {recordingId:trailerRecordingId});
+assert.strictEqual(trailerIdentity({available:true, recordingId:trailerRecordingId}), null);
+assert.strictEqual(trailerIdentity({available:true, trailerLookupAvailable:true,
+  recordingId:'/private/recording.rec'}), null);
+assert.strictEqual(trailerIdentity({available:true, provider:'tvscraper',
+  providerId:11120,mediaType:'movie'}), null);
+assert(source.includes('query: {recordingId: identity.recordingId}'));
+assert(!source.includes('externalId: identity.externalId'));
 assert.strictEqual(trailerRuntime.__test.validYoutubeVideoId('abcdefghijk'), true);
 assert.strictEqual(trailerRuntime.__test.validYoutubeVideoId('bad'), false);
+
+// The actual Hero owner delegates identity resolution to the shared server
+// binding, including old cached cards; never guess from title or timestamp.
+const publicId = 'rec_fedcba9876543210fedcba9876543210';
+const compareRecording = trailerRuntime.__test.sameRecording;
+assert.strictEqual(compareRecording({recordingId:publicId, backendId:'default'},
+  {recordingId:publicId, backendId:'default'}), true);
+assert.strictEqual(compareRecording({recordingId:publicId, backendId:'default'},
+  {recordingId:'rec_' + 'a'.repeat(32), backendId:'default'}), false);
+assert.strictEqual(compareRecording({recordingId:publicId, backendId:'default'},
+  {recordingId:publicId, backendId:'other'}), false);
+assert.strictEqual(compareRecording({}, {}), false);
+const legacyRecording = {
+  id: '7', backendId: 'default', startTime: '1788696000',
+  title: 'Original', backendNativeId: '/private/video/Original.rec'
+};
+const publicRequests = [];
+let pages = [
+  {recordings: [{backendId: 'default', backendNativeId: '/private/video/Other.rec',
+    title: 'Original', publicRecordingId: 'rec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}], totalCount: 2},
+  {recordings: [Object.assign({}, legacyRecording, {publicRecordingId: publicId})], totalCount: 2}
+];
+trailerContext.window.VdrSuiteClientApi = {
+  fetchClientRecordings(options) {
+    publicRequests.push(options);
+    assert(pages.length, 'unexpected Recording page');
+    return Promise.resolve(pages.shift());
+  }
+};
+(async function () {
+  assert.strictEqual(await trailerRuntime.resolvePublicRecordingId(legacyRecording, 'default'), publicId);
+  assert.strictEqual(publicRequests.length, 2);
+  assert.strictEqual(publicRequests[0].query.backend, 'default');
+  assert.strictEqual(publicRequests[1].query.offset, 1);
+  assert(publicRequests.every(request => request.credentials === 'same-origin'));
+  assert.strictEqual(await trailerRuntime.resolvePublicRecordingId({recordingId: publicId}, 'default'), publicId);
+  assert.strictEqual(await trailerRuntime.resolvePublicRecordingId({
+    publicRecordingId: publicId, id: 'native-7', backendNativeId: '/private/video/Original.rec'
+  }, 'default'), publicId);
+  assert.strictEqual(publicRequests.length, 2, 'already bound IDs must not scan the collection');
+  await assert.rejects(trailerRuntime.resolvePublicRecordingId({
+    title: 'Original', startTime: '1788696000'
+  }, 'default'), /Kanonische Aufnahme-ID/);
+  await assert.rejects(trailerRuntime.resolvePublicRecordingId({
+    recordingId: publicId, backendId: 'other'
+  }, 'default'), /Kanonische Aufnahme-ID/);
+  pages = [{recordings: [{backendId: 'default', backendNativeId: '/private/video/Other.rec',
+    title: 'Original', publicRecordingId: publicId}], totalCount: 1}];
+  await assert.rejects(trailerRuntime.resolvePublicRecordingId(legacyRecording, 'default'),
+    /Kanonische Aufnahme-ID/);
+
+  // Execute the actual rail renderer, using the real shared card/ID owner.
+  function element(tag) {
+    return {tag, className:'', children:[], listeners:{},
+      appendChild(child) { this.children.push(child); child.parentNode=this; return child; },
+      replaceChildren(...children) { this.children=[]; children.forEach(child=>this.appendChild(child)); },
+      querySelector(selector) { return this.children.find(child=>'.'+child.className===selector) || null; },
+      addEventListener(name,callback) { this.listeners[name]=callback; },
+      setAttribute() {}, remove() {}};
+  }
+  trailerContext.document={createElement:element};
+  const relatedRoot=element('article'); relatedRoot.isConnected=true;
+  relatedRoot.__vdrSuiteHeroRelatedGeneration=1;
+  const artworkId='b'.repeat(32);
+  const member={recordingId:'rec_'+'c'.repeat(32),backendId:'default',recordedAt:'2026-11-28T10:00:00Z',
+    title:'Andere Aufnahme',preferredArtworkId:artworkId};
+  const current={...member,recordingId:publicId,title:'Aktuelle Aufnahme'};
+  const wrongBackend={...member,backendId:'other'};
+  const calls=[];
+  const genreApi={
+    fetchPublicRecordingGenres(options) {calls.push(['overview',options]); return Promise.resolve({genres:[{id:'drama',label:'Drama'}]});},
+    fetchPublicGenreRecordings(options) {calls.push(['membership',options]);return Promise.resolve({items:[current,wrongBackend,{backendNativeId:'/private/old.rec'},member]});},
+    fetchClientGenreRecordings(){throw Error('legacy genre read');},
+    requestJson(){throw Error('no per-card detail requests');}
+  };
+  const opened=[];
+  trailerContext.window.VdrSuiteRecordings2={openRecording(value,options){opened.push({value,options});}};
+  assert.strictEqual(await trailerRuntime.__test.renderGenreRelated(relatedRoot,current,'default',{genres:['Drama']},genreApi,1),true);
+  assert.deepStrictEqual(calls.map(call=>call[0]),['overview','membership']);
+  assert.strictEqual(calls[1][1].genreId,'drama');
+  assert.strictEqual(calls[1][1].backendId,'default');
+  assert.strictEqual(calls[1][1].limit,20);
+  const relatedRail=relatedRoot.children[0].children[1];
+  assert.strictEqual(relatedRail.children.length,1,'exclude current, noncanonical and other-backend cards');
+  const relatedCard=relatedRail.children[0];
+  assert.strictEqual(relatedCard.children[0].children[0].src,
+    '/api/v1/recordings/'+member.recordingId+'/artwork/'+artworkId+'?backendId=default');
+  relatedCard.listeners.click();
+  assert.strictEqual(opened[0].value,member);
+  assert.strictEqual(opened[0].options.backendId,'default');
+  opened[0].options.onClose();
+  assert.strictEqual(opened[1].value,current);
+  assert.strictEqual(await trailerRuntime.__test.renderGenreRelated(relatedRoot,current,'default',{genres:['Drama']},genreApi,0),false);
+  assert.strictEqual(calls.length,2,'stale related render must not dispatch');
+  console.log('recordings2 related genre public membership, artwork and navigation ok');
+  console.log('recordings2 hero public identity binding contract ok');
+})().catch(function (error) {
+  console.error(error);
+  process.exitCode = 1;
+});
 
 console.log('recordings2 hero/playback placement contract ok');

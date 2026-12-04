@@ -264,6 +264,16 @@ VdrTimerConflictReport RestfulApiVdrAdapter::getTimerConflictReport() const
 
 std::vector<VdrRecording> RestfulApiVdrAdapter::getRecordings() const
 {
+    return readRecordings(false);
+}
+
+std::vector<VdrRecording> RestfulApiVdrAdapter::getRecordingsForRefresh() const
+{
+    return readRecordings(true);
+}
+
+std::vector<VdrRecording> RestfulApiVdrAdapter::readRecordings(bool refresh) const
+{
     HttpRequest request;
     request.method = "GET";
     request.url = "/recordings.json";
@@ -272,11 +282,14 @@ std::vector<VdrRecording> RestfulApiVdrAdapter::getRecordings() const
     HttpResponse response = httpClient_.execute(request);
 
     if (response.statusCode != 200) {
+        if (refresh)
+            throw std::runtime_error("Recording provider HTTP status " + std::to_string(response.statusCode));
         return {};
     }
 
     std::vector<VdrRecording> recordings =
-        RestfulApiRecordingMapper::parseRecordings(response.body);
+        refresh ? RestfulApiRecordingMapper::parseRecordingsForRefresh(response.body)
+                : RestfulApiRecordingMapper::parseRecordings(response.body);
 
     RestfulApiRecordingMetadataEnricher::enrich(
         response.body,

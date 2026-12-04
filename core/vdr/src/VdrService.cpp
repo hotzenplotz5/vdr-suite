@@ -63,6 +63,12 @@ std::vector<VdrRecording> VdrService::getRecordings() const
     return adapter_.getRecordings();
 }
 
+std::vector<VdrRecording> VdrService::getRecordingsForRefresh() const
+{
+    log(RuntimeLogLevel::Info, "Loading recordings for refresh");
+    return adapter_.getRecordingsForRefresh();
+}
+
 VdrChangeState VdrService::getChangeState() const
 {
     log(RuntimeLogLevel::Info, "Loading change state");

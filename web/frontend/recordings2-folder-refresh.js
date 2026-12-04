@@ -3,14 +3,17 @@
   'use strict';
   function create(options) {
     const state = options.getState;
-    let timer = null, busy = null, retry = false;
+    let timer = null;
+    let busy = null, retry = false;
     let source = null, disconnected = false;
     let pending = false, measurement = null;
     let lastSequence = 0;
     let connectionSequence = 0;
+
     function notifyRecordingMarksChanged(reason) {
       if (typeof options.onRecordingMarksChanged === 'function') options.onRecordingMarksChanged(reason);
     }
+
     function invalidatePresentation(resync) {
       pending = true;
       if (state().selectedRecording) {
@@ -19,6 +22,7 @@
       }
       schedule();
     }
+
     function subscribe() {
       const client = options.shared.clientApi();
       if (source || !client || typeof client.createClientLiveUpdateSource !== 'function') return;
@@ -47,12 +51,11 @@
             !Array.isArray(data.changedDomains)) return;
         if (data.changedDomains.includes('recordingMarks')) notifyRecordingMarksChanged('marks');
         if (state().selectedRecording && data.changedDomains.includes('recordingCut')) notifyRecordingMarksChanged('cut');
-        if (data.changedDomains.includes('recordings')) {
-          if (state().selectedRecording) notifyRecordingMarksChanged('recordings');
-          const probe = global.VdrSuiteArtworkProbe;
-          if (!measurement && !state().selectedRecording && probe?.beginRecordingRefresh) measurement = probe.beginRecordingRefresh();
-          invalidatePresentation(false);
-        }
+        if (!data.changedDomains.includes('recordings')) return;
+        if (state().selectedRecording) notifyRecordingMarksChanged('recordings');
+        const probe = global.VdrSuiteArtworkProbe;
+        if (!measurement && !state().selectedRecording && probe?.beginRecordingRefresh) measurement = probe.beginRecordingRefresh();
+        invalidatePresentation(false);
       });
       source.addEventListener('resync', function () {
         if (source !== currentSource || !state().active) return;
@@ -66,40 +69,38 @@
         }
       };
     }
-    function requestFolder(path, offset, limit, backendId) {
-      return options.fetchClientRecordingFolder({
-        query: {
-          backend: backendId || state().backendId,
-          path: options.normalizePath(path),
-          limit: limit === undefined ? options.pageSize : limit,
-          offset: Math.max(0, options.number(offset, 0)),
-          _: String(Date.now())
-        },
-        cache: 'no-store',
-        credentials: 'same-origin'
-      });
-    }
+
+    const {requestFolder, applyFolderData, selectRecording, resolveLeaves} =
+      global.VdrSuiteRecordings2FolderPage.create(options, {signature, updatePresentedFolderState, schedule});
+
     function signature(data) {
       return JSON.stringify([
-        data.path, data.totalCount, data.recordingCount, data.cacheState, data.cacheReady,
+        data.path, data.folderId, data.breadcrumbs, data.folderCount, data.cardCount,
+        data.totalCount, data.recordingCount, data.cacheState, data.cacheReady,
         data.folders, data.recordings
       ]);
     }
+
     function updatePresentedFolderState() {
       const value = state();
       const folders = options.shared.folderList(value.data);
       value.recordings = value.serverRecordings.concat(value.promotedRecordings);
       value.data = Object.assign({}, value.data || {}, {
         folders: folders,
-        folderCount: folders.length,
+        folderCount: value.data && value.data.publicFolder === true ? value.data.folderCount : folders.length,
         recordingCount: value.serverRecordingCount + value.promotedRecordings.length,
         returnedCount: value.serverRecordings.length + value.promotedRecordings.length
       });
     }
+
     function sameRecordingIdentity(candidate, recording) {
       const candidateBackend = String(candidate.backendId || state().backendId || 'default');
       const recordingBackend = String(recording.backendId || state().backendId || 'default');
       if (candidateBackend !== recordingBackend) return false;
+      if (typeof options.shared.publicRecordingId === 'function') {
+        const a = options.shared.publicRecordingId(candidate), b = options.shared.publicRecordingId(recording);
+        if (a && b) return a === b;
+      }
       const candidateNative = String(options.shared.first(candidate, ['backendNativeId', 'nativePath', 'path'], ''));
       const recordingNative = String(options.shared.first(recording, ['backendNativeId', 'nativePath', 'path'], ''));
       if (candidateNative || recordingNative) return Boolean(candidateNative && recordingNative && candidateNative === recordingNative);
@@ -107,6 +108,7 @@
       const recordingId = String(options.shared.first(recording, ['recordingId', 'id', 'nativeId'], ''));
       return Boolean(candidateId && recordingId && candidateId === recordingId);
     }
+
     function forgetRecording(recording) {
       const value = state();
       const beforeServer = value.serverRecordings.length;
@@ -134,68 +136,58 @@
       updatePresentedFolderState();
       return removedServer > 0 || removedPromoted > 0;
     }
-    function resolveLeaves(data, guard) {
-      const resolver = options.folderArtwork;
-      if (!resolver || typeof resolver.resolveLeaves !== 'function') {
-        return Promise.resolve();
-      }
-      const backendId = state().backendId;
-      const current = () => state().backendId === backendId && (!guard || guard());
-      return resolver.resolveLeaves(data, (path, offset) => requestFolder(path, offset, undefined, backendId), current).then(function (result) {
-        if (!current()) return;
-        const value = state();
-        value.promotedRecordings = result && Array.isArray(result.recordings)
-          ? options.normalizeRecordings(result.recordings) : [];
-        value.data = Object.assign({}, value.data || {}, {
-          folders: result && Array.isArray(result.folders)
-            ? result.folders.slice() : options.shared.folderList(value.data).slice()
-        });
-        updatePresentedFolderState();
-      });
-    }
+
     function cancelTimer() {
       if (timer !== null) {
         global.clearTimeout(timer);
         timer = null;
       }
     }
+
     function stop() {
       cancelTimer();
       if (source) { source.close(); source = null; }
-      lastSequence = connectionSequence = 0;
+      lastSequence = 0;
+      connectionSequence = 0;
       pending = retry = disconnected = false;
       busy = measurement = null;
     }
 
     function schedule(delay) {
       cancelTimer();
-      const value = state();
-      if (!value.active) return;
-      if (delay === 0) pending = true;
+      if (!state().active) return;
       subscribe();
-      // Readback is owned by explicit refresh/visibility and SSE, not retry timers.
-      if (blocked(value) || !pending) return;
+      // SSE hints and explicit lifecycle reads only; no periodic requests.
+      if (delay !== undefined) pending = true;
+      if (!pending || busy || state().loading || state().loadingMore ||
+          state().selectedRecording || (global.document && global.document.hidden)) return;
       timer = global.setTimeout(function () { timer = null; refresh(); }, 0);
     }
-    function blocked(value) {
-      return busy || value.loading || value.loadingMore || value.selectedRecording ||
-        (global.document && global.document.hidden);
-    }
+
     function refresh() {
       const currentState = state();
-      if (!currentState.active || blocked(currentState)) return;
+      if (!currentState.active) return;
+      if (busy || currentState.loading || currentState.loadingMore ||
+          currentState.selectedRecording || (global.document && global.document.hidden)) {
+        pending = true;
+        return;
+      }
       if (!currentState.data || currentState.error) {
-        options.loadFolder(currentState.path || '');
+        options.loadFolder(currentState.folderId !== null && currentState.folderId !== undefined
+          ? {folderId:currentState.folderId, legacyPath:currentState.legacyFolderPath} : currentState.path || '');
         return;
       }
       const sequence = currentState.requestSequence;
       const backendId = currentState.backendId;
       const path = currentState.path;
-      const limit = Math.max(options.pageSize, currentState.serverRecordings.length);
+      const folderId = currentState.folderId;
+      const opaque = currentState.data.publicFolder === true;
+      const target = opaque ? {folderId, legacyPath:currentState.legacyFolderPath} : path;
+      const limit = Math.max(options.pageSize, opaque ? currentState.data.nextOffset : currentState.serverRecordings.length);
       const current = function () {
         const value = state();
         return value.active && sequence === value.requestSequence &&
-          value.backendId === backendId && value.path === path &&
+          value.backendId === backendId && value.path === path && value.folderId === folderId &&
           !value.loading && !value.loadingMore && !value.selectedRecording &&
           !(global.document && global.document.hidden);
       };
@@ -203,36 +195,41 @@
       measurement = null; busy = request;
       pending = retry = false;
       let applied = false;
-      requestFolder(path, 0, limit, backendId)
+      requestFolder(target, 0, limit, backendId)
         .then(function (data) {
           if (!current()) return null;
           if (!data || data.recordingFolder !== true ||
-              options.normalizePath(data.path) !== path) {
+              (opaque ? data.publicFolder !== true || data.folderId !== folderId :
+                data.publicFolder !== true && options.normalizePath(data.path) !== path)) {
             throw new Error('Der Server hat keinen gültigen Aufnahmeordner geliefert.');
           }
           if (signature(data) === state().serverSignature) return null;
-          options.applyFolderData(data, false);
+          applyFolderData(data, false);
           applied = true;
           return resolveLeaves(data, current).then(function () {
             if (current()) { options.render(); if (measure) measure(current); }
           });
         })
         .catch(function (error) {
-          if (!current()) return;
-          retry = true;
-          if (applied) { state().serverSignature = ''; options.render(); }
-          if (global.console && typeof global.console.warn === 'function')
+          // Keep the usable folder; retry on the next SSE hint or explicit read.
+          if (current()) retry = true;
+          if (current() && applied) {
+            state().serverSignature = '';
+            options.render();
+          }
+          if (current() && global.console && typeof global.console.warn === 'function') {
             global.console.warn('VDR-Suite recording folder refresh failed', error);
+          }
         })
         .finally(function () {
           if (busy !== request) return;
           if (!current()) { pending = true; if (applied) state().serverSignature = ''; }
           busy = null;
-          schedule();
+          if (state().active) schedule();
         });
     }
 
-    return Object.freeze({requestFolder, signature, updatePresentedFolderState,
+    return Object.freeze({requestFolder, signature, applyFolderData, selectRecording, updatePresentedFolderState,
       sameRecordingIdentity, forgetRecording, resolveLeaves, stop, schedule, refresh});
   }
 

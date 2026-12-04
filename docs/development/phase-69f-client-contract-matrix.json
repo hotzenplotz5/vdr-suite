@@ -87,16 +87,24 @@
   "browserClientGroups": [
     {
       "domain": "timers",
-      "classification": "pre-v1-transition",
-      "publicV1Relation": "partial-non-equivalent",
+      "classification": "bounded-domain-plane",
+      "publicV1Relation": "scoped-public-v1",
       "exports": [
         "fetchClientTimers",
         "fetchClientTimerConflicts",
-        "fetchClientTimerCreateAction",
-        "fetchClientTimerUpdateAction",
-        "fetchClientTimerDeleteAction"
+        "fetchPublicNativeTimerPage",
+        "fetchPublicNativeTimerDetail",
+        "fetchPublicNativeTimerAux",
+        "fetchPublicNativeTimerModify",
+        "fetchPublicNativeTimerOperation",
+        "fetchPublicNativeTimerDelete",
+        "fetchPublicNativeTimerDirectCreate",
+        "fetchPublicNativeTimerDirectUpdate",
+        "fetchPublicNativeTimerDirectDelete",
+        "fetchPublicManualTimerCreate"
       ],
-      "note": "Legacy/native Timer browser semantics are not equivalent to public TimerAssignment resources."
+      "note": "Native Timer browser reads and mutations use the existing scoped Public-v1 Native Timer contracts, including Remote REC stop. Native timers are not TimerAssignment resources. Private browser mutation wrappers were removed; legacy server routes remain for compatibility.",
+      "timerAssignmentRelation": "non-equivalent"
     },
     {
       "domain": "channels",
@@ -106,7 +114,7 @@
         "fetchClientChannels",
         "fetchClientChannelMoveAction"
       ],
-      "note": "The public Channel collection is explicit-source/federated and is not a drop-in replacement for the browser channel route; move mutation has no public-v1 equivalent."
+      "note": "Timer editors, channel sorter list and EPG detail sender-name resolution use the compact public Channel collection with numeric order and cursor traversal. The full, compact and editor channel catalog and move use scoped Public v1; explicit independently authorized browser compatibility reads remain."
     },
     {
       "domain": "broadcast-companion",
@@ -126,39 +134,20 @@
       "note": "Normalized Teletext/HbbTV browser contracts remain a bounded Broadcast Companion plane, not an implicit public-v1 contract."
     },
     {
-      "domain": "vdr-capabilities-runtime",
-      "classification": "pre-v1-transition",
-      "publicV1Relation": "non-equivalent",
-      "exports": [
-        "fetchClientCapabilities",
-        "fetchClientVdrOverview",
-        "fetchClientVdrStatus",
-        "fetchClientVdrHealth",
-        "fetchClientVdrSnapshotSummary",
-        "fetchClientVdrSnapshots"
-      ],
-      "note": "Public /api/v1/capabilities describes the public API contract; it is not the VDR/backend capability report."
-    },
-    {
       "domain": "backends",
       "classification": "pre-v1-transition",
       "publicV1Relation": "partial-non-equivalent",
       "exports": [
         "fetchClientBackends",
-        "fetchClientDefaultBackend",
         "fetchClientBackendSnapshot"
       ],
-      "note": "Public /api/v1/backends provides minimal actor-filtered discovery (backendId/name/enabled/online). The bundled browser still consumes richer pre-v1 selection/snapshot semantics, so its wrappers are not migrated by route substitution."
+      "note": "Public /api/v1/backends remains minimal actor-filtered discovery. The browser uses the separate first-party-private /api/v1/browser/backends and scoped snapshot. Generic discovery remains non-equivalent."
     },
     {
       "domain": "epg-read",
       "classification": "pre-v1-transition",
       "publicV1Relation": "missing-public-v1",
       "exports": [
-        "fetchClientEpgWindow",
-        "fetchClientEpgSearch",
-        "fetchClientEpgNowNext",
-        "fetchClientEpgTimeWindow",
         "fetchClientEpgChannelWindow"
       ],
       "note": "ProgramEvent/EPG public resource semantics are not yet stabilized."
@@ -166,11 +155,11 @@
     {
       "domain": "global-search",
       "classification": "pre-v1-transition",
-      "publicV1Relation": "missing-public-v1",
+      "publicV1Relation": "scoped-public-v1",
       "exports": [
         "fetchClientGlobalSearch"
       ],
-      "note": "Current global search is a first-party transition route, not a public-v1 search contract."
+      "note": "Combined Public-v1 search and existing public Recording/EPG artwork are source candidates. The existing authenticated browser route remains a narrow compatibility path; canonical public Recording cards open through the public detail owner; legacy hits retain their existing compatibility path. Historical accepted reference inventory is unchanged."
     },
     {
       "domain": "epg-cache",
@@ -183,78 +172,70 @@
         "fetchClientEpgCacheWindow",
         "fetchClientEpgCacheRefresh"
       ],
-      "note": "Cache/refresh helpers are first-party implementation support and must not be frozen as public API."
+      "note": "Compact Now/Next, page artwork manifest and cached time-window projections use versioned first-party Browser reads; cache status/refresh helpers remain first-party implementation support, not external Public API."
     },
     {
       "domain": "metadata-persons",
       "classification": "pre-v1-transition",
-      "publicV1Relation": "missing-public-v1",
+      "publicV1Relation": "partial-non-equivalent",
       "exports": [
-        "fetchClientMetadata",
-        "fetchClientPersons",
         "fetchClientRecordingPersons"
       ],
-      "note": "Metadata and people reads remain pre-v1 until stable resource identity and representation are defined."
+      "note": "Recording and EPG cast-related Recording search now use GET /api/v1/search/recordings with match=person, the existing recordings.view backend scope and opaque artwork/Recording IDs. The unused general Persons browser wrapper was retired; server routes remain compatible."
     },
     {
       "domain": "recordings",
       "classification": "pre-v1-transition",
       "publicV1Relation": "missing-public-v1",
       "exports": [
-        "fetchClientRecordings",
-        "fetchClientRecordingActionValidation",
-        "fetchClientRecordingActionExecution"
+        "fetchClientRecordings"
       ],
-      "note": "Recording collection/action contracts are not yet public-v1."
+      "note": "Legacy recording collection read remains a transition surface. Recordings 2 uses the scoped public action wrapper; obsolete private Browser action wrappers were removed, with server compatibility retained."
     },
     {
       "domain": "recording-support",
       "classification": "first-party-private",
       "publicV1Relation": "private-support",
       "exports": [
-        "fetchClientRecordingCacheStatus",
         "fetchClientRecordingFolder",
-        "fetchClientRecordingTrailer"
+        "fetchClientRecordingIdentity"
       ],
-      "note": "Cache/folder/trailer helpers are first-party support surfaces and are not public compatibility promises."
+      "note": "Cache/folder helpers and exact native-to-canonical identity lookup for historical Browser cards remain first-party support surfaces, not public compatibility promises. The identity lookup is one indexed backend/native cache read; canonical cards bypass it. Only older-daemon folder responses retain the previous interactive compatibility path."
     },
     {
-      "domain": "search-timers",
-      "classification": "pre-v1-transition",
-      "publicV1Relation": "missing-public-v1",
+      "domain": "recording-public-candidates",
+      "classification": "bounded-domain-plane",
+      "publicV1Relation": "partial-non-equivalent",
       "exports": [
-        "fetchClientSearchTimers",
-        "fetchClientSearchTimerDiscovery",
-        "fetchClientSearchTimerPreview",
-        "fetchClientSearchTimerPlan",
-        "fetchClientSearchTimerValidate",
-        "fetchClientSearchTimerExecute",
-        "fetchClientSearchTimerRealTest",
-        "fetchClientSearchTimerCreateAction",
-        "fetchClientSearchTimerUpdateAction",
-        "fetchClientSearchTimerDeleteAction"
+        "fetchPublicRecordingAction",
+        "fetchClientRecordingTrailer",
+        "fetchPublicHomeMovies",
+        "fetchPublicHomeNew",
+        "fetchPublicRecordingFolder"
       ],
-      "note": "New Public-v1 read-only Device SearchTimer collection does not implement the Web's legacy preview or write operations; retained aliases remain pre-v1."
+      "note": "Scoped Public-v1 recording action validate/execute, backend-scoped metadata trailer and Home movie, newly-recorded and mixed folder offset read wrappers. Source candidates, not new accepted compatibility promises."
     },
     {
       "domain": "search-timer-cache",
-      "classification": "first-party-private",
-      "publicV1Relation": "private-support",
+      "classification": "bounded-domain-plane",
+      "publicV1Relation": "scoped-public-v1",
       "exports": [
         "fetchClientSearchTimerPreviewCacheRefresh"
       ],
-      "note": "Preview-cache refresh is first-party cache maintenance, not a public client contract."
+      "note": "The Browser uses POST /api/v1/search-timers/preview-cache/refresh with the existing permission and cache service; legacy server aliases remain transition surfaces. Final acceptance pending."
     },
     {
       "domain": "genre-extension",
       "classification": "pre-v1-transition",
-      "publicV1Relation": "missing-public-v1",
+      "publicV1Relation": "partial-non-equivalent",
       "exports": [
         "fetchClientGenres",
+        "fetchPublicRecordingGenres",
         "fetchClientGenreRecordings",
-        "fetchClientGenreEpg"
+        "fetchClientGenreEpg",
+        "fetchPublicGenreRecordings"
       ],
-      "note": "Genre extension routes remain pre-v1 metadata/browse helpers."
+      "note": "Recording overview/membership and EPG overview/result cards use Public v1. The former private Recording membership method name delegates exclusively to the public membership owner; no browser private membership request remains. The public result includes the persisted sender, description and canonical portrait selection; the 48-card Web page and exact time window are preserved. Explicit older-daemon/independently authorized browser compatibility reads remain; the selected-recording identity bridge is separately classified."
     },
     {
       "domain": "live-remote-extension",
@@ -266,13 +247,14 @@
         "createClientLiveUpdateSource",
         "createClientOperationUpdateSource"
       ],
-      "note": "Remote action, Live overlay and browser SSE are first-party control/presentation surfaces; the actor-owned Media-Tools Operation SSE child is an explicitly scoped read-only extension, not an unreviewed public-v1 compatibility promise."
+      "note": "Remote action and Live overlay remain first-party control/presentation surfaces; the shared Browser SSE uses the versioned first-party-private /api/v1/browser/events; the actor-owned Media-Tools Operation SSE child is an explicitly scoped read-only extension, not an unreviewed public-v1 compatibility promise."
     },
     {
       "domain": "search-timer-create-staging",
       "classification": "bounded-domain-plane",
       "publicV1Relation": "scoped-public-v1",
       "exports": [
+        "fetchClientSearchTimerCreateAction",
         "fetchClientSearchTimerCreateStaged",
         "fetchClientSearchTimerOperation",
         "fetchPublicSearchTimerPage",
@@ -280,9 +262,10 @@
         "fetchPublicSearchTimerDetail",
         "fetchPublicSearchTimerVersion",
         "fetchPublicSearchTimerPreview",
+        "fetchPublicSearchTimerDraftPreview",
         "mutatePublicSearchTimer"
       ],
-      "note": "Browser administrators use scoped Public-v1 SearchTimer reads, CREATE, and version-fenced native mutations with existing CSRF, idempotency and actor-owned Operation GET/SSE. Legacy mutation wrappers remain transition-only and are no longer used by the SearchTimer cards."
+      "note": "Browser sessions use scoped Public-v1 SearchTimer reads, saved and draft EPG previews, CREATE, and version-fenced native mutations with existing CSRF, idempotency and actor-owned Operation GET/SSE. Unused private browser wrappers are removed; server legacy routes remain."
     },
     {
       "domain": "epg-timer-create",

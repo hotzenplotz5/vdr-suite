@@ -53,10 +53,8 @@ Timer:
 
 - `fetchClientTimers`
 - `fetchClientTimerConflicts`
-- `fetchClientTimerCreateAction`
+- `fetchPublicManualTimerCreate`, `fetchPublicNativeTimerModify`, `fetchPublicNativeTimerDelete`, `fetchPublicNativeTimerDirectCreate`, `fetchPublicNativeTimerDirectUpdate`, `fetchPublicNativeTimerDirectDelete` — shared Public-v1 Timer writer, also used for Remote REC stop; no private browser action wrappers.
 - `fetchClientEpgTimerIntentCreate` — Public-v1 EPG create: authoritative `GET /api/v1/epg/event` + strong ETag, one CSRF-/Idempotency-Key-protected `POST /api/v1/epg/timer-intents`; VDR owns margins/native projection. Browser EPG and Channel-day surfaces use this function. `202` means admitted, not recorded; no retry or legacy CREATE fallback.
-- `fetchClientTimerUpdateAction`
-- `fetchClientTimerDeleteAction`
 
 Channels:
 
@@ -85,45 +83,34 @@ Broadcast Companion / Teletext, HbbTV discovery and application sessions:
   transport data, SuiteBridge commands, browser commands, JavaScript execution
   or raw remote-key codes.
 
-Capabilities and runtime state:
-
-- `fetchClientCapabilities`
-- `fetchClientVdrOverview`
-- `fetchClientVdrStatus`
-- `fetchClientVdrHealth`
-- `fetchClientVdrSnapshotSummary`
-- `fetchClientVdrSnapshots`
+The unused Overview and Status browser wrappers were retired after the exact-head caller audit. Legacy server diagnostics remain available; the active Home uses the selected backend snapshot.
 
 Backend selection:
 
-- `fetchClientBackends`
-- `fetchClientDefaultBackend`
+- `fetchClientBackends` — versioned first-party-private `/api/v1/browser/backends`, one registry read.
 - `fetchClientBackendSnapshot` — returns the existing count-composed snapshot with raw-snapshot fallback on status failure. An optional third argument callback receives the authorized raw snapshot before count completion; the Home owner renders a pending count and updates only that metric after settlement. No additional request. PWA.13.4 dispatches this read before Home resume; the authenticated backend selection enables independent module reads before the response. A late snapshot updates only its owned metrics/settings fields. The existing backend-scoped snapshot summary may additionally contain `diskFreeMb` (VDR video disk free MiB), sourced from that backend's existing RESTfulAPI status snapshot (`diskusage.free_mb`); omission means unavailable, not zero. Home displays this alongside recording, channel and timer counts, plus a browser-local date/clock. No new backend request or polling cadence.
 
 EPG:
 
-- `fetchClientEpgWindow`
-- `fetchClientEpgSearch`
 - `fetchClientEpgCacheStatus`
 - `fetchClientEpgCacheNowNext`
 - `fetchClientEpgCacheNowNextArtwork`
-- `fetchClientEpgCacheWindow`
-- `fetchClientEpgCacheRefresh`
-- `fetchClientEpgNowNext`
-- `fetchClientEpgTimeWindow`
-- `fetchClientEpgChannelWindow`
+- `fetchClientEpgCacheWindow` — Public-v1 single-channel window, versioned first-party `/api/v1/browser/epg/window` for batch/cache compatibility.
+- `fetchClientEpgCacheRefresh` — existing protected cache-maintenance action (not Public-v1 guide read). The historical channel-detail bundle uses this owner with its Browser CSRF headers, then one backend-/channel-scoped versioned Now/Next read. No mutation retry.
+- `fetchClientEpgChannelWindow` — versioned first-party `/api/v1/browser/epg/channel-window` with unchanged query semantics.
+- `epg-metadata-detail.js` — versioned first-party `/api/v1/browser/epg/metadata` via the existing JSON client; pending reads reconcile on the shared `epgMetadata` SSE domain, not timer retries. Existing binary Artwork identities remain compatible.
+
+The historical server-appended `epg-cache.js` channel list and overview use the existing complete backend-scoped channel catalog owner and the shared Now/Next client method. Legacy direct live Now/Next, binary Artwork compatibility URLs and other server routes remain subject to the final caller inventory.
 
 Home H2/H2.1 EPG contract:
 
-- `fetchClientEpgCacheNowNext` owns the compact Home critical-path request and remains artwork-free.
-- `fetchClientEpgCacheNowNextArtwork` owns the optional bounded artwork manifest for the same channel page and `fromTime`.
+- `fetchClientEpgCacheNowNext` owns the compact Home critical-path request at `/api/v1/browser/epg/now-next` and remains artwork-free.
+- `fetchClientEpgCacheNowNextArtwork` owns the optional bounded artwork manifest at `/api/v1/browser/epg/now-next-artwork` for the same channel page and `fromTime`.
 - Home artwork enrichment starts only after the compact Now/Next page has rendered.
 - the Home frontend must not perform per-event Metadata or Artwork requests.
 
 Metadata and persons:
 
-- `fetchClientMetadata`
-- `fetchClientPersons`
 - `fetchClientRecordingPersons`
 
 Global search:
@@ -133,11 +120,10 @@ Global search:
 Recordings:
 
 - `fetchClientRecordings` — Recent Movies requests `sort=movieReleaseDate&order=desc` with the existing movie release-year bounds and limit/offset; matching server orders effective metadata before paging, first 12 items then near-end pages.
-- `fetchClientRecordingCacheStatus`
 - `fetchClientRecordingFolder`
+- `fetchClientRecordingIdentity` — private compatibility projection of the existing folder owner (`view=identity`); exact indexed backend/native lookup with the existing public identity owner. An actual older folder response retains the prior interactive fallback; public cards bypass the lookup.
 - `fetchClientRecordingTrailer`
-- `fetchClientRecordingActionValidation`
-- `fetchClientRecordingActionExecution`
+- `fetchPublicRecordingAction` — Recordings 2 uses Public-v1 validation and execution with the existing ETag, CSRF and backend-scoped action contract. The retired private Browser action wrappers are removed; server aliases remain for compatibility.
 
 Recording trailer contract:
 
@@ -148,14 +134,7 @@ Recording trailer contract:
 
 SearchTimer:
 
-- `fetchClientSearchTimers`
-- `fetchClientSearchTimerDiscovery`
-- `fetchClientSearchTimerPreview`
 - `fetchClientSearchTimerPreviewCacheRefresh`
-- `fetchClientSearchTimerPlan`
-- `fetchClientSearchTimerValidate`
-- `fetchClientSearchTimerExecute`
-- `fetchClientSearchTimerRealTest`
 - `fetchClientSearchTimerCreateAction`
 - `fetchClientSearchTimerCreateStaged` — Browser administrator, CSRF + Idempotency-Key, Public-v1 SearchTimer CREATE (active or inactive, explicitly confirmed; no legacy mutation fallback)
 - `fetchPublicSearchTimerPage` — scoped Public-v1 page
@@ -163,10 +142,9 @@ SearchTimer:
 - `fetchPublicSearchTimerDetail` — opaque id and backend
 - `fetchPublicSearchTimerVersion` — native revision
 - `fetchPublicSearchTimerPreview` — saved-rule preview
+- `fetchPublicSearchTimerDraftPreview` — scoped read-only draft preview for create and edit, with EPG filters
 - `mutatePublicSearchTimer` — confirmed version-fenced Public-v1 mutation, existing CSRF and idempotency; no fallback
 - `fetchClientSearchTimerOperation` — actor-bound, read-only Public-v1 Operation GET to inspect the admitted CREATE result; no blind retry
-- `fetchClientSearchTimerUpdateAction`
-- `fetchClientSearchTimerDeleteAction`
 
 Genre Client API extension:
 
@@ -178,14 +156,14 @@ Live Remote Client API extension:
 
 - `fetchClientRemoteAction`
 - `fetchClientLiveOverlay`
-- `createClientLiveUpdateSource`
+- `createClientLiveUpdateSource` — one shared authenticated `GET /api/v1/browser/events` EventSource; legacy replay/cursor/resync and session lifecycle unchanged.
 
 Remote actions use the Suite-owned `/api/vdr/remote/actions` route; overlay reads use `/api/vdr/live/overlay`; live updates use the Suite SSE route. The in-flight guard remains frontend dispatch state and does not move transport or authorization into the module.
 
 Global Search contract:
 
-- `fetchClientGlobalSearch` uses the canonical `/api/search` route;
-- selected `backendId` is mapped to the route's `backend` parameter;
+- `fetchClientGlobalSearch` uses the combined `/api/v1/search` route for its standard query, mapping `backendId` to the versioned scope;
+- the legacy `/api/search` route remains a narrowly scoped compatibility read for unsupported query shapes, older daemons and the documented existing browser-only grant difference;
 - abort signals support stale-response protection and the mobile timeout;
 - persisted EPG people are searched through this provider-free read path rather than a second browser/provider route.
 

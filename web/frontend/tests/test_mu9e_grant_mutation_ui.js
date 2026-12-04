@@ -73,6 +73,7 @@ const publicClient = {
         supportedPermissions: [
           'channels.view',
           'recordings.rename',
+          'recordings.edit',
           'role.admin',
           'role.read-only',
           'timers.view'
@@ -82,6 +83,12 @@ const publicClient = {
           {permission: 'role.read-only', presentationKey: 'role.read-only', category: 'role'},
           {permission: 'channels.view', presentationKey: 'channels.view', category: 'permission'},
           {permission: 'recordings.rename', presentationKey: 'recordings.rename', category: 'permission'},
+          {permission: 'recordings.edit', presentationKey: 'recordings.edit', category: 'permission'},
+          {permission: 'recordings.move', presentationKey: 'recordings.move', category: 'permission'},
+          {permission: 'recordings.delete', presentationKey: 'recordings.delete', category: 'permission'},
+          {permission: 'recordings.marks.modify', presentationKey: 'recordings.marks.modify', category: 'permission'},
+          {permission: 'recordings.cut', presentationKey: 'recordings.cut', category: 'permission'},
+          {permission: 'recordings.execute', presentationKey: 'recordings.execute', category: 'permission'},
           {permission: 'timers.view', presentationKey: 'timers.view', category: 'permission'},
           {permission: 'addons.media.import', presentationKey: 'addons.media.import', category: 'addon'}
         ],
@@ -243,7 +250,7 @@ function setEnsureFields(root, permission, backendId) {
     'grant permission must be server-backed checkboxes, not free text');
   assert.deepStrictEqual(visible.map(item => item.value), [
     'role.admin', 'role.read-only', 'channels.view',
-    'recordings.rename', 'timers.view'
+    'recordings.edit', 'timers.view'
   ]);
   assert(findPermissionCheckbox(root, 'channels.view').checked === false,
     'a backend-only grant must not appear as a global grant');
@@ -386,7 +393,7 @@ function setEnsureFields(root, permission, backendId) {
   assert.strictEqual(mutations[1].options.ifMatch, '"grant-rev-2"');
 
   mutationStatus = 412;
-  ensure = setEnsureFields(root, 'recordings.rename', 'default');
+  ensure = setEnsureFields(root, 'recordings.edit', 'default');
   const beforeStale = calls.filter(call => call.name === 'setAccountGrant').length;
   await ensure.listeners.click();
   assert.strictEqual(
@@ -398,7 +405,7 @@ function setEnsureFields(root, permission, backendId) {
   assert(status.textContent.includes('zwischenzeitlich geändert'));
 
   mutationStatus = 422;
-  ensure = setEnsureFields(root, 'recordings.rename', 'default');
+  ensure = setEnsureFields(root, 'recordings.edit', 'default');
   const beforeUnsupported =
     calls.filter(call => call.name === 'setAccountGrant').length;
   await ensure.listeners.click();
@@ -425,13 +432,13 @@ function setEnsureFields(root, permission, backendId) {
   assert(status.textContent.includes('kein nutzbarer Administrator'));
 
   mutationStatus = 403;
-  ensure = setEnsureFields(root, 'recordings.rename', 'default');
+  ensure = setEnsureFields(root, 'recordings.edit', 'default');
   await ensure.listeners.click();
   status = findByClass(root, 'settings-account-admin-status');
   assert(status.textContent.includes('globale Administrationsberechtigung'));
 
   mutationStatus = 401;
-  ensure = setEnsureFields(root, 'recordings.rename', 'default');
+  ensure = setEnsureFields(root, 'recordings.edit', 'default');
   await ensure.listeners.click();
   status = findByClass(root, 'settings-account-admin-status');
   assert(status.textContent.includes('Browser-Anmeldung'));
@@ -439,7 +446,7 @@ function setEnsureFields(root, permission, backendId) {
   mutationStatus = 200;
   grantEtagAvailable = false;
   root = await renderRoot();
-  ensure = setEnsureFields(root, 'recordings.rename', 'default');
+  ensure = setEnsureFields(root, 'recordings.edit', 'default');
   const beforeMissingRevision =
     calls.filter(call => call.name === 'setAccountGrant').length;
   await ensure.listeners.click();

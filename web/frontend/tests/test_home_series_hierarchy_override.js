@@ -68,6 +68,8 @@ assert(
 );
 
 const mutationCalls = [];
+const identityReads = [];
+const opaqueId = 'rec_0123456789abcdef0123456789abcdef';
 
 const windowObject = {
   document: null,
@@ -102,6 +104,7 @@ const context = {
 };
 
 vm.createContext(context);
+vm.runInContext(fs.readFileSync('web/frontend/recordings2-shared.js', 'utf8'), context);
 vm.runInContext(
   source,
   context,
@@ -307,12 +310,18 @@ assert.strictEqual(
 );
 
 const client = {
+  fetchClientRecordings(options) {
+    identityReads.push(options);
+    return Promise.resolve({totalCount: 1, recordings: [{
+      backendId: 'default', backendNativeId: 'pilot-double-native', recordingId: opaqueId
+    }]});
+  },
   requestJson(route, options) {
     mutationCalls.push({route, options});
     return Promise.resolve({
       available: true,
       backendId: 'default',
-      recordingKey: 'cache/pilot-double',
+      recordingId: opaqueId,
       groupType: 'special',
       seasonNumber: 0,
       groupLabel: 'Pilot / Miniserie',
@@ -346,7 +355,7 @@ const client = {
 
   assert.strictEqual(
     mutationCalls[0].route,
-    '/api/backends/default/recordings/series-hierarchy'
+    '/api/v1/backends/default/recordings/series-hierarchy'
   );
 
   assert.strictEqual(
@@ -378,9 +387,14 @@ const client = {
     JSON.parse(mutationCalls[0].options.body);
 
   assert.strictEqual(
-    body.resourceKey,
-    'cache/pilot-double'
+    body.recordingId,
+    opaqueId
   );
+
+  assert.strictEqual(Object.hasOwn(body, 'resourceKey'), false);
+  assert.strictEqual(identityReads.length, 1);
+  assert.strictEqual(identityReads[0].query.backend, 'default');
+  assert.strictEqual(identityReads[0].query.path, pilot.path);
 
   assert.strictEqual(
     body.operation,
@@ -443,6 +457,31 @@ const client = {
     1,
     'failed-closed mutation must not send an HTTP request'
   );
+
+  await api._test.requestSeriesHierarchyOverride(client, 'default',
+    {recordingId: opaqueId, recordedAt: '2026-11-20T12:00:00Z'},
+    {operation: 'set', groupType: 'season', seasonNumber: 3});
+  assert.strictEqual(mutationCalls[1].route,
+    '/api/v1/backends/default/recordings/series-hierarchy');
+  const opaqueMutation = JSON.parse(mutationCalls[1].options.body);
+  assert.strictEqual(opaqueMutation.recordingId, opaqueId);
+  assert.strictEqual(Object.hasOwn(opaqueMutation, 'resourceKey'), false);
+  assert.strictEqual(identityReads.length, 1, 'public card needs no native lookup');
+
+  // A stale/unresolvable legacy card must not submit a private mutation.
+  await assert.rejects(api._test.requestSeriesHierarchyOverride(client, 'default',
+    recording('missing', 'Missing'), {operation: 'clear'}));
+  assert.strictEqual(mutationCalls.length, 2);
+  assert.strictEqual(identityReads.length, 2);
+  await api._test.requestSeriesHierarchyOverride(client, 'default', pilot,
+    {operation: 'clear', expectedRevision: 2});
+  assert.strictEqual(mutationCalls[2].route,
+    '/api/v1/backends/default/recordings/series-hierarchy');
+  const clear = JSON.parse(mutationCalls[2].options.body);
+  assert.strictEqual(clear.recordingId, opaqueId);
+  assert.strictEqual(clear.operation, 'clear');
+  assert.strictEqual(clear.expectedRevision, 2);
+  assert.strictEqual(Object.hasOwn(clear, 'resourceKey'), false);
 
   console.log(
     'Home Series hierarchy override, specials, double episodes and mutation boundary ok'

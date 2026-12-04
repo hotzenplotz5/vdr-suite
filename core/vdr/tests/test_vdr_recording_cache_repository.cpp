@@ -322,12 +322,29 @@ static void test_public_folder_browse_reuses_home_hierarchy()
         "home-vdr", id, 30, 0, children));
     assert(children.folderCount == 2);
     assert(children.folders.size() == 2U);
+    assert(children.singleRecordingLeafCount == 2);
+    VdrRecordingFolderPage mixed;
+    assert(repository.folderPageForBackendByPublicId("home-vdr", id, 1, 1, mixed, true));
+    assert(mixed.folderCount == 2 && mixed.singleRecordingLeafCount == 2);
+    assert(mixed.folders.size() == 1U && mixed.folders.front().name == "Beta");
+    assert(mixed.recordings.empty());
+    assert(repository.folderPageForBackendByPublicId("home-vdr", "", 1, 1, mixed, true));
+    assert(mixed.folders.size() == 1U && mixed.folders.front().name == "Series");
     // VDR title folders with exactly one .rec are recording leaves.
     for (const auto& child : children.folders)
     {
         assert(child.singleRecordingLeaf);
         assert(!child.singleRecording.backendNativeId.empty());
         assert(child.singleRecording.title == child.name);
+        const auto ancestors = VdrRecordingCacheRepository::publicFolderAncestors(
+            "home-vdr", child.singleRecording);
+        assert(ancestors.size() == 2U);
+        assert(ancestors[0] == VdrRecordingCacheRepository::publicFolderId(
+            "home-vdr", child.path));
+        assert(ancestors[1] == id);
+        const auto foreign = VdrRecordingCacheRepository::publicFolderAncestors(
+            "other-backend", child.singleRecording);
+        assert(foreign.size() == ancestors.size() && foreign[1] != id);
     }
     assert(!repository.folderPageForBackendByPublicId(
         "other-backend", id, 30, 0, children));
@@ -397,8 +414,10 @@ static void test_flat_recordings_warmed_cache_not_startup_snapshot()
     assert(db.open(":memory:"));
     VdrRecordingCacheRepository cache(db);
     assert(cache.statusForBackend("default").state != "ready");
+    assert(!cache.statusForBackend("default").hasReadableInventory());
     assert(cache.markRefreshStarted("default"));
     assert(cache.statusForBackend("default").state == "warming");
+    assert(!cache.statusForBackend("default").hasReadableInventory());
 
     const std::string nativeId =
         "/srv/vdr/video/Brisant/2026-10-21.17.15.1-0.rec";
@@ -417,10 +436,36 @@ static void test_flat_recordings_warmed_cache_not_startup_snapshot()
     assert(records.front().backendNativeId == nativeId);
     assert(records.front().sizeMb == 57);
     assert(cache.findAllForBackend("other-backend").empty());
+    assert(ready.hasReadableInventory());
+
+    // A normal subsequent refresh must not temporarily hide any committed
+    // Recording from Public-v1 Home, search, details, or artwork reads.
+    assert(cache.markRefreshStarted("default"));
+    const auto warming = cache.statusForBackend("default");
+    assert(warming.state == "warming");
+    assert(warming.totalCount == 1);
+    assert(warming.hasReadableInventory());
+    VdrRecording current;
+    assert(cache.findByBackendNativeId("default", nativeId, current));
+    assert(current.id == records.front().id && current.path == records.front().path);
+    assert(!cache.statusForBackend("other-backend").hasReadableInventory());
+    // Failure retains the committed image inventory but must not claim
+    // a fresh catalog. Cold/empty and foreign backends have no such bytes.
+    assert(cache.markRefreshFailed("default", "fixture failed refresh"));
+    const auto stale = cache.statusForBackend("default");
+    assert(stale.state == "stale");
+    assert(!stale.hasReadableInventory());
+    assert(stale.hasReadableArtworkInventory());
+    assert(cache.findByBackendNativeId("default", nativeId, current));
+    assert(current.id == records.front().id && current.path == records.front().path);
+    assert(!cache.statusForBackend("other-backend").hasReadableArtworkInventory());
+    assert(cache.markRefreshFailed("other-backend", "fixture cold failure"));
+    assert(!cache.statusForBackend("other-backend").hasReadableArtworkInventory());
 
     assert(cache.replaceRecordingsForBackend("default", {}));
     assert(cache.markRefreshFinished("default", 0));
     assert(cache.statusForBackend("default").state == "ready");
+    assert(cache.statusForBackend("default").hasReadableInventory());
     assert(cache.findAllForBackend("default").empty());
 }
 
@@ -486,6 +531,15 @@ static void test_exact_recording_lookup_preserves_catalog_order_and_scope()
            subset[1].path == zeta.path);
     assert(repository.findForBackendRecordingIds("home-vdr", {}).empty());
     assert(repository.findForBackendRecordingIds("home-vdr", {"missing"}).empty());
+    const auto nativeSubset = repository.findForBackendNativeIds(
+        "home-vdr", {"/native/shared.rec", "/missing"});
+    assert(nativeSubset.size() == 2 && nativeSubset[0].path == alpha.path &&
+           nativeSubset[1].path == zeta.path);
+    assert(repository.findForBackendNativeIds("home-vdr", {}).empty());
+    assert(repository.findForBackendNativeIds("home-vdr", {"/missing"}).empty());
+    const auto nativeOther = repository.findForBackendNativeIds(
+        "other-vdr", {"/native/shared.rec"});
+    assert(nativeOther.size() == 1 && nativeOther.front().path == other.path);
     const auto otherSubset = repository.findForBackendRecordingIds(
         "other-vdr", {"shared-id"});
     assert(otherSubset.size() == 1 && otherSubset[0].path == other.path);
@@ -509,6 +563,9 @@ static void test_exact_recording_lookup_preserves_catalog_order_and_scope()
     assert(found.path == zeta.path);
     assert(repository.findByBackendNativeId("home-vdr", "/native/shared.rec", found));
     assert(found.path == zeta.path);
+    const auto refreshed = repository.findForBackendNativeIds(
+        "home-vdr", {"/native/shared.rec"});
+    assert(refreshed.size() == 1 && refreshed.front().path == zeta.path);
 }
 
 int main()

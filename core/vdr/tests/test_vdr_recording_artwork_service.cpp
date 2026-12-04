@@ -222,6 +222,20 @@ int main()
     assert(asset.contentType == "image/jpeg");
     assert(asset.content == localJpegBytes);
 
+    const auto direct = localService.loadResolvedRecordingArtwork(localRecording, poster);
+    assert(direct.found() && direct.contentType == asset.contentType &&
+        direct.content == asset.content);
+    assert(!localService.loadResolvedRecordingArtwork(remoteRecording,
+        remoteRecording.metadata.artwork.at(0)).found());
+    auto missingMember = localRecording;
+    missingMember.metadata.artwork.clear();
+    assert(!localService.loadResolvedRecordingArtwork(missingMember, poster).found());
+    assert(!localService.loadResolvedRecordingArtwork(localRecording, unsupported).found());
+    assert(!localService.loadResolvedRecordingArtwork(localRecording, escaped).found());
+    assert(!localService.loadResolvedRecordingArtwork(localRecording, disguised).found());
+    assert(localService.loadResolvedRecordingArtwork(localRecording, rootPrefixed).content
+        == rootPrefixedJpegBytes);
+
     const VdrRecordingArtworkAsset snapshotAsset =
         localService.loadPath(snapshotPosterUrl);
     assert(snapshotAsset.found());
@@ -295,6 +309,7 @@ int main()
         {{"default", testRoot.string()}},
         4);
     assert(!sizeLimitedService.loadPath(posterUrl).found());
+    assert(!sizeLimitedService.loadResolvedRecordingArtwork(localRecording, poster).found());
 
     std::filesystem::remove_all(testRoot, error);
     std::filesystem::remove_all(remoteRoot, error);

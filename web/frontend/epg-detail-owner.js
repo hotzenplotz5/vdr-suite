@@ -34,7 +34,8 @@
   }
 
   function isPersistentArtworkUrl(value) {
-    return String(value || '').trim().startsWith('/api/epg/cache/artwork?');
+    const url = String(value || '').trim();
+    return url.startsWith('/api/epg/cache/artwork?') || url.startsWith('/api/v1/epg/artwork?');
   }
 
   function resolvePublicUrl(value) {
@@ -62,6 +63,11 @@
     const nativeEventId = eventId(event);
     if (!channelId || !nativeEventId) return '';
 
+    if (event && event.publicEpgWindow === true) {
+      return '/api/v1/epg/artwork?' + new URLSearchParams({
+        backendId:selectedBackendId(event),channelId,eventId:nativeEventId
+      }).toString();
+    }
     return '/api/epg/cache/artwork?' + new URLSearchParams({
       backend: selectedBackendId(event),
       channelId: channelId,

@@ -38,6 +38,15 @@ Example successful response (illustrative IDs; shape verified in `PublicApiRunti
 
 There is no collection ETag. Success responses use `Cache-Control: no-store`. Discovery reads the Suite-owned BackendRegistry and does not poll backends; `meta.partial` is therefore always `false`.
 
+## First-party browser selector
+
+`GET /api/v1/browser/backends` retains the existing authenticated first-party selector
+projection, registry order and configured access/capability flags without
+additional provider reads. Flags are not actor mutation grants. Generic
+grant-scoped discovery remains unchanged; the legacy selector is retained.
+Device credentials are not accepted by this first-party selector, matching
+the original legacy authentication boundary.
+
 ## Authentication and authorization
 
 An authenticated actor is required. The security gate derives visible Backend IDs from **positive operation grants** and their backend scopes, rather than requiring a made-up `backends.view` permission. A wildcard `*` scope covers all configured Backends. `role.read-only` alone does not make a Backend visible. An authenticated actor without qualifying scopes gets an **empty 200 collection**, not an implicit default Backend.

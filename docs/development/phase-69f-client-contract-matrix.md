@@ -1,5 +1,19 @@
 # Phase 69.F — Client Contract Matrix and Stable Integration Boundary
 
+**2026-11-30 SSE and remaining callers:** 62 classified operations (53 base, five Genre, four Live Remote). The existing shared Browser SSE is versioned at `/api/v1/browser/events`; Device SSE remains separate. An exact-head inventory of 95 productive JS/HTML files found no consumer of the general Persons wrapper. It is retired; the recording-person search remains active on Public v1. Legacy server routes remain compatible. CI/hardware acceptance pending.
+
+**2026-11-30 runtime-wrapper retirement:** 63 classified operations (54 base, five Genre, four Live Remote). An exact-head inventory of all 95 production frontend JS/HTML files found no caller of the old Overview or Status wrappers outside their own definitions/exports. Retired both wrappers without adding a public route, changing legacy diagnostic responses, or touching the active versioned selector/snapshot. Full CI and real VDR acceptance remain pending.
+
+**2026-11-29 historical Recording identity:** 65 classified operations (56 base, five Genre, four Live Remote). The private existing folder route has a bounded `view=identity` projection for native-only historical cards. It reuses the backend-scoped recording cache and existing PublicRecordingIdentityRepository owner with a backend/native index. Native identities remain outside Public v1, no inventory page is read on current daemons, and canonical cards need no lookup. An older daemon returning its ordinary folder contract retains the interactive fallback. Errors do not trigger a retry. Browser metadata-read authorization parity remains open.
+
+**2026-11-29 retired Recording browser:** 64 classified operations (55 base, five Genre, four Live Remote). Exact-head inventory of 95 productive JS/HTML files confirmed the retired `app.js` Recording browser was the sole caller of both private action wrappers. Removed its load/action/refresh wiring and the obsolete EPG change-feed dispatch. Recordings 2 owns public validation/execution and its existing SSE refresh. Server routes and older-daemon folder compatibility remain unchanged. Final candidate CI and hardware acceptance pending.
+
+**2026-11-29 earlier browser inventory reconciliation:** 66 classified operations (57 base, five Genre, four Live Remote). Ten further caller-free private browser read wrappers (runtime/capabilities, default backend, EPG, metadata and recording cache status) were removed after a complete 95-file production inventory; server routes remain unchanged. The exact-head audit of 95 production frontend JS/HTML files found no caller of the private EPGSearch browser wrapper; its implementation/export and corresponding historical live inventory requirements are removed. The unused opaque-to-private Genre detail wrapper has also been removed. Twelve unused private timer/SearchTimer wrappers removed and ten existing public Native/Manual Timer wrappers newly included in the inventory. Browser Timer and SearchTimer operations use scoped Public-v1 contracts; legacy server routes remain for compatibility. Final CI and hardware acceptance pending.
+
+**2026-11-27 browser inventory reconciliation:** 80 classified operations (70 base, six Genre, four Live Remote). Home movie and newly-recorded reads use the existing `view=movies` and `view=new` Public-v1 contracts. Their explicit older-daemon compatibility branches are read-only and never retry on authorization/provider failure. The new-recordings view uses compact cached card metadata and event-driven page reconciliation, preserving the previous card DOM and public-ID cache provenance. Recordings2 folder navigation consumes the public mixed page with opaque breadcrumbs, retains the current selected-detail compatibility bridge and keeps its MOVE target editor as a separately private workflow.
+
+**2026-11-26 browser inventory reconciliation:** 77 classified operations (67 base, six Genre, four Live Remote). Public recording action, metadata trailer and Genre membership wrappers are source candidates; the legacy opaque-to-private recording detail bridge remains explicitly private. This does not expand the historical accepted reference-client contracts or establish hardware acceptance.
+
 **2026-10-11 reconciliation:** The Phase-69.F **original eight accepted method/resource contracts** and their accepted reference-client coverage remain the frozen closeout baseline. Subsequent Account work extends the accepted inventory; the later Recording R2 collection is represented in the machine-readable `publicV1Resources` inventory as a separately gated candidate. The 2026-10-11 matrix currently contains **10 entries: nine accepted plus one named Recording candidate**; inclusion in the JSON array or merge into `main` does not itself promote R2 to accepted compatibility. The historical slice-specific statements below retain their acceptance-time meaning. See [Current State](../CURRENT.md).
 
 ## Status
@@ -37,7 +51,7 @@ The first three 69.F slices removed unsafe fallback behavior from the bundled
 browser. That does **not** make the remaining browser HTTP surface a stable API
 for TV, mobile, desktop or Kodi clients.
 
-The live repository currently contains 56 base `fetchClient*` wrappers plus
+The live repository currently contains 53 base `fetchClient*` wrappers plus
 the Genre and Live Remote Client API extensions. Their routes span several
 different contract classes:
 
@@ -89,7 +103,7 @@ same resource model.
 
 ### Capabilities
 
-`fetchClientCapabilities()` reads the VDR/backend capability report.
+The former `fetchClientCapabilities()` wrapper read the VDR/backend capability report; it had no remaining production caller and was removed.
 `GET /api/v1/capabilities` describes the public API contract and compatibility
 policy. Replacing one with the other would destroy semantics rather than migrate
 a route.
@@ -100,11 +114,9 @@ The successor slice now stabilizes `GET /api/v1/backends` as minimal,
 actor-filtered discovery. It intentionally exposes only `backendId`, `name`,
 `enabled` and `online`; provider/backend implementation type stays private.
 
-The bundled browser still consumes the richer pre-v1 `/api/backends` shape,
-including selector/write/capability presentation data and separate default/
-snapshot helpers. Therefore `fetchClientBackends()`,
-`fetchClientDefaultBackend()` and `fetchClientBackendSnapshot()` are **not**
-drop-in migrated merely because public Backend discovery now exists.
+The bundled browser now uses the versioned first-party-private
+`/api/v1/browser/backends` selector and scoped backend snapshot. Generic discovery
+remains non-equivalent; registry order and presentation flags are preserved.
 
 Therefore the current browser can legitimately keep transition routes while
 new independent clients consume only the explicitly supported public contract
@@ -391,3 +403,15 @@ playback. No real-yaVDR native-effect acceptance is required.
 
 Acceptance requires the exact branch head to pass the complete repository CI
 graph. Merge still requires explicit user approval.
+
+## API-v1 finalization successor: combined search
+
+The browser's `fetchClientGlobalSearch` now uses the scoped GET
+`/api/v1/search` for its standard query, with existing public Recording and
+EPG artwork resources. Both existing read grants apply to the same backend.
+The historic accepted resource/reference counts above remain unchanged;
+this is a source candidate until exact-head CI and deployed parity are proven.
+The old authenticated browser route is retained for unsupported legacy query
+shapes, older daemons, and explicitly typed browser-only permission cases;
+no retry on authentication loss, revoked actors, transport or server failures.
+Canonical Recording hits now open through the Public-v1 detail owner. Legacy hits retain their existing compatibility path.

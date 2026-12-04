@@ -1,6 +1,8 @@
 #include "Database.h"
 #include "VdrRecordingCacheRepository.h"
 #include "VdrRecordingFolderController.h"
+#include "VdrRecordingArtworkIdentity.h"
+#include <algorithm>
 
 #include <cassert>
 #include <string>
@@ -125,6 +127,55 @@ int main()
     assert(withdrawn.statusCode == 200);
     assert(contains(withdrawn.body, "\"provider\":\"tvscraper\""));
     assert(!contains(withdrawn.body, "Tom Hanks"));
+
+    // A found but image-incomplete native row must not hide valid cached
+    // artwork. Native portraits retain priority and manual selections never
+    // inherit an older automatic poster or fanart.
+    VdrRecording recording;
+    recording.backendId = "default";
+    recording.backendNativeId = "/video/example.rec";
+    recording.id = "example";
+    recording.path = "/video/example.rec";
+    VdrRecordingArtworkRef poster;
+    poster.source = VdrRecordingMetadataSource::RestfulApiScraperBridge;
+    poster.kind = VdrRecordingArtworkKind::Poster;
+    poster.reference = "movies/13/poster.jpg";
+    poster.width = 400;
+    poster.height = 600;
+    VdrRecordingArtworkRef fanart = poster;
+    fanart.kind = VdrRecordingArtworkKind::Fanart;
+    fanart.reference = "movies/13/fanart.jpg";
+    fanart.width = 1920;
+    fanart.height = 1080;
+    recording.metadata.artwork = {poster, fanart};
+    auto native = nativeRecord(recording.backendId, recording.backendNativeId);
+    auto artwork = VdrRecordingFolderController::publicMetadataArtwork(recording, {}, native);
+    const auto containsArtwork = [](const auto& entries, const auto& id, const std::string& kind) {
+        return std::any_of(entries.begin(), entries.end(), [&](const auto& entry) {
+            return entry.artworkId == id && entry.kind == kind;
+        });
+    };
+    const auto posterId = VdrRecordingArtworkIdentity::assetId(recording, poster);
+    const auto fanartId = VdrRecordingArtworkIdentity::assetId(recording, fanart);
+    assert(containsArtwork(artwork, posterId, "preferred"));
+    assert(containsArtwork(artwork, posterId, "gallery"));
+    assert(containsArtwork(artwork, fanartId, "gallery"));
+    VdrRecordingNativeArtwork nativePoster;
+    nativePoster.available = true;
+    nativePoster.orientation = "portrait";
+    nativePoster.path = "/tmp/native-portrait.jpg";
+    nativePoster.width = 500;
+    nativePoster.height = 750;
+    native.metadata.images.push_back(nativePoster);
+    artwork = VdrRecordingFolderController::publicMetadataArtwork(recording, {}, native);
+    const auto nativeId = VdrRecordingFolderController::publicNativeCardArtworkId(
+        recording, nativePoster.path, nativePoster.width, nativePoster.height, 0);
+    assert(containsArtwork(artwork, nativeId, "gallery"));
+    assert(!containsArtwork(artwork, posterId, "gallery"));
+    assert(containsArtwork(artwork, fanartId, "gallery"));
+    manual.found = true;
+    manual.relationshipLocked = true;
+    assert(VdrRecordingFolderController::publicMetadataArtwork(recording, manual, native).empty());
 
     database.close();
     return 0;

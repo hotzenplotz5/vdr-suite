@@ -26,6 +26,7 @@ public:
     std::vector<VdrTimer> getTimers() const override;
     VdrTimerConflictReport getTimerConflictReport() const override;
     std::vector<VdrRecording> getRecordings() const override;
+    std::vector<VdrRecording> getRecordingsForRefresh() const override;
     VdrChangeState getChangeState() const override;
 
 private:
@@ -33,5 +34,6 @@ private:
     IHttpClient& httpClient_;
 
     std::vector<VdrEvent> readEvents(const VdrEventQuery& query, bool refresh) const;
+    std::vector<VdrRecording> readRecordings(bool refresh) const;
     static std::string buildEventsUrl(const VdrEventQuery& query);
 };

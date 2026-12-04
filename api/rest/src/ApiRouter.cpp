@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <charconv>
+#include <map>
 #include "ApiRouter.h"
 
 #include "BackendRegistryController.h"
@@ -36,6 +38,8 @@
 #include "SnapshotChangeFeedController.h"
 #include "VdrController.h"
 #include "VdrChannelMoveController.h"
+#include "OsdJsonCursor.h"
+#include <limits>
 #include "VdrEventQuery.h"
 #include "VdrRecordingQueryController.h"
 #include "VdrRecordingFolderController.h"
@@ -370,6 +374,355 @@ ApiRouter::ApiRouter(
 }
 
 
+
+
+bool ApiRouter::isBrowserEventStreamTarget(const std::string& requestTarget)
+{
+    return requestPath(requestTarget) == "/api/v1/browser/events";
+}
+
+ApiResponse ApiRouter::handleBrowserEventStream(
+    const std::string& requestTarget, const std::string& actorRef,
+    const std::string& lastEventId, const std::string& requestId,
+    const std::string& correlationId, const std::string& method)
+{
+    const std::string path = requestPath(requestTarget);
+    const auto problem = [&](int status, const char* code, const char* detail) {
+        PublicProblemDetails issue;
+        issue.statusCode = status;
+        issue.code = code;
+        issue.detail = detail;
+        issue.instance = path;
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = status;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        response.body = issue.serialize();
+        return response;
+    };
+    if (method != "GET")
+    {
+        auto response = problem(405, "method_not_allowed", "Browser event stream supports GET only.");
+        response.headers["Allow"] = "GET";
+        return response;
+    }
+    if (actorRef.empty())
+        return problem(401, "authentication_required", "An authenticated actor is required.");
+
+    // Same replay and streaming owner as the retained first-party route.
+    return liveTransportController_.getStream(lastEventId);
+}
+
+bool ApiRouter::isBrowserBackendSelectorTarget(const std::string& requestTarget)
+{
+    return requestPath(requestTarget) == "/api/v1/browser/backends";
+}
+
+ApiResponse ApiRouter::handleBrowserBackendSelector(
+    const std::string& requestTarget, const std::string& actorRef,
+    const std::string& requestId, const std::string& correlationId,
+    const std::string& method)
+{
+    const std::string path = requestPath(requestTarget);
+    const auto problem = [&](int status, const char* code, const char* detail) {
+        PublicProblemDetails issue;
+        issue.statusCode = status;
+        issue.code = code;
+        issue.detail = detail;
+        issue.instance = path;
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = status;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        response.body = issue.serialize();
+        return response;
+    };
+    if (method != "GET")
+    {
+        auto response = problem(405, "method_not_allowed", "Backend selector supports GET only.");
+        response.headers["Allow"] = "GET";
+        return response;
+    }
+    if (actorRef.empty())
+        return problem(401, "authentication_required", "An authenticated actor is required.");
+
+    // Preserve the existing first-party registry projection and order.
+    auto response = backendRegistryController_.getBackends();
+    response.headers["Cache-Control"] = "no-store";
+    return response;
+}
+
+bool ApiRouter::isBrowserEpgCacheTarget(const std::string& requestTarget)
+{
+    const auto path = requestPath(requestTarget);
+    return path == "/api/v1/browser/epg/now-next" ||
+           path == "/api/v1/browser/epg/now-next-artwork" ||
+           path == "/api/v1/browser/epg/window" ||
+           path == "/api/v1/browser/epg/channel-window" ||
+           path == "/api/v1/browser/epg/metadata";
+}
+
+ApiResponse ApiRouter::handleBrowserEpgCacheRead(
+    const std::string& requestTarget, const std::string& actorRef,
+    const std::string& requestId, const std::string& correlationId,
+    const std::string& method)
+{
+    const auto path = requestPath(requestTarget);
+    if (method != "GET" || actorRef.empty())
+    {
+        PublicProblemDetails issue;
+        issue.statusCode = method != "GET" ? 405 : 401;
+        issue.code = method != "GET" ? "method_not_allowed" : "authentication_required";
+        issue.detail = method != "GET" ? "Browser EPG cache reads support GET only." :
+            "An authenticated actor is required.";
+        issue.instance = path;
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = issue.statusCode;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        if (method != "GET") response.headers["Allow"] = "GET";
+        response.body = issue.serialize();
+        return response;
+    }
+    // Same query parser and cache owner; no additional provider or channel reads.
+    const std::string legacy =
+        path == "/api/v1/browser/epg/metadata" ? "/api/epg/cache/metadata" :
+        path == "/api/v1/browser/epg/window" ? "/api/epg/cache/window" :
+        path == "/api/v1/browser/epg/channel-window" ? "/api/epg/channel-window" :
+        path == "/api/v1/browser/epg/now-next-artwork" ? "/api/epg/cache/now-next-artwork" :
+        "/api/epg/cache/now-next";
+    auto response = handleGet(legacy + requestTarget.substr(path.size()));
+    response.headers["Cache-Control"] = "no-store";
+    return response;
+}
+
+bool ApiRouter::isPublicBackendSnapshotTarget(const std::string& requestTarget)
+{
+    const std::string path = requestPath(requestTarget);
+    const std::string prefix = "/api/v1/backends/", suffix = "/snapshot";
+    return path.size() > prefix.size() + suffix.size() &&
+        path.compare(0, prefix.size(), prefix) == 0 &&
+        path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+        path.find('/', prefix.size()) == path.size() - suffix.size();
+}
+
+ApiResponse ApiRouter::handlePublicBackendSnapshot(
+    const std::string& requestTarget, const std::string& actorRef,
+    const std::vector<std::string>& authorizedBackendIds,
+    const std::string& requestId, const std::string& correlationId,
+    const std::string& method)
+{
+    const std::string path = requestPath(requestTarget);
+    const std::string prefix = "/api/v1/backends/", suffix = "/snapshot";
+    const std::string backendId = path.substr(prefix.size(),
+        path.size() - prefix.size() - suffix.size());
+    const auto problem = [&](int status, const char* code, const char* detail) {
+        PublicProblemDetails issue;
+        issue.statusCode = status;
+        issue.code = code;
+        issue.detail = detail;
+        issue.instance = path;
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = status;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        response.body = issue.serialize();
+        return response;
+    };
+    if (method != "GET")
+    {
+        auto response = problem(405, "method_not_allowed", "Snapshot supports GET only.");
+        response.headers["Allow"] = "GET";
+        return response;
+    }
+    if (actorRef.empty())
+        return problem(401, "authentication_required", "An authenticated actor is required.");
+    if (requestTarget != path || backendId.size() > 128U ||
+        backendId == "." || backendId == ".." ||
+        backendId.find_first_not_of(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos)
+        return problem(400, "invalid_request", "A canonical backend ID without query parameters is required.");
+    if (authorizedBackendIds.size() != 1U || authorizedBackendIds.front() != backendId)
+        return problem(403, "backend_scope_denied", "The selected backend is not authorized.");
+    auto response = vdrController_.getSnapshotSummaryForBackend(backendId);
+    response.headers["Cache-Control"] = "no-store";
+    return response;
+}
+
+ApiResponse ApiRouter::handlePublicChannelMove(
+    const std::string& requestTarget, const std::string& body,
+    const std::string& actorRef, const std::string& authorizedBackendId,
+    const std::string& requestId, const std::string& correlationId)
+{
+    const auto problem = [&](int status, const char* code, const char* detail) {
+        PublicProblemDetails issue;
+        issue.statusCode = status;
+        issue.code = code;
+        issue.detail = detail;
+        issue.instance = "/api/v1/channels/actions/move";
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse response;
+        response.statusCode = status;
+        response.contentType = PublicProblemDetails::contentType();
+        response.headers["Cache-Control"] = "no-store";
+        response.body = issue.serialize();
+        return response;
+    };
+    if (actorRef.empty())
+        return problem(401, "authentication_required", "An authenticated actor is required.");
+    // Compare the exact transport scope with the scope admitted by the gate.
+    // No implicit default backend or alternate write path.
+    if (authorizedBackendId.empty() ||
+        authorizedBackendId.find_first_not_of(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos ||
+        authorizedBackendId == "." || authorizedBackendId == ".." ||
+        authorizedBackendId.size() > 128U ||
+        requestQueryString(requestTarget) != "backendId=" + authorizedBackendId)
+        return problem(403, "backend_scope_denied", "One authorized backend is required.");
+
+    VdrChannelMoveRequest request;
+    request.backendId = authorizedBackendId;
+    vdrsuite::agent::osd_json::Cursor json(body);
+    const auto invalid = [&]() {
+        return problem(400, "invalid_request", "Distinct positive sourceNumber and targetNumber are required; dryRun is optional.");
+    };
+    if (body.size() > 4096U || !json.consume('{'))
+        return invalid();
+    std::vector<std::string> seen;
+    for (;;)
+    {
+        std::string key;
+        if (!json.string(key, 64U) ||
+            std::find(seen.begin(), seen.end(), key) != seen.end() ||
+            !json.consume(':'))
+            return invalid();
+        seen.push_back(key);
+        if (key == "dryRun")
+        {
+            if (!json.boolean(request.dryRun)) return invalid();
+        }
+        else if (key == "sourceNumber" || key == "targetNumber")
+        {
+            std::uint64_t number = 0;
+            if (!json.unsignedInteger(number) || number == 0 ||
+                number > static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
+                return invalid();
+            (key == "sourceNumber" ? request.sourceNumber : request.targetNumber) =
+                static_cast<int>(number);
+        }
+        else
+            return invalid();
+        if (json.consumeIf('}')) break;
+        if (!json.consume(',')) return invalid();
+    }
+    if (!json.finished() || request.sourceNumber <= 0 ||
+        request.targetNumber <= 0 || request.sourceNumber == request.targetNumber)
+        return invalid();
+    if (!vdrChannelMoveController_)
+        return problem(503, "service_unavailable", "Channel move is unavailable.");
+    const auto result = vdrChannelMoveController_->move(request);
+    if (!result.success)
+        return problem(409, "channel_move_rejected", "The backend rejected the channel move.");
+    ApiResponse response;
+    response.statusCode = 200;
+    response.contentType = "application/json";
+    response.headers["Cache-Control"] = "no-store";
+    response.body = "{\"success\":true,\"backendId\":\"" + request.backendId +
+        "\",\"sourceNumber\":" + std::to_string(request.sourceNumber) +
+        ",\"targetNumber\":" + std::to_string(request.targetNumber) +
+        ",\"dryRun\":" + (request.dryRun ? "true" : "false") + "}";
+    return response;
+}
+
+ApiResponse ApiRouter::handlePublicSearchTimerPreviewCacheRefresh(
+    const std::string& requestTarget, const std::string& body,
+    const std::string& actorRef, const std::string& authorizedBackendId,
+    const std::string& requestId, const std::string& correlationId)
+{
+    const auto problem = [&](int status, const char* code, const char* detail) {
+        PublicProblemDetails issue;
+        issue.statusCode = status;
+        issue.code = code;
+        issue.detail = detail;
+        issue.instance = "/api/v1/search-timers/preview-cache/refresh";
+        issue.requestId = requestId;
+        issue.correlationId = correlationId;
+        ApiResponse result;
+        result.statusCode = status;
+        result.contentType = PublicProblemDetails::contentType();
+        result.headers["Cache-Control"] = "no-store";
+        result.body = issue.serialize();
+        return result;
+    };
+    if (actorRef.empty())
+        return problem(401, "authentication_required", "An authenticated actor is required.");
+    if (!body.empty())
+        return problem(400, "invalid_request", "Refresh accepts query parameters only.");
+
+    // Public transport has a single explicit scope and the same refresh
+    // arguments/defaults as the established controller. No second cache.
+    const std::string query = requestQueryString(requestTarget);
+    std::map<std::string, int> values = {
+        {"from", -1}, {"timespan", 7200}, {"start", -1},
+        {"limit", 0}, {"channelEventLimit", 50}
+    };
+    std::vector<std::string> seen;
+    std::string backendId;
+    std::size_t offset = 0;
+    while (offset < query.size())
+    {
+        const auto end = query.find('&', offset);
+        const auto item = query.substr(offset, end == std::string::npos
+            ? std::string::npos : end - offset);
+        const auto separator = item.find('=');
+        if (separator == std::string::npos)
+            return problem(400, "invalid_request", "Invalid refresh query parameter.");
+        const auto name = item.substr(0, separator);
+        const auto value = item.substr(separator + 1);
+        if (std::find(seen.begin(), seen.end(), name) != seen.end())
+            return problem(400, "invalid_request", "Duplicate refresh query parameter.");
+        seen.push_back(name);
+        if (name == "backendId")
+            backendId = value;
+        else
+        {
+            const auto found = values.find(name);
+            if (found == values.end())
+                return problem(400, "invalid_request", "Unknown refresh query parameter.");
+            int parsed = 0;
+            const auto converted = std::from_chars(value.data(), value.data() + value.size(), parsed);
+            if (converted.ec != std::errc{} || converted.ptr != value.data() + value.size())
+                return problem(400, "invalid_request", "Refresh query requires integer values.");
+            found->second = parsed;
+        }
+        if (end == std::string::npos) break;
+        offset = end + 1;
+        if (offset == query.size())
+            return problem(400, "invalid_request", "Invalid refresh query parameter.");
+    }
+    if (backendId.empty() || backendId != authorizedBackendId)
+        return problem(403, "backend_scope_denied", "The selected backend is not authorized.");
+    if (!searchTimerPreviewEpgCacheRefreshController_)
+        return problem(503, "service_unavailable", "Preview cache refresh is unavailable.");
+    auto result = searchTimerPreviewEpgCacheRefreshController_->refreshBackend(
+        backendId, values["from"], values["timespan"], values["start"],
+        values["limit"], values["channelEventLimit"]);
+    if (result.statusCode == 404)
+        return problem(404, "backend_not_found", "The selected backend has no preview cache service.");
+    if (result.statusCode != 200)
+        return problem(503, "service_unavailable", "Preview EPG cache refresh failed.");
+    result.headers["Cache-Control"] = "no-store";
+    return result;
+}
 
 ApiResponse ApiRouter::handlePost(
     const std::string& requestTarget,
@@ -741,6 +1094,22 @@ ApiResponse ApiRouter::handleGet(
             return response;
         }
 
+        // This is the established private Web browse endpoint, not a
+        // Public-v1 response. Preserve its existing authorization boundary.
+        const std::string publicId = queryParameters.get("recordingId");
+        if (!publicId.empty())
+        {
+            return vdrRecordingFolderController_->getRecordingForBrowser(
+                normalizeBackendId(queryParameters.get("backend")), publicId);
+        }
+        // Native identities stay inside the established private Web route.
+        // No inventory page, metadata lookup or new authorization boundary.
+        if (queryParameters.get("view") == "identity")
+        {
+            return vdrRecordingFolderController_->getPublicIdentityForBrowser(
+                normalizeBackendId(queryParameters.get("backend")),
+                queryParameters.get("backendNativeId"));
+        }
         return vdrRecordingFolderController_->getFolder(
             normalizeBackendId(queryParameters.get("backend")),
             queryParameters.get("path"),

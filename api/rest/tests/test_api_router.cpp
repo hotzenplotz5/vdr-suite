@@ -58,6 +58,8 @@
 #include "VdrRecordingQueryService.h"
 #include "VdrRecordingQueryResultJsonSerializer.h"
 #include "VdrRecordingQueryController.h"
+#include "VdrRecordingCacheRepository.h"
+#include "VdrRecordingFolderController.h"
 #include "VdrTimerActionController.h"
 #include "VdrTimerActionExecutionService.h"
 #include "VdrTimerActionExecutorAdapterRegistry.h"
@@ -336,6 +338,11 @@ public:
     int callCount() const
     {
         return executor_.callCount();
+    }
+
+    VdrTimerOperationRequest lastRequest() const
+    {
+        return executor_.lastRequest();
     }
 
 private:
@@ -707,6 +714,20 @@ int main()
     vdrTimerActionExecutorAdapterRegistry.registerAdapter(routerTimerAdapter);
     vdrTimerActionExecutorAdapterRegistry.registerAdapter(readOnlyTimerAdapter);
 
+    VdrRecordingCacheRepository identityCache(db);
+    VdrRecording historicalRecording;
+    historicalRecording.id = "legacy-router-recording";
+    historicalRecording.backendNativeId = "/legacy/recording.rec";
+    historicalRecording.path = historicalRecording.backendNativeId;
+    historicalRecording.title = "Legacy Recording";
+    assert(identityCache.replaceRecordingsForBackend("default", {historicalRecording}));
+    VdrRecordingFolderController identityController(identityCache, {}, {}, {}, {});
+    identityController.setPublicRecordingIdLookup(
+        [](const std::string& backendId, const std::string& nativeId) {
+            return backendId == "default" && nativeId == "/legacy/recording.rec"
+                ? std::string("rec_0123456789abcdef0123456789abcdef") : std::string{};
+        });
+
     ApiRouter router(
         dashboardController,
         jobsController,
@@ -733,7 +754,43 @@ int main()
         nullptr,
         &nativeFuzzyOperatorRefreshController,
         &searchTimerDiscoveryController,
-        &searchTimerAutomationPreviewController);
+        &searchTimerAutomationPreviewController,
+        nullptr, nullptr, nullptr, &identityController);
+
+    const auto channelMove = [&](const std::string& query, const std::string& body,
+        const std::string& actor = "test-actor", const std::string& scope = "default") {
+        return router.handleClientPost("/api/v1/channels/actions/move" + query,
+            body, actor, "", "", "", "", "", "application/json", scope);
+    };
+    const std::string validMove = R"json({"sourceNumber":7,"targetNumber":3})json";
+    assert(channelMove("?backendId=default", validMove).statusCode == 503);
+    assert(channelMove("?backendId=default", validMove, "").statusCode == 401);
+    assert(channelMove("?backendId=other", validMove).statusCode == 403);
+    assert(channelMove("?backendId=default&backendId=other", validMove).statusCode == 403);
+    for (const auto& invalid : {
+        R"json({})json", R"json({"sourceNumber":7,"targetNumber":7})json",
+        R"json({"sourceNumber":0,"targetNumber":3})json",
+        R"json({"sourceNumber":7,"targetNumber":3,"sourceNumber":8})json",
+        R"json({"sourceNumber":7,"targetNumber":3,"backendId":"other"})json",
+        R"json({"sourceNumber":2147483648,"targetNumber":3})json",
+        R"json({"sourceNumber":"7","targetNumber":3})json"})
+    {
+        const auto response = channelMove("?backendId=default", invalid);
+        assert(response.statusCode == 400);
+        assert(response.contentType == "application/problem+json");
+    }
+
+    const auto identity = router.handleGet(
+        "/api/vdr/recordings/folder?backend=default&view=identity&backendNativeId=%2Flegacy%2Frecording.rec&limit=1");
+    assert(identity.statusCode == 200);
+    assert(identity.body ==
+        "{\"backendId\":\"default\",\"recordingId\":\"rec_0123456789abcdef0123456789abcdef\"}");
+    assert(router.handleGet(
+        "/api/vdr/recordings/folder?backend=other&view=identity&backendNativeId=%2Flegacy%2Frecording.rec").statusCode == 404);
+    assert(router.handleGet(
+        "/api/vdr/recordings/folder?backend=default&view=identity").statusCode == 400);
+    assert(router.handleGet(
+        "/api/vdr/recordings/folder?backend=default&view=identity&backendNativeId=%2Flegacy%2Fmissing.rec").statusCode == 404);
 
     ApiResponse automationPreviewResponse =
         router.handleGet(
@@ -818,6 +875,18 @@ int main()
     assert(backendsResponse.body.find("\"backendId\":\"default\"")
            != std::string::npos);
 
+    const auto selector = router.handleClientGet("/api/v1/browser/backends", "test-actor");
+    assert(selector.statusCode == 200);
+    assert(selector.body == backendsResponse.body);
+    assert(selector.headers.at("Cache-Control") == "no-store");
+    const auto anonymousSelector = router.handleClientGet("/api/v1/browser/backends");
+    assert(anonymousSelector.statusCode == 401);
+    assert(anonymousSelector.contentType == "application/problem+json");
+    const auto selectorPost = router.handleClientPost("/api/v1/browser/backends", "{}");
+    assert(selectorPost.statusCode == 405);
+    assert(selectorPost.headers.at("Allow") == "GET");
+    assert(router.handleClientUnsupportedMethod("HEAD", "/api/v1/browser/backends").statusCode == 405);
+
     ApiResponse defaultBackendResponse =
         router.handleGet("/api/backends/default");
 
@@ -895,6 +964,19 @@ int main()
            != std::string::npos);
     assert(missingBackendHealthResponse.body.find("\"snapshotAvailable\":false")
            != std::string::npos);
+
+    const auto publicSnapshot = router.handleClientGet(
+        "/api/v1/backends/default/snapshot", "test-actor", "", "", "", "", "", {"default"});
+    assert(publicSnapshot.statusCode == 200);
+    assert(publicSnapshot.body == backendSnapshotResponse.body);
+    assert(router.handleClientGet(
+        "/api/v1/backends/default/snapshot", "test-actor", "", "", "", "", "", {"other"}).statusCode == 403);
+    assert(router.handleClientGet(
+        "/api/v1/backends/default/snapshot", "").statusCode == 401);
+    assert(router.handleClientGet(
+        "/api/v1/backends/default/snapshot?backendId=other", "test-actor", "", "", "", "", "", {"default"}).statusCode == 400);
+    assert(router.handleClientPost(
+        "/api/v1/backends/default/snapshot", "{}").statusCode == 405);
 
     ApiResponse missingBackendSnapshotResponse =
         router.handleGet("/api/backends/ferienhaus/snapshot");
@@ -1963,6 +2045,15 @@ int main()
         "\"action\":\"DELETE\"}");
     assert(wrongBackend.statusCode == 404);
 
+    // The real client router must reach the existing hierarchy owner rather
+    // than the generic Public-v1 fallback.
+    const auto hierarchyUnavailable = router.handleClientPost(
+        "/api/v1/backends/router-backend/recordings/series-hierarchy",
+        R"json({"recordingId":"rec_0123456789abcdef0123456789abcdef","operation":"clear"})json",
+        "test-actor", "", "", "", "", "", "application/json", "router-backend");
+    assert(hierarchyUnavailable.statusCode == 503);
+    assert(hierarchyUnavailable.body.find("series_hierarchy_runtime_unavailable") != std::string::npos);
+
     const std::string timerCreateBody =
         "{"
         "\"backendId\":\"router-backend\","
@@ -2001,6 +2092,18 @@ int main()
     assert(timerUpdateResponse.contentType == "application/json");
     assert(timerUpdateResponse.body.find("\"type\":\"update\"")
            != std::string::npos);
+
+    // Productive router -> existing controller/parser -> existing native
+    // timer executor must forward JSON-escaped metadata without truncation.
+    const ApiResponse metadataUpdate = router.handlePost(
+        "/api/vdr/timers/actions/update",
+        R"json({"backendId":"router-backend","timerId":"router-timer-1","channelId":"router-channel-1","title":"Serie, Teil } 2: \"Finale\"","aux":"<plugin x=\"a,b}\" path=\"C:\\video\">Text\n2</plugin>","priority":0,"lifetime":0})json");
+    assert(metadataUpdate.statusCode == 200);
+    assert(metadataUpdate.body.find("\"success\":true") != std::string::npos);
+    const auto forwardedTimer = routerTimerAdapter->lastRequest();
+    assert(forwardedTimer.title == "Serie, Teil } 2: \"Finale\"");
+    assert(forwardedTimer.aux == "<plugin x=\"a,b}\" path=\"C:\\video\">Text\n2</plugin>");
+    assert(forwardedTimer.priority == 0 && forwardedTimer.lifetime == 0);
 
     const std::string timerDeleteBody =
         "{"
@@ -2262,6 +2365,22 @@ int main()
         "{\"backendId\":\"router-backend\","
         "\"recordingId\":\"rec_0123456789abcdef0123456789abcdef\","
         "\"action\":\"DELETE\",\"dryRun\":true}";
+    recordingActionValidationService.setRequestGuard(
+        [](const RecordingActionRequest&) {
+            return std::string("recording_cut_active_delete_blocked");
+        });
+    const auto cutBlocked = router.handlePost(
+        "/api/v1/recordings/actions/validate", deletePreviewBody);
+    assert(cutBlocked.statusCode == 200);
+    assert(cutBlocked.body.find("recording_cut_active_delete_blocked") != std::string::npos);
+    assert(cutBlocked.headers.count("ETag") == 0U);
+    recordingActionValidationService.setRequestGuard(
+        [](const RecordingActionRequest&) { return std::string("/private/native-error"); });
+    const auto sanitized = router.handlePost(
+        "/api/v1/recordings/actions/validate", deletePreviewBody);
+    assert(sanitized.body.find("/private/native-error") == std::string::npos);
+    assert(sanitized.body.find("Recording action validation failed") != std::string::npos);
+    recordingActionValidationService.setRequestGuard({});
     const auto deletePreflight = router.handlePost(
         "/api/v1/recordings/actions/validate", deletePreviewBody);
     assert(deletePreflight.statusCode == 200);
@@ -2318,13 +2437,39 @@ int main()
     assert(moved.body.find("Movies/Archive") == std::string::npos);
     assert(publicReadbacks == 3);
 
+    // New logical folders use the same provider revision and write stack.
+    const std::string newFolderPrefix =
+        "{\"backendId\":\"router-backend\","
+        "\"recordingId\":\"rec_0123456789abcdef0123456789abcdef\","
+        "\"action\":\"MOVE\",\"targetFolder\":\"Movies/New Archive\",";
+    const auto newFolderPreview = router.handlePost(
+        "/api/v1/recordings/actions/validate",
+        newFolderPrefix + "\"dryRun\":true}");
+    assert(newFolderPreview.statusCode == 200);
+    assert(newFolderPreview.headers.count("ETag") == 1U);
+    const auto newFolderTag = newFolderPreview.headers.at("ETag");
+    assert(newFolderTag != moveTag);
+    assert(newFolderTag.find("Movies/New Archive") == std::string::npos);
+    const auto staleNewFolder = router.handlePost(
+        "/api/v1/recordings/actions/execute",
+        newFolderPrefix + "\"dryRun\":false}", moveTag);
+    assert(staleNewFolder.statusCode == 412);
+    assert(publicReadbacks == 3);
+    const auto newFolderMoved = router.handlePost(
+        "/api/v1/recordings/actions/execute",
+        newFolderPrefix + "\"dryRun\":false}", newFolderTag);
+    assert(newFolderMoved.statusCode == 200);
+    assert(newFolderMoved.body.find("\"readbackVerified\":true") != std::string::npos);
+    assert(newFolderMoved.body.find("Movies/New Archive") == std::string::npos);
+    assert(publicReadbacks == 4);
+
     int moveDispatches = 0;
     int deleteDispatches = 0;
     for (const auto& url : safeHttp.urls) {
         if (url == "/recordings/move.json") ++moveDispatches;
         if (url == "/recordings/trash.json") ++deleteDispatches;
     }
-    assert(moveDispatches == 1 && deleteDispatches == 1);
+    assert(moveDispatches == 2 && deleteDispatches == 1);
 
     std::cout
         << "test_api_router passed"
