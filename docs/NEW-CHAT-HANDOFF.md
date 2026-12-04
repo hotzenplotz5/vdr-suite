@@ -1,6 +1,10 @@
 # VDR-Suite New Chat Handoff
 
-## API-v1 Dokumentations-Closeout – neuester Stand 24.10.2026
+## API-v1 – aktueller Arbeitsauftrag ab 04.12.2026
+
+Zuerst [CURRENT](CURRENT.md), den [Feature-Freeze](planning/public-v1-coverage-roadmap.md) und die [zentrale F8-Matrix](development/public-v1-final-hardware-acceptance.md) lesen. PR #563 ist integriert; der ehemalige Finalisierungsbranch wurde gelöscht. Nur noch auf `main` weiterarbeiten, keine neue Phase, keine flächendeckende Legacy-Migration. Marks/Cut ist als Public-v1-Source integriert; reguläres epgsearch ohne Patch-/native CAS-Pflicht ist der akzeptierte Vertrag (17.11.2026). Bestehende PASS nicht wiederholen. Keine neue Hardware-Mutation ohne separate Freigabe. Die [API-Referenz](../api/README.md) ist der aktuelle Entwickler-Einstieg. Die folgenden älteren Checkpoints sind historische Evidenz und keine neuen Aufträge.
+
+## Historischer API-v1 Dokumentations-Closeout – Stand 24.10.2026
 
 **Zuerst lesen:** [CURRENT](CURRENT.md), die **einzige** [Public-v1-Hardware-Abnahmematrix](development/public-v1-final-hardware-acceptance.md#eine-zentrale-ergebnis-matrix--kumulativer-stand-24102026-keine-endfreigabe) und den [Evidenz-/Dokumentations-Closeout](development/public-api-v1-documentation-closeout-20261024.md). PR #536 (historische echte Hardware-PASS) und PR #537 (Operation-ID-Runner-Fix) sind in der bestätigten Ausgangsbasis `main 56c5eb021a37ee8ddaab2dc00306a2545e1d56e2` enthalten. Aktuellen `main` dennoch live ablesen.
 

@@ -1,5 +1,37 @@
 # VDR-Suite Current State
 
+## API v1 – integrierter Abschlussstand (04.12.2026)
+
+- **SOURCE_INTEGRATED / Feature-Freeze:** [PR #563](https://github.com/hotzenplotz5/vdr-suite/pull/563)
+  am 04.12.2026 nach `main` gemergt (Produktcode
+  [e298a7059cc6](https://github.com/hotzenplotz5/vdr-suite/commit/e298a7059cc60dd53af0a04e78db0460ec9a8a28)).
+  Die neun zusätzlichen main-Commits (ADDON-SIM/Media Tools/MLD) sind
+  erhalten. Der Finalisierungsbranch wurde entfernt. Allgemeine Korrekturen
+  ausschließlich auf main; IPTV und Music bleiben unabhängige Workstreams.
+- **F1–F7:** vereinbarte Funktionen im Quellstand integriert; keine neue
+  Featurephase und keine flächendeckende Legacy-URL-Migration. Das ist
+  keine Aussage vollständiger Schema-/SDK-Parität oder Hardwarefreigabe.
+- **F8:** einmalige gemeinsame Abnahme läuft. Bereits akzeptierte
+  Browser-/VDR-Fälle (einschließlich Home, Playback/Resume/SRT, Navigation,
+  EPG-Timer, Login) bleiben gültig. Noch unbelegte Spezialfälle F5,
+  Marks/Cut F6, Device-Playback/Resume F7, Home-Mediencache nach Re-Login,
+  gezielte Recovery-/Paket-/ABI-/Installationsnachweise siehe
+  [einzige Abnahmematrix](development/public-v1-final-hardware-acceptance.md).
+  Kein Redispatch historischer Unknowns und keine pauschale Wiederholung.
+- **Dokumentation:** [API-Entwicklerhandbuch](../api/README.md),
+  [OpenAPI](../api/openapi.json) (150 Methoden / 126 Pfadvorlagen, partial)
+  und [JS-Referenzclient](../clients/reference-js/README.md).
+  Keine vorgetäuschte vollständige OpenAPI-/Runtime-/SDK-Parität.
+- **Release:** nicht freigegeben. Der Merge ist kein neuer
+  Installationsnachweis; aktuelle CI und Host-/TV-Evidenz getrennt prüfen.
+  Keine Installation, kein Neustart und keine Mutation durch Doku-Arbeiten.
+
+Die folgenden datierten Abschnitte sind erhaltene Entwicklungs- und
+Evidenzhistorie. Früher offene Source-Slices, Draft-/Branch-Angaben und
+alte ABI-Annahmen sind nicht als neue Arbeitsaufträge zu lesen.
+Der [Feature-Freeze](planning/public-v1-coverage-roadmap.md)
+und die aktuelle Abnahmematrix bestimmen den verbleibenden Umfang.
+
 ## API.V1.F5 – Restabgleich (24.11.2026; SOURCE)
 
 Suchtimer-Reads und kanonische Mutationen erlauben vorhandene

@@ -5,12 +5,12 @@
 Betreiberentscheidung: Die flächendeckende Legacy-/Webfrontend-Migration endet hier. API v1 wird als stabile externe Schnittstelle mit dem bereits vereinbarten F1–F7-Funktionsumfang fertiggestellt, nicht als Neuentwicklung des Webfrontends. Bestehende öffentliche Verträge, Funktionen, Autorisierung, Performance und SSE bleiben erhalten.
 
 - Keine neuen Endpunkte, Architekturumbauten oder Umbenennungen allein für eine einheitliche URL-Struktur. Interne Browser-/PWA-, Cache-, Artwork-, native Identitäts- und Kompatibilitätswege dürfen bestehen bleiben, sofern der öffentliche Vertrag funktioniert. Die historischen Restmigrationseinträge unten sind damit keine eigenständigen Release-Aufträge mehr.
-- Bestehenden Draft PR #563 auf `work/api-v1-finalisierung-f2-f8` mit dem aktuellen `main` zusammenführen, inklusive Backend-Agent-/Performance- und Add-on-Entwicklung. Keine neuen Branches, kein Rebase/Force-Push, keine Produktivinstallation im Rahmen der Integration.
+- **ERLEDIGT 04.12.2026:** [PR #563](https://github.com/hotzenplotz5/vdr-suite/pull/563) wurde mit den neun zusätzlichen main-Commits (ADDON-SIM, Media Tools, MLD) nach `main` integriert: `e298a7059cc60dd53af0a04e78db0460ec9a8a28`. Der ehemalige Finalisierungsbranch ist gelöscht. Kein Rebase/Force-Push und keine Produktivinstallation im Rahmen der Integration.
 - Danach die bestehende erforderliche CI auf dem integrierten Kandidaten stabilisieren. Nur konkret nachgewiesene Defekte oder fehlende zugesagte Public-v1-Funktionalität beheben. Keine zusätzlichen Gates, keine neuen Berechtigungen und kein Polling.
 - F8 als einmalige gemeinsame Abnahme gemäß [zentraler Hardware-Abnahmematrix](../development/public-v1-final-hardware-acceptance.md): vorhandene Nachweise wiederverwenden, nur geänderte oder bislang unbelegte Fälle prüfen, insbesondere F6 Marks/Cut und F7 Device-Playback/Resume. Bestehende reale Timer-/SearchTimer-/Recording-Abnahmen nicht pauschal wiederholen.
-- Nach erfolgreicher Abnahme den bestehenden PR nach `main` integrieren und API v1 abschließen. Weitere Client-Features, IPTV, HbbTV und Add-on-Erweiterungen sind keine neuen Voraussetzungen für diesen Release.
+- Nach Betreiberfreigabe bereits nach `main` integriert; verbleibende Korrekturen und die endgültige F8-Abnahme direkt auf `main` abschließen. Danach API v1 freigeben. Weitere Client-Features, IPTV, Music, HbbTV und Add-on-Erweiterungen sind keine neuen Voraussetzungen für diesen Release.
 
-Status: Feature-Freeze vereinbart; Integration, finale CI und F8 noch offen. Keine vorweggenommene Releasefreigabe. Die folgenden älteren Einträge sind Entwicklungshistorie; ihre technischen Befunde bleiben erhalten.
+Status 04.12.2026: Feature-Freeze vereinbart, Source-Integration abgeschlossen; finale CI, dokumentarischer Vertragsabgleich und F8 bleiben offen. Keine vorweggenommene Releasefreigabe. [CURRENT](../CURRENT.md) ist die volatile Statusquelle, die [API-Referenz](../../api/README.md) der Entwickler-Einstieg. Die folgenden älteren Einträge sind Entwicklungshistorie; ihre technischen Befunde bleiben erhalten.
 
 
 ## Browser-Migration – historischer EPG-Client-Owner (30.11.2026)
