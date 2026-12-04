@@ -323,6 +323,10 @@ int main() {
     // Core's default is still null; even a hand-populated command allowlist
     // does not advertise anything without a separately injected executor.
     assert(discoverBackendAgentCommandAvailability(config).commandTypes.empty());
+    assert(shouldRegisterMediaToolsAutomatically(true, false, false));
+    assert(!shouldRegisterMediaToolsAutomatically(false, false, false));
+    assert(!shouldRegisterMediaToolsAutomatically(true, true, false));
+    assert(!shouldRegisterMediaToolsAutomatically(true, false, true));
     config.mediaImportExecutor=&runtime;
     assert(runtime.available());
     assert(discoverBackendAgentCommandAvailability(config).commandTypes.size()==1);

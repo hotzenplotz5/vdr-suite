@@ -113,6 +113,24 @@ int main()
     const auto foreign = repository.recordingsByGenre("remote", "drama", 1, 0);
     assert(foreign.totalCount == 1 && foreign.recordings.front().id == "foreign");
 
+    // The selected page contains the inventory facts used by Public-v1,
+    // including the actual duration provenance from the same cache row.
+    assert(database.execute(
+        "ALTER TABLE vdr_recording_cache ADD COLUMN recording_duration_known INTEGER NOT NULL DEFAULT 0;"
+        "UPDATE vdr_recording_cache SET recording_duration_known=1 WHERE backend_id='default' AND cache_key='r2';"));
+    const auto selected = repository.recordingsByGenre("default", "drama", 10, 0);
+    assert(selected.recordings.size() == 3);
+    bool known = false;
+    for (const auto& item : selected.recordings)
+    {
+        assert(item.recordingDurationKnown == (item.id == "id2"));
+        if (item.id == "id2") known = item.recordingDurationKnown;
+    }
+    assert(known);
+    assert(database.execute("DELETE FROM vdr_recording_cache WHERE backend_id='default' AND cache_key='r2';"));
+    assert(selected.recordings.size() == 3);
+    assert(repository.recordingsByGenre("default", "drama", 10, 0).recordings.size() == 2);
+
     const ApiResponse clampedWindow = controller.getOverview(
         "default",
         "epg",

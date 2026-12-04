@@ -504,6 +504,8 @@ async function main() {
       { name: 'https://example.test/vdr-suite/api/epg/cache/metadata/image?id=private-event', initiatorType: 'fetch', responseStatus: 200, transferSize: 300000, encodedBodySize: 262144, decodedBodySize: 262144 },
       { name: 'https://example.test/vdr-suite/channel-logos/private-channel.svg', initiatorType: 'img', responseStatus: 200, transferSize: 0, encodedBodySize: 100 },
       { name: 'https://example.test/vdr-suite/api/epg/cache/now-next?token=private-token', initiatorType: 'fetch', responseStatus: 204, transferSize: 100 },
+      { name: 'https://example.test/vdr-suite/api/v1/browser/epg/now-next?token=private-token', initiatorType: 'fetch', responseStatus: 204, transferSize: 100 },
+      { name: 'https://example.test/vdr-suite/api/v1/browser/epg/now-next-artwork?token=private-token', initiatorType: 'fetch', responseStatus: 204, transferSize: 100 },
       { name: 'https://example.test/vdr-suite/api/epg/cache/changes?token=private-token', initiatorType: 'fetch', responseStatus: 0, transferSize: 0 },
       { name: 'https://outside.test/private-path?token=private-token', initiatorType: 'script', responseStatus: 0, transferSize: 0 },
       { name: 'https://example.test/vdr-suite/recording-artwork/private-poster.webp', initiatorType: 'img', responseStatus: 200, transferSize: 2000000, encodedBodySize: 1048577, duration: 90, requestStart: 10, responseStart: 65, responseEnd: 90, serverTiming: [{name:'artwork-read',duration:17},{name:'artwork-queue',duration:51},{name:'artwork-preview',duration:23}] }
@@ -516,7 +518,7 @@ async function main() {
     assert.equal(missing.transferBytes, 600);
     assert.equal(missing.sizeDistribution.zero, 1);
     assert.equal(missing.sizeDistribution['1-16KiB'], 1);
-    assert.equal(detail.rows.find(row => row.category === 'epg-cache-api' && row.status === '204').count, 1);
+    assert.equal(detail.rows.find(row => row.category === 'epg-cache-api' && row.status === '204').count, 3);
     assert.equal(detail.rows.find(row => row.category === 'epg-cache-api' && row.status === 'unavailable').count, 1);
     assert.equal(detail.rows.find(row => row.category === 'cross-origin').count, 1);
     assert.equal(detail.rows.find(row => row.category === 'recording-artwork').sizeDistribution['over-1MiB'], 1);

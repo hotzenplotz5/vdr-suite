@@ -537,3 +537,24 @@ VdrRecordingArtworkAsset VdrRecordingArtworkService::loadPath(
         reference,
         maximumFileSizeBytes_);
 }
+
+VdrRecordingArtworkAsset VdrRecordingArtworkService::loadResolvedRecordingArtwork(
+    const VdrRecording& recording,
+    const VdrRecordingArtworkRef& artwork) const
+{
+    const auto root = rootsByBackend_.find(recording.backendId);
+    if (root == rootsByBackend_.end() || recording.backendNativeId.empty() ||
+        !artwork.isValid())
+        return {};
+    const auto assetId = VdrRecordingArtworkIdentity::assetId(recording, artwork);
+    if (assetId.empty()) return {};
+    const auto selected = std::find_if(recording.metadata.artwork.begin(),
+        recording.metadata.artwork.end(), [&](const auto& candidate) {
+            return candidate.isValid() &&
+                VdrRecordingArtworkIdentity::assetId(recording, candidate) == assetId;
+        });
+    if (selected == recording.metadata.artwork.end()) return {};
+    // The caller already resolved this exact current recording and asset.
+    // Avoid rebuilding or consulting the full-catalog legacy artwork index.
+    return readAllowedAsset(root->second, selected->reference, maximumFileSizeBytes_);
+}

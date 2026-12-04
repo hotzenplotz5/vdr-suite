@@ -401,6 +401,59 @@ int main()
         playbackAllowed,
         201));
 
+    // Versioned Browser CREATE has precisely the existing playback grant
+    // and Browser CSRF boundary, not the Device-only control-plane policy.
+    auto publicBrowserPlayback = fixture.mutationRequest(
+        "/api/v1/browser/recording-playback-sessions", "default");
+    assert(fixture.gate.evaluate(publicBrowserPlayback).rejection.statusCode == 401);
+    fixture.addBrowserAuthentication(publicBrowserPlayback);
+    assert(fixture.gate.evaluate(publicBrowserPlayback).rejection.statusCode == 403);
+    fixture.addBrowserAuthentication(publicBrowserPlayback, true);
+    const auto publicPlaybackAllowed = fixture.gate.evaluate(publicBrowserPlayback);
+    assert(publicPlaybackAllowed.allowed && publicPlaybackAllowed.publicApiV1);
+    assert(!publicPlaybackAllowed.protectedMutation);
+    assert(publicPlaybackAllowed.authorizationDecision.permission == "media.recording.play");
+    assert(publicPlaybackAllowed.authorizationDecision.backendId == "default");
+    auto publicWrongScope = fixture.mutationRequest(
+        "/api/v1/browser/recording-playback-sessions", "house-b");
+    fixture.addBrowserAuthentication(publicWrongScope, true);
+    assert(fixture.gate.evaluate(publicWrongScope).rejection.statusCode == 403);
+
+    // The control plane keeps the same Browser/CSRF/backend grant boundary.
+    auto publicControl = fixture.mutationRequest(
+        "/api/v1/browser/recording-playback-sessions/control", "default");
+    publicControl.body = R"json({"backendId":"default","sessionId":"mediasess_fixture","operation":"stop"})json";
+    assert(fixture.gate.evaluate(publicControl).rejection.statusCode == 401);
+    fixture.addBrowserAuthentication(publicControl);
+    assert(fixture.gate.evaluate(publicControl).rejection.statusCode == 403);
+    fixture.addBrowserAuthentication(publicControl, true);
+    const auto publicControlAllowed = fixture.gate.evaluate(publicControl);
+    assert(publicControlAllowed.allowed && publicControlAllowed.publicApiV1);
+    assert(!publicControlAllowed.protectedMutation);
+    assert(publicControlAllowed.authorizationDecision.permission == "media.recording.play");
+    assert(publicControlAllowed.authorizationDecision.backendId == "default");
+    auto publicControlWrongScope = fixture.mutationRequest(
+        "/api/v1/browser/recording-playback-sessions/control", "house-b");
+    publicControlWrongScope.body = R"json({"backendId":"house-b","sessionId":"mediasess_fixture","operation":"seek","positionSeconds":1})json";
+    fixture.addBrowserAuthentication(publicControlWrongScope, true);
+    assert(fixture.gate.evaluate(publicControlWrongScope).rejection.statusCode == 403);
+
+    for (const auto* historyPath : {"/api/v1/browser/recording-playback-sessions/progress",
+            "/api/v1/browser/recording-playback-sessions/activity"}) {
+        auto history = fixture.mutationRequest(historyPath, "default");
+        assert(fixture.gate.evaluate(history).rejection.statusCode == 401);
+        fixture.addBrowserAuthentication(history);
+        assert(fixture.gate.evaluate(history).rejection.statusCode == 403);
+        fixture.addBrowserAuthentication(history, true);
+        const auto allowed = fixture.gate.evaluate(history);
+        assert(allowed.allowed && allowed.publicApiV1 && !allowed.protectedMutation);
+        assert(allowed.authorizationDecision.permission == "media.recording.play");
+        assert(allowed.authorizationDecision.backendId == "default");
+        auto wrong = fixture.mutationRequest(historyPath, "house-b");
+        fixture.addBrowserAuthentication(wrong, true);
+        assert(fixture.gate.evaluate(wrong).rejection.statusCode == 403);
+    }
+
     HttpServerRequest livePlaybackWithoutGrant =
         fixture.mutationRequest(
             "/api/media/sessions",
@@ -926,8 +979,29 @@ int main()
     assert(fixture.grantRepository.ensureGrant(
         fixture.actorId, "searchtimers.delete", "default"));
     const auto searchMutationNonAdmin = fixture.gate.evaluate(browserSearchMutation);
-    assert(!searchMutationNonAdmin.allowed);
-    assert(searchMutationNonAdmin.rejection.statusCode == 403);
+    assert(searchMutationNonAdmin.allowed);
+    assert(searchMutationNonAdmin.authorizationDecision.permission == "searchtimers.delete");
+    assert(searchMutationNonAdmin.authorizationDecision.backendId == "default");
+
+    assert(fixture.grantRepository.ensureGrant(
+        fixture.actorId, "channels.move", "default"));
+    auto move = fixture.mutationRequest(
+        "/api/v1/channels/actions/move?backendId=default", "default");
+    move.body = R"json({"sourceNumber":7,"targetNumber":3})json";
+    fixture.addBrowserAuthentication(move, true);
+    const auto moveAllowed = fixture.gate.evaluate(move);
+    assert(moveAllowed.allowed);
+    assert(moveAllowed.authorizationDecision.permission == "channels.move");
+    assert(moveAllowed.authorizationDecision.backendId == "default");
+    move.path = "/api/v1/channels/actions/move?backendId=default&backendId=other";
+    const auto duplicateScope = fixture.gate.evaluate(move);
+    assert(!duplicateScope.allowed && duplicateScope.rejection.statusCode == 400);
+    move.path = "/api/v1/channels/actions/move?backendId=other";
+    assert(!fixture.gate.evaluate(move).allowed);
+    move.path = "/api/v1/channels/actions/move?backendId=default";
+    move.headers.erase("X-CSRF-Token");
+    const auto moveNoCsrf = fixture.gate.evaluate(move);
+    assert(!moveNoCsrf.allowed && moveNoCsrf.rejection.statusCode == 403);
 
     assert(fixture.browserRepository.revokeBySessionId(
         fixture.sessionId));

@@ -43,7 +43,9 @@ async function run(prefix) {
       if (holdMutation) { const waiting = holdMutation; await waiting.promise; }
       return new Response(null, {status:204});
     }
-    if (new URL(request.url).pathname.endsWith('/snapshot') || new URL(request.url).pathname.endsWith('/now-next-artwork')) {
+    const requestPath = new URL(request.url).pathname;
+    if (requestPath.endsWith('/snapshot') || requestPath.endsWith('/now-next-artwork') || requestPath.endsWith('/now-next') ||
+        ['/api/v1/recordings', '/api/v1/genres', '/api/v1/genres/recordings'].some(path => requestPath === prefix + path)) {
       proofReads++;
       clock += proofDelay;
       return new Response('{}', {status, headers: {
@@ -169,7 +171,7 @@ async function run(prefix) {
   assert.equal(await (await image()).text(),'new-session');
   assert.equal(last.headers.get('If-None-Match'),null);
   holdMutation.resolve(); await result; holdMutation = null;
-  assert.equal(stores.size,0);
+  assert(stores.size > 0, 'successful logout retains bounded scoped media bytes');
   await image();
   const claim = new Request('https://suite.test'+prefix+'/api/security/first-admin/claim',{method:'POST'});
   listeners.fetch({request:claim,respondWith:p=>{result=p;}}); await result;
@@ -381,7 +383,10 @@ async function run(prefix) {
   clock+=30001;
   assert.equal((await image(epg,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local',
     'EPG artwork also has no short-lived extra proof');
-  await proof('tab-a','https://suite.test'+prefix+'/api/epg/cache/now-next-artwork?backend=default&channelIds=C-1');
+  for (const route of ['/api/epg/cache/now-next-artwork', '/api/v1/browser/epg/now-next', '/api/v1/browser/epg/now-next-artwork']) {
+    await proof('tab-a','https://suite.test'+prefix+route+'?backend=default&channelIds=C-1');
+    assert.equal((await image(epg,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  }
   assert.equal((await image(epg,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
   clock+=5*60*1000+1;
   await proof();
@@ -428,9 +433,23 @@ async function run(prefix) {
   assert.notEqual((await image(selected,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local','same revision cannot reuse pre-mutation bytes');
   assert.equal(imageReads,afterChange+1);
   await proof();
+  const beforeSession = imageReads, beforeProofs = proofReads;
   listeners.fetch({request:logout,respondWith:p=>{result=p;}}); await result;
-  assert.equal(stores.size,0);
-  assert.notEqual((await image(url,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert(stores.size > 0, 'normal logout retains media, not proof');
+  const login = new Request('https://suite.test'+prefix+'/api/security/browser-sessions',{method:'POST'});
+  listeners.fetch({request:login,respondWith:p=>{result=p;}}); await result;
+  assert.equal(imageReads,beforeSession,'session mutations add no image requests');
+  assert.equal(proofReads,beforeProofs,'session mutations add no proof reads');
+  await proof();
+  const warmed = await image(url,'tab-a');
+  assert.equal(warmed.headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert.equal(imageReads,beforeSession,'same-scope re-login reuses a fresh cover without HTTP');
+  const pendingBoundary=[];
+  listeners.message({data:{type:'vdr-suite-artwork-session-boundary'},waitUntil:p=>pendingBoundary.push(p)});
+  await Promise.all(pendingBoundary);
+  assert.notEqual((await image(url,'tab-a')).headers.get('X-VDR-Suite-Artwork-Cache'),'local',
+    'old document proof cannot serve a local image after the boundary');
+  await proof();
 
   // PWA.15.19: the *incoming* browser priority hint is observed, but
   // missing browser support is explicitly counted as unknown. Nothing
@@ -506,6 +525,79 @@ async function run(prefix) {
   assert(!JSON.stringify(proofFirst).includes('https://'));
   console.log('PWA.15.23 worker proof ordering and relative lifetime counters PASS');
 
+  // Public Home projections already carry the same server-issued partition.
+  // Use the real worker fetch handler and prove no second artwork HTTP read.
+  partition=scopeA; tag=tagA; recordingAuthorized=true; epgAuthorized=false;
+  const publicRoot = 'https://suite.test'+prefix+'/api/v1/';
+  const publicProofImage = 'https://suite.test'+prefix+'/recording-artwork/default/'+'e'.repeat(32)+'?variant=home';
+  await image(publicProofImage);
+  for (const [index, target] of [
+    'recordings?backendId=default&view=movies&limit=30',
+    'recordings?backendId=default&view=new&limit=12',
+    'recordings?backendId=default&view=folders&limit=1',
+    'genres?backendId=default',
+    'genres/recordings?backendId=default&genreId=series'
+  ].entries()) {
+    const tab = 'public-proof-'+index;
+    await proof(tab,publicRoot+target);
+    const readsBefore=imageReads;
+    assert.equal((await image(publicProofImage,tab)).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+    assert.equal(imageReads,readsBefore,'public Home proof must not add an artwork request');
+  }
+  for (const target of [
+    'recordings?backendId=default',
+    'recordings?backendId=default&view=movies&view=new',
+    'recordings?backendId=default&backendId=other&view=new',
+    'recordings?backendId=default&backend=other&view=new',
+    'recordings?backend%49d=default&view=new',
+    'genres?backendId=..',
+    'genres/recordings?backendId=default&genreId=crime'
+  ]) {
+    const request = new Request(publicRoot+target,{credentials:'same-origin'});
+    assert.equal(invoke('proofBackend',[request]),'','noncanonical read must not authorize artwork reuse');
+  }
+  recordingAuthorized=false;
+  await proof('public-denied',publicRoot+'recordings?backendId=default&view=new');
+  assert.notEqual((await image(publicProofImage,'public-denied')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  // The public binary URLs participate in the same cache, not a second store.
+  recordingAuthorized=true; epgAuthorized=true;
+  await proof('public-images');
+  const publicPoster = publicRoot+'recordings/rec_'+'a'.repeat(32)+'/artwork/'+'b'.repeat(32)+'?backendId=default&variant=home';
+  const publicEpg = publicRoot+'epg/artwork?backendId=default&channelId=C-1&eventId=42&variant=home';
+  const publicPreferred = publicEpg.replace('/artwork?', '/preferred-artwork?');
+  for (const address of [publicPoster, publicEpg, publicPreferred]) {
+    await image(address,'public-images');
+    const readsBefore=imageReads;
+    assert.equal((await image(address,'public-images')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+    assert.equal(imageReads,readsBefore,'warm public image does not require another HTTP read');
+    for (const invalid of [address+'&backendId=other',address+'&variant=home',
+        address+'&unknown=1',address.replace('&variant=home','')]) {
+      const req=new Request(invalid,{credentials:'same-origin'});
+      Object.defineProperty(req,'destination',{value:'image'});
+      assert.equal(invoke('artworkRequest',[req]),false);
+    }
+  }
+  // Production Home now starts with the Public-v1 snapshot. It must
+  // admit both existing cache partitions before the later recording reads.
+  const snapshotTab = 'public-snapshot-images';
+  const publicSnapshot = publicRoot+'backends/default/snapshot';
+  await proof(snapshotTab, publicSnapshot);
+  const snapshotReadsBefore = imageReads;
+  for (const address of [publicPoster, publicEpg, publicPreferred])
+    assert.equal((await image(address,snapshotTab)).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert.equal(imageReads,snapshotReadsBefore,'public snapshot must restore warm recording and EPG artwork');
+  assert.equal(measurement(snapshotTab).counters.snapshotProofReads,1);
+  assert.equal(measurement(snapshotTab).counters.snapshotProofAccepted,1);
+  assert.equal(measurement(snapshotTab).counters.imageHttpRequests,0);
+  assert.equal(invoke('proofBackend',[new Request(publicSnapshot+'?backendId=other',{credentials:'same-origin'})]),'');
+  recordingAuthorized=false; epgAuthorized=true;
+  await proof(snapshotTab, publicSnapshot);
+  assert.notEqual((await image(publicPoster,snapshotTab)).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert.equal((await image(publicEpg,snapshotTab)).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  await proof('public-images');
+  assert.notEqual((await image(publicPoster,'public-images')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert.equal((await image(publicEpg,'public-images')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  console.log('Public-v1 Home cache proof and image parity PASS');
   console.log('PWA.15.20 proof readback and candidate lookup phases PASS');
 }
 (async()=>{await run('');await run('/vdr-suite');console.log('PWA.3 artwork cache contract PASS');})().catch(e=>{console.error(e);process.exitCode=1;});

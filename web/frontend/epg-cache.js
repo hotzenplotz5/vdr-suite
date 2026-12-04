@@ -216,9 +216,6 @@ function cachedEpgRefreshVisibleModuleForChanges(domains) {
   } else if (selectedModule === 'searchtimers' && domains.has('searchtimers') &&
       typeof refreshSearchTimersFromLive === 'function') {
     refreshSearchTimersFromLive();
-  } else if (selectedModule === 'recordings' && domains.has('recordings') &&
-      typeof loadRecordings === 'function') {
-    loadRecordings();
   } else if (selectedModule === 'overview') {
     const hero = window.VdrSuiteHomeLiveHero;
     if (hero && typeof hero.invalidateLive === 'function') {
@@ -304,7 +301,10 @@ function cachedEpgStartChangeFeed() {
 function cachedEpgStopChangeFeed() {
   const source = cachedEpgChangeSource;
   cachedEpgChangeSource = null;
-  if (source) source.close();
+  if (source) {
+    source.close();
+    cachedEpgSetLiveStatus('Live-Status: nicht angemeldet', false);
+  }
   cachedEpgLastChangeSequence = 0;
   cachedEpgPendingBackend = '';
   cachedEpgPendingDomains.clear();
@@ -360,37 +360,27 @@ function loadCachedNowNextEvents(backendId) {
   const normalizedBackendId = backendId && String(backendId).trim() !== ''
     ? String(backendId).trim()
     : 'default';
-  const encodedBackendId = encodeURIComponent(normalizedBackendId);
   const nowSeconds = Math.floor(Date.now() / 1000);
 
-  return fetchJsonOrThrow(
-    '/api/epg/cache/now-next?backend=' + encodedBackendId +
-      '&fromTime=' + String(nowSeconds) +
-      '&limit=1000'
-  )
-    .catch(() => ({ events: [] }));
+  return window.VdrSuiteClientApi.fetchClientEpgCacheNowNext({
+    query: {backend: normalizedBackendId, fromTime: nowSeconds, limit: 1000}
+  }).catch(() => ({ events: [] }));
 }
 
 function loadCachedChannelEvents(backendId, channelId) {
   const normalizedBackendId = backendId && String(backendId).trim() !== ''
     ? String(backendId).trim()
     : 'default';
-  const encodedBackendId = encodeURIComponent(normalizedBackendId);
-  const encodedChannelId = encodeURIComponent(channelId);
   const nowSeconds = Math.floor(Date.now() / 1000);
+  const client = window.VdrSuiteClientApi;
 
-  return fetchJsonOrThrow(
-    '/api/epg/cache/refresh?backend=' + encodedBackendId +
-      '&channelId=' + encodedChannelId +
-      '&from=-1&chevents=10',
-    { method: 'POST' }
-  )
-    .then(() => fetchJsonOrThrow(
-      '/api/epg/cache/now-next?backend=' + encodedBackendId +
-        '&channelId=' + encodedChannelId +
-        '&fromTime=' + String(nowSeconds) +
-        '&limit=10'
-    ));
+  // Explicit channel detail uses the existing protected cache refresh owner
+  // (including Browser CSRF), followed by one read in the same backend.
+  return client.fetchClientEpgCacheRefresh({
+    query: {backend: normalizedBackendId, channelId, from: -1, chevents: 10}
+  }).then(() => client.fetchClientEpgCacheNowNext({
+    query: {backend: normalizedBackendId, channelId, fromTime: nowSeconds, limit: 10}
+  }));
 }
 
 function cachedEpgChannelTitle(channel, fallbackIndex) {
@@ -695,7 +685,9 @@ function renderCachedEpgNowOverview() {
   loading.appendChild(placeholder);
   detailDataElement.appendChild(loading);
 
-  const channelsRequest = fetchJsonOrThrow('/api/vdr/channels');
+  const channelsRequest = window.VdrSuiteClientApi.fetchClientChannels({
+    query: {backend: backendId}, fullCatalog: true, cache: 'no-store'
+  });
   const eventsRequest = loadCachedNowNextEvents(backendId);
 
   Promise.all([channelsRequest, eventsRequest])
@@ -1020,7 +1012,9 @@ loadChannels = function() {
   const backendId = frontendSelectedBackendId();
   const loadSequence = ++cachedEpgChannelLoadSequence;
 
-  fetchJsonOrThrow('/api/vdr/channels')
+  window.VdrSuiteClientApi.fetchClientChannels({
+    query: {backend: backendId}, fullCatalog: true, cache: 'no-store'
+  })
     .then(channelData => {
       if (loadSequence !== cachedEpgChannelLoadSequence || selectedModule !== 'channels') {
         return;

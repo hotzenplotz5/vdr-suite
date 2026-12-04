@@ -154,7 +154,6 @@ const document = {
 let metadataRequest = null;
 let metadataRequestCount = 0;
 const scheduledTimeouts = [];
-const metadataSources = [];
 const resolvedPublicPaths = [];
 let recordingSearch = null;
 const metadata = {
@@ -214,6 +213,7 @@ const metadata = {
   ]
 };
 
+const metadataSources = [];
 const window = {
   Image: MockImage,
   setTimeout(callback) {
@@ -234,12 +234,13 @@ const window = {
   },
   VdrSuiteClientApi: {
     createClientLiveUpdateSource() {
-      const source = {closed: false, handlers: {},
-        addEventListener(name, fn) { this.handlers[name] = fn; },
+      const handlers = {};
+      const source = {
+        closed: false,
+        addEventListener(type, handler) { handlers[type] = handler; },
         close() { this.closed = true; },
-        emit(backendId, changedDomains) {
-          this.handlers.update({data: JSON.stringify({backendId, changedDomains})});
-        }};
+        emit(type, data) { if (!this.closed && handlers[type]) handlers[type]({data: JSON.stringify(data)}); }
+      };
       metadataSources.push(source);
       return source;
     },
@@ -318,27 +319,29 @@ async function run() {
     {id: 'C-61441-10014-10355'}
   );
 
-  const flush = async () => { for (let i = 0; i < 20; ++i) await Promise.resolve(); };
+  const flush = async () => {
+    for (let i = 0; i < 12; ++i) await Promise.resolve();
+  };
   await flush();
-  assert.strictEqual(metadataRequestCount, 1, 'one initial metadata read');
-  assert.strictEqual(scheduledTimeouts.length, 1, 'only a terminal deadline');
-  const metadataSource = metadataSources[0];
-  metadataSource.emit('other', ['epgMetadata']);
-  metadataSource.emit('default', ['events']);
+  const live = metadataSources[0];
+  assert.ok(live && !live.closed);
+  assert.strictEqual(metadataRequestCount, 1);
+  assert.strictEqual(scheduledTimeouts.length, 0);
+  live.emit('update', {backendId:'other', changedDomains:['epgMetadata']});
+  live.emit('update', {backendId:'default', changedDomains:['events']});
   await flush();
-  assert.strictEqual(metadataRequestCount, 1, 'idle and foreign events do not poll');
-  metadataSource.emit('default', ['epgMetadata']);
-  metadataSource.emit('default', ['epgMetadata']);
+  assert.strictEqual(metadataRequestCount, 1);
+  live.emit('update', {backendId:'default', changedDomains:['epgMetadata']});
   await flush();
-  assert.strictEqual(metadataRequestCount, 2, 'coalesced completion read');
-  metadataSource.handlers.resync({});
-  metadataSource.onopen();
+  assert.strictEqual(metadataRequestCount, 2);
+  live.emit('resync', {reason:'gap'});
   await flush();
-  assert.strictEqual(metadataSource.closed, true, 'terminal metadata releases source');
+  assert.strictEqual(scheduledTimeouts.length, 0);
+  assert.ok(live.closed);
 
   assert.ok(metadataRequest);
   assert.strictEqual(metadataRequestCount, 3);
-  assert.strictEqual(metadataRequest.pathName, '/api/epg/cache/metadata');
+  assert.strictEqual(metadataRequest.pathName, '/api/v1/browser/epg/metadata');
   assert.strictEqual(metadataRequest.options.query.backend, 'default');
   assert.strictEqual(metadataRequest.options.query.eventId, '18829');
   assert.strictEqual(detail.dataset.epgMetadataAvailable, 'true');
@@ -405,7 +408,7 @@ async function run() {
   assert.ok(source.includes("addTab('scraper', 'Scraper', true)"));
   assert.ok(source.includes("addTab('cast', 'Besetzung', true)"));
   assert.ok(source.includes("addTab('images', 'Bilder', true)"));
-  assert.ok(source.includes("'/api/epg/cache/metadata'"));
+  assert.ok(source.includes("'/api/v1/browser/epg/metadata'"));
   assert.ok(source.includes('resolvePublicImageUrl'));
   assert.ok(!source.includes("if (detail.querySelector('.epg-detail-artwork')) return;"));
   assert.ok(ownerSource.includes('resolvePublicUrl'));

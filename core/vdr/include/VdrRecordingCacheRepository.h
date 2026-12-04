@@ -18,6 +18,22 @@ struct VdrRecordingCacheStatus
     std::string startedAt;
     std::string finishedAt;
     std::string lastError;
+
+    // During an ordinary refresh the previous committed inventory remains
+    // readable until the replacement transaction commits. This does not
+    // authorize playback, mutation, or reads of an unavailable backend.
+    bool hasReadableInventory() const
+    {
+        return state == "ready" || (state == "warming" && totalCount > 0);
+    }
+
+    // Only for already identified artwork bytes. A failed refresh does not
+    // erase the committed images; inventory freshness and mutation rules
+    // remain unchanged. The caller still validates backend and asset identity.
+    bool hasReadableArtworkInventory() const
+    {
+        return hasReadableInventory() || (state == "stale" && totalCount > 0);
+    }
 };
 
 struct VdrRecordingFolderEntry
@@ -46,6 +62,7 @@ struct VdrRecordingFolderPage
     int offset = 0;
     std::vector<VdrRecordingFolderEntry> folders;
     std::vector<VdrRecording> recordings;
+    int singleRecordingLeafCount = 0;
 };
 
 class VdrRecordingCacheRepository
@@ -74,6 +91,11 @@ public:
     std::vector<VdrRecording> findForBackendRecordingIds(
         const std::string& backendId,
         const std::set<std::string>& recordingIds) const;
+
+    // Same indexed catalog read, restricted to native IDs for a public page.
+    std::vector<VdrRecording> findForBackendNativeIds(
+        const std::string& backendId,
+        const std::set<std::string>& nativeIds) const;
 
     // Legacy recording IDs can repeat; preserve the first catalog-sorted match.
     bool findByRecordingId(
@@ -119,9 +141,16 @@ public:
     // Public API SecurityHttpGate, not by knowing an ID.
     static std::string publicFolderId(
         const std::string& backendId, const std::string& folderPath);
+    // Same ancestor membership as the existing folder browse hierarchy.
+    static std::vector<std::string> publicFolderAncestors(
+        const std::string& backendId, const VdrRecording& recording);
     bool folderPageForBackendByPublicId(
         const std::string& backendId, const std::string& folderId,
-        int limit, int offset, VdrRecordingFolderPage& page) const;
+        int limit, int offset, VdrRecordingFolderPage& page,
+        bool homeCards = false) const;
+
+    // Existing canonical storage identity, resolved server-side only.
+    static std::string cacheKeyForRecording(const VdrRecording& recording);
 
 private:
     struct BrowseFolderSnapshot
@@ -131,6 +160,7 @@ private:
         // Path of the first direct recording in this subtree, computed once.
         std::string representativeFolderPath;
         bool hasRepresentative = false;
+        int singleRecordingLeafCount = 0;
     };
 
     struct BrowseBackendSnapshot
@@ -141,7 +171,8 @@ private:
 
     std::vector<VdrRecording> findForBackend(
         const std::string& backendId,
-        const std::set<std::string>* recordingIds) const;
+        const std::set<std::string>* recordingIds,
+        bool nativeIds = false) const;
 
     Database& database_;
     mutable std::recursive_mutex mutex_;
@@ -155,9 +186,6 @@ private:
 
     static std::string parentFolderPath(
         const std::string& folderPath);
-
-    static std::string cacheKeyForRecording(
-        const VdrRecording& recording);
 
     static std::string folderPathForRecording(
         const VdrRecording& recording);

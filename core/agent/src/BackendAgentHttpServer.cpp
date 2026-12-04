@@ -711,6 +711,10 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
     if (request.body.find("\"partial\"") != std::string::npos &&
         !jsonBool(request.body, "partial", partial))
         return errorResponse(400, "invalid_media_import_scan_status");
+    std::string scanError;
+    if (request.body.find("\"scanError\"") != std::string::npos &&
+        !jsonString(request.body, "scanError", scanError))
+        return errorResponse(400, "invalid_media_import_scan_status");
     // Older Agents omit sourceLabels. Present but malformed arrays fail closed.
     if (request.body.find("\"sourceLabels\"") != std::string::npos &&
         !jsonStringArray(request.body, "sourceLabels", sourceLabels, 100U, 160U))
@@ -774,7 +778,7 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
     if (!live || !mediaImportCatalog_->publish(
             context, *live, backendId, instanceId, generation,
             sourceIds, now, handlerOrigin, handlerVersion, handlerSha256,
-            sourceLabels, partial, sourceFolders, sourceStatuses))
+            sourceLabels, partial, sourceFolders, sourceStatuses, scanError))
         return errorResponse(409, "media_import_sources_agent_fenced");
     // A user may choose film B while the Agent is still inspecting film A.
     // Ignore the stale A result rather than wedging the Agent's normal

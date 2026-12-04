@@ -33,7 +33,8 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
             }
             break;
         case VdrChangeType::EpgMetadataChanged:
-            // Demand metadata readback is independent of the EPG snapshot.
+            // Materialized detail data is a narrow presentation invalidation.
+            // It never refreshes VDR snapshot domains.
             break;
         case VdrChangeType::MediaCheckCompleted:
             // Completed reports are actor-authorized independent readbacks.

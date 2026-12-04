@@ -7,6 +7,8 @@
 #include <string>
 
 class VdrRecordingCacheRepository;
+struct VdrRecording;
+struct VdrRecordingArtworkRef;
 
 struct VdrRecordingArtworkAsset
 {
@@ -35,6 +37,13 @@ public:
     // metadata and the explicit local root assigned to that Recording backend.
     VdrRecordingArtworkAsset loadPath(
         const std::string& requestPath) const;
+
+    // Internal path for a recording already resolved and scoped by the
+    // Public API. Match its current artwork membership, then use exactly
+    // the same root, size and image validation as the opaque legacy URL.
+    VdrRecordingArtworkAsset loadResolvedRecordingArtwork(
+        const VdrRecording& recording,
+        const VdrRecordingArtworkRef& artwork) const;
 
 private:
     struct ArtworkLookupIndex

@@ -240,7 +240,8 @@ function installChannelMoveMutationCsrf() {
     '__vdrSuiteChannelMoveMutationCsrfWrapped',
     [
       '/api/vdr/channels/move',
-      '/api/vdr/channels/actions/move'
+      '/api/vdr/channels/actions/move',
+      '/api/v1/channels/actions/move'
     ]
   );
 }

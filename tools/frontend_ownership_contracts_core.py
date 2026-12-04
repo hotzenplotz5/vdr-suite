@@ -378,10 +378,10 @@ def check_searchtimer_loading_client_api_contract(app_js: str) -> None:
     start = app_js.find("function loadSearchTimers() {")
     require(start >= 0, "app.js must define loadSearchTimers()")
 
-    end = app_js.find("function loadRecordings() {", start)
+    end = app_js.find("function appendSettingsLine(", start)
     require(
         end > start,
-        "app.js loadSearchTimers() boundary must end before loadRecordings()"
+        "app.js loadSearchTimers() boundary must end before appendSettingsLine()"
     )
 
     body = app_js[start:end]
@@ -1947,20 +1947,7 @@ def check_recording_loading_client_api_contract(client_api: str) -> None:
     )
 
     start = client_api.find("function fetchClientRecordings(options)")
-    recording_action_boundary = client_api.find(
-        "function fetchClientRecordingActionValidation(options)",
-        start
-    )
-    search_timer_boundary = client_api.find(
-        "function fetchClientSearchTimers(options)",
-        start
-    )
-
-    end = (
-        recording_action_boundary
-        if recording_action_boundary > start
-        else search_timer_boundary
-    )
+    end = client_api.find("function fetchPublicHomeMovies(options)", start)
 
     require(
         end > start,
@@ -2193,45 +2180,20 @@ def check_client_api_contract():
     required_exports = [
         "fetchClientTimers",
         "fetchClientTimerConflicts",
-        "fetchClientTimerCreateAction",
-        "fetchClientTimerUpdateAction",
-        "fetchClientTimerDeleteAction",
         "fetchClientChannels",
         "fetchClientChannelMoveAction",
-        "fetchClientCapabilities",
-        "fetchClientVdrOverview",
-        "fetchClientVdrStatus",
-        "fetchClientVdrHealth",
-        "fetchClientVdrSnapshotSummary",
-        "fetchClientVdrSnapshots",
         "fetchClientBackends",
-        "fetchClientDefaultBackend",
         "fetchClientBackendSnapshot",
-        "fetchClientEpgWindow",
-        "fetchClientEpgSearch",
         "fetchClientEpgCacheStatus",
         "fetchClientEpgCacheWindow",
         "fetchClientEpgCacheRefresh",
-        "fetchClientEpgNowNext",
-        "fetchClientEpgTimeWindow",
         "fetchClientEpgChannelWindow",
-        "fetchClientMetadata",
-        "fetchClientPersons",
         "fetchClientRecordingPersons",
         "fetchClientRecordingTrailer",
         "fetchClientRecordings",
-        "fetchClientRecordingActionValidation",
-        "fetchClientRecordingActionExecution",
-        "fetchClientSearchTimers",
-        "fetchClientSearchTimerDiscovery",
-        "fetchClientSearchTimerPreview",
-        "fetchClientSearchTimerPlan",
-        "fetchClientSearchTimerValidate",
-        "fetchClientSearchTimerExecute",
-        "fetchClientSearchTimerRealTest",
+        "fetchClientRecordingFolder",
+        "fetchClientRecordingIdentity",
         "fetchClientSearchTimerCreateAction",
-        "fetchClientSearchTimerUpdateAction",
-        "fetchClientSearchTimerDeleteAction",
     ]
 
     defined_fetch_functions = client_api_fetch_function_names(client_api)
@@ -2269,57 +2231,32 @@ def check_client_api_contract():
         )
 
 
-    require(
-        "function fetchClientTimerCreateAction(options)" in client_api
-        and "/api/vdr/timers/actions/create" in client_api,
-        "fetchClientTimerCreateAction() must own /api/vdr/timers/actions/create access"
+    for route in ("/api/vdr/timers/actions/", "/api/vdr/searchtimers", "/api/searchtimers"):
+        require(route not in client_api, "retired Browser transport returned: " + route)
+    for name in ("fetchPublicManualTimerCreate", "fetchPublicNativeTimerModify",
+                 "fetchPublicNativeTimerDelete", "fetchPublicNativeTimerDirectCreate",
+                 "fetchPublicNativeTimerDirectUpdate", "fetchPublicNativeTimerDirectDelete"):
+        require(f"{name}: {name}" in client_api, "missing Public-v1 Timer writer: " + name)
+    move_wrapper = re.search(
+        r"(?ms)^  function fetchClientChannelMoveAction\(options\) \{"
+        r"(.*?)^  \}",
+        client_api,
     )
     require(
-        "function fetchClientTimerUpdateAction(options)" in client_api
-        and "/api/vdr/timers/actions/update" in client_api,
-        "fetchClientTimerUpdateAction() must own /api/vdr/timers/actions/update access"
-    )
-    require(
-        "function fetchClientTimerDeleteAction(options)" in client_api
-        and "/api/vdr/timers/actions/delete" in client_api,
-        "fetchClientTimerDeleteAction() must own /api/vdr/timers/actions/delete access"
-    )
-    require(
-        "function fetchClientChannelMoveAction(options)" in client_api
-        and "/api/vdr/channels/move" in client_api
-        and "jsonPostOptions(options)" in client_api,
-        "fetchClientChannelMoveAction() must own /api/vdr/channels/move access"
-    )
-    require(
-        "requestJson(" + chr(39) + "/api/vdr/capabilities" + chr(39) in client_api,
-        "fetchClientCapabilities() must own /api/vdr/capabilities access"
+        move_wrapper is not None
+        and move_wrapper.group(1).count("'/api/v1/channels/actions/move'") == 1
+        and "return requestJson('/api/v1/channels/actions/move'," in move_wrapper.group(1)
+        and "jsonPostOptions(queryMutationOptions(" in move_wrapper.group(1)
+        and "query: {backendId: payload.backendId}, body, method: 'POST'" in move_wrapper.group(1)
+        and "/api/vdr/channels/" not in move_wrapper.group(1),
+        "fetchClientChannelMoveAction() must own the scoped Public-v1 Channel Move POST"
     )
 
-    vdr_runtime_state_routes = {
-        "fetchClientVdrOverview": ("/api/vdr/overview",),
-        "fetchClientVdrStatus": ("/api/vdr/status",),
-        "fetchClientVdrHealth": ("/api/vdr/health",),
-        "fetchClientVdrSnapshotSummary": ("/api/vdr/snapshot",),
-        "fetchClientVdrSnapshots": ("/api/vdr/snapshots",),
-    }
-
-    for function_name, routes in vdr_runtime_state_routes.items():
-        require(
-            "function " + function_name + "(options)" in client_api,
-            "client-api.js must define " + function_name + "(options)"
-        )
-        for route in routes:
-            require(
-                route in client_api,
-                function_name + "() must own VDR runtime state route access for " + route
-            )
     require(
-        "requestJson(" + chr(39) + "/api/backends" + chr(39) in client_api,
-        "fetchClientBackends() must own /api/backends access"
-    )
-    require(
-        "requestJson(" + chr(39) + "/api/backends/default" + chr(39) in client_api,
-        "fetchClientDefaultBackend() must own /api/backends/default access"
+        "function fetchClientBackends(options)" in client_api
+        and "return requestJson('/api/v1/browser/backends', options);" in client_api
+        and "requestJson('/api/backends', options)" not in client_api,
+        "fetchClientBackends() must own /api/v1/browser/backends access"
     )
     # PWA.13.3 added an optional early snapshot callback without moving
     # HTTP ownership. Scope the route assertion to the actual wrapper.
@@ -2331,11 +2268,11 @@ def check_client_api_contract():
     require(
         snapshot_wrapper is not None
         and re.search(
-            r"requestJson\(\s*'/api/backends/'\s*\+\s*encodeURIComponent\(id\)"
+            r"requestJson\(\s*'/api/v1/backends/'\s*\+\s*encodeURIComponent\(id\)"
             r"\s*\+\s*'/snapshot'\s*,\s*options\s*\)",
             snapshot_wrapper.group(1),
         ) is not None,
-        "fetchClientBackendSnapshot() must own /api/backends/<id>/snapshot access"
+        "fetchClientBackendSnapshot() must own /api/v1/backends/<id>/snapshot access"
     )
     check_recording_loading_client_api_contract(client_api)
     require(
@@ -2347,30 +2284,13 @@ def check_client_api_contract():
         "jsonPostOptions() must preserve JSON content type"
     )
     require(
-        "function fetchClientRecordingActionValidation(options)" in client_api,
-        "client-api.js must define fetchClientRecordingActionValidation(options)"
-    )
-    require(
-        "/api/vdr/recordings/actions/validate" in client_api
-        and "/api/recordings/actions/validate" in client_api,
-        "fetchClientRecordingActionValidation() must own recording action validation route access"
-    )
-    require(
-        "function fetchClientRecordingActionExecution(options)" in client_api,
-        "client-api.js must define fetchClientRecordingActionExecution(options)"
-    )
-    require(
-        "/api/vdr/recordings/actions/execute" in client_api
-        and "/api/recordings/actions/execute" in client_api,
-        "fetchClientRecordingActionExecution() must own recording action execution route access"
+        "function fetchPublicRecordingAction(options)" in client_api
+        and "fetchPublicRecordingAction: fetchPublicRecordingAction" in client_api,
+        "client-api.js must define and export the public Recording action owner"
     )
     require(
         "backendQueryOptions(options)" in client_api,
         "client-api.js must provide backendQueryOptions(options)"
-    )
-    require(
-        "requestJson(" + chr(39) + "/api/epg/search" + chr(39) in client_api,
-        "fetchClientEpgSearch() must own /api/epg/search access"
     )
     require(
         "function requestJsonWithFallbacks(paths, options)" not in client_api,
@@ -2381,89 +2301,23 @@ def check_client_api_contract():
         "client-api.js must not probe the non-server SearchTimer live route"
     )
 
-    searchtimer_routes = {
-        "fetchClientSearchTimers": (
-            "fetchClientSearchTimerDiscovery",
-            "/api/vdr/searchtimers",
-            "/api/searchtimers",
-            None,
-        ),
-        "fetchClientSearchTimerDiscovery": (
-            "fetchClientSearchTimerPreview",
-            "/api/vdr/searchtimers/discovery",
-            "/api/searchtimers/discovery",
-            "backendQueryOptions(options)",
-        ),
-        "fetchClientSearchTimerPreview": (
-            "fetchClientSearchTimerPreviewCacheRefresh",
-            "/api/vdr/searchtimers/preview",
-            "/api/searchtimers/preview",
-            "backendQueryOptions(options)",
-        ),
-        "fetchClientSearchTimerPreviewCacheRefresh": (
-            "fetchClientSearchTimerPlan",
-            "/api/vdr/searchtimers/preview/cache/refresh",
-            "/api/searchtimers/preview/cache/refresh",
-            "backendQueryOptions(queryMutationOptions(options))",
-        ),
-        "fetchClientSearchTimerPlan": (
-            "fetchClientSearchTimerValidate",
-            "/api/vdr/searchtimers/plan",
-            "/api/searchtimers/plan",
-            "jsonPostOptions(options)",
-        ),
-        "fetchClientSearchTimerValidate": (
-            "fetchClientSearchTimerExecute",
-            "/api/vdr/searchtimers/validate",
-            "/api/searchtimers/validate",
-            "jsonPostOptions(options)",
-        ),
-        "fetchClientSearchTimerExecute": (
-            "fetchClientSearchTimerRealTest",
-            "/api/vdr/searchtimers/execute",
-            "/api/searchtimers/execute",
-            "jsonPostOptions(options)",
-        ),
-        "fetchClientSearchTimerRealTest": (
-            "fetchClientSearchTimerCreateStaged",
-            "/api/vdr/searchtimers/real-test",
-            "/api/searchtimers/real-test",
-            "jsonPostOptions(options)",
-        ),
-        "fetchClientSearchTimerUpdateAction": (
-            "fetchClientSearchTimerDeleteAction",
-            "/api/vdr/searchtimers/update",
-            "/api/searchtimers/update",
-            "jsonPostOptions(options)",
-        ),
-        "fetchClientSearchTimerDeleteAction": (
-            None,
-            "/api/vdr/searchtimers/delete",
-            "/api/searchtimers/delete",
-            "jsonPostOptions(options)",
-        ),
-    }
-
-    for function_name, route_contract in searchtimer_routes.items():
-        next_function_name, primary_route, alternate_route, option_marker = route_contract
-        body = client_api_function_body(
-            client_api,
-            function_name,
-            next_function_name,
-        )
-        require(
-            "requestJson(" in body and primary_route in body,
-            function_name + "() must dispatch through its primary SearchTimer route",
-        )
-        require(
-            "requestJsonWithFallback" not in body and alternate_route not in body,
-            function_name + "() must not probe a SearchTimer alias after failure",
-        )
-        if option_marker is not None:
-            require(
-                option_marker in body,
-                function_name + "() request-option contract drifted",
-            )
+    refresh = client_api_function_body(
+        client_api, "fetchClientSearchTimerPreviewCacheRefresh", "fetchClientSearchTimerCreateStaged",
+    )
+    require(
+        "/api/v1/search-timers/preview-cache/refresh" in refresh
+        and "queryMutationOptions(Object.assign({}, input, {query, method:'POST'}))" in refresh
+        and "requestJsonWithFallback" not in refresh,
+        "SearchTimer refresh must remain CSRF-bound and one-shot",
+    )
+    mutation = client_api_function_body(client_api, "mutatePublicSearchTimer")
+    require(
+        "publicSearchTimerPath(normalized, '/mutations')" in mutation
+        and "'Idempotency-Key'" in mutation and "'If-Match'" in mutation
+        and "queryMutationOptions(jsonPostOptions(" in mutation
+        and "requestJsonWithFallback" not in mutation,
+        "SearchTimer Public-v1 mutation must stay version-fenced and one-shot",
+    )
 
     # ST.V1: the Browser CREATE wrapper delegates once to Public API v1;
     # it must never dispatch through the old /api/vdr/searchtimers route.
@@ -2490,7 +2344,7 @@ def check_client_api_contract():
     )
     operation_read = client_api_function_body(
         client_api, "fetchClientSearchTimerOperation",
-        "fetchClientSearchTimerUpdateAction",
+        "fetchPublicSearchTimerPage",
     )
     require(
         "requestJson('/api/v1/operations/' + encodeURIComponent(id)" in operation_read,
@@ -2505,13 +2359,13 @@ def check_client_api_contract():
 
     require(
         "function fetchClientEpgCacheNowNextArtwork(options)" in client_api
-        and "/api/epg/cache/now-next-artwork" in client_api,
-        "fetchClientEpgCacheNowNextArtwork() must own /api/epg/cache/now-next-artwork access"
+        and "/api/v1/browser/epg/now-next-artwork" in client_api,
+        "fetchClientEpgCacheNowNextArtwork() must own /api/v1/browser/epg/now-next-artwork access"
     )
 
     require(
-        "requestJson(" + chr(39) + "/api/epg/cache/window" + chr(39) in client_api,
-        "fetchClientEpgCacheWindow() must own /api/epg/cache/window access"
+        "requestJson(" + chr(39) + "/api/v1/browser/epg/window" + chr(39) in client_api,
+        "fetchClientEpgCacheWindow() must own /api/v1/browser/epg/window access"
     )
     require(
         "function fetchClientEpgCacheRefresh(options)" in client_api
@@ -2521,13 +2375,9 @@ def check_client_api_contract():
     )
 
     read_route_checks = {
-        "fetchClientEpgNowNext": ("/api/epg/now-next",),
-        "fetchClientEpgTimeWindow": ("/api/epg/time-window",),
-        "fetchClientEpgChannelWindow": ("/api/epg/channel-window",),
-        "fetchClientMetadata": ("/api/metadata",),
-        "fetchClientPersons": ("/api/vdr/persons",),
+        "fetchClientEpgChannelWindow": ("/api/v1/browser/epg/channel-window",),
         "fetchClientRecordingPersons": (
-            "/api/vdr/recordings/persons/search",
+            "/api/v1/search/recordings",
         ),
     }
 
@@ -2544,7 +2394,7 @@ def check_client_api_contract():
 
     require(
         "function fetchClientRecordingTrailer(options)" in client_api
-        and "'/api/backends/' + encodeURIComponent(backendId) + '/recordings/metadata/trailer'" in client_api,
+        and "'/api/v1/backends/' + encodeURIComponent(backendId) + '/recordings/metadata/trailer'" in client_api,
         "fetchClientRecordingTrailer() must own the backend-scoped Recording trailer route"
     )
 

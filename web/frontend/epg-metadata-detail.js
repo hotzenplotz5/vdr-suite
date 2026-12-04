@@ -3,7 +3,6 @@
 (function (global) {
   const STYLE_ID = 'vdr-suite-epg-metadata-detail-style';
   const requestCache = new Map();
-  const pendingDeadlineMs = 6000;
   const roleLabels = Object.freeze({
     actor: 'Schauspiel',
     director: 'Regie',
@@ -75,7 +74,8 @@
 
   function isPublicRecordingImageUrl(value) {
     const url = String(value || '').trim();
-    return url.startsWith('/recording-artwork/') ||
+    return /^\/api\/v1\/recordings\/rec_[0-9a-f]{32}\/artwork\/[0-9a-f]{32}\?backendId=[A-Za-z0-9._-]+$/.test(url) ||
+      url.startsWith('/recording-artwork/') ||
       url.startsWith('/api/vdr/recordings/artwork') ||
       url.startsWith('/api/recordings/artwork');
   }
@@ -199,59 +199,12 @@
       return Promise.reject(new Error('EPG-Metadaten-Client ist nicht verfügbar.'));
     }
 
-    const request = new Promise(function (resolve, reject) {
-      const source = typeof client.createClientLiveUpdateSource === 'function'
-        ? client.createClientLiveUpdateSource() : null;
-      let done = false, reading = false, pending = false, scheduled = false;
-      let deadline = null;
-      function finish(metadata, error) {
-        if (done) return;
-        done = true;
-        if (deadline !== null && typeof global.clearTimeout === 'function') global.clearTimeout(deadline);
-        if (source && typeof source.close === 'function') source.close();
-        if (error) reject(error); else resolve(metadata);
-      }
-      function kick() {
-        if (done) return;
-        pending = true;
-        if (reading || scheduled) return;
-        scheduled = true;
-        Promise.resolve().then(function () {
-          scheduled = false;
-          if (done || reading || !pending) return;
-          pending = false; reading = true;
-          return client.requestJson('/api/epg/cache/metadata', {
-            query: {backend: backendId, channelId: channelId, eventId: nativeEventId},
-            cache: 'no-store',
-            credentials: 'same-origin'
-          }).then(function (metadata) {
-            if (done) return;
-            if (!metadata || metadata.status !== 'pending' || metadata.available === true) {
-              finish(metadata);
-            } else if (deadline === null) {
-              if (typeof global.setTimeout !== 'function') finish(metadata);
-              else deadline = global.setTimeout(function () { finish(metadata); }, pendingDeadlineMs);
-            }
-          }).catch(function (error) { finish(null, error); }).finally(function () {
-            reading = false;
-            if (pending) kick();
-          });
-        });
-      }
-      if (source && typeof source.addEventListener === 'function') {
-        source.onopen = kick;
-        source.addEventListener('resync', kick);
-        source.addEventListener('update', function (event) {
-          let data;
-          try { data = JSON.parse(event.data); } catch (_) { return; }
-          if (data && data.backendId === backendId && Array.isArray(data.changedDomains) &&
-              data.changedDomains.includes('epgMetadata')) kick();
-        });
-      }
-      // Subscribe before the first read; completion may race the pending response.
-      kick();
+    const request = client.requestJson('/api/v1/browser/epg/metadata', {
+      query: {backend: backendId, channelId: channelId, eventId: nativeEventId},
+      cache: 'no-store',
+      credentials: 'same-origin'
     }).then(function (metadata) {
-      if (!metadata || metadata.available !== true) requestCache.delete(key);
+      requestCache.delete(key);
       return metadata;
     }).catch(function (error) {
       requestCache.delete(key);
@@ -362,6 +315,7 @@
   }
 
   function recordingSubtitle(recording) {
+    if (recording && recording.recordedAt !== undefined) return String(recording.subtitle || '');
     return String(firstValue(
       recordingPresentation(recording),
       ['subtitle', 'seasonEpisode'],
@@ -370,6 +324,7 @@
   }
 
   function recordingSummary(recording) {
+    if (recording && recording.recordedAt !== undefined) return String(recording.description || '');
     return String(firstValue(
       recordingPresentation(recording),
       ['summary'],
@@ -378,6 +333,13 @@
   }
 
   function recordingPosterUrl(recording) {
+    if (recording && recording.recordedAt !== undefined) {
+      const path = '/api/v1/recordings/' + recording.recordingId + '/artwork/' +
+        recording.preferredArtworkId + '?backendId=' + encodeURIComponent(recording.backendId || '');
+      if (!isPublicRecordingImageUrl(path)) return '';
+      const resolver = global.VdrSuitePublicUrl;
+      return resolver && typeof resolver.resolvePath === 'function' ? resolver.resolvePath(path) : path;
+    }
     const url = String(firstValue(
       recordingPresentation(recording),
       ['posterUrl'],
@@ -452,7 +414,7 @@
     copy.appendChild(node(
       'span',
       'epg-person-recording-meta',
-      formatRecordingStart(firstValue(recording, ['startTime'], '')) + ' · ' +
+      formatRecordingStart(firstValue(recording, ['recordedAt', 'startTime'], '')) + ' · ' +
         formatRecordingDuration(firstValue(recording, ['durationSeconds'], 0))
     ));
     button.appendChild(copy);
@@ -463,11 +425,10 @@
     details.setAttribute('aria-label', 'Aufnahmedetails');
     details.appendChild(node('p', 'epg-person-recording-summary', recordingSummary(recording) || 'Keine Beschreibung vorhanden.'));
     const fields = node('div', 'epg-person-recording-fields');
-    appendRecordingField(fields, 'Aufgenommen', formatRecordingStart(firstValue(recording, ['startTime'], '')));
+    appendRecordingField(fields, 'Aufgenommen', formatRecordingStart(firstValue(recording, ['recordedAt', 'startTime'], '')));
     appendRecordingField(fields, 'Dauer', formatRecordingDuration(firstValue(recording, ['durationSeconds'], 0)));
     appendRecordingField(fields, 'Größe', formatRecordingSize(firstValue(recording, ['sizeMb'], 0)));
     appendRecordingField(fields, 'Backend', firstValue(recording, ['backendId'], fallbackBackendId));
-    appendRecordingField(fields, 'Pfad', firstValue(recording, ['path'], ''));
     details.appendChild(fields);
 
     button.addEventListener('click', function () {
@@ -743,30 +704,110 @@
     const hero = detail.querySelector('.epg-detail-hero');
     detail.insertBefore(tabs, hero || detail.firstChild || null);
 
-    fetchMetadata(backendId, channelId, nativeEventId).then(function (metadata) {
-      if (!metadata || metadata.available !== true) {
-        if (metadata && metadata.status === 'pending') {
-          status.textContent = 'TVScraper-Metadaten sind noch nicht materialisiert. Bitte die Sendung erneut öffnen.';
-        } else if (metadata && metadata.status === 'stale-event') {
-          status.textContent = 'Diese EPG-Version wurde inzwischen durch eine aktuelle Sendungs-ID ersetzt.';
-        } else {
-          status.textContent = 'Für diese Sendung sind keine erweiterten TVScraper-Daten verfügbar.';
-        }
-        return;
+    // Subscribe before the first read so a completion during that read
+    // cannot be lost. This is a logical subscriber of the shared SSE owner.
+    const client = global.VdrSuiteClientApi;
+    const source = client && typeof client.createClientLiveUpdateSource === 'function'
+      ? client.createClientLiveUpdateSource() : null;
+    let stopped = false, inFlight = false, dirty = false, pending = false;
+    let observer = null, unsubscribe = null;
+    let wasConnected = detail.isConnected === true;
+    let reconnecting = false;
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      if (source) source.close();
+      if (observer) observer.disconnect();
+      if (unsubscribe) unsubscribe();
+    }
+    function detached() {
+      if (detail.isConnected === true) wasConnected = true;
+      return wasConnected && detail.isConnected === false;
+    }
+    function invalidate() {
+      if (stopped || detached()) { stop(); return; }
+      if (inFlight) { dirty = true; return; }
+      if (pending) read();
+    }
+    if (source) {
+      source.addEventListener('update', function (event) {
+        let data;
+        try { data = JSON.parse(event.data); } catch (_) { return; }
+        if (data && data.backendId === backendId &&
+            Array.isArray(data.changedDomains) &&
+            data.changedDomains.includes('epgMetadata')) invalidate();
+      });
+      source.addEventListener('resync', function (event) {
+        let reason;
+        try { reason = JSON.parse(event.data).reason; } catch (_) {}
+        if (reason === 'session_changed') { stop(); return; }
+        invalidate();
+      });
+      source.onerror = function () { reconnecting = true; };
+      source.onopen = function () {
+        if (reconnecting) { reconnecting = false; invalidate(); }
+      };
+      if (typeof global.MutationObserver === 'function' && document.documentElement) {
+        observer = new global.MutationObserver(function () {
+          if (detached()) stop();
+        });
+        observer.observe(document.documentElement, {childList: true, subtree: true});
       }
+      const session = global.VdrSuiteBrowserSession;
+      if (session && typeof session.subscribe === 'function') {
+        unsubscribe = session.subscribe(function (state) {
+          if (!state || !state.authenticated) stop();
+        });
+        if (stopped && unsubscribe) unsubscribe();
+      }
+    }
 
-      status.remove();
-      ensureDetailArtwork(detail, metadata);
-      renderScraper(panels.scraper, metadata);
-      renderCast(panels.cast, metadata, backendId);
-      renderGallery(panels.images, metadata);
-      buttons.scraper.disabled = false;
-      buttons.cast.disabled = !(Array.isArray(metadata.people) && metadata.people.length);
-      buttons.images.disabled = !(Array.isArray(metadata.images) && metadata.images.length);
-      detail.dataset.epgMetadataAvailable = 'true';
-    }).catch(function (error) {
-      status.textContent = 'TVScraper-Metadaten konnten nicht geladen werden: ' + String(error && error.message ? error.message : error);
-    });
+    function read() {
+      if (stopped || detached()) { stop(); return; }
+      inFlight = true;
+      dirty = false;
+      fetchMetadata(backendId, channelId, nativeEventId).then(function (metadata) {
+        inFlight = false;
+        if (stopped || detached()) { stop(); return; }
+        pending = Boolean(metadata && metadata.status === 'pending');
+        if (!metadata || metadata.available !== true) {
+          if (metadata && metadata.status === 'pending') {
+            status.textContent = source
+              ? 'TVScraper-Metadaten werden aufbereitet …'
+              : 'TVScraper-Metadaten sind noch nicht materialisiert. Bitte die Sendung erneut öffnen.';
+            if (source && dirty) read();
+            return;
+          } else if (metadata && metadata.status === 'stale-event') {
+            status.textContent = 'Diese EPG-Version wurde inzwischen durch eine aktuelle Sendungs-ID ersetzt.';
+          } else if (metadata && metadata.status === 'transport-failure') {
+            status.textContent = 'TVScraper ist momentan nicht erreichbar. Bitte später erneut öffnen.';
+          } else if (metadata && metadata.status === 'unavailable') {
+            status.textContent = 'TVScraper-Aufbereitung momentan nicht verfügbar.';
+          } else {
+            status.textContent = 'Für diese Sendung sind keine erweiterten TVScraper-Daten verfügbar.';
+          }
+          stop();
+          return;
+        }
+
+        stop();
+        status.remove();
+        ensureDetailArtwork(detail, metadata);
+        renderScraper(panels.scraper, metadata);
+        renderCast(panels.cast, metadata, backendId);
+        renderGallery(panels.images, metadata);
+        buttons.scraper.disabled = false;
+        buttons.cast.disabled = !(Array.isArray(metadata.people) && metadata.people.length);
+        buttons.images.disabled = !(Array.isArray(metadata.images) && metadata.images.length);
+        detail.dataset.epgMetadataAvailable = 'true';
+      }).catch(function (error) {
+        inFlight = false;
+        if (stopped || detached()) { stop(); return; }
+        stop();
+        status.textContent = 'TVScraper-Metadaten konnten nicht geladen werden: ' + String(error && error.message ? error.message : error);
+      });
+    }
+    read();
 
     return detail;
   }

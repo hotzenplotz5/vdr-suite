@@ -498,6 +498,16 @@ int main()
     coreApproval.origin = InstallOrigin::debian;
     assert(!catalog.matchesIndependentCoreApproval(
         live, "backend", 100, coreApproval));
+    {
+        BackendAgentMediaImportCatalog packageCatalog;
+        assert(packageCatalog.publish(actor, live, "backend", "instance", 7,
+            {exact100.front()}, 100, "package", "0.1.0", approvedSha));
+        RootApprovalResult packageApproval{
+            RootApprovalStatus::approved, InstallOrigin::package, "0.1.0", approvedSha};
+        assert(packageCatalog.matchesIndependentCoreApproval(live, "backend", 100, packageApproval));
+        packageApproval.sha256 = std::string(64, 'b');
+        assert(!packageCatalog.matchesIndependentCoreApproval(live, "backend", 100, packageApproval));
+    }
     coreApproval.origin = InstallOrigin::manual;
     coreApproval.version = "0.2.0";
     assert(!catalog.matchesIndependentCoreApproval(
@@ -515,6 +525,30 @@ int main()
         {}, 120, "other", "0.1.0", approvedSha));
     assert(!catalog.list(live, "backend", 191, items));
     assert(items.empty());
+    // Failure is not a successful empty scan: retain display-only data and
+    // withdraw installation and preview evidence until recovery.
+    {
+        BackendAgentMediaImportCatalog failed;
+        assert(failed.publish(actor, live, "backend", "instance", 7,
+            {exact100.front()}, 100, "manual", "0.1.0", approvedSha, {"Film"}, false));
+        assert(failed.publish(actor, live, "backend", "instance", 7,
+            {}, 101, {}, {}, {}, {}, true, {}, {}, "handler_unavailable"));
+        assert(!failed.list(live, "backend", 101, items));
+        std::string scanError;
+        assert(failed.listLastObserved("backend", items, labels, nullptr,
+            nullptr, nullptr, &scanError));
+        assert(items.size() == 1 && scanError == "handler_unavailable");
+        assert(!failed.observedInstallation(live, "backend", 101, origin, version, sha256));
+        assert(failed.publish(actor, live, "backend", "instance", 7,
+            {}, 101, "manual", "0.1.0", approvedSha, {}, true, {}, {}, "source_unavailable"));
+        assert(failed.observedInstallation(live, "backend", 101, origin, version, sha256));
+        assert(!failed.list(live, "backend", 101, items));
+        assert(failed.requestPreview(live, "backend", 101, exact100.front(), observed)
+            == BackendAgentMediaImportCatalog::PreviewState::denied);
+        assert(failed.publish(actor, live, "backend", "instance", 7,
+            {}, 102, "manual", "0.1.0", approvedSha, {}, false));
+        assert(failed.list(live, "backend", 102, items) && items.empty());
+    }
     // An expired observation still supplies the browser's last known
     // directory, while new previews/imports remain lease-bound.
     assert(catalog.listLastObserved("backend", items, labels));

@@ -32,7 +32,8 @@ require(
 
 timer_body = function_body(client_api, "fetchClientTimers", "fetchClientTimerConflicts")
 require(
-    "requestJson('/api/vdr/timers/live', options)" in timer_body,
+    "publicNativeTimerClient().getLiveNativeTimers(" in timer_body
+    and "/api/vdr/timers/live" not in timer_body,
     "Timer successor must preserve the live route",
 )
 require(
@@ -42,13 +43,11 @@ require(
 )
 
 read_aliases = (
-    ("fetchClientVdrOverview", "fetchClientVdrStatus", "/api/vdr/overview", "/api/vdr"),
-    ("fetchClientPersons", "fetchClientRecordingPersons", "/api/vdr/persons", "/api/persons"),
     (
         "fetchClientRecordingPersons",
         "fetchClientRecordingTrailer",
+        "/api/v1/search/recordings",
         "/api/vdr/recordings/persons/search",
-        "/api/recordings/persons/search",
     ),
 )
 
@@ -73,8 +72,9 @@ recording_persons_body = function_body(
     "fetchClientRecordingTrailer",
 )
 require(
-    "backendQueryOptions(options)" in recording_persons_body,
-    "RecordingPersons backend query normalization drifted",
+    "match:'person'" in recording_persons_body
+    and "backendId, query:" in recording_persons_body,
+    "RecordingPersons public backend/person query normalization drifted",
 )
 
 router = read("api/rest/src/ApiRouter.cpp")
@@ -121,8 +121,9 @@ require(
 runtime_test = read("web/frontend/tests/test_phase69f_read_alias_fallback_removal.js")
 for token in (
     "assert.strictEqual(emitted.length, 1)",
-    "fetchClientVdrOverview",
-    "fetchClientPersons",
+    "api.fetchClientVdrOverview, undefined",
+    "api.fetchClientVdrStatus, undefined",
+    "api.fetchClientPersons, undefined",
     "fetchClientRecordingPersons",
     "backend_unavailable",
     "living-room",

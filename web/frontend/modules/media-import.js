@@ -1359,7 +1359,7 @@
       };
       if (cachedSeries) {
         return Promise.resolve(api.requestJson(
-          '/api/backends/' + encodeURIComponent(view.backendId) +
+          '/api/v1/backends/' + encodeURIComponent(view.backendId) +
           '/recordings/metadata/episodes', {
             method: 'POST',
             headers: Object.assign({'Content-Type':'application/json'},
@@ -2466,14 +2466,42 @@
       const browser = global.VdrSuiteBrowserSession;
       if (!browser || typeof browser.csrfHeaders !== 'function')
         throw new Error('Missing existing browser session');
-      return api.requestJson('/api/backends/' +
-          encodeURIComponent(view.backendId) + '/recordings/metadata/assign', {
-        method: 'POST',
-        headers: Object.assign({'Content-Type': 'application/json'},
-          browser.csrfHeaders()),
-        body: JSON.stringify(Object.assign({resourceKey: recording.backendNativeId},
-          selection.candidate)),
-        cache: 'no-store', credentials: 'same-origin'
+      // The current folder projection already supplies the opaque identity.
+      // Historical native-only rows use the existing exact indexed resolver,
+      // never an inventory scan or a guessed title match.
+      const canonical = /^rec_[0-9a-f]{32}$/;
+      if ((folder.backendId && folder.backendId !== view.backendId) ||
+          (recording.backendId && recording.backendId !== view.backendId))
+        throw new Error('Recording backend did not match import');
+      const direct = [recording.publicRecordingId, recording.recordingId, recording.id]
+        .find(function (id) { return typeof id === 'string' && canonical.test(id); });
+      const identity = direct || (typeof api.fetchClientRecordingIdentity === 'function'
+        ? api.fetchClientRecordingIdentity({
+          backendId: view.backendId, nativeId: recording.backendNativeId
+        }) : null);
+      const endpoint = '/api/v1/backends/' + encodeURIComponent(view.backendId) +
+        '/recordings/metadata/';
+      return Promise.resolve(identity).then(function (recordingId) {
+        if (typeof recordingId !== 'string' || !canonical.test(recordingId))
+          throw new Error('Canonical recording identity unavailable');
+        return api.requestJson(endpoint + 'manual?recordingId=' + recordingId, {
+          method: 'GET', cache: 'no-store', credentials: 'same-origin'
+        }).then(function (current) {
+          if (!current || current.backendId !== view.backendId ||
+              current.recordingId !== recordingId ||
+              (current.found !== true && current.found !== false) ||
+              (current.found && (!Number.isSafeInteger(current.revision) || current.revision < 1)))
+            throw new Error('Recording metadata revision unavailable');
+          return api.requestJson(endpoint + 'assign', {
+            method: 'POST',
+            headers: Object.assign({'Content-Type': 'application/json'},
+              browser.csrfHeaders()),
+            body: JSON.stringify(Object.assign({}, selection.candidate, {
+              recordingId: recordingId, expectedRevision: current.found ? current.revision : 0
+            })),
+            cache: 'no-store', credentials: 'same-origin'
+          });
+        });
       });
     }).then(function (response) {
       attempt.metadataFeedback = response && response.nativeInfoUpdated === true
@@ -2796,7 +2824,7 @@
     const session = global.VdrSuiteBrowserSession;
     const csrf = session && typeof session.csrfHeaders === 'function'
       ? session.csrfHeaders() : {};
-    const route = '/api/backends/' + encodeURIComponent(view.backendId) +
+    const route = '/api/v1/backends/' + encodeURIComponent(view.backendId) +
       '/recordings/metadata/' + endpoint;
     return Promise.resolve().then(function () {
       const api = global.VdrSuiteClientApi;
@@ -3225,6 +3253,7 @@
     const seen = new Set();
     let partial = false;
     let stale = false;
+    let scanError = '';
     const prefix = '/api/v1/backends/' + backendId + '/media-import-sources?cursor=';
     function page(cursor, count) {
       const options = readOptions(backendId);
@@ -3253,7 +3282,8 @@
         partial = partial || Boolean(response.meta && response.meta.partial);
         stale = stale || Boolean(response.meta && response.meta.stale);
         const link = response.links && response.links.next;
-        if (!link) return {items: all, meta: {partial: partial, stale: stale}};
+        scanError = (response.meta && response.meta.scanError) || scanError;
+        if (!link) return {items: all, meta: {partial: partial, stale: stale, scanError: scanError}};
         if (typeof link !== 'string' || !link.startsWith(prefix) ||
             response.items.length !== 32 || count >= 3)
           throw new Error('Ungültige Scan-Fortsetzung');
@@ -4162,10 +4192,19 @@
         }
         // A stale read is usable for navigation, not a newer scan. Preserve
         // the active episode and preview when we already display that catalog.
-        if (response.meta && response.meta.stale &&
+        const scanError = response.meta && response.meta.scanError;
+        const scanMessage = ({
+          addon_not_installed: 'Media Tools ist auf diesem Backend nicht installiert.',
+          handler_unavailable: 'Media Tools nicht verfügbar: Installation oder Handler konnte nicht verifiziert werden.',
+          source_unavailable: 'Importquellen nicht verfügbar: Verzeichnis oder Quellenkonfiguration prüfen.',
+          invalid_source_snapshot: 'Der Backend-Agent hat eine ungültige Quellenliste geliefert.',
+          agent_unavailable: 'Backend-Agent nicht erreichbar oder nicht bereit.'
+        })[scanError] || (scanError ? 'Quellen konnten nicht geprüft werden.' : '');
+        const uncertainEmpty = items.length === 0 && response.meta && response.meta.partial;
+        if ((scanMessage || uncertainEmpty || (response.meta && response.meta.stale)) &&
             (view.allOrdinary.length || view.allMarked.length)) {
           view.scanNotice.textContent = 'Zuletzt geladene Quellenliste. ' +
-            'Aktualisierung momentan nicht möglich; Ordner und Filter bleiben nutzbar.';
+            (scanMessage || 'Aktualisierung momentan nicht möglich; Ordner und Filter bleiben nutzbar.');
           report(view, 'Quellenliste weiterhin sichtbar (zuletzt geladen). ' +
             'Import/Löschen wird beim Ausführen vom Backend geprüft.');
           return false;
@@ -4173,7 +4212,7 @@
         // A heartbeat/resync must not reset a valid active preview when the
         // authenticated inventory is unchanged. Comparing source metadata
         // instead of merely counting entries also catches file replacements.
-        if (passive) {
+        if (passive && !scanMessage && !uncertainEmpty && !(response.meta && response.meta.stale)) {
           const old = view.allOrdinary.concat(view.allMarked);
           const byId = new Map(old.map(function (item) {
             return [item.sourceId, item];
@@ -4253,10 +4292,12 @@
         const marked = items.filter(function (item) {
           return Boolean(markerSuffix(item));
         });
-        lastGoodSourceInventories[view.backendId] = {
-          ordinary: ordinary.map(function (item) { return Object.assign({}, item); }),
-          marked: marked.map(function (item) { return Object.assign({}, item); })
-        };
+        if (!scanMessage && !uncertainEmpty && !(response.meta && response.meta.stale)) {
+          lastGoodSourceInventories[view.backendId] = {
+            ordinary: ordinary.map(function (item) { return Object.assign({}, item); }),
+            marked: marked.map(function (item) { return Object.assign({}, item); })
+          };
+        }
         // Only the verified Agent snapshot can supply selectable opaque IDs.
         // Browser search/status filtering is a view, never a new authority.
         view.allOrdinary = ordinary.map(function (item, index) {
@@ -4292,9 +4333,15 @@
         view.scanNotice.textContent = waitingForAgentInventory
           ? 'Löschung bestätigt: Die entfernte Quelle ist aus der Liste genommen. ' +
             'Der Agent-Quellkatalog wird noch aktualisiert.'
+          : scanMessage
+          ? scanMessage
           : response.meta && response.meta.stale
           ? 'Zuletzt geladene Quellenliste. Ordner und Filter sind nutzbar; ' +
             'eine Aktualisierung ist momentan nicht möglich.'
+          : uncertainEmpty
+          ? 'Keine Quellen verfügbar. Der Scanstatus ist unklar; Installation, Agent und Quellenkonfiguration prüfen.'
+          : items.length === 0
+          ? 'Scan abgeschlossen: Keine unterstützten Filme gefunden.'
           : bounded && items.length >= MAX_IMPORT_FILMS
           ? 'Importgrenze: Höchstens 100 Filme pro Durchlauf. ' +
             '100 geprüfte Quellen werden angezeigt. Der Scan ist nicht ' +
@@ -4312,12 +4359,12 @@
             return item.recordingStatus === 'recording_present';
           }).length + ' bereits importiert), ' + marked.length +
           ' bereits markiert.' +
-          (bounded ? ' Scan unvollständig.' : '') +
+          (scanMessage ? ' ' + scanMessage : uncertainEmpty ? ' Scanstatus unklar.' : bounded ? ' Scan unvollständig.' : '') +
           (waitingForAgentInventory ? ' Löschung bestätigt; Agent-Katalog noch nicht aktualisiert.' : '') +
           (mayBrowseWithUnknownOutcome(view)
             ? ' Bestehender Auftrag weiterhin ungewiss; nur lesende Prüfung anderer Quellen.'
             : ''));
-        return !(response.meta && response.meta.stale);
+        return !scanMessage && !uncertainEmpty && !(response.meta && response.meta.stale);
       }).catch(function (error) {
         if (!isCurrent(view) || generation !== view.sourcesGeneration) return;
         const exceeded = error && typeof error.message === 'string' &&

@@ -1,5 +1,7 @@
 # Public API v1 – Dokumentations-Closeout vom 24.10.2026
 
+> Historischer Checkpoint vom 24.10.2026. Überholt hinsichtlich Source-Integration, Marks/Cut und epgsearch-Patch-/CAS-Pflicht durch den [aktuellen Stand](../CURRENT.md), die Betreiberentscheidung vom 17.11. und den Merge von PR #563 am 04.12.2026. Für verbleibende Nachweise gilt ausschließlich die [zentrale F8-Matrix](public-v1-final-hardware-acceptance.md); die ursprüngliche Evidenz unten bleibt unverändert.
+
 **Dokumentationsstand: Source-/Evidenz-Abgleich in [PR #538](https://github.com/hotzenplotz5/vdr-suite/pull/538) abgeschlossen; API-v1-Release: NICHT FREIGEGEBEN.** Dies ist **keine zweite Hardware-Abnahmematrix**. Die einzige normative Liste mit dem Routen-/Evidenzvergleich ist [Public-v1 Final Hardware Acceptance](public-v1-final-hardware-acceptance.md#eine-zentrale-ergebnis-matrix--kumulativer-stand-24102026-keine-endfreigabe). [CURRENT](../CURRENT.md) bleibt Quelle für den wechselnden operativen Status.
 
 ## Verifizierte GitHub- und Quellenprovenienz

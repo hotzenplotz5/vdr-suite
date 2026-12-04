@@ -13,6 +13,8 @@ for marker in ("else {", "catch (const std::exception& error)", "catch (...)"):
     section = refresh[refresh.index(marker):]
     assert section.index("recordingCacheRefreshQueue_.failed(") < section.index("markRefreshFailed(")
 assert refresh.index("if (stored)") < refresh.index("recordingCacheRefreshQueue_.completed(")
+assert refresh.index("runOutsideLease(") < refresh.index("getRecordingsForRefresh()") < refresh.index("replaceRecordingsForBackend(")
+assert "service->getRecordings();" not in refresh
 # Both startup and accepted worker completions use the same routing helper.
 # A recording change requests the existing durable cache refresh, never
 # the immediate snapshot change feed; other domains keep their normal path.

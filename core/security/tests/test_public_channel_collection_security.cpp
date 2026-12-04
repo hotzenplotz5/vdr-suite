@@ -168,6 +168,19 @@ int main()
         }
     }
 
+    // Full catalog is the SAME scoped read, never a permission bypass.
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+        assert(fixture.grantRepository.ensureGrant(fixture.actorId, Permission, "backend-a"));
+        const auto allowed = fixture.gate.evaluate(browserGet(fixture,
+            std::string(Route) + "?backendId=backend-a&view=catalog"));
+        assert(allowed.allowed);
+        assert(allowed.authorizedBackendIds == (std::vector<std::string>{"backend-a"}));
+        const auto denied = fixture.gate.evaluate(browserGet(fixture,
+            std::string(Route) + "?backendId=backend-b&view=catalog"));
+        assert(!denied.allowed && denied.rejection.statusCode == 403);
+    }
+
     // A neighbor query is the SAME protected Public-v1 Channel resource,
     // not a bypass for unknown or other backend scope.
     {

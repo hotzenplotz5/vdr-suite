@@ -14,6 +14,10 @@
     backendId: '',
     path: '',
     parentPath: '',
+    folderId: null,
+    parentFolderId: '',
+    breadcrumbs: [],
+    legacyFolderPath: undefined,
     data: null,
     serverRecordings: [],
     promotedRecordings: [],
@@ -37,8 +41,14 @@
     return title ? Object.assign({}, recording, {title: title}) : recording;
   }
   function normalizeRecordings(recordings) { return (Array.isArray(recordings) ? recordings : []).map(normalizeRecording); }
+  function ownsSelectedModule() {
+    const boundary = shared.platform();
+    const selected = boundary && typeof boundary.getSelectedModule === 'function'
+      ? boundary.getSelectedModule() : '';
+    return !selected || selected === 'recordings2';
+  }
   function render() {
-    if (!state.active || !view) return;
+    if (!state.active || !view || !ownsSelectedModule()) return;
     if (state.loading) return view.renderLoading();
     if (state.error) return view.renderError();
     if (state.selectedRecording) return view.renderDetail();
@@ -69,13 +79,18 @@
         ? api.fetchClientRecordingFolder(options)
         : Promise.reject(new Error('Client API für Aufnahmeordner ist nicht verfügbar.'));
     },
+    fetchPublicRecordingFolder: function (options) {
+      const api = shared.clientApi();
+      return api && typeof api.fetchPublicRecordingFolder === 'function'
+        ? api.fetchPublicRecordingFolder(options) : null;
+    },
     pageSize: shared.PAGE_SIZE,
     normalizePath: shared.normalizePath,
     number: shared.number,
     shared: shared,
     folderArtwork: folderArtwork,
     normalizeRecordings: normalizeRecordings,
-    applyFolderData: applyFolderData,
+    normalizeRecording: normalizeRecording,
     render: render,
     loadFolder: loadFolder,
     onRecordingMarksChanged: notifyRecordingEditingChanged,
@@ -92,34 +107,21 @@
     }
   });
   const {requestFolder, resolveLeaves: resolveSingleRecordingLeaves, stop: stopFolderRefresh,
-    schedule: scheduleFolderRefresh, updatePresentedFolderState, forgetRecording} = folderRefresh;
-  function applyFolderData(data, append) {
-    if (!data || data.recordingFolder !== true) {
-      throw new Error('Der Server hat keinen gültigen Aufnahmeordner geliefert.');
-    }
-    const previousFolders = append && state.data
-      ? shared.folderList(state.data).slice()
-      : shared.folderList(data).slice();
-    const incomingRecordings = normalizeRecordings(shared.recordingList(data));
-    state.data = append
-      ? Object.assign({}, state.data || {}, data, {folders: previousFolders})
-      : Object.assign({}, data, {folders: previousFolders});
-    state.path = shared.normalizePath(shared.first(data, ['path'], state.path));
-    state.parentPath = shared.normalizePath(shared.first(data, ['parentPath'], ''));
-    state.serverRecordingCount = shared.number(data.recordingCount, incomingRecordings.length);
-    state.serverRecordings = append
-      ? state.serverRecordings.concat(incomingRecordings)
-      : incomingRecordings;
-    state.serverSignature = append ? '' : folderRefresh.signature(data);
-    if (!append) state.promotedRecordings = [];
-    updatePresentedFolderState();
-  }
+    schedule: scheduleFolderRefresh, applyFolderData, forgetRecording} = folderRefresh;
   function clearExternalDetailReturn() { state.detailReturn = null; state.detailReturnLabel = ''; state.detailHome = null; state.detailHomeLabel = ''; }
+  function folderTarget() {
+    return state.folderId !== null ? {folderId:state.folderId, legacyPath:state.legacyFolderPath} : state.path || '';
+  }
   function loadFolder(path) {
     stopFolderRefresh();
     state.active = true;
     state.backendId = shared.selectedBackendId();
-    state.path = shared.normalizePath(path);
+    const opaque = path && typeof path === 'object' && typeof path.folderId === 'string';
+    state.folderId = opaque ? path.folderId : null;
+    state.parentFolderId = '';
+    state.breadcrumbs = [];
+    state.legacyFolderPath = opaque ? path.legacyPath : undefined;
+    state.path = opaque ? '' : shared.normalizePath(path);
     state.parentPath = state.path.split('/').slice(0, -1).join('/');
     state.selectedRecording = null;
     clearExternalDetailReturn();
@@ -132,7 +134,7 @@
     };
     scheduleFolderRefresh(); // Retain SSE hints during the initial read and leaf resolution.
     render();
-    requestFolder(state.path, 0)
+    requestFolder(folderTarget(), 0)
       .then(function (data) {
         if (!current()) return null;
         applyFolderData(data, false);
@@ -157,7 +159,8 @@
     state.loadingMore = true;
     const sequence = ++state.requestSequence;
     render();
-    requestFolder(state.path, state.serverRecordings.length)
+    requestFolder(folderTarget(), state.data && state.data.publicFolder === true
+      ? state.data.nextOffset : state.serverRecordings.length)
       .then(function (data) {
         if (!state.active || sequence !== state.requestSequence) return;
         applyFolderData(data, true);
@@ -173,15 +176,9 @@
         scheduleFolderRefresh();
       });
   }
-  function selectRecording(recording) {
-    state.requestSequence += 1;
-    clearExternalDetailReturn();
-    state.selectedRecording = normalizeRecording(recording);
-    render();
-    scheduleFolderRefresh();
-  }
+  function selectRecording(recording) { clearExternalDetailReturn(); folderRefresh.selectRecording(recording); }
   function leaveExternalDetail(callback) { if (view && typeof view.destroy === 'function') view.destroy(); state.requestSequence += 1; state.selectedRecording = null; clearExternalDetailReturn(); if (typeof callback !== 'function') return false; stopFolderRefresh(); state.active = false; callback(); return true; }
-  function closeDetail() { const detailReturn = state.detailReturn; if (leaveExternalDetail(detailReturn)) return; render(); scheduleFolderRefresh(0); }
+  function closeDetail(changed) { const detailReturn = state.detailReturn; if (leaveExternalDetail(typeof detailReturn === 'function' ? function () { detailReturn(changed === true); } : null)) return; render(); scheduleFolderRefresh(0); }
   function goHomeDetail() { const detailHome = state.detailHome; if (leaveExternalDetail(detailHome)) return; leaveExternalDetail(function () { if (typeof global.selectModule === 'function') global.selectModule('overview'); if (typeof global.scrollTo === 'function') global.scrollTo({top: 0, left: 0, behavior: 'auto'}); }); }
   function reload() {
     if (state.selectedRecording && state.detailReturn) {
@@ -189,16 +186,18 @@
       return;
     }
     if (state.selectedRecording) state.selectedRecording = null;
-    loadFolder(state.path || '');
+    loadFolder(folderTarget());
   }
   view = browserView.create({
     getState: function () { return state; },
     openFolder: loadFolder, loadMore: loadMore, selectRecording: selectRecording,
     closeDetail: closeDetail, goHome: goHomeDetail, reload: reload,
-    completeDelete: function (recording) { forgetRecording(recording); if (typeof state.detailHome === 'function') return goHomeDetail(); closeDetail(); }
+    completeAction: function () { if (typeof state.detailReturn === 'function') return closeDetail(true); closeDetail(); reload(); },
+    completeDelete: function (recording) { forgetRecording(recording); if (typeof state.detailHome === 'function') return goHomeDetail(); closeDetail(true); }
   });
   const moduleApi = Object.freeze({
     activate: function () {
+      if (!ownsSelectedModule()) return;
       const backend = shared.selectedBackendId();
       if (!state.active || state.backendId !== backend || !state.data) {
         state.backendId = backend;
@@ -211,9 +210,10 @@
     },
     deactivate: function () {
       stopFolderRefresh();
-      if (view && typeof view.destroy === 'function') view.destroy();
+      const wasActive = state.active;
       state.active = false;
       state.requestSequence += 1;
+      if (wasActive && view && typeof view.destroy === 'function') view.destroy();
       state.selectedRecording = null;
       clearExternalDetailReturn();
       const target = shared.mountTarget();
@@ -221,7 +221,7 @@
     },
     refresh: function () {
       state.active = true;
-      loadFolder(state.path || '');
+      loadFolder(folderTarget());
     },
     openFolder: function (path) {
       loadFolder(path || '');

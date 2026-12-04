@@ -56,11 +56,16 @@ for rel, detail in entries.items():
         assert detail["mode"] == 0o644, rel
     check_owner(rel)
 assert roles == {"metadata": 3, "agent-metadata": 1, "worker": 3}
-assert (pathlib.Path("/usr/libexec/vdr-suite/addons/rectools/addon.json").read_bytes()
-        == pathlib.Path("/usr/share/vdr-suite/addons/rectools/addon.json").read_bytes())
 module = json.loads(pathlib.Path(
     "/usr/share/vdr-suite/addons/rectools/addon.json"
 ).read_text(encoding="utf-8"))
+companion = json.loads(pathlib.Path(
+    "/usr/libexec/vdr-suite/addons/rectools/addon.json"
+).read_text(encoding="utf-8"))
+package_sha = companion.pop("packageSha256", None)
+assert companion == module
+if package_sha is not None:
+    assert package_sha == record["approved_handler_sha256"]
 assert module["state"] == "scaffold"
 assert module["version"] == record["version"]
 assert module["package"] == record["package"]

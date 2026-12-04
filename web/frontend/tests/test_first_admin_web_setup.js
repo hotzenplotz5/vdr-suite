@@ -48,6 +48,7 @@ async function scenario(options) {
   const body = element('body', nodes);
   const requests = [];
   let reloads = 0;
+  let finishOldRead, finishLogin;
   const bodyClasses = new Set(['vss-auth-required']);
   body.classList.toggle = (name, active) => active ? bodyClasses.add(name) : bodyClasses.delete(name);
   const document = {
@@ -86,7 +87,15 @@ async function scenario(options) {
           ? response(403, {error: {code: 'lan_setup_only', message: 'Trusted LAN required'}})
           : response(201, {status: 'claimed'}));
       }
+      if (input === '/api/vdr/status' && options.loginRace) {
+        return new Promise(resolve => { finishOldRead = resolve; });
+      }
       if (input === '/api/security/browser-sessions') {
+        if (options.loginRace || options.interruptedLogin) {
+          return new Promise(resolve => { finishLogin = () => resolve(response(200, {
+            csrfToken: 'c'.repeat(48), expiresAt: '2099-01-01T00:00:00Z'
+          })); });
+        }
         if (options.badLogin) return Promise.resolve(response(401, {
           error: {code: 'invalid_credentials', message: 'Invalid credentials'}
         }));
@@ -134,9 +143,26 @@ async function scenario(options) {
     assert(!requests.some(r => r.input === '/api/security/first-admin/claim'));
     input('username').value = 'admin';
     input('password').value = 'meaningful-local-password';
+    const oldRead = options.loginRace ? context.fetch('/api/vdr/status') : null;
     form.fire('submit');
+    if (options.loginRace) {
+      finishOldRead(response(401, {error: {code: 'authentication_required'}}));
+      await oldRead;
+      finishLogin();
+    }
+    if (options.interruptedLogin) {
+      context.VdrSuiteBrowserSession.clear('logout');
+      finishLogin();
+      await settle();
+      assert.equal(context.VdrSuiteBrowserSession.isAuthenticated(), false);
+      assert.equal(dialog.open, true, 'interrupted login must not dismiss the dialog');
+      assert.equal(bodyClasses.has('vss-auth-required'), true);
+      assert.equal(reloads, 0);
+      return;
+    }
     await settle();
     assert.equal(context.VdrSuiteBrowserSession.isAuthenticated(), true);
+    assert.equal(bodyClasses.has('vss-auth-required'), false);
     assert.equal(dialog.open, false);
     assert.equal(reloads, 0, 'ordinary login must not reload');
     return;
@@ -216,6 +242,8 @@ async function scenario(options) {
 (async () => {
   await scenario({unclaimed: true, hostname: '192.168.178.20'});
   await scenario({unclaimed: false, hostname: '192.168.178.20'});
+  await scenario({unclaimed: false, hostname: '192.168.178.20', loginRace: true});
+  await scenario({unclaimed: false, hostname: '192.168.178.20', interruptedLogin: true});
   await scenario({unclaimed: true, hostname: 'mld.local', denied: true});
   await scenario({unclaimed: true, hostname: '192.168.178.20', badLogin: true});
   console.log('FIRST_ADMIN_WEB_SETUP=PASS');

@@ -458,6 +458,13 @@
           permissionCategories.forEach(function(category) {
             const choices = permissionOptions.filter(function(option) {
               if (!option || !option.permission) return false;
+              if (permissionOptions.some(function(candidate) {
+                return candidate && candidate.permission === 'recordings.edit';
+              }) && [
+                'recordings.rename', 'recordings.move', 'recordings.delete',
+                'recordings.marks.modify', 'recordings.cut',
+                'recordings.execute'
+              ].includes(option.permission)) return false;
               if (option.category === 'addon') {
                 const addons = Array.isArray(overview.addonPermissions)
                   ? overview.addonPermissions : [];
@@ -504,7 +511,7 @@
               line.appendChild(checkbox);
               const label = permissionLabel(option.permission, permissionOptions);
               const caption = addText(document.createElement('span'),
-                label === option.permission ? label :
+                label === option.permission || option.permission === 'recordings.edit' ? label :
                   label + ' — ' + option.permission);
               line.appendChild(caption);
               if (inherited) {

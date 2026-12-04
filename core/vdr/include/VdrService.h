@@ -29,6 +29,7 @@ public:
     std::vector<VdrTimer> getTimers() const;
     VdrTimerConflictReport getTimerConflictReport() const;
     std::vector<VdrRecording> getRecordings() const;
+    std::vector<VdrRecording> getRecordingsForRefresh() const;
     VdrChangeState getChangeState() const;
 
 private:

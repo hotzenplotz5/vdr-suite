@@ -21,6 +21,8 @@ public:
             VdrRecording recording;
             recording.id = "movie-" + std::to_string(i);
             recording.title = recording.id;
+            recording.backendId = "default";
+            recording.backendNativeId = "/Mock/" + recording.id + ".rec";
             recording.metadata.provider.contentKind = VdrRecordingContentKind::Movie;
             recording.metadata.provider.releaseDate = i < 18 ? "2000" : (i == 18 ? "2024" : "2025");
             recordings.push_back(recording);
@@ -296,8 +298,43 @@ int main()
     const auto publicHome = moviesController.homePage("default", true, 2022, 2026, 1, 0);
     assert(publicHome.totalCount == 2 && publicHome.items.size() == 1U);
     assert(publicHome.items.front().recording.id == "movie-19");
+    assert(publicHome.items.front().releaseDate == "2025");
+    assert(!publicHome.items.front().manualAssignment.found);
     const auto manualHome = manualMovies.homePage("default", true, 2022, 2026, 1, 0);
     assert(manualHome.totalCount == 2 && manualHome.items.front().recording.id == "movie-18");
+    const auto manualTail = manualMovies.homePage("default", true, 2022, 2026, 1, 1);
+    assert(manualTail.totalCount == 2 && manualTail.items.size() == 1U);
+    assert(manualTail.items.front().recording.id == "movie-19");
+    assert(manualTail.items.front().releaseDate == "2023");
+    assert(manualTail.items.front().manualAssignment.relationshipLocked);
+    int identityLookups = 0;
+    VdrRecordingQueryController publicMovies(moviesQuery, jsonSerializer, {},
+        [&identityLookups](const std::string& backend, const std::string& native)
+        {
+            ++identityLookups;
+            assert(backend == "default");
+            assert(native == "/Mock/movie-19.rec");
+            return std::string("rec_0123456789abcdef0123456789abcdef");
+        });
+    const auto publicPage = publicMovies.getRecordings(
+        "", "default", "", "movieReleaseDate", "desc", "", "", 0, 0, 1, 0, 2022, 2026);
+    assert(publicPage.statusCode == 200);
+    assert(identityLookups == 1);
+    assert(publicPage.body.find("\"publicRecordingId\":\"rec_0123456789abcdef0123456789abcdef\"") != std::string::npos);
+    assert(publicPage.body.find("\"recordingId\":\"movie-19\"") != std::string::npos);
+    assert(publicPage.body.find("\"totalCount\":2") != std::string::npos);
+
+    // The fixture has 20 equal start times. Descending Home ordering
+    // must preserve their source order and paginate without duplicates.
+    const auto newHead = moviesController.homePage("default", false, 0, 0, 10, 0);
+    const auto newTail = moviesController.homePage("default", false, 0, 0, 10, 10);
+    assert(newHead.totalCount == 20 && newTail.totalCount == 20);
+    assert(newHead.items.size() == 10U && newTail.items.size() == 10U);
+    for (std::size_t i = 0; i < 10U; ++i)
+    {
+        assert(newHead.items[i].recording.id == "movie-" + std::to_string(i));
+        assert(newTail.items[i].recording.id == "movie-" + std::to_string(i + 10U));
+    }
     const auto unchangedPage = moviesController.getRecordings();
     assert(unchangedPage.body.find("\"totalCount\":20") != std::string::npos);
 

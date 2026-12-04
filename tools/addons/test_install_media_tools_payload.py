@@ -142,8 +142,9 @@ class PortableMediaToolsInstallTests(unittest.TestCase):
               b"", 0o644)
         return previous, approval_path
 
-    def test_explicit_live_update_rotates_canonical_approval(self):
+    def test_explicit_live_update_rotates_pretty_approval(self):
         previous, approval = self.make_previous_approval()
+        approval.write_text(json.dumps(json.loads(approval.read_text()), indent=2))
         out = installer.install(self.stage, self.root, self.approved,
                                 previous_sha256=previous, rotate_approval=True,
                                 quiesced=True, require_quiescence=True)

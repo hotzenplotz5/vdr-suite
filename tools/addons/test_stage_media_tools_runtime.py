@@ -98,6 +98,30 @@ class MediaToolsSealedStageTests(unittest.TestCase):
         assert (self.work / "stage/.vdr-suite-install-runtime-manifest.json"
                 ).read_bytes() == self.original_seal
 
+    def test_distribution_payload_uses_final_bytes_without_host_approval(self):
+        MODULE.compose(self.work, self.target, self.hash)
+        root = Path(self.temp.name) / "package-root"
+        for rel in MODULE.payload_roles():
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.target / rel, target)
+        MODULE.prepare_distribution_payload(root, "1" * 40)
+        manifest = json.loads((root / MODULE.WORKER_REL / "addon.json").read_text())
+        record = json.loads((root / MODULE.INVENTORY_REL).read_text())
+        assert manifest["packageSha256"] == self.hash
+        assert record["approved_handler_sha256"] == self.hash
+        rel = (MODULE.WORKER_REL / "addon.json").as_posix()
+        assert record["files"][rel]["sha256"] == MODULE.digest(root / rel)
+        assert not (root / "etc").exists()
+        # A regular package rebuild updates the expected hash automatically.
+        worker = root / MODULE.WORKER_REL / MODULE.WORKERS[0]
+        with worker.open("ab") as stream:
+            stream.write(b"new package bytes")
+        MODULE.prepare_distribution_payload(root, "2" * 40)
+        updated = json.loads((root / MODULE.WORKER_REL / "addon.json").read_text())
+        assert updated["packageSha256"] == MODULE.digest(worker)
+        assert updated["packageSha256"] != self.hash
+
     @unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("dpkg"),
                          "Debian package tools unavailable")
     def test_mt_i4_sealed_stage_build_has_exact_addon_files_and_no_activation(self):

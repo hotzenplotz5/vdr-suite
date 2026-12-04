@@ -1,6 +1,7 @@
 #include "RestfulApiRecordingMapper.h"
 
 #include "JsonStringDecoder.h"
+#include "JsonSyntaxValidator.h"
 
 #include <algorithm>
 #include <cctype>
@@ -8,6 +9,7 @@
 #include <ctime>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -442,6 +444,73 @@ std::string extractRecordingsArray(const std::string& json)
     return json.substr(arrayStart + 1, arrayEnd - arrayStart - 1);
 }
 
+// Read the actual root inventory, not a nested array or an error payload.
+// Syntax validation uses the same parser as the public API's JSON checks.
+std::size_t skipInventoryWhitespace(const std::string& text, std::size_t pos)
+{
+    while (pos < text.size() &&
+           (text[pos] == ' ' || text[pos] == '\t' ||
+            text[pos] == '\r' || text[pos] == '\n')) ++pos;
+    return pos;
+}
+
+bool extractCompleteRecordingsArray(const std::string& json, std::string& array)
+{
+    vdrsuite::JsonSyntaxValidator syntax(json, 64U);
+    std::size_t pos = skipInventoryWhitespace(json, 0);
+    if (pos == json.size()) return false;
+    if (json[pos] == '[') {
+        std::size_t end;
+        if (!syntax.valueEnd(pos, end) ||
+            skipInventoryWhitespace(json, end) != json.size()) return false;
+        array = json.substr(pos + 1, end - pos - 2);
+        return true;
+    }
+    if (json[pos++] != '{') return false;
+    bool seen = false;
+    for (;;) {
+        pos = skipInventoryWhitespace(json, pos);
+        if (pos == json.size() || json[pos] != '"') return false;
+        std::size_t keyEnd;
+        if (!syntax.valueEnd(pos, keyEnd)) return false;
+        const std::string key = unescapeJsonString(
+            json.substr(pos + 1, keyEnd - pos - 2));
+        pos = skipInventoryWhitespace(json, keyEnd);
+        if (pos == json.size() || json[pos++] != ':') return false;
+        pos = skipInventoryWhitespace(json, pos);
+        std::size_t valueEnd;
+        if (!syntax.valueEnd(pos, valueEnd)) return false;
+        if (key == "recordings") {
+            if (seen || json[pos] != '[') return false;
+            array = json.substr(pos + 1, valueEnd - pos - 2);
+            seen = true;
+        }
+        pos = skipInventoryWhitespace(json, valueEnd);
+        if (pos == json.size()) return false;
+        if (json[pos] == '}')
+            return seen && skipInventoryWhitespace(json, pos + 1) == json.size();
+        if (json[pos++] != ',') return false;
+    }
+}
+
+bool splitCompleteRecordingObjects(const std::string& array,
+                                   std::vector<std::string>& objects)
+{
+    std::size_t pos = skipInventoryWhitespace(array, 0);
+    if (pos == array.size()) return true;
+    for (;;) {
+        if (array[pos] != '{') return false;
+        const std::size_t end = findMatching(array, pos, '{', '}');
+        if (end == std::string::npos) return false;
+        objects.push_back(array.substr(pos, end - pos + 1));
+        pos = skipInventoryWhitespace(array, end + 1);
+        if (pos == array.size()) return true;
+        if (array[pos++] != ',') return false;
+        pos = skipInventoryWhitespace(array, pos);
+        if (pos == array.size()) return false;
+    }
+}
+
 VdrRecording mapObjectToRecording(const std::string& objectText)
 {
     VdrRecording recording;
@@ -739,16 +808,17 @@ static std::string sourceTitleForPrivateStage(
     return title;
 }
 
-std::vector<VdrRecording> RestfulApiRecordingMapper::parseRecordings(const std::string& json)
+static std::vector<VdrRecording> mapRecordingArray(const std::string& arrayText,
+                                                        bool authoritative)
 {
     std::vector<RecordingCandidate> candidates;
-
-    std::string arrayText = extractRecordingsArray(json);
-    if (arrayText.empty()) {
-        return {};
+    std::vector<std::string> objects;
+    if (authoritative) {
+        if (!splitCompleteRecordingObjects(arrayText, objects))
+            throw std::runtime_error("Invalid recording provider inventory");
+    } else {
+        objects = splitTopLevelObjects(arrayText);
     }
-
-    std::vector<std::string> objects = splitTopLevelObjects(arrayText);
     for (const std::string& objectText : objects) {
         RecordingCandidate candidate;
         candidate.recording = mapObjectToRecording(objectText);
@@ -758,6 +828,8 @@ std::vector<VdrRecording> RestfulApiRecordingMapper::parseRecordings(const std::
 
         if (!candidate.recording.id.empty()) {
             candidates.push_back(candidate);
+        } else if (authoritative) {
+            throw std::runtime_error("Invalid recording provider inventory identity");
         }
     }
 
@@ -777,4 +849,17 @@ std::vector<VdrRecording> RestfulApiRecordingMapper::parseRecordings(const std::
     }
 
     return canonicalizeRecordingAliases(candidates);
+}
+
+std::vector<VdrRecording> RestfulApiRecordingMapper::parseRecordings(const std::string& json)
+{
+    return mapRecordingArray(extractRecordingsArray(json), false);
+}
+
+std::vector<VdrRecording> RestfulApiRecordingMapper::parseRecordingsForRefresh(const std::string& json)
+{
+    std::string array;
+    if (!extractCompleteRecordingsArray(json, array))
+        throw std::runtime_error("Invalid recording provider JSON inventory");
+    return mapRecordingArray(array, true);
 }

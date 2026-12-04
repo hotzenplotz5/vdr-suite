@@ -14,7 +14,7 @@ let checks = 0, verificationStatus = 200, malformed = false;
 let token = 'a'.repeat(40);
 class FakeEventSource {
   constructor(url, options) {
-    assert.strictEqual(url, '/api/vdr/live');
+    assert.strictEqual(url, '/api/v1/browser/events');
     assert.strictEqual(options.withCredentials, true);
     this.listeners = {};
     this.closed = false;
@@ -144,7 +144,7 @@ async function testLegacyEpgConsumer() {
   ctx.selectedModule = 'recordings';
   emit(3,'other',['recordings']);
   await Promise.resolve();
-  assert.deepStrictEqual(calls.splice(0), ['recordings']);
+  assert.deepStrictEqual(calls, [], 'retired recording owner is not reloaded');
   ctx.selectedModule = 'searchtimers';
   emit(4,'other',['searchtimers']);
   await Promise.resolve();
@@ -155,6 +155,11 @@ async function testLegacyEpgConsumer() {
   emit(4,'other',['recordings']);
   await Promise.resolve();
   assert.deepStrictEqual(calls, [], 'logout discards old source');
+  const afterLogout = physical.length;
+  await session.restore();
+  assert.strictEqual(physical.length, afterLogout + 1, 'relogin restores the EPG subscription');
+  await session.logout();
+  assert(physical.at(-1).closed);
 }
 
 (async function () {
@@ -226,5 +231,73 @@ async function testLegacyEpgConsumer() {
   three.close();
   four.close();
   await testLegacyEpgConsumer();
+  const routes = fs.readFileSync(path.join(__dirname, '..', '..', '..',
+    'core', 'http', 'src', 'TestHttpServerPaths.inc'), 'utf8');
+  assert(routes.includes('"/frontend/channel-logos.js", "channel-logos.js", "application/javascript; charset=utf-8", "epg-cache.js"'));
+  assert(!epgSource.includes('/api/vdr/changes'));
+  assert(!epgSource.includes('setInterval('));
+  const elements = new Map();
+  const append = node => { if (node.id) elements.set(node.id, node); };
+  const doc = {hidden:false, addEventListener() {}, getElementById: id => elements.get(id) || null,
+    createElement: () => ({}), head: {appendChild: append},
+    body: {appendChild: append}};
+  // Run the actual frozen production Client API and historical bundle together.
+  // The explicit detail action must retain its CSRF-protected one-shot refresh.
+  const calls = [];
+  let rejectRefresh = false;
+  const readWindow = {
+    VdrSuiteBrowserSession: {csrfHeaders: () => ({'X-CSRF-Token': 'test-token'})},
+    VdrSuitePublicV1Client: {createClient() {
+      return {async getChannels(options) {
+        calls.push({type: 'catalog', query: JSON.parse(JSON.stringify(options.query))});
+        return {items: [{backendId: 'living-room', channelId: 'C-1', channelNumber: 1, groupName: 'TV'}],
+          page: {hasMore: false, nextCursor: null},
+          meta: {partial: false, sources: [{backendId: 'living-room', state: 'ok'}]}};
+      }};
+    }}
+  };
+  let renderedChannels;
+  const readContext = {window: readWindow, document: doc, selectedModule: 'channels',
+    selectedBackendId: 'living-room', selectedBackend: null, URLSearchParams,
+    loadChannels() {}, renderModuleLoading() {}, renderModuleError(message, error) { throw error; },
+    renderChannelList(data) { renderedChannels = data; }, requestAnimationFrame() {},
+    fetch: async (url, options) => {
+      calls.push({type: options.method, url, headers: options.headers});
+      const denied = rejectRefresh && options.method === 'POST';
+      return {ok: !denied, status: denied ? 403 : 200,
+        text: async () => JSON.stringify(denied ? {error: {code: 'permission_denied'}} :
+          {events: [{id: 'event-1'}]})};
+    }};
+  const clientCode = fs.readFileSync(path.join(__dirname, '..', 'api', 'client-api.js'), 'utf8');
+  vm.runInNewContext(clientCode, readContext);
+  vm.runInNewContext(epgSource, readContext);
+  readContext.renderCachedEpgChannelProgress = () => {};
+  const page = await readContext.loadCachedNowNextEvents('living-room');
+  assert.strictEqual(page.events[0].id, 'event-1');
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].type, 'GET');
+  assert.match(calls[0].url, /^\/api\/v1\/browser\/epg\/now-next\?backend=living-room&fromTime=\d+&limit=1000$/);
+  const detail = await readContext.loadCachedChannelEvents('living-room', 'C-1');
+  assert.strictEqual(detail.events[0].id, 'event-1');
+  assert.strictEqual(calls.length, 3);
+  assert.strictEqual(calls[1].type, 'POST');
+  assert.strictEqual(calls[1].url, '/api/epg/cache/refresh?backend=living-room&channelId=C-1&from=-1&chevents=10');
+  assert.strictEqual(calls[1].headers['X-CSRF-Token'], 'test-token');
+  assert.strictEqual(calls[2].type, 'GET');
+  assert.match(calls[2].url, /^\/api\/v1\/browser\/epg\/now-next\?backend=living-room&channelId=C-1&fromTime=\d+&limit=10$/);
+  rejectRefresh = true;
+  await assert.rejects(readContext.loadCachedChannelEvents('living-room', 'C-2'),
+    error => error.status === 403 && error.code === 'permission_denied');
+  assert.strictEqual(calls.length, 4);
+  assert.strictEqual(calls[3].type, 'POST');
+  readContext.loadChannels();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(calls.length, 5);
+  assert.deepStrictEqual(calls[4], {type: 'catalog',
+    query: {backendIds: ['living-room'], view: 'catalog'}});
+  assert.strictEqual(renderedChannels.channels[0].id, 'C-1');
+  assert.strictEqual(renderedChannels.channels[0].number, 1);
+  assert.strictEqual(renderedChannels.channels[0].group, 'TV');
+
   console.log('test_shared_browser_sse passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

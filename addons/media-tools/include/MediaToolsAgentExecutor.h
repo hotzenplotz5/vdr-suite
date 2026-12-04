@@ -375,6 +375,7 @@ struct MediaToolsInstallationEvidence {
     std::string origin;
     std::string version;
     std::string sha256;
+    std::string diagnostic = {}; // advisory; never used as trust evidence
 };
 
 enum class MediaImportCleanupOutcome {

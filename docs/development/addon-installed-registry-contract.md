@@ -48,6 +48,26 @@ previews. No installed VDR path is touched. TVScraper metadata continues
 through the native SuiteBridge/Core provider integration (ADR-0036);
 existing installations are not modified by this source-only change.
 
+## ADDON-SIM: normal distribution packages
+
+Normal distribution packages generate `packageSha256` in the existing
+protected libexec companion during the build, after the worker bytes are
+final. The descriptive share manifest and payload inventory remain in
+their existing locations. Core independently reads its own trusted
+package metadata and compares version, origin and digest with the
+authenticated Agent for the selected backend. A different remote build
+still needs independently sourced scoped evidence. A reported remote
+digest is never an approval.
+
+Existing positive legacy records remain compatible; a package update
+does not require their rotation. A scoped or local explicit revocation
+is respected. Administrator enable is an enrollment-bound preference,
+not a permanently pinned historical package hash. Existing user grants,
+backend authority, command receipts and pinned execution checks remain.
+This section supersedes the earlier *manual installation* requirements
+below for the regular distribution package path. Real APT/MLD runtime
+and cross-distribution remote acceptance are still pending.
+
 ## Root-owned handler approval lifecycle checkpoint
 
 For the fixed Media Tools handler, an independently approved root record
@@ -503,13 +523,15 @@ are changed by this source-only update.
 
 ## Native Core approval and pinned handler verification (source-only)
 
-The C++17 `AddonRootApproval` reader accepts **only** the canonical
-root-issued JSON representation under the compiled
-`/etc/vdr-suite/addon-approvals/rectools.json` path. It traverses directories
-using `openat(O_NOFOLLOW)`, requires root ownership, rejects group/world
-write permissions, bounds record size and rechecks file identity after
-reading. Duplicated fields, noncanonical JSON, unknown module identities,
-changed schema, revoked records and unsafe symlinks are not accepted.
+The C++17 `AddonRootApproval` reader accepts the seven reviewed JSON fields
+under the fixed local or backend-scoped approval filename, regardless of key
+order, indentation or final newline. A redundant `backendId` is optional only
+in a scoped record and must agree with the filename. The existing bounded
+manifest JSON parser is reused. The reader traverses directories using
+`openat(O_NOFOLLOW)`, requires root ownership, rejects group/world write
+permissions, bounds record size and rechecks file identity after reading.
+Duplicated fields, unknown fields/identities, changed schema, revoked records,
+scope mismatches and unsafe symlinks are not accepted.
 
 `AddonPinnedHandler` separately opens the exact compiled
 `/usr/libexec/vdr-suite/addons/rectools/vdr-suite-media-import` path,

@@ -261,6 +261,78 @@ async function run() {
   assert.strictEqual(testApi.eventArtwork({artwork: {available: false, url: '/unavailable.jpg'}, imageUrl: '/fallback.jpg'}), '/fallback.jpg');
   assert.strictEqual(testApi.eventArtwork({artwork: {available: true, url: '   '}, posterUrl: '/empty-fallback.jpg'}), '/empty-fallback.jpg');
   assert.ok(resolvedPublicPaths.includes(publicArtworkUrl));
+  const v1Artwork = '/api/v1/epg/artwork?backendId=default&channelId=C-1-1079-10351&eventId=13483';
+  assert.strictEqual(testApi.eventArtwork({artwork:{available:true,url:v1Artwork}}), '/vdr-suite' + v1Artwork);
+
+  // Exercise the actual shared Client API owner and opaque continuation.
+  const clientWindow = {};
+  const requests = [];
+  let replies = [];
+  const fetch = (url, options) => {
+    requests.push({url:String(url),options});
+    assert(replies.length, 'Unexpected EPG transport request');
+    const reply = replies.shift();
+    return Promise.resolve({ok:reply.status >= 200 && reply.status < 300,
+      status:reply.status,text:() => Promise.resolve(JSON.stringify(reply.data))});
+  };
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'..','api','client-api.js'),'utf8'),
+    {window:clientWindow,fetch,console,Promise,Date,URLSearchParams});
+  const client = clientWindow.VdrSuiteClientApi;
+  const windowOptions = {query:{backend:'default',channelId:'C-1-1079-10351',
+    fromTime:'1760000000',untilTime:'1760086400',limit:'0',_:123},
+    cache:'no-store',credentials:'same-origin'};
+  const row = {channelId:'C-1-1079-10351',eventId:'13483',title:'Testsendung',
+    description:'Beschreibung',parentalRating:12,startTime:'1760000000',endTime:'1760003600',
+    durationSeconds:3600,artwork:{available:true,width:640,height:360}};
+  const page = (items, nextCursor=null) => ({backendId:'default',channelId:row.channelId,items,
+    meta:{partial:false,cardPresentation:1},page:{limit:192,hasMore:!!nextCursor,nextCursor}});
+  replies=[{status:200,data:page([row],'ew1_test')},
+    {status:200,data:page([{...row,eventId:'13484',artwork:{available:false}}])}];
+  const enriched = await client.fetchClientEpgCacheWindow(windowOptions);
+  assert.strictEqual(enriched.eventCount,2);
+  assert.strictEqual(enriched.events[0].id,'13483');
+  assert.strictEqual(enriched.events[0].description,'Beschreibung');
+  assert.strictEqual(enriched.events[0].parentalRating,12);
+  assert.strictEqual(enriched.events[0].artwork.url,v1Artwork);
+  assert.strictEqual(enriched.events[1].artwork.url,undefined);
+  assert.strictEqual(requests.length,2);
+  assert(requests.every(r => r.url.startsWith('/api/v1/epg/window?')));
+  assert.strictEqual(new URL(requests[1].url,'https://suite.test').searchParams.get('cursor'),'ew1_test');
+  requests.length=0;
+  replies=[{status:200,data:{...page([row]),meta:{partial:false}}},
+    {status:200,data:{events:[row]}}];
+  await client.fetchClientEpgCacheWindow(windowOptions);
+  assert.strictEqual(requests.length,2);
+  assert(requests[1].url.startsWith('/api/v1/browser/epg/window?'));
+  requests.length=0;
+  replies=[{status:200,data:page([{...row,eventId:undefined}])},
+    {status:200,data:{events:[row]}}];
+  await client.fetchClientEpgCacheWindow(windowOptions);
+  assert.strictEqual(requests.length,2);
+  assert(requests[1].url.startsWith('/api/v1/browser/epg/window?'));
+  requests.length=0;
+  replies=[{status:401,data:{code:'authentication_required'}}];
+  await assert.rejects(client.fetchClientEpgCacheWindow(windowOptions),error => error.status===401);
+  assert.strictEqual(requests.length,1);
+  requests.length=0;
+  replies=[{status:403,data:{code:'actor_revoked'}}];
+  await assert.rejects(client.fetchClientEpgCacheWindow(windowOptions),error => error.status===403);
+  assert.strictEqual(requests.length,1);
+  requests.length=0;
+  replies=[{status:200,data:{events:[row]}}];
+  await client.fetchClientEpgCacheWindow({query:{...windowOptions.query,channelId:undefined,channelIds:'C-1,C-2'}});
+  assert.strictEqual(requests.length,1);
+  assert(requests[0].url.startsWith('/api/v1/browser/epg/window?'),'bulk guide remains one request');
+  assert.strictEqual(new URL(requests[0].url,'https://suite.test').searchParams.get('channelIds'),'C-1,C-2');
+  requests.length=0;
+  replies=[{status:200,data:{events:[row]}}];
+  await client.fetchClientEpgChannelWindow({query:{channelId:row.channelId,from:'1760000000',timespan:'86400',limit:'192'}});
+  assert.strictEqual(requests.length,1);
+  assert(requests[0].url.startsWith('/api/v1/browser/epg/channel-window?'));
+  assert.strictEqual(new URL(requests[0].url,'https://suite.test').searchParams.get('timespan'),'86400');
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'..','epg-detail-owner.js'),'utf8'),
+    {window:clientWindow,URLSearchParams});
+  assert.strictEqual(clientWindow.VdrSuiteEpgDetailOwner.persistentArtworkUrl(enriched.events[0]),v1Artwork);
 
   const event = {
     id: '13483',

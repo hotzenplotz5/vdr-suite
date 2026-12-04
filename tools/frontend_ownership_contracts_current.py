@@ -13,14 +13,6 @@ import frontend_ownership_contracts_core as core
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "web" / "frontend"
 
-_RETIRED_RECORDING_ACTION_ALIAS_ASSERTIONS = frozenset(
-    {
-        "fetchClientRecordingActionValidation() must own recording action validation route access",
-        "fetchClientRecordingActionExecution() must own recording action execution route access",
-    }
-)
-
-
 def read(path: Path) -> str:
     if not path.exists():
         raise core.ContractFailure(f"required file missing: {path.relative_to(ROOT)}")
@@ -117,60 +109,28 @@ def client_function_body(
 
 
 def check_canonical_recording_action_client_contract(client_api: str) -> None:
-    contracts = (
-        (
-            "fetchClientRecordingActionValidation",
-            "fetchClientRecordingActionExecution",
-            "/api/vdr/recordings/actions/validate",
-            "/api/recordings/actions/validate",
-        ),
-        (
-            "fetchClientRecordingActionExecution",
-            "fetchClientSearchTimers",
-            "/api/vdr/recordings/actions/execute",
-            "/api/recordings/actions/execute",
-        ),
+    body = client_function_body(
+        client_api, "fetchPublicRecordingAction", "fetchClientSearchTimerPreviewCacheRefresh",
     )
-
-    for function_name, next_function_name, canonical_route, retired_alias in contracts:
-        body = client_function_body(client_api, function_name, next_function_name)
-        core.require(
-            canonical_route in body,
-            f"{function_name}() must own canonical route {canonical_route}",
-        )
-        core.require(
-            "return requestJson(" in body,
-            f"{function_name}() must use one canonical requestJson() mutation",
-        )
-        core.require(
-            "jsonPostOptions(options)" in body,
-            f"{function_name}() must preserve JSON POST request options",
-        )
-        core.require(
-            "requestJsonWithFallback" not in body,
-            f"{function_name}() must not use speculative mutation fallback",
-        )
-        core.require(
-            retired_alias not in client_api,
-            f"client-api.js must not retain retired Recording action alias {retired_alias}",
-        )
-
-
-def run_baseline_client_api_contract() -> None:
-    """Run the still-valid baseline while replacing two obsolete alias assertions."""
-
-    baseline_require = core.require
-
-    def require_current_contract(condition: bool, message: str) -> None:
-        if message in _RETIRED_RECORDING_ACTION_ALIAS_ASSERTIONS:
-            return
-        baseline_require(condition, message)
-
-    core.require = require_current_contract
-    try:
-        core.check_client_api_contract()
-    finally:
-        core.require = baseline_require
+    for token in (
+        "'/api/v1/recordings/actions/'",
+        "(input.execute === true ? 'execute' : 'validate')",
+        "queryMutationOptions(jsonPostOptions(input))",
+        "if (!response.ok) throw createClientError(path, response.status, data)",
+        "response.headers.get('ETag')",
+    ):
+        core.require(token in body, f"Public-v1 Recording action contract missing: {token}")
+    core.require(body.count("return fetch(") == 1,
+                 "Public-v1 Recording action must issue exactly one request")
+    for token in (
+        "/api/vdr/recordings/actions/",
+        "/api/recordings/actions/",
+        "fetchClientRecordingActionValidation",
+        "fetchClientRecordingActionExecution",
+    ):
+        core.require(token not in client_api, f"retired private Recording action client: {token}")
+    core.require("requestJsonWithFallback" not in body,
+                 "Public-v1 Recording actions must not use speculative mutation fallback")
 
 
 def check_frontend_asset_table_contract(
@@ -361,7 +321,7 @@ def main() -> int:
         core.check_timer_loading_client_api_contract(app_js)
         core.check_searchtimer_loading_client_api_contract(app_js)
         core.check_timer_conflict_loading_client_api_contract(app_js)
-        run_baseline_client_api_contract()
+        core.check_client_api_contract()
         check_canonical_recording_action_client_contract(client_api)
         check_frontend_asset_table_contract(server_source, install_source)
         core.check_frontend_static_serving_contract(

@@ -705,9 +705,18 @@ std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackendRecordingId
     return findForBackend(backendId, &recordingIds);
 }
 
+std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackendNativeIds(
+    const std::string& backendId,
+    const std::set<std::string>& nativeIds) const
+{
+    if (nativeIds.empty()) return {};
+    return findForBackend(backendId, &nativeIds, true);
+}
+
 std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackend(
     const std::string& backendId,
-    const std::set<std::string>* recordingIds) const
+    const std::set<std::string>* recordingIds,
+    bool nativeIds) const
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
 
@@ -729,7 +738,7 @@ std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackend(
         recordingIds->size() <= static_cast<std::size_t>(variableLimit - 1);
     if (indexedSubset)
     {
-        sql += "AND recording_id IN (";
+        sql += nativeIds ? "AND backend_native_id IN (" : "AND recording_id IN (";
         for (std::size_t i = 0; i < recordingIds->size(); ++i)
             sql += i == 0 ? "?" : ",?";
         sql += ") ";
@@ -759,7 +768,7 @@ std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackend(
     while (sqlite3_step(stmt) == SQLITE_ROW)
     {
         if (recordingIds && !indexedSubset &&
-            recordingIds->count(columnText(stmt, 0)) == 0)
+            recordingIds->count(columnText(stmt, nativeIds ? 2 : 0)) == 0)
             continue;
         recordings.push_back(readRecording(stmt));
     }
@@ -1040,7 +1049,6 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
 
     VdrRecordingCacheStatus status;
     status.backendId = normalizeBackendId(backendId);
-    status.totalCount = countForBackend(status.backendId);
 
     sqlite3_stmt* stmt = nullptr;
 
@@ -1056,13 +1064,15 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
             &stmt,
             nullptr) != SQLITE_OK)
     {
+        status.totalCount = countForBackend(status.backendId);
         status.state = status.totalCount > 0 ? "ready" : "empty";
         return status;
     }
 
     bindText(stmt, 1, status.backendId);
 
-    if (sqlite3_step(stmt) == SQLITE_ROW)
+    const bool hasStatus = sqlite3_step(stmt) == SQLITE_ROW;
+    if (hasStatus)
     {
         status.state = columnText(stmt, 0);
         status.totalCount = sqlite3_column_int(stmt, 1);
@@ -1070,17 +1080,14 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
         status.finishedAt = columnText(stmt, 3);
         status.lastError = columnText(stmt, 4);
     }
-    else
-    {
-        status.state = status.totalCount > 0 ? "ready" : "empty";
-    }
-
     sqlite3_finalize(stmt);
 
-    if (status.totalCount <= 0)
-    {
+    // A positive committed status already supplies the count. Only query
+    // the catalog for missing/zero-count status rows, preserving fallback.
+    if (!hasStatus || status.totalCount <= 0)
         status.totalCount = countForBackend(status.backendId);
-    }
+    if (!hasStatus)
+        status.state = status.totalCount > 0 ? "ready" : "empty";
 
     return status;
 }
@@ -1119,9 +1126,22 @@ std::string VdrRecordingCacheRepository::publicFolderId(
     return out.str();
 }
 
+std::vector<std::string> VdrRecordingCacheRepository::publicFolderAncestors(
+    const std::string& backendId, const VdrRecording& recording)
+{
+    std::vector<std::string> ids;
+    std::string path = folderPathForRecording(recording);
+    while (!path.empty())
+    {
+        ids.push_back(publicFolderId(backendId, path));
+        path = parentFolderPath(path);
+    }
+    return ids;
+}
+
 bool VdrRecordingCacheRepository::folderPageForBackendByPublicId(
     const std::string& backendId, const std::string& folderId,
-    int limit, int offset, VdrRecordingFolderPage& page) const
+    int limit, int offset, VdrRecordingFolderPage& page, bool homeCards) const
 {
     if (!folderId.empty() &&
         (folderId.size() != 37U || folderId.rfind("fld1_", 0U) != 0U ||
@@ -1132,7 +1152,8 @@ bool VdrRecordingCacheRepository::folderPageForBackendByPublicId(
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     const std::string normalizedBackendId = normalizeBackendId(backendId);
     // This is the same indexed hierarchy used by Web Home.
-    (void) folderPageForBackend(normalizedBackendId, "", 1, 0);
+    if (browseSnapshots_.find(normalizedBackendId) == browseSnapshots_.end())
+        (void) folderPageForBackend(normalizedBackendId, "", 1, 0, true);
     const auto snapshot = browseSnapshots_.find(normalizedBackendId);
     if (snapshot == browseSnapshots_.end()) return false;
     std::string path;
@@ -1150,7 +1171,7 @@ bool VdrRecordingCacheRepository::folderPageForBackendByPublicId(
         }
         if (!found) return false;
     }
-    page = folderPageForBackend(normalizedBackendId, path, limit, offset);
+    page = folderPageForBackend(normalizedBackendId, path, limit, offset, homeCards);
     return true;
 }
 
@@ -1224,6 +1245,7 @@ VdrRecordingFolderPage VdrRecordingCacheRepository::folderPageForBackend(
 
     page.folderCount = static_cast<int>(folder->second.folders.size());
     page.recordingCount = static_cast<int>(folder->second.recordings.size());
+    page.singleRecordingLeafCount = folder->second.singleRecordingLeafCount;
     const int folderStart = homeCards ? std::min(page.offset, page.folderCount) : 0;
     const int folderTake = homeCards
         ? std::min(page.limit, page.folderCount - folderStart)
@@ -1375,6 +1397,17 @@ void VdrRecordingCacheRepository::storeBrowseSnapshotLocked(
                 return left.path < right.path;
             });
     }
+
+    // Count embedded leaves once per snapshot, not by expanding every
+    // child on each paginated request.
+    for (auto& folder : snapshot.folders)
+        for (const auto& child : folder.second.folders)
+        {
+            const auto found = snapshot.folders.find(child.path);
+            if (found != snapshot.folders.end() && found->second.folders.empty() &&
+                found->second.recordings.size() == 1U)
+                ++folder.second.singleRecordingLeafCount;
+        }
 
     // Descendants sort after their prefix, so reverse order computes the
     // existing direct-first, alphabetically ordered representative once.

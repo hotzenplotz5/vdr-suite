@@ -415,7 +415,7 @@ function assertNoArtwork(renderer,label){
 }
 const normalRenderer=artworkRenderer('home-recording-discovery.js',
   'createPosterArtwork','createArtwork',doc=>({
-    doc,text:value=>String(value||''),publicPath:x=>x,homePreview:x=>x,
+    doc,global:{},text:value=>String(value||''),publicPath:x=>x,homePreview:x=>x,
     deferHomeArtworkImage:(image,url)=>{image.src=url;},prioritizeVisibleArtwork:()=>{}
   }));
 const normalWrap={fn:value=>normalRenderer.fn(value.title,value.posterUrl,value.title),
@@ -441,6 +441,45 @@ const movieRenderer=artworkRenderer('home-recently-watched.js',
     publicPath:x=>x,homePreview:x=>x
   }),movieOffset);
 assertNoArtwork(movieRenderer,'recent movies');
+// Use the real helper and renderer code for a prefixed Public-v1 URL.
+const helperWindow = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','platform/helpers.js'),'utf8'),{window:helperWindow});
+const helpers = helperWindow.VdrSuiteFrontendHelpers;
+const publicPoster = '/api/v1/recordings/rec_' + '1'.repeat(32) + '/artwork/' +
+  'b'.repeat(32) + '?backendId=default';
+const previewPoster = publicPoster + '&variant=home';
+assert.equal(helpers.publicRecordingOriginalArtworkUrl(previewPoster), publicPoster);
+assert.equal(helpers.publicRecordingOriginalArtworkUrl(publicPoster), '');
+assert.equal(helpers.publicRecordingOriginalArtworkUrl('https://other.invalid' + previewPoster), '');
+assert.equal(helpers.publicRecordingOriginalArtworkUrl(previewPoster + '&backendId=other'), '');
+const publicBindings = doc=>({
+  doc,global:helperWindow,text:value=>String(value||''),title:item=>item.title,
+  recordingTitle:item=>item.title,posterUrl:item=>item.posterUrl,
+  publicPath:x=>'/vdr-suite'+x,homePreview:helpers.homeArtworkPreviewUrl,
+  deferHomeArtworkImage:(image,url)=>{image.src=url;},prioritizeVisibleArtwork:()=>{}
+});
+const publicDiscovery = artworkRenderer('home-recording-discovery.js',
+  'createPosterArtwork','createArtwork',publicBindings);
+const publicRecent = artworkRenderer('home-recently-watched.js',
+  'createArtwork','ensureRecordings2',publicBindings);
+const publicMovie = artworkRenderer('home-recently-watched.js',
+  'createArtwork','createMovieCard',publicBindings,movieOffset);
+for (const create of [
+  item=>publicDiscovery.fn(item.title,item.posterUrl,'P'),
+  item=>publicRecent.fn(item),
+  item=>publicMovie.fn(item)
+]) {
+  const tile = create({title:'Chihiros Reise ins Zauberland',posterUrl:publicPoster});
+  const image = tile.children[0];
+  assert.equal(image.src,'/vdr-suite'+previewPoster);
+  image.fail();
+  assert.equal(tile.children[0],image,'one failed derivative must not remove the image');
+  assert.equal(image.src,'/vdr-suite'+publicPoster,'same authorized original, not another identity');
+  assert.equal(tile.className,'media-home-discovery-artwork');
+  image.fail();
+  assert.equal(tile.children.length,0,'no retry loop when original also fails');
+  assert.equal(tile.textContent,'No Artwork');
+}
 const css=fs.readFileSync(path.join(__dirname,'..','style.css'),'utf8');
 assert(css.includes('.media-home-discovery-artwork.no-artwork {') &&
   css.includes('background: #050505;') && css.includes('letter-spacing: .09em;'),

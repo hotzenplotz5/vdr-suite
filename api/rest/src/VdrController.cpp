@@ -157,42 +157,26 @@ ApiResponse VdrController::getSnapshots()
 
 ApiResponse VdrController::getSnapshotSummary()
 {
-    ApiResponse response;
     const auto summary = snapshotReadService_.getSummary();
-
+    ApiResponse response;
     response.statusCode = 200;
     response.contentType = "application/json";
-    response.body =
-        snapshotReadJsonSerializer_.serializeSnapshotSummary(
-            summary.available,
-            summary.channelCount,
-            summary.eventCount,
-            summary.timerCount,
-            summary.recordingCount,
-            "default",
-            summary.status.diskFreeMb);
-
+    response.body = snapshotReadJsonSerializer_.serializeSnapshotSummary(
+        summary.available, summary.channelCount, summary.eventCount,
+        summary.timerCount, summary.recordingCount, "default", summary.status.diskFreeMb);
     return response;
 }
 
 ApiResponse VdrController::getSnapshotSummaryForBackend(
     const std::string& backendId)
 {
-    ApiResponse response;
     const auto summary = snapshotReadService_.getSummaryForBackend(backendId);
-
+    ApiResponse response;
     response.statusCode = 200;
     response.contentType = "application/json";
-    response.body =
-        snapshotReadJsonSerializer_.serializeSnapshotSummary(
-            summary.available,
-            summary.channelCount,
-            summary.eventCount,
-            summary.timerCount,
-            summary.recordingCount,
-            backendId,
-            summary.status.diskFreeMb);
-
+    response.body = snapshotReadJsonSerializer_.serializeSnapshotSummary(
+        summary.available, summary.channelCount, summary.eventCount,
+        summary.timerCount, summary.recordingCount, backendId, summary.status.diskFreeMb);
     return response;
 }
 

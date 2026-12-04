@@ -9,6 +9,7 @@ runtime_paths = {
     'actions': ROOT / 'web/frontend/recordings2-actions.js',
     'move_editor': ROOT / 'web/frontend/recordings2-move-editor.js',
     'folder_refresh': ROOT / 'web/frontend/recordings2-folder-refresh.js',
+    'folder_page': ROOT / 'web/frontend/recordings2-folder-page.js',
     'browser_view': ROOT / 'web/frontend/recordings2-browser-view.js',
     'folder_dom_cache': ROOT / 'web/frontend/recordings2-folder-dom-cache.js',
     'browser_cards': ROOT / 'web/frontend/recordings2-browser-cards.js',
@@ -66,20 +67,17 @@ required_tokens = {
     ),
     'actions': (
         'global.VdrSuiteRecordings2Actions',
-        'fetchClientRecordingActionValidation',
-        'fetchClientRecordingActionExecution',
+        'fetchPublicRecordingAction',
+        'resolvePublicRecordingId',
         'fetchClientRecordingFolder',
-        "action: String(action || '').toUpperCase()",
-        'findMatchingRecording',
+        'publicActionPayload',
         'requestBrowsableFolder',
-        'isDryRunReady',
+        'publicPreflights',
         'executeDelete',
         'enqueueDelete',
-        'waitForDeleteSettlement',
+        'readbackVerified',
         'DELETE_QUEUE_BY_BACKEND',
         'completeDelete',
-        'READBACK_DEADLINE_MS',
-        'waitForReadback',
     ),
     'move_editor': (
         'global.VdrSuiteRecordings2MoveEditor',
@@ -93,6 +91,14 @@ required_tokens = {
         'sameRecordingIdentity',
         'forgetRecording',
         'updatePresentedFolderState',
+        'applyFolderData',
+        'selectRecording',
+    ),
+    'folder_page': (
+        'global.VdrSuiteRecordings2FolderPage',
+        'recordingFolder !== true',
+        'applyFolderData',
+        'selectRecording',
     ),
     'browser_cards': (
         'global.VdrSuiteRecordings2Cards',
@@ -125,8 +131,9 @@ required_tokens = {
     ),
     'marks_detail': (
         'global.VdrSuiteRecordings2MarksDetail',
-        "'/api/vdr/recordings/marks'",
-        'recordingId: id',
+        "'/api/v1/recordings/'",
+        'resolvePublicRecordingId(recording, backend)',
+        'backendId: backend',
         'Schnitt / Schnittmarken',
         'marksRevision',
         'VdrSuiteRecordings2BrowserView',
@@ -136,7 +143,8 @@ required_tokens = {
     ),
     'marks_editor': (
         'global.VdrSuiteRecordings2MarksEditor',
-        "'/api/vdr/recordings/cut'",
+        "'/api/v1/recordings/'",
+        'const cutPath',
         'operationPending',
         'operationVerified',
         'editedRecordingFound',
@@ -175,7 +183,9 @@ required_tokens = {
     ),
     'metadata_detail': (
         'global.VdrSuiteRecordings2MetadataDetail',
-        "'/api/vdr/recordings/metadata'",
+        "'/api/v1/recordings/'",
+        'resolvePublicRecordingId',
+        'publicRecordingMetadataView',
         'metadataView.mount',
         'assignmentRuntimePath',
         'loadAssignmentRuntime',
@@ -192,15 +202,16 @@ required_tokens = {
     ),
     'metadata_genre': (
         'global.VdrSuiteRecordings2MetadataGenre',
-        "'/recordings/metadata/genre'",
-        'VdrSuiteBrowserSession',
+        'assignment().publicBackendPath',
+        'assignment().postRecording',
+        'assignment().resolveRecordingIdentity',
         'Genre hinzufügen',
         'Manuelles Genre entfernen',
     ),
     'runtime': (
         'global.VdrSuiteRecordings2 = moduleApi;',
         'fetchClientRecordingFolder',
-        'recordingFolder !== true',
+        'applyFolderData',
         'serverRecordings',
         'promotedRecordings',
         'resolveSingleRecordingLeaves',
@@ -222,7 +233,6 @@ for owner, tokens in required_tokens.items():
 
 if any(token in runtimes['marks_editor'] for token in ('setTimeout(', 'setInterval(', 'scheduleCutStatePoll', 'scheduleVerification')):
     raise SystemExit('native editing must use event-owned canonical readback, not periodic verification')
-
 if 'Original löschen:' in runtimes['marks_editor']:
     raise SystemExit('cut completion must not imply delete permission')
 
@@ -278,7 +288,10 @@ line_limits = {
     'metadata_detail': 140,
     'metadata_assignment': 360,
     'metadata_genre': 220,
-    'shared': 320,
+    # One shared presentation owner currently supports native and opaque
+    # Public-v1 identities during the migration. Keep a bounded budget
+    # rather than split that cohesive owner solely to satisfy a line count.
+    'shared': 400,
     'folder_artwork': 220,
     'actions': 620,
     'move_editor': 220,
@@ -309,6 +322,7 @@ for forbidden in (
 
 for owner in (
     'folder_artwork',
+    'folder_page',
     'actions',
     'move_editor',
     'browser_view',
@@ -338,7 +352,7 @@ for forbidden in (
             f'Recordings 2 marks read addon violates read-only public identity boundary: {forbidden}'
         )
 for required in (
-    "query: {\n        backend: backend,\n        recordingId: id\n      }",
+    "query: {backendId: backend}",
     "cache: 'no-store'",
     "credentials: 'same-origin'",
 ):
@@ -358,32 +372,40 @@ for token in required_backend_tokens:
 
 for token in (
     'fetchClientRecordingFolder',
-    'fetchClientRecordingActionValidation',
-    'fetchClientRecordingActionExecution',
+    'fetchPublicRecordingAction',
     'requestJson: requestJson',
 ):
     if token not in client_api:
         raise SystemExit(f'missing Web Client API recording contract: {token}')
 
 recording_action_start = client_api.index(
-    'function fetchClientRecordingActionValidation(options)'
+    'function fetchPublicRecordingAction(options)'
 )
 recording_action_end = client_api.index(
-    'function fetchClientSearchTimers(options)',
+    'function fetchClientSearchTimerPreviewCacheRefresh(options)',
     recording_action_start,
 )
 recording_action_client = client_api[recording_action_start:recording_action_end]
-if 'requestJsonWithFallback' in recording_action_client:
-    raise SystemExit(
-        'Recording action mutations must not use speculative route fallback'
-    )
-for canonical_path in (
-    "'/api/vdr/recordings/actions/validate'",
-    "'/api/vdr/recordings/actions/execute'",
+for forbidden in (
+    'requestJsonWithFallback',
+    '/api/vdr/recordings/actions/',
+    'fetchClientRecordingActionValidation',
+    'fetchClientRecordingActionExecution',
 ):
-    if canonical_path not in recording_action_client:
+    if forbidden in recording_action_client or (
+        forbidden.startswith('fetchClientRecordingAction') and forbidden in client_api
+    ):
+        raise SystemExit(f'Recording action client must not restore private fallback: {forbidden}')
+for canonical_token in (
+    "'/api/v1/recordings/actions/'",
+    "(input.execute === true ? 'execute' : 'validate')",
+    'queryMutationOptions(jsonPostOptions(input))',
+    'if (!response.ok) throw createClientError(path, response.status, data)',
+    "response.headers.get('ETag')",
+):
+    if canonical_token not in recording_action_client:
         raise SystemExit(
-            f'missing canonical Recording action client route: {canonical_path}'
+            f'missing canonical Recording action client contract: {canonical_token}'
         )
 
 for token in ('findByBackendNativeId(', 'recordingMetadataRepository'):

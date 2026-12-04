@@ -88,9 +88,12 @@ assert.deepStrictEqual(runtimeNav.children.map(x => x.id),
 assert(index.indexOf('modules/media-import.js') < index.indexOf('frontend/app.js'));
 assert(app.includes('refreshMediaImportVisibility(backendId);'));
 assert(app.includes('resetMediaImportVisibility(true);'));
-// The production gate is exercised below for both a negative capability
-// and a rejected capability request, including navigation and preserved DOM.
-// Do not require a particular internal helper name or return statement.
+// Navigation availability is checked against the extracted production shell
+// below (temporary capability loss, fresh session, tab state and logout).
+// Do not require a particular private helper name: the shell may combine
+// capability and installation observations without changing that behavior.
+assert(app.includes('function refreshMediaImportVisibility(backendId) {'),
+  'production Media Import navigation owner must exist');
 // The shell contains more than one Media Import branch. Inspect the
 // navigation click handler, not the first unrelated occurrence in the file.
 const mediaTabBranch = app.match(
@@ -164,6 +167,7 @@ let batchSources = null;
 let markedSources = [];
 let sourcePartial = false;
 let sourceStale = false;
+let sourceScanError = '';
 // Model a confirmed cleanup before the Agent's next inventory heartbeat.
 let delayedDeleteObservation = false;
 let sourceDisplayOverride = null;
@@ -340,7 +344,7 @@ function transport(url, options) {
           ...(Object.prototype.hasOwnProperty.call(sourceFolders, id)
             ? {folder: sourceFolders[id]} : {}),
           ...(recordingStatuses[id] ? {recordingStatus: recordingStatuses[id]} : {})};
-      }), meta: {partial: sourcePartial, stale: sourceStale}})
+      }), meta: {partial: sourcePartial, stale: sourceStale, scanError: sourceScanError}})
       : reply(sourcesStatus, {detail: 'Source unavailable'}));
   }
   if (path.endsWith('/media-imports')) {
@@ -555,6 +559,11 @@ const onlineRequests = [];
 const metadataAssignments = [];
 let metadataFolderOverride = null;
 let nativeAssignmentAck = false;
+const importRecordingId = 'rec_' + 'a'.repeat(32);
+let metadataRevision = 0;
+let metadataReadOverride = null;
+let metadataIdentityReads = 0;
+const metadataReads = [];
 let onlineMode = 'ready';
 let batchAndorMetaFixture = false;
 let batchFoundationYearFixture = false;
@@ -600,13 +609,27 @@ context.VdrSuiteClientApi = {
     return Promise.resolve(metadataFolderOverride || {
       path: path, cacheReady: true, recordingCount: 1,
       recordings: [{
-        title: 'Andor S01E01',
+        title: 'Andor S01E01', backendId: 'backend-a', publicRecordingId: importRecordingId,
         backendNativeId: '/srv/vdr/video.00/' + path + '/2026-10-28.17.06.1-0.rec'
       }]
     });
   },
+  fetchClientRecordingIdentity(options) {
+    ++metadataIdentityReads;
+    assert.strictEqual(options.backendId, 'backend-a');
+    assert(options.nativeId.endsWith('.rec'));
+    return Promise.resolve(importRecordingId);
+  },
   requestJson(route, options) {
+    if (route.includes('/recordings/metadata/manual?')) {
+      assert.strictEqual(route, '/api/v1/backends/backend-a/recordings/metadata/manual?recordingId=' + importRecordingId);
+      assert.strictEqual(options.method, 'GET');
+      metadataReads.push(route);
+      return Promise.resolve(metadataReadOverride || {backendId:'backend-a', recordingId:importRecordingId,
+        found: metadataRevision > 0, revision: metadataRevision});
+    }
     if (route.endsWith('/recordings/metadata/assign')) {
+      assert.strictEqual(route, '/api/v1/backends/backend-a/recordings/metadata/assign');
       metadataAssignments.push({route, options});
       return Promise.resolve({assigned: true, nativeInfoUpdated: nativeAssignmentAck});
     }
@@ -798,8 +821,11 @@ async function verifyMeta6Handoff() {
   assert.strictEqual(data.externalId, '221');
   assert.strictEqual(data.seriesTitle, 'Andor');
   assert.strictEqual(data.posterReference, '/series-poster.jpg');
-  assert.strictEqual(data.resourceKey,
-    '/srv/vdr/video.00/Serien/Andor/Andor S01E01/2026-10-28.17.06.1-0.rec');
+  assert.strictEqual(data.resourceKey, undefined);
+  assert.strictEqual(data.recordingId, importRecordingId);
+  assert.strictEqual(data.expectedRevision, 0);
+  assert.strictEqual(metadataReads.length, 1);
+  assert.strictEqual(metadataIdentityReads, 0, 'canonical folder rows need no identity request');
   assert.strictEqual(assignment.options.headers['X-CSRF-Token'], 'test-csrf');
   const existingSnapshot = context.__meta6Contract.frozenImportMetadata(metaView, selected);
   assert.strictEqual(decodeURIComponent(existingSnapshot.split('|')[9]),
@@ -815,11 +841,27 @@ async function verifyMeta6Handoff() {
     'ambiguous target may not create an assignment against an unrelated recording');
   metadataFolderOverride = null;
   nativeAssignmentAck = true;
+  metadataRevision = 7;
   const confirmedNative = {metadataSelection: selected, metadataFeedback:''};
   await context.__meta6Contract.applyImportedMetadata(targetView, confirmedNative);
   assert(confirmedNative.metadataFeedback.includes('native VDR-info aktualisiert') &&
     metadataAssignments.length === 2,
     'one existing authenticated assignment can confirm real native info readback');
+  assert.strictEqual(JSON.parse(metadataAssignments[1].options.body).expectedRevision, 7);
+  metadataReadOverride = {backendId:'other', recordingId:importRecordingId, found:true, revision:7};
+  const wrongScope = {metadataSelection:selected, metadataFeedback:''};
+  await context.__meta6Contract.applyImportedMetadata(targetView, wrongScope);
+  assert.strictEqual(metadataAssignments.length, 2, 'mismatched revision scope must not write');
+  metadataReadOverride = null;
+  metadataFolderOverride = {path:selected.folder,cacheReady:true,recordingCount:1,
+    recordings:[{backendId:'backend-a',backendNativeId:'/old.rec'}]};
+  const historical = {metadataSelection:selected, metadataFeedback:''};
+  await context.__meta6Contract.applyImportedMetadata(targetView, historical);
+  assert.strictEqual(metadataIdentityReads, 1, 'native row uses one exact identity lookup');
+  assert.strictEqual(metadataAssignments.length, 3);
+  assert.strictEqual(JSON.parse(metadataAssignments[2].options.body).recordingId, importRecordingId);
+  metadataFolderOverride = null;
+  metadataRevision = 0;
   nativeAssignmentAck = false;
   // MT.META6: the inventory-backed duplicate card has no targetFolder.
   // Only an explicit metadata action may resolve it using the existing
@@ -1803,6 +1845,14 @@ function renderHevcHomeActivity() {}
     'Zuletzt geladene Quellenliste'));
   assert.strictEqual(submits, stalePosts,
     'stale read never retries a mutation');
+  sourceStale = false;
+  sourceScanError = 'handler_unavailable';
+  sourceStale = true;
+  await findClass(mount, 'media-import-reload').listeners.click();
+  await settle();
+  assert(findClass(mount, 'media-import-scan-notice').textContent.includes('Handler konnte nicht verifiziert'));
+  assert.strictEqual(staleSelection.value, SOURCE);
+  sourceScanError = '';
   sourceStale = false;
 
   // Agent command/lease trouble must NOT wipe an already loaded library.
@@ -3622,8 +3672,13 @@ function renderHevcHomeActivity() {}
   assert(manualCover && manualCover.src === 'data:image/jpeg;base64,/9j/2Q==' &&
     manualStill && manualStill.src.includes('externalNamespace=tv-episode'),
     'manual episode selection preserves local poster and separates episode image');
-  assert(onlineRequests.some(x => x.route.endsWith('/seasons')) &&
-    onlineRequests.some(x => x.route.endsWith('/episodes')));
+  for (const operation of ['search', 'seasons', 'episodes']) {
+    assert(onlineRequests.some(x => x.route ===
+      '/api/v1/backends/backend-a/recordings/metadata/' + operation),
+      'manual metadata browsing uses the canonical public ' + operation + ' route');
+  }
+  assert(!onlineRequests.some(x => /^\/api\/backends\/[^/]+\/recordings\/metadata\/(search|seasons|episodes)$/.test(x.route)),
+    'manual and cached metadata candidate browsing must not use private routes');
 
   // Online outage preserves the original NFO and local image without a
   // misleading selected identity, and does not block import preview.
@@ -4436,7 +4491,7 @@ function renderHevcHomeActivity() {}
     'Wer weiss noch davon',
     'initial Core resolver receives the first source episode title');
   const batchEpisodeReads = providerReads.filter(function (req) {
-    return req.route.endsWith('/recordings/metadata/episodes');
+    return req.route === '/api/v1/backends/backend-a/recordings/metadata/episodes';
   }).map(function (req) { return JSON.parse(req.options.body); });
   assert.deepStrictEqual(batchEpisodeReads, [{
     seriesExternalId: '1399', seasonNumber: 2, limit: 100

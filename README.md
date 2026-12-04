@@ -19,9 +19,9 @@
 
 **Deutsch:** [Erste Schritte nach der Ubuntu-Paketinstallation](docs/erste-schritte-nach-installation.md) · [HbbTV installieren](docs/hbbtv-installation.md) · [Projektüberblick](docs/project-overview.de.md) · [Dokumentationsübersicht](docs/index.md)
 
-**Ubuntu installation (experimental):** a maintainer-operated [VDR-Suite test PPA](https://launchpad.net/~hotzenplotz5/+archive/ubuntu/vdr-suite) and an active [Ubuntu/Debian packaging workstream](https://github.com/hotzenplotz5/vdr-suite/tree/work/packaging-debian-ubuntu-install) exist. These are **not a generally supported production installer or a verified in-place migration for existing yaVDR/manual installations**. Check the actual PPA package versions and platform/ABI compatibility before installing. Start with **[Erste Schritte nach der Installation](docs/erste-schritte-nach-installation.md)**; see also [packaging status](packaging/README.md) and the [deployment contract](docs/development/install-runtime-deployment-reliability.md).
+**Ubuntu installation (experimental):** a maintainer-operated [VDR-Suite test PPA](https://launchpad.net/~hotzenplotz5/+archive/ubuntu/vdr-suite) and an active [Ubuntu/Debian packaging documentation](packaging/README.md) exist. These are **not a generally supported production installer or a verified in-place migration for existing yaVDR/manual installations**. Check the actual PPA package versions and platform/ABI compatibility before installing. Start with **[Erste Schritte nach der Installation](docs/erste-schritte-nach-installation.md)**; see also [packaging status](packaging/README.md) and the [deployment contract](docs/development/install-runtime-deployment-reliability.md).
 
-Music add-on development (not yet available): [roadmap](addons/music/ROADMAP.md).
+Public API v1 F1–F7 is source-integrated on `main`; final F8 acceptance is open. See the [API guide](api/README.md). Music and IPTV are independent add-on workstreams, not prerequisites for this release. Music development: [PR #569](https://github.com/hotzenplotz5/vdr-suite/pull/569); IPTV: [PR #568](https://github.com/hotzenplotz5/vdr-suite/pull/568).
 
 ## What you get
 
@@ -36,7 +36,7 @@ For accepted scope versus ongoing/hardware-gated work, see the [feature dashboar
 
 ## Web and TV clients
 
-The browser frontend lives in this repository under `web/frontend/`. The separate [VDR-Suite VIDAA client for Hisense televisions](https://github.com/hotzenplotz5/vdr-suite-vidaa) has its own installation, testing and real-TV acceptance status. It is not implied that an arbitrary TV already supports picture, sound, seeking or subtitles.
+The browser frontend lives in this repository under `web/frontend/`. The separate [Samsung Tizen client](https://github.com/hotzenplotz5/vdr-suite-samsung) and [VDR-Suite VIDAA client for Hisense televisions](https://github.com/hotzenplotz5/vdr-suite-vidaa) have their own installation, testing and real-TV acceptance status. It is not implied that an arbitrary TV already supports picture, sound, seeking or subtitles.
 
 ### Screenshots — VDR-Suite Web frontend
 

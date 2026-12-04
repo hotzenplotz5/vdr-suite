@@ -528,6 +528,40 @@ int main()
     assert(
         fakeEpgCacheController.lastEventLimit == 2);
 
+    // Versioned Browser routes use exactly the same query and cache owner.
+    const std::string batch = "?backend=home-vdr&channelIds=channel-1%2Cchannel-2&fromTime=1000&perChannelLimit=2";
+    const auto versionedNowNext = router.handleClientGet("/api/v1/browser/epg/now-next" + batch, "browser-actor");
+    assert(versionedNowNext.statusCode == perChannelNowNext.statusCode);
+    assert(versionedNowNext.body == perChannelNowNext.body);
+    assert(fakeEpgCacheController.nowNextPerChannelCalls == 2);
+    assert(fakeEpgCacheController.lastBackendId == "home-vdr");
+    assert(fakeEpgCacheController.lastChannelId == "channel-1,channel-2");
+    assert(fakeEpgCacheController.lastFromTime == "1000");
+    assert(fakeEpgCacheController.lastPerChannelLimit == 2);
+    const auto versionedArtwork = router.handleClientGet(
+        "/api/v1/browser/epg/now-next-artwork?backend=art-vdr&channelIds=channel-1%2Cchannel-2&fromTime=1234&perChannelLimit=2", "browser-actor");
+    assert(versionedArtwork.statusCode == artworkManifest.statusCode);
+    assert(versionedArtwork.body == artworkManifest.body);
+    assert(fakeEpgCacheController.nowNextArtworkCalls == 2);
+    assert(fakeEpgCacheController.lastBackendId == "art-vdr");
+    assert(fakeEpgCacheController.lastChannelId == "channel-1,channel-2");
+    assert(fakeEpgCacheController.lastFromTime == "1234");
+    assert(fakeEpgCacheController.lastEventLimit == 2);
+    const auto versionedFull = router.handleClientGet(
+        "/api/v1/browser/epg/now-next?backend=parents-vdr&channelId=channel-2&fromTime=1000&limit=9", "browser-actor");
+    assert(versionedFull.body == nowNext.body);
+    assert(fakeEpgCacheController.nowNextCalls == 2);
+    assert(fakeEpgCacheController.lastEventLimit == 9);
+    for (const std::string& target : {std::string("/api/v1/browser/epg/now-next") + batch,
+                                      std::string("/api/v1/browser/epg/now-next-artwork") + batch})
+    {
+        assert(router.handleClientGet(target).statusCode == 401);
+        assert(router.handleClientPost(target, "").statusCode == 405);
+        assert(router.handleClientUnsupportedMethod("PUT", target).statusCode == 405);
+    }
+    assert(fakeEpgCacheController.nowNextPerChannelCalls == 2);
+    assert(fakeEpgCacheController.nowNextArtworkCalls == 2);
+
     const ApiResponse window = router.handleGet(
         "/api/epg/cache/window?channelId=channel-3&fromTime=0900&untilTime=1300&limit=11");
 
@@ -551,6 +585,39 @@ int main()
     assert(fakeEpgCacheController.lastFromTime == "0900");
     assert(fakeEpgCacheController.lastUntilTime == "1300");
     assert(fakeEpgCacheController.lastEventLimit == 0);
+
+    // Batch and single-channel compatibility preserve the same cache owner.
+    const std::string batchQuery = "?backend=batch-vdr&channelIds=channel-1%2Cchannel-2&fromTime=0900&untilTime=1300&limit=0";
+    const auto versionedBatch = router.handleClientGet("/api/v1/browser/epg/window" + batchQuery, "browser-actor");
+    assert(versionedBatch.statusCode == batchWindow.statusCode);
+    assert(versionedBatch.body == batchWindow.body);
+    assert(fakeEpgCacheController.windowCalls == 3);
+    assert(fakeEpgCacheController.lastBackendId == "batch-vdr");
+    assert(fakeEpgCacheController.lastChannelId == "channel-1,channel-2");
+    assert(fakeEpgCacheController.lastFromTime == "0900");
+    assert(fakeEpgCacheController.lastUntilTime == "1300");
+    assert(fakeEpgCacheController.lastEventLimit == 0);
+    const std::string channelQuery = "?channelId=channel-3&from=1000&timespan=7200&limit=192";
+    const auto originalChannel = router.handleGet("/api/epg/channel-window" + channelQuery);
+    const auto versionedChannel = router.handleClientGet("/api/v1/browser/epg/channel-window" + channelQuery, "browser-actor");
+    assert(versionedChannel.statusCode == originalChannel.statusCode);
+    assert(versionedChannel.body == originalChannel.body);
+    for (const std::string& target : {std::string("/api/v1/browser/epg/window") + batchQuery,
+                                     std::string("/api/v1/browser/epg/channel-window") + channelQuery})
+    {
+        assert(router.handleClientGet(target).statusCode == 401);
+        assert(router.handleClientPost(target, "").statusCode == 405);
+        assert(router.handleClientUnsupportedMethod("PUT", target).statusCode == 405);
+    }
+    assert(fakeEpgCacheController.windowCalls == 3);
+
+    const std::string metadataQuery = "?backend=batch-vdr&channelId=channel-1&eventId=17";
+    const auto oldMetadata = router.handleGet("/api/epg/cache/metadata" + metadataQuery);
+    const auto newMetadata = router.handleClientGet("/api/v1/browser/epg/metadata" + metadataQuery, "browser-actor");
+    assert(newMetadata.statusCode == oldMetadata.statusCode);
+    assert(newMetadata.body == oldMetadata.body);
+    assert(router.handleClientGet("/api/v1/browser/epg/metadata" + metadataQuery).statusCode == 401);
+    assert(router.handleClientPost("/api/v1/browser/epg/metadata" + metadataQuery, "").statusCode == 405);
 
     std::cout << "test_api_router_epg_cache_routes passed" << std::endl;
     return 0;

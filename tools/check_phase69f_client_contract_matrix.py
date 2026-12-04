@@ -36,8 +36,8 @@ base_client = read("web/frontend/api/client-api.js")
 genre_client = read("web/frontend/api/genre-client-api.js")
 remote_client = read("web/frontend/api/live-remote-client-api.js")
 
-base_operations = set(re.findall(r"function\s+((?:fetchClient|fetchPublicSearchTimer|mutatePublicSearchTimer)[A-Za-z0-9_]*)\s*\(", base_client))
-genre_operations = set(re.findall(r"function\s+(fetchClient[A-Za-z0-9_]+)\s*\(", genre_client))
+base_operations = set(re.findall(r"function\s+((?:fetchClient|fetchPublicNativeTimer|fetchPublicManualTimer|fetchPublicSearchTimer|mutatePublicSearchTimer|fetchPublicRecordingAction|fetchPublicHomeMovies|fetchPublicHomeNew|fetchPublicRecordingFolder)[A-Za-z0-9_]*)\s*\(", base_client))
+genre_operations = set(re.findall(r"function\s+((?:fetchClient|fetchPublicRecordingGenres|fetchPublicGenreRecordings)[A-Za-z0-9_]*)\s*\(", genre_client))
 remote_operations = set(re.findall(r"function\s+(fetchClient[A-Za-z0-9_]+)\s*\(", remote_client))
 require("function createClientLiveUpdateSource()" in remote_client, "Live Remote update-source operation disappeared")
 remote_operations.add("createClientLiveUpdateSource")
@@ -45,12 +45,12 @@ require("function createClientOperationUpdateSource(operationId)" in remote_clie
         "Media-Tools Operation SSE client disappeared")
 remote_operations.add("createClientOperationUpdateSource")
 
-require(len(base_operations) == 65, f"expected 65 base client operations, found {len(base_operations)}")
-require(len(genre_operations) == 3, f"expected 3 Genre client operations, found {len(genre_operations)}")
+require(len(base_operations) == 53, f"expected 53 base client operations, found {len(base_operations)}")
+require(len(genre_operations) == 5, f"expected 5 Genre client operations, found {len(genre_operations)}")
 require(len(remote_operations) == 4, f"expected 4 Live Remote operations, found {len(remote_operations)}")
 
 discovered_operations = base_operations | genre_operations | remote_operations
-require(len(discovered_operations) == 72, f"expected 72 classified browser Client API operations, found {len(discovered_operations)}")
+require(len(discovered_operations) == 62, f"expected 62 classified browser Client API operations, found {len(discovered_operations)}")
 
 classified = []
 groups = matrix.get("browserClientGroups", [])
@@ -87,6 +87,16 @@ for source_name, source in (
         source = source.replace("'/api/v1/search-timers'", "'approved-searchtimer-collection'")
         source = source.replace("'/api/v1/search-timers/' + encodeURIComponent(id)",
                                 "'approved-searchtimer-resource' + encodeURIComponent(id)")
+        draft_route = "'/api/v1/search-timers/draft-preview'"
+        require(source.count(draft_route) == 1,
+                "browser SearchTimer draft preview GET must be exact")
+        source = source.replace(draft_route, "'approved-searchtimer-draft-preview'")
+        refresh_route = "'/api/v1/search-timers/preview-cache/refresh'"
+        require(source.count(refresh_route) == 1 and
+                "return requestJson(" + refresh_route in source and
+                "queryMutationOptions(Object.assign({}, input, {query, method:'POST'}))" in source,
+                "reviewed SearchTimer cache refresh POST drifted")
+        source = source.replace(refresh_route, "'approved-searchtimer-cache-refresh'")
         operation_route = "'/api/v1/operations/' + encodeURIComponent(id)"
         require(source.count(operation_route) == 1,
                 "browser SearchTimer Operation GET must be exact")
@@ -98,7 +108,108 @@ for source_name, source in (
             require(source.count(route) == 1,
                     "browser EPG timer v1 route must be exact: " + route)
             source = source.replace(route, "'approved-epg-timer'")
+        # Scoped recording action and trailer wrappers, not broad route prefixes.
+        for route in (
+            "'/api/v1/backends/' + encodeURIComponent(backendId) + '/recordings/metadata/trailer'",
+            "'/api/v1/recordings/actions/' +\n      (input.execute === true ? 'execute' : 'validate')",
+        ):
+            require(source.count(route) == 1, "reviewed recording route drifted: " + route)
+            source = source.replace(route, "'approved-recording-route'")
+        # Reviewed combined-search successor: one exact read and its existing
+        # public artwork resources, never a general public prefix allowance.
+        for route in (
+            "'/api/v1/search'",
+            "'/api/v1/recordings/' + recordingId + '/artwork/' + artworkId",
+        ):
+            require(source.count(route) == 1, "reviewed search route drifted: " + route)
+            source = source.replace(route, "'approved-global-search-route'")
+        # The existing single-channel paginated EPG window also projects the
+        # same public artwork resource. Keep both exact callers and the
+        # bounded, scoped read; do not allow arbitrary public EPG routes.
+        epg_artwork = "'/api/v1/epg/artwork?backendId='"
+        epg_window = "'/api/v1/epg/window'"
+        require(source.count(epg_artwork) == 2 and
+                "const url = item.artworkAvailable ? " + epg_artwork in source and
+                "if (artwork.available) artwork.url = " + epg_artwork in source,
+                "reviewed EPG search/window artwork routes drifted")
+        require(source.count(epg_window) == 1 and
+                "data = await requestJson(" + epg_window in source and
+                "query:{backendId,channelId,fromTime,untilTime,limit:192,cursor}" in source,
+                "reviewed single-channel EPG window read drifted")
+        source = source.replace(epg_artwork, "'approved-epg-artwork'")
+        source = source.replace(epg_window, "'approved-epg-window'")
+        # Cast search uses the same reviewed Recording search resource.
+        person_route = "'/api/v1/search/recordings'"
+        require(source.count(person_route) == 1,
+                "browser person search route must be exact")
+        require("match:'person'" in source,
+                "browser cast search must select only person matches")
+        source = source.replace(person_route, "'approved-recording-person-search'")
+        # Reviewed Home offset reads: exactly one dispatch for each view;
+        # the fourth literal is the cache proof restriction, not a dispatch.
+        home_route = "'/api/v1/recordings'"
+        require(source.count(home_route) == 4,
+                "Home movie/new read/cache evidence route drifted")
+        for view in ("movies", "new", "folders"):
+            require(source.count("query: {backendId, view: '" + view + "', limit, offset") == 1,
+                    "Home recording view must be exact: " + view)
+        source = source.replace(home_route, "'approved-home-recording-view'")
+        # Channel move and cached backend summary are exact reviewed routes.
+        move_route = "'/api/v1/channels/actions/move'"
+        require(source.count(move_route) == 1 and
+                "return requestJson(" + move_route in source and
+                "query: {backendId: payload.backendId}, body, method: 'POST'" in source,
+                "reviewed channel move transport drifted")
+        source = source.replace(move_route, "'approved-channel-move'")
+        snapshot_route = "'/api/v1/backends/' + encodeURIComponent(id) + '/snapshot'"
+        require(source.count(snapshot_route) == 1,
+                "reviewed backend snapshot transport drifted")
+        source = source.replace(snapshot_route, "'approved-backend-snapshot'")
+        selector_route = "'/api/v1/browser/backends'"
+        require(source.count(selector_route) == 1
+                and "return requestJson(" + selector_route + ", options);" in source,
+                "browser backend selector must use its exact versioned route")
+        source = source.replace(selector_route, "'approved-browser-backend-selector'")
+        for route in ("'/api/v1/browser/epg/now-next'", "'/api/v1/browser/epg/now-next-artwork'",
+                      "'/api/v1/browser/epg/channel-window'"):
+            require(source.count(route) == 1 and
+                    "return requestJson(" + route + ", options);" in source,
+                    "browser EPG batch contract drifted: " + route)
+            source = source.replace(route, "'approved-browser-epg-cache'")
+        browser_window = "'/api/v1/browser/epg/window'"
+        require(source.count(browser_window) == 1 and
+                "const legacy = () => requestJson(" + browser_window + ", options);" in source,
+                "browser EPG window compatibility owner drifted")
+        source = source.replace(browser_window, "'approved-browser-epg-window'")
+
+    if source_name == "genre":
+        require("fetchClientRecordingForPublicId" not in source,
+                "retired opaque-to-private browser detail bridge returned")
+        # Reviewed recording facet/membership and EPG overview/card reads.
+        for route in ("'/api/v1/genres/epg/events'", "'/api/v1/epg/artwork'", "'/api/v1/epg/preferred-artwork'"):
+            require(source.count(route) == 1, "EPG Genre result/artwork route must be exact: " + route)
+            source = source.replace(route, "'approved-epg-genre-result'")
+        epg_overview = "'/api/v1/genres/epg'"
+        require(source.count(epg_overview) == 1, "EPG Genre overview route must be exact")
+        require("return fetchPublicEpgGenreOverview(normalized);" in source,
+                "EPG Genre overview must use the reviewed public route")
+        source = source.replace(epg_overview, "'approved-epg-genre-overview'")
+        route = "'/api/v1/genres'"
+        require(source.count(route) == 1, "recording Genre overview route must be exact")
+        require("return fetchPublicRecordingGenres(normalized);" in source,
+                "recording Genre overview must use the reviewed public route")
+        source = source.replace(route, "'approved-recording-genre-overview'")
+        membership_route = "'/api/v1/genres/recordings'"
+        require(source.count(membership_route) == 1,
+                "recording Genre membership route must be exact")
+        source = source.replace(membership_route, "'approved-recording-genre-membership'")
     if source_name == "live-remote":
+        browser_events = "'/api/v1/browser/events'"
+        require(source.count(browser_events) == 1 and
+                "new global.EventSource(" + browser_events + ", {withCredentials: true})" in source and
+                "'/api/vdr/live'" not in source,
+                "versioned first-party SSE must retain one physical EventSource")
+        source = source.replace(browser_events, "'approved-browser-events'")
         # MT.EVENT: explicitly reviewed actor-owned, read-only Operation SSE.
         # Does not add a general browser public-v1 client migration.
         route = "'/api/v1/operations/' + encodeURIComponent(operationId) + '/events'"
@@ -283,17 +394,18 @@ require(
 
 timer_group = next((g for g in groups if g.get("domain") == "timers"), None)
 channel_group = next((g for g in groups if g.get("domain") == "channels"), None)
-cap_group = next((g for g in groups if g.get("domain") == "vdr-capabilities-runtime"), None)
-require(timer_group and timer_group.get("publicV1Relation") == "partial-non-equivalent", "Timer non-equivalence classification drifted")
+require(timer_group and timer_group.get("publicV1Relation") == "scoped-public-v1"
+        and timer_group.get("timerAssignmentRelation") == "non-equivalent",
+        "Native Timer Public-v1 classification or TimerAssignment separation drifted")
 require(channel_group and channel_group.get("publicV1Relation") == "partial-non-equivalent", "Channel non-equivalence classification drifted")
-require(cap_group and cap_group.get("publicV1Relation") == "non-equivalent", "capability non-equivalence classification drifted")
 
 require(base_client.count("return requestJsonWithFallback(") == 0, "matrix expects all browser wrapper fallbacks to be retired")
 timer_start = base_client.find("function fetchClientTimers(options)")
 timer_end = base_client.find("function fetchClientTimerConflicts(options)", timer_start)
 timer_body = base_client[timer_start:timer_end]
 require(
-    "requestJson('/api/vdr/timers/live', options)" in timer_body,
+    "/api/vdr/timers/live" not in timer_body
+    and "publicNativeTimerClient().getLiveNativeTimers(" in timer_body,
     "Timer live route drifted after dedicated successor",
 )
 require(
@@ -337,7 +449,7 @@ for route in (
 
 doc = read("docs/development/phase-69f-client-contract-matrix.md")
 for token in (
-    "56 base ",
+    "53 base ",
     "fetchClient*",
     "Browser, TV, mobile, desktop and Kodi",
     "GET /api/v1/backends",
@@ -393,6 +505,6 @@ test_groups = read("mk/test-groups.mk")
 require("test-phase69f-client-contract-matrix" in test_groups, "fast CI must include client-contract matrix")
 
 print("Phase 69.F client-contract matrix guard passed.")
-print("Classified browser Client API operations: 72 exactly once (including guarded SearchTimer and EPG Timer CREATE).")
+print("Classified browser Client API operations: 62 exactly once (including native Timer reads/writers, recording actions, trailer, Genre membership and public folder/movies/new reads).")
 print("Public-v1 method/resource contracts: 9 accepted, 2 scoped read-only candidates (Recording R2 and SearchTimer).")
 print("Nine accepted reference-client contracts retained; Recording R2 and SearchTimer post-69 candidates explicitly inventoried.")

@@ -13,12 +13,80 @@ class RecordingCacheWiringTest(unittest.TestCase):
             "// Same Suite Genre index", 1)[0]
         flat = section.split("            // ADR-0035 intentionally skips recordings", 1)[1]
         self.assertIn("statusForBackend(request.backendId)", flat)
-        self.assertIn('cacheStatus.state != "ready"', flat)
+        self.assertIn("!cacheStatus.hasReadableInventory()", flat)
         self.assertIn("findAllForBackend(request.backendId)", flat)
         self.assertIn("cached.empty() && cacheStatus.totalCount > 0", flat)
         self.assertIn("projection.project(request.backendId, cached)", flat)
         self.assertNotIn("getRecordingsForBackend(", flat)
         self.assertIn("folderPageForBackendByPublicId(", section)
+        self.assertIn("static_cast<int>(request.offset), page, true)", section)
+        self.assertIn("page.singleRecordingLeafCount", section)
+        folder = section.split("if (request.browseFolders)", 1)[1].split(
+            "// ADR-0035 intentionally skips recordings", 1)[0]
+        self.assertNotIn("cardPage.recordings.size() != nativeIds.size()", folder)
+        self.assertIn("cardPage = GenreRecordingPage{};", folder)
+        self.assertIn("findForBackendNativeIds(", folder)
+        self.assertIn("projectPublicRecordingCard(request.backendId, artworkRecording, manual, cardPage, entry)", folder)
+        self.assertIn("if (entry.preferredArtworkId.empty())", folder)
+        self.assertIn("resolveContinueWatchingPreferredArtwork(", folder)
+
+    def test_home_movies_use_persisted_card_artwork_and_public_bytes_owner(self):
+        source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
+        home = source.split("if (!request.homeView.empty())", 1)[1].split(
+            "const auto cached =", 1)[0]
+        self.assertIn("recordingCards(", home)
+        self.assertNotIn('if (request.homeView == "new")', home)
+        self.assertIn("projectPublicRecordingCard(", home)
+        # Card enrichment is optional; the authoritative Home page must not
+        # disappear because the secondary Genre query omits a recording.
+        self.assertNotIn("cardPage.recordings.size() != page.items.size()", home)
+        self.assertIn("cardPage = GenreRecordingPage{};", home)
+        self.assertIn("if (!nativeIds.empty()", home)
+        projector = source.split("void projectPublicRecordingCard(", 1)[1].split(
+            "entry.card.cardTitle", 1)[0]
+        self.assertIn("summary == cardPage.recordings.end()", projector)
+        self.assertIn("publicSearchPreferredArtworkId(", projector)
+        artwork = source.split("registerRecordingArtworkLookup(", 1)[1].split(
+            "// ADR-0035:", 1)[0]
+        self.assertIn("resolver.resolveForRead(", artwork)
+        self.assertIn("loadPublicMetadataArtwork(", artwork)
+        self.assertIn("loadResolvedRecordingArtwork(", artwork)
+
+    def test_detail_reuses_shared_artwork_projection_and_bytes_owner(self):
+        source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
+        detail = source.split("registerRecordingDetailLookup(", 1)[1].split(
+            "registerGenreCollectionLookup(", 1)[0]
+        self.assertIn("VdrRecordingFolderController::publicMetadataArtwork(", detail)
+        self.assertNotIn("!(nativeDetail.exists() && nativeDetail.metadata.found)", detail)
+        artwork = source.split("registerRecordingArtworkLookup(", 1)[1].split(
+            "// ADR-0035:", 1)[0]
+        self.assertIn("loadPublicMetadataArtwork(", artwork)
+        self.assertIn("loadResolvedRecordingArtwork(", artwork)
+
+    def test_warming_does_not_hide_committed_artwork_details_or_search(self):
+        source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
+        detail = source.split("registerRecordingDetailLookup(", 1)[1].split(
+            "registerGenreCollectionLookup(", 1)[0]
+        artwork = source.split("registerRecordingArtworkLookup(", 1)[1].split(
+            "// ADR-0035:", 1)[0]
+        for section in (detail, artwork):
+            self.assertIn(".hasReadableInventory()", section)
+            self.assertNotIn('.state != "ready"', section)
+            self.assertIn("resolver.resolveForRead(", section)
+        search = source.split("GlobalSearchApiRuntime::instance().searchPublic(", 1)[1].split(
+            "registerRecordingCollectionLookup(", 1)[0]
+        self.assertIn(".hasReadableInventory()", search)
+
+    def test_genre_projects_the_same_membership_cache_row(self):
+        source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
+        section = source.split("registerGenreCollectionLookup(", 1)[1].split(
+            "registerEpgGenreLookup(", 1)[0]
+        self.assertIn("genres.recordingPage(", section)
+        self.assertNotIn("findForBackendNativeIds(", section)
+        self.assertIn("found.recordingDurationKnown = item.recordingDurationKnown", section)
+        self.assertIn("VdrRecordingMetadataCacheCodec::decode(item.metadataPayload)", section)
+        self.assertIn("resolveOrCreatePage(", section)
+        self.assertIn("projectPublicGenreRecordingCard(", section)
 
     def test_startup_snapshot_stays_lightweight(self):
         source = (ROOT / "core/vdr/include/VdrSnapshotBuilder.h").read_text()

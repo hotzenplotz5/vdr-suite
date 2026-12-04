@@ -42,8 +42,10 @@ public:
     bool request(
         const std::string& backendId,
         const std::string& channelId,
-        const std::string& eventId)
+        const std::string& eventId,
+        std::string* status = nullptr)
     {
+        if (status) *status = "unavailable";
         if (channelId.empty() || eventId.empty()) return false;
 
         const std::string normalizedBackendId =
@@ -59,11 +61,19 @@ public:
         const auto suppressed = suppressedUntilByKey_.find(key);
         if (suppressed != suppressedUntilByKey_.end())
         {
-            if (suppressed->second > now) return false;
+            if (suppressed->second.first > now) {
+                if (status) *status = suppressed->second.second ==
+                    EpgMetadataMaterializationOutcome::NotFound
+                    ? "not-found" : "transport-failure";
+                return false;
+            }
             suppressedUntilByKey_.erase(suppressed);
         }
 
-        if (pendingKeys_.find(key) != pendingKeys_.end()) return false;
+        if (pendingKeys_.find(key) != pendingKeys_.end()) {
+            if (status) *status = "pending";
+            return false;
+        }
         if (requests_.size() >= MaximumPendingRequests) return false;
 
         EpgMetadataMaterializationRequest request;
@@ -74,6 +84,7 @@ public:
 
         pendingKeys_.insert(key);
         requests_.push_back(std::move(request));
+        if (status) *status = "pending";
         changed_.notify_one();
         return true;
     }
@@ -145,10 +156,10 @@ public:
             return;
         }
 
-        suppressedUntilByKey_[key] = Clock::now() + (
+        suppressedUntilByKey_[key] = {Clock::now() + (
             outcome == EpgMetadataMaterializationOutcome::NotFound
                 ? MetadataNotFoundBackoff
-                : MetadataTransportBackoff);
+                : MetadataTransportBackoff), outcome};
     }
 
     std::set<std::string> takeCompletedBackends()
@@ -194,5 +205,6 @@ private:
     std::deque<EpgMetadataMaterializationRequest> requests_;
     std::set<std::string> pendingKeys_;
     std::set<std::string> completedBackends_;
-    std::map<std::string, Clock::time_point> suppressedUntilByKey_;
+    std::map<std::string, std::pair<Clock::time_point,
+        EpgMetadataMaterializationOutcome>> suppressedUntilByKey_;
 };

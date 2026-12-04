@@ -221,6 +221,27 @@ int main()
         2000,
         0));
 
+    // Keep SQL instrumentation inside this existing registered SQLite
+    // contract fixture. The metadata repository's ordinary unit test
+    // continues to check the actual artwork and person projection.
+    int imageReads = 0;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+        [](unsigned, void* context, void* statement, void*) -> int {
+            const char* sql = sqlite3_sql(static_cast<sqlite3_stmt*>(statement));
+            if (sql && std::strncmp(sql, "SELECT ", 7) == 0)
+                ++*static_cast<int*>(context);
+            return 0;
+        }, &imageReads) == SQLITE_OK);
+    const auto poster = metadataRepository.findArtworkByBackendNativeId(
+        "default", infernoNativeId, false);
+    assert(imageReads == 2 && poster.exists() && poster.metadata.found);
+    assert(poster.metadata.people.empty());
+    imageReads = 0;
+    const auto images = metadataRepository.findArtworkByBackendNativeId(
+        "default", infernoNativeId);
+    assert(imageReads == 3 && images.metadata.people.size() == 1);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+
     VdrRecordingNativePersonSearchService service(
         metadataRepository,
         recordingCacheRepository);

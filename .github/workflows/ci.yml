@@ -156,7 +156,9 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: |
           set -o pipefail
-          make -j2 --output-sync=target test-ci-fast 2>&1 | tee fast-regression-test.log
+          # Continue independent targets after a failure so one run reports
+          # all reachable regressions; make and pipefail still return failure.
+          make -k -j2 --output-sync=target test-ci-fast 2>&1 | tee fast-regression-test.log
 
       - name: Build daemon
         shell: bash

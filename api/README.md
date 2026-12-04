@@ -1,120 +1,201 @@
-# VDR-Suite API — developer entry point
-
-## Navigation
-
-- [Project README](../README.md)
-- [Documentation index](../docs/index.md)
-- [REST source boundary](rest/README.md)
-- [Public-v1 coverage and client migration roadmap](../docs/planning/public-v1-coverage-roadmap.md)
-- [Public API v1 OpenAPI 3.1 — source-audited partial contract](openapi.json)
-- [Public-v1 real-hardware acceptance matrix (single source of truth)](../docs/development/public-v1-final-hardware-acceptance.md)
-- [Backend discovery developer contract](backend-discovery.md)
-- [Federated Channel collection developer contract](channel-collection.md)
-- [TimerAssignments and Timer CREATE developer contract](timer-assignments.md)
-- [EPG-to-TimerIntent Device CREATE admission contract](epg-timer-intents.md) — bounded real yaVDR CREATE/readback accepted 2026-10-19; see strict prerequisites and limitations
-- [Durable Operation read and reconciliation](operation-status.md)
-- [Human Accounts and permission grants](accounts-and-grants.md)
-- [TV/Device pairing bootstrap and credential issuance](device-pairing.md)
-- [Administrator pairing approval and Device grant management](device-administration.md)
-- [Human Account create/lifecycle/grant mutations](account-mutations.md)
-- [Human Credential and Browser Session administration](account-security-administration.md)
-- [Recording browse, genre facets and EPG now/next](recording-browse-epg.md)
-- [Recording Action validation and execution (candidate Public-v1 integration)](recording-actions.md)
-- [Device Recording playback/session and media track implementation guide](device-recording-playback.md) — five audited R2 Device playback routes, separate from Phase-69.F
-- [Device and Credential revocation/rotation](device-lifecycle.md)
-- [Public API compatibility ADR-0048](../docs/adr/ADR-0048-public-api-versioning-error-compatibility-contract.md)
-- [Public v1 reference client](../clients/reference-js/README.md)
+# VDR-Suite Public API v1 — developer guide
 
 ## Status and scope
 
-**Documentation bootstrap — 2026-10-11; source baseline main `8d8dcfbf26d0b6760ad81dc4b2af4fbbd15d55b0`.**
+The agreed F1–F7 feature scope is implemented in the integrated source on
+`main` (PR [#563](https://github.com/hotzenplotz5/vdr-suite/pull/563),
+merge 2026-12-04). The feature freeze of 2026-11-30 still applies.
+This is **not a final API-v1 release or a claim that every route is hardware
+accepted**. The [OpenAPI 3.1 reference](openapi.json) documents **150 HTTP
+method/resource contracts across 126 path templates** at this documentation
+checkpoint, including explicitly first-party-private versioned routes.
+Coverage remains **partial**: counts are not proof of complete method,
+schema, error, grant or SDK equivalence.
 
-The OpenAPI file currently specifies **55 documented HTTP method/resource contracts** across **43 path templates**: discovery root/capabilities, Backend and Channel collections, TimerAssignment collection and item GET, protected TimerAssignment item POST for Timer CREATE, and actor-owned Operation item GET, with selected Account/Device security administration contracts detailed below. Its coverage is explicitly **partial**. This document must not be interpreted as a complete route inventory, a new compatibility guarantee, or proof that a particular daemon build is installed.
+- [CURRENT](../docs/CURRENT.md) — current operational status.
+- [Feature-freeze roadmap](../docs/planning/public-v1-coverage-roadmap.md)
+  — agreed scope and historical implementation work.
+- [Central F8 acceptance matrix](../docs/development/public-v1-final-hardware-acceptance.md)
+  — sole operative hardware acceptance plan, including accepted results.
+- [ADR-0048](../docs/adr/ADR-0048-public-api-versioning-error-compatibility-contract.md)
+  — compatibility and error policy.
 
-The public-v1 contract is distinct from older or browser-private `/api/...` routes, transport/provider implementation details, and the independent acceptance state of the VIDAA app.
-
-## TV client interoperability and actual hardware status (2026-10-25)
-
-This API remains **client-independent**. Samsung Tizen/AVPlay and Hisense VIDAA/MSE share the **same** server-owned Device pairing, credential authorization, backend-scoped grants, Channel/EPG/Recording/MediaSession contracts, and error semantics. They do **not** share an app key vault, packaging/update lifecycle, player/codec acceptance, or automatic hardware acceptance. No content grants are inherited from an earlier pairing or from a second Device with the same display name.
-
-**New verified Samsung S3.3 real-device evidence:** HTTPS discovery of Public API v1 and 31 advertised capabilities, administrator-approved Device pairing, a separate `channels.view@default` grant, denial/empty Backend selection before that grant, then 20 genuine Channel rows after it. All this happened on the real Samsung Tizen 5.5 in a VS Code test installation, not merely in CI. A replacement installation lost the client-side saved credential while leaving the old server Device active; this exposed a duplicated Device identity and an incomplete admin retirement workflow. The ten-second frontend read-only Device refresh exists in source, but its exact interval was not independently timed. **No Channel numeric-order guarantee, live picture/sound, playback, EPG, next-page traversal or credential-preserving update is proven by this test.**
-
-The legacy Channel listing uses `backendId,channelId`; an additive, explicit `sort=backendId,channelNumber,channelId` ordering with independent `ch2_` cursor is an **implementation candidate** for exact VDR `channels.conf` ordering across pages, not yet proof that the installed daemon accepts it. Until a matched deployment is confirmed, deployed client versions must not assume the new mode exists. See [the Channel guide](channel-collection.md#channel-numbering-versus-the-current-collection-order--samsung-hardware-finding-2026-10-25).
-
-The [central cumulative hardware matrix](../docs/development/public-v1-final-hardware-acceptance.md) records accepted evidence and narrowly scoped remaining tests. Historical REAL-VDR passes must not be repeated just because a new TV was tested. The Hisense playback-access blocker remains independently scoped to Hisense; it must not erase the Samsung S3.3 proof or be reported as a Samsung failure. API-v1 final release and a verified matched deployment are still **not accepted**.
+The stable external client surface is distinct from first-party browser
+operations, pre-v1 compatibility aliases and internal provider interfaces.
+A versioned URL alone does not establish a public guarantee. Private browser
+cache/identity/EPG/operations and legacy provider adapters may remain; migrating
+them solely to change their URLs is not part of this release. Optional add-ons,
+platform packaging and TV applications have their own acceptance states.
 
 ## Getting started
 
-Use the origin and reverse-proxy base path of **your own** VDR-Suite deployment, then read the discovery root:
+Use the origin and reverse-proxy base path of your own VDR-Suite installation.
+The base is the externally reachable prefix immediately before `/api/v1`.
 
 ```bash
-SUITE_BASE='https://YOUR-SERVER/VDR-SUITE-BASE'
+SUITE_BASE='https://suite.example/vdr-suite'
 curl --fail-with-body -sS "${SUITE_BASE}/api/v1"
 curl --fail-with-body -sS "${SUITE_BASE}/api/v1/capabilities"
 ```
 
-Here `SUITE_BASE` is the actual externally reachable URL prefix immediately before `/api/v1`; deployments may expose the API at the site root rather than under a proxy prefix. The discovery responses describe compatibility metadata and runtime capability availability; capability `available` is **not** an authorization grant.
+Discovery may be anonymous at the application layer; a reverse proxy may
+apply its own authentication. Advertised capabilities describe availability,
+not permissions. For protected requests use an authenticated identity with
+explicit grants for the selected backend. A Device credential is **not** an
+ordinary Bearer token. Obtain it via the documented pairing workflow and store
+it in the client platform's protected credential store.
 
-Both discovery handlers can return their contract without an authenticated actor. A gateway, reverse proxy or other public-v1 resource may still require authentication. Never infer write permissions from discovery responses. Clients should supply their own supported credentials and headers, rather than assuming browser cookies or falling back to private routes.
+```bash
+# DEVICE_CREDENTIAL is an already issued credentialId.secret, supplied securely.
+curl --fail-with-body -sS \
+  -H "Authorization: VDR-Suite-Device ${DEVICE_CREDENTIAL}" \
+  "${SUITE_BASE}/api/v1/backends"
 
-## Documented Backend collection
+# Replace BACKEND_ID with a backend returned for this actor.
+curl --fail-with-body -sS -G \
+  -H "Authorization: VDR-Suite-Device ${DEVICE_CREDENTIAL}" \
+  --data-urlencode "backendId=${BACKEND_ID}" \
+  --data-urlencode 'limit=20' \
+  "${SUITE_BASE}/api/v1/channels"
+```
 
-The [Backend discovery guide](backend-discovery.md) covers `GET /api/v1/backends`, filtered identity results, `limit`/`cursor` pagination, the authorization-scope boundary, and public Problem Details errors. The machine-readable contract documents the request and response shape but **does not yet define all supported deployment authentication schemes**.
+These examples are read-only and use placeholders, not actual credentials.
+Do not place credentials in URLs, logs or source control. Use HTTPS for
+external clients; never disable TLS verification.
 
-## Documented Channel federation
+## Authentication and authorization
 
-The [Channel federation guide](channel-collection.md) documents explicit 1–16 backend scope selection, `channels.view` authorization, composite identity, keyset pagination, per-source partial success and structured failures. A 200 response can include unavailable sources.
+| Transport | Intended use | Contract |
+| --- | --- | --- |
+| Browser session cookie | First-party Human Account; protected writes also require `X-CSRF-Token` | [Account grants](accounts-and-grants.md), [credential/session administration](account-security-administration.md) |
+| Device credential | Paired TV or other Device Service Actor, exact route and backend grants | [Pairing](device-pairing.md), [Device lifecycle](device-lifecycle.md) |
+| Pairing token | Bounded pairing status and one-time credential issuance; not an actor credential | [Pairing](device-pairing.md), [approval and grants](device-administration.md) |
+| Managed Basic | Deployment-conditional; only routes and actors admitted by the existing server policy | [F2 authentication parity](../docs/development/api-v1-f2-security-parity.md) |
+| Media session cookie / media authorization | Only active authorized media-session byte delivery, separate from control-plane credentials | [Recording playback](device-recording-playback.md), [Live TV](device-live-tv-playback.md) |
 
-## Documented TimerAssignments and Operations
+Pairing grants no automatic content access. Discover backends with the same
+actor that will read or mutate a resource; preserve the exact backend and
+opaque public IDs in subsequent requests. Administrator approval and backend
+grants are separate operations. Never use a browser administrator as a
+substitute for a Device test, and never retry a denied request through a
+private provider route.
 
-The [TimerAssignment developer contract](timer-assignments.md) covers Backend-scoped keyset pagination, minimal item reads with `ETag`/conditional `304`, and safe CREATE admission requiring `If-Match`, `Idempotency-Key` and an empty `{}` request body. The [Operation read contract](operation-status.md) describes the durable actor-owned status record and explains why HTTP `200`/`202` must not be confused with successful native Timer execution. This corresponds to the eight historical Phase-69.F stable method/resource pairs, while the full modern source contains additional separately gated endpoints.
+The OpenAPI security alternatives describe supported transport shapes, not a
+grant catalogue or a new security authority. The existing
+[SecurityHttpGate](../core/security/include/SecurityHttpGate.h) and domain
+owners enforce authentication, scoped grants, CSRF, ownership and current
+availability.
 
-## Documented Account and Device bootstrap contracts
+## Contract catalogue
 
-The [Account/Grant guide](accounts-and-grants.md) documents three global-administration read routes and separate Account vs grant-set ETags. The [Device pairing guide](device-pairing.md) documents anonymous bootstrap, token-only polling and one-time Device credential issuance. The [administrative Device guide](device-administration.md) additionally specifies pairing decision and Device grant administration (including scoped grant mutation). These operations **do not** mean the full Account/Device credential/session metadata, revoke/rotation or private client surface is documented, and a Device still has **zero automatic content grants** after pairing.
+Use the linked domain guide together with the exact method/path and schema in
+[OpenAPI](openapi.json). The domain guides explain semantics that cannot be
+inferred from DTOs alone.
 
-## Documented Account mutations and Device lifecycle
+| Domain | Public-v1 contract / developer reference |
+| --- | --- |
+| Discovery and backends | [Backend discovery](backend-discovery.md), `GET /api/v1`, `/capabilities`, `/backends` |
+| Channels | [Channel collection](channel-collection.md): scoped lists, native-number ordering, adjacent-channel and complete catalogue modes |
+| EPG, search, genres | [EPG window](public-epg-window-pagination.md), [recording/EPG browse](recording-browse-epg.md), [EPG genres](epg-genres-public-v1.md), [generic search](public-v1-generic-search.md) |
+| Recording browse and metadata | [Browse and folders](recording-browse-epg.md), [metadata detail](public-recording-metadata-detail.md), [artwork](public-recording-artwork.md), [metadata resolve](public-v1-metadata-resolve.md) |
+| Recording actions | [Validate/execute rename, move, delete](recording-actions.md), [Marks/Cut and recordings.edit](../docs/development/api-v1-f6-recording-marks-cut-scope.md) |
+| Timers and assignments | [TimerAssignments](timer-assignments.md), [EPG TimerIntent](epg-timer-intents.md), [native/manual timer REST and JS contracts](../clients/reference-js/README.md); see OpenAPI for AUX, native live list, direct editor actions and conflicts |
+| SearchTimers | [SearchTimer contract](search-timers.md): list/detail, stored and draft preview, create, revision and mutations |
+| Durable operations | [Operation status](operation-status.md) — admission, ETag, idempotency, reconciliation |
+| Human Accounts | [Accounts/grants](accounts-and-grants.md), [mutations](account-mutations.md), [credentials and sessions](account-security-administration.md) |
+| Device identity | [Pairing](device-pairing.md), [administration](device-administration.md), [lifecycle](device-lifecycle.md) |
+| Live TV and media | [Device Live TV](device-live-tv-playback.md), [Recording playback, tracks, subtitles, trickplay, progress and shared resume](device-recording-playback.md) |
+| Events | [Device SSE](device-live-events.md), [Operation status/events](operation-status.md); browser event routes are first-party |
+| Optional add-ons | [Media Tools](../addons/media-tools/README.md), [Image Gallery](../addons/image-gallery/README.md), and the matching OpenAPI operations; availability and grants remain runtime-specific |
 
-[Account mutation guidance](account-mutations.md) now covers global account CREATE with durable Idempotency-Key, ETag-fenced Account lifecycle changes and grant-set desired-state writes. [Device lifecycle guidance](device-lifecycle.md) covers Device/Credential revocation and one-time Credential rotation, including the Browser Session requirement and unrecoverable-secret failure mode. No installed-runtime acceptance is inferred from this documentation-only branch.
+## Common client semantics
 
-## Documented Human Credential and Session administration
+**Identity and pagination.** IDs are opaque and backend-scoped where specified.
+Do not decode `rec_`, native binding IDs, `op_` or cursors to derive a
+filesystem path or provider resource. Follow the documented next cursor with
+identical scope/filter/sort; restart the list on a stale cursor according to its
+contract. Flat Recording and Channel collections use keyset pagination; folder,
+genre and some search views use offset pagination. A partial response, cached
+snapshot, unavailable source or unknown inventory is not an authoritative empty
+result.
 
-The [Credential/Session administration guide](account-security-administration.md) covers secret-free Account Credential and Browser Session collections, independent item lifecycle ETags and synchronous administrator revocation. In contrast with item GETs, collection GETs are **not paginated and have no ETag**. Revoking a human-password Credential also fences its issuing Browser Sessions and preserves the final usable administrator.
+**Reads and revisions.** Conditional item reads may return 304 with no body;
+reuse only the matching previously authorized representation. Do not invent
+ETags on unrevisioned items or collections. Use the exact returned opaque
+`ETag`/revision for the operation that defines it.
 
-## Recording, genre and EPG read contracts
+**Writes and failures.** Where specified, send `If-Match` and an
+`Idempotency-Key` for one logical operation. HTTP 202 acknowledges admission,
+not native execution. Observe its returned Operation through the documented
+read/SSE contract and reconcile using the native readback. A timeout or
+`outcome_unknown` is not proof of no effect; do not blindly redispatch.
+Use the endpoint's exact error representation: Public Problem Details is the
+common contract, while some existing runtime/add-on paths have JSON error
+envelopes. Handle 401 (authentication), 403 (authorization/CSRF), 404
+(not found or hidden), 409 (conflict), 412 (revision), 422 (invalid semantic
+request) and 503 (unavailable) where specified. Do not treat every 200 as
+success for every source.
 
-[Recording/genre/EPG guide](recording-browse-epg.md) documents four additional backend-scoped GET operations. The Recording endpoint has **two deliberately different pagination modes** (keyset list vs offset folder view), genre membership uses offset, and cached EPG now/next returns at most two items. These are read-only metadata contracts, **not** Device Recording playback or media-track endpoints.
+**Events.** Subscribe to the existing Device or Operation SSE contract
+with the correct actor and backend; treat updates as invalidation hints and
+read the authoritative snapshot. On reconnect, epoch change, gap or resync,
+reconcile from the documented snapshot; do not manufacture replay events or
+introduce periodic data polling. The client owns stream lifecycle and backoff.
+See [Device SSE](device-live-events.md).
 
-## Machine-readable Device Recording playback subset
+**Playback.** Discover actual player capabilities; create the appropriate
+owned MediaSession, use its returned media transport, and stop it explicitly.
+A successful session response does not prove picture, sound, seeking or
+subtitle decoding. Progress is a measured playback position, not elapsed
+wall time. Shared history requires explicit administrator-approved playback
+account binding and current grants; unlinked Devices are independent actors.
+See [Device recording playback](device-recording-playback.md).
 
-The [Device Recording playback contract](device-recording-playback.md) is now represented in this OpenAPI file by exactly **five** additional Device-owned routes: Session create/status/stop, track inventory and subtitle selection. The model includes nullable index-backed duration, scoped media cookie handling, Device-only `media.recording.play` ownership and either text/vtt or JSON subtitle-off success. It describes source-merged **post-Phase-69 R2**, not original Phase-69.F acceptance and not proof of installed Hisense/yaVDR picture/sound acceptance. The `/api/v1/media/sessions/...` media-byte gateway, decoder-specific playback outcomes and persistent resume-position APIs are **not** modeled here.
+**Native VDR authority.** Native tuner, timer, recording, marks and cut
+execution stays in VDR through existing service/Agent/SuiteBridge adapters.
+Standard epgsearch is the supported SearchTimer basis; CREATE/LIST use
+RESTfulAPI and version/update/toggle/delete use existing SVDRP internally.
+Native lock-atomic CAS and persistent native generation guarantees are not
+promised. The [central matrix](../docs/development/public-v1-final-hardware-acceptance.md)
+records the operator's 2026-11-17 decision and remaining evidence.
 
-## What is implemented but not yet in this OpenAPI subset?
+## JavaScript reference client
 
-The source contains additional public-v1 resources still **outside this partial OpenAPI**, notably Account password reset/rotation (if and when accepted), Device metadata and administration surfaces, other Device/Account surfaces beyond the five newly reviewed R2 routes. The Account lifecycle/CREATE, Account and Device grants, Device revocation/rotation, and Account Credential/Session revoke operations listed above **are documented**; no further route is promoted merely because it appears in the implementation code.
+The [reference client](../clients/reference-js/README.md) is source code, not
+a published npm package or a TV player. Use its exported
+`VdrSuitePublicV1Client.createClient({baseUrl, fetch, headers, credentials})`
+with the caller's existing transport. It does not create credentials, acquire
+grants, automatically poll operations, retry uncertain mutations or fall back
+to legacy endpoints. Browser-only helpers are not external Device contracts.
+See the client guide for concrete call signatures and the
+[implementation](../clients/reference-js/public-v1-client.js).
 
-For extension work, audit the exact route, method, response, authentication/permission rules, error cases, tests, and accepted contract status **before** adding each operation to `openapi.json`. The historical [Phase 69.F client matrix](../docs/development/phase-69f-client-contract-matrix.json) is bounded evidence, **not** a complete present-day route manifest.
+Samsung Tizen, Hisense VIDAA, Kodi and future clients use the same public
+server contract but supply their own credential storage, player and lifecycle.
+Historical Samsung channel-read evidence does not prove current TV playback
+or update persistence. Browser playback, seek, track change, resume and SRT
+were separately accepted on real yaVDR on 2026-12-03. Device-specific playback
+and shared resume remain F8 acceptance items, not missing server endpoints.
 
-Relevant implementation and verification entry points:
+## Verification and maintenance
 
-- [Public-v1 runtime](rest/src/PublicApiRuntime.cpp) and [headers](rest/include/PublicApiRuntime.h)
-- [HTTP router](rest/src/ApiRouter.cpp) and [security gate](../core/security/include/SecurityHttpGate.h)
-- [Public-v1 inventory guard](../tools/check_phase69_public_api_inventory.py)
-- [Phase 69.F contract matrix guard](../tools/check_phase69f_client_contract_matrix.py)
-- [Public-v1 reference client](../clients/reference-js/public-v1-client.js)
-- [Merged Device Recording playback contract](../docs/development/public-v1-device-recording-playback.md)
+The [REST implementation guide](rest/README.md) explains the owner boundary.
+The existing [OpenAPI checker](../tools/check_public_v1_openapi.py) and
+[regression tests](../tools/tests/test_public_v1_openapi.py) run under
+`make test-docs`; the [route inventory guard](../tools/check_phase69_public_api_inventory.py)
+covers its explicit source inventory. Neither proves all dynamic paths,
+methods, schema equivalence or real deployed behavior. The
+[acceptance runner](../tools/api-v1-acceptance/README.md) has its own bounded
+coverage. Do not promote private endpoints, infer grants, or declare complete
+OpenAPI coverage just because a route literal or client helper exists.
+Review the exact runtime owner, authorization, method, response/error,
+documentation and existing tests for any remaining public contract gap.
 
-## Automatic audited OpenAPI drift check
+The one F8 acceptance plan remains the
+[central matrix](../docs/development/public-v1-final-hardware-acceptance.md).
+Previously accepted tests are retained. The final installed candidate,
+remaining new/special-case tests and final release decision are separate from
+source documentation. No installation or live mutation is authorized by this
+guide.
 
-The dependency-free [audited Public-v1 checker](../tools/check_public_v1_openapi.py) and its [regression tests](../tools/tests/test_public_v1_openapi.py) are run by the existing `make test-docs` CI job. They fail when an audited method/path disappears from this OpenAPI, a matching actual C++ GET/POST handler anchor disappears, a local schema reference is missing, path parameters/operation IDs become inconsistent, or a documented strong precondition or actor/token boundary is weakened. No runtime credentials or server connection is involved.
-
-The audited checker inventory is deliberately **limited to its 41 source-reviewed baseline methods**, even though the current OpenAPI file specifies 55 operations across 43 templates, not the entire present-day Public-v1 API. Newly introduced routes still require a deliberate API review and explicit expansion of the audited inventory; this is not full OpenAPI Schema validation or proof of live HTTP behavior. GitHub CI for this branch is only automatically triggered when its workflow event rules match (e.g. a PR), so code inclusion alone does not prove the CI job has run.
-
-## Maintenance rule
-
-API changes must be reviewed together with the **matching developer contract**, tests and classification (public-v1, pre-v1 transition, first-party private, or internal/provider). Updating a static OpenAPI file alone does **not** prove conformance. Bounded audited route/spec drift enforcement is now wired into `make test-docs`; a complete route-discovery and formal OpenAPI security/schema conformance gate remains follow-up work.
-
-## Back
-
-- [Project README](../README.md)
-- [Documentation index](../docs/index.md)
+[Project README](../README.md) · [Documentation home](../docs/index.md)

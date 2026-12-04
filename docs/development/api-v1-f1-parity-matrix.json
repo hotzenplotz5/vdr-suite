@@ -30,7 +30,8 @@
     {
       "id": "backends",
       "prefixes": [
-        "/api/v1/backends"
+        "/api/v1/backends",
+        "/api/v1/browser/backends"
       ],
       "browserGroups": [
         "backends"
@@ -87,6 +88,7 @@
       ],
       "browserGroups": [
         "recordings",
+        "recording-public-candidates",
         "genre-extension"
       ],
       "legacyExamples": [
@@ -100,7 +102,7 @@
     {
       "id": "metadata-artwork",
       "prefixes": [
-        "/api/v1/backends/{backendId}/metadata/resolve",
+        "/api/v1/backends/{backendId}/metadata/resolve", "/api/v1/backends/{backendId}/recordings/metadata",
         "/api/v1/recordings/{recordingId}/artwork",
         "/api/v1/epg/artwork",
         "/api/v1/epg/preferred-artwork"
@@ -200,9 +202,8 @@
     },
     {
       "id": "first-party-support",
-      "prefixes": [],
+      "prefixes": ["/api/v1/browser/events", "/api/v1/browser/epg/now-next", "/api/v1/browser/epg/now-next-artwork", "/api/v1/browser/epg/window", "/api/v1/browser/epg/channel-window", "/api/v1/browser/epg/metadata"],
       "browserGroups": [
-        "vdr-capabilities-runtime",
         "epg-cache",
         "recording-support",
         "search-timer-cache",
