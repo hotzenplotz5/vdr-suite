@@ -341,12 +341,18 @@ jobs:
           retention-days: 7
 
   plugin-only-resolute-yavdr:
-    name: Ubuntu 26.04 Resolute selectable VDR API 14 plugin-only build
+    name: Ubuntu 26.04 Resolute VDR ${{ matrix.vdr_version }} API 14 plugin-only build
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        vdr_version: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.vdr_version) || '["2.8.3","2.8.4"]') }}
+    # The new ABI experiment adds no mandatory CI gate.
+    continue-on-error: ${{ matrix.vdr_version == '2.8.4' }}
     env:
-      TARGET_VDR_VERSION: ${{ inputs.vdr_version || '2.8.3' }}
+      TARGET_VDR_VERSION: ${{ matrix.vdr_version }}
     steps:
       - name: Bootstrap git before source checkout
         shell: bash
@@ -460,7 +466,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: suitebridge-package-resolute-experimental
+          name: suitebridge-package-resolute-${{ matrix.vdr_version }}-experimental
           path: package-artifacts-resolute/
           if-no-files-found: warn
           retention-days: 7
