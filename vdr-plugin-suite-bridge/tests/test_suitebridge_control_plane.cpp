@@ -1,0 +1,646 @@
+#include "../suitebridge_control_plane.h"
+#include "../suitebridge_music_snapshot.h"
+#include <cstring>
+
+#include <algorithm>
+#include <cassert>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <future>
+#include <mutex>
+#include <poll.h>
+#include <string>
+#include <thread>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include <vector>
+
+using namespace vdrsuite::agent::control;
+
+namespace
+{
+
+Response transact(
+    const std::string& path,
+    Operation operation,
+    std::uint64_t requestId,
+    std::uint64_t deadline,
+    const std::string& payload = {})
+{
+  const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+  assert(fd >= 0);
+
+  sockaddr_un address{};
+  address.sun_family = AF_UNIX;
+  std::copy(path.begin(), path.end(), address.sun_path);
+  address.sun_path[path.size()] = '\0';
+  assert(connect(
+      fd,
+      reinterpret_cast<const sockaddr*>(&address),
+      sizeof(address)) == 0);
+
+  Request request;
+  request.operation = operation;
+  request.requestId = requestId;
+  request.deadlineNanoseconds = deadline;
+  request.payload = payload;
+
+  std::vector<std::uint8_t> bytes;
+  assert(encodeRequest(request, bytes));
+  assert(send(fd, bytes.data(), bytes.size(), 0) ==
+      static_cast<ssize_t>(bytes.size()));
+
+  bytes.assign(MaximumResponseFrameBytes + 1, 0);
+  const ssize_t received =
+      recv(fd, bytes.data(), bytes.size(), MSG_TRUNC);
+  assert(received > 0);
+  bytes.resize(static_cast<std::size_t>(received));
+  close(fd);
+
+  Response response;
+  std::string reason;
+  assert(decodeResponse(bytes, response, reason));
+  return response;
+}
+
+int openPresentationSubscription(
+    const std::string& path,
+    std::uint64_t requestId,
+    std::uint64_t deadline,
+    Response& initialResponse,
+    Operation operation = Operation::HbbtvPresentationSubscribe)
+{
+  const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+  assert(fd >= 0);
+  sockaddr_un address{};
+  address.sun_family = AF_UNIX;
+  std::copy(path.begin(), path.end(), address.sun_path);
+  address.sun_path[path.size()] = '\0';
+  assert(connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0);
+
+  Request request;
+  request.operation = operation;
+  request.requestId = requestId;
+  request.deadlineNanoseconds = deadline;
+  std::vector<std::uint8_t> bytes;
+  std::string reason;
+  assert(encodeRequest(request, bytes));
+  assert(send(fd, bytes.data(), bytes.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(bytes.size()));
+
+  pollfd descriptor{};
+  descriptor.fd = fd;
+  descriptor.events = POLLIN;
+  assert(poll(&descriptor, 1, 1000) == 1);
+  bytes.resize(MaximumResponseFrameBytes + 1);
+  const ssize_t received = recv(fd, bytes.data(), bytes.size(), MSG_TRUNC);
+  assert(received > 0);
+  assert(static_cast<std::size_t>(received) <= bytes.size());
+  bytes.resize(static_cast<std::size_t>(received));
+  assert(decodeResponse(bytes, initialResponse, reason));
+  assert(initialResponse.requestId == requestId);
+  assert(initialResponse.result == Result::Success);
+  assert(initialResponse.replyCode == 900);
+  return fd;
+}
+
+Response receivePresentationEvent(int fd)
+{
+  pollfd descriptor{};
+  descriptor.fd = fd;
+  descriptor.events = POLLIN;
+  assert(poll(&descriptor, 1, 1000) == 1);
+  std::vector<std::uint8_t> bytes(MaximumResponseFrameBytes + 1);
+  const ssize_t received = recv(fd, bytes.data(), bytes.size(), MSG_TRUNC);
+  assert(received > 0);
+  assert(static_cast<std::size_t>(received) <= bytes.size());
+  bytes.resize(static_cast<std::size_t>(received));
+  Response response;
+  std::string reason;
+  assert(decodeResponse(bytes, response, reason));
+  assert(response.result == Result::Success);
+  assert(response.replyCode == 900);
+  return response;
+}
+
+}
+
+int main()
+{
+  MP3EventV1 nativeEvent{};
+  nativeEvent.size = sizeof(nativeEvent); nativeEvent.kind = 2;
+  nativeEvent.state.size = sizeof(nativeEvent.state); nativeEvent.state.sequence = 42;
+  assert(IsSuiteBridgeMusicEvent(nativeEvent));
+  nativeEvent.state.size--;
+  assert(!IsSuiteBridgeMusicEvent(nativeEvent));
+  nativeEvent.state.size++;
+  nativeEvent.state.sequence = 0;
+  assert(!IsSuiteBridgeMusicEvent(nativeEvent));
+
+  // Exercise the same provider adapter as production via a service fixture.
+  int providerCalls = 0;
+  bool present = true, stateSupported = true, badSize = false;
+  auto provider = [&](const char *id, void *data) {
+    ++providerCalls;
+    if (!present) return false;
+    if (std::strcmp(id, "MP3-Capabilities-v1") == 0) {
+      auto &caps = *static_cast<MP3CapabilitiesV1 *>(data);
+      assert(caps.size == sizeof(caps));
+      caps.flags = stateSupported ? 7 : 0;
+      if (badSize) --caps.size;
+      return true;
+    }
+    assert(std::strcmp(id, "MP3-PlaybackState-v1") == 0);
+    auto &state = *static_cast<MP3PlaybackStateV1 *>(data);
+    assert(state.size == sizeof(state));
+    state.mode = 2; state.sequence = 42; state.trackId = 9;
+    state.positionMs = 1234; state.durationMs = 5678;
+    state.selected = 1; state.count = 2;
+    std::strcpy(state.title, "Grüße \"Test\"\n");
+    state.artist[0] = static_cast<char>(0xff);
+    std::strcpy(state.filename, "/private/music.flac");
+    return true;
+  };
+  auto snapshot = ReadSuiteBridgeMusicSnapshot("bad", provider);
+  assert(snapshot.replyCode == 501 && providerCalls == 0);
+  present = false;
+  assert(!ReadSuiteBridgeMusicSnapshot("", provider).handled);
+  present = true; badSize = true;
+  assert(ReadSuiteBridgeMusicSnapshot("", provider).replyCode == 451);
+  badSize = false; stateSupported = false;
+  assert(ReadSuiteBridgeMusicSnapshot("", provider).payload ==
+         "{\"schema\":1,\"flags\":0,\"playback\":null}");
+  stateSupported = true;
+  snapshot = ReadSuiteBridgeMusicSnapshot("", provider);
+  assert(snapshot.replyCode == 900);
+  assert(snapshot.payload.find("\"sequence\":42") != std::string::npos);
+  assert(snapshot.payload.find("\"title\":\"Grüße \\\"Test\\\"\\u000a\"") != std::string::npos);
+  assert(snapshot.payload.find("\\ufffd") != std::string::npos);
+  assert(snapshot.payload.find("/private/") == std::string::npos);
+  assert(requestPayloadLimit(Operation::MusicSnapshot) == 0);
+  assert(serviceClass(Operation::MusicSnapshot) == ServiceClass::ExternalPluginInteractive);
+  const std::string path =
+      "/tmp/vdr-suite-control-plane-" +
+      std::to_string(getpid()) + ".sock";
+
+  std::mutex mutex;
+  std::condition_variable changed;
+
+  bool firstCriticalStarted = false;
+  bool releaseFirstCritical = false;
+  int criticalExecutions = 0;
+
+  bool interactiveStarted = false;
+  bool releaseInteractive = false;
+
+  bool externalPluginStarted = false;
+  bool releaseExternalPlugin = false;
+
+  bool backgroundProviderStarted = false;
+  bool releaseBackgroundProvider = false;
+
+  SuiteBridgeControlPlane server(path, 1, 1, 1, 1);
+  assert(server.Start(
+      [&](Operation operation, const std::string& payload) {
+        if (operation == Operation::MusicSnapshot)
+          return ReadSuiteBridgeMusicSnapshot(payload, provider);
+        SuiteBridgeCommandResult result{true, 250, "{}"};
+
+        if (operation == Operation::LiveStatus) {
+          std::unique_lock<std::mutex> lock(mutex);
+          ++criticalExecutions;
+          if (criticalExecutions == 1) {
+            firstCriticalStarted = true;
+            changed.notify_all();
+            changed.wait(lock, [&] { return releaseFirstCritical; });
+          }
+        }
+
+        if (operation == Operation::OsdSnapshot) {
+          std::unique_lock<std::mutex> lock(mutex);
+          interactiveStarted = true;
+          changed.notify_all();
+          changed.wait(lock, [&] { return releaseInteractive; });
+          result.replyCode = 900;
+        }
+
+        if (operation == Operation::HbbtvPresentation) {
+          std::unique_lock<std::mutex> lock(mutex);
+          externalPluginStarted = true;
+          changed.notify_all();
+          changed.wait(lock, [&] { return releaseExternalPlugin; });
+        }
+
+        if (operation == Operation::RecordingMetadata) {
+          std::unique_lock<std::mutex> lock(mutex);
+          backgroundProviderStarted = true;
+          changed.notify_all();
+          changed.wait(lock, [&] { return releaseBackgroundProvider; });
+        }
+
+        return result;
+      }));
+
+  const auto expired = transact(
+      path,
+      Operation::LiveCapability,
+      1,
+      monotonicNowNanoseconds() - 1);
+  assert(expired.result == Result::DeadlineExpired);
+
+  const auto longDeadline =
+      monotonicNowNanoseconds() + 2ULL * 1000ULL * 1000ULL * 1000ULL;
+
+  auto firstCritical = std::async(std::launch::async, [&] {
+    return transact(
+        path,
+        Operation::LiveStatus,
+        2,
+        longDeadline,
+        "lease\nepoch");
+  });
+
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    assert(changed.wait_for(
+        lock,
+        std::chrono::seconds(1),
+        [&] { return firstCriticalStarted; }));
+  }
+
+  const auto shortDeadline =
+      monotonicNowNanoseconds() + 60ULL * 1000ULL * 1000ULL;
+
+  auto queuedCritical = std::async(std::launch::async, [&] {
+    return transact(
+        path,
+        Operation::LiveStatus,
+        3,
+        shortDeadline,
+        "lease\nepoch");
+  });
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+  const auto overloaded = transact(
+      path,
+      Operation::LiveStatus,
+      4,
+      longDeadline,
+      "lease\nepoch");
+  assert(overloaded.result == Result::Overloaded);
+
+  std::this_thread::sleep_for(std::chrono::milliseconds(80));
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    releaseFirstCritical = true;
+  }
+  changed.notify_all();
+
+  assert(firstCritical.get().result == Result::Success);
+  assert(queuedCritical.get().result == Result::DeadlineExpired);
+  assert(criticalExecutions == 1);
+
+  auto blockedInteractive = std::async(std::launch::async, [&] {
+    return transact(
+        path,
+        Operation::OsdSnapshot,
+        5,
+        longDeadline);
+  });
+
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    assert(changed.wait_for(
+        lock,
+        std::chrono::seconds(1),
+        [&] { return interactiveStarted; }));
+  }
+
+  const auto criticalStarted = std::chrono::steady_clock::now();
+  const auto criticalWhileInteractiveBlocked = transact(
+      path,
+      Operation::LiveCapability,
+      6,
+      longDeadline);
+  const auto criticalElapsed =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - criticalStarted);
+
+  assert(criticalWhileInteractiveBlocked.result == Result::Success);
+  assert(criticalElapsed < std::chrono::milliseconds(150));
+
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    releaseInteractive = true;
+  }
+  changed.notify_all();
+
+  assert(blockedInteractive.get().result == Result::Success);
+
+  auto blockedExternalPlugin = std::async(std::launch::async, [&] {
+    return transact(
+        path,
+        Operation::HbbtvPresentation,
+        7,
+        longDeadline,
+        "META 1 session-a");
+  });
+
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    assert(changed.wait_for(
+        lock,
+        std::chrono::seconds(1),
+        [&] { return externalPluginStarted; }));
+  }
+
+  const auto osdStarted = std::chrono::steady_clock::now();
+  const auto osdWhileHbbtvBlocked = transact(
+      path,
+      Operation::OsdSnapshot,
+      8,
+      longDeadline);
+  const auto osdElapsed =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - osdStarted);
+
+  assert(osdWhileHbbtvBlocked.result == Result::Success);
+  assert(osdElapsed < std::chrono::milliseconds(150));
+
+  const auto liveStarted = std::chrono::steady_clock::now();
+  const auto liveWhileHbbtvBlocked = transact(
+      path,
+      Operation::LiveCapability,
+      9,
+      longDeadline);
+  const auto liveElapsed =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - liveStarted);
+
+  assert(liveWhileHbbtvBlocked.result == Result::Success);
+  assert(liveElapsed < std::chrono::milliseconds(150));
+
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    releaseExternalPlugin = true;
+  }
+  changed.notify_all();
+  assert(blockedExternalPlugin.get().result == Result::Success);
+
+  auto blockedBackgroundProvider = std::async(std::launch::async, [&] {
+    return transact(
+        path,
+        Operation::RecordingMetadata,
+        10,
+        longDeadline,
+        "recording-key");
+  });
+
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    assert(changed.wait_for(
+        lock,
+        std::chrono::seconds(1),
+        [&] { return backgroundProviderStarted; }));
+  }
+
+  assert(serviceClass(Operation::EpgTypeSnapshot) ==
+      ServiceClass::BackgroundProvider);
+  auto queuedEpgTypeSnapshot = std::async(std::launch::async, [&] {
+    return transact(
+        path,
+        Operation::EpgTypeSnapshot,
+        13,
+        longDeadline,
+        "100 200 0 64");
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  assert(queuedEpgTypeSnapshot.wait_for(std::chrono::milliseconds(20)) ==
+      std::future_status::timeout);
+
+  const auto liveProviderStarted = std::chrono::steady_clock::now();
+  const auto liveWhileProviderBlocked = transact(
+      path,
+      Operation::LiveCapability,
+      11,
+      longDeadline);
+  const auto liveProviderElapsed =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - liveProviderStarted);
+  assert(liveWhileProviderBlocked.result == Result::Success);
+  assert(liveProviderElapsed < std::chrono::milliseconds(150));
+
+  const auto osdProviderStarted = std::chrono::steady_clock::now();
+  const auto osdWhileProviderBlocked = transact(
+      path,
+      Operation::OsdSnapshot,
+      12,
+      longDeadline);
+  const auto osdProviderElapsed =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - osdProviderStarted);
+  assert(osdWhileProviderBlocked.result == Result::Success);
+  assert(osdProviderElapsed < std::chrono::milliseconds(150));
+
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    releaseBackgroundProvider = true;
+  }
+  changed.notify_all();
+  assert(blockedBackgroundProvider.get().result == Result::Success);
+  assert(queuedEpgTypeSnapshot.get().result == Result::Success);
+
+  assert(serviceClass(Operation::HbbtvPresentationSubscribe) ==
+      ServiceClass::ExternalPluginInteractive);
+  Response initialPresentationEvent;
+  const int presentationEventsFd = openPresentationSubscription(
+      path, 14, longDeadline, initialPresentationEvent);
+  assert(initialPresentationEvent.payload.empty());
+  assert(server.SnapshotMetrics().executedByOperation[23] == 1);
+
+  assert(server.PublishHbbtvPresentationChanged("session-a", 1));
+  auto presentationEvent = receivePresentationEvent(presentationEventsFd);
+  assert(presentationEvent.payload == "session-a\n1");
+  assert(!server.PublishHbbtvPresentationChanged("session-a", 1));
+  assert(server.PublishHbbtvPresentationChanged("session-a", 2));
+  assert(server.PublishHbbtvPresentationChanged("session-a", 3));
+
+  std::string latestPresentationPayload = presentationEvent.payload;
+  for (int attempt = 0;
+       attempt < 3 && latestPresentationPayload != "session-a\n3";
+       ++attempt) {
+    latestPresentationPayload =
+        receivePresentationEvent(presentationEventsFd).payload;
+  }
+  assert(latestPresentationPayload == "session-a\n3");
+  close(presentationEventsFd);
+
+  Response reconnectPresentationEvent;
+  const int reconnectPresentationEventsFd = openPresentationSubscription(
+      path, 15, longDeadline, reconnectPresentationEvent);
+  assert(reconnectPresentationEvent.payload == "session-a\n3");
+  assert(server.SnapshotMetrics().executedByOperation[23] == 2);
+  assert(server.PublishHbbtvPresentationChanged("session-b", 1));
+  assert(receivePresentationEvent(reconnectPresentationEventsFd).payload ==
+      "session-b\n1");
+  close(reconnectPresentationEventsFd);
+
+  Response initialStatus;
+  const int statusFd = openPresentationSubscription(
+      path, 16, longDeadline, initialStatus, Operation::StatusSubscribe);
+  assert(initialStatus.payload == StatusChangedHint);
+  assert(server.SnapshotMetrics().executedByOperation[24] == 1);
+  // Different subscription contracts must not leak into each other.
+  assert(server.PublishHbbtvPresentationChanged("session-b", 2));
+  pollfd statusPoll{statusFd, POLLIN, 0};
+  assert(poll(&statusPoll, 1, 50) == 0);
+  bool published = false;
+  const auto hintDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (!published && std::chrono::steady_clock::now() < hintDeadline) {
+    published = server.TryPublishStatusChanged();
+    if (!published) std::this_thread::yield();
+  }
+  assert(published);
+  assert(receivePresentationEvent(statusFd).payload == StatusChangedHint);
+  close(statusFd);
+  Response reconnectedStatus;
+  const int nextStatusFd = openPresentationSubscription(
+      path, 17, longDeadline, reconnectedStatus, Operation::StatusSubscribe);
+  assert(reconnectedStatus.payload == StatusChangedHint);
+  // Music is a separate invalidation domain; initial/reconnect always
+  // request a fresh snapshot and neither status nor HbbTV hints leak.
+  assert(requestPayloadLimit(Operation::MusicSubscribe) == 0);
+  Response musicInitial;
+  const auto musicDeadline = monotonicNowNanoseconds() + 2000000000ULL;
+  const int musicFd = openPresentationSubscription(
+      path, 19, musicDeadline, musicInitial, Operation::MusicSubscribe);
+  assert(musicInitial.payload == MusicChangedHint);
+  bool musicPublished = false;
+  const auto musicHintDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (!musicPublished && std::chrono::steady_clock::now() < musicHintDeadline) {
+    musicPublished = server.TryPublishMusicChanged();
+    if (!musicPublished) std::this_thread::yield();
+  }
+  assert(musicPublished);
+  assert(receivePresentationEvent(musicFd).payload == MusicChangedHint);
+  pollfd statusOnly{nextStatusFd, POLLIN, 0};
+  assert(poll(&statusOnly, 1, 50) == 0);
+  published = false;
+  const auto statusHintDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  while (!published && std::chrono::steady_clock::now() < statusHintDeadline) {
+    published = server.TryPublishStatusChanged();
+    if (!published) std::this_thread::yield();
+  }
+  assert(published);
+  assert(receivePresentationEvent(nextStatusFd).payload == StatusChangedHint);
+  pollfd musicOnly{musicFd, POLLIN, 0};
+  assert(poll(&musicOnly, 1, 50) == 0);
+  assert(server.PublishHbbtvPresentationChanged("session-b", 3));
+  assert(poll(&musicOnly, 1, 50) == 0);
+  close(nextStatusFd);
+  close(musicFd);
+  Response reconnectedMusic;
+  const int musicReconnectFd = openPresentationSubscription(
+      path, 20, monotonicNowNanoseconds() + 1000000000ULL,
+      reconnectedMusic, Operation::MusicSubscribe);
+  assert(reconnectedMusic.payload == MusicChangedHint);
+  close(musicReconnectFd);
+  assert(server.SnapshotMetrics().executedByOperation[26] == 2);
+
+  const auto music = transact(path, Operation::MusicSnapshot, 18,
+      monotonicNowNanoseconds() + 1000000000ULL);
+  assert(music.result == Result::Success && music.payload == snapshot.payload);
+  assert(server.SnapshotMetrics().executedByOperation[25] == 1);
+
+  // Actual socket pending while the native catalog worker runs. Shared
+  // external-plugin reads still complete; borrowed rows are copied.
+  {
+    using namespace vdrsuite::agent::music;
+    Query query; query.kind=Albums; query.flags=ArtworkId;
+    query.artist="Künstler\nName"; query.limit=2;
+    std::string payload;
+    assert(encodeQuery(query,payload));
+    Query decoded;
+    assert(decodeQuery(payload,decoded) && decoded.artist==query.artist);
+    auto pending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,21,
+          monotonicNowNanoseconds()+3000000000ULL,payload);
+    });
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    while(server.SnapshotMetrics().admittedByOperation[27]==0 &&
+          std::chrono::steady_clock::now()<until) std::this_thread::yield();
+    assert(server.SnapshotMetrics().admittedByOperation[27]==1);
+    bool submitted=false;
+    while(!submitted && std::chrono::steady_clock::now()<until)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
+        auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
+        assert(q.kind==Albums && q.flags==ArtworkId && q.limit==2);
+        assert(std::string(q.artist)==query.artist);
+        q.status=0; q.requestId=91; submitted=true; return true;
+      });
+    assert(submitted);
+    assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    assert(transact(path,Operation::MusicSnapshot,22,
+        monotonicNowNanoseconds()+1000000000ULL).result==Result::Success);
+    assert(transact(path,Operation::MusicCatalogQuery,23,
+        monotonicNowNanoseconds()+1000000000ULL,payload).result==Result::Overloaded);
+    MP3CatalogRowV1 borrowed{};
+    borrowed.id=17; borrowed.count=8; borrowed.flags=ArtworkId;
+    std::strcpy(borrowed.source,"local"); std::strcpy(borrowed.title,"Album");
+    std::strcpy(borrowed.path,"/private/native.flac");
+    MP3CatalogResultV1 result{};
+    result.size=sizeof(result); result.kind=Albums; result.requestId=90;
+    result.rows=&borrowed; result.count=1; result.flags=ArtworkId|16U;
+    assert(!server.AcceptMusicCatalogResult(result));
+    result.requestId=91;
+    assert(server.AcceptMusicCatalogResult(result));
+    std::strcpy(borrowed.title,"overwritten");
+    auto catalog=pending.get();
+    Page page;
+    assert(catalog.result==Result::Success && catalog.replyCode==900);
+    assert(decodePage(catalog.payload,query,page) && page.rows.size()==1);
+    assert(page.rows[0].id==17 && page.rows[0].count==8 && page.rows[0].title=="Album");
+    assert(page.flags==(ArtworkId|16U));
+    assert(catalog.payload.find("/private/native.flac")==std::string::npos);
+    assert(server.SnapshotMetrics().executedByOperation[27]==1);
+    assert(transact(path,Operation::MusicCatalogQuery,24,
+        monotonicNowNanoseconds()+150000000ULL,payload).result==Result::DeadlineExpired);
+    assert(!server.AcceptMusicCatalogResult(result));
+    assert(transact(path,Operation::MusicCatalogQuery,25,
+        monotonicNowNanoseconds()+1000000000ULL,"broken").result==Result::NativeRejected);
+    Page largest; largest.kind=Tracks; largest.status=0;
+    Row full;
+    full.source=std::string(SourceMax,'s');
+    full.title=full.artist=full.album=full.albumArtist=full.genre=std::string(TextMax,'x');
+    largest.rows.assign(MaxRows,full);
+    assert(encodePage(largest,payload));
+    Query maxQuery;
+    assert(decodePage(payload,maxQuery,page) && page.rows.size()==MaxRows);
+    assert(payload.size()<MaximumResponsePayloadBytes);
+  }
+
+  const auto metrics = server.SnapshotMetrics();
+  assert(metrics.overloaded >= 1);
+  assert(metrics.deadlineExpiredBeforeExecution >= 2);
+  assert(metrics.queueHighWaterByClass[0] == 1);
+  assert(metrics.queueHighWaterByClass[1] == 1);
+  assert(metrics.queueHighWaterByClass[2] == 1);
+  assert(metrics.queueHighWaterByClass[3] == 1);
+  assert(metrics.executedByOperation[2] == 1);
+  assert(metrics.executedByOperation[8] == 3);
+  assert(metrics.executedByOperation[12] == 1);
+  assert(metrics.executedByOperation[18] == 1);
+  assert(metrics.executedByOperation[19] == 1);
+  assert(metrics.executedByOperation[23] == 2);
+
+  server.Stop();
+  assert(!server.Running());
+  assert(access(path.c_str(), F_OK) != 0);
+
+  std::puts(
+      "SuiteBridge critical/interactive/external-plugin/background-provider lane tests passed");
+  return 0;
+}
