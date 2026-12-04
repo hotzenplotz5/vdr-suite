@@ -39,7 +39,7 @@
 4. If its public-v1 contract is verified and accepted, update [the OpenAPI specification](../openapi.json), examples, reference-client notes and relevant tests in the same implementation change.
 5. Validate on the exact candidate revision; separately record deployment/runtime/TV acceptance where required. A successful source merge is not evidence of deployment.
 
-**Current limitation:** the partial OpenAPI documents 75 HTTP method/resource contracts across 60 URL templates, including discovery, Backend/Channel/TimerAssignment/Operation, Account mutations and grants, Device pairing, Device grants, revocation and credential rotation. It is not a complete public-v1 inventory; F2 documents source-grounded `securitySchemes` and method-specific alternatives and a bounded audited-handler-to-spec check now runs in `make test-docs`, but complete discovery and OpenAPI Schema/security equivalence checking remain open.
+**Current limitation:** see the [API guide](../README.md#status-and-scope) for the current partial OpenAPI inventory and feature-freeze scope. The existing audited-handler-to-spec check runs in `make test-docs`; complete discovery and OpenAPI schema/security equivalence are not proven. The integrated source includes F1–F7; final F8 acceptance remains separate.
 
 ## Back
 

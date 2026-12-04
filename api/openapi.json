@@ -3,7 +3,7 @@
   "info": {
     "title": "VDR-Suite Public API v1 — source-verified selected contract subset",
     "version": "1.0.0",
-    "description": "PARTIAL developer reference with source-grounded F2 security transport metadata, audited against selected runtime and SecurityHttpGate source paths; a current full-release commit and complete hardware acceptance are not implied. Documents original Phase69.F resources plus Human Account lifecycle/CREATE, grant desired-state read/write, Device pairing/approval/credential issuance, Device grant administration, Device/Credential revoke and one-time credential rotation, plus Human Account Credential/Browser Session metadata and item revoke, authorized Recording keyset/folder browse, recording genre facets and EPG now/next cached reads. This is not full current API coverage, complete account/device administration coverage, or installed daemon/VIDAA runtime acceptance."
+    "description": "Partial source-audited developer reference for the integrated Public API v1 feature scope: discovery, backend/channel/EPG/search, recording metadata/artwork/browse/editing, timers and SearchTimers, actor-owned operations/events, account/device administration, playback/progress/resume, media transport and selected add-ons. Includes explicitly first-party-private versioned routes; not every versioned route is an external contract. Final CI, full method/schema/security parity and real-hardware release acceptance are separate."
   },
   "x-vdr-suite-coverage": "partial",
   "tags": [
@@ -6328,7 +6328,7 @@
         ],
         "operationId": "listPublicMediaImportSources",
         "summary": "List opaque import sources",
-        "description": "Source: PublicApiRuntime.cpp and SecurityHttpGate.h. At most 32 entries per page, ordered by opaque source ID. Follow links.next exactly; the snapshot is actor/backend bound. On stale_scan restart the listing. meta.partial reports scanner completeness, independently of pagination; meta.stale may identify a previously loaded catalog. Labels and relative folders are advisory, not filesystem selection.",
+        "description": "Source: PublicApiRuntime.cpp and SecurityHttpGate.h. At most 32 entries per page, ordered by opaque source ID. Follow links.next exactly; the snapshot is actor/backend bound. On stale_scan restart the listing. meta.partial reports scanner completeness, independently of pagination; meta.stale may identify a previously loaded catalog. Labels and relative folders are advisory, not filesystem selection. Optional meta.scanError describes a failed scan or unavailable agent; a stale/partial catalog is not fresh import authority.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
           "authorization": "Authenticated actor with visible backend scope; existing Core lookup independently checks operation-specific authorization."
@@ -6404,6 +6404,10 @@
                         },
                         "stale": {
                           "type": "boolean"
+                        },
+                        "scanError": {
+                          "type": "string",
+                          "description": "Optional nonempty diagnostic from the existing scan/agent result; not import or execution authority. A stale/partial catalog may remain visible."
                         }
                       },
                       "required": [
@@ -18338,7 +18342,7 @@
         ],
         "operationId": "listDeviceContinueWatching",
         "summary": "List currently valid playback positions for the authenticated Device Service actor",
-        "description": "Only Device-actor-private Continue Watching entries; max 50. Each item requires current backend media.recording.play grant and exact public Recording identity admission. Human Account sharing requires an explicit future identity link. No native recording paths, guessed resume profile, or cached metadata.",
+        "description": "Continue Watching for the Device Service actor when unlinked, or its explicitly administrator-linked active Human Account actor when currently authorized. Maximum 50; each item requires current backend playback authorization and public Recording identity admission. No implicit pairing-to-account binding, native paths or guessed resume profile.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
           "authorization": "Verified Device Credential and media.recording.play@backendId grant, per-entry current rec_ identity admission."
@@ -18451,6 +18455,12 @@
           "actorRequired": true,
           "authorization": "Verified Device Credential and media.recording.play@backendId grant, per-entry current rec_ identity admission."
         },
+        "security": [
+          {
+            "deviceCredential": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "device",
         "parameters": [
           {
             "in": "query",
@@ -29124,5 +29134,5 @@
       }
     }
   },
-  "x-vdr-suite-authentication-coverage": "API.V1.F2: Explicit supported transport schemes on the 141 currently documented operations. Partial reference only. SecurityHttpGate retains final actor, grant, CSRF and backend authority; managed Basic is deployment-conditional."
+  "x-vdr-suite-authentication-coverage": "Explicit supported transport schemes on all 150 documented operations (126 path templates) at the 2026-12-04 documentation checkpoint, including anonymous operations and conditional alternatives. Partial reference only. SecurityHttpGate retains final actor, grant, CSRF and backend authority; managed Basic is deployment-conditional."
 }

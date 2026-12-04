@@ -1,51 +1,61 @@
 # VDR-Suite Public-v1 JavaScript Reference Client
 
-This directory contains a small reference implementation for the deliberately
-stable public-v1 client boundary.
+The reference implementation is part of the integrated F1–F7 source on
+`main`. It is not a published npm package, a player or the full first-party
+Web Client API. Start with the [API guide](../../api/README.md) and
+[OpenAPI](../../api/openapi.json) for the applicable contract and actor.
+Final device and F8 acceptance remain separate.
 
-It is **not** a published npm package and it is not the browser Web Client API.
-The accepted initial discovery slice covers:
+## Basic read-only usage
 
-- `GET /api/v1`;
-- `GET /api/v1/capabilities`;
-- `GET /api/v1/backends`.
+```js
+const client = VdrSuitePublicV1Client.createClient({
+  baseUrl: 'https://suite.example/vdr-suite',
+  headers: { Authorization: 'VDR-Suite-Device <credentialId>.<secret>' }
+});
+const root = await client.getApiRoot();
+const capabilities = await client.getCapabilities();
+const backends = await client.getBackends();
+// Supply an actual authorized backend ID returned by discovery.
+const channels = await client.getChannels({
+  query: { backendIds: ['home-vdr'], limit: 20 }
+});
+```
 
-The accepted next bounded read extension adds:
+Supply the actual transport (`fetch` if required by your platform) and
+existing credentials. The caller owns login/pairing, secret storage,
+stream lifecycle, media capabilities, playback and decisions to mutate.
+The helper never automatically creates an account, grants access, polls an
+Operation, retries an uncertain mutation or falls back to private routes.
+Browser-only helpers are for existing Human sessions with the corresponding
+CSRF proof and are not Device contracts.
 
-- `GET /api/v1/channels?backendId=...` with explicit 1–16 source selection,
-  keyset pagination and unchanged partial-source metadata.
+## Method families
 
-The accepted TimerAssignment collection extension adds:
+The [actual exported implementation](public-v1-client.js) is the authoritative
+method signature inventory. The following groups provide navigation, not a
+claim that every OpenAPI operation has a distinct helper.
 
-- `GET /api/v1/timer-assignments?backend=...` as a single-backend Suite-owned
-  keyset collection with no collection ETag and no native-VDR fallback.
+| Family | Representative methods |
+| --- | --- |
+| Discovery / identity | `getApiRoot`, `getCapabilities`, `getBackends`, `createDevicePairing`, `getDevicePairing`, `issueDeviceCredential` |
+| Account / Device administration | `getAccounts`, `getAccountGrants`, `setAccountGrant`, `getDeviceGrants`, `setDeviceGrant`, `revokeDevice`, `rotateDeviceCredential` |
+| Channels / EPG / search | `getChannels`, `getAdjacentChannel`, `getEpgWindow`, `getEpgNowNext`, `getEpgEvent`, `searchCombined`, `searchEpg`, `searchRecordings` |
+| Recordings / metadata / artwork | `getRecordings`, `getRecordingFolders`, `getRecordingDetail`, `getRecordingGenres`, `getGenreRecordings`, `getRecordingArtwork`, `getRecordingArtworkImage`, `resolveMetadata` |
+| Recording mutations | `validateRecordingAction`, `executeRecordingAction`, `getRecordingMarks`, `submitRecordingMarksMutation`, `getRecordingCutState`, `submitRecordingCut` |
+| Timer / SearchTimer | `getNativeTimers`, `getNativeTimerAux`, `getLiveNativeTimers`, `getNativeTimerConflicts`, `submitEpgTimerIntent`, `submitManualTimerIntent`, `createNativeTimer`, `modifyNativeTimer`, `deleteNativeTimer`, `getSearchTimers`, `previewSearchTimerDraft`, `createSearchTimer`, `mutateSearchTimer` |
+| Device playback | `createLivePlaybackSession`, `stopLivePlaybackSession`, `createRecordingPlaybackSession`, `getRecordingPlaybackTracks`, `selectRecordingSubtitle`, `getRecordingProgress`, `getContinueWatching`, `getRecentlyWatched` |
+| Operations / SSE | `getOperation`, `openOperationEvents`, `openDeviceEvents` |
+| Optional add-ons | `getImageGalleryLibrary`, `getImageGalleryFolder`, `getMediaImportSources`, `getMediaCheckCapability`, `getMediaShrinkCapability` |
 
-The accepted revisioned item extension adds:
+For mutation admission, preserve the original revision/ETag and logical
+idempotency key and observe the returned Operation; an HTTP 202 is not native
+success. `PublicClientError` and `isClientError` expose the existing typed
+error boundary. See [Operation status](../../api/operation-status.md).
 
-- `GET /api/v1/timer-assignments/{timerAssignmentId}?backend=...` with the
-  accepted opaque ETag and `If-None-Match -> 304` contract.
-
-The accepted mutation extension adds:
-
-- `POST /api/v1/timer-assignments/{timerAssignmentId}?backend=...` for the
-  accepted Timer CREATE admission. The caller supplies the item ETag and
-  Idempotency-Key; the reference client performs one POST and returns the
-  accepted Operation representation without retrying or polling automatically.
-
-The final stable-contract read extension adds:
-
-- `GET /api/v1/operations/{operationId}` with the accepted opaque ETag and
-  `If-None-Match -> 304` contract. It is an explicit one-shot read; the
-  reference client does not add a polling loop.
-
-The caller supplies the Suite origin, transport and any authentication headers
-or credentials. The reference client does not invent login/session behavior,
-does not know browser-session/cache/provider routes, and performs no automatic
-retry or route fallback.
-
-The implementation exists to make the public contract executable for future TV,
-mobile, desktop, Kodi and automation clients without pretending that the
-bundled browser's richer pre-v1 routes are equivalent.
+The detailed sections below describe the source contracts added over time.
+Historical source-candidate labels do not imply an unmerged branch or new
+development phase.
 
 ## P1 Device recording progress — source candidate
 
@@ -67,12 +77,12 @@ Resume playback by explicitly creating the existing Device Recording
 MediaSession with `startPositionSeconds` *only if the chosen profile actually
 supports it*. Session CREATE is not automatically invoked by these helpers.
 
-Device pairing does not bind its Service Actor to a Human Account. Consequently
-this initial projection is **Device-actor-private**, not cross-account or
-cross-Device shared history; it cannot read a Browser Human Account's saved
-Continue Watching position. Device credentials are provided by the caller,
-never synthesized by the library. The browser uses its original CSRF-protected
-legacy route unchanged; the new route does not accept a browser session.
+Device pairing does not automatically bind its Service Actor to a Human Account.
+An unlinked Device sees its own positions; an explicitly administrator-linked
+Device uses the resolved Human actor only with current authorized playback grants.
+Device credentials are supplied by the caller, never synthesized by the library.
+The Device route does not accept a browser session; first-party Browser helpers
+use their separate versioned contracts.
 
 
 ### Explicit Playback MediaSession resume
@@ -134,10 +144,9 @@ A paired Device without an explicit link continues under its separate Service
 actor. The server never trusts account IDs supplied by a Device while reading
 or updating recording progress.
 
-The bundled browser Continue Watching implementation remains on its
-CSRF-protected established endpoint; it does not call private routes from
-Public-v1 reference clients. It now uses a revision handshake at playback
-owner creation and versioned checkpoints. HTTP 409 intentionally blocks an
+The bundled browser uses its established Continue Watching owner through
+separate versioned first-party Browser contracts. It uses a revision handshake
+at playback owner creation and versioned checkpoints. HTTP 409 intentionally blocks an
 older player from replaying a stale position.
 
 ## API.V1.F2 – caller-owned Authentifizierungs-Transporte
@@ -277,9 +286,9 @@ ifNoneMatch,headers})` reads an exact native Timer item and returns
 `{status,etag,data}`; a verified bound item may yield HTTP 304.
 An unbound item has no guaranteed ETag. Both operations are read-only.
 
-These are **not** `TimerAssignments` or `TimerIntents` and cannot
-replace the existing browser's live Timer editor or arbitrary CREATE.
-No native Timer modification or delete helper is introduced in F5.1.
+These snapshot reads are **not** `TimerAssignments` or `TimerIntents`.
+The integrated client additionally exposes the separate live native list,
+conflict read and native editor actions listed above; F5.1 itself was read-only.
 The previously proved yaVDR Timer write lifecycle is not repeated.
 
 ## API.V1.F5.4 — Native Timer read fields
@@ -288,10 +297,10 @@ The previously proved yaVDR Timer write lifecycle is not repeated.
 snapshot-owned values: `directory` (string), `priority` and
 `lifetime` (integers) and `vps` (boolean). The detail ETag
 still represents the existing binding-verified native Timer
-configuration. Opaque provider `aux` is not exposed because it
-is not covered by that cross-backend fingerprint.
-This is additive read parity, **not** a migration of the
-browser's legacy full Timer CRUD editor.
+configuration. Opaque provider `aux` has a separate unconditional
+`getNativeTimerAux` read because it is not covered by that cross-backend
+fingerprint; it must not return a misleading 304. The full native editor
+uses the later F5.6 public contracts.
 
 ## API.V1.F6 — Native Marks/Cut source candidate
 
