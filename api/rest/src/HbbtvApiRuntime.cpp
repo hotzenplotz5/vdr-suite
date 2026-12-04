@@ -772,6 +772,64 @@ ApiResponse serializeSession(
     return response;
 }
 
+ApiResponse serializePresentationFrame(HbbtvPresentationFrame frame)
+{
+    ApiResponse response;
+    if (!frame.error.empty())
+    {
+        if (frame.error == "hbbtv_presentation_changed")
+        {
+            response = ApiResponse{};
+            response.statusCode = 204;
+            response.contentType = "image/qoi";
+            response.headers["Cache-Control"] = "no-store";
+            return response;
+        }
+        response = errorResponse(
+            frame.error == "hbbtv_presentation_payload_invalid" ||
+                    frame.error == "hbbtv_presentation_qoi_invalid"
+                ? 502 : 503,
+            frame.error);
+        return response;
+    }
+
+    if (!frame.available || frame.unchanged)
+    {
+        response = ApiResponse{};
+        response.statusCode = 204;
+        response.contentType = "image/qoi";
+        response.headers["Cache-Control"] = "no-store";
+        if (frame.frameRevision != 0)
+            response.headers["X-Vdr-Suite-Hbbtv-Revision"] =
+                std::to_string(frame.frameRevision);
+        return response;
+    }
+
+    response.statusCode = 200;
+    response.contentType = "image/qoi";
+    response.headers["Cache-Control"] = "no-store";
+    response.headers["X-Vdr-Suite-Hbbtv-Revision"] =
+        std::to_string(frame.frameRevision);
+    response.headers["X-Vdr-Suite-Hbbtv-Width"] =
+        std::to_string(frame.renderWidth);
+    response.headers["X-Vdr-Suite-Hbbtv-Height"] =
+        std::to_string(frame.renderHeight);
+    response.headers["X-Vdr-Suite-Hbbtv-Frame"] =
+        frame.patch ? "patch" : "full";
+    response.headers["X-Vdr-Suite-Hbbtv-Base-Revision"] =
+        std::to_string(frame.patch ? frame.baseRevision : 0U);
+    response.headers["X-Vdr-Suite-Hbbtv-Patch-X"] =
+        std::to_string(frame.patch ? frame.patchX : 0U);
+    response.headers["X-Vdr-Suite-Hbbtv-Patch-Y"] =
+        std::to_string(frame.patch ? frame.patchY : 0U);
+    response.headers["X-Vdr-Suite-Hbbtv-Patch-Width"] =
+        std::to_string(frame.patch ? frame.patchWidth : frame.renderWidth);
+    response.headers["X-Vdr-Suite-Hbbtv-Patch-Height"] =
+        std::to_string(frame.patch ? frame.patchHeight : frame.renderHeight);
+    response.body = std::move(frame.qoi);
+    return response;
+}
+
 } // namespace
 
 HbbtvApiRuntime& HbbtvApiRuntime::instance()
@@ -817,7 +875,9 @@ bool HbbtvApiRuntime::tryHandleGet(
     const std::string& requestTarget,
     ApiResponse& response,
     const std::string& actorRef,
-    const std::string& clientRef) const
+    const std::string& clientRef,
+    const CacheRefreshScheduler& scheduler,
+    DeferredProviderRead* deferred) const
 {
     const std::string path = requestPath(requestTarget);
     if (path != ApplicationsRoute &&
@@ -965,63 +1025,29 @@ bool HbbtvApiRuntime::tryHandleGet(
         return true;
     }
 
-    const HbbtvPresentationFrame frame =
-        source->readPresentation(
-            request.sessionId,
-            request.knownRevision);
-
-    if (!frame.error.empty())
-    {
-        if (frame.error == "hbbtv_presentation_changed")
-        {
-            response = ApiResponse{};
-            response.statusCode = 204;
-            response.contentType = "image/qoi";
-            response.headers["Cache-Control"] = "no-store";
-            return true;
-        }
-        response = errorResponse(
-            frame.error == "hbbtv_presentation_payload_invalid" ||
-                    frame.error == "hbbtv_presentation_qoi_invalid"
-                ? 502 : 503,
-            frame.error);
+    const auto acquire = [source, request] {
+        return source->readPresentation(request.sessionId, request.knownRevision);
+    };
+    // Only the multi-chunk native frame acquisition is moved off the HTTP
+    // owner. Admission and completion retain the existing session authority.
+    // The existing backend foreground worker is joined before its resolvers
+    // are destroyed. No extra thread, endpoint, or presentation polling.
+    if (deferred && tryDeferProviderRead<HbbtvPresentationFrame>(
+            scheduler, request.backendId, acquire,
+            [this, request, actorRef, client](HbbtvPresentationFrame frame) {
+                if (!sessionService_)
+                    return errorResponse(503, "hbbtv_runtime_unavailable");
+                const auto current = sessionService_->authorizePresentation(
+                    request.sessionId, actorRef, client);
+                if (!current.accepted)
+                    return errorResponse(statusForDomainError(current.error), current.error);
+                if (current.session.backendId != request.backendId)
+                    return errorResponse(409, "hbbtv_session_backend_mismatch");
+                return serializePresentationFrame(std::move(frame));
+            }, *deferred))
         return true;
-    }
 
-    if (!frame.available || frame.unchanged)
-    {
-        response = ApiResponse{};
-        response.statusCode = 204;
-        response.contentType = "image/qoi";
-        response.headers["Cache-Control"] = "no-store";
-        if (frame.frameRevision != 0)
-            response.headers["X-Vdr-Suite-Hbbtv-Revision"] =
-                std::to_string(frame.frameRevision);
-        return true;
-    }
-
-    response.statusCode = 200;
-    response.contentType = "image/qoi";
-    response.headers["Cache-Control"] = "no-store";
-    response.headers["X-Vdr-Suite-Hbbtv-Revision"] =
-        std::to_string(frame.frameRevision);
-    response.headers["X-Vdr-Suite-Hbbtv-Width"] =
-        std::to_string(frame.renderWidth);
-    response.headers["X-Vdr-Suite-Hbbtv-Height"] =
-        std::to_string(frame.renderHeight);
-    response.headers["X-Vdr-Suite-Hbbtv-Frame"] =
-        frame.patch ? "patch" : "full";
-    response.headers["X-Vdr-Suite-Hbbtv-Base-Revision"] =
-        std::to_string(frame.patch ? frame.baseRevision : 0U);
-    response.headers["X-Vdr-Suite-Hbbtv-Patch-X"] =
-        std::to_string(frame.patch ? frame.patchX : 0U);
-    response.headers["X-Vdr-Suite-Hbbtv-Patch-Y"] =
-        std::to_string(frame.patch ? frame.patchY : 0U);
-    response.headers["X-Vdr-Suite-Hbbtv-Patch-Width"] =
-        std::to_string(frame.patch ? frame.patchWidth : frame.renderWidth);
-    response.headers["X-Vdr-Suite-Hbbtv-Patch-Height"] =
-        std::to_string(frame.patch ? frame.patchHeight : frame.renderHeight);
-    response.body = frame.qoi;
+    response = serializePresentationFrame(acquire());
     return true;
 }
 

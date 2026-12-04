@@ -472,7 +472,9 @@ public:
                 requestTarget,
                 response,
                 actorRef,
-                clientRef))
+                clientRef,
+                cacheRefreshScheduler_,
+                deferredProviderRead))
         {
             return response;
         }
