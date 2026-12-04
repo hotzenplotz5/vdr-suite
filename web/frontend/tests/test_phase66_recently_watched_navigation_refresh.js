@@ -194,6 +194,10 @@ assert.strictEqual(requests.length, 0,
   assert.notStrictEqual(first.children[0], artwork);
   assert.strictEqual(first.children[0].children[0].src, '/new-poster');
   assert.strictEqual(rail.children.length, 1);
+  first.children[0].children[0].listeners.error();
+  await history.refresh();
+  assert.strictEqual(rail.children[0], first);
+  assert.strictEqual(first.children[0].children[0].src, '/new-poster', 'failed covers retry without replacing the card');
   first.listeners.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.strictEqual(opened[0].title, 'New title', 'card opens latest canonical item');

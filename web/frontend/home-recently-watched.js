@@ -242,7 +242,8 @@
   function updateHistoryCard(card, item) {
     const view = card.__vdrSuiteHistoryView;
     const previous = card.__vdrSuiteHistoryItem;
-    if (!previous || posterUrl(previous) !== posterUrl(item)) {
+    if (!previous || posterUrl(previous) !== posterUrl(item) ||
+        (posterUrl(item) && !Array.from(view.artwork.children).some(node => node.tagName === 'IMG'))) {
       const artwork = createArtwork(item);
       if (view.artwork) {
         card.insertBefore(artwork, view.artwork);
@@ -473,6 +474,7 @@
     movies: [],
     backendId: '',
     completedAt: 0,
+    readFence: null,
     loadingBackendId: '',
     loadingPromise: null,
     visibleLimit: LIMIT,
@@ -877,7 +879,9 @@
 
   function warmForBackend(backendId) {
     return state.backendId === backendId &&
+      state.currentYear === new Date().getFullYear() &&
       state.completedAt > 0 &&
+      (!state.readFence || state.readFence()) &&
       Date.now() - state.completedAt < WARM_RETURN_MS;
   }
 
@@ -910,9 +914,13 @@
       ? Math.max(LIMIT, state.visibleLimit) : LIMIT;
     state.backendId = backendId;
     state.completedAt = 0;
+    state.readFence = null;
     state.loadingMore = null;
     state.prefetch = null;
     const cacheOwner = global.VdrSuiteHomeCache;
+    // Capture before the request: an intervening recording event must retire it.
+    const readFence = cacheOwner && typeof cacheOwner.captureRailFence === 'function'
+      ? cacheOwner.captureRailFence('recent-movies', backendId, true) : null;
     const cache = cacheOwner ? cacheOwner.begin('recent-movies', backendId, TITLE, function () {
       return browserSessionAuthenticated() && generation === state.generation &&
         backendId === selectedBackendId() && homeIsActive();
@@ -930,6 +938,7 @@
       state.currentYear = currentYear;
       state.backendId = backendId;
       state.completedAt = Date.now();
+      state.readFence = readFence;
       state.visibleLimit = movies.length;
       return render(movies, backendId, state.visibleLimit);
     }).catch(function () {
@@ -960,6 +969,13 @@
     }
     if (warmForBackend(backendId)) return Promise.resolve(true);
     return refresh();
+  }
+
+  function refreshForResume() {
+    if (!browserSessionAuthenticated() || !homeIsActive()) return Promise.resolve(false);
+    const backendId = selectedBackendId();
+    if (state.readFence && warmForBackend(backendId)) return Promise.resolve(true);
+    return refresh({retainVisible: true});
   }
 
   function railHasClass(rail, className) {
@@ -1123,6 +1139,7 @@
         state.movies = [];
         state.backendId = '';
         state.completedAt = 0;
+        state.readFence = null;
         state.loadingBackendId = '';
         state.loadingPromise = null;
         state.loadingMore = null;
@@ -1133,9 +1150,7 @@
       });
     }
     if (typeof doc.addEventListener === 'function') {
-      doc.addEventListener(HOME_RESUME_EVENT, function () {
-        refresh({retainVisible: true});
-      });
+      doc.addEventListener(HOME_RESUME_EVENT, refreshForResume);
     }
     if (browserSessionAuthenticated() &&
         backendSelectionReady() &&
@@ -1154,6 +1169,7 @@
       fetchMoviePage: fetchMoviePage,
       render: render,
       refreshForHome: refreshForHome,
+      refreshForResume: refreshForResume,
       warmForBackend: warmForBackend,
       loadMoreMovies: loadMoreMovies,
       scheduleMoviePrefetch: scheduleMoviePrefetch,

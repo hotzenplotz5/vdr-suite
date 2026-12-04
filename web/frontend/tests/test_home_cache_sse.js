@@ -144,10 +144,15 @@ async function save(r,rail) {const ticket=begin(r,rail); assert(ticket.accept(ob
   assert(fence(), 'other backend changes need not discard movie lookahead');
   update(prefetch, 13, ['recordings']);
   assert(!fence(), 'recording changes retire lookahead');
+  const strictFence = prefetch.captureRailFence('recent-movies', 'alpha', true);
+  assert(strictFence && strictFence());
   const disconnectedFence = prefetch.captureRailFence('recent-movies', 'alpha');
   assert(disconnectedFence());
   prefetch.liveEvent('error', {});
+  assert(!strictFence());
+  assert.equal(prefetch.captureRailFence('recent-movies', 'alpha', true), null);
   prefetch.liveEvent('open', {});
+  assert(!strictFence(), 'reconnect cannot resurrect a proven movie read');
   assert(!disconnectedFence(), 'reconnect cannot resurrect a pre-error buffer');
   const backendFence = prefetch.captureRailFence('recent-movies', 'alpha');
   assert(backendFence());

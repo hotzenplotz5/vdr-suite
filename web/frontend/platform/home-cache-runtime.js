@@ -183,12 +183,13 @@
     }
     // Optional short-lived memory prefetch must remain in the same
     // backend/session/grant and domain-change generation.
-    function captureRailFence(rail, requestedBackend) {
-      if (!active() || !partition || !RAIL_ROUTES[rail] || backend !== requestedBackend)
+    function captureRailFence(rail, requestedBackend, requireConnected = false) {
+      if (!active() || !partition || !RAIL_ROUTES[rail] || backend !== requestedBackend ||
+          (requireConnected && (!connected || !currentCursor)))
         return null;
       const local = generation, localPrefetch = prefetchEpoch, railVersion = version(rail), scope = partition;
       return () => active() && generation === local && prefetchEpoch === localPrefetch &&
-        version(rail) === railVersion && backend === requestedBackend && partition === scope;
+        (!requireConnected || (connected && Boolean(currentCursor))) && version(rail) === railVersion && backend === requestedBackend && partition === scope;
     }
     function requestStamp(path, requestedBackend, view) {
       if (!backend || !active() || backend !== requestedBackend) return null;

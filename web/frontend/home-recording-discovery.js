@@ -4773,7 +4773,7 @@
         const total = pageTotal(page.payload, nextOffset);
         const hasMore = pageHasMore(page.payload, nextOffset, total);
         if (typeof onProgress === 'function') {
-          onProgress(recordings.slice());
+          onProgress(recordings.slice(), !hasMore || nextOffset >= total);
         }
         if (!hasMore || nextOffset >= total) return recordings;
         if (!page.rawPage.length || nextOffset <= offset) {
@@ -4790,7 +4790,7 @@
       const total = pageTotal(firstPage.payload, nextOffset);
       const hasMore = pageHasMore(firstPage.payload, nextOffset, total);
       if (typeof onProgress === 'function') {
-        onProgress(recordings.slice());
+        onProgress(recordings.slice(), !hasMore || nextOffset >= total);
       }
       if (!hasMore || nextOffset >= total) return recordings;
       if (!firstPage.rawPage.length || nextOffset <= 0) {
@@ -4813,7 +4813,7 @@
       function requestTailBatch(index) {
         if (!scanCurrent()) return Promise.resolve([]);
         if (index >= offsets.length) {
-          if (typeof onProgress === 'function') onProgress(recordings.slice());
+          if (typeof onProgress === 'function') onProgress(recordings.slice(), true);
           return Promise.resolve(recordings);
         }
         // Bound inventory fan-out so other Home rails and interaction requests
@@ -5367,9 +5367,10 @@
       backendId,
       text(seriesGenre.id),
       generation,
-      function (recordings) {
+      function (recordings, complete) {
         if (!seriesCurrent()) return;
-        if (!recordings.length) return;
+        // The authoritative completion path below groups the final inventory.
+        if (!recordings.length || complete) return;
 
         if (!retainProjection) {
           if (cache) cache.dismiss();
