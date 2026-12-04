@@ -75,9 +75,12 @@
     return artwork && artwork.available === true ? normalizedText(artwork.url) : '';
   }
 
-  function recordingMetadataPosterUrl(value) {
+  function recordingMetadataPosterCandidates(value) {
     const manual = value && value.manualAssignment && value.manualAssignment.active === true;
-    if (manual) return preferredRecordingMetadataArtworkUrl(value);
+    const preferred = preferredRecordingMetadataArtworkUrl(value);
+    if (manual) return preferred ? [preferred] : [];
+
+    const candidates = [];
 
     const images = Array.isArray(value && value.images) ? value.images : [];
     for (let index = 0; index < images.length; index += 1) {
@@ -87,10 +90,15 @@
           !isPublicRecordingMetadataImageUrl(entry.image.url)) {
         continue;
       }
-      return normalizedText(entry.image.url);
+      candidates.push(normalizedText(entry.image.url));
     }
 
-    return preferredRecordingMetadataArtworkUrl(value);
+    if (preferred) candidates.push(preferred);
+    return Array.from(new Set(candidates));
+  }
+
+  function recordingMetadataPosterUrl(value) {
+    return recordingMetadataPosterCandidates(value)[0] || '';
   }
 
   // Keep the existing metadata view and DOM owners. This is a pure
@@ -144,7 +152,19 @@
     return path + '?' + query.join('&') + hash;
   }
 
+  // A failed Home derivative may be retried once through the same
+  // authenticated Public-v1 byte owner, without the optional preview.
+  // Never synthesize an ID, change the backend or follow a foreign URL.
+  function publicRecordingOriginalArtworkUrl(value) {
+    const url = normalizedText(value);
+    const match = /^(\/api\/v1\/recordings\/rec_[0-9a-f]{32}\/artwork\/[0-9a-f]{32})\?(?:backendId=([A-Za-z0-9_.-]{1,128})&variant=home|variant=home&backendId=([A-Za-z0-9_.-]{1,128}))$/.exec(url);
+    const backend = match && (match[2] || match[3]);
+    return backend && backend !== '.' && backend !== '..'
+      ? match[1] + '?backendId=' + backend : '';
+  }
+
   const helpersApi = Object.freeze({
+    publicRecordingOriginalArtworkUrl: publicRecordingOriginalArtworkUrl,
     homeArtworkPreviewUrl: homeArtworkPreviewUrl,
     firstValue: firstValue,
     listFromResponse: listFromResponse,
@@ -153,6 +173,7 @@
     isPublicRecordingMetadataImageUrl: isPublicRecordingMetadataImageUrl,
     preferredRecordingMetadataArtworkUrl: preferredRecordingMetadataArtworkUrl,
     recordingMetadataPosterUrl: recordingMetadataPosterUrl,
+    recordingMetadataPosterCandidates: recordingMetadataPosterCandidates,
     publicRecordingMetadataView: publicRecordingMetadataView
   });
 

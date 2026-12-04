@@ -41,8 +41,14 @@
     return title ? Object.assign({}, recording, {title: title}) : recording;
   }
   function normalizeRecordings(recordings) { return (Array.isArray(recordings) ? recordings : []).map(normalizeRecording); }
+  function ownsSelectedModule() {
+    const boundary = shared.platform();
+    const selected = boundary && typeof boundary.getSelectedModule === 'function'
+      ? boundary.getSelectedModule() : '';
+    return !selected || selected === 'recordings2';
+  }
   function render() {
-    if (!state.active || !view) return;
+    if (!state.active || !view || !ownsSelectedModule()) return;
     if (state.loading) return view.renderLoading();
     if (state.error) return view.renderError();
     if (state.selectedRecording) return view.renderDetail();
@@ -64,6 +70,7 @@
     }).catch(function (error) { console.error('VDR-Suite Recordings 2 playback runtime failed', error); });
     return playbackRuntimePromise;
   }
+  function notifyRecordingEditingChanged(reason) { const detail = global.VdrSuiteRecordings2MarksDetail; const target = shared.mountTarget(); const root = target && typeof target.querySelector === 'function' ? target.querySelector('.recordings2-detail') : null; if (detail && typeof detail.notifyExternalMarksChanged === 'function' && root) detail.notifyExternalMarksChanged(root, reason); }
   const folderRefresh = refreshRuntime.create({
     getState: function () { return state; },
     fetchClientRecordingFolder: function (options) {
@@ -86,7 +93,7 @@
     normalizeRecording: normalizeRecording,
     render: render,
     loadFolder: loadFolder,
-    onRecordingMarksChanged: function () { const detail = global.VdrSuiteRecordings2MarksDetail; const target = shared.mountTarget(); const root = target && typeof target.querySelector === 'function' ? target.querySelector('.recordings2-detail') : null; if (detail && typeof detail.notifyExternalMarksChanged === 'function' && root) detail.notifyExternalMarksChanged(root); },
+    onRecordingMarksChanged: notifyRecordingEditingChanged,
     onRecordingPresentationChanged: function () {
       // An open detail owns playback: update only metadata and its poster,
       // never tear down/recreate the Recording or video session.
@@ -190,6 +197,7 @@
   });
   const moduleApi = Object.freeze({
     activate: function () {
+      if (!ownsSelectedModule()) return;
       const backend = shared.selectedBackendId();
       if (!state.active || state.backendId !== backend || !state.data) {
         state.backendId = backend;
@@ -202,9 +210,10 @@
     },
     deactivate: function () {
       stopFolderRefresh();
-      if (view && typeof view.destroy === 'function') view.destroy();
+      const wasActive = state.active;
       state.active = false;
       state.requestSequence += 1;
+      if (wasActive && view && typeof view.destroy === 'function') view.destroy();
       state.selectedRecording = null;
       clearExternalDetailReturn();
       const target = shared.mountTarget();
@@ -304,7 +313,7 @@
       global.document.addEventListener('visibilitychange', function () {
         if (state.active && !state.selectedRecording && !global.document.hidden) {
           scheduleFolderRefresh(0);
-        }
+        } else if (state.active && state.selectedRecording && !global.document.hidden) notifyRecordingEditingChanged('visibility');
       });
     }
   }

@@ -172,7 +172,7 @@
         "fetchClientEpgCacheWindow",
         "fetchClientEpgCacheRefresh"
       ],
-      "note": "Cache/refresh helpers are first-party implementation support and must not be frozen as public API."
+      "note": "Compact Now/Next, page artwork manifest and cached time-window projections use versioned first-party Browser reads; cache status/refresh helpers remain first-party implementation support, not external Public API."
     },
     {
       "domain": "metadata-persons",

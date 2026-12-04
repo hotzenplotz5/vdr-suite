@@ -324,6 +324,17 @@ int main()
     assert(publicPage.body.find("\"recordingId\":\"movie-19\"") != std::string::npos);
     assert(publicPage.body.find("\"totalCount\":2") != std::string::npos);
 
+    // The fixture has 20 equal start times. Descending Home ordering
+    // must preserve their source order and paginate without duplicates.
+    const auto newHead = moviesController.homePage("default", false, 0, 0, 10, 0);
+    const auto newTail = moviesController.homePage("default", false, 0, 0, 10, 10);
+    assert(newHead.totalCount == 20 && newTail.totalCount == 20);
+    assert(newHead.items.size() == 10U && newTail.items.size() == 10U);
+    for (std::size_t i = 0; i < 10U; ++i)
+    {
+        assert(newHead.items[i].recording.id == "movie-" + std::to_string(i));
+        assert(newTail.items[i].recording.id == "movie-" + std::to_string(i + 10U));
+    }
     const auto unchangedPage = moviesController.getRecordings();
     assert(unchangedPage.body.find("\"totalCount\":20") != std::string::npos);
 

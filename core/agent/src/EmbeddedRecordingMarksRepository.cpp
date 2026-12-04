@@ -1,6 +1,7 @@
 #include "EmbeddedRecordingMarksRepository.h"
 #include <sqlite3.h>
 #include <memory>
+#include <utility>
 
 namespace
 {
@@ -49,6 +50,26 @@ bool EmbeddedRecordingMarksRepository::find(const std::string& backendId,
     r.instanceId = text(row.get(), 4); r.state = text(row.get(), 5);
     r.evidence = text(row.get(), 6); r.canonicalRevision = text(row.get(), 7);
     return true;
+}
+bool EmbeddedRecordingMarksRepository::listPendingForBackend(const std::string& backendId,
+    std::vector<EmbeddedRecordingMarksRecord>& records)
+{
+    records.clear();
+    auto lease = database_.acquireTransactionLease();
+    auto row = prepare(database_, "SELECT operation_id,payload,state "
+        "FROM embedded_recording_marks_commands WHERE backend_id=? "
+        "AND state IN ('starting','unknown','uncertain','accepted') ORDER BY rowid ASC;");
+    if (!row || !bindText(row.get(), 1, backendId)) return false;
+    int step;
+    while ((step = sqlite3_step(row.get())) == SQLITE_ROW)
+    {
+        EmbeddedRecordingMarksRecord record;
+        record.found = true; record.backendId = backendId;
+        record.operationId = text(row.get(), 0); record.payload = text(row.get(), 1);
+        record.state = text(row.get(), 2);
+        records.push_back(std::move(record));
+    }
+    return step == SQLITE_DONE;
 }
 bool EmbeddedRecordingMarksRepository::insert(const EmbeddedRecordingMarksRecord& r)
 {

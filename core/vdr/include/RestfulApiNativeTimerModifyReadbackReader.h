@@ -2,9 +2,11 @@
 
 #include "NativeTimerObservation.h"
 #include "NativeTimerSpecification.h"
+#include "VdrTimer.h"
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class IHttpClient;
 
@@ -35,7 +37,24 @@ class RestfulApiNativeTimerModifyReadbackReader {
 public:
     explicit RestfulApiNativeTimerModifyReadbackReader(IHttpClient& httpClient);
     NativeTimerModifyReadResult read(const NativeTimerModifyReadRequest& request) const;
+
+    // One passive lifecycle pass only. This is never mutation readback
+    // evidence and must not survive the caller's current refresh cycle.
+    class PassiveInventory {
+    public:
+        PassiveInventory() = default;
+    private:
+        friend class RestfulApiNativeTimerModifyReadbackReader;
+        std::string backendId;
+        std::uint64_t generation = 0;
+        std::int64_t observedAt = 0;
+        std::vector<VdrTimer> timers;
+    };
+    NativeTimerModifyReadResult readPassive(
+        const NativeTimerModifyReadRequest& request, PassiveInventory& inventory) const;
 private:
+    NativeTimerModifyReadResult readImpl(
+        const NativeTimerModifyReadRequest& request, PassiveInventory* passive) const;
     IHttpClient& httpClient_;
 };
 }

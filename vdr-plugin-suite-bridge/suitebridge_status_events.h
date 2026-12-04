@@ -14,6 +14,7 @@ enum class SuiteBridgeStatusEventKind : std::size_t {
   Replaying,
   TimerChange,
   MarksModified,
+  RecordingHandler,
   Count,
 };
 

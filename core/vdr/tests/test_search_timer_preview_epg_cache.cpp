@@ -1,6 +1,8 @@
 #include "SearchTimerPreviewEpgCache.h"
 
 #include <cassert>
+#include <iostream>
+#include <utility>
 #include <vector>
 
 static VdrEvent make_event(
@@ -192,8 +194,75 @@ static void test_atomic_read_pairs_status_with_the_same_immutable_generation()
     assert(afterChange.events->at(0).title == "Tagesschau");
 }
 
+static void test_owned_publication_transfers_exact_vector_generation()
+{
+    SearchTimerPreviewEpgCache cache;
+    std::vector<VdrEvent> input = {make_event("1", "Amerika"),
+                                   make_event("2", "Tatort")};
+    input.front().description = std::string(4096, 'a');
+    const auto* originalStorage = input.data();
+    const auto* originalDescription = input.front().description.data();
+    auto published = cache.updateReadyOwned("home", std::move(input));
+    assert(published && published->size() == 2);
+    assert(published->data() == originalStorage);
+    assert(published->front().description.data() == originalDescription);
+    assert(cache.sharedEventsForBackend("home") == published);
+
+    cache.markStale("home");
+    assert(!cache.sharedEventsForBackend("home"));
+    auto replacement = cache.updateReadyOwned("home", {make_event("3", "Neu")});
+    assert(replacement != published);
+    assert(published->front().id == "1");
+    assert(published->front().description.size() == 4096);
+    cache.clearBackend("home");
+    assert(replacement->front().id == "3");
+
+    // Existing borrowed-vector API must still keep an independent copy.
+    std::vector<VdrEvent> borrowed = {make_event("4", "Original")};
+    cache.updateReady("remote", borrowed);
+    borrowed.front().title = "Changed";
+    assert(cache.sharedEventsForBackend("remote")->front().title == "Original");
+    assert(!cache.sharedEventsForBackend("home"));
+    std::cout << "SEARCHTIMER_PREVIEW_OWNED_GENERATION=PASS\n";
+}
+
+static void test_retired_generations_release_without_losing_other_backends()
+{
+    SearchTimerPreviewEpgCache cache;
+    auto build = [&] {
+        std::vector<VdrEvent> events(4096, make_event("17", "Test"));
+        events.front().description = std::string(4096, 'z');
+        return events;
+    };
+    cache.updateReady("other", {make_event("other", "Other")});
+    auto other = cache.sharedEventsForBackend("other");
+    for (int action = 0; action < 4; ++action) {
+        auto held = cache.updateReadyOwned("home", build());
+        std::weak_ptr<const std::vector<VdrEvent>> weak = held;
+        switch (action) {
+        case 0: cache.markWarming("home"); break;
+        case 1: cache.markUnavailable("home"); break;
+        case 2: cache.clearBackend("home"); break;
+        case 3: cache.clear(); break;
+        }
+        const auto expected = action == 0 ? SearchTimerPreviewEpgCacheStatus::Warming :
+            action == 1 ? SearchTimerPreviewEpgCacheStatus::Unavailable :
+                          SearchTimerPreviewEpgCacheStatus::Unknown;
+        assert(cache.statusForBackend("home") == expected);
+        assert(!cache.sharedEventsForBackend("home"));
+        assert(held->size() == 4096 && held->front().description.size() == 4096);
+        held.reset();
+        assert(weak.expired());
+        if (action < 3) assert(cache.sharedEventsForBackend("other") == other);
+        else assert(cache.backendIds().empty() && other->front().id == "other");
+    }
+    std::cout << "SEARCHTIMER_PREVIEW_RETIRE_GENERATIONS=PASS\n";
+}
+
 int main()
 {
+    test_retired_generations_release_without_losing_other_backends();
+    test_owned_publication_transfers_exact_vector_generation();
     test_atomic_read_pairs_status_with_the_same_immutable_generation();
     test_immutable_runtime_snapshot_survives_invalidation_and_update();
 

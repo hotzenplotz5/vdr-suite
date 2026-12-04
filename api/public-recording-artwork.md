@@ -91,7 +91,13 @@ if (refs.items.length) {
 The client preserves its configured credentials/session settings.
 Status: 400 invalid ID/backend query, 401 missing authentication, 403
 missing `recordings.view`, 404 absent/retired Recording or image,
-503 unavailable backend/cache/service.
+503 unavailable backend/cache/service. A failed refresh with retained
+committed inventory does not make an already identified image unavailable:
+the binary GET still checks the enabled/online backend, exact recording
+binding, current manual assignment and allowed image root. Artwork lists
+retain the ordinary inventory freshness contract. A compact-cache image ID
+uses the existing validated image reader without a redundant native
+gallery/cast query; native detail IDs and manual selection remain supported.
 
 ## MT.META6: gespeichertes TMDb-Poster für Web und TV (29.10.2026)
 

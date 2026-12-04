@@ -149,7 +149,7 @@
     function scopeOf(proof) {
       return {accountId: proof.partition, backendId: backend, permissionRevision: proof.partition, sessionEpoch: proof.sessionEpoch};
     }
-    function reset(purge, notice = 'cache-invalidated') {
+    function reset(purge, notice = 'cache-invalidated', retainMedia = false) {
       generation++;
       partition = '';
       proofs.clear();
@@ -158,13 +158,14 @@
       owner.invalidate();
       if (purge) {
         // Start the durable fence now, rather than behind queued SSE work.
-        const clearing = owner.clear();
+        const clearing = owner.clear(retainMedia);
         storageBarrier = Promise.all([storageBarrier, clearing]).then(results => results[1]).catch(() => false);
         if (channel) { try { channel.postMessage(notice); } catch (error) {} }
         // Grant drift/401/403 also invalidates the optional artwork cache.
         try {
           const controller = global.navigator && global.navigator.serviceWorker && global.navigator.serviceWorker.controller;
-          if (controller) controller.postMessage({type: 'vdr-suite-artwork-clear'});
+          if (controller) controller.postMessage({type: retainMedia
+            ? 'vdr-suite-artwork-session-boundary' : 'vdr-suite-artwork-clear'});
         } catch (error) {}
       }
     }
@@ -175,8 +176,9 @@
       baseline = currentCursor;
       minimums.clear();
     }
-    function sessionBoundary() {
-      reset(true, 'session-boundary');
+    function sessionBoundary(retainMedia = false) {
+      reset(true, 'session-boundary', retainMedia);
+      // Re-login needs the current SSE baseline before cached membership.
       closeCursor();
     }
     // Optional short-lived memory prefetch must remain in the same
@@ -456,7 +458,7 @@
   global.VdrSuiteHomeCache = Object.freeze({
     createRuntime,
     selectBackend: backend => { const r = get(); if (r) r.selectBackend(backend); },
-    sessionBoundary: () => { const r = get(); if (r) r.sessionBoundary(); },
+    sessionBoundary: retainMedia => { const r = get(); if (r) r.sessionBoundary(retainMedia); },
     requestStamp: (path, backend, view) => { const r = get(); return r ? r.requestStamp(path, backend, view) : null; },
     observe: (stamp, response, payload) => { const r = get(); if (r) r.observe(stamp, response, payload); },
     liveEvent: (type, event) => { const r = get(); return r ? r.liveEvent(type, event) : false; },

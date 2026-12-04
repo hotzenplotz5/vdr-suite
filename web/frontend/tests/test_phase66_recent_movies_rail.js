@@ -410,6 +410,18 @@ assert.strictEqual(api._test.recentMovie(movie('missing-year', ''), currentYear)
     element.dataset.recordingId === 'current-12'), otherCard,
     'unrelated movie cards are never re-rendered');
 
+  // A transient image failure must not permanently poison a reused card.
+  // Refresh uses the same canonical URL and leaves successful neighbors intact.
+  const neighborImage = findElement(otherCard, element => element.tagName === 'IMG');
+  refreshedImage.listeners.error[0]();
+  assert.strictEqual(findElement(retainedCard, element => element.tagName === 'IMG'), null);
+  await api.refresh();
+  const retriedImage = findElement(retainedCard, element => element.tagName === 'IMG');
+  assert(retriedImage, 'existing refresh recovers a failed image');
+  assert.strictEqual(retriedImage.src, '/poster/newest-revised.jpg');
+  assert.notStrictEqual(retriedImage, refreshedImage);
+  assert.strictEqual(findElement(otherCard, element => element.tagName === 'IMG'), neighborImage);
+
   // Composed production bootstrap and movie owner: only one speculative
   // page, no premature poster DOM, demand consumes the same response.
   const timers = [];

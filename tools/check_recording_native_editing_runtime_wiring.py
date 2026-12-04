@@ -241,7 +241,7 @@ required_daemon_marks = (
     "assignmentService.assign(",
     "request.replayOnly && assigned.accepted && !assigned.replayed",
     "ensureRecordingMarksModifyReconciliationSchema()",
-    "recordingMarksModifyReconciliationCandidates()",
+    "recordingMarksModifyReconciliationCandidates(",
     "resolver->resolve(candidate.recordingKey)",
     "nativeMarks.recordingKey != candidate.recordingKey",
     "nativeMarks.marksRevision == candidate.expectedMarksRevision",
@@ -256,7 +256,7 @@ for fragment in required_daemon_marks:
 
 required_reconciliation = (
     "backend_agent_recording_marks_modify_readbacks",
-    "recordingMarksModifyReconciliationCandidates()",
+    "recordingMarksModifyReconciliationCandidates(",
     'c.state=\'waiting_reconciliation\'',
     'x.dispatch_state=\'accepted_by_executor\'',
     'x.verification_state=\'outcome_unknown\'',

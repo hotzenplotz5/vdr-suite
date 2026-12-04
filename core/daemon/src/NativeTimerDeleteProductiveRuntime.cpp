@@ -138,16 +138,32 @@ NativeTimerDeleteProductiveRuntimeSummary advanceNativeTimerDeleteRuntimeOnce(
     NativeTimerAbsenceReadbackVerificationService& verification,
     NativeTimerDeleteOperationCompletionService& completion,
     const NativeDeleteReadbackAcquirer& readback,
-    std::int64_t now)
+    std::int64_t now,
+    const std::string& readbackOperationId,
+    const std::string& readbackOperationRevision)
 {
     NativeTimerDeleteProductiveRuntimeSummary summary;
     if (now <= 0 || !readback) return summary;
-    const auto candidates = operations.listByActionFamilyAndStates(
-        "timer.delete",
-        {MutationOperationState::accepted,
-         MutationOperationState::dispatching,
-         MutationOperationState::executedUnverified,
-         MutationOperationState::outcomeUnknown}, 64);
+    const auto candidates = [&] {
+        if (readbackOperationId.empty()) {
+            return operations.listByActionFamilyAndStates(
+                "timer.delete",
+                {MutationOperationState::accepted,
+                 MutationOperationState::dispatching,
+                 MutationOperationState::executedUnverified,
+                 MutationOperationState::outcomeUnknown}, 64);
+        }
+        MutationOperationRepositoryListResult selected;
+        const auto found = operations.findById(readbackOperationId);
+        selected.status = found.status;
+        if (found.ok() &&
+            found.operation.actionFamily == "timer.delete" &&
+            found.operation.operationRevision == readbackOperationRevision &&
+            (found.operation.state == MutationOperationState::executedUnverified ||
+             found.operation.state == MutationOperationState::outcomeUnknown))
+            selected.operations.push_back(found.operation);
+        return selected;
+    }();
     if (!candidates.ok()) return summary;
 
     summary.discovered = candidates.operations.size();
@@ -194,8 +210,10 @@ NativeTimerDeleteProductiveRuntimeSummary advanceNativeTimerDeleteRuntimeOnce(
             outcome.dispatch.expectation, now);
         if (finished.ok()) {
             if (finished.status ==
-                    NativeTimerDeleteOperationCompletionStatus::completed)
+                    NativeTimerDeleteOperationCompletionStatus::completed) {
                 ++summary.completed;
+                summary.completedBackends.insert(candidate.backendId);
+            }
         } else {
             ++summary.deferred;
         }

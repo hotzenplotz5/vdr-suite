@@ -6,6 +6,7 @@
 #include "VdrService.h"
 
 #include <cstddef>
+#include <chrono>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -29,6 +30,14 @@ struct EpgCacheRefreshResult
     std::size_t artworkDeduplicated = 0;
     std::size_t artworkSuppressed = 0;
     std::size_t artworkDropped = 0;
+};
+
+struct EpgCacheRefreshAcquisition
+{
+    long long startedAt = 0;
+    std::chrono::steady_clock::time_point steadyStartedAt;
+    std::vector<VdrEvent> events;
+    bool fetched = false;
 };
 
 struct EpgCacheStatus
@@ -61,6 +70,13 @@ public:
     EpgCacheRefreshResult refreshBackendWindow(
         const std::string& backendId,
         const VdrEventQuery& query,
+        bool publishSearchTimerPreview = false);
+
+    // Acquisition reads only the native provider. The existing caller owns
+    // persistence, preview publication, artwork dispatch and refresh status.
+    EpgCacheRefreshAcquisition acquireBackendWindow(const VdrEventQuery& query) const;
+    EpgCacheRefreshResult completeBackendWindow(const std::string& backendId,
+        const VdrEventQuery& query, EpgCacheRefreshAcquisition acquired,
         bool publishSearchTimerPreview = false);
 
     EpgCacheStatus getStatusForBackend(

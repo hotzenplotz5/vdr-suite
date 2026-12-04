@@ -1,5 +1,5 @@
 test-backend-polling-coordinator:
-	$(BUILD_CXX) $(CXXFLAGS) \
+	$(BUILD_CXX) $(CXXFLAGS) -pthread \
 		$(SQLITE_SRC) \
 		$(VDR_SRC) \
 		core/vdr/src/VdrRecordingCacheRepository.cpp \
@@ -178,7 +178,7 @@ test-snapshot-cache:
 	$(BUILD_DIR)/test_snapshot_cache
 
 test-snapshot-cache-service:
-	$(BUILD_CXX) $(CXXFLAGS) \
+	$(BUILD_CXX) $(CXXFLAGS) -pthread \
 		$(SQLITE_SRC) \
 		$(VDR_SRC) \
 		core/vdr/src/VdrRecordingCacheRepository.cpp \

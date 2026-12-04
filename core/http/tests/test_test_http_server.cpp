@@ -14,6 +14,9 @@
 #include "BackendRegistryService.h"
 #include "DashboardController.h"
 #include "EpgController.h"
+#include "EpgCacheService.h"
+#include "SearchTimerPreviewEpgCacheRefreshServiceRegistry.h"
+#include "SearchTimerPreviewEpgCacheRefreshController.h"
 #include "EpgSearchResultJsonSerializer.h"
 #include "EpgSearchService.h"
 #include "EpgQueryService.h"
@@ -274,7 +277,10 @@ int main()
         response = HttpServerResponse{};
         context.session = SessionIdentity{"session-b"};
         vdrsuite::http::addHomeCacheScope(request, response, context, true, {});
-        assert(original != response.headers.at("X-VDR-Suite-Home-Recording-Scope"));
+        assert(original == response.headers.at("X-VDR-Suite-Home-Recording-Scope"));
+        assert(original == response.headers.at("X-VDR-Suite-Home-History-Scope"));
+        context.session.reset();
+        assert(vdrsuite::http::browserHomeCacheScope(context, "default").empty());
         context.session = SessionIdentity{"session-a"};
         std::reverse(context.grants.begin(), context.grants.end());
         assert(original == vdrsuite::http::browserHomeCacheScope(context, "default"));
@@ -415,7 +421,11 @@ int main()
         vdrsuite::http::addEpgArtworkScope(request, response, context, false);
         assert(response.headers.empty());
         for (const auto* read : {"/api/backends/default/snapshot",
-            "/api/epg/cache/now-next-artwork?backend=default&channelIds=C-1"}) {
+            "/api/epg/cache/now-next-artwork?backend=default&channelIds=C-1",
+            "/api/v1/browser/epg/now-next?backend=default&channelIds=C-1",
+            "/api/v1/browser/epg/now-next-artwork?backend=default&channelIds=C-1",
+            "/api/v1/browser/epg/window?backend=default&channelIds=C-1&fromTime=1000&untilTime=2000&limit=0",
+            "/api/v1/browser/epg/metadata?backend=default&channelId=C-1&eventId=42"}) {
             request.path = read;
             response = HttpServerResponse{};
             vdrsuite::http::addHomeCacheScope(request, response, context, true, {});
@@ -668,6 +678,15 @@ int main()
         searchTimerDiscoveryService,
         searchTimerDiscoveryJsonSerializer);
 
+    EpgEventRepository epgCacheRepository(db);
+    assert(epgCacheRepository.ensureSchema());
+    EpgCacheService epgCacheService(epgCacheRepository, vdrService);
+    EpgCacheController epgCacheController(epgCacheService);
+    SearchTimerPreviewEpgCacheRefreshService previewRefreshService(
+        snapshotReadService.searchTimerPreviewEpgCache(), vdrService);
+    SearchTimerPreviewEpgCacheRefreshServiceRegistry previewRefreshRegistry;
+    previewRefreshRegistry.registerService("default", previewRefreshService);
+    SearchTimerPreviewEpgCacheRefreshController previewRefreshController(previewRefreshRegistry);
     ApiRouter router(
         dashboardController,
         jobsController,
@@ -693,7 +712,10 @@ int main()
         nullptr,
         nullptr,
         nullptr,
-        &searchTimerDiscoveryController);
+        &searchTimerDiscoveryController,
+        nullptr,
+        &previewRefreshController,
+        &epgCacheController);
 
     PublicApiRuntime::instance().resetOperationLookup();
     PublicApiRuntime::instance().registerOperationLookup(
@@ -738,6 +760,93 @@ int main()
     assert(::setenv("VDR_SUITE_LOCAL_OSD_ACCOUNT_ID",nativeAccount.c_str(),1)==0);
     auto eventHub = std::make_shared<DeviceLiveEventHub>();
     TestHttpServer server(router, eventHub);
+    {
+        // Exercise the real SecurityHttpGate, router, provider acquisition,
+        // cache publication and outcome repository, not a mock HTTP response.
+        AccountabilityEventRepository audit(db);
+        std::function<void()> acquisition;
+        router.setCacheRefreshScheduler([&](const std::string& id, std::function<void()> read) {
+            assert(id == "default");
+            acquisition = std::move(read);
+            return true;
+        });
+        for (const std::string path : {
+                "/api/epg/cache/refresh",
+                "/api/searchtimers/preview/cache/refresh",
+                "/api/vdr/searchtimers/preview/cache/refresh"}) {
+            const bool epg = path == "/api/epg/cache/refresh";
+            HttpServerRequest refresh;
+            refresh.method = "POST";
+            refresh.path = path + "?backend=default&channelId=mock-channel-1&from=100&timespan=7200&limit=2";
+            refresh.deferCacheRefresh = true;
+            assert(server.handleRequest(refresh).statusCode == 401);
+            assert(!acquisition);
+            authorize(refresh);
+            const auto outcomeCount = [&]() {
+                std::size_t count = 0;
+                for (const auto& event : audit.listAll())
+                    if ((event.eventType == "operation.succeeded" || event.eventType == "operation.failed") &&
+                        event.permission == (epg ? "epg.cache.refresh" : "searchtimers.preview-cache.refresh"))
+                        ++count;
+                return count;
+            };
+            const auto before = outcomeCount();
+            auto pending = server.handleRequest(refresh);
+            assert(pending.deferredCacheRefresh && !acquisition);
+            auto complete = std::move(pending.deferredCacheRefresh);
+            assert(!complete(pending, false) && acquisition);
+            assert(outcomeCount() == before);
+            acquisition();
+            acquisition = {};
+            assert(outcomeCount() == before);
+            assert(complete(pending, false));
+            assertJsonResponse(pending, 200);
+            assert(pending.headers.count("X-Request-ID") == 1);
+            assert(pending.body.find(epg ? "\"stored\":true" : "\"available\":true") != std::string::npos);
+            assert(outcomeCount() == before + 1);
+            pending = server.handleRequest(refresh);
+            complete = std::move(pending.deferredCacheRefresh);
+            assert(complete && complete(pending, true));
+            assertJsonResponse(pending, 503);
+            assert(!acquisition && outcomeCount() == before + 2);
+        }
+        std::cout << "DEFERRED_CACHE_REFRESH_ACTUAL_OUTCOME_AUDIT=PASS" << std::endl;
+        router.setCacheRefreshScheduler([&](const std::string& id, std::function<void()> read) {
+            assert(id == "default");
+            acquisition = std::move(read);
+            return true;
+        }, "default");
+        for (const std::string path : {
+                "/api/epg/now-next?channelId=mock-channel-1",
+                "/api/epg/time-window?channelId=mock-channel-1&timespan=7200",
+                "/api/epg/channel-window?channelId=mock-channel-1&limit=2",
+                "/api/epg/search?query=Tatort&backend=default",
+                "/api/epg/search?query=Tatort&timespan=0"}) {
+            HttpServerRequest read;
+            read.method = "GET";
+            read.path = path;
+            authorize(read);
+            const auto synchronous = server.handleRequest(read);
+            assert(synchronous.statusCode == (path.find("timespan=0") != std::string::npos ? 400 : 200));
+            read.deferLiveTimerRead = true;
+            auto pending = server.handleRequest(read);
+            assert(pending.deferredProviderRead && acquisition);
+            auto complete = std::move(pending.deferredProviderRead);
+            assert(!complete(pending, false));
+            acquisition();
+            acquisition = {};
+            assert(complete(pending, false));
+            assert(pending.statusCode == synchronous.statusCode);
+            assert(pending.body == synchronous.body);
+            assert(pending.headers.at("Content-Type") == synchronous.headers.at("Content-Type"));
+            assert(pending.headers.count("X-Request-ID") == 1);
+            read.headers.clear();
+            const auto rejected = server.handleRequest(read);
+            assert(rejected.statusCode == 401 && !rejected.deferredProviderRead && !acquisition);
+        }
+        router.setCacheRefreshScheduler({});
+        std::cout << "LEGACY_EPG_DEFERRED_ROUTE_RESPONSE_EQUIVALENCE=PASS" << std::endl;
+    }
     // Exercise the actual HTTP server account repository and API router,
     // not a mock native authentication callback.
     HumanAccountRepository localAccounts(db);

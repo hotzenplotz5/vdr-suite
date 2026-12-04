@@ -38,38 +38,25 @@ VdrRecordingQueryResult VdrRecordingQueryService::queryRecordings(
 
     if (query.hasSort())
     {
-        std::sort(
+        // Reverse the operands, not the result: equal values must compare
+        // false in both directions. Keep catalog order for equal keys so
+        // adjacent Home pages do not reshuffle tied recording timestamps.
+        std::stable_sort(
             filteredRecordings.begin(),
             filteredRecordings.end(),
-            [&query](
-                const VdrRecording& left,
-                const VdrRecording& right)
+            [&query](const VdrRecording& left, const VdrRecording& right)
             {
-                bool ascendingResult = false;
-
-                if (query.sortField() == VdrRecordingSortField::Title)
+                const auto& a = query.sortDescending() ? right : left;
+                const auto& b = query.sortDescending() ? left : right;
+                switch (query.sortField())
                 {
-                    ascendingResult = left.title < right.title;
+                    case VdrRecordingSortField::Title: return a.title < b.title;
+                    case VdrRecordingSortField::StartTime: return a.startTime < b.startTime;
+                    case VdrRecordingSortField::Duration: return a.durationSeconds < b.durationSeconds;
+                    case VdrRecordingSortField::Size: return a.sizeMb < b.sizeMb;
+                    case VdrRecordingSortField::None: return false;
                 }
-                else if (query.sortField() == VdrRecordingSortField::StartTime)
-                {
-                    ascendingResult = left.startTime < right.startTime;
-                }
-                else if (query.sortField() == VdrRecordingSortField::Duration)
-                {
-                    ascendingResult = left.durationSeconds < right.durationSeconds;
-                }
-                else if (query.sortField() == VdrRecordingSortField::Size)
-                {
-                    ascendingResult = left.sizeMb < right.sizeMb;
-                }
-
-                if (query.sortDescending())
-                {
-                    return !ascendingResult;
-                }
-
-                return ascendingResult;
+                return false;
             });
     }
 

@@ -39,6 +39,10 @@ public:
 
     virtual BackendAgentRecordingMarksModifyTransportReply modifyMarks(
         const BackendAgentRecordingMarksModifyTransportRequest& request) = 0;
+
+    // Old providers and test doubles cannot infer an outcome by replaying EXEC.
+    virtual BackendAgentRecordingMarksModifyTransportReply lookupOperation(
+        const BackendAgentRecordingMarksModifyTransportRequest&) { return {}; }
 };
 
 }

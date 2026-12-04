@@ -1116,6 +1116,40 @@ VdrRecordingFolderController::publicMetadataArtwork(
     std::vector<PublicMetadataArtwork> result;
     for (const auto& entry : metadataArtworkEntries(recording, manual, native))
         result.push_back(entry.item);
+
+    // A selected manual relationship owns the artwork exclusively. Otherwise
+    // native details and the compact Recording cache are complementary:
+    // keep the native selection, but do not discard cached posters/fanart
+    // merely because a native metadata row exists without those images.
+    if (recording.backendId.empty() || recording.backendNativeId.empty() ||
+        (manual.found && manual.relationshipLocked && manual.backendId == recording.backendId))
+        return result;
+    const auto hasNativeGallery = [&result](const std::string& orientation) {
+        return std::any_of(result.begin(), result.end(), [&](const auto& entry) {
+            return entry.kind == "gallery" && entry.orientation == orientation;
+        });
+    };
+    const bool nativePortrait = hasNativeGallery("portrait");
+    const bool nativeLandscape = hasNativeGallery("landscape");
+    const bool nativeBanner = hasNativeGallery("banner");
+    if (std::none_of(result.begin(), result.end(), [](const auto& entry) {
+            return entry.kind == "preferred";
+        }))
+    {
+        if (const auto* cached = VdrRecordingArtworkIdentity::preferredArtwork(recording))
+            result.push_back({VdrRecordingArtworkIdentity::assetId(recording, *cached),
+                "preferred", 0, cachedArtworkOrientation(*cached), cached->width, cached->height});
+    }
+    for (const auto& cached : recording.metadata.artwork)
+    {
+        if (!cached.isValid()) continue;
+        const auto orientation = cachedArtworkOrientation(cached);
+        if ((orientation == "portrait" && nativePortrait) ||
+            (orientation == "landscape" && nativeLandscape) ||
+            (orientation == "banner" && nativeBanner)) continue;
+        result.push_back({VdrRecordingArtworkIdentity::assetId(recording, cached),
+            "gallery", 0, orientation, cached.width, cached.height});
+    }
     return result;
 }
 

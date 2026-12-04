@@ -1,8 +1,6 @@
 'use strict';
 
 (function (global) {
-  const MAX_ATTEMPTS = 80;
-  const RETRY_DELAY_MS = 100;
   let installed = false;
 
   function install() {
@@ -24,16 +22,11 @@
     return true;
   }
 
-  let attempts = 0;
-  function attemptInstall() {
-    if (install()) return;
-    attempts += 1;
-    if (attempts < MAX_ATTEMPTS) {
-      global.setTimeout(attemptInstall, RETRY_DELAY_MS);
-    }
+  // The metadata renderer precedes this hook in the production bundle.
+  // app.js is available no later than the shell's DOMContentLoaded event.
+  if (!install() && document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', install, {once: true});
   }
-
-  attemptInstall();
   global.VdrSuiteEpgMetadataDetailHook = Object.freeze({
     installed: function () { return installed; }
   });

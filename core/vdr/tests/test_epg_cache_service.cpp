@@ -1,12 +1,16 @@
 #include "Database.h"
+#include "EpgArtworkEnrichmentService.h"
 #include "EpgCacheService.h"
 #include "SearchTimerPreviewEpgCache.h"
 #include "IVdrAdapter.h"
 #include "VdrService.h"
 
 #include <cassert>
+#include <chrono>
 #include <cstdio>
+#include <iostream>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 class MockEventAdapter : public IVdrAdapter
@@ -17,6 +21,7 @@ public:
     mutable VdrEventQuery lastQuery;
 
     std::vector<VdrEvent> events;
+    bool failRefresh = false;
 
     VdrStatus getStatus() const override
     {
@@ -35,6 +40,12 @@ public:
         ++boundedEventCalls;
         lastQuery = query;
         return events;
+    }
+
+    std::vector<VdrEvent> getEventsForRefresh(const VdrEventQuery& query) const override
+    {
+        if (failRefresh) throw std::runtime_error("fixture provider unavailable");
+        return getEvents(query);
     }
 
     std::vector<VdrChannel> getChannels() const override
@@ -456,8 +467,183 @@ static void test_warmup_reuses_authoritative_events_for_searchtimer_preview()
     assert(events->at(0).title == "Amerika");
 }
 
+static void test_mixed_authoritative_channel_coverage()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    EpgEventRepository repository(database);
+    assert(repository.ensureSchema());
+    assert(repository.upsertEventsForBackend("home", {
+        make_event("old", "complete", "Old", "1000", "2000"),
+        make_event("old", "truncated", "Old", "1000", "2000"),
+        make_event("old", "empty", "Old", "1000", "2000"),
+        make_event("old", "outside", "Old", "1000", "2000")}));
+    assert(repository.upsertEventsForBackend("remote", {
+        make_event("old", "complete", "Remote", "1000", "2000")}));
+
+    MockEventAdapter adapter;
+    adapter.events = {
+        make_event("shared", "complete", "Complete", "1000", "2000"),
+        make_event("shared", "truncated", "Truncated 1", "1000", "2000"),
+        make_event("second", "truncated", "Truncated 2", "1000", "2000")};
+    VdrService vdrService(adapter);
+    EpgCacheService service(repository, vdrService);
+    VdrEventQuery query;
+    query.from = 900;
+    query.timespan = 1200;
+    query.channelEventLimit = 2;
+    query.channelId = "complete,truncated,,empty,complete";
+    const auto result = service.refreshBackendWindow("home", query);
+    assert(result.stored && result.authoritative);
+    assert(result.removedEventCount == 2);
+    assert(!repository.containsEventForBackend("home", "complete", "old"));
+    assert(!repository.containsEventForBackend("home", "empty", "old"));
+    assert(repository.containsEventForBackend("home", "truncated", "old"));
+    assert(repository.containsEventForBackend("home", "outside", "old"));
+    assert(repository.containsEventForBackend("remote", "complete", "old"));
+    assert(repository.containsEventForBackend("home", "complete", "shared"));
+    assert(repository.containsEventForBackend("home", "truncated", "shared"));
+    assert(repository.containsEventForBackend("home", "truncated", "second"));
+    std::cout << "EPG_MIXED_AUTHORITATIVE_COVERAGE=PASS\n";
+}
+
+class PreviewArtworkResolver final : public IEpgArtworkResolver
+{
+public:
+    std::vector<VdrEvent> seen;
+    std::vector<std::string> backends;
+    EpgArtworkResolution resolve(
+        const std::string& backendId, const VdrEvent& event) override
+    {
+        backends.push_back(backendId);
+        seen.push_back(event);
+        return {};
+    }
+};
+
+static void test_owned_preview_still_enqueues_artwork()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    EpgEventRepository repository(database);
+    EpgArtworkRepository artworkRepository(database);
+    assert(repository.ensureSchema());
+    assert(artworkRepository.ensureSchema());
+    MockEventAdapter adapter;
+    VdrService vdrService(adapter);
+    SearchTimerPreviewEpgCache preview;
+    PreviewArtworkResolver resolver;
+    EpgArtworkEnrichmentService enrichment(artworkRepository, resolver);
+    EpgCacheService service(repository, vdrService, &enrichment, nullptr, &preview);
+    VdrEventQuery query;
+    query.from = 900;
+    query.timespan = 1200;
+    query.channelEventLimit = 10;
+    adapter.events = {
+        make_event("first", "ch", "First", "1000", "2000"),
+        make_event("second", "ch", "Second", "1100", "2000")};
+    const auto full = service.refreshBackendWindow("home", query, true);
+    assert(full.stored && full.artworkQueueAvailable && full.artworkQueued == 2);
+    auto published = preview.sharedEventsForBackend("home");
+    assert(published && published->size() == 2);
+    assert(enrichment.waitUntilIdle(std::chrono::seconds(5)));
+    assert(resolver.seen.size() == 2 && resolver.backends.size() == 2);
+    for (std::size_t i = 0; i < resolver.seen.size(); ++i)
+    {
+        assert(resolver.backends[i] == "home");
+        assert(resolver.seen[i].id == published->at(i).id);
+        assert(resolver.seen[i].description == published->at(i).description);
+    }
+    query.channelId = "ch";
+    adapter.events = {make_event("third", "ch", "Third", "1200", "2000")};
+    const auto partial = service.refreshBackendWindow("home", query, true);
+    assert(partial.stored && partial.artworkQueued == 1);
+    assert(preview.sharedEventsForBackend("home") == published);
+    assert(enrichment.waitUntilIdle(std::chrono::seconds(5)));
+    assert(resolver.seen.size() == 3 && resolver.seen.back().id == "third");
+    std::cout << "EPG_OWNED_PREVIEW_ARTWORK=PASS\n";
+}
+
+static void test_owned_epg_acquisition_has_no_cache_side_effects()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    EpgEventRepository repository(database);
+    assert(repository.ensureSchema());
+    MockEventAdapter adapter;
+    VdrService vdr(adapter);
+    EpgCacheService service(repository, vdr);
+    VdrEventQuery query;
+    query.channelId = "channel-1";
+    query.from = 100;
+    query.timespan = 7200;
+    query.channelEventLimit = 5;
+
+    adapter.events = {make_event("owned", "channel-1", "Owned", "120", "180")};
+    auto acquired = service.acquireBackendWindow(query);
+    assert(adapter.boundedEventCalls == 1);
+    assert(service.countForBackend("home") == 0);
+    assert(!service.getStatusForBackend("home").lastRefreshKnown);
+    const auto expectedCount = acquired.events.size();
+    const auto result = service.completeBackendWindow("home", query, std::move(acquired));
+    assert(result.accepted && result.fetched && result.stored);
+    assert(expectedCount == 1 && result.eventCount == expectedCount);
+    assert(service.countForBackend("home") == 1);
+    assert(service.getStatusForBackend("home").lastRefreshStored);
+    assert(adapter.boundedEventCalls == 1);
+
+    VdrEventQuery invalid;
+    auto rejected = service.acquireBackendWindow(invalid);
+    assert(adapter.boundedEventCalls == 1);
+    assert(!service.completeBackendWindow("home", invalid, std::move(rejected)).accepted);
+    std::cout << "EPG_ACQUISITION_NO_CACHE_SIDE_EFFECTS=PASS\n";
+}
+
+static void test_failed_provider_refresh_preserves_authoritative_window()
+{
+    Database db;
+    assert(db.open(":memory:"));
+    EpgEventRepository repository(db);
+    assert(repository.ensureSchema());
+    MockEventAdapter adapter;
+    VdrService vdr(adapter);
+    SearchTimerPreviewEpgCache preview;
+    EpgCacheService service(repository, vdr, nullptr, nullptr, &preview);
+    VdrEventQuery query;
+    query.from = 100;
+    query.timespan = 7200;
+    query.channelEventLimit = 5;
+    adapter.events = {make_event("old", "channel-1", "Retained", "120", "180")};
+    assert(service.refreshBackendWindow("home", query, true).stored);
+    const auto ready = preview.sharedEventsForBackend("home");
+    assert(ready && ready->size() == 1);
+
+    query.channelId = "channel-1";
+    adapter.failRefresh = true;
+    const auto acquired = service.acquireBackendWindow(query);
+    assert(!acquired.fetched);
+    assert(service.getStatusForBackend("home").lastRefreshStored);
+    const auto failed = service.completeBackendWindow("home", query, acquired, true);
+    assert(failed.accepted && !failed.fetched && !failed.stored);
+    assert(service.countForBackend("home") == 1);
+    assert(preview.sharedEventsForBackend("home") == ready);
+    const auto status = service.getStatusForBackend("home");
+    assert(status.lastRefreshKnown && !status.lastRefreshFetched &&
+        !status.lastRefreshStored && status.lastError == "provider-fetch-failed");
+    adapter.failRefresh = false;
+    adapter.events.clear();
+    const auto empty = service.refreshBackendWindow("home", query);
+    assert(empty.accepted && empty.fetched && empty.stored);
+    assert(service.countForBackend("home") == 0);
+    std::cout << "EPG_FAILED_PROVIDER_RETAINS_AUTHORITATIVE_WINDOW=PASS\n";
+}
+
 int main()
 {
+    test_failed_provider_refresh_preserves_authoritative_window();
+    test_owned_epg_acquisition_has_no_cache_side_effects();
+    test_mixed_authoritative_channel_coverage();
+    test_owned_preview_still_enqueues_artwork();
     test_warmup_reuses_authoritative_events_for_searchtimer_preview();
 
     test_unbounded_refresh_is_rejected_without_fetching_events();

@@ -165,7 +165,7 @@ async function handleLogo(event) {
 const recordingArtworkRoutes = new Set(['/api/vdr/recordings/metadata/image', '/api/recordings/metadata/image']);
 const recordingProofRoutes = new Set(['/api/vdr/recordings/query', '/api/vdr/recordings/folder', '/api/metadata/genres', '/api/metadata/genres/recordings']);
 const publicRecordingProofRoutes = new Set(['/api/v1/recordings', '/api/v1/genres', '/api/v1/genres/recordings']);
-const epgProofRoutes = new Set(['/api/epg/cache/now-next-artwork', '/api/epg/cache/now-next', '/api/epg/cache/window', '/api/epg/cache/metadata']);
+const epgProofRoutes = new Set(['/api/v1/browser/epg/now-next-artwork', '/api/v1/browser/epg/now-next', '/api/epg/cache/now-next-artwork', '/api/epg/cache/now-next', '/api/epg/cache/window', '/api/v1/browser/epg/window', '/api/epg/cache/metadata', '/api/v1/browser/epg/metadata']);
 // Artwork-only window starts on receipt of existing server authorization.
 // Expiry falls back to the original network path, not a new UI gate.
 const artworkFreshMs = 5 * 60 * 1000;
@@ -239,8 +239,8 @@ function proofBackend(request) {
   const url = new URL(request.url);
   if (url.origin !== scope.origin || !url.pathname.startsWith(installationPath + '/api/')) return '';
   const path = url.pathname.slice(installationPath.length);
-  const snapshot = /^\/api\/backends\/([A-Za-z0-9_.-]{1,128})\/snapshot$/.exec(path);
-  if (snapshot && !url.search) return snapshot[1];
+  const snapshot = /^\/api\/(?:v1\/)?backends\/([A-Za-z0-9_.-]{1,128})\/snapshot$/.exec(path);
+  if (snapshot && !url.search && snapshot[1] !== '.' && snapshot[1] !== '..') return snapshot[1];
   // Match the existing server-side HomeCacheScope projections. Only the
   // returned authenticated scope header, never the URL alone, admits reuse.
   if (publicRecordingProofRoutes.has(path)) {
@@ -269,7 +269,7 @@ function proofBackend(request) {
 function proofKey(clientId, backend, kind = 'recording') { return JSON.stringify([clientId, backend, kind]); }
 function proofKinds(request) {
   const path = new URL(request.url).pathname.slice(installationPath.length);
-  if (/^\/api\/backends\/[^/]+\/snapshot$/.test(path)) return ['recording', 'epg'];
+  if (/^\/api\/(?:v1\/)?backends\/[^/]+\/snapshot$/.test(path)) return ['recording', 'epg'];
   return epgProofRoutes.has(path) ? ['epg'] : ['recording'];
 }
 
@@ -348,7 +348,7 @@ async function observeArtworkProof(event, backend) {
   countArtwork(event, 'proofReads');
   const proofStarted = Date.now();
   const measurement = artworkMeasurement(event);
-  const snapshotRead = /^\/api\/backends\/[^/]+\/snapshot$/.test(
+  const snapshotRead = /^\/api\/(?:v1\/)?backends\/[^/]+\/snapshot$/.test(
     new URL(event.request.url).pathname.slice(installationPath.length));
   if (measurement) {
     measurement[snapshotRead ? 'snapshotProofReads' : 'otherProofReads']++;
@@ -440,6 +440,13 @@ function serializeArtwork(action) {
   const result = artworkWrites.then(action).catch(() => {});
   artworkWrites = result;
   return result;
+}
+
+function fenceArtworkSession() {
+  artworkGeneration++;
+  forgetArtworkProofs();
+  // Serialize against previously admitted writes; keep scoped media bytes.
+  return serializeArtwork(async () => {});
 }
 
 function clearArtwork() {
@@ -779,6 +786,7 @@ self.addEventListener('message', event => {
       }));
     }
   }
+  if (event.data && event.data.type === 'vdr-suite-artwork-session-boundary') event.waitUntil(fenceArtworkSession());
   if (event.data && event.data.type === 'vdr-suite-artwork-proof-reset') forgetArtworkProofs();
   if (event.data && event.data.type === 'vdr-suite-artwork-measurement' &&
       event.source && event.source.id && event.ports && event.ports[0]) {
@@ -797,14 +805,19 @@ function artworkSessionMutation(request) {
 }
 
 async function handleArtworkSessionMutation(request) {
-  // Fence both ends, including overlapping or failed session mutations;
-  // neither an old 304 nor a delayed image write may survive the boundary.
+  // Fence both ends, retaining only already bounded scoped media bytes on
+  // normal login/logout. First-admin and failed mutations still clear.
+  const claim = new URL(request.url).pathname === installationPath + '/api/security/first-admin/claim';
   artworkSessionMutations++;
-  const clearing = clearArtwork();
-  try { return await fetch(request); }
-  finally {
-    await clearing;
-    await clearArtwork();
+  const fencing = claim ? clearArtwork() : fenceArtworkSession();
+  let succeeded = false;
+  try {
+    const response = await fetch(request);
+    succeeded = response.ok;
+    return response;
+  } finally {
+    await fencing;
+    await (claim || !succeeded ? clearArtwork() : fenceArtworkSession());
     artworkSessionMutations--;
   }
 }

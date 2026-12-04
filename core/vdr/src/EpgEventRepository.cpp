@@ -5,10 +5,13 @@
 #include <sqlite3.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -23,6 +26,27 @@ void reportSlowEpgWrite(
         transactionStarted - waitStarted).count();
     const auto transactionMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         finished - transactionStarted).count();
+    // Attribute successful writes to their existing EPG owner without
+    // changing transaction or normal slow-diagnostic behavior.
+    static const bool trace = [] {
+        const char* value = std::getenv("VDR_SUITE_CORE_PERF_TRACE");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    if (trace) {
+        try {
+            const std::string prefix = std::string("CORE_PERF phase=sqlite.epg.") + phase;
+            const auto waitUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                transactionStarted - waitStarted).count();
+            const auto transactionUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                finished - transactionStarted).count();
+            std::cerr << (prefix + ".lease_wait duration_us=" +
+                         std::to_string(waitUs) + "\n");
+            std::cerr << (prefix + ".transaction duration_us=" +
+                         std::to_string(transactionUs) + "\n");
+        } catch (...) {
+            // Optional instrumentation must not change the stored outcome.
+        }
+    }
     if (waitMs < 1000 && transactionMs < 1000) return;
     std::cerr << "CACHE_DB_PHASE_SLOW component=epg phase=" << phase
               << " wait_ms=" << waitMs
@@ -170,39 +194,6 @@ std::string eventCacheKey(
     return channelId + '\x1f' + eventId;
 }
 
-bool executeBound(
-    sqlite3* database,
-    const std::string& sql,
-    const std::vector<std::string>& values)
-{
-    sqlite3_stmt* statement = nullptr;
-    if (sqlite3_prepare_v2(
-            database,
-            sql.c_str(),
-            -1,
-            &statement,
-            nullptr) != SQLITE_OK)
-    {
-        return false;
-    }
-
-    bool bound = true;
-    for (std::size_t index = 0; index < values.size(); ++index)
-    {
-        bound = bound &&
-            sqlite3_bind_text(
-                statement,
-                static_cast<int>(index + 1),
-                values[index].c_str(),
-                -1,
-                SQLITE_TRANSIENT) == SQLITE_OK;
-    }
-
-    const bool ok = bound && sqlite3_step(statement) == SQLITE_DONE;
-    sqlite3_finalize(statement);
-    return ok;
-}
-
 bool upsertEvents(
     sqlite3* database,
     const std::string& backendId,
@@ -274,9 +265,10 @@ bool upsertEvents(
         sqlite3_reset(statement);
         sqlite3_clear_bindings(statement);
 
+        const std::string cacheId = stableEventId(event);
         bindText(statement, 1, backendId);
         bindText(statement, 2, event.channelId);
-        bindText(statement, 3, stableEventId(event));
+        bindText(statement, 3, cacheId);
         bindText(statement, 4, event.title);
         bindText(statement, 5, event.subtitle);
         bindText(statement, 6, event.description);
@@ -299,7 +291,7 @@ bool upsertEvents(
         sqlite3_clear_bindings(evidence);
         bindText(evidence, 1, backendId);
         bindText(evidence, 2, event.channelId);
-        bindText(evidence, 3, stableEventId(event));
+        bindText(evidence, 3, cacheId);
         sqlite3_bind_int(evidence, 4, event.id.empty() ? 0 : 1);
         if (sqlite3_step(evidence) != SQLITE_DONE)
         {
@@ -314,67 +306,26 @@ bool upsertEvents(
     return originalOk && evidenceOk;
 }
 
-bool retireMetadataTarget(
-    Database& database,
-    const std::string& backendId,
-    const EpgEventCacheKey& key)
-{
-    const std::vector<std::string> values = {
-        backendId,
-        key.channelId,
-        key.eventId};
-
-    if (database.tableExists("suite_metadata_genre_assignments") &&
-        database.tableExists("suite_metadata_target_bindings") &&
-        !executeBound(
-            database.handle(),
-            "UPDATE suite_metadata_genre_assignments "
-            "SET assignment_state='stale',updated_at=CURRENT_TIMESTAMP "
-            "WHERE metadata_target_id IN ("
-            "SELECT metadata_target_id FROM suite_metadata_target_bindings "
-            "WHERE backend_id=? AND target_type='program-event' "
-            "AND channel_id=? AND native_id=?"
-            ") AND assignment_state IN ('active','unknown','conflict','missing');",
-            values))
-    {
-        return false;
-    }
-
-    if (database.tableExists("suite_metadata_targets") &&
-        database.tableExists("suite_metadata_target_bindings") &&
-        !executeBound(
-            database.handle(),
-            "UPDATE suite_metadata_targets "
-            "SET lifecycle_state='retired',updated_at=CURRENT_TIMESTAMP "
-            "WHERE metadata_target_id IN ("
-            "SELECT metadata_target_id FROM suite_metadata_target_bindings "
-            "WHERE backend_id=? AND target_type='program-event' "
-            "AND channel_id=? AND native_id=?"
-            ");",
-            values))
-    {
-        return false;
-    }
-
-    return !database.tableExists("suite_metadata_target_bindings") ||
-        executeBound(
-            database.handle(),
-            "UPDATE suite_metadata_target_bindings "
-            "SET lifecycle_state='retired',updated_at=CURRENT_TIMESTAMP "
-            "WHERE backend_id=? AND target_type='program-event' "
-            "AND channel_id=? AND native_id=?;",
-            values);
-}
-
+// Prepared once for one authoritative replacement transaction. Preserve
+// per-key statement order (including metadata lifecycle transitions), but
+// never repeat schema discovery or SQL compilation for every expired event.
 bool removeDependentRows(
     Database& database,
     const std::string& backendId,
-    const EpgEventCacheKey& key)
+    const std::vector<EpgEventCacheKey>& keys)
 {
-    const std::vector<std::string> values = {
-        backendId,
-        key.channelId,
-        key.eventId};
+    if (keys.empty()) return true;
+    using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+    std::vector<Statement> statements;
+    const auto prepare = [&](const std::string& sql) {
+        sqlite3_stmt* raw = nullptr;
+        const int rc = sqlite3_prepare_v2(
+            database.handle(), sql.c_str(), -1, &raw, nullptr);
+        Statement statement(raw, sqlite3_finalize);
+        if (rc != SQLITE_OK) return false;
+        statements.push_back(std::move(statement));
+        return true;
+    };
 
     for (const char* table : {
              "epg_event_artwork",
@@ -382,26 +333,64 @@ bool removeDependentRows(
              "epg_scraper_metadata_images",
              "epg_scraper_metadata_people"})
     {
-        if (!database.tableExists(table))
-        {
-            continue;
-        }
-
-        const std::string sql =
-            std::string("DELETE FROM ") + table +
-            " WHERE backend_id=? AND channel_id=? AND event_id=?;";
-        if (!executeBound(database.handle(), sql, values))
-        {
+        if (database.tableExists(table) &&
+            !prepare(std::string("DELETE FROM ") + table +
+                " WHERE backend_id=? AND channel_id=? AND event_id=?;"))
             return false;
-        }
     }
 
-    return retireMetadataTarget(database, backendId, key) &&
-        executeBound(
-            database.handle(),
+    const bool hasBindings = database.tableExists("suite_metadata_target_bindings");
+    if (hasBindings)
+    {
+        if (database.tableExists("suite_metadata_genre_assignments") &&
+            !prepare(
+                "UPDATE suite_metadata_genre_assignments "
+                "SET assignment_state='stale',updated_at=CURRENT_TIMESTAMP "
+                "WHERE metadata_target_id IN ("
+                "SELECT metadata_target_id FROM suite_metadata_target_bindings "
+                "WHERE backend_id=? AND target_type='program-event' "
+                "AND channel_id=? AND native_id=?"
+                ") AND assignment_state IN ('active','unknown','conflict','missing');"))
+            return false;
+
+        if (database.tableExists("suite_metadata_targets") &&
+            !prepare(
+                "UPDATE suite_metadata_targets "
+                "SET lifecycle_state='retired',updated_at=CURRENT_TIMESTAMP "
+                "WHERE metadata_target_id IN ("
+                "SELECT metadata_target_id FROM suite_metadata_target_bindings "
+                "WHERE backend_id=? AND target_type='program-event' "
+                "AND channel_id=? AND native_id=?"
+                ");"))
+            return false;
+
+        if (!prepare(
+                "UPDATE suite_metadata_target_bindings "
+                "SET lifecycle_state='retired',updated_at=CURRENT_TIMESTAMP "
+                "WHERE backend_id=? AND target_type='program-event' "
+                "AND channel_id=? AND native_id=?;"))
+            return false;
+    }
+    if (!prepare(
             "DELETE FROM epg_events "
-            "WHERE backend_id=? AND channel_id=? AND event_id=?;",
-            values);
+            "WHERE backend_id=? AND channel_id=? AND event_id=?;"))
+        return false;
+
+    for (const auto& key : keys)
+    {
+        for (const auto& statement : statements)
+        {
+            auto* stmt = statement.get();
+            if (sqlite3_reset(stmt) != SQLITE_OK ||
+                sqlite3_clear_bindings(stmt) != SQLITE_OK ||
+                sqlite3_bind_text(stmt, 1, backendId.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+                sqlite3_bind_text(stmt, 2, key.channelId.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+                sqlite3_bind_text(stmt, 3, key.eventId.c_str(), -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+                sqlite3_step(stmt) != SQLITE_DONE)
+                return false;
+        }
+    }
+    return true;
 }
 
 
@@ -529,7 +518,10 @@ EpgEventRepository::replaceAuthoritativeWindowForBackend(
         return result;
     }
 
-    std::set<std::string> incoming;
+    // Membership only: retirement order still comes from the ordered SQL
+    // result. Avoid a tree node and logarithmic lookup for every event.
+    std::unordered_set<std::string> incoming;
+    incoming.reserve(events.size());
     for (const VdrEvent& event : events)
     {
         if (authoritativeChannels.find(event.channelId) !=
@@ -579,7 +571,8 @@ EpgEventRepository::replaceAuthoritativeWindowForBackend(
         bindText(selectStatement, bindIndex++, channelId);
     }
 
-    while (sqlite3_step(selectStatement) == SQLITE_ROW)
+    int selectResult;
+    while ((selectResult = sqlite3_step(selectStatement)) == SQLITE_ROW)
     {
         EpgEventCacheKey key;
         key.channelId = columnText(selectStatement, 0);
@@ -590,7 +583,13 @@ EpgEventRepository::replaceAuthoritativeWindowForBackend(
             result.removedEvents.push_back(key);
         }
     }
-    sqlite3_finalize(selectStatement);
+    const int selectFinalized = sqlite3_finalize(selectStatement);
+    if (selectResult != SQLITE_DONE || selectFinalized != SQLITE_OK)
+    {
+        database_.execute("ROLLBACK;");
+        result.removedEvents.clear();
+        return result;
+    }
 
     if (!upsertEvents(database_.handle(), normalizedBackendId, events))
     {
@@ -599,14 +598,11 @@ EpgEventRepository::replaceAuthoritativeWindowForBackend(
         return result;
     }
 
-    for (const EpgEventCacheKey& key : result.removedEvents)
+    if (!removeDependentRows(database_, normalizedBackendId, result.removedEvents))
     {
-        if (!removeDependentRows(database_, normalizedBackendId, key))
-        {
-            database_.execute("ROLLBACK;");
-            result.removedEvents.clear();
-            return result;
-        }
+        database_.execute("ROLLBACK;");
+        result.removedEvents.clear();
+        return result;
     }
 
     if (!database_.execute("COMMIT;"))
@@ -776,11 +772,12 @@ EpgEventRepository::findNowNextPerChannelForBackend(
         return {};
     }
 
+    // Rank only cache identities so large programme descriptions and
+    // content descriptors never enter the per-channel window sort.
+    // The final key lookup stays inside the same SQLite statement/snapshot.
     std::string sql =
         "WITH ranked AS ("
-        "SELECT event_id, channel_id, title, subtitle, description, "
-        "start_time, end_time, duration_seconds, parental_rating, "
-        "content_descriptors, "
+        "SELECT backend_id, channel_id, event_id, "
         "ROW_NUMBER() OVER ("
         "PARTITION BY channel_id "
         "ORDER BY CAST(start_time AS INTEGER) ASC, event_id ASC"
@@ -792,13 +789,15 @@ EpgEventRepository::findNowNextPerChannelForBackend(
         sqlPlaceholders(channelIds.size()) +
         ")"
         ") "
-        "SELECT event_id, channel_id, title, subtitle, description, "
-        "start_time, end_time, duration_seconds, parental_rating, "
-        "content_descriptors "
-        "FROM ranked "
-        "WHERE channel_row <= ? "
-        "ORDER BY CAST(start_time AS INTEGER) ASC, "
-        "channel_id ASC, event_id ASC;";
+        "SELECT e.event_id, e.channel_id, e.title, e.subtitle, e.description, "
+        "e.start_time, e.end_time, e.duration_seconds, e.parental_rating, "
+        "e.content_descriptors "
+        "FROM ranked r JOIN epg_events e "
+        "ON e.backend_id=r.backend_id AND e.channel_id=r.channel_id "
+        "AND e.event_id=r.event_id "
+        "WHERE r.channel_row <= ? "
+        "ORDER BY CAST(e.start_time AS INTEGER) ASC, "
+        "e.channel_id ASC, e.event_id ASC;";
 
     sqlite3_stmt* statement = nullptr;
 

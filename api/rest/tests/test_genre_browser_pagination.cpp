@@ -80,6 +80,57 @@ int main()
     assert(contains(second, "\"hasMore\":false"));
     assert(contains(second, "\"title\":\"Older\""));
 
+    // Duplicate provider evidence counts once. Tied title/time rows must
+    // remain in the same order across full and paginated reads.
+    assert(database.execute(
+        "INSERT INTO vdr_recording_cache VALUES"
+        "('default','r3','id3','native3','Newer','Movies/Tied','200',3600,700,''),"
+        "('remote','r1','foreign','native1','Foreign','Movies/Foreign','300',3600,800,'');"));
+    assert(repository.replaceEvidence(recordingEvidence("r3", "native3")));
+    auto duplicateEvidence = recordingEvidence("r2", "native2");
+    duplicateEvidence.providerId = "recording-folder";
+    duplicateEvidence.sourceKind = "recording-folder-genre";
+    assert(repository.replaceEvidence(duplicateEvidence));
+    assert(repository.replaceEvidence(recordingEvidence("missing", "missing-native")));
+    auto foreignEvidence = recordingEvidence("r1", "native1");
+    foreignEvidence.backendId = "remote";
+    assert(repository.replaceEvidence(foreignEvidence));
+    const auto full = repository.recordingsByGenre("default", "drama", 10, 0);
+    assert(full.totalCount == 3 && full.recordings.size() == 3);
+    assert(full.recordings[0].title == "Newer" && full.recordings[1].title == "Newer");
+    assert(full.recordings[2].id == "id1");
+    assert(full.recordings[0].id != full.recordings[1].id);
+    for (int offset = 0; offset < 3; ++offset)
+    {
+        const auto page = repository.recordingsByGenre("default", "drama", 1, offset);
+        assert(page.totalCount == 3 && page.recordings.size() == 1);
+        assert(page.recordings.front().id == full.recordings[offset].id);
+        assert(page.recordings.front().resourceKey == full.recordings[offset].resourceKey);
+        assert(page.recordings.front().genreIds == full.recordings[offset].genreIds);
+    }
+    const auto beyond = repository.recordingsByGenre("default", "drama", 1, 3);
+    assert(beyond.totalCount == 3 && beyond.recordings.empty());
+    const auto foreign = repository.recordingsByGenre("remote", "drama", 1, 0);
+    assert(foreign.totalCount == 1 && foreign.recordings.front().id == "foreign");
+
+    // The selected page contains the inventory facts used by Public-v1,
+    // including the actual duration provenance from the same cache row.
+    assert(database.execute(
+        "ALTER TABLE vdr_recording_cache ADD COLUMN recording_duration_known INTEGER NOT NULL DEFAULT 0;"
+        "UPDATE vdr_recording_cache SET recording_duration_known=1 WHERE backend_id='default' AND cache_key='r2';"));
+    const auto selected = repository.recordingsByGenre("default", "drama", 10, 0);
+    assert(selected.recordings.size() == 3);
+    bool known = false;
+    for (const auto& item : selected.recordings)
+    {
+        assert(item.recordingDurationKnown == (item.id == "id2"));
+        if (item.id == "id2") known = item.recordingDurationKnown;
+    }
+    assert(known);
+    assert(database.execute("DELETE FROM vdr_recording_cache WHERE backend_id='default' AND cache_key='r2';"));
+    assert(selected.recordings.size() == 3);
+    assert(repository.recordingsByGenre("default", "drama", 10, 0).recordings.size() == 2);
+
     const ApiResponse clampedWindow = controller.getOverview(
         "default",
         "epg",

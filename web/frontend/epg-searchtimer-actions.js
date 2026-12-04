@@ -6,8 +6,6 @@
   const PREVIEW_CHANNEL_EVENT_LIMIT = 96;
   const TIMELINE_STYLE_ID = 'vdr-suite-epg-timeline-enhancements';
   const TIMELINE_GROUP_ALL = '__all__';
-  const TIMELINE_READY_ATTEMPTS = 80;
-  const TIMELINE_READY_INTERVAL_MS = 100;
 
   let selectedTimelineGroup = '';
   let selectedTimelineBackendId = '';
@@ -141,46 +139,30 @@
     showStatus(statusTarget, 'Suchtimer-Editor für „' + title + '“ wird geöffnet …', false);
     navigationButton.click();
 
-    return new Promise(function (resolve, reject) {
-      let attempts = 0;
-      const fill = function () {
-        attempts += 1;
-        const form = document.querySelector('form[data-searchtimer-editor-form="create"]');
-        if (!form) {
-          if (attempts < 40) {
-            global.setTimeout(fill, 100);
-            return;
-          }
-          showStatus(statusTarget, 'Der Suchtimer-Editor konnte nicht geöffnet werden.', true);
-          reject(new Error('Suchtimer editor form did not appear'));
-          return;
-        }
+    const owner = global.VdrSuiteSearchTimerBrowser;
+    if (!owner || typeof owner.waitForCreateForm !== 'function') {
+      showStatus(statusTarget, 'Der Suchtimer-Editor ist derzeit nicht erreichbar.', true);
+      return Promise.reject(new Error('Suchtimer editor owner is not available'));
+    }
+    return owner.waitForCreateForm(4000).then(function (form) {
+      const panel = form.closest('details');
+      if (panel) panel.open = true;
+      setFormValue(form, 'name', title);
+      setFormValue(form, 'query', title);
+      setFormValue(form, 'active', true, 'change');
+      setFormValue(form, 'compareTitle', true, 'change');
+      setFormValue(form, 'avoidRepeats', true, 'change');
 
-        const panel = form.closest('details');
-        if (panel) panel.open = true;
-        setFormValue(form, 'name', title);
-        setFormValue(form, 'query', title);
-        setFormValue(form, 'active', true, 'change');
-        setFormValue(form, 'compareTitle', true, 'change');
-        setFormValue(form, 'avoidRepeats', true, 'change');
-
-        if (channelId) {
-          setFormValue(form, 'channelFilterMode', 1, 'change');
-          global.setTimeout(function () {
-            if (channelGroup) setFormValue(form, 'channelSelectorGroup', channelGroup, 'change');
-            global.setTimeout(function () {
-              setFormValue(form, 'channelId', channelId, 'change');
-              form.scrollIntoView({behavior: 'smooth', block: 'start'});
-              resolve(form);
-            }, 80);
-          }, 80);
-          return;
-        }
-
+      const ready = channelId
+        ? owner.prepareEpgChannelFilter(form, channelId, channelGroup, 5000)
+        : Promise.resolve();
+      return ready.then(function () {
         form.scrollIntoView({behavior: 'smooth', block: 'start'});
-        resolve(form);
-      };
-      global.setTimeout(fill, 80);
+        return form;
+      });
+    }).catch(function (error) {
+      showStatus(statusTarget, 'Der Suchtimer-Editor konnte nicht geöffnet werden.', true);
+      throw error;
     });
   }
 
@@ -453,15 +435,11 @@
 
   function installTimelineEnhancements() {
     ensureTimelineStyles();
-    let attempts = 0;
-    const attempt = function () {
-      if (wrapTimelineFunctions()) return;
-      attempts += 1;
-      if (attempts < TIMELINE_READY_ATTEMPTS) {
-        global.setTimeout(attempt, TIMELINE_READY_INTERVAL_MS);
-      }
-    };
-    attempt();
+    // The shell defines the renderer in app.js before DOMContentLoaded.
+    // The deferred bundle normally runs after it; early loads use that event.
+    if (!wrapTimelineFunctions() && document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', wrapTimelineFunctions, {once: true});
+    }
   }
 
   installPreviewCacheGuard();

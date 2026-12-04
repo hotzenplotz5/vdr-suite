@@ -7,7 +7,7 @@ namespace vdrsuite::addons {
 
 // Diagnostic facts supplied by separately audited install providers.
 // Never interpret a local dpkg ledger or self-reported checksum as authority.
-enum class InstallOrigin { absent, manual, debian };
+enum class InstallOrigin { absent, manual, debian, package };
 struct HandlerInstallFacts {
     InstallOrigin origin = InstallOrigin::absent;
     bool metadataPresent = false;

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <deque>
 #include <map>
@@ -29,6 +31,8 @@ enum class EpgMetadataMaterializationOutcome
 class EpgMetadataMaterializationQueue
 {
 public:
+    using Clock = std::chrono::steady_clock;
+
     static EpgMetadataMaterializationQueue& instance()
     {
         static EpgMetadataMaterializationQueue queue;
@@ -38,8 +42,10 @@ public:
     bool request(
         const std::string& backendId,
         const std::string& channelId,
-        const std::string& eventId)
+        const std::string& eventId,
+        std::string* status = nullptr)
     {
+        if (status) *status = "unavailable";
         if (channelId.empty() || eventId.empty()) return false;
 
         const std::string normalizedBackendId =
@@ -55,11 +61,19 @@ public:
         const auto suppressed = suppressedUntilByKey_.find(key);
         if (suppressed != suppressedUntilByKey_.end())
         {
-            if (suppressed->second > now) return false;
+            if (suppressed->second.first > now) {
+                if (status) *status = suppressed->second.second ==
+                    EpgMetadataMaterializationOutcome::NotFound
+                    ? "not-found" : "transport-failure";
+                return false;
+            }
             suppressedUntilByKey_.erase(suppressed);
         }
 
-        if (pendingKeys_.find(key) != pendingKeys_.end()) return false;
+        if (pendingKeys_.find(key) != pendingKeys_.end()) {
+            if (status) *status = "pending";
+            return false;
+        }
         if (requests_.size() >= MaximumPendingRequests) return false;
 
         EpgMetadataMaterializationRequest request;
@@ -70,7 +84,46 @@ public:
 
         pendingKeys_.insert(key);
         requests_.push_back(std::move(request));
+        if (status) *status = "pending";
+        changed_.notify_one();
         return true;
+    }
+
+    // A queued request may wake the existing worker before its maintenance
+    // tick, but a burst still observes the established inter-batch delay.
+    void waitUntil(Clock::time_point maintenanceDeadline,
+                   Clock::time_point demandNotBefore,
+                   const std::atomic<bool>& stop)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!stop.load())
+        {
+            const auto now = Clock::now();
+            if (now >= maintenanceDeadline ||
+                (!requests_.empty() && now >= demandNotBefore)) return;
+            const auto deadline = requests_.empty()
+                ? maintenanceDeadline : std::min(maintenanceDeadline, demandNotBefore);
+            changed_.wait_until(lock, deadline);
+        }
+    }
+
+    bool waitForStop(std::chrono::seconds delay, const std::atomic<bool>& stop)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        return changed_.wait_for(lock, delay, [&] { return stop.load(); });
+    }
+
+    void notifyStop()
+    {
+        // Pair the owner's stop flag with the predicate-to-wait transition.
+        std::lock_guard<std::mutex> lock(mutex_);
+        changed_.notify_all();
+    }
+
+    bool hasQueuedRequests() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return !requests_.empty();
     }
 
     std::vector<EpgMetadataMaterializationRequest> take(int maximumRequests)
@@ -89,11 +142,13 @@ public:
     }
 
     void complete(
-        const std::string& key,
+        const EpgMetadataMaterializationRequest& request,
         EpgMetadataMaterializationOutcome outcome)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        pendingKeys_.erase(key);
+        const auto& key = request.key;
+        if (pendingKeys_.erase(key) == 0) return;
+        completedBackends_.insert(request.backendId);
 
         if (outcome == EpgMetadataMaterializationOutcome::Success)
         {
@@ -101,10 +156,18 @@ public:
             return;
         }
 
-        suppressedUntilByKey_[key] = Clock::now() + (
+        suppressedUntilByKey_[key] = {Clock::now() + (
             outcome == EpgMetadataMaterializationOutcome::NotFound
                 ? MetadataNotFoundBackoff
-                : MetadataTransportBackoff);
+                : MetadataTransportBackoff), outcome};
+    }
+
+    std::set<std::string> takeCompletedBackends()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::set<std::string> result;
+        result.swap(completedBackends_);
+        return result;
     }
 
     std::size_t pendingCount() const
@@ -118,12 +181,11 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         requests_.clear();
         pendingKeys_.clear();
+        completedBackends_.clear();
         suppressedUntilByKey_.clear();
     }
 
 private:
-    using Clock = std::chrono::steady_clock;
-
     static constexpr std::size_t MaximumPendingRequests = 128;
     static constexpr auto MetadataNotFoundBackoff = std::chrono::minutes(5);
     static constexpr auto MetadataTransportBackoff = std::chrono::seconds(30);
@@ -139,7 +201,10 @@ private:
     EpgMetadataMaterializationQueue() = default;
 
     mutable std::mutex mutex_;
+    std::condition_variable changed_;
     std::deque<EpgMetadataMaterializationRequest> requests_;
     std::set<std::string> pendingKeys_;
-    std::map<std::string, Clock::time_point> suppressedUntilByKey_;
+    std::set<std::string> completedBackends_;
+    std::map<std::string, std::pair<Clock::time_point,
+        EpgMetadataMaterializationOutcome>> suppressedUntilByKey_;
 };

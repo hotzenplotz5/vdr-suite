@@ -171,3 +171,67 @@ assert.strictEqual(selectCount, 2, 'non-Home clicks must remain untouched');
 assert.strictEqual(stopped, 2);
 
 console.log('post-Phase-66 canonical Home navigation retention contract ok');
+ // Exercise the real app navigation owner and real deferred Recordings2
+ // runtime. A captured Home click bypasses the old bubble listener.
+ async function verifyRecordingMountRelease() {
+   const runtimeSource = fs.readFileSync(path.join(frontendRoot, 'recordings2.js'), 'utf8');
+   const start = appSource.indexOf('function selectModule(moduleName)');
+   const end = appSource.indexOf('\nfunction markSelected(', start);
+   assert(start >= 0 && end > start);
+   let requests = 0, renders = 0, stops = 0, destroys = 0, resume = 0;
+   let resolveFolder;
+   let selected = 'recordings2';
+   let mountOwner = '';
+   let capture;
+   const pending = [];
+   const tab = {dataset:{module:'recordings2'}, classList:{contains:()=>true,toggle(){}},
+     addEventListener(name, fn) { if (name === 'click') this.click = fn; }};
+   const home = {dataset:{module:'overview'}, classList:{toggle(){}}, addEventListener() {},
+     closest(){return this;}};
+   const document = {querySelector:()=>tab, querySelectorAll:()=>[tab,home],
+     getElementById:()=>null, addEventListener(name, fn){if (name === 'click') capture=fn;}};
+   const window = {
+     setTimeout(fn){pending.push(fn);},
+     VdrSuiteRecordings2Shared:{selectedBackendId:()=> 'default', normalizePath:x=>x||'',
+       platform:()=>({getSelectedModule:()=>selected}), mountTarget:()=>({classList:{remove(){}}})},
+     VdrSuiteRecordings2BrowserView:{create:()=>({
+       renderLoading(){renders++; mountOwner='recordings2';},
+       renderFolder(){renders++; mountOwner='recordings2';},
+       destroy(){destroys++;}
+     })},
+     VdrSuiteRecordings2FolderRefresh:{create:()=>({
+       stop(){stops++;}, schedule(){}, requestFolder(){requests++; return new Promise(r=>{resolveFolder=r;});},
+       applyFolderData(){}, resolveLeaves(){return Promise.resolve();}
+     })}
+   };
+   const context = vm.createContext({window,document,console, selectedModule:'recordings2',
+     placeMediaImportTab(){}, placeImageGalleryTab(){}, renderMediaToolsHomeShortcut(){},
+     closeHomeHevcStream(){}, clearImageGalleryHome(){}, currentSnapshot:{},
+     renderSelectedModule(){selected=context.selectedModule; mountOwner=selected;},
+     shouldPublishHomeResume(){return true;}, publishHomeResume(){resume++;}
+   });
+   vm.runInContext(appSource.slice(start,end),context);
+   window.selectModule = name=>context.selectModule(name);
+   vm.runInContext(runtimeSource,context);
+   assert.strictEqual(requests,1);
+   assert.strictEqual(mountOwner,'recordings2');
+   // The existing click listener has an activation queued behind navigation.
+   tab.click();
+   vm.runInNewContext(navigationSource+'\ninstallHomeNavigationRetention();',{document,g:window});
+   capture({target:home, preventDefault(){}, stopPropagation(){}});
+   assert.strictEqual(mountOwner,'overview');
+   assert.strictEqual(destroys,1);
+   assert.strictEqual(resume,1);
+   assert(stops>0);
+   pending.splice(0).forEach(fn=>fn());
+   resolveFolder({});
+   for(let i=0;i<8;i++) await Promise.resolve();
+   assert.strictEqual(requests,1,'late activation must not start another folder request');
+   assert.strictEqual(renders,1,'late response must not repaint the shared Home mount');
+   assert.strictEqual(mountOwner,'overview');
+   // Normal selection still activates the existing Recording owner.
+   selected='recordings2'; context.selectedModule='recordings2';
+   window.VdrSuiteRecordings2.activate();
+   assert.strictEqual(requests,2);
+ }
+ verifyRecordingMountRelease().catch(error=>{console.error(error);process.exitCode=1;});

@@ -64,7 +64,7 @@ does not add another destructive mutation owner.
 
 ## Lifecycle
 
-The Recording detail polls the existing read-only cut state while any of these
+Historically, the Recording detail polled the existing read-only cut state while any of these
 conditions is true:
 
 - the local protected cut operation is still pending;
@@ -79,7 +79,7 @@ visible in detail, playback, metadata and Recording-action modes. The explicit
 cut confirmation receives focus and is scrolled into view. Local pending state
 renders indeterminate progress synchronously, before the POST/readback resolves.
 
-Polling stops once the exact edited Recording projection is available and the
+In that historical implementation, polling stopped once the exact edited Recording projection was available and the
 protected operation has settled. Reloading the detail during a running cut
 re-enters the same read-only monitoring path.
 
@@ -215,3 +215,92 @@ issued. Completed schema versions return immediately and therefore do not ask
 SQLite to consider the large assignment table at startup. A repository restart
 regression test traces SQL and requires zero EPG browse-classification DELETE
 statements after the migration markers have been persisted.
+
+
+## PERF-E2E: native handler hints and independent journal reconciliation (30.11.2026)
+
+The existing SuiteBridge MainThreadHook observes the VDR Recording handler serial as
+well as the Recording list. The additive optional SNAP counter `handler_change`
+keeps the schema-4 legacy total unchanged. The existing status subscription and
+Core change feed emit a backend-scoped `recordingCut` hint, without rebuilding
+the Recording snapshot. Initial/current recovery and native epoch changes also
+invalidate the cut readback. This is a hint, not proof of completion.
+
+The existing Core cut reconciliation worker now handles embedded accepted journal
+rows on startup, accepted dispatch, native handler/list hints, and the original
+30-second start grace deadline. Only exact native readback may commit verified
+or failed state. Healthy long-running cuts wait for native changes, without
+additional periodic native reads; failed transport/journal reads use bounded
+recovery scheduling. The legacy Agent reconciliation cadence is unchanged.
+Terminal journal changes wake the existing HTTP lifecycle and publish the same
+narrow domain. No background path dispatches an unknown cut. Repeated confirmed
+reads no longer rewrite an unchanged verified journal row.
+
+Focused tests cover persisted completion without a browser, a long-running cut,
+failed/canceled start after grace, restart recovery, no repeated native dispatch,
+and additive SNAP compatibility. Browser polling and exact operation recovery
+remain open until the consumer is migrated and tested. Native CI and real VDR
+acceptance remain pending; no field performance measurement is claimed.
+
+
+### Exact operation readback
+
+The existing cut and marks GET routes accept an optional bounded `operationId`
+query parameter. They resolve the authorized public Recording identity first,
+then look up the exact backend/Recording/operation journal entry. The readback
+branch may reconcile native evidence, but cannot create an assignment or enter
+the native mutation transport, including when a previous result was lost.
+An uncertain outcome remains unconfirmed; a different Recording's operation
+cannot verify it. Existing POST contracts are unchanged for legacy callers.
+The browser now reads the exact operation on matching SSE hints, resync, reconnect, visibility or explicit refresh. An initial unconfirmed submission schedules one immediate readback, not a timer or repeat POST. Native cut state is refreshed through the same shared feed, including Recording cache completion; in-flight hints are retained. The source-level cut projection cannot settle an exact pending operation. No periodic browser status or mutation-verification timer remains. Unknown outcomes remain visibly unresolved without automatic redispatch. Legacy callers retain the original POST contract; real browser/VDR acceptance remains pending.
+
+
+Legacy Agent result delivery also emits the same backend-scoped editing hint only
+after a new durable result commit, never on a rejected or replayed transport
+receipt. The existing legacy marks reconciliation worker publishes a second hint
+when authoritative verification is committed. Both use the existing Core
+lifecycle handoff; the legacy worker cadence is not shortened. Exact status
+readback classifies the existing verified/not-started rejection tuple instead of
+mistaking it for an unknown result. The historical Agent workers and any remaining
+native read-only replay-ledger recovery are separate acceptance boundaries.
+
+
+### Event-owned Core reconciliation
+
+The existing cut and marks workers now wait on backend-scoped native hints,
+initial/current observation recovery, and durable Agent results. Startup scans
+are scoped to each configured backend. There is no unconditional one-second
+journal scan in either worker. The existing worker-owned deadline queue retains
+only outstanding recovery work: the embedded cut start grace and five-second
+readback recovery on transport/repository failures or an older/unavailable
+native hint provider with unresolved work. A healthy current native handler
+can therefore run for hours without periodic cut readback. A changed native
+Recording list also wakes marks recovery when a formerly missing Recording
+returns. SQL candidate selection distinguishes query failure from an empty
+result and filters by backend before the existing limit. Native mutation
+execution is not a reconciliation path. Unknown native ledger outcomes remain
+unresolved until exact evidence is available. Tests cover scoped selection,
+coalesced requests, deadline consumption and idle scheduling; CI and field
+acceptance remain pending for this change.
+
+
+### Native ledger recovery and embedded marks completion
+
+The embedded cut and marks journal owners use private typed LOOKUP only when
+an existing persisted command has a starting/unknown/uncertain result. The
+full immutable command identity and provider epoch must match the plugin's
+existing replay ledger. The transport recognizes only a terminal callback
+reply as evidence. An exact accepted result supplies the edited Recording key
+or post-marks revision; the existing authoritative native readback is still
+required. A stale/missing ledger, conflicting request or unknown callback
+cannot establish a terminal result. No automatic EXEC is used. Transport
+failures and in-flight ledger entries retain a targeted recovery deadline.
+
+The existing marks worker also reconciles accepted embedded rows on startup,
+mutation submission and native hints without a browser. The cut worker scans
+only nonterminal rows. Both publish changes via the same narrow SSE domain.
+Regression tests cover lost replies, exact recovery without another mutation,
+accepted marks readback, missing/stale ledger, and no work for terminal rows.
+The plugin ledger is in-memory; recovery across loss of that ledger remains
+fail-closed, not a promise of proof of an unknown operation. CI and real VDR
+acceptance remain pending.

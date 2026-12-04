@@ -1,4 +1,6 @@
 #include "DaemonMediaCheckRuntime.h"
+#include <condition_variable>
+#include <mutex>
 #include "MediaCheckApiRuntime.h"
 #include "Database.h"
 
@@ -133,6 +135,9 @@ int main()
     Fixture fixture;
     Database database;
     assert(database.open((fixture.home / "suite.sqlite").string()));
+    std::mutex completionMutex;
+    std::condition_variable completionCv;
+    bool completionWoken = false;
     DaemonMediaCheckRuntime runtime(
         {{kBackend, fixture.video.string()}},
         [&fixture](const std::string& backend, const std::string& id)
@@ -143,8 +148,13 @@ int main()
         },
         [](const std::string& backend) {
             return backend == kBackend;
-        }, database);
+        }, database, [&] {
+            std::lock_guard<std::mutex> lock(completionMutex);
+            completionWoken = true;
+            completionCv.notify_one();
+        });
     assert(runtime.ensurePersistence());
+    assert(runtime.takeCompletedBackends().empty());
 
     MediaCheckApiRuntime::instance().registerHandlers(
         [&runtime](const std::string& actor, const std::string& backend,
@@ -195,19 +205,16 @@ int main()
     assert(callGet(id, "actor-b", "local").statusCode == 404);
     assert(callGet(id, "actor-a", "other").statusCode == 404);
 
-    ApiResponse result;
-    bool finished = false;
-    for (int attempt = 0; attempt < 500; ++attempt) {
-        result = callGet(id, "actor-a", "local");
-        assert(result.statusCode == 200);
-        if (result.body.find("\"state\":\"completed\"") !=
-                std::string::npos) {
-            finished = true;
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    {
+        std::unique_lock<std::mutex> lock(completionMutex);
+        assert(completionCv.wait_for(lock, std::chrono::seconds(10),
+            [&] { return completionWoken; }));
     }
-    assert(finished);
+    assert(runtime.takeCompletedBackends() == std::set<std::string>{kBackend});
+    assert(runtime.takeCompletedBackends().empty());
+    const ApiResponse result = callGet(id, "actor-a", "local");
+    assert(result.statusCode == 200);
+    assert(result.body.find("\"state\":\"completed\"") != std::string::npos);
     assert(result.body.find("\"status\":\"errors\"") != std::string::npos);
     assert(result.body.find("\"name\":\"00002.ts\",\"status\":\"errors\"")
         != std::string::npos);

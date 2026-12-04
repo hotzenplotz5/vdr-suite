@@ -91,10 +91,10 @@ std::vector<std::string> split(const char *option)
 
 bool parseExecute(
     const char *option,
-    SuiteBridgeRecordingCutRequest &request)
+    SuiteBridgeRecordingCutRequest &request, const char *verb = "EXEC")
 {
   const std::vector<std::string> values = split(option);
-  if (values.size() != 27 || values[0] != "EXEC" ||
+  if (values.size() != 27 || values[0] != verb ||
       values[1] != "vdr-suite-native/1" || values[2] != Operation ||
       values[3] != "1") {
     return false;
@@ -300,6 +300,7 @@ SuiteBridgeCommandResult SuiteBridgeRecordingCutService::Handle(
   if (values.empty()) return genericRejection(MalformedReplyCode, "malformed");
   if (values.front() == "CAP") return capability(option);
   if (values.front() == "EXEC") return execute(option);
+  if (values.front() == "LOOKUP") return lookup(option);
   return genericRejection(MalformedReplyCode, "unsupported");
 }
 
@@ -322,6 +323,34 @@ SuiteBridgeCommandResult SuiteBridgeRecordingCutService::capability(
           << CapabilityRevision << ' ' << state;
   result.payload = payload.str();
   return result;
+}
+
+SuiteBridgeCommandResult SuiteBridgeRecordingCutService::lookup(const char *option)
+{
+  SuiteBridgeRecordingCutRequest request;
+  if (!parseExecute(option, request, "LOOKUP"))
+    return genericRejection(MalformedReplyCode, "lookup-malformed");
+
+  // Missing/stale/conflicting/in-flight evidence does not establish that the
+  // original operation had no effect. LOOKUP never reserves an entry, and
+  // never reaches the native mutation callback.
+  const auto unknown = [&](const char *reason) {
+    return typedResult(OutcomeUnknownReplyCode, request, pluginInstanceEpoch_,
+        "outcome_unknown", reason, "ncut:lookup:" + request.commandId);
+  };
+  if (request.providerInstanceEpoch != pluginInstanceEpoch_)
+    return unknown("lookup_stale");
+  const auto canonical = canonicalRequest(request);
+  std::lock_guard<std::mutex> lock(replayMutex_);
+  const auto existing = replayByOperationId_.find(request.operationId);
+  if (existing == replayByOperationId_.end()) return unknown("lookup_missing");
+  const ReplayEntry &entry = existing->second;
+  if (entry.commandId != request.commandId ||
+      entry.requestFingerprint != request.requestFingerprint ||
+      entry.canonicalRequest != canonical)
+    return unknown("lookup_conflict");
+  if (!entry.terminal) return unknown("lookup_pending");
+  return mutationReply(request, pluginInstanceEpoch_, entry.result);
 }
 
 SuiteBridgeCommandResult SuiteBridgeRecordingCutService::execute(

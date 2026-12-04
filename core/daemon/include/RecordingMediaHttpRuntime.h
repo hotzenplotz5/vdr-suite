@@ -21,4 +21,5 @@ int runRecordingMediaHttpRuntime(
     int listenPort,
     std::function<bool()> shouldStop,
     std::function<void()> onTick,
-    const HttpListenerWakeup& lifecycleWakeup);
+    const HttpListenerWakeup& lifecycleWakeup,
+    std::function<void(const std::string&)> onIndexCompleted);

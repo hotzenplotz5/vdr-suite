@@ -130,6 +130,7 @@ struct Request
     std::string recordingId;
     std::string publicRecordingId;
     std::string expectedNativeId;
+    std::string operationId;
 };
 
 std::string responseRecordingId(const Request& request)
@@ -162,14 +163,13 @@ bool parseRequest(const std::string& target, Request& request)
         const std::size_t equals = item.find('=');
         if (equals == std::string::npos || equals == 0U) return false;
         const std::string key = item.substr(0, equals);
-        if (key != "backend" && key != "recordingId") return false;
+        if (key != "backend" && key != "recordingId" && key != "operationId") return false;
         if (parameters.count(key) != 0U) return false;
 
         std::string decoded;
         const std::size_t maximum =
-            key == "backend"
-                ? MaximumBackendIdBytes
-                : MaximumRecordingIdBytes;
+            key == "backend" ? MaximumBackendIdBytes :
+            key == "operationId" ? MaximumOperationIdBytes : MaximumRecordingIdBytes;
         if (!urlDecode(item.substr(equals + 1U), decoded, maximum))
             return false;
         parameters.emplace(key, std::move(decoded));
@@ -185,6 +185,10 @@ bool parseRequest(const std::string& target, Request& request)
 
     request.backendId = backend->second;
     request.recordingId = recording->second;
+    if (const auto operation = parameters.find("operationId"); operation != parameters.end()) {
+        if (!validOperationToken(operation->second)) return false;
+        request.operationId = operation->second;
+    }
     return validBackendId(request.backendId) &&
         validRecordingId(request.recordingId);
 }
@@ -758,7 +762,8 @@ bool RecordingMarksApiRuntime::configure(
     RecordingLookup recordingLookup,
     BackendResolver backendResolver,
     BackendWritePolicy backendWritePolicy,
-    MutationDispatcher mutationDispatcher)
+    MutationDispatcher mutationDispatcher,
+    OperationLookup operationLookup)
 {
     if (!recordingLookup || !backendResolver) return false;
 
@@ -767,6 +772,7 @@ bool RecordingMarksApiRuntime::configure(
     backendResolver_ = std::move(backendResolver);
     backendWritePolicy_ = std::move(backendWritePolicy);
     mutationDispatcher_ = std::move(mutationDispatcher);
+    operationLookup_ = std::move(operationLookup);
     return true;
 }
 
@@ -778,6 +784,7 @@ void RecordingMarksApiRuntime::reset()
     backendResolver_ = {};
     backendWritePolicy_ = {};
     mutationDispatcher_ = {};
+    operationLookup_ = {};
 }
 
 void RecordingMarksApiRuntime::setPublicRecordingResolver(PublicRecordingResolver resolver)
@@ -816,15 +823,16 @@ bool RecordingMarksApiRuntime::tryHandleGet(
     if (publicV1)
     {
         std::string backendId;
+        std::string operationQuery;
         if (!PublicRecordingEditRoute::validRecordingId(publicRecordingId) ||
             !PublicRecordingEditRoute::backendFromTarget(
-                requestTarget, backendId))
+                requestTarget, backendId, &operationQuery))
         {
             response = errorResponse(400, "recording_marks_request_invalid");
             return true;
         }
         translated = std::string(RecordingMarksRoute) +
-            "?backend=" + backendId + "&recordingId=" + publicRecordingId;
+            "?backend=" + backendId + "&recordingId=" + publicRecordingId + operationQuery;
     }
 
     Request request;
@@ -837,11 +845,13 @@ bool RecordingMarksApiRuntime::tryHandleGet(
     RecordingLookup recordingLookup;
     PublicRecordingResolver publicRecordingResolver;
     BackendResolver backendResolver;
+    OperationLookup operationLookup;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         recordingLookup = recordingLookup_;
         publicRecordingResolver = publicRecordingResolver_;
         backendResolver = backendResolver_;
+        operationLookup = operationLookup_;
     }
 
     if (!recordingLookup || !backendResolver)
@@ -861,6 +871,27 @@ bool RecordingMarksApiRuntime::tryHandleGet(
     std::string recordingKey;
     if (!resolveNativeIdentity(request, recordingLookup, recordingKey, response))
         return true;
+
+    if (!request.operationId.empty()) {
+        if (!operationLookup) {
+            response = errorResponse(503, "recording_marks_modify_operation_readback_unavailable");
+            return true;
+        }
+        const auto result = operationLookup(request.backendId, recordingKey, request.operationId);
+        if (!result.accepted) {
+            response = errorResponse(dispatchFailureStatus(result.reasonCode), result.reasonCode);
+            return true;
+        }
+        if (!result.replayed || !validAcceptedDispatch(result)) {
+            response = errorResponse(502, "recording_marks_modify_operation_readback_invalid");
+            return true;
+        }
+        MutationBody identity;
+        identity.request = request;
+        identity.mutation.operationId = request.operationId;
+        response = serializeAssigned(identity, result);
+        return true;
+    }
 
     RecordingMarksBackendAccess access;
     if (!resolveBackendAccess(request, backendResolver, access, response))

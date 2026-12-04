@@ -2,6 +2,9 @@
 #include "DaemonRuntime.h"
 
 #include "DaemonRuntimeRecordingCut.h"
+#include "DaemonRuntimeRecordingMarks.h"
+#include "BackendAgentRecordingCut.h"
+#include "BackendAgentRecordingMarksModify.h"
 #include "EpgTimerIntentAdmissionRepository.h"
 #include "EpgTimerIntentAtomicAdmissionService.h"
 #include "EpgNativeTimerClockAttestation.h"
@@ -82,6 +85,7 @@
 #include "SimpleHttpListener.h"
 #include "TestHttpServer.h"
 #include "VdrRecordingCacheRepository.h"
+#include "VdrRecordingMetadataCacheCodec.h"
 #include "VdrRecordingNativePersonSearchService.h"
 #include "NativeTimerPublicDetailRevision.h"
 #include "NativeTimerBindingRepository.h"
@@ -373,10 +377,23 @@ std::string DaemonRuntime::trustedMediaToolsHandlerDigest(
         return {};
     const auto agent = backendAgentRepository_->findAgentForBackend(backendId);
     if (!agent) return {};
-    const auto approval =
-        vdrsuite::addons::readRootMediaToolsApproval("/", backendId);
-    return mediaImportCatalog_->matchesIndependentCoreApproval(
-        *agent, backendId, now, approval) ? approval.sha256 : std::string{};
+    using namespace vdrsuite::addons;
+    const auto approval = readRootMediaToolsApproval("/", backendId);
+    if (mediaImportCatalog_->matchesIndependentCoreApproval(
+            *agent, backendId, now, approval))
+        return approval.sha256;
+    if (approval.status != RootApprovalStatus::missing && !approval.approved())
+        return {}; // explicit scoped revocation or unsafe record
+    // Core independently reads its own distribution-installed package.
+    // The authenticated Agent must report the same package version and
+    // digest; a different remote build still needs independently supplied
+    // scoped evidence. No remote checksum can manufacture local trust.
+    const auto package = readRootMediaToolsApproval("/");
+    if (package.origin == InstallOrigin::package &&
+        mediaImportCatalog_->matchesIndependentCoreApproval(
+            *agent, backendId, now, package))
+        return package.sha256;
+    return {};
 }
 
 bool DaemonRuntime::trustedMediaToolsProvider(
@@ -816,6 +833,17 @@ bool DaemonRuntime::initialize()
             *backendAgentAccountabilityRepository_,
             backendAgentCommandPollRepository_.get());
 
+    backendAgentCommandDeliveryService_->setRecordingEditingResultPublished(
+        [](const BackendAgentCommandAssignment& assignment) {
+            if (assignment.commandType == vdrsuite::agent::kBackendAgentRecordingCutCommandType) {
+                notifyDaemonRecordingCutChanged(assignment.backendId);
+                requestDaemonRecordingCutReconciliation(assignment.backendId);
+            } else if (assignment.commandType == vdrsuite::agent::kBackendAgentRecordingMarksModifyCommandType) {
+                notifyDaemonRecordingMarksChanged(assignment.backendId);
+                requestDaemonRecordingMarksReconciliation(assignment.backendId);
+            }
+        });
+
     // A6: bind the real Core operation and effective grant authorities at
     // the Agent receipt boundary. This does not advertise or execute Media
     // Tools: the production Agent still injects no Media Import executor.
@@ -925,8 +953,14 @@ bool DaemonRuntime::initialize()
             // treat this cached presentation as fresh or as import authority.
             if (mediaImportCatalog_->listLastObserved(
                     backendId, result.ids, result.labels,
-                    &result.partial, &result.folders, &result.statuses))
+                    &result.partial, &result.folders, &result.statuses,
+                    &result.scanError))
             {
+                result.status = API::MediaImportSourceStatus::ok;
+                result.stale = true;
+            }
+            if (!live || live->revoked || live->incompatible || live->leaseExpiresAt < now) {
+                result.scanError = "agent_unavailable";
                 result.status = API::MediaImportSourceStatus::ok;
                 result.stale = true;
             }
@@ -1194,11 +1228,23 @@ bool DaemonRuntime::initialize()
     searchTimerPreviewEpgCache_ = std::make_unique<SearchTimerPreviewEpgCache>();
     searchTimerPreviewEpgCacheRefreshServiceRegistry_ =
         std::make_unique<SearchTimerPreviewEpgCacheRefreshServiceRegistry>();
+    // Preserve the established schema initialization and startup outcome.
     epgEventRepository_ = std::make_unique<EpgEventRepository>(database_);
-
     if (!epgEventRepository_->ensureSchema()) {
         std::cerr << "failed to initialize EPG cache repository schema" << std::endl;
         return false;
+    }
+
+    // Isolate EPG refresh transactions on the same state file. No change
+    // to the existing repository or file lease. In-memory databases and
+    // failed connection setup retain the already initialized repository.
+    const std::string epgDatabaseFilename = database_.filename();
+    if (!epgDatabaseFilename.empty() &&
+        epgEventDatabase_.open(epgDatabaseFilename)) {
+        epgEventRepository_ =
+            std::make_unique<EpgEventRepository>(epgEventDatabase_);
+    } else {
+        epgEventDatabase_.close();
     }
 
     epgArtworkRepository_ = std::make_unique<EpgArtworkRepository>(database_);
@@ -1244,6 +1290,13 @@ bool DaemonRuntime::initialize()
             std::move(backendRuntimeContext));
     }
 
+    // Genre runtime has established the existing WAL/NORMAL policy by now.
+    // Match its connection-local synchronous setting for cache writes.
+    if (epgEventDatabase_.isOpen() &&
+        GenreBrowserApiRuntime::instance().configured()) {
+        epgEventDatabase_.execute("PRAGMA synchronous=NORMAL;");
+    }
+
     snapshotChangeFeed_ = std::make_unique<SnapshotChangeFeed>();
     snapshotChangeFeedService_ = std::make_unique<SnapshotChangeFeedService>();
     snapshotChangeFeedJsonSerializer_ = std::make_unique<SnapshotChangeFeedJsonSerializer>();
@@ -1264,6 +1317,13 @@ bool DaemonRuntime::initialize()
         backendRuntimeContexts_.empty()
             ? nullptr
             : backendRuntimeContexts_.front()->service.get());
+
+    vdrController_->setLiveReadScheduler([this](std::function<void()> read) {
+        if (!providerPollingAsync_ || backendRuntimeContexts_.empty()) return false;
+        return backendPollingCoordinator_->requestForegroundRead(
+            backendRuntimeContexts_.front()->backendId, std::move(read),
+            [this] { recordingCompletionWakeup_.notify(); });
+    });
 
     if (!backendRuntimeContexts_.empty()) {
         vdrRecordingQueryService_ = std::make_unique<VdrRecordingQueryService>(
@@ -3388,7 +3448,7 @@ bool DaemonRuntime::initialize()
                 // portrait owners from the same warmed cache as Web/detail.
                 if (vdrRecordingCacheRepository_ &&
                     vdrRecordingCacheRepository_->statusForBackend(
-                        request.backendId).state == "ready")
+                        request.backendId).hasReadableInventory())
                 {
                     std::set<std::string> owners, personKeys;
                     for (const auto& hit : searched->recordings)
@@ -3535,8 +3595,15 @@ bool DaemonRuntime::initialize()
                 for (const auto& recording : page.recordings) addNative(recording);
                 GenreRecordingPage cardPage;
                 if (!nativeIds.empty() &&
-                    (!GenreBrowserApiRuntime::instance().recordingCards(request.backendId, nativeIds, cardPage) ||
-                        cardPage.recordings.size() != nativeIds.size())) return result;
+                    !GenreBrowserApiRuntime::instance().recordingCards(request.backendId, nativeIds, cardPage))
+                    cardPage = GenreRecordingPage{};
+                // Folder membership is a browse snapshot, whereas the image
+                // endpoint resolves the current persisted recording. Mint
+                // artwork identities from the same current row as that owner.
+                std::map<std::string, VdrRecording> artworkInventory;
+                for (auto& recording : vdrRecordingCacheRepository_->findForBackendNativeIds(
+                         request.backendId, std::set<std::string>(nativeIds.begin(), nativeIds.end())))
+                    artworkInventory.try_emplace(recording.backendNativeId, std::move(recording));
                 const auto manualAssignments = metadataController_ && !nativeIds.empty()
                     ? metadataController_->findManualRecordingMetadataForBackend(request.backendId)
                     : std::map<std::string, ManualRecordingMetadataAssignment>{};
@@ -3575,7 +3642,16 @@ bool DaemonRuntime::initialize()
                         }
                     }
                     else entry.subtitle = VdrRecordingMetadataJsonSerializer::presentationSubtitle(recording);
-                    projectPublicRecordingCard(request.backendId, recording, manual, cardPage, entry);
+                    const auto current = artworkInventory.find(recording.backendNativeId);
+                    const auto& artworkRecording = current == artworkInventory.end()
+                        ? recording : current->second;
+                    projectPublicRecordingCard(request.backendId, artworkRecording, manual, cardPage, entry);
+                    // The compact Genre summary is not the authoritative
+                    // native artwork repository. Reuse the existing fallback
+                    // only for a missing ID, without loading cast or detail.
+                    if (entry.preferredArtworkId.empty())
+                        entry.preferredArtworkId = resolveContinueWatchingPreferredArtwork(
+                            artworkRecording, manual);
                     return true;
                 };
                 for (const auto& child : page.folders)
@@ -3618,7 +3694,7 @@ bool DaemonRuntime::initialize()
             }
             const auto cacheStatus =
                 vdrRecordingCacheRepository_->statusForBackend(request.backendId);
-            if (cacheStatus.state != "ready")
+            if (!cacheStatus.hasReadableInventory())
             {
                 result.status = PublicRecordingCollectionStatus::unavailable;
                 return result;
@@ -3632,14 +3708,20 @@ bool DaemonRuntime::initialize()
                     request.movieReleaseYearFrom, request.movieReleaseYearTo,
                     static_cast<int>(request.limit), static_cast<int>(request.offset));
                 GenreRecordingPage cardPage;
-                if (request.homeView == "new")
+                // Movies need the same persisted native poster selection as
+                // newly recorded cards, not only provider snapshot artwork.
                 {
                     std::vector<std::string> nativeIds;
                     for (const auto& row : page.items)
                         nativeIds.push_back(row.recording.backendNativeId);
-                    if (!GenreBrowserApiRuntime::instance().recordingCards(
-                            request.backendId, nativeIds, cardPage) ||
-                        cardPage.recordings.size() != page.items.size()) return result;
+                    // The authoritative Home page is already selected. Optional
+                    // card summaries may lag a cache refresh or be unavailable.
+                    // Keep the page and let projectPublicRecordingCard use its
+                    // existing manual/cached fallback for each missing summary.
+                    if (!nativeIds.empty() &&
+                        !GenreBrowserApiRuntime::instance().recordingCards(
+                            request.backendId, nativeIds, cardPage))
+                        cardPage = GenreRecordingPage{};
                 }
                 PublicRecordingCollectionProjection projection(*publicRecordingIdentities_);
                 for (const auto& row : page.items)
@@ -3658,6 +3740,11 @@ bool DaemonRuntime::initialize()
                     // query. No second metadata lookup or image request.
                     const auto& manual = row.manualAssignment;
                     projectPublicRecordingCard(request.backendId, row.recording, manual, cardPage, entry);
+                    // Same native-only artwork fallback as folder/Continue
+                    // Watching cards when the compact summary lacks an ID.
+                    if (entry.preferredArtworkId.empty())
+                        entry.preferredArtworkId = resolveContinueWatchingPreferredArtwork(
+                            row.recording, manual);
                     entry.recordedAt = item.recordedAt;
                     entry.durationSeconds = item.durationSeconds;
                     entry.durationKnown = item.durationKnown;
@@ -3745,8 +3832,8 @@ bool DaemonRuntime::initialize()
                 !backend->online ||
                 !vdrSnapshotReadService_->hasSnapshotForBackend(
                     request.backendId) ||
-                vdrRecordingCacheRepository_->statusForBackend(
-                    request.backendId).state != "ready")
+                !vdrRecordingCacheRepository_->statusForBackend(
+                    request.backendId).hasReadableInventory())
                 return result;
 
             PublicRecordingPlaybackTargetResolver resolver(
@@ -3908,27 +3995,6 @@ bool DaemonRuntime::initialize()
                     out.images.push_back({entry.orientation,
                         {entry.artworkId, entry.width, entry.height}});
             }
-            // Cache-only recordings use the existing M2 artwork identities,
-            // matching the Web's cached fallback without another HTTP request.
-            if (source.metadataSource != "manual" &&
-                !(nativeDetail.exists() && nativeDetail.metadata.found))
-            {
-                const auto* preferred = VdrRecordingArtworkIdentity::preferredArtwork(found.recording);
-                if (preferred)
-                    out.preferredArtwork = {
-                        VdrRecordingArtworkIdentity::assetId(found.recording, *preferred),
-                        preferred->width, preferred->height};
-                for (const auto& artwork : found.recording.metadata.artwork)
-                {
-                    if (!artwork.isValid()) continue;
-                    std::string orientation = "landscape";
-                    if (artwork.kind == VdrRecordingArtworkKind::Poster) orientation = "portrait";
-                    else if (artwork.kind == VdrRecordingArtworkKind::Banner) orientation = "banner";
-                    out.images.push_back({orientation, {
-                        VdrRecordingArtworkIdentity::assetId(found.recording, artwork),
-                        artwork.width, artwork.height}});
-                }
-            }
             result.status = PublicRecordingDetailStatus::ok;
             return result;
         });
@@ -3973,33 +4039,38 @@ bool DaemonRuntime::initialize()
                     page.recordings.size() > request.limit)
                     return result;
 
-                // The fast startup snapshot deliberately omits recordings.
-                // Genre membership is indexed from the persisted VDR recording
-                // cache, so resolve each member against that same backend-
-                // scoped, current inventory instead of the empty snapshot.
-                if (!vdrRecordingCacheRepository_)
-                    return result;
+                // The canonical Genre membership SELECT already joins the
+                // persisted recording cache and returns the selected row.
+                // Project that same row instead of rereading a possibly newer
+                // cache generation after the page was selected.
+                std::set<std::string> nativeIds;
                 for (const auto& item : page.recordings)
                 {
                     if (item.backendId != request.backendId ||
-                        item.backendNativeId.empty())
+                        item.backendNativeId.empty() || item.title.empty() ||
+                        (item.durationSeconds < 0 && item.recordingDurationKnown))
                         return PublicGenreCollectionResult{};
+                    nativeIds.insert(item.backendNativeId);
+                }
+                const auto publicIds = publicRecordingIdentities_->resolveOrCreatePage(
+                    request.backendId, nativeIds);
+                if (publicIds.size() != nativeIds.size())
+                    return PublicGenreCollectionResult{};
+                for (const auto& item : page.recordings)
+                {
                     VdrRecording found;
-                    if (!vdrRecordingCacheRepository_->findByBackendNativeId(
-                            request.backendId, item.backendNativeId, found) ||
-                        found.backendId != request.backendId ||
-                        found.backendNativeId != item.backendNativeId ||
-                        found.title.empty() ||
-                        (found.durationSeconds < 0 && found.recordingDurationKnown))
-                        return PublicGenreCollectionResult{};
-                    const auto publicId =
-                        publicRecordingIdentities_->resolveOrCreate(
-                            request.backendId, found.backendNativeId);
-                    if (!publicId.has_value())
-                        return PublicGenreCollectionResult{};
-
+                    found.id = item.id;
+                    found.backendId = item.backendId;
+                    found.backendNativeId = item.backendNativeId;
+                    found.title = item.title;
+                    found.path = item.path;
+                    found.startTime = item.startTime;
+                    found.durationSeconds = item.durationSeconds;
+                    found.recordingDurationKnown = item.recordingDurationKnown;
+                    found.sizeMb = item.sizeMb;
+                    found.metadata = VdrRecordingMetadataCacheCodec::decode(item.metadataPayload);
                     PublicGenreRecordingItem view;
-                    view.recordingId = *publicId;
+                    view.recordingId = publicIds.at(item.backendNativeId);
                     view.backendId = request.backendId;
                     const auto display = PublicRecordingDisplayName::project(found);
                     view.title = display.title;
@@ -4012,6 +4083,12 @@ bool DaemonRuntime::initialize()
                     projectPublicGenreRecordingCard(request.backendId, found, item,
                         item.seriesManualRevision > 0, item.manualCardPosterReference,
                         item.seriesManualRevision, view);
+                    // A locked manual assignment is exclusive, including an
+                    // intentionally missing poster. Otherwise reuse the same
+                    // existing native artwork fallback as the Home cards.
+                    if (view.preferredArtworkId.empty() && item.seriesManualRevision <= 0)
+                        view.preferredArtworkId = resolveContinueWatchingPreferredArtwork(
+                            found, {});
                     if (!view.seriesGroupKey.empty() && view.seriesAncestorFolderIds.empty() &&
                         found.backendNativeId.empty()) return PublicGenreCollectionResult{};
                     result.recordings.push_back(std::move(view));
@@ -6346,6 +6423,13 @@ bool DaemonRuntime::initialize()
 
     apiRouter_->setSearchTimerPreviewEpgCache(
         searchTimerPreviewEpgCache_.get());
+    apiRouter_->setCacheRefreshScheduler([this](const std::string& backendId,
+        std::function<void()> read) {
+        if (!providerPollingAsync_) return false;
+        return backendPollingCoordinator_->requestForegroundRead(
+            backendId, std::move(read),
+            [this] { recordingCompletionWakeup_.notify(); });
+    }, backendRuntimeContexts_.empty() ? std::string{} : backendRuntimeContexts_.front()->backendId);
     // MLD.F2.4: optional install-owned, read-only local Backend status.
     // Never advertise "ready" solely from BackendRegistry::online: the
     // registered Agent and both observations must match the current lease.
@@ -6457,10 +6541,14 @@ bool DaemonRuntime::initialize()
             const auto backend =
                 backendRegistryService_->getBackend(request.backendId);
             if (!backend.has_value() || !backend->enabled || !backend->online ||
-                !vdrSnapshotReadService_->hasSnapshotForBackend(
-                    request.backendId) ||
-                vdrRecordingCacheRepository_->statusForBackend(
-                    request.backendId).state != "ready")
+                !vdrSnapshotReadService_->hasSnapshotForBackend(request.backendId))
+                return result;
+            const auto cacheStatus =
+                vdrRecordingCacheRepository_->statusForBackend(request.backendId);
+            // Existing image IDs remain readable after a failed refresh.
+            // New inventory listings retain the ordinary freshness contract.
+            if (request.artworkId.empty() ? !cacheStatus.hasReadableInventory()
+                                         : !cacheStatus.hasReadableArtworkInventory())
                 return result;
             PublicRecordingPlaybackTargetResolver resolver(
                 *publicRecordingIdentities_, *vdrRecordingCacheRepository_);
@@ -6493,12 +6581,25 @@ bool DaemonRuntime::initialize()
                 ? metadataRepository_->getManualRecordingMetadataReadOnly(
                     request.backendId, found.recording.backendNativeId)
                 : ManualRecordingMetadataAssignment{};
-            if (!request.artworkId.empty() && vdrRecordingFolderController_)
+            const auto& cachedAssets = found.recording.metadata.artwork;
+            const auto cachedArtwork = request.artworkId.empty() ? cachedAssets.end() :
+                std::find_if(cachedAssets.begin(), cachedAssets.end(),
+                    [&request, &found](const VdrRecordingArtworkRef& artwork) {
+                        return artwork.isValid() &&
+                            VdrRecordingArtworkIdentity::assetId(
+                                found.recording, artwork) == request.artworkId;
+                    });
+            const bool hasLockedAssignment = selected.found && selected.relationshipLocked;
+            // Native detail IDs use a distinct metadata-image-v1 reference.
+            // A known compact-cache ID needs neither native gallery nor cast
+            // lookup. A locked manual assignment still owns all artwork.
+            if (!request.artworkId.empty() && vdrRecordingFolderController_ &&
+                (hasLockedAssignment || cachedArtwork == cachedAssets.end()))
             {
-                const auto native = selected.found && selected.relationshipLocked
+                const auto native = hasLockedAssignment
                     ? VdrRecordingNativeMetadataRecord{}
-                    : vdrRecordingFolderController_->findNativeMetadata(
-                        request.backendId, found.recording.backendNativeId);
+                    : readNativeRecordingArtwork(
+                        request.backendId, found.recording.backendNativeId, true);
                 const auto image = vdrRecordingFolderController_->loadPublicMetadataArtwork(
                     found.recording, selected, native, request.artworkId);
                 if (image)
@@ -6592,22 +6693,13 @@ bool DaemonRuntime::initialize()
                     result.status = PublicRecordingArtworkStatus::notFound;
                     return result;
                 }
-                const auto selected = std::find_if(
-                    found.recording.metadata.artwork.begin(),
-                    found.recording.metadata.artwork.end(),
-                    [&request, &found](const VdrRecordingArtworkRef& artwork) {
-                        return artwork.isValid() &&
-                            VdrRecordingArtworkIdentity::assetId(
-                                found.recording, artwork) == request.artworkId;
-                    });
-                if (selected == found.recording.metadata.artwork.end())
+                if (cachedArtwork == cachedAssets.end())
                 {
                     result.status = PublicRecordingArtworkStatus::notFound;
                     return result;
                 }
-                const auto image = recordingArtworkService_->loadPath(
-                    VdrRecordingArtworkIdentity::publicUrl(
-                        found.recording, *selected));
+                const auto image = recordingArtworkService_->loadResolvedRecordingArtwork(
+                    found.recording, *cachedArtwork);
                 if (!image.found())
                 {
                     result.status = PublicRecordingArtworkStatus::notFound;
@@ -6653,7 +6745,7 @@ bool DaemonRuntime::initialize()
             return selected && selected->enabled && selected->online &&
                 vdrSnapshotReadService_->hasSnapshotForBackend(backend);
         },
-        database_);
+        database_, [this] { recordingCompletionWakeup_.notify(); });
     if (!mediaCheckRuntime_->ensurePersistence()) {
         std::cerr << "failed to initialize Media Check report persistence"
                   << std::endl;
@@ -6736,7 +6828,8 @@ bool DaemonRuntime::initialize()
             return mediaShrinkPlanRuntime_->capability(backend, enabled);
         },
         [this](const std::string& actor, const std::string& backend,
-               const std::string& review)
+               const std::string& review,
+               MediaShrinkPlanApiRuntime::DeferredReviewBody* deferredReview)
         {
             std::uint64_t generation = 0;
             std::string reason;
@@ -6748,7 +6841,7 @@ bool DaemonRuntime::initialize()
                     vdrsuite::mediatools::kMediaShrinkPublishCommandType,
                     now, generation, reason);
             return mediaShrinkPlanRuntime_->reviewStatus(
-                actor, backend, review, enabled);
+                actor, backend, review, enabled, deferredReview);
         },
         [this](const std::string& actor, const std::string& backend,
                const std::string& operationId)

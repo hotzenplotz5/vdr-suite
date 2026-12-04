@@ -167,6 +167,7 @@ let batchSources = null;
 let markedSources = [];
 let sourcePartial = false;
 let sourceStale = false;
+let sourceScanError = '';
 // Model a confirmed cleanup before the Agent's next inventory heartbeat.
 let delayedDeleteObservation = false;
 let sourceDisplayOverride = null;
@@ -253,6 +254,12 @@ function transport(url, options) {
       previewMode = 'ready';
       return new Promise(function (resolve) { resolveDelayedPreview = resolve; });
     }
+    if (previewMode === 'pending-repair-once' && id === SOURCE) {
+      previewMode = 'ready';
+      return Promise.resolve(reply(202, {
+        backendId: 'backend-a', sourceId: id, state: 'pending'
+      }));
+    }
     if (previewMode === 'pending-first' && id === SOURCE_B) {
       previewMode = 'ready';
       return Promise.resolve(reply(202, {
@@ -337,7 +344,7 @@ function transport(url, options) {
           ...(Object.prototype.hasOwnProperty.call(sourceFolders, id)
             ? {folder: sourceFolders[id]} : {}),
           ...(recordingStatuses[id] ? {recordingStatus: recordingStatuses[id]} : {})};
-      }), meta: {partial: sourcePartial, stale: sourceStale}})
+      }), meta: {partial: sourcePartial, stale: sourceStale, scanError: sourceScanError}})
       : reply(sourcesStatus, {detail: 'Source unavailable'}));
   }
   if (path.endsWith('/media-imports')) {
@@ -758,7 +765,7 @@ vm.createContext(context);
 // production testing hook or modifying the official browser API.
 vm.runInContext(view.replace('})(window);',
   "global.__meta6Contract = {importMetadataSelection,applyImportedMetadata,frozenImportMetadata," +
-  "resolveExistingRecordingMetadataSelection,activateForTest:function(v){" +
+  "resolveExistingRecordingMetadataSelection,signalPreviewChange,activateForTest:function(v){" +
   "current=v;owner=1;}};})(window);"),
   context);
 
@@ -861,17 +868,27 @@ async function verifyMeta6Handoff() {
   // read-only Agent preview; it must not start a media import.
   const viewForRepair = Object.assign({}, metaView, {
     backendId: 'backend-a', owner: 1, previewGeneration: 4,
+    previewEventRevision: 0, metadataPreviewOwner: null, metadataPreviewWait: null,
     select: {value: SOURCE}
   });
   context.__meta6Contract.activateForTest(viewForRepair);
   const originalStatus = previewInspectionStatus;
   previewInspectionStatus = 'duplicate';
   const initialPosts = submits;
-  const resolution = await context.__meta6Contract
+  previewMode = 'pending-repair-once';
+  const repairReadsBefore = requests.filter(r => r.path.includes('/' + SOURCE + '/preview')).length;
+  const pendingResolution = context.__meta6Contract
     .resolveExistingRecordingMetadataSelection(viewForRepair,
       {sourceId: SOURCE, status: 'duplicate', title: 'Andor S01E01',
        targetFolder: ''},
       {sourceId: SOURCE, folder: 'Serien/Andor', label: 'Andor S01E01'});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE + '/preview')).length,
+    repairReadsBefore + 1, 'pending metadata target does not poll');
+  context.__meta6Contract.signalPreviewChange(viewForRepair);
+  const resolution = await pendingResolution;
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE + '/preview')).length,
+    repairReadsBefore + 2, 'one accepted preview completion resolves metadata target');
   assert(resolution && resolution.folder === 'Die Herrschaft des Feuers' &&
     resolution.candidate.externalId === '221',
     'explicit repair resolves the exact backend target for an already imported episode');
@@ -1121,6 +1138,13 @@ function renderHevcHomeActivity() {}
     return request.path.includes('/' + SOURCE_B + '/preview');
   }).length;
   assert(previewReadsBeforePriority > 0, 'second source is inspected in the background');
+  const backgroundStream = sourceStreams[sourceStreams.length - 1];
+  backgroundStream.listeners.update({data: JSON.stringify({
+    backendId: 'other-backend', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    previewReadsBeforePriority, 'foreign events never wake a pending background source');
   const priorityRow = findClass(mount, 'media-import-selection').children.find(
     function (row) { return row.dataset.sourceId === SOURCE_B; });
   assert(priorityRow, 'uninspected source remains available during background work');
@@ -1130,6 +1154,13 @@ function renderHevcHomeActivity() {}
     return request.path.includes('/' + SOURCE_B + '/preview');
   }).length > previewReadsBeforePriority,
   'clicking an episode immediately requests its manual priority preview');
+  const afterPriorityReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
+  backgroundStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    afterPriorityReads, 'manual selection cancels the superseded background wait');
   assert.strictEqual(submits, postsBeforePriority,
     'manual preview priority never dispatches an import or mutation');
   batchSources = null;
@@ -1641,18 +1672,23 @@ function renderHevcHomeActivity() {}
   // The Core readback can precede the Agent's next fresh source observation.
   // The owner must retry automatically, not ask for a manual scan.
   sourceStale = true;
-  const beforeAgentRetry = timerCallbacks.length;
   const beforeConfirmedScan = requests.filter(r =>
     r.path.endsWith('/media-import-sources')).length;
   await findClass(mount, 'media-import-refresh').listeners.click();
   await settle();
-  assert(timerCallbacks.length > beforeAgentRetry,
-    'a stale post-import catalog schedules another read-only inventory GET');
+  const afterInitialScan = requests.filter(r =>
+    r.path.endsWith('/media-import-sources')).length;
+  await settle();
+  assert.strictEqual(requests.filter(r =>
+    r.path.endsWith('/media-import-sources')).length, afterInitialScan,
+    'a stale catalog waits for an actual inventory event');
   sourceStale = false;
-  timerCallbacks[timerCallbacks.length - 1]();
+  sourceStreams[sourceStreams.length - 1].listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportSources']
+  })});
   await settle();
   assert(requests.filter(r => r.path.endsWith('/media-import-sources')).length >
-    beforeConfirmedScan + 1, 'Agent catch-up is retried without a user rescan');
+    beforeConfirmedScan + 1, 'Agent catch-up is reconciled on the existing inventory event');
   assert(requests.filter(r => r.path.endsWith('/media-import-sources')).length >
     beforeConfirmedScan,
     'completed VDR readback automatically refreshes the inventory');
@@ -1809,6 +1845,14 @@ function renderHevcHomeActivity() {}
     'Zuletzt geladene Quellenliste'));
   assert.strictEqual(submits, stalePosts,
     'stale read never retries a mutation');
+  sourceStale = false;
+  sourceScanError = 'handler_unavailable';
+  sourceStale = true;
+  await findClass(mount, 'media-import-reload').listeners.click();
+  await settle();
+  assert(findClass(mount, 'media-import-scan-notice').textContent.includes('Handler konnte nicht verifiziert'));
+  assert.strictEqual(staleSelection.value, SOURCE);
+  sourceScanError = '';
   sourceStale = false;
 
   // Agent command/lease trouble must NOT wipe an already loaded library.
@@ -2831,35 +2875,61 @@ function renderHevcHomeActivity() {}
   assert(!findClass(mount, 'media-import-preview').textContent.includes(
     'Veralteter Film'), 'late source A must never replace source B preview');
 
-  // HTTP 202 is intentionally visible until the bounded next GET completes.
+  // HTTP 202 waits for a matching completion event, not a periodic GET.
   previewMode = 'pending-first';
   raceSelect.value = SOURCE_B;
   await findClass(mount, 'media-import-preview-retry').listeners.click();
   await settle();
   assert(findClass(mount, 'media-import-preview').textContent.includes(
     'Film wird geprüft'));
-  const retryPreview = timerCallbacks[timerCallbacks.length - 1];
-  retryPreview();
+  const selectedStream = sourceStreams[sourceStreams.length - 1];
+  const pendingSelectedReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'other-backend', changedDomains: ['mediaImportPreview']
+  })});
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportSourcesUnrelated']
+  })});
   await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    pendingSelectedReads, 'unrelated events and idle time do not reread pending preview');
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
+  selectedStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    pendingSelectedReads + 1, 'completion burst reads the selected source once');
   assert(findClass(mount, 'media-import-preview').textContent.includes(
     'VDR-Zielordner: Serien/Andor/Weiterer Film'));
 
   // A batched source can return pending on its first Agent observation.
-  // The batch must poll the existing preview endpoint, not misclassify it.
+  // The batch waits for completion on the shared preview SSE path.
   previewMode = 'pending-first';
   const pendingBatchPosts = submits;
   const pendingBatch = findClass(mount, 'media-import-batch').listeners.click();
   await settle();
   assert(findClass(mount, 'media-import-batch-summary').textContent.includes(
     '1 von 2'), 'first episode inspected before second pending result');
-  const batchRetry = timerCallbacks[timerCallbacks.length - 1];
-  batchRetry();
+  const batchStream = sourceStreams[sourceStreams.length - 1];
+  const pendingBatchReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
+  batchStream.listeners.update({data: JSON.stringify({
+    backendId: 'other-backend', changedDomains: ['mediaImportPreview']
+  })});
+  await settle();
+  assert.strictEqual(requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length,
+    pendingBatchReads, 'foreign completion cannot advance batch');
+  batchStream.listeners.update({data: JSON.stringify({
+    backendId: 'backend-a', changedDomains: ['mediaImportPreview']
+  })});
   await pendingBatch;
   await settle();
   assert(findClass(mount, 'media-import-batch-summary').textContent.includes(
-    '2 direkt importierbar'), 'second preview finishes after polling');
+    '2 direkt importierbar'), 'second preview finishes after completion event');
   assert.strictEqual(submits, pendingBatchPosts,
-    'batch preview re-poll is strictly read-only');
+    'batch preview readback is strictly read-only');
 
   // A space shortage and an unsupported codec allow only the desktop path.
   previewInspectionStatus = 'insufficient';
@@ -4054,14 +4124,13 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(firstScanInitial.length, 1);
   assert(firstScanInitial[0].path.endsWith('/preview?cached=1'),
     'first-time inspection first tries the saved catalog, not forced refresh');
-  const firstScanPoll = timerCallbacks[timerCallbacks.length - 1];
-  firstScanPoll();
+  sourceStreams[sourceStreams.length - 1].listeners.resync();
   await settle();
   const firstScanAll = requests.slice(firstScanBefore).filter(function (entry) {
     return entry.path.includes('/' + SCAN_ID + '/preview');
   });
   assert.strictEqual(firstScanAll.length, 2,
-    'initial pending inspection is polled once, not restarted');
+    'initial pending inspection gets one resync readback, not a restart');
   assert(firstScanAll.every(function (entry) {
     return !entry.path.endsWith('/preview?refresh=1');
   }), 'completed first-time inspection must not trigger a redundant refresh=1');

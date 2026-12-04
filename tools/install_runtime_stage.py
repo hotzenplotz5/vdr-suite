@@ -16,6 +16,9 @@ import uuid
 MANIFEST_NAME = ".vdr-suite-install-runtime-manifest.json"
 SCHEMA_VERSION = 2
 FRONTEND_ROOT = Path("usr/share/vdr-suite/web/frontend")
+# Separate package/manual payload from stage-image-gallery-runtime.
+# Never derive executable frontend paths from installed add-on metadata.
+OPTIONAL_FRONTEND_FILES = (Path("modules/image-gallery.js"),)
 REQUIRED_STAGE_FILES = (
     Path("usr/sbin/vdr-suite-daemon"),
     FRONTEND_ROOT / "index.html",
@@ -250,6 +253,24 @@ def atomic_copy_file(source: Path, destination: Path, mode: int) -> None:
             temp.unlink()
 
 
+def preserve_optional_frontend_files(destination: Path, candidate: Path) -> None:
+    # Keep only known separately owned regular files, not arbitrary
+    # live-only assets. The sealed stage wins if it owns the same path.
+    if destination.is_symlink():
+        return
+    for rel in OPTIONAL_FRONTEND_FILES:
+        old = destination / rel
+        new = candidate / rel
+        if (old.parent.is_symlink() or old.is_symlink() or not old.is_file()
+                or not new.parent.is_dir() or new.exists() or new.is_symlink()):
+            continue
+        # Both trees are siblings on the live filesystem. Linking preserves
+        # bytes, mode and ownership without modifying the old tree; a failed
+        # link aborts before the old tree is moved or removed.
+        os.link(old, new, follow_symlinks=False)
+        print(f"PRESERVE_OPTIONAL_FRONTEND={rel.as_posix()}")
+
+
 def replace_frontend_tree(stage_root: Path, live_root: Path) -> None:
     source = stage_root / FRONTEND_ROOT
     destination = live_root / FRONTEND_ROOT
@@ -263,6 +284,7 @@ def replace_frontend_tree(stage_root: Path, live_root: Path) -> None:
     try:
         shutil.copytree(source, candidate, dirs_exist_ok=True, copy_function=shutil.copy2)
         os.chmod(candidate, path_mode(source))
+        preserve_optional_frontend_files(destination, candidate)
         if destination.exists() or destination.is_symlink():
             os.replace(destination, backup)
             moved_old = True
@@ -350,7 +372,11 @@ def deployment_differences(
         marker = f"missing:{(FRONTEND_ROOT / missing).as_posix()}"
         if marker not in differences:
             differences.append(marker)
-    for extra in sorted(live_frontend_files - stage_frontend_files):
+    # Only a regular optional file in an existing stage-owned parent is
+    # outside the base seal. Symlinks/directories still count as drift.
+    optional_files = {rel.as_posix() for rel in OPTIONAL_FRONTEND_FILES
+                      if rel.parent.as_posix() in stage_frontend_dirs}
+    for extra in sorted(live_frontend_files - stage_frontend_files - optional_files):
         differences.append(f"extra:{(FRONTEND_ROOT / extra).as_posix()}")
 
     return differences

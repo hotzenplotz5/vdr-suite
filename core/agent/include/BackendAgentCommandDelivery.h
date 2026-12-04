@@ -95,7 +95,8 @@ public:
     std::optional<vdrsuite::agent::BackendAgentLocalProviderSelection>
     localProviderSelectionForCommand(const std::string& commandId) const;
     std::vector<BackendAgentRecordingMarksModifyReconciliationCandidate>
-    recordingMarksModifyReconciliationCandidates() const;
+    recordingMarksModifyReconciliationCandidates(
+        const std::string& backendId = {}, bool* querySucceeded = nullptr) const;
     BackendAgentRecordingMarksModifyVerification
     recordingMarksModifyVerificationForOperation(
         const std::string& backendId,
@@ -115,7 +116,8 @@ public:
         BackendAgentRecordingMarksModifyVerification& verification,
         std::string& reasonCode);
     std::vector<BackendAgentRecordingCutReconciliationCandidate>
-    recordingCutReconciliationCandidates() const;
+    recordingCutReconciliationCandidates(
+        const std::string& backendId = {}, bool* querySucceeded = nullptr) const;
     BackendAgentRecordingCutVerification recordingCutVerificationForOperation(
         const std::string& backendId,
         const std::string& operationId) const;
@@ -229,6 +231,8 @@ public:
     using MediaImportCleanupPublished =
         std::function<void(const std::string& operationId)>;
     void setMediaImportCleanupPublished(MediaImportCleanupPublished publish);
+    using RecordingEditingResultPublished = std::function<void(const BackendAgentCommandAssignment&)>;
+    void setRecordingEditingResultPublished(RecordingEditingResultPublished publish);
 
     // Stage and publish require distinct canonical Core authority checks.
     // The shipped daemon registers none: missing handlers deny every HEVC
@@ -302,6 +306,7 @@ private:
     MediaImportReceiptFenceCheck mediaImportReceiptFenceCheck_;
     MediaImportResultApply mediaImportResultApply_;
     MediaImportCleanupPublished mediaImportCleanupPublished_;
+    RecordingEditingResultPublished recordingEditingResultPublished_;
     MediaShrinkReceiptFenceCheck mediaShrinkReceiptFenceCheck_;
     MediaShrinkResultApply mediaShrinkResultApply_;
 };

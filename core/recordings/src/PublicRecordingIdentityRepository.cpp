@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 namespace
 {
@@ -141,6 +142,108 @@ std::optional<std::string> PublicRecordingIdentityRepository::resolveOrCreate(
     sqlite3_finalize(statement);
     return success ? lookup(database_.handle(), backendId, backendNativeId)
                    : std::nullopt;
+}
+
+std::map<std::string, std::string>
+PublicRecordingIdentityRepository::resolveOrCreatePage(
+    const std::string& backendId,
+    const std::set<std::string>& nativeIds)
+{
+    if (nativeIds.empty() ||
+        !std::all_of(nativeIds.begin(), nativeIds.end(),
+            [&backendId](const auto& id) { return valid(backendId, id); }))
+        return {};
+
+    auto lease = database_.acquireTransactionLease();
+    auto* db = database_.handle();
+    if (!db) return {};
+    const int variableLimit = sqlite3_limit(db, SQLITE_LIMIT_VARIABLE_NUMBER, -1);
+    // Retain the single-identity implementation for unusual SQLite limits.
+    if (variableLimit < 2 ||
+        nativeIds.size() > static_cast<std::size_t>(variableLimit - 1))
+    {
+        std::map<std::string, std::string> result;
+        for (const auto& nativeId : nativeIds)
+        {
+            const auto id = resolveOrCreate(backendId, nativeId);
+            if (!id) return {};
+            result.emplace(nativeId, *id);
+        }
+        return result;
+    }
+
+    const auto bindPage = [&backendId](sqlite3_stmt* statement,
+                                     const auto& ids) {
+        if (!bind(statement, 1, backendId)) return false;
+        int parameter = 2;
+        for (const auto& id : ids)
+            if (!bind(statement, parameter++, id)) return false;
+        return true;
+    };
+    const auto readPage = [&]() -> std::optional<std::map<std::string, std::string>> {
+        std::string sql =
+            "SELECT native_id, public_id FROM public_recording_identity "
+            "WHERE backend_id=?1 AND native_id IN (";
+        for (std::size_t i = 0; i < nativeIds.size(); ++i)
+            sql += i == 0 ? "?" : ",?";
+        sql += ");";
+        sqlite3_stmt* statement = nullptr;
+        if (sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)
+            return std::nullopt;
+        std::map<std::string, std::string> result;
+        int status = SQLITE_ERROR;
+        if (bindPage(statement, nativeIds))
+        {
+            while ((status = sqlite3_step(statement)) == SQLITE_ROW)
+            {
+                const auto* native = sqlite3_column_text(statement, 0);
+                const auto* id = sqlite3_column_text(statement, 1);
+                if (!native || !id)
+                {
+                    status = SQLITE_ERROR;
+                    break;
+                }
+                result.emplace(
+                    std::string(reinterpret_cast<const char*>(native),
+                        static_cast<std::size_t>(sqlite3_column_bytes(statement, 0))),
+                    reinterpret_cast<const char*>(id));
+            }
+        }
+        const int finalized = sqlite3_finalize(statement);
+        if (status != SQLITE_DONE || finalized != SQLITE_OK)
+            return std::nullopt;
+        return result;
+    };
+
+    auto existing = readPage();
+    if (!existing) return {};
+    if (existing->size() == nativeIds.size()) return std::move(*existing);
+
+    std::set<std::string> missing;
+    for (const auto& nativeId : nativeIds)
+        if (existing->count(nativeId) == 0) missing.insert(nativeId);
+
+    // One atomic SQLite statement, not an autocommit per Recording. The
+    // existing UNIQUE binding and random opaque identity contract are intact.
+    std::string sql =
+        "INSERT OR IGNORE INTO public_recording_identity "
+        "(public_id, backend_id, native_id) VALUES ";
+    for (std::size_t i = 0; i < missing.size(); ++i)
+    {
+        if (i != 0) sql += ',';
+        sql += "('rec_' || lower(hex(randomblob(16))), ?1, ?)";
+    }
+    sql += ';';
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)
+        return {};
+    const bool inserted = bindPage(statement, missing) &&
+        sqlite3_step(statement) == SQLITE_DONE;
+    const int finalized = sqlite3_finalize(statement);
+    if (!inserted || finalized != SQLITE_OK) return {};
+    auto completed = readPage();
+    if (!completed || completed->size() != nativeIds.size()) return {};
+    return std::move(*completed);
 }
 
 bool PublicRecordingIdentityRepository::removeAfterVerifiedDeletion(

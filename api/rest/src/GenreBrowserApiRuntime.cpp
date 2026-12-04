@@ -356,7 +356,7 @@ int GenreBrowserApiRuntime::processRequestedEpgMetadata(int maximumRequests)
         }
 
         EpgMetadataMaterializationQueue::instance().complete(
-            request.key,
+            request,
             outcome);
         ++processed;
     }

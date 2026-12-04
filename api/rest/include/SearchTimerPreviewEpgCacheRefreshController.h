@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DashboardController.h"
+#include "DeferredCacheRefresh.h"
 
 #include <string>
 
@@ -18,7 +19,9 @@ public:
         int timespan,
         int start,
         int limit,
-        int channelEventLimit);
+        int channelEventLimit,
+        const CacheRefreshScheduler& scheduler = {},
+        DeferredCacheRefresh* deferred = nullptr);
 
 private:
     SearchTimerPreviewEpgCacheRefreshServiceRegistry& registry_;

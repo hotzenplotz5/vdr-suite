@@ -13,17 +13,43 @@ an **MLD recipe integration contract**. The MLD BitBake recipe is **not stored
 in this repository**; it must explicitly adopt these source-level hooks.
 The MLD recipe remains an adapter to the [shared distribution first-run staging contract](../../docs/planning/distribution-first-run-setup.md). Debian/Ubuntu/yaVDR already include the common units and first-install package hooks. Their first-boot runtime behavior, like MLD's, still needs real system verification.
 
-## Media Tools: temporärer MLD-Funktionstest (25 November 2026)
+## Media Tools: distributionsübergreifende Paketinstallation (ADDON-SIM)
 
-Skippys Read-only-Diagnose bestätigt fehlendes `--enable-media-import`
-im laufenden Agenten und zwei noch nicht ausgestellte Add-on-Freigaben.
-**Keine Paket-/Dienständerung auf Verdacht**: Der reversible /run-Drop-in,
-die getrennte Core-/Handler-Freigabe und die SQLite-Audit-Diagnose sind im
-[MLD Media-Tools-Laufzeittest](media-tools-temporary-runtime-test.md)
-dokumentiert. Das Testskript `tools/addons/mld_media_tools_trial.sh`
-bereitet nur den Startparameter vor; ein Agent-Neustart ist eine
-gesonderte Entscheidung des Testhost-Betreibers. Die BitBake-Rezepte bleiben
-bis zum tatsächlichen Laufzeitergebnis unverändert.
+Die bisherigen MLD-Laufzeittests sind noch nicht abgenommen. Der neue
+Agent benötigt im normalen Dienstbetrieb keine zusätzlichen Startparameter.
+Vorhandene Startparameter bleiben kompatibel.
+
+Das reguläre Add-on-Paket liefert drei Worker, die bestehende
+`addon.json` im libexec-Verzeichnis mit dem beim Paketbau ermittelten
+`packageSha256` und die unveränderte beschreibende share-Metadatei samt
+Inventar. Die beiden bisherigen Administratorfreigaben sind für dasselbe
+vertrauenswürdig installierte Paket auf Core und Agent nicht mehr nötig.
+Widerrufene Freigaben und ausdrückliche Deaktivierung bleiben wirksam.
+Bei abweichenden Remote-Builds braucht Core weiterhin unabhängig
+beschaffte, backendbezogene Vertrauensdaten; die Meldung des Agents genügt nicht.
+
+Das externe MLD-Rezept kann denselben Build-Schritt nach dem finalen
+Strippen der Worker auf dem isolierten Paketbaum ausführen:
+
+```sh
+python3 "${S}/tools/addons/stage_media_tools_runtime.py" \
+    --package-root "${D}" --source-commit "${SRCREV}"
+```
+
+Dieser Schritt gehört in den Paketbau (finale Bytes, nicht auf den
+installierten Host). Die normale Paketinstallation legt einmalig die
+root-eigenen Verzeichnisse `/etc/vdr-suite/addon-sources` und
+`/etc/vdr-suite/addon-approvals` und darin die vorhandene
+`rectools.import-running.lock` an. Die leere Lock-Datei muss bei Updates
+und Deinstallation erhalten bleiben; sie ist keine Freigabedatei.
+Der Debian-Postinst zeigt die wiederholsichere Initialisierung.
+Bestehende Quellenkonfiguration und Rechte bleiben erhalten.
+
+Die alten Issuer/Diagnose-Skripte bleiben für Legacy-Installationen
+verfügbar; sie gehören nicht mehr zum normalen Paketinstallationsablauf.
+Eigene Quell-/Videoverzeichnisse müssen wie bisher für das Agent-Konto
+und dessen systemd-Sandbox zugänglich sein. Die neue Paketierung und
+der tatsächliche Import müssen auf MLD noch getestet werden.
 
 ## MLD binary version identity (24 November 2026)
 

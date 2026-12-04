@@ -51,6 +51,8 @@ test-api-router: prepare-test-db
 		$(VDR_SRC) \
 		$(RUNTIME_SRC) \
 		$(REST_ROUTER_SRC) \
+		api/rest/src/TeletextApiRuntime.cpp \
+		core/daemon/src/TeletextControlPlaneReadService.cpp \
 		api/rest/src/HbbtvApiRuntime.cpp \
 		core/daemon/src/HbbtvApplicationSessionService.cpp \
 		api/rest/src/LegacyOsdApiRuntime.cpp \
@@ -141,6 +143,9 @@ test-test-http-server: prepare-test-db
 		$(BROWSER_SESSION_HTTP_SRC) \
 		$(FIRST_ADMIN_HTTP_SRC) \
 		$(VDR_SRC) \
+		core/vdr/src/EpgEventRepository.cpp \
+		core/vdr/src/EpgCacheService.cpp \
+		api/rest/src/EpgCacheController.cpp \
 		core/vdr/src/VdrRecordingCacheRepository.cpp \
 		$(RUNTIME_SRC) \
 		$(REST_ROUTER_SRC) \
@@ -226,7 +231,7 @@ test-runtime-diagnostics:
 	$(BUILD_DIR)/test_runtime_diagnostics
 
 test-runtime-diagnostics-service:
-	$(BUILD_CXX) $(CXXFLAGS) \
+	$(BUILD_CXX) $(CXXFLAGS) -pthread \
 		core/runtime/tests/test_runtime_diagnostics_service.cpp \
 		-o $(BUILD_DIR)/test_runtime_diagnostics_service
 	$(BUILD_DIR)/test_runtime_diagnostics_service

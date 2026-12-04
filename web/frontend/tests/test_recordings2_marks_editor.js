@@ -24,12 +24,10 @@ assert(Number(cutLayer[1]) >= 4.5,
   'running cut state must stay below the fixed Home/Back navigation');
 assert(Number(cutLayer[2]) < Number(heroBackLayer[1]),
   'running cut state must never cover the fixed Home/Back navigation');
-assert(marksEditorSource.includes('cutPending() && verificationAttempts >= VERIFY_ATTEMPTS'),
-  'cut mutation replay verification must be bounded');
-assert(marksEditorSource.includes('cutPending() ? VERIFY_DELAY_MS'),
-  'cut mutation replay must stay on the bounded fast verification path');
-assert(marksEditorSource.includes("next.operationState === 'failed' && cutPending()"),
-  'native failed cut state must clear transient pending UI');
+assert(!/setTimeout\(|setInterval\(|scheduleCutStatePoll|scheduleVerification/.test(marksEditorSource),
+  'native editing must not schedule recurring status or mutation verification');
+assert(marksEditorSource.includes('request(operation.path, null, operation.body.operationId)'),
+  'exact verification must use the read-only request');
 
 function hasClass(value, className) {
   return String(value || '').split(/\s+/).filter(Boolean).includes(className);
@@ -141,7 +139,7 @@ async function run() {
   let deferredMutation = null;
   let deferredRead = null;
   const requests = [];
-  const appliedOperations = new Set();
+  const appliedOperations = new Set(), submitted = new Map();
   const timers = new Map();
   let nextTimerId = 1;
   let timelineInteraction = null;
@@ -164,9 +162,20 @@ async function run() {
       marks, sequenceCount: Math.floor((marks.length + 1) / 2), marksRevision: revision()
     });
   }
-  async function fireNextTimer() {
-    const entry = timers.entries().next(); assert(!entry.done, 'expected scheduled verification');
-    const [id, fn] = entry.value; timers.delete(id); fn(); await flush();
+  function receipt(operationId, verified) {
+    return {accepted: true, operationId, backendId: 'default', recordingId: PUBLIC_ID,
+      commandId: 'cmd-' + operationId, requestFingerprint: 'fp-' + operationId,
+      verification: verified ? 'verified' : 'readback_required', canonicalMarksRevision: native.marksRevision};
+  }
+  function cutSnapshot() {
+    return Object.assign({}, native, {availability: 'available', ready: previewReady,
+      editedDestinationExists: !previewReady, editedRecordingFound: false, handlerUsage: 0,
+      operationState: 'none', operationPending: false, operationVerified: false},
+      cutStateOverride, {marksRevision: native.marksRevision});
+  }
+  async function hint(reason) {
+    root.__vdrSuiteMarksEditor.notifyExternalMarksChanged(reason); await flush();
+    assert.strictEqual(timers.size, 0, 'event readback never schedules a timer');
   }
 
   const document = {head: element('head'), createElement: element, getElementById() { return null; }};
@@ -215,33 +224,22 @@ async function run() {
       requestJson(path, config) {
       const body = config.body && JSON.parse(config.body);
       requests.push({path, config, body});
+      if (!body && config.query.operationId) {
+        const id = config.query.operationId;
+        if (!submitted.has(id)) return Promise.reject(new Error('assignment_not_found'));
+        if (mode === 'lost') return Promise.reject(new Error('connection lost'));
+        return Promise.resolve(receipt(id, mode === 'verified'));
+      }
       if (!body && deferredRead && deferredRead.path === path) return deferredRead.promise;
-      if (!body) return Promise.resolve(path.endsWith('/cut')
-        ? Object.assign({}, native, {
-            availability: 'available',
-            ready: previewReady,
-            editedDestinationExists: !previewReady,
-            editedRecordingFound: false,
-            handlerUsage: 0,
-            operationState: 'none',
-            operationPending: false,
-            operationVerified: false
-          }, cutStateOverride, {marksRevision: native.marksRevision}) : native);
+      if (!body) return Promise.resolve(path.endsWith('/cut') ? cutSnapshot() : native);
+      submitted.set(body.operationId, body);
       if (deferredMutation) return deferredMutation.promise;
       if (mode === 'lease') return Promise.reject(new Error('active_agent_lease_required'));
-      if (mode === 'lost') return Promise.reject(new Error('connection lost'));
+      if (mode === 'lost') { applyMutation(body); return Promise.reject(new Error('connection lost')); }
       if (mode === 'conflict') return Promise.reject(new Error('recording_marks_revision_conflict'));
       if (mode === 'rejected') return Promise.reject(new Error('recording_marks_modify_rejected'));
-      if (mode === 'queued-applied') {
-        applyMutation(body);
-        return Promise.resolve({accepted: true, operationId: body.operationId, verification: 'readback_required'});
-      }
-      if (mode === 'verified') {
-        applyMutation(body);
-        return Promise.resolve({accepted: true, operationId: body.operationId,
-          verification: 'verified', canonicalMarksRevision: native.marksRevision});
-      }
-      return Promise.resolve({accepted: true, operationId: body.operationId, verification: 'readback_required'});
+      if (mode === 'queued-applied' || mode === 'verified') applyMutation(body);
+      return Promise.resolve(receipt(body.operationId, mode === 'verified'));
     }}
   };
 
@@ -277,7 +275,8 @@ async function run() {
   }
   function button(label) { const found = findButton(label); assert(found, label); return found; }
   function posts() { return requests.filter(request => request.body); }
-  function markReads() { return requests.filter(request => !request.body && request.path === MARKS_PATH); }
+  function markReads() { return requests.filter(request => !request.body && !request.config.query.operationId && request.path === MARKS_PATH); }
+  function operationReads() { return requests.filter(request => !request.body && request.config.query.operationId); }
 
   assert(button('Marke setzen').disabled);
   button('Start im Playback-Owner').click();
@@ -313,8 +312,10 @@ async function run() {
   assert(button('Marke setzen').disabled);
   assert(!findButton('Auftrag prüfen'));
   mode = 'verified';
-  await fireNextTimer();
-  assert.deepStrictEqual(posts().at(-1).body, addOperation.body);
+  const addPosts = posts().length;
+  await hint('marks');
+  assert.strictEqual(posts().length, addPosts);
+  assert.strictEqual(operationReads().at(-1).config.query.operationId, addOperation.body.operationId);
   assert(!findButton('Auftrag prüfen'));
   assert(!button('Marke setzen').disabled);
 
@@ -363,8 +364,10 @@ async function run() {
   assert(allText(root).includes('Keine nativen Schnittmarken vorhanden.'));
   assert(button('Alle Marken entfernen').disabled);
   mode = 'verified';
-  await fireNextTimer();
-  assert.deepStrictEqual(posts().at(-1).body, resetOperation.body);
+  const resetPosts = posts().length;
+  await hint('marks');
+  assert.strictEqual(posts().length, resetPosts);
+  assert.strictEqual(operationReads().at(-1).config.query.operationId, resetOperation.body.operationId);
   assert(allText(root).includes('Keine nativen Schnittmarken vorhanden.'));
 
   native = Object.assign({}, native, {
@@ -403,15 +406,18 @@ async function run() {
   mode = 'lost';
   button('Marke setzen').click(); await flush();
   const lost = posts().at(-1).body;
-  for (let i = 0; i < 18; ++i) await fireNextTimer();
-  assert.deepStrictEqual(posts().at(-1).body, lost);
-  assert.strictEqual(timers.size, 1);
+  const lostPosts = posts().length, idleRequests = requests.length;
+  await flush(); await flush();
+  assert.strictEqual(requests.length, idleRequests, 'no event means no verification traffic');
+  assert.strictEqual(timers.size, 0);
+  assert(allText(root).includes('Keine erneute Ausführung'));
   assert.strictEqual(lost.targetFrame, 1125);
   assert(button('Marke setzen').disabled);
   assert(!findButton('Auftrag prüfen'));
   mode = 'verified';
-  await fireNextTimer();
-  assert.deepStrictEqual(posts().at(-1).body, lost);
+  await hint('reconnect');
+  assert.strictEqual(posts().length, lostPosts);
+  assert.strictEqual(operationReads().at(-1).config.query.operationId, lost.operationId);
   assert(!findButton('Auftrag prüfen'));
 
   // External marks hints must not replace, confirm or duplicate an own pending mutation.
@@ -436,11 +442,7 @@ async function run() {
 
   const pendingMutationReply = deferredMutation;
   deferredMutation = null;
-  pendingMutationReply.resolve({
-    accepted: true,
-    operationId: externalPendingOperation.operationId,
-    verification: 'readback_required'
-  });
+  pendingMutationReply.resolve(receipt(externalPendingOperation.operationId, false));
   await flush();
   assert.strictEqual(
     markReads().length,
@@ -448,13 +450,16 @@ async function run() {
     'mutation readback plus one coalesced external canonical refresh'
   );
   assert(allText(root).includes('Frame 1500'));
-  assert(allText(root).includes('bestehenden Auftrags läuft unverändert weiter'));
+  assert(allText(root).includes('Auftrag noch nicht bestätigt'));
   assert(button('Marke setzen').disabled, 'external refresh never confirms the pending operation');
   assert.deepStrictEqual(posts().at(-1).body, externalPendingOperation);
 
   mode = 'verified';
-  await fireNextTimer();
-  assert.deepStrictEqual(posts().at(-1).body, externalPendingOperation, 'verification reuses exact operation identity and body');
+  applyMutation(externalPendingOperation);
+  const externalPosts = posts().length;
+  await hint('marks');
+  assert.strictEqual(posts().length, externalPosts, 'verification is read-only');
+  assert.strictEqual(operationReads().at(-1).config.query.operationId, externalPendingOperation.operationId);
   assert(!button('Marke setzen').disabled);
 
   publish({transition: 'session-replaced', sessionId: 'two', state: 'playing'});
@@ -506,7 +511,7 @@ async function run() {
   }
   publish({transition: 'session-replaced', sessionId: 'three', state: 'playing'});
   assert.strictEqual(cutView.parentNode, root);
-  deferredMutation.resolve({accepted: true, operationId: posts().at(-1).body.operationId, verification: 'readback_required'});
+  deferredMutation.resolve(receipt(posts().at(-1).body.operationId, false));
   deferredMutation = null;
   await flush();
   assert.strictEqual(posts().length, beforeCut + 1, 'explicit confirmation starts exactly once');
@@ -515,10 +520,11 @@ async function run() {
   assert(allText(root).includes('Schnitt läuft'));
   assert(allText(root).includes('keinen verlässlichen Prozentwert'));
   assert(
-    allText(root).includes('automatisch überwacht'),
+    allText(root).includes('automatisch geprüft'),
     'accepted native cut must remain visibly monitored'
   );
-  deferredRead = null;
+  const heldCutRead = deferredRead; deferredRead = null;
+  heldCutRead.resolve(cutSnapshot()); await flush();
 
   const editedRecording = {
     id: 'rec_fedcba9876543210fedcba9876543210',
@@ -537,11 +543,11 @@ async function run() {
     editedRecording
   };
   cutStateOverride.handlerUsage = 36;
-  await fireNextTimer();
+  await hint('cut');
   assert(allText(root).includes('Schnitt läuft'), 'existing result and legacy verified journal must not hide a running cutter');
   assert(!allText(root).includes('Schnittfassung öffnen'));
   cutStateOverride.handlerUsage = 0;
-  await fireNextTimer();
+  await hint('recordings');
   assert(allText(root).includes('Schnittfassung'));
   assert(button('Schnittfassung öffnen'));
   button('Schnittfassung öffnen').click();
@@ -554,7 +560,8 @@ async function run() {
   assert(!allText(root).includes('Original löschen'));
 
   mode = 'verified';
-  for (let attempt = 0; attempt < 3 && !allText(root).includes('Native geschnittene Ausgabe bestätigt'); ++attempt) await fireNextTimer();
+  await hint('cut');
+  assert.strictEqual(posts().length, beforeCut + 1);
   assert.deepStrictEqual(posts().at(-1).body.operationId, posts()[beforeCut].body.operationId);
   assert(allText(root).includes('Native geschnittene Ausgabe bestätigt'));
   assert(!allText(root).includes('100 %'), 'native cutter progress must never be fabricated');

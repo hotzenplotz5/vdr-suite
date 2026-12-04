@@ -305,7 +305,9 @@ public:
     ApiResponse reviewStatus(const std::string& actor,
                              const std::string& backend,
                              const std::string& reviewId,
-                             bool authorizedPublish = false) const {
+                             bool authorizedPublish = false,
+                             MediaShrinkPlanApiRuntime::DeferredReviewBody*
+                                 deferredReview = nullptr) const {
         if (!reviews_) return MediaShrinkPlanApiRuntime::problem(
             503, "Media Shrink review unavailable.");
         const auto result = reviews_->find(actor, backend, reviewId);
@@ -319,40 +321,52 @@ public:
             return MediaShrinkPlanApiRuntime::problem(
                 503, "Media Shrink review unavailable.");
         const auto& review = result.review;
-        std::string sizeFields;
-        bool reviewedCandidatePresent = false;
-        if (review.state == "staged") {
-            try {
-                vdrsuite::mediatools::NativeProcessRunner runner(
-                    std::chrono::seconds(120));
-                const auto verified = verifyStagedCandidate(
-                    actor, backend, review.recordingId,
-                    review.stageOperationId, review.sourceFingerprint,
-                    review.backendGeneration, review.reviewId, runner);
-                if (verified) {
-                    reviewedCandidatePresent = true;
-                    sizeFields = ",\"sourceBytes\":" +
-                        std::to_string(verified->sourceBytes) +
-                        ",\"candidateBytes\":" +
-                        std::to_string(verified->candidateBytes);
-                }
-            } catch (...) {}
-        }
         if (!review.publishedRecordingId.empty() &&
             !vdrsuite::mediatools::shrinkOpaqueId(
                 review.publishedRecordingId, "rec_"))
             return MediaShrinkPlanApiRuntime::problem(
                 503, "Media Shrink review unavailable.");
-        return MediaShrinkPlanApiRuntime::json(200,
-            "{\"backendId\":\"" + backend +
-            "\",\"reviewId\":\"" + review.reviewId +
-            "\",\"recordingId\":\"" + review.recordingId +
-            "\",\"state\":\"" + review.state +
-            "\",\"revision\":" + std::to_string(review.revision) +
-            ",\"readOnly\":true,\"publishAvailable\":" +
-            ((authorizedPublish && reviewedCandidatePresent) ? "true" : "false") + ","
-            "\"publishedRecordingId\":\"" +
-            review.publishedRecordingId + "\"" + sizeFields + "}");
+        // Authorization and the exact durable actor/backend review lookup
+        // are complete on the listener. Only this read-only verification
+        // and response body construction may be deferred. The same verifier
+        // and canonical resolver already run on the HEVC recovery worker.
+        auto body = [this, actor, backend, review, authorizedPublish]() -> std::string {
+            std::string sizeFields;
+            bool reviewedCandidatePresent = false;
+            if (review.state == "staged") {
+                try {
+                    vdrsuite::mediatools::NativeProcessRunner runner(
+                        std::chrono::seconds(120));
+                    const auto verified = verifyStagedCandidate(
+                        actor, backend, review.recordingId,
+                        review.stageOperationId, review.sourceFingerprint,
+                        review.backendGeneration, review.reviewId, runner);
+                    if (verified) {
+                        reviewedCandidatePresent = true;
+                        sizeFields = ",\"sourceBytes\":" +
+                            std::to_string(verified->sourceBytes) +
+                            ",\"candidateBytes\":" +
+                            std::to_string(verified->candidateBytes);
+                    }
+                } catch (...) {}
+            }
+            return
+                "{\"backendId\":\"" + backend +
+                "\",\"reviewId\":\"" + review.reviewId +
+                "\",\"recordingId\":\"" + review.recordingId +
+                "\",\"state\":\"" + review.state +
+                "\",\"revision\":" + std::to_string(review.revision) +
+                ",\"readOnly\":true,\"publishAvailable\":" +
+                ((authorizedPublish && reviewedCandidatePresent) ? "true" : "false") + ","
+                "\"publishedRecordingId\":\"" +
+                review.publishedRecordingId + "\"" + sizeFields + "}";
+        };
+        if (deferredReview && review.state == "staged") {
+            *deferredReview = std::move(body);
+            // The native listener completes the body before any wire write.
+            return MediaShrinkPlanApiRuntime::json(200, "");
+        }
+        return MediaShrinkPlanApiRuntime::json(200, body());
     }
 
 private:

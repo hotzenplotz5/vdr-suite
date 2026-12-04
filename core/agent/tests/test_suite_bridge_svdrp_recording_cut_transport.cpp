@@ -220,5 +220,34 @@ int main()
         assert(reply.evidenceReference == "suitebridge:ncut:local-request-invalid");
     }
 
+    {
+        OneShotServer server("557 vdr-suite-ncut-result/1 cmd_cut_1 " + std::string("fp1_aaaaaaaaaaaaaaaa") +
+            " vdr.recording.cut 1 pie_1 1 1 accepted_unverified "
+            "callback_applied ncut:test:exact\r\n");
+        SuiteBridgeRecordingCutTransport transport(config(server.port()));
+        const auto reply = transport.lookupOperation(validRequest());
+        server.wait();
+        assert(reply.disposition == BackendAgentRecordingCutTransportDisposition::acceptedUnverified);
+        assert(reply.evidenceReference == "ncut:test:exact");
+        assert(server.request().find("PLUG suitebridge NCUT LOOKUP vdr-suite-native/1 ") == 0);
+        assert(server.request().find(" EXEC ") == std::string::npos);
+    }
+    {
+        OneShotServer server("555 vdr-suite-ncut-result/1 cmd_cut_1 " + std::string("fp1_aaaaaaaaaaaaaaaa") +
+            " vdr.recording.cut 1 pie_old 1 1 rejected_without_effect "
+            "stale ncut:stale:cmd_cut_1\r\n");
+        SuiteBridgeRecordingCutTransport transport(config(server.port()));
+        const auto reply = transport.lookupOperation(validRequest());
+        server.wait();
+        assert(reply.disposition == BackendAgentRecordingCutTransportDisposition::outcomeUnknown);
+    }
+    {
+        OneShotServer server("501 unsupported\r\n");
+        SuiteBridgeRecordingCutTransport transport(config(server.port()));
+        const auto reply = transport.lookupOperation(validRequest());
+        server.wait();
+        assert(reply.disposition == BackendAgentRecordingCutTransportDisposition::outcomeUnknown);
+    }
+
     return 0;
 }

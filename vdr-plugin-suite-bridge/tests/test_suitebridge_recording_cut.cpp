@@ -55,6 +55,11 @@ std::string execute(
       providerEpoch +
       " 1 1 vdr.recording.cut 101";
 }
+std::string lookup(std::string request)
+{
+  request.replace(0, 4, "LOOKUP");
+  return request;
+}
 } // namespace
 
 int main()
@@ -78,7 +83,11 @@ int main()
               std::string::npos,
       "disabled cut capability missing");
 
-  auto reply = service.Handle("NCUT", execute().c_str());
+  auto reply = service.Handle("NCUT", lookup(execute()).c_str());
+  require(reply.replyCode == 558 && callback.calls == 0 &&
+          reply.payload.find("lookup_missing") != std::string::npos,
+          "lookup of missing command must not reserve or execute");
+  reply = service.Handle("NCUT", execute().c_str());
   require(
       reply.replyCode == 557 && callback.calls == 1 &&
           callback.last.recordingKey ==
@@ -87,6 +96,18 @@ int main()
               "fedcba9876543210fedcba9876543210",
       "cut dispatch failed");
 
+  const auto readback = service.Handle("NCUT", lookup(execute()).c_str());
+  require(readback.replyCode == 557 && readback.payload == reply.payload && callback.calls == 1,
+          "exact terminal lookup must return the original result without execution");
+  reply = service.Handle("NCUT", lookup(execute("cmd_1", "op_1", "2")).c_str());
+  require(reply.replyCode == 558 && callback.calls == 1 &&
+          reply.payload.find("lookup_conflict") != std::string::npos,
+          "changed canonical lookup must remain unknown");
+  SuiteBridgeRecordingCutService restarted("pie_new", &callback);
+  reply = restarted.Handle("NCUT", lookup(execute()).c_str());
+  require(reply.replyCode == 558 && callback.calls == 1 &&
+          reply.payload.find("lookup_stale") != std::string::npos,
+          "prior provider epoch must not be re-executed");
   reply = service.Handle("NCUT", execute().c_str());
   require(
       reply.replyCode == 557 && callback.calls == 1,
@@ -126,6 +147,8 @@ int main()
       reply.replyCode == 558,
       "throwing cut callback did not become outcome_unknown");
 
+  const auto unknownReadback = throwing.Handle("NCUT", lookup(execute("cmd_throw", "op_throw")).c_str());
+  require(unknownReadback.replyCode == 558, "unknown callback must remain unknown");
   Callback boundedCallback;
   SuiteBridgeRecordingCutService bounded("pie_1", &boundedCallback, 1);
   reply = bounded.Handle(

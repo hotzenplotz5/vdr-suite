@@ -256,6 +256,9 @@ void SuiteBridgeObservationService::acceptReadySnapshot(
             snapshot_.baseline.timerChange - previous.timerChange;
         snapshot_.delta.marksModified =
             snapshot_.baseline.marksModified - previous.marksModified;
+        if (snapshot_.baseline.recordingHandler && previous.recordingHandler)
+            snapshot_.delta.recordingHandler =
+                *snapshot_.baseline.recordingHandler - *previous.recordingHandler;
     }
 
     snapshot_.lastSuccessAt = now;

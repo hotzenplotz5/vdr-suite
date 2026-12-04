@@ -24,6 +24,7 @@
 #include "VdrSnapshotReadService.h"
 
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -351,14 +352,24 @@ public:
 
     ApiResponse handleGet(
         const std::string& path,
-        const std::string& lastEventId = "");
+        const std::string& lastEventId = "",
+        std::shared_future<std::string>* deferredLiveRead = nullptr,
+        DeferredProviderRead* deferredProviderRead = nullptr);
 
     ApiResponse handlePost(
         const std::string& path,
         const std::string& body,
         const std::string& ifMatch = "",
         const std::string& requestId = "",
-        const std::string& correlationId = "");
+        const std::string& correlationId = "",
+        DeferredCacheRefresh* deferredCacheRefresh = nullptr);
+
+    void setCacheRefreshScheduler(CacheRefreshScheduler scheduler,
+        std::string legacyEpgBackend = {})
+    {
+        cacheRefreshScheduler_ = std::move(scheduler);
+        legacyEpgBackend_ = std::move(legacyEpgBackend);
+    }
 
     ApiResponse handleClientGet(
         const std::string& requestTarget,
@@ -371,7 +382,10 @@ public:
         const std::vector<std::string>& authorizedBackendRefs = {},
         const std::string& pairingToken = "",
         const std::string& lastEventId = "",
-        bool browserAuthenticated = false)
+        bool browserAuthenticated = false,
+        MediaShrinkPlanApiRuntime::DeferredReviewBody* deferredReview = nullptr,
+        std::shared_future<std::string>* deferredLiveRead = nullptr,
+        DeferredProviderRead* deferredProviderRead = nullptr)
     {
         ApiResponse response;
 
@@ -381,6 +395,10 @@ public:
 
         if (isBrowserBackendSelectorTarget(requestTarget))
             return handleBrowserBackendSelector(requestTarget, actorRef,
+                requestRef, correlationRef, "GET");
+
+        if (isBrowserEpgCacheTarget(requestTarget))
+            return handleBrowserEpgCacheRead(requestTarget, actorRef,
                 requestRef, correlationRef, "GET");
 
         if (isPublicBackendSnapshotTarget(requestTarget))
@@ -396,7 +414,7 @@ public:
 
         if (MediaShrinkPlanApiRuntime::instance().tryHandleGet(
                 requestTarget, actorRef, authorizedBackendRef,
-                authorizedBackendRefs, response))
+                authorizedBackendRefs, response, deferredReview))
         {
             return response;
         }
@@ -488,8 +506,7 @@ public:
         }
 
         if (LiveRemoteApiRuntime::instance().tryHandleGet(
-                requestTarget,
-                response))
+                requestTarget, response, cacheRefreshScheduler_, deferredProviderRead))
         {
             return response;
         }
@@ -513,6 +530,8 @@ public:
         if (!lastEventId.empty() &&
             requestTarget.substr(0, requestTarget.find('?')) == "/api/vdr/live")
             return handleGet(requestTarget, lastEventId);
+        if (deferredLiveRead || deferredProviderRead)
+            return handleGet(requestTarget, "", deferredLiveRead, deferredProviderRead);
         return handleGet(requestTarget);
     }
 
@@ -530,6 +549,10 @@ public:
             return handleBrowserEventStream(target, "", "", requestId, correlationId, "DELETE");
         if (isBrowserBackendSelectorTarget(target))
             return handleBrowserBackendSelector(target, "", requestId, correlationId, "DELETE");
+
+        if (isBrowserEpgCacheTarget(target))
+            return handleBrowserEpgCacheRead(target, "",
+                requestId, correlationId, "DELETE");
         if (PublicApiRuntime::instance().tryHandleDelete(
                 target, actorRef, requestId, correlationId,
                 ifMatch, idempotencyKey, backendId, response))
@@ -552,6 +575,10 @@ public:
 
         if (isBrowserBackendSelectorTarget(requestTarget))
             return handleBrowserBackendSelector(requestTarget, "",
+                requestRef, correlationRef, method);
+
+        if (isBrowserEpgCacheTarget(requestTarget))
+            return handleBrowserEpgCacheRead(requestTarget, "",
                 requestRef, correlationRef, method);
 
         if (isPublicBackendSnapshotTarget(requestTarget))
@@ -585,7 +612,8 @@ public:
         const std::string& idempotencyKey = "",
         const std::string& contentType = "",
         const std::string& authorizedBackendRef = "",
-        const std::string& pairingToken = "")
+        const std::string& pairingToken = "",
+        DeferredCacheRefresh* deferredCacheRefresh = nullptr)
     {
         ApiResponse response;
 
@@ -595,6 +623,10 @@ public:
 
         if (isBrowserBackendSelectorTarget(requestTarget))
             return handleBrowserBackendSelector(requestTarget, "",
+                requestRef, correlationRef, "POST");
+
+        if (isBrowserEpgCacheTarget(requestTarget))
+            return handleBrowserEpgCacheRead(requestTarget, "",
                 requestRef, correlationRef, "POST");
 
         if (isPublicBackendSnapshotTarget(requestTarget))
@@ -769,6 +801,9 @@ public:
             return response;
         }
 
+        if (deferredCacheRefresh)
+            return handlePost(requestTarget, body, ifMatch, requestRef, correlationRef,
+                              deferredCacheRefresh);
         return handlePost(requestTarget, body, ifMatch,
                           requestRef, correlationRef);
     }
@@ -781,6 +816,11 @@ private:
         const std::string& correlationId, const std::string& method);
     static bool isBrowserBackendSelectorTarget(const std::string& requestTarget);
     ApiResponse handleBrowserBackendSelector(
+        const std::string& requestTarget, const std::string& actorRef,
+        const std::string& requestId, const std::string& correlationId,
+        const std::string& method);
+    static bool isBrowserEpgCacheTarget(const std::string& requestTarget);
+    ApiResponse handleBrowserEpgCacheRead(
         const std::string& requestTarget, const std::string& actorRef,
         const std::string& requestId, const std::string& correlationId,
         const std::string& method);
@@ -831,6 +871,8 @@ private:
     SearchTimerAutomationPreviewController* searchTimerAutomationPreviewController_;
     SearchTimerPreviewEpgCacheRefreshController* searchTimerPreviewEpgCacheRefreshController_;
     IEpgCacheController* epgCacheController_;
+    CacheRefreshScheduler cacheRefreshScheduler_;
+    std::string legacyEpgBackend_;
     LiveTransportController& liveTransportController_;
     ISearchTimerCommandExecutor* searchTimerCommandExecutor_;
     EpgSearchNativeFuzzyStaleProbeAdministrationController* nativeFuzzyStaleProbeAdministrationController_;

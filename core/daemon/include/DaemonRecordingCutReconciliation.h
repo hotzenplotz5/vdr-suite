@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <string>
 
+inline constexpr std::int64_t DaemonRecordingCutStartGraceSeconds = 30;
+
 bool daemonRecordingCutResultMatches(
     const std::string& expectedSourceRecordingKey,
     const std::string& expectedEditedRecordingKey,

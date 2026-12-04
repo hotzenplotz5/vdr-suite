@@ -147,7 +147,7 @@ It invokes only the verified Makefile daemon target. It creates a persistent, co
 There is **no automatic database backup** for an ordinary daemon update. Database decisions use a conservative source comparison between the verified installed commit and the candidate:
 
 - **DB_BACKUP_DECISION=NOT_REQUIRED**: No detected schema/migration-risk source changes. Apply makes no database backup and does not access SQLite.
-- **DB_BACKUP_DECISION=REVIEW_REQUIRED**: Source changes touch schema/migration-related paths or SQL-bearing C++ sources. Installation refuses to proceed until the listed DB_REVIEW_PATH files have been evaluated.
+- **DB_BACKUP_DECISION=REVIEW_REQUIRED**: Actual schema SQL changes, migration dispatch changes or explicit schema/migration files changed. Ordinary repository edits, test fixtures and additive plain non-unique indexes do not by themselves require a review. Installation refuses to proceed until the listed DB_REVIEW_PATH files have been evaluated.
 - **Unknown installed provenance or missing Git history**: Stop. Neither guess nor perform a speculative backup.
 
 After reviewing the relevant files, explicitly select one decision with a documented reason:
@@ -158,7 +158,7 @@ Or only if the reviewed migration really requires a backup, give the **verified 
 
     python3 tools/install_daemon.py apply --sha "$SHA" --confirm-apply --db-review backup --database /path/to/verified/vdr-suite.db --db-review-reason "Reviewed startup migration; offline snapshot required"
 
-The optional database snapshot is made only **after stopping the daemon**, under the candidate directory, without an arbitrary free-space reserve gate. It is never launched as an unbounded live SQLite backup. A source-pattern review is conservative and may flag unchanged SQL; it is not a proof that the database or a migration is harmless.
+The optional database snapshot is made only **after stopping the daemon**, under the candidate directory, without an arbitrary free-space reserve gate. It is never launched as an unbounded live SQLite backup. The source comparison remains a static heuristic, not a proof of arbitrary migration safety. A verified retry with a changed review decision archives the old receipt and any previous backup automatically; no manual file moves or recompilation are needed.
 
 Cache data might be regenerated, but human accounts, device credentials, grants and other VDR-Suite-authored state cannot simply be recreated from VDR. Therefore a schema-changing deployment requires an explicit human review, not an arbitrary global rule to skip or perform backups.
 

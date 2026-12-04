@@ -37,7 +37,8 @@ public:
 
     bool listForBackend(
         const std::string& backendId,
-        std::vector<EmbeddedRecordingCutRecord>& records);
+        std::vector<EmbeddedRecordingCutRecord>& records,
+        bool pendingOnly = false);
 
     bool insert(const EmbeddedRecordingCutRecord& record);
     bool update(const EmbeddedRecordingCutRecord& record);

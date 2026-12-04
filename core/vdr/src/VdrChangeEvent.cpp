@@ -21,14 +21,24 @@ std::string VdrChangeEvent::typeName() const
         return "RecordingsChanged";
     case VdrChangeType::RecordingMarksChanged:
         return "RecordingMarksChanged";
+    case VdrChangeType::RecordingCutChanged:
+        return "RecordingCutChanged";
     case VdrChangeType::ContinueWatchingChanged:
         return "ContinueWatchingChanged";
+    case VdrChangeType::MediaCheckCompleted:
+        return "MediaCheckCompleted";
+    case VdrChangeType::RecordingIndexChanged:
+        return "RecordingIndexChanged";
+    case VdrChangeType::MediaImportPreviewChanged:
+        return "MediaImportPreviewChanged";
     case VdrChangeType::MediaImportSourcesChanged:
         return "MediaImportSourcesChanged";
     case VdrChangeType::TimersChanged:
         return "TimersChanged";
     case VdrChangeType::SearchTimersChanged:
         return "SearchTimersChanged";
+    case VdrChangeType::EpgMetadataChanged:
+        return "EpgMetadataChanged";
     case VdrChangeType::EventsChanged:
         return "EventsChanged";
     case VdrChangeType::LiveOverlayChanged:

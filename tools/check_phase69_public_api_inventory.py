@@ -45,6 +45,11 @@ EXPECTED_RUNTIME_OWNERS = {
 EXPECTED_ROUTE_LITERALS = {
     "/api/v1/browser/events",
     "/api/v1/browser/backends",
+    "/api/v1/browser/epg/now-next",
+    "/api/v1/browser/epg/now-next-artwork",
+    "/api/v1/browser/epg/window",
+    "/api/v1/browser/epg/channel-window",
+    "/api/v1/browser/epg/metadata",
     "/api/v1/browser/recording-playback-sessions/activity",
     "/api/v1/browser/recording-playback-sessions/progress",
     "/api/v1/recordings/",
@@ -210,6 +215,11 @@ EXPECTED_ROUTE_LITERALS = {
 EXPECTED_PUBLIC_V1_ROUTE_LITERALS = {
     "/api/v1/browser/events",
     "/api/v1/browser/backends",
+    "/api/v1/browser/epg/now-next",
+    "/api/v1/browser/epg/now-next-artwork",
+    "/api/v1/browser/epg/window",
+    "/api/v1/browser/epg/channel-window",
+    "/api/v1/browser/epg/metadata",
     "/api/v1/browser/recording-playback-sessions/activity",
     "/api/v1/browser/recording-playback-sessions/progress",
     "/api/v1/recordings/",

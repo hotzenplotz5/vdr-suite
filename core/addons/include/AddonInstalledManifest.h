@@ -153,7 +153,7 @@ public:
                 field.text = input_.substr(start, offset_ - start);
             }
             if (!values.emplace(std::move(key), std::move(field)).second ||
-                values.size() > 11) return false;
+                values.size() > 12) return false;
             skip();
             if (offset_ < input_.size() && input_[offset_] == '}') break;
             if (!consume(',')) return false;
@@ -221,15 +221,28 @@ inline bool validVersion(const std::string& version)
 // This only verifies stable, root-owned *descriptive* metadata tied to a
 // separately approved version. It cannot confer execution trust or rights.
 inline bool installedMediaToolsManifestMatches(
-    const std::string& trustedRoot, const std::string& approvedVersion)
+    const std::string& trustedRoot, const std::string& approvedVersion,
+    std::string* packageSha256 = nullptr)
 {
+    if (packageSha256) packageSha256->clear();
     using namespace installed_manifest_detail;
     if (!validVersion(approvedVersion) ||
         approvedVersion != kMediaToolsHandlerVersion) return false;
     std::string raw;
     if (!readManifest(trustedRoot, raw)) return false;
     std::map<std::string, Field> fields;
-    if (!Parser(raw).parse(fields) || fields.size() != 11) return false;
+    if (!Parser(raw).parse(fields)) return false;
+    std::string packagedDigest;
+    const auto receipt = fields.find("packageSha256");
+    if (receipt != fields.end()) {
+        if (receipt->second.kind != Field::Kind::string ||
+            receipt->second.text.size() != 64 ||
+            receipt->second.text.find_first_not_of("0123456789abcdef") != std::string::npos)
+            return false;
+        packagedDigest = receipt->second.text;
+        fields.erase(receipt);
+    }
+    if (fields.size() != 11) return false;
     const auto equals = [&](const char* key, Field::Kind kind,
                             const char* value) {
         const auto it = fields.find(key);
@@ -253,6 +266,7 @@ inline bool installedMediaToolsManifestMatches(
     for (const char* key :
          {"entrypoints", "capabilities", "permissions", "dependencies"})
         if (!equals(key, Field::Kind::emptyArray, "")) return false;
+    if (packageSha256) *packageSha256 = std::move(packagedDigest);
     return true;
 }
 } // namespace vdrsuite::addons

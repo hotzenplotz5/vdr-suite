@@ -102,6 +102,50 @@ Die geprüfte Implementierung kennt zwei getrennte Root-Einträge:
 `rectools.<BACKEND_ID>.json` für die erwartete Core-Handleridentität.
 Der bestehende Issuer ist `tools/addons/admin_approval_issuer.py`.
 
+**MLD-BitBake-Vertrag (2. Dezember 2026):** Die beiden Dateien gehören
+ausschließlich nach `/etc/vdr-suite/addon-approvals/`, **nicht in das
+automatisch aktivierende Paket-Payload**. Die `BACKEND_ID` stammt aus
+der tatsächlichen `BACKEND_ID` in `backend-agent.conf`; sie steht
+**im Dateinamen**, nicht als JSON-Feld. Kein pauschales `default`.
+Die im Portal gezeigte Struktur mit `addon`, `handler`, `backend_id`
+und `sha256` wird vom vorhandenen C++-Reader **nicht akzeptiert**.
+Der C++-Reader erwartet ausschließlich die sieben vom Issuer
+sortiert und ohne Leerzeichen serialisierten Felder
+`id`, `origin`, `package`, `schemaVersion`, `sha256`,
+`state` und `version`, abgeschlossen mit einem Zeilenumbruch.
+Bei jeder hostseitigen Freigabe müssen Inhalt und Handler-SHA aus
+**unabhängig geprüfter Paket-/Build-Herkunft** stammen; der Paketbau
+oder ein selbst berechneter Hash ist kein Administratorentscheid.
+
+Zwei andere Dateien dürfen dagegen **absichtlich doppelt** liegen:
+`/usr/libexec/vdr-suite/addons/rectools/addon.json` neben dem Handler
+(Agent-Trust-Reader) und
+`/usr/share/vdr-suite/addons/rectools/addon.json` (beschreibendes
+Inventar). Beide müssen byteidentisch sein, ersetzen aber keine Freigabe.
+
+**Read-only Diagnose für MLD ohne Quell-Checkout:**
+`tools/addons/diagnose_mld_media_tools_approvals.py` verwendet nur
+Python 3 und die Standardbibliothek; sie kann einzeln auf den Testhost
+kopiert und z. B. als
+`python3 /root/diagnose_mld_media_tools_approvals.py` ausgeführt werden.
+Sie meldet nur `MISSING`, `WRONG_FIELDS`, `NOT_CANONICAL_JSON`
+oder den bloßen Formatstatus sowie anonymisierte Hash-Übereinstimmung.
+Sie schreibt **keine** Dateien, stellt **keine** Freigaben aus und
+bestätigt **keine** Laufzeitautorisierung. Nach dem Kopieren den
+Quellstand des Skripts mit dem beabsichtigten Repository-Commit abgleichen.
+
+**Issuer-Abhängigkeiten für die getrennte Freigabe:** Die MLD-Pakete
+enthalten normalerweise keinen `tools/addons/`-Quellbaum. Der Issuer
+benötigt neben `admin_approval_issuer.py` die drei Python-Dateien
+`addon_contract.py`, `admin_approval_evidence.py` und
+`manual_handler_evidence.py` **im selben Verzeichnis**.
+Nur den Issuer nach `/root` zu kopieren führt erwartungsgemäß zu
+`ModuleNotFoundError`. Diese vier unveränderten Dateien gehören
+zu einem separat bereitgestellten Administratorwerkzeug oder in einen
+geprüften Quell-Checkout, **nicht** zu einer automatischen
+Paket-Postinstall-Freigabe. Die Python-Standardbibliothek genügt
+für diese Dateien.
+
 Ein erstelltes MLD-Paketinventar *beschreibt* zwar
 `approved_handler_sha256`; es autorisiert sich nicht selbst.
 Vor dem Ausstellen der Einträge ist die **genaue tatsächlich installierte

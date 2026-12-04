@@ -11,19 +11,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
-
-// Value-only projection: no inventory vectors copied out of the snapshot owner.
-struct VdrSnapshotSummary
-{
-    bool available = false;
-    std::size_t channelCount = 0;
-    std::size_t eventCount = 0;
-    std::size_t timerCount = 0;
-    std::size_t recordingCount = 0;
-    std::int64_t diskFreeMb = -1;
-};
 
 class VdrSnapshotReadService
 {
@@ -34,7 +24,7 @@ public:
     bool hasSnapshot() const;
     bool hasSnapshotForBackend(const std::string& backendId) const;
     std::vector<VdrSnapshot> getSnapshots() const;
-
+    std::vector<VdrSnapshotSummary> getSummaries() const;
     VdrSnapshotSummary getSummary() const;
     VdrSnapshotSummary getSummaryForBackend(const std::string& backendId) const;
 
@@ -52,9 +42,16 @@ public:
 
     std::vector<VdrChannel> getChannels() const;
     std::vector<VdrChannel> getChannelsForBackend(const std::string& backendId) const;
+    // Serial-owner value reads; no borrowed snapshot escapes this service.
+    std::optional<bool> containsChannelForBackend(const std::string& backendId,
+        const std::string& channelId) const;
+    std::optional<VdrChannel> getChannelForBackend(const std::string& backendId,
+        const std::string& channelId) const;
 
     std::vector<VdrEvent> getEvents() const;
     std::vector<VdrEvent> getEventsForBackend(const std::string& backendId) const;
+    std::vector<VdrEvent> getEventsForChannel(const std::string& backendId,
+        const std::string& channelId) const;
 
     SearchTimerPreviewEpgCache& searchTimerPreviewEpgCache();
     const SearchTimerPreviewEpgCache& searchTimerPreviewEpgCache() const;

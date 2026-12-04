@@ -447,10 +447,11 @@ void servePresentationEventStream(const std::string& path,
         assert(request.operation == operation);
         assert(request.payload.empty());
 
-        if (operation == Operation::StatusSubscribe) {
-            sendPresentationEventResponse(client, request.requestId, StatusChangedHint);
+        if (operation == Operation::StatusSubscribe || operation == Operation::MusicSubscribe) {
+            const char *hint = operation == Operation::MusicSubscribe ? MusicChangedHint : StatusChangedHint;
+            sendPresentationEventResponse(client, request.requestId, hint);
             if (connection != 0) {
-                sendPresentationEventResponse(client, request.requestId, StatusChangedHint);
+                sendPresentationEventResponse(client, request.requestId, hint);
                 char byte = 0;
                 (void)recv(client, &byte, sizeof(byte), 0);
             }
@@ -577,6 +578,21 @@ int main()
         compatibility);
     assert(liveFallback.statusLiveSource(liveRequest).transportSucceeded());
     assert(compatibility.statusCalls.load() == 1);
+
+    const std::string musicPath =
+        "/tmp/vdr-suite-music-control-" + std::to_string(getpid()) + ".sock";
+    std::thread musicServer([&] {
+        serveOperation(musicPath, Operation::MusicSnapshot, 900,
+            "{\"schema\":1,\"flags\":0,\"playback\":null}");
+    });
+    waitForSocket(musicPath);
+    SuiteBridgeLocalControlTransportConfig musicConfig;
+    musicConfig.socketPath = musicPath;
+    SuiteBridgeLocalControlTransport musicTransport(musicConfig);
+    const auto music = musicTransport.readMusicSnapshot();
+    assert(music.transportSucceeded() && music.replyCode == 900);
+    assert(music.payload == "{\"schema\":1,\"flags\":0,\"playback\":null}");
+    musicServer.join();
 
     const std::string nativePath =
         "/tmp/vdr-suite-native-probe-control-" +
@@ -1092,6 +1108,52 @@ int main()
     statusTransport.stopStatusEvents();
     statusServer.join();
     assert(statusHints == 3);
+
+    {
+        namespace catalog = vdrsuite::agent::music;
+        const std::string catalogPath = hbbtvEventPath + "-catalog";
+        catalog::Query query;
+        query.kind=catalog::Albums; query.flags=catalog::ArtworkId; query.artist="Artist";
+        std::string request, response;
+        assert(catalog::encodeQuery(query,request));
+        catalog::Page expected; expected.kind=query.kind; expected.status=0;
+        catalog::Row album; album.id=8; album.count=12; album.title="Album";
+        expected.rows.push_back(album);
+        assert(catalog::encodePage(expected,response));
+        std::thread catalogServer([&] {
+            serveOperation(catalogPath,Operation::MusicCatalogQuery,900,response,0,request);
+        });
+        waitForSocket(catalogPath);
+        hbbtvEventConfig.socketPath=catalogPath;
+        SuiteBridgeLocalControlTransport transport(hbbtvEventConfig);
+        catalog::Page received;
+        const auto reply=transport.queryMusicCatalog(query,received);
+        assert(reply.transportSucceeded() && reply.replyCode==900);
+        assert(received.rows.size()==1 && received.rows[0].count==12 && received.rows[0].id==8);
+        catalogServer.join();
+    }
+
+    const std::string musicEventPath = hbbtvEventPath + "-music";
+    std::thread musicEventServer([&] {
+        servePresentationEventStream(musicEventPath, Operation::MusicSubscribe);
+    });
+    waitForSocket(musicEventPath);
+    hbbtvEventConfig.socketPath = musicEventPath;
+    SuiteBridgeLocalControlTransport musicEvents(hbbtvEventConfig);
+    int musicHints = 0;
+    assert(musicEvents.startMusicEvents([&] {
+        std::lock_guard<std::mutex> lock(hbbtvEventMutex);
+        ++musicHints;
+        hbbtvEventChanged.notify_all();
+    }));
+    {
+        std::unique_lock<std::mutex> lock(hbbtvEventMutex);
+        assert(hbbtvEventChanged.wait_for(lock, std::chrono::seconds(3),
+            [&] { return musicHints >= 3; }));
+    }
+    musicEvents.stopMusicEvents();
+    musicEventServer.join();
+    assert(musicHints == 3);
 
     RecordingMetadataTimeoutTransport recordingMetadataTimeout;
     SuiteBridgePrioritizedRecordingMetadataTransport

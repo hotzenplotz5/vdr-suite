@@ -51,6 +51,22 @@ async function runHomeCacheIsolation(window) {
   clock+=6000;
   check(await expired.finish(snapshot.items)===false,'expired proof never writes');
   await b.clear();
+
+  const before = {...scope, sessionEpoch:a.captureSession()};
+  for (const rail of ['series','folders:Serien','continue-watching','epg','live'])
+    check(await a.write(before,rail,snapshot),'seed '+rail);
+  check(await b.clear(true),'normal session transition');
+  check(await a.read(before,'series')===null,'old proof cannot read retained media');
+  check(await a.write(before,'series',snapshot)===false,'old request cannot repopulate retained media');
+  const after = {...scope, sessionEpoch:b.captureSession()};
+  check(await b.read(after,'series'),'fresh same-account proof reuses metadata');
+  check(await b.read(after,'folders:Serien'),'folder metadata retained');
+  for (const rail of ['continue-watching','epg','live'])
+    check(await b.read(after,rail)===null,'personal/volatile data cleared: '+rail);
+  for (const other of [{...after,accountId:'account-b'}, {...after,backendId:'beta'}, {...after,permissionRevision:'grants-b'}])
+    check(await b.read(other,'series')===null,'retained scope isolation');
+  check(await b.clear(),'explicit full clear');
+  check(await b.read({...scope,sessionEpoch:b.captureSession()},'series')===null,'denial purges retained media');
 }
 
 if (typeof module !== 'undefined' && module.exports) {

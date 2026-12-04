@@ -19,8 +19,12 @@ public:
 
     BackendAgentRecordingMarksModifyTransportReply modifyMarks(
         const BackendAgentRecordingMarksModifyTransportRequest& request) override;
+    BackendAgentRecordingMarksModifyTransportReply lookupOperation(
+        const BackendAgentRecordingMarksModifyTransportRequest& request) override;
 
 private:
+    BackendAgentRecordingMarksModifyTransportReply send(
+        const BackendAgentRecordingMarksModifyTransportRequest& request, bool lookupOnly);
     SuiteBridgeSvdrpTransport transport_;
 };
 

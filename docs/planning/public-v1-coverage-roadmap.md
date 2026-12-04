@@ -1,5 +1,52 @@
 # Public API v1 coverage and client migration roadmap
 
+## Verbindlicher Abschlussumfang – Feature-Freeze (30.11.2026)
+
+Betreiberentscheidung: Die flächendeckende Legacy-/Webfrontend-Migration endet hier. API v1 wird als stabile externe Schnittstelle mit dem bereits vereinbarten F1–F7-Funktionsumfang fertiggestellt, nicht als Neuentwicklung des Webfrontends. Bestehende öffentliche Verträge, Funktionen, Autorisierung, Performance und SSE bleiben erhalten.
+
+- Keine neuen Endpunkte, Architekturumbauten oder Umbenennungen allein für eine einheitliche URL-Struktur. Interne Browser-/PWA-, Cache-, Artwork-, native Identitäts- und Kompatibilitätswege dürfen bestehen bleiben, sofern der öffentliche Vertrag funktioniert. Die historischen Restmigrationseinträge unten sind damit keine eigenständigen Release-Aufträge mehr.
+- Bestehenden Draft PR #563 auf `work/api-v1-finalisierung-f2-f8` mit dem aktuellen `main` zusammenführen, inklusive Backend-Agent-/Performance- und Add-on-Entwicklung. Keine neuen Branches, kein Rebase/Force-Push, keine Produktivinstallation im Rahmen der Integration.
+- Danach die bestehende erforderliche CI auf dem integrierten Kandidaten stabilisieren. Nur konkret nachgewiesene Defekte oder fehlende zugesagte Public-v1-Funktionalität beheben. Keine zusätzlichen Gates, keine neuen Berechtigungen und kein Polling.
+- F8 als einmalige gemeinsame Abnahme gemäß [zentraler Hardware-Abnahmematrix](../development/public-v1-final-hardware-acceptance.md): vorhandene Nachweise wiederverwenden, nur geänderte oder bislang unbelegte Fälle prüfen, insbesondere F6 Marks/Cut und F7 Device-Playback/Resume. Bestehende reale Timer-/SearchTimer-/Recording-Abnahmen nicht pauschal wiederholen.
+- Nach erfolgreicher Abnahme den bestehenden PR nach `main` integrieren und API v1 abschließen. Weitere Client-Features, IPTV, HbbTV und Add-on-Erweiterungen sind keine neuen Voraussetzungen für diesen Release.
+
+Status: Feature-Freeze vereinbart; Integration, finale CI und F8 noch offen. Keine vorweggenommene Releasefreigabe. Die folgenden älteren Einträge sind Entwicklungshistorie; ihre technischen Befunde bleiben erhalten.
+
+
+## Browser-Migration – historischer EPG-Client-Owner (30.11.2026)
+
+Der serverseitig an `channel-logos.js` angehängte Altbestand nutzt für Kanalliste und Übersicht den vorhandenen backendgebundenen vollständigen Kanalkatalog, für Now/Next den versionierten Client-Owner und für explizite Kanal-Details den vorhandenen geschützten Cache-Refresh mit Browser-CSRF. Ein Refresh, danach ein Read; bei Refresh-Fehler kein Read oder Retry. Kein neuer Route-/Grant-/Polling-Pfad. Cache-Status und Cache-Refresh sind weiterhin separate First-Party-Betriebsverträge. Die binären EPG-Artwork-URLs bleiben zunächst unverändert: `EpgArtworkPublicJsonSerializer`, `EpgScraperMetadataPublicJsonSerializer`, `HomeCacheScope` und Service Worker verwenden diese Identitäts-/Proof-Pfade. Keine Umdeutung von Cache-IDs zu nativen Event-IDs. Fokussierter Bundle-Test erweitert; vollständige CI und Real-VDR-Abnahme ausstehend.
+
+## TVScraper-Metadaten – versionierter Browser-Read (30.11.2026)
+
+`GET /api/v1/browser/epg/metadata` nutzt denselben SQLite-/Demand-Queue-Controller und dieselben Backend-/Channel-/Event-IDs. OpenAPI, Authentifizierungsparität, PWA-Proof und Router-Inventar sind angepasst. Fehlgeschlagene SQLite-Materialisierungen melden keine falsche Fertigstellung. Die binären Artwork-URLs bleiben bewusst kompatibel; ihre Migration ist ein separates Slice. Vollständige C++-/CI-/Real-VDR-Abnahme ausstehend.
+
+## TVScraper-Materialisierung – Browser-SSE (30.11.2026)
+
+Die bestehende Demand-Queue meldet abgeschlossene Materialisierungen pro Backend an den vorhandenen HTTP-Lifecycle-Owner; dieser publiziert `epgMetadata` über denselben Snapshot-Change-Feed/SSE. Keine EPG-/Live-TV-Gesamtinvalidierung, keine neue physische Browser-Verbindung und keine zeitgesteuerten Metadaten-GETs. Pending, NotFound und TransportFailure nutzen die bisherigen Queue-/Backoff-Zustände; offene Detailkarten reagieren auf passende Backend-Events und Resync. Device-Domains unverändert. C++-/CI-/Real-VDR-Abnahme ausstehend.
+
+## Browser-Migration – EPG-Fenster (30.11.2026)
+
+Public-v1-Einzelkanal-Fenster bleiben unverändert. Die bisherigen Browser-Sammel- und Kompatibilitätswege verwenden jetzt `/api/v1/browser/epg/window` und `/api/v1/browser/epg/channel-window`. Derselbe Controller, dieselben Parameter, keine Requests pro Kanal zusätzlich, kein neuer Polling-Pfad. Die bestehende Artwork-Identität und PWA-Cache-Proof-Regeln werden erhalten. Bild- und Metadaten-Endpunkte bleiben separat zu prüfen; vollständige C++-/CI-/Real-VDR-Abnahme ausstehend.
+
+## Browser-Migration – EPG Now/Next und Artwork-Manifest (30.11.2026)
+
+Zwei versionierte **first-party-private** GET-Verträge (`/api/v1/browser/epg/now-next`,
+`/api/v1/browser/epg/now-next-artwork`) delegieren an dieselben EPG-Cache-Controller wie bisher.
+Home lädt weiterhin einen kompakten Request für eine Senderseite, danach
+optional genau ein Manifest für dieselbe Seite und denselben `fromTime`.
+Der historische Voll-Read behält seinen bisherigen Query-/Response-Vertrag.
+Keine Einzelanfragen je Sender, kein Provider-Refresh, kein Polling.
+Browser-/Managed-Basic-Authentifizierung und bestehende Cache-Scope-Nachweise
+bleiben erhalten; Device-Verträge/Grants und Legacy-Serverrouten unverändert.
+Die Bild-URLs behalten absichtlich ihre bisherige Identität und Autorisierung;
+eine Umstellung auf die striktere öffentliche Artwork-Route ist nicht Bestandteil
+dieses Slices. Verglichen mit bestehender Home-Ansicht bleibt die Darstellung
+identisch; eine externe Kodi/Plex-Latenzmessung ist nicht verifiziert.
+Router-/Security-/PWA-/Browser-Regressionen und OpenAPI angepasst; vollständige
+C++-/CI- und Real-VDR-Abnahme ausstehend.
+
+
 ## Browser-Migration – Legacy-Aufrufer-Inventur (30.11.2026)
 
 Statische Exact-HEAD-Inventur aller 95 produktiven JS-/HTML-Dateien auf

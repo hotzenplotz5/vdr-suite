@@ -10,6 +10,8 @@
 #include "IEpgSeriesArtworkFallbackDeliveryProvider.h"
 
 #include <iomanip>
+#include <future>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -263,6 +265,15 @@ std::string serializeRefreshResult(
     return json.str();
 }
 
+ApiResponse refreshResponse(const std::string& backendId, const EpgCacheRefreshResult& result)
+{
+    if (!result.accepted)
+        return jsonResponse(400, serializeRefreshResult(backendId, result));
+    if (!result.stored)
+        return jsonResponse(503, serializeRefreshResult(backendId, result));
+    return jsonResponse(200, serializeRefreshResult(backendId, result));
+}
+
 std::string serializeStatus(const EpgCacheStatus& status)
 {
     std::ostringstream json;
@@ -371,15 +382,48 @@ ApiResponse EpgCacheController::refreshBackendWindow(
 
     const EpgCacheRefreshResult result =
         service->refreshBackendWindow(normalizedBackendId, query);
-    if (!result.accepted)
-    {
-        return jsonResponse(400, serializeRefreshResult(normalizedBackendId, result));
-    }
-    if (!result.stored)
-    {
-        return jsonResponse(503, serializeRefreshResult(normalizedBackendId, result));
-    }
-    return jsonResponse(200, serializeRefreshResult(normalizedBackendId, result));
+    return refreshResponse(normalizedBackendId, result);
+}
+
+bool EpgCacheController::tryDeferRefreshBackendWindow(const std::string& backendId,
+    const VdrEventQuery& query, const CacheRefreshScheduler& scheduler,
+    DeferredCacheRefresh& deferred)
+{
+    const auto normalizedBackendId = normalizeBackendId(backendId);
+    auto* service = findService(normalizedBackendId);
+    if (!scheduler || !service) return false;
+    deferred = [service, normalizedBackendId, query, scheduler,
+                taskResult = std::shared_ptr<std::future<EpgCacheRefreshAcquisition>>{}]
+        (bool cancelled) mutable -> std::optional<ApiResponse> {
+        if (cancelled) {
+            EpgCacheRefreshResult failed;
+            failed.accepted = EpgCacheService::isBoundedRefreshQuery(query);
+            return jsonResponse(503, serializeRefreshResult(normalizedBackendId, failed));
+        }
+        try {
+            if (!taskResult) {
+                if (!EpgCacheService::isBoundedRefreshQuery(query))
+                    return refreshResponse(normalizedBackendId,
+                        service->refreshBackendWindow(normalizedBackendId, query));
+                auto task = std::make_shared<std::packaged_task<EpgCacheRefreshAcquisition()>>(
+                    [service, query] { return service->acquireBackendWindow(query); });
+                auto result = std::make_shared<std::future<EpgCacheRefreshAcquisition>>(task->get_future());
+                if (!scheduler(normalizedBackendId, [task] { (*task)(); }))
+                    return refreshResponse(normalizedBackendId,
+                        service->refreshBackendWindow(normalizedBackendId, query));
+                taskResult = std::move(result);
+            }
+            if (taskResult->wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return std::nullopt;
+            return refreshResponse(normalizedBackendId,
+                service->completeBackendWindow(normalizedBackendId, query, taskResult->get()));
+        } catch (...) {
+            EpgCacheRefreshResult failed;
+            failed.accepted = true;
+            return refreshResponse(normalizedBackendId, failed);
+        }
+    };
+    return true;
 }
 
 ApiResponse EpgCacheController::getStatus(const std::string& backendId) const
@@ -556,14 +600,16 @@ ApiResponse EpgCacheController::getMetadata(
         return jsonResponse(200, cached);
     }
 
+    std::string status;
     EpgMetadataMaterializationQueue::instance().request(
         normalizedBackendId,
         channelId,
-        eventId);
+        eventId,
+        &status);
 
     return jsonResponse(
         200,
-        "{\"available\":false,\"status\":\"pending\"}");
+        "{\"available\":false,\"status\":\"" + status + "\"}");
 }
 
 ApiResponse EpgCacheController::getMetadataImage(

@@ -160,12 +160,13 @@ SuiteBridgeCommandReply SuiteBridgeSvdrpTransport::discoverRecordingMarksModifyC
 }
 
 SuiteBridgeCommandReply SuiteBridgeSvdrpTransport::executeRecordingMarksModifyContract(
-    const BackendAgentRecordingMarksModifyTransportRequest& request)
+    const BackendAgentRecordingMarksModifyTransportRequest& request, bool lookupOnly)
 {
     const auto& command = request.command;
     const auto& selection = command.localProviderSelection;
     std::ostringstream wire;
-    wire << "PLUG suitebridge NMARKS EXEC vdr-suite-native/1 "
+    wire << (lookupOnly ? "PLUG suitebridge NMARKS LOOKUP vdr-suite-native/1 " :
+                         "PLUG suitebridge NMARKS EXEC vdr-suite-native/1 ")
          << kBackendAgentRecordingMarksModifyCapability << " 2 "
          << command.commandId << ' ' << command.requestFingerprint << ' '
          << command.operationId << ' ' << command.operationRevision << ' '
@@ -249,13 +250,26 @@ BackendAgentRecordingMarksModifyTransportReply
 SuiteBridgeRecordingMarksModifyTransport::modifyMarks(
     const BackendAgentRecordingMarksModifyTransportRequest& request)
 {
+    return send(request, false);
+}
+
+BackendAgentRecordingMarksModifyTransportReply SuiteBridgeRecordingMarksModifyTransport::lookupOperation(
+    const BackendAgentRecordingMarksModifyTransportRequest& request)
+{
+    return send(request, true);
+}
+
+BackendAgentRecordingMarksModifyTransportReply SuiteBridgeRecordingMarksModifyTransport::send(
+    const BackendAgentRecordingMarksModifyTransportRequest& request, bool lookupOnly)
+{
     if (!safeRequest(request))
-        return rejected("suitebridge:nmarks:local-request-invalid");
+        return lookupOnly ? unknown("suitebridge:nmarks:local-request-invalid") :
+                            rejected("suitebridge:nmarks:local-request-invalid");
 
     const auto& command = request.command;
     const auto& selection = command.localProviderSelection;
     const SuiteBridgeCommandReply reply =
-        transport_.executeRecordingMarksModifyContract(request);
+        transport_.executeRecordingMarksModifyContract(request, lookupOnly);
     if (!reply.transportSucceeded())
         return unknown("suitebridge:nmarks:transport-outcome-unknown");
 
@@ -276,12 +290,27 @@ SuiteBridgeRecordingMarksModifyTransport::modifyMarks(
         return unknown("suitebridge:nmarks:reply-outcome-unknown");
 
     const bool staleReply = reply.replyCode == StaleReplyCode;
-    if (!staleReply &&
+    if ((!staleReply || lookupOnly) &&
         (values[5] != selection.providerInstanceEpoch ||
          providerGeneration != selection.providerGeneration ||
          capabilityRevision != selection.capabilityRevision))
     {
         return unknown("suitebridge:nmarks:reply-fence-mismatch");
+    }
+
+    if (lookupOnly) {
+        // Only a terminal callback from the same fenced ledger proves an
+        // outcome. A miss, conflict, stale instance or generic rejection never does.
+        if (reply.replyCode == AcceptedUnverifiedReplyCode &&
+            values[8] == "accepted_unverified" && values[9] == "callback_applied")
+            return accepted(values[10]);
+        if (reply.replyCode == RejectedReplyCode &&
+            values[8] == "rejected_without_effect" && values[9] == "callback_rejected")
+            return rejected(values[10]);
+        if (reply.replyCode == OutcomeUnknownReplyCode && values[8] == "outcome_unknown" &&
+            values[9] == "lookup_pending")
+            return unknown("suitebridge:nmarks:lookup-pending");
+        return unknown("suitebridge:nmarks:lookup-unconfirmed");
     }
 
     if (reply.replyCode == AcceptedUnverifiedReplyCode &&

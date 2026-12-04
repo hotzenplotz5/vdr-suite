@@ -323,6 +323,10 @@ int main() {
     // Core's default is still null; even a hand-populated command allowlist
     // does not advertise anything without a separately injected executor.
     assert(discoverBackendAgentCommandAvailability(config).commandTypes.empty());
+    assert(shouldRegisterMediaToolsAutomatically(true, false, false));
+    assert(!shouldRegisterMediaToolsAutomatically(false, false, false));
+    assert(!shouldRegisterMediaToolsAutomatically(true, true, false));
+    assert(!shouldRegisterMediaToolsAutomatically(true, false, true));
     config.mediaImportExecutor=&runtime;
     assert(runtime.available());
     assert(discoverBackendAgentCommandAvailability(config).commandTypes.size()==1);
@@ -415,7 +419,23 @@ int main() {
     exclusive.reset();
     assert(runtime.available());
 
-    const auto a=command();
+    // Replay the exact durable assignment, not a freshly timestamped command.
+    // assignedAt and deadline are both part of the command fingerprint.
+    commandstate::LocalState persisted;
+    std::string loadReason;
+    assert(commandstate::load(f.statePath.string(), persisted, loadReason));
+    const auto a=persisted.assignment;
+
+    // The same IDs with different timestamps must still be rejected.
+    auto different=a;
+    ++different.assignedAt;
+    ++different.deadline;
+    different.requestFingerprint=backendAgentCommandFingerprint(different);
+    assert(different.requestFingerprint!=a.requestFingerprint);
+    const auto checksBefore=transport.checks;
+    assert(!runtime.authorize(different,"backend",19));
+    assert(transport.checks==checksBefore);
+
     assert(runtime.authorize(a,"backend",19));
     transport.allowed=false;
     assert(runtime.execute(a)==vdrsuite::mediatools::MediaImportAgentOutcome::rejected);

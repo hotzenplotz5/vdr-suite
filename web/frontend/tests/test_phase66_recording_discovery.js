@@ -649,8 +649,14 @@ function createProductionHarness(options) {
   let metadataInFlight = 0;
   let metadataMaxInFlight = 0;
   const timers = [];
+  const liveListeners = new Map();
+  const liveSource = {
+    addEventListener(name, listener) { liveListeners.set(name, listener); },
+    close() {}
+  };
 
   const client = {
+    createClientLiveUpdateSource() { return liveSource; },
     fetchClientRecordings(request) {
       calls.recordings.push(request);
       return Promise.resolve(config.newly || {recordings: []});
@@ -799,6 +805,12 @@ function createProductionHarness(options) {
     openedRecordings: productionOpenedRecordings,
     modules,
     metadataMaxInFlight() { return metadataMaxInFlight; },
+    emitRecordingUpdate(sequenceNumber, backendId, recordingNativeIds) {
+      const listener = liveListeners.get('update');
+      assert(listener, 'Home must subscribe to the committed recordings feed');
+      listener({data: JSON.stringify({sequenceNumber, backendId,
+        changedDomains: ['recordings'], recordingNativeIds})});
+    },
     pendingTimers() {
       return timers.length;
     },
@@ -1414,8 +1426,8 @@ async function proveCanonicalSeriesHierarchyProductionPath() {
 
   // Permanent regression:
   // seven episodes are already canonical, three return settled=false once
-  // and become canonical on the next request. Opening the Series must
-  // actively retry those three instead of remaining in loading forever.
+  // and become canonical on the next request. The open Series must consume
+  // committed completion hints instead of periodically retrying metadata.
   const retryBandSequences = {};
   const retryBandStable = {};
 
@@ -1461,7 +1473,7 @@ async function proveCanonicalSeriesHierarchyProductionPath() {
   });
 
   assert.strictEqual(
-    await retryBandHarness.api.refresh(),
+    await retryBandHarness.api._test.refreshForHome(),
     true
   );
 
@@ -1485,21 +1497,18 @@ async function proveCanonicalSeriesHierarchyProductionPath() {
     'first Series open pass must still resolve each member at most once'
   );
 
-  assert(
-    retryBandHarness.pendingTimers() >= 1,
-    'unsettled Series detail must schedule a retry'
-  );
-
-  assert(
-    retryBandHarness.timerDelays().includes(2000),
-    'opened Series detail must schedule the short 2000ms retry'
-  );
-
-  assert.strictEqual(
-    retryBandHarness.runTimerByDelay(2000),
-    true,
-    'scheduled 2000ms Series retry must be executable independently of unrelated Home timers'
-  );
+  assert(!retryBandHarness.timerDelays().includes(2000),
+    'opened Series detail must not schedule the old polling timer');
+  assert(!retryBandHarness.timerDelays().includes(60000),
+    'unsettled Series detail must not schedule periodic metadata retries');
+  const unsettledNativeIds = partialBandItems.slice(7).map(recording => recording.backendNativeId);
+  retryBandHarness.emitRecordingUpdate(1, 'other-backend', unsettledNativeIds);
+  for (let turn = 0; turn < 4; turn += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.strictEqual(retryBandHarness.calls.metadata.length, 10,
+    'unrelated backend completion must not trigger metadata reads');
+  retryBandHarness.emitRecordingUpdate(2, 'default', unsettledNativeIds);
 
   for (let turn = 0; turn < 24; turn += 1) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -1508,7 +1517,7 @@ async function proveCanonicalSeriesHierarchyProductionPath() {
   assert.strictEqual(
     retryBandHarness.calls.metadata.length,
     13,
-    'scheduled retry must re-read only the three unsettled members'
+    'committed completion must re-read only the three affected members'
   );
 
   const retryBandDetail = findRail(
@@ -1521,7 +1530,7 @@ async function proveCanonicalSeriesHierarchyProductionPath() {
       return Number(button.dataset.seasonNumber);
     }),
     [1],
-    'Series detail retry must replace loading with the canonical Staffel'
+    'Series detail completion must replace loading with the canonical Staffel'
   );
 
   assert.strictEqual(
@@ -1532,7 +1541,7 @@ async function proveCanonicalSeriesHierarchyProductionPath() {
       }
     ),
     null,
-    'Series detail must leave the loading state after retry succeeds'
+    'Series detail must leave the loading state after completion'
   );
 
   assert.strictEqual(
@@ -1545,7 +1554,7 @@ async function proveCanonicalSeriesHierarchyProductionPath() {
       }
     ),
     null,
-    'successful Series retry must never expose Staffel unbekannt'
+    'successful Series completion must never expose Staffel unbekannt'
   );
 
   const incompleteBandEpisode1 = {

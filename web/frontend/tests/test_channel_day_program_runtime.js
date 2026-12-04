@@ -303,13 +303,13 @@ async function run() {
     {status:200,data:{events:[row]}}];
   await client.fetchClientEpgCacheWindow(windowOptions);
   assert.strictEqual(requests.length,2);
-  assert(requests[1].url.startsWith('/api/epg/cache/window?'));
+  assert(requests[1].url.startsWith('/api/v1/browser/epg/window?'));
   requests.length=0;
   replies=[{status:200,data:page([{...row,eventId:undefined}])},
     {status:200,data:{events:[row]}}];
   await client.fetchClientEpgCacheWindow(windowOptions);
   assert.strictEqual(requests.length,2);
-  assert(requests[1].url.startsWith('/api/epg/cache/window?'));
+  assert(requests[1].url.startsWith('/api/v1/browser/epg/window?'));
   requests.length=0;
   replies=[{status:401,data:{code:'authentication_required'}}];
   await assert.rejects(client.fetchClientEpgCacheWindow(windowOptions),error => error.status===401);
@@ -322,7 +322,14 @@ async function run() {
   replies=[{status:200,data:{events:[row]}}];
   await client.fetchClientEpgCacheWindow({query:{...windowOptions.query,channelId:undefined,channelIds:'C-1,C-2'}});
   assert.strictEqual(requests.length,1);
-  assert(requests[0].url.startsWith('/api/epg/cache/window?'),'bulk guide remains one request');
+  assert(requests[0].url.startsWith('/api/v1/browser/epg/window?'),'bulk guide remains one request');
+  assert.strictEqual(new URL(requests[0].url,'https://suite.test').searchParams.get('channelIds'),'C-1,C-2');
+  requests.length=0;
+  replies=[{status:200,data:{events:[row]}}];
+  await client.fetchClientEpgChannelWindow({query:{channelId:row.channelId,from:'1760000000',timespan:'86400',limit:'192'}});
+  assert.strictEqual(requests.length,1);
+  assert(requests[0].url.startsWith('/api/v1/browser/epg/channel-window?'));
+  assert.strictEqual(new URL(requests[0].url,'https://suite.test').searchParams.get('timespan'),'86400');
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'..','epg-detail-owner.js'),'utf8'),
     {window:clientWindow,URLSearchParams});
   assert.strictEqual(clientWindow.VdrSuiteEpgDetailOwner.persistentArtworkUrl(enriched.events[0]),v1Artwork);

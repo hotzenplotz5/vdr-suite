@@ -32,7 +32,8 @@ GenreOverview GenreIndexRepository::overview(
     const std::string totalsSql =
         "SELECT COUNT(DISTINCT b.metadata_target_id),COUNT(a.genre_id) "
         "FROM suite_metadata_target_bindings b LEFT JOIN suite_metadata_genre_assignments a "
-        "ON a.metadata_target_id=b.metadata_target_id " +
+        "ON a.metadata_target_id=b.metadata_target_id "
+        "AND a.backend_id=b.backend_id AND a.target_type=b.target_type " +
         effectiveRecordingGenreJoin +
         "WHERE b.backend_id=? AND b.target_type=? AND b.lifecycle_state='active'" + timePredicate + ";";
     sqlite3_stmt* totals = nullptr;
@@ -61,6 +62,7 @@ GenreOverview GenreIndexRepository::overview(
         "GROUP_CONCAT(DISTINCT a.source_kind) "
         "FROM suite_metadata_genre_assignments a "
         "JOIN suite_metadata_target_bindings b ON b.metadata_target_id=a.metadata_target_id "
+        "AND a.backend_id=b.backend_id AND a.target_type=b.target_type "
         "JOIN suite_metadata_genres g ON g.genre_id=a.genre_id "
         "WHERE b.backend_id=? AND b.target_type=? AND b.lifecycle_state='active'" +
         effectiveRecordingGenreJoin +
@@ -114,6 +116,7 @@ GenreEpgBrowseOverview GenreIndexRepository::epgBrowseOverview(
         "SELECT a.genre_id,COUNT(DISTINCT b.metadata_target_id) "
         "FROM suite_metadata_genre_assignments a "
         "JOIN suite_metadata_target_bindings b ON b.metadata_target_id=a.metadata_target_id "
+        "AND a.backend_id=b.backend_id AND a.target_type=b.target_type "
         "JOIN epg_events e ON e.backend_id=b.backend_id "
         "AND e.channel_id=b.channel_id AND e.event_id=b.native_id "
         "WHERE b.backend_id=? AND b.target_type='program-event' "
@@ -169,6 +172,7 @@ GenreEpgBrowseOverview GenreIndexRepository::epgBrowseOverview(
         "FROM suite_metadata_genre_assignments c "
         "JOIN suite_metadata_target_bindings b "
         "ON b.metadata_target_id=c.metadata_target_id "
+        "AND c.backend_id=b.backend_id AND c.target_type=b.target_type "
         "JOIN epg_events e ON e.backend_id=b.backend_id "
         "AND e.channel_id=b.channel_id AND e.event_id=b.native_id "
         "JOIN suite_metadata_genre_assignments a "
@@ -236,12 +240,15 @@ GenreRecordingPage GenreIndexRepository::recordingsByGenre(
         "AND ma.manual_assignment=1 "
         "AND ma.relationship_locked=1)) ";
 
-    const std::string countSql =
-        "SELECT COUNT(DISTINCT b.metadata_target_id) FROM suite_metadata_genre_assignments a "
+    const std::string membershipSql =
+        "FROM suite_metadata_genre_assignments a "
         "JOIN suite_metadata_target_bindings b ON b.metadata_target_id=a.metadata_target_id "
+        "AND a.backend_id=b.backend_id AND a.target_type=b.target_type "
         "JOIN vdr_recording_cache c ON c.backend_id=b.backend_id AND c.cache_key=b.resource_key "
         "WHERE b.backend_id=? AND b.target_type='recording' AND b.lifecycle_state='active' AND a.genre_id=?" +
-        effectiveRecordingGenrePredicate + ";";
+        effectiveRecordingGenrePredicate;
+    const std::string countSql =
+        "SELECT COUNT(DISTINCT b.metadata_target_id) " + membershipSql + ";";
     sqlite3_stmt* count = nullptr;
     if (sqlite3_prepare_v2(database_.handle(), countSql.c_str(), -1, &count, nullptr) == SQLITE_OK)
     {
@@ -251,7 +258,22 @@ GenreRecordingPage GenreIndexRepository::recordingsByGenre(
     }
     sqlite3_finalize(count);
 
+    // Keep the large recording metadata payload out of the membership sort.
+    // The target ID breaks otherwise unspecified equal-title/time ties in
+    // both the page selection and projection, without changing primary order.
+    // Current caches persist the duration provenance. Older test/cache
+    // schemas without it retain the conservative unknown-duration fallback.
+    const bool hasDurationKnown = sqlite3_table_column_metadata(
+        database_.handle(), nullptr, "vdr_recording_cache",
+        "recording_duration_known", nullptr, nullptr, nullptr, nullptr, nullptr) == SQLITE_OK;
+    const std::string durationKnownColumn = hasDurationKnown ?
+        "c.recording_duration_known" : "0";
     const std::string sql =
+        "WITH page_targets AS ("
+        "SELECT b.metadata_target_id,b.backend_id,b.resource_key " +
+        membershipSql +
+        "GROUP BY b.metadata_target_id "
+        "ORDER BY CAST(c.start_time AS INTEGER) DESC,c.title,c.cache_key,b.metadata_target_id LIMIT ? OFFSET ?) "
         "SELECT c.recording_id,c.backend_id,c.backend_native_id,b.resource_key,c.title,c.path,c.start_time,c.duration_seconds,c.size_mb,c.metadata_payload,"
         "(SELECT GROUP_CONCAT(DISTINCT a2.genre_id) FROM suite_metadata_genre_assignments a2 "
         "WHERE a2.metadata_target_id=b.metadata_target_id "
@@ -260,13 +282,10 @@ GenreRecordingPage GenreIndexRepository::recordingsByGenre(
         "WHERE ma2.metadata_target_id=b.metadata_target_id "
         "AND ma2.assignment_state='selected' "
         "AND ma2.manual_assignment=1 "
-        "AND ma2.relationship_locked=1))) "
-        "FROM suite_metadata_genre_assignments a "
-        "JOIN suite_metadata_target_bindings b ON b.metadata_target_id=a.metadata_target_id "
+        "AND ma2.relationship_locked=1))), " + durationKnownColumn + " "
+        "FROM page_targets b "
         "JOIN vdr_recording_cache c ON c.backend_id=b.backend_id AND c.cache_key=b.resource_key "
-        "WHERE b.backend_id=? AND b.target_type='recording' AND b.lifecycle_state='active' AND a.genre_id=?" +
-        effectiveRecordingGenrePredicate +
-        "GROUP BY b.metadata_target_id ORDER BY CAST(c.start_time AS INTEGER) DESC,c.title,c.cache_key LIMIT ? OFFSET ?;";
+        "ORDER BY CAST(c.start_time AS INTEGER) DESC,c.title,c.cache_key,b.metadata_target_id;";
     sqlite3_stmt* statement = nullptr;
     if (sqlite3_prepare_v2(database_.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK) return page;
     bindText(statement, 1, page.backendId);
@@ -287,6 +306,7 @@ GenreRecordingPage GenreIndexRepository::recordingsByGenre(
         item.sizeMb = sqlite3_column_int64(statement, 8);
         item.metadataPayload = columnText(statement, 9);
         item.genreIds = splitCommaList(columnText(statement, 10));
+        item.recordingDurationKnown = sqlite3_column_int(statement, 11) != 0;
         page.recordings.push_back(std::move(item));
     }
     sqlite3_finalize(statement);
@@ -431,19 +451,36 @@ void GenreIndexRepository::populateRecordingCardSummariesLocked(GenreRecordingPa
     }
     sqlite3_finalize(summary);
 
-    // Selected manual relationships override native cache evidence, as in metadata reads.
-    const char* manualSql =
-        "SELECT COALESCE(NULLIF(c.backend_native_id,''),v.resource_key),v.title,"
+    // Resolve only the page's native identities. Include legacy resource-key
+    // aliases and cache-key matches, then retain the original effective-key
+    // predicate (including the fallback for a missing/empty native ID).
+    std::set<std::string> manualNativeIds;
+    for (const auto& item : page.recordings)
+        manualNativeIds.insert(item.backendNativeId);
+    std::string manualSql = "WITH page_native_ids(native_id) AS (VALUES ";
+    for (std::size_t index = 0; index < manualNativeIds.size(); ++index)
+        manualSql += index == 0 ? "(?2)" : ",(?)";
+    manualSql +=
+        ") SELECT COALESCE(NULLIF(c.backend_native_id,''),v.resource_key),v.title,"
         "v.season_number,v.episode_number,v.media_type,v.poster_reference,v.revision "
         "FROM suite_metadata_manual_assignment_values v "
         "JOIN suite_metadata_assignments a ON a.metadata_assignment_id=v.metadata_assignment_id "
         "LEFT JOIN vdr_recording_cache c ON c.backend_id=v.backend_id AND c.cache_key=v.resource_key "
-        "WHERE v.backend_id=? AND a.assignment_state='selected' "
-        "AND a.manual_assignment=1 AND a.relationship_locked=1;";
+        "WHERE v.backend_id=?1 AND a.assignment_state='selected' "
+        "AND a.manual_assignment=1 AND a.relationship_locked=1 "
+        "AND v.resource_key IN ("
+        "SELECT cache_key FROM vdr_recording_cache "
+        "WHERE backend_id=?1 AND backend_native_id IN (SELECT native_id FROM page_native_ids) "
+        "UNION SELECT native_id FROM page_native_ids) "
+        "AND COALESCE(NULLIF(c.backend_native_id,''),v.resource_key) "
+        "IN (SELECT native_id FROM page_native_ids);";
     sqlite3_stmt* manual = nullptr;
-    if (sqlite3_prepare_v2(database_.handle(), manualSql, -1, &manual, nullptr) == SQLITE_OK)
+    if (sqlite3_prepare_v2(database_.handle(), manualSql.c_str(), -1, &manual, nullptr) == SQLITE_OK)
     {
         bindText(manual, 1, page.backendId);
+        int binding = 2;
+        for (const auto& nativeId : manualNativeIds)
+            bindText(manual, binding++, nativeId);
         while (sqlite3_step(manual) == SQLITE_ROW)
         {
             for (auto& item : page.recordings)
@@ -681,19 +718,23 @@ GenreEpgPage GenreIndexRepository::epgByBrowse(
           "AND g.source_kind='scraper-metadata' "
           "AND g.assignment_state IN('active','unknown','conflict')) ";
 
-    const std::string countSql =
-        "SELECT COUNT(DISTINCT b.metadata_target_id) "
+    // Reuse the exact same membership predicate for count and page selection.
+    // Assignment scope mirrors its canonical target binding and lets SQLite
+    // use the existing backend/type/source/genre index.
+    const std::string membershipSql =
         "FROM suite_metadata_genre_assignments c "
         "JOIN suite_metadata_target_bindings b "
         "ON b.metadata_target_id=c.metadata_target_id "
+        "AND c.backend_id=b.backend_id AND c.target_type=b.target_type "
         "JOIN epg_events e ON e.backend_id=b.backend_id "
         "AND e.channel_id=b.channel_id AND e.event_id=b.native_id "
         "WHERE b.backend_id=? AND b.target_type='program-event' "
         "AND b.lifecycle_state='active' "
         "AND c.source_kind='epg-browse-content-class' "
         "AND c.assignment_state='active' AND c.genre_id=? "
-        "AND b.end_time>? AND b.start_time<? " +
-        genrePredicate + ";";
+        "AND b.end_time>? AND b.start_time<? " + genrePredicate;
+    const std::string countSql =
+        "SELECT COUNT(DISTINCT b.metadata_target_id) " + membershipSql + ";";
     sqlite3_stmt* count = nullptr;
     if (sqlite3_prepare_v2(
             database_.handle(),
@@ -714,7 +755,14 @@ GenreEpgPage GenreIndexRepository::epgByBrowse(
     }
     sqlite3_finalize(count);
 
+    // Page lightweight identities first. Descriptions, artwork and the
+    // correlated genre aggregation are projected only for the selected page.
     const std::string sql =
+        "WITH page_targets AS ("
+        "SELECT b.metadata_target_id,b.backend_id,b.channel_id,b.native_id,b.start_time " +
+        membershipSql +
+        "GROUP BY b.metadata_target_id "
+        "ORDER BY b.start_time,e.channel_id,e.event_id LIMIT ? OFFSET ?) "
         "SELECT e.backend_id,e.channel_id,COALESCE(ch.name,''),"
         "e.event_id,e.title,e.subtitle,e.description,e.start_time,e.end_time,"
         "e.duration_seconds,"
@@ -727,9 +775,7 @@ GenreEpgPage GenreIndexRepository::epgByBrowse(
         "AND a2.source_kind NOT IN("
         "'scraper-media-type','epg-browse-content-class') "
         "AND a2.assignment_state IN('active','unknown','conflict')) "
-        "FROM suite_metadata_genre_assignments c "
-        "JOIN suite_metadata_target_bindings b "
-        "ON b.metadata_target_id=c.metadata_target_id "
+        "FROM page_targets b "
         "JOIN epg_events e ON e.backend_id=b.backend_id "
         "AND e.channel_id=b.channel_id AND e.event_id=b.native_id "
         "LEFT JOIN vdr_channel_cache ch "
@@ -737,14 +783,7 @@ GenreEpgPage GenreIndexRepository::epgByBrowse(
         "LEFT JOIN epg_event_artwork aw "
         "ON aw.backend_id=e.backend_id AND aw.channel_id=e.channel_id "
         "AND aw.event_id=e.event_id "
-        "WHERE b.backend_id=? AND b.target_type='program-event' "
-        "AND b.lifecycle_state='active' "
-        "AND c.source_kind='epg-browse-content-class' "
-        "AND c.assignment_state='active' AND c.genre_id=? "
-        "AND b.end_time>? AND b.start_time<? " +
-        genrePredicate +
-        "GROUP BY b.metadata_target_id "
-        "ORDER BY b.start_time,e.channel_id,e.event_id LIMIT ? OFFSET ?;";
+        "ORDER BY b.start_time,e.channel_id,e.event_id;";
     sqlite3_stmt* statement = nullptr;
     if (sqlite3_prepare_v2(
             database_.handle(),

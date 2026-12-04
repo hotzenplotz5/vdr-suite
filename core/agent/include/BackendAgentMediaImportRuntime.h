@@ -37,9 +37,16 @@ inline const char* mediaImportSourceInspectionFailure(const std::exception& erro
     return "source_invalid";
 }
 
+// The fixed runtime discovers installation on demand. Only the regular
+// service constructs it; its existing checks govern effective capabilities.
+inline bool shouldRegisterMediaToolsAutomatically(
+    bool regularService, bool readOnlyConfiguration, bool probeNoop)
+{
+    return regularService && !readOnlyConfiguration && !probeNoop;
+}
+
 // The Agent composition's *only* local Media Import executor.
-// Not installed by COMMAND_TYPES, manifests, or package presence. The
-// shipped binary constructs it only after explicit CLI opt-in.
+// Not installed by COMMAND_TYPES or untrusted manifest presence.
 class BackendAgentMediaImportRuntime final
     : public vdrsuite::mediatools::IMediaImportAgentExecutor {
 public:

@@ -1,7 +1,9 @@
 #include "AddonRootApproval.h"
+#include "AddonInstalledManifest.h"
 
 #include <cerrno>
 #include <fcntl.h>
+#include <map>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -66,43 +68,6 @@ bool stable(const struct stat& a, const struct stat& b)
         a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
 }
 
-bool take(const std::string& data, std::size_t& index,
-          const std::string& exact)
-{
-    if (data.compare(index, exact.size(), exact) != 0) return false;
-    index += exact.size();
-    return true;
-}
-
-bool untilQuote(const std::string& data, std::size_t& index,
-                std::string& output, std::size_t maximum)
-{
-    const auto end = data.find('"', index);
-    if (end == std::string::npos || end <= index || end - index > maximum)
-        return false;
-    output = data.substr(index, end - index);
-    index = end;
-    return true;
-}
-
-bool validVersion(const std::string& value)
-{
-    if (value.size() > 40) return false;
-    unsigned parts = 0;
-    std::size_t start = 0;
-    for (std::size_t i = 0; i <= value.size(); ++i) {
-        if (i == value.size() || value[i] == '.') {
-            if (i == start || i - start > 12 ||
-                (i - start > 1 && value[start] == '0')) return false;
-            for (std::size_t j = start; j < i; ++j)
-                if (value[j] < '0' || value[j] > '9') return false;
-            ++parts;
-            start = i + 1;
-        } else if (value[i] < '0' || value[i] > '9') return false;
-    }
-    return parts == 3;
-}
-
 bool validBackendId(const std::string& backendId)
 {
     if (backendId.empty() || backendId.size() > 128 ||
@@ -124,38 +89,58 @@ bool validDigest(const std::string& digest)
     return true;
 }
 
-bool parseCanonical(const std::string& data, RootApprovalResult& result)
+bool parseApproval(const std::string& data, const std::string& backendId,
+                   RootApprovalResult& result)
 {
-    std::size_t pos = 0;
-    std::string origin, sha256, state, version;
-    if (!take(data, pos, "{\"id\":\"rectools\",\"origin\":\"") ||
-        !untilQuote(data, pos, origin, 16) ||
-        !take(data, pos,
-            "\",\"package\":\"vdr-suite-addon-media-tools\",\"schemaVersion\":1,\"sha256\":\"") ||
-        !untilQuote(data, pos, sha256, 64) ||
-        !take(data, pos, "\",\"state\":\"") ||
-        !untilQuote(data, pos, state, 16) ||
-        !take(data, pos, "\",\"version\":\"") ||
-        !untilQuote(data, pos, version, 40) ||
-        !take(data, pos, "\"}\n") || pos != data.size())
+    using installed_manifest_detail::Field;
+    using installed_manifest_detail::Parser;
+    std::map<std::string, Field> fields;
+    if (!Parser(data).parse(fields)) return false;
+
+    // The filename remains the authority for scope. Accept the redundant
+    // backendId emitted by some package tools only when it agrees.
+    const auto scope = fields.find("backendId");
+    if (scope != fields.end()) {
+        if (backendId.empty() || scope->second.kind != Field::Kind::string ||
+            scope->second.text != backendId) return false;
+        fields.erase(scope);
+    }
+    if (fields.size() != 7) return false;
+    const auto getString = [&](const char* key) -> const std::string* {
+        const auto it = fields.find(key);
+        return it != fields.end() && it->second.kind == Field::Kind::string
+            ? &it->second.text : nullptr;
+    };
+    const auto schema = fields.find("schemaVersion");
+    const auto* id = getString("id");
+    const auto* package = getString("package");
+    const auto* origin = getString("origin");
+    const auto* sha256 = getString("sha256");
+    const auto* state = getString("state");
+    const auto* version = getString("version");
+    if (schema == fields.end() || schema->second.kind != Field::Kind::number ||
+        schema->second.text != "1" || !id || *id != "rectools" ||
+        !package || *package != "vdr-suite-addon-media-tools" ||
+        !origin || (*origin != "manual" && *origin != "debian" &&
+                    (*origin != "package" || backendId.empty())) ||
+        !sha256 || !validDigest(*sha256) ||
+        !version || !installed_manifest_detail::validVersion(*version) ||
+        !state || (*state != "approved" && *state != "revoked"))
         return false;
-    if ((origin != "manual" && origin != "debian") ||
-        !validDigest(sha256) || !validVersion(version) ||
-        (state != "approved" && state != "revoked"))
-        return false;
-    if (state == "revoked") {
+    if (*state == "revoked") {
         result.status = RootApprovalStatus::revoked;
         return true;
     }
     result.status = RootApprovalStatus::approved;
-    result.origin = origin == "manual" ? InstallOrigin::manual : InstallOrigin::debian;
-    result.version = std::move(version);
-    result.sha256 = std::move(sha256);
+    result.origin = *origin == "package" ? InstallOrigin::package :
+        *origin == "manual" ? InstallOrigin::manual : InstallOrigin::debian;
+    result.version = *version;
+    result.sha256 = *sha256;
     return true;
 }
 } // namespace
 
-RootApprovalResult readRootMediaToolsApproval(
+static RootApprovalResult readLegacyMediaToolsApproval(
     const std::string& root, const std::string& backendId)
 {
     if (!backendId.empty() && !validBackendId(backendId))
@@ -176,7 +161,8 @@ RootApprovalResult readRootMediaToolsApproval(
         Fd next(::openat(current.value, part.c_str(),
                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
         if (next.value < 0)
-            return {RootApprovalStatus::unsafeDirectory, InstallOrigin::absent, {}, {}};
+            return {errno == ENOENT ? RootApprovalStatus::missing :
+                RootApprovalStatus::unsafeDirectory, InstallOrigin::absent, {}, {}};
         current = std::move(next);
     }
     if (!safeDirectory(current.value))
@@ -184,7 +170,8 @@ RootApprovalResult readRootMediaToolsApproval(
     Fd record(::openat(current.value, approvalName.c_str(),
                        O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     if (record.value < 0)
-        return {RootApprovalStatus::missing, InstallOrigin::absent, {}, {}};
+        return {errno == ENOENT ? RootApprovalStatus::missing :
+            RootApprovalStatus::unsafeRecord, InstallOrigin::absent, {}, {}};
     struct stat first{};
     if (::fstat(record.value, &first) != 0)
         return {RootApprovalStatus::ioError, InstallOrigin::absent, {}, {}};
@@ -207,8 +194,29 @@ RootApprovalResult readRootMediaToolsApproval(
         return {RootApprovalStatus::changedDuringRead, InstallOrigin::absent, {}, {}};
 
     RootApprovalResult result;
-    if (!parseCanonical(raw, result))
+    if (!parseApproval(raw, backendId, result))
         return {RootApprovalStatus::invalidRecord, InstallOrigin::absent, {}, {}};
     return result;
+}
+
+RootApprovalResult readRootMediaToolsApproval(
+    const std::string& root, const std::string& backendId)
+{
+    const auto legacy = readLegacyMediaToolsApproval(root, backendId);
+    // Scoped administrator records remain independent Core evidence.
+    // Never use an Agent-local legacy record as a scoped fallback.
+    if (!backendId.empty() ||
+        (legacy.status != RootApprovalStatus::missing && !legacy.approved()))
+        return legacy;
+    std::string packageSha;
+    // The distribution package supplies this checksum at build time, in
+    // the existing protected manifest. Never compute an approval from the
+    // live executable or an Agent observation.
+    const std::string version(kMediaToolsHandlerVersion);
+    if (installedMediaToolsManifestMatches(root, version, &packageSha) &&
+        !packageSha.empty())
+        return {RootApprovalStatus::approved, InstallOrigin::package,
+                version, packageSha};
+    return legacy;
 }
 } // namespace vdrsuite::addons

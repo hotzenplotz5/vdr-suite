@@ -356,6 +356,7 @@ int main()
     assert(activated.discovered == 1);
     assert(activated.dispatchClaims == 1);
     assert(activated.activations == 1);
+    assert(activated.completedBackends.empty());
 
     const auto dispatching = operations.findById(operation.operationId);
     assert(dispatching.ok());
@@ -383,6 +384,7 @@ int main()
     assert(waiting.discovered == 1);
     assert(waiting.dispatchClaims == 0);
     assert(waiting.activations == 0);
+    assert(waiting.completedBackends.empty());
     const auto sameCommand = commands.findAssignmentForOperation(
         "default",
         operation.operationId,
@@ -407,6 +409,35 @@ int main()
             return authoritativeReadback;
         };
 
+    const auto awaiting = advanceNativeTimerCreateRuntimeOnce(
+        operations,
+        commands,
+        reservationService,
+        dispatch,
+        activation,
+        verification,
+        fulfillment,
+        completion,
+        noReadback,
+        136);
+    assert(awaiting.outcomesApplied == 1);
+    assert(awaiting.completedBackends.empty());
+    const auto pendingReadback = operations.findById(operation.operationId);
+    assert(pendingReadback.ok());
+    assert(pendingReadback.operation.state == MutationOperationState::executedUnverified);
+    const auto staleCompletion = advanceNativeTimerCreateRuntimeOnce(
+        operations,
+        commands,
+        reservationService,
+        dispatch,
+        activation,
+        verification,
+        fulfillment,
+        completion,
+        readback,
+        139, operation.operationId, dispatching.operation.operationRevision);
+    assert(staleCompletion.discovered == 0);
+    assert(staleCompletion.completedBackends.empty());
     const auto completed = advanceNativeTimerCreateRuntimeOnce(
         operations,
         commands,
@@ -417,12 +448,13 @@ int main()
         fulfillment,
         completion,
         readback,
-        140);
+        140, operation.operationId, pendingReadback.operation.operationRevision);
     assert(completed.discovered == 1);
     assert(completed.dispatchClaims == 0);
     assert(completed.activations == 0);
-    assert(completed.outcomesApplied == 1);
+    assert(completed.outcomesApplied == 0);
     assert(completed.reconciliationsCompleted == 1);
+    assert(completed.completedBackends == std::set<std::string>{assignment.backendId});
 
     const auto succeeded = operations.findById(operation.operationId);
     assert(succeeded.ok());
@@ -454,6 +486,7 @@ int main()
         readback,
         145);
     assert(terminalReplay.discovered == 0);
+    assert(terminalReplay.completedBackends.empty());
     const auto stillSameCommand = commands.findAssignmentForOperation(
         "default",
         operation.operationId,
@@ -461,6 +494,7 @@ int main()
     assert(stillSameCommand.has_value());
     assert(stillSameCommand->commandId == exactCommandId);
 
+    std::cout << "NATIVE_TIMER_TARGETED_READBACK_CONTINUATION=PASS\n";
     std::cout
         << "test_native_timer_create_productive_runtime passed\n";
     return 0;

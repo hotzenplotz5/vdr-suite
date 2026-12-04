@@ -17,19 +17,18 @@ import stat
 import sys
 import tempfile
 
-from admin_approval_issuer import IssueError, rotate
+from admin_approval_issuer import IssueError, approval_fields_match, rotate
 from manual_handler_evidence import examine as examine_handler
 
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _BACKEND = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
-_KEYS = {"schemaVersion", "id", "package", "version", "sha256", "origin", "state"}
 
 
 class ReconcileError(Exception):
     pass
 
 
-def read_existing(path: Path) -> dict:
+def read_existing(path: Path, backend_id: str = "") -> dict:
     """Read only an existing, regular root-controlled approval; never create one."""
     try:
         meta = path.lstat()
@@ -50,7 +49,7 @@ def read_existing(path: Path) -> dict:
     except (OSError, ValueError, UnicodeError) as exc:
         raise ReconcileError("unreadable-existing-approval: " + str(path)) from exc
 
-    if (not isinstance(record, dict) or set(record) != _KEYS or
+    if (not approval_fields_match(record, backend_id) or
             type(record["schemaVersion"]) is not int or record["schemaVersion"] != 1 or
             record["id"] != "rectools" or
             record["package"] != "vdr-suite-addon-media-tools" or
@@ -75,7 +74,7 @@ def plan(root: Path, backend_id: str, reviewed_digest: str) -> list[tuple[Path, 
     global_file, backend_file = approval_paths(root, backend_id)
     # Both approval records must already exist and be approved. No new grant.
     records = [(global_file, read_existing(global_file)),
-               (backend_file, read_existing(backend_file))]
+               (backend_file, read_existing(backend_file, backend_id))]
     return [(path, record["sha256"]) for path, record in records
             if record["sha256"] != reviewed_digest]
 

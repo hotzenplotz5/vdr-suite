@@ -95,14 +95,17 @@ EPG:
 - `fetchClientEpgCacheStatus`
 - `fetchClientEpgCacheNowNext`
 - `fetchClientEpgCacheNowNextArtwork`
-- `fetchClientEpgCacheWindow`
-- `fetchClientEpgCacheRefresh`
-- `fetchClientEpgChannelWindow`
+- `fetchClientEpgCacheWindow` — Public-v1 single-channel window, versioned first-party `/api/v1/browser/epg/window` for batch/cache compatibility.
+- `fetchClientEpgCacheRefresh` — existing protected cache-maintenance action (not Public-v1 guide read). The historical channel-detail bundle uses this owner with its Browser CSRF headers, then one backend-/channel-scoped versioned Now/Next read. No mutation retry.
+- `fetchClientEpgChannelWindow` — versioned first-party `/api/v1/browser/epg/channel-window` with unchanged query semantics.
+- `epg-metadata-detail.js` — versioned first-party `/api/v1/browser/epg/metadata` via the existing JSON client; pending reads reconcile on the shared `epgMetadata` SSE domain, not timer retries. Existing binary Artwork identities remain compatible.
+
+The historical server-appended `epg-cache.js` channel list and overview use the existing complete backend-scoped channel catalog owner and the shared Now/Next client method. Legacy direct live Now/Next, binary Artwork compatibility URLs and other server routes remain subject to the final caller inventory.
 
 Home H2/H2.1 EPG contract:
 
-- `fetchClientEpgCacheNowNext` owns the compact Home critical-path request and remains artwork-free.
-- `fetchClientEpgCacheNowNextArtwork` owns the optional bounded artwork manifest for the same channel page and `fromTime`.
+- `fetchClientEpgCacheNowNext` owns the compact Home critical-path request at `/api/v1/browser/epg/now-next` and remains artwork-free.
+- `fetchClientEpgCacheNowNextArtwork` owns the optional bounded artwork manifest at `/api/v1/browser/epg/now-next-artwork` for the same channel page and `fromTime`.
 - Home artwork enrichment starts only after the compact Now/Next page has rendered.
 - the Home frontend must not perform per-event Metadata or Artwork requests.
 

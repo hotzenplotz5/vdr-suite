@@ -78,13 +78,16 @@ granted to `*`.
 
 **F6 Device-Berechtigung (22.11.2026):** `recordings.edit` kann für ein gekoppeltes Gerät ausschließlich mit einem konkreten Backend durch einen Administrator zugewiesen werden. Das schließt native Schnittmarken und Schneiden ein, aber es wird **nie** durch Pairing, reines Ansehen oder Wiedergabe automatisch vergeben. Web- und Reference-JS-Clients verweigern `recordings.edit@*` vor dem POST.
 
-**Webfrontend-Aktualisierung (PR #539):** Unter `Einstellungen` werden
-`Wartende Geräte` und `Gekoppelte Geräte (TV & Apps)` beim Öffnen
-und danach alle zehn Sekunden automatisch lesend abgefragt, solange
-die Seite sichtbar ist. Unveränderte Ergebnisse behalten Auswahl und
-Berechtigungseditor. Beim Verlassen der Einstellungen endet der
-Polling-Lebenszyklus; in ausgeblendeten Browsertabs gibt es keine
-Netzwerkabfragen. Bei manuell aufgeblätterten Listen mit mehr als einer
+**Webfrontend-Aktualisierung (seit PR #539, später auf Pairing begrenzt):**
+Die Gerätekategorie wird erst beim ersten Öffnen innerhalb der Einstellungen
+geladen. Nur offene Kopplungsanfragen und selbst genehmigte, noch nicht
+aktivierte Kopplungen werden danach alle zehn Sekunden automatisch lesend
+abgefragt. Die registrierten Geräte werden beim Eintritt, manueller
+Aktualisierung, lokaler Mutation oder bestätigter Kopplungsaktivierung
+gelesen. In anderen Einstellungskategorien und ausgeblendeten Browsertabs
+ist der Wiederholungstimer aus; bei Rückkehr wird einmal direkt gelesen.
+Unveränderte Ergebnisse behalten Auswahl und Berechtigungseditor.
+Beim Verlassen der Einstellungen endet der Polling-Lebenszyklus. Bei manuell aufgeblätterten Listen mit mehr als einer
 Seite bleibt die erweiterte Liste erhalten, statt im Hintergrund durch
 die erste Seite ersetzt zu werden. Die Schaltfläche
 `Anfragen aktualisieren` bleibt als manueller Fallback vorhanden.

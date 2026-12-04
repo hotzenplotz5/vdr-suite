@@ -61,13 +61,25 @@ void SuiteBridgeStatusMonitor::ObserveRecordingListState() noexcept
   const cRecordings *recordings =
       cRecordings::GetRecordingsRead(recordingsStateKey_, 1);
 
-  if (recordings == nullptr) {
+  if (recordings != nullptr) {
+    // The VDR handler worker acquires the recording write lock before its mutex.
+    // Read the handler serial under the same lock order to avoid its file cleanup.
+    const bool handlerChanged = RecordingsHandler.StateChanged(recordingHandlerState_);
+    recordingsStateKey_.Remove();
+    RecordEvent(SuiteBridgeStatusEventKind::RecordingList);
+    if (handlerChanged) RecordEvent(SuiteBridgeStatusEventKind::RecordingHandler);
     return;
   }
 
-  (void)recordings;
-  recordingsStateKey_.Remove();
-  RecordEvent(SuiteBridgeStatusEventKind::RecordingList);
+  if (recordingsStateKey_.TimedOut()) return;
+
+  // A queued operation may be canceled without modifying the recording list.
+  cStateKey handlerKey;
+  if (cRecordings::GetRecordingsRead(handlerKey, 1) != nullptr) {
+    const bool handlerChanged = RecordingsHandler.StateChanged(recordingHandlerState_);
+    handlerKey.Remove();
+    if (handlerChanged) RecordEvent(SuiteBridgeStatusEventKind::RecordingHandler);
+  }
 }
 
 unsigned long long SuiteBridgeStatusMonitor::EventCount(

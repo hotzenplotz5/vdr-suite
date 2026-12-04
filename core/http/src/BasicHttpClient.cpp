@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cerrno>
 #include <climits>
+#include <cstdlib>
+#include <iostream>
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
@@ -19,6 +21,70 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr auto POLL_INTERVAL = std::chrono::milliseconds(250);
+
+// Keep provider timing separate from shared RuntimeDiagnosticsService state.
+// Fixed labels include no backend address, request path or credentials.
+class ProviderHttpPerfTrace {
+public:
+    explicit ProviderHttpPerfTrace(Clock::time_point started)
+        : started_(started), phaseStarted_(started) {}
+
+    ~ProviderHttpPerfTrace()
+    {
+        if (!enabled_ || finished_) return;
+        const auto now = Clock::now();
+        report(phase_, phaseStarted_, now);
+        report("provider.http.total", started_, now);
+        report("provider.http.failure", started_, now);
+    }
+
+    void advance(const char* next)
+    {
+        if (!enabled_) return;
+        const auto now = Clock::now();
+        report(phase_, phaseStarted_, now);
+        phase_ = next;
+        phaseStarted_ = now;
+    }
+
+    void finish()
+    {
+        if (!enabled_) return;
+        const auto now = Clock::now();
+        report(phase_, phaseStarted_, now);
+        report("provider.http.total", started_, now);
+        finished_ = true;
+    }
+
+private:
+    static bool enabled()
+    {
+        static const bool trace = [] {
+            const char* value = std::getenv("VDR_SUITE_CORE_PERF_TRACE");
+            return value && value[0] == '1' && value[1] == '\0';
+        }();
+        return trace;
+    }
+
+    static void report(const char* phase, Clock::time_point start,
+                       Clock::time_point end) noexcept
+    {
+        try {
+            const auto elapsed = std::chrono::duration_cast<
+                std::chrono::microseconds>(end - start).count();
+            std::cerr << ("CORE_PERF phase=" + std::string(phase) +
+                " duration_us=" + std::to_string(elapsed) + "\n");
+        } catch (...) {
+            // Optional instrumentation must not change provider outcomes.
+        }
+    }
+
+    const bool enabled_ = enabled();
+    const Clock::time_point started_;
+    Clock::time_point phaseStarted_;
+    const char* phase_ = "provider.http.preflight";
+    bool finished_ = false;
+};
 
 struct SocketCloser {
     void operator()(int* fd) const noexcept {
@@ -152,6 +218,7 @@ void BasicHttpClient::recordMeasurement(const RuntimeMeasurement& measurement) c
 HttpResponse BasicHttpClient::execute(const HttpRequest& request) const
 {
     const auto started = Clock::now();
+    ProviderHttpPerfTrace trace(started);
     const auto deadline = started + requestTimeout_;
     const auto cancelled = [this]() { return cancellationRequested(); };
     if (cancelled()) throw std::runtime_error("HTTP request cancelled");
@@ -161,11 +228,13 @@ HttpResponse BasicHttpClient::execute(const HttpRequest& request) const
     hints.ai_socktype = SOCK_STREAM;
     addrinfo* result = nullptr;
     const std::string port = std::to_string(port_);
+    trace.advance("provider.http.dns");
     const int lookup = getaddrinfo(host_.c_str(), port.c_str(), &hints, &result);
     if (lookup != 0)
         throw std::runtime_error(std::string("getaddrinfo failed: ") + gai_strerror(lookup));
     std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> addresses(result, freeaddrinfo);
 
+    trace.advance("provider.http.connect");
     Socket socketFd;
     for (addrinfo* current = addresses.get(); current != nullptr; current = current->ai_next) {
         if (cancelled()) throw std::runtime_error("HTTP request cancelled");
@@ -192,6 +261,7 @@ HttpResponse BasicHttpClient::execute(const HttpRequest& request) const
     }
     if (!socketFd)
         throw std::runtime_error("connect failed to " + host_ + ":" + port);
+    trace.advance("provider.http.send");
     const int fd = *socketFd;
     const std::string rawRequest = buildHttpRequest(host_, port_, request);
     std::size_t bytesSent = 0;
@@ -208,6 +278,7 @@ HttpResponse BasicHttpClient::execute(const HttpRequest& request) const
         bytesSent += static_cast<std::size_t>(written);
     }
 
+    trace.advance("provider.http.receive");
     std::string rawResponse;
     char buffer[4096];
     for (;;) {
@@ -222,7 +293,9 @@ HttpResponse BasicHttpClient::execute(const HttpRequest& request) const
         rawResponse.append(buffer, static_cast<std::size_t>(received));
     }
     socketFd.reset();
+    trace.advance("provider.http.parse");
     HttpResponse response = parseHttpResponse(rawResponse);
+    trace.finish();
     const auto finished = Clock::now();
     const auto durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(finished - started).count();
     log(RuntimeLogLevel::Info,

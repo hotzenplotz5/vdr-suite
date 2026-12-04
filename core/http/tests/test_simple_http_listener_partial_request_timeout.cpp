@@ -14,6 +14,7 @@
 #include <iostream>
 #include <sstream>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdexcept>
 #include <string>
@@ -55,12 +56,13 @@ class LargeOrdinaryResponseServer : public IHttpServer {
 public:
     static constexpr std::size_t PayloadBytes = 16U * 1024U * 1024U;
 
-    HttpServerResponse handleRequest(const HttpServerRequest&) const override
+    HttpServerResponse handleRequest(const HttpServerRequest& request) const override
     {
         HttpServerResponse response;
         response.statusCode = 200;
         response.headers["Content-Type"] = "text/plain";
-        response.body.assign(PayloadBytes, 'x');
+        if (request.path == "/health") response.body = "healthy";
+        else response.body.assign(PayloadBytes, 'x');
         return response;
     }
 };
@@ -341,6 +343,96 @@ void testPartialRequestTimeout()
     listenerThread.join();
 }
 
+// A healthy request must finish BEFORE either partial request is
+// completed, not merely after the old inactivity timeout.
+void testIncompleteRequestsDoNotBlockDispatch()
+{
+    const int port = reserveAvailablePort();
+    FixedResponseServer server;
+    HttpListenerWakeup wakeup;
+    std::atomic<bool> stop(false);
+    SimpleHttpListener listener("127.0.0.1", port, server,
+        [&] { return stop.load(); }, [] {}, std::chrono::seconds(8));
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&] { assert(listener.runUntilStopped() == 0); });
+
+    const int header = connectWithRetry(port);
+    sendAll(header, "GET /health HTTP/1.1\r\nHost: localhost\r\n");
+    const int body = connectWithRetry(port);
+    sendAll(body, "POST /health HTTP/1.1\r\nHost: localhost\r\n"
+                  "Content-Length: 2\r\n\r\n{");
+    const int healthy = connectWithRetry(port);
+    sendAll(healthy, "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    pollfd ready{healthy, POLLIN, 0};
+    assert(::poll(&ready, 1, 2000) == 1 && (ready.revents & POLLIN));
+    assert(receiveAll(healthy).find("\r\n\r\nhealthy") != std::string::npos);
+    close(healthy);
+    assert(server.handledRequests() == 1);
+
+    // Incomplete requests remain admitted: they are neither dispatched
+    // early nor discarded when another client completes.
+    sendAll(body, "}");
+    assert(receiveAll(body).find("\r\n\r\nhealthy") != std::string::npos);
+    close(body);
+    sendAll(header, "\r\n");
+    assert(receiveAll(header).find("\r\n\r\nhealthy") != std::string::npos);
+    close(header);
+    assert(server.handledRequests() == 3);
+
+    // Disconnect before completion never dispatches, including at shutdown.
+    const int abandoned = connectWithRetry(port);
+    sendAll(abandoned, "POST /health HTTP/1.1\r\nContent-Length: 50\r\n\r\n{");
+    close(abandoned);
+    stop.store(true);
+    wakeup.notify();
+    worker.join();
+    assert(server.handledRequests() == 3);
+    std::cout << "HTTP_INCOMPLETE_REQUEST_ISOLATION=PASS" << std::endl;
+}
+
+void testFragmentedRequestBodyPreservesBytes()
+{
+    class EchoServer : public IHttpServer {
+    public:
+        HttpServerResponse handleRequest(const HttpServerRequest& request) const override
+        {
+            assert(request.method == "POST");
+            assert(request.path == "/echo");
+            assert(request.headers.at("X-Echo-Test") == "fragmented");
+            HttpServerResponse response;
+            response.headers["Content-Type"] = "application/octet-stream";
+            response.body = request.body;
+            return response;
+        }
+    } server;
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stopped(false);
+    HttpListenerWakeup wakeup;
+    SimpleHttpListener listener("127.0.0.1", port, server,
+        [&] { return stopped.load(); }, [] {}, std::chrono::seconds(5));
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&] { assert(listener.runUntilStopped() == 0); });
+    std::string payload(2U * 1024U * 1024U, '\0');
+    for (std::size_t i = 0; i < payload.size(); ++i)
+        payload[i] = static_cast<char>(i % 251);
+    const int client = connectWithRetry(port);
+    sendAll(client, "POST /echo HTTP/1.1\r\nHost: localhost\r\n"
+        "X-Echo-Test: fragmented\r\nContent-Length: " +
+        std::to_string(payload.size()) + "\r\nConnection: close\r\n\r\n");
+    for (std::size_t offset = 0; offset < payload.size(); offset += 3072)
+        sendAll(client, payload.substr(offset, 3072));
+    const auto response = receiveAll(client);
+    close(client);
+    stopped.store(true);
+    wakeup.notify();
+    worker.join();
+    const auto end = response.find("\r\n\r\n");
+    assert(response.find("HTTP/1.1 200 OK") == 0);
+    assert(end != std::string::npos);
+    assert(response.find("Content-Length: " + std::to_string(payload.size()) + "\r\n") != std::string::npos);
+    assert(response.substr(end + 4) == payload);
+}
+
 void testWorkerWakePrecedesSimultaneouslyReadyClient()
 {
     const int port = reserveAvailablePort();
@@ -541,7 +633,6 @@ void testWorkerWakeDuringOrdinaryResponseBackpressure()
     assert(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
     char first;
     assert(recv(client, &first, 1, 0) == 1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     {
         std::lock_guard<std::mutex> lock(mutex);
         pending = true;
@@ -552,6 +643,15 @@ void testWorkerWakeDuringOrdinaryResponseBackpressure()
         assert(condition.wait_for(lock, std::chrono::milliseconds(2000),
                                   [&] { return published; }));
     }
+    // Keep the large response unread until an independent request completes.
+    const int health = connectWithRetry(port);
+    sendAll(health, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    pollfd healthReady{health, POLLIN, 0};
+    assert(poll(&healthReady, 1, 2000) == 1 && (healthReady.revents & POLLIN));
+    const auto healthResponse = receiveAll(health);
+    close(health);
+    assert(healthResponse.find("HTTP/1.1 200 OK") == 0);
+    assert(healthResponse.find("\r\n\r\nhealthy") != std::string::npos);
     std::string response(1, first);
     response += receiveAll(client);
     close(client);
@@ -631,6 +731,268 @@ void testStreamingBackpressureSurvivesSocketSendTimeout()
     ::unlink(streamPath.c_str());
 }
 
+
+void testDeferredMediaShrinkReviewDoesNotBlockControlPlane()
+{
+    class ReviewServer : public IHttpServer {
+    public:
+        mutable std::mutex mutex;
+        mutable std::condition_variable changed;
+        mutable bool entered = false, release = false;
+        HttpServerResponse handleRequest(const HttpServerRequest& request) const override
+        {
+            HttpServerResponse response;
+            response.headers["Content-Type"] = "application/json";
+            if (request.path != "/review") {
+                response.body = "healthy";
+                return response;
+            }
+            if (request.headers.count("Authorization") == 0) {
+                response.statusCode = 401;
+                response.body = "authentication required";
+                return response;
+            }
+            assert(request.deferMediaShrinkReview);
+            response.deferredMediaShrinkReviewBody = [this] {
+                std::unique_lock<std::mutex> lock(mutex);
+                entered = true;
+                changed.notify_all();
+                changed.wait(lock, [this] { return release; });
+                return std::string("{\"state\":\"staged\"}");
+            };
+            return response;
+        }
+    } server;
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stop(false);
+    HttpListenerWakeup wakeup;
+    std::mutex eventMutex;
+    std::condition_variable eventChanged;
+    bool pending = false, published = false;
+    SimpleHttpListener listener("127.0.0.1", port, server,
+        [&] { return stop.load(); }, [&] {
+            std::lock_guard<std::mutex> lock(eventMutex);
+            if (pending) {
+                pending = false;
+                published = true;
+                eventChanged.notify_one();
+            }
+        });
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&] { assert(listener.runUntilStopped() == 0); });
+    const int review = connectWithRetry(port);
+    sendAll(review, "GET /review HTTP/1.1\r\nHost: localhost\r\n"
+                    "Authorization: Basic accepted\r\nConnection: close\r\n\r\n");
+    {
+        std::unique_lock<std::mutex> lock(server.mutex);
+        assert(server.changed.wait_for(lock, std::chrono::seconds(5),
+                                       [&] { return server.entered; }));
+    }
+    {
+        std::lock_guard<std::mutex> lock(eventMutex);
+        pending = true;
+        wakeup.notify();
+    }
+    const int health = connectWithRetry(port);
+    sendAll(health, "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(health).find("\r\n\r\nhealthy") != std::string::npos);
+    close(health);
+    const int denied = connectWithRetry(port);
+    sendAll(denied, "GET /review HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(denied).find("HTTP/1.1 401 Unauthorized") == 0);
+    close(denied);
+    {
+        std::unique_lock<std::mutex> lock(eventMutex);
+        assert(eventChanged.wait_for(lock, std::chrono::seconds(5),
+                                     [&] { return published; }));
+    }
+    {
+        std::lock_guard<std::mutex> lock(server.mutex);
+        server.release = true;
+        server.changed.notify_all();
+    }
+    const auto response = receiveAll(review);
+    close(review);
+    stop.store(true);
+    wakeup.notify();
+    worker.join();
+    assert(response.find("HTTP/1.1 200 OK") == 0);
+    assert(response.find("\r\n\r\n{\"state\":\"staged\"}") != std::string::npos);
+    std::cout << "DEFERRED_MEDIA_SHRINK_REVIEW_CONTROL_PLANE=PASS" << std::endl;
+}
+
+void testDeferredLiveTimerReadDoesNotBlockControlPlane()
+{
+    class TimerServer : public IHttpServer {
+    public:
+        mutable std::promise<std::string> body;
+        mutable std::promise<void> admitted;
+        mutable std::promise<std::string> failedBody;
+        HttpServerResponse handleRequest(const HttpServerRequest& request) const override
+        {
+            HttpServerResponse response;
+            response.headers["Content-Type"] = "application/json";
+            if (request.path != "/timers" && request.path != "/timer-error") {
+                response.body = "healthy";
+                return response;
+            }
+            if (request.headers.count("Authorization") == 0) {
+                response.statusCode = 401;
+                return response;
+            }
+            assert(request.deferLiveTimerRead);
+            if (request.path == "/timer-error") {
+                response.deferredLiveTimerBody = failedBody.get_future().share();
+                return response;
+            }
+            response.deferredLiveTimerBody = body.get_future().share();
+            admitted.set_value();
+            return response;
+        }
+    } server;
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stop(false);
+    HttpListenerWakeup wakeup;
+    SimpleHttpListener listener("127.0.0.1", port, server,
+        [&] { return stop.load(); });
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&] { assert(listener.runUntilStopped() == 0); });
+    const int timers = connectWithRetry(port);
+    sendAll(timers, "GET /timers HTTP/1.1\r\nHost: localhost\r\n"
+                    "Authorization: Basic accepted\r\nConnection: close\r\n\r\n");
+    assert(server.admitted.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    const int health = connectWithRetry(port);
+    sendAll(health, "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(health).find("\r\n\r\nhealthy") != std::string::npos);
+    close(health);
+    const int denied = connectWithRetry(port);
+    sendAll(denied, "GET /timers HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(denied).find("HTTP/1.1 401 Unauthorized") == 0);
+    close(denied);
+    server.body.set_value("{\"timers\":[]}");
+    wakeup.notify();
+    const auto response = receiveAll(timers);
+    close(timers);
+    const int failed = connectWithRetry(port);
+    sendAll(failed, "GET /timer-error HTTP/1.1\r\nHost: localhost\r\n"
+                    "Authorization: Basic accepted\r\nConnection: close\r\n\r\n");
+    server.failedBody.set_exception(std::make_exception_ptr(std::runtime_error("provider unavailable")));
+    wakeup.notify();
+    assert(receiveAll(failed).find("HTTP/1.1 503 Service Unavailable") == 0);
+    close(failed);
+    stop.store(true);
+    wakeup.notify();
+    worker.join();
+    assert(response.find("HTTP/1.1 200 OK") == 0);
+    assert(response.find("\r\n\r\n{\"timers\":[]}") != std::string::npos);
+    std::cout << "DEFERRED_LIVE_TIMER_CONTROL_PLANE=PASS" << std::endl;
+}
+
+void testDeferredCacheRefreshCompletesOnListenerOwnerInOrder()
+{
+    class RefreshServer : public IHttpServer {
+    public:
+        mutable std::atomic<bool> ready{false};
+        mutable std::promise<void> firstAdmitted;
+        mutable std::promise<void> secondAdmitted;
+        mutable std::promise<void> thirdAdmitted;
+        mutable std::atomic<int> completed{0};
+        mutable std::atomic<int> cancelledCount{0};
+        mutable std::atomic<bool> secondStarted{false};
+        HttpServerResponse handleRequest(const HttpServerRequest& request) const override
+        {
+            HttpServerResponse response;
+            response.headers["Content-Type"] = "application/json";
+            if (request.path == "/health") {
+                response.body = "healthy";
+                return response;
+            }
+            if (request.headers.count("Authorization") == 0) {
+                response.statusCode = 401;
+                return response;
+            }
+            assert(request.deferCacheRefresh);
+            auto owner = std::this_thread::get_id();
+            if (request.path == "/read") {
+                response.deferredProviderRead = [this, owner](HttpServerResponse& out, bool cancelled) {
+                    assert(std::this_thread::get_id() == owner && !cancelled);
+                    assert(completed.load() == 0);
+                    out.body = "independent-read";
+                    return true;
+                };
+                return response;
+            }
+            int number = request.path == "/refresh/1" ? 1 :
+                         request.path == "/refresh/2" ? 2 : 3;
+            response.deferredCacheRefresh = [this, owner, number](HttpServerResponse& out, bool cancelled) {
+                assert(std::this_thread::get_id() == owner);
+                if (cancelled) {
+                    ++cancelledCount;
+                    out.statusCode = 503;
+                    return true;
+                }
+                if (number == 1 && !ready.load()) return false;
+                if (number == 2) {
+                    secondStarted.store(true);
+                    assert(completed.load() == 1);
+                }
+                if (number == 3) return false;
+                ++completed;
+                out.body = "stored-" + std::to_string(number);
+                return true;
+            };
+            if (number == 1) firstAdmitted.set_value();
+            else if (number == 2) secondAdmitted.set_value();
+            else thirdAdmitted.set_value();
+            return response;
+        }
+    } server;
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stop(false);
+    HttpListenerWakeup wakeup;
+    SimpleHttpListener listener("127.0.0.1", port, server, [&] { return stop.load(); });
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&] { assert(listener.runUntilStopped() == 0); });
+    const auto request = [&](const std::string& path, bool authorized) {
+        const int fd = connectWithRetry(port);
+        sendAll(fd, "POST " + path + " HTTP/1.1\r\nHost: localhost\r\n" +
+            (authorized ? "Authorization: Basic accepted\r\n" : "") +
+            "Content-Length: 0\r\nConnection: close\r\n\r\n");
+        return fd;
+    };
+    const int first = request("/refresh/1", true);
+    assert(server.firstAdmitted.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    const int second = request("/refresh/2", true);
+    assert(server.secondAdmitted.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    const int health = connectWithRetry(port);
+    sendAll(health, "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(health).find("\r\n\r\nhealthy") != std::string::npos);
+    close(health);
+    const int denied = request("/refresh/1", false);
+    assert(receiveAll(denied).find("HTTP/1.1 401 Unauthorized") == 0);
+    close(denied);
+    assert(server.completed.load() == 0 && !server.secondStarted.load());
+    const int independent = connectWithRetry(port);
+    sendAll(independent, "GET /read HTTP/1.1\r\nHost: localhost\r\n"
+        "Authorization: Basic accepted\r\nConnection: close\r\n\r\n");
+    assert(receiveAll(independent).find("\r\n\r\nindependent-read") != std::string::npos);
+    close(independent);
+    assert(server.completed.load() == 0 && !server.secondStarted.load());
+    server.ready.store(true);
+    wakeup.notify();
+    assert(receiveAll(first).find("\r\n\r\nstored-1") != std::string::npos);
+    assert(receiveAll(second).find("\r\n\r\nstored-2") != std::string::npos);
+    close(first);
+    close(second);
+    const int third = request("/refresh/3", true);
+    assert(server.thirdAdmitted.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    stop.store(true);
+    wakeup.notify();
+    worker.join();
+    close(third);
+    assert(server.completed.load() == 2 && server.cancelledCount.load() == 1);
+    std::cout << "DEFERRED_CACHE_REFRESH_OWNER_COMPLETION=PASS" << std::endl;
+}
 
 class DeferredArtworkServer : public IHttpServer {
 public:
@@ -773,12 +1135,17 @@ int main()
     ::signal(SIGPIPE, SIG_IGN);
     testNativeOsdPeerTransport();
     testPartialRequestTimeout();
+    testIncompleteRequestsDoNotBlockDispatch();
+    testFragmentedRequestBodyPreservesBytes();
     testWorkerWakePrecedesSimultaneouslyReadyClient();
     testWorkerWakeDuringPartialRequest(false);
     testWorkerWakeDuringPartialRequest(true);
     testSlowTickIsDiagnosedWithoutChangingHttpResponses();
     testWorkerWakeDuringOrdinaryResponseBackpressure();
     testStreamingBackpressureSurvivesSocketSendTimeout();
+    testDeferredMediaShrinkReviewDoesNotBlockControlPlane();
+    testDeferredLiveTimerReadDoesNotBlockControlPlane();
+    testDeferredCacheRefreshCompletesOnListenerOwnerInOrder();
     testDeferredArtworkDoesNotStarveOrdinaryRequests();
     return 0;
 }

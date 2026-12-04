@@ -594,4 +594,12 @@ read/stop behavior are retained; no new lease or execution rule.
 The listener reuses its bounded SSE writer in a lazy Agent-only pool, so
 long-lived Agent streams cannot consume existing Browser or Device writer
 slots. Agent queue/write phases are separately traced in Core PERF output.
-Source implemented; full native CI and real local/remote acceptance pending.
+Source implemented; native regression evidence verified at
+`d39e37af5780fa1390b8a57afecd952fc68c6b77` in
+[VDR-Suite CI #13620 / fast-regression-test](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46690277696/job/142795649249).
+The actual job log records successful `test_backend_agent_client`,
+`test_backend_agent_lifecycle` and Backend Agent command delivery tests,
+and execution of the native HTTP stream fixture in the successful job.
+These exercise healthy/reconnect hint consumption, authenticated lifecycle
+and durable delivery; they do not measure installed local/remote Agent
+latency or external-process writer recovery. Real integration remains open.

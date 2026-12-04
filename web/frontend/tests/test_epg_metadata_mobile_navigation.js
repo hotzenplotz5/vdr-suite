@@ -198,8 +198,8 @@ vm.runInNewContext(source, {
 }, {filename: 'epg-metadata-detail.js'});
 
 async function flush() {
-  await Promise.resolve();
-  await Promise.resolve();
+  // Allow the complete asynchronous metadata/readback chain to settle.
+  await new Promise(resolve => setImmediate(resolve));
 }
 
 async function run() {
@@ -221,6 +221,7 @@ async function run() {
   );
   await flush();
 
+  assert.strictEqual(detail.dataset.epgMetadataAvailable, 'true');
   const style = document.head.children.find(
     child => child.id === 'vdr-suite-epg-metadata-detail-style'
   );

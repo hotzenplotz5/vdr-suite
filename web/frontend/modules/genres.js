@@ -27,6 +27,11 @@
     error:null,
     detailError:null,
     requestSequence:0,
+    liveDirty:false,
+    overviewDirty:false,
+    liveScheduled:false,
+    detailOpen:false,
+    renderedRoot:null,
     recordingDetailsById:new Map()
   };
 
@@ -252,6 +257,7 @@
     let cursor = 0;
 
     function worker() {
+      if (!currentRecordingRequest(sequence, requestedScope, requestedBackend)) return Promise.resolve();
       const index = cursor++;
       if (index >= queue.length ||
           !currentRecordingRequest(sequence, requestedScope, requestedBackend))
@@ -300,12 +306,14 @@
 
   function resetNavigation() {
     state.view = 'overview';
+    state.detailOpen = false;
+    state.liveDirty = false;
     state.selectedCategory = null;
     state.selectedGenre = null;
     state.items = [];
     state.total = 0;
     state.hasMore = false;
-    state.loadingMore = false;
+    state.loading = state.loadingMore = false;
     state.recordingDetailsById.clear();
     state.detailError = null;
   }
@@ -457,17 +465,21 @@
       if (!current()) return;
       if (!detail || detail.recordingId !== recordingId || detail.backendId !== backendId)
         throw new Error('Aufnahmeidentität konnte nicht eindeutig zugeordnet werden.');
-      owner.openRecording(Object.assign({}, recording, detail), {
+      state.detailOpen = true;
+      const opened = owner.openRecording(Object.assign({}, recording, detail), {
         backendId,
         backLabel:closeLabel(),
         onClose:changed => {
-          state.active = true;
+          if (!state.active || state.backendId !== backendId) return;
+          state.detailOpen = false;
           if (changed === true) return beginResultLoad();
           render();
         }
       });
+      if (opened === false) state.detailOpen = false;
     }).catch(error => {
       if (!current()) return;
+      state.detailOpen = false;
       state.detailError = error;
       render();
     });
@@ -479,13 +491,17 @@
       state.error = new Error('EPG Detail-Owner ist nicht verfügbar.');
       return render();
     }
-    owner.open(event, channelFor(event), {
+    const backend = state.backendId;
+    state.detailOpen = true;
+    const opened = owner.open(event, channelFor(event), {
       backLabel:closeLabel(),
       onClose:() => {
-        state.active = true;
+        if (!state.active || state.backendId !== backend) return;
+        state.detailOpen = false;
         render();
       }
     });
+    if (opened === false) state.detailOpen = false;
   }
 
   function backFromResults() {
@@ -636,7 +652,7 @@
   }
 
   function render() {
-    if (!state.active) return;
+    if (!state.active || state.detailOpen) return;
     const mount = target();
     if (!mount) return;
     installStyles();
@@ -665,19 +681,48 @@
       renderOverview(root);
     }
     mount.appendChild(root);
+    state.renderedRoot = root;
+    scheduleLiveRefresh();
   }
 
-  function loadOverview() {
+  function visibleGenreRoot() {
+    const mount = target();
+    return state.active && !state.detailOpen && mount &&
+      mount.children[0] === state.renderedRoot && !document.hidden;
+  }
+
+  function scheduleLiveRefresh() {
+    const dirty = state.view === 'results' ? state.liveDirty : state.overviewDirty;
+    if (!dirty || state.liveScheduled || state.loading || state.loadingMore || !visibleGenreRoot()) return;
+    state.liveScheduled = true;
+    Promise.resolve().then(() => {
+      state.liveScheduled = false;
+      if (state.loading || state.loadingMore || !visibleGenreRoot()) return;
+      if (state.view === 'results' && state.liveDirty) refreshVisibleResults();
+      else if (state.view !== 'results' && state.overviewDirty) loadOverview(true);
+    });
+  }
+
+  function invalidateLive(backend, domains) {
+    if (backend !== state.backendId || !domains.has(state.scope === 'epg' ? 'events' : 'recordings')) return;
+    state.overviewDirty = true;
+    state.liveDirty = true;
+    scheduleLiveRefresh();
+  }
+
+  function loadOverview(background) {
     const client = api();
     if (!client || typeof client.fetchClientGenres !== 'function') {
       state.error = new Error('Genre Client API ist nicht verfügbar.');
       return render();
     }
     state.loading = true;
+    state.overviewDirty = false;
     state.error = null;
     const sequence = ++state.requestSequence;
     const requestedScope = state.scope;
-    render();
+    const requestedBackend = state.backendId;
+    if (!background) render();
     const now = Math.floor(Date.now() / 1000);
     const options = {
       backendId:state.backendId,
@@ -690,14 +735,12 @@
       options.from = now;
       options.until = now + 172800;
     }
-    client.fetchClientGenres(options)
+    return client.fetchClientGenres(options)
       .then(result => {
-        if (!state.active ||
-            sequence !== state.requestSequence ||
-            state.scope !== requestedScope) {
-          return;
-        }
-        state.overview = result || {genres:[], categories:[]};
+        if (!currentRecordingRequest(sequence, requestedScope, requestedBackend)) return;
+        const next = result || {genres:[], categories:[]};
+        const changed = JSON.stringify(state.overview) !== JSON.stringify(next);
+        state.overview = next;
         if (state.selectedCategory) {
           const replacement = epgCategories().find(
             entry => entry.id === state.selectedCategory.id
@@ -705,17 +748,17 @@
           if (replacement) state.selectedCategory = replacement;
         }
         state.loading = false;
-        render();
+        if (!background || changed) render();
       })
       .catch(error => {
-        if (!state.active ||
-            sequence !== state.requestSequence ||
-            state.scope !== requestedScope) {
-          return;
-        }
+        if (!currentRecordingRequest(sequence, requestedScope, requestedBackend)) return;
         state.loading = false;
-        state.error = error;
-        render();
+        if (!background) {
+          state.error = error;
+          render();
+        }
+      }).finally(() => {
+        if (currentRecordingRequest(sequence, requestedScope, requestedBackend)) scheduleLiveRefresh();
       });
   }
 
@@ -751,6 +794,7 @@
   }
 
   function beginResultLoad() {
+    state.liveDirty = false;
     state.items = [];
     state.recordingDetailsById.clear();
     state.detailError = null;
@@ -805,6 +849,62 @@
       state.loading = false;
       state.error = error;
       render();
+    });
+  }
+
+  // Re-read only the already exposed result pages; preserve the visible list
+  // while reading and avoid repeated metadata reads for unchanged projections.
+  function refreshVisibleResults() {
+    state.liveDirty = false;
+    state.loading = true;
+    const sequence = ++state.requestSequence;
+    const scope = state.scope;
+    const backend = state.backendId;
+    const current = () => currentRecordingRequest(sequence, scope, backend);
+    const previous = state.items;
+    const wanted = Math.max(scope === 'recordings' ? RECORDING_PAGE_SIZE : PAGE_SIZE, previous.length);
+    const items = [];
+    let total = 0, hasMore = false;
+    function readPage() {
+      if (!current()) return Promise.resolve();
+      return requestItems(items.length).then(data => {
+        if (!current()) return;
+        const page = data && Array.isArray(data.items) ? data.items : [];
+        items.push(...page);
+        total = number(data && data.total, items.length);
+        hasMore = Boolean(data && data.hasMore);
+        if (page.length && hasMore && items.length < wanted) return readPage();
+      });
+    }
+    return readPage().then(() => {
+      if (!current()) return;
+      const changed = JSON.stringify([previous,state.total,state.hasMore]) !==
+        JSON.stringify([items,total,hasMore]);
+      if (!changed) return;
+      if (scope === 'recordings') {
+        const oldItems = new Map(previous.map(item => [recordingPublicId(item), JSON.stringify(item)]));
+        const currentIds = new Set(items.map(recordingPublicId));
+        for (const id of state.recordingDetailsById.keys()) {
+          if (!currentIds.has(id)) state.recordingDetailsById.delete(id);
+        }
+        items.forEach(item => {
+          const id = recordingPublicId(item);
+          if (oldItems.get(id) !== JSON.stringify(item)) state.recordingDetailsById.delete(id);
+        });
+      }
+      return enrichRecordingItems(items, sequence, scope, backend).then(() => {
+        if (!current()) return;
+        applyItems({items,total,hasMore}, false);
+        state.loading = false;
+        render();
+      });
+    }).catch(error => {
+      if (current() && global.console && typeof global.console.warn === 'function')
+        global.console.warn('VDR-Suite genre refresh failed', error);
+    }).finally(() => {
+      if (!current()) return;
+      state.loading = false;
+      scheduleLiveRefresh();
     });
   }
 
@@ -886,14 +986,32 @@
       installStyles();
       if (changed) {
         state.overview = null;
+        state.overviewDirty = false;
         resetNavigation();
       }
       if (!state.overview || changed || state.scope === 'epg') loadOverview();
       else render();
     },
     deactivate: function () {
+      if (state.loading || state.loadingMore) {
+        state.liveDirty = true;
+        state.overviewDirty = true;
+      }
+      state.active = false;
+      state.detailOpen = false;
+      state.loading = state.loadingMore = false;
+      state.requestSequence += 1;
+    },
+    invalidateLive,
+    resetSession: function () {
       state.active = false;
       state.requestSequence += 1;
+      state.backendId = '';
+      state.overview = null;
+      state.overviewDirty = false;
+      state.loading = false;
+      state.renderedRoot = null;
+      resetNavigation();
     },
     refresh: function () {
       state.active = true;

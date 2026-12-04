@@ -255,15 +255,20 @@ std::map<std::string, StoredProfile> loadStoredProfiles(
     sqlite3_stmt* statement = nullptr;
     // The individual read uses the same stored-profile owner but reads only
     // the people in the already resolved assignment, not the entire cache.
-    const std::string sql =
-        "SELECT provider_id,external_namespace,external_id,"
-        "profile_reference,local_path FROM suite_metadata_person_profiles profile" +
-        (assignmentId.empty() ? std::string(";") :
-            " WHERE EXISTS(SELECT 1 FROM suite_metadata_recording_person_relations r "
-            "JOIN suite_metadata_person_values p ON p.metadata_entity_id=r.person_entity_id "
-            "WHERE r.metadata_assignment_id=? AND p.provider_id=profile.provider_id "
-            "AND p.external_namespace=profile.external_namespace "
-            "AND p.external_id=profile.external_id);");
+    const std::string sql = assignmentId.empty()
+        ? "SELECT provider_id,external_namespace,external_id,profile_reference,local_path "
+          "FROM suite_metadata_person_profiles;"
+        // Start with this assignment's indexed relations, not a correlated
+        // EXISTS scan over every cached person profile on every image GET.
+        : "SELECT DISTINCT profile.provider_id,profile.external_namespace,"
+          "profile.external_id,profile.profile_reference,profile.local_path "
+          "FROM suite_metadata_recording_person_relations r "
+          "CROSS JOIN suite_metadata_person_values p ON p.metadata_entity_id=r.person_entity_id "
+          "CROSS JOIN suite_metadata_person_profiles profile "
+          "ON p.provider_id=profile.provider_id "
+          "AND p.external_namespace=profile.external_namespace "
+          "AND p.external_id=profile.external_id "
+          "WHERE r.metadata_assignment_id=?;";
     if (sqlite3_prepare_v2(
             database.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK)
         return profiles;

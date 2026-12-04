@@ -80,7 +80,8 @@ for fragment in required_controller:
 required_source = (
     "findMetadataJson(",
     "findMetadataImage(",
-    r'\"available\":false,\"status\":\"pending\"',
+    "EpgMetadataMaterializationQueue::instance().request(",
+    r'\"available\":false,\"status\":\"',
     "EpgArtworkController::serveValidatedPath(",
     "loadSeriesArtworkFallback(",
     'kind == "preferred" && index == 0',

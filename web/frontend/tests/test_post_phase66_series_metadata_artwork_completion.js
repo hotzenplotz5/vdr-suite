@@ -139,8 +139,18 @@ function createHarness(firstMetadata, embeddedRecordings, expectedPublicId) {
   let genreListCalls = 0;
   let seriesCalls = 0;
   let folderCalls = 0;
+  let feed = null;
+  let delayMetadata = false;
+  const pendingMetadata = [];
 
   const client = {
+    createClientLiveUpdateSource() {
+      const listeners = {};
+      feed = {addEventListener(name, callback) {listeners[name] = callback;},
+        emit(name, payload) {if (listeners[name]) listeners[name]({data: JSON.stringify(payload)});},
+        close() {}};
+      return feed;
+    },
     fetchClientRecordings() {
       recordingCalls += 1;
       return Promise.resolve({recordings: []});
@@ -198,6 +208,7 @@ function createHarness(firstMetadata, embeddedRecordings, expectedPublicId) {
         assert.strictEqual(route, '/api/vdr/recordings/metadata');
         assert.strictEqual(request.query.backend, backendId);
       }
+      if (delayMetadata) return new Promise(resolve => pendingMetadata.push(resolve));
       return metadataResponse instanceof Error
         ? Promise.reject(metadataResponse) : Promise.resolve(metadataResponse);
     }
@@ -286,14 +297,14 @@ function createHarness(firstMetadata, embeddedRecordings, expectedPublicId) {
     seriesCalls() { return seriesCalls; },
     folderCalls() { return folderCalls; },
     pendingRetryTimers() {
-      return timers.filter((entry) => !entry.cancelled && entry.delay >= 60000);
+      return timers.filter((entry) => !entry.cancelled && entry.delay >= 2000);
     },
-    runNextRetryTimer() {
-      const entry = timers.find((candidate) =>
-        !candidate.cancelled && candidate.delay >= 60000);
-      assert(entry, 'expected one bounded Series metadata retry timer');
-      entry.cancelled = true;
-      entry.callback();
+    emit(name, payload) {feed.emit(name, payload);},
+    reconnect() {feed.onerror(); feed.onopen();},
+    delayMetadata(value) {delayMetadata = value;},
+    resolveMetadata(value) {
+      assert(pendingMetadata.length, 'expected a delayed metadata request');
+      pendingMetadata.shift()(value);
     }
   };
 }
@@ -372,6 +383,61 @@ async function proveInitialHomeDefersNativeMetadata() {
     null,
     'missing Rich Metadata artwork must not block the Recording-only Series rail'
   );
+
+  const before = harness.metadataCalls();
+  const nativeId = 'default-native-series-1';
+  const update = (sequenceNumber, backendId, changedDomains) => ({
+    sequenceNumber, backendId, changedDomains, recordingNativeIds: [nativeId]
+  });
+  harness.emit('update', update(1, 'other', ['recordings']));
+  harness.emit('update', update(2, 'default', ['timers']));
+  await flush();
+  assert.strictEqual(harness.metadataCalls(), before);
+  harness.setMetadata({available: false, status: 'not-found', settled: true});
+  harness.emit('update', update(3, 'default', ['recordings']));
+  await flush(16);
+  assert.strictEqual(harness.metadataCalls(), before + 1,
+    'authoritative negative completion uses the existing targeted readback');
+  harness.reconnect();
+  await flush(16);
+  assert.strictEqual(harness.metadataCalls(), before + 1,
+    'terminal negative result must not be rechecked on ordinary reconnect');
+
+  const pending = createHarness({available: false, settled: false});
+  await pending.api.refreshForHome();
+  await flush();
+  pending.setMetadata({available: true, mediaType: 'series', title: 'Testserie',
+    preferredArtwork: {available: true, url: '/ready-poster.jpg'}});
+  pending.reconnect();
+  await flush(16);
+  assert.strictEqual(pending.metadataCalls(), 2,
+    'reconnect once rechecks only unresolved metadata');
+  assert.strictEqual(seriesImage(pending).src, '/ready-poster.jpg');
+  pending.reconnect();
+  await flush(16);
+  assert.strictEqual(pending.metadataCalls(), 2,
+    'settled metadata requires no reconnect read');
+  assert.strictEqual(pending.pendingRetryTimers().length, 0);
+
+  const racing = createHarness({available: false, settled: false});
+  await racing.api.refreshForHome(); await flush();
+  racing.delayMetadata(true);
+  racing.emit('update', update(1, 'default', ['recordings']));
+  await flush(16);
+  assert.strictEqual(racing.metadataCalls(), 2);
+  racing.delayMetadata(false);
+  racing.setMetadata({available: true, mediaType: 'series', title: 'Testserie',
+    preferredArtwork: {available: true, url: '/newer-poster.jpg'}});
+  // A second event invalidates the first in-flight batch. The previous ID
+  // must still be carried by the new revision even when its own hint omits it.
+  racing.emit('update', {sequenceNumber: 2, backendId: 'default',
+    changedDomains: ['recordings'], recordingNativeIds: ['different-native-id']});
+  await flush(16);
+  racing.resolveMetadata({available: true, mediaType: 'series', title: 'Testserie',
+    preferredArtwork: {available: true, url: '/stale-poster.jpg'}});
+  await flush(16);
+  assert.strictEqual(seriesImage(racing).src, '/newer-poster.jpg');
+  assert.strictEqual(racing.metadataCalls(), 3);
   return harness;
 }
 
@@ -400,6 +466,31 @@ async function proveInitialHomeDefersNativeMetadata() {
   assert.strictEqual(canonicalCard.__vdrSuiteSeries.episodes[0].episodeTitle, 'Kanonischer Pilot');
   assert.strictEqual(canonicalCard.__vdrSuiteSeries.nativeMetadataAvailable, true);
   assert.strictEqual(seriesImage(canonical).src, publicArtwork + '&variant=home');
+  // The actual Public-v1 DTO has no native identity or path. Opening the
+  // Series must use its rec_ identity and hydrate missing poster/hierarchy
+  // without requesting any native metadata or catalog inventory.
+  const opaqueCard = {
+    recordingId: publicId, backendId: 'default', recordedAt: '2026-10-20T20:15:00Z',
+    title: 'Pilot', cardMetadata: {title: 'Testserie', mediaType: 'series'},
+    seriesGrouping: {groupKey: 'sg1_' + 'c'.repeat(32), folderTitle: 'Testserie'}
+  };
+  const opaque = createHarness(publicDetail, [opaqueCard], publicId);
+  assert.strictEqual(await opaque.api.refreshForHome(), true);
+  await flush();
+  assert.strictEqual(opaque.metadataCalls(), 0, 'no eager public detail fan-out');
+  const opaqueSeries = findElement(opaque.host, element => Boolean(element.__vdrSuiteSeries));
+  assert(opaqueSeries, 'opaque Series card must render before detail');
+  opaqueSeries.listeners.click[0]();
+  await flush(16);
+  assert.strictEqual(opaque.metadataCalls(), 1, 'open Series resolves only missing public detail');
+  const enrichedMember = opaque.api.seriesMemberProjection(opaqueCard,
+    {available:true, mediaType:'episode', episodeName:'Kanonischer Pilot',
+      seasonNumber:1, episodeNumber:1, preferredArtwork:{available:true,url:publicArtwork}}, 'default');
+  assert.strictEqual(enrichedMember.seriesKey, opaqueCard.seriesGrouping.groupKey);
+  assert.strictEqual(enrichedMember.posterUrl, publicArtwork);
+  assert.strictEqual(enrichedMember.episodeTitle, 'Kanonischer Pilot');
+  assert.strictEqual(enrichedMember.seasonNumber, 1);
+  assert.strictEqual(enrichedMember.episodeNumber, 1);
   const denied = createHarness(Object.assign(new Error('forbidden'), {status: 403}), [legacyCard], publicId);
   assert.strictEqual(await denied.api.refreshForHome(), true);
   await flush();

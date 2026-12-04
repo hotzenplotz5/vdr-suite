@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <sys/stat.h>
@@ -100,6 +101,34 @@ int main()
            RootApprovalStatus::invalidRoot);
     fs::remove(scoped);
     assert(!readRootMediaToolsApproval(fixture.root.string(), "backend-a").approved());
+    // Real MLD package formatting: reordered and pretty-printed JSON is
+    // equivalent to compact issuer JSON. The filename still defines scope.
+    const std::string pretty =
+        "{\n  \"schemaVersion\": 1,\n  \"id\": \"rectools\",\n"
+        "  \"package\": \"vdr-suite-addon-media-tools\",\n"
+        "  \"version\": \"0.1.0\",\n  \"sha256\": \"" +
+        std::string(Digest) + "\",\n  \"origin\": \"manual\",\n"
+        "  \"state\": \"approved\"\n}";
+    const auto writeRaw = [](const fs::path& path, const std::string& value) {
+        std::ofstream out(path, std::ios::trunc | std::ios::binary);
+        out << value;
+        assert(out.good());
+    };
+    writeRaw(fixture.approval, pretty);
+    assert(readRootMediaToolsApproval(fixture.root.string()).sha256 == Digest);
+    assert(inspectMediaToolsInstallSnapshot(fixture.root.string()).bytesVerified());
+    writeRaw(scoped, "{ \"backendId\": \"backend-a\", " + pretty.substr(1));
+    assert(readRootMediaToolsApproval(fixture.root.string(), "backend-a").approved());
+    writeRaw(scoped, "{ \"backendId\": \"backend-b\", " + pretty.substr(1));
+    assert(!readRootMediaToolsApproval(fixture.root.string(), "backend-a").approved());
+    writeRaw(fixture.approval, "{ \"backendId\": \"backend-a\", " + pretty.substr(1));
+    assert(!readRootMediaToolsApproval(fixture.root.string()).approved());
+    writeRaw(fixture.approval, "{ \"id\": \"rectools\", " + pretty.substr(1));
+    assert(!readRootMediaToolsApproval(fixture.root.string()).approved());
+    writeRaw(fixture.approval, pretty + " trailing");
+    assert(!readRootMediaToolsApproval(fixture.root.string()).approved());
+    fixture.write("approved", Digest);
+    fs::remove(scoped);
     auto binary = inspectPinnedMediaToolsHandler(fixture.root.string(),
                                                   approval.sha256);
     assert(binary.verified());
@@ -173,4 +202,25 @@ int main()
            RootApprovalStatus::invalidRecord);
     assert(readRootMediaToolsApproval("../unsafe").status ==
            RootApprovalStatus::invalidRoot);
+
+    // Normal packages carry their independent checksum in existing metadata.
+    fixture.writeManifest();
+    std::ifstream originalManifest(fixture.manifest);
+    std::string packaged((std::istreambuf_iterator<char>(originalManifest)),
+                         std::istreambuf_iterator<char>());
+    originalManifest.close();
+    packaged.insert(packaged.rfind('}'), std::string(",\"packageSha256\":\"") + Digest + "\"");
+    std::ofstream(fixture.manifest, std::ios::trunc) << packaged;
+    fs::remove(fixture.approval);
+    assert(readRootMediaToolsApproval(fixture.root.string()).origin == InstallOrigin::package);
+    assert(inspectMediaToolsInstallSnapshot(fixture.root.string()).bytesVerified());
+    assert(!readRootMediaToolsApproval(fixture.root.string(), "backend-a").approved());
+    // Old positive hashes need not be rotated; explicit revocations remain.
+    fixture.write("approved", std::string(64, '0'));
+    assert(inspectMediaToolsInstallSnapshot(fixture.root.string()).bytesVerified());
+    fixture.write("revoked", Digest);
+    assert(!inspectMediaToolsInstallSnapshot(fixture.root.string()).bytesVerified());
+    fs::remove(fixture.approval);
+    std::ofstream(fixture.handler, std::ios::app) << "tampered";
+    assert(!inspectMediaToolsInstallSnapshot(fixture.root.string()).bytesVerified());
 }

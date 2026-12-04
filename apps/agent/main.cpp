@@ -366,10 +366,15 @@ int main(int argc, char** argv)
 
     CurlBackendAgentControlPlaneTransport transport(config);
 
-    // Production defaults to no Media Import executor. Neither installed
-    // metadata nor COMMAND_TYPES may opt in. A locally explicit CLI switch
-    // only constructs the gated composition; it cannot bypass the server's
-    // per-backend administrator intent, operation and effective grant fence.
+    // Register the fixed runtime in normal service mode. Its existing
+    // availability checks discover package installation/removal on every
+    // observation, without restarting an active Agent or granting rights.
+    const bool probeNoop = std::find(config.commandTypes.begin(),
+        config.commandTypes.end(), "probe.noop") != config.commandTypes.end();
+    const bool automaticMediaTools =
+        vdrsuite::agent::shouldRegisterMediaToolsAutomatically(
+            !once && !rotateCredential && !nativeProbe,
+            osdReadOnlyConfiguration, probeNoop);
     BackendAgentClientRuntime* runtimeAccess = nullptr;
     // A single read of the current authenticated Agent context is shared by
     // both optional Media Tools executors. Neither executor caches credentials
@@ -389,10 +394,9 @@ int main(int argc, char** argv)
     };
     std::unique_ptr<vdrsuite::agent::BackendAgentMediaImportRuntime>
         mediaImportRuntime;
-    if (enableMediaImport)
+    if (enableMediaImport || automaticMediaTools)
     {
-        if (std::find(config.commandTypes.begin(), config.commandTypes.end(),
-                      "probe.noop") != config.commandTypes.end())
+        if (probeNoop)
         {
             std::cerr << "media import cannot be combined with probe.noop"
                       << std::endl;
@@ -417,10 +421,9 @@ int main(int argc, char** argv)
         config.commandTypes.push_back(
             vdrsuite::mediatools::kMediaImportReadbackCommandType);
     }
-    // HEVC is NEVER enabled by COMMAND_TYPES or manifest presence alone.
-    // Only the explicit local CLI opt-in constructs the authenticated,
-    // receipt-revalidating encoder, with an existing private owner-only
-    // journal. No directory is created or permissions repaired implicitly.
+    // HEVC shares the verified local installation. Reuse its private journal
+    // under the existing Agent state directory; old CLI overrides still work.
+    // An unavailable journal must not stop unrelated Agent functions.
     std::unique_ptr<vdrsuite::mediatools::LocalMediaShrinkReviewStore>
         shrinkReviews;
     std::unique_ptr<vdrsuite::agent::ReceiptRevalidatingMediaShrinkAuthorization>
@@ -431,27 +434,40 @@ int main(int argc, char** argv)
         shrinkExecutor;
     std::unique_ptr<vdrsuite::mediatools::ProtectedMediaShrinkAgentExecutor>
         protectedShrinkExecutor;
-    if (enableMediaShrink)
+    namespace fs = std::filesystem;
+    if (automaticMediaTools && shrinkStateDirectory.empty())
+        shrinkStateDirectory =
+            (fs::path(config.commandStatePath).parent_path() / "media-shrink").string();
+    const fs::path statePath(shrinkStateDirectory);
+    bool shrinkReady = false;
+    if (enableMediaShrink || automaticMediaTools)
     {
-        namespace fs = std::filesystem;
-        const fs::path statePath(shrinkStateDirectory);
         struct stat status{};
-        if (statePath.empty() || !statePath.is_absolute() ||
-            statePath.lexically_normal() != statePath ||
-            shrinkStateDirectory.size() > 2048 ||
-            ::lstat(statePath.c_str(), &status) != 0 ||
-            !S_ISDIR(status.st_mode) || status.st_uid != ::geteuid() ||
-            (status.st_mode & 0077) != 0 ||
-            !vdrsuite::addons::inspectMediaToolsInstallSnapshot(
-                "/").bytesVerified() ||
-            std::find(config.commandTypes.begin(), config.commandTypes.end(),
-                      "probe.noop") != config.commandTypes.end())
+        const bool validPath = !statePath.empty() && statePath.is_absolute() &&
+            statePath.lexically_normal() == statePath &&
+            shrinkStateDirectory.size() <= 2048;
+        if (validPath && automaticMediaTools && !enableMediaShrink &&
+            ::lstat(statePath.c_str(), &status) != 0 && errno == ENOENT)
         {
-            std::cerr << "HEVC opt-in requires an approved Media Tools "
-                         "installation and an existing private state directory"
-                      << std::endl;
-            return 78;
+            // Only create the optional journal directory inside the Agent's
+            // existing state directory, with the established private mode.
+            // Do not change ownership or permissions of existing paths.
+            (void)::mkdir(statePath.c_str(), 0700);
         }
+        shrinkReady = validPath && ::lstat(statePath.c_str(), &status) == 0 &&
+            S_ISDIR(status.st_mode) && status.st_uid == ::geteuid() &&
+            (status.st_mode & 0077) == 0 && !probeNoop &&
+            (automaticMediaTools ||
+             vdrsuite::addons::inspectMediaToolsInstallSnapshot("/").bytesVerified());
+        if (!shrinkReady)
+        {
+            std::cerr << "MEDIA_SHRINK_UNAVAILABLE=approved_installation_or_private_state_directory"
+                      << std::endl;
+            // Optional add-on failure must not stop the rest of the Agent.
+        }
+    }
+    if (shrinkReady)
+    {
         shrinkReviews = std::make_unique<
             vdrsuite::mediatools::LocalMediaShrinkReviewStore>(statePath);
         shrinkAuthorization = std::make_unique<

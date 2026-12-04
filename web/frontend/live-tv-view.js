@@ -46,7 +46,9 @@
     hbbtvQoiPending: null,
     hbbtvPresentationResyncEpoch: 0,
     hbbtvStatusTimer: null,
+    hbbtvStatusRead: null,
     hbbtvMediaTimer: null,
+    hbbtvMediaReadSequence: null,
     hbbtvFrameRevision: 0,
     hbbtvPresentationError: '',
     hbbtvMediaError: '',
@@ -426,6 +428,13 @@
     return text(state.hbbtvSession && state.hbbtvSession.state).toLowerCase();
   }
 
+  // Only a starting or active application can produce media or frames.
+  // Terminal/closing status remains owned by the separate status readback.
+  function hbbtvSessionCanPresent() {
+    const current = hbbtvSessionState();
+    return current === 'starting' || current === 'active';
+  }
+
   function hbbtvSessionBackendId() {
     return text(state.hbbtvSession && state.hbbtvSession.backendId) ||
       state.backendId || selectedBackend();
@@ -528,6 +537,7 @@
 
   function pauseHbbtvPolling() {
     clearHbbtvTimer('hbbtvStatusTimer');
+    state.hbbtvStatusRead = null;
     clearHbbtvTimer('hbbtvMediaTimer');
   }
 
@@ -960,6 +970,7 @@
 
   function startHbbtvPresentationEvents(sequence) {
     stopHbbtvPresentationEvents();
+    if (!hbbtvSessionCanPresent()) return false;
     const client = clientApi();
     if (!client || typeof client.createClientLiveUpdateSource !== 'function') {
       state.hbbtvPresentationError = 'HbbTV Live-Updates sind nicht verfügbar.';
@@ -979,7 +990,7 @@
       return state.active &&
         sequence === state.hbbtvSessionSequence &&
         state.hbbtvPresentationEventSource === source &&
-        Boolean(hbbtvSessionId());
+        Boolean(hbbtvSessionId()) && hbbtvSessionCanPresent();
     };
     const forceReadback = function() {
       if (!isCurrent()) return;
@@ -1025,7 +1036,7 @@
   function kickHbbtvPresentation(sequence) {
     if (!state.active ||
         sequence !== state.hbbtvSessionSequence ||
-        !hbbtvSessionId()) {
+        !hbbtvSessionId() || !hbbtvSessionCanPresent()) {
       return;
     }
 
@@ -1039,7 +1050,7 @@
 
   function readHbbtvPresentation(sequence) {
     if (!state.active || sequence !== state.hbbtvSessionSequence ||
-        !hbbtvSessionId()) return Promise.resolve(null);
+        !hbbtvSessionId() || !hbbtvSessionCanPresent()) return Promise.resolve(null);
 
     const client = clientApi();
     if (!client || typeof client.fetchClientHbbtvPresentation !== 'function') {
@@ -1065,12 +1076,14 @@
       cache: 'no-store',
       credentials: 'same-origin'
     }).then(function(frame) {
-      if (!state.active || sequence !== state.hbbtvSessionSequence) return null;
+      if (!state.active || sequence !== state.hbbtvSessionSequence ||
+          !hbbtvSessionCanPresent()) return null;
       if (frame && frame.status === 200) {
         // Keep the read in-flight through decoding and canvas painting, so
         // bursts of SSE events coalesce instead of queueing stale frames.
         return decodeHbbtvPixels(frame.bytes).then(function(decoded) {
           if (!state.active || sequence !== state.hbbtvSessionSequence ||
+              !hbbtvSessionCanPresent() ||
               resyncEpoch !== state.hbbtvPresentationResyncEpoch) return null;
           drawHbbtvPresentation(frame, decoded);
           return frame;
@@ -1086,7 +1099,8 @@
         state.hbbtvPresentationKickPending = false;
       }
 
-      if (!state.active || sequence !== state.hbbtvSessionSequence) return null;
+      if (!state.active || sequence !== state.hbbtvSessionSequence ||
+          !hbbtvSessionCanPresent()) return null;
       if (resyncEpoch !== state.hbbtvPresentationResyncEpoch) {
         // A reconnect invalidated this in-flight frame, including its pixels.
         // Re-read from revision zero after releasing the single-flight slot.
@@ -1121,7 +1135,8 @@
         state.hbbtvPresentationKickPending = false;
       }
 
-      if (!state.active || sequence !== state.hbbtvSessionSequence) return null;
+      if (!state.active || sequence !== state.hbbtvSessionSequence ||
+          !hbbtvSessionCanPresent()) return null;
       if (resyncEpoch !== state.hbbtvPresentationResyncEpoch) {
         // Drop a stale response from before SSE reconnect/resync, then read
         // a complete revision-0 frame from the current provider state.
@@ -1407,8 +1422,12 @@
       return Promise.resolve(false);
     }
 
-    state.hbbtvMediaFullscreen = media && media.fullscreen !== false;
-    state.hbbtvMediaGeometry = normalizedHbbtvMediaGeometry(media);
+    const fullscreen = media && media.fullscreen !== false;
+    const geometry = normalizedHbbtvMediaGeometry(media);
+    const geometryChanged = state.hbbtvMediaFullscreen !== fullscreen ||
+      Object.keys(geometry).some(key => geometry[key] !== state.hbbtvMediaGeometry[key]);
+    state.hbbtvMediaFullscreen = fullscreen;
+    state.hbbtvMediaGeometry = geometry;
 
     if (state.hbbtvMediaRevision === revision &&
         state.hbbtvMediaSessionId) {
@@ -1418,7 +1437,13 @@
           playback && typeof playback.setExternalPaused === 'function') {
         playback.setExternalPaused(mediaState === 'paused');
       }
-      if (state.hbbtvMediaAttached) alignHbbtvCanvas();
+      // ResizeObserver, frame drawing and fullscreen changes already own
+      // the layout. Keep the compatibility fallback if no observer exists.
+      const applied = state.hbbtvMediaVideoStyle;
+      if (state.hbbtvMediaAttached && (geometryChanged || previousState !== mediaState ||
+          !state.hbbtvSurfaceObserver || !applied || applied.video !== hbbtvVideo())) {
+        alignHbbtvCanvas();
+      }
       return Promise.resolve(true);
     }
 
@@ -1431,6 +1456,7 @@
     }
 
     return queueHbbtvMediaTransition(sequence, function() {
+      if (!hbbtvSessionCanPresent()) return false;
       return client.mutateClientHbbtvMedia({
         payload: {
           backendId: hbbtvSessionBackendId(),
@@ -1441,7 +1467,8 @@
         cache: 'no-store',
         credentials: 'same-origin'
       }).then(function(result) {
-        if (!state.active || sequence !== state.hbbtvSessionSequence) {
+        if (!state.active || sequence !== state.hbbtvSessionSequence ||
+            !hbbtvSessionCanPresent()) {
           return false;
         }
 
@@ -1476,6 +1503,7 @@
           }
         )).then(function(switched) {
           if (!state.active || sequence !== state.hbbtvSessionSequence ||
+              !hbbtvSessionCanPresent() ||
               playback !== hbbtvPlaybackController()) return false;
           if (!switched) throw new Error('hbbtv_media_player_switch_failed');
           state.hbbtvMediaAttached = true;
@@ -1490,7 +1518,7 @@
           return true;
         });
       }).catch(function(error) {
-        if (sequence === state.hbbtvSessionSequence) {
+        if (sequence === state.hbbtvSessionSequence && hbbtvSessionCanPresent()) {
           state.hbbtvMediaAttached = false;
           state.hbbtvMediaPresentationBaselineRevision = 0;
           state.hbbtvMediaPresentationReady = false;
@@ -1509,16 +1537,21 @@
   function scheduleHbbtvMedia(sequence, delay) {
     clearHbbtvTimer('hbbtvMediaTimer');
     if (!state.active || sequence !== state.hbbtvSessionSequence ||
-        !hbbtvSessionId() || typeof global.setTimeout !== 'function') return;
+        !hbbtvSessionId() || !hbbtvSessionCanPresent() ||
+        typeof global.setTimeout !== 'function') return;
 
     state.hbbtvMediaTimer = global.setTimeout(function() {
+      state.hbbtvMediaTimer = null;
       pollHbbtvMedia(sequence);
     }, Math.max(0, Number(delay) || 0));
   }
 
   function pollHbbtvMedia(sequence) {
     if (!state.active || sequence !== state.hbbtvSessionSequence ||
-        !hbbtvSessionId()) return Promise.resolve(null);
+        !hbbtvSessionId() || !hbbtvSessionCanPresent() ||
+        state.hbbtvMediaReadSequence === sequence) {
+      return Promise.resolve(null);
+    }
 
     const client = clientApi();
     if (!client || typeof client.fetchClientHbbtvMedia !== 'function') {
@@ -1530,15 +1563,21 @@
     const expectedSessionId = hbbtvSessionId();
     const expectedBackendId = hbbtvSessionBackendId();
 
-    return client.fetchClientHbbtvMedia({
-      query: {
-        backend: expectedBackendId,
-        session: expectedSessionId
-      },
-      cache: 'no-store',
-      credentials: 'same-origin'
+    state.hbbtvMediaReadSequence = sequence;
+    return Promise.resolve().then(function() {
+      if (!state.active || sequence !== state.hbbtvSessionSequence ||
+          !hbbtvSessionCanPresent()) return null;
+      return client.fetchClientHbbtvMedia({
+        query: {
+          backend: expectedBackendId,
+          session: expectedSessionId
+        },
+        cache: 'no-store',
+        credentials: 'same-origin'
+      });
     }).then(function(media) {
-      if (!state.active || sequence !== state.hbbtvSessionSequence) return null;
+      if (!state.active || sequence !== state.hbbtvSessionSequence ||
+          !hbbtvSessionCanPresent()) return null;
       if (!media ||
           text(media.sessionId) !== expectedSessionId ||
           text(media.backendId) !== expectedBackendId) {
@@ -1565,7 +1604,7 @@
       return null;
     }).then(function(result) {
       if (state.active && sequence === state.hbbtvSessionSequence &&
-          hbbtvSessionId()) {
+          hbbtvSessionId() && hbbtvSessionCanPresent()) {
         scheduleHbbtvMedia(
           sequence,
           doc && doc.hidden ? 1000 : 350
@@ -1573,7 +1612,8 @@
       }
       return result;
     }).catch(function(error) {
-      if (!state.active || sequence !== state.hbbtvSessionSequence) return null;
+      if (!state.active || sequence !== state.hbbtvSessionSequence ||
+          !hbbtvSessionCanPresent()) return null;
       state.hbbtvMediaError =
         error && error.message
           ? error.message
@@ -1589,16 +1629,19 @@
 
       scheduleHbbtvMedia(sequence, 1000);
       return null;
+    }).finally(function() {
+      if (state.hbbtvMediaReadSequence === sequence) {
+        state.hbbtvMediaReadSequence = null;
+      }
     });
   }
 
   function startHbbtvMediaPolling(sequence) {
-    clearHbbtvTimer('hbbtvMediaTimer');
-    if (!hbbtvSessionId()) return;
-    scheduleHbbtvMedia(
-      sequence === undefined ? state.hbbtvSessionSequence : sequence,
-      0
-    );
+    const current = sequence === undefined ? state.hbbtvSessionSequence : sequence;
+    if (!state.active || current !== state.hbbtvSessionSequence || !hbbtvSessionId() ||
+        !hbbtvSessionCanPresent() || state.hbbtvMediaTimer !== null ||
+        state.hbbtvMediaReadSequence === current) return;
+    scheduleHbbtvMedia(current, 0);
   }
 
   function scheduleHbbtvStatus(sequence, delay) {
@@ -1607,13 +1650,16 @@
         !hbbtvSessionId() || typeof global.setTimeout !== 'function') return;
 
     state.hbbtvStatusTimer = global.setTimeout(function() {
+      state.hbbtvStatusTimer = null;
       pollHbbtvSessionStatus(sequence);
     }, Math.max(0, Number(delay) || 0));
   }
 
   function pollHbbtvSessionStatus(sequence) {
     if (!state.active || sequence !== state.hbbtvSessionSequence ||
-        !hbbtvSessionId()) return Promise.resolve(null);
+        !hbbtvSessionId() || state.hbbtvSessionBusy || state.hbbtvStatusRead) {
+      return Promise.resolve(null);
+    }
 
     const client = clientApi();
     if (!client || typeof client.fetchClientHbbtvSessionStatus !== 'function') {
@@ -1624,15 +1670,24 @@
 
     const expectedId = hbbtvSessionId();
     const expectedBackend = hbbtvSessionBackendId();
-    return client.fetchClientHbbtvSessionStatus({
-      payload: {
-        backendId: expectedBackend,
-        sessionId: expectedId
-      },
-      cache: 'no-store',
-      credentials: 'same-origin'
+    const read = {};
+    state.hbbtvStatusRead = read;
+    const isCurrent = function() {
+      return state.active && sequence === state.hbbtvSessionSequence &&
+        state.hbbtvStatusRead === read && !state.hbbtvSessionBusy;
+    };
+    return Promise.resolve().then(function() {
+      if (!isCurrent()) return null;
+      return client.fetchClientHbbtvSessionStatus({
+        payload: {
+          backendId: expectedBackend,
+          sessionId: expectedId
+        },
+        cache: 'no-store',
+        credentials: 'same-origin'
+      });
     }).then(function(session) {
-      if (!state.active || sequence !== state.hbbtvSessionSequence) return null;
+      if (!isCurrent()) return null;
       if (!session || text(session.sessionId) !== expectedId ||
           text(session.backendId) !== expectedBackend) {
         throw new Error('hbbtv_session_identity_mismatch');
@@ -1643,9 +1698,12 @@
       updateHbbtvSessionUi();
 
       const currentState = hbbtvSessionState();
+      if (!hbbtvSessionCanPresent()) clearHbbtvTimer('hbbtvMediaTimer');
       if (currentState === 'closed') {
+        stopHbbtvPresentationEvents();
+        clearHbbtvOverlay();
         return stopHbbtvMediaPlayback(sequence, false, true).then(function() {
-          if (sequence === state.hbbtvSessionSequence) {
+          if (isCurrent()) {
             resetHbbtvSessionState();
           }
           return session;
@@ -1672,7 +1730,7 @@
       );
       return session;
     }).catch(function(error) {
-      if (!state.active || sequence !== state.hbbtvSessionSequence) return null;
+      if (!isCurrent()) return null;
       state.hbbtvSessionError =
         error && error.message ? error.message : 'HbbTV Status konnte nicht gelesen werden.';
       updateHbbtvSessionUi();
@@ -1685,16 +1743,16 @@
       }
       scheduleHbbtvStatus(sequence, 1000);
       return null;
+    }).finally(function() {
+      if (state.hbbtvStatusRead === read) state.hbbtvStatusRead = null;
     });
   }
 
   function startHbbtvStatusPolling(sequence) {
-    clearHbbtvTimer('hbbtvStatusTimer');
-    if (!hbbtvSessionId()) return;
-    scheduleHbbtvStatus(
-      sequence === undefined ? state.hbbtvSessionSequence : sequence,
-      250
-    );
+    const current = sequence === undefined ? state.hbbtvSessionSequence : sequence;
+    if (!state.active || current !== state.hbbtvSessionSequence || !hbbtvSessionId() ||
+        state.hbbtvSessionBusy || state.hbbtvStatusTimer !== null || state.hbbtvStatusRead) return;
+    scheduleHbbtvStatus(current, 250);
   }
 
   function openHbbtvSession() {
@@ -1812,6 +1870,8 @@
     const sequence = state.hbbtvSessionSequence;
     const backendId = hbbtvSessionBackendId();
     state.hbbtvSessionBusy = true;
+    clearHbbtvTimer('hbbtvStatusTimer');
+    state.hbbtvStatusRead = null;
     state.hbbtvSessionError = '';
     clearHbbtvOverlay();
     updateHbbtvSessionUi();
@@ -1834,9 +1894,12 @@
       state.hbbtvSessionBusy = false;
       state.hbbtvSessionError = '';
       stopHbbtvPresentationEvents();
+      if (!hbbtvSessionCanPresent()) clearHbbtvTimer('hbbtvMediaTimer');
       updateHbbtvSessionUi();
       return stopHbbtvMediaPlayback(sequence, false, true).then(function() {
-        startHbbtvStatusPolling(sequence);
+        if (sequence !== state.hbbtvSessionSequence) return false;
+        if (hbbtvSessionState() === 'closed') resetHbbtvSessionState();
+        else startHbbtvStatusPolling(sequence);
         return true;
       });
     }).catch(function(error) {
@@ -1845,6 +1908,7 @@
       state.hbbtvSessionError =
         error && error.message ? error.message : 'HbbTV konnte nicht geschlossen werden.';
       updateHbbtvSessionUi();
+      startHbbtvStatusPolling(sequence);
       return false;
     });
   }

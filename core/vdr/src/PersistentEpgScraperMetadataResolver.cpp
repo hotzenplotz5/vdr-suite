@@ -220,19 +220,22 @@ EpgScraperMetadataResolution PersistentEpgScraperMetadataResolver::resolve(
     }
 
     const std::string publicJson = serializer_.serialize(persisted);
-    if (artworkRepository_.upsertMetadataJson(
+    if (!artworkRepository_.upsertMetadataJson(
             normalizedBackend,
             channelId,
             eventId,
             publicJson,
             resolvedAt))
     {
-        artworkRepository_.replaceMetadataPeople(
-            normalizedBackend,
-            channelId,
-            eventId,
-            persisted.metadata.people);
+        // A provider result without durable metadata is not a successful
+        // materialization. Let the existing transport-failure outcome apply.
+        return {};
     }
+    artworkRepository_.replaceMetadataPeople(
+        normalizedBackend,
+        channelId,
+        eventId,
+        persisted.metadata.people);
 
     return persisted;
 }

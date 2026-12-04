@@ -167,7 +167,11 @@ LiveOverlayController::LiveOverlayController(
 ApiResponse LiveOverlayController::getSnapshot(
     const std::string& backendId) const
 {
-    const LiveOverlaySnapshot snapshot = service_.getSnapshot(backendId);
+    return renderSnapshot(service_.getSnapshot(backendId));
+}
+
+ApiResponse LiveOverlayController::renderSnapshot(const LiveOverlaySnapshot& snapshot) const
+{
     ApiResponse response;
     response.statusCode = snapshot.statusCode;
     response.contentType = "application/json";

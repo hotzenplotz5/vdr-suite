@@ -6,6 +6,7 @@
 #include "DaemonLegacyOsdRuntime.h"
 #include "DaemonTeletextRuntime.h"
 #include "GenreBrowserApiRuntime.h"
+#include "EpgMetadataMaterializationQueue.h"
 #include "GlobalSearchApiRuntime.h"
 #include "LiveRemoteApiRuntime.h"
 #include "RecordingMediaHttpRuntime.h"
@@ -106,7 +107,8 @@ int DaemonRuntime::run()
         !backendAgentCommandRepository_ ||
         !configureDaemonRecordingEditingRuntime(*vdrRecordingCacheRepository_, backendRuntimeContexts_,
             *backendRegistryService_, *backendAccessPolicy_, *backendAgentRepository_,
-            *backendAgentCommandRepository_)) {
+            *backendAgentCommandRepository_,
+            [this] { recordingCompletionWakeup_.notify(); })) {
         std::cerr << "Recording editing runtime unavailable" << std::endl; return 1;
     }
     // Recover finished, already durably recorded HEVC stages without a
@@ -115,6 +117,15 @@ int DaemonRuntime::run()
     mediaShrinkRecoveryThread_ = std::thread([this]() {
         runMediaShrinkRecoveryWorker();
     });
+    const auto stopMediaShrinkRecovery = [this] {
+        {
+            std::lock_guard<std::mutex> lock(mediaShrinkRecoveryWaitMutex_);
+            mediaShrinkRecoveryStopRequested_.store(true);
+        }
+        mediaShrinkRecoveryChanged_.notify_all();
+        if (mediaShrinkRecoveryThread_.joinable())
+            mediaShrinkRecoveryThread_.join();
+    };
 
     auto lastVdrPoll = std::chrono::steady_clock::now();
     auto lastMediaImportPoll =
@@ -122,6 +133,7 @@ int DaemonRuntime::run()
     auto lastDurableBatchProgress =
         std::chrono::steady_clock::now() - std::chrono::seconds(3);
     int runtimeExit = 1;
+    providerPollingAsync_ = true;
     try {
     runtimeExit = runRecordingMediaHttpRuntime(
         database_,
@@ -137,43 +149,29 @@ int DaemonRuntime::run()
         [this, lastVdrPoll, lastMediaImportPoll,
          lastDurableBatchProgress]() mutable {
             publishCompletedRecordingRefreshes();
+            publishCompletedEpgMetadata();
             publishRecordingPresentationChanges();
-            // Continue Watching lives in actor-scoped SQLite state, not the
-            // VDR snapshot. Emit only backend-scoped invalidation after a
-            // confirmed Browser/Device commit; authorized clients read back
-            // their own progress through the existing API.
-            const auto progressBackends =
-                ContinueWatchingApiRuntime::instance().takePendingProgressBackends();
-            if (snapshotChangeFeed_ && snapshotChangeFeedService_ &&
-                liveTransportService_ && snapshotCacheService_) {
-                for (const auto& backendId : progressBackends) {
+            // The serial owner allocates all SnapshotChangeFeed sequences.
+            const bool feedReady = snapshotChangeFeed_ && snapshotChangeFeedService_ &&
+                liveTransportService_ && snapshotCacheService_;
+            const auto publishChanges = [this, feedReady](const auto& backends, VdrChangeType type) {
+                if (!feedReady) return;
+                for (const auto& backendId : backends) {
                     snapshotChangeFeedService_->appendChanges(
-                        *snapshotChangeFeed_,
-                        snapshotCacheService_->generation(),
-                        {VdrChangeEvent(VdrChangeType::ContinueWatchingChanged)},
-                        backendId);
-                    liveTransportService_->publishChangeFeedEntry(
-                        snapshotChangeFeed_->entries().back());
+                        *snapshotChangeFeed_, snapshotCacheService_->generation(),
+                        {VdrChangeEvent(type)}, backendId);
+                    liveTransportService_->publishChangeFeedEntry(snapshotChangeFeed_->entries().back());
                 }
-            }
-            // The Agent already publishes its bounded source inventory.
-            // Emit one backend-scoped SSE invalidation only when the actual
-            // catalog contents changed, never on every Agent heartbeat.
-            // Clients read their normal authenticated source list afterward.
-            if (mediaImportCatalog_ && snapshotChangeFeed_ &&
-                snapshotChangeFeedService_ && liveTransportService_ &&
-                snapshotCacheService_) {
-                for (const auto& backendId :
-                     mediaImportCatalog_->takeChangedSourceBackends()) {
-                    snapshotChangeFeedService_->appendChanges(
-                        *snapshotChangeFeed_,
-                        snapshotCacheService_->generation(),
-                        {VdrChangeEvent(VdrChangeType::MediaImportSourcesChanged)},
-                        backendId);
-                    liveTransportService_->publishChangeFeedEntry(
-                        snapshotChangeFeed_->entries().back());
-                }
-            }
+            };
+            if (feedReady)
+                publishChanges(EpgMetadataMaterializationQueue::instance().takeCompletedBackends(),
+                    VdrChangeType::EpgMetadataChanged);
+            // Progress invalidates backend-scoped views; clients read their own actor state.
+            publishChanges(ContinueWatchingApiRuntime::instance().takePendingProgressBackends(),
+                VdrChangeType::ContinueWatchingChanged);
+            publishMediaImportChanges();
+            if (mediaCheckRuntime_ && feedReady)
+                publishChanges(mediaCheckRuntime_->takeCompletedBackends(), VdrChangeType::MediaCheckCompleted);
             const auto now = std::chrono::steady_clock::now();
             // Core owns continuation of already-confirmed, durably reserved
             // per-source imports. No browser/SSE connection drives dispatch.
@@ -204,6 +202,9 @@ int DaemonRuntime::run()
             }
             publishPendingHbbtvPresentationChanges();
             publishPendingSuiteBridgeRecordingHints();
+            // Every completion wake drains on the serial owner, independently
+            // of the five-second maintenance/provider scheduling cadence.
+            publishCompletedVdrPolls();
             const bool externalHint = externalVdrChangeHint_.exchange(false);
 
             if (!externalHint &&
@@ -214,16 +215,25 @@ int DaemonRuntime::run()
 
             lastVdrPoll = now;
             pollVdrAndUpdateChangeFeed();
-        }, recordingCompletionWakeup_);
+        }, recordingCompletionWakeup_,
+        [this](const std::string& backendId) {
+            if (!snapshotChangeFeed_ || !snapshotChangeFeedService_ ||
+                !liveTransportService_ || !snapshotCacheService_) return;
+            snapshotChangeFeedService_->appendChanges(
+                *snapshotChangeFeed_,
+                snapshotCacheService_->generation(),
+                {VdrChangeEvent(VdrChangeType::RecordingIndexChanged)},
+                backendId);
+            liveTransportService_->publishChangeFeedEntry(
+                snapshotChangeFeed_->entries().back());
+        });
     } catch (...) {
-        mediaShrinkRecoveryStopRequested_.store(true);
-        if (mediaShrinkRecoveryThread_.joinable())
-            mediaShrinkRecoveryThread_.join();
+        stopProviderPolling();
+        stopMediaShrinkRecovery();
         throw;
     }
-    mediaShrinkRecoveryStopRequested_.store(true);
-    if (mediaShrinkRecoveryThread_.joinable())
-        mediaShrinkRecoveryThread_.join();
+    stopProviderPolling();
+    stopMediaShrinkRecovery();
     return runtimeExit;
 }
 

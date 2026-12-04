@@ -28,6 +28,12 @@ assert "recordingCacheRefreshQueue_.request(backend)" in get_handler, (
     "unknown Publish status must retain reconciliation hints"
 )
 assert "void DaemonRuntime::runMediaShrinkRecoveryWorker()" in worker
+assert "mediaShrinkRecoveryChanged_.wait_for(" in worker
+assert "mediaShrinkRecoveryChanged_.notify_all();" in lifecycle
+assert lifecycle.count("stopMediaShrinkRecovery();") == 2
+assert "if (waitForStop(2)) return;" in worker
+assert "if (waitForStop(60)) break;" in worker
+assert "std::this_thread::sleep_for" not in worker
 assert "tryReconcileMediaShrinkStage(" in worker, (
     "private readback must remain Core-owned, in the background"
 )
@@ -49,6 +55,23 @@ reconciliation = Path(
 ).read_text()
 assert "recording.path = relativePath.empty() ? fileName : relativePath;" in mapper
 assert "recording.backendNativeId = fileName;" in mapper
+# An empty pending queue, another backend, or invalid operation evidence
+# must not cause a redundant complete catalog read. The first eligible
+# operation loads the committed native inventory once per refresh.
+pending_start = reconciliation.index(
+    '"media.shrink.publish", {State::outcomeUnknown}, 128'
+)
+pending_end = reconciliation.index("const fs::path publishedRelative =", pending_start)
+pending_lookup = reconciliation[pending_start:pending_end]
+assert "std::optional<std::vector<VdrRecording>> nativeRecordings;" in pending_lookup
+assert pending_lookup.count("findAllForBackend(") == 1
+assert pending_lookup.index("for (const auto& op : pending.operations)") < (
+    pending_lookup.index("if (!source)")
+) < pending_lookup.index("if (!nativeRecordings)") < (
+    pending_lookup.index("findAllForBackend(")
+)
+assert "nativeRecordings.emplace(" in pending_lookup
+assert "for (const auto& recording : *nativeRecordings)" in reconciliation
 start = reconciliation.index("const fs::path publishedRelative =")
 end = reconciliation.index("const auto published = vdrsuite::mediatools::", start)
 lookup = reconciliation[start:end]
@@ -77,6 +100,16 @@ assert "matchedRelative = candidateRelative;" in lookup, (
 assert "inspectShrink(source->videoRoot," in reconciliation and (
     "matchedRelative);" in reconciliation
 ), "Core must inspect the selected native recording, not just the current path"
+# The read-only external process must release the cache refresh lease, then
+# revalidate the existing native evidence before the durable transition.
+probe_start = reconciliation.index("runOutsideLease(refreshLease,")
+probe_end = reconciliation.index("const auto publicId =", probe_start)
+probe = reconciliation[probe_start:probe_end]
+assert "return probe.run({" in probe
+assert "findByBackendNativeId(" in probe
+assert "inspectShrink(source->videoRoot, matchedRelative)" in probe
+assert "before.inode != after.inode" in probe
+assert "before.nanoseconds != after.nanoseconds" in probe
 # A crash after the durable operation transitions to succeeded but before
 # the review advances must not strand "publishing" indefinitely.
 assert '"media.shrink.publish", {State::succeeded}, 128' in reconciliation
@@ -127,4 +160,16 @@ print("HEVC_DISTRIBUTION_INDEPENDENT_ROOT=PASS")
 
 print("HEVC_PUBLISH_NATIVE_READBACK=PASS")
 
+# Staged review readback must preserve its full verifier while allowing
+# the authorized HTTP transport to defer only the body, not the router.
+plan = Path("core/daemon/include/DaemonMediaShrinkPlanRuntime.h").read_text()
+review = plan[plan.index("ApiResponse reviewStatus("):]
+assert review.index("reviews_->find(actor, backend, reviewId)") < review.index("auto body =")
+assert review.index("auto body =") < review.index("verifyStagedCandidate(") < review.index("*deferredReview =")
+assert 'deferredReview && review.state == "staged"' in review
+listener = Path("core/http/src/SimpleHttpListener.cpp").read_text()
+assert "response.deferredMediaShrinkReviewBody" in listener
+assert "reviewWriters->enqueue(" in listener
+assert "writeClientResponse(deferredMediaShrinkReview())" in listener
+assert "reviewWriters->shutdown()" in listener
 print("HEVC_NONBLOCKING_GET_BACKGROUND_SSE=PASS")

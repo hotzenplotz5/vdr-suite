@@ -12,7 +12,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
 fi
 [ "$#" -eq 2 ] || stop 'provide both actual SOURCE_ROOT and VIDEO_ROOT'
 [ "$(id -u)" -eq 0 ] || stop 'root required'
-for cmd in realpath stat sudo flock mktemp python3 systemctl find grep id getent; do
+for cmd in realpath stat sudo flock mktemp systemctl find grep id getent; do
   command -v "$cmd" >/dev/null || stop "missing tool $cmd"
 done
 SOURCE=$1
@@ -24,18 +24,8 @@ BACKEND=$(sed -n 's/^BACKEND_ID=//p' /etc/vdr-suite/backend-agent.conf | head -n
 # Do not interrupt an active/authorized Agent job: operator must stop it safely.
 systemctl is-active --quiet vdr-suite-backend-agent &&
   stop 'Backend Agent running; stop it safely before reconfiguration'
-# Installation evidence is Suite-owned; a Debian package is not required.
-# Reuse the existing root-owned approval/handler verifier, for both source
-# and packaged installations. Neither grants an execution capability.
-python3 - "$(dirname "$0")" <<'PY' || stop 'approved Media Tools handler missing'
-import pathlib, sys
-sys.path.insert(0, sys.argv[1])
-from admin_approval_evidence import examine
-result = examine(pathlib.Path("/"), "rectools")
-if not result.get("consistent"):
-    raise SystemExit("HANDLER_EVIDENCE=DENIED " + result.get("reason", "unknown"))
-print("HANDLER_EVIDENCE=PASS")
-PY
+# Source configuration grants no execution capability. Runtime package trust
+# and user authorization are checked independently by Core and Agent.
 AGENT_ACCOUNT=$(systemctl show -p User --value vdr-suite-backend-agent) ||
   stop 'cannot inspect Agent service account'
 [[ "$AGENT_ACCOUNT" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]] &&
@@ -64,12 +54,19 @@ LEDGER=$LEDGER_DIR/media-import.tsv
 OVERRIDE=$OVERRIDE_DIR/20-media-tools.conf
 LOCK=/etc/vdr-suite/addon-approvals/rectools.import-running.lock
 
-for dir in /etc/vdr-suite /etc/vdr-suite/addon-approvals "$LEDGER_DIR" "$OVERRIDE_DIR"; do
+for dir in /etc/vdr-suite /etc/vdr-suite/addon-approvals "$LEDGER_DIR" /etc/systemd/system; do
   [ -d "$dir" ] && [ ! -L "$dir" ] &&
     [ "$(stat -c %u "$dir")" = 0 ] &&
     [ -z "$(find "$dir" -maxdepth 0 -perm /022 -print)" ] ||
     stop "unsafe root-controlled directory: $dir"
 done
+if [ ! -e "$OVERRIDE_DIR" ] && [ ! -L "$OVERRIDE_DIR" ]; then
+  mkdir -m 0755 "$OVERRIDE_DIR" || stop 'cannot create service drop-in directory'
+fi
+[ -d "$OVERRIDE_DIR" ] && [ ! -L "$OVERRIDE_DIR" ] &&
+  [ "$(stat -c %u "$OVERRIDE_DIR")" = 0 ] &&
+  [ -z "$(find "$OVERRIDE_DIR" -maxdepth 0 -perm /022 -print)" ] ||
+  stop 'unsafe service drop-in directory'
 [ -f "$LOCK" ] && [ ! -L "$LOCK" ] &&
   [ "$(stat -c %u "$LOCK")" = 0 ] || stop 'maintenance lock missing or untrusted'
 exec 9<>"$LOCK"
@@ -90,14 +87,21 @@ if [ -f "$LEDGER" ]; then
     [[ "${entries[0]}" = "$BACKEND"$'\t'local-media-import$'\t'* ]] ||
     stop 'custom source inventory; refuse to overwrite'
 fi
-[ -f "$OVERRIDE" ] && grep -Fxq \
-  'ExecStart=/usr/sbin/vdr-suite-backend-agent --config /etc/vdr-suite/backend-agent.conf --enable-media-import --enable-media-shrink --media-shrink-state-dir /var/lib/vdr-suite/backend-agent/media-shrink' \
-  "$OVERRIDE" || stop 'unrecognized Backend Agent override'
+# The named drop-in may contain only the old Suite-generated service settings
+# or the new path-only form. Never replace another administrator's directives.
+if [ -f "$OVERRIDE" ]; then
+  while IFS= read -r line; do
+    case "$line" in
+      ''|'[Service]'|'ExecStart='|'ExecStart=/usr/sbin/vdr-suite-backend-agent --config /etc/vdr-suite/backend-agent.conf --enable-media-import --enable-media-shrink --media-shrink-state-dir /var/lib/vdr-suite/backend-agent/media-shrink'|ReadWritePaths=*) ;;
+      *) stop 'unrecognized Backend Agent override' ;;
+    esac
+  done < "$OVERRIDE"
+fi
 
 BACKUP=$(mktemp -d /root/vdr-suite-media-path-backup.XXXXXXXX) ||
   stop 'cannot create root backup'
 [ ! -f "$LEDGER" ] || cp -p -- "$LEDGER" "$BACKUP/media-import.tsv"
-cp -p -- "$OVERRIDE" "$BACKUP/20-media-tools.conf"
+[ ! -f "$OVERRIDE" ] || cp -p -- "$OVERRIDE" "$BACKUP/20-media-tools.conf"
 echo "CONFIG_BACKUP=$BACKUP"
 
 TEMP_LEDGER=$(mktemp "$LEDGER_DIR/.media-import.tsv.XXXXXXXX") ||
@@ -109,8 +113,6 @@ printf '%s\tlocal-media-import\t%s\t%s\t*\n' \
   "$BACKEND" "$SOURCE" "$VIDEO" > "$TEMP_LEDGER"
 printf '%s\n' \
   '[Service]' \
-  'ExecStart=' \
-  'ExecStart=/usr/sbin/vdr-suite-backend-agent --config /etc/vdr-suite/backend-agent.conf --enable-media-import --enable-media-shrink --media-shrink-state-dir /var/lib/vdr-suite/backend-agent/media-shrink' \
   "ReadWritePaths=$VIDEO" \
   "ReadWritePaths=$SOURCE" > "$TEMP_OVERRIDE"
 chmod 0644 "$TEMP_LEDGER" "$TEMP_OVERRIDE"

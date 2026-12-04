@@ -426,6 +426,25 @@ not in a VDR-Suite test. Do not call the entire run green.
   The server cache metadata changes will need a normal incremental
   build at eventual runtime acceptance, not a routine daemon rebuild now.
 
+**F8 amendment (2026-12-04, maintainer-approved):** Normal explicit
+logout/login retains bounded recording media projections (new recordings,
+series, genres, folders, recent movies) and existing canonical Home artwork.
+Media metadata and cover bytes remain in local browser storage until normal
+eviction or explicit/denial cleanup; normal logout is not forensic deletion.
+The versioned `browser-media-v3` partition is stable for the same authenticated
+actor, backend and resolved grants; it is never a credential. Fresh
+authorized read proof, request-start session epoch, cross-tab broadcast,
+worker generation and both session-mutation fences remain. Personal history,
+volatile projections, proofs, tickets and SSE cursor do not survive the
+boundary. Same-document re-login uses the current compatible SSE baseline
+for cached membership; online readback never waits on the cache.
+Denial, revocation, explicit full clear and first-admin worker cleanup
+remain; failed worker session mutation still clears. This supersedes prior
+normal-login/logout deletion and per-login partition statements only.
+No new cache owner, storage schema, permissions, polling or offline access.
+Artwork scope still covers existing canonical Home previews, not arbitrary
+detail artwork or playback.
+
 ## PWA.8 — optional installed Android and desktop frontend (2026-11-19)
 
 Base `21d2d78657acc97253a1a3eb52241959b03a0520`. PWA.7

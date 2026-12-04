@@ -70,11 +70,48 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(risk, "REVIEW_REQUIRED")
         self.assertEqual(flagged, ["core/vdr/src/FooRepository.cpp"])
 
-    def test_changed_sqlite_source_requires_review(self):
-        new = commit(self.root, "core/sqlite/src/Database.cpp", "// changed database layer\n")
+    def test_changed_sqlite_schema_requires_review(self):
+        new = commit(self.root, "core/sqlite/src/Database.cpp",
+                     'void migrate(){ execute("ALTER TABLE accounts DROP COLUMN credential"); }\n')
         risk, paths = mod.database_risk(self.root, self.old, new)
         self.assertEqual(risk, "REVIEW_REQUIRED")
         self.assertEqual(paths, ["core/sqlite/src/Database.cpp"])
+
+    def test_ordinary_repository_edits_and_additive_indexes_need_no_review(self):
+        path = "core/vdr/src/RecordingRepository.cpp"
+        old = commit(self.root, path,
+                     'void ensureSchema(){ execute("CREATE TABLE state (id INT);"); }\n'
+                     'int read(){ return 1; }\n')
+        new = commit(self.root, path,
+                     'void ensureSchema(){ execute("CREATE TABLE state (id INT);"\n'
+                     '"CREATE INDEX IF NOT EXISTS idx_state ON state (id);"); }\n'
+                     'int read(){ return 2; }\n')
+        new = commit(self.root, "core/sqlite/src/Database.cpp", "// timing instrumentation\n")
+        new = commit(self.root, "core/vdr/tests/test_repository.cpp",
+                     'execute("DROP TABLE fixture");\n')
+        self.assertEqual(mod.database_risk(self.root, old, new), ("NOT_REQUIRED", []))
+
+    def test_multiline_schema_and_unique_index_changes_require_review(self):
+        path = "core/vdr/src/Repository.cpp"
+        old = commit(self.root, path,
+                     'execute("CREATE TABLE state ("\n"id INT);");\n')
+        new = commit(self.root, path,
+                     'execute("CREATE TABLE state ("\n"id TEXT);");\n')
+        self.assertEqual(mod.database_risk(self.root, old, new), ("REVIEW_REQUIRED", [path]))
+        later = commit(self.root, path,
+                     'execute("CREATE TABLE state ("\n"id TEXT);"\n'
+                     '"CREATE UNIQUE INDEX IF NOT EXISTS idx_state ON state (id);");\n')
+        self.assertEqual(mod.database_risk(self.root, new, later), ("REVIEW_REQUIRED", [path]))
+
+    def test_sql_literals_with_comments_and_quoted_semicolons(self):
+        path = "core/vdr/src/Repository.cpp"
+        old = commit(self.root, path,
+                     'execute("CREATE TABLE state (" /* column */\n'
+                     '"value TEXT DEFAULT \'a;b\');");\n')
+        new = commit(self.root, path,
+                     'execute("CREATE TABLE state (" /* column */\n'
+                     '"value TEXT DEFAULT \'a;c\');");\n')
+        self.assertEqual(mod.database_risk(self.root, old, new), ("REVIEW_REQUIRED", [path]))
 
     def test_divergent_daemon_history_is_not_an_install_blocker(self):
         # Old binary can come from another branch. Only target build identity
@@ -123,7 +160,7 @@ class InstallerTests(unittest.TestCase):
     def test_divergent_schema_change_still_demands_db_review(self):
         git(self.root, "switch", "-c", "previous-running")
         previous = commit(self.root, "core/sqlite/src/Database.cpp",
-                          "// previous database version\\n")
+                          'void migrate(){ execute("CREATE TABLE state (id INT)"); }\n')
         self.live.write_bytes(b"ELF-fixture-git-" + previous[:12].encode() + b"\\n")
         git(self.root, "switch", "-c", "new-candidate", self.old)
         target = commit(self.root, "core/daemon/src/Candidate.cpp",
@@ -352,6 +389,65 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.live.read_bytes(), old_bytes)
         self.assertTrue(binary.is_file())
         self.assertEqual(counts["start"], 2)
+
+    def test_retry_after_backup_timeout_reuses_verified_binary_and_receipt(self):
+        new = commit(self.root, "core/daemon/src/DeviceTrack.cpp", "// candidate\n")
+        binary = self._sealed_binary(new)
+        old_bytes = self.live.read_bytes()
+        args = argparse.Namespace(confirm_apply=True, live=self.live,
+                                  service="vdr-suite-daemon.service", db_review="backup",
+                                  db_review_reason="Explicit reviewed database backup request",
+                                  database=Path(self.tmp.name) / "database")
+        original_run = mod.run
+        with (mock.patch.object(mod, "LIVE_PATH", self.live.resolve()),
+              mock.patch.object(mod, "INSTALL_LOCK", Path(self.tmp.name) / "lock"),
+              mock.patch.object(mod, "service_bin_identity"),
+              mock.patch.object(mod, "backup_database_offline",
+                                side_effect=mod.Rejected("DATABASE_BACKUP_TIMEOUT")) as backup,
+              mock.patch.object(mod, "run", side_effect=lambda *a, **k:
+                                "" if a[0] == "systemctl" else original_run(*a, **k)),
+              mock.patch.object(mod.time, "sleep"),
+              mock.patch.object(mod.os, "geteuid", return_value=0)):
+            with self.assertRaisesRegex(mod.Rejected, "DATABASE_BACKUP_TIMEOUT"):
+                mod.apply(self.root, new, args, self.old, "REVIEW_REQUIRED")
+            self.assertEqual(self.live.read_bytes(), old_bytes)
+            args.db_review = None
+            args.db_review_reason = None
+            mod.apply(self.root, new, args, self.old, "NOT_REQUIRED")
+            self.assertEqual(backup.call_count, 1)
+        self.assertEqual(self.live.read_bytes(), binary.read_bytes())
+        archives = list(binary.parent.glob("previous-attempt.*"))
+        self.assertEqual(len(archives), 1)
+        self.assertEqual((archives[0] / "previous-daemon").read_bytes(), old_bytes)
+
+    def test_retry_rejects_tampered_receipt_even_with_changed_review(self):
+        new = commit(self.root, "core/daemon/src/DeviceTrack.cpp", "// candidate\n")
+        binary = self._sealed_binary(new)
+        args = argparse.Namespace(confirm_apply=True, live=self.live,
+                                  service="vdr-suite-daemon.service", db_review="backup",
+                                  db_review_reason="Explicit reviewed database backup request",
+                                  database=Path(self.tmp.name) / "database")
+        original_run = mod.run
+        with (mock.patch.object(mod, "LIVE_PATH", self.live.resolve()),
+              mock.patch.object(mod, "INSTALL_LOCK", Path(self.tmp.name) / "lock"),
+              mock.patch.object(mod, "service_bin_identity"),
+              mock.patch.object(mod, "backup_database_offline",
+                                side_effect=mod.Rejected("DATABASE_BACKUP_TIMEOUT")),
+              mock.patch.object(mod, "run", side_effect=lambda *a, **k:
+                                "" if a[0] == "systemctl" else original_run(*a, **k)),
+              mock.patch.object(mod.time, "sleep"),
+              mock.patch.object(mod.os, "geteuid", return_value=0)):
+            with self.assertRaisesRegex(mod.Rejected, "DATABASE_BACKUP_TIMEOUT"):
+                mod.apply(self.root, new, args, self.old, "REVIEW_REQUIRED")
+            receipt = binary.parent / "previous-daemon.json"
+            payload = __import__("json").loads(receipt.read_text())
+            payload["candidate_sha256"] = "0" * 64
+            receipt.write_text(__import__("json").dumps(payload))
+            args.db_review = None
+            args.db_review_reason = None
+            with self.assertRaisesRegex(mod.Rejected, "ROLLBACK_RECEIPT_MISMATCH"):
+                mod.apply(self.root, new, args, self.old, "NOT_REQUIRED")
+        self.assertFalse(list(binary.parent.glob("previous-attempt.*")))
 
     def test_untrusted_source_changes_rejected(self):
         new = commit(self.root, "core/daemon/src/DeviceTrack.cpp", "// no schema\n")

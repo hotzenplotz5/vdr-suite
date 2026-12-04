@@ -19,6 +19,7 @@ public:
         const LiveOverlaySnapshotJsonSerializer& serializer);
 
     ApiResponse getSnapshot(const std::string& backendId) const;
+    ApiResponse renderSnapshot(const LiveOverlaySnapshot& snapshot) const;
 
 private:
     const LiveOverlayService& service_;

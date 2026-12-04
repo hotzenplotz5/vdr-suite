@@ -3,13 +3,16 @@
 #include "DaemonRuntimeRecordingCut.h"
 #include "DaemonRuntimeRecordingMarks.h"
 
+#include <utility>
+
 bool configureDaemonRecordingEditingRuntime(
     VdrRecordingCacheRepository& recordingCacheRepository,
     const std::vector<std::unique_ptr<BackendRuntimeContext>>& backendRuntimeContexts,
     BackendRegistryService& backendRegistryService,
     BackendAccessPolicy& backendAccessPolicy,
     BackendAgentRepository& backendAgentRepository,
-    BackendAgentCommandRepository& backendAgentCommandRepository)
+    BackendAgentCommandRepository& backendAgentCommandRepository,
+    std::function<void()> onCutChanged)
 {
     if (!configureDaemonRecordingMarksRuntime(
             recordingCacheRepository,
@@ -17,7 +20,8 @@ bool configureDaemonRecordingEditingRuntime(
             backendRegistryService,
             backendAccessPolicy,
             backendAgentRepository,
-            backendAgentCommandRepository))
+            backendAgentCommandRepository,
+            onCutChanged))
         return false;
 
     if (!configureDaemonRecordingCutRuntime(
@@ -26,7 +30,8 @@ bool configureDaemonRecordingEditingRuntime(
             backendRegistryService,
             backendAccessPolicy,
             backendAgentRepository,
-            backendAgentCommandRepository))
+            backendAgentCommandRepository,
+            std::move(onCutChanged)))
     {
         resetDaemonRecordingMarksRuntime();
         return false;

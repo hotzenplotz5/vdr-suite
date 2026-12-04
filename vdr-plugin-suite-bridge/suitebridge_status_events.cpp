@@ -63,7 +63,8 @@ SuiteBridgeStatusSnapshot SuiteBridgeStatusEvents::CaptureSnapshot(
       Count(SuiteBridgeStatusEventKind::TimerChange),
       Count(SuiteBridgeStatusEventKind::MarksModified),
       CounterEpoch(),
-      CounterOverflowed());
+      CounterOverflowed(),
+      Count(SuiteBridgeStatusEventKind::RecordingHandler));
 }
 
 const char *SuiteBridgeStatusEvents::Name(
@@ -82,6 +83,8 @@ const char *SuiteBridgeStatusEvents::Name(
       return "timer-change";
     case SuiteBridgeStatusEventKind::MarksModified:
       return "marks-modified";
+    case SuiteBridgeStatusEventKind::RecordingHandler:
+      return "recording-handler";
     case SuiteBridgeStatusEventKind::Count:
       break;
   }

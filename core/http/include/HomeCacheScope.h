@@ -7,18 +7,17 @@
 
 namespace vdrsuite::http
 {
-// An opaque cache partition, not a credential or new permission. Binding it
-// to the actual authenticated session prevents reusing a previous login's
-// cached projection even if the actor and effective grant set are identical.
+// F8: an opaque media-cache partition, not a credential or permission.
+// Stable for the same authenticated actor, backend and resolved grants.
+// Current session authentication and client session fences remain mandatory.
 inline std::string browserHomeCacheScope(const RequestSecurityContext& context,
                                          const std::string& backend)
 {
     if (!context.authenticated() || !context.session || context.session->sessionId.empty() ||
         context.actor.type != ActorType::User ||
         context.permissionGrantResolution != PermissionGrantResolutionState::Resolved) return {};
-    std::string identity = "browser-session-v2";
+    std::string identity = "browser-media-v3";
     appendArtworkField(identity, context.actor.actorId);
-    appendArtworkField(identity, context.session->sessionId);
     std::vector<std::string> grants;
     for (const auto& grant : context.grants) {
         std::string tuple;
@@ -321,7 +320,8 @@ inline void addHomeCacheScope(const HttpServerRequest& request, HttpServerRespon
         recording = true;
     } else if (request.method == "GET" && at != std::string::npos &&
         (path == "/api/epg/cache/now-next-artwork" || path == "/api/epg/cache/now-next" ||
-         path == "/api/epg/cache/window" || path == "/api/epg/cache/metadata")) {
+         path == "/api/v1/browser/epg/now-next-artwork" || path == "/api/v1/browser/epg/now-next" ||
+         path == "/api/epg/cache/window" || path == "/api/v1/browser/epg/window" || path == "/api/epg/cache/metadata" || path == "/api/v1/browser/epg/metadata")) {
         backend = canonicalHomeCacheBackend(request.path.substr(at + 1));
         if (backend.empty()) return;
         epg = true;

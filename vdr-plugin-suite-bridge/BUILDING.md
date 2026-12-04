@@ -95,6 +95,26 @@ python3 tools/check_packaging_tracked_artifacts.py
 
 Debian packaging of the independent plugin now additionally contains `/usr/lib/tmpfiles.d/vdr-suite-live.conf`. Its purpose is to provision VDR-owned, mode 0700 transport subdirectories under `/run/vdr` for Live-TV/HbbTV. The plugin-only Debian build profile stages this file from `packaging/systemd/vdr-suite-live.conf` without building the daemon; the plain `make -C vdr-plugin-suite-bridge install DESTDIR=...` path still stages the plugin library only. Do not run `systemd-tmpfiles --create` or change the live VDR service during package acceptance. Fresh-install execution of the tmpfiles lifecycle remains unvalidated pending isolated installation tests.
 
+## Native status change hints (PERF-E2E.3)
+
+The native Recording handler state is observed in the existing MainThreadHook
+using VDR's recording read-lock ordering and bounded one-millisecond read-lock
+acquisition. A changed serial increments the independent optional
+`handler_change` SNAP counter and uses the existing StatusSubscribe hint.
+Schema-4 `total` keeps its legacy sum so older parsers remain compatible.
+The counter signals queue/lifecycle changes, not successful cut completion.
+The Core must confirm any result using its existing exact native readback.
+
+Private local control operation 25 (StatusSubscribe) has no request payload.
+Acknowledgement and change hints use reply 900 with `status-changed-v1`.
+It shares the existing event dispatcher, not the HbbTV presentation contract.
+Native callbacks increment their existing counters and set one atomic dirty bit.
+MainThreadHook transfers it with try-lock; a contended dispatcher retains the
+bit for the next native main-thread hook. Socket writes remain in the control
+plane, never in callbacks or the hook. The full SNAP is still authoritative;
+subscription/reconnect triggers a readback, and old/remote plugins retain the
+existing health cadence and backoff. No native mutation operation changed.
+
 
 ## Public API v1 F5 – live Timer DELETE with recording stop
 
@@ -108,14 +128,40 @@ stop/readback requires a separate operator-authorized test with a disposable
 recording; no such live write is implied by a successful build.
 
 
-## Native status change hints (PERF-E2E.3)
+### Private native editing ledger readback
 
-Private local control operation 25 (StatusSubscribe) has no request payload.
-Acknowledgement and change hints use reply 900 with `status-changed-v1`.
-It shares the existing event dispatcher, not the HbbTV presentation contract.
-Native callbacks increment their existing counters and set one atomic dirty bit.
-MainThreadHook transfers it with try-lock; a contended dispatcher retains the
-bit for the next native main-thread hook. Socket writes remain in the control
-plane, never in callbacks or the hook. The full SNAP is still authoritative;
-subscription/reconnect triggers a readback, and old/remote plugins retain the
-existing health cadence and backoff. No native mutation operation changed.
+The existing private NCUT and NMARKS SVDRP families support LOOKUP with the
+same typed request fields as EXEC. The verb itself is not part of the canonical
+request identity. LOOKUP returns only an exact terminal entry in the existing
+in-memory provider-epoch ledger. Missing, stale, conflicting and in-progress
+entries report outcome_unknown, not rejection. LOOKUP never reserves a ledger
+slot or calls the VDR mutation callback. The public SVDRP help and the existing
+CAP/EXEC contracts are unchanged. Independent plugin tests exercise these
+boundaries. A VDR restart loses the in-memory ledger; no result is inferred.
+
+## Optional MP3 provider snapshot (MUSIC.1)
+
+The private typed local control plane supports MusicSnapshot (operation 26,
+empty request). Only native MP3 capability discovery and in-memory playback
+state are read; absence is provider-unavailable. State and library availability
+are distinct; filename/stream URL never leaves the adapter. No provider
+link dependency, new socket, catalog I/O or public route is introduced.
+The existing control-plane plugin/Agent tests exercise the adapter and wire
+operation. Full runtime and SSE integration remain pending.
+
+MusicSubscribe (operation 27) adds a private, coalesced Music change hint to
+the existing control-plane event worker. The MP3-Event-v1 callback retains
+only an atomic pending flag; MainThreadHook hands it off without waiting.
+Initial/reconnect hints instruct consumers to read the authoritative snapshot.
+No polling, public SSE route or new listener is introduced. Existing status
+and HbbTV event domains remain isolated.
+
+MusicCatalogQuery (operation 28) keeps a single pending private socket request
+until the native MP3 result arrives. MainThreadHook submits on the required
+VDR thread; the result callback copies at most 12 borrowed rows into the
+slot. The existing accept worker returns the correlated page, handles the
+request deadline and closes the socket; no service lane waits for native SQL.
+The private binary page uses length-prefixed exact source/album identities
+and omits the native path and error text. Twelve rows guarantee that even
+maximum-length projected fields fit the existing 128 KiB frame; callers page
+using the native MORE flag. No public API or runtime activation is added.

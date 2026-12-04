@@ -1,5 +1,7 @@
 #include "VdrSnapshotReadService.h"
 
+#include <algorithm>
+
 VdrSnapshotReadService::VdrSnapshotReadService(
     ISnapshotAccessService& snapshotAccessService)
     : snapshotAccessService_(snapshotAccessService)
@@ -16,32 +18,26 @@ std::vector<VdrSnapshot> VdrSnapshotReadService::getSnapshots() const
     return snapshotAccessService_.snapshots();
 }
 
-bool VdrSnapshotReadService::hasSnapshotForBackend(
-    const std::string& backendId) const
+std::vector<VdrSnapshotSummary> VdrSnapshotReadService::getSummaries() const
 {
-    return snapshotAccessService_.hasSnapshotForBackend(backendId);
-}
-
-namespace
-{
-VdrSnapshotSummary summarize(const VdrSnapshot* snapshot)
-{
-    if (!snapshot) return {};
-    return {true, snapshot->channels.size(), snapshot->events.size(),
-            snapshot->timers.size(), snapshot->recordings.size(),
-            snapshot->status.diskFreeMb};
-}
+    return snapshotAccessService_.snapshotSummaries();
 }
 
 VdrSnapshotSummary VdrSnapshotReadService::getSummary() const
 {
-    return summarize(snapshotAccessService_.snapshot());
+    return VdrSnapshotSummary::fromSnapshot(snapshotAccessService_.snapshot());
 }
 
 VdrSnapshotSummary VdrSnapshotReadService::getSummaryForBackend(
     const std::string& backendId) const
 {
-    return summarize(snapshotAccessService_.snapshotForBackend(backendId));
+    return VdrSnapshotSummary::fromSnapshot(snapshotAccessService_.snapshotForBackend(backendId));
+}
+
+bool VdrSnapshotReadService::hasSnapshotForBackend(
+    const std::string& backendId) const
+{
+    return snapshotAccessService_.hasSnapshotForBackend(backendId);
 }
 
 VdrStatus VdrSnapshotReadService::getStatus() const
@@ -130,6 +126,26 @@ std::vector<VdrChannel> VdrSnapshotReadService::getChannelsForBackend(
     return snapshot ? snapshot->channels : std::vector<VdrChannel>{};
 }
 
+std::optional<bool> VdrSnapshotReadService::containsChannelForBackend(
+    const std::string& backendId, const std::string& channelId) const
+{
+    const auto* snapshot = snapshotAccessService_.snapshotForBackend(backendId);
+    if (!snapshot) return std::nullopt;
+    return std::any_of(snapshot->channels.begin(), snapshot->channels.end(),
+        [&channelId](const VdrChannel& channel) { return channel.id == channelId; });
+}
+
+std::optional<VdrChannel> VdrSnapshotReadService::getChannelForBackend(
+    const std::string& backendId, const std::string& channelId) const
+{
+    const auto* snapshot = snapshotAccessService_.snapshotForBackend(backendId);
+    if (!snapshot) return std::nullopt;
+    const auto found = std::find_if(snapshot->channels.begin(), snapshot->channels.end(),
+        [&channelId](const VdrChannel& channel) { return channel.id == channelId; });
+    if (found == snapshot->channels.end()) return std::nullopt;
+    return *found;
+}
+
 std::vector<VdrEvent> VdrSnapshotReadService::getEvents() const
 {
     const auto snapshot = snapshotAccessService_.snapshot();
@@ -143,6 +159,18 @@ std::vector<VdrEvent> VdrSnapshotReadService::getEventsForBackend(
         snapshotAccessService_.snapshotForBackend(backendId);
 
     return snapshot ? snapshot->events : std::vector<VdrEvent>{};
+}
+
+std::vector<VdrEvent> VdrSnapshotReadService::getEventsForChannel(
+    const std::string& backendId, const std::string& channelId) const
+{
+    const auto* snapshot = snapshotAccessService_.snapshotForBackend(backendId);
+    std::vector<VdrEvent> result;
+    if (snapshot) {
+        for (const auto& event : snapshot->events)
+            if (event.channelId == channelId) result.push_back(event);
+    }
+    return result;
 }
 
 SearchTimerPreviewEpgCache& VdrSnapshotReadService::searchTimerPreviewEpgCache()

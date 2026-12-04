@@ -957,10 +957,16 @@ async function checkPublicMutations() {
   // untrusted SSE state object or a repeated POST.
   mutationState = 'accepted';
   let card = open('inactive');
+  assert.strictEqual(mod.canRefreshLive(),true);
+  card.open = true;
+  assert.strictEqual(mod.canRefreshLive(),false,'open editor/card retains its DOM');
+  card.open = false;
+  assert.strictEqual(mod.canRefreshLive(),true);
   let activate = button(card,'Aktivieren');
   await activate.listeners.click();
   assert.strictEqual(writes.length, 5);
   assert.strictEqual(activate.disabled, true);
+  assert.strictEqual(mod.canRefreshLive(),false,'accepted operation must not be detached by background refresh');
   const stream = streams[0];
   assert(stream);
   const mutationFeedback = find(card,node => node.className.startsWith('searchtimer-feedback'));
@@ -1001,6 +1007,7 @@ async function checkPublicMutations() {
   await remove.listeners.click();
   assert.strictEqual(writes.length, 6);
   assert.strictEqual(remove.disabled, true);
+  assert.strictEqual(mod.canRefreshLive(),false,'ambiguous operation retains its feedback');
   await remove.listeners.click();
   assert.strictEqual(writes.length, 6, 'ambiguous transport must never write twice');
   loseResponse = false;
@@ -1188,7 +1195,129 @@ async function checkNamedSelectors() {
   assert.strictEqual(copiedPayload.startTime,2045);
   assert(copied.elements.channelId.children.some(o=>o.textContent==='1 · Das Erste HD'));
 }
-checkEditorFullWrites().then(checkPublicMutations).then(checkNamedSelectors).then(function() {
+
+async function checkEpgEditorReadiness() {
+  const mount = new FormElement('main');
+  const tasks = new Map();
+  let nextTimer = 0, navigationClicks = 0, scrolls = 0;
+  let finishChannels, channelReads = 0;
+  mount.querySelector = () => findForm(mount);
+  const doc = {
+    head: new FormElement('head'), documentElement: {dataset: {}},
+    createElement: tag => new FormElement(tag), getElementById: () => null,
+    addEventListener() {},
+    querySelector(selector) {
+      return selector === '[data-module="searchtimers"]'
+        ? {click() { navigationClicks += 1; }} : null;
+    }
+  };
+  const browser = {
+    setTimeout(fn, ms) { tasks.set(++nextTimer, {fn, ms}); return nextTimer; },
+    clearTimeout(id) { tasks.delete(id); }
+  };
+  const context = {window: browser, document: doc, Promise, Object, Array, Boolean,
+    Number, Date, String, Set, Map, Math, JSON, Uint8Array,
+    Event: function Event(type) { this.type = type; }};
+  vm.runInNewContext(source, context);
+  const epgSource = fs.readFileSync(path.resolve(__dirname, '..', 'epg-searchtimer-actions.js'), 'utf8');
+  vm.runInNewContext(epgSource, context);
+  const mod = browser.VdrSuiteSearchTimerBrowser;
+  mod.configureContext({detailDataElement: mount, getSelectedBackendId: () => 'living-room', clientApi: {
+    fetchClientChannels() {
+      channelReads += 1;
+      return new Promise(resolve => { finishChannels = resolve; });
+    },
+    fetchClientRecordingFolder: async () => ({folders: []})
+  }});
+  const result = browser.VdrSuiteEpgSearchTimerActions.openSearchTimerEditor({
+    title: 'Tatort', channelId: 'ZDF', channelGroup: 'Public'
+  });
+  assert.strictEqual(navigationClicks, 1);
+  assert.deepStrictEqual(Array.from(tasks.values(), t => t.ms), [4000]);
+  mod.renderList({searchTimers: []});
+  const form = findForm(mount);
+  form.closest = () => form.parentElement.parentElement;
+  form.scrollIntoView = () => { scrolls += 1; };
+  for (const control of Object.values(form.elements)) {
+    control.form = form;
+    control.dispatchEvent = event => {
+      if (control.listeners[event.type]) control.listeners[event.type]();
+    };
+    Object.defineProperty(control, 'options', {get() { return this.children; }});
+  }
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+  assert.strictEqual(form.elements.query.value, 'Tatort');
+  assert.strictEqual(mod.buildCreatePayload(form).channelMin, 'ZDF');
+  assert.strictEqual(Array.from(tasks.values()).filter(t => t.ms > 0).length, 1);
+  for (const [id, task] of Array.from(tasks)) {
+    if (task.ms === 0) { tasks.delete(id); task.fn(); }
+  }
+  assert.strictEqual(channelReads, 1);
+  finishChannels({channels: [
+    {id: 'ARD', name: 'Das Erste', group: 'Public'},
+    {id: 'ZDF', name: 'ZDF', group: 'Public'}
+  ]});
+  assert.strictEqual(await result, form);
+  assert.strictEqual(form.elements.channelId.value, 'ZDF');
+  assert.strictEqual(form.elements.manualChannelMin.value, '');
+  assert.strictEqual(mod.buildCreatePayload(form).channelMin, 'ZDF');
+  assert.strictEqual(mod.buildCreatePayload(form).channelMax, 'ZDF');
+  assert.strictEqual(scrolls, 1);
+  assert.strictEqual(tasks.size, 0);
+  assert.strictEqual(await mod.waitForCreateForm(4000), form);
+  assert.strictEqual(tasks.size, 0);
+}
+
+async function checkSearchTimerLiveReadOwner() {
+  const appSource=fs.readFileSync(path.resolve(__dirname,'..','app.js'),'utf8');
+  const start=appSource.indexOf('let searchTimerLoadSequence = 0;');
+  const end=appSource.indexOf('function appendSettingsLine(',start);
+  assert(start>=0 && end>start);
+  let backend='default', visible=false, canRefresh=true, loading=0;
+  const reads=[], renders=[];
+  const list={querySelector(){return null;}};
+  const mount={querySelector(){return visible ? list : null;}};
+  const ctx=vm.createContext({Promise,JSON,window:{},document:{hidden:false},
+    browserSessionFrontendActive:true,selectedModule:'searchtimers',
+    selectedEpgBackendId:()=>backend,
+    frontendPlatformModule:()=>({canRefreshLive:()=>canRefresh}),
+    frontendPlatformMountTarget:()=>mount,detailDataElement:mount,
+    frontendPlatformClientApi:()=>({fetchPublicSearchTimers(options) {
+      assert.strictEqual(options.backend,backend);
+      return new Promise(resolve=>reads.push(resolve));
+    }}),
+    listFromResponse:(data,key)=>data[key]||data.items,
+    renderModuleLoading(){loading++;visible=false;},
+    renderModuleError(title,error){throw error;},
+    renderSearchTimersThroughModule(data){visible=true;renders.push(data);}
+  });
+  vm.runInContext('let currentSearchTimers=null;'+appSource.slice(start,end),ctx);
+  const run=code=>vm.runInContext(code,ctx);
+  const flush=async()=>{for(let i=0;i<16;i++) await Promise.resolve();};
+  run('loadSearchTimers()'); await flush();
+  reads[0]({items:[{id:'a'}]}); await flush();
+  assert.strictEqual(renders.length,1);
+  canRefresh=false;
+  run('refreshSearchTimersFromLive()'); await flush();
+  assert.strictEqual(reads.length,1,'editor/operation retains pending hint');
+  canRefresh=true; run('resumeSearchTimerLive()'); await flush();
+  assert.strictEqual(reads.length,2);
+  run('refreshSearchTimersFromLive()'); run('refreshSearchTimersFromLive()'); await flush();
+  assert.strictEqual(reads.length,2);
+  reads[1]({items:[{id:'a'}]}); await flush();
+  assert.strictEqual(renders.length,1); assert.strictEqual(reads.length,3);
+  canRefresh=false; reads[2]({items:[{id:'b'}]}); await flush();
+  assert.strictEqual(renders.length,1); assert.strictEqual(reads.length,3);
+  canRefresh=true; run('resumeSearchTimerLive()'); await flush();
+  reads[3]({items:[{id:'b'}]}); await flush();
+  assert.strictEqual(renders.length,2); assert.strictEqual(loading,1);
+  run('refreshSearchTimersFromLive()'); await flush();
+  backend='other'; run('loadSearchTimers()'); await flush();
+  reads[4]({items:[{id:'stale'}]}); await flush(); assert.strictEqual(renders.length,2);
+  reads[5]({items:[{id:'new'}]}); await flush(); assert.strictEqual(renders.length,3);
+}
+
+checkEditorFullWrites().then(checkPublicMutations).then(checkNamedSelectors).then(checkEpgEditorReadiness).then(checkSearchTimerLiveReadOwner).then(function() {
   console.log('test_searchtimer_workflows_runtime passed');
 }).catch(function(error) {
   console.error(error);

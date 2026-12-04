@@ -769,7 +769,24 @@ function wait(milliseconds) {
   delete window.VdrSuiteHomeCache;
   const publicRoot='fld1_'+'a'.repeat(32), publicChild='fld1_'+'b'.repeat(32);
   const publicRecording='rec_'+'c'.repeat(32), artwork='d'.repeat(32);
-  const publicCalls=[];
+  const missingRecording='rec_'+'e'.repeat(32);
+  const recoveredArtwork='f'.repeat(32);
+  const publicCalls=[], recoveryCalls=[];
+  let sameIdOnly = true;
+  client.requestJson=(url,options)=>{
+    const id=url.slice('/api/v1/recordings/'.length);
+    assert([publicRecording,missingRecording].includes(id));
+    assert.deepStrictEqual(Object.keys(options.query),['backendId']);
+    assert.strictEqual(options.query.backendId,'backend-a');
+    recoveryCalls.push(id);
+    return Promise.resolve({recordingId:id,backendId:'backend-a',metadata:{
+      state:'available',source:'restfulapi-scraper-bridge',contentKind:'movie',
+      images:id===publicRecording?[{orientation:'portrait',image:{available:true,
+        url:'/api/v1/recordings/'+id+'/artwork/'+artwork+'?backendId=backend-a'}}]:[],
+      preferredArtwork:{available:true,url:'/api/v1/recordings/'+id+
+        '/artwork/'+(sameIdOnly && id===publicRecording ? artwork : recoveredArtwork)+'?backendId=backend-a'}
+    }});
+  };
   const publicCard=makeCard('folder',publicRoot,'Public root');
   publicCard.__vdrSuiteFolderEntry={folderId:publicRoot,name:'Public root',recordingCount:1};
   const publicSection=makeSection('folders',publicCard);
@@ -780,10 +797,11 @@ function wait(milliseconds) {
     const root=options.query.folderId===publicRoot;
     assert(root || options.query.folderId===publicChild);
     return Promise.resolve({publicFolder:true,recordingFolder:true,offset:0,
-      returnedCards:1,nextOffset:1,hasMore:false,
-      folders:root?[{folderId:publicChild,name:'Nested child',recordingCount:1,
+      returnedCards:root?1:2,nextOffset:root?1:2,hasMore:false,
+      folders:root?[{folderId:publicChild,name:'Nested child',recordingCount:2,
         representativeRecording:{recordingId:publicRecording,backendId:'backend-a',preferredArtworkId:artwork}}]:[],
-      recordings:root?[]:[{recordingId:publicRecording,backendId:'backend-a',title:'Public recording',preferredArtworkId:artwork}]});
+      recordings:root?[]:[{recordingId:publicRecording,backendId:'backend-a',title:'Public recording',preferredArtworkId:artwork},
+        {recordingId:missingRecording,backendId:'backend-a',title:'Missing poster'}]});
   };
   clickElement(publicCard); await settle(); await settle();
   let publicExpansion=publicSection.querySelector('.media-home-inline-expansion');
@@ -791,9 +809,31 @@ function wait(milliseconds) {
   assert(publicNested);
   assert.strictEqual(publicNested.dataset.inlineFolderPath,publicChild);
   assert.strictEqual(publicNested.querySelector('strong').textContent,'Nested child');
+  publicNested.querySelector('img').emit('error');
+  await settle(); await settle();
+  assert.strictEqual(publicNested.querySelector('img').src,
+    '/api/v1/recordings/'+publicRecording+'/artwork/'+artwork+'?backendId=backend-a',
+    'same-ID preview failure must try original bytes, also for representative folder artwork');
+  assert.deepStrictEqual(recoveryCalls,[publicRecording]);
+  recoveryCalls.length=0;
+  sameIdOnly=false;
   clickElement(publicNested); await settle(); await settle();
   publicExpansion=publicSection.querySelector('.media-home-inline-expansion');
-  assert.strictEqual(publicExpansion.querySelector('.media-home-discovery-card.recording').dataset.recordingId,publicRecording);
+  const publicCards=publicExpansion.querySelectorAll('.media-home-discovery-card.recording');
+  assert.strictEqual(publicCards[0].dataset.recordingId,publicRecording);
+  assert.strictEqual(publicCards[1].dataset.recordingId,missingRecording);
+  assert.deepStrictEqual(recoveryCalls,[missingRecording],
+    'only missing posters require detail recovery; valid cards keep the fast path');
+  assert.strictEqual(publicCards[1].querySelector('img').src,
+    '/api/v1/recordings/'+missingRecording+'/artwork/'+recoveredArtwork+'?backendId=backend-a&variant=home');
+  publicCards[0].querySelector('img').emit('error');
+  await settle(); await settle();
+  assert.deepStrictEqual(recoveryCalls,[missingRecording,publicRecording]);
+  const repaired=publicCards[0].querySelector('img');
+  assert.strictEqual(repaired.src,
+    '/api/v1/recordings/'+publicRecording+'/artwork/'+recoveredArtwork+'?backendId=backend-a&variant=home');
+  repaired.emit('error'); await settle();
+  assert.deepStrictEqual(recoveryCalls,[missingRecording,publicRecording],'no retry loop');
   clickElement(publicExpansion.querySelector('.media-home-inline-back')); await settle(); await settle();
   assert.deepStrictEqual(publicCalls.map(call=>call.query.folderId),[publicRoot,publicChild,publicRoot]);
   console.log('phase66 Home inline genre public metadata, paginated folder and preview contract ok');

@@ -114,7 +114,7 @@
   }
 
   function clear(reason) {
-    if (authenticated && global.VdrSuiteHomeCache) global.VdrSuiteHomeCache.sessionBoundary();
+    if (authenticated && global.VdrSuiteHomeCache) global.VdrSuiteHomeCache.sessionBoundary(reason === 'logout');
     sessionRevision += 1;
     cancelExpiryTimer();
     csrfToken = '';
@@ -265,6 +265,9 @@
       throw new Error(fallbackMessage);
     }
 
+    // Requests dispatched before this accepted session belong to the old
+    // browser-session lifecycle, including requests sent during login.
+    sessionRevision += 1;
     csrfToken = nextCsrfToken;
     expiresAt = nextExpiresAt;
     authenticated = true;
@@ -274,7 +277,7 @@
     return snapshot();
   }
 
-  function inspectSecurityResponse(response) {
+  function inspectSecurityResponse(response, requestRevision, requestAuthenticated) {
     if (!response || (response.status !== 401 && response.status !== 403) ||
         typeof response.clone !== 'function') {
       return Promise.resolve(response);
@@ -289,7 +292,9 @@
 
     return parseResponse(inspectionResponse).then(function (payload) {
       const reason = securityReason(payload);
-      if (reason) {
+      // A late 401/403 from an older (or anonymous) request must never
+      // invalidate a newer login. Restore/login handle their own responses.
+      if (reason && requestAuthenticated && requestRevision === sessionRevision) {
         clear(reason);
       }
       return response;
@@ -305,7 +310,11 @@
 
     const nativeFetch = global.fetch.bind(global);
     const observedFetch = function (input, init) {
-      return nativeFetch(input, init).then(inspectSecurityResponse);
+      const requestRevision = sessionRevision;
+      const requestAuthenticated = authenticated;
+      return nativeFetch(input, init).then(function (response) {
+        return inspectSecurityResponse(response, requestRevision, requestAuthenticated);
+      });
     };
     observedFetch.__vdrSuiteSessionObserved = true;
     global.fetch = observedFetch;
@@ -376,6 +385,11 @@
           )
         );
       });
+    }).catch(function (error) {
+      // A failed restore started before a successful login is no longer
+      // authoritative. Do not let its rejection reset the active shell.
+      if (revision !== sessionRevision) return snapshot();
+      throw error;
     }).finally(function () {
       restorePromise = null;
     });
@@ -398,7 +412,7 @@
       )));
     }
 
-    if (global.VdrSuiteHomeCache) global.VdrSuiteHomeCache.sessionBoundary();
+    if (global.VdrSuiteHomeCache) global.VdrSuiteHomeCache.sessionBoundary(true);
     const revision = sessionRevision + 1;
     sessionRevision = revision;
     let authorization;
@@ -432,7 +446,7 @@
           return snapshot();
         }
 
-        if (global.VdrSuiteHomeCache) global.VdrSuiteHomeCache.sessionBoundary();
+        if (global.VdrSuiteHomeCache) global.VdrSuiteHomeCache.sessionBoundary(true);
         return acceptSessionPayload(
           payload,
           translated(
@@ -495,7 +509,7 @@
       return Promise.resolve(null);
     }
 
-    if (global.VdrSuiteHomeCache) global.VdrSuiteHomeCache.sessionBoundary();
+    if (global.VdrSuiteHomeCache) global.VdrSuiteHomeCache.sessionBoundary(true);
     sessionRevision += 1;
     const submittedCsrf = csrfToken;
     return global.fetch(LOGOUT_PATH, {
@@ -900,7 +914,11 @@
           reloadAfterFirstAdmin = true;
           setSetupMode(false);
           return login(name, submittedPassword);
-        }).then(function () {
+        }).then(function (state) {
+          if (!state.authenticated || !isAuthenticated()) {
+            throw new Error(translated('Anmeldung wurde unterbrochen. Bitte erneut anmelden.',
+              'Sign-in was interrupted. Please sign in again.'));
+          }
           username.value = '';
           displayName.value = '';
           message.textContent = '';
@@ -923,7 +941,11 @@
       const loginRequest = login(username.value, password.value);
       password.value = '';
 
-      loginRequest.then(function () {
+      loginRequest.then(function (state) {
+        if (!state.authenticated || !isAuthenticated()) {
+          throw new Error(translated('Anmeldung wurde unterbrochen. Bitte erneut anmelden.',
+            'Sign-in was interrupted. Please sign in again.'));
+        }
         username.value = '';
         message.textContent = '';
         if (typeof dialog.close === 'function') {

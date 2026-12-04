@@ -211,7 +211,8 @@ int main()
     assert(!mediaToolsActivationPermits(
         committed.intent, "agent-replaced", "instance-restarted", 20,
         std::string(64, 'a')));
-    assert(!mediaToolsActivationPermits(
+    // The independently trusted new digest keeps the same enrolled Agent enabled.
+    assert(mediaToolsActivationPermits(
         committed.intent, "agent-a", "instance-restarted", 20,
         std::string(64, 'b')));
     assert(!mediaToolsActivationPermits(
@@ -235,8 +236,8 @@ int main()
     // Read-only recovery must never silently update administrative CAS state.
     assert(store.read(actor, "rectools", "backend-a").intent.revision == 1);
 
-    // A handler hash upgrade cannot reuse an old administrator's enable,
-    // even when Agent identity, process instance and generation are unchanged.
+    // A user-requested re-enable can still refresh the audited historical pin,
+    // but independently trusted updates do not require another enable action.
     auto upgradeBackend = backend();
     upgradeBackend.backendId = "backend-upgrade";
     auto upgrade = trustedEvidence();

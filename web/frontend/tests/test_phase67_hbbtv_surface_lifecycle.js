@@ -18,6 +18,12 @@ let width = 640;
 let frameRevision = 1;
 let frameAvailable = true;
 let mediaActive = false;
+let mediaGeometry = null;
+let layoutReads = 0;
+let mediaReadCount = 0;
+let pendingMedia = null;
+let pendingStatus = null;
+let statusReadCount = 0;
 let sessionNumber = 0;
 let session;
 let pendingInput = null;
@@ -69,6 +75,7 @@ function node(tag) {
     play() { return Promise.resolve(); }, pause() {},
     load() { this.videoWidth = 0; this.videoHeight = 0; },
     getBoundingClientRect() {
+      layoutReads++;
       const ratio = this.style.getPropertyValue('aspect-ratio').split('/').map(Number);
       const height = ratio.length === 2 ? width * ratio[1] / ratio[0] : 150;
       return {left: 0, top: 0, width, height};
@@ -187,7 +194,11 @@ const client = {
       capabilities: {inputActions: ['ok', 'red', 'green', 'up', 'down', 'left', 'right']}};
     return Promise.resolve(session);
   },
-  fetchClientHbbtvSessionStatus() { return Promise.resolve(session); },
+  fetchClientHbbtvSessionStatus() {
+    statusReadCount++;
+    const response = session;
+    return pendingStatus ? pendingStatus.then(() => response) : Promise.resolve(response);
+  },
   fetchClientHbbtvSessionInput({payload}) {
     requests.push({kind: 'input', payload});
     frameRevision++;
@@ -229,8 +240,13 @@ const client = {
       bytes: qoiFullFrame()
     });
   },
-  fetchClientHbbtvMedia() { return Promise.resolve({sessionId: session.sessionId, backendId: 'default',
-    available: mediaActive, state: mediaActive ? 'streaming' : 'none', mediaRevision: 1, fullscreen: true}); },
+  fetchClientHbbtvMedia() {
+    mediaReadCount++;
+    const response = {sessionId: session.sessionId, backendId: 'default',
+      available: mediaActive, state: mediaActive ? 'streaming' : 'none', mediaRevision: 1,
+      fullscreen: !mediaGeometry, geometry: mediaGeometry};
+    return pendingMedia ? pendingMedia.then(() => response) : Promise.resolve(response);
+  },
   mutateClientHbbtvMedia({payload}) {
     requests.push({kind: 'hbbtv-media', payload});
     return Promise.resolve({mediaSession: {id: 'hbbtv_media_test', resourceKind: 'hbbtv-media',
@@ -299,13 +315,41 @@ async function run() {
   assert.strictEqual(canvas.pixels[3], 255, 'pre-media application frame is deliberately opaque');
   assert.strictEqual(workerInstances.length, 1, 'QOI worker is created once for the active Live-TV view');
   assert(workerInstances[0].decodeCount > 0, 'first frame is decoded through the worker');
-  mediaActive = true; await tick();
+  mediaActive = true;
+  let finishMedia;
+  pendingMedia = new Promise(resolve => { finishMedia = resolve; });
+  const readsBeforeSlowMedia = mediaReadCount;
+  await tick();
+  assert.strictEqual(mediaReadCount, readsBeforeSlowMedia + 1);
+  // Several session STATUS ticks must not restart the in-flight MEDIA read.
+  await tick(); await tick(); await tick();
+  assert.strictEqual(mediaReadCount, readsBeforeSlowMedia + 1,
+    'slow media status remains single-flight despite active session status');
+  assert(!video.src.includes('hbbtv_media_test'));
+  pendingMedia = null;
+  finishMedia();
+  await flush();
   assert(video.src.includes('hbbtv_media_test'), 'actual canonical owner attached the external stream');
   assert.strictEqual(video.videoWidth, 0, 'external attach reset intrinsic metadata again');
   assert.strictEqual(canvas.style.height, '360px');
   assert.strictEqual(canvas.pixels[3], 0, 'media attach clears stale application pixels over the video rectangle');
   const canvasZ = Number(liveSource.match(/\.vdr-suite-hbbtv-overlay\{[^}]*z-index:(\d+)/)[1]);
   assert(Number(video.style.getPropertyValue('z-index')) < canvasZ, 'broadband video must remain BELOW the HbbTV application plane');
+  // Unchanged MEDIA replies need no forced layout; actual geometry and
+  // independently observed viewport changes still update composition.
+  const layoutBeforeUnchanged = layoutReads;
+  const readsBeforeUnchanged = mediaReadCount;
+  await tick();
+  assert(mediaReadCount > readsBeforeUnchanged);
+  assert.strictEqual(layoutReads, layoutBeforeUnchanged,
+    'unchanged media geometry with a live ResizeObserver does not force layout');
+  mediaGeometry = {x: 4, y: 2, width: 8, height: 4};
+  await tick();
+  assert(layoutReads > layoutBeforeUnchanged);
+  assert(video.style.getPropertyValue('transform').includes('translate(160px,80px)'));
+  mediaGeometry = null;
+  await tick();
+  assert.strictEqual(video.style.getPropertyValue('transform'), 'none');
   const readsBeforeInput = presentationRequests.length;
   remote('ok').click(); await flush();
   assert.deepStrictEqual({...requests.find(v => v.kind === 'input').payload},
@@ -413,8 +457,27 @@ async function run() {
   assert(presentationRequests.length > frameReadsBeforeRefresh,
     'recreated canvas performs one full frame readback');
 
+  // Reopening the same mounted Live view must not start another STATUS
+  // request while an old active-session response is still in flight.
+  let finishStatus;
+  pendingStatus = new Promise(resolve => { finishStatus = resolve; });
+  const statusBefore = statusReadCount;
+  await tick();
+  assert.strictEqual(statusReadCount, statusBefore + 1);
+  live.open(); await flush(); await tick();
+  live.open(); await flush(); await tick();
+  assert.strictEqual(statusReadCount, statusBefore + 1,
+    'view refresh must not duplicate a pending session read');
+  const closingSource = liveUpdateSource;
   find('.vdr-suite-hbbtv-session-toggle').click(); await flush(); await tick();
-  assert.strictEqual(firstEventSource.closed, true, 'confirmed session close releases the SSE rail');
+  assert.strictEqual(closingSource.closed, true, 'confirmed session close releases the SSE rail');
+  assert.strictEqual(firstEventSource.closed, true);
+  assert.strictEqual(statusReadCount, statusBefore + 1,
+    'a canonical closed response needs no additional STATUS request');
+  pendingStatus = null;
+  finishStatus(); await flush(); await tick();
+  assert.strictEqual(live.snapshot().hbbtvSessionId, '',
+    'late active response cannot resurrect a closed session');
   assert.strictEqual(video.style.getPropertyValue('aspect-ratio'), originalRatio, 'close restores the broadcast layout');
   assert.strictEqual(video.style.getPropertyValue('z-index'), '');
   assert(video.src.includes('live_session_test'), 'close restores broadcast through the same owner');
@@ -442,12 +505,45 @@ async function run() {
   remote('ok').click(); await flush();
   assert.strictEqual(requests.filter(v => v.kind === 'input').at(-1).payload.sessionId, 'app_2');
 
+  // A slow active MEDIA reply after the provider reports failure must not
+  // attach a stale single-consumer transport or schedule a new poll.
+  let finishTerminalMedia;
+  mediaActive = true;
+  pendingMedia = new Promise(resolve => { finishTerminalMedia = resolve; });
+  const startsBeforeTerminal = requests.filter(v => v.kind === 'hbbtv-media' && v.payload.operation === 'start').length;
+  const readsBeforeTerminal = mediaReadCount;
+  await tick();
+  assert.strictEqual(mediaReadCount, readsBeforeTerminal + 1);
+  session = {...session, state: 'failed'};
+  await tick();
+  assert.strictEqual(live.snapshot().hbbtvSessionState, 'failed');
+  assert.strictEqual(secondEventSource.closed, true);
+  assert.strictEqual(canvas.hidden, true);
+  pendingMedia = null;
+  finishTerminalMedia();
+  await flush(); await tick(); await tick();
+  assert.strictEqual(mediaReadCount, readsBeforeTerminal + 1,
+    'terminal session cannot restart media polling from a late reply');
+  assert.strictEqual(requests.filter(v => v.kind === 'hbbtv-media' && v.payload.operation === 'start').length,
+    startsBeforeTerminal, 'late active response cannot attach a terminal application stream');
+  assert(video.src.includes('live_session_test'));
+  const framesBeforeTerminalReopen = presentationRequests.length;
+  live.open(); await flush(); await tick();
+  assert.strictEqual(mediaReadCount, readsBeforeTerminal + 1,
+    'reopening a terminal view does not revive its media polling');
+  assert.strictEqual(presentationRequests.length, framesBeforeTerminalReopen);
+  find('.vdr-suite-hbbtv-session-toggle').click(); await flush(); await tick();
+  frameRevision = 1; mediaActive = false;
+  find('.vdr-suite-hbbtv-session-toggle').click(); await flush(); await tick();
+  assert.strictEqual(live.snapshot().hbbtvSessionId, 'app_3');
+  const thirdEventSource = liveUpdateSource;
+
   let finishInput;
   pendingInput = new Promise(resolve => { finishInput = resolve; });
   remote('ok').click(); await flush(); remote('green').click();
   const inputCount = requests.filter(v => v.kind === 'input').length;
   live.stop(); await flush();
-  assert.strictEqual(secondEventSource.closed, true, 'view teardown releases its SSE rail');
+  assert.strictEqual(thirdEventSource.closed, true, 'view teardown releases its SSE rail');
   finishInput(session); pendingInput = null; await flush();
   assert.strictEqual(requests.filter(v => v.kind === 'input').length, inputCount, 'queued stale input never reaches another session');
   assert.strictEqual(video.style.getPropertyValue('aspect-ratio'), originalRatio);

@@ -2359,13 +2359,13 @@ def check_client_api_contract():
 
     require(
         "function fetchClientEpgCacheNowNextArtwork(options)" in client_api
-        and "/api/epg/cache/now-next-artwork" in client_api,
-        "fetchClientEpgCacheNowNextArtwork() must own /api/epg/cache/now-next-artwork access"
+        and "/api/v1/browser/epg/now-next-artwork" in client_api,
+        "fetchClientEpgCacheNowNextArtwork() must own /api/v1/browser/epg/now-next-artwork access"
     )
 
     require(
-        "requestJson(" + chr(39) + "/api/epg/cache/window" + chr(39) in client_api,
-        "fetchClientEpgCacheWindow() must own /api/epg/cache/window access"
+        "requestJson(" + chr(39) + "/api/v1/browser/epg/window" + chr(39) in client_api,
+        "fetchClientEpgCacheWindow() must own /api/v1/browser/epg/window access"
     )
     require(
         "function fetchClientEpgCacheRefresh(options)" in client_api
@@ -2375,7 +2375,7 @@ def check_client_api_contract():
     )
 
     read_route_checks = {
-        "fetchClientEpgChannelWindow": ("/api/epg/channel-window",),
+        "fetchClientEpgChannelWindow": ("/api/v1/browser/epg/channel-window",),
         "fetchClientRecordingPersons": (
             "/api/v1/search/recordings",
         ),

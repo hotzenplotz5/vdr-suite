@@ -1,4 +1,5 @@
 #include "DaemonRuntimeRecordingMarks.h"
+#include "RecordingEditingReconciliationSchedule.h"
 
 #include "BackendAccessPolicy.h"
 #include "BackendAgentCommandDelivery.h"
@@ -13,6 +14,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace
 {
@@ -23,6 +25,9 @@ std::thread recordingMarksReconciliationThread;
 const std::vector<std::unique_ptr<BackendRuntimeContext>>*
     recordingMarksReconciliationRuntimeContexts = nullptr;
 BackendAgentCommandRepository* recordingMarksReconciliationCommands = nullptr;
+std::set<std::string> recordingMarksReconciliationRequests;
+std::set<std::string> recordingMarksChangedBackends;
+std::function<void()> recordingMarksChangedWakeup;
 
 std::int64_t nowSeconds()
 {
@@ -108,16 +113,27 @@ SuiteBridgeRecordingMarksResolver* recordingMarksResolverForBackend(
 
 void reconcileRecordingMarksMutationsOnce(
     const std::vector<std::unique_ptr<BackendRuntimeContext>>& runtimeContexts,
-    BackendAgentCommandRepository& commands)
+    BackendAgentCommandRepository& commands,
+    const BackendRuntimeContext& context,
+    RecordingEditingReconciliationSchedule& schedule)
 {
-    const auto candidates = commands.recordingMarksModifyReconciliationCandidates();
+    const auto& backendId = context.backendId;
+    bool querySucceeded = false;
+    const auto candidates = commands.recordingMarksModifyReconciliationCandidates(backendId, &querySucceeded);
+    if (!querySucceeded) { schedule.schedule(backendId, nowSeconds() + 5); return; }
+    if (candidates.empty()) return;
+    const auto* bridge = context.suiteBridgeAgentRuntime.get();
+    const auto observation = bridge ? bridge->health().observation : vdrsuite::agent::SuiteBridgeObservationSnapshot{};
+    const bool nativeHintsAvailable = observation.hasBaseline &&
+        observation.state == vdrsuite::agent::SuiteBridgeObservationState::SnapshotCurrent &&
+        !observation.baseline.counterOverflow;
     for (const auto& candidate : candidates)
     {
         SuiteBridgeRecordingMarksResolver* const resolver =
             recordingMarksResolverForBackend(
                 runtimeContexts,
                 candidate.assignment.backendId);
-        if (resolver == nullptr) continue;
+        if (resolver == nullptr) { schedule.schedule(backendId, nowSeconds() + 5); continue; }
 
         const VdrRecordingNativeMarks nativeMarks =
             resolver->resolve(candidate.recordingKey);
@@ -129,12 +145,16 @@ void reconcileRecordingMarksMutationsOnce(
                 nativeMarks.marksRevision) ||
             nativeMarks.marksRevision == candidate.expectedMarksRevision)
         {
+            if (!nativeHintsAvailable || nativeMarks.availability == VdrRecordingNativeMarksAvailability::TransportError ||
+                nativeMarks.availability == VdrRecordingNativeMarksAvailability::InvalidPayload ||
+                nativeMarks.availability == VdrRecordingNativeMarksAvailability::NativeUnreadable)
+                schedule.schedule(backendId, nowSeconds() + 5);
             continue;
         }
 
         BackendAgentRecordingMarksModifyVerification verification;
         std::string reasonCode;
-        commands.verifyRecordingMarksModifyReadback(
+        if (commands.verifyRecordingMarksModifyReadback(
             candidate.assignment.commandId,
             candidate.assignment.requestFingerprint,
             candidate.recordingKey,
@@ -142,7 +162,11 @@ void reconcileRecordingMarksMutationsOnce(
             nativeMarks.marksRevision,
             nowSeconds(),
             verification,
-            reasonCode);
+            reasonCode))
+            notifyDaemonRecordingMarksChanged(backendId);
+        else if (!nativeHintsAvailable || reasonCode == "recording_marks_modify_readback_repository_error" ||
+                 reasonCode.find("provider") != std::string::npos)
+            schedule.schedule(backendId, nowSeconds() + 5);
     }
 }
 
@@ -159,11 +183,15 @@ void stopRecordingMarksReconciliation()
     std::lock_guard<std::mutex> lock(recordingMarksReconciliationMutex);
     recordingMarksReconciliationRuntimeContexts = nullptr;
     recordingMarksReconciliationCommands = nullptr;
+    recordingMarksReconciliationRequests.clear();
+    recordingMarksChangedBackends.clear();
+    recordingMarksChangedWakeup = {};
 }
 
 void startRecordingMarksReconciliation(
     const std::vector<std::unique_ptr<BackendRuntimeContext>>& runtimeContexts,
-    BackendAgentCommandRepository& commands)
+    BackendAgentCommandRepository& commands,
+    std::function<void()> onChanged)
 {
     stopRecordingMarksReconciliation();
     {
@@ -171,28 +199,79 @@ void startRecordingMarksReconciliation(
         recordingMarksReconciliationStopRequested = false;
         recordingMarksReconciliationRuntimeContexts = &runtimeContexts;
         recordingMarksReconciliationCommands = &commands;
+        recordingMarksChangedWakeup = std::move(onChanged);
+        for (const auto& context : runtimeContexts)
+            if (context) recordingMarksReconciliationRequests.insert(context->backendId);
     }
 
     recordingMarksReconciliationThread = std::thread([]() {
+        RecordingEditingReconciliationSchedule schedule;
         std::unique_lock<std::mutex> lock(recordingMarksReconciliationMutex);
         while (!recordingMarksReconciliationStopRequested)
         {
-            const auto* runtimeContexts =
-                recordingMarksReconciliationRuntimeContexts;
-            BackendAgentCommandRepository* const commands =
-                recordingMarksReconciliationCommands;
+            const auto* runtimeContexts = recordingMarksReconciliationRuntimeContexts;
+            auto* commands = recordingMarksReconciliationCommands;
+            const auto requested = schedule.take(recordingMarksReconciliationRequests, nowSeconds());
             lock.unlock();
-            if (runtimeContexts != nullptr && commands != nullptr)
-                reconcileRecordingMarksMutationsOnce(*runtimeContexts, *commands);
+            if (runtimeContexts && commands && !requested.empty())
+            {
+                for (const auto& context : *runtimeContexts)
+                {
+                    if (!context || requested.count(context->backendId) == 0) continue;
+                    reconcileRecordingMarksMutationsOnce(*runtimeContexts, *commands, *context, schedule);
+                    if (context->embeddedMarksRuntime)
+                    {
+                        const auto result = context->embeddedMarksRuntime->reconcilePending(nowSeconds());
+                        if (result.changed) notifyDaemonRecordingMarksChanged(context->backendId);
+                        schedule.schedule(context->backendId, result.nextCheckAt);
+                        const auto* bridge = context->suiteBridgeAgentRuntime.get();
+                        const auto observation = bridge ? bridge->health().observation : vdrsuite::agent::SuiteBridgeObservationSnapshot{};
+                        if (result.pending && (!observation.hasBaseline ||
+                            observation.state != vdrsuite::agent::SuiteBridgeObservationState::SnapshotCurrent ||
+                            observation.baseline.counterOverflow))
+                            schedule.schedule(context->backendId, nowSeconds() + 5);
+                    }
+                }
+            }
             lock.lock();
-
-            recordingMarksReconciliationCv.wait_for(
-                lock,
-                std::chrono::seconds(1),
-                []() { return recordingMarksReconciliationStopRequested; });
+            schedule.wait(recordingMarksReconciliationCv, lock, [] {
+                return recordingMarksReconciliationStopRequested || !recordingMarksReconciliationRequests.empty();
+            });
         }
     });
 }
+}
+
+void notifyDaemonRecordingMarksChanged(const std::string& backendId)
+{
+    if (backendId.empty()) return;
+    std::function<void()> wakeup;
+    {
+        std::lock_guard<std::mutex> lock(recordingMarksReconciliationMutex);
+        if (recordingMarksReconciliationStopRequested || !recordingMarksReconciliationRuntimeContexts) return;
+        if (recordingMarksChangedBackends.empty()) wakeup = recordingMarksChangedWakeup;
+        recordingMarksChangedBackends.insert(backendId);
+    }
+    if (wakeup) wakeup();
+}
+
+void requestDaemonRecordingMarksReconciliation(const std::string& backendId)
+{
+    if (backendId.empty()) return;
+    {
+        std::lock_guard<std::mutex> lock(recordingMarksReconciliationMutex);
+        if (recordingMarksReconciliationStopRequested || !recordingMarksReconciliationRuntimeContexts) return;
+        recordingMarksReconciliationRequests.insert(backendId);
+    }
+    recordingMarksReconciliationCv.notify_one();
+}
+
+std::set<std::string> takeDaemonRecordingMarksChanges()
+{
+    std::lock_guard<std::mutex> lock(recordingMarksReconciliationMutex);
+    auto changed = std::move(recordingMarksChangedBackends);
+    recordingMarksChangedBackends.clear();
+    return changed;
 }
 
 bool configureDaemonRecordingMarksRuntime(
@@ -201,7 +280,8 @@ bool configureDaemonRecordingMarksRuntime(
     BackendRegistryService& backendRegistryService,
     BackendAccessPolicy& backendAccessPolicy,
     BackendAgentRepository& backendAgentRepository,
-    BackendAgentCommandRepository& backendAgentCommandRepository)
+    BackendAgentCommandRepository& backendAgentCommandRepository,
+    std::function<void()> onChanged)
 {
     VdrRecordingCacheRepository* const recordingCache =
         &recordingCacheRepository;
@@ -356,7 +436,10 @@ bool configureDaemonRecordingMarksRuntime(
                         dispatch.reasonCode = "recording_marks_modify_journal_unavailable";
                         return dispatch;
                     }
-                    return context->embeddedMarksRuntime->dispatch(request);
+                    const auto result = context->embeddedMarksRuntime->dispatch(request);
+                    if ((result.accepted && !result.verified) || result.reasonCode == "recording_marks_modify_journal_unavailable")
+                        requestDaemonRecordingMarksReconciliation(request.backendId);
+                    return result;
                 }
             }
             if (!existing.has_value() && request.replayOnly)
@@ -415,10 +498,61 @@ bool configureDaemonRecordingMarksRuntime(
                     assigned.assignment.requestFingerprint;
             }
             return dispatch;
+        },
+        [runtimeContexts, commands](const std::string& backendId,
+            const std::string& recordingKey, const std::string& operationId) {
+            RecordingMarksMutationDispatchResult result;
+            const auto existing = commands->findAssignmentForOperation(
+                backendId, operationId, vdrsuite::agent::kBackendAgentRecordingMarksModifyCommandType);
+            if (!existing) {
+                for (const auto& context : *runtimeContexts) {
+                    if (context && context->backendId == backendId && context->embeddedMarksRuntime)
+                    {
+                        const auto result = context->embeddedMarksRuntime->readOperation(recordingKey, operationId);
+                        if (result.reasonCode == "recording_marks_modify_lookup_retry" || result.reasonCode == "recording_marks_modify_journal_unavailable")
+                            requestDaemonRecordingMarksReconciliation(backendId);
+                        return result;
+                    }
+                }
+                result.reasonCode = "recording_marks_modify_assignment_not_found";
+                return result;
+            }
+            vdrsuite::agent::BackendAgentRecordingMarksModifyPayload payload;
+            std::string reason;
+            if (!backendAgentCommandValidAssignment(*existing) ||
+                !vdrsuite::agent::backendAgentRecordingMarksModifyParsePayload(existing->payload, payload, reason) ||
+                payload.backendId != backendId || payload.recordingKey != recordingKey ||
+                payload.backendGeneration != existing->backendGeneration) {
+                result.reasonCode = "recording_marks_modify_assignment_not_found";
+                return result;
+            }
+            const auto verification = commands->recordingMarksModifyVerificationForOperation(backendId, operationId);
+            if (verification.present) {
+                if (verification.commandId != existing->commandId ||
+                    verification.requestFingerprint != existing->requestFingerprint ||
+                    verification.recordingKey != recordingKey ||
+                    verification.expectedMarksRevision != payload.expectedMarksRevision ||
+                    !vdrsuite::agent::backendAgentRecordingMarksModifyRevisionTokenValid(verification.canonicalMarksRevision)) {
+                    result.reasonCode = "recording_marks_modify_verification_conflict";
+                    return result;
+                }
+                result.verified = true;
+                result.canonicalMarksRevision = verification.canonicalMarksRevision;
+            } else {
+                if (commands->recordingMarksModifyRejectedForOperation(
+                    backendId, operationId, existing->commandId, existing->requestFingerprint)) {
+                    result.reasonCode = "recording_marks_modify_rejected";
+                    return result;
+                }
+            }
+            result.accepted = result.replayed = true;
+            result.commandId = existing->commandId;
+            result.requestFingerprint = existing->requestFingerprint;
+            return result;
         });
 
     if (!configured) return false;
-    startRecordingMarksReconciliation(backendRuntimeContexts, backendAgentCommandRepository);
+    startRecordingMarksReconciliation(backendRuntimeContexts, backendAgentCommandRepository, std::move(onChanged));
     return true;
 }
 

@@ -1,10 +1,58 @@
 #include "RuntimeDiagnosticsService.h"
 
+#include <atomic>
 #include <cassert>
+#include <thread>
 #include <vector>
+
+static void testConcurrentMeasurements()
+{
+    RuntimeDiagnosticsService service(128);
+    std::atomic<bool> start{false};
+    const auto writer = [&]() {
+        while (!start.load()) std::this_thread::yield();
+        for (int i = 0; i < 500; ++i) {
+            RuntimeMeasurement measurement;
+            measurement.component = "provider";
+            measurement.operation = "read";
+            measurement.durationMs = 7;
+            service.recordMeasurement(measurement);
+        }
+    };
+    std::thread first(writer);
+    std::thread second(writer);
+    start.store(true);
+    for (int i = 0; i < 500; ++i) {
+        const auto snapshot = service.diagnostics();
+        assert(snapshot.size() <= 128);
+        for (const auto& measurement : snapshot.measurements) {
+            assert(measurement.component == "provider");
+            assert(measurement.operation == "read");
+            assert(measurement.durationMs == 7);
+        }
+        const auto summaries = service.measurementSummaries();
+        assert(summaries.size() <= 1);
+        if (!summaries.empty()) {
+            assert(summaries.front().count <= 128);
+            assert(summaries.front().minDurationMs == 7);
+            assert(summaries.front().maxDurationMs == 7);
+        }
+    }
+    first.join();
+    second.join();
+    assert(service.size() == 128);
+    const auto summaries = service.measurementSummaries();
+    assert(summaries.size() == 1);
+    assert(summaries.front().count == 128);
+    const auto& retained = service.diagnostics();
+    service.clear();
+    assert(service.empty());
+    assert(retained.size() == 128);
+}
 
 int main()
 {
+    testConcurrentMeasurements();
     RuntimeDiagnosticsService service;
 
     assert(service.empty());

@@ -3,7 +3,6 @@
 (function (global) {
   const STYLE_ID = 'vdr-suite-epg-metadata-detail-style';
   const requestCache = new Map();
-  const pendingRetryDelaysMs = Object.freeze([250, 500, 750, 1000, 1500, 2000]);
   const roleLabels = Object.freeze({
     actor: 'Schauspiel',
     director: 'Regie',
@@ -191,9 +190,8 @@
     document.head.appendChild(style);
   }
 
-  function fetchMetadata(backendId, channelId, nativeEventId, attempt) {
+  function fetchMetadata(backendId, channelId, nativeEventId) {
     const key = backendId + '\n' + channelId + '\n' + nativeEventId;
-    const retryAttempt = Number.isInteger(attempt) && attempt >= 0 ? attempt : 0;
     if (requestCache.has(key)) return requestCache.get(key);
 
     const client = global.VdrSuiteClientApi;
@@ -201,31 +199,12 @@
       return Promise.reject(new Error('EPG-Metadaten-Client ist nicht verfügbar.'));
     }
 
-    const request = client.requestJson('/api/epg/cache/metadata', {
+    const request = client.requestJson('/api/v1/browser/epg/metadata', {
       query: {backend: backendId, channelId: channelId, eventId: nativeEventId},
       cache: 'no-store',
       credentials: 'same-origin'
     }).then(function (metadata) {
       requestCache.delete(key);
-      if (metadata && metadata.available === true) {
-        const ready = Promise.resolve(metadata);
-        requestCache.set(key, ready);
-        return metadata;
-      }
-      if (metadata && metadata.status === 'pending' &&
-          retryAttempt < pendingRetryDelaysMs.length &&
-          typeof global.setTimeout === 'function') {
-        return new Promise(function (resolve) {
-          global.setTimeout(resolve, pendingRetryDelaysMs[retryAttempt]);
-        }).then(function () {
-          return fetchMetadata(
-            backendId,
-            channelId,
-            nativeEventId,
-            retryAttempt + 1
-          );
-        });
-      }
       return metadata;
     }).catch(function (error) {
       requestCache.delete(key);
@@ -725,30 +704,110 @@
     const hero = detail.querySelector('.epg-detail-hero');
     detail.insertBefore(tabs, hero || detail.firstChild || null);
 
-    fetchMetadata(backendId, channelId, nativeEventId).then(function (metadata) {
-      if (!metadata || metadata.available !== true) {
-        if (metadata && metadata.status === 'pending') {
-          status.textContent = 'TVScraper-Metadaten sind noch nicht materialisiert. Bitte die Sendung erneut öffnen.';
-        } else if (metadata && metadata.status === 'stale-event') {
-          status.textContent = 'Diese EPG-Version wurde inzwischen durch eine aktuelle Sendungs-ID ersetzt.';
-        } else {
-          status.textContent = 'Für diese Sendung sind keine erweiterten TVScraper-Daten verfügbar.';
-        }
-        return;
+    // Subscribe before the first read so a completion during that read
+    // cannot be lost. This is a logical subscriber of the shared SSE owner.
+    const client = global.VdrSuiteClientApi;
+    const source = client && typeof client.createClientLiveUpdateSource === 'function'
+      ? client.createClientLiveUpdateSource() : null;
+    let stopped = false, inFlight = false, dirty = false, pending = false;
+    let observer = null, unsubscribe = null;
+    let wasConnected = detail.isConnected === true;
+    let reconnecting = false;
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      if (source) source.close();
+      if (observer) observer.disconnect();
+      if (unsubscribe) unsubscribe();
+    }
+    function detached() {
+      if (detail.isConnected === true) wasConnected = true;
+      return wasConnected && detail.isConnected === false;
+    }
+    function invalidate() {
+      if (stopped || detached()) { stop(); return; }
+      if (inFlight) { dirty = true; return; }
+      if (pending) read();
+    }
+    if (source) {
+      source.addEventListener('update', function (event) {
+        let data;
+        try { data = JSON.parse(event.data); } catch (_) { return; }
+        if (data && data.backendId === backendId &&
+            Array.isArray(data.changedDomains) &&
+            data.changedDomains.includes('epgMetadata')) invalidate();
+      });
+      source.addEventListener('resync', function (event) {
+        let reason;
+        try { reason = JSON.parse(event.data).reason; } catch (_) {}
+        if (reason === 'session_changed') { stop(); return; }
+        invalidate();
+      });
+      source.onerror = function () { reconnecting = true; };
+      source.onopen = function () {
+        if (reconnecting) { reconnecting = false; invalidate(); }
+      };
+      if (typeof global.MutationObserver === 'function' && document.documentElement) {
+        observer = new global.MutationObserver(function () {
+          if (detached()) stop();
+        });
+        observer.observe(document.documentElement, {childList: true, subtree: true});
       }
+      const session = global.VdrSuiteBrowserSession;
+      if (session && typeof session.subscribe === 'function') {
+        unsubscribe = session.subscribe(function (state) {
+          if (!state || !state.authenticated) stop();
+        });
+        if (stopped && unsubscribe) unsubscribe();
+      }
+    }
 
-      status.remove();
-      ensureDetailArtwork(detail, metadata);
-      renderScraper(panels.scraper, metadata);
-      renderCast(panels.cast, metadata, backendId);
-      renderGallery(panels.images, metadata);
-      buttons.scraper.disabled = false;
-      buttons.cast.disabled = !(Array.isArray(metadata.people) && metadata.people.length);
-      buttons.images.disabled = !(Array.isArray(metadata.images) && metadata.images.length);
-      detail.dataset.epgMetadataAvailable = 'true';
-    }).catch(function (error) {
-      status.textContent = 'TVScraper-Metadaten konnten nicht geladen werden: ' + String(error && error.message ? error.message : error);
-    });
+    function read() {
+      if (stopped || detached()) { stop(); return; }
+      inFlight = true;
+      dirty = false;
+      fetchMetadata(backendId, channelId, nativeEventId).then(function (metadata) {
+        inFlight = false;
+        if (stopped || detached()) { stop(); return; }
+        pending = Boolean(metadata && metadata.status === 'pending');
+        if (!metadata || metadata.available !== true) {
+          if (metadata && metadata.status === 'pending') {
+            status.textContent = source
+              ? 'TVScraper-Metadaten werden aufbereitet …'
+              : 'TVScraper-Metadaten sind noch nicht materialisiert. Bitte die Sendung erneut öffnen.';
+            if (source && dirty) read();
+            return;
+          } else if (metadata && metadata.status === 'stale-event') {
+            status.textContent = 'Diese EPG-Version wurde inzwischen durch eine aktuelle Sendungs-ID ersetzt.';
+          } else if (metadata && metadata.status === 'transport-failure') {
+            status.textContent = 'TVScraper ist momentan nicht erreichbar. Bitte später erneut öffnen.';
+          } else if (metadata && metadata.status === 'unavailable') {
+            status.textContent = 'TVScraper-Aufbereitung momentan nicht verfügbar.';
+          } else {
+            status.textContent = 'Für diese Sendung sind keine erweiterten TVScraper-Daten verfügbar.';
+          }
+          stop();
+          return;
+        }
+
+        stop();
+        status.remove();
+        ensureDetailArtwork(detail, metadata);
+        renderScraper(panels.scraper, metadata);
+        renderCast(panels.cast, metadata, backendId);
+        renderGallery(panels.images, metadata);
+        buttons.scraper.disabled = false;
+        buttons.cast.disabled = !(Array.isArray(metadata.people) && metadata.people.length);
+        buttons.images.disabled = !(Array.isArray(metadata.images) && metadata.images.length);
+        detail.dataset.epgMetadataAvailable = 'true';
+      }).catch(function (error) {
+        inFlight = false;
+        if (stopped || detached()) { stop(); return; }
+        stop();
+        status.textContent = 'TVScraper-Metadaten konnten nicht geladen werden: ' + String(error && error.message ? error.message : error);
+      });
+    }
+    read();
 
     return detail;
   }

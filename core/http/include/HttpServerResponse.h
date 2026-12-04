@@ -2,6 +2,7 @@
 #define HTTP_SERVER_RESPONSE_H
 
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 
@@ -31,8 +32,20 @@ struct HttpServerResponse {
     // Never re-enters HTTP routing, authorization, SQLite or VDR state.
     std::function<void(HttpServerResponse&)> deferredArtworkPreview;
 
+    // Exact actor/backend-authorized staged HEVC readback only. No router
+    // re-entry or native mutation; complete the body before serialization.
+    std::function<std::string()> deferredMediaShrinkReviewBody = {};
+
     // Private Agent command-ready SSE: separate capacity, same bounded writer.
     std::shared_ptr<BrowserLiveEventSubscription> agentCommandEventSubscription;
+
+    // Already authorized live Timer read; completed by the backend worker.
+    std::shared_future<std::string> deferredLiveTimerBody = {};
+    // Serial-owner completion after provider-only EPG acquisition. False
+    // means pending; cancellation performs no acquired-data publication.
+    std::function<bool(HttpServerResponse&, bool)> deferredCacheRefresh = {};
+    // Read-only native acquisition; no mutation ordering or outcome audit.
+    std::function<bool(HttpServerResponse&, bool)> deferredProviderRead = {};
 };
 
 #endif

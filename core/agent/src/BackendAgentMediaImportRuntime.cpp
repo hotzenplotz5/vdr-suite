@@ -43,12 +43,28 @@ bool BackendAgentMediaImportRuntime::verifiedInstallation(
     vdrsuite::mediatools::MediaToolsInstallationEvidence& out)
 {
     out = {};
+    out.diagnostic = "handler_unavailable";
     try {
         if (!currentContext_) return false;
         const auto context = currentContext_();
         if (context.backendId != backendId_ || context.agentId.empty() ||
             context.agentInstanceId.empty() || context.backendGeneration == 0 ||
             context.credentialSecret.empty()) return false;
+        // Missing payload and invalid handler are different diagnostics;
+        // neither path makes an installation trusted.
+        const auto workerDir = std::filesystem::path(trustedRoot_) /
+            "usr/libexec/vdr-suite/addons/rectools";
+        const auto missing = [](const std::filesystem::path& path) {
+            std::error_code ec;
+            const auto status = std::filesystem::symlink_status(path, ec);
+            return status.type() == std::filesystem::file_type::not_found &&
+                (!ec || ec == std::errc::no_such_file_or_directory);
+        };
+        if (missing(workerDir / "addon.json") &&
+            missing(workerDir / "vdr-suite-media-import")) {
+            out.diagnostic = "addon_not_installed";
+            return false;
+        }
         auto lock = vdrsuite::mediatools::MediaToolsImportRunLock::tryAcquire(
             trustedRoot_,
             vdrsuite::mediatools::MediaToolsImportRunLock::Mode::sharedExecution);
@@ -58,10 +74,13 @@ bool BackendAgentMediaImportRuntime::verifiedInstallation(
         if (!snapshot.bytesVerified()) return false;
         using vdrsuite::addons::InstallOrigin;
         if (snapshot.origin != InstallOrigin::manual &&
-            snapshot.origin != InstallOrigin::debian) return false;
-        out.origin = snapshot.origin == InstallOrigin::manual ? "manual" : "debian";
+            snapshot.origin != InstallOrigin::debian &&
+            snapshot.origin != InstallOrigin::package) return false;
+        out.origin = snapshot.origin == InstallOrigin::package ? "package" :
+            snapshot.origin == InstallOrigin::manual ? "manual" : "debian";
         out.version = snapshot.approvedVersion;
         out.sha256 = snapshot.approvedSha256;
+        out.diagnostic.clear();
         return true;
     } catch (...) { return false; }
 }

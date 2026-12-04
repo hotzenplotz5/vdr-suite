@@ -123,7 +123,8 @@ static void test_recording_marks_event_does_not_refresh_snapshot_domains()
     SnapshotRefreshPlanner planner;
 
     const auto plan = planner.createPlan({
-        VdrChangeEvent(VdrChangeType::RecordingMarksChanged)
+        VdrChangeEvent(VdrChangeType::RecordingMarksChanged),
+        VdrChangeEvent(VdrChangeType::RecordingCutChanged)
     });
 
     assert(plan.hasRefreshWork() == false);
@@ -176,6 +177,8 @@ int main()
     test_status_event_creates_status_refresh();
     test_recording_marks_event_does_not_refresh_snapshot_domains();
     test_continue_watching_event_does_not_refresh_snapshot_domains();
+    assert(!SnapshotRefreshPlanner().createPlan({
+        VdrChangeEvent(VdrChangeType::EpgMetadataChanged)}).hasRefreshWork());
     test_live_overlay_event_does_not_refresh_snapshot_domains();
 
     std::cout
