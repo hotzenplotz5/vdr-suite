@@ -585,3 +585,70 @@ assert(compatibleIdle.starts.slice(beforeIdle).every(x=>x.index<12),
   'after 300ms idle no new three-width prefetch may start');
 assert.equal(new Set(compatibleIdle.starts.map(x=>x.index)).size,compatibleIdle.starts.length);
 console.log('PWA.15.21 compatible fast-swipe idle decay PASS');
+
+
+// Initial DOM batch: start visible images before either frame or IO callback.
+// Detached, clipped and distant images stay under the existing observer.
+const firstMicrotasks=[], firstFrames=[], firstStarts=[];
+const firstWindow={innerWidth:800,innerHeight:600,
+  queueMicrotask:fn=>firstMicrotasks.push(fn),
+  requestAnimationFrame:fn=>firstFrames.push(fn),
+  IntersectionObserver:class{observe(){} unobserve(){}}};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','home-recording-discovery.js'),'utf8'),{window:firstWindow});
+const firstOwner=firstWindow.VdrSuiteHomeRecordingDiscovery;
+const firstRail={getBoundingClientRect:()=>({left:0,right:500,top:0,bottom:400})};
+function firstPoster(id,left,top,connected){
+  const node={isConnected:connected,complete:false,loading:'lazy',naturalWidth:0,
+    closest:selector=>selector==='.media-home-continue-rail'?firstRail:null,
+    getBoundingClientRect:()=>({left,right:left+100,top,bottom:top+150,width:100,height:150})};
+  let url='';
+  Object.defineProperty(node,'src',{get:()=>url,set(value){
+    url=value;firstStarts.push({id,priority:node.fetchPriority,loading:node.loading});
+  }});
+  firstOwner.deferHomeArtworkImage(node,'/art/'+id);
+  return node;
+}
+const firstMounted=firstPoster('visible',20,30,false);
+const firstClipped=firstPoster('clipped',510,30,true);
+const firstBelow=firstPoster('below',20,620,true);
+firstPoster('detached',20,30,false);
+firstMounted.isConnected=true;
+assert.equal(firstMicrotasks.length,1,'one demand batch for newly mounted cards');
+assert.equal(firstStarts.length,0);
+firstMicrotasks.shift()();
+assert.deepEqual(firstStarts,[{id:'visible',priority:'high',loading:'eager'}]);
+assert.equal(firstClipped.src,'');assert.equal(firstBelow.src,'');
+while(firstFrames.length)firstFrames.shift()();
+assert.equal(firstStarts.length,1,'the frame must not reassign the started URL');
+
+// Exact authorized preview handoff keeps the loaded native IMG. An unrelated
+// identity, changed URL or incomplete source must never replace a live image.
+function previewNode(url,complete=true){
+  return {complete,naturalWidth:complete?100:0,alt:'',getAttribute:()=>url,
+    __vdrSuiteHomePreviewError:()=>{},removeEventListener(){},addEventListener(t,fn){this.failure=fn;}};
+}
+function liveCard(id,url){
+  const image={__vdrSuiteDeferredArtworkUrl:url,alt:id};
+  const art={image,replaceChild(next,old){
+    assert.equal(this.image,old);this.image=next;next.parentNode=this;old.parentNode=null;
+  }};
+  image.parentNode=art;
+  return {id,image,art,querySelector:()=>art.image};
+}
+const known=previewNode('/art/match'),changed=previewNode('/art/old'),unfinished=previewNode('/art/pending',false);
+const matched=liveCard('same','/art/match'),changedLive=liveCard('changed','/art/new'),
+  pendingLive=liveCard('pending','/art/pending'),unrelated=liveCard('foreign','/art/match');
+firstOwner.reuseHomePreviewArtwork(
+  {children:[{querySelector:()=>known},{querySelector:()=>changed},{querySelector:()=>unfinished}]},
+  {children:[matched,changedLive,pendingLive,unrelated]},
+  [{id:'same'},{id:'changed'},{id:'pending'}],card=>card.id);
+assert.equal(matched.art.image,known,'the already decoded preview IMG is retained');
+assert.equal(matched.image.__vdrSuiteDeferredArtworkUrl,'','cancel unstarted duplicate');
+assert.equal(known.alt,'same');
+assert.equal(changedLive.art.image,changedLive.image);
+assert.equal(pendingLive.art.image,pendingLive.image);
+assert.equal(unrelated.art.image,unrelated.image);
+known.failure();
+assert.equal(matched.art.image,matched.image,'restore the original live renderer on image failure');
+assert.equal(matched.image.__vdrSuiteDeferredArtworkUrl,'/art/match');
+console.log('Home first-paint demand and exact preview handoff PASS');

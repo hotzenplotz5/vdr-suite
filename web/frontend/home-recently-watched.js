@@ -928,10 +928,6 @@
     const load = fetchMoviePage(client, backendId, generation, currentYear, 0, initialLimit, cache).then(function (page) {
       if (!page || !currentLoad(backendId, generation)) { if (cache) cache.cancel(); return false; }
       const movies = page.movies;
-      if (cache) cache.finish(movies.slice(0, 24).map(function (recording) {
-        return {id: recordingId(recording), title: recordingTitle(recording),
-          subtitle: String(releaseYear(recording)), posterUrl: posterUrl(recording)};
-      }));
       state.movies = movies;
       state.nextOffset = page.nextOffset;
       state.total = page.total;
@@ -940,7 +936,12 @@
       state.completedAt = Date.now();
       state.readFence = readFence;
       state.visibleLimit = movies.length;
-      return render(movies, backendId, state.visibleLimit);
+      const rendered = render(movies, backendId, state.visibleLimit);
+      if (cache) cache.finish(movies.slice(0, 24).map(function (recording) {
+        return {id: recordingId(recording), title: recordingTitle(recording),
+          subtitle: String(releaseYear(recording)), posterUrl: posterUrl(recording)};
+      }));
+      return rendered;
     }).catch(function () {
       if (cache) cache.cancel();
       if (!currentLoad(backendId, generation)) return false;

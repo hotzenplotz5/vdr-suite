@@ -163,7 +163,10 @@
       image.remove();
       useFallback(artwork, fallback);
     });
-    image.src = publicPath(preview);
+    const discovery = global.VdrSuiteHomeRecordingDiscovery;
+    if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
+      discovery.deferHomeArtworkImage(image, publicPath(preview));
+    else image.src = publicPath(preview);
     artwork.appendChild(image);
     return artwork;
   }
@@ -623,6 +626,7 @@
     const request = post({operation: 'list', backendId}).then(function (payload) {
       if (!browserSessionAuthenticated() ||
           generation !== refreshGeneration || selectedBackendId() !== backendId) { if (cache) cache.cancel(); return false; }
+      render(payload && payload.items);
       if (cache) {
         const valid = (Array.isArray(payload && payload.items) ? payload.items : [])
           .map(normalizeItem).filter(Boolean);
@@ -634,7 +638,6 @@
           }));
         }
       }
-      render(payload && payload.items);
       return true;
     }).catch(function () {
       if (cache) cache.cancel();

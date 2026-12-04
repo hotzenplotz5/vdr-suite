@@ -1007,6 +1007,12 @@
   const activeArtworkPrefetch = new Set();
   const railArtworkMotion = new WeakMap();
   let artworkPriorityFrame = false;
+  let artworkDemandMicrotask = false;
+
+  function artworkRail(image) {
+    return typeof image.closest === 'function'
+      ? image.closest('.media-home-discovery-rail') || image.closest('.media-home-continue-rail') : null;
+  }
 
   function artworkBounds(rail) {
     const viewport = {left: 0, top: 0, right: global.innerWidth, bottom: global.innerHeight};
@@ -1106,7 +1112,7 @@
       }
       for (const image of images) {
         if (handled.has(image)) continue;
-        const rail = typeof image.closest === 'function' ? image.closest('.media-home-discovery-rail') : null;
+        const rail = artworkRail(image);
         if (artworkDistance(image, artworkBounds(rail)) === 0) visible.add(image);
       }
       // A prefetched poster that scrolls into view is now viewport demand.
@@ -1161,6 +1167,28 @@
     if (typeof global.requestAnimationFrame !== 'function' || !image ||
         typeof image.getBoundingClientRect !== 'function') return;
     pendingArtworkPriority.add(image);
+    // New cards are created detached and mounted synchronously by their rail
+    // owner. Start real viewport demand after that DOM batch, before the next
+    // frame/IO delivery. Reuse the same pending set, never prefetch here.
+    if (image.__vdrSuiteDeferredArtworkUrl && !artworkDemandMicrotask &&
+        typeof global.queueMicrotask === 'function') {
+      artworkDemandMicrotask = true;
+      global.queueMicrotask(function () {
+        artworkDemandMicrotask = false;
+        if (doc && doc.hidden) return;
+        const boundsByRail = new Map(), visible = [];
+        for (const pending of pendingArtworkPriority) {
+          if (!pending.__vdrSuiteDeferredArtworkUrl || !pending.isConnected) continue;
+          const rail = artworkRail(pending);
+          if (!boundsByRail.has(rail)) boundsByRail.set(rail, artworkBounds(rail));
+          const bounds = boundsByRail.get(rail);
+          if (artworkDistance(pending, bounds) === 0) visible.push(pending);
+          if (visible.length === 12) break;
+        }
+        // Separate geometry reads from src writes; no layout per image write.
+        visible.forEach(pending => startDeferredArtwork(pending, 'high'));
+      });
+    }
     armArtworkPriority();
   }
 
@@ -1181,8 +1209,7 @@
     // rather than treating near-viewport or horizontally hidden cards as
     // visible/high-priority requests.
     if (!image.isConnected) return Infinity;
-    const rail = typeof image.closest === 'function'
-      ? image.closest('.media-home-discovery-rail') : null;
+    const rail = artworkRail(image);
     const bounds = artworkBounds(rail);
     const r = image.getBoundingClientRect();
     if (!Number.isFinite(bounds.right) || !Number.isFinite(bounds.bottom) ||
@@ -1240,14 +1267,54 @@
     if (typeof image.addEventListener === 'function') {
       const resumeRailWarmup = function () {
         activeArtworkPrefetch.delete(image);
-        const rail = typeof image.closest === 'function'
-          ? image.closest('.media-home-discovery-rail') : null;
+        const rail = artworkRail(image);
         if (rail) prioritizeInlineRailArtwork(rail);
       };
       image.addEventListener('load', resumeRailWarmup, {once: true});
       image.addEventListener('error', resumeRailWarmup, {once: true});
     }
+    // Every Home renderer, including history, folder and cache previews,
+    // enters the same visible-demand coordinator.
+    if (typeof global.queueMicrotask === 'function') prioritizeVisibleArtwork(image);
     return image;
+  }
+
+  // Reuse an already loaded native image, not a second cache or URL lookup.
+  // Only an authorized preview's exact live card/URL can be adopted.
+  function reuseHomePreviewArtwork(previewRail, liveRail, items, keyForCard) {
+    if (!previewRail || !liveRail || typeof keyForCard !== 'function') return;
+    const previewCards = Array.from(previewRail.children || []);
+    const byId = new Map(items.map((item, index) => [item.id, previewCards[index]]));
+    for (const card of Array.from(liveRail.children || [])) {
+      const key = keyForCard(card);
+      const old = byId.get(key);
+      if (!old || typeof old.querySelector !== 'function' ||
+          typeof card.querySelector !== 'function') continue;
+      const source = old.querySelector('img'), target = card.querySelector('img');
+      const pending = target && target.__vdrSuiteDeferredArtworkUrl;
+      const parent = target && target.parentNode;
+      if (!source || !pending || source.complete !== true || !(source.naturalWidth > 0) ||
+          typeof source.getAttribute !== 'function' || source.getAttribute('src') !== pending ||
+          !source.__vdrSuiteHomePreviewError || typeof source.removeEventListener !== 'function' ||
+          !parent || typeof parent.replaceChild !== 'function') continue;
+      // The live renderer still owns its fallback. Cancel only its unstarted
+      // request, and restore that very image if the adopted native image fails.
+      parent.replaceChild(source, target);
+      if (deferredArtworkObserver) deferredArtworkObserver.unobserve(target);
+      pendingArtworkPriority.delete(target);
+      target.__vdrSuiteDeferredArtworkUrl = '';
+      source.removeEventListener('error', source.__vdrSuiteHomePreviewError);
+      delete source.__vdrSuiteHomePreviewError;
+      source.alt = target.alt;
+      source.addEventListener('error', function () {
+        if (source.parentNode !== parent) return;
+        parent.replaceChild(target, source);
+        target.__vdrSuiteDeferredArtworkUrl = pending;
+        if (deferredArtworkObserver) deferredArtworkObserver.observe(target);
+        prioritizeVisibleArtwork(target);
+      }, {once:true});
+      byId.delete(key);
+    }
   }
 
   function createPosterArtwork(title, url, fallbackText) {
@@ -5090,9 +5157,9 @@
       }
       const recordings = canonicalRecordings(payload, backendId).slice(0, NEW_LIMIT);
       newlyPublicBackend = payload && payload.publicView === 'new' ? backendId : '';
-      if (cache) cache.finish(cachedRecordingCards(recordings));
       if (payload && payload.publicView === 'new') {
         const rendered = renderRecordingRail('newly-recorded', 'Neu aufgenommen', recordings, backendId);
+        if (cache) cache.finish(cachedRecordingCards(recordings));
         if (recordings.length) updatePublicNewlyCovers(client, backendId, generation);
         return rendered;
       }
@@ -5107,6 +5174,7 @@
       const rendered = renderRecordingRail(
         'newly-recorded', 'Neu aufgenommen', recordings, backendId
       );
+      if (cache) cache.finish(cachedRecordingCards(recordings));
       if (recordings.length && client && typeof client.requestJson === 'function') {
         // One initial rail render. Subsequent metadata responses update only
         // their own Recording tile. No rail-wide re-render or status polling.
@@ -5373,19 +5441,17 @@
         if (!recordings.length || complete) return;
 
         if (!retainProjection) {
-          if (cache) cache.dismiss();
           applySeriesProjection(
             recordings,
             backendId
           );
+          if (cache) cache.dismiss(true);
         }
       },
       seriesCurrent,
       cache
     ).then(function (recordings) {
       if (!seriesCurrent()) { if (cache) cache.cancel(); return false; }
-      if (cache) cache.dismiss();
-
       state.seriesFolderSettledBackendId = backendId;
       if (!recordings.length) {
         if (cache) cache.finish([]);
@@ -6294,6 +6360,7 @@
     prioritizeVisibleArtwork: prioritizeVisibleArtwork,
     prioritizeInlineRailArtwork: prioritizeInlineRailArtwork,
     deferHomeArtworkImage: deferHomeArtworkImage,
+    reuseHomePreviewArtwork: reuseHomePreviewArtwork,
     mountFolderSeries: mountFolderSeries,
     folderSeriesCard: folderSeriesCard,
     _test: Object.freeze({

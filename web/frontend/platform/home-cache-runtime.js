@@ -261,16 +261,19 @@
       let attemptedProof = null, attemptedCursor = '', reading = false;
       const acceptedEpochs = [];
       const live = () => !done && local === generation && railVersion === version(rail) && backend === requestedBackend && active() && isCurrent();
-      function dismiss() {
+      function dismiss(reuseArtwork = false) {
+        const proof = currentProof(rail);
+        const reuse = Boolean(reuseArtwork && live() && !invalid && accepted > 0 &&
+          proof && proof.partition === proven && displayed && canPreview(rail, displayed));
         dismissed = true;
-        if (remove) { remove(); remove = null; }
+        if (remove) { remove(reuse); remove = null; }
         displayed = null;
         if (expiry !== null && typeof global.clearTimeout === 'function') global.clearTimeout(expiry);
         expiry = null;
       }
-      function cancel() {
+      function cancel(reuseArtwork = false) {
+        dismiss(reuseArtwork);
         done = true;
-        dismiss();
         if (tickets.get(key) === ticket) tickets.delete(key);
       }
       function previewCursor() {
@@ -347,7 +350,7 @@
         const eligible = live() && !invalid && accepted > 0 && proof && proof.partition === proven && Array.isArray(cards) && (!requireCursor || (connected && currentCursor));
         const scope = eligible ? scopeOf(proof) : null;
         const revision = requireCursor && currentCursor ? currentCursor.id : 'unversioned-preview-v1';
-        cancel();
+        cancel(Boolean(eligible));
         if (!eligible) return Promise.resolve(false);
         // Cursor is a causal fence, not a server-side resource revision.
         const session = await scope.sessionEpoch;
@@ -428,8 +431,14 @@
           image.decoding = 'async';
           const helpers = global.VdrSuiteFrontendHelpers;
           const url = helpers ? helpers.homeArtworkPreviewUrl(item.posterUrl) : item.posterUrl;
-          image.src = global.VdrSuitePublicUrl.resolvePath(url);
-          image.addEventListener('error', () => { image.remove(); art.textContent = fallback; });
+          const resolved = global.VdrSuitePublicUrl.resolvePath(url);
+          const discovery = global.VdrSuiteHomeRecordingDiscovery;
+          const failed = () => { image.remove(); art.textContent = fallback; };
+          image.__vdrSuiteHomePreviewError = failed;
+          image.addEventListener('error', failed);
+          if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
+            discovery.deferHomeArtworkImage(image, resolved);
+          else image.src = resolved;
           art.appendChild(image);
         } else art.textContent = fallback;
         card.appendChild(art);
@@ -448,7 +457,23 @@
     host.insertBefore(node, target || null);
     const wasHidden = target && target.hidden;
     if (target) target.hidden = true;
-    return () => { node.remove(); if (target) target.hidden = wasHidden; };
+    return reuseArtwork => {
+      try {
+        const discovery = global.VdrSuiteHomeRecordingDiscovery;
+        if (reuseArtwork && !compact && discovery && typeof discovery.reuseHomePreviewArtwork === 'function') {
+          const canonical = host.querySelector(rail === 'continue-watching'
+            ? '[data-home-continue-watching]' : '[data-home-discovery-rail="' + rail + '"]');
+          const liveRail = canonical && canonical.querySelector(rail === 'continue-watching'
+            ? '.media-home-continue-rail' : '.media-home-discovery-rail');
+          discovery.reuseHomePreviewArtwork(row, liveRail, items, card => {
+            const data = card.dataset;
+            return data && data.backendId === backend
+              ? (rail === 'series' ? data.seriesKey : data.recordingId) : null;
+          });
+        }
+      } catch (error) { /* Optional image reuse cannot prevent live rendering. */ }
+      finally { node.remove(); if (target) target.hidden = wasHidden; }
+    };
   }
 
   let runtime = null;

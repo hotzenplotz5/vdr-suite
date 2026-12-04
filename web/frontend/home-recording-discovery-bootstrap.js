@@ -175,6 +175,13 @@
 
   function handleRailScroll(event) {
     const rail = closestTarget(event && event.target, RAIL_SELECTOR);
+    const history = !rail && closestTarget(event && event.target, '.media-home-continue-rail');
+    if (history) {
+      const discovery = global.VdrSuiteHomeRecordingDiscovery;
+      if (discovery && typeof discovery.prioritizeInlineRailArtwork === 'function')
+        discovery.prioritizeInlineRailArtwork(history);
+      return false;
+    }
     prioritizeFolderRail(rail);
     if (!rail || !railNearEnd(rail) || !doc ||
         typeof doc.dispatchEvent !== 'function' ||
@@ -602,7 +609,7 @@
     return {folders: folders, recordings: recordings};
   }
 
-  function createInlineArtwork(recording, target, recover, originalBytes) {
+  function createInlineArtwork(recording, target, recover, originalBytes, previewOnly) {
     const artwork = target || doc.createElement('div');
     let recoveryRequested = false;
     function recoverOnce() {
@@ -635,11 +642,13 @@
     if (discovery && typeof discovery.deferHomeArtworkImage === 'function')
       discovery.deferHomeArtworkImage(image, url);
     else image.src = url;
-    image.addEventListener('error', function () {
+    const failed = function () {
       image.remove();
       showNoArtwork();
       recoverOnce();
-    });
+    };
+    if (previewOnly) image.__vdrSuiteHomePreviewError = failed;
+    image.addEventListener('error', failed);
     artwork.appendChild(image);
     if (discovery && typeof discovery.prioritizeVisibleArtwork === 'function') discovery.prioritizeVisibleArtwork(image);
     return artwork;
@@ -1251,7 +1260,7 @@
       const card = doc.createElement('div');
       card.className = 'media-home-discovery-card recording';
       card.appendChild(createInlineArtwork({title:item.title,
-        metadata:{presentation:{posterUrl:item.posterUrl}}}));
+        metadata:{presentation:{posterUrl:item.posterUrl}}}, null, null, false, true));
       const copy = doc.createElement('span');
       copy.className = 'media-home-discovery-copy';
       const title = doc.createElement('strong');
@@ -1268,7 +1277,18 @@
     paging.expansion.appendChild(preview);
     releaseFolderHeight(paging.expansion);
     prioritizeFolderRail(preview);
-    return () => {
+    return reuseArtwork => {
+      try {
+        const discovery = global.VdrSuiteHomeRecordingDiscovery;
+        if (reuseArtwork && folderPageCurrent(paging) && discovery &&
+            typeof discovery.reuseHomePreviewArtwork === 'function') {
+          discovery.reuseHomePreviewArtwork(preview, paging.rail, items, card => {
+            const data = card.dataset || {};
+            if (data.inlineFolderPath) return 'f:' + data.inlineFolderPath;
+            return data.backendId === paging.backendId ? 'r:' + data.recordingId : null;
+          });
+        }
+      } catch (error) { /* Optional image reuse cannot prevent live rendering. */ }
       preview.remove();
       paging.rail.hidden = false;
       if (paging.more) paging.more.hidden = false;
@@ -1334,11 +1354,7 @@
 
   function publishFolderPage(paging, page) {
     if (!page || !folderPageCurrent(paging)) return false;
-    if (paging.offset === 0 && paging.ticket) {
-      paging.ticket.finish(folderPreviewCards(page));
-      paging.ticket = null;
-    }
-    if (paging.notice) { paging.notice.remove(); paging.notice = null; }
+    const initialTicket = paging.offset === 0 && paging.ticket;
     const addedFolders = [];
     const backendId = paging.backendId;
     page.folders.forEach(function (entry) {
@@ -1358,6 +1374,11 @@
       paging.rail.appendChild(createInlineRecordingCard(projected, backendId, recording,
         artwork => recoverPublicFolderArtwork(paging, projected, artwork)));
     });
+    if (initialTicket) {
+      initialTicket.finish(folderPreviewCards(page));
+      paging.ticket = null;
+    }
+    if (paging.notice) { paging.notice.remove(); paging.notice = null; }
     releaseFolderHeight(paging.expansion);
     prioritizeFolderRail(paging.rail);
     paging.offset = page.offset;
