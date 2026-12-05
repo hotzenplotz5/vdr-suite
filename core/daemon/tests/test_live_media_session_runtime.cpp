@@ -562,8 +562,34 @@ int main()
         return hbbtv_media::compatibleVideo(metadata, browserCapabilities(),
                                             hbbtv_media::SocketMode::BoundedLive, true);
     };
-    assert(hbbtv_media::knownOtherVideoCodec(
+    assert(!hbbtv_media::knownOtherVideoCodec(
         "codec_name=mpeg2video|width=0\n\ncodec_name=mpeg2video|height=0"));
+    const std::string mpeg2Sd =
+        "codec_name=mpeg2video|profile=Main|width=720|height=576|"
+        "pix_fmt=yuv420p|level=8|field_order=tt|color_transfer=unknown";
+    const auto eligibleSd = [&](const std::string& metadata) {
+        return hbbtv_media::compatibleVideo(metadata, browserCapabilities(),
+                                            hbbtv_media::SocketMode::BoundedLive, true, true);
+    };
+    assert(eligibleSd(mpeg2Sd));
+    assert(!eligibleSd(interlaced1080));
+    assert(!eligibleSd(safe));
+    assert(!compatible(mpeg2Sd));
+    assert(!eligibleHardware(mpeg2Sd));
+    assert(!hbbtv_media::compatibleVideo(mpeg2Sd, smallClient,
+                                         hbbtv_media::SocketMode::BoundedLive, true, true));
+    for (const auto& change : std::vector<std::pair<std::string, std::string>>{
+             {"width=720", "width=544"}, {"height=576", "height=480"},
+             {"field_order=tt", "field_order=unknown"},
+             {"field_order=tt", "field_order=progressive"},
+             {"pix_fmt=yuv420p", "pix_fmt=yuv422p"},
+             {"profile=Main", "profile=Simple"},
+             {"level=8", "level=4"},
+             {"color_transfer=unknown", "color_transfer=smpte2084"}}) {
+        auto unsafe = mpeg2Sd;
+        unsafe.replace(unsafe.find(change.first), change.first.size(), change.second);
+        assert(!eligibleSd(unsafe));
+    }
     assert(hbbtv_media::knownOtherVideoCodec("codec_name=hevc|profile=Main"));
     assert(!hbbtv_media::knownOtherVideoCodec("codec_name=h264|width=0"));
     assert(!hbbtv_media::knownOtherVideoCodec("codec_name=unknown"));

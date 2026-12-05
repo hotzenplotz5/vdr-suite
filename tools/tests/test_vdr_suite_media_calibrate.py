@@ -142,3 +142,20 @@ assert module.live_output_supported({"streams": [
 assert not module.live_output_supported({"streams": [
     dict(video, field_order="progressive"), dict(audio, codec_name="aac", channels=2)
 ], "format": {"duration": "1.0"}}, 20)
+
+# Distinct source-specific SD sample must not authorize HD and vice versa.
+sd = dict(video, codec_name="mpeg2video", profile="Main", level=8,
+          width=720, height=576, sample_aspect_ratio="64:45", display_aspect_ratio="16:9")
+assert module.live_reference_supported({"streams": [sd, audio]}, True)
+assert not module.live_reference_supported({"streams": [sd, audio]})
+assert not module.live_reference_supported({"streams": [video, audio]}, True)
+assert not module.live_reference_supported({"streams": [dict(sd, field_order="progressive"), audio]}, True)
+sd_profile = module.merge_live_vaapi_sample(updated, device, 13.2, 20, 15, True)
+assert all(line in sd_profile for line in updated if line)
+assert "live-mpeg2-sd.vaapi=13.200" in sd_profile
+assert "deinterlace.vaapi=5.910" in sd_profile
+assert "live-mpeg2-sd.vaapi=13.200" in module.merge_live_vaapi_sample(sd_profile, device, 6.0, 20, 15)
+sd_output = {"streams": [dict(sd, codec_name="h264", field_order="progressive"), dict(audio, codec_name="aac", channels=2)], "format": {"duration": "20.02"}}
+assert module.live_output_supported(sd_output, 20, sd)
+sd_output["streams"][0]["display_aspect_ratio"] = "4:3"
+assert not module.live_output_supported(sd_output, 20, sd)

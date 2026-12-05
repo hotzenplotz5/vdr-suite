@@ -147,6 +147,19 @@ int main()
         MediaTranscodePolicy policy(config, software, hardware);
         assert(policy.applyLive(profile, true).videoEncoderBackend == MediaVideoEncoderBackend::Vaapi);
         assert(policy.applyLive(profile, false).videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
+        // H.264 calibration cannot authorize MPEG-2 or vice versa.
+        assert(policy.applyLive(profile, false, true).videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
+        auto sdConfig = config;
+        sdConfig.liveMpeg2SdVaapiSpeed = 13.2;
+        assert(MediaTranscodePolicy(sdConfig, software, hardware).applyLive(profile, false, true).videoEncoderBackend ==
+            MediaVideoEncoderBackend::Vaapi);
+        assert(MediaTranscodePolicy(sdConfig, software).applyLive(profile, true).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        assert(MediaTranscodePolicy(sdConfig, software).apply(profile).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        sdConfig.liveMpeg2SdVaapiSpeed = 1.10;
+        assert(MediaTranscodePolicy(sdConfig, software, hardware).applyLive(profile, false, true).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
         assert(policy.apply(profile).videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
         assert(MediaTranscodePolicy(config, software).applyLive(profile, true).videoEncoderBackend ==
             MediaVideoEncoderBackend::SoftwareX264);

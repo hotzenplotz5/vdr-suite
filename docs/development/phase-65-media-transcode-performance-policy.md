@@ -421,3 +421,20 @@ exercise delayed PSI/video arrival with the fixed TS fixtures and verify
 byte-exact worker delivery and one connection. The daemon logs bounded
 `live_codec_probe` evidence, attempts, sample size and elapsed time per session.
 Real repeated channel-start acceptance is pending.
+
+## LIVE-PERF.4 — calibrated MPEG-2 SD Live VAAPI
+
+Host reference on 2026-12-06: The Village, native MPEG-2 Main@Main 720x576i,
+SAR 64:45 / DAR 16:9, MP2 audio. The explicit 20-second VAAPI transform
+returned H.264 progressive 720x576 at 25 fps, unchanged SAR/DAR, stereo AAC,
+20.021 s duration, FFmpeg exit 0, speed 13.2x (offline, not concurrent live
+capacity). Only the proven Main@Main 8-bit SDR interlaced 720x576 source
+class is added. No upscaling or changed aspect ratio, existing native
+VAAPI command is reused. Auto requires the independent v4 profile key
+`live-mpeg2-sd.vaapi` on the same render device and the existing 1.25x
+threshold; missing/slow SD evidence uses existing software selection.
+Explicit Software and forced VAAPI behavior are unchanged. H.264 eligibility,
+recordings, HbbTV and UHD policy are unchanged. The explicit
+`--live-mpeg2-sd-source` calibration preserves existing samples and verifies
+native resolution, progressive H.264/AAC, duration and aspect ratio.
+Real Live-TV acceptance and CPU/load comparison remain pending.
