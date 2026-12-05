@@ -527,15 +527,6 @@ int main()
     assert(!std::filesystem::exists(
         std::filesystem::path(workspaceRoot) / fifth.session.workspaceId));
 
-    // The existing HbbTV fixture is a real progressive H.264 High 1080p50
-    // stream. Exercise the actual Live provisioning path, not a second
-    // socket-opening ffprobe. The worker must receive every original byte.
-    std::ifstream fixture("core/daemon/tests/fixtures/hbbtv-progressive-h264.mpegts",
-                          std::ios::binary);
-    assert(fixture.is_open());
-    const std::string ts((std::istreambuf_iterator<char>(fixture)),
-                         std::istreambuf_iterator<char>());
-    assert(!ts.empty());
     const std::string safe = "codec_name=h264|profile=High|width=1280|height=720|"
         "pix_fmt=yuv420p|level=32|field_order=progressive|color_transfer=bt709";
     const auto compatible = [&](const std::string& metadata) {
@@ -564,87 +555,196 @@ int main()
     assert(!hbbtv_media::compatibleVideo(safe, smallClient,
                                          hbbtv_media::SocketMode::BoundedLive));
 
-    transport.socketPath = workspaceRoot + "/probe.sock";
-    sockaddr_un address{};
-    address.sun_family = AF_UNIX;
-    assert(transport.socketPath.size() < sizeof(address.sun_path));
-    std::memcpy(address.sun_path, transport.socketPath.c_str(),
-                transport.socketPath.size() + 1);
-    const int listener = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    assert(listener >= 0);
-    assert(::bind(listener, reinterpret_cast<const sockaddr*>(&address),
-                  sizeof(address)) == 0);
-    assert(::listen(listener, 1) == 0);
-    std::thread producer([&] {
-        const int client = ::accept(listener, nullptr, nullptr);
-        assert(client >= 0);
-        std::size_t offset = 0;
-        while (offset < ts.size()) {
-            const auto n = ::send(client, ts.data() + offset,
-                                  ts.size() - offset, MSG_NOSIGNAL);
-            if (n < 0 && errno == EINTR) continue;
-            assert(n > 0);
-            offset += static_cast<std::size_t>(n);
+    // Real, persistent TS fixtures exercise the production provisioning path
+    // and real ffprobe. No encoder or real VDR is needed by these tests.
+    struct SourceCase {
+        const char* filename;
+        bool copy;
+        bool limitWidth = false;
+    };
+    const SourceCase sources[] = {
+        {"live-progressive-720p50.mpegts", true},
+        {"hbbtv-progressive-h264.mpegts", true},
+        {"live-interlaced-1080i50.mpegts", false},
+        {"live-mpeg2.mpegts", false},
+        {"live-hevc.mpegts", false},
+        {"live-progressive-720p50.mpegts", false, true},
+        {nullptr, false}
+    };
+    std::vector<std::string> playbackArgv;
+    std::string playbackBytes;
+    timeval playbackReadSlice{};
+    unsigned sourceNumber = 0;
+    for (const auto& sourceCase : sources) {
+        std::string ts;
+        if (sourceCase.filename) {
+            std::ifstream fixture(std::string("core/daemon/tests/fixtures/") +
+                                  sourceCase.filename, std::ios::binary);
+            assert(fixture.is_open());
+            ts.assign(std::istreambuf_iterator<char>(fixture),
+                      std::istreambuf_iterator<char>());
+            assert(!ts.empty());
+        } else {
+            // Missing codec parameters must not turn a connected source
+            // into a second socket connection or an unavailable session.
+            ts.assign(188, '\0');
         }
-        ::close(client);
-    });
-    std::string received;
-    std::vector<std::string> copyArgv;
-    LiveMediaSessionRuntime copyRuntime(
-        sessions, providerRuntime, workspaceRoot, {},
-        [&](const std::vector<std::string>& argv, const std::string&,
-            const std::string&, int inputFd) {
-            assert(inputFd >= 0);
-            copyArgv = argv;
-            timeval readSlice{};
-            socklen_t size = sizeof(readSlice);
-            assert(::getsockopt(inputFd, SOL_SOCKET, SO_RCVTIMEO,
-                                &readSlice, &size) == 0);
-            assert(readSlice.tv_sec == 0 && readSlice.tv_usec > 0);
-            char buffer[4096];
-            while (true) {
-                const auto n = ::read(inputFd, buffer, sizeof(buffer));
+        transport.socketPath = workspaceRoot + "/probe-" +
+            std::to_string(++sourceNumber) + ".sock";
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        assert(transport.socketPath.size() < sizeof(address.sun_path));
+        std::memcpy(address.sun_path, transport.socketPath.c_str(),
+                    transport.socketPath.size() + 1);
+        const int listener = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        assert(listener >= 0);
+        assert(::bind(listener, reinterpret_cast<const sockaddr*>(&address),
+                      sizeof(address)) == 0);
+        assert(::listen(listener, 1) == 0);
+        std::thread producer([&] {
+            const int client = ::accept(listener, nullptr, nullptr);
+            assert(client >= 0);
+            std::size_t offset = 0;
+            while (offset < ts.size()) {
+                const auto n = ::send(client, ts.data() + offset,
+                                      ts.size() - offset, MSG_NOSIGNAL);
                 if (n < 0 && errno == EINTR) continue;
-                assert(n >= 0);
-                if (n == 0) break;
-                received.append(buffer, static_cast<std::size_t>(n));
+                assert(n > 0);
+                offset += static_cast<std::size_t>(n);
             }
-            return spawnIdleWorker();
-        },
-        [](pid_t pid, std::chrono::milliseconds) { return terminateWorker(pid); },
-        {}, forcedSoftwarePolicy());
-    const auto opensBeforeCopy = transport.openCount;
-    const auto closesBeforeCopy = transport.closeCount;
-    auto sixth = issueLive(issuance);
-    assert(sixth.issued);
-    const auto sixthProvision = copyRuntime.provisionHls(
-        sixth.session.sessionId, sixth.session.workspaceId,
-        sixth.session.leaseId, sixth.session.grantId,
-        preparation, browserCapabilities());
-    assert(sixthProvision.ready);
-    producer.join();
-    // A second socket connection would remain queued in this listener.
-    const int flags = ::fcntl(listener, F_GETFL);
-    assert(flags >= 0 && ::fcntl(listener, F_SETFL, flags | O_NONBLOCK) == 0);
-    assert(::accept(listener, nullptr, nullptr) < 0 && errno == EAGAIN);
-    ::close(listener);
-    assert(transport.openCount == opensBeforeCopy + 1);
-    assert(sixthProvision.presentation.videoAction == MediaTrackAction::Copy);
-    assert(sixthProvision.presentation.audioAction == MediaTrackAction::Transcode);
-    assert(!sixthProvision.presentation.deinterlaceVideo);
-    assert(sixthProvision.presentation.videoTranscodeWorkload == MediaTranscodeWorkload::None);
-    assert(pair(copyArgv, "-i", "pipe:0"));
-    assert(pair(copyArgv, "-rw_timeout", "5000000"));
-    assert(pair(copyArgv, "-c:v", "copy"));
-    assert(pair(copyArgv, "-c:a", "aac"));
-    assert(!contains(copyArgv, "-vf"));
-    assert(!contains(copyArgv, "+nobuffer"));
-    assert(received == ts);
-    assert(copyRuntime.stop(sixth.session.sessionId, "live_test_stop"));
-    assert(copyRuntime.activeCount() == 0);
-    assert(transport.closeCount == closesBeforeCopy + 1);
-    assert(!std::filesystem::exists(
-        std::filesystem::path(workspaceRoot) / sixth.session.workspaceId));
+            ::close(client);
+        });
+        std::string received;
+        std::vector<std::string> workerArgv;
+        timeval readSlice{};
+        LiveMediaSessionRuntime copyRuntime(
+            sessions, providerRuntime, workspaceRoot, {},
+            [&](const std::vector<std::string>& argv, const std::string&,
+                const std::string&, int inputFd) {
+                assert(inputFd >= 0);
+                workerArgv = argv;
+                socklen_t size = sizeof(readSlice);
+                assert(::getsockopt(inputFd, SOL_SOCKET, SO_RCVTIMEO,
+                                    &readSlice, &size) == 0);
+                assert(readSlice.tv_sec == 0 && readSlice.tv_usec > 0);
+                char buffer[4096];
+                const auto deadline = std::chrono::steady_clock::now() +
+                    std::chrono::seconds(3);
+                while (true) {
+                    const auto n = ::read(inputFd, buffer, sizeof(buffer));
+                    if (n < 0 && (errno == EINTR || errno == EAGAIN ||
+                                  errno == EWOULDBLOCK) &&
+                        std::chrono::steady_clock::now() < deadline) continue;
+                    assert(n >= 0);
+                    if (n == 0) break;
+                    received.append(buffer, static_cast<std::size_t>(n));
+                }
+                return spawnIdleWorker();
+            },
+            [](pid_t pid, std::chrono::milliseconds) { return terminateWorker(pid); },
+            {}, forcedSoftwarePolicy());
+        const auto opensBeforeCopy = transport.openCount;
+        const auto closesBeforeCopy = transport.closeCount;
+        auto issued = issueLive(issuance);
+        assert(issued.issued);
+        auto client = browserCapabilities();
+        if (sourceCase.limitWidth) client.maxVideoWidth = 640;
+        const auto provision = copyRuntime.provisionHls(
+            issued.session.sessionId, issued.session.workspaceId,
+            issued.session.leaseId, issued.session.grantId,
+            preparation, client);
+        assert(provision.ready);
+        producer.join();
+        // A second socket connection would remain queued in this listener.
+        const int flags = ::fcntl(listener, F_GETFL);
+        assert(flags >= 0 && ::fcntl(listener, F_SETFL, flags | O_NONBLOCK) == 0);
+        assert(::accept(listener, nullptr, nullptr) < 0 &&
+               (errno == EAGAIN || errno == EWOULDBLOCK));
+        ::close(listener);
+        assert(transport.openCount == opensBeforeCopy + 1);
+        assert(provision.presentation.videoAction ==
+               (sourceCase.copy ? MediaTrackAction::Copy : MediaTrackAction::Transcode));
+        assert(provision.presentation.audioAction == MediaTrackAction::Transcode);
+        assert(provision.presentation.deinterlaceVideo == !sourceCase.copy);
+        assert(provision.presentation.videoTranscodeWorkload ==
+               (sourceCase.copy ? MediaTranscodeWorkload::None : MediaTranscodeWorkload::Deinterlace));
+        assert(pair(workerArgv, "-i", "pipe:0"));
+        assert(pair(workerArgv, "-rw_timeout", "5000000"));
+        assert(pair(workerArgv, "-c:v", sourceCase.copy ? "copy" : "libx264"));
+        assert(pair(workerArgv, "-c:a", "aac"));
+        assert(contains(workerArgv, "-vf") == !sourceCase.copy);
+        assert(contains(workerArgv, "+nobuffer") == !sourceCase.copy);
+        assert(received == ts);
+        if (sourceNumber == 1) {
+            playbackArgv = workerArgv;
+            playbackBytes = ts;
+            playbackReadSlice = readSlice;
+        }
+        assert(copyRuntime.stop(issued.session.sessionId, "live_test_stop"));
+        assert(copyRuntime.activeCount() == 0);
+        assert(transport.closeCount == closesBeforeCopy + 1);
+        assert(!std::filesystem::exists(
+            std::filesystem::path(workspaceRoot) / issued.session.workspaceId));
+        assert(::unlink(transport.socketPath.c_str()) == 0);
+    }
+
+    // Exercise FFmpeg itself with the exact selected copy command and
+    // inherited-socket read policy. Keep the sender open but stop sending:
+    // a real worker must finish around the established five-second timeout,
+    // while still producing decodable 720p50 H.264 + stereo AAC.
+    assert(!playbackArgv.empty() && !playbackBytes.empty());
+    const std::string outputPath = workspaceRoot + "/timeout.fmp4";
+    playbackArgv.back() = outputPath; // regular file instead of the gateway FIFO
+    int pairFds[2];
+    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pairFds) == 0);
+    assert(::setsockopt(pairFds[1], SOL_SOCKET, SO_RCVTIMEO,
+                       &playbackReadSlice, sizeof(playbackReadSlice)) == 0);
+    const auto started = std::chrono::steady_clock::now();
+    const auto worker = MediaProcessRunner().spawnLogged(
+        playbackArgv, workspaceRoot, workspaceRoot + "/timeout.log", pairFds[1]);
+    assert(worker > 0);
+    ::close(pairFds[1]);
+    std::size_t sent = 0;
+    while (sent < playbackBytes.size()) {
+        const auto n = ::send(pairFds[0], playbackBytes.data() + sent,
+                              playbackBytes.size() - sent, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) continue;
+        assert(n > 0);
+        sent += static_cast<std::size_t>(n);
+    }
+    int workerStatus = 0;
+    bool workerExited = false;
+    const auto timeoutDeadline = started + std::chrono::seconds(15);
+    while (std::chrono::steady_clock::now() < timeoutDeadline) {
+        const auto waited = ::waitpid(worker, &workerStatus, WNOHANG);
+        if (waited == worker) { workerExited = true; break; }
+        assert(waited == 0 || (waited < 0 && errno == EINTR));
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    if (!workerExited) MediaProcessRunner().terminateAndWait(worker, std::chrono::milliseconds(500));
+    ::close(pairFds[0]);
+    assert(workerExited);
+    assert(std::chrono::steady_clock::now() - started >= std::chrono::seconds(4));
+    assert(WIFEXITED(workerStatus));
+    const auto outputProbe = MediaProcessRunner().runAndCapture({
+        "/usr/bin/ffprobe", "-v", "error", "-show_entries",
+        "stream=codec_name,width,height,field_order,r_frame_rate,channels",
+        "-of", "compact=p=0:nk=0", outputPath
+    }, workspaceRoot, std::chrono::seconds(5), 16384);
+    assert(outputProbe.success);
+    assert(outputProbe.output.find("codec_name=h264") != std::string::npos);
+    assert(outputProbe.output.find("width=1280") != std::string::npos);
+    assert(outputProbe.output.find("height=720") != std::string::npos);
+    assert(outputProbe.output.find("field_order=progressive") != std::string::npos);
+    assert(outputProbe.output.find("r_frame_rate=50/1") != std::string::npos);
+    assert(outputProbe.output.find("codec_name=aac") != std::string::npos);
+    assert(outputProbe.output.find("channels=2") != std::string::npos);
+    const auto decoded = MediaProcessRunner().runAndCapture({
+        "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-i", outputPath,
+        "-f", "null", "-"
+    }, workspaceRoot, std::chrono::seconds(5), 16384);
+    assert(decoded.success);
+    assert(decoded.output.empty());
 
     std::filesystem::remove_all(workspaceRoot);
     return 0;
