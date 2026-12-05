@@ -35,7 +35,7 @@ async function run(){
   };
   const mounted=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:true,catalog:true,catalogEdit:true,nativeControl:true,artwork:true,catalogPlay:true,albumIdentity:true,albumPlay:true,filteredAlbums:true,queue:true,lyrics:true},createSource:()=>source,mutationHeaders:()=>({'X-CSRF-Token':'fixture'})});
   let extraHost=null;
-  const byText=t=>host.find(e=>e.tagName==='button'&&e.textContent===t)||(extraHost&&extraHost.find(e=>e.tagName==='button'&&e.textContent===t));
+  const byText=t=>host.find(e=>e.tagName==='button'&&(e.textContent===t||e['aria-label']===t))||(extraHost&&extraHost.find(e=>e.tagName==='button'&&(e.textContent===t||e['aria-label']===t)));
   await flush();assert.equal(calls.filter(c=>c[0]==='albums').length,1);
   const album=byText('Album · Artist · 2 tracks');assert(album);album.focus();
   const playerCover=host.find(e=>e.tagName==='img'&&e.className==='suite-music-cover');
@@ -221,6 +221,11 @@ async function run(){
   ctx.refreshMusicVisibility('local');await flush();assert.equal(tab.hidden,false);
   ctx.selectModule('music');await flush();assert.equal(ctx.selectedModule,'music');
   assert(byText('Album · Artist · 2 tracks'),'production selection mounts actual Music view');
+  assert.equal(persistentHost.hidden,true,'idle local player must not cover the music library');
+  const nativeView=host.find(e=>e.className==='suite-music-player');assert(nativeView.hidden);
+  byText('TV player').emit('click');await flush();assert(!nativeView.hidden);
+  byText('Close TV player').emit('click');await flush();assert(nativeView.hidden);
+  const rowActions=host.find(e=>e.className==='suite-music-row-actions');assert(rowActions&&rowActions.tagName==='details'&&!rowActions.open);
   const shellBefore=calls.length;byText('Album · Artist · 2 tracks').emit('click');await flush();
   assert(calls.slice(shellBefore).some(c=>c[0]==='tracks'&&c[2].albumId==='opaque'));
   const nativeBefore=calls.filter(c=>c[0]==='play'||c[0]==='control').length;
@@ -440,6 +445,10 @@ async function run(){
   releaseCatalog();for(let i=0;i<5;i++)await flush();
   assert.equal(maxReads,1);assert.equal(ctx.selectedModule,'overview');
   assert.equal(persistentHost.find(e=>e.tagName==='audio'),homeAudio);
+  const closingId=created.at(-1).id,nativeCommandsBeforeClose=calls.filter(c=>c[0]==='play'||c[0]==='control').length;
+  const closeButton=persistentHost.find(e=>e['aria-label']==='Close player and stop playback');assert(closeButton);
+  closeButton.emit('click');await flush();assert(persistentHost.hidden&&homeAudio.paused&&homeAudio.src===undefined);
+  assert(localCalls.some(c=>c[0]==='stop'&&c[1]===closingId));assert.equal(calls.filter(c=>c[0]==='play'||c[0]==='control').length,nativeCommandsBeforeClose);
   ctx.resetMusicVisibility();await flush();assert(persistentHost.hidden&&directHome.hidden);
   shellApi.getMusicCatalog=originalCatalog;shellApi.getMusicPlayback=previousPlayback;
   console.log('test_music_mount passed');
