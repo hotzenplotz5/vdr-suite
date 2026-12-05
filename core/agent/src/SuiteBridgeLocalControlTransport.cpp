@@ -625,6 +625,9 @@ SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::queryMusicCatalog(
         return fail(SuiteBridgeTransportStatus::Failed,"invalid typed music catalog query");
     auto reply=executeOperation(control::Operation::MusicCatalogQuery,payload);
     if (!reply.transportSucceeded()) return reply;
+    // Older bridges reject the optional batch kind with 501. Let the
+    // API fall back to the existing single-track history contract.
+    if(query.kind==music::TrackHistoryBatch&&reply.replyCode==501)return reply;
     if ((reply.replyCode!=900 && reply.replyCode!=451) ||
         !music::decodePage(reply.payload,query,page) ||
         ((reply.replyCode==900)!=(page.status==0))) {

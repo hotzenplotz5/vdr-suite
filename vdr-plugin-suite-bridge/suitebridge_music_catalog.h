@@ -32,6 +32,12 @@ struct MP3CatalogResultV1 {
 };
 
 // Optional metadata-only read service. Same bounded provider worker.
+struct MP3CatalogHistoryBatchV1 {
+    uint32_t size,count;
+    int64_t trackIds[12];
+    uint64_t requestId;
+    uint32_t status;
+};
 struct MP3CatalogReadTakeV1 {
     uint32_t size, capacity, ready;
     uint64_t requestId;
@@ -76,6 +82,7 @@ public:
         int fd=-1;
         Request request;
         MP3CatalogQueryV1 query{};
+        MP3CatalogHistoryBatchV1 history{};
         MP3QueuePageV1 queue{};
         std::int64_t lyricsTrackId=0;
         std::unique_ptr<MP3LyricsPageV1> lyrics;
@@ -89,6 +96,7 @@ public:
     Admission Admit(int fd,const Request &request,bool directReads=false) {
         vdrsuite::agent::music::Query q;
         if(!vdrsuite::agent::music::decodeQuery(request.payload,q)) return Admission::Invalid;
+        if(q.kind==vdrsuite::agent::music::TrackHistoryBatch&&!directReads)return Admission::Invalid;
         auto job=std::make_unique<Job>();
         job->fd=fd; job->request=request;
         auto &n=job->query;
@@ -96,12 +104,16 @@ public:
         n.offset=q.offset;
         if(vdrsuite::agent::music::isExactTrack(q.kind)) n.trackId=q.trackId; else n.playlistId=q.playlistId;
         job->lyricsTrackId=q.lyricsTrackId;
+        if(q.kind==vdrsuite::agent::music::TrackHistoryBatch) {
+            job->history.size=sizeof(job->history);job->history.count=q.limit;
+            std::copy(q.trackIds.begin(),q.trackIds.end(),job->history.trackIds);
+        }
         auto copy=[](auto &dest,const std::string &s) { std::memcpy(dest,s.c_str(),s.size()+1); };
         copy(n.source,q.source); copy(n.artist,q.artist); copy(n.album,q.album);
         copy(n.albumArtist,q.albumArtist); copy(n.genre,q.genre); copy(n.search,q.search);
         std::lock_guard<std::mutex> guard(mutex_);
         if(job_) return Admission::Busy;
-        if(directReads && ((q.kind>=vdrsuite::agent::music::Tracks && q.kind<=vdrsuite::agent::music::Playlists) || q.kind==vdrsuite::agent::music::TrackHistory)) job->phase=Job::DirectQueued;
+        if(directReads && ((q.kind>=vdrsuite::agent::music::Tracks && q.kind<=vdrsuite::agent::music::Playlists) || q.kind==vdrsuite::agent::music::TrackHistory || q.kind==vdrsuite::agent::music::TrackHistoryBatch)) job->phase=Job::DirectQueued;
         job->serial=++serial_; job_=std::move(job); return Admission::Accepted;
     }
     // MainThreadHook only. Try-lock admission; no provider call while holding
@@ -186,8 +198,18 @@ public:
         if(phase==Job::DirectQueued) {
             auto q=job->query;
             if(q.kind==vdrsuite::agent::music::TrackHistory) q.kind=8;
-            const bool available=call("MP3-CatalogReadSubmit-v1",&q);
+            const bool batch=q.kind==vdrsuite::agent::music::TrackHistoryBatch;
+            bool available=false;
+            if(batch) {
+                auto history=job->history;
+                available=call("MP3-CatalogHistoryReadSubmit-v1",&history);
+                q.status=history.size==sizeof(history)&&history.count==job->history.count?history.status:5;
+                q.requestId=history.requestId;
+            } else available=call("MP3-CatalogReadSubmit-v1",&q);
             std::lock_guard<std::mutex> guard(mutex_);
+            if(batch&&!available) {
+                job->status=2;job->result=Result::NativeRejected;job->phase=Job::Done;return;
+            }
             if(!available) { job->phase=Job::Queued; return; }
             if(q.size==sizeof(q) && q.status==0 && q.requestId) {
                 job->query.requestId=q.requestId;
@@ -235,7 +257,8 @@ private:
         if(!job_ || r.requestId!=job_->query.requestId ||
            r.kind!=(job_->query.kind==vdrsuite::agent::music::TrackSource?6U:
                     job_->query.kind==vdrsuite::agent::music::TrackAudio?7U:
-                    job_->query.kind==vdrsuite::agent::music::TrackHistory?8U:job_->query.kind)) return false;
+                    job_->query.kind==vdrsuite::agent::music::TrackHistory?8U:
+                    job_->query.kind==vdrsuite::agent::music::TrackHistoryBatch?9U:job_->query.kind)) return false;
         if(r.status>5 || r.count>job_->query.limit || (r.count && !r.rows) ||
            (r.status && r.count) ||
            (vdrsuite::agent::music::isExactTrack(job_->query.kind) && r.count &&
@@ -305,7 +328,7 @@ public:
             if(vdrsuite::agent::music::isSourceTrack(p.kind)) {
                 if(r.flags&vdrsuite::agent::music::LocalSource) r.relativePath=bounded(n.path);
                 else r.source.clear();
-            } else if(p.kind==vdrsuite::agent::music::TrackHistory && n.path[0]) return false;
+            } else if((p.kind==vdrsuite::agent::music::TrackHistory||p.kind==vdrsuite::agent::music::TrackHistoryBatch) && n.path[0]) return false;
             p.rows.push_back(std::move(r));
         }
         return vdrsuite::agent::music::encodePage(p,payload);

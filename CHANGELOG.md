@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — batch Music history metadata (development)
+
+- Replace up to nine per-track native history calls with one optional ordered metadata-only catalog request. Existing actor-scoped history lookup, exact track/album identity, public response and legacy provider fallback remain. No database migration or cover quality change. Native prerequisite MP3 43e69716; native and socket regressions added, CI pending.
+
 ## 2026-12-05 — remove cached Music images from the native wait lane (development)
 
 - Permit independent visible Music cache lookups when the existing service worker serializes only Music HTTP misses per backend; retain the old client-side ordering for uncontrolled or older browsers. Preserve scoped-cache authorization and grant drift fencing, while accepting independent out-of-order proofs of the same grant. Export native network-queue timings via existing artwork diagnostics. No cover quality or native protocol changes. End-to-end audit and remaining work recorded in the MUSIC roadmap.

@@ -2,6 +2,7 @@
 #pragma once
 #include "SuiteBridgeControlPlaneProtocol.h"
 #include <limits>
+#include <algorithm>
 #include <utility>
 
 namespace vdrsuite::agent::music {
@@ -16,7 +17,7 @@ constexpr std::size_t SourceMax = 4095, TextMax = 1023, LyricsLineMax = 8192;
 static_assert(48 + MaxRows * (8 + LyricsLineMax) < control::MaximumResponsePayloadBytes);
 static_assert(20 + MaxRows * (68 + SourceMax + 5 * TextMax) <
               control::MaximumResponsePayloadBytes);
-enum Kind : std::uint32_t { Tracks=1, Artists=2, Albums=3, Genres=4, Playlists=5, Queue=6, Lyrics=7, TrackSource=8, TrackAudio=9, TrackHistory=10 };
+enum Kind : std::uint32_t { Tracks=1, Artists=2, Albums=3, Genres=4, Playlists=5, Queue=6, Lyrics=7, TrackSource=8, TrackAudio=9, TrackHistory=10, TrackHistoryBatch=11 };
 inline bool isSourceTrack(std::uint32_t kind) {return kind==TrackSource || kind==TrackAudio;}
 inline bool isExactTrack(std::uint32_t kind) {return isSourceTrack(kind) || kind==TrackHistory;}
 struct Query {
@@ -24,6 +25,7 @@ struct Query {
     std::int64_t playlistId=0;
     std::string source, artist, album, albumArtist, genre, search;
     std::int64_t lyricsTrackId=0, trackId=0;
+    std::vector<std::int64_t> trackIds;
 };
 struct Row {
     std::int64_t id=0, durationMs=0, count=0;
@@ -58,12 +60,21 @@ inline bool validAlbumSourceAlias(const std::string &alias)
 }
 inline bool validQuery(const Query &q)
 {
-    if(q.kind<Tracks || q.kind>TrackHistory || !q.limit || q.limit>MaxRows ||
+    if(q.kind<Tracks || q.kind>TrackHistoryBatch || !q.limit || q.limit>MaxRows ||
        q.offset>static_cast<std::uint32_t>(std::numeric_limits<int>::max()-128) ||
        q.playlistId<0 || !validText(q.source,SourceMax) ||
        !validText(q.artist,TextMax) || !validText(q.album,TextMax) ||
        !validText(q.albumArtist,TextMax) || !validText(q.genre,TextMax) ||
        !validText(q.search,TextMax)) return false;
+    if(q.kind==TrackHistoryBatch) {
+        if(q.trackIds.size()!=q.limit||q.trackId||q.offset||q.flags||q.playlistId||q.lyricsTrackId||
+           !q.source.empty()||!q.artist.empty()||!q.album.empty()||!q.albumArtist.empty()||
+           !q.genre.empty()||!q.search.empty())return false;
+        for(auto it=q.trackIds.begin();it!=q.trackIds.end();++it)
+            if(*it<=0||std::find(q.trackIds.begin(),it,*it)!=it)return false;
+        return true;
+    }
+    if(!q.trackIds.empty())return false;
     if(isExactTrack(q.kind)) return q.trackId>0 && q.limit==1 && !q.offset &&
         !q.flags && !q.playlistId && !q.lyricsTrackId && q.source.empty() && q.artist.empty() &&
         q.album.empty() && q.albumArtist.empty() && q.genre.empty() && q.search.empty();
@@ -134,6 +145,7 @@ inline bool encodeQuery(const Query &q,std::string &out)
     w.str(q.source); w.str(q.artist); w.str(q.album); w.str(q.albumArtist);
     w.str(q.genre); w.str(q.search);
     if(q.kind==Lyrics) w.u64(q.lyricsTrackId);
+    if(q.kind==TrackHistoryBatch)for(auto id:q.trackIds)w.u64(id);
     out=w.finish(); return out.size()<=control::MaximumRequestPayloadBytes;
 }
 inline bool decodeQuery(const std::string &in,Query &out)
@@ -147,6 +159,11 @@ inline bool decodeQuery(const std::string &in,Query &out)
        !r.str(q.genre,TextMax) || !r.str(q.search,TextMax)) return false;
     if(isExactTrack(q.kind)) { q.trackId=q.playlistId; q.playlistId=0; }
     if(q.kind==Lyrics && !r.i64(q.lyricsTrackId)) return false;
+    if(q.kind==TrackHistoryBatch) {
+        if(!q.limit||q.limit>MaxRows)return false;
+        q.trackIds.resize(q.limit);
+        for(auto &id:q.trackIds)if(!r.i64(id))return false;
+    }
     if(!r.end() || !validQuery(q)) return false;
     out=std::move(q); return true;
 }
@@ -199,10 +216,11 @@ inline bool validLyrics(const Page &p)
 }
 inline bool encodePage(const Page &p,std::string &out)
 {
-    if(p.kind<Tracks || p.kind>TrackHistory || p.status>5 || p.rows.size()>MaxRows ||
+    if(p.kind<Tracks || p.kind>TrackHistoryBatch || p.status>5 || p.rows.size()>MaxRows ||
        (p.status && (!p.rows.empty()||!p.lines.empty()))) return false;
     if(p.kind!=Lyrics && !p.lines.empty()) return false;
     if(isExactTrack(p.kind) && (p.rows.size()>1 || (p.flags&16U))) return false;
+    if(p.kind==TrackHistoryBatch&&(p.flags&16U))return false;
     detail::Writer w; w.u32(1); w.u32(p.kind); w.u32(p.status); w.u32(p.flags);
     w.u32(static_cast<std::uint32_t>(p.kind==Lyrics?p.lines.size():p.rows.size()));
     if(p.kind==Lyrics) {
@@ -218,7 +236,7 @@ inline bool encodePage(const Page &p,std::string &out)
     }
     for(const auto &r:p.rows) {
         if(!validRow(r) || (isSourceTrack(p.kind)?!validTrackSource(r):!r.relativePath.empty()) ||
-            (p.kind==TrackHistory&&!validHistoryTrack(r)) ||
+            ((p.kind==TrackHistory||p.kind==TrackHistoryBatch)&&!validHistoryTrack(r)) ||
             (p.kind==TrackAudio?!validAudioGain(r):bool(r.flags&GainMask))) return false;
         w.u64(r.id); w.u64(r.durationMs); w.u64(r.count);
         w.u32(r.flags); w.u32(r.favorite);
@@ -260,10 +278,19 @@ inline bool decodePage(const std::string &in,const Query &q,Page &out)
            !validRow(row)) return false;
         if(isSourceTrack(p.kind) && (!r.str(row.relativePath,SourceMax) || !validTrackSource(row))) return false;
         if(isExactTrack(p.kind) && row.id!=q.trackId) return false;
-        if(p.kind==TrackHistory && !validHistoryTrack(row)) return false;
+        if((p.kind==TrackHistory||p.kind==TrackHistoryBatch) && !validHistoryTrack(row)) return false;
         if(p.kind==TrackAudio?!validAudioGain(row):bool(row.flags&GainMask)) return false;
     }
     if(isExactTrack(p.kind) && (count>1 || (p.flags&16U))) return false;
+    if(p.kind==TrackHistoryBatch) {
+        if(p.flags&16U)return false;
+        auto at=q.trackIds.begin();
+        for(const auto &row:p.rows) {
+            at=std::find(at,q.trackIds.end(),row.id);
+            if(at==q.trackIds.end())return false;
+            ++at;
+        }
+    }
     if((q.flags&RandomAlbums) && (p.flags&16U)) return false;
     if(p.kind==Queue) {
         for(std::size_t i=0;i<p.rows.size();++i) {

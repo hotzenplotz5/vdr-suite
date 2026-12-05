@@ -3,6 +3,7 @@
 #include "MusicRuntime.h"
 #include "DashboardController.h"
 #include <functional>
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <string>
@@ -401,20 +402,57 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
             return error(503,"music_history_unavailable");
         const auto ids=history(request.query.limit);
         if(!ids || ids->size()>request.query.limit) return error(503,"music_history_unavailable");
-        std::string body=prefix+",\"playbackMode\":\"local\",\"items\":[";
-        bool first=true;
+        std::vector<std::int64_t> parsedIds;
         for(const auto &id:*ids) {
             std::uint64_t parsed=0;
             if(!decimal(id,std::numeric_limits<std::int64_t>::max(),parsed)||!parsed)
                 return error(503,"music_history_invalid");
-            native::Query q;q.trackId=static_cast<std::int64_t>(parsed);q.limit=1;
+            parsedIds.push_back(static_cast<std::int64_t>(parsed));
+        }
+        // One optional bounded native read, preserving exact identities.
+        // Old providers/bridges keep the original per-track route.
+        bool batchReady=false;
+        native::Page batchPage;
+        if(!parsedIds.empty()&&s.supports(TrackHistoryQuery|TrackHistoryBatchQuery)) {
+            native::Query batch;batch.kind=native::TrackHistoryBatch;
+            for(auto id:parsedIds)
+                if(std::find(batch.trackIds.begin(),batch.trackIds.end(),id)==batch.trackIds.end())
+                    batch.trackIds.push_back(id);
+            batch.limit=static_cast<std::uint32_t>(batch.trackIds.size());
+            const auto reply=catalog(batch,batchPage);
+            if(reply.transportSucceeded()&&reply.replyCode==900&&!batchPage.status&&
+               batchPage.kind==batch.kind&&batchPage.rows.size()<=batch.limit) {
+                auto next=batch.trackIds.begin();
+                for(const auto &row:batchPage.rows) {
+                    next=std::find(next,batch.trackIds.end(),row.id);
+                    if(next==batch.trackIds.end()||!native::validHistoryTrack(row))
+                        return error(503,"music_history_invalid");
+                    ++next;
+                }
+                batchReady=true;
+            } else if(!(reply.transportSucceeded()&&(reply.replyCode==501||
+                       (reply.replyCode==451&&batchPage.status==2))))
+                return error(503,"music_history_catalog_unavailable");
+        }
+        std::string body=prefix+",\"playbackMode\":\"local\",\"items\":[";
+        bool first=true;
+        for(std::size_t i=0;i<parsedIds.size();++i) {
+            native::Query q;q.trackId=parsedIds[i];q.limit=1;
             q.kind=s.supports(TrackHistoryQuery)?native::TrackHistory:native::TrackSource;
             native::Page page;
-            const auto reply=catalog(q,page);
-            if(!reply.transportSucceeded()||reply.replyCode!=900||page.status||page.kind!=q.kind||page.rows.size()>1)
-                return error(503,"music_history_catalog_unavailable");
-            if(page.rows.empty()) continue; // deleted native identity
-            const auto &row=page.rows[0];
+            const native::Row *found=nullptr;
+            if(batchReady) {
+                const auto row=std::find_if(batchPage.rows.begin(),batchPage.rows.end(),
+                    [&](const native::Row &value){return value.id==q.trackId;});
+                if(row!=batchPage.rows.end())found=&*row;
+            } else {
+                const auto reply=catalog(q,page);
+                if(!reply.transportSucceeded()||reply.replyCode!=900||page.status||page.kind!=q.kind||page.rows.size()>1)
+                    return error(503,"music_history_catalog_unavailable");
+                if(!page.rows.empty())found=&page.rows[0];
+            }
+            if(!found)continue;
+            const auto &row=*found;
             if(row.id!=q.trackId) return error(503,"music_history_invalid");
             std::string albumId;
             if(q.kind==native::TrackHistory && s.supports(AlbumSourceAlias)) {
@@ -422,7 +460,7 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
                 auto album=row;album.title=row.album;albumId=albumIdentity(album);
             }
             if(!first)body+=',';first=false;
-            body+="{\"trackId\":"+quote(id)+",\"title\":"+display(row.title)+
+            body+="{\"trackId\":"+quote((*ids)[i])+",\"title\":"+display(row.title)+
                 ",\"artist\":"+display(row.artist)+",\"album\":"+display(row.album)+
                 ",\"albumArtist\":"+display(row.albumArtist)+",\"albumId\":"+
                 (albumId.empty()?"null":quote(albumId))+"}";

@@ -1061,6 +1061,40 @@ int main()
     direct.Stop();
   }
 
+  // A single real socket request returns an ordered metadata-only history
+  // subset, including deleted IDs without leaking native source paths.
+  {
+    using namespace vdrsuite::agent::music;
+    SuiteBridgeControlPlane direct(path);
+    unsigned submitted=0;
+    assert(direct.Start([](Operation,const std::string&) {
+      return SuiteBridgeCommandResult{false,0,{}};
+    },{},[&](const char *id,void *data) {
+      if(std::strcmp(id,"MP3-CatalogHistoryReadSubmit-v1")==0) {
+        auto &q=*static_cast<MP3CatalogHistoryBatchV1*>(data);
+        assert(q.count==3&&q.trackIds[0]==42&&q.trackIds[1]==999&&q.trackIds[2]==17);
+        ++submitted;q.status=0;q.requestId=1234;return true;
+      }
+      assert(std::strcmp(id,"MP3-CatalogReadTake-v1")==0);
+      auto &read=*static_cast<MP3CatalogReadTakeV1*>(data);
+      assert(read.requestId==1234&&read.capacity==MaxRows);
+      read.rows[0]={};read.rows[1]={};read.rows[0].id=42;read.rows[1].id=17;
+      std::strcpy(read.rows[0].title,"First");std::strcpy(read.rows[1].title,"Last");
+      read.result={};read.result.size=sizeof(read.result);read.result.kind=9;
+      read.result.requestId=read.requestId;read.result.count=2;read.result.rows=read.rows;read.ready=1;return true;
+    }));
+    Query q;q.kind=TrackHistoryBatch;q.limit=3;q.trackIds={42,999,17};
+    std::string payload;assert(encodeQuery(q,payload));
+    Query decoded;assert(decodeQuery(payload,decoded)&&decoded.trackIds==q.trackIds);
+    auto response=transact(path,Operation::MusicCatalogQuery,107,
+        monotonicNowNanoseconds()+2000000000ULL,payload);
+    Page page;assert(response.result==Result::Success&&decodePage(response.payload,q,page));
+    assert(submitted==1&&page.rows.size()==2&&page.rows[0].id==42&&page.rows[1].id==17);
+    std::swap(page.rows[0],page.rows[1]);
+    assert(encodePage(page,payload)&&!decodePage(payload,q,page));
+    q.trackIds={42,42,17};assert(!encodeQuery(q,payload));
+    direct.Stop();
+  }
   std::puts(
       "SuiteBridge critical/interactive/external-plugin/background-provider lane tests passed");
   return 0;
