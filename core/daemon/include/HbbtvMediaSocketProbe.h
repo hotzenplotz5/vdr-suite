@@ -30,9 +30,11 @@ enum class SocketMode { AllowIdle, BoundedLive };
 inline bool compatibleVideo(const std::string& output,
                             const ClientMediaCapabilities& client,
                             SocketMode mode = SocketMode::AllowIdle,
-                            bool liveDeinterlace = false)
+                            bool liveDeinterlace = false,
+                            bool liveMpeg2Sd = false)
 {
-    if (liveDeinterlace && mode != SocketMode::BoundedLive) return false;
+    if ((liveDeinterlace || liveMpeg2Sd) && mode != SocketMode::BoundedLive) return false;
+    if (liveMpeg2Sd && !liveDeinterlace) return false;
     std::istringstream lines(output);
     std::string line;
     bool found = false;
@@ -59,15 +61,20 @@ inline bool compatibleVideo(const std::string& output,
         const int width = number("width"), height = number("height");
         const int level = number("level");
         const auto& scan = fields["field_order"];
+        const bool interlaced = scan == "tt" || scan == "bb" || scan == "tb" || scan == "bt";
         const bool scanSupported = liveDeinterlace
-            ? ((scan == "tt" || scan == "bb" || scan == "tb" || scan == "bt") &&
-               width == 1920 && height == 1080)
+            ? (interlaced && (liveMpeg2Sd
+                  ? width == 720 && height == 576
+                  : width == 1920 && height == 1080))
             : scan == "progressive";
-        if (fields["codec_name"] != "h264" ||
+        const bool codecSupported = liveMpeg2Sd
+            ? (fields["codec_name"] == "mpeg2video" && profile == "Main" && level == 8)
+            : (fields["codec_name"] == "h264" && level > 0 && level <= 42 &&
+               (profile == "High" || profile == "Main" ||
+                profile == "Baseline" || profile == "Constrained Baseline"));
+        if (!codecSupported ||
             fields["pix_fmt"] != "yuv420p" || !scanSupported ||
-            (profile != "High" && profile != "Main" &&
-             profile != "Baseline" && profile != "Constrained Baseline") ||
-            level <= 0 || level > 42 || width <= 0 || height <= 0 ||
+            width <= 0 || height <= 0 ||
             (client.maxVideoWidth > 0 && width > client.maxVideoWidth) ||
             (client.maxVideoHeight > 0 && height > client.maxVideoHeight) ||
             transfer == "smpte2084" || transfer == "arib-std-b67")
@@ -89,14 +96,15 @@ struct VideoEvidence
 {
     bool copy = false;
     bool liveH264Deinterlace = false;
+    bool liveMpeg2Sd = false;
     unsigned attempts = 0;
     std::size_t sampleBytes = 0;
     long long elapsedMs = 0;
     const char* reason = "no_connection";
 };
 
-// MPEG-2 and HEVC are outside the currently proven Live H.264 transforms.
-// A PMT-only H.264 identification is not sufficient to stop probing.
+// HEVC is outside the currently proven Live transforms. MPEG-2 requires
+// complete source evidence just like H.264; PMT-only evidence cannot stop probing.
 inline bool knownOtherVideoCodec(const std::string& output)
 {
     std::istringstream lines(output);
@@ -107,7 +115,7 @@ inline bool knownOtherVideoCodec(const std::string& output)
         std::string field;
         while (std::getline(fields, field, '|')) {
             if (field.compare(0, 11, "codec_name=") != 0) continue;
-            if (field != "codec_name=mpeg2video" && field != "codec_name=hevc")
+            if (field != "codec_name=hevc")
                 return false;
             found = true;
         }
@@ -244,7 +252,7 @@ private:
                 evidence = probePrefix(directory, client, prefix, count, timeout);
                 lastProbeBytes = count;
                 ++attempts;
-                if (evidence.copy || evidence.liveH264Deinterlace ||
+                if (evidence.copy || evidence.liveH264Deinterlace || evidence.liveMpeg2Sd ||
                     std::strcmp(evidence.reason, "other_codec") == 0 ||
                     attempts >= 2 || peerClosed) break;
                 // Retry only on genuinely new bytes. In particular, do not
@@ -296,8 +304,12 @@ private:
                 if (!evidence.copy && mode_ == SocketMode::BoundedLive)
                     evidence.liveH264Deinterlace =
                         compatibleVideo(probe.output, client, mode_, true);
+                if (!evidence.copy && mode_ == SocketMode::BoundedLive)
+                    evidence.liveMpeg2Sd =
+                        compatibleVideo(probe.output, client, mode_, true, true);
                 evidence.reason = evidence.copy ? "copy_eligible" :
                     evidence.liveH264Deinterlace ? "vaapi_eligible" :
+                    evidence.liveMpeg2Sd ? "mpeg2_sd_vaapi_eligible" :
                     knownOtherVideoCodec(probe.output) ? "other_codec" :
                     "incomplete_or_unsupported";
             }

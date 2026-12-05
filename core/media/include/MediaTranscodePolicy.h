@@ -34,6 +34,8 @@ struct MediaTranscodePolicyConfig
     bool calibrationProfilePresent = false;
     bool calibrationProfileValid = false;
     double minimumRealtimeSpeed = 1.25;
+    // Separate measured MPEG-2 SD decode/deinterlace/encode evidence.
+    std::optional<double> liveMpeg2SdVaapiSpeed;
 };
 
 using MediaTranscodePerformanceSamples = std::map<
@@ -79,7 +81,8 @@ public:
     // Only the live runtime supplies positive bounded source-probe evidence.
     MediaPresentationProfile applyLive(
         const MediaPresentationProfile& profile,
-        bool provenH264Deinterlace) const;
+        bool provenH264Deinterlace,
+        bool provenMpeg2Sd = false) const;
 
     MediaSoftwareEncoderPreset selectPreset(
         MediaTranscodeWorkload workload) const;
@@ -109,7 +112,8 @@ public:
 private:
     MediaPresentationProfile applyImpl(
         const MediaPresentationProfile& profile,
-        bool provenLiveH264Deinterlace) const;
+        bool provenLiveH264Deinterlace,
+        bool provenLiveMpeg2Sd) const;
 
     MediaTranscodePresetMode modeFor(
         MediaTranscodeWorkload workload) const;
