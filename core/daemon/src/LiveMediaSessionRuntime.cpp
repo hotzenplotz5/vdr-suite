@@ -1,6 +1,7 @@
 #include "LiveMediaSessionRuntime.h"
 
 #include "FfmpegLiveStreamCommandBuilder.h"
+#include "HbbtvMediaSocketProbe.h"
 #include "MediaSessionRepository.h"
 #include "MediaSessionWorkspace.h"
 #include "MediaTranscodeSettingsApiRuntime.h"
@@ -127,14 +128,13 @@ LiveMediaSessionRuntime::LiveMediaSessionRuntime(
       readinessProbe_(std::move(readinessProbe)),
       transcodePolicy_(std::move(transcodePolicy))
 {
-    // ProbeRunner remains constructor-compatible with the Phase-65 runtime
-    // test seam, but Live-TV deliberately never invokes it. A separate probe
-    // would become a first socket consumer and reintroduce the zap race.
+    // The historical ProbeRunner seam must never open the native socket.
+    // The shared prefix probe reads a temporary copy only.
     if (!workerSpawner_) {
         workerSpawner_ = [](const std::vector<std::string>& argv,
                             const std::string& workingDirectory,
-                            const std::string& logPath) {
-            return MediaProcessRunner().spawnLogged(argv, workingDirectory, logPath);
+                            const std::string& logPath, int inputFd) {
+            return MediaProcessRunner().spawnLogged(argv, workingDirectory, logPath, inputFd);
         };
     }
     if (!workerTerminator_) {
@@ -225,7 +225,31 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         sessionPolicy = settingsRuntime.resolvePolicy(
             preparation.pin.channelFence.backendId);
     }
-    result.presentation = sessionPolicy.apply(directLivePresentation());
+    auto presentation = directLivePresentation();
+    const FfmpegLiveStreamCommandBuilder builder;
+    // Preserve the established command/path validation before connecting.
+    const auto initialPlan = builder.build(presentation, opened.unixSocketPath,
+                                            workspace->liveStreamPath());
+    if (!initialPlan.valid) {
+        closeProvider();
+        result.reasonCode = initialPlan.reasonCode;
+        repository_.failBundle(sessionId, result.reasonCode);
+        return result;
+    }
+
+    // One provider connection: ffprobe only reads a bounded MSG_PEEK copy.
+    // Whether copy is selected or not, the worker inherits this same socket.
+    // A failed connection attempt leaves the original unix:// path available.
+    hbbtv_media::SocketProbe source(opened.unixSocketPath,
+                                    hbbtv_media::SocketMode::BoundedLive);
+    if (source.videoCopy(workspace->directory(), clientCapabilities)) {
+        presentation.videoAction = MediaTrackAction::Copy;
+        presentation.deinterlaceVideo = false;
+        presentation.videoTranscodeWorkload = MediaTranscodeWorkload::None;
+        // The overall adaptation remains Transcode because audio is normalized.
+        presentation.reason = "live_progressive_h264_video_copy_selected";
+    }
+    result.presentation = sessionPolicy.apply(presentation);
     if (!result.presentation.available) {
         closeProvider();
         result.reasonCode = result.presentation.reason.empty()
@@ -236,9 +260,8 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         return result;
     }
 
-    // Re-check the authority immediately before starting the only socket
-    // consumer. There is intentionally no ffprobe connection between this
-    // fence and the FFmpeg worker.
+    // Re-check the authority after probing and before handing the sole
+    // connected descriptor to the FFmpeg worker.
     providerReason.clear();
     if (!providerRuntime_.current(preparation, providerReason)) {
         closeProvider();
@@ -248,10 +271,12 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         return result;
     }
 
-    const auto command = FfmpegLiveStreamCommandBuilder().build(
+    const auto command = builder.build(
         result.presentation,
         opened.unixSocketPath,
-        workspace->liveStreamPath());
+        workspace->liveStreamPath(),
+        FfmpegLiveStreamReadTimeoutPolicy::Bounded,
+        source.fd() >= 0);
     if (!command.valid) {
         closeProvider();
         result.reasonCode = command.reasonCode.empty()
@@ -261,7 +286,7 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
     }
 
     const pid_t pid = workerSpawner_(
-        command.argv, workspace->directory(), workspace->logPath());
+        command.argv, workspace->directory(), workspace->logPath(), source.fd());
     if (pid <= 0) {
         closeProvider();
         result.reasonCode = "live_worker_start_failed";

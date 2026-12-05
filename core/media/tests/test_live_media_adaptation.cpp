@@ -166,14 +166,20 @@ int main()
     FfmpegLiveStreamCommandBuilder directBuilder;
     const std::string liveOutput = "/tmp/vdr-suite-live-test.fmp4";
 
-    // Builder-level copy remains representable for future safe negotiation,
-    // but the Phase-65.B runtime deliberately does not choose it.
+    // Copy preserves the source keyframe and codec configuration.
     const auto directCopy = directBuilder.build(
         directCopyProfile(), socket, liveOutput);
     assert(directCopy.valid);
     assert(pair(directCopy.argv, "-c:v", "copy"));
     assert(pair(directCopy.argv, "-c:a", "aac"));
     assert(!contains(directCopy.argv, "libx264"));
+    assert(!contains(directCopy.argv, "+nobuffer"));
+    assert(!contains(directCopy.argv, "-vf"));
+    const auto inheritedCopy = directBuilder.build(directCopyProfile(), socket,
+        liveOutput, FfmpegLiveStreamReadTimeoutPolicy::Bounded, true);
+    assert(inheritedCopy.valid);
+    assert(pair(inheritedCopy.argv, "-i", "pipe:0"));
+    assert(pair(inheritedCopy.argv, "-rw_timeout", "5000000"));
     assert(!contains(directCopy.argv, "master.m3u8"));
     assert(directCopy.argv.back() == liveOutput);
 

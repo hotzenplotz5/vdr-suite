@@ -14,15 +14,19 @@
 #include <vector>
 #include <fcntl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 namespace hbbtv_media
 {
+enum class SocketMode { AllowIdle, BoundedLive };
+
 // Only positive stream evidence permits video copy. Unknown field order is
 // deliberately not interpreted as progressive. Audio is still normalized.
 inline bool compatibleVideo(const std::string& output,
-                            const ClientMediaCapabilities& client)
+                            const ClientMediaCapabilities& client,
+                            SocketMode mode = SocketMode::AllowIdle)
 {
     std::istringstream lines(output);
     std::string line;
@@ -59,6 +63,13 @@ inline bool compatibleVideo(const std::string& output,
             (client.maxVideoHeight > 0 && height > client.maxVideoHeight) ||
             transfer == "smpte2084" || transfer == "arib-std-b67")
             return false;
+        // Broadcast H.264 with explicitly non-SDR transfer is not a copy
+        // candidate. Unspecified transfer is common for conventional 8-bit DVB.
+        if (mode == SocketMode::BoundedLive && !transfer.empty() &&
+            transfer != "unknown" && transfer != "unspecified" &&
+            transfer != "bt709" && transfer != "smpte170m" &&
+            transfer != "bt470m" && transfer != "bt470bg" &&
+            transfer != "iec61966-2-1") return false;
         found = true;
     }
     return found;
@@ -69,7 +80,9 @@ inline bool compatibleVideo(const std::string& output,
 class SocketProbe
 {
 public:
-    explicit SocketProbe(const std::string& path)
+    explicit SocketProbe(const std::string& path,
+                         SocketMode mode = SocketMode::AllowIdle)
+        : mode_(mode)
     {
         sockaddr_un address{};
         if (path.empty() || path.size() >= sizeof(address.sun_path)) return;
@@ -77,6 +90,20 @@ public:
         std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
         fd_ = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
         if (fd_ < 0) return;
+        // FFmpeg pipe:0 reads the inherited descriptor directly. Short kernel
+        // reads return EAGAIN during a stall so FFmpeg's existing rw_timeout
+        // can enforce the same five-second budget as unix://. Do this before
+        // connecting: a setup failure can still use the original unix path
+        // without ever disconnecting a successful first consumer.
+        if (mode_ == SocketMode::BoundedLive) {
+            const timeval readSlice{0, 20000};
+            if (::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO,
+                             &readSlice, sizeof(readSlice)) != 0) {
+                ::close(fd_);
+                fd_ = -1;
+                return;
+            }
+        }
         if (::connect(fd_, reinterpret_cast<const sockaddr*>(&address),
                       sizeof(address)) != 0) {
             ::close(fd_);
@@ -127,12 +154,13 @@ public:
                 "stream=codec_name,profile,pix_fmt,field_order,width,height,level,color_transfer",
                 "-of", "compact=p=0:nk=0", sample
             }, directory, milliseconds(1500), 16384);
-            compatible = probe.success && compatibleVideo(probe.output, client);
+            compatible = probe.success && compatibleVideo(probe.output, client, mode_);
         }
         (void)::unlink(sample.c_str());
         return compatible;
     }
 private:
+    SocketMode mode_;
     int fd_ = -1;
 };
 } // namespace hbbtv_media

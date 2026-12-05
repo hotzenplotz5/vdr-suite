@@ -75,11 +75,11 @@ public:
         // socket. Give it enough probe budget to resolve DVB audio/video codec
         // parameters without an earlier ffprobe consumer disconnecting from the
         // SuiteBridge replay window.
-        // Preserve the probed packets on the HbbTV broadband path. Unlike
-        // broadcast Live-TV, the start of this finite media stream must not
-        // be discarded while FFmpeg discovers the stream parameters.
-        if (readTimeoutPolicy ==
-            FfmpegLiveStreamReadTimeoutPolicy::Bounded)
+        // Preserve startup packets for copy: the source keyframe and codec
+        // parameters are needed by the fMP4 muxer. Keep the existing low-delay
+        // flag for ordinary Live-TV video transcoding and leave HbbTV unchanged.
+        if (readTimeoutPolicy == FfmpegLiveStreamReadTimeoutPolicy::Bounded &&
+            profile.videoAction != MediaTrackAction::Copy)
         {
             plan.argv.insert(plan.argv.end(), {"-fflags", "+nobuffer"});
         }

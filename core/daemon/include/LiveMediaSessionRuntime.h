@@ -38,7 +38,8 @@ public:
     using WorkerSpawner = std::function<pid_t(
         const std::vector<std::string>&,
         const std::string&,
-        const std::string&)>;
+        const std::string&,
+        int)>;
     using WorkerTerminator = std::function<bool(
         pid_t,
         std::chrono::milliseconds)>;
@@ -59,7 +60,8 @@ public:
 
     // Primary Phase-65.B hot path. Exactly one FFmpeg consumer attaches to the
     // conditioned SuiteBridge TS replay and continuously emits browser-safe
-    // fragmented MP4. No separate ffprobe consumer, HLS readiness barrier or
+    // fragmented MP4. A bounded non-consuming prefix probe may select copy.
+    // No separate ffprobe socket consumer, HLS readiness barrier or
     // browser prebuffer is part of this path.
     LiveMediaSessionProvisionResult provisionStream(
         const std::string& sessionId,
