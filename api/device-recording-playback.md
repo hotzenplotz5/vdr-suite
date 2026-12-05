@@ -13,7 +13,7 @@
 
 The Device Recording controller is implemented in [RecordingMediaHttpRuntime](../core/daemon/src/RecordingMediaHttpRuntime.cpp) using the existing media controller and [Device-owned session registry](../core/daemon/include/PublicDevicePlaybackRegistry.h). This source is present in the merged R2 baseline. It is **not** part of the historically accepted original Phase-69.F reference-client contract, and its presence does **not** establish installed-daemon or Hisense picture/sound/subtitle acceptance.
 
-**The seven methods below are now modeled in [the partial OpenAPI 3.1 contract](openapi.json)**, expanding its audited subset to 43 operations / 32 paths. Trickplay remains experimental and without hardware acceptance. This guide remains a source-linked implementation map, **not** a universal playback compatibility promise, a full gateway/media-byte schema or hardware acceptance evidence.
+**The seven session/profile/track methods below, four progress/history methods and four guarded media-byte paths are modeled in the [partial OpenAPI 3.1 reference](openapi.json).** The merged P1 account binding is also documented there. Trickplay is experimental and without new real-TV acceptance. The [API guide](README.md) owns the current overall inventory; this is not a universal decoder compatibility or hardware acceptance promise.
 
 ## Authentication and ownership
 
@@ -37,17 +37,38 @@ Both track and status GETs are `no-store`; tracks additionally set `X-Content-Ty
 
 Source error examples from the runtime are `400 invalid_playback_request` / `invalid_device_subtitle_selection`, `403 device_media_session_not_owned`, `404 media_session_not_found`, `409 recording_track_status_unavailable`, and `503 recording_track_projection_invalid` / `device_subtitle_delivery_invalid`. These are handler-level examples; the outer SecurityHttpGate may reject requests earlier, so do not model one universal status code from these branches alone.
 
+### Progress, activity and media transport
+
+The other Device operations in the current reference are
+`GET/POST /api/v1/recording-playback-sessions/progress`,
+`GET /api/v1/recording-playback-sessions/continue-watching` (maximum 50),
+and `GET /api/v1/recording-playback-sessions/recently-watched` (maximum 100).
+They require current Device playback authority, exact backend and current
+public recording admission; nonzero progress requires an active exact owned
+session. See the P1 details below. An administrator may explicitly link a
+Device to a Human Account through the separate browser-only
+`GET/POST /api/v1/devices/{deviceId}/playback-account` contract.
+
+The media-byte gateway uses returned session paths under
+`/api/v1/media/sessions/{sessionId}/`: HLS `hls/{artifact}`,
+recording `recording/stream.mp4`, `recording/stream.ts`, and live
+`live/stream.mp4`. These GETs require the existing active session-bound
+media cookie or media authorization. The direct TS route supports its
+documented byte-range semantics; do not treat all profiles as seekable.
+Control-plane Device credentials are not interchangeable with media
+authorization. See the exact OpenAPI paths and returned player profile.
+
 ## Client workflow boundaries
 
 1. Pair and receive the Device credential; request explicit backend playback grants separately. Pairing does not grant content access by itself.
    At connection time the client can GET the exact player profile status. The server gets its Device ID from the authenticated context, not from the query. This only reads stored corroborated paths and does not start playback or test decoders. Unknown app/firmware/player combinations remain unverified and need explicit authorized tests.
 2. For known corroborated profiles, supply optional `capabilityProfile: {appVersion, firmwareVersion, playerVersion, engine}` on the existing Device CREATE. The server binds this key to the authenticated Device and uses the stored exact paths in the existing selector. Missing or mismatched verified evidence returns 409/422 rather than downgrading invisibly. Omitting this opt-in field retains the pre-existing Device playback behavior.
 3. Use the public Recording browse/identity contract to select a completed Recording and derive actual decoder capabilities from the client device. Create a Session only upon user action.
-3. Use only the returned scoped `mediaPath` and media cookie for playback; do not expose credentials in the URL, manifest, logs or client storage.
-4. Poll status when index-backed duration is not yet known. `playback.durationSeconds` may be `null`; `playback.resume.preparing` does **not** implement saved resume position.
-5. Read `/tracks` only while the Device owns that active Session. An audio change is accomplished through verified session replacement using `audioTrackId`, not an unrestricted Device audio-update route.
-6. Select supported text subtitles through the owned `/subtitles` operation. WebVTT/SubRip/ASS/MovText conversions are source-dependent; DVB bitmap/Teletext are **not** guaranteed WebVTT text. `off` disables selection.
-7. On STOP/BACK or credential/grant revocation, close the session and release playback state. Never fall back to private Browser media endpoints.
+4. Use only the returned scoped `mediaPath` and appropriate session-bound media credential. Native clients that cannot share the cookie jar may explicitly request `nativeMediaAccess` and use the returned credential only in the active player transport. Never expose credentials in URLs, manifests, logs or persistent client storage.
+5. Read status when needed for index readiness. `playback.durationSeconds` may be `null`; `playback.resume.preparing` does **not** implement saved resume position. Reconcile from the existing event/read contracts, without a new periodic content poller.
+6. Read `/tracks` only while the Device owns that active Session. An audio change is accomplished through verified session replacement using `audioTrackId`, not an unrestricted Device audio-update route.
+7. Select supported text subtitles through the owned `/subtitles` operation. WebVTT/SubRip/ASS/MovText conversions are source-dependent; DVB bitmap/Teletext are **not** guaranteed WebVTT text. `off` disables selection.
+8. On STOP/BACK or credential/grant revocation, close the session and release playback state. Never fall back to private Browser media endpoints.
 
 The sample bodies, session cookie semantics, indexed-duration safety and media route details are in the [merged playback contract](../docs/development/public-v1-device-recording-playback.md). The underlying [index reconciliation notes](../docs/development/vidaa-index-status-public-v1-20261011.md) explicitly forbid treating VDR index generation as a read-only probe.
 
@@ -59,7 +80,7 @@ The sample bodies, session cookie semantics, indexed-duration safety and media r
 - Internal media/session controller: [RecordingMediaSessionController](rest/include/RecordingMediaSessionController.h).
 - Historical track and VIDAA testing context: [VIDAA Device track document](../docs/development/vidaa-device-recording-tracks-20261011.md).
 
-The OpenAPI subset and its scoped guard now cover these seven source-backed Device routes, with method/path and Device-gate anchors and negative drift tests. This is **not** exhaustive HTTP security-denial/runtime conformance, formal OpenAPI Schema verification or live playback acceptance. Remaining work includes real Device integration testing, media-byte gateway documentation and validating all deployed denial envelopes.
+The existing OpenAPI subset and its scoped guard include these Device routes and the separately documented media transport and history/progress contracts. This is **not** exhaustive HTTP security-denial/runtime conformance, formal OpenAPI Schema verification or live playback acceptance. Remaining work is the relevant F8 Device integration, real decoding/track/seek/resume and actually unverified denial envelopes. The browser playback/seek/track/resume/SRT PASS on 03.12.2026 is preserved in the central F8 matrix.
 
 ## P1 acceptance: feature existence is not TV resume success (2026-10-25)
 

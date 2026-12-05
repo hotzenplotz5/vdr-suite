@@ -268,10 +268,10 @@ function flush(rounds) {
       }
     },
     fetch(path) {
-      assert.strictEqual(
-        String(path),
-        '/api/media/sessions/live_backpressure_session/live/stream.mp4'
-      );
+      assert([
+        '/api/media/sessions/live_backpressure_session/live/stream.mp4',
+        '/api/media/sessions/hbbtv_backpressure_session/live/stream.mp4'
+      ].includes(String(path)));
       return Promise.resolve({
         ok: true,
         status: 200,
@@ -327,9 +327,21 @@ function flush(rounds) {
       'into the bounded SuiteBridge provider and can terminate as backpressure_overflow'
   );
 
+  // HbbTV is also a bounded real-time producer, despite its natural EOF.
+  // Switch the actual canonical playback owner, not a synthetic MSE wrapper.
+  readCalls = 0;
+  assert.strictEqual(await playback.switchToExternalStream(
+    '/api/media/sessions/hbbtv_backpressure_session/live/stream.mp4',
+    {paused: false}
+  ), true);
+  await flush(48);
+  assert.strictEqual(playback.sourceMode(), 'external');
+  assert.ok(activeSourceBuffer.bufferedEnd > 12,
+    'HbbTV must not block its native socket at the recording forward high-water mark');
+  assert.ok(readCalls > 3, 'HbbTV must keep draining the native producer');
   playback.destroy();
   await flush(8);
-  assert.strictEqual(cancelCalls, 1);
+  assert.strictEqual(cancelCalls, 2);
 
   console.log('Live-TV continuous MSE must not deadlock its bounded provider at the Recording high-water mark');
 })().catch(error => {

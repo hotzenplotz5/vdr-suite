@@ -17,7 +17,7 @@ This page is a capability dashboard, not a second operational-status authority. 
 - **Live TV and programme guide:** browse Channels and EPG and use Suite-owned authenticated playback where supported.
 - **Recordings:** browse, play, resume and manage Recordings; VDR-native marks and cutting remain under VDR authority.
 - **Home and discovery:** see Now/Next, new Recordings, Movies/Genres and Series with canonical metadata and artwork.
-- **Timers:** plan recordings using backend-aware TimerIntent orchestration; a broad polished Timer administration UI remains separately gated.
+- **Timers:** plan recordings using backend-aware TimerIntent orchestration, native timer editor and SearchTimer administration; remaining native editor special-case and Device/MLD tests are documented in F8.
 - **TV features:** Teletext, HbbTV and a bounded Legacy OSD bridge are implemented for their accepted domains.
 - **Accounts, devices and integrations:** server-enforced permissions and public client contracts exist, but source-merged Device functionality is not proof of installed TV/yaVDR acceptance.
 
@@ -40,7 +40,7 @@ The table below separates completed foundations from separately gated or future 
 | Native Recording marks/cutting | Completed non-numbered capability | VDR remains canonical marks/cutter authority. |
 | Teletext / HbbTV | Completed numbered domain | Phase 67 / ADR-0054 / Phase-67 closeout. |
 | Legacy OSD compatibility | Completed numbered domain | Phase 68 / ADR-0047 / Phase-68 closeout. |
-| Stable public API/SDK | Completed numbered domain | Phase 69 foundation; post-69 R1–P1 source sequence merged (P1 #524), Unified Acceptance Runner #526 merged. Public API v1 Integrationsabschluss and exact-candidate real-yaVDR/VIDAA acceptance remain open; see [central matrix](development/public-v1-final-hardware-acceptance.md). |
+| Public API v1 / reference client | F1–F7 source-integrated | PR #563 merged to main on 04.12.2026, feature freeze. [API guide](../api/README.md); final F8 acceptance and full documented contract parity are not claimed. |
 | Additive Account and Device Recording R2 APIs | Separately gated expansion | Later Account contracts and Recording R2/Device source must be tracked independently; merged code does not imply hardware or external-client acceptance. |
 | Recommendation/content graph | Later vision, NOT STARTED | Phase 70. |
 

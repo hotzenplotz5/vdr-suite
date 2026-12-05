@@ -675,7 +675,7 @@ def validate(
                 if (path not in epg_artwork_http_source or marker not in epg_artwork_http_source or
                     path not in gallery or path not in security_source or
                     "isImageGalleryRead" not in security_source or
-                    'if (isPublicRecordingRead || isImageGalleryRead)' not in security_source or
+                    'if (isPublicRecordingRead || isImageGalleryRead || isMusicRead)' not in security_source or
                     '"metadata.recording.assign" : "recordings.view"' not in security_source):
                     errors.append(f"{where}: existing Image Gallery route/owner/security anchor missing")
                 if data.get(method, {}).get("security") != [

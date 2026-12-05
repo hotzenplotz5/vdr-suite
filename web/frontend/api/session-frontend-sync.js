@@ -1324,11 +1324,16 @@
             if (destroyed) return false;
             sourceMode = 'external';
             playbackFailed = false;
+            // HbbTV arrives through a paced native TS producer with bounded
+            // buffering, just like broadcast. Do not propagate the recording
+            // forward-buffer high-water pause into that producer. Unlike
+            // broadcast, HbbTV retains its natural finite-media EOF semantics.
             const playRequest = connectMediaPath(
               path,
               text(settings.label || 'HbbTV-Medium'),
               settings.paused !== true,
-              externalFailure
+              externalFailure,
+              false
             );
             if (playRequest && typeof playRequest.catch === 'function') {
               playRequest.catch(function (error) {

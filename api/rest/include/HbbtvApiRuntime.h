@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DashboardController.h"
+#include "DeferredCacheRefresh.h"
 #include "SuiteBridgeHbbtvMediaResolver.h"
 
 #include <cstdint>
@@ -54,7 +55,9 @@ public:
         const std::string& requestTarget,
         ApiResponse& response,
         const std::string& actorRef = "",
-        const std::string& clientRef = "") const;
+        const std::string& clientRef = "",
+        const CacheRefreshScheduler& scheduler = {},
+        DeferredProviderRead* deferred = nullptr) const;
 
     bool tryHandlePost(
         const std::string& requestTarget,

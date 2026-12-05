@@ -233,6 +233,17 @@ function tab(module) {
   await tick();
   assert.strictEqual(card('one'), oldOne, 'failed read retains last good projection');
 
+  let releaseShared;
+  queuedResponses.push(() => new Promise(resolve => { releaseShared = resolve; }));
+  const beforeShared = reads;
+  const shared = api.refresh({retainVisible: true});
+  dispatch('vdr-suite:home-resume');
+  const joined = api.refresh({retainVisible: true});
+  assert.strictEqual(shared, joined, 'parallel Home triggers share the active list read');
+  assert.strictEqual(reads, beforeShared + 1);
+  releaseShared({ok:true, json: () => Promise.resolve({items: items.slice()})});
+  await shared;
+
   let releaseOld;
   queuedResponses.push(() => new Promise(resolve => { releaseOld = resolve; }));
   first.emit(9);

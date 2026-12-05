@@ -196,6 +196,8 @@ int main()
     const auto continuous = directBuilder.build(
         directContinuousProfile(), socket, liveOutput);
     assert(continuous.valid);
+    assert(pair(continuous.argv, "-fflags", "+nobuffer"));
+    assert(pair(continuous.argv, "-rw_timeout", "5000000"));
     assert(pair(continuous.argv, "-analyzeduration", "1000000"));
     assert(pair(continuous.argv, "-probesize", "1048576"));
     assert(pair(continuous.argv, "-c:v", "libx264"));

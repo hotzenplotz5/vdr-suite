@@ -1,6 +1,6 @@
 # Native Device change events (Public API v1)
 
-**Candidate implementation; not yet accepted on yaVDR/Hisense.**
+**Integrated source on `main`; real Device stream/reconnect acceptance remains F8.** Browser SSE and previously accepted host/Device reads are separate evidence. See [CURRENT](../docs/CURRENT.md) and the [central F8 matrix](../docs/development/public-v1-final-hardware-acceptance.md).
 
 The versioned resource is `GET /api/v1/events?backendId=<backendId>&domain=<domain>` where domain is exactly `timers`, `recordings` or `continueWatching`. It is an incremental HTTP/1.1 `text/event-stream` response, not a video stream, an EventSource URL with a secret, an administrative mutation, or a snapshot listing. The HTTP writer sends individual SSE frames without Content-Length and keeps the socket open. The daemon feeds the stream from the same `SnapshotChangeFeedService` → `LiveTransportService` → `SseLiveTransport` chain already used for Web.
 

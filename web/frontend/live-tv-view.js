@@ -37,6 +37,7 @@
     hbbtvSessionBusy: false,
     hbbtvSessionError: '',
     hbbtvSessionSequence: 0,
+    hbbtvLifecycleTail: Promise.resolve(),
     hbbtvPresentationEventSource: null,
     hbbtvPresentationLastEventSequence: 0,
     hbbtvPresentationInFlight: false,
@@ -562,6 +563,22 @@
       : null;
   }
 
+  // Match the application's aspect ratio inside the CSS video box.
+  // Its max-height or fullscreen aspect can leave letterbox/pillarbox bars.
+  // The QOI plane must share the painted viewport, not those black margins.
+  function hbbtvContainedViewport(rect, width, height) {
+    if (!(width > 0) || !(height > 0)) return rect;
+    const scale = Math.min(rect.width / width, rect.height / height);
+    const fittedWidth = width * scale;
+    const fittedHeight = height * scale;
+    return {
+      left: rect.left + (rect.width - fittedWidth) / 2,
+      top: rect.top + (rect.height - fittedHeight) / 2,
+      width: fittedWidth,
+      height: fittedHeight
+    };
+  }
+
   function alignHbbtvCanvas() {
     const canvas = hbbtvCanvas();
     const slot = hbbtvPlayerSlot();
@@ -583,10 +600,11 @@
       return false;
     }
 
-    canvas.style.left = Math.max(0, videoRect.left - slotRect.left) + 'px';
-    canvas.style.top = Math.max(0, videoRect.top - slotRect.top) + 'px';
-    canvas.style.width = videoRect.width + 'px';
-    canvas.style.height = videoRect.height + 'px';
+    const viewport = hbbtvContainedViewport(videoRect, canvas.width, canvas.height);
+    canvas.style.left = Math.max(0, viewport.left - slotRect.left) + 'px';
+    canvas.style.top = Math.max(0, viewport.top - slotRect.top) + 'px';
+    canvas.style.width = viewport.width + 'px';
+    canvas.style.height = viewport.height + 'px';
     applyHbbtvMediaVideoComposition(canvas, video, videoRect);
     return true;
   }
@@ -777,13 +795,13 @@
     updateHbbtvSessionUi();
   }
 
-  function validateHbbtvSessionIdentity(session, application) {
+  function validateHbbtvSessionIdentity(session, application, backendId, expectedChannelId) {
     if (!session || typeof session !== 'object') return false;
     const ref = hbbtvApplicationRef(application);
     return Boolean(
       text(session.sessionId) &&
-      text(session.backendId) === (state.backendId || selectedBackend()) &&
-      text(session.channelId) === state.liveChannelId &&
+      text(session.backendId) === backendId &&
+      text(session.channelId) === expectedChannelId &&
       Number(session.applicationId) === Number(ref.applicationId) &&
       Number(session.descriptorRevision) === Number(ref.descriptorRevision)
     );
@@ -1312,10 +1330,15 @@
 
     const scaleX = target.width / frameWidth;
     const scaleY = target.height / frameHeight;
+    const viewport = hbbtvContainedViewport(baseVideoRect, frameWidth, frameHeight);
+    // Transform the actual video content, including its initial inset in
+    // the untransformed element. This keeps the video aligned with the hole.
     const translateX =
-      (target.x / frameWidth) * Number(baseVideoRect.width || 0);
+      (viewport.left - baseVideoRect.left) * (1 - scaleX) +
+      (target.x / frameWidth) * viewport.width;
     const translateY =
-      (target.y / frameHeight) * Number(baseVideoRect.height || 0);
+      (viewport.top - baseVideoRect.top) * (1 - scaleY) +
+      (target.y / frameHeight) * viewport.height;
 
     const identity =
       target.x === 0 &&
@@ -1787,6 +1810,9 @@
     state.hbbtvFrameRevision = 0;
     updateHbbtvSessionUi();
 
+    const backendId = state.backendId || selectedBackend();
+    const expectedChannelId = channelId(currentChannel);
+
     // A successful close or ongoing AIT parsing may coincide with a new
     // discovery revision. Refresh immediately before launch and, only when the
     // server proves that exact ref stale, refresh once more and retry with the
@@ -1807,17 +1833,22 @@
         const ref = hbbtvApplicationRef(application);
         return client.fetchClientHbbtvSessionLaunch({
           payload: {
-            backendId: state.backendId || selectedBackend(),
-            channelId: state.liveChannelId,
+            backendId: backendId,
+            channelId: expectedChannelId,
             applicationId: Number(ref.applicationId),
             descriptorRevision: Number(ref.descriptorRevision)
           },
           cache: 'no-store',
           credentials: 'same-origin'
         }).then(function(session) {
-          if (sequence !== state.hbbtvSessionSequence) return null;
-          if (!validateHbbtvSessionIdentity(session, application)) {
+          if (!validateHbbtvSessionIdentity(session, application, backendId, expectedChannelId)) {
             throw new Error('hbbtv_session_identity_mismatch');
+          }
+          if (sequence !== state.hbbtvSessionSequence) {
+            // The provider accepted a launch after this owner was detached.
+            // Close the exact returned session, never the replacement owner.
+            return requestHbbtvRelease(client, backendId, text(session.sessionId))
+              .then(function() { return null; });
           }
 
           state.hbbtvSession = session;
@@ -1844,7 +1875,10 @@
       });
     }
 
-    return launchFreshApplication(false).catch(function(error) {
+    const work = state.hbbtvLifecycleTail.catch(function() {}).then(function() {
+      if (sequence !== state.hbbtvSessionSequence) return null;
+      return launchFreshApplication(false);
+    }).catch(function(error) {
       if (sequence !== state.hbbtvSessionSequence) return null;
       state.hbbtvSessionBusy = false;
       state.hbbtvSession = null;
@@ -1854,6 +1888,8 @@
       updateHbbtvSessionUi();
       return null;
     });
+    state.hbbtvLifecycleTail = work;
+    return work;
   }
 
   function closeHbbtvSession() {
@@ -1876,7 +1912,7 @@
     clearHbbtvOverlay();
     updateHbbtvSessionUi();
 
-    return client.fetchClientHbbtvSessionClose({
+    const work = client.fetchClientHbbtvSessionClose({
       payload: {
         backendId: backendId,
         sessionId: sessionId
@@ -1911,6 +1947,20 @@
       startHbbtvStatusPolling(sequence);
       return false;
     });
+    state.hbbtvLifecycleTail = work;
+    return work;
+  }
+
+  function requestHbbtvRelease(client, backendId, sessionId) {
+    if (!sessionId || !client ||
+        typeof client.fetchClientHbbtvSessionClose !== 'function') {
+      return Promise.resolve(false);
+    }
+    return client.fetchClientHbbtvSessionClose({
+      payload: {backendId: backendId, sessionId: sessionId},
+      cache: 'no-store',
+      credentials: 'same-origin'
+    }).then(function() { return true; }).catch(function() { return false; });
   }
 
   function releaseHbbtvSessionBestEffort() {
@@ -1919,27 +1969,20 @@
     const client = clientApi();
     const playback = hbbtvPlaybackController();
 
+    const closeInFlight = Boolean(sessionId && state.hbbtvSessionBusy);
     if (playback && typeof playback.releaseExternalStream === 'function') {
       playback.releaseExternalStream();
     }
     resetHbbtvSessionState();
-    if (!sessionId || !client ||
-        typeof client.fetchClientHbbtvSessionClose !== 'function') {
-      return Promise.resolve(false);
-    }
-
-    return client.fetchClientHbbtvSessionClose({
-      payload: {
-        backendId: backendId,
-        sessionId: sessionId
-      },
-      cache: 'no-store',
-      credentials: 'same-origin'
-    }).then(function() {
-      return true;
-    }).catch(function() {
-      return false;
+    // Live channel replacement must not wait on HbbTV. Only a subsequent
+    // HbbTV launch shares this lifecycle tail with the old provider close.
+    // The daemon reconciles the provider's asynchronous close confirmation.
+    if (!sessionId || closeInFlight) return state.hbbtvLifecycleTail;
+    const work = state.hbbtvLifecycleTail.catch(function() {}).then(function() {
+      return requestHbbtvRelease(client, backendId, sessionId);
     });
+    state.hbbtvLifecycleTail = work;
+    return work;
   }
 
   function sendHbbtvInput(action) {
@@ -2246,9 +2289,9 @@
       }
       return;
     }
-    if (hbbtvSessionId() &&
-        text(state.hbbtvSession && state.hbbtvSession.channelId) !==
-          snapshot.channelId) {
+    if ((hbbtvSessionId() &&
+         text(state.hbbtvSession && state.hbbtvSession.channelId) !== snapshot.channelId) ||
+        (state.hbbtvSessionBusy && state.liveChannelId !== snapshot.channelId)) {
       releaseHbbtvSessionBestEffort();
     }
 
@@ -2635,7 +2678,8 @@
         return state.playback;
       });
     }
-    if (hbbtvSessionId() && state.liveChannelId !== channelId(channel)) {
+    if ((hbbtvSessionId() || state.hbbtvSessionBusy) &&
+        state.liveChannelId !== channelId(channel)) {
       releaseHbbtvSessionBestEffort();
     }
 
@@ -2724,7 +2768,7 @@
   function open() {
     const nextBackend = selectedBackend();
     const changedBackend = Boolean(state.backendId && state.backendId !== nextBackend);
-    if (changedBackend && hbbtvSessionId()) {
+    if (changedBackend && (hbbtvSessionId() || state.hbbtvSessionBusy)) {
       releaseHbbtvSessionBestEffort();
     }
     state.active = true;
