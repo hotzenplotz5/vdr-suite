@@ -388,8 +388,14 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
         return error(503,current.status==SnapshotStatus::Unavailable?
             "music_provider_unavailable":"music_snapshot_unavailable");
     const auto &s=*current.snapshot;
-    if(request.endpoint==ReadEndpoint::Capabilities)
-        return json(200,prefix+",\"providerAvailable\":true,\"providerFeatures\":"+capabilities(s)+"}");
+    if(request.endpoint==ReadEndpoint::Capabilities) {
+        auto response=json(200,prefix+",\"providerAvailable\":true,\"providerFeatures\":"+capabilities(s)+"}");
+        // Internal evidence only. The HTTP owner admits the browser scope
+        // after checking the actual authorized backend and actor.
+        if(s.supports(LibraryEnabled|Artwork))
+            response.headers["X-VDR-Suite-Music-Artwork-Eligible"]="1";
+        return response;
+    }
     if(request.endpoint==ReadEndpoint::History) {
         if(!s.supports(LibraryEnabled|CatalogQuery|ExactTrackQuery)||!history||!catalog)
             return error(503,"music_history_unavailable");

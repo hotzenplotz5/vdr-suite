@@ -243,6 +243,11 @@ function proofBackend(request) {
   if (snapshot && !url.search && snapshot[1] !== '.' && snapshot[1] !== '..') return snapshot[1];
   // Match the existing server-side HomeCacheScope projections. Only the
   // returned authenticated scope header, never the URL alone, admits reuse.
+  if (path === '/api/v1/addons/music/capabilities') {
+    const backend=url.searchParams.get('backendId') || '';
+    return /^[A-Za-z0-9_.-]{1,128}$/.test(backend) && backend!=='.' && backend!=='..' &&
+      url.search==='?backendId='+backend ? backend : '';
+  }
   if (publicRecordingProofRoutes.has(path)) {
     const q = url.searchParams;
     const ids = q.getAll('backendId');
@@ -270,6 +275,7 @@ function proofKey(clientId, backend, kind = 'recording') { return JSON.stringify
 function proofKinds(request) {
   const path = new URL(request.url).pathname.slice(installationPath.length);
   if (/^\/api\/(?:v1\/)?backends\/[^/]+\/snapshot$/.test(path)) return ['recording', 'epg'];
+  if(path==='/api/v1/addons/music/capabilities') return ['music'];
   return epgProofRoutes.has(path) ? ['epg'] : ['recording'];
 }
 
@@ -319,8 +325,17 @@ function epgArtworkBackend(url) {
       (metadata && (!q.get('kind') || !/^[0-9]{1,9}$/.test(q.get('index') || '')))) return '';
   return backend;
 }
+function musicArtworkBackend(url) {
+  if(url.origin!==scope.origin || url.pathname!==installationPath+'/api/v1/addons/music/artwork') return '';
+  const backend=url.searchParams.get('backendId')||'', id=url.searchParams.get('trackId')||'';
+  if(!/^[A-Za-z0-9_.-]{1,128}$/.test(backend)||backend==='.'||backend==='..'||
+     !/^[1-9][0-9]{0,18}$/.test(id)||(id.length===19&&id>'9223372036854775807'))return '';
+  return url.search==='?backendId='+backend+'&trackId='+id ||
+         url.search==='?trackId='+id+'&backendId='+backend ? backend : '';
+}
 function artworkByteLimit(request) {
-  return epgArtworkBackend(new URL(request.url)) ? epgArtworkBytes : artworkBytes;
+  const url=new URL(request.url);
+  return epgArtworkBackend(url)||musicArtworkBackend(url) ? epgArtworkBytes : artworkBytes;
 }
 
 function publicRecordingArtworkBackend(url) {
@@ -360,8 +375,15 @@ async function observeArtworkProof(event, backend) {
   catch (error) { forgetArtworkProofs(); throw error; }
   finally { timeArtwork(event, 'proofHttp', proofStarted); }
   if (epoch !== artworkProofEpoch || artworkSessionMutations) return response;
-  const prior = ['recording', 'epg'].map(kind => artworkProofs.get(key(kind))).filter(Boolean);
+  const prior = ['recording', 'epg', 'music'].map(kind => artworkProofs.get(key(kind))).filter(Boolean);
   if (prior.some(proof => proof.sequence > sequence)) return response;
+  // A disabled provider has no music proof. Do not disturb the normal
+  // recording/EPG cache just because the optional addon is disabled.
+  if(kinds.includes('music') && response.status===200 && !response.redirected &&
+      !response.headers.get('X-VDR-Suite-Home-Music-Scope')) {
+    artworkProofs.delete(key('music'));
+    return response;
+  }
   if (response.status !== 200 || response.redirected ||
       response.headers.get('X-VDR-Suite-Home-Backend') !== backend ||
       !/no-store/i.test(response.headers.get('Cache-Control') || '')) {
@@ -370,7 +392,7 @@ async function observeArtworkProof(event, backend) {
     return response;
   }
   const admitted = kinds.map(kind => [kind, response.headers.get(kind === 'epg'
-    ? 'X-VDR-Suite-Home-Epg-Scope' : 'X-VDR-Suite-Home-Recording-Scope')])
+    ? 'X-VDR-Suite-Home-Epg-Scope' : kind==='music' ? 'X-VDR-Suite-Home-Music-Scope' : 'X-VDR-Suite-Home-Recording-Scope')])
     .filter(([, partition]) => artworkScope.test(partition || ''));
   const partition = admitted.length ? admitted[0][1] : '';
   if (!partition || admitted.some(([, value]) => value !== partition)) {
@@ -410,9 +432,10 @@ function currentArtworkProof(event) {
   if (!event.clientId || artworkSessionMutations || (self.navigator && self.navigator.onLine === false)) return null;
   const url = new URL(event.request.url);
   const epg = epgArtworkBackend(url);
-  const backend = epg || recordingArtworkBackend(url);
+  const music=musicArtworkBackend(url);
+  const backend = music || epg || recordingArtworkBackend(url);
   if (!backend) return null;
-  const proof = artworkProofs.get(proofKey(event.clientId, backend, epg ? 'epg' : 'recording'));
+  const proof = artworkProofs.get(proofKey(event.clientId, backend, music ? 'music' : epg ? 'epg' : 'recording'));
   return proof || null;
 }
 
@@ -420,7 +443,7 @@ function artworkRequest(request) {
   if (request.method !== 'GET' || request.destination !== 'image' || request.credentials === 'omit' || request.headers.has('Range') || request.headers.has('Authorization')) return false;
   const url = new URL(request.url);
   if (directArtworkBackend(url) || seriesArtworkBackend(url) ||
-      publicRecordingArtworkBackend(url) || epgArtworkBackend(url)) return true;
+      publicRecordingArtworkBackend(url) || epgArtworkBackend(url) || musicArtworkBackend(url)) return true;
   if (url.origin !== scope.origin || !artworkRoutes.has(url.pathname.slice(installationPath.length)) || !url.pathname.startsWith(installationPath + '/api/')) return false;
   if (url.searchParams.get('variant') !== 'home' || !url.searchParams.get('backend') || url.href.length > 4096) return false;
   const seen = new Set();
@@ -665,7 +688,7 @@ async function handleArtwork(event) {
   if (!proof) {
     const url = new URL(event.request.url);
     const epg = epgArtworkBackend(url);
-    const backend = epg || recordingArtworkBackend(url);
+    const backend = musicArtworkBackend(url) || epg || recordingArtworkBackend(url);
     if (!backend) countArtwork(event, 'otherArtworkRoute');
     else {
       countArtwork(event, 'missingProof');

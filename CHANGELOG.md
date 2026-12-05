@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — MUSIC uses existing scoped browser artwork cache (development)
+
+- Admit successful canonical music PNG responses to the existing artwork cache after browser authorization; enabled-provider capabilities furnish the music scope. Warm covers reuse stored bytes without native provider requests, including on reload. Existing shared bounds, session fences and validators retained; 1 MiB cache admission limit does not resize or modify the image. Native 512px Lanczos quality restored in MP3 3f9bc891. CI and physical timings pending.
+
 ## 2026-12-05 — remove native cover main-thread waits (development)
 
 - Prefer optional MP3 direct artwork submit/take/cancel services on the existing SuiteBridge socket worker. Preserve legacy service fallback and the same bounded transfer, validate result identity/PNG and cancel exact expired jobs. Prerequisite MP3 f21825c8; native tests added, runtime performance unverified.

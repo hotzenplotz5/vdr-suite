@@ -269,6 +269,36 @@ int main()
         request.path = "/api/backends/default/snapshot";
         HttpServerResponse response;
         response.body = "{}";
+        {
+            HttpServerRequest music;
+            music.method="GET";
+            music.path="/api/v1/addons/music/capabilities?backendId=default";
+            HttpServerResponse cap;
+            cap.headers["X-VDR-Suite-Music-Artwork-Eligible"]="1";
+            vdrsuite::http::addMusicArtworkScope(music,cap,context,true,"default");
+            assert(cap.headers.count("X-VDR-Suite-Music-Artwork-Eligible")==0);
+            assert(cap.headers.at("X-VDR-Suite-Home-Music-Scope")==
+                vdrsuite::http::browserHomeCacheScope(context,"default"));
+            HttpServerResponse disabled;
+            vdrsuite::http::addMusicArtworkScope(music,disabled,context,true,"default");
+            assert(!disabled.headers.count("X-VDR-Suite-Home-Music-Scope"));
+            music.path="/api/v1/addons/music/artwork?backendId=default&trackId=17";
+            HttpServerResponse image;
+            image.headers["Content-Type"]="image/png";
+            image.body=std::string(512*1024,'x');
+            auto wrong=image;
+            vdrsuite::http::addMusicArtworkScope(music,wrong,context,true,"other");
+            assert(!wrong.headers.count("ETag"));
+            vdrsuite::http::addMusicArtworkScope(music,image,context,true,"default");
+            assert(image.headers.at("X-VDR-Suite-Artwork-Scope")==cap.headers.at("X-VDR-Suite-Home-Music-Scope"));
+            assert(image.body.size()==512*1024 && image.headers.count("ETag"));
+            auto unchanged=HttpServerResponse{};
+            unchanged.headers["Content-Type"]="image/png";
+            unchanged.body=image.body;
+            music.headers["If-None-Match"]=image.headers.at("ETag");
+            vdrsuite::http::addMusicArtworkScope(music,unchanged,context,true,"default");
+            assert(unchanged.statusCode==304 && unchanged.body.empty());
+        }
         vdrsuite::http::addHomeCacheScope(request, response, context, true, {});
         const auto original = response.headers.at("X-VDR-Suite-Home-Recording-Scope");
         assert(original == response.headers.at("X-VDR-Suite-Home-History-Scope"));

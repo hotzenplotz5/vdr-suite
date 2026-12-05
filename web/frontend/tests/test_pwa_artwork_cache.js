@@ -14,7 +14,7 @@ async function run(prefix) {
   let holdImage = null, holdImageQueue = [], holdMutation = null, failDelete = false;
   let lowPriorityImageFetches = 0;
   let clock = 1700000000000, imageReads = 0, proofReads = 0, fullKeyReads = 0, candidateKeyReads = 0;
-  let proofDelay = 0, epgAuthorized = false, recordingAuthorized = true;
+  let proofDelay = 0, epgAuthorized = false, recordingAuthorized = true, musicAuthorized = false;
   const deferred = () => {
     let resolve;
     const promise = new Promise(done => { resolve = done; });
@@ -44,6 +44,13 @@ async function run(prefix) {
       return new Response(null, {status:204});
     }
     const requestPath = new URL(request.url).pathname;
+    if(requestPath===prefix+'/api/v1/addons/music/capabilities') {
+      proofReads++;
+      return new Response('{}',{status,headers:{
+        'Cache-Control':'private, no-store',
+        ...(musicAuthorized?{'X-VDR-Suite-Home-Backend':'default','X-VDR-Suite-Home-Music-Scope':partition}:{})
+      }});
+    }
     if (requestPath.endsWith('/snapshot') || requestPath.endsWith('/now-next-artwork') || requestPath.endsWith('/now-next') ||
         ['/api/v1/recordings', '/api/v1/genres', '/api/v1/genres/recordings'].some(path => requestPath === prefix + path)) {
       proofReads++;
@@ -599,5 +606,27 @@ async function run(prefix) {
   assert.equal((await image(publicEpg,'public-images')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
   console.log('Public-v1 Home cache proof and image parity PASS');
   console.log('PWA.15.20 proof readback and candidate lookup phases PASS');
+  // Music needs its own enabled-provider proof; the warm cover is served
+  // from the existing storage without an HTTP request on a new document.
+  const musicCap='https://suite.test'+prefix+'/api/v1/addons/music/capabilities?backendId=default';
+  const musicCover='https://suite.test'+prefix+'/api/v1/addons/music/artwork?backendId=default&trackId=17';
+  content='x'.repeat(512*1024);tag=tagA;
+  await image(musicCover,'music-first');
+  musicAuthorized=true;
+  await proof('music-next',musicCap);
+  const musicBefore=imageReads;
+  const warmMusic=await image(musicCover,'music-next');
+  assert.equal(warmMusic.headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert.equal((await warmMusic.text()).length,512*1024);
+  assert.equal(imageReads,musicBefore);
+  musicAuthorized=false;
+  await proof('music-next',musicCap);
+  assert.notEqual((await image(musicCover,'music-next')).headers.get('X-VDR-Suite-Artwork-Cache'),'local');
+  assert(imageReads>musicBefore);
+  for(const invalid of [musicCover+'&backendId=other',musicCover.replace('trackId=17','trackId=0'),musicCover+'&token=x']) {
+    const req=new Request(invalid);Object.defineProperty(req,'destination',{value:'image'});
+    assert.equal(invoke('artworkRequest',[req]),false);
+  }
+  console.log('MUSIC full-size scoped artwork reuse PASS');
 }
 (async()=>{await run('');await run('/vdr-suite');console.log('PWA.3 artwork cache contract PASS');})().catch(e=>{console.error(e);process.exitCode=1;});

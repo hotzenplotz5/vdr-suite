@@ -2534,8 +2534,16 @@ HttpServerResponse TestHttpServer::handleRequest(
     if (deferredCacheRefresh || deferredProviderRead) {
         HttpServerResponse pending;
         const bool orderedRefresh = static_cast<bool>(deferredCacheRefresh);
+        HttpServerRequest musicArtworkRequest;
+        if(request.method=="GET" && (pathWithoutQuery(request.path)=="/api/v1/addons/music/capabilities" ||
+             pathWithoutQuery(request.path)=="/api/v1/addons/music/artwork")) {
+            musicArtworkRequest.method=request.method;
+            musicArtworkRequest.path=request.path;
+            musicArtworkRequest.headers=request.headers;
+        }
         auto completion =
-            [this, gate, complete = orderedRefresh ? std::move(deferredCacheRefresh)
+            [this, gate, musicArtworkRequest=std::move(musicArtworkRequest),
+             complete = orderedRefresh ? std::move(deferredCacheRefresh)
                                                    : std::move(deferredProviderRead)]
                 (HttpServerResponse& out, bool cancelled) mutable {
                 std::optional<ApiResponse> result;
@@ -2551,8 +2559,12 @@ HttpServerResponse TestHttpServer::handleRequest(
                     !securityHttpGate_->appendProtectedMutationOutcome(gate, result->statusCode)) {
                     out = securityHttpGate_->outcomeAccountabilityUnavailableResponse(gate.context);
                 } else {
-                    out = finalizeResponse(gate.context, mapApiResponse(
-                        result->statusCode, result->contentType, result->body, result->headers));
+                    auto response=mapApiResponse(result->statusCode,result->contentType,
+                        result->body,result->headers);
+                    if(!musicArtworkRequest.path.empty())
+                        vdrsuite::http::addMusicArtworkScope(musicArtworkRequest,response,
+                            gate.context,gate.browserAuthenticated,gate.authorizationDecision.backendId);
+                    out = finalizeResponse(gate.context,std::move(response));
                 }
                 return true;
             };
@@ -2588,6 +2600,8 @@ HttpServerResponse TestHttpServer::handleRequest(
         response.deferredMediaShrinkReviewBody = std::move(deferredMediaShrinkReviewBody);
     if (response.statusCode == 200 && deferredLiveTimerBody.valid())
         response.deferredLiveTimerBody = std::move(deferredLiveTimerBody);
+    vdrsuite::http::addMusicArtworkScope(request,response,gate.context,
+        gate.browserAuthenticated,gate.authorizationDecision.backendId);
     vdrsuite::http::addHomeCacheScope(request, response, gate.context,
         gate.browserAuthenticated, gate.authorizationDecision.backendId);
     vdrsuite::http::addDirectHomeArtworkFallbackScope(request, response,
