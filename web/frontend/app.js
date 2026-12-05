@@ -85,7 +85,10 @@ function refreshMusicVisibility(backendId) {
   const factory=window.VdrSuitePublicV1Client;
   if(!musicTab||!factory||!browserSessionFrontendActive||!backendId) return;
   const epoch=++musicEpoch;
-  const api=factory.createClient({baseUrl:window.location.origin,credentials:'same-origin'});
+  // Native audio.src does not pass through fetch; include the existing public
+  // URL base explicitly so HTTPS proxy cookie paths and media URLs agree.
+  const publicUrl=window.VdrSuitePublicUrl;
+  const api=factory.createClient({baseUrl:window.location.origin+(publicUrl?publicUrl.basePath:''),credentials:'same-origin'});
   const current=()=>epoch===musicEpoch&&backendId===selectedBackendId&&browserSessionFrontendActive;
   api.getMusicCapabilities({backendId,cache:'no-store'}).then(async data=>{
     if(!current()) return;
@@ -201,9 +204,12 @@ placeMediaImportTab();
 function placeImageGalleryTab() {
   const nav = document.getElementById('module-nav');
   const search = nav && nav.querySelector('.module-tab[data-module="searchtimers"]');
-  if (search && imageGalleryTab && imageGalleryTab.parentNode === nav &&
-      search.nextElementSibling !== imageGalleryTab)
-    nav.insertBefore(imageGalleryTab,search.nextElementSibling);
+  if (!search || !imageGalleryTab || imageGalleryTab.parentNode !== nav) return;
+  const anchor = musicTab && musicTab.parentNode === nav ? musicTab : search;
+  if (anchor !== search && search.nextElementSibling !== anchor)
+    nav.insertBefore(anchor, search.nextElementSibling);
+  if (anchor.nextElementSibling !== imageGalleryTab)
+    nav.insertBefore(imageGalleryTab, anchor.nextElementSibling);
 }
 placeImageGalleryTab();
 

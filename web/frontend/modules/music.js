@@ -881,6 +881,7 @@
     const doc=host.ownerDocument,api=options.api,features=options.providerFeatures||{};
     const en=String(options.locale||'').startsWith('en'),word=(de,english)=>en?english:de;
     let disposed=false,source=null,busy=false,pending=false,force=false,revision=null,historyPending=false;
+    let observer=null,near=typeof global.IntersectionObserver!=='function';
     const historyEnabled=features.recentlyListened===true&&typeof api.getMusicHistory==='function';
     const sampleState=options.sampleState||{items:null,revision:null};
     const sections=new Map(),opts=query=>({backendId:options.backendId,cache:'no-store',...(query?{query}:{})});
@@ -924,7 +925,7 @@
           const symbol=node('span','♫','suite-music-home-icon');symbol.setAttribute('aria-hidden','true');b.appendChild(symbol);
         }
         if(features.artwork===true&&id){
-          const img=node('img');img.alt='';img.loading='lazy';img.decoding='async';
+          const img=node('img');img.alt='';img.loading='lazy';img.decoding='async';img.fetchPriority='low';
           img.style.aspectRatio='1';img.style.objectFit='cover';img.src=api.musicArtworkUrl(opts({trackId:id}));
           const placeholder=node('span','♫','suite-music-home-icon');placeholder.hidden=true;placeholder.setAttribute('aria-hidden','true');
           img.addEventListener('error',()=>{img.hidden=true;placeholder.hidden=false;});b.append(img,placeholder);
@@ -951,14 +952,16 @@
       if(options.onRevoked)options.onRevoked();return true;
     }
     async function drain(){
-      if(busy||disposed)return;busy=true;
+      if(busy||disposed||!near)return;busy=true;
       try{
-        while((pending||historyPending)&&!disposed){
+        while((pending||historyPending)&&!disposed&&near){
           const shouldReadCatalog=pending;pending=false;const reload=force;force=false;
           if(shouldReadCatalog){
             let changed=reload;
             try{
-              const data=await api.getMusicPlayback(opts());if(disposed)return;
+              const data=await readCatalog(options.backendId,()=>!disposed&&near,()=>api.getMusicPlayback(opts()));
+              if(disposed)return;
+              if(!data||!near){pending=true;force=force||reload;return;}
               const next=data.playback&&data.playback.libraryRevision;
               changed=changed||next!==revision;revision=next;
             }catch(error){if(disposed||revoked(error))return;}
@@ -968,14 +971,16 @@
               for(const [kind,collection,query,title] of definitions){
                 if(!collection)continue;
                 if(disposed)return;
+                if(!near){pending=true;force=true;return;}
                 try{
                   if(kind==='albums'){
                     if(features.randomAlbums!==true||features.albumIdentity!==true)continue;
                     if(Array.isArray(sampleState.items)&&(revision===null||revision===sampleState.revision))continue;
                   }
-                  const data=await readCatalog(options.backendId,()=>!disposed,
+                  const data=await readCatalog(options.backendId,()=>!disposed&&near,
                     ()=>api.getMusicCatalog(collection,opts({...query,offset:0,limit:kind==='albums'?9:12})));
-                  if(disposed||!data)return;
+                  if(disposed)return;
+                  if(!data){pending=true;force=true;return;}
                   let items=Array.isArray(data.items)?data.items:[];
                   if(kind==='albums'){
                     const seen=new Set();items=items.filter(item=>item&&item.albumId&&!seen.has(item.albumId)&&seen.add(item.albumId)).slice(0,9);
@@ -986,12 +991,13 @@
               }
             }
           }
-          if(historyPending){
+          if(historyPending&&near){
             historyPending=false;if(!historyEnabled)continue;
             const title=definitions.find(d=>d[0]==='history')[3];
             try{
-              const data=await readCatalog(options.backendId,()=>!disposed,()=>api.getMusicHistory(opts({limit:9})));
-              if(disposed||!data)return;
+              const data=await readCatalog(options.backendId,()=>!disposed&&near,()=>api.getMusicHistory(opts({limit:9})));
+              if(disposed)return;
+              if(!data){historyPending=true;return;}
               if(data.playbackMode!=='local'||!Array.isArray(data.items))throw Error('Invalid music history');
               const cards=[],seen=new Set();
               for(const item of data.items){
@@ -1015,9 +1021,20 @@
         source.onopen=()=>refresh(true);source.addEventListener('resync',()=>refresh(true));
         source.addEventListener('update',e=>{let hint;try{hint=JSON.parse(e.data);}catch(_){return;}if(hint&&hint.backendId===options.backendId&&Array.isArray(hint.changedDomains)&&hint.changedDomains.includes('music'))refresh();});
       }
+      // The visible library shortcut is lightweight. Native catalog work
+      // starts only near this optional bottom rail, never on initial Home
+      // entry. Offscreen SSE hints coalesce without provider reads.
+      if(!near){
+        observer=new global.IntersectionObserver(entries=>{
+          if(disposed)return;
+          near=entries.some(entry=>entry.target===host&&entry.isIntersecting);
+          if(near)void drain();
+        },{rootMargin:'160px'});
+        observer.observe(host);
+      }
       refresh(true);
     }
-    return {refreshHistory,dispose(){disposed=true;if(source)source.close();host.hidden=true;host.replaceChildren();}};
+    return {refreshHistory,dispose(){disposed=true;if(observer)observer.disconnect();if(source)source.close();host.hidden=true;host.replaceChildren();}};
   }
   const api=Object.freeze({mount,mountHome,createBrowserOwner});
   global.VdrSuiteMusic=api;

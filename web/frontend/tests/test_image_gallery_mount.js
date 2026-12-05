@@ -170,9 +170,9 @@ async function run(){
     this.children.splice(this.children.indexOf(child),1);
     this.children.splice(before ? this.children.indexOf(before) : this.children.length,0,child);
   }};
-  const search={parentNode:nav};
-  Object.defineProperty(search,'nextElementSibling',{get(){return nav.children[nav.children.indexOf(search)+1]||null;}});
-  tab.parentNode=nav;nav.search=search;nav.children=[tab,search];
+  const search={parentNode:nav}, music={parentNode:nav};
+  for(const entry of [search,music])Object.defineProperty(entry,'nextElementSibling',{get(){return nav.children[nav.children.indexOf(entry)+1]||null;}});
+  tab.parentNode=nav;nav.search=search;nav.children=[music,tab,search];
   const galleryApi=appWindow.VdrSuiteImageGallery;
   appWindow.VdrSuiteImageGallery={...galleryApi,adapterFor:()=>({
     sample:async()=>{++sampleReads;return sample;},
@@ -181,7 +181,7 @@ async function run(){
   const ctx={
     window:appWindow,document:{documentElement:{lang:'en'},querySelector:()=>home,
       getElementById:()=>nav,querySelectorAll:()=>[]},
-    imageGalleryTab:tab,imageGalleryHome:null,imageGalleryInitialPhoto:null,imageGalleryBackend:'default',
+    musicTab:music,imageGalleryTab:tab,imageGalleryHome:null,imageGalleryInitialPhoto:null,imageGalleryBackend:'default',
     selectedModule:'overview',selectedBackendId:'default',browserSessionFrontendActive:true,
     selectedBackend:{id:'default'},currentSnapshot:{},placeMediaImportTab(){},
     closeHomeHevcStream(){},clearMusicHome(){},renderMediaToolsHomeShortcut(){},shouldPublishHomeResume(){return false;},
@@ -192,7 +192,7 @@ async function run(){
   vm.runInContext(extract('function clearImageGalleryHome()', 'function resetImageGalleryVisibility()')+
     extract('function placeImageGalleryTab()', 'placeImageGalleryTab();')+
     extract('function selectModule(moduleName)', 'function markSelected(backendId)'),ctx);
-  ctx.placeImageGalleryTab();assert.equal(nav.children[1],tab);
+  ctx.placeImageGalleryTab();assert.deepEqual(nav.children,[search,music,tab]);
   ctx.renderImageGalleryHome();await flush();
   ctx.renderImageGalleryHome();assert.equal(sampleReads,1);
   home.children[1].children[2].emit('click');

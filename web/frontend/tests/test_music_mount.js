@@ -123,6 +123,20 @@ async function run(){
   homeRevision='2';homeOffline=true;homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();
   assert(home.find(e=>e.textContent==='Jazz'),'retain previous rails on transient failure');
   homeView.dispose();assert(homeSource.closed);assert(home.hidden);assert.equal(home.children.length,0);
+  // Optional Home content must not query the native provider before it
+  // approaches the viewport; offscreen SSE updates remain coalesced.
+  let visibility,disconnected=false,reads=0,visibleRevision='1';
+  window.IntersectionObserver=class {constructor(cb){visibility=cb;}observe(){}disconnect(){disconnected=true;}};
+  const deferredHome=window.VdrSuiteMusic.mountHome(home,{api:{...homeApi,
+    getMusicPlayback:async()=>{++reads;return {playback:{libraryRevision:visibleRevision}};}},
+    backendId:'local',locale:'en',providerFeatures:{catalog:true},createSource:()=>homeSource,open() {}});
+  await flush();assert.equal(reads,0);assert.equal(home.hidden,false);
+  homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(reads,0);
+  homeOffline=false;visibility([{target:home,isIntersecting:true}]);await flush();assert.equal(reads,1);
+  visibility([{target:home,isIntersecting:false}]);visibleRevision='2';
+  homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(reads,1);
+  visibility([{target:home,isIntersecting:true}]);await flush();assert.equal(reads,2);
+  deferredHome.dispose();assert(disconnected);delete window.IntersectionObserver;
   homeOffline=false;const sampleState={items:null,revision:null};
   const sampleOptions={api:homeApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,randomAlbums:true,albumIdentity:true,artwork:true},sampleState,open:(...args)=>homeOpens.push(args)};
   const sampleView=window.VdrSuiteMusic.mountHome(home,sampleOptions);await flush();
@@ -174,7 +188,8 @@ async function run(){
     musicAudioUrl:session=>'/audio/'+session.id};
   const baseCapability=capability;
   capability=async()=>{const value=await baseCapability();value.providerFeatures.independentAudio=true;value.providerFeatures.recentlyListened=true;return value;};
-  const shellWindow={...window,location:{origin:'https://suite.invalid'},VdrSuitePublicV1Client:{createClient:()=>shellApi},
+  const shellWindow={...window,location:{origin:'https://suite.invalid'},VdrSuitePublicUrl:{basePath:'/vdr-suite'},
+    VdrSuitePublicV1Client:{createClient:options=>{assert.equal(options.baseUrl,'https://suite.invalid/vdr-suite');return shellApi;}},
     VdrSuiteClientApi:{createClientLiveUpdateSource:()=>shellSource}};
   const persistentHost=doc.createElement('section');extraHost=persistentHost;
   const ctx={window:shellWindow,document:{documentElement:{lang:'en'},querySelector:s=>s.includes('data-home-zone')?null:s.includes('data-music-playback-host')?persistentHost:tab,querySelectorAll:()=>[]},

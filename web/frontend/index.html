@@ -299,6 +299,9 @@
       display: block;
     }
 
+    /* Continue Watching sets the shared Home flex order (primary metrics 110/120). */
+    #detail:has(.module-tab.active[data-module="overview"]) > [data-home-zone="music"] { order: 130; }
+    #detail:has(.module-tab.active[data-module="overview"]) > [data-home-zone="image-gallery"] { order: 140; }
     #detail [data-home-zone="image-gallery"][hidden], #detail [data-home-zone="music"][hidden] { display: none; }
     .suite-music-home-card { flex: 0 0 176px; min-width: 0; }
     .suite-music-home-card > button { width: 100%; }
@@ -822,8 +825,8 @@
           <button type="button" class="module-tab" data-module="channelsort" data-i18n="module.channelSort">Kanäle sortieren</button>
           <button type="button" class="module-tab" data-module="timers" data-i18n="module.timers">Timer</button>
           <button type="button" class="module-tab" data-module="searchtimers" data-i18n="module.searchTimers">Suchtimer</button>
-          <button type="button" class="module-tab" data-module="image-gallery" data-i18n="module.imageGallery" hidden disabled>Bilder</button>
           <button type="button" class="module-tab" data-module="music" data-i18n="module.music" hidden disabled>Musik</button>
+          <button type="button" class="module-tab" data-module="image-gallery" data-i18n="module.imageGallery" hidden disabled>Bilder</button>
         </nav>
         <section class="media-home-only media-home-hero" data-home-zone="hero" aria-labelledby="media-home-title">
           <div class="media-home-hero-copy">
