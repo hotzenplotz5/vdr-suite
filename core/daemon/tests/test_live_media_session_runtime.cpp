@@ -562,6 +562,12 @@ int main()
         return hbbtv_media::compatibleVideo(metadata, browserCapabilities(),
                                             hbbtv_media::SocketMode::BoundedLive, true);
     };
+    assert(hbbtv_media::knownOtherVideoCodec(
+        "codec_name=mpeg2video|width=0\n\ncodec_name=mpeg2video|height=0"));
+    assert(hbbtv_media::knownOtherVideoCodec("codec_name=hevc|profile=Main"));
+    assert(!hbbtv_media::knownOtherVideoCodec("codec_name=h264|width=0"));
+    assert(!hbbtv_media::knownOtherVideoCodec("codec_name=unknown"));
+    assert(!hbbtv_media::knownOtherVideoCodec("codec_name=hevc\ncodec_name=h264"));
     assert(eligibleHardware(interlaced1080));
     assert(!eligibleHardware(safe));
     assert(!eligibleHardware(""));
@@ -586,6 +592,8 @@ int main()
         bool copy;
         bool limitWidth = false;
         bool hardware = false;
+        int delayMs = 0;
+        std::size_t prefixBytes = 0;
     };
     const SourceCase sources[] = {
         {"live-progressive-720p50.mpegts", true},
@@ -594,7 +602,10 @@ int main()
         {"live-mpeg2.mpegts", false},
         {"live-hevc.mpegts", false},
         {"live-progressive-720p50.mpegts", false, true},
-        {nullptr, false}
+        {nullptr, false},
+        // Slow first frame: the old 600 ms probe sees only PSI or no data.
+        {"live-progressive-720p50.mpegts", true, false, false, 850, 3 * 188},
+        {"live-interlaced-1080i50.mpegts", false, false, true, 850, 0}
     };
     std::vector<std::string> playbackArgv;
     std::string playbackBytes;
@@ -630,13 +641,22 @@ int main()
             const int client = ::accept(listener, nullptr, nullptr);
             assert(client >= 0);
             std::size_t offset = 0;
-            while (offset < ts.size()) {
-                const auto n = ::send(client, ts.data() + offset,
-                                      ts.size() - offset, MSG_NOSIGNAL);
-                if (n < 0 && errno == EINTR) continue;
-                assert(n > 0);
-                offset += static_cast<std::size_t>(n);
+            const auto sendUntil = [&](std::size_t end) {
+                assert(end <= ts.size());
+                while (offset < end) {
+                    const auto n = ::send(client, ts.data() + offset,
+                                          end - offset, MSG_NOSIGNAL);
+                    if (n < 0 && errno == EINTR) continue;
+                    assert(n > 0);
+                    offset += static_cast<std::size_t>(n);
+                }
+            };
+            if (sourceCase.delayMs > 0) {
+                sendUntil(sourceCase.prefixBytes);
+                std::this_thread::sleep_for(
+                    std::chrono::milliseconds(sourceCase.delayMs));
             }
+            sendUntil(ts.size());
             ::close(client);
         });
         std::string received;

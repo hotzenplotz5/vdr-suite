@@ -251,6 +251,16 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         presentation.reason = "live_progressive_h264_video_copy_selected";
     }
     result.presentation = sessionPolicy.applyLive(presentation, evidence.liveH264Deinterlace);
+    // Keep source evidence separate from the calibrated encoder decision.
+    // These bounded numeric diagnostics do not expose private socket paths.
+    std::cerr << "live_codec_probe session_id=" << sessionId
+              << " attempts=" << evidence.attempts
+              << " sample_bytes=" << evidence.sampleBytes
+              << " elapsed_ms=" << evidence.elapsedMs
+              << " evidence=" << evidence.reason
+              << " copy=" << (evidence.copy ? 1 : 0)
+              << " vaapi_eligible=" << (evidence.liveH264Deinterlace ? 1 : 0)
+              << std::endl;
     if (!result.presentation.available) {
         closeProvider();
         result.reasonCode = result.presentation.reason.empty()
