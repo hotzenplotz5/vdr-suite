@@ -383,6 +383,13 @@ MediaTranscodePolicy MediaTranscodePolicy::fromEnvironment(
             std::filesystem::exists(config.vaapiDevice, error) && !error;
     }
 
+    // A live hardware sample is tied to the render node used for calibration.
+    // Keep existing software and other workloads untouched.
+    if (performance.vaapiDevice != config.vaapiDevice) {
+        auto deinterlace = performance.hardware.find(MediaTranscodeWorkload::Deinterlace);
+        if (deinterlace != performance.hardware.end())
+            deinterlace->second.erase(MediaVideoEncoderBackend::Vaapi);
+    }
     return MediaTranscodePolicy(
         std::move(config),
         std::move(performance.software),
