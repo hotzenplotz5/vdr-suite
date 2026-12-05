@@ -2,11 +2,11 @@
 # MLD Media Tools: read-only runtime wiring check, no paths/secrets printed.
 LC_ALL=C
 export LC_ALL
-printf '%s\n' '=== VDR-SUITE MLD MEDIA-TOOLS RUNTIME DIAG V1 ==='
+printf '%s\n' '=== VDR-SUITE MLD MEDIA-TOOLS RUNTIME DIAG V2 ==='
 printf 'TIME: '; date '+%Y-%m-%d %H:%M:%S %z'
 if [ "$(id -u)" = 0 ]; then echo 'USER: ROOT'; else echo 'USER: NONROOT'; fi
 
-printf '\n%s\n' '=== AGENT OPT-IN ==='
+printf '\n%s\n' '=== AGENT SERVICE / LEGACY OPT-IN (OPTIONAL) ==='
 if command -v systemctl >/dev/null 2>&1; then
   state=$(systemctl is-active vdr-suite-backend-agent 2>/dev/null)
   [ -n "$state" ] || state=unknown
@@ -37,7 +37,7 @@ else
   echo 'SYSTEMCTL: NOT_AVAILABLE'
 fi
 
-printf '\n%s\n' '=== ADD-ON FILES / APPROVAL PRESENCE ==='
+printf '\n%s\n' '=== ADD-ON FILES / LEGACY APPROVAL PRESENCE ==='
 for name in vdr-suite-media-import vdr-suite-media-check vdr-suite-media-shrink; do
   path="/usr/libexec/vdr-suite/addons/rectools/$name"
   if [ -f "$path" ] && [ -x "$path" ]; then
@@ -46,6 +46,7 @@ for name in vdr-suite-media-import vdr-suite-media-check vdr-suite-media-shrink;
     printf '%s: MISSING_OR_NOT_EXECUTABLE\n' "$name"
   fi
 done
+echo 'Legacy flags and approval JSON files are optional for matching trusted packages.'
 for path in \
   /usr/libexec/vdr-suite/addons/rectools/addon.json \
   /usr/share/vdr-suite/addons/rectools/media-tools-install-inventory.json \

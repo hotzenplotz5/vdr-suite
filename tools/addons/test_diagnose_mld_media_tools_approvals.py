@@ -45,6 +45,36 @@ class MldApprovalFormatDiagnosticTest(unittest.TestCase):
             self.assertEqual(diag.main(["--root", str(self.root)]), 0)
         return result.getvalue()
 
+    def package_manifests(self):
+        shared = self.root / "usr/share/vdr-suite/addons/rectools"
+        shared.mkdir(parents=True)
+        meta = dict(id="rectools", version="0.1.0")
+        (shared / "addon.json").write_text(json.dumps(meta))
+        (shared / "media-tools-install-inventory.json").write_text("{}")
+        (self.handler.parent / "addon.json").write_text(
+            json.dumps(dict(meta, packageSha256=self.digest)))
+
+    def test_package_without_legacy_approvals(self):
+        self.package_manifests()
+        text = self.run_probe()
+        self.assertIn("PACKAGE_SHA256=PRESENT", text)
+        self.assertIn("PACKAGE_HANDLER_HASH=MATCH", text)
+        self.assertIn("PACKAGE_MANIFEST_PAIR=MATCH", text)
+        self.assertIn("PACKAGE_INVENTORY=PRESENT", text)
+        self.assertIn("LOCAL_APPROVAL_FORMAT=MISSING", text)
+        self.assertIn("LEGACY_APPROVALS_OPTIONAL_FOR_MATCHING_TRUSTED_PACKAGES", text)
+        self.assertNotIn(self.digest, text)
+
+    def test_package_handler_changed_after_packaging(self):
+        self.package_manifests()
+        self.handler.write_bytes(b"changed")
+        self.assertIn("PACKAGE_HANDLER_HASH=MISMATCH", self.run_probe())
+
+    def test_missing_package_manifest(self):
+        text = self.run_probe()
+        self.assertIn("PACKAGE_SHA256=MISSING_OR_INVALID", text)
+        self.assertIn("PACKAGE_HANDLER_HASH=NOT_CHECKED", text)
+
     def test_correct_issuer_shape_is_format_only(self):
         self.record("rectools.json")
         self.record("rectools.default.json")
