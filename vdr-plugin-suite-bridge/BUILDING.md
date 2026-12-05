@@ -237,3 +237,19 @@ Direct Music catalog/artwork requests use the existing accept-loop readiness int
 MusicSubscribe still accepts an empty request and emits the same generic v1 hint to legacy consumers. An opt-in single byte `2` permits a distinct playback-only hint; first/reconnect, native sequence gaps, scan/library events and changed library revisions remain broad. No borrowed state, new socket, worker or poll. Existing control-plane regression extended; daemon opt-in and SSE propagation are subsequent integration work.
 
 The daemon now opts into detailed music hints, with empty-subscription fallback after an explicit legacy frame rejection. Existing `music` SSE domain remains; playback-only and broad catalog markers are carried separately. CI pending.
+
+## Live receiver orphan cleanup (LIVE-PERF.2 follow-up)
+
+Host logs on 2026-12-05 showed competing channel switches on the VDR main
+thread and live-control thread, a native "Kanal nicht verfügbar!" response,
+and a remaining live socket without an FFmpeg process. The socket alone does
+not prove an attached receiver or the cause of the native switch failure.
+The existing writer now recognizes a disconnected consumer without waiting
+for another TS packet, retains a bounded 30-second reconnect/start window,
+and marks prolonged consumer absence terminal. Before OPEN, the existing
+session owner stops and erases terminal/preempted sessions; active consumers
+are not evicted. CLOSE serializes receiver detachment with OPEN. The native
+channel-switch path, live priority, public error code and daemon remain
+unchanged. Attach failures log the precise failed step. The existing live TS
+transport regression covers peer disconnect and the reconnect/expiry window.
+Real VDR receiver/channel-switch acceptance remains pending.
