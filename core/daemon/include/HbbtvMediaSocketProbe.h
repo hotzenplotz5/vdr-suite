@@ -26,8 +26,10 @@ enum class SocketMode { AllowIdle, BoundedLive };
 // deliberately not interpreted as progressive. Audio is still normalized.
 inline bool compatibleVideo(const std::string& output,
                             const ClientMediaCapabilities& client,
-                            SocketMode mode = SocketMode::AllowIdle)
+                            SocketMode mode = SocketMode::AllowIdle,
+                            bool liveDeinterlace = false)
 {
+    if (liveDeinterlace && mode != SocketMode::BoundedLive) return false;
     std::istringstream lines(output);
     std::string line;
     bool found = false;
@@ -53,9 +55,13 @@ inline bool compatibleVideo(const std::string& output,
         const auto& transfer = fields["color_transfer"];
         const int width = number("width"), height = number("height");
         const int level = number("level");
+        const auto& scan = fields["field_order"];
+        const bool scanSupported = liveDeinterlace
+            ? ((scan == "tt" || scan == "bb" || scan == "tb" || scan == "bt") &&
+               width == 1920 && height == 1080)
+            : scan == "progressive";
         if (fields["codec_name"] != "h264" ||
-            fields["pix_fmt"] != "yuv420p" ||
-            fields["field_order"] != "progressive" ||
+            fields["pix_fmt"] != "yuv420p" || !scanSupported ||
             (profile != "High" && profile != "Main" &&
              profile != "Baseline" && profile != "Constrained Baseline") ||
             level <= 0 || level > 42 || width <= 0 || height <= 0 ||
@@ -74,6 +80,13 @@ inline bool compatibleVideo(const std::string& output,
     }
     return found;
 }
+
+// Hardware eligibility requires positive 8-bit SDR 1080i H.264 evidence.
+struct VideoEvidence
+{
+    bool copy = false;
+    bool liveH264Deinterlace = false;
+};
 
 // Own the sole provider connection until the existing FFmpeg worker inherits
 // it as stdin. The probe sees only a bounded copy, never consumes TS bytes.
@@ -122,7 +135,13 @@ public:
     bool videoCopy(const std::string& directory,
                    const ClientMediaCapabilities& client) const
     {
-        if (fd_ < 0) return false;
+        return videoEvidence(directory, client).copy;
+    }
+
+    VideoEvidence videoEvidence(const std::string& directory,
+                                const ClientMediaCapabilities& client) const
+    {
+        if (fd_ < 0) return {};
         using namespace std::chrono;
         std::vector<char> prefix(256 * 1024);
         std::size_t count = 0;
@@ -134,7 +153,7 @@ public:
             if (n == 0 || count >= 192 * 1024) break;
             std::this_thread::sleep_for(milliseconds(20));
         } while (steady_clock::now() < deadline);
-        if (count < 188) return false;
+        if (count < 188) return {};
 
         const std::string sample = directory + "/source-probe.ts";
         // The existing private MediaSession workspace owns this temporary copy.
@@ -145,7 +164,7 @@ public:
             out.close();
             written = static_cast<bool>(out);
         }
-        bool compatible = false;
+        VideoEvidence evidence;
         if (written) {
             const auto probe = MediaProcessRunner().runAndCapture({
                 "/usr/bin/ffprobe", "-v", "error", "-f", "mpegts",
@@ -154,10 +173,15 @@ public:
                 "stream=codec_name,profile,pix_fmt,field_order,width,height,level,color_transfer",
                 "-of", "compact=p=0:nk=0", sample
             }, directory, milliseconds(1500), 16384);
-            compatible = probe.success && compatibleVideo(probe.output, client, mode_);
+            if (probe.success) {
+                evidence.copy = compatibleVideo(probe.output, client, mode_);
+                if (!evidence.copy && mode_ == SocketMode::BoundedLive)
+                    evidence.liveH264Deinterlace =
+                        compatibleVideo(probe.output, client, mode_, true);
+            }
         }
         (void)::unlink(sample.c_str());
-        return compatible;
+        return evidence;
     }
 private:
     SocketMode mode_;

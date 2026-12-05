@@ -189,6 +189,46 @@ QSV and NVENC remain represented by the typed backend enum but are not selectabl
 by this Phase-65 implementation. Calibration entries for them cannot make them
 runtime candidates. VDPAU is not introduced.
 
+## Bounded Live-TV VAAPI deinterlacing (LIVE-PERF.2)
+
+The existing one-consumer bounded socket prefix probe can now positively
+identify native-size 1920x1080 8-bit SDR interlaced H.264. Only this live
+transformation is eligible for the new VAAPI command path. The proven
+progressive copy route retains priority; unknown scan types, MPEG-2, HEVC,
+unsupported source formats and client size limits do not claim new hardware
+eligibility. HbbTV and Recording command paths are unchanged.
+
+The exact hardware path preserves native dimensions, uses
+`deinterlace_vaapi=mode=default:rate=frame:auto=1,scale_vaapi=format=nv12`,
+`h264_vaapi -qp 22 -bf 0` and the existing AAC stereo/fMP4 contract.
+It retains the existing bounded read timeout, one provider connection and
+normal worker cleanup. Software auto fallback remains subject to existing
+policy and calibration; forced VAAPI still fails closed for unsupported
+transformations. A worker failure after consuming a live socket is not a
+transparent in-session software retry.
+
+On the J5005 yaVDR reference, a 20-media-second real 1080i H.264/AC3
+sample yielded 499 progressive frames at 25 fps plus AAC, 5.91x throughput
+(3.38 seconds elapsed). This is offline hardware-path evidence, not yet
+continuous live-session or concurrent-output-device acceptance.
+
+Targeted calibration reuses the existing v4 profile and updates only the
+`deinterlace.vaapi` sample for the same render device. It performs no video
+software encoding or generated fixture work, and verifies progressive H.264
+plus stereo AAC output and sample duration before atomically updating the
+profile. The existing UHD and software measurements are preserved.
+
+```bash
+python3 tools/vdr_suite_media_calibrate.py \
+  --live-deinterlace-source /path/to/real-1080i-h264-recording.rec \
+  --real-seconds 20 --real-start 15
+```
+
+This enables automatic selection only for new eligible live sessions with
+measured throughput at least 1.25x and an available calibrated render node.
+Do not globally force VAAPI merely to enable this path. Real browser and
+Device playback acceptance remains separate.
+
 ## Calibration
 
 The installed operator tool is:

@@ -217,6 +217,27 @@ int main()
     assert(pair(continuous.argv, "-pix_fmt", "yuv420p"));
     assert(pair(continuous.argv, "-c:a", "aac"));
 
+    auto hardware = directContinuousProfile();
+    hardware.videoEncoderBackend = MediaVideoEncoderBackend::Vaapi;
+    hardware.videoHardwareDevice = "/dev/dri/renderD128";
+    const auto hw = directBuilder.build(hardware, socket, liveOutput,
+        FfmpegLiveStreamReadTimeoutPolicy::Bounded, true);
+    assert(hw.valid);
+    assert(pair(hw.argv, "-i", "pipe:0"));
+    assert(pair(hw.argv, "-rw_timeout", "5000000"));
+    assert(pair(hw.argv, "-hwaccel_output_format", "vaapi"));
+    assert(pair(hw.argv, "-c:v", "h264_vaapi"));
+    assert(pair(hw.argv, "-bf", "0"));
+    assert(pair(hw.argv, "-vf",
+        "deinterlace_vaapi=mode=default:rate=frame:auto=1,scale_vaapi=format=nv12"));
+    assert(pair(hw.argv, "-c:a", "aac"));
+    assert(!contains(hw.argv, "+nobuffer"));
+    assert(!contains(hw.argv, "libx264"));
+    assert(!directBuilder.build(hardware, socket, liveOutput,
+        FfmpegLiveStreamReadTimeoutPolicy::AllowIdle, true).valid);
+    hardware.videoHardwareDevice.clear();
+    assert(!directBuilder.build(hardware, socket, liveOutput).valid);
+
     const auto compatibility = directBuilder.build(socket, liveOutput);
     assert(compatibility.valid);
     assert(pair(compatibility.argv, "-c:v", "libx264"));

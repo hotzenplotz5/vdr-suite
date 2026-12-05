@@ -103,3 +103,42 @@ choice, measured = module.policy_choice(
 )
 assert choice == "fast"
 assert measured
+
+device = pathlib.Path("/dev/dri/renderD128")
+previous = ["version=4", "standard.veryfast=1.790", "deinterlace.veryfast=1.560",
+            "uhd-source.vaapi=4.550", "vaapi.device=/dev/dri/renderD128"]
+updated = module.merge_live_vaapi_sample(previous, device, 5.91, 20, 15)
+assert all(line in updated for line in previous)
+assert "deinterlace.vaapi=5.910" in updated
+again = module.merge_live_vaapi_sample(updated, device, 2.5, 30, 0)
+assert "deinterlace.vaapi=5.910" not in again
+assert "deinterlace.vaapi=2.500" in again
+for invalid in (["version=3"], ["version=4", "vaapi.device=/dev/dri/renderD129"]):
+    try:
+        module.merge_live_vaapi_sample(invalid, device, 5.91, 20, 15)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("invalid calibration must not replace existing profile")
+
+video = dict(codec_type="video", codec_name="h264", profile="High",
+             pix_fmt="yuv420p", field_order="tt", width=1920, height=1080,
+             level=41, color_transfer="bt709")
+audio = dict(codec_type="audio", codec_name="ac3")
+assert module.live_reference_supported({"streams": [video, audio]})
+assert not module.live_reference_supported({"streams": [video]})
+for changes in (dict(codec_name="hevc"), dict(field_order="progressive"),
+                dict(pix_fmt="yuv420p10le"), dict(width=720),
+                dict(color_transfer="smpte2084")):
+    assert not module.live_reference_supported({"streams": [dict(video, **changes), audio]})
+command = module.live_vaapi_command("ffmpeg", pathlib.Path("source.ts"),
+    pathlib.Path("out.mp4"), 20, 15, device)
+assert module.LIVE_DEINTERLACE_FILTER in command
+assert "h264_vaapi" in command and "libx264" not in command
+assert "+nobuffer" not in command and "aac" in command
+assert module.live_output_supported({"streams": [
+    dict(video, field_order="progressive"), dict(audio, codec_name="aac", channels=2)
+], "format": {"duration": "20.01"}}, 20)
+assert not module.live_output_supported({"streams": [
+    dict(video, field_order="progressive"), dict(audio, codec_name="aac", channels=2)
+], "format": {"duration": "1.0"}}, 20)

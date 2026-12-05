@@ -383,6 +383,13 @@ MediaTranscodePolicy MediaTranscodePolicy::fromEnvironment(
             std::filesystem::exists(config.vaapiDevice, error) && !error;
     }
 
+    // A live hardware sample is tied to the render node used for calibration.
+    // Keep existing software and other workloads untouched.
+    if (performance.vaapiDevice != config.vaapiDevice) {
+        auto deinterlace = performance.hardware.find(MediaTranscodeWorkload::Deinterlace);
+        if (deinterlace != performance.hardware.end())
+            deinterlace->second.erase(MediaVideoEncoderBackend::Vaapi);
+    }
     return MediaTranscodePolicy(
         std::move(config),
         std::move(performance.software),
@@ -512,6 +519,20 @@ MediaTranscodePolicyDiagnostics MediaTranscodePolicy::diagnostics() const
 MediaPresentationProfile MediaTranscodePolicy::apply(
     const MediaPresentationProfile& profile) const
 {
+    return applyImpl(profile, false);
+}
+
+MediaPresentationProfile MediaTranscodePolicy::applyLive(
+    const MediaPresentationProfile& profile,
+    bool provenH264Deinterlace) const
+{
+    return applyImpl(profile, provenH264Deinterlace);
+}
+
+MediaPresentationProfile MediaTranscodePolicy::applyImpl(
+    const MediaPresentationProfile& profile,
+    bool provenLiveH264Deinterlace) const
+{
     MediaPresentationProfile result = profile;
     if (result.videoEncoderPolicyResolved ||
         !result.available || result.videoAction != MediaTrackAction::Transcode) {
@@ -540,7 +561,14 @@ MediaPresentationProfile MediaTranscodePolicy::apply(
         return result;
     }
 
-    const bool vaapiSupported = vaapiTransformationSupported(result);
+    const bool liveDeinterlaceSupported = provenLiveH264Deinterlace &&
+        result.profileId == "live-progressive-fmp4" &&
+        result.protocol == MediaDeliveryProtocol::Progressive &&
+        result.container == MediaContainer::Fmp4 &&
+        result.deinterlaceVideo && workload == MediaTranscodeWorkload::Deinterlace &&
+        result.targetVideoWidth == 0 && result.targetVideoHeight == 0;
+    const bool vaapiSupported =
+        vaapiTransformationSupported(result) || liveDeinterlaceSupported;
     const bool vaapiAvailable = config_.vaapiAvailable &&
         validVaapiDevice(config_.vaapiDevice);
 
