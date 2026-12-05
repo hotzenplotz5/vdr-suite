@@ -967,6 +967,57 @@ int main()
   assert(!server.Running());
   assert(access(path.c_str(), F_OK) != 0);
 
+  // Actual socket metadata reads must finish without a VDR main-thread hook.
+  // Expiration cancels the exact native request; a new request can follow.
+  {
+    using namespace vdrsuite::agent::music;
+    SuiteBridgeControlPlane direct(path);
+    std::atomic<bool> hold{false};
+    std::atomic<unsigned> submitted{0}, canceled{0};
+    std::atomic<uint64_t> nativeId{1000};
+    assert(direct.Start([](Operation,const std::string&) {
+      return SuiteBridgeCommandResult{false,0,{}};
+    },{},[&](const char *id,void *data) {
+      if(std::strcmp(id,"MP3-CatalogReadSubmit-v1")==0) {
+        auto &q=*static_cast<MP3CatalogQueryV1*>(data);
+        assert(q.kind==Albums && q.limit==2);
+        ++submitted; q.status=0; q.requestId=++nativeId; return true;
+      }
+      if(std::strcmp(id,"MP3-CatalogReadTake-v1")==0) {
+        auto &read=*static_cast<MP3CatalogReadTakeV1*>(data);
+        assert(read.requestId==nativeId && read.capacity==MaxRows);
+        if(hold) { read.ready=0; return true; }
+        read.rows[0]={};
+        std::strcpy(read.rows[0].title,"Direct album");
+        read.rows[0].count=3;
+        read.result={};
+        read.result.size=sizeof(read.result); read.result.kind=Albums;
+        read.result.requestId=read.requestId; read.result.count=1;
+        read.result.rows=read.rows; read.ready=1; return true;
+      }
+      assert(std::strcmp(id,"MP3-CatalogReadCancel-v1")==0);
+      auto &cancel=*static_cast<MP3CatalogReadCancelV1*>(data);
+      assert(cancel.requestId==nativeId); ++canceled; return true;
+    }));
+    Query q; q.kind=Albums; q.limit=2;
+    std::string payload; assert(encodeQuery(q,payload));
+    auto response=transact(path,Operation::MusicCatalogQuery,101,
+        monotonicNowNanoseconds()+2000000000ULL,payload);
+    Page page;
+    assert(response.result==Result::Success && decodePage(response.payload,q,page));
+    assert(page.rows.size()==1 && page.rows[0].title=="Direct album");
+    assert(submitted==1 && canceled==0);
+    hold=true;
+    response=transact(path,Operation::MusicCatalogQuery,102,
+        monotonicNowNanoseconds()+800000000ULL,payload);
+    assert(response.result==Result::DeadlineExpired && submitted==2 && canceled==1);
+    hold=false;
+    response=transact(path,Operation::MusicCatalogQuery,103,
+        monotonicNowNanoseconds()+2000000000ULL,payload);
+    assert(response.result==Result::Success && submitted==3);
+    direct.Stop();
+  }
+
   std::puts(
       "SuiteBridge critical/interactive/external-plugin/background-provider lane tests passed");
   return 0;
