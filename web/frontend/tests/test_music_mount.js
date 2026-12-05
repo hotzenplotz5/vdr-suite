@@ -153,6 +153,32 @@ async function run(){
   assert(images[0].src&&!images[1].src);
   images[0].emit('load');await flush();assert(images[1].src);
   images[1].emit('load');await flush();artworkView.dispose();delete window.IntersectionObserver;
+  // Three history cards for one exact release share a single visible
+  // artwork group. A second release with the same display title must not
+  // share that group; no playback identity is rewritten.
+  observers.length=0;
+  window.IntersectionObserver=class {constructor(cb){this.cb=cb;this.targets=[];observers.push(this);}observe(e){this.targets.push(e);}unobserve(e){this.targets=this.targets.filter(t=>t!==e);}disconnect(){this.targets=[];}};
+  const sharedOpens=[];
+  const sharedHistory=window.VdrSuiteMusic.mountHome(home,{
+    api:{...homeApi,getMusicHistory:async()=>({playbackMode:'local',items:[
+      {trackId:'42',title:'First song',album:'Release',albumId:'release-a'},
+      {trackId:'43',title:'Second song',album:'Release',albumId:'release-a'},
+      {trackId:'44',title:'Different source',album:'Release',albumId:'release-b'}]})},
+    backendId:'local',locale:'en',providerFeatures:{catalog:true,artwork:true,recentlyListened:true,independentAudio:true},
+    open:(...args)=>sharedOpens.push(args)});
+  observers[0].cb([{target:home,isIntersecting:true}]);await flush();
+  const firstSong=home.find(e=>e.tagName==='span'&&e.textContent==='First song').parentNode;
+  const secondSong=home.find(e=>e.tagName==='span'&&e.textContent==='Second song').parentNode;
+  const albumCard=home.find(e=>e.tagName==='span'&&e.textContent==='Release').parentNode;
+  const otherSong=home.find(e=>e.tagName==='span'&&e.textContent==='Different source').parentNode;
+  const sharedCards=[firstSong,albumCard,secondSong,otherSong];
+  const sharedImages=sharedCards.map(card=>card.find(e=>e.tagName==='img'));
+  observers[1].cb(sharedCards.map(target=>({target,isIntersecting:true})));await flush();
+  assert.deepEqual(sharedImages.map(img=>img.src),['/art/42','/art/42','/art/42',undefined]);
+  sharedImages.slice(0,3).forEach(img=>img.emit('load'));await flush();
+  assert.equal(sharedImages[3].src,'/art/44');sharedImages[3].emit('load');await flush();
+  secondSong.emit('click');assert.equal(sharedOpens.at(-1)[1].trackId,'43');
+  sharedHistory.dispose();delete window.IntersectionObserver;
   homeOffline=false;const sampleState={items:null,revision:null};
   const sampleOptions={api:homeApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,randomAlbums:true,albumIdentity:true,artwork:true},sampleState,open:(...args)=>homeOpens.push(args)};
   const sampleView=window.VdrSuiteMusic.mountHome(home,sampleOptions);await flush();

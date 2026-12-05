@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — avoid repeated Home album artwork requests (development)
+
+- Group visible Music Home artwork demands by exact URL so duplicate cards can use the existing scoped browser request coalescing without waiting in separate native slots. Recently listened uses a common release cover by native album identity, retaining exact track playback IDs, native player artwork and per-track fallback on missing shared cover. Preserve 512px lossless PNG and all Home rail contents; physical latency not yet verified.
+
 ## 2026-12-05 — MUSIC uses existing scoped browser artwork cache (development)
 
 - Admit successful canonical music PNG responses to the existing artwork cache after browser authorization; enabled-provider capabilities furnish the music scope. Warm covers reuse stored bytes without native provider requests, including on reload. Existing shared bounds, session fences and validators retained; 1 MiB cache admission limit does not resize or modify the image. Native 512px Lanczos quality restored in MP3 3f9bc891. CI and physical timings pending.

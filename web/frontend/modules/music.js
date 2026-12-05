@@ -901,29 +901,47 @@
     const en=String(options.locale||'').startsWith('en'),word=(de,english)=>en?english:de;
     let disposed=false,source=null,busy=false,pending=false,force=false,revision=null,historyPending=false;
     let observer=null,coverObserver=null,near=typeof global.IntersectionObserver!=='function';
-    const coverDemand=new Map();
-    function requestCover(card,img,url){
-      if(typeof global.IntersectionObserver!=='function'){img.src=url;return;}
-      function enqueue(target,demand){
-        if(!demand.visible||demand.queued||disposed)return;
-        demand.queued=true;
-        const current=()=>!disposed&&demand.visible&&target.isConnected!==false&&coverDemand.get(target)===demand;
-        void readCatalog(options.backendId,current,()=>{
-          coverDemand.delete(target);coverObserver.unobserve(target);
-          return demand.start();
-        },artworkReads).finally(()=>{demand.queued=false;});
+    const coverDemand=new Map(),coverGroups=new Map();
+    function visibleDemand(target,demand){
+      return !disposed&&demand.visible&&target.isConnected!==false&&coverDemand.get(target)===demand;
+    }
+    function enqueueCover(url){
+      if(disposed||coverGroups.has(url))return;
+      const matching=()=>Array.from(coverDemand).filter(([target,demand])=>
+        demand.url===url&&visibleDemand(target,demand));
+      if(!matching().length)return;
+      const group={};coverGroups.set(url,group);
+      // The provider still accepts one distinct image at a time. Identical
+      // visible URLs enter together so the existing browser/Service Worker
+      // request coalescing and scoped storage can satisfy every card.
+      void readCatalog(options.backendId,()=>matching().length>0,()=>{
+        const visible=matching();
+        for(const [target] of visible){coverDemand.delete(target);coverObserver.unobserve(target);}
+        return Promise.all(visible.map(([,demand])=>demand.start()));
+      },artworkReads).finally(()=>{
+        if(coverGroups.get(url)===group)coverGroups.delete(url);
+        enqueueCover(url);
+      });
+    }
+    function requestCover(card,img,url,fallbackUrl){
+      const fallback=()=>{
+        if(fallbackUrl&&fallbackUrl!==url&&!disposed&&host.contains(card))
+          requestCover(card,img,fallbackUrl);
+      };
+      if(typeof global.IntersectionObserver!=='function'){
+        img.addEventListener('error',fallback,{once:true});img.src=url;return;
       }
       if(!coverObserver)coverObserver=new global.IntersectionObserver(entries=>{
         for(const entry of entries){
           const demand=coverDemand.get(entry.target);if(!demand)continue;
           demand.visible=entry.isIntersecting;
-          enqueue(entry.target,demand);
+          if(demand.visible)enqueueCover(demand.url);
         }
       },{rootMargin:'0px'});
-      coverDemand.set(card,{visible:false,queued:false,start(){
+      coverDemand.set(card,{visible:false,url,start(){
         return new Promise(resolve=>{
           img.addEventListener('load',resolve,{once:true});
-          img.addEventListener('error',resolve,{once:true});
+          img.addEventListener('error',()=>{resolve();fallback();},{once:true});
           img.loading='eager';img.src=url;
         });
       }});
@@ -970,6 +988,27 @@
         const symbol=node('span','♫','suite-music-home-icon');symbol.setAttribute('aria-hidden','true');
         shortcut.append(symbol,node('span',word('Musikbibliothek','Music library')));
       }
+      // History represents releases visually, but each track retains its
+      // exact playback identity and its original artwork as a fallback.
+      // Never group by a display title or artist: only native albumId.
+      const historyCovers=new Map();
+      if(kind==='history'){
+        const candidates=new Map();
+        for(const item of items){
+          if(!item||!item.albumId)continue;
+          const id=item.historyKind==='album'?item.artworkTrackId:item.trackId;
+          if(!id)continue;
+          if(!candidates.has(item.albumId))candidates.set(item.albumId,[]);
+          candidates.get(item.albumId).push(id);
+        }
+        const previous=sampleState.historyCovers||new Map();
+        for(const [albumId,ids] of candidates){
+          const known=(sampleState.items||[]).find(item=>item&&item.albumId===albumId&&item.artworkTrackId);
+          const prior=previous.get(albumId);
+          historyCovers.set(albumId,known?known.artworkTrackId:ids.includes(prior)?prior:ids[0]);
+        }
+        sampleState.historyCovers=historyCovers;
+      }
       for(const item of items){
         if(!item||!item.title||(kind==='albums'&&!item.albumId)||(kind==='favorites'&&!item.trackId)||(kind==='playlists'&&!item.playlistId))continue;
         const itemKind=kind==='history'?(item.historyKind==='album'?'albums':'tracks'):kind;
@@ -991,7 +1030,9 @@
           const placeholder=node('span','♫','suite-music-home-icon');placeholder.setAttribute('aria-hidden','true');
           img.addEventListener('load',()=>{img.hidden=false;placeholder.hidden=true;});
           img.addEventListener('error',()=>{img.hidden=true;placeholder.hidden=false;});b.append(img,placeholder);
-          requestCover(b,img,api.musicArtworkUrl(opts({trackId:id})));
+          const coverId=historyCovers.get(item.albumId)||id;
+          requestCover(b,img,api.musicArtworkUrl(opts({trackId:coverId})),
+            coverId===id?null:api.musicArtworkUrl(opts({trackId:id})));
         }
         b.appendChild(node('span',item.title));
         const subtitle=[kind==='history'?(itemKind==='albums'?word('Album','Album'):word('Titel','Track')):'',item.artist||item.albumArtist,kind==='history'&&itemKind==='tracks'?item.album:'',Number.isFinite(item.trackCount)?item.trackCount+' '+word('Titel','tracks'):''].filter(Boolean).join(' · ');
@@ -1122,7 +1163,7 @@
       refresh(!cachedRails.size||revision===null);
       if(historyEnabled&&!cachedRails.has('history'))refreshHistory();
     }
-    return {refreshHistory,dispose(){disposed=true;if(observer)observer.disconnect();if(coverObserver)coverObserver.disconnect();coverDemand.clear();if(source)source.close();host.hidden=true;host.replaceChildren();}};
+    return {refreshHistory,dispose(){disposed=true;if(observer)observer.disconnect();if(coverObserver)coverObserver.disconnect();coverDemand.clear();coverGroups.clear();if(source)source.close();host.hidden=true;host.replaceChildren();}};
   }
   const api=Object.freeze({mount,mountHome,createBrowserOwner});
   global.VdrSuiteMusic=api;
