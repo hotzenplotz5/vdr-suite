@@ -478,6 +478,7 @@ void SuiteBridgeControlPlane::finishMusicArtwork(bool stopping)
   if (musicArtworkTransfer_) return;
   auto job=musicArtwork_.Take(stopping);
   if (!job) return;
+  SuiteBridgeMusicArtwork::CancelReadOnly(*job,directMusicCatalogCaller_);
   if (job->result==Result::Success || job->result==Result::NativeRejected) {
     musicArtworkTransfer_=std::move(job);
     return;
@@ -633,6 +634,13 @@ void SuiteBridgeControlPlane::acceptLoop()
       return available;
     });
     finishMusicCatalog();
+    musicArtwork_.DispatchReadOnly([this](const char *id,void *data) {
+      if(!directMusicCatalogCaller_) return false;
+      const bool available=directMusicCatalogCaller_(id,data);
+      if(available && std::strcmp(id,"MP3-CatalogArtworkReadSubmit-v1")==0)
+        ++executedByOperation_[operationIndex(Operation::MusicCatalogArtwork)];
+      return available;
+    });
     finishMusicArtwork();
     pollfd descriptors[2]={{listenFd_,POLLIN,0},
         {musicArtworkTransfer_?musicArtworkTransfer_->fd:-1,POLLOUT,0}};
@@ -735,7 +743,7 @@ void SuiteBridgeControlPlane::acceptLoop()
     }
 
     if (request.operation == Operation::MusicCatalogArtwork) {
-      const auto admitted=musicArtwork_.Admit(client,request);
+      const auto admitted=musicArtwork_.Admit(client,request,static_cast<bool>(directMusicCatalogCaller_));
       if (admitted==SuiteBridgeMusicArtwork::Admission::Accepted) {
         ++admittedByOperation_[operationIndex(request.operation)];
       } else {
