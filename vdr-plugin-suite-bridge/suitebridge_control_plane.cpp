@@ -109,6 +109,7 @@ bool SuiteBridgeControlPlane::Start(Handler handler, Logger logger, SuiteBridgeM
     presentationEventDirty_ = false;
     statusEventDirty_ = false;
     musicEventDirty_ = false;
+    musicEventCatalogDirty_ = false;
   }
 
   listenFd_ = socket(
@@ -239,7 +240,7 @@ bool SuiteBridgeControlPlane::TryPublishStatusChanged()
   return true;
 }
 
-bool SuiteBridgeControlPlane::TryPublishMusicChanged()
+bool SuiteBridgeControlPlane::TryPublishMusicChanged(bool catalogMayHaveChanged)
 {
   if (!running_.load())
     return false;
@@ -248,6 +249,7 @@ bool SuiteBridgeControlPlane::TryPublishMusicChanged()
     if (!guard.owns_lock())
       return false;
     musicEventDirty_ = true;
+    musicEventCatalogDirty_ = musicEventCatalogDirty_ || catalogMayHaveChanged;
   }
   presentationEventChanged_.notify_one();
   return true;
@@ -818,11 +820,18 @@ void SuiteBridgeControlPlane::acceptLoop()
     if (request.operation == Operation::HbbtvPresentationSubscribe ||
         request.operation == Operation::StatusSubscribe ||
         request.operation == Operation::MusicSubscribe) {
+      if(request.operation == Operation::MusicSubscribe && !request.payload.empty() &&
+         request.payload != MusicDetailedSubscription) {
+        sendResult(client,request,Result::NativeRejected,501,{},"music_subscription_invalid");
+        close(client);
+        continue;
+      }
       ++admittedByOperation_[operationIndex(request.operation)];
       {
         std::lock_guard<std::mutex> guard(presentationEventMutex_);
         presentationEventSubscribers_.push_back(
-            PresentationEventSubscriber{client, request.requestId, request.operation});
+            PresentationEventSubscriber{client, request.requestId, request.operation,
+                request.operation==Operation::MusicSubscribe&&request.payload==MusicDetailedSubscription});
         const std::string payload =
             request.operation == Operation::StatusSubscribe
                 ? std::string(StatusChangedHint)
@@ -908,6 +917,7 @@ void SuiteBridgeControlPlane::presentationEventLoop()
   while (true) {
     std::vector<PresentationEventSubscriber> subscribers;
     std::string payload;
+    bool musicCatalogDirty=false;
     {
       std::unique_lock<std::mutex> lock(presentationEventMutex_);
       presentationEventChanged_.wait(lock, [this] {
@@ -930,7 +940,9 @@ void SuiteBridgeControlPlane::presentationEventLoop()
       }
       presentationEventDirty_ = false;
       statusEventDirty_ = false;
+      musicCatalogDirty=musicEventCatalogDirty_;
       musicEventDirty_ = false;
+      musicEventCatalogDirty_ = false;
     }
 
     if (subscribers.empty())
@@ -945,7 +957,7 @@ void SuiteBridgeControlPlane::presentationEventLoop()
       response.payload = subscriber.operation == Operation::StatusSubscribe
           ? StatusChangedHint
           : subscriber.operation == Operation::MusicSubscribe
-          ? MusicChangedHint : payload;
+          ? (subscriber.musicDetailed&&!musicCatalogDirty?MusicPlaybackChangedHint:MusicChangedHint) : payload;
 
       std::vector<std::uint8_t> frame;
       if (!encodeResponse(response, frame)) {

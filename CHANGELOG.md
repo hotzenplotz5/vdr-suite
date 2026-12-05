@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — native Music change classification (development)
+
+- Extend the existing MusicSubscribe socket stream with opt-in playback-only hints based on the native library revision and sequence. Legacy empty subscriptions still receive generic hints. Existing socket/classifier tests extended; daemon and browser integration, CI pending.
+
 ## 2026-12-05 — retain mounted Music Home rails (development)
 
 - Insert only newly arriving Music Home sections in their established order instead of replacing all rail nodes and detaching their image elements on each progressive read. Existing rail identity, order, scope and controls preserved. Native prepared PNG prerequisite recorded; frontend regression extended, CI and physical timings pending.

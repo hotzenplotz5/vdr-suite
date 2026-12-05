@@ -66,7 +66,7 @@ public:
       std::uint64_t frameRevision);
   // Main-thread handoff: no wait, serialization or socket I/O.
   bool TryPublishStatusChanged();
-  bool TryPublishMusicChanged();
+  bool TryPublishMusicChanged(bool catalogMayHaveChanged=true);
   void DispatchMusicControl(const SuiteBridgeMusicControl::Caller &call);
   void DispatchMusicPlay(const SuiteBridgeMusicPlay::Caller &call);
   bool AcceptMusicPlayResult(const MP3CatalogPlayResultV1 &result);
@@ -91,6 +91,7 @@ private:
     int fd = -1;
     std::uint64_t requestId = 0;
     Operation operation = Operation::HbbtvPresentationSubscribe;
+    bool musicDetailed=false;
   };
 
   static std::size_t operationIndex(Operation operation);
@@ -153,6 +154,7 @@ private:
   bool presentationEventDirty_ = false;
   bool statusEventDirty_ = false;
   bool musicEventDirty_ = false;
+  bool musicEventCatalogDirty_ = false;
   mutable std::mutex queueMutex_;
   std::array<std::condition_variable, ServiceClassCount> queueChanged_;
   std::array<std::deque<Pending>, ServiceClassCount> queues_;

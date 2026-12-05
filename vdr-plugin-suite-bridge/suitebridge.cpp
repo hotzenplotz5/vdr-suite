@@ -78,10 +78,11 @@ bool cPluginSuiteBridge::Service(const char *Id, void *Data)
   }
   if (Id != nullptr && std::strcmp(Id, "MP3-Event-v1") == 0) {
     if (Data == nullptr) return true;
-    if (!IsSuiteBridgeMusicEvent(*static_cast<const MP3EventV1 *>(Data)))
-      return false;
-    // Provider owns the borrowed snapshot. Do not retain it or perform I/O.
-    musicEventPending_.store(true);
+    const auto &event=*static_cast<const MP3EventV1 *>(Data);
+    if (!IsSuiteBridgeMusicEvent(event)) return false;
+    // Native MainThreadHook owns event order. Retain only classification,
+    // never the provider's borrowed snapshot, and perform no I/O.
+    musicEventPending_.fetch_or(musicChangeClassifier_.CatalogMayHaveChanged(event)?3U:1U);
     return true;
   }
   if (Id == nullptr ||
@@ -429,7 +430,8 @@ void cPluginSuiteBridge::Stop(void)
         SuiteBridgePluginIdentity::Version);
 
     controlPlane_.Stop();
-    musicEventPending_.store(false);
+    musicEventPending_.store(0);
+    musicChangeClassifier_.Reset();
     const auto controlMetrics = controlPlane_.SnapshotMetrics();
     isyslog(
         "suitebridge: control-plane event=stop admitted=%llu executed=%llu rejected=%llu overloaded=%llu deadline-expired=%llu critical-high-water=%llu interactive-high-water=%llu external-plugin-high-water=%llu background-provider-high-water=%llu",
@@ -504,8 +506,9 @@ void cPluginSuiteBridge::MainThreadHook(void)
   statusMonitor_.ObserveRecordingListState();
   if (statusMonitor_.TakeStatusHint() && !controlPlane_.TryPublishStatusChanged())
     statusMonitor_.RetainStatusHint();
-  if (musicEventPending_.exchange(false) && !controlPlane_.TryPublishMusicChanged())
-    musicEventPending_.store(true);
+  const auto musicPending=musicEventPending_.exchange(0);
+  if (musicPending && !controlPlane_.TryPublishMusicChanged((musicPending&2U)!=0))
+    musicEventPending_.fetch_or(musicPending);
 }
 
 const char *cPluginSuiteBridge::MainMenuEntry(void)

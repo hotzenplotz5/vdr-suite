@@ -83,7 +83,8 @@ int openPresentationSubscription(
     std::uint64_t requestId,
     std::uint64_t deadline,
     Response& initialResponse,
-    Operation operation = Operation::HbbtvPresentationSubscribe)
+    Operation operation = Operation::HbbtvPresentationSubscribe,
+    const std::string &payload={})
 {
   const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
   assert(fd >= 0);
@@ -97,6 +98,7 @@ int openPresentationSubscription(
   request.operation = operation;
   request.requestId = requestId;
   request.deadlineNanoseconds = deadline;
+  request.payload=payload;
   std::vector<std::uint8_t> bytes;
   std::string reason;
   assert(encodeRequest(request, bytes));
@@ -150,6 +152,19 @@ int main()
   nativeEvent.state.size++;
   nativeEvent.state.sequence = 0;
   assert(!IsSuiteBridgeMusicEvent(nativeEvent));
+
+  SuiteBridgeMusicChangeClassifier classifier;
+  nativeEvent.state.sequence=1;nativeEvent.state.libraryRevision=5;
+  assert(classifier.CatalogMayHaveChanged(nativeEvent));
+  nativeEvent.state.sequence=2;assert(!classifier.CatalogMayHaveChanged(nativeEvent));
+  nativeEvent.state.sequence=4;assert(classifier.CatalogMayHaveChanged(nativeEvent));
+  nativeEvent.state.sequence=5;nativeEvent.state.libraryRevision=6;
+  assert(classifier.CatalogMayHaveChanged(nativeEvent));
+  nativeEvent.state.sequence=6;nativeEvent.kind=5;
+  assert(classifier.CatalogMayHaveChanged(nativeEvent));
+  nativeEvent.state.sequence=7;nativeEvent.kind=7;
+  assert(!classifier.CatalogMayHaveChanged(nativeEvent));
+  classifier.Reset();assert(classifier.CatalogMayHaveChanged(nativeEvent));
 
   // Exercise the same provider adapter as production via a service fixture.
   int providerCalls = 0;
@@ -524,12 +539,16 @@ int main()
   assert(reconnectedStatus.payload == StatusChangedHint);
   // Music is a separate invalidation domain; initial/reconnect always
   // request a fresh snapshot and neither status nor HbbTV hints leak.
-  assert(requestPayloadLimit(Operation::MusicSubscribe) == 0);
+  assert(requestPayloadLimit(Operation::MusicSubscribe) == 1);
   Response musicInitial;
   const auto musicDeadline = monotonicNowNanoseconds() + 2000000000ULL;
   const int musicFd = openPresentationSubscription(
       path, 19, musicDeadline, musicInitial, Operation::MusicSubscribe);
   assert(musicInitial.payload == MusicChangedHint);
+  Response detailedInitial;
+  const int detailedFd=openPresentationSubscription(path,21,musicDeadline,detailedInitial,
+      Operation::MusicSubscribe,MusicDetailedSubscription);
+  assert(detailedInitial.payload==MusicChangedHint);
   bool musicPublished = false;
   const auto musicHintDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
   while (!musicPublished && std::chrono::steady_clock::now() < musicHintDeadline) {
@@ -538,6 +557,17 @@ int main()
   }
   assert(musicPublished);
   assert(receivePresentationEvent(musicFd).payload == MusicChangedHint);
+  assert(receivePresentationEvent(detailedFd).payload==MusicChangedHint);
+  musicPublished=false;
+  const auto playbackDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+  while(!musicPublished&&std::chrono::steady_clock::now()<playbackDeadline) {
+    musicPublished=server.TryPublishMusicChanged(false);
+    if(!musicPublished)std::this_thread::yield();
+  }
+  assert(musicPublished);
+  assert(receivePresentationEvent(musicFd).payload==MusicChangedHint);
+  assert(receivePresentationEvent(detailedFd).payload==MusicPlaybackChangedHint);
+  close(detailedFd);
   pollfd statusOnly{nextStatusFd, POLLIN, 0};
   assert(poll(&statusOnly, 1, 50) == 0);
   published = false;
@@ -560,7 +590,7 @@ int main()
       reconnectedMusic, Operation::MusicSubscribe);
   assert(reconnectedMusic.payload == MusicChangedHint);
   close(musicReconnectFd);
-  assert(server.SnapshotMetrics().executedByOperation[26] == 2);
+  assert(server.SnapshotMetrics().executedByOperation[26] == 3);
 
   const auto music = transact(path, Operation::MusicSnapshot, 18,
       monotonicNowNanoseconds() + 1000000000ULL);

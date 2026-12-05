@@ -14,6 +14,8 @@ constexpr std::uint16_t ProtocolMajor = 1;
 constexpr std::uint16_t ProtocolMinor = 0;
 constexpr const char* StatusChangedHint = "status-changed-v1";
 constexpr const char* MusicChangedHint = "music-changed-v1";
+constexpr const char* MusicPlaybackChangedHint = "music-playback-changed-v1";
+constexpr const char* MusicDetailedSubscription = "2";
 constexpr std::size_t RequestHeaderBytes = 32;
 constexpr std::size_t ResponseHeaderBytes = 32;
 // Preserve the 2048-byte limit for existing operations; only the new
@@ -188,9 +190,9 @@ inline std::size_t requestPayloadLimit(Operation operation)
 {
     if (operation == Operation::HbbtvPresentationSubscribe ||
         operation == Operation::StatusSubscribe ||
-        operation == Operation::MusicSnapshot ||
-        operation == Operation::MusicSubscribe)
+        operation == Operation::MusicSnapshot)
         return 0;
+    if (operation == Operation::MusicSubscribe) return 1;
     if (operation == Operation::MusicCatalogScan) return 8;
     if (operation == Operation::MusicCatalogEdit) return 287;
     if (operation == Operation::MusicPlaybackControl ||

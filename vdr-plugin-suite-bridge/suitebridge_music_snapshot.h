@@ -35,6 +35,20 @@ inline bool IsSuiteBridgeMusicEvent(const MP3EventV1 &event)
       event.state.sequence != 0 && event.kind >= 1 && event.kind <= 7;
 }
 
+// Native event owner calls this on the VDR thread. First events, sequence
+// gaps/restarts, changed library revisions and scan/library events are broad.
+class SuiteBridgeMusicChangeClassifier {
+  uint64_t sequence_=0, libraryRevision_=0;
+public:
+  bool CatalogMayHaveChanged(const MP3EventV1 &event) {
+    const bool broad=!sequence_ || event.state.sequence!=sequence_+1 ||
+        event.state.libraryRevision!=libraryRevision_ || event.kind==5 || event.kind==6;
+    sequence_=event.state.sequence;libraryRevision_=event.state.libraryRevision;
+    return broad;
+  }
+  void Reset(){sequence_=libraryRevision_=0;}
+};
+
 namespace suitebridge_music {
 // Text may be truncated by fixed-size provider fields or use legacy charset.
 // Preserve valid UTF-8, replace invalid bytes, and never leak JSON control bytes.
