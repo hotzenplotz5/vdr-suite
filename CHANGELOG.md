@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — remove native cover main-thread waits (development)
+
+- Prefer optional MP3 direct artwork submit/take/cancel services on the existing SuiteBridge socket worker. Preserve legacy service fallback and the same bounded transfer, validate result identity/PNG and cancel exact expired jobs. Prerequisite MP3 f21825c8; native tests added, runtime performance unverified.
+
 ## 2026-12-05 — Music reads must not block Home (development)
 
 - Move already-authorized Music native reads out of the synchronous HTTP listener via the existing deferred provider-read owner and bounded backend foreground worker. Keep actor history lookup, admission and completion on the serial owner. Reuse the current native snapshot for short metadata bursts, while playback and mutations retain fresh snapshots. Do not wake the lifecycle owner again when the native Music event subscription is already active. Frontend/MP3 ABI unchanged; test and physical latency evidence pending. This change does not implement a persistent Music artwork cache.

@@ -1018,6 +1018,49 @@ int main()
     direct.Stop();
   }
 
+  // A real socket cover read completes without any VDR MainThreadHook.
+  {
+    using namespace vdrsuite::agent::music;
+    SuiteBridgeControlPlane direct(path);
+    std::atomic<bool> hold{false};
+    std::atomic<unsigned> submitted{0}, canceled{0};
+    std::atomic<uint64_t> nativeId{1000};
+    const std::string png("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\1\x40\0\0\1\x40",24);
+    assert(direct.Start([](Operation,const std::string&) {
+      return SuiteBridgeCommandResult{false,0,{}};
+    },{},[&](const char *id,void *data) {
+      if(std::strcmp(id,"MP3-CatalogArtworkReadSubmit-v1")==0) {
+        auto &q=*static_cast<MP3CatalogArtworkV1*>(data);
+        assert(q.trackId==17);
+        ++submitted;q.status=0;q.requestId=++nativeId;return true;
+      }
+      if(std::strcmp(id,"MP3-CatalogArtworkReadTake-v1")==0) {
+        auto &read=*static_cast<MP3CatalogArtworkReadTakeV1*>(data);
+        assert(read.requestId==nativeId && read.trackId==17 && read.capacity>=png.size());
+        if(hold){read.ready=0;return true;}
+        std::memcpy(read.png,png.data(),png.size());
+        read.bytes=png.size();read.status=0;read.ready=1;return true;
+      }
+      assert(std::strcmp(id,"MP3-CatalogArtworkReadCancel-v1")==0);
+      auto &cancel=*static_cast<MP3CatalogArtworkReadCancelV1*>(data);
+      assert(cancel.requestId==nativeId);++canceled;return true;
+    }));
+    std::string payload;assert(encodeArtworkRequest(17,payload));
+    ArtworkResult image;image.trackId=17;
+    auto response=transact(path,Operation::MusicCatalogArtwork,104,
+        monotonicNowNanoseconds()+2000000000ULL,payload,&image);
+    assert(response.result==Result::Success && image.png==png && submitted==1);
+    hold=true;
+    response=transact(path,Operation::MusicCatalogArtwork,105,
+        monotonicNowNanoseconds()+800000000ULL,payload);
+    assert(response.result==Result::DeadlineExpired && canceled==1 && submitted==2);
+    hold=false;image={};image.trackId=17;
+    response=transact(path,Operation::MusicCatalogArtwork,106,
+        monotonicNowNanoseconds()+2000000000ULL,payload,&image);
+    assert(response.result==Result::Success && image.png==png && submitted==3);
+    direct.Stop();
+  }
+
   std::puts(
       "SuiteBridge critical/interactive/external-plugin/background-provider lane tests passed");
   return 0;
