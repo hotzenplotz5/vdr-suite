@@ -74,6 +74,10 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
                 plan.markSelectiveEventRefresh(query);
             }
             break;
+        case VdrChangeType::MusicChanged:
+            // Native Music hints invalidate the optional Music read model only.
+            // No VDR snapshot, EPG or recordings refresh is needed.
+            break;
         case VdrChangeType::LiveOverlayChanged:
             // The live overlay is a separately resolved read model. Its change
             // event tells SSE clients to reload /api/vdr/live/overlay and must

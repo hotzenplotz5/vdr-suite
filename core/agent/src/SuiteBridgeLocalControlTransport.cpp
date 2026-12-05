@@ -203,6 +203,18 @@ bool SuiteBridgeLocalControlTransport::startMusicEvents(std::function<void()> ha
         });
 }
 
+bool SuiteBridgeLocalControlTransport::startDetailedMusicEvents(std::function<void(bool)> handler)
+{
+    if (!handler) return false;
+    return startEventStream(control::Operation::MusicSubscribe,
+        [handler = std::move(handler)](const std::string& payload) {
+            if (payload!=control::MusicChangedHint&&payload!=control::MusicPlaybackChangedHint)return false;
+            try { handler(payload==control::MusicChangedHint); }
+            catch (...) { return false; }
+            return true;
+        },true);
+}
+
 void SuiteBridgeLocalControlTransport::stopMusicEvents()
 {
     stopEventStream();
@@ -219,7 +231,7 @@ void SuiteBridgeLocalControlTransport::stopStatusEvents()
 }
 
 bool SuiteBridgeLocalControlTransport::startEventStream(
-    control::Operation operation, EventPayloadHandler handler)
+    control::Operation operation, EventPayloadHandler handler, bool detailedMusic)
 {
     if (eventThread_.joinable() || config_.socketPath.empty() ||
         config_.socketPath.size() >= sizeof(sockaddr_un{}.sun_path))
@@ -229,7 +241,7 @@ bool SuiteBridgeLocalControlTransport::startEventStream(
         return false;
     try {
         eventThread_ = std::thread(&SuiteBridgeLocalControlTransport::runEventStream,
-            this, operation, std::move(handler));
+            this, operation, std::move(handler), detailedMusic);
     }
     catch (...) {
         eventsRunning_.store(false);
@@ -249,8 +261,9 @@ void SuiteBridgeLocalControlTransport::stopEventStream()
 }
 
 void SuiteBridgeLocalControlTransport::runEventStream(
-    control::Operation operation, EventPayloadHandler deliverPayload)
+    control::Operation operation, EventPayloadHandler deliverPayload, bool detailedMusic)
 {
+    bool useDetailed=detailedMusic;
     const auto clearEventSocket = [this](int fd) {
         std::lock_guard<std::mutex> guard(
             eventSocketMutex_);
@@ -327,6 +340,7 @@ void SuiteBridgeLocalControlTransport::runEventStream(
         if (request.requestId == 0)
             request.requestId = nextRequestId_.fetch_add(1);
         request.operation = operation;
+        if(useDetailed)request.payload=control::MusicDetailedSubscription;
         request.deadlineNanoseconds =
             control::monotonicNowNanoseconds() +
             static_cast<std::uint64_t>(
@@ -387,11 +401,20 @@ void SuiteBridgeLocalControlTransport::runEventStream(
         }
 
         if (response.result == control::Result::ProtocolMismatch) {
+            // Older bridges reject the opt-in byte at the frame boundary.
+            // Only explicit handshake rejection permits legacy fallback.
+            if(useDetailed) {
+                useDetailed=false;
+                clearEventSocket(socketFd.get());
+                continue;
+            }
             eventsRunning_.store(false);
         }
         else if (response.result == control::Result::Success &&
                  response.replyCode == 900 &&
                  deliverPayload(response.payload)) {
+            // A later actual reconnect may find an upgraded bridge.
+            useDetailed=detailedMusic;
             while (eventsRunning_.load()) {
                 pollfd descriptor{};
                 descriptor.fd = socketFd.get();
@@ -530,6 +553,92 @@ SuiteBridgeHbbtvCommandReply SuiteBridgeLocalControlTransport::readHbbtvMedia(co
  if(!safeToken(r.sessionId)||r.sessionId.size()>=128)return {};
  return hbbtvReply(executeOperation(control::Operation::HbbtvMedia,"1 "+r.sessionId));
 }
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::editMusicCatalog(
+    const music::Edit &request,music::CatalogStatus &status)
+{
+    status=music::CatalogStatus::Failed;
+    std::string payload;
+    if (!music::encodeEdit(request,payload))
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid typed music edit request");
+    auto reply=executeOperation(control::Operation::MusicCatalogEdit,payload);
+    if (!reply.transportSucceeded()) return reply;
+    if ((reply.replyCode!=900 && reply.replyCode!=451) ||
+        !music::decodeCatalogStatus(reply.payload,status) ||
+        ((reply.replyCode==900)!=(status==music::CatalogStatus::Accepted))) {
+        status=music::CatalogStatus::Failed;
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid music edit result");
+    }
+    return reply;
+}
+
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::scanMusicCatalog(
+    music::ScanAction action,music::CatalogStatus &status)
+{
+    status=music::CatalogStatus::Failed;
+    std::string payload;
+    if (!music::encodeScan(action,payload))
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid typed music scan request");
+    auto reply=executeOperation(control::Operation::MusicCatalogScan,payload);
+    if (!reply.transportSucceeded()) return reply;
+    if ((reply.replyCode!=900 && reply.replyCode!=451) ||
+        !music::decodeCatalogStatus(reply.payload,status) ||
+        ((reply.replyCode==900)!=(status==music::CatalogStatus::Accepted))) {
+        status=music::CatalogStatus::Failed;
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid music scan result");
+    }
+    return reply;
+}
+
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::readMusicArtwork(
+    std::int64_t trackId,music::ArtworkResult &result)
+{
+    result={};
+    std::string payload;
+    if (!music::encodeArtworkRequest(trackId,payload))
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid typed music artwork request");
+    music::ArtworkResult received;
+    received.trackId=trackId;
+    auto reply=executeOperation(control::Operation::MusicCatalogArtwork,payload,&received);
+    if (reply.transportSucceeded()) result=std::move(received);
+    return reply;
+}
+
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::playMusicCatalog(
+    const music::Play &request,music::PlayResult &result)
+{
+    result={};
+    std::string payload;
+    if (!music::encodePlay(request,payload))
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid typed music play request");
+    auto reply=executeOperation(control::Operation::MusicCatalogPlay,payload);
+    if (!reply.transportSucceeded()) return reply;
+    if ((reply.replyCode!=900 && reply.replyCode!=451) ||
+        !music::decodePlayResult(reply.payload,result) ||
+        ((reply.replyCode==900)!=(result.status==0))) {
+        result={};
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid music play result");
+    }
+    return reply;
+}
+
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::controlMusicPlayback(
+    const music::Control &request, music::ControlStatus &status)
+{
+    status=music::ControlStatus::Invalid;
+    std::string payload;
+    if (!music::encodeControl(request,payload))
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid typed music playback control");
+    auto reply=executeOperation(control::Operation::MusicPlaybackControl,payload);
+    if (!reply.transportSucceeded()) return reply;
+    if ((reply.replyCode!=900 && reply.replyCode!=451) ||
+        !music::decodeControlStatus(reply.payload,status) ||
+        ((reply.replyCode==900)!=(status==music::ControlStatus::Accepted))) {
+        status=music::ControlStatus::Invalid;
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid music playback control result");
+    }
+    return reply;
+}
+
 SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::queryMusicCatalog(
     const music::Query &query, music::Page &page)
 {
@@ -539,6 +648,9 @@ SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::queryMusicCatalog(
         return fail(SuiteBridgeTransportStatus::Failed,"invalid typed music catalog query");
     auto reply=executeOperation(control::Operation::MusicCatalogQuery,payload);
     if (!reply.transportSucceeded()) return reply;
+    // Older bridges reject the optional batch kind with 501. Let the
+    // API fall back to the existing single-track history contract.
+    if(query.kind==music::TrackHistoryBatch&&reply.replyCode==501)return reply;
     if ((reply.replyCode!=900 && reply.replyCode!=451) ||
         !music::decodePage(reply.payload,query,page) ||
         ((reply.replyCode==900)!=(page.status==0))) {
@@ -645,9 +757,10 @@ SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::executeLegacyOsdInput(
      legacyOsdInputActionName(request.action)+"\n"+
      std::to_string(request.deadline));
 }
-SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::executeOperation(control::Operation op,const std::string&payload){
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::executeOperation(control::Operation op,const std::string&payload,music::ArtworkResult *artwork){
  if(config_.socketPath.empty()||config_.socketPath.size()>=sizeof(sockaddr_un::sun_path))return fail(SuiteBridgeTransportStatus::Failed,"invalid local control socket path");
- auto operationDeadline=Clock::now()+config_.operationTimeout; ScopedFd fd(socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0)); if(!fd.valid())return fail(SuiteBridgeTransportStatus::Unavailable,"local control socket unavailable");
+ const auto operationTimeout=op==control::Operation::MusicCatalogArtwork?config_.musicArtworkTimeout:config_.operationTimeout;
+ auto operationDeadline=Clock::now()+operationTimeout; ScopedFd fd(socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0)); if(!fd.valid())return fail(SuiteBridgeTransportStatus::Unavailable,"local control socket unavailable");
  int flags=fcntl(fd.get(),F_GETFL,0);if(flags<0||fcntl(fd.get(),F_SETFL,flags|O_NONBLOCK)!=0)return fail(SuiteBridgeTransportStatus::Failed,"local control socket configuration failed");
  sockaddr_un a{};a.sun_family=AF_UNIX;std::copy(config_.socketPath.begin(),config_.socketPath.end(),a.sun_path);a.sun_path[config_.socketPath.size()]='\0';
  if(connect(fd.get(),reinterpret_cast<const sockaddr*>(&a),sizeof(a))!=0){if(errno!=EINPROGRESS&&errno!=EAGAIN){
@@ -655,13 +768,33 @@ SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::executeOperation(contr
      return fail(unavailable?SuiteBridgeTransportStatus::Unavailable:SuiteBridgeTransportStatus::Failed,
          unavailable?"local control endpoint unavailable":"local control endpoint connect failed");
    }auto d=std::min(operationDeadline,Clock::now()+config_.connectTimeout);if(!waitFor(fd.get(),POLLOUT,d))return fail(SuiteBridgeTransportStatus::Unavailable,"local control endpoint unavailable");int e=0;socklen_t z=sizeof(e);if(getsockopt(fd.get(),SOL_SOCKET,SO_ERROR,&e,&z)!=0||e!=0)return fail(SuiteBridgeTransportStatus::Unavailable,"local control endpoint unavailable");}
- control::Request q;q.operation=op;q.requestId=nextRequestId_.fetch_add(1);if(q.requestId==0)q.requestId=nextRequestId_.fetch_add(1);q.deadlineNanoseconds=control::monotonicNowNanoseconds()+static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(config_.operationTimeout).count());q.payload=payload;
+ control::Request q;q.operation=op;q.requestId=nextRequestId_.fetch_add(1);if(q.requestId==0)q.requestId=nextRequestId_.fetch_add(1);q.deadlineNanoseconds=control::monotonicNowNanoseconds()+static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(operationTimeout).count());q.payload=payload;
  std::vector<std::uint8_t> frame;if(!control::encodeRequest(q,frame))return fail(SuiteBridgeTransportStatus::Failed,"local control request encoding failed");
  if(!waitFor(fd.get(),POLLOUT,std::min(operationDeadline,Clock::now()+config_.ioTimeout)))return fail(SuiteBridgeTransportStatus::Failed,"local control request send timed out");
  ssize_t sent=send(fd.get(),frame.data(),frame.size(),MSG_NOSIGNAL);if(sent!=static_cast<ssize_t>(frame.size()))return fail(SuiteBridgeTransportStatus::Failed,"local control request send failed");
- if(!waitFor(fd.get(),POLLIN,op==control::Operation::MusicCatalogQuery?operationDeadline:std::min(operationDeadline,Clock::now()+config_.ioTimeout)))return fail(SuiteBridgeTransportStatus::Timeout,"local control response timed out");
+ if(!waitFor(fd.get(),POLLIN,(op==control::Operation::MusicCatalogQuery||op==control::Operation::MusicPlaybackControl||op==control::Operation::MusicCatalogPlay||op==control::Operation::MusicCatalogArtwork||op==control::Operation::MusicCatalogEdit||op==control::Operation::MusicCatalogScan)?operationDeadline:std::min(operationDeadline,Clock::now()+config_.ioTimeout)))return fail(SuiteBridgeTransportStatus::Timeout,"local control response timed out");
  std::vector<std::uint8_t>b(control::MaximumResponseFrameBytes+1);ssize_t n=recv(fd.get(),b.data(),b.size(),MSG_TRUNC);if(n<=0||static_cast<std::size_t>(n)>control::MaximumResponseFrameBytes)return fail(SuiteBridgeTransportStatus::Failed,"local control response framing failed");b.resize(static_cast<std::size_t>(n));control::Response p;std::string why;if(!control::decodeResponse(b,p,why)||p.requestId!=q.requestId)return fail(SuiteBridgeTransportStatus::Failed,"local control response protocol mismatch");
+ if(p.result==control::Result::DeadlineExpired && (op==control::Operation::MusicPlaybackControl||op==control::Operation::MusicCatalogPlay||op==control::Operation::MusicCatalogEdit||op==control::Operation::MusicCatalogScan))
+     return fail(SuiteBridgeTransportStatus::Timeout,"music mutation deadline expired; outcome may be unknown");
  if(p.result!=control::Result::Success&&p.result!=control::Result::NativeRejected&&p.result!=control::Result::StaleRejected)return fail(p.result==control::Result::DeadlineExpired?SuiteBridgeTransportStatus::Timeout:SuiteBridgeTransportStatus::Failed,diagnostic(p.result));
+ if(artwork) {
+     music::ArtworkAssembly assembly(artwork->trackId);
+     while(true) {
+         if(!assembly.Append(p)) return fail(SuiteBridgeTransportStatus::Failed,"invalid music artwork frame");
+         if(assembly.Done()) break;
+         if(!waitFor(fd.get(),POLLIN,operationDeadline))
+             return fail(SuiteBridgeTransportStatus::Timeout,"music artwork transfer timed out");
+         b.resize(control::MaximumResponseFrameBytes+1);
+         n=recv(fd.get(),b.data(),b.size(),MSG_TRUNC);
+         if(n<=0||static_cast<std::size_t>(n)>control::MaximumResponseFrameBytes)
+             return fail(SuiteBridgeTransportStatus::Failed,"incomplete music artwork transfer");
+         b.resize(static_cast<std::size_t>(n));
+         if(!control::decodeResponse(b,p,why)||p.requestId!=q.requestId)
+             return fail(SuiteBridgeTransportStatus::Failed,"music artwork response protocol mismatch");
+     }
+     *artwork=assembly.Take();
+     p.payload.clear();
+ }
  SuiteBridgeCommandReply r;r.transportStatus=SuiteBridgeTransportStatus::Success;r.replyCode=p.replyCode;r.payload=std::move(p.payload);r.diagnostic=diagnostic(p.result);return r;
 }
 SuiteBridgeCommandReply SuiteBridgePrioritizedLocalTransport::execute(

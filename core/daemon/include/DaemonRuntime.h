@@ -192,6 +192,7 @@
 #include <vector>
 
 class VdrRecordingArtworkService;
+class MusicMediaSessionRuntime;
 
 struct PublicMediaImportAdmissionRequest;
 struct PublicMediaImportAdmissionResult;
@@ -263,12 +264,15 @@ private:
     std::string resolveContinueWatchingPreferredArtwork(
         const VdrRecording& recording, const ManualRecordingMetadataAssignment& manual);
     void publishPendingHbbtvPresentationChanges();
+    void publishPendingMusicChanges();
+    static bool musicPayloadAvailable();
     std::unique_ptr<BackendRuntimeContext> createBackendRuntimeContext(
         const BackendNode& backend);
 
     bool initialized_;
     std::atomic<bool> externalVdrChangeHint_;
     std::atomic<bool> hbbtvPresentationChangedHint_{false};
+    std::atomic<bool> musicEventRefreshHint_{true};
     std::atomic<bool> suiteBridgeRecordingHint_{false};
     std::string hbbtvPresentationChangedBackendId_;
     std::atomic<bool> epgCacheWarmupStopRequested_;
@@ -510,6 +514,7 @@ private:
 
     std::unique_ptr<ApiRouter> apiRouter_;
     std::unique_ptr<IHttpServer> httpServer_;
+    MusicMediaSessionRuntime* musicMediaSessionRuntime_ = nullptr;
     std::unique_ptr<SimpleHttpListener> httpListener_;
     std::unique_ptr<DaemonMediaCheckRuntime> mediaCheckRuntime_;
     std::unique_ptr<DaemonMediaShrinkPlanRuntime> mediaShrinkPlanRuntime_;

@@ -27,7 +27,8 @@ Response transact(
     Operation operation,
     std::uint64_t requestId,
     std::uint64_t deadline,
-    const std::string& payload = {})
+    const std::string& payload = {},
+    vdrsuite::agent::music::ArtworkResult *artwork=nullptr)
 {
   const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
   assert(fd >= 0);
@@ -57,11 +58,23 @@ Response transact(
       recv(fd, bytes.data(), bytes.size(), MSG_TRUNC);
   assert(received > 0);
   bytes.resize(static_cast<std::size_t>(received));
-  close(fd);
-
   Response response;
   std::string reason;
   assert(decodeResponse(bytes, response, reason));
+  if (artwork) {
+    vdrsuite::agent::music::ArtworkAssembly assembly(artwork->trackId);
+    while(true) {
+      assert(response.requestId==requestId && assembly.Append(response));
+      if(assembly.Done()) break;
+      bytes.resize(MaximumResponseFrameBytes+1);
+      const auto n=recv(fd,bytes.data(),bytes.size(),MSG_TRUNC);
+      assert(n>0 && static_cast<std::size_t>(n)<=MaximumResponseFrameBytes);
+      bytes.resize(static_cast<std::size_t>(n));
+      assert(decodeResponse(bytes,response,reason));
+    }
+    *artwork=assembly.Take();
+  }
+  close(fd);
   return response;
 }
 
@@ -70,7 +83,8 @@ int openPresentationSubscription(
     std::uint64_t requestId,
     std::uint64_t deadline,
     Response& initialResponse,
-    Operation operation = Operation::HbbtvPresentationSubscribe)
+    Operation operation = Operation::HbbtvPresentationSubscribe,
+    const std::string &payload={})
 {
   const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
   assert(fd >= 0);
@@ -84,6 +98,7 @@ int openPresentationSubscription(
   request.operation = operation;
   request.requestId = requestId;
   request.deadlineNanoseconds = deadline;
+  request.payload=payload;
   std::vector<std::uint8_t> bytes;
   std::string reason;
   assert(encodeRequest(request, bytes));
@@ -137,6 +152,19 @@ int main()
   nativeEvent.state.size++;
   nativeEvent.state.sequence = 0;
   assert(!IsSuiteBridgeMusicEvent(nativeEvent));
+
+  SuiteBridgeMusicChangeClassifier classifier;
+  nativeEvent.state.sequence=1;nativeEvent.state.libraryRevision=5;
+  assert(classifier.CatalogMayHaveChanged(nativeEvent));
+  nativeEvent.state.sequence=2;assert(!classifier.CatalogMayHaveChanged(nativeEvent));
+  nativeEvent.state.sequence=4;assert(classifier.CatalogMayHaveChanged(nativeEvent));
+  nativeEvent.state.sequence=5;nativeEvent.state.libraryRevision=6;
+  assert(classifier.CatalogMayHaveChanged(nativeEvent));
+  nativeEvent.state.sequence=6;nativeEvent.kind=5;
+  assert(classifier.CatalogMayHaveChanged(nativeEvent));
+  nativeEvent.state.sequence=7;nativeEvent.kind=7;
+  assert(!classifier.CatalogMayHaveChanged(nativeEvent));
+  classifier.Reset();assert(classifier.CatalogMayHaveChanged(nativeEvent));
 
   // Exercise the same provider adapter as production via a service fixture.
   int providerCalls = 0;
@@ -511,12 +539,16 @@ int main()
   assert(reconnectedStatus.payload == StatusChangedHint);
   // Music is a separate invalidation domain; initial/reconnect always
   // request a fresh snapshot and neither status nor HbbTV hints leak.
-  assert(requestPayloadLimit(Operation::MusicSubscribe) == 0);
+  assert(requestPayloadLimit(Operation::MusicSubscribe) == 1);
   Response musicInitial;
   const auto musicDeadline = monotonicNowNanoseconds() + 2000000000ULL;
   const int musicFd = openPresentationSubscription(
       path, 19, musicDeadline, musicInitial, Operation::MusicSubscribe);
   assert(musicInitial.payload == MusicChangedHint);
+  Response detailedInitial;
+  const int detailedFd=openPresentationSubscription(path,21,musicDeadline,detailedInitial,
+      Operation::MusicSubscribe,MusicDetailedSubscription);
+  assert(detailedInitial.payload==MusicChangedHint);
   bool musicPublished = false;
   const auto musicHintDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
   while (!musicPublished && std::chrono::steady_clock::now() < musicHintDeadline) {
@@ -525,6 +557,17 @@ int main()
   }
   assert(musicPublished);
   assert(receivePresentationEvent(musicFd).payload == MusicChangedHint);
+  assert(receivePresentationEvent(detailedFd).payload==MusicChangedHint);
+  musicPublished=false;
+  const auto playbackDeadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+  while(!musicPublished&&std::chrono::steady_clock::now()<playbackDeadline) {
+    musicPublished=server.TryPublishMusicChanged(false);
+    if(!musicPublished)std::this_thread::yield();
+  }
+  assert(musicPublished);
+  assert(receivePresentationEvent(musicFd).payload==MusicChangedHint);
+  assert(receivePresentationEvent(detailedFd).payload==MusicPlaybackChangedHint);
+  close(detailedFd);
   pollfd statusOnly{nextStatusFd, POLLIN, 0};
   assert(poll(&statusOnly, 1, 50) == 0);
   published = false;
@@ -547,7 +590,7 @@ int main()
       reconnectedMusic, Operation::MusicSubscribe);
   assert(reconnectedMusic.payload == MusicChangedHint);
   close(musicReconnectFd);
-  assert(server.SnapshotMetrics().executedByOperation[26] == 2);
+  assert(server.SnapshotMetrics().executedByOperation[26] == 3);
 
   const auto music = transact(path, Operation::MusicSnapshot, 18,
       monotonicNowNanoseconds() + 1000000000ULL);
@@ -558,15 +601,15 @@ int main()
   // external-plugin reads still complete; borrowed rows are copied.
   {
     using namespace vdrsuite::agent::music;
-    Query query; query.kind=Albums; query.flags=ArtworkId;
-    query.artist="Künstler\nName"; query.limit=2;
+    Query query; query.kind=Albums; query.flags=ArtworkId|AlbumSourceAlias;
+    query.artist="Künstler\nName"; query.genre="Jazz"; query.limit=2;
     std::string payload;
     assert(encodeQuery(query,payload));
     Query decoded;
     assert(decodeQuery(payload,decoded) && decoded.artist==query.artist);
     auto pending=std::async(std::launch::async,[&] {
       return transact(path,Operation::MusicCatalogQuery,21,
-          monotonicNowNanoseconds()+3000000000ULL,payload);
+          monotonicNowNanoseconds()+16000000000ULL,payload);
     });
     const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
     while(server.SnapshotMetrics().admittedByOperation[27]==0 &&
@@ -577,23 +620,214 @@ int main()
       server.DispatchMusicCatalog([&](const char *id,void *data) {
         assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
         auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
-        assert(q.kind==Albums && q.flags==ArtworkId && q.limit==2);
-        assert(std::string(q.artist)==query.artist);
+        assert(q.kind==Albums && q.flags==(ArtworkId|AlbumSourceAlias) && q.limit==2);
+        assert(std::string(q.artist)==query.artist && std::string(q.genre)==query.genre);
         q.status=0; q.requestId=91; submitted=true; return true;
       });
     assert(submitted);
+    assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    // Control must not wait for the pending native catalog result.
+    std::string controlPayload;
+    assert(encodeControl({Action::SeekRelative,-15},controlPayload));
+    auto controlPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicPlaybackControl,26,
+          monotonicNowNanoseconds()+2000000000ULL,controlPayload);
+    });
+    const auto controlUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool controlSubmitted=false;
+    while(!controlSubmitted && std::chrono::steady_clock::now()<controlUntil)
+      server.DispatchMusicControl([&](const char *id,void *data) {
+        auto &c=*static_cast<MP3PlaybackControlV1 *>(data);
+        assert(std::strcmp(id,"MP3-PlaybackControl-v1")==0);
+        assert(c.size==sizeof(c) && c.action==6 && c.seconds==-15);
+        c.result=0; controlSubmitted=true; return true;
+      });
+    assert(controlSubmitted);
+    const auto controlled=controlPending.get();
+    assert(controlled.result==Result::Success && controlled.replyCode==900 && controlled.payload=="0");
+    assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    assert(!encodeControl({Action::SeekRelative,0},controlPayload));
+    assert(!encodeControl({Action::SetLoop,2},controlPayload));
+    assert(!encodeControl({Action::Pause,1},controlPayload));
+    assert(encodeControl({Action::Stop,0},controlPayload));
+    auto inactive=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicPlaybackControl,27,
+          monotonicNowNanoseconds()+2000000000ULL,controlPayload);
+    });
+    const auto inactiveUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool inactiveSubmitted=false;
+    while(!inactiveSubmitted && std::chrono::steady_clock::now()<inactiveUntil)
+      server.DispatchMusicControl([&](const char *,void *data) {
+        auto &c=*static_cast<MP3PlaybackControlV1 *>(data);
+        assert(c.action==3); c.result=1; inactiveSubmitted=true; return true;
+      });
+    assert(inactiveSubmitted);
+    const auto rejected=inactive.get();
+    assert(rejected.result==Result::NativeRejected && rejected.replyCode==451 && rejected.payload=="1");
+    assert(server.SnapshotMetrics().executedByOperation[28]==2);
+    // Native album identity is exact and independent of artwork candidate IDs.
+    Play play; play.kind=PlayKind::AlbumAlias; play.enqueue=true;
+    play.source="0123456789abcdef0123456789abcdef"; play.album="Album"; play.albumArtist="";
+    std::string playPayload;
+    assert(encodePlay(play,playPayload));
+    Play decodedPlay;
+    assert(decodePlay(playPayload,decodedPlay) && decodedPlay.source==play.source &&
+           decodedPlay.albumArtist.empty() && decodedPlay.enqueue);
+    auto playPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogPlay,28,
+          monotonicNowNanoseconds()+2000000000ULL,playPayload);
+    });
+    const auto playUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool playSubmitted=false;
+    while(!playSubmitted && std::chrono::steady_clock::now()<playUntil)
+      server.DispatchMusicPlay([&](const char *id,void *data) {
+        auto &n=*static_cast<MP3CatalogPlayV1 *>(data);
+        assert(std::strcmp(id,"MP3-CatalogPlay-v1")==0);
+        assert(n.size==sizeof(n) && n.kind==4 && n.id==0 && n.enqueue==1);
+        assert(std::string(n.source)==play.source && std::string(n.album)==play.album);
+        n.status=0; n.requestId=91; playSubmitted=true; return true;
+      });
+    assert(playSubmitted);
+    assert(playPending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    MP3CatalogPlayResultV1 completion{};
+    completion.size=sizeof(completion); completion.requestId=90; completion.count=8;
+    assert(!server.AcceptMusicPlayResult(completion));
+    completion.requestId=91;
+    assert(server.AcceptMusicPlayResult(completion));
+    auto played=playPending.get();
+    PlayResult playResult;
+    assert(played.result==Result::Success && played.replyCode==900);
+    assert(decodePlayResult(played.payload,playResult) && playResult.count==8);
+    assert(server.SnapshotMetrics().executedByOperation[29]==1);
+    assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    assert(!encodePlay({PlayKind::Track,false,0,{},{},{}},playPayload));
+    assert(!encodePlay({PlayKind::Album,false,17,play.source,play.album,{}},playPayload));
+    assert(!encodePlay({PlayKind::AlbumAlias,false,0,"/music/source","Album",{}},playPayload));
+    assert(encodePlay({PlayKind::Album,false,0,"/music/source","Album",{}},playPayload));
+    assert(encodePlay({PlayKind::Track,false,17,{},{},{}},playPayload));
+    assert(encodePlay({PlayKind::Playlist,true,23,{},{},{}},playPayload));
+
+    // Synthetic native PNG header plus binary payload larger than one frame.
+    // Verifies byte transport, not image decoding (native renderer owns that).
+    std::string png("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\2\0\0\0\2\0",24);
+    png.resize(3*ArtworkChunkBytes+37,'x');
+    png[ArtworkChunkBytes]='\0';
+    const auto original=png;
+    std::string artworkPayload;
+    assert(encodeArtworkRequest(17,artworkPayload));
+    ArtworkResult image; image.trackId=17;
+    auto artworkPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogArtwork,29,
+          monotonicNowNanoseconds()+3000000000ULL,artworkPayload,&image);
+    });
+    const auto artworkUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool artworkSubmitted=false;
+    while(!artworkSubmitted && std::chrono::steady_clock::now()<artworkUntil)
+      server.DispatchMusicArtwork([&](const char *id,void *data) {
+        auto &n=*static_cast<MP3CatalogArtworkV1 *>(data);
+        assert(std::strcmp(id,"MP3-CatalogArtwork-v1")==0 && n.trackId==17);
+        n.status=0; n.requestId=91; artworkSubmitted=true; return true;
+      });
+    assert(artworkSubmitted);
+    MP3CatalogArtworkResultV1 cover{};
+    cover.size=sizeof(cover); cover.requestId=91; cover.trackId=18;
+    cover.bytes=static_cast<uint32_t>(png.size());
+    cover.png=reinterpret_cast<const unsigned char *>(png.data());
+    assert(!server.AcceptMusicArtworkResult(cover));
+    cover.trackId=17; cover.requestId=90;
+    assert(!server.AcceptMusicArtworkResult(cover));
+    cover.requestId=91;
+    assert(server.AcceptMusicArtworkResult(cover));
+    png.assign(png.size(),'z');
+    assert(artworkPending.get().result==Result::Success);
+    assert(image.trackId==17 && image.status==0 && image.png==original);
+    assert(server.SnapshotMetrics().executedByOperation[30]==1);
+    ArtworkAssembly malformedArtwork(17);
+    Response chunk; chunk.result=Result::Success; chunk.replyCode=900;
+    assert(encodeArtworkChunk(image,ArtworkChunkBytes,chunk.payload));
+    assert(!malformedArtwork.Append(chunk)); // missing first frame
+    assert(encodeArtworkChunk(image,0,chunk.payload));
+    assert(malformedArtwork.Append(chunk) && !malformedArtwork.Done());
+    assert(!malformedArtwork.Append(chunk)); // duplicate offset
+    ArtworkAssembly emptyArtwork(17);
+    assert(encodeArtworkChunk({17,0,{}},0,chunk.payload));
+    assert(emptyArtwork.Append(chunk) && emptyArtwork.Done() && emptyArtwork.Take().png.empty());
+    assert(!encodeArtworkRequest(0,artworkPayload));
+
+    std::string editPayload,scanPayload;
+    const Edit edit{EditKind::AppendByName,false,17,0,"Mix"};
+    assert(encodeEdit(edit,editPayload));
+    Edit decodedEdit;
+    assert(decodeEdit(editPayload,decodedEdit) && decodedEdit.name=="Mix" &&
+           decodedEdit.kind==EditKind::AppendByName && decodedEdit.trackId==17);
+    assert(!encodeEdit({EditKind::DeletePlaylist,false,17,23,{}},editPayload));
+    assert(!encodeEdit({EditKind::Favorite,true,0,0,{}},editPayload));
+    for (const Edit &valid : std::vector<Edit>{
+        {EditKind::Favorite,true,17,0,{}},{EditKind::Favorite,false,17,0,{}},
+        {EditKind::CreatePlaylist,false,0,0,"Mix"},
+        {EditKind::RenamePlaylist,false,0,23,"New"},
+        {EditKind::DeletePlaylist,false,0,23,{}},
+        {EditKind::RemoveTrack,false,17,23,{}},
+        {EditKind::MoveUp,false,17,23,{}},{EditKind::MoveDown,false,17,23,{}}}) {
+      std::string wire;
+      assert(encodeEdit(valid,wire) && decodeEdit(wire,decodedEdit));
+    }
+    assert(encodeEdit(edit,editPayload));
+    auto editPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogEdit,30,
+          monotonicNowNanoseconds()+3000000000ULL,editPayload);
+    });
+    const auto editUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool editSubmitted=false;
+    while(!editSubmitted && std::chrono::steady_clock::now()<editUntil)
+      server.DispatchMusicEdit([&](const char *id,void *data) {
+        auto &n=*static_cast<MP3CatalogEditV1 *>(data);
+        assert(std::strcmp(id,"MP3-CatalogEdit-v1")==0 && n.kind==3 &&
+               n.trackId==17 && std::string(n.name)=="Mix");
+        n.status=0; n.requestId=91; editSubmitted=true; return true;
+      });
+    assert(editSubmitted && editPending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    assert(encodeScan(ScanAction::Cancel,scanPayload));
+    auto scanPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogScan,31,
+          monotonicNowNanoseconds()+2000000000ULL,scanPayload);
+    });
+    const auto scanUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool scanSubmitted=false;
+    while(!scanSubmitted && std::chrono::steady_clock::now()<scanUntil)
+      server.DispatchMusicScan([&](const char *id,void *data) {
+        auto &n=*static_cast<MP3CatalogScanV1 *>(data);
+        assert(std::strcmp(id,"MP3-CatalogScan-v1")==0 && n.action==3);
+        n.status=0; scanSubmitted=true; return true;
+      });
+    assert(scanSubmitted);
+    auto scanned=scanPending.get();
+    assert(scanned.result==Result::Success && scanned.payload=="0");
+    assert(editPending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
+    MP3CatalogEditResultV1 edited{};
+    edited.size=sizeof(edited); edited.requestId=90;
+    assert(!server.AcceptMusicEditResult(edited));
+    edited.requestId=91; edited.status=5;
+    std::strcpy(edited.error,"/private/native/database");
+    assert(server.AcceptMusicEditResult(edited));
+    auto editResponse=editPending.get();
+    assert(editResponse.result==Result::NativeRejected && editResponse.replyCode==451 &&
+           editResponse.payload=="5");
+    assert(server.SnapshotMetrics().executedByOperation[31]==1);
+    assert(server.SnapshotMetrics().executedByOperation[32]==1);
+    assert(!encodeScan(static_cast<ScanAction>(0),scanPayload));
     assert(pending.wait_for(std::chrono::milliseconds(0))==std::future_status::timeout);
     assert(transact(path,Operation::MusicSnapshot,22,
         monotonicNowNanoseconds()+1000000000ULL).result==Result::Success);
     assert(transact(path,Operation::MusicCatalogQuery,23,
         monotonicNowNanoseconds()+1000000000ULL,payload).result==Result::Overloaded);
     MP3CatalogRowV1 borrowed{};
-    borrowed.id=17; borrowed.count=8; borrowed.flags=ArtworkId;
-    std::strcpy(borrowed.source,"local"); std::strcpy(borrowed.title,"Album");
+    borrowed.id=17; borrowed.count=8; borrowed.flags=ArtworkId|AlbumSourceAlias;
+    std::strcpy(borrowed.source,"0123456789abcdef0123456789abcdef"); std::strcpy(borrowed.title,"Album");
     std::strcpy(borrowed.path,"/private/native.flac");
     MP3CatalogResultV1 result{};
     result.size=sizeof(result); result.kind=Albums; result.requestId=90;
-    result.rows=&borrowed; result.count=1; result.flags=ArtworkId|16U;
+    result.rows=&borrowed; result.count=1; result.flags=ArtworkId|AlbumSourceAlias|16U;
     assert(!server.AcceptMusicCatalogResult(result));
     result.requestId=91;
     assert(server.AcceptMusicCatalogResult(result));
@@ -603,7 +837,8 @@ int main()
     assert(catalog.result==Result::Success && catalog.replyCode==900);
     assert(decodePage(catalog.payload,query,page) && page.rows.size()==1);
     assert(page.rows[0].id==17 && page.rows[0].count==8 && page.rows[0].title=="Album");
-    assert(page.flags==(ArtworkId|16U));
+    assert(page.flags==(ArtworkId|AlbumSourceAlias|16U));
+    assert(page.rows[0].source=="0123456789abcdef0123456789abcdef" && (page.rows[0].flags&AlbumSourceAlias));
     assert(catalog.payload.find("/private/native.flac")==std::string::npos);
     assert(server.SnapshotMetrics().executedByOperation[27]==1);
     assert(transact(path,Operation::MusicCatalogQuery,24,
@@ -611,6 +846,128 @@ int main()
     assert(!server.AcceptMusicCatalogResult(result));
     assert(transact(path,Operation::MusicCatalogQuery,25,
         monotonicNowNanoseconds()+1000000000ULL,"broken").result==Result::NativeRejected);
+    Query queue; queue.kind=Queue; queue.offset=1; queue.limit=1;
+    assert(encodeQuery(queue,payload));
+    auto queuePending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,41,
+          monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    const auto queueUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool queueRead=false;
+    while(!queueRead && std::chrono::steady_clock::now()<queueUntil)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-QueuePage-v1")==0);
+        auto &q=*static_cast<MP3QueuePageV1 *>(data);
+        assert(q.offset==1 && q.limit==1 && q.size==sizeof(q));
+        q.status=0; q.revision=UINT64_MAX; q.selected=1; q.total=3; q.count=1;
+        q.rows[0].position=2; q.rows[0].trackId=17;
+        std::strcpy(q.rows[0].title,"Second");
+        queueRead=true; return true;
+      });
+    assert(queueRead);
+    auto queueResponse=queuePending.get();
+    assert(queueResponse.result==Result::Success && decodePage(queueResponse.payload,queue,page));
+    assert(page.queueRevision==UINT64_MAX && page.selected==1 && page.total==3 &&
+           page.rows.size()==1 && page.rows[0].number==2 && page.rows[0].id==17 && (page.flags&16));
+    Query lyrics; lyrics.kind=Lyrics; lyrics.lyricsTrackId=17; lyrics.limit=1; lyrics.offset=1;
+    assert(encodeQuery(lyrics,payload));
+    auto lyricsPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,42,
+          monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    const auto lyricsUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool lyricsRead=false;
+    while(!lyricsRead && std::chrono::steady_clock::now()<lyricsUntil)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-LyricsPage-v1")==0);
+        auto &q=*static_cast<MP3LyricsPageV1 *>(data);
+        assert(q.trackId==17 && q.offset==1 && q.limit==1 && q.size==sizeof(q));
+        q.status=0; q.revision=UINT64_MAX; q.state=2; q.kind=2; q.origin=1;
+        q.total=3; q.count=1; q.lines[0].timeMs=1200;
+        std::memset(q.lines[0].text,'x',8192); q.lines[0].text[8192]=0;
+        lyricsRead=true; return true;
+      });
+    assert(lyricsRead);
+    auto lyricsResponse=lyricsPending.get();
+    assert(lyricsResponse.result==Result::Success && decodePage(lyricsResponse.payload,lyrics,page));
+    assert(page.lyricsRevision==UINT64_MAX && page.lyricsTrackId==17 && page.total==3 &&
+           page.lyricsState==2 && page.lyricsKind==2 && page.lines.size()==1 &&
+           page.lines[0].timeMs==1200 && page.lines[0].text.size()==8192 && (page.flags&16));
+    Query exact; exact.kind=TrackSource; exact.trackId=17; exact.limit=1;
+    assert(encodeQuery(exact,payload));
+    auto sourcePending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,43,
+          monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    const auto sourceUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool sourceRead=false;
+    while(!sourceRead && std::chrono::steady_clock::now()<sourceUntil)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
+        auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
+        assert(q.kind==6 && q.trackId==17 && q.limit==1);
+        q.status=0; q.requestId=2026; sourceRead=true; return true;
+      });
+    assert(sourceRead);
+    MP3CatalogRowV1 track{}; track.id=17; track.flags=LocalSource;
+    std::strcpy(track.source,"/srv/music"); std::strcpy(track.path,"album/track.flac");
+    MP3CatalogResultV1 sourceResult{}; sourceResult.size=sizeof(sourceResult);
+    sourceResult.kind=6; sourceResult.requestId=2026; sourceResult.status=0;
+    sourceResult.count=1; sourceResult.flags=LocalSource; sourceResult.rows=&track;
+    assert(server.AcceptMusicCatalogResult(sourceResult));
+    auto sourceResponse=sourcePending.get();
+    assert(sourceResponse.result==Result::Success && decodePage(sourceResponse.payload,exact,page));
+    assert(page.rows.size()==1 && page.rows[0].source=="/srv/music" &&
+           page.rows[0].relativePath=="album/track.flac");
+    exact.kind=TrackAudio;assert(encodeQuery(exact,payload));
+    auto gainPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,44,
+          monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    const auto gainUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool gainRead=false;
+    while(!gainRead && std::chrono::steady_clock::now()<gainUntil)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
+        auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
+        assert(q.kind==7 && q.trackId==17 && q.limit==1);
+        q.status=0;q.requestId=2027;gainRead=true;return true;
+      });
+    assert(gainRead);
+    track.flags=LocalSource|TrackGain|TrackPeak|AlbumGain|AlbumPeak;
+    track.disc=-6250;track.number=0;track.durationMs=750000;track.count=1250000;
+    sourceResult.kind=7;sourceResult.requestId=2027;sourceResult.flags=track.flags;
+    assert(server.AcceptMusicCatalogResult(sourceResult));
+    auto gainResponse=gainPending.get();
+    assert(gainResponse.result==Result::Success && decodePage(gainResponse.payload,exact,page));
+    assert(page.rows.size()==1 && page.rows[0].disc==-6250 &&
+           page.rows[0].durationMs==750000 && page.rows[0].number==0 &&
+           page.rows[0].count==1250000 && (page.rows[0].flags&AlbumGain));
+    exact.kind=TrackHistory;assert(encodeQuery(exact,payload));
+    auto historyPending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::MusicCatalogQuery,45,
+          monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    const auto historyUntil=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    bool historyRead=false;
+    while(!historyRead && std::chrono::steady_clock::now()<historyUntil)
+      server.DispatchMusicCatalog([&](const char *id,void *data) {
+        assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
+        auto &q=*static_cast<MP3CatalogQueryV1 *>(data);
+        assert(q.kind==8 && q.trackId==17 && q.limit==1);
+        q.status=0;q.requestId=2028;historyRead=true;return true;
+      });
+    assert(historyRead);
+    track={};track.id=17;track.flags=AlbumSourceAlias;
+    std::strcpy(track.source,"0123456789abcdef0123456789abcdef");
+    std::strcpy(track.album,"Sampler");std::strcpy(track.albumArtist,"Various Artists");
+    sourceResult.kind=8;sourceResult.requestId=2028;sourceResult.flags=track.flags;
+    assert(server.AcceptMusicCatalogResult(sourceResult));
+    auto historyResponse=historyPending.get();
+    assert(historyResponse.result==Result::Success && decodePage(historyResponse.payload,exact,page));
+    assert(page.rows.size()==1 && page.rows[0].source==track.source && page.rows[0].relativePath.empty());
+    nativeEvent.kind=7; nativeEvent.state.sequence=43;
+    assert(IsSuiteBridgeMusicEvent(nativeEvent));
     Page largest; largest.kind=Tracks; largest.status=0;
     Row full;
     full.source=std::string(SourceMax,'s');
@@ -640,6 +997,134 @@ int main()
   assert(!server.Running());
   assert(access(path.c_str(), F_OK) != 0);
 
+  // Actual socket metadata reads must finish without a VDR main-thread hook.
+  // Expiration cancels the exact native request; a new request can follow.
+  {
+    using namespace vdrsuite::agent::music;
+    SuiteBridgeControlPlane direct(path);
+    std::atomic<bool> hold{false};
+    std::atomic<unsigned> submitted{0}, canceled{0};
+    std::atomic<uint64_t> nativeId{1000};
+    assert(direct.Start([](Operation,const std::string&) {
+      return SuiteBridgeCommandResult{false,0,{}};
+    },{},[&](const char *id,void *data) {
+      if(std::strcmp(id,"MP3-CatalogReadSubmit-v1")==0) {
+        auto &q=*static_cast<MP3CatalogQueryV1*>(data);
+        assert(q.kind==Albums && q.limit==2);
+        ++submitted; q.status=0; q.requestId=++nativeId; return true;
+      }
+      if(std::strcmp(id,"MP3-CatalogReadTake-v1")==0) {
+        auto &read=*static_cast<MP3CatalogReadTakeV1*>(data);
+        assert(read.requestId==nativeId && read.capacity==MaxRows);
+        if(hold) { read.ready=0; return true; }
+        read.rows[0]={};
+        std::strcpy(read.rows[0].title,"Direct album");
+        read.rows[0].count=3;
+        read.result={};
+        read.result.size=sizeof(read.result); read.result.kind=Albums;
+        read.result.requestId=read.requestId; read.result.count=1;
+        read.result.rows=read.rows; read.ready=1; return true;
+      }
+      assert(std::strcmp(id,"MP3-CatalogReadCancel-v1")==0);
+      auto &cancel=*static_cast<MP3CatalogReadCancelV1*>(data);
+      assert(cancel.requestId==nativeId); ++canceled; return true;
+    }));
+    Query q; q.kind=Albums; q.limit=2;
+    std::string payload; assert(encodeQuery(q,payload));
+    auto response=transact(path,Operation::MusicCatalogQuery,101,
+        monotonicNowNanoseconds()+2000000000ULL,payload);
+    Page page;
+    assert(response.result==Result::Success && decodePage(response.payload,q,page));
+    assert(page.rows.size()==1 && page.rows[0].title=="Direct album");
+    assert(submitted==1 && canceled==0);
+    hold=true;
+    response=transact(path,Operation::MusicCatalogQuery,102,
+        monotonicNowNanoseconds()+800000000ULL,payload);
+    assert(response.result==Result::DeadlineExpired && submitted==2 && canceled==1);
+    hold=false;
+    response=transact(path,Operation::MusicCatalogQuery,103,
+        monotonicNowNanoseconds()+2000000000ULL,payload);
+    assert(response.result==Result::Success && submitted==3);
+    direct.Stop();
+  }
+
+  // A real socket cover read completes without any VDR MainThreadHook.
+  {
+    using namespace vdrsuite::agent::music;
+    SuiteBridgeControlPlane direct(path);
+    std::atomic<bool> hold{false};
+    std::atomic<unsigned> submitted{0}, canceled{0};
+    std::atomic<uint64_t> nativeId{1000};
+    const std::string png("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\1\x40\0\0\1\x40",24);
+    assert(direct.Start([](Operation,const std::string&) {
+      return SuiteBridgeCommandResult{false,0,{}};
+    },{},[&](const char *id,void *data) {
+      if(std::strcmp(id,"MP3-CatalogArtworkReadSubmit-v1")==0) {
+        auto &q=*static_cast<MP3CatalogArtworkV1*>(data);
+        assert(q.trackId==17);
+        ++submitted;q.status=0;q.requestId=++nativeId;return true;
+      }
+      if(std::strcmp(id,"MP3-CatalogArtworkReadTake-v1")==0) {
+        auto &read=*static_cast<MP3CatalogArtworkReadTakeV1*>(data);
+        assert(read.requestId==nativeId && read.trackId==17 && read.capacity>=png.size());
+        if(hold){read.ready=0;return true;}
+        std::memcpy(read.png,png.data(),png.size());
+        read.bytes=png.size();read.status=0;read.ready=1;return true;
+      }
+      assert(std::strcmp(id,"MP3-CatalogArtworkReadCancel-v1")==0);
+      auto &cancel=*static_cast<MP3CatalogArtworkReadCancelV1*>(data);
+      assert(cancel.requestId==nativeId);++canceled;return true;
+    }));
+    std::string payload;assert(encodeArtworkRequest(17,payload));
+    ArtworkResult image;image.trackId=17;
+    auto response=transact(path,Operation::MusicCatalogArtwork,104,
+        monotonicNowNanoseconds()+2000000000ULL,payload,&image);
+    assert(response.result==Result::Success && image.png==png && submitted==1);
+    hold=true;
+    response=transact(path,Operation::MusicCatalogArtwork,105,
+        monotonicNowNanoseconds()+800000000ULL,payload);
+    assert(response.result==Result::DeadlineExpired && canceled==1 && submitted==2);
+    hold=false;image={};image.trackId=17;
+    response=transact(path,Operation::MusicCatalogArtwork,106,
+        monotonicNowNanoseconds()+2000000000ULL,payload,&image);
+    assert(response.result==Result::Success && image.png==png && submitted==3);
+    direct.Stop();
+  }
+
+  // A single real socket request returns an ordered metadata-only history
+  // subset, including deleted IDs without leaking native source paths.
+  {
+    using namespace vdrsuite::agent::music;
+    SuiteBridgeControlPlane direct(path);
+    std::atomic<unsigned> submitted{0};
+    assert(direct.Start([](Operation,const std::string&) {
+      return SuiteBridgeCommandResult{false,0,{}};
+    },{},[&](const char *id,void *data) {
+      if(std::strcmp(id,"MP3-CatalogHistoryReadSubmit-v1")==0) {
+        auto &q=*static_cast<MP3CatalogHistoryBatchV1*>(data);
+        assert(q.count==3&&q.trackIds[0]==42&&q.trackIds[1]==999&&q.trackIds[2]==17);
+        ++submitted;q.status=0;q.requestId=1234;return true;
+      }
+      assert(std::strcmp(id,"MP3-CatalogReadTake-v1")==0);
+      auto &read=*static_cast<MP3CatalogReadTakeV1*>(data);
+      assert(read.requestId==1234&&read.capacity==MaxRows);
+      read.rows[0]={};read.rows[1]={};read.rows[0].id=42;read.rows[1].id=17;
+      std::strcpy(read.rows[0].title,"First");std::strcpy(read.rows[1].title,"Last");
+      read.result={};read.result.size=sizeof(read.result);read.result.kind=9;
+      read.result.requestId=read.requestId;read.result.count=2;read.result.rows=read.rows;read.ready=1;return true;
+    }));
+    Query q;q.kind=TrackHistoryBatch;q.limit=3;q.trackIds={42,999,17};
+    std::string payload;assert(encodeQuery(q,payload));
+    Query decoded;assert(decodeQuery(payload,decoded)&&decoded.trackIds==q.trackIds);
+    auto response=transact(path,Operation::MusicCatalogQuery,107,
+        monotonicNowNanoseconds()+2000000000ULL,payload);
+    Page page;assert(response.result==Result::Success&&decodePage(response.payload,q,page));
+    assert(submitted==1&&page.rows.size()==2&&page.rows[0].id==42&&page.rows[1].id==17);
+    std::swap(page.rows[0],page.rows[1]);
+    assert(encodePage(page,payload)&&!decodePage(payload,q,page));
+    q.trackIds={42,42,17};assert(!encodeQuery(q,payload));
+    direct.Stop();
+  }
   std::puts(
       "SuiteBridge critical/interactive/external-plugin/background-provider lane tests passed");
   return 0;

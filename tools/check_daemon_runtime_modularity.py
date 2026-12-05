@@ -15,6 +15,9 @@ SOURCE_OWNERS = {
     "DaemonRuntimeHbbtvEvents.cpp": (
         "DaemonRuntime::publishPendingHbbtvPresentationChanges()",
     ),
+    "DaemonRuntimeMusicEvents.cpp": (
+        "DaemonRuntime::publishPendingMusicChanges()",
+    ),
     "DaemonRuntimeShutdown.cpp": (
         "DaemonRuntime::shutdown()",
     ),

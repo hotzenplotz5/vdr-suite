@@ -27,6 +27,12 @@ stage-image-gallery-runtime:
 	$(MAKE) stage-addon MODULE=image DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
 	$(INSTALL) -D -m 0644 web/frontend/modules/image-gallery.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/image-gallery.js"
 
+# Explicit optional Music runtime asset; never a base-install dependency.
+.PHONY: stage-music-runtime
+stage-music-runtime:
+	$(MAKE) stage-addon MODULE=music DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
+	$(INSTALL) -D -m 0644 web/frontend/modules/music.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/music.js"
+
 # Build a standalone, explicitly nonfunctional Debian metadata scaffold package.
 # No install, dependency changes or daemon access; caller owns output directory.
 build-addon-deb:
@@ -838,6 +844,14 @@ test-addon-image-gallery-frontend:
 	node web/frontend/tests/test_image_gallery_mount.js
 
 test-ci-frontend: test-addon-image-gallery-frontend
+
+.PHONY: test-addon-music-frontend
+test-addon-music-frontend:
+	node web/frontend/tests/test_music_public_v1_client.js
+	node web/frontend/tests/test_music_mount.js
+
+test-ci-frontend: test-addon-music-frontend
+test-frontend-contracts: test-addon-music-frontend
 test-frontend-contracts: test-addon-image-gallery-frontend
 
 .PHONY: test-addon-image-api

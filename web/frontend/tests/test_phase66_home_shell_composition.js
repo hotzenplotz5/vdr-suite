@@ -159,11 +159,28 @@ function productionNodes(source, tag, attribute) {
 const moduleTabs = productionNodes(indexSource, 'button', 'data-module');
 const brandButtons = productionNodes(indexSource, 'article', 'data-brand-module');
 assert(moduleTabs.length >= 8);
-assert.equal(moduleTabs.at(-1).dataset.module,'image-gallery');
-assert.equal(moduleTabs.at(-2).dataset.module,'searchtimers');
+assert.deepStrictEqual(moduleTabs.slice(-3).map(node => node.dataset.module),
+  ['searchtimers', 'music', 'image-gallery'],
+  'the Music tab immediately precedes Image Gallery after SearchTimers');
+assert(indexSource.includes('data-module="music" data-i18n="module.music" hidden disabled'),
+  'the optional Music tab must start hidden and disabled until discovery');
 const additionalZone = indexSource.indexOf('<section class="media-home-only media-home-additional-sections" data-home-zone="additional-sections"');
 const galleryZone = indexSource.indexOf('<section class="media-home-only media-home-discovery" data-home-zone="image-gallery"');
-assert(additionalZone >= 0 && galleryZone > additionalZone, 'gallery rail follows the existing additional Home sections');
+const musicZone = indexSource.indexOf('<section class="media-home-only media-home-discovery" data-home-zone="music"');
+assert(additionalZone >= 0 && musicZone > additionalZone && galleryZone > musicZone,
+  'Music and gallery rails follow the existing additional Home sections in that order');
+// Optional Image Gallery injects its own CSS after the shell has loaded.
+// Compare the actual runtime order, not just the static sibling positions.
+const gallerySource = fs.readFileSync(path.join(frontendRoot, 'modules/image-gallery.js'), 'utf8');
+const continueSource = fs.readFileSync(path.join(frontendRoot, 'home-continue-watching.js'), 'utf8');
+function homeOrder(source, zone) {
+  const match=source.match(new RegExp('\\[data-home-zone="'+zone+'"\\]\\s*\\{\\s*order:\\s*(\\d+)'));
+  assert(match, 'Missing Home order: '+zone);return Number(match[1]);
+}
+assert(homeOrder(indexSource,'music') < homeOrder(gallerySource,'image-gallery'));
+assert.strictEqual(homeOrder(indexSource,'image-gallery'),homeOrder(gallerySource,'image-gallery'));
+assert(homeOrder(continueSource,'additional-sections') < homeOrder(indexSource,'music'));
+assert(homeOrder(gallerySource,'image-gallery') < homeOrder(continueSource,'primary-rail'));
 assert(brandButtons.length >= 5);
 
 const shortcutStart = appSource.indexOf('function renderMediaToolsHomeShortcut()');
@@ -226,6 +243,7 @@ const context = {
   // test. This isolated Phase-66 Home navigation fixture has no module-nav.
   placeMediaImportTab() {},
   placeImageGalleryTab() {},
+  clearMusicHome() {},
   clearImageGalleryHome() {},
   renderMediaToolsHomeShortcut() {}
 };

@@ -32,6 +32,7 @@
 #include "SuiteBridgeHbbtvMediaResolver.h"
 #include "SuiteBridgeHbbtvRuntimeResolver.h"
 #include "SuiteBridgeLocalControlTransport.h"
+#include "../../../addons/music/include/MusicRuntime.h"
 #include "SuiteBridgeRecordingCutStateResolver.h"
 #include "SuiteBridgeRecordingMarksResolver.h"
 #include "SuiteBridgeRecordingMetadataResolver.h"
@@ -83,6 +84,11 @@ struct BackendRuntimeContext
         teletextTransport;
     std::unique_ptr<vdrsuite::agent::SuiteBridgeLocalControlTransport>
         providerLocalControlTransport;
+    std::unique_ptr<vdrsuite::musicaddon::MusicRuntime> musicRuntime;
+    // Serial Core owner only; provider callback increments the runtime hint.
+    bool musicEventsStarted = false;
+    std::uint64_t musicPublishedHint = 0;
+    std::uint64_t musicPublishedCatalogHint = 0;
     std::unique_ptr<vdrsuite::agent::SuiteBridgePrioritizedArtworkTransport>
         epgArtworkTransport;
     std::unique_ptr<vdrsuite::agent::SuiteBridgePrioritizedMetadataTransport>

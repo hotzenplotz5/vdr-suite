@@ -3,10 +3,49 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <poll.h>
 #include <sys/socket.h>
+
+// A read-only TS consumer may disappear while there are no packets to send.
+// POLLHUP is a full disconnect; a transient lack of POLLOUT is not.
+inline bool SuiteBridgeLivePeerGone(int fd)
+{
+  if (fd < 0) return false;
+  pollfd descriptor{};
+  descriptor.fd = fd;
+  descriptor.events = 0;
+  const int result = ::poll(&descriptor, 1, 0);
+  return result > 0 &&
+      (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0;
+}
+
+// Keep the existing bounded replay/reconnect window, but never let an
+// abandoned lease reserve DVB receivers indefinitely.
+class SuiteBridgeLiveConsumerWindow final {
+public:
+  using Clock = std::chrono::steady_clock;
+  static constexpr auto Grace = std::chrono::seconds(30);
+
+  explicit SuiteBridgeLiveConsumerWindow(Clock::time_point now)
+      : disconnectedAt_(now) {}
+  void Connected() { connected_ = true; }
+  void Disconnected(Clock::time_point now)
+  {
+    connected_ = false;
+    disconnectedAt_ = now;
+  }
+  bool Expired(Clock::time_point now) const
+  {
+    return !connected_ && now - disconnectedAt_ >= Grace;
+  }
+
+private:
+  Clock::time_point disconnectedAt_;
+  bool connected_ = false;
+};
 
 inline bool SuiteBridgeLiveSendAll(
     int fd,

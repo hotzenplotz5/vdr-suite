@@ -323,7 +323,7 @@ const item = {
     const end = appSource.indexOf('function renderBackend(', begin);
     assert(begin >= 0 && end > begin);
     const statusReplies = [], snapshots = [], renders = [], frames = [], events = [];
-    const galleryEvents = [];
+    const galleryEvents = [], musicEvents = [];
     const marks = new Map();
     const metric = {firstElementChild: {textContent: ''}};
     const slow = clientApiRuntime(async url => {
@@ -343,6 +343,8 @@ const item = {
       resetMediaImportVisibility() {}, markSelected(id) {ctx.selectedBackendId = id;},
       resetImageGalleryVisibility() {galleryEvents.push('reset');},
       refreshImageGalleryVisibility(id) {galleryEvents.push(id);},
+      resetMusicVisibility() {musicEvents.push('reset');},
+      refreshMusicVisibility(id) {musicEvents.push(id);},
       selectModule(name) {ctx.selectedModule = name; events.push(['home', snapshots.length]);}, refreshMediaImportVisibility() {},
       refreshDetailButton: {disabled: false}, detailMetaElement: {},
       detailDataElement: {replaceChildren() {}, getClientRects() {return [{}];}},
@@ -355,6 +357,7 @@ const item = {
     const flush = () => new Promise(resolve => setImmediate(resolve));
     const first = ctx.loadBackendDetails({backendId:'default'});
     assert.deepStrictEqual(galleryEvents, ['reset','default']);
+    assert.deepStrictEqual(musicEvents, ['reset','default'], 'initial backend must reset and discover Music');
     assert.equal(statusReplies.length, 1);
     assert.equal(statusReplies[0].url, publicRootUrl('default'));
     assert.deepStrictEqual(events[0], ['home', 1], 'snapshot starts before Home-resume discovery');
@@ -376,6 +379,7 @@ const item = {
     assert.equal(metric.firstElementChild.textContent, '39');
     assert.equal(renders.length, 1);
     const second = ctx.loadBackendDetails({backendId:'other'});
+    assert.deepStrictEqual(musicEvents, ['reset','default','reset','other'], 'backend switch must clear the old Music owner before discovery');
     snapshots.shift()(jsonResponse(200, {recordingCount:7}));
     await flush();
     ctx.selectedModule = 'epg';
@@ -388,6 +392,7 @@ const item = {
     assert.equal(metric.firstElementChild.textContent, '39');
     const old = ctx.loadBackendDetails({backendId:'old'});
     const newest = ctx.loadBackendDetails({backendId:'new'});
+    assert.deepStrictEqual(musicEvents.slice(-4), ['reset','old','reset','new'], 'consecutive backend selections must invalidate Music independently');
     snapshots.shift()(jsonResponse(200, {recordingCount:123}));
     statusReplies.shift().resolve(publicRootResponse(456));
     await old;
@@ -426,7 +431,7 @@ const item = {
     const modules = [];
     Object.assign(ctx, {
       document:{querySelectorAll(){return [];}, querySelector(){return null;}},
-      placeMediaImportTab(){}, placeImageGalleryTab(){}, clearImageGalleryHome(){}, closeHomeHevcStream(){},
+      placeMediaImportTab(){}, placeImageGalleryTab(){}, clearMusicHome(){}, clearImageGalleryHome(){}, closeHomeHevcStream(){},
       renderSelectedModule(data){modules.push([ctx.selectedModule, data]);},
       shouldPublishHomeResume(){return false;}
     });

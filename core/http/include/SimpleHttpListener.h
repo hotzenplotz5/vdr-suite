@@ -69,6 +69,7 @@ private:
         std::function<std::string()>& deferredMediaShrinkReview,
         HttpServerResponse& deferredProviderResponse,
         std::string& streamBodyPath,
+        std::function<std::string()>& streamBodyRead,
         std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
         std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
         std::shared_ptr<BrowserLiveEventSubscription>& agentCommandEvents) const;

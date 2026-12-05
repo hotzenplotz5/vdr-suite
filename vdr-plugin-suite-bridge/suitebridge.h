@@ -3,6 +3,7 @@
 
 #include "suitebridge_lifecycle.h"
 #include "suitebridge_control_plane.h"
+#include "suitebridge_music_snapshot.h"
 #include "suitebridge_epgsearch_native_cas_control.h"
 #include "suitebridge_live_capability.h"
 #include "suitebridge_live_source.h"
@@ -54,7 +55,9 @@ public:
 private:
   SuiteBridgeLifecycle lifecycle_;
   SuiteBridgeControlPlane controlPlane_;
-  std::atomic<bool> musicEventPending_{false};
+  SuiteBridgeMusicChangeClassifier musicChangeClassifier_;
+  // Bit 1: a change, bit 2: catalog may have changed.
+  std::atomic<unsigned> musicEventPending_{0};
   SuiteBridgeEpgsearchCasControl searchCasControl_;
   SuiteBridgeStatusMonitor statusMonitor_;
   SuiteBridgeNativeProbeService nativeProbe_;

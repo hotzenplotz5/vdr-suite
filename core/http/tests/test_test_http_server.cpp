@@ -269,6 +269,36 @@ int main()
         request.path = "/api/backends/default/snapshot";
         HttpServerResponse response;
         response.body = "{}";
+        {
+            HttpServerRequest music;
+            music.method="GET";
+            music.path="/api/v1/addons/music/capabilities?backendId=default";
+            HttpServerResponse cap;
+            cap.headers["X-VDR-Suite-Music-Artwork-Eligible"]="1";
+            vdrsuite::http::addMusicArtworkScope(music,cap,context,true,"default");
+            assert(cap.headers.count("X-VDR-Suite-Music-Artwork-Eligible")==0);
+            assert(cap.headers.at("X-VDR-Suite-Home-Music-Scope")==
+                vdrsuite::http::browserHomeCacheScope(context,"default"));
+            HttpServerResponse disabled;
+            vdrsuite::http::addMusicArtworkScope(music,disabled,context,true,"default");
+            assert(!disabled.headers.count("X-VDR-Suite-Home-Music-Scope"));
+            music.path="/api/v1/addons/music/artwork?backendId=default&trackId=17";
+            HttpServerResponse image;
+            image.headers["Content-Type"]="image/png";
+            image.body=std::string(512*1024,'x');
+            auto wrong=image;
+            vdrsuite::http::addMusicArtworkScope(music,wrong,context,true,"other");
+            assert(!wrong.headers.count("ETag"));
+            vdrsuite::http::addMusicArtworkScope(music,image,context,true,"default");
+            assert(image.headers.at("X-VDR-Suite-Artwork-Scope")==cap.headers.at("X-VDR-Suite-Home-Music-Scope"));
+            assert(image.body.size()==512*1024 && image.headers.count("ETag"));
+            auto unchanged=HttpServerResponse{};
+            unchanged.headers["Content-Type"]="image/png";
+            unchanged.body=image.body;
+            music.headers["If-None-Match"]=image.headers.at("ETag");
+            vdrsuite::http::addMusicArtworkScope(music,unchanged,context,true,"default");
+            assert(unchanged.statusCode==304 && unchanged.body.empty());
+        }
         vdrsuite::http::addHomeCacheScope(request, response, context, true, {});
         const auto original = response.headers.at("X-VDR-Suite-Home-Recording-Scope");
         assert(original == response.headers.at("X-VDR-Suite-Home-History-Scope"));
@@ -932,6 +962,86 @@ int main()
         assert(pictureReads == before + 1);
     }
 
+    unsigned musicReads=0;
+    server.setMusicReadApi([&](const RequestSecurityContext& actor,const std::string& path) {
+        assert(actor.authenticated());
+        assert(path.find("?backendId=default")!=std::string::npos);
+        ++musicReads;
+        if(path.find("/music/artwork?")!=std::string::npos)
+            return ApiResponse{200,"image/png",std::string("PNG\0bytes",9),{{"Cache-Control","no-store"}}};
+        return ApiResponse{200,"application/json",R"({"enabled":false})",{{"Cache-Control","no-store"}}};
+    });
+    for(const std::string endpoint:{"capabilities","playback","tracks","artists","albums","genres","playlists","artwork","queue","lyrics","history"}) {
+        HttpServerRequest music;
+        music.method="GET";
+        music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
+        if(endpoint=="artwork"||endpoint=="lyrics") music.path+="&trackId=17";
+        const auto before=musicReads;
+        assert(server.handleRequest(music).statusCode==401 && musicReads==before);
+        authorize(music);
+        const auto allowed=server.handleRequest(music);
+        assert(allowed.statusCode==200 && musicReads==before+1);
+        if(endpoint=="artwork") assert(allowed.headers.at("Content-Type")=="image/png" && allowed.body==std::string("PNG\0bytes",9));
+        assert(allowed.headers.at("Cache-Control")=="no-store");
+        music.path+="&backendId=secondary";
+        assert(server.handleRequest(music).statusCode==400 && musicReads==before+1);
+    }
+
+    // Authorization remains synchronous; native Music acquisition may be
+    // deferred without publishing a placeholder or corrupting binary images.
+    unsigned deferredMusicReads=0;
+    bool musicComplete=false;
+    server.setMusicReadApi([&](const RequestSecurityContext& actor,const std::string& path,
+                               DeferredProviderRead* pending) -> ApiResponse {
+        assert(actor.authenticated() && path.find("/music/artwork?")!=std::string::npos);
+        assert(pending);
+        ++deferredMusicReads;
+        *pending=[&](bool cancelled) -> std::optional<ApiResponse> {
+            if(cancelled) return ApiResponse{503,"application/json","{}",{}};
+            if(!musicComplete) return std::nullopt;
+            return ApiResponse{200,"image/png",std::string("PNG\0bytes",9),
+                {{"Cache-Control","no-store"}}};
+        };
+        return {};
+    });
+    HttpServerRequest musicImage;
+    musicImage.method="GET";
+    musicImage.path="/api/v1/addons/music/artwork?backendId=default&trackId=17";
+    musicImage.deferLiveTimerRead=true;
+    assert(server.handleRequest(musicImage).statusCode==401 && deferredMusicReads==0);
+    authorize(musicImage);
+    auto pendingMusic=server.handleRequest(musicImage);
+    assert(pendingMusic.deferredProviderRead && deferredMusicReads==1);
+    auto completeMusic=std::move(pendingMusic.deferredProviderRead);
+    assert(!completeMusic(pendingMusic,false));
+    musicComplete=true;
+    assert(completeMusic(pendingMusic,false));
+    assert(pendingMusic.statusCode==200 && pendingMusic.body==std::string("PNG\0bytes",9));
+    assert(pendingMusic.headers.at("Content-Type")=="image/png");
+    assert(pendingMusic.headers.at("Cache-Control")=="no-store");
+
+    unsigned musicWrites=0;
+    server.setMusicMutationApi([&](const RequestSecurityContext& actor,const std::string& path,
+                                    const std::string& body,const std::string& backend) {
+        assert(actor.authenticated() && backend=="default");
+        assert(path.find("?backendId=default")!=std::string::npos);
+        assert(body==R"({"action":"pause"})");
+        ++musicWrites;
+        return ApiResponse{202,"application/json",R"({"status":"accepted"})",{{"Cache-Control","no-store"}}};
+    });
+    for(const std::string endpoint:{"control","play","edit","scan"}) {
+        HttpServerRequest music;
+        music.method="POST"; music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
+        music.body=R"({"action":"pause"})";
+        const auto before=musicWrites;
+        assert(server.handleRequest(music).statusCode==401 && musicWrites==before);
+        authorize(music);
+        const auto accepted=server.handleRequest(music);
+        assert(accepted.statusCode==202 && musicWrites==before+1);
+        music.path+="&backendId=secondary";
+        assert(server.handleRequest(music).statusCode==400 && musicWrites==before+1);
+    }
+
     // Verify the productive browser route and existing admission gate.
     HttpServerRequest unauthenticatedLive;
     unauthenticatedLive.method = "GET";
@@ -979,10 +1089,10 @@ int main()
     const auto rejectedMethod = server.handleRequest(invalidMethod);
     assert(rejectedMethod.statusCode == 405);
     assert(!rejectedMethod.browserEventSubscription);
-    liveTransport.publish(LiveUpdateEvent(3, 3, {"continueWatching"}, "default"));
+    liveTransport.publish(LiveUpdateEvent(3, 3, {"continueWatching", "music"}, "default"));
     assert(replay.browserEventSubscription->next(
         browserFrame, std::chrono::milliseconds(10)));
-    assert(browserFrame.find("\"changedDomains\":[\"continueWatching\"]") !=
+    assert(browserFrame.find("\"changedDomains\":[\"continueWatching\",\"music\"]") !=
            std::string::npos);
     authenticatedLive.headers["last-event-id"] = "invalid";
     const auto invalidLive = server.handleRequest(authenticatedLive);

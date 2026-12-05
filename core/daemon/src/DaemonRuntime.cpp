@@ -201,6 +201,7 @@ int DaemonRuntime::run()
                 }
             }
             publishPendingHbbtvPresentationChanges();
+            publishPendingMusicChanges();
             publishPendingSuiteBridgeRecordingHints();
             // Every completion wake drains on the serial owner, independently
             // of the five-second maintenance/provider scheduling cadence.
@@ -226,7 +227,7 @@ int DaemonRuntime::run()
                 backendId);
             liveTransportService_->publishChangeFeedEntry(
                 snapshotChangeFeed_->entries().back());
-        });
+        }, musicMediaSessionRuntime_);
     } catch (...) {
         stopProviderPolling();
         stopMediaShrinkRecovery();

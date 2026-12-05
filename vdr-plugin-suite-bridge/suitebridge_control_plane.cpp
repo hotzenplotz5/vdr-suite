@@ -92,12 +92,13 @@ std::size_t SuiteBridgeControlPlane::classIndex(ServiceClass serviceClass)
   return 0;
 }
 
-bool SuiteBridgeControlPlane::Start(Handler handler, Logger logger)
+bool SuiteBridgeControlPlane::Start(Handler handler, Logger logger, SuiteBridgeMusicCatalog::Caller directMusicCatalog)
 {
   if (running_.load() || !handler || !safePath(socketPath_))
     return false;
 
   handler_ = std::move(handler);
+  directMusicCatalogCaller_ = std::move(directMusicCatalog);
   logger_ = std::move(logger);
   stopRequested_.store(false);
   {
@@ -108,6 +109,7 @@ bool SuiteBridgeControlPlane::Start(Handler handler, Logger logger)
     presentationEventDirty_ = false;
     statusEventDirty_ = false;
     musicEventDirty_ = false;
+    musicEventCatalogDirty_ = false;
   }
 
   listenFd_ = socket(
@@ -238,7 +240,7 @@ bool SuiteBridgeControlPlane::TryPublishStatusChanged()
   return true;
 }
 
-bool SuiteBridgeControlPlane::TryPublishMusicChanged()
+bool SuiteBridgeControlPlane::TryPublishMusicChanged(bool catalogMayHaveChanged)
 {
   if (!running_.load())
     return false;
@@ -247,6 +249,7 @@ bool SuiteBridgeControlPlane::TryPublishMusicChanged()
     if (!guard.owns_lock())
       return false;
     musicEventDirty_ = true;
+    musicEventCatalogDirty_ = musicEventCatalogDirty_ || catalogMayHaveChanged;
   }
   presentationEventChanged_.notify_one();
   return true;
@@ -398,6 +401,195 @@ void SuiteBridgeControlPlane::log(
   logger_(message.str());
 }
 
+void SuiteBridgeControlPlane::DispatchMusicEdit(const SuiteBridgeMusicEdit::Caller &call)
+{
+  if (!Running()) return;
+  musicEdit_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicCatalogEdit)];
+    return call(id, data);
+  });
+}
+
+void SuiteBridgeControlPlane::finishMusicEdit(bool stopping)
+{
+  auto job=musicEdit_.Take(stopping);
+  if (!job) return;
+  const auto result=job->result;
+  if (result!=Result::Success) ++rejected_;
+  if (result==Result::DeadlineExpired && job->phase==SuiteBridgeMusicEdit::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  const bool native=result==Result::Success || result==Result::NativeRejected;
+  sendResult(job->fd,job->request,result,
+      result==Result::Success?900:result==Result::NativeRejected?451:0,
+      native?std::to_string(job->native.status):std::string(),"music_edit_completion");
+  close(job->fd);
+}
+
+void SuiteBridgeControlPlane::DispatchMusicScan(const SuiteBridgeMusicScan::Caller &call)
+{
+  if (!Running()) return;
+  musicScan_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicCatalogScan)];
+    return call(id, data);
+  });
+}
+
+void SuiteBridgeControlPlane::finishMusicScan(bool stopping)
+{
+  auto job=musicScan_.Take(stopping);
+  if (!job) return;
+  const auto result=job->result;
+  if (result!=Result::Success) ++rejected_;
+  if (result==Result::DeadlineExpired && job->phase==SuiteBridgeMusicScan::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  const bool native=result==Result::Success || result==Result::NativeRejected;
+  sendResult(job->fd,job->request,result,
+      result==Result::Success?900:result==Result::NativeRejected?451:0,
+      native?std::to_string(job->native.status):std::string(),"music_scan_completion");
+  close(job->fd);
+}
+
+bool SuiteBridgeControlPlane::AcceptMusicEditResult(const MP3CatalogEditResultV1 &result)
+{
+  return musicEdit_.OnResult(result);
+}
+
+void SuiteBridgeControlPlane::DispatchMusicArtwork(const SuiteBridgeMusicArtwork::Caller &call)
+{
+  if (!Running()) return;
+  musicArtwork_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicCatalogArtwork)];
+    return call(id, data);
+  });
+}
+
+bool SuiteBridgeControlPlane::AcceptMusicArtworkResult(const MP3CatalogArtworkResultV1 &result)
+{
+  return musicArtwork_.OnResult(result);
+}
+
+void SuiteBridgeControlPlane::finishMusicArtwork(bool stopping)
+{
+  // At most one transfer and one pending native request; no retained cache.
+  if (musicArtworkTransfer_ &&
+      (stopping || monotonicNowNanoseconds()>=musicArtworkTransfer_->request.deadlineNanoseconds)) {
+    close(musicArtworkTransfer_->fd);
+    ++rejected_;
+    musicArtworkTransfer_.reset();
+  }
+  if (musicArtworkTransfer_) return;
+  auto job=musicArtwork_.Take(stopping);
+  if (!job) return;
+  SuiteBridgeMusicArtwork::CancelReadOnly(*job,directMusicCatalogCaller_);
+  if (job->result==Result::Success || job->result==Result::NativeRejected) {
+    musicArtworkTransfer_=std::move(job);
+    return;
+  }
+  ++rejected_;
+  if (job->result==Result::DeadlineExpired &&
+      job->phase==SuiteBridgeMusicArtwork::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  sendResult(job->fd,job->request,job->result,0,{},"music_artwork_unavailable");
+  close(job->fd);
+}
+
+void SuiteBridgeControlPlane::sendMusicArtworkChunk(short events)
+{
+  if (!musicArtworkTransfer_) return;
+  auto &job=*musicArtworkTransfer_;
+  auto finish=[&](bool ok) {
+    if (!ok || job.result!=Result::Success) ++rejected_;
+    const auto now=monotonicNowNanoseconds();
+    auto ms=[](uint64_t a,uint64_t b){return a&&b>=a?(b-a)/1000000ULL:0ULL;};
+    std::ostringstream timing;
+    timing<<(ok?"music_artwork_complete":"music_artwork_transfer_failed")
+          <<" total-ms="<<ms(job.admittedNs,now)
+          <<" submit-ms="<<ms(job.admittedNs,job.submittedNs)
+          <<" native-ms="<<ms(job.submittedNs,job.readyNs)
+          <<" transfer-ms="<<ms(job.readyNs,now)
+          <<" bytes="<<job.outcome.png.size();
+    log(job.request.operation,job.request.requestId,timing.str().c_str());
+    close(job.fd); musicArtworkTransfer_.reset();
+  };
+  if ((events & (POLLERR|POLLHUP|POLLNVAL)) ||
+      monotonicNowNanoseconds()>=job.request.deadlineNanoseconds) {
+    finish(false); return;
+  }
+  if (!(events & POLLOUT)) return;
+  Response response;
+  response.result=job.result; response.requestId=job.request.requestId;
+  response.replyCode=job.result==Result::Success?900:451;
+  std::vector<std::uint8_t> frame;
+  if (!vdrsuite::agent::music::encodeArtworkChunk(job.outcome,job.offset,response.payload) ||
+      !encodeResponse(response,frame)) { finish(false); return; }
+  const auto sent=send(job.fd,frame.data(),frame.size(),MSG_NOSIGNAL|MSG_DONTWAIT);
+  if (sent<0 && (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)) return;
+  if (sent!=static_cast<ssize_t>(frame.size())) { finish(false); return; }
+  job.offset+=response.payload.size()-vdrsuite::agent::music::ArtworkHeaderBytes;
+  if (job.offset==job.outcome.png.size()) finish(true);
+}
+
+void SuiteBridgeControlPlane::DispatchMusicPlay(const SuiteBridgeMusicPlay::Caller &call)
+{
+  if (!Running()) return;
+  musicPlay_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicCatalogPlay)];
+    return call(id, data);
+  });
+}
+
+bool SuiteBridgeControlPlane::AcceptMusicPlayResult(const MP3CatalogPlayResultV1 &result)
+{
+  return musicPlay_.OnResult(result);
+}
+
+void SuiteBridgeControlPlane::finishMusicPlay(bool stopping)
+{
+  auto job = musicPlay_.Take(stopping);
+  if (!job) return;
+  auto result = job->result;
+  std::string payload;
+  if ((result == Result::Success || result == Result::NativeRejected) &&
+      !vdrsuite::agent::music::encodePlayResult(job->outcome,payload)) {
+    result = Result::InternalFailure;
+    payload.clear();
+  }
+  if (result != Result::Success) ++rejected_;
+  if (result == Result::DeadlineExpired &&
+      job->phase == SuiteBridgeMusicPlay::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  sendResult(job->fd, job->request, result,
+      result == Result::Success ? 900 : result == Result::NativeRejected ? 451 : 0,
+      payload,"music_play_completion");
+  close(job->fd);
+}
+
+void SuiteBridgeControlPlane::DispatchMusicControl(const SuiteBridgeMusicControl::Caller &call)
+{
+  if (!Running()) return;
+  musicControl_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::MusicPlaybackControl)];
+    return call(id, data);
+  });
+}
+
+void SuiteBridgeControlPlane::finishMusicControl(bool stopping)
+{
+  auto job = musicControl_.Take(stopping);
+  if (!job) return;
+  const auto result = job->result;
+  if (result != Result::Success) ++rejected_;
+  if (result == Result::DeadlineExpired &&
+      job->phase == SuiteBridgeMusicControl::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  const bool native = result == Result::Success || result == Result::NativeRejected;
+  sendResult(job->fd, job->request, result,
+      result == Result::Success ? 900 : result == Result::NativeRejected ? 451 : 0,
+      native ? std::to_string(job->native.result) : std::string(),
+      "music_control_completion");
+  close(job->fd);
+}
+
 void SuiteBridgeControlPlane::DispatchMusicCatalog(const SuiteBridgeMusicCatalog::Caller &call)
 {
   if (!Running()) return;
@@ -416,6 +608,7 @@ void SuiteBridgeControlPlane::finishMusicCatalog(bool stopping)
 {
   auto job = musicCatalog_.Take(stopping);
   if (!job) return;
+  SuiteBridgeMusicCatalog::CancelReadOnly(*job,directMusicCatalogCaller_);
   auto result = job->result;
   std::string payload;
   if ((result == Result::Success || result == Result::NativeRejected) &&
@@ -425,11 +618,13 @@ void SuiteBridgeControlPlane::finishMusicCatalog(bool stopping)
   }
   if (result != Result::Success) ++rejected_;
   if (result == Result::DeadlineExpired &&
-      job->phase == SuiteBridgeMusicCatalog::Job::Queued)
+      (job->phase == SuiteBridgeMusicCatalog::Job::Queued || job->phase == SuiteBridgeMusicCatalog::Job::DirectQueued))
     ++deadlineExpiredBeforeExecution_;
   sendResult(job->fd, job->request, result,
       result == Result::Success ? 900 : result == Result::NativeRejected ? 451 : 0,
-      payload, "music_catalog_completion");
+      payload, result == Result::Success ? "music_catalog_success" :
+          result == Result::DeadlineExpired ? "music_catalog_deadline" :
+          result == Result::NativeRejected ? "music_catalog_native_rejected" : "music_catalog_failed");
   close(job->fd);
 }
 
@@ -438,17 +633,42 @@ void SuiteBridgeControlPlane::acceptLoop()
   while (!stopRequested_.load()) {
     // Reuse existing socket readiness loop; no additional poller or
     // shared service-lane wait for the asynchronous native query.
+    finishMusicControl();
+    finishMusicEdit();
+    finishMusicScan();
+    finishMusicPlay();
+    musicCatalog_.DispatchReadOnly([this](const char *id, void *data) {
+      if(!directMusicCatalogCaller_) return false;
+      const bool available=directMusicCatalogCaller_(id,data);
+      if(available && (std::strcmp(id,"MP3-CatalogReadSubmit-v1")==0 ||
+                       std::strcmp(id,"MP3-CatalogHistoryReadSubmit-v1")==0))
+        ++executedByOperation_[operationIndex(Operation::MusicCatalogQuery)];
+      return available;
+    });
     finishMusicCatalog();
-    pollfd descriptor{};
-    descriptor.fd = listenFd_;
-    descriptor.events = POLLIN;
+    musicArtwork_.DispatchReadOnly([this](const char *id,void *data) {
+      if(!directMusicCatalogCaller_) return false;
+      const bool available=directMusicCatalogCaller_(id,data);
+      if(available && std::strcmp(id,"MP3-CatalogArtworkReadSubmit-v1")==0)
+        ++executedByOperation_[operationIndex(Operation::MusicCatalogArtwork)];
+      return available;
+    });
+    finishMusicArtwork();
+    pollfd descriptors[2]={{listenFd_,POLLIN,0},
+        {musicArtworkTransfer_?musicArtworkTransfer_->fd:-1,POLLOUT,0}};
+    // Use the existing readiness loop, with no idle 100ms delay while
+    // a direct native acquisition is outstanding. Idle cadence unchanged.
+    const int waitMs=(musicCatalog_.DirectPending()||musicArtwork_.DirectPending())?10:100;
     int ready = 0;
     do {
-      ready = poll(&descriptor, 1, 100);
+      ready = poll(descriptors, 2, waitMs);
     } while (ready < 0 && errno == EINTR);
 
-    if (ready <= 0 ||
-        (descriptor.revents & POLLIN) == 0)
+    // Nonblocking one-frame progress; a slow cover receiver cannot monopolize
+    // the accept thread or the existing provider/control workers.
+    if (ready>0 && descriptors[1].revents)
+      sendMusicArtworkChunk(descriptors[1].revents);
+    if (ready <= 0 || (descriptors[0].revents & POLLIN) == 0)
       continue;
 
     const int client = accept(listenFd_, nullptr, nullptr);
@@ -507,8 +727,83 @@ void SuiteBridgeControlPlane::acceptLoop()
       continue;
     }
 
+    if (request.operation == Operation::MusicCatalogEdit) {
+      const auto admitted=musicEdit_.Admit(client,request);
+      if (admitted==SuiteBridgeMusicEdit::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy=admitted==SuiteBridgeMusicEdit::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client,request,busy?Result::Overloaded:Result::NativeRejected,
+            busy?0:501,{},busy?"music_edit_busy":"music_edit_invalid");
+        close(client);
+      }
+      continue;
+    }
+
+    if (request.operation == Operation::MusicCatalogScan) {
+      const auto admitted=musicScan_.Admit(client,request);
+      if (admitted==SuiteBridgeMusicScan::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy=admitted==SuiteBridgeMusicScan::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client,request,busy?Result::Overloaded:Result::NativeRejected,
+            busy?0:501,{},busy?"music_scan_busy":"music_scan_invalid");
+        close(client);
+      }
+      continue;
+    }
+
+    if (request.operation == Operation::MusicCatalogArtwork) {
+      const auto admitted=musicArtwork_.Admit(client,request,static_cast<bool>(directMusicCatalogCaller_));
+      if (admitted==SuiteBridgeMusicArtwork::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy=admitted==SuiteBridgeMusicArtwork::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client,request,busy?Result::Overloaded:Result::NativeRejected,
+            busy?0:501,{},busy?"music_artwork_busy":"music_artwork_invalid");
+        close(client);
+      }
+      continue;
+    }
+
+    if (request.operation == Operation::MusicCatalogPlay) {
+      const auto admitted = musicPlay_.Admit(client,request);
+      if (admitted == SuiteBridgeMusicPlay::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy = admitted == SuiteBridgeMusicPlay::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client, request, busy ? Result::Overloaded : Result::NativeRejected,
+            busy ? 0 : 501, {}, busy ? "music_play_busy" : "music_play_invalid");
+        close(client);
+      }
+      continue;
+    }
+
+    if (request.operation == Operation::MusicPlaybackControl) {
+      const auto admitted = musicControl_.Admit(client, request);
+      if (admitted == SuiteBridgeMusicControl::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy = admitted == SuiteBridgeMusicControl::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client, request, busy ? Result::Overloaded : Result::NativeRejected,
+            busy ? 0 : 501, {}, busy ? "music_control_busy" : "music_control_invalid");
+        close(client);
+      }
+      continue;
+    }
+
     if (request.operation == Operation::MusicCatalogQuery) {
-      const auto admitted = musicCatalog_.Admit(client, request);
+      const auto admitted = musicCatalog_.Admit(client, request, static_cast<bool>(directMusicCatalogCaller_));
       if (admitted == SuiteBridgeMusicCatalog::Admission::Accepted) {
         ++admittedByOperation_[operationIndex(request.operation)];
       } else {
@@ -525,11 +820,18 @@ void SuiteBridgeControlPlane::acceptLoop()
     if (request.operation == Operation::HbbtvPresentationSubscribe ||
         request.operation == Operation::StatusSubscribe ||
         request.operation == Operation::MusicSubscribe) {
+      if(request.operation == Operation::MusicSubscribe && !request.payload.empty() &&
+         request.payload != MusicDetailedSubscription) {
+        sendResult(client,request,Result::NativeRejected,501,{},"music_subscription_invalid");
+        close(client);
+        continue;
+      }
       ++admittedByOperation_[operationIndex(request.operation)];
       {
         std::lock_guard<std::mutex> guard(presentationEventMutex_);
         presentationEventSubscribers_.push_back(
-            PresentationEventSubscriber{client, request.requestId, request.operation});
+            PresentationEventSubscriber{client, request.requestId, request.operation,
+                request.operation==Operation::MusicSubscribe&&request.payload==MusicDetailedSubscription});
         const std::string payload =
             request.operation == Operation::StatusSubscribe
                 ? std::string(StatusChangedHint)
@@ -602,7 +904,12 @@ void SuiteBridgeControlPlane::acceptLoop()
 
     queueChanged_[lane].notify_one();
   }
+  finishMusicControl(true);
+  finishMusicEdit(true);
+  finishMusicScan(true);
+  finishMusicPlay(true);
   finishMusicCatalog(true);
+  finishMusicArtwork(true);
 }
 
 void SuiteBridgeControlPlane::presentationEventLoop()
@@ -610,6 +917,7 @@ void SuiteBridgeControlPlane::presentationEventLoop()
   while (true) {
     std::vector<PresentationEventSubscriber> subscribers;
     std::string payload;
+    bool musicCatalogDirty=false;
     {
       std::unique_lock<std::mutex> lock(presentationEventMutex_);
       presentationEventChanged_.wait(lock, [this] {
@@ -632,7 +940,9 @@ void SuiteBridgeControlPlane::presentationEventLoop()
       }
       presentationEventDirty_ = false;
       statusEventDirty_ = false;
+      musicCatalogDirty=musicEventCatalogDirty_;
       musicEventDirty_ = false;
+      musicEventCatalogDirty_ = false;
     }
 
     if (subscribers.empty())
@@ -647,7 +957,7 @@ void SuiteBridgeControlPlane::presentationEventLoop()
       response.payload = subscriber.operation == Operation::StatusSubscribe
           ? StatusChangedHint
           : subscriber.operation == Operation::MusicSubscribe
-          ? MusicChangedHint : payload;
+          ? (subscriber.musicDetailed&&!musicCatalogDirty?MusicPlaybackChangedHint:MusicChangedHint) : payload;
 
       std::vector<std::uint8_t> frame;
       if (!encodeResponse(response, frame)) {

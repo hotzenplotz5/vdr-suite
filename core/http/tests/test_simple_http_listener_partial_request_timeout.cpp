@@ -1128,6 +1128,40 @@ void testDeferredArtworkDoesNotStarveOrdinaryRequests()
     listenerThread.join();
 }
 
+void testFixedLengthMediaWriter()
+{
+    class FileServer : public IHttpServer {
+    public:
+        HttpServerResponse handleRequest(const HttpServerRequest&) const override {
+            HttpServerResponse response;
+            response.statusCode=206;
+            response.headers["Content-Type"]="audio/flac";
+            response.headers["Content-Length"]="131077";
+            response.headers["Content-Range"]="bytes 10-131086/200000";
+            response.streamBodyRead=[remaining=131077]() mutable {
+                const int n=std::min(remaining,65536); remaining-=n;
+                return std::string(static_cast<std::size_t>(n),'z');
+            };
+            return response;
+        }
+    } server;
+    const int port=reserveAvailablePort();
+    std::atomic<bool> stopped(false);
+    SimpleHttpListener listener("127.0.0.1",port,server,[&]{return stopped.load();});
+    std::thread worker([&]{assert(listener.runUntilStopped()==0);});
+    const int client=connectWithRetry(port);
+    sendAll(client,"GET /audio HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    const auto response=receiveAll(client);
+    close(client);
+    stopped.store(true); worker.join();
+    const auto end=response.find("\r\n\r\n");
+    assert(response.find("HTTP/1.1 206")==0 && end!=std::string::npos);
+    const auto headers=response.substr(0,end);
+    assert(headers.find("Content-Length: 131077")!=std::string::npos);
+    assert(headers.find("Content-Length:",headers.find("Content-Length:")+1)==std::string::npos);
+    assert(response.substr(end+4)==std::string(131077,'z'));
+    std::cout << "HTTP_FIXED_LENGTH_MEDIA=PASS" << std::endl;
+}
 } // namespace
 
 int main()
@@ -1143,6 +1177,7 @@ int main()
     testSlowTickIsDiagnosedWithoutChangingHttpResponses();
     testWorkerWakeDuringOrdinaryResponseBackpressure();
     testStreamingBackpressureSurvivesSocketSendTimeout();
+    testFixedLengthMediaWriter();
     testDeferredMediaShrinkReviewDoesNotBlockControlPlane();
     testDeferredLiveTimerReadDoesNotBlockControlPlane();
     testDeferredCacheRefreshCompletesOnListenerOwnerInOrder();

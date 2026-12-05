@@ -229,6 +229,35 @@ void TestSocketWriterFailsClosedOnDisconnect()
   ::close(sockets[0]);
 }
 
+void TestPeerDisconnectWithoutPackets()
+{
+  int sockets[2];
+  assert(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+  assert(!SuiteBridgeLivePeerGone(sockets[0]));
+  ::close(sockets[1]);
+  assert(SuiteBridgeLivePeerGone(sockets[0]));
+  ::close(sockets[0]);
+}
+
+void TestAbandonedConsumerWindow()
+{
+  using Window = SuiteBridgeLiveConsumerWindow;
+  using namespace std::chrono;
+  const Window::Clock::time_point start{};
+  Window initial(start);
+  assert(!initial.Expired(start + seconds(29)));
+  assert(initial.Expired(start + seconds(30)));
+  Window active(start);
+  active.Connected();
+  assert(!active.Expired(start + hours(2)));
+  active.Disconnected(start + hours(2));
+  assert(!active.Expired(start + hours(2) + seconds(29)));
+  active.Connected();
+  assert(!active.Expired(start + hours(3)));
+  active.Disconnected(start + hours(3));
+  assert(active.Expired(start + hours(3) + seconds(30)));
+}
+
 void TestReplayStartUnavailableUntilCleanBoundary()
 {
   SuiteBridgeTsReplayBuffer buffer(4);
@@ -382,6 +411,8 @@ int main()
   TestConcurrentProducerConsumerDoesNotSilentlyDrop();
   TestSocketWriterSurvivesTransientBackpressure();
   TestSocketWriterFailsClosedOnDisconnect();
+  TestPeerDisconnectWithoutPackets();
+  TestAbandonedConsumerWindow();
   TestReplayStartUnavailableUntilCleanBoundary();
   TestReplayReconnectStartsAtLatestCleanBoundary();
   TestReplayPreStartHistoryMayBeDiscarded();

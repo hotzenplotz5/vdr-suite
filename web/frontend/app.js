@@ -13,6 +13,109 @@ let mediaImportKnownBackendId = '';
 let mediaToolsHomeAllowedBackendId = '';
 const mediaImportTab = document.querySelector('.module-tab[data-module="media-import"]');
 const imageGalleryTab = document.querySelector('.module-tab[data-module="image-gallery"]');
+const musicTab = document.querySelector('.module-tab[data-module="music"]');
+let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null,musicFeatures=null,musicHome=null,musicBrowserOwner=null,musicHomeSample={items:null,revision:null};
+function clearMusicHome(){
+  if(musicHome)musicHome.dispose();
+  musicHome=null;
+}
+function musicChangeSource(){
+  const client=window.VdrSuiteClientApi;
+  return client&&typeof client.createClientLiveUpdateSource==='function'?client.createClientLiveUpdateSource():null;
+}
+function musicViewOptions(){
+  return {
+    api:musicClient,backendId:selectedBackendId,locale:document.documentElement.lang,providerFeatures:musicFeatures,
+    createSource:musicChangeSource,
+    mutationHeaders:()=>{
+      const session=window.VdrSuiteBrowserSession;
+      return session&&typeof session.csrfHeaders==='function'?session.csrfHeaders():{};
+    },
+    onRevoked:()=>{resetMusicVisibility();selectModule('overview');}
+  };
+}
+function ensureMusicBrowserOwner(options){
+  if(musicBrowserOwner)return musicBrowserOwner;
+  const playerHost=document.querySelector('[data-music-playback-host]');
+  if(playerHost&&musicFeatures&&musicFeatures.independentAudio===true)
+    musicBrowserOwner=window.VdrSuiteMusic.createBrowserOwner(playerHost,{
+      ...options,persistent:true,openMusic:()=>selectModule('music'),
+      onHistoryChanged:()=>{if(musicHome&&musicBackend===selectedBackendId)musicHome.refreshHistory();}
+    });
+  return musicBrowserOwner;
+}
+function renderMusicHome(){
+  if(!browserSessionFrontendActive||selectedModule!=='overview'||musicBackend!==selectedBackendId||!musicClient||!musicFeatures||musicFeatures.catalog!==true){clearMusicHome();return;}
+  if(musicHome)return;
+  const host=document.querySelector('[data-home-zone="music"]');
+  if(!host)return;
+  const backendId=selectedBackendId;
+  musicHome=window.VdrSuiteMusic.mountHome(host,{
+    api:musicClient,backendId,locale:document.documentElement.lang,providerFeatures:musicFeatures,createSource:musicChangeSource,sampleState:musicHomeSample,
+    open(kind,item,action){
+      if(selectedModule!=='overview'||selectedBackendId!==backendId||musicBackend!==backendId)return;
+      // Playback is a different action from navigation. The same persistent
+      // owner can start directly from Home, including the first local track
+      // of this browser session; the full view is not required.
+      if(action==='local'&&item&&['albums','playlists','favorites','tracks'].includes(kind)){
+        const owner=ensureMusicBrowserOwner(musicViewOptions());
+        if(owner&&owner.enabled){
+          owner.setExpanded(false);
+          owner.play(kind==='favorites'?'tracks':kind,item,false);
+          return;
+        }
+      }
+      selectModule('music');
+      if(selectedModule==='music'&&musicMount)musicMount.openHome(kind,item,action);
+    },
+    onRevoked:()=>resetMusicVisibility()
+  });
+}
+function disposeMusic() {
+  if(musicMount) musicMount.dispose();
+  musicMount=null;
+  if(musicBrowserOwner)musicBrowserOwner.setExpanded(false);
+}
+function resetMusicVisibility() {
+  ++musicEpoch;musicBackend='';musicClient=null;musicFeatures=null;musicHomeSample={items:null,revision:null};clearMusicHome();disposeMusic();
+  if(musicBrowserOwner){musicBrowserOwner.dispose();musicBrowserOwner=null;}
+  if(musicTab) {musicTab.hidden=true;musicTab.disabled=true;}
+}
+function refreshMusicVisibility(backendId) {
+  const factory=window.VdrSuitePublicV1Client;
+  if(!musicTab||!factory||!browserSessionFrontendActive||!backendId) return;
+  const epoch=++musicEpoch;
+  // Native audio.src does not pass through fetch; include the existing public
+  // URL base explicitly so HTTPS proxy cookie paths and media URLs agree.
+  const publicUrl=window.VdrSuitePublicUrl;
+  const api=factory.createClient({baseUrl:window.location.origin+(publicUrl?publicUrl.basePath:''),credentials:'same-origin'});
+  const current=()=>epoch===musicEpoch&&backendId===selectedBackendId&&browserSessionFrontendActive;
+  api.getMusicCapabilities({backendId,cache:'no-store'}).then(async data=>{
+    if(!current()) return;
+    if(data.enabled===true&&!window.VdrSuiteMusic)
+      await window.VdrSuiteDeferredFrontendRuntimes.loadMusic();
+    if(!current()) return;
+    if(data.enabled===true&&window.VdrSuiteMusic) {
+      if(musicBrowserOwner&&(!data.providerFeatures||data.providerFeatures.independentAudio!==true)){
+        disposeMusic();musicBrowserOwner.dispose();musicBrowserOwner=null;
+      }
+      musicBackend=backendId;musicClient=api;musicFeatures=data.providerFeatures;musicTab.hidden=false;musicTab.disabled=false;
+      if(selectedModule==='music') renderSelectedModule(currentSnapshot);
+      else renderMusicHome();
+    } else {
+      resetMusicVisibility();
+      if(selectedModule==='music') selectModule('overview');
+    }
+  }).catch(error=>{
+    if(current()&&[401,403,404].includes(error.status)) {
+      resetMusicVisibility();
+      if(selectedModule==='music') selectModule('overview');
+    }
+  });
+}
+if(typeof window.addEventListener==='function') window.addEventListener('vdr-suite:music-activation-changed',event=>{
+  if(event.detail&&event.detail.backendId===selectedBackendId) refreshMusicVisibility(selectedBackendId);
+});
 let imageGalleryMount = null, imageGalleryEpoch = 0, imageGalleryBackend = '';
 let imageGalleryHome = null, imageGalleryInitialPhoto = null;
 function disposeImageGallery() {
@@ -101,9 +204,12 @@ placeMediaImportTab();
 function placeImageGalleryTab() {
   const nav = document.getElementById('module-nav');
   const search = nav && nav.querySelector('.module-tab[data-module="searchtimers"]');
-  if (search && imageGalleryTab && imageGalleryTab.parentNode === nav &&
-      search.nextElementSibling !== imageGalleryTab)
-    nav.insertBefore(imageGalleryTab,search.nextElementSibling);
+  if (!search || !imageGalleryTab || imageGalleryTab.parentNode !== nav) return;
+  const anchor = musicTab && musicTab.parentNode === nav ? musicTab : search;
+  if (anchor !== search && search.nextElementSibling !== anchor)
+    nav.insertBefore(anchor, search.nextElementSibling);
+  if (anchor.nextElementSibling !== imageGalleryTab)
+    nav.insertBefore(imageGalleryTab, anchor.nextElementSibling);
 }
 placeImageGalleryTab();
 
@@ -423,7 +529,8 @@ const moduleLabels = {
   recordings: frontendTranslate('module.recordings', 'Aufnahmen'),
   searchtimers: frontendTranslate('module.searchTimers', 'Suchtimer'),
   'media-import': 'Media Tools',
-  'image-gallery': frontendTranslate('module.imageGallery', 'Bilder')
+  'image-gallery': frontendTranslate('module.imageGallery', 'Bilder'),
+  music: frontendTranslate('module.music', 'Musik')
 };
 
 function addText(element, text) {
@@ -4059,6 +4166,7 @@ function renderSettingsView(data) {
     inCategory('addons', panel => {
       addonsSettings.render(panel, selectedBackendId);
       if (typeof addonsSettings.renderImageGallery === 'function') addonsSettings.renderImageGallery(panel, selectedBackendId);
+      if (typeof addonsSettings.renderMusic === 'function') addonsSettings.renderMusic(panel, selectedBackendId);
     });
   }
 
@@ -4359,6 +4467,15 @@ document.addEventListener('vdr-suite:hevc-activity-changed', function () {
 });
 
 function renderSelectedModule(data) {
+  if(selectedModule==='music') {
+    if(!musicMount&&musicBackend===selectedBackendId&&window.VdrSuiteMusic&&musicClient) {
+      const options=musicViewOptions();
+      const owner=ensureMusicBrowserOwner(options);
+      if(owner)owner.setExpanded(true);
+      musicMount=window.VdrSuiteMusic.mount(detailDataElement,{...options,browserOwner:owner});
+    }
+    return;
+  }
   if (selectedModule === 'image-gallery') {
     if (!imageGalleryMount && imageGalleryBackend===selectedBackendId && window.VdrSuiteImageGallery) {
       detailDataElement.replaceChildren();
@@ -4374,6 +4491,7 @@ function renderSelectedModule(data) {
     renderSnapshotMetrics(data);
     renderHevcHomeActivity();
     renderMediaToolsHomeShortcut();
+    renderMusicHome();
     renderImageGalleryHome();
     return;
   }
@@ -4500,6 +4618,7 @@ function selectModule(moduleName) {
   if (moduleName === 'media-import' &&
       (!mediaImportTab || mediaImportTab.hidden || mediaImportTab.disabled)) return;
   if (moduleName === 'image-gallery' && (!imageGalleryTab || imageGalleryTab.hidden || imageGalleryTab.disabled)) return;
+  if(moduleName==='music'&&(!musicTab||musicTab.hidden||musicTab.disabled)) return;
   const previousModule = selectedModule;
   // Home's capture-phase navigation and programmatic returns do not reach
   // the old Recording tab click listeners. Release the shared mount here,
@@ -4515,6 +4634,7 @@ function selectModule(moduleName) {
       deviceAdminSettings.deactivate();
   }
   if (previousModule === 'image-gallery' && moduleName !== 'image-gallery') disposeImageGallery();
+  if(previousModule==='music'&&moduleName!=='music') disposeMusic();
   if (previousModule === 'media-import') {
     const moduleApi = mediaImportModule();
     if (moduleApi && typeof moduleApi.deactivate === 'function') moduleApi.deactivate();
@@ -4530,7 +4650,7 @@ function selectModule(moduleName) {
   }
 
   selectedModule = moduleName;
-  if (moduleName !== 'overview') { closeHomeHevcStream(); clearImageGalleryHome(); }
+  if (moduleName !== 'overview') { closeHomeHevcStream(); clearMusicHome(); clearImageGalleryHome(); }
   renderMediaToolsHomeShortcut();
 
   if (moduleName === 'channels') {
@@ -4596,6 +4716,7 @@ function loadBackendDetails(backend) {
   const sequence = ++backendDetailSequence;
   resetMediaImportVisibility(false);
   resetImageGalleryVisibility();
+  resetMusicVisibility();
   selectedBackend = backend;
   const selector = backend.frontendSelector || backend;
   const backendId = selector.id || backend.backendId || 'default';
@@ -4612,6 +4733,7 @@ function loadBackendDetails(backend) {
     markHomeStartup('home-navigation-ready');
     refreshMediaImportVisibility(backendId);
     refreshImageGalleryVisibility(backendId);
+    refreshMusicVisibility(backendId);
   }
 
   if (!clientApi || typeof clientApi.fetchClientBackendSnapshot !== 'function') {
@@ -4883,6 +5005,7 @@ function renderAuthenticationRequiredFrontend() {
   closeHomeHevcStream();
   resetMediaImportVisibility(true);
   resetImageGalleryVisibility();
+  resetMusicVisibility();
   selectedBackendId = '';
   selectedBackend = null;
   currentSnapshot = null;
