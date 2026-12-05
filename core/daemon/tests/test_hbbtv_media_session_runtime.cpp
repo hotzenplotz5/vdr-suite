@@ -347,17 +347,13 @@ int main()
 
     // Exercise the real provision path against a single-consumer TS source.
     // The test worker reads the inherited descriptor and verifies every byte.
-    const std::string fixture = workspaceRoot + "/fixture.ts";
-    const auto generated = MediaProcessRunner().runAndCapture({
-        "/usr/bin/ffmpeg", "-v", "error", "-y",
-        "-f", "lavfi", "-i", "color=c=red:size=1920x1080:rate=50",
-        "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000",
-        "-t", "1", "-threads", "2", "-c:v", "libx264",
-        "-preset", "veryfast", "-profile:v", "high", "-pix_fmt", "yuv420p",
-        "-g", "50", "-c:a", "aac", "-f", "mpegts", fixture
-    }, workspaceRoot, std::chrono::seconds(20), 16384);
-    assert(generated.success);
-    std::ifstream input(fixture, std::ios::binary);
+    // A checked-in synthetic four-frame H.264 High 1080p50 fixture avoids
+    // running an encoder on the host being tested. The actual probe still
+    // executes ffprobe against the socket prefix, not mocked metadata.
+    std::ifstream input(
+        "core/daemon/tests/fixtures/hbbtv-progressive-h264.mpegts",
+        std::ios::binary);
+    assert(input.is_open());
     const std::string ts((std::istreambuf_iterator<char>(input)),
                          std::istreambuf_iterator<char>());
     assert(!ts.empty());
