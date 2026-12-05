@@ -896,12 +896,31 @@
   }
   // Optional Home view, backed only by bounded native catalog pages. Never
   // fetch the complete library or create a playback owner in a rail.
+  function musicArtworkController(){
+    const controller=global.navigator?.serviceWorker?.controller;
+    if(!controller||typeof global.MessageChannel!=='function'||typeof global.setTimeout!=='function')
+      return Promise.resolve(null);
+    return new Promise(resolve=>{
+      const channel=new global.MessageChannel();
+      let timer=null,settled=false;
+      function finish(value){
+        if(settled)return;settled=true;
+        if(timer!==null)global.clearTimeout(timer);
+        channel.port1.close();resolve(value);
+      }
+      channel.port1.onmessage=event=>finish(event.data?.schema===1&&event.data.nativeNetworkSerialized===true?controller:null);
+      timer=global.setTimeout(()=>finish(null),150);
+      try{controller.postMessage({type:'vdr-suite-music-artwork-lane'},[channel.port2]);}
+      catch(_){finish(null);}
+    });
+  }
   function mountHome(host,options){
     const doc=host.ownerDocument,api=options.api,features=options.providerFeatures||{};
     const en=String(options.locale||'').startsWith('en'),word=(de,english)=>en?english:de;
     let disposed=false,source=null,busy=false,pending=false,force=false,revision=null,historyPending=false;
     let observer=null,coverObserver=null,near=typeof global.IntersectionObserver!=='function';
     const coverDemand=new Map(),coverGroups=new Map();
+    const parallelArtwork=musicArtworkController();
     function visibleDemand(target,demand){
       return !disposed&&demand.visible&&target.isConnected!==false&&coverDemand.get(target)===demand;
     }
@@ -911,14 +930,17 @@
         demand.url===url&&visibleDemand(target,demand));
       if(!matching().length)return;
       const group={};coverGroups.set(url,group);
-      // The provider still accepts one distinct image at a time. Identical
-      // visible URLs enter together so the existing browser/Service Worker
-      // request coalescing and scoped storage can satisfy every card.
-      void readCatalog(options.backendId,()=>matching().length>0,()=>{
+      const start=()=>{
         const visible=matching();
         for(const [target] of visible){coverDemand.delete(target);coverObserver.unobserve(target);}
         return Promise.all(visible.map(([,demand])=>demand.start()));
-      },artworkReads).finally(()=>{
+      };
+      // The worker can satisfy cached images independently, even while a
+      // cold cover is waiting on MP3. Only network misses are serialized.
+      void parallelArtwork.then(controller=>
+        controller&&controller===global.navigator?.serviceWorker?.controller
+          ? start() : readCatalog(options.backendId,()=>matching().length>0,start,artworkReads)
+      ).finally(()=>{
         if(coverGroups.get(url)===group)coverGroups.delete(url);
         enqueueCover(url);
       });

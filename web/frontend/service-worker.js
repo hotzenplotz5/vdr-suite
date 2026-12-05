@@ -59,6 +59,8 @@ const epgArtworkBytes = 1024 * 1024;
 let artworkGeneration = 0;
 let artworkSessionMutations = 0;
 let artworkWrites = Promise.resolve();
+// Serialize only actual Music network acquisition, not cached images.
+const musicArtworkNetwork = new Map();
 let artworkWriteKeys = null;
 const artworkTag = /^"vsr-[0-9a-f]{64}"$/;
 const artworkScope = /^vsr-[0-9a-f]{64}$/;
@@ -201,6 +203,7 @@ function artworkMeasurement(event) {
       candidateLookupSamples: 0, candidateLookupTotalMs: 0, candidateLookupMaxMs: 0,
       cacheLookupSamples: 0, cacheLookupTotalMs: 0, cacheLookupMaxMs: 0,
       cacheHitResolveSamples: 0, cacheHitResolveTotalMs: 0, cacheHitResolveMaxMs: 0,
+      musicNetworkQueueSamples: 0, musicNetworkQueueTotalMs: 0, musicNetworkQueueMaxMs: 0,
       foregroundHttpSamples: 0, foregroundHttpTotalMs: 0, foregroundHttpMaxMs: 0,
       backgroundHttpSamples: 0, backgroundHttpTotalMs: 0, backgroundHttpMaxMs: 0,
       foregroundHttpWhileBackgroundActive: 0,
@@ -376,7 +379,11 @@ async function observeArtworkProof(event, backend) {
   finally { timeArtwork(event, 'proofHttp', proofStarted); }
   if (epoch !== artworkProofEpoch || artworkSessionMutations) return response;
   const prior = ['recording', 'epg', 'music'].map(kind => artworkProofs.get(key(kind))).filter(Boolean);
-  if (prior.some(proof => proof.sequence > sequence)) return response;
+  const newer=prior.filter(proof=>proof.sequence>sequence);
+  if(kinds.some(kind=>(artworkProofs.get(key(kind))?.sequence||0)>sequence))return response;
+  // A concurrent read for another artwork kind can finish first. An
+  // independent same-grant proof remains valid; conflicting grants do not.
+  const newerOtherKind=newer.length>0;
   // A disabled provider has no music proof. Do not disturb the normal
   // recording/EPG cache just because the optional addon is disabled.
   if(kinds.includes('music') && response.status===200 && !response.redirected &&
@@ -387,6 +394,7 @@ async function observeArtworkProof(event, backend) {
   if (response.status !== 200 || response.redirected ||
       response.headers.get('X-VDR-Suite-Home-Backend') !== backend ||
       !/no-store/i.test(response.headers.get('Cache-Control') || '')) {
+    if(newerOtherKind && response.status!==401 && response.status!==403)return response;
     forgetArtworkProofs();
     if (response.status === 401 || response.status === 403) event.waitUntil(clearArtwork());
     return response;
@@ -396,9 +404,10 @@ async function observeArtworkProof(event, backend) {
     .filter(([, partition]) => artworkScope.test(partition || ''));
   const partition = admitted.length ? admitted[0][1] : '';
   if (!partition || admitted.some(([, value]) => value !== partition)) {
-    forgetArtworkProofs();
+    if(!newerOtherKind)forgetArtworkProofs();
     return response;
   }
+  if(newer.some(proof=>proof.partition!==partition))return response;
   // The scoped hash includes every existing grant. Drift observed by either
   // read kind fences both kinds, including an in-flight earlier response.
   if (prior.some(proof => proof.partition !== partition) ||
@@ -561,6 +570,23 @@ async function artworkCandidates(base, maxBytes) {
 }
 
 async function artworkFetch(event, tags, background = false) {
+  const backend=musicArtworkBackend(new URL(event.request.url));
+  if(!backend)return artworkFetchNow(event,tags,background);
+  const generation=artworkGeneration;
+  const previous=musicArtworkNetwork.get(backend)||Promise.resolve();
+  const queuedAt=Date.now();
+  const result=previous.then(()=>{
+    timeArtwork(event,'musicNetworkQueue',queuedAt);
+    return artworkFetchNow(event,
+      generation===artworkGeneration&&!artworkSessionMutations?tags:[],background);
+  });
+  const tail=result.then(()=>{},()=>{});
+  musicArtworkNetwork.set(backend,tail);
+  void tail.then(()=>{if(musicArtworkNetwork.get(backend)===tail)musicArtworkNetwork.delete(backend);});
+  return result;
+}
+
+async function artworkFetchNow(event, tags, background = false) {
   const request = event.request;
   const headers = new Headers(request.headers);
   headers.delete('If-None-Match');
@@ -798,6 +824,10 @@ async function revalidateArtwork(event, scopedMiss = false, background = false) 
 }
 
 self.addEventListener('message', event => {
+  // Old/uncontrolled pages retain their original ordering. This reply
+  // describes a transport feature, not an authorization or cache grant.
+  if(event.data && event.data.type==='vdr-suite-music-artwork-lane' && event.ports && event.ports[0])
+    event.ports[0].postMessage({schema:1,nativeNetworkSerialized:true});
   if (event.data && event.data.type === 'vdr-suite-artwork-clear') {
     const clearing = clearArtwork();
     event.waitUntil(clearing);

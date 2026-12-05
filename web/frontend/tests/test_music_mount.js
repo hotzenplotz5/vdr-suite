@@ -179,6 +179,30 @@ async function run(){
   assert.equal(sharedImages[3].src,'/art/44');sharedImages[3].emit('load');await flush();
   secondSong.emit('click');assert.equal(sharedOpens.at(-1)[1].trackId,'43');
   sharedHistory.dispose();delete window.IntersectionObserver;
+  // The new worker owns native admission. Independent cache lookups must
+  // begin immediately even if an earlier cold image has not loaded.
+  observers.length=0;
+  window.IntersectionObserver=class {constructor(cb){this.cb=cb;this.targets=[];observers.push(this);}observe(e){this.targets.push(e);}unobserve(e){this.targets=this.targets.filter(t=>t!==e);}disconnect(){this.targets=[];}};
+  window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;
+  window.MessageChannel=class {
+    constructor(){this.port1={close(){}};this.port2={reply:data=>this.port1.onmessage({data})};}
+  };
+  window.navigator={serviceWorker:{controller:{postMessage(message,ports){
+    assert.equal(message.type,'vdr-suite-music-artwork-lane');
+    ports[0].reply({schema:1,nativeNetworkSerialized:true});
+  }}}};
+  const parallelHome=window.VdrSuiteMusic.mountHome(home,{
+    api:{...homeApi,getMusicCatalog:async(kind,o)=>kind==='albums'?
+      {items:[{title:'Cold',albumId:'cold',artworkTrackId:'1'},{title:'Warm',albumId:'warm',artworkTrackId:'2'}]}:
+      homeApi.getMusicCatalog(kind,o)},
+    backendId:'local',locale:'en',providerFeatures:{catalog:true,randomAlbums:true,albumIdentity:true,artwork:true},open(){}});
+  observers[0].cb([{target:home,isIntersecting:true}]);await flush();
+  const parallelCards=observers[1].targets.slice(0,2);
+  const parallelImages=parallelCards.map(card=>card.find(e=>e.tagName==='img'));
+  observers[1].cb(parallelCards.map(target=>({target,isIntersecting:true})));await flush();
+  assert.deepEqual(parallelImages.map(img=>img.src),['/art/1','/art/2']);
+  parallelImages.forEach(img=>img.emit('load'));await flush();parallelHome.dispose();
+  delete window.navigator;delete window.MessageChannel;delete window.setTimeout;delete window.clearTimeout;delete window.IntersectionObserver;
   homeOffline=false;const sampleState={items:null,revision:null};
   const sampleOptions={api:homeApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,randomAlbums:true,albumIdentity:true,artwork:true},sampleState,open:(...args)=>homeOpens.push(args)};
   const sampleView=window.VdrSuiteMusic.mountHome(home,sampleOptions);await flush();

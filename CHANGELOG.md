@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — remove cached Music images from the native wait lane (development)
+
+- Permit independent visible Music cache lookups when the existing service worker serializes only Music HTTP misses per backend; retain the old client-side ordering for uncontrolled or older browsers. Preserve scoped-cache authorization and grant drift fencing, while accepting independent out-of-order proofs of the same grant. Export native network-queue timings via existing artwork diagnostics. No cover quality or native protocol changes. End-to-end audit and remaining work recorded in the MUSIC roadmap.
+
 ## 2026-12-05 — avoid repeated Home album artwork requests (development)
 
 - Group visible Music Home artwork demands by exact URL so duplicate cards can use the existing scoped browser request coalescing without waiting in separate native slots. Recently listened uses a common release cover by native album identity, retaining exact track playback IDs, native player artwork and per-track fallback on missing shared cover. Preserve 512px lossless PNG and all Home rail contents; physical latency not yet verified.
