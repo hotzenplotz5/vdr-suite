@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — retain mounted Music Home rails (development)
+
+- Insert only newly arriving Music Home sections in their established order instead of replacing all rail nodes and detaching their image elements on each progressive read. Existing rail identity, order, scope and controls preserved. Native prepared PNG prerequisite recorded; frontend regression extended, CI and physical timings pending.
+
 ## 2026-12-05 — MUSIC-PERF structural workstream (development)
 
 - Extend the existing Music audit with MUSIC-PERF.0–12, exact source baselines, native prepared RAM reuse prerequisite and separate cold/warm/continuity acceptance. Durable native preparation, revisioned Home metadata and physical acceptance remain open. No new gate, branch, runtime installation or quality reduction.

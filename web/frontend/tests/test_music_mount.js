@@ -4,7 +4,8 @@ class El{
   constructor(doc,tag){this.ownerDocument=doc;this.tagName=tag;this.children=[];this.dataset={};this.handlers={};this.style={};this.textContent='';}
   appendChild(e){this.children.push(e);e.parentNode=this;return e;}
   append(...els){els.forEach(e=>this.appendChild(e));}
-  replaceChildren(...els){this.children.forEach(e=>e.parentNode=null);this.children=[];this.append(...els);}
+  insertBefore(e,before){const i=this.children.indexOf(before);assert(i>=0);this.children.splice(i,0,e);e.parentNode=this;return e;}
+  replaceChildren(...els){this.children.forEach(e=>{e.parentNode=null;e.detachments=(e.detachments||0)+1;});this.children=[];this.append(...els);}
   setAttribute(k,v){this[k]=v;}
   removeAttribute(k){delete this[k];}
   pause(){this.paused=true;}
@@ -114,6 +115,8 @@ async function run(){
       return {items:kind==='albums'?[{title:'Discovery',albumId:'sample-id',albumArtist:'Artist',artworkTrackId:'99',trackCount:4}]:kind==='genres'?[{title:'Jazz',trackCount:4}]:kind==='playlists'?[{title:'Mix',playlistId:'12'}]:[{title:'Favorite',trackId:'42'}]};}};
   const homeView=window.VdrSuiteMusic.mountHome(home,{api:homeApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,catalogPlay:true,independentAudio:true,artwork:true},createSource:()=>homeSource,open:(...args)=>homeOpens.push(args)});
   await flush();assert.equal(home.hidden,false);assert.equal(homeCalls.length,3);
+  assert(home.children[0].children.filter(e=>e.tagName==='section').every(e=>!e.detachments),
+    'progressive Home rail population must not detach previously mounted rails');
   assert(homeCalls.every(c=>c[1]==='local'&&c[2].limit===12));
   assert.equal(homeCalls[1][2].favorites,true);
   const genre=home.find(e=>e.tagName==='span'&&e.textContent==='Jazz');genre.parentNode.emit('click');

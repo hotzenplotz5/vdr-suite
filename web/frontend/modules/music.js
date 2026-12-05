@@ -991,6 +991,7 @@
     const root=node('div',undefined,'suite-music-home');
     const loadStatus=node('p',word('Musik wird bei Sichtbarkeit geladen …','Music loads when visible …'),'suite-music-home-status');
     loadStatus.setAttribute('role','status');
+    root.appendChild(loadStatus);
     host.replaceChildren(root);host.hidden=true;
     function paint(kind,title,items){
       const signature=JSON.stringify(items);
@@ -1000,7 +1001,14 @@
       if(section&&coverObserver)for(const card of coverDemand.keys()){
         if(section.contains(card)){coverDemand.delete(card);coverObserver.unobserve(card);}
       }
-      if(!section){section=node('section');sections.set(kind,section);}
+      if(!section){
+        section=node('section');sections.set(kind,section);
+        // Insert only this new rail. Replacing all root children would
+        // detach already mounted rails and their in-flight image elements.
+        const position=definitions.findIndex(d=>d[0]===kind);
+        const following=definitions.slice(position+1).map(d=>sections.get(d[0])).find(Boolean);
+        root.insertBefore(section,following||loadStatus);
+      }
       const heading=node('div',undefined,'media-home-section-heading');
       heading.appendChild(node('h3',title));
       const rail=node('div',undefined,'media-home-discovery-rail');
@@ -1079,7 +1087,6 @@
         rail.appendChild(card);
       }
       section.replaceChildren(heading,rail);section.hidden=!rail.children.length;
-      root.replaceChildren(...definitions.map(d=>sections.get(d[0])).filter(Boolean),loadStatus);
       host.hidden=!Array.from(sections.values()).some(s=>!s.hidden);
     }
     if(features.catalog===true){

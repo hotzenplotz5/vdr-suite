@@ -507,9 +507,9 @@ an inventory, not evidence that performance is resolved.
 | --- | --- | --- |
 | MUSIC-PERF.0 | Trace cold/warm/concurrent requests across every layer; measure core Home regression | Source audit started; physical baseline open |
 | MUSIC-PERF.1 | Compare native MP3/SuiteOSD, recordings, EPG, Image, existing Home artwork/cache and worker owners | In progress |
-| MUSIC-PERF.2 | Canonical native source identity, source precedence, generation validation, no redundant reads/conversion | MP3 6587c097dd1370875d35a23034aa6a7c1c59b1a2 implements validated local-sidecar RAM reuse; CI pending |
-| MUSIC-PERF.3 | Durable prepared 512px Lanczos lossless PNGs, restart reuse, bounded cleanup, source/tag/scan invalidation, existing cache owner and storage | Open; RAM reuse does not satisfy this |
-| MUSIC-PERF.4 | SQLite plans, random grouping, representative IDs, repeated prepares and revision-scoped projections; one native catalog | History batch implemented; remaining open |
+| MUSIC-PERF.2 | Canonical native source identity, source precedence, generation validation, no redundant reads/conversion | MP3 6587c097dd1370875d35a23034aa6a7c1c59b1a2 implements validated local-sidecar RAM reuse; embedded extension below; CI pending |
+| MUSIC-PERF.3 | Durable prepared 512px Lanczos lossless PNGs, restart reuse, bounded cleanup, source/tag/scan invalidation, existing cache owner and storage | Partial: native local sidecar and embedded prepared PNG disk tier; online/scan/source projections open |
+| MUSIC-PERF.4 | SQLite plans, random grouping, representative IDs, repeated prepares and revision-scoped projections; one native catalog | History batch and one prepared representative lookup per album page; remaining open |
 | MUSIC-PERF.5 | Existing direct transport and backend workers; separate queue, acquisition, copy and transfer; remove unnecessary waits through existing wakeups | Partial; active cadence improved |
 | MUSIC-PERF.6 | Compact revisioned Home discovery data, no repeated capability/catalog chains, independent actor history | Open; reads remain sequential |
 | MUSIC-PERF.7 | Existing authorized browser cache, canonical identity, coalescing, no stale grants, browser load/decode/paint measurements | Partial; real measurements open |
@@ -536,3 +536,6 @@ existing worker and authorization contracts. No arbitrary delay, quality
 reduction, extra database/library/daemon by default, new branch, rules,
 permission, gate, production installation or merge. Green CI is not runtime
 acceptance.
+
+- Native candidate 31f331e01897d1602b16a6f208119f617cc8fb69 (includes 8141e182, ffd45d73, 05bb0d16): reuse representative SQLite statement per album page; persist validated full-quality local sidecar and embedded PNGs through the existing native --icache owner. Existing 512px Lanczos/lossless format; 256 MiB/2048 derived entries, worker-only atomic publication, no database or extra thread. Native restart/tag/source-precedence regressions added; full CI not yet confirmed. Online assignment preparation, scan prewarm and repeated catalog/source resolution remain open.
+- MUSIC-PERF.7/9: progressive Home rail insertion now retains the existing DOM rails, image elements and focus instead of detaching all root children for every arriving catalog rail. Existing changed-rail repaint and content order remain. Regression extends the existing Music mount fixture; real browser timing pending.
