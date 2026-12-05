@@ -203,6 +203,18 @@ bool SuiteBridgeLocalControlTransport::startMusicEvents(std::function<void()> ha
         });
 }
 
+bool SuiteBridgeLocalControlTransport::startDetailedMusicEvents(std::function<void(bool)> handler)
+{
+    if (!handler) return false;
+    return startEventStream(control::Operation::MusicSubscribe,
+        [handler = std::move(handler)](const std::string& payload) {
+            if (payload!=control::MusicChangedHint&&payload!=control::MusicPlaybackChangedHint)return false;
+            try { handler(payload==control::MusicChangedHint); }
+            catch (...) { return false; }
+            return true;
+        },true);
+}
+
 void SuiteBridgeLocalControlTransport::stopMusicEvents()
 {
     stopEventStream();
@@ -219,7 +231,7 @@ void SuiteBridgeLocalControlTransport::stopStatusEvents()
 }
 
 bool SuiteBridgeLocalControlTransport::startEventStream(
-    control::Operation operation, EventPayloadHandler handler)
+    control::Operation operation, EventPayloadHandler handler, bool detailedMusic)
 {
     if (eventThread_.joinable() || config_.socketPath.empty() ||
         config_.socketPath.size() >= sizeof(sockaddr_un{}.sun_path))
@@ -229,7 +241,7 @@ bool SuiteBridgeLocalControlTransport::startEventStream(
         return false;
     try {
         eventThread_ = std::thread(&SuiteBridgeLocalControlTransport::runEventStream,
-            this, operation, std::move(handler));
+            this, operation, std::move(handler), detailedMusic);
     }
     catch (...) {
         eventsRunning_.store(false);
@@ -249,8 +261,9 @@ void SuiteBridgeLocalControlTransport::stopEventStream()
 }
 
 void SuiteBridgeLocalControlTransport::runEventStream(
-    control::Operation operation, EventPayloadHandler deliverPayload)
+    control::Operation operation, EventPayloadHandler deliverPayload, bool detailedMusic)
 {
+    bool useDetailed=detailedMusic;
     const auto clearEventSocket = [this](int fd) {
         std::lock_guard<std::mutex> guard(
             eventSocketMutex_);
@@ -327,6 +340,7 @@ void SuiteBridgeLocalControlTransport::runEventStream(
         if (request.requestId == 0)
             request.requestId = nextRequestId_.fetch_add(1);
         request.operation = operation;
+        if(useDetailed)request.payload=control::MusicDetailedSubscription;
         request.deadlineNanoseconds =
             control::monotonicNowNanoseconds() +
             static_cast<std::uint64_t>(
@@ -387,11 +401,20 @@ void SuiteBridgeLocalControlTransport::runEventStream(
         }
 
         if (response.result == control::Result::ProtocolMismatch) {
+            // Older bridges reject the opt-in byte at the frame boundary.
+            // Only explicit handshake rejection permits legacy fallback.
+            if(useDetailed) {
+                useDetailed=false;
+                clearEventSocket(socketFd.get());
+                continue;
+            }
             eventsRunning_.store(false);
         }
         else if (response.result == control::Result::Success &&
                  response.replyCode == 900 &&
                  deliverPayload(response.payload)) {
+            // A later actual reconnect may find an upgraded bridge.
+            useDetailed=detailedMusic;
             while (eventsRunning_.load()) {
                 pollfd descriptor{};
                 descriptor.fd = socketFd.get();

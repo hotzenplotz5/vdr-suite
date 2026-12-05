@@ -62,6 +62,7 @@ public:
     bool startStatusEvents(std::function<void()> handler);
     void stopStatusEvents();
     bool startMusicEvents(std::function<void()> handler);
+    bool startDetailedMusicEvents(std::function<void(bool)> handler);
     void stopMusicEvents();
 
     SuiteBridgeCommandReply execute(
@@ -145,9 +146,9 @@ private:
         const std::string&,
         music::ArtworkResult *artwork=nullptr);
     using EventPayloadHandler = std::function<bool(const std::string&)>;
-    bool startEventStream(control::Operation, EventPayloadHandler);
+    bool startEventStream(control::Operation, EventPayloadHandler, bool detailedMusic=false);
     void stopEventStream();
-    void runEventStream(control::Operation, EventPayloadHandler);
+    void runEventStream(control::Operation, EventPayloadHandler, bool detailedMusic);
 
     SuiteBridgeLocalControlTransportConfig config_;
     std::atomic<std::uint64_t> nextRequestId_{1};

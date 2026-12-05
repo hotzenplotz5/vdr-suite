@@ -38,6 +38,7 @@ static std::string domainNameForChangeType(VdrChangeType type)
     case VdrChangeType::LiveOverlayChanged:
         return "liveOverlay";
     case VdrChangeType::MusicChanged:
+    case VdrChangeType::MusicPlaybackChanged:
         return "music";
     case VdrChangeType::HbbtvPresentationChanged:
         return "hbbtvPresentation";
@@ -62,6 +63,13 @@ SnapshotChangeFeedEntry SnapshotChangeFeedService::createEntry(
             std::find(changedDomains.begin(), changedDomains.end(), domain) == changedDomains.end()) {
             changedDomains.push_back(domain);
         }
+
+        // Keep the legacy music domain for existing clients. A catalog
+        // marker always wins when both classifications are coalesced.
+        const char* musicMarker=event.type()==VdrChangeType::MusicChanged?"musicCatalog":
+            event.type()==VdrChangeType::MusicPlaybackChanged?"musicPlayback":nullptr;
+        if(musicMarker&&std::find(changedDomains.begin(),changedDomains.end(),musicMarker)==changedDomains.end())
+            changedDomains.push_back(musicMarker);
 
         if ((event.type() == VdrChangeType::StatusChanged ||
              event.type() == VdrChangeType::ChannelsChanged ||

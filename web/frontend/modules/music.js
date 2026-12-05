@@ -1126,7 +1126,7 @@
                 try{
                   if(kind==='albums'){
                     if(features.randomAlbums!==true||features.albumIdentity!==true)continue;
-                    if(Array.isArray(sampleState.items)&&(revision===null||revision===sampleState.revision))continue;
+                    if(!reload&&Array.isArray(sampleState.items)&&(revision===null||revision===sampleState.revision))continue;
                   }
                   const data=await readCatalog(options.backendId,()=>!disposed&&near,
                     ()=>api.getMusicCatalog(collection,opts({...query,offset:0,limit:kind==='albums'?9:12})));
@@ -1176,7 +1176,13 @@
           let initial=false;try{initial=JSON.parse(event.data).reason==='initial';}catch(_){}
           if(!initial)refresh(true);
         });
-        source.addEventListener('update',e=>{let hint;try{hint=JSON.parse(e.data);}catch(_){return;}if(hint&&hint.backendId===options.backendId&&Array.isArray(hint.changedDomains)&&hint.changedDomains.includes('music'))refresh();});
+        source.addEventListener('update',e=>{
+          let hint;try{hint=JSON.parse(e.data);}catch(_){return;}
+          if(!hint||hint.backendId!==options.backendId||!Array.isArray(hint.changedDomains)||!hint.changedDomains.includes('music'))return;
+          const domains=hint.changedDomains;
+          if(domains.includes('musicCatalog'))refresh(true);
+          else if(!domains.includes('musicPlayback'))refresh();
+        });
       }
       // The visible library shortcut is lightweight. Native catalog work
       // starts only near this optional bottom rail, never on initial Home

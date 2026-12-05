@@ -115,6 +115,7 @@ public:
     SnapshotRead snapshot() {
         SnapshotRead read;
         read.hintRevision=hintRevision();
+        const auto catalogHint=catalogHintRevision();
         auto reply=transport_.readMusicSnapshot();
         if(!reply.transportSucceeded()) {
             invalidateMetadataSnapshot();
@@ -130,8 +131,9 @@ public:
         read.status=SnapshotStatus::Ready; read.snapshot=std::move(decoded);
         {
             std::lock_guard<std::mutex> guard(metadataMutex_);
-            if(read.hintRevision==hintRevision()) {
+            if(catalogHint==catalogHintRevision()) {
                 metadataSnapshot_=read;
+                metadataCatalogHint_=catalogHint;
                 metadataReadAt_=std::chrono::steady_clock::now();
             }
         }
@@ -145,7 +147,7 @@ public:
     SnapshotRead metadataSnapshot() {
         {
             std::lock_guard<std::mutex> guard(metadataMutex_);
-            if(metadataSnapshot_ && metadataSnapshot_->hintRevision==hintRevision() &&
+            if(metadataSnapshot_ && metadataCatalogHint_==catalogHintRevision() &&
                std::chrono::steady_clock::now()-metadataReadAt_<std::chrono::seconds(5))
                 return *metadataSnapshot_;
         }
@@ -180,13 +182,15 @@ public:
     // owner, not perform I/O, publish directly or reenter stopEvents().
     bool startEvents(std::function<void()> notify) {
         if(!notify) return false;
-        return transport_.startMusicEvents([this,notify=std::move(notify)] {
+        return transport_.startDetailedMusicEvents([this,notify=std::move(notify)](bool catalogMayHaveChanged) {
+            if(catalogMayHaveChanged)++catalogHintRevision_;
             ++hintRevision_;
             notify();
         });
     }
     void stopEvents() { transport_.stopMusicEvents(); invalidateMetadataSnapshot(); }
     std::uint64_t hintRevision() const { return hintRevision_.load(); }
+    std::uint64_t catalogHintRevision() const { return catalogHintRevision_.load(); }
 
 private:
     void invalidateMetadataSnapshot() {
@@ -195,9 +199,10 @@ private:
     }
     std::mutex metadataMutex_;
     std::optional<SnapshotRead> metadataSnapshot_;
+    std::uint64_t metadataCatalogHint_=0;
     std::chrono::steady_clock::time_point metadataReadAt_{};
     std::string backendId_;
-    std::atomic<std::uint64_t> hintRevision_{0};
+    std::atomic<std::uint64_t> hintRevision_{0},catalogHintRevision_{0};
     // Dedicated instance of the existing transport because status/HbbTV
     // already own their subscription streams. Same socket, no new server.
     agent::SuiteBridgeLocalControlTransport transport_;

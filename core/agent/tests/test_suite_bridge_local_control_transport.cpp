@@ -434,7 +434,7 @@ void sendPresentationEventResponse(
 }
 
 void servePresentationEventStream(const std::string& path,
-    Operation operation = Operation::HbbtvPresentationSubscribe)
+    Operation operation = Operation::HbbtvPresentationSubscribe,bool legacyMusic=false)
 {
     const int listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     assert(listener >= 0);
@@ -458,13 +458,22 @@ void servePresentationEventStream(const std::string& path,
         std::string reason;
         assert(decodeRequest(bytes, request, reason));
         assert(request.operation == operation);
-        assert(request.payload.empty());
+        if(operation==Operation::MusicSubscribe&&legacyMusic&&connection==0) {
+            assert(request.payload==MusicDetailedSubscription);
+            Response rejected;rejected.requestId=request.requestId;rejected.result=Result::ProtocolMismatch;
+            assert(encodeResponse(rejected,bytes));
+            assert(send(client,bytes.data(),bytes.size(),MSG_NOSIGNAL)==static_cast<ssize_t>(bytes.size()));
+            close(client);continue;
+        }
+        if(operation==Operation::MusicSubscribe&&!legacyMusic)assert(request.payload==MusicDetailedSubscription);
+        else assert(request.payload.empty());
 
         if (operation == Operation::StatusSubscribe || operation == Operation::MusicSubscribe) {
             const char *hint = operation == Operation::MusicSubscribe ? MusicChangedHint : StatusChangedHint;
             sendPresentationEventResponse(client, request.requestId, hint);
             if (connection != 0) {
-                sendPresentationEventResponse(client, request.requestId, hint);
+                sendPresentationEventResponse(client, request.requestId,
+                    operation==Operation::MusicSubscribe&&!legacyMusic?MusicPlaybackChangedHint:hint);
                 char byte = 0;
                 (void)recv(client, &byte, sizeof(byte), 0);
             }
@@ -1678,6 +1687,25 @@ int main()
     musicEvents.stopEvents();
     musicEventServer.join();
     assert(musicHints == 3 && musicEvents.hintRevision()==3);
+    assert(musicEvents.catalogHintRevision()==2);
+    // New daemon to old bridge: explicit frame rejection downgrades once;
+    // legacy hints remain conservative and the subscription stays live.
+    std::thread legacyMusicServer([&]{
+        servePresentationEventStream(musicEventPath,Operation::MusicSubscribe,true);
+    });
+    waitForSocket(musicEventPath);
+    vdrsuite::musicaddon::MusicRuntime legacyMusicEvents("backend-music",hbbtvEventConfig);
+    int legacyMusicHints=0;
+    assert(legacyMusicEvents.startEvents([&]{
+        std::lock_guard<std::mutex> lock(hbbtvEventMutex);
+        ++legacyMusicHints;hbbtvEventChanged.notify_all();
+    }));
+    {
+        std::unique_lock<std::mutex> lock(hbbtvEventMutex);
+        assert(hbbtvEventChanged.wait_for(lock,std::chrono::seconds(3),[&]{return legacyMusicHints>=2;}));
+    }
+    legacyMusicEvents.stopEvents();legacyMusicServer.join();
+    assert(legacyMusicHints==2&&legacyMusicEvents.catalogHintRevision()==2);
 
     RecordingMetadataTimeoutTransport recordingMetadataTimeout;
     SuiteBridgePrioritizedRecordingMetadataTransport

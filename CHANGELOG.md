@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — avoid Music Home reads on playback-only events (development)
+
+- Propagate optional detailed MusicSubscribe hints through Core and the existing SSE feed. Home skips playback-only refreshes and metadata burst reuse remains valid; broad catalog changes and unknown reconnects revalidate. Legacy bridge fallback and legacy `music` domain preserved. Regression fixtures extended; CI pending.
+
 ## 2026-12-05 — native Music change classification (development)
 
 - Extend the existing MusicSubscribe socket stream with opt-in playback-only hints based on the native library revision and sequence. Legacy empty subscriptions still receive generic hints. Existing socket/classifier tests extended; daemon and browser integration, CI pending.

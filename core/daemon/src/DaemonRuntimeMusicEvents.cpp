@@ -44,6 +44,7 @@ void DaemonRuntime::publishPendingMusicChanges()
             if (wasStarted) runtime.stopEvents();
             context->musicEventsStarted = false;
             context->musicPublishedHint = runtime.hintRevision();
+            context->musicPublishedCatalogHint = runtime.catalogHintRevision();
             if (wasStarted) {
                 // Invalidate the client's effective state when disabled.
                 snapshotChangeFeedService_->appendChanges(
@@ -65,9 +66,13 @@ void DaemonRuntime::publishPendingMusicChanges()
         }
         if (hint == context->musicPublishedHint) continue;
         context->musicPublishedHint = hint;
+        const auto catalogHint=runtime.catalogHintRevision();
+        const bool catalogMayHaveChanged=catalogHint!=context->musicPublishedCatalogHint;
+        context->musicPublishedCatalogHint=catalogHint;
         snapshotChangeFeedService_->appendChanges(
             *snapshotChangeFeed_, snapshotCacheService_->generation(),
-            {VdrChangeEvent(VdrChangeType::MusicChanged)}, context->backendId);
+            {VdrChangeEvent(catalogMayHaveChanged?VdrChangeType::MusicChanged:
+                VdrChangeType::MusicPlaybackChanged)}, context->backendId);
         liveTransportService_->publishChangeFeedEntry(snapshotChangeFeed_->entries().back());
     }
 }

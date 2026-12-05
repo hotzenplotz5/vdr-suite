@@ -108,9 +108,9 @@ async function run(){
   // Bounded optional Home rails and exact navigation identity, with
   // library revision invalidation rather than replaying every catalog read.
   const home=doc.createElement('section'),homeCalls=[],homeOpens=[],homeEvents={};
-  let homeRevision='1',homeOffline=false;
+  let homeRevision='1',homeOffline=false,homePlaybackReads=0;
   const homeSource={closed:false,addEventListener(k,f){homeEvents[k]=f;},close(){this.closed=true;}};
-  const homeApi={...api,getMusicPlayback:async()=>({playback:{libraryRevision:homeRevision}}),
+  const homeApi={...api,getMusicPlayback:async()=>{++homePlaybackReads;return {playback:{libraryRevision:homeRevision}};},
     getMusicCatalog:async(kind,o)=>{homeCalls.push([kind,o.backendId,{...o.query}]);if(homeOffline)throw Error('offline');
       return {items:kind==='albums'?[{title:'Discovery',albumId:'sample-id',albumArtist:'Artist',artworkTrackId:'99',trackCount:4}]:kind==='genres'?[{title:'Jazz',trackCount:4}]:kind==='playlists'?[{title:'Mix',playlistId:'12'}]:[{title:'Favorite',trackId:'42'}]};}};
   const homeView=window.VdrSuiteMusic.mountHome(home,{api:homeApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,catalogPlay:true,independentAudio:true,artwork:true},createSource:()=>homeSource,open:(...args)=>homeOpens.push(args)});
@@ -124,7 +124,13 @@ async function run(){
   const actionHome=home.find(e=>e.textContent==='▶ Play');actionHome.emit('click');
   const targetHome=home.find(e=>e.textContent==='Here');assert(targetHome&&!targetHome.parentNode.hidden);
   targetHome.emit('click');assert.equal(homeOpens[1][2],'local');assert(targetHome.parentNode.hidden);
+  const homeBeforePlayback=homePlaybackReads;
+  homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music','musicPlayback']})});
+  await flush();assert.equal(homePlaybackReads,homeBeforePlayback);assert.equal(homeCalls.length,3);
   homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(homeCalls.length,3);
+  assert.equal(homePlaybackReads,homeBeforePlayback+1);
+  homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music','musicPlayback','musicCatalog']})});
+  await flush();assert.equal(homeCalls.length,6,'catalog marker wins even with unchanged revision after reconnect');
   homeRevision='2';homeOffline=true;homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();
   assert(home.find(e=>e.textContent==='Jazz'),'retain previous rails on transient failure');
   homeView.dispose();assert(homeSource.closed);assert(home.hidden);assert.equal(home.children.length,0);
