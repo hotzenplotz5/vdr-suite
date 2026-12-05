@@ -410,8 +410,10 @@ and the default sender buffer filled at about 52 KiB, well below the previous
 192 KiB early-probe threshold; this is not a measurement of the actual VDR socket.
 The Live-only probe now shares the original aggregate 2100 ms budget between
 arrival (up to 1400 ms), an early settled prefix and at most two ffprobe runs.
-Retry requires growth in the non-consuming TS prefix; known MPEG-2/HEVC
-metadata stops probing. Positive H.264 copy/1080i VAAPI eligibility, client
+Retry requires growth in the non-consuming TS prefix, including one immediate
+re-peek after an inconclusive subprocess; known MPEG-2/HEVC metadata stops
+probing. The previous per-process 1500 ms allowance is retained within the
+aggregate budget. Positive H.264 copy/1080i VAAPI eligibility, client
 limits and the calibrated policy are unchanged. HbbTV retains its original
 probe timing. There is no channel cache, second consumer, extra provider open,
 new worker thread or encoding test on the target. Existing live runtime tests

@@ -238,8 +238,9 @@ private:
                 const auto remaining = duration_cast<milliseconds>(
                     deadline - steady_clock::now());
                 if (remaining.count() <= 0) break;
-                const auto timeout = std::min(remaining,
-                    attempts == 0 ? milliseconds(800) : milliseconds(1500));
+                // Retain the previous per-process allowance when the
+                // aggregate budget permits it, including on a loaded host.
+                const auto timeout = std::min(remaining, milliseconds(1500));
                 evidence = probePrefix(directory, client, prefix, count, timeout);
                 lastProbeBytes = count;
                 ++attempts;
@@ -248,6 +249,9 @@ private:
                     attempts >= 2 || peerClosed) break;
                 // Retry only on genuinely new bytes. In particular, do not
                 // repeatedly probe an unchanged prefix from a full queue.
+                // Re-peek once immediately: new bytes may have arrived
+                // during ffprobe even if the collection deadline just passed.
+                continue;
             }
             if (peerClosed || steady_clock::now() >= collectUntil) break;
             std::this_thread::sleep_for(milliseconds(20));
