@@ -1,5 +1,10 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — Music reads must not block Home (development)
+
+- Move already-authorized Music native reads out of the synchronous HTTP listener via the existing deferred provider-read owner and bounded backend foreground worker. Keep actor history lookup, admission and completion on the serial owner. Reuse the current native snapshot for short metadata bursts, while playback and mutations retain fresh snapshots. Do not wake the lifecycle owner again when the native Music event subscription is already active. Frontend/MP3 ABI unchanged; test and physical latency evidence pending. This change does not implement a persistent Music artwork cache.
+
+
 ## 2026-12-05 — Music catalog transport latency (development)
 
 - Prefer optional MP3 nonblocking metadata submit/take/cancel services in the existing SuiteBridge socket worker; preserve the legacy main-thread path for older providers and for native source resolution, queue and lyrics. The existing native QueryWorker remains the sole catalog reader. Distinguish success, deadline and rejection in catalog diagnostics. Native MP3 prerequisite c034a40ea4d178cc34b1d3a8086e7ba334faa8e8; build and real-host latency acceptance pending.

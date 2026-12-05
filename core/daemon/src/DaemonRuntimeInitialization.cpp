@@ -7533,34 +7533,67 @@ bool DaemonRuntime::initialize()
             if (intent.status!=vdrsuite::addons::IntentStatus::ok)
                 return read_detail::error(503,"activation_unavailable");
             runtime=nullptr;
+            bool eventsStarted=false;
             for (const auto& context:backendRuntimeContexts_) {
                 if (context && context->backendId==backendId) {
                     runtime=context->musicRuntime.get();
+                    eventsStarted=context->musicEventsStarted;
                     break;
                 }
             }
-            // The same payload and desired-state admission drives SSE.
+            // The existing subscription already wakes the serial owner.
             enabled=intent.intent.desiredEnabled && musicPayloadAvailable() && runtime;
-            if (enabled)
+            if (enabled && !eventsStarted)
                 recordingCompletionWakeup_.notifyPending(musicEventRefreshHint_);
             return std::nullopt;
         };
     browserHttpServer->setMusicReadApi(
-        [this,musicAdmission](const RequestSecurityContext& context,const std::string& uri) -> ApiResponse {
+        [this,musicAdmission](const RequestSecurityContext& context,const std::string& uri,
+                              DeferredProviderRead* deferred) -> ApiResponse {
             using namespace vdrsuite::musicaddon;
             ReadRequest request;
             if (!parseReadRequest(uri,request)) return read_detail::error(400,"invalid_music_query");
             MusicRuntime *runtime=nullptr; bool enabled=false;
             if (auto failure=musicAdmission(request.backendId,runtime,enabled)) return *failure;
-            return readMusicApi(request,enabled,[runtime] { return runtime->snapshot(); },
-                [runtime](const native::Query& q,native::Page& page) {
-                    return runtime->catalog(q,page);
-                },[runtime](std::int64_t id,native::ArtworkResult& image) {
-                    return runtime->artwork(id,image);
-                },[this,&context,&request](unsigned limit) -> std::optional<std::vector<std::string>> {
-                    if(!musicMediaSessionRuntime_)return std::nullopt;
-                    return musicMediaSessionRuntime_->recentTracks(context.actor.actorId,request.backendId,limit);
-                });
+            if (!enabled) return readMusicApi(request,false,{});
+            // Core repository/session reads remain on the serial owner.
+            // Only already-admitted native provider reads cross the existing
+            // backend foreground worker boundary. No HTTP or DB re-entry.
+            std::optional<std::vector<std::string>> historyIds;
+            if(request.endpoint==ReadEndpoint::History && musicMediaSessionRuntime_)
+                historyIds=musicMediaSessionRuntime_->recentTracks(
+                    context.actor.actorId,request.backendId,request.query.limit);
+            const auto acquire=[runtime,request,historyIds=std::move(historyIds)] {
+                return readMusicApi(request,true,[runtime,request] {
+                        return request.endpoint==ReadEndpoint::Playback
+                            ? runtime->snapshot() : runtime->metadataSnapshot();
+                    },[runtime](const native::Query& q,native::Page& page) {
+                        return runtime->catalog(q,page);
+                    },[runtime](std::int64_t id,native::ArtworkResult& image) {
+                        return runtime->artwork(id,image);
+                    },[&historyIds](unsigned) { return historyIds; });
+            };
+            if (deferred && providerPollingAsync_) {
+                const CacheRefreshScheduler schedule=[this](const std::string& backendId,
+                    std::function<void()> read) {
+                    return backendPollingCoordinator_->requestForegroundRead(
+                        backendId,std::move(read),
+                        [this] { recordingCompletionWakeup_.notify(); });
+                };
+                if (tryDeferProviderRead<ApiResponse>(schedule,request.backendId,acquire,
+                    [this,musicAdmission,request,runtime](ApiResponse result) {
+                        MusicRuntime* current=nullptr; bool stillEnabled=false;
+                        if(auto failure=musicAdmission(request.backendId,current,stillEnabled))
+                            return *failure;
+                        if(!stillEnabled) return readMusicApi(request,false,{});
+                        if(current!=runtime) return read_detail::error(503,"music_provider_unavailable");
+                        return result;
+                    },*deferred)) return {};
+                // Existing worker saturation must never send a slow native
+                // cover read back to the synchronous HTTP listener.
+                return read_detail::error(503,"music_provider_busy");
+            }
+            return acquire();
         });
     browserHttpServer->setMusicMutationApi(
         [this,musicAdmission](const RequestSecurityContext& context,const std::string& uri,

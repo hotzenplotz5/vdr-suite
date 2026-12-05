@@ -2343,7 +2343,8 @@ HttpServerResponse TestHttpServer::handleRequest(
                   pathWithoutQuery(request.path) == "/api/v1/addons/music/history")
         {
             apiResponse = musicReadLookup_
-                ? musicReadLookup_(gate.context,request.path)
+                ? musicReadLookup_(gate.context,request.path,
+                    request.deferLiveTimerRead ? &deferredProviderRead : nullptr)
                 : ApiResponse{503,"application/json",R"({"error":{"code":"music_runtime_unavailable"}})",{}};
         }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/image/sources" ||

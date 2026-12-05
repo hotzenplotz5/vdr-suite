@@ -5,6 +5,8 @@
 #include "OsdJsonCursor.h"
 
 #include <atomic>
+#include <chrono>
+#include <mutex>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -115,14 +117,39 @@ public:
         read.hintRevision=hintRevision();
         auto reply=transport_.readMusicSnapshot();
         if(!reply.transportSucceeded()) {
+            invalidateMetadataSnapshot();
             if(reply.transportStatus==agent::SuiteBridgeTransportStatus::Unavailable ||
                reply.diagnostic=="provider_unavailable") read.status=SnapshotStatus::Unavailable;
             return read;
         }
         Snapshot decoded;
-        if(reply.replyCode!=900 || !decodeSnapshot(reply.payload,decoded)) return read;
+        if(reply.replyCode!=900 || !decodeSnapshot(reply.payload,decoded)) {
+            invalidateMetadataSnapshot();
+            return read;
+        }
         read.status=SnapshotStatus::Ready; read.snapshot=std::move(decoded);
+        {
+            std::lock_guard<std::mutex> guard(metadataMutex_);
+            if(read.hintRevision==hintRevision()) {
+                metadataSnapshot_=read;
+                metadataReadAt_=std::chrono::steady_clock::now();
+            }
+        }
         return read;
+    }
+
+    // Catalog and artwork need provider capabilities, not a fresh playback
+    // clock for every image. Reuse the native snapshot within the same
+    // event revision and a short bounded burst; mutations and playback
+    // still take a fresh snapshot through the original path.
+    SnapshotRead metadataSnapshot() {
+        {
+            std::lock_guard<std::mutex> guard(metadataMutex_);
+            if(metadataSnapshot_ && metadataSnapshot_->hintRevision==hintRevision() &&
+               std::chrono::steady_clock::now()-metadataReadAt_<std::chrono::seconds(5))
+                return *metadataSnapshot_;
+        }
+        return snapshot();
     }
 
     agent::SuiteBridgeCommandReply catalog(const native::Query &q,native::Page &page) {
@@ -158,10 +185,17 @@ public:
             notify();
         });
     }
-    void stopEvents() { transport_.stopMusicEvents(); }
+    void stopEvents() { transport_.stopMusicEvents(); invalidateMetadataSnapshot(); }
     std::uint64_t hintRevision() const { return hintRevision_.load(); }
 
 private:
+    void invalidateMetadataSnapshot() {
+        std::lock_guard<std::mutex> guard(metadataMutex_);
+        metadataSnapshot_.reset();
+    }
+    std::mutex metadataMutex_;
+    std::optional<SnapshotRead> metadataSnapshot_;
+    std::chrono::steady_clock::time_point metadataReadAt_{};
     std::string backendId_;
     std::atomic<std::uint64_t> hintRevision_{0};
     // Dedicated instance of the existing transport because status/HbbTV

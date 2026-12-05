@@ -957,6 +957,39 @@ int main()
         assert(server.handleRequest(music).statusCode==400 && musicReads==before+1);
     }
 
+    // Authorization remains synchronous; native Music acquisition may be
+    // deferred without publishing a placeholder or corrupting binary images.
+    unsigned deferredMusicReads=0;
+    bool musicComplete=false;
+    server.setMusicReadApi([&](const RequestSecurityContext& actor,const std::string& path,
+                               DeferredProviderRead* pending) -> ApiResponse {
+        assert(actor.authenticated() && path.find("/music/artwork?")!=std::string::npos);
+        assert(pending);
+        ++deferredMusicReads;
+        *pending=[&](bool cancelled) -> std::optional<ApiResponse> {
+            if(cancelled) return ApiResponse{503,"application/json","{}",{}};
+            if(!musicComplete) return std::nullopt;
+            return ApiResponse{200,"image/png",std::string("PNG\0bytes",9),
+                {{"Cache-Control","no-store"}}};
+        };
+        return {};
+    });
+    HttpServerRequest musicImage;
+    musicImage.method="GET";
+    musicImage.path="/api/v1/addons/music/artwork?backendId=default&trackId=17";
+    musicImage.deferLiveTimerRead=true;
+    assert(server.handleRequest(musicImage).statusCode==401 && deferredMusicReads==0);
+    authorize(musicImage);
+    auto pendingMusic=server.handleRequest(musicImage);
+    assert(pendingMusic.deferredProviderRead && deferredMusicReads==1);
+    auto completeMusic=std::move(pendingMusic.deferredProviderRead);
+    assert(!completeMusic(pendingMusic,false));
+    musicComplete=true;
+    assert(completeMusic(pendingMusic,false));
+    assert(pendingMusic.statusCode==200 && pendingMusic.body==std::string("PNG\0bytes",9));
+    assert(pendingMusic.headers.at("Content-Type")=="image/png");
+    assert(pendingMusic.headers.at("Cache-Control")=="no-store");
+
     unsigned musicWrites=0;
     server.setMusicMutationApi([&](const RequestSecurityContext& actor,const std::string& path,
                                     const std::string& body,const std::string& backend) {

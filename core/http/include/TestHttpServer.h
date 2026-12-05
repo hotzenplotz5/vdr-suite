@@ -100,7 +100,14 @@ public:
         imageGalleryLookup_ = std::move(lookup);
     }
 
+    using MusicReadLookup = std::function<ApiResponse(const RequestSecurityContext&,
+        const std::string&, DeferredProviderRead*)>;
     void setMusicReadApi(AddonSourceLookup lookup)
+    {
+        musicReadLookup_ = [lookup=std::move(lookup)](const RequestSecurityContext& context,
+            const std::string& path, DeferredProviderRead*) { return lookup(context,path); };
+    }
+    void setMusicReadApi(MusicReadLookup lookup)
     {
         musicReadLookup_ = std::move(lookup);
     }
@@ -147,7 +154,7 @@ private:
     AddonSourceLookup imageGalleryLookup_;
     AddonActivationMutation musicActivationMutation_;
     AddonActivationLookup musicActivationLookup_;
-    AddonSourceLookup musicReadLookup_;
+    MusicReadLookup musicReadLookup_;
     MusicMutationLookup musicMutationLookup_;
     std::unique_ptr<Database> securityDatabase_;
     std::unique_ptr<AccountabilityEventRepository>
