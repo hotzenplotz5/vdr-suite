@@ -1066,7 +1066,7 @@ int main()
   {
     using namespace vdrsuite::agent::music;
     SuiteBridgeControlPlane direct(path);
-    unsigned submitted=0;
+    std::atomic<unsigned> submitted{0};
     assert(direct.Start([](Operation,const std::string&) {
       return SuiteBridgeCommandResult{false,0,{}};
     },{},[&](const char *id,void *data) {

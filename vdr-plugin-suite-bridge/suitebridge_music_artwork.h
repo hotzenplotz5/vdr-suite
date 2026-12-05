@@ -43,7 +43,7 @@ public:
         vdrsuite::agent::music::ArtworkResult outcome;
         enum Phase { Queued, Dispatching, Awaiting, DirectQueued, DirectAwaiting, Done } phase=Queued;
         Result result=Result::InternalFailure;
-        uint64_t serial=0;
+        uint64_t serial=0,admittedNs=0,submittedNs=0,readyNs=0;
         std::size_t offset=0;
         bool directFailed=false;
     };
@@ -59,6 +59,7 @@ public:
         std::lock_guard<std::mutex> guard(mutex_);
         if(job_) return Admission::Busy;
         if(directReads) job->phase=Job::DirectQueued;
+        job->admittedNs=vdrsuite::agent::control::monotonicNowNanoseconds();
         job->serial=++serial_; job_=std::move(job); return Admission::Accepted;
     }
     void Dispatch(const Caller &call) {
@@ -82,6 +83,10 @@ public:
     }
     // Only the socket worker advances direct jobs; native callback cannot
     // consume a direct completion. Legacy providers retain their old path.
+    bool DirectPending() {
+        std::lock_guard<std::mutex> guard(mutex_);
+        return job_&&(job_->phase==Job::DirectQueued||job_->phase==Job::DirectAwaiting);
+    }
     void DispatchReadOnly(const Caller &call) {
         if(!call) return;
         Job *job=nullptr;
@@ -100,6 +105,7 @@ public:
             if(!available) { job->phase=Job::Queued; return; }
             if(n.size==sizeof(n) && n.status==0 && n.requestId) {
                 job->native.requestId=n.requestId;
+                job->submittedNs=vdrsuite::agent::control::monotonicNowNanoseconds();
                 // Writable storage allocated once on the socket worker.
                 job->outcome.png.resize(vdrsuite::agent::music::MaxArtworkBytes);
                 job->phase=Job::DirectAwaiting;
@@ -127,6 +133,7 @@ public:
         }
         job->outcome.png.resize(n.bytes);job->outcome.status=n.status;
         job->result=n.status?Result::NativeRejected:Result::Success;
+        job->readyNs=vdrsuite::agent::control::monotonicNowNanoseconds();
         job->phase=Job::Done;
     }
     static void CancelReadOnly(const Job &job,const Caller &call) {

@@ -497,7 +497,16 @@ void SuiteBridgeControlPlane::sendMusicArtworkChunk(short events)
   auto &job=*musicArtworkTransfer_;
   auto finish=[&](bool ok) {
     if (!ok || job.result!=Result::Success) ++rejected_;
-    log(job.request.operation,job.request.requestId,ok?"music_artwork_complete":"music_artwork_transfer_failed");
+    const auto now=monotonicNowNanoseconds();
+    auto ms=[](uint64_t a,uint64_t b){return a&&b>=a?(b-a)/1000000ULL:0ULL;};
+    std::ostringstream timing;
+    timing<<(ok?"music_artwork_complete":"music_artwork_transfer_failed")
+          <<" total-ms="<<ms(job.admittedNs,now)
+          <<" submit-ms="<<ms(job.admittedNs,job.submittedNs)
+          <<" native-ms="<<ms(job.submittedNs,job.readyNs)
+          <<" transfer-ms="<<ms(job.readyNs,now)
+          <<" bytes="<<job.outcome.png.size();
+    log(job.request.operation,job.request.requestId,timing.str().c_str());
     close(job.fd); musicArtworkTransfer_.reset();
   };
   if ((events & (POLLERR|POLLHUP|POLLNVAL)) ||
@@ -629,7 +638,8 @@ void SuiteBridgeControlPlane::acceptLoop()
     musicCatalog_.DispatchReadOnly([this](const char *id, void *data) {
       if(!directMusicCatalogCaller_) return false;
       const bool available=directMusicCatalogCaller_(id,data);
-      if(available && std::strcmp(id,"MP3-CatalogReadSubmit-v1")==0)
+      if(available && (std::strcmp(id,"MP3-CatalogReadSubmit-v1")==0 ||
+                       std::strcmp(id,"MP3-CatalogHistoryReadSubmit-v1")==0))
         ++executedByOperation_[operationIndex(Operation::MusicCatalogQuery)];
       return available;
     });
@@ -644,9 +654,12 @@ void SuiteBridgeControlPlane::acceptLoop()
     finishMusicArtwork();
     pollfd descriptors[2]={{listenFd_,POLLIN,0},
         {musicArtworkTransfer_?musicArtworkTransfer_->fd:-1,POLLOUT,0}};
+    // Use the existing readiness loop, with no idle 100ms delay while
+    // a direct native acquisition is outstanding. Idle cadence unchanged.
+    const int waitMs=(musicCatalog_.DirectPending()||musicArtwork_.DirectPending())?10:100;
     int ready = 0;
     do {
-      ready = poll(descriptors, 2, 100);
+      ready = poll(descriptors, 2, waitMs);
     } while (ready < 0 && errno == EINTR);
 
     // Nonblocking one-frame progress; a slow cover receiver cannot monopolize

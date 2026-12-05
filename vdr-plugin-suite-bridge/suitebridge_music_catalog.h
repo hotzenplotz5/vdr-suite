@@ -184,6 +184,10 @@ public:
     // Only the existing socket accept worker calls this method and Take().
     // No DB work or waiting for the native QueryWorker here. The old
     // main-thread dispatcher cannot claim a direct job.
+    bool DirectPending() {
+        std::lock_guard<std::mutex> guard(mutex_);
+        return job_&&(job_->phase==Job::DirectQueued||job_->phase==Job::DirectAwaiting);
+    }
     void DispatchReadOnly(const Caller &call) {
         if(!call) return;
         Job *job=nullptr;

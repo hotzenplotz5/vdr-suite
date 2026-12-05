@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — remove idle readiness delays during native Music acquisition (development)
+
+- Existing SuiteBridge accept loop checks direct native Music readiness at 10ms only while a direct job is outstanding; 100ms idle cadence unchanged. Existing artwork completion logs include acquisition and transfer durations and bytes for real cold/warm diagnosis. No new worker, polling loop, image or overall timeout changes. Batch query metrics included. Native CI and actual host measurements pending.
+
 ## 2026-12-05 — batch Music history metadata (development)
 
 - Replace up to nine per-track native history calls with one optional ordered metadata-only catalog request. Existing actor-scoped history lookup, exact track/album identity, public response and legacy provider fallback remain. No database migration or cover quality change. Native prerequisite MP3 43e69716; native and socket regressions added, CI pending.
