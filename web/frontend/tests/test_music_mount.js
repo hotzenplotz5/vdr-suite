@@ -131,8 +131,10 @@ async function run(){
     getMusicPlayback:async()=>{++reads;return {playback:{libraryRevision:visibleRevision}};}},
     backendId:'local',locale:'en',providerFeatures:{catalog:true},createSource:()=>homeSource,open() {}});
   await flush();assert.equal(reads,0);assert.equal(home.hidden,false);
+  assert(home.find(e=>e.className==='suite-music-home-status'&&!e.hidden));
   homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(reads,0);
   homeOffline=false;visibility([{target:home,isIntersecting:true}]);await flush();assert.equal(reads,1);
+  assert(home.find(e=>e.textContent==='Jazz'));assert(home.find(e=>e.className==='suite-music-home-status').hidden);
   visibility([{target:home,isIntersecting:false}]);visibleRevision='2';
   homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(reads,1);
   visibility([{target:home,isIntersecting:true}]);await flush();assert.equal(reads,2);
@@ -144,7 +146,8 @@ async function run(){
   assert.equal(sampleCalls().length,1);assert.equal(sampleCalls()[0][2].limit,9);
   home.find(e=>e.tagName==='span'&&e.textContent==='Discovery').parentNode.emit('click');
   assert.equal(homeOpens.at(-1)[1].albumId,'sample-id');
-  sampleView.dispose();const remount=window.VdrSuiteMusic.mountHome(home,sampleOptions);await flush();
+  sampleView.dispose();const remount=window.VdrSuiteMusic.mountHome(home,sampleOptions);
+  assert(home.find(e=>e.textContent==='Jazz'),'cached genre rail is immediately present on remount');await flush();
   assert.equal(sampleCalls().length,1);assert(home.find(e=>e.textContent==='Discovery'));remount.dispose();
   const historyCalls=[];
   const historyView=window.VdrSuiteMusic.mountHome(home,{...sampleOptions,providerFeatures:{...sampleOptions.providerFeatures,recentlyListened:true,independentAudio:true},api:{...homeApi,getMusicHistory:async o=>{historyCalls.push(o);return {playbackMode:'local',items:[{trackId:'42',title:'Heard song',artist:'Artist',album:'Heard album',albumId:'opaque-heard'},{trackId:'43',title:'Other song',album:'Heard album',albumId:'opaque-heard'}]};}}});

@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — Correct Music Home order against optional gallery runtime (development)
+
+- Place Music at the existing Home flex position before Image (90/100), leaving metrics below both. Compare the dynamically injected gallery and continue-watching CSS in the existing regression. Retain loaded Music rails across backend-scoped Home navigation, show explicit loading/unavailable state, and avoid duplicate initial SSE open refresh. Real Home/TV acceptance remains open.
+
 ## 2026-12-05 — Music public-origin playback and Home load (development)
 
 - Use the existing public-origin base for Music audio URLs; place Music immediately before Image Gallery in the navigation and at the bottom of Home above Image. Defer native Home catalog reads until the optional rail approaches the viewport, coalesce offscreen invalidations, and lower artwork fetch priority. Native playback remains unchanged. Frontend regression coverage updated; real mobile audio and TV-output performance acceptance remain open.

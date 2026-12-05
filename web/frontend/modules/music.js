@@ -885,6 +885,9 @@
     const historyEnabled=features.recentlyListened===true&&typeof api.getMusicHistory==='function';
     const sampleState=options.sampleState||{items:null,revision:null};
     const sections=new Map(),opts=query=>({backendId:options.backendId,cache:'no-store',...(query?{query}:{})});
+    // Existing backend-scoped Home state survives module navigation only.
+    const cachedRails=sampleState.rails||(sampleState.rails=new Map());
+    let connected=false;
     function node(tag,text,cls){const e=doc.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
     function button(parent,text,action){
       const b=node('button',text);b.type='button';b.addEventListener('click',()=>{if(!disposed)action();});parent.appendChild(b);return b;
@@ -897,11 +900,14 @@
       ['history',null,{},word('Zuletzt gehört (lokal)','Recently listened (local)')]
     ];
     const root=node('div',undefined,'suite-music-home');
+    const loadStatus=node('p',word('Musik wird bei Sichtbarkeit geladen …','Music loads when visible …'),'suite-music-home-status');
+    loadStatus.setAttribute('role','status');
     host.replaceChildren(root);host.hidden=true;
     function paint(kind,title,items){
       let section=sections.get(kind);
       if(!section){section=node('section');sections.set(kind,section);}
-      const heading=node('h3',title,'media-home-section-heading');
+      const heading=node('div',undefined,'media-home-section-heading');
+      heading.appendChild(node('h3',title));
       const rail=node('div',undefined,'media-home-discovery-rail');
       if(kind==='albums'){
         const shortcut=button(rail,undefined,()=>options.open('library',null,'browse'));
@@ -942,10 +948,16 @@
         rail.appendChild(card);
       }
       section.replaceChildren(heading,rail);section.hidden=!rail.children.length;
-      root.replaceChildren(...definitions.map(d=>sections.get(d[0])).filter(Boolean));
+      root.replaceChildren(...definitions.map(d=>sections.get(d[0])).filter(Boolean),loadStatus);
       host.hidden=!Array.from(sections.values()).some(s=>!s.hidden);
     }
-    if(features.catalog===true)paint('albums',definitions[0][3],features.randomAlbums===true?(sampleState.items||[]):[]);
+    if(features.catalog===true){
+      paint('albums',definitions[0][3],features.randomAlbums===true?(sampleState.items||[]):[]);
+      for(const [kind,,,title] of definitions){
+        if(kind!=='albums'&&cachedRails.has(kind)&&(kind!=='history'||historyEnabled))paint(kind,title,cachedRails.get(kind));
+      }
+      if(cachedRails.size)loadStatus.hidden=true;
+    }
     function revoked(error){
       if(![401,403,404].includes(error&&error.status))return false;
       if(error.status===404&&error.payload&&error.payload.error&&error.payload.error.code!=='music_disabled')return false;
@@ -957,14 +969,15 @@
         while((pending||historyPending)&&!disposed&&near){
           const shouldReadCatalog=pending;pending=false;const reload=force;force=false;
           if(shouldReadCatalog){
-            let changed=reload;
+            let changed=reload,failed=false;
+            if(!cachedRails.size){loadStatus.hidden=false;loadStatus.textContent=word('Musik wird geladen …','Loading music …');}
             try{
               const data=await readCatalog(options.backendId,()=>!disposed&&near,()=>api.getMusicPlayback(opts()));
               if(disposed)return;
               if(!data||!near){pending=true;force=force||reload;return;}
               const next=data.playback&&data.playback.libraryRevision;
               changed=changed||next!==revision;revision=next;
-            }catch(error){if(disposed||revoked(error))return;}
+            }catch(error){if(disposed||revoked(error))return;failed=true;}
             if(changed){
               if(historyEnabled)historyPending=true;
               // Reuse the one outstanding native catalog worker, sequentially.
@@ -986,10 +999,12 @@
                     const seen=new Set();items=items.filter(item=>item&&item.albumId&&!seen.has(item.albumId)&&seen.add(item.albumId)).slice(0,9);
                     sampleState.items=items;sampleState.revision=revision;
                   }
-                  paint(kind,title,items);
-                }catch(error){if(disposed||revoked(error))return;revision=null;}
+                  cachedRails.set(kind,items);paint(kind,title,items);
+                }catch(error){if(disposed||revoked(error))return;revision=null;failed=true;}
               }
             }
+            loadStatus.hidden=!failed;
+            if(failed)loadStatus.textContent=word('Musikkatalog derzeit nicht vollständig verfügbar.','Music catalog is temporarily incomplete.');
           }
           if(historyPending&&near){
             historyPending=false;if(!historyEnabled)continue;
@@ -1007,8 +1022,8 @@
                   seen.add(item.albumId);cards.push({title:item.album,albumArtist:item.albumArtist||item.artist,albumId:item.albumId,artworkTrackId:item.trackId,historyKind:'album'});
                 }
               }
-              paint('history',title,cards.slice(0,12));
-            }catch(error){if(disposed||revoked(error))return;paint('history',title,[]);}
+              const items=cards.slice(0,12);cachedRails.set('history',items);paint('history',title,items);
+            }catch(error){if(disposed||revoked(error))return;if(!cachedRails.has('history'))paint('history',title,[]);}
           }
         }
       }finally{busy=false;}
@@ -1018,7 +1033,7 @@
     if(features.catalog===true){
       if(options.createSource)source=options.createSource();
       if(source){
-        source.onopen=()=>refresh(true);source.addEventListener('resync',()=>refresh(true));
+        source.onopen=()=>{if(connected)refresh(true);connected=true;};source.addEventListener('resync',()=>refresh(true));
         source.addEventListener('update',e=>{let hint;try{hint=JSON.parse(e.data);}catch(_){return;}if(hint&&hint.backendId===options.backendId&&Array.isArray(hint.changedDomains)&&hint.changedDomains.includes('music'))refresh();});
       }
       // The visible library shortcut is lightweight. Native catalog work

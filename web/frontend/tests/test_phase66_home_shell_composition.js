@@ -169,8 +169,18 @@ const galleryZone = indexSource.indexOf('<section class="media-home-only media-h
 const musicZone = indexSource.indexOf('<section class="media-home-only media-home-discovery" data-home-zone="music"');
 assert(additionalZone >= 0 && musicZone > additionalZone && galleryZone > musicZone,
   'Music and gallery rails follow the existing additional Home sections in that order');
-assert(indexSource.includes('> [data-home-zone="music"] { order: 130; }'));
-assert(indexSource.includes('> [data-home-zone="image-gallery"] { order: 140; }'));
+// Optional Image Gallery injects its own CSS after the shell has loaded.
+// Compare the actual runtime order, not just the static sibling positions.
+const gallerySource = fs.readFileSync(path.join(frontendRoot, 'modules/image-gallery.js'), 'utf8');
+const continueSource = fs.readFileSync(path.join(frontendRoot, 'home-continue-watching.js'), 'utf8');
+function homeOrder(source, zone) {
+  const match=source.match(new RegExp('\\[data-home-zone="'+zone+'"\\]\\s*\\{\\s*order:\\s*(\\d+)'));
+  assert(match, 'Missing Home order: '+zone);return Number(match[1]);
+}
+assert(homeOrder(indexSource,'music') < homeOrder(gallerySource,'image-gallery'));
+assert.strictEqual(homeOrder(indexSource,'image-gallery'),homeOrder(gallerySource,'image-gallery'));
+assert(homeOrder(continueSource,'additional-sections') < homeOrder(indexSource,'music'));
+assert(homeOrder(gallerySource,'image-gallery') < homeOrder(continueSource,'primary-rail'));
 assert(brandButtons.length >= 5);
 
 const shortcutStart = appSource.indexOf('function renderMediaToolsHomeShortcut()');
