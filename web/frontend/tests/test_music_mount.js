@@ -118,7 +118,9 @@ async function run(){
   assert.equal(homeCalls[1][2].favorites,true);
   const genre=home.find(e=>e.tagName==='span'&&e.textContent==='Jazz');genre.parentNode.emit('click');
   assert.equal(homeOpens[0][0],'genres');assert.equal(homeOpens[0][1].title,'Jazz');
-  home.find(e=>e.textContent==='Play here').emit('click');assert.equal(homeOpens[1][2],'local');
+  const actionHome=home.find(e=>e.textContent==='▶ Play');actionHome.emit('click');
+  const targetHome=home.find(e=>e.textContent==='Here');assert(targetHome&&!targetHome.parentNode.hidden);
+  targetHome.emit('click');assert.equal(homeOpens[1][2],'local');assert(targetHome.parentNode.hidden);
   homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(homeCalls.length,3);
   homeRevision='2';homeOffline=true;homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();
   assert(home.find(e=>e.textContent==='Jazz'),'retain previous rails on transient failure');
@@ -139,6 +141,18 @@ async function run(){
   homeEvents.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(reads,1);
   visibility([{target:home,isIntersecting:true}]);await flush();assert.equal(reads,2);
   deferredHome.dispose();assert(disconnected);delete window.IntersectionObserver;
+  // Native artwork admits one request; visible cards must not burst src assignments.
+  const observers=[];
+  window.IntersectionObserver=class {constructor(cb){this.cb=cb;this.targets=[];observers.push(this);}observe(e){this.targets.push(e);}unobserve(e){this.targets=this.targets.filter(t=>t!==e);}disconnect(){this.targets=[];}};
+  const artworkView=window.VdrSuiteMusic.mountHome(home,{api:{...homeApi,getMusicCatalog:async(kind,o)=>kind==='albums'?{items:[{title:'One',albumId:'one',artworkTrackId:'1'},{title:'Two',albumId:'two',artworkTrackId:'2'}]}:homeApi.getMusicCatalog(kind,o)},backendId:'local',locale:'en',providerFeatures:{catalog:true,randomAlbums:true,albumIdentity:true,artwork:true},open(){}});
+  observers[0].cb([{target:home,isIntersecting:true}]);await flush();
+  const cards=observers[1].targets.slice(0,2);assert.equal(cards.length,2);
+  const images=cards.map(card=>card.find(e=>e.tagName==='img'));
+  assert(images.every(img=>!img.src));
+  observers[1].cb(cards.map(target=>({target,isIntersecting:true})));await flush();
+  assert(images[0].src&&!images[1].src);
+  images[0].emit('load');await flush();assert(images[1].src);
+  images[1].emit('load');await flush();artworkView.dispose();delete window.IntersectionObserver;
   homeOffline=false;const sampleState={items:null,revision:null};
   const sampleOptions={api:homeApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,randomAlbums:true,albumIdentity:true,artwork:true},sampleState,open:(...args)=>homeOpens.push(args)};
   const sampleView=window.VdrSuiteMusic.mountHome(home,sampleOptions);await flush();
@@ -417,14 +431,17 @@ async function run(){
   assert(homeAudio&&!homeAudio.paused);assert.equal(persistentHost.dataset.musicExpanded,'false');
   assert(localCalls.some(c=>c[0]==='heard'&&c[1]===created.at(-1).id));
   // Remount Home while music remains active, but hold a native read.
-  ctx.clearMusicHome();holdCatalog=true;ctx.renderMusicHome();await flush();
+  ctx.clearMusicHome();holdCatalog=true;
+  const previousPlayback=shellApi.getMusicPlayback;
+  shellApi.getMusicPlayback=async(...args)=>{const data=await previousPlayback(...args);return {...data,playback:{...data.playback,libraryRevision:'changed-on-remount'}};};
+  ctx.renderMusicHome();await flush();
   assert(releaseCatalog);ctx.ensureMusicBrowserOwner(ctx.musicViewOptions()).play('playlists',{playlistId:'opaque-list'},false);
   await flush();assert.equal(activeReads,1);assert.equal(maxReads,1);
   releaseCatalog();for(let i=0;i<5;i++)await flush();
   assert.equal(maxReads,1);assert.equal(ctx.selectedModule,'overview');
   assert.equal(persistentHost.find(e=>e.tagName==='audio'),homeAudio);
   ctx.resetMusicVisibility();await flush();assert(persistentHost.hidden&&directHome.hidden);
-  shellApi.getMusicCatalog=originalCatalog;
+  shellApi.getMusicCatalog=originalCatalog;shellApi.getMusicPlayback=previousPlayback;
   console.log('test_music_mount passed');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

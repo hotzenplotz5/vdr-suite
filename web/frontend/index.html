@@ -308,11 +308,16 @@
     .suite-music-home-card > button { width: 100%; }
     .suite-music-home-card > button img { width: 100%; }
     .suite-music-home-card > button span, .suite-music-home-card > button small { display: block; overflow-wrap: anywhere; }
-    .suite-music-home-card > div { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
+    .suite-music-home-card > .suite-music-home-actions { display: flex; flex-direction: column; align-items: stretch; gap: .25rem; margin-top: .25rem; }
+    .suite-music-home-actions button { background: #182334; color: #e2e8f0; border: 1px solid #35445a; border-radius: .5rem; padding: .3rem .5rem; font-size: .85rem; }
+    .suite-music-home-targets { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .25rem; }
+    .suite-music-home-targets[hidden] { display: none; }
     .suite-music-home section[hidden], .suite-music-home-icon[hidden] { display: none; }
     .suite-music-home-icon { display: grid !important; place-items: center; width: 100%; aspect-ratio: 1; font-size: 3rem; color: #dcecf2; }
     .suite-music-home-icon[hidden] { display: none !important; }
-    .suite-music-library-shortcut { flex: 0 0 176px; }
+    .suite-music-library-shortcut { flex: 0 0 176px; align-self: flex-start; }
+    .suite-music-home-card > button, .suite-music-library-shortcut { text-align: left; }
+    .suite-music-home-card > button span:not(.suite-music-home-icon), .suite-music-home-card > button small { padding: .2rem .45rem; }
     .suite-music-genre-card { min-height: 120px; color: #f5f7fb; }
     .suite-music-genre-card .suite-music-home-icon { aspect-ratio: auto; height: 56px; font-size: 2rem; }
     .suite-music-global[hidden] { display: none !important; }

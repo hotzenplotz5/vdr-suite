@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — Mandatory add-on Home performance and Music artwork demand (development)
+
+- Document the maintainer's cross-add-on Home performance and UI requirement in ADR-0068. Music Home starts individual visible artwork requests in the native single-slot order, retains unchanged rails, avoids redundant warm catalog reads and uses a compact playback-target choice. Real cold/warm Home and TV continuity remain unverified.
+
 ## 2026-12-05 — Correct Music Home order against optional gallery runtime (development)
 
 - Place Music at the existing Home flex position before Image (90/100), leaving metrics below both. Compare the dynamically injected gallery and continue-watching CSS in the existing regression. Retain loaded Music rails across backend-scoped Home navigation, show explicit loading/unavailable state, and avoid duplicate initial SSE open refresh. Real Home/TV acceptance remains open.
