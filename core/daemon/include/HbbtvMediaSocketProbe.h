@@ -3,6 +3,8 @@
 #include "MediaCapabilities.h"
 #include "MediaProcessRunner.h"
 
+#include <algorithm>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <cstring>
@@ -13,6 +15,7 @@
 #include <thread>
 #include <vector>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
@@ -86,7 +89,31 @@ struct VideoEvidence
 {
     bool copy = false;
     bool liveH264Deinterlace = false;
+    unsigned attempts = 0;
+    std::size_t sampleBytes = 0;
+    long long elapsedMs = 0;
+    const char* reason = "no_connection";
 };
+
+// MPEG-2 and HEVC are outside the currently proven Live H.264 transforms.
+// A PMT-only H.264 identification is not sufficient to stop probing.
+inline bool knownOtherVideoCodec(const std::string& output)
+{
+    std::istringstream lines(output);
+    std::string line;
+    bool found = false;
+    while (std::getline(lines, line)) {
+        std::istringstream fields(line);
+        std::string field;
+        while (std::getline(fields, field, '|')) {
+            if (field.compare(0, 11, "codec_name=") != 0) continue;
+            if (field != "codec_name=mpeg2video" && field != "codec_name=hevc")
+                return false;
+            found = true;
+        }
+    }
+    return found;
+}
 
 // Own the sole provider connection until the existing FFmpeg worker inherits
 // it as stdin. The probe sees only a bounded copy, never consumes TS bytes.
@@ -142,6 +169,8 @@ public:
                                 const ClientMediaCapabilities& client) const
     {
         if (fd_ < 0) return {};
+        if (mode_ == SocketMode::BoundedLive)
+            return liveVideoEvidence(directory, client);
         using namespace std::chrono;
         std::vector<char> prefix(256 * 1024);
         std::size_t count = 0;
@@ -154,7 +183,88 @@ public:
             std::this_thread::sleep_for(milliseconds(20));
         } while (steady_clock::now() < deadline);
         if (count < 188) return {};
+        return probePrefix(directory, client, prefix, count, milliseconds(1500));
+    }
 
+private:
+    VideoEvidence liveVideoEvidence(const std::string& directory,
+                                    const ClientMediaCapabilities& client) const
+    {
+        using namespace std::chrono;
+        const auto started = steady_clock::now();
+        // Keep the original aggregate budget (600 ms + 1500 ms). Share it
+        // adaptively between arrival of the first frame and at most two
+        // short ffprobe runs, without adding another source connection.
+        const auto deadline = started + milliseconds(2100);
+        const auto collectUntil = started + milliseconds(1400);
+        const auto firstWait = started + milliseconds(600);
+        std::vector<char> prefix(256 * 1024);
+        std::size_t count = 0;
+        std::size_t lastProbeBytes = 0;
+        auto lastGrowth = started;
+        VideoEvidence evidence;
+        evidence.reason = "no_sample";
+        unsigned attempts = 0;
+
+        for (;;) {
+            const auto n = ::recv(fd_, prefix.data(), prefix.size(),
+                                  MSG_PEEK | MSG_DONTWAIT);
+            if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
+                errno != EINTR) {
+                evidence.reason = "peek_failed";
+                break;
+            }
+            const auto now = steady_clock::now();
+            if (n > 0) {
+                // A short trailing packet is not useful to the TS demuxer.
+                const auto aligned = static_cast<std::size_t>(n) / 188 * 188;
+                if (aligned > count) {
+                    count = aligned;
+                    lastGrowth = now;
+                }
+            }
+            pollfd descriptor{fd_, 0, 0};
+            const bool peerClosed = n == 0 ||
+                (::poll(&descriptor, 1, 0) > 0 &&
+                 (descriptor.revents & (POLLHUP | POLLERR | POLLNVAL)));
+            const bool settled = now - lastGrowth >= milliseconds(80);
+            // The producer sends individual 188-byte packets; Unix socket
+            // bookkeeping may fill its send queue far below 192 KiB.
+            // A settled smaller prefix may already carry all codec evidence.
+            const bool ready = peerClosed || count >= 192 * 1024 ||
+                (settled && (count >= 16 * 1024 || now >= firstWait)) ||
+                now >= collectUntil;
+            if (count >= 188 && count > lastProbeBytes && ready && now < deadline) {
+                const auto remaining = duration_cast<milliseconds>(
+                    deadline - steady_clock::now());
+                if (remaining.count() <= 0) break;
+                const auto timeout = std::min(remaining,
+                    attempts == 0 ? milliseconds(800) : milliseconds(1500));
+                evidence = probePrefix(directory, client, prefix, count, timeout);
+                lastProbeBytes = count;
+                ++attempts;
+                if (evidence.copy || evidence.liveH264Deinterlace ||
+                    std::strcmp(evidence.reason, "other_codec") == 0 ||
+                    attempts >= 2 || peerClosed) break;
+                // Retry only on genuinely new bytes. In particular, do not
+                // repeatedly probe an unchanged prefix from a full queue.
+            }
+            if (peerClosed || steady_clock::now() >= collectUntil) break;
+            std::this_thread::sleep_for(milliseconds(20));
+        }
+        evidence.attempts = attempts;
+        evidence.sampleBytes = lastProbeBytes;
+        evidence.elapsedMs = duration_cast<milliseconds>(
+            steady_clock::now() - started).count();
+        return evidence;
+    }
+
+    VideoEvidence probePrefix(const std::string& directory,
+                              const ClientMediaCapabilities& client,
+                              const std::vector<char>& prefix,
+                              std::size_t count,
+                              std::chrono::milliseconds timeout) const
+    {
         const std::string sample = directory + "/source-probe.ts";
         // The existing private MediaSession workspace owns this temporary copy.
         bool written = false;
@@ -165,6 +275,9 @@ public:
             written = static_cast<bool>(out);
         }
         VideoEvidence evidence;
+        evidence.reason = "sample_write_failed";
+        evidence.sampleBytes = count;
+        evidence.attempts = 1;
         if (written) {
             const auto probe = MediaProcessRunner().runAndCapture({
                 "/usr/bin/ffprobe", "-v", "error", "-f", "mpegts",
@@ -172,18 +285,22 @@ public:
                 "-select_streams", "v:0", "-show_entries",
                 "stream=codec_name,profile,pix_fmt,field_order,width,height,level,color_transfer",
                 "-of", "compact=p=0:nk=0", sample
-            }, directory, milliseconds(1500), 16384);
+            }, directory, timeout, 16384);
+            evidence.reason = probe.timedOut ? "probe_timeout" : "probe_failed";
             if (probe.success) {
                 evidence.copy = compatibleVideo(probe.output, client, mode_);
                 if (!evidence.copy && mode_ == SocketMode::BoundedLive)
                     evidence.liveH264Deinterlace =
                         compatibleVideo(probe.output, client, mode_, true);
+                evidence.reason = evidence.copy ? "copy_eligible" :
+                    evidence.liveH264Deinterlace ? "vaapi_eligible" :
+                    knownOtherVideoCodec(probe.output) ? "other_codec" :
+                    "incomplete_or_unsupported";
             }
         }
         (void)::unlink(sample.c_str());
         return evidence;
     }
-private:
     SocketMode mode_;
     int fd_ = -1;
 };

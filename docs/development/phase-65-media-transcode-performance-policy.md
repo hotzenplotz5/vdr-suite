@@ -400,3 +400,22 @@ With the earlier PR #206 startup/progressive block and this PR #208 output-polic
 block both accepted, Phase 65.C is closed for its bounded delivery-performance and
 output-settings scope. The next planned Phase-65 vertical is 65.D Client playback
 abstraction; Phase 66 is not started by this closeout.
+
+## LIVE-PERF.3 — adaptive startup codec evidence
+
+Real yaVDR sampling on 2026-12-05 showed both Copy and software fallback for
+repeated Das Erste HD/ZDF HD sessions. The reason for individual fallback
+sessions was not recorded. A local Unix socket experiment with 188-byte writes
+and the default sender buffer filled at about 52 KiB, well below the previous
+192 KiB early-probe threshold; this is not a measurement of the actual VDR socket.
+The Live-only probe now shares the original aggregate 2100 ms budget between
+arrival (up to 1400 ms), an early settled prefix and at most two ffprobe runs.
+Retry requires growth in the non-consuming TS prefix; known MPEG-2/HEVC
+metadata stops probing. Positive H.264 copy/1080i VAAPI eligibility, client
+limits and the calibrated policy are unchanged. HbbTV retains its original
+probe timing. There is no channel cache, second consumer, extra provider open,
+new worker thread or encoding test on the target. Existing live runtime tests
+exercise delayed PSI/video arrival with the fixed TS fixtures and verify
+byte-exact worker delivery and one connection. The daemon logs bounded
+`live_codec_probe` evidence, attempts, sample size and elapsed time per session.
+Real repeated channel-start acceptance is pending.
