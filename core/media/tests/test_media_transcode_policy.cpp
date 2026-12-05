@@ -129,6 +129,38 @@ int main()
         assert(resolved.videoEncoderPreset == MediaSoftwareEncoderPreset::Superfast);
     }
 
+    // A measured deinterlace VAAPI sample is only eligible for bounded
+    // native-size Live H.264 with positive source evidence.
+    {
+        auto config = calibratedConfig();
+        config.vaapiAvailable = true;
+        MediaTranscodePerformanceSamples software;
+        software[MediaTranscodeWorkload::Deinterlace][MediaSoftwareEncoderPreset::Superfast] = 1.54;
+        MediaHardwareTranscodePerformanceSamples hardware;
+        hardware[MediaTranscodeWorkload::Deinterlace][MediaVideoEncoderBackend::Vaapi] = 5.91;
+        auto profile = transcodeProfile(MediaTranscodeWorkload::Deinterlace);
+        profile.profileId = "live-progressive-fmp4";
+        profile.protocol = MediaDeliveryProtocol::Progressive;
+        profile.targetVideoWidth = 0;
+        profile.targetVideoHeight = 0;
+        profile.deinterlaceVideo = true;
+        MediaTranscodePolicy policy(config, software, hardware);
+        assert(policy.applyLive(profile, true).videoEncoderBackend == MediaVideoEncoderBackend::Vaapi);
+        assert(policy.applyLive(profile, false).videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
+        assert(policy.apply(profile).videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
+        assert(MediaTranscodePolicy(config, software).applyLive(profile, true).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        hardware[MediaTranscodeWorkload::Deinterlace][MediaVideoEncoderBackend::Vaapi] = 1.10;
+        assert(MediaTranscodePolicy(config, software, hardware).applyLive(profile, true).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        config.videoEncoderMode = MediaVideoEncoderMode::Software;
+        assert(MediaTranscodePolicy(config, software, hardware).applyLive(profile, true).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        config.videoEncoderMode = MediaVideoEncoderMode::Vaapi;
+        assert(MediaTranscodePolicy(config).applyLive(profile, true).available);
+        assert(!MediaTranscodePolicy(config).applyLive(profile, false).available);
+    }
+
     // Auto deterministically falls back to suitable measured software.
     {
         MediaTranscodePolicyConfig config = calibratedConfig();

@@ -242,14 +242,15 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
     // A failed connection attempt leaves the original unix:// path available.
     hbbtv_media::SocketProbe source(opened.unixSocketPath,
                                     hbbtv_media::SocketMode::BoundedLive);
-    if (source.videoCopy(workspace->directory(), clientCapabilities)) {
+    const auto evidence = source.videoEvidence(workspace->directory(), clientCapabilities);
+    if (evidence.copy) {
         presentation.videoAction = MediaTrackAction::Copy;
         presentation.deinterlaceVideo = false;
         presentation.videoTranscodeWorkload = MediaTranscodeWorkload::None;
         // The overall adaptation remains Transcode because audio is normalized.
         presentation.reason = "live_progressive_h264_video_copy_selected";
     }
-    result.presentation = sessionPolicy.apply(presentation);
+    result.presentation = sessionPolicy.applyLive(presentation, evidence.liveH264Deinterlace);
     if (!result.presentation.available) {
         closeProvider();
         result.reasonCode = result.presentation.reason.empty()

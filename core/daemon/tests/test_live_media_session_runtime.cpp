@@ -555,17 +555,42 @@ int main()
     assert(!hbbtv_media::compatibleVideo(safe, smallClient,
                                          hbbtv_media::SocketMode::BoundedLive));
 
+    const std::string interlaced1080 =
+        "codec_name=h264|profile=High|width=1920|height=1080|"
+        "pix_fmt=yuv420p|level=40|field_order=tt|color_transfer=bt709";
+    const auto eligibleHardware = [&](const std::string& metadata) {
+        return hbbtv_media::compatibleVideo(metadata, browserCapabilities(),
+                                            hbbtv_media::SocketMode::BoundedLive, true);
+    };
+    assert(eligibleHardware(interlaced1080));
+    assert(!eligibleHardware(safe));
+    assert(!eligibleHardware(""));
+    assert(!hbbtv_media::compatibleVideo(interlaced1080, smallClient,
+                                         hbbtv_media::SocketMode::BoundedLive, true));
+    for (const auto& change : std::vector<std::pair<std::string, std::string>>{
+             {"codec_name=h264", "codec_name=mpeg2video"},
+             {"codec_name=h264", "codec_name=hevc"},
+             {"pix_fmt=yuv420p", "pix_fmt=yuv420p10le"},
+             {"field_order=tt", "field_order=unknown"},
+             {"height=1080", "height=576"},
+             {"color_transfer=bt709", "color_transfer=smpte2084"}}) {
+        auto unsafe = interlaced1080;
+        unsafe.replace(unsafe.find(change.first), change.first.size(), change.second);
+        assert(!eligibleHardware(unsafe));
+    }
+
     // Real, persistent TS fixtures exercise the production provisioning path
     // and real ffprobe. No encoder or real VDR is needed by these tests.
     struct SourceCase {
         const char* filename;
         bool copy;
         bool limitWidth = false;
+        bool hardware = false;
     };
     const SourceCase sources[] = {
         {"live-progressive-720p50.mpegts", true},
         {"hbbtv-progressive-h264.mpegts", true},
-        {"live-interlaced-1080i50.mpegts", false},
+        {"live-interlaced-1080i50.mpegts", false, false, true},
         {"live-mpeg2.mpegts", false},
         {"live-hevc.mpegts", false},
         {"live-progressive-720p50.mpegts", false, true},
@@ -617,6 +642,13 @@ int main()
         std::string received;
         std::vector<std::string> workerArgv;
         timeval readSlice{};
+        MediaTranscodePolicyConfig autoConfig;
+        autoConfig.vaapiAvailable = true;
+        autoConfig.calibrationProfileValid = true;
+        MediaTranscodePerformanceSamples sw;
+        sw[MediaTranscodeWorkload::Deinterlace][MediaSoftwareEncoderPreset::Veryfast] = 1.56;
+        MediaHardwareTranscodePerformanceSamples hw;
+        hw[MediaTranscodeWorkload::Deinterlace][MediaVideoEncoderBackend::Vaapi] = 5.91;
         LiveMediaSessionRuntime copyRuntime(
             sessions, providerRuntime, workspaceRoot, {},
             [&](const std::vector<std::string>& argv, const std::string&,
@@ -642,7 +674,7 @@ int main()
                 return spawnIdleWorker();
             },
             [](pid_t pid, std::chrono::milliseconds) { return terminateWorker(pid); },
-            {}, forcedSoftwarePolicy());
+            {}, MediaTranscodePolicy(autoConfig, sw, hw));
         const auto opensBeforeCopy = transport.openCount;
         const auto closesBeforeCopy = transport.closeCount;
         auto issued = issueLive(issuance);
@@ -670,10 +702,12 @@ int main()
                (sourceCase.copy ? MediaTranscodeWorkload::None : MediaTranscodeWorkload::Deinterlace));
         assert(pair(workerArgv, "-i", "pipe:0"));
         assert(pair(workerArgv, "-rw_timeout", "5000000"));
-        assert(pair(workerArgv, "-c:v", sourceCase.copy ? "copy" : "libx264"));
+        assert(pair(workerArgv, "-c:v", sourceCase.copy ? "copy" :
+            sourceCase.hardware ? "h264_vaapi" : "libx264"));
         assert(pair(workerArgv, "-c:a", "aac"));
         assert(contains(workerArgv, "-vf") == !sourceCase.copy);
-        assert(contains(workerArgv, "+nobuffer") == !sourceCase.copy);
+        assert(contains(workerArgv, "+nobuffer") ==
+            (!sourceCase.copy && !sourceCase.hardware));
         assert(received == ts);
         if (sourceNumber == 1) {
             playbackArgv = workerArgv;

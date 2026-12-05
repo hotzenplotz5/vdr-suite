@@ -77,9 +77,11 @@ public:
         // SuiteBridge replay window.
         // Preserve startup packets for copy: the source keyframe and codec
         // parameters are needed by the fMP4 muxer. Keep the existing low-delay
-        // flag for ordinary Live-TV video transcoding and leave HbbTV unchanged.
+        // flag for software Live-TV transcoding and leave HbbTV unchanged.
+        // Hardware deinterlacing also needs the initial decoder references.
         if (readTimeoutPolicy == FfmpegLiveStreamReadTimeoutPolicy::Bounded &&
-            profile.videoAction != MediaTrackAction::Copy)
+            profile.videoAction != MediaTrackAction::Copy &&
+            !(usesVaapiInput(profile) && profile.deinterlaceVideo))
         {
             plan.argv.insert(plan.argv.end(), {"-fflags", "+nobuffer"});
         }
@@ -111,7 +113,8 @@ public:
         }
         plan.argv.push_back("-sn");
 
-        if (!appendVideoPlan(plan.argv, profile)) {
+        if (!appendVideoPlan(plan.argv, profile,
+                readTimeoutPolicy == FfmpegLiveStreamReadTimeoutPolicy::Bounded)) {
             plan.reasonCode = "unsupported_live_video_transformation";
             return plan;
         }
@@ -204,7 +207,8 @@ private:
 
     static bool appendVideoPlan(
         std::vector<std::string>& argv,
-        const MediaPresentationProfile& profile)
+        const MediaPresentationProfile& profile,
+        bool boundedLive)
     {
         switch (profile.videoAction) {
         case MediaTrackAction::Omit:
@@ -254,6 +258,17 @@ private:
         }
 
         if (profile.videoEncoderBackend == MediaVideoEncoderBackend::Vaapi) {
+            const bool liveDeinterlace = boundedLive &&
+                profile.profileId == "live-progressive-fmp4" &&
+                profile.deinterlaceVideo && preserveNativeSize &&
+                profile.videoTranscodeWorkload == MediaTranscodeWorkload::Deinterlace;
+            if (liveDeinterlace && validVaapiDevice(profile.videoHardwareDevice)) {
+                argv.insert(argv.end(), {
+                    "-c:v", "h264_vaapi", "-qp", "22", "-bf", "0",
+                    "-vf", "deinterlace_vaapi=mode=default:rate=frame:auto=1,scale_vaapi=format=nv12"
+                });
+                return true;
+            }
             if (profile.deinterlaceVideo || !resizeExplicitly ||
                 !validVaapiDevice(profile.videoHardwareDevice)) {
                 return false;

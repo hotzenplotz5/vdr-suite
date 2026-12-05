@@ -76,6 +76,11 @@ public:
     MediaPresentationProfile apply(
         const MediaPresentationProfile& profile) const;
 
+    // Only the live runtime supplies positive bounded source-probe evidence.
+    MediaPresentationProfile applyLive(
+        const MediaPresentationProfile& profile,
+        bool provenH264Deinterlace) const;
+
     MediaSoftwareEncoderPreset selectPreset(
         MediaTranscodeWorkload workload) const;
 
@@ -102,6 +107,10 @@ public:
     static const char* videoEncoderModeName(MediaVideoEncoderMode mode);
 
 private:
+    MediaPresentationProfile applyImpl(
+        const MediaPresentationProfile& profile,
+        bool provenLiveH264Deinterlace) const;
+
     MediaTranscodePresetMode modeFor(
         MediaTranscodeWorkload workload) const;
 
