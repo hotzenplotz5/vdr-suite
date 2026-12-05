@@ -495,3 +495,44 @@ This change addresses the first two confirmed problems together. Existing artwor
 - Cold-path implementation: MP3 43e6971652ed18538c5c313cfef8b1b7b8778fef and private kind 11 use one ordered SQL IN query for history, preserving deleted-ID omission and existing actor scope. No new DB or public API. Older bridge/provider rejects only the optional batch and falls back; generic timeouts are not retried nine times. CI and actual cold measurements pending.
 
 - Bridge cold-path correction: active direct catalog/artwork work no longer incurs the idle 100ms readiness cadence per stage (10ms while a direct job exists, unchanged idle and overall deadlines). Existing logs include total/submit/native/transfer ms and bytes. This reduces known handoff delay but does not remove source reads, image conversion or the need for durable prepared full-quality artwork. No new worker/poller; full event-driven readiness remains a possible follow-up if actual measurements justify it.
+
+## MUSIC-PERF.0–12 — structural performance work (2026-12-05)
+
+Continue on existing Suite work/music-addon and native MP3 master. Starting
+heads: Suite b784ef6f3e8a0fb9aa869a651f58853cbcaf830b, MP3
+43e6971652ed18538c5c313cfef8b1b7b8778fef. The preceding source audit is
+an inventory, not evidence that performance is resolved.
+
+| Phase | Objective | State |
+| --- | --- | --- |
+| MUSIC-PERF.0 | Trace cold/warm/concurrent requests across every layer; measure core Home regression | Source audit started; physical baseline open |
+| MUSIC-PERF.1 | Compare native MP3/SuiteOSD, recordings, EPG, Image, existing Home artwork/cache and worker owners | In progress |
+| MUSIC-PERF.2 | Canonical native source identity, source precedence, generation validation, no redundant reads/conversion | MP3 6587c097dd1370875d35a23034aa6a7c1c59b1a2 implements validated local-sidecar RAM reuse; CI pending |
+| MUSIC-PERF.3 | Durable prepared 512px Lanczos lossless PNGs, restart reuse, bounded cleanup, source/tag/scan invalidation, existing cache owner and storage | Open; RAM reuse does not satisfy this |
+| MUSIC-PERF.4 | SQLite plans, random grouping, representative IDs, repeated prepares and revision-scoped projections; one native catalog | History batch implemented; remaining open |
+| MUSIC-PERF.5 | Existing direct transport and backend workers; separate queue, acquisition, copy and transfer; remove unnecessary waits through existing wakeups | Partial; active cadence improved |
+| MUSIC-PERF.6 | Compact revisioned Home discovery data, no repeated capability/catalog chains, independent actor history | Open; reads remain sequential |
+| MUSIC-PERF.7 | Existing authorized browser cache, canonical identity, coalescing, no stale grants, browser load/decode/paint measurements | Partial; real measurements open |
+| MUSIC-PERF.8 | Distinguish playback-only changes from catalog/scan invalidation; retain reconnect/gap correctness | Open |
+| MUSIC-PERF.9 | Native/product visual parity, stable rails, responsive layout, compact controls, nonblocking independent loading | Partial; desktop/mobile acceptance open |
+| MUSIC-PERF.10 | Existing focused native, bridge, daemon, frontend, packaging and cross-addon regressions, exact-head CI | Open; no additional mandatory gates |
+| MUSIC-PERF.11 | Physical cold/warm/concurrent acceptance, timings, TV/recording continuity and missing vs failed covers | Open; no numerical speedup claimed |
+| MUSIC-PERF.12 | Both roadmaps/changelogs, compatible exact candidate, existing install/diagnostic contracts, maintainer acceptance | Open; no deployment or merge |
+
+Measure first core Home paint/interaction, first Music rail, first/last visible
+cover, hit/miss/duplicate counts and transferred bytes separately. Compare
+fresh browser + empty prepared cache, fresh browser + warm prepared cache,
+warm browser and native/daemon restart. Repeat with Music disabled/enabled,
+playback/recording active and representative library sizes. Keep source
+revision, dataset, browser and hardware consistent. Proposed engineering
+targets, not new gates: core Home regression <=5%, warm-server covers <=500ms
+and all visible <=1s, browser-cache hits <=200ms, Home metadata <=500ms,
+zero native conversion on valid prepared hits and zero native requests on
+valid browser hits; no TV/recording disruption. Report actual measurements,
+failures and distribution, not estimates.
+
+Retain AGENTS and ADR-0068, native ownership, 512px Lanczos lossless PNG,
+existing worker and authorization contracts. No arbitrary delay, quality
+reduction, extra database/library/daemon by default, new branch, rules,
+permission, gate, production installation or merge. Green CI is not runtime
+acceptance.

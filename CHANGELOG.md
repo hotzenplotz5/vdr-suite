@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — MUSIC-PERF structural workstream (development)
+
+- Extend the existing Music audit with MUSIC-PERF.0–12, exact source baselines, native prepared RAM reuse prerequisite and separate cold/warm/continuity acceptance. Durable native preparation, revisioned Home metadata and physical acceptance remain open. No new gate, branch, runtime installation or quality reduction.
+
 ## 2026-12-05 — remove idle readiness delays during native Music acquisition (development)
 
 - Existing SuiteBridge accept loop checks direct native Music readiness at 10ms only while a direct job is outstanding; 100ms idle cadence unchanged. Existing artwork completion logs include acquisition and transfer durations and bytes for real cold/warm diagnosis. No new worker, polling loop, image or overall timeout changes. Batch query metrics included. Native CI and actual host measurements pending.
