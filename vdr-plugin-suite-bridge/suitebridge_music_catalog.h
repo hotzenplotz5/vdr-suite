@@ -31,6 +31,18 @@ struct MP3CatalogResultV1 {
     char error[256];
 };
 
+// Optional metadata-only read service. Same bounded provider worker.
+struct MP3CatalogReadTakeV1 {
+    uint32_t size, capacity, ready;
+    uint64_t requestId;
+    MP3CatalogResultV1 result;
+    MP3CatalogRowV1 *rows;
+};
+struct MP3CatalogReadCancelV1 {
+    uint32_t size;
+    uint64_t requestId;
+};
+
 // Queue read ABI from MP3 462158d9529d482f86dc59d5070a4992e7e06284.
 struct MP3QueueRowV1 {
     int64_t trackId;
@@ -69,11 +81,12 @@ public:
         std::unique_ptr<MP3LyricsPageV1> lyrics;
         std::array<MP3CatalogRowV1,vdrsuite::agent::music::MaxRows> rows{};
         uint32_t count=0, flags=0, status=5;
-        enum Phase { Queued, Dispatching, Awaiting, Done } phase=Queued;
+        enum Phase { Queued, Dispatching, Awaiting, DirectQueued, DirectAwaiting, Done } phase=Queued;
         Result result=Result::NativeRejected;
         uint64_t serial=0;
+        bool directFailed=false;
     };
-    Admission Admit(int fd,const Request &request) {
+    Admission Admit(int fd,const Request &request,bool directReads=false) {
         vdrsuite::agent::music::Query q;
         if(!vdrsuite::agent::music::decodeQuery(request.payload,q)) return Admission::Invalid;
         auto job=std::make_unique<Job>();
@@ -88,6 +101,7 @@ public:
         copy(n.albumArtist,q.albumArtist); copy(n.genre,q.genre); copy(n.search,q.search);
         std::lock_guard<std::mutex> guard(mutex_);
         if(job_) return Admission::Busy;
+        if(directReads && ((q.kind>=vdrsuite::agent::music::Tracks && q.kind<=vdrsuite::agent::music::Playlists) || q.kind==vdrsuite::agent::music::TrackHistory)) job->phase=Job::DirectQueued;
         job->serial=++serial_; job_=std::move(job); return Admission::Accepted;
     }
     // MainThreadHook only. Try-lock admission; no provider call while holding
@@ -155,12 +169,70 @@ public:
             job_->phase=Job::Done;
         }
     }
+    // Only the existing socket accept worker calls this method and Take().
+    // No DB work or waiting for the native QueryWorker here. The old
+    // main-thread dispatcher cannot claim a direct job.
+    void DispatchReadOnly(const Caller &call) {
+        if(!call) return;
+        Job *job=nullptr;
+        Job::Phase phase=Job::Done;
+        {
+            std::lock_guard<std::mutex> guard(mutex_);
+            if(!job_ || vdrsuite::agent::control::monotonicNowNanoseconds()>=job_->request.deadlineNanoseconds) return;
+            phase=job_->phase;
+            if(phase!=Job::DirectQueued && phase!=Job::DirectAwaiting) return;
+            job=job_.get();
+        }
+        if(phase==Job::DirectQueued) {
+            auto q=job->query;
+            if(q.kind==vdrsuite::agent::music::TrackHistory) q.kind=8;
+            const bool available=call("MP3-CatalogReadSubmit-v1",&q);
+            std::lock_guard<std::mutex> guard(mutex_);
+            if(!available) { job->phase=Job::Queued; return; }
+            if(q.size==sizeof(q) && q.status==0 && q.requestId) {
+                job->query.requestId=q.requestId;
+                job->phase=Job::DirectAwaiting;
+            } else {
+                job->status=q.size==sizeof(q) && q.status>0 && q.status<=5?q.status:5;
+                job->result=Result::NativeRejected;
+                job->phase=Job::Done;
+            }
+            return;
+        }
+        MP3CatalogReadTakeV1 read{};
+        read.size=sizeof(read); read.capacity=static_cast<uint32_t>(job->rows.size());
+        read.requestId=job->query.requestId; read.rows=job->rows.data();
+        const bool available=call("MP3-CatalogReadTake-v1",&read);
+        std::lock_guard<std::mutex> guard(mutex_);
+        const bool shape=available && read.size==sizeof(read) &&
+            read.requestId==job->query.requestId && read.rows==job->rows.data() &&
+            read.capacity==job->rows.size();
+        if(shape && read.ready==0) return;
+        if(shape && read.ready==1 && read.result.size==sizeof(read.result) &&
+            (!read.result.count || read.result.rows==job->rows.data()) &&
+            CompleteResultLocked(read.result)) return;
+        // Leave the outstanding ID available for the accept worker to cancel.
+        job->status=5; job->result=Result::InternalFailure;
+        job->phase=Job::DirectAwaiting;
+        job->directFailed=true;
+    }
+    static void CancelReadOnly(const Job &job,const Caller &call) {
+        if(!call || job.phase!=Job::DirectAwaiting || !job.query.requestId) return;
+        MP3CatalogReadCancelV1 cancel{};
+        cancel.size=sizeof(cancel); cancel.requestId=job.query.requestId;
+        call("MP3-CatalogReadCancel-v1",&cancel);
+    }
     // Native result callback, same VDR main thread. Copy bounded borrowed rows
     // before return; no SQL, string encoding, socket I/O or external callback.
     bool OnResult(const MP3CatalogResultV1 &r) {
         if(r.size!=sizeof(r)) return false;
         std::lock_guard<std::mutex> guard(mutex_);
-        if(!job_ || job_->phase!=Job::Awaiting || r.requestId!=job_->query.requestId ||
+        if(!job_ || job_->phase!=Job::Awaiting) return false;
+        return CompleteResultLocked(r);
+    }
+private:
+    bool CompleteResultLocked(const MP3CatalogResultV1 &r) {
+        if(!job_ || r.requestId!=job_->query.requestId ||
            r.kind!=(job_->query.kind==vdrsuite::agent::music::TrackSource?6U:
                     job_->query.kind==vdrsuite::agent::music::TrackAudio?7U:
                     job_->query.kind==vdrsuite::agent::music::TrackHistory?8U:job_->query.kind)) return false;
@@ -176,6 +248,7 @@ public:
         }
         job_->phase=Job::Done; return true;
     }
+public:
     // Existing accept worker owns the socket and deadline. Never hold the slot
     // mutex across serialization or socket I/O.
     std::unique_ptr<Job> Take(bool stopping=false) {
@@ -184,7 +257,7 @@ public:
         if(stopping) job_->result=Result::ProviderUnavailable;
         else if(vdrsuite::agent::control::monotonicNowNanoseconds()>=job_->request.deadlineNanoseconds)
             job_->result=Result::DeadlineExpired;
-        else if(job_->phase!=Job::Done) return {};
+        else if(job_->phase!=Job::Done && !job_->directFailed) return {};
         return std::move(job_);
     }
     static bool Encode(const Job &job,std::string &payload) {

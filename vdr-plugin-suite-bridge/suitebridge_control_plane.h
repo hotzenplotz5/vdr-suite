@@ -58,7 +58,7 @@ public:
       std::size_t backgroundProviderQueueCapacity = 16);
   ~SuiteBridgeControlPlane();
 
-  bool Start(Handler handler, Logger logger = {});
+  bool Start(Handler handler, Logger logger = {}, SuiteBridgeMusicCatalog::Caller directMusicCatalog = {});
   void Stop();
   bool Running() const;
   bool PublishHbbtvPresentationChanged(
@@ -129,6 +129,7 @@ private:
   std::string socketPath_;
   std::array<std::size_t, ServiceClassCount> queueCapacity_;
   Handler handler_;
+  SuiteBridgeMusicCatalog::Caller directMusicCatalogCaller_;
   SuiteBridgeMusicCatalog musicCatalog_;
   SuiteBridgeMusicControl musicControl_;
   SuiteBridgeMusicPlay musicPlay_;

@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-05 — Music catalog transport latency (development)
+
+- Prefer optional MP3 nonblocking metadata submit/take/cancel services in the existing SuiteBridge socket worker; preserve the legacy main-thread path for older providers and for native source resolution, queue and lyrics. The existing native QueryWorker remains the sole catalog reader. Distinguish success, deadline and rejection in catalog diagnostics. Native MP3 prerequisite c034a40ea4d178cc34b1d3a8086e7ba334faa8e8; build and real-host latency acceptance pending.
+
 ## 2026-12-05 — Mandatory add-on Home performance and Music artwork demand (development)
 
 - Document the maintainer's cross-add-on Home performance and UI requirement in ADR-0068. Music Home starts individual visible artwork requests in the native single-slot order, retains unchanged rails, avoids redundant warm catalog reads and uses a compact playback-target choice. Real cold/warm Home and TV continuity remain unverified.

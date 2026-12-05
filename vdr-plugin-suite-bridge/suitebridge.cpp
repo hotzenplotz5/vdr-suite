@@ -387,6 +387,10 @@ bool cPluginSuiteBridge::Start(void)
           },
           [](const std::string &message) {
             isyslog("%s", message.c_str());
+          },
+          [](const char *id, void *data) {
+            auto *provider=cPluginManager::GetPlugin("mp3");
+            return provider && provider->Service(id,data);
           })) {
     statusMonitor_.Deactivate();
     (void)lifecycle_.BeginStop();

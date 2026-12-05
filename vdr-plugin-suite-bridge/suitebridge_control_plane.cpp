@@ -92,12 +92,13 @@ std::size_t SuiteBridgeControlPlane::classIndex(ServiceClass serviceClass)
   return 0;
 }
 
-bool SuiteBridgeControlPlane::Start(Handler handler, Logger logger)
+bool SuiteBridgeControlPlane::Start(Handler handler, Logger logger, SuiteBridgeMusicCatalog::Caller directMusicCatalog)
 {
   if (running_.load() || !handler || !safePath(socketPath_))
     return false;
 
   handler_ = std::move(handler);
+  directMusicCatalogCaller_ = std::move(directMusicCatalog);
   logger_ = std::move(logger);
   stopRequested_.store(false);
   {
@@ -595,6 +596,7 @@ void SuiteBridgeControlPlane::finishMusicCatalog(bool stopping)
 {
   auto job = musicCatalog_.Take(stopping);
   if (!job) return;
+  SuiteBridgeMusicCatalog::CancelReadOnly(*job,directMusicCatalogCaller_);
   auto result = job->result;
   std::string payload;
   if ((result == Result::Success || result == Result::NativeRejected) &&
@@ -604,11 +606,13 @@ void SuiteBridgeControlPlane::finishMusicCatalog(bool stopping)
   }
   if (result != Result::Success) ++rejected_;
   if (result == Result::DeadlineExpired &&
-      job->phase == SuiteBridgeMusicCatalog::Job::Queued)
+      (job->phase == SuiteBridgeMusicCatalog::Job::Queued || job->phase == SuiteBridgeMusicCatalog::Job::DirectQueued))
     ++deadlineExpiredBeforeExecution_;
   sendResult(job->fd, job->request, result,
       result == Result::Success ? 900 : result == Result::NativeRejected ? 451 : 0,
-      payload, "music_catalog_completion");
+      payload, result == Result::Success ? "music_catalog_success" :
+          result == Result::DeadlineExpired ? "music_catalog_deadline" :
+          result == Result::NativeRejected ? "music_catalog_native_rejected" : "music_catalog_failed");
   close(job->fd);
 }
 
@@ -621,6 +625,13 @@ void SuiteBridgeControlPlane::acceptLoop()
     finishMusicEdit();
     finishMusicScan();
     finishMusicPlay();
+    musicCatalog_.DispatchReadOnly([this](const char *id, void *data) {
+      if(!directMusicCatalogCaller_) return false;
+      const bool available=directMusicCatalogCaller_(id,data);
+      if(available && std::strcmp(id,"MP3-CatalogReadSubmit-v1")==0)
+        ++executedByOperation_[operationIndex(Operation::MusicCatalogQuery)];
+      return available;
+    });
     finishMusicCatalog();
     finishMusicArtwork();
     pollfd descriptors[2]={{listenFd_,POLLIN,0},
@@ -769,7 +780,7 @@ void SuiteBridgeControlPlane::acceptLoop()
     }
 
     if (request.operation == Operation::MusicCatalogQuery) {
-      const auto admitted = musicCatalog_.Admit(client, request);
+      const auto admitted = musicCatalog_.Admit(client, request, static_cast<bool>(directMusicCatalogCaller_));
       if (admitted == SuiteBridgeMusicCatalog::Admission::Accepted) {
         ++admittedByOperation_[operationIndex(request.operation)];
       } else {
