@@ -1037,3 +1037,42 @@ accepted isolated calibration. The operator can run
 python3 tools/vdr_suite_media_resources.py --samples 5 --interval 2
 from the repository, using the existing root shell. These short intervals
 establish baseline observations, not long-duration playback acceptance.
+
+### LIVE-PERF.7a — first real host evidence (2026-12-06)
+
+Operator output at 14:36:59 and 14:42:38 CET confirms that the actual
+measurement host is the Intel Pentium Silver J5005 (four online logical
+CPUs, daemon allowed CPUs 0-3, i915 device 0000:00:02.0), not the planned
+i5-14500 host. Do not mix capacity conclusions across these systems.
+The operator fetched diagnostic commit 99ead466d678d146df2ec61a355ae4c8f800da75
+and reported the running daemon active; no new product installation was
+performed. Each observation contains five approximately 2.084-second
+intervals. Arithmetic means of the reported interval values:
+
+| Metric | A: native VDR reference | B: one observed Copy worker |
+| --- | ---: | ---: |
+| Host CPU busy percent | 22.15 | 23.41 |
+| CPU PSI some percent | 0.23 | 0.70 |
+| Suite process 62212 CPU percent of one logical CPU | 71.62 | 65.33 |
+| VDR CPU percent of one logical CPU | 8.83 | 11.70 |
+| FFmpeg CPU percent of one logical CPU | none observed | 7.87 |
+| VDR DRM client 18 render engine-s/s | 0.075 | 0.077 |
+| VDR DRM client 18 video engine-s/s | 0.108 | 0.110 |
+
+All ten intervals reported three DRM descriptors, zero unparsed
+descriptors, zero unmatched clients and zero inaccessible fd directories.
+VDR client 18 supplied the nonzero GPU engine deltas. B showed one
+FFmpeg child (68088, parent 62212) using video Copy throughout, with no
+additional FFmpeg VAAPI process or DRM client. Therefore B is a useful
+single-Copy reference, not the intended simultaneous SD VAAPI plus HD
+Copy observation. No reason for the absent second worker or independent
+playback continuity was established by this output. A separate check
+of both client sessions and existing live diagnostics is necessary before
+drawing any parallel-transcoding conclusion.
+
+The Suite process already consumes a substantial fraction of one logical
+CPU in both observations; its exact work and thread distribution are not
+established. Do not attribute this baseline to FFmpeg or assume resource
+saturation, or use these short observations to define production CPU/GPU
+thresholds or maximum session counts. No production policy or admission
+change follows from these two samples alone.
