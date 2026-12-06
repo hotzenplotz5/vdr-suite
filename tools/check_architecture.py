@@ -83,6 +83,10 @@ SQLITE_ALLOWED_CONTRACT_TESTS = {
     # Disposable Genre EPG snapshot fixture counts a single SQLite transaction
     # through sqlite3_trace_v2; scoped to this exact contract test.
     "api/rest/tests/test_genre_browser_epg_type_snapshot.cpp",
+    # Exact temporary SQLite fixtures: bounded retry under a competing writer
+    # and trace of the lightweight Recording metadata inventory read.
+    "api/rest/tests/test_genre_browser_controller.cpp",
+    "core/vdr/tests/test_vdr_recording_native_metadata_enrichment_service.cpp",
     # Packaging P7 and bounded Agent/Timer SQLite persistence tests. These are
     # exact files using disposable fixtures; no blanket core/*/tests waiver.
     "core/agent/tests/test_backend_agent_command_delivery.cpp",
@@ -243,6 +247,8 @@ def check_sqlite_boundary_contract() -> list[str]:
     # Disposable Genre EPG snapshot fixture counts a single SQLite transaction
     # through sqlite3_trace_v2; scoped to this exact contract test.
     "api/rest/tests/test_genre_browser_epg_type_snapshot.cpp",
+        "api/rest/tests/test_genre_browser_controller.cpp",
+        "core/vdr/tests/test_vdr_recording_native_metadata_enrichment_service.cpp",
         "core/agent/tests/test_backend_agent_command_delivery.cpp",
         "core/agent/tests/test_backend_agent_command_reservation.cpp",
         "core/agent/tests/test_backend_agent_native_timer_delete_assignment.cpp",
@@ -279,6 +285,8 @@ def check_sqlite_boundary_contract() -> list[str]:
         "core/media/src/RepositoryHelper.cpp",
         "core/daemon/src/SeriesArtworkBackendSettingsHelper.cpp",
         "core/metadata/tests/test_metadata_identity.cpp",
+        "api/rest/tests/test_genre_browser_controller_helper.cpp",
+        "core/vdr/tests/test_vdr_recording_native_metadata_enrichment_helper.cpp",
         "api/rest/src/FakeRepository.cpp",
         "apps/example/src/FakeRepository.cpp",
     ]

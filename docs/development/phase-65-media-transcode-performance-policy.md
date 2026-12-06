@@ -1374,3 +1374,20 @@ SELECTs for the narrow reads and verifies the full read retains persisted
 profiles. The existing Web controller regression checks manual precedence,
 native fallback, portrait requests, detail and compatibility fallback.
 Full candidate compilation, CI and real browser timing remain to be verified.
+
+### LIVE-PERF.7 — scope manual metadata profile reads to actual consumers
+
+The historical native-info repair batch only uses selected TMDb identity and
+title/overview/episode fields. Reuse its existing backend-scoped manual
+assignment reader without the cast join, ordering or global profile read.
+Active bindings, aliases, selected-assignment semantics and default full
+batch behavior remain identical. Individual full Web detail and portrait
+reads reuse the assignment-scoped profile projection already used by
+Public-v1; there is no longer a global profile scan on individual reads.
+Regression traces cover the narrow batch, single detail and stored portraits.
+
+The architecture job on 2433974d reported two unregistered direct SQLite
+contract tests, not a production boundary failure. Register exactly the
+existing disposable contention and inventory trace fixtures under ADR-0050,
+including positive and look-alike negative checks. No production exemption
+or disabled guard. Native CI and host measurements remain pending.
