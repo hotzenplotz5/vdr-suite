@@ -3,11 +3,26 @@
 
 #include <cassert>
 #include <cstdlib>
+#include <fstream>
 #include <string>
+#include <unistd.h>
 
 int main()
 {
     unsetenv("VDR_SUITE_MEDIA_VIDEO_ENCODER");
+    unsetenv("VDR_SUITE_MEDIA_VAAPI_DEVICE");
+    char profilePath[] = "/tmp/vdr-suite-settings-profile-XXXXXX";
+    const int fd = mkstemp(profilePath);
+    assert(fd >= 0);
+    close(fd);
+    {
+        std::ofstream profile(profilePath);
+        profile << "version=4\nvaapi.device=/dev/dri/renderD128\n"
+                << "deinterlace.vaapi=6.85\n"
+                << "live-native.h264.720x576.main.30.50-1.vaapi=13.3\n";
+        assert(profile.good());
+    }
+    setenv("VDR_SUITE_MEDIA_TRANSCODE_PROFILE", profilePath, 1);
     Database database;
     assert(database.open(":memory:"));
 
@@ -23,6 +38,9 @@ int main()
     assert(response.body.find("\"backendId\":\"backend-a\"") != std::string::npos);
     assert(response.body.find("\"managed\":false") != std::string::npos);
     assert(response.body.find("/dev/dri/") == std::string::npos);
+    assert(response.body.find("\"liveVaapiSamples\":[") != std::string::npos);
+    assert(response.body.find("\"key\":\"live-native.h264.720x576.main.30.50-1.vaapi\",\"speed\":13.3") != std::string::npos);
+    assert(response.body.find("\"key\":\"deinterlace.vaapi\",\"speed\":6.85") != std::string::npos);
 
     assert(runtime.tryHandlePost(
         "/api/backends/backend-a/settings/media-transcode",
@@ -85,5 +103,7 @@ int main()
 
     runtime.reset();
     assert(!runtime.configured());
+    unsetenv("VDR_SUITE_MEDIA_TRANSCODE_PROFILE");
+    unlink(profilePath);
     return 0;
 }

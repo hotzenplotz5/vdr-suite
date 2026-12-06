@@ -181,6 +181,44 @@
     );
   }
 
+  function liveCalibrationRows(snapshot) {
+    const samples = Array.isArray(snapshot.liveVaapiSamples) ? snapshot.liveVaapiSamples : [];
+    const threshold = Number(snapshot.minimumRealtimeThreshold);
+    const available = Boolean(snapshot.vaapi && snapshot.vaapi.available);
+    return samples.filter(function (sample) {
+      return sample && typeof sample.key === 'string' &&
+        Number.isFinite(sample.speed) && sample.speed > 0;
+    }).map(function (sample) {
+      const status = !available ? text('Hardware nicht verfügbar', 'Hardware unavailable') :
+        !Number.isFinite(threshold) ? text('Schwelle unbekannt', 'Threshold unknown') :
+        sample.speed >= threshold ? text('Echtzeitfähig', 'Real-time capable') :
+          text('Unter Echtzeit-Schwelle', 'Below real-time threshold');
+      return {key: sample.key, value: sample.speed.toFixed(3) + '× · ' + status};
+    });
+  }
+
+  function renderLiveCalibration(card, snapshot) {
+    const target = card.querySelector('[data-media-transcode-live-samples]');
+    if (!target) return;
+    target.textContent = '';
+    const rows = liveCalibrationRows(snapshot);
+    if (!rows.length) {
+      target.appendChild(element('p', {}, text(
+        'Keine einzelnen Live-VAAPI-Messwerte verfügbar.',
+        'No individual Live VAAPI measurements available.'
+      )));
+      return;
+    }
+    const list = element('dl', {className: 'media-transcode-settings-diagnostics'});
+    rows.forEach(function (row) {
+      const item = element('div', {});
+      item.appendChild(element('dt', {}, row.key));
+      item.appendChild(element('dd', {}, row.value));
+      list.appendChild(item);
+    });
+    target.appendChild(list);
+  }
+
   function applySnapshot(card, snapshot) {
     const selector = card.querySelector('[data-media-transcode-mode]');
     selector.value = snapshot.managed
@@ -225,6 +263,7 @@
     setDiagnostic(card, 'vaapi-reason', String(vaapi.reason || '—'));
     const guidance = card.querySelector('[data-media-transcode-guidance]');
     if (guidance) guidance.textContent = autoCalibrationGuidance(snapshot);
+    renderLiveCalibration(card, snapshot);
   }
 
   function diagnosticRow(list, label, attribute) {
@@ -284,6 +323,15 @@
       'data-media-transcode-guidance': 'true',
       role: 'status'
     }, ''));
+
+    card.appendChild(element('h4', {}, text(
+      'Live-TV-Kalibrierung', 'Live TV calibration'
+    )));
+    card.appendChild(element('p', {className: 'media-transcode-settings-muted'}, text(
+      'Einzelmessungen des aktiven Profils. Sie sind keine Anzahl paralleler Streams.',
+      'Individual measurements from the active profile. They do not represent concurrent stream capacity.'
+    )));
+    card.appendChild(element('div', {'data-media-transcode-live-samples': 'true'}, '—'));
 
     const help = element('div', {className: 'media-transcode-settings-muted'});
     const notes = element('ul', {className: 'media-transcode-settings-help'});

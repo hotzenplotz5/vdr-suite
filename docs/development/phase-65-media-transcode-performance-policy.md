@@ -679,3 +679,24 @@ The catalog and batch hardware acceptance is complete; production profile
 activation was intentionally not performed. LIVE-PERF.6 is the operator
 calibration wizard based on these existing calibration commands, with
 LIVE-PERF.7 resources and LIVE-PERF.8 clients following.
+
+
+## LIVE-PERF.6 — calibration wizard, existing evidence view (first slice)
+
+Extend the existing authorized backend media-transcode settings snapshot
+and Web settings card with individual Live VAAPI measurements, rather than
+introducing a new settings surface. The data are obtained from the same
+resolved policy and selected render-node profile as playback. Include the
+legacy measured HD and MPEG-2 SD entries and exact native keys; omit samples
+not bound to the selected device. No device paths, source recording paths or
+unparsed profile comments are returned. The UI distinguishes measured
+speeds, below-threshold measurements and unavailable hardware, and does not
+infer concurrent capacity. The existing encoder settings remain unchanged.
+
+This is the read-only evidence step of the wizard, not the execution step.
+A later slice must bind an explicit operator calibration operation to the
+execution host, stage and review measured results, and apply them without
+overwriting unrelated existing evidence. No benchmark is started by a
+settings GET or by opening the card. Do not expose shell commands or arbitrary
+FFmpeg arguments via the browser. The current CLI and its temporary-profile
+workflow remain supported. No client changes or deployment in this slice.

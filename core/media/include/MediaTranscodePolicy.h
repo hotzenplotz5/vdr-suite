@@ -62,6 +62,8 @@ struct MediaTranscodePolicyDiagnostics
     bool vaapiSuitable = false;
     bool forcedVaapiBelowThreshold = false;
     std::string vaapiReason;
+    // Measured Live workloads for the selected execution render node.
+    std::map<std::string, double> liveVaapiSamples;
 };
 
 class MediaTranscodePolicy

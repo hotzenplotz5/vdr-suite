@@ -229,10 +229,12 @@ int main()
         auto policy = MediaTranscodePolicy::fromEnvironment(MediaVideoEncoderMode::Auto, true);
         assert(policy.diagnostics().vaapiCalibrated);
         assert(policy.diagnostics().vaapiSuitable);
+        assert(policy.diagnostics().liveVaapiSamples.at(sd.nativeCalibrationKey()) == 8.0);
         assert(policy.applyLive(profile, sd).videoEncoderBackend == MediaVideoEncoderBackend::Vaapi);
         ::setenv("VDR_SUITE_MEDIA_VAAPI_DEVICE", "/dev/dri/renderD128", 1);
         policy = MediaTranscodePolicy::fromEnvironment(MediaVideoEncoderMode::Auto, true);
         assert(!policy.diagnostics().vaapiCalibrated);
+        assert(policy.diagnostics().liveVaapiSamples.empty());
         assert(policy.applyLive(profile, sd).videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
         std::filesystem::remove(path);
         clearPolicyEnvironment();

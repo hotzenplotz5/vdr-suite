@@ -76,7 +76,7 @@ assert.strictEqual(typeof document.listeners.DOMContentLoaded, 'function');
 
 // Validate the actual UI decision helper for MLD calibration outcomes.
 const guidanceStart = source.indexOf('function autoCalibrationGuidance(');
-const guidanceEnd = source.indexOf('function applySnapshot(', guidanceStart);
+const guidanceEnd = source.indexOf('function liveCalibrationRows(', guidanceStart);
 assert(guidanceStart >= 0 && guidanceEnd > guidanceStart);
 const guidance = new Function('text',
   source.slice(guidanceStart, guidanceEnd) + '\nreturn autoCalibrationGuidance;')(
@@ -95,5 +95,25 @@ assert(guidance({effectiveMode:'auto', calibration:{
 assert(guidance({effectiveMode:'software'}).includes('x264'));
 assert.strictEqual(guidance({effectiveMode:'vaapi'}), '');
 assert(source.includes('data-media-transcode-guidance'));
+
+const rowsStart = source.indexOf('function liveCalibrationRows(');
+const rowsEnd = source.indexOf('function renderLiveCalibration(', rowsStart);
+assert(rowsStart >= 0 && rowsEnd > rowsStart);
+const liveRows = new Function('text',
+  source.slice(rowsStart, rowsEnd) + '\nreturn liveCalibrationRows;')(
+    function(de) {return de;});
+assert.strictEqual(liveRows({}).length, 0);
+const samples = [
+  {key:'live-native.h264.720x576.main.30.50-1.vaapi',speed:13.3},
+  {key:'live-native.h264.704x576.main.30.25-1.vaapi',speed:1.1},
+  {key:'invalid',speed:NaN}
+];
+const rows = liveRows({liveVaapiSamples:samples,minimumRealtimeThreshold:1.25,vaapi:{available:true}});
+assert.strictEqual(rows.length, 2);
+assert.strictEqual(rows[0].value, '13.300× · Echtzeitfähig');
+assert.strictEqual(rows[1].value, '1.100× · Unter Echtzeit-Schwelle');
+assert(liveRows({liveVaapiSamples:samples,minimumRealtimeThreshold:1.25,
+  vaapi:{available:false}})[0].value.includes('Hardware nicht verfügbar'));
+assert(source.includes('data-media-transcode-live-samples'));
 
 console.log('test_media_transcode_settings_runtime passed');

@@ -96,7 +96,15 @@ std::string serialize(const MediaTranscodeBackendSettingsSnapshot& settings)
            << ",\"suitable\":" << jsonBool(d.vaapiSuitable)
            << ",\"forcedBelowThreshold\":" << jsonBool(d.forcedVaapiBelowThreshold)
            << ",\"reason\":\"" << jsonEscape(d.vaapiReason) << "\"}"
-           << ",\"availableManagedModes\":[\"auto\",\"software\",\"vaapi\"]}";
+           << ",\"liveVaapiSamples\":[";
+    bool first = true;
+    for (const auto& sample : d.liveVaapiSamples) {
+        if (!first) output << ',';
+        first = false;
+        output << "{\"key\":\"" << jsonEscape(sample.first)
+               << "\",\"speed\":" << sample.second << "}";
+    }
+    output << "],\"availableManagedModes\":[\"auto\",\"software\",\"vaapi\"]}";
     return output.str();
 }
 

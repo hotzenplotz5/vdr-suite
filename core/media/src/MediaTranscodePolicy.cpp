@@ -534,6 +534,25 @@ MediaTranscodePolicyDiagnostics MediaTranscodePolicy::diagnostics() const
          std::any_of(config_.liveNativeVaapiSpeeds.begin(), config_.liveNativeVaapiSpeeds.end(),
              [&](const auto& entry) { return entry.second < config_.minimumRealtimeSpeed; }));
 
+    if (config_.calibrationProfileValid) {
+        const auto hd = hardwareSpeed(MediaTranscodeWorkload::Deinterlace,
+                                      MediaVideoEncoderBackend::Vaapi);
+        if (hd) result.liveVaapiSamples["deinterlace.vaapi"] = *hd;
+        if (config_.liveMpeg2SdVaapiSpeed)
+            result.liveVaapiSamples["live-mpeg2-sd.vaapi"] = *config_.liveMpeg2SdVaapiSpeed;
+        for (const auto& entry : config_.liveNativeVaapiSpeeds) {
+            // Diagnostics must not publish arbitrary text from a local profile.
+            const auto& key = entry.first;
+            if (key.size() <= 128U && std::all_of(key.begin(), key.end(),
+                    [](unsigned char ch) {
+                        return (ch >= 'a' && ch <= 'z') ||
+                            (ch >= '0' && ch <= '9') || ch == '.' || ch == '-';
+                    }) && std::isfinite(entry.second) && entry.second > 0.0 &&
+                    entry.second <= 100.0)
+                result.liveVaapiSamples.emplace(entry);
+        }
+    }
+
     if (!result.vaapiAvailable) {
         result.vaapiReason = "VAAPI device is not available on the execution host";
     }
