@@ -16,6 +16,7 @@ struct MediaTranscodeBackendSettingsSnapshot
     std::string effectiveMode = "auto";
     std::string configurationSource = "default";
     MediaTranscodePolicyDiagnostics diagnostics;
+    std::string calibratorStatus = "unknown";
 };
 
 struct MediaTranscodeBackendSettingsUpdate

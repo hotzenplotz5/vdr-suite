@@ -23,6 +23,7 @@ int main()
         assert(profile.good());
     }
     setenv("VDR_SUITE_MEDIA_TRANSCODE_PROFILE", profilePath, 1);
+    setenv("VDR_SUITE_MEDIA_CALIBRATOR", profilePath, 1);
     Database database;
     assert(database.open(":memory:"));
 
@@ -38,6 +39,8 @@ int main()
     assert(response.body.find("\"backendId\":\"backend-a\"") != std::string::npos);
     assert(response.body.find("\"managed\":false") != std::string::npos);
     assert(response.body.find("/dev/dri/") == std::string::npos);
+    assert(response.body.find("\"calibratorStatus\":\"missing\"") != std::string::npos);
+    assert(response.body.find(profilePath) == std::string::npos);
     assert(response.body.find("\"liveVaapiSamples\":[") != std::string::npos);
     assert(response.body.find("\"key\":\"live-native.h264.720x576.main.30.50-1.vaapi\",\"speed\":13.3") != std::string::npos);
     assert(response.body.find("\"key\":\"deinterlace.vaapi\",\"speed\":6.85") != std::string::npos);
@@ -104,6 +107,7 @@ int main()
     runtime.reset();
     assert(!runtime.configured());
     unsetenv("VDR_SUITE_MEDIA_TRANSCODE_PROFILE");
+    unsetenv("VDR_SUITE_MEDIA_CALIBRATOR");
     unlink(profilePath);
     return 0;
 }

@@ -116,4 +116,14 @@ assert(liveRows({liveVaapiSamples:samples,minimumRealtimeThreshold:1.25,
   vaapi:{available:false}})[0].value.includes('Hardware nicht verfügbar'));
 assert(source.includes('data-media-transcode-live-samples'));
 
+const statusStart = source.indexOf('function calibratorStatusText(');
+const statusEnd = source.indexOf('function renderLiveCalibration(', statusStart);
+assert(statusStart >= 0 && statusEnd > statusStart);
+const toolStatus = new Function('text',
+  source.slice(statusStart, statusEnd) + '\nreturn calibratorStatusText;')(
+    function(de) {return de;});
+assert(toolStatus('ready').includes('Kompatibles Werkzeug'));
+assert(toolStatus('missing').includes('fehlt'));
+assert(toolStatus('incompatible').includes('veraltet'));
+assert(toolStatus(undefined).includes('unbekannt'));
 console.log('test_media_transcode_settings_runtime passed');

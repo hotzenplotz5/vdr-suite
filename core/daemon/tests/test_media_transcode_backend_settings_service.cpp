@@ -3,7 +3,10 @@
 
 #include <cassert>
 #include <cstdlib>
+#include <fstream>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -41,6 +44,13 @@ int main()
     unsetenv("VDR_SUITE_MEDIA_X264_UHD_PRESET");
     setEncoderEnvironment(nullptr);
 
+    char helperPath[] = "/tmp/vdr-suite-calibrator-contract-XXXXXX";
+    const int helperFd = mkstemp(helperPath);
+    assert(helperFd >= 0);
+    close(helperFd);
+    unlink(helperPath);
+    setenv("VDR_SUITE_MEDIA_CALIBRATOR", helperPath, 1);
+
     Database database;
     assert(database.open(":memory:"));
     MediaTranscodeBackendSettingsService settings(database, "backend-a");
@@ -51,6 +61,26 @@ int main()
     assert(!snapshot.managed);
     assert(snapshot.configurationSource == "default");
     assert(snapshot.effectiveMode == "auto");
+    assert(snapshot.calibratorStatus == "missing");
+    {
+        std::ofstream helper(helperPath);
+        helper << "#!/bin/sh\nprintf '%s\\n' old-version\n";
+        assert(helper.good());
+    }
+    assert(chmod(helperPath, 0700) == 0);
+    assert(settings.get().calibratorStatus == "incompatible");
+    {
+        std::ofstream helper(helperPath);
+        helper << "#!/bin/sh\n"
+               << "test \"$1\" = --wizard-contract || exit 1\n"
+               << "printf '%s\\n' vdr-suite-media-calibrate-wizard=1\n";
+        assert(helper.good());
+    }
+    assert(settings.get().calibratorStatus == "ready");
+    setenv("VDR_SUITE_MEDIA_CALIBRATOR", "relative-helper", 1);
+    assert(settings.get().calibratorStatus == "incompatible");
+    setenv("VDR_SUITE_MEDIA_CALIBRATOR", helperPath, 1);
+    unlink(helperPath);
 
     setEncoderEnvironment("software");
     snapshot = settings.get();
@@ -144,5 +174,6 @@ int main()
     assert(!settings.resolvePolicy(unavailable));
 
     setEncoderEnvironment(nullptr);
+    unsetenv("VDR_SUITE_MEDIA_CALIBRATOR");
     return 0;
 }

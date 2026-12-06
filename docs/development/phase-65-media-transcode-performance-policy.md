@@ -719,3 +719,16 @@ The daemon-only installer does not update the helper; operators must use
 the existing helper install target or matching runtime package. An existing
 legacy executable is not automatically deleted by this source change.
 MLD recipe inclusion and runtime remain separate verification items.
+
+
+The existing settings API and card also report the result of the helper
+protocol probe as `calibratorStatus`: ready, missing or incompatible.
+The execution host's default path is `/usr/bin/vdr-suite-media-calibrate`;
+an explicit absolute `VDR_SUITE_MEDIA_CALIBRATOR` in the daemon deployment
+environment supports other native layouts. The fixed read-only command
+uses MediaProcessRunner (not a shell or PATH search); an old helper's
+unsupported argument cannot trigger calibration. No file path is returned
+to the browser. The probe is independent of the playback encoder decision
+and is not a new playback admission condition. It establishes helper
+compatibility only, not hardware throughput. Benchmark execution, progress
+and result activation are not yet exposed to the browser.

@@ -11,6 +11,23 @@
 namespace
 {
 constexpr const char* FfmpegExecutable = "/usr/bin/ffmpeg";
+constexpr const char* DefaultCalibratorExecutable = "/usr/bin/vdr-suite-media-calibrate";
+
+std::string probeCalibrator()
+{
+    // Use the system package layout, never an ambient PATH lookup that may
+    // select a stale /usr/local executable. Other native layouts can set
+    // the absolute helper path in the service deployment configuration.
+    const char* configured = std::getenv("VDR_SUITE_MEDIA_CALIBRATOR");
+    const std::string executable = configured && *configured
+        ? configured : DefaultCalibratorExecutable;
+    if (executable.front() != '/') return "incompatible";
+    if (::access(executable.c_str(), R_OK | X_OK) != 0) return "missing";
+    const auto probe = MediaProcessRunner().runAndCapture(
+        {executable, "--wizard-contract"}, "/", std::chrono::seconds(3), 1024U);
+    return probe.success && probe.output == "vdr-suite-media-calibrate-wizard=1\n"
+        ? "ready" : "incompatible";
+}
 constexpr auto VaapiCapabilityProbeTimeout = std::chrono::seconds(3);
 constexpr std::size_t MaximumVaapiCapabilityProbeOutputBytes = 64U * 1024U;
 
@@ -180,6 +197,7 @@ MediaTranscodeBackendSettingsService::snapshotLocked() const
     snapshot.effectiveMode =
         MediaTranscodePolicy::videoEncoderModeName(policy.videoEncoderMode());
     snapshot.diagnostics = policy.diagnostics();
+    snapshot.calibratorStatus = probeCalibrator();
     return snapshot;
 }
 

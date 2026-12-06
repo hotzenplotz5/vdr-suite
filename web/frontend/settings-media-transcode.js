@@ -197,6 +197,13 @@
     });
   }
 
+  function calibratorStatusText(status) {
+    if (status === 'ready') return text('Kompatibles Werkzeug installiert', 'Compatible tool installed');
+    if (status === 'missing') return text('Kalibrierungswerkzeug fehlt oder ist nicht ausführbar', 'Calibration tool missing or not executable');
+    if (status === 'incompatible') return text('Kalibrierungswerkzeug veraltet oder inkompatibel', 'Calibration tool outdated or incompatible');
+    return text('Werkzeugstatus unbekannt', 'Tool status unknown');
+  }
+
   function renderLiveCalibration(card, snapshot) {
     const target = card.querySelector('[data-media-transcode-live-samples]');
     if (!target) return;
@@ -263,6 +270,7 @@
     setDiagnostic(card, 'vaapi-reason', String(vaapi.reason || '—'));
     const guidance = card.querySelector('[data-media-transcode-guidance]');
     if (guidance) guidance.textContent = autoCalibrationGuidance(snapshot);
+    setDiagnostic(card, 'calibrator-status', calibratorStatusText(snapshot.calibratorStatus));
     renderLiveCalibration(card, snapshot);
   }
 
@@ -317,6 +325,7 @@
     diagnosticRow(diagnostics, text('Software', 'Software'), 'software');
     diagnosticRow(diagnostics, 'VAAPI', 'vaapi');
     diagnosticRow(diagnostics, text('VAAPI-Status', 'VAAPI status'), 'vaapi-reason');
+    diagnosticRow(diagnostics, text('Kalibrierungswerkzeug', 'Calibration tool'), 'calibrator-status');
     card.appendChild(diagnostics);
     card.appendChild(element('p', {
       className: 'media-transcode-settings-muted',
