@@ -3,6 +3,7 @@
 vdr-suite-media-calibrate \- benchmark transcoding performance for VDR-Suite auto policy
 .SH SYNOPSIS
 .B vdr-suite-media-calibrate
+.RI [ --wizard-contract ]
 .RI [ --output " FILE" ]
 .RI [ --seconds " N" ]
 .RI [ --real-seconds " N" ]
@@ -10,6 +11,9 @@ vdr-suite-media-calibrate \- benchmark transcoding performance for VDR-Suite aut
 .RI [ --standard-source " FILE-OR-REC-DIR" ]
 .RI [ --deinterlace-source " FILE-OR-REC-DIR" ]
 .RI [ --uhd-source " FILE-OR-REC-DIR" ]
+.RI [ --live-native-source " FILE-OR-REC-DIR" ]
+.RI [ --live-fixture " NAME" ]
+.RI [ --live-fixtures ]
 .RI [ --vaapi-device " PATH" ]
 .RI [ --no-vaapi ]
 .SH DESCRIPTION
@@ -25,6 +29,10 @@ benchmarking needs a compatible hardware render node and encoder.
 The program writes the requested profile, but does not restart the daemon;
 the new auto policy is loaded after an operator-controlled daemon restart.
 .SH OPTIONS
+.TP
+.B --wizard-contract
+Print the supported wizard protocol identifier and exit without probing,
+benchmarking or writing any profile.
 .TP
 .BI --output " FILE"
 Write the performance profile to FILE.  Default:
@@ -48,6 +56,19 @@ Use a real interlaced reference for the deinterlacing workload.
 .TP
 .BI --uhd-source " FILE-OR-REC-DIR"
 Use a real UHD source for the UHD workload.
+.TP
+.BI --live-native-source " FILE-OR-REC-DIR"
+Measure a supported interlaced SDR H.264 or MPEG-2 reference and merge its
+exact native VAAPI key into an existing version-4 profile.
+.TP
+.BI --live-fixture " NAME"
+Generate a temporary reference and measure its observed exact native format.
+Repeat to select multiple fixtures. Supported names are h264-sd, h264-hd,
+mpeg2-sd, h264-sd-704, h264-sd-544 and h264-hd-1440.
+.TP
+.B --live-fixtures
+Measure the entire generated Live catalog sequentially. Existing unrelated
+samples are preserved. Use an existing version-4 profile or a copy thereof.
 .TP
 .BI --vaapi-device " PATH"
 VAAPI render node for an optional hardware UHD test, default

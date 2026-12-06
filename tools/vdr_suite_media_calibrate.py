@@ -20,6 +20,7 @@ PRESETS = ("superfast", "veryfast", "faster", "fast")
 QUALITY_ORDER = ("fast", "faster", "veryfast", "superfast")
 MINIMUM_REALTIME_SPEED = 1.25
 PROFILE_VERSION = 4
+WIZARD_CONTRACT = "vdr-suite-media-calibrate-wizard=1"
 DEFAULT_REAL_SOURCE_SECONDS = 30
 DEFAULT_REAL_SOURCE_START = 15
 DEFAULT_VAAPI_DEVICE = "/dev/dri/renderD128"
@@ -630,6 +631,10 @@ def main() -> int:
         )
     )
     parser.add_argument(
+        "--wizard-contract", action="store_true",
+        help="print the supported calibration wizard protocol and exit without measuring",
+    )
+    parser.add_argument(
         "--output",
         default="/var/lib/vdr-suite/media-transcode-performance.conf",
         help="performance profile path",
@@ -694,6 +699,9 @@ def main() -> int:
         help="skip optional VAAPI UHD calibration",
     )
     args = parser.parse_args()
+    if args.wizard_contract:
+        print(WIZARD_CONTRACT)
+        return 0
 
     if args.seconds < 3 or args.seconds > 30:
         parser.error("--seconds must be between 3 and 30")

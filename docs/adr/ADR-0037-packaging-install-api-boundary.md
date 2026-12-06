@@ -228,7 +228,7 @@ MANDIR
 Recommended defaults:
 
 ```make
-PREFIX ?= /usr/local
+PREFIX ?= /usr
 BINDIR ?= $(PREFIX)/bin
 SBINDIR ?= $(PREFIX)/sbin
 SYSCONFDIR ?= /etc

@@ -23,10 +23,11 @@ test-phase65-media-transcode-calibrator-install: test-phase65-media-transcode-ca
 	python3 -m py_compile tools/vdr_suite_media_calibrate.py
 	python3 -c 'import shutil; shutil.rmtree("/tmp/vdr-suite-media-calibrator-install", ignore_errors=True)'
 	$(MAKE) install-media-transcode-calibrator \
-		DESTDIR=/tmp/vdr-suite-media-calibrator-install PREFIX=/usr
+		DESTDIR=/tmp/vdr-suite-media-calibrator-install
 	test -x /tmp/vdr-suite-media-calibrator-install/usr/bin/vdr-suite-media-calibrate
 	/tmp/vdr-suite-media-calibrator-install/usr/bin/vdr-suite-media-calibrate \
 		--help >/dev/null
+	test "$$(/tmp/vdr-suite-media-calibrator-install/usr/bin/vdr-suite-media-calibrate --wizard-contract)" = "vdr-suite-media-calibrate-wizard=1"
 	python3 -c 'import shutil; shutil.rmtree("/tmp/vdr-suite-media-calibrator-install", ignore_errors=True)'
 
 test-phase65-media-transcode-backend-settings:

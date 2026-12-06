@@ -225,7 +225,8 @@ Backend Agent, enrollment tool, Agent administrator, and
 reviewed `vdr-suite-backend-agent.service` unit.
 
 1. After the usual `make install-runtime DESTDIR=...` and
-   `make install-systemd DESTDIR=...` staging steps, run the **opt-in**
+   `make install-systemd DESTDIR=...` staging steps (system package layout
+   `PREFIX=/usr`, or the recipe's explicit native directory variables), run the **opt-in**
    `make stage-mld-first-run-config` target (compatibility adapter for the shared
    `make stage-distribution-first-run-config`) on that same separate
    `DESTDIR` with the actual installed MLD channel-selection path and
@@ -326,3 +327,16 @@ packaging-stage PASS with functional MLD setup or real Live-TV acceptance.
 - **Outstanding MLD adapter work:** read the maintainer-reported `vdr-suite` recipe in `wrynose-ng` and verify that it installs the shared unit and helper files and that the Daemon's `Wants` plus the MLD package/boot ordering actually trigger the one-shot. Apply only missing recipe wiring in the owning GitLab repository when accessible; do not copy enrollment logic.
 - **Read-only diagnostics portability:** `tools/mld66-readonly-inventory.sh` and `tools/mld66-live-readonly-diagnostics.sh` now prefer the installed native `svdrpsend` CLI for optional `CAPS 1` checks and fall back to the MLD `svdrpsend.sh` variant only when the native executable is absent. The live diagnostics additionally expose `vdr-suite-first-run.service`/`.path` states. Productive SuiteBridge traffic remains on the existing native SVDRP socket path; no service or enrollment change is implied.
 - **Acceptance:** `SOURCE_CONTRACT=AVAILABLE`, `DEBIAN_PACKAGE_REGRESSION=PASS`, `MLD_RECIPE_INTEGRATION=NOT_VERIFIED`, `MLD_PACKAGE_BUILD=NOT_RUN`, `AUTO_FIRST_BOOT=NOT_VERIFIED`, `REAL_VDR_LIVE_TV=NOT_VERIFIED`. A passing disposable package install with service starts suppressed is not a first-boot test.
+
+
+### LIVE-PERF.6 calibration helper
+
+The shared runtime staging target includes `vdr-suite-media-calibrate`
+in `$(BINDIR)`; the standard system layout is `/usr/bin`.
+The native recipe must include this executable in the matching runtime
+package, with its Python 3 standard library and FFmpeg/FFprobe dependencies.
+If it uses an explicit native directory override, retain that configuration.
+The wizard protocol is verified with `vdr-suite-media-calibrate --wizard-contract`
+(expected `vdr-suite-media-calibrate-wizard=1`); this performs no benchmark.
+Do not install an additional legacy copy in `/usr/local/bin`.
+The external MLD recipe and real installed helper remain unverified.

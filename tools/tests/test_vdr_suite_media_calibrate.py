@@ -15,6 +15,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 assert module.PROFILE_VERSION == 4
+assert module.WIZARD_CONTRACT == "vdr-suite-media-calibrate-wizard=1"
 assert module.DEFAULT_REAL_SOURCE_SECONDS == 30
 assert module.DEFAULT_REAL_SOURCE_START == 15
 assert module.DEFAULT_VAAPI_DEVICE == "/dev/dri/renderD128"
@@ -328,3 +329,13 @@ with tempfile.TemporaryDirectory(prefix="vdr-suite-batch-test-") as temp:
     failed_key = module.live_native_calibration_key(fixture_cases["h264-sd-704"][0])
     assert not any(line.startswith(failed_key + "=") for line in lines)
     print("live fixture batch: PASS")
+
+
+# The installed wizard handshake does not need FFmpeg, a GPU or a profile.
+import sys
+with patch.object(sys, "argv", ["vdr-suite-media-calibrate", "--wizard-contract"]), \
+     patch.object(module.shutil, "which", side_effect=AssertionError("unexpected tool probe")), \
+     contextlib.redirect_stdout(io.StringIO()) as handshake:
+    assert module.main() == 0
+assert handshake.getvalue() == "vdr-suite-media-calibrate-wizard=1\n"
+print("wizard contract: PASS")

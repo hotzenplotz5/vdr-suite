@@ -700,3 +700,22 @@ overwriting unrelated existing evidence. No benchmark is started by a
 settings GET or by opening the card. Do not expose shell commands or arbitrary
 FFmpeg arguments via the browser. The current CLI and its temporary-profile
 workflow remain supported. No client changes or deployment in this slice.
+
+
+### LIVE-PERF.6 — system install layout and calibrator protocol
+
+The shared source installation defaults to `PREFIX=/usr`, matching the
+already established managed-runtime and Debian package staging layout.
+Explicit prefix and directory overrides remain supported for distribution
+adapters. The helper is installed through the existing
+`install-media-transcode-calibrator` target; no separate helper or
+distribution-specific calibration implementation is introduced.
+
+The tool now implements the read-only `--wizard-contract` handshake
+(`vdr-suite-media-calibrate-wizard=1`), which exits before FFmpeg probing,
+benchmarking, or profile access. This distinguishes a current helper from
+the older installed script that cannot perform Live fixture calibration.
+The daemon-only installer does not update the helper; operators must use
+the existing helper install target or matching runtime package. An existing
+legacy executable is not automatically deleted by this source change.
+MLD recipe inclusion and runtime remain separate verification items.
