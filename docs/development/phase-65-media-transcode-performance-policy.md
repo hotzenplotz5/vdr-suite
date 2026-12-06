@@ -732,3 +732,30 @@ to the browser. The probe is independent of the playback encoder decision
 and is not a new playback admission condition. It establishes helper
 compatibility only, not hardware throughput. Benchmark execution, progress
 and result activation are not yet exposed to the browser.
+
+
+### LIVE-PERF.6 — staged calibration preview engine
+
+The same installed helper can now prepare a candidate with
+`--wizard-preview --output CANDIDATE`, optionally selecting an existing
+profile with `--profile-source`. Without that option the configured active
+profile path is read from the deployment environment or the standard default.
+The source is never written. Existing v4 evidence is retained, including exact
+native keys already measured; a v3 source is copied into v4 for review without
+promoting previously ignored Live keys. Unbound Live hardware samples are not
+promoted by adding a device; the original source is unchanged. The configured
+render node takes precedence, otherwise the measured profile device is used
+before the default. A missing source invokes the existing standard calibration before the generated
+Live catalog. No model-specific assumptions are used. With `--no-vaapi`
+only the base/profile preparation is performed. A missing hardware path or
+encoder reports unavailable; an individual failed fixture does not discard
+successful results. Explicit existing CLI recalibration remains unchanged.
+
+The preview result includes a source SHA-256, source-change indication and
+Live status; the output is a separate candidate, not an activation. The
+existing exact-key format probe is used before retaining a previously
+measured native format. Tests exercise staging and no-source initialization
+with simulated measurements and prove that the source is unchanged; no
+duplicate hardware calibration is needed to validate those behaviors.
+Browser execution still needs the existing durable operation and SSE
+lifecycle, host-scoped authority and candidate activation integration.

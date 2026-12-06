@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -548,7 +549,8 @@ def calibrate_live_deinterlace(
     ffmpeg: str, ffprobe: str, source: pathlib.Path, profile: pathlib.Path,
     seconds: int, start_seconds: int, device: pathlib.Path,
     mpeg2_sd: bool = False, native: bool = False, fixture_name: str = "",
-) -> float:
+    preserve_existing: bool = False,
+) -> Optional[float]:
     original = profile.read_text(encoding="utf-8")
     # Validate that the requested update can preserve existing calibration
     # evidence before starting the explicit hardware benchmark.
@@ -567,6 +569,16 @@ def calibrate_live_deinterlace(
         print(f"LIVE_FIXTURE_KEY={native_key}")
     sd_video = video if mpeg2_sd or native else None
     merge_live_vaapi_sample(original.splitlines(), device, 1.0, seconds, start_seconds, mpeg2_sd, native_key)
+    if preserve_existing and native_key:
+        for line in original.splitlines():
+            key, _, value = line.strip().partition("=")
+            if key == native_key:
+                try:
+                    existing = float(value)
+                except ValueError:
+                    continue
+                if math.isfinite(existing) and 0 < existing <= 100:
+                    return None  # retained, not a new measurement
     with tempfile.TemporaryDirectory(prefix="vdr-suite-live-vaapi-") as temp:
         output = pathlib.Path(temp) / "live.fmp4"
         completed = subprocess.run(
@@ -599,31 +611,113 @@ def calibrate_live_deinterlace(
 
 def calibrate_live_fixtures(
     ffmpeg: str, ffprobe: str, names: list[str], profile: pathlib.Path,
-    seconds: int, device: pathlib.Path,
+    seconds: int, device: pathlib.Path, *, preserve_existing: bool = False,
 ) -> int:
     """Measure each requested fixture independently; keep successful samples."""
     failed = 0
+    retained = 0
     for name in dict.fromkeys(names):
         print(f"LIVE_FIXTURE={name}", flush=True)
         try:
             with tempfile.TemporaryDirectory(prefix="vdr-suite-live-fixture-") as temp:
                 source = generate_live_fixture(ffmpeg, name, seconds, pathlib.Path(temp))
+                options = {"preserve_existing": True} if preserve_existing else {}
                 speed = calibrate_live_deinterlace(
                     ffmpeg, ffprobe, source, profile, seconds, 0, device,
-                    native=True, fixture_name=name)
+                    native=True, fixture_name=name, **options)
         except (RuntimeError, OSError, ValueError, TypeError, subprocess.TimeoutExpired) as error:
             failed += 1
             print(f"LIVE_FIXTURE_RESULT={name} FAILED: {error}", file=sys.stderr, flush=True)
+            continue
+        if speed is None:
+            retained += 1
+            print(f"LIVE_FIXTURE_RESULT={name} retained", flush=True)
             continue
         verdict = "PASS" if speed >= MINIMUM_REALTIME_SPEED else "slow"
         print(f"LIVE_NATIVE_VAAPI={speed:.3f}x {verdict}")
         print(f"LIVE_FIXTURE_RESULT={name} {verdict}", flush=True)
     total = len(set(names))
-    print(f"LIVE_FIXTURE_SUMMARY measured={total - failed} failed={failed} total={total}")
+    print(f"LIVE_FIXTURE_SUMMARY measured={total - failed - retained} failed={failed} total={total}"
+          + (f" retained={retained}" if preserve_existing else ""))
     return 3 if failed else 0
 
 
-def main() -> int:
+def wizard_profile_lines(lines: list[str]) -> tuple[list[str], Optional[str]]:
+    versions = [line.strip() for line in lines if line.strip().startswith("version=")]
+    if versions not in (["version=3"], ["version=4"]):
+        raise RuntimeError("existing profile has an unsupported version")
+    devices = [line.strip().split("=", 1)[1] for line in lines
+               if line.strip().startswith("vaapi.device=")]
+    bound = devices[0] if len(devices) == 1 and devices[0].startswith("/dev/dri/") else None
+    prepared = []
+    for line in lines:
+        key = line.strip().partition("=")[0]
+        if versions == ["version=3"] and (
+                key.startswith(("live-native.", "# live-native.", "live-mpeg2-sd.vaapi",
+                                "# live-mpeg2-sd.vaapi"))):
+            # V3 never admitted these keys. Do not authorize them by migration.
+            continue
+        if not bound and (key.startswith(("live-native.", "# live-native.",
+                                         "live-mpeg2-sd.vaapi", "# live-mpeg2-sd.vaapi",
+                                         "# live-deinterlace.vaapi.")) or key == "deinterlace.vaapi"):
+            # Existing policy did not admit unbound Live hardware evidence.
+            continue
+        prepared.append("version=4" if key == "version" else line)
+    return prepared, bound
+
+
+def wizard_preview(source: pathlib.Path, output: pathlib.Path, seconds: int,
+                   real_seconds: int, device: Optional[pathlib.Path], no_vaapi: bool) -> int:
+    """Prepare a separate candidate using the existing calibration paths."""
+    if source.resolve() == output.resolve():
+        raise RuntimeError("wizard preview requires a separate output profile")
+    if output.exists() and source.exists() and source.samefile(output):
+        raise RuntimeError("wizard preview output aliases the source profile")
+    original = source.read_bytes() if source.exists() else None
+    fingerprint = hashlib.sha256(original).hexdigest() if original is not None else None
+    lines, bound = wizard_profile_lines(original.decode("utf-8").splitlines()) if original is not None else ([], None)
+    if device is None:
+        device = pathlib.Path(bound or DEFAULT_VAAPI_DEVICE)
+    with tempfile.TemporaryDirectory(prefix="vdr-suite-wizard-preview-") as temp:
+        candidate = pathlib.Path(temp) / "profile.conf"
+        if original is None:
+            # First-run systems need the standard software measurements too.
+            base_args = ["--output", str(candidate), "--seconds", str(seconds),
+                         "--vaapi-device", str(device)]
+            if no_vaapi:
+                base_args.append("--no-vaapi")
+            rc = main(base_args)
+            if rc:
+                return rc
+        else:
+            write_profile_lines(candidate, lines + [""])
+        rc = 0
+        live_status = "skipped"
+        if not no_vaapi:
+            ffmpeg = shutil.which("ffmpeg")
+            ffprobe = shutil.which("ffprobe")
+            if (ffmpeg and ffprobe and str(device).startswith("/dev/dri/")
+                    and device.exists() and ffmpeg_has_encoder(ffmpeg, "h264_vaapi")):
+                rc = calibrate_live_fixtures(
+                    ffmpeg, ffprobe, list(LIVE_FIXTURES), candidate,
+                    real_seconds, device, preserve_existing=True)
+                live_status = "partial" if rc else "complete"
+            else:
+                live_status = "unavailable"
+        current = source.read_bytes() if source.exists() else None
+        # The candidate is useful for review even if an independent operator
+        # updated the active profile in the meantime. It is never activated here.
+        write_profile_lines(output, candidate.read_text(encoding="utf-8").splitlines() + [""])
+        print("WIZARD_PREVIEW=" + json.dumps({
+            "sourceSha256": fingerprint,
+            "sourceChanged": current != original,
+            "liveStatus": live_status,
+            "candidateWritten": True,
+        }, sort_keys=True), flush=True)
+        return rc
+
+
+def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Benchmark representative decoded VDR-Suite transcode workloads and "
@@ -635,8 +729,16 @@ def main() -> int:
         help="print the supported calibration wizard protocol and exit without measuring",
     )
     parser.add_argument(
+        "--wizard-preview", action="store_true",
+        help="prepare a separate calibration candidate without activating it",
+    )
+    parser.add_argument(
+        "--profile-source",
+        help="existing profile to preserve in wizard preview (default: configured active profile)",
+    )
+    parser.add_argument(
         "--output",
-        default="/var/lib/vdr-suite/media-transcode-performance.conf",
+        default=None,
         help="performance profile path",
     )
     parser.add_argument(
@@ -688,7 +790,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--vaapi-device",
-        default=os.environ.get("VDR_SUITE_MEDIA_VAAPI_DEVICE", DEFAULT_VAAPI_DEVICE),
+        default=os.environ.get("VDR_SUITE_MEDIA_VAAPI_DEVICE") or None,
         help=(
             "VAAPI render node to benchmark for UHD transcodes "
             f"(default: {DEFAULT_VAAPI_DEVICE})"
@@ -698,7 +800,7 @@ def main() -> int:
         "--no-vaapi", action="store_true",
         help="skip optional VAAPI UHD calibration",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.wizard_contract:
         print(WIZARD_CONTRACT)
         return 0
@@ -709,6 +811,28 @@ def main() -> int:
         parser.error("--real-seconds must be between 15 and 60")
     if args.real_start < 0 or args.real_start > 3600:
         parser.error("--real-start must be between 0 and 3600")
+
+    if args.wizard_preview:
+        if not args.output:
+            parser.error("--wizard-preview requires explicit --output")
+        if any((args.standard_source, args.deinterlace_source, args.uhd_source,
+                args.live_deinterlace_source, args.live_mpeg2_sd_source,
+                args.live_native_source, args.live_fixture, args.live_fixtures)):
+            parser.error("wizard preview uses the existing generated catalog")
+        try:
+            return wizard_preview(
+                pathlib.Path(args.profile_source or os.environ.get(
+                    "VDR_SUITE_MEDIA_TRANSCODE_PROFILE") or
+                    "/var/lib/vdr-suite/media-transcode-performance.conf"),
+                pathlib.Path(args.output), args.seconds, args.real_seconds,
+                pathlib.Path(args.vaapi_device) if args.vaapi_device else None, args.no_vaapi)
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+            print(f"wizard preview: {error}", file=sys.stderr)
+            return 3
+    if args.profile_source:
+        parser.error("--profile-source requires --wizard-preview")
+    args.output = args.output or "/var/lib/vdr-suite/media-transcode-performance.conf"
+    args.vaapi_device = args.vaapi_device or DEFAULT_VAAPI_DEVICE
 
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:

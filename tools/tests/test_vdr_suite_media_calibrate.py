@@ -339,3 +339,61 @@ with patch.object(sys, "argv", ["vdr-suite-media-calibrate", "--wizard-contract"
     assert module.main() == 0
 assert handshake.getvalue() == "vdr-suite-media-calibrate-wizard=1\n"
 print("wizard contract: PASS")
+
+
+# Wizard preview exercises the real staging/merge contract with simulated
+# benchmark output; do not require a render node or repeat hardware measurements.
+with tempfile.TemporaryDirectory(prefix="vdr-suite-wizard-test-") as temp:
+    root = pathlib.Path(temp)
+    active = root / "active.conf"
+    candidate = root / "candidate.conf"
+    module.write_profile_lines(active, real_profile)
+    before = active.read_bytes()
+    with contextlib.redirect_stdout(io.StringIO()) as preview_log:
+        assert module.wizard_preview(active, candidate, 6, 15, device, True) == 0
+    assert active.read_bytes() == before
+    assert candidate.read_text().splitlines() == active.read_text().splitlines()
+    assert '"liveStatus": "skipped"' in preview_log.getvalue()
+    assert '"sourceChanged": false' in preview_log.getvalue()
+    try:
+        module.wizard_preview(active, active, 6, 15, device, True)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("preview must not alias active profile")
+    legacy = root / "legacy.conf"
+    legacy.write_text("version=3\nstandard.veryfast=2.000\n" + key + "=90.000\n")
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert module.wizard_preview(legacy, candidate, 6, 15, device, True) == 0
+    assert legacy.read_text().startswith("version=3\n")
+    assert candidate.read_text().splitlines() == ["version=4", "standard.veryfast=2.000"]
+    assert key + "=90.000" in legacy.read_text()
+    prepared, bound = module.wizard_profile_lines(["version=4", key + "=90.000", "deinterlace.vaapi=9.000", "standard.fast=2.000"])
+    assert bound is None and prepared == ["version=4", "standard.fast=2.000"]
+    prepared, bound = module.wizard_profile_lines(["version=4", "vaapi.device=/dev/dri/renderD129", key + "=8.000"])
+    assert bound == "/dev/dri/renderD129" and key + "=8.000" in prepared
+
+    def fake_base(args):
+        assert "--no-vaapi" in args
+        module.write_profile_lines(pathlib.Path(args[args.index("--output") + 1]),
+                                   ["version=4", "standard.veryfast=2.000", ""])
+        return 0
+
+    missing = root / "missing.conf"
+    with patch.object(module, "main", fake_base), contextlib.redirect_stdout(io.StringIO()):
+        assert module.wizard_preview(missing, candidate, 6, 15, device, True) == 0
+    assert not missing.exists()
+    assert "standard.veryfast=2.000" in candidate.read_text()
+    # Existing exact measured key is preserved before any VAAPI benchmark.
+    observed = fixture_cases["h264-sd"][0]
+    module.write_profile_lines(candidate, fixture_profile)
+    with patch.object(module, "probe_live_reference",
+                      return_value={"streams": [observed, audio]}), \
+         patch.object(module.subprocess, "run", side_effect=AssertionError("unexpected benchmark")), \
+         contextlib.redirect_stdout(io.StringIO()):
+        assert module.calibrate_live_deinterlace(
+            "ffmpeg", "ffprobe", root / "unused.ts", candidate, 15, 0, device,
+            native=True, fixture_name="h264-sd", preserve_existing=True) is None
+    assert key + "=8.000" in candidate.read_text()
+    assert real_key + "=13.300" in candidate.read_text()
+print("wizard preview: PASS")
