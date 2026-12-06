@@ -1391,6 +1391,13 @@ bool DaemonRuntime::initialize()
 
                 return VdrRecordingNativeMetadataRecord{};
             });
+    vdrRecordingFolderController_->setNativeArtworkLookup(
+        [this](const std::string& backendId, const std::string& nativeId,
+               bool includePeople)
+        {
+            return readNativeRecordingArtwork(
+                backendId.empty() ? "default" : backendId, nativeId, includePeople);
+        });
     vdrRecordingFolderController_->setPublicRecordingIdLookup(
         [this](const std::string& backendId, const std::string& nativeId)
         {

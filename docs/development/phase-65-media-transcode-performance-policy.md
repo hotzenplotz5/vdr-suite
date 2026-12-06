@@ -1340,3 +1340,20 @@ No new cache authority, schema, TTL or background worker.
 Existing enrichment regression traces the fresh-inventory path:
 two SELECT statements and no detail or empty write transaction.
 Native CI and host performance measurements pending.
+
+### LIVE-PERF.7 — reuse artwork-only lookup for Web covers
+
+The existing Web recording metadata image endpoint and recording artwork
+prewarm both called VdrRecordingFolderController::getMetadataImage.
+Its native branch loaded full detail records, including genres, countries,
+networks and cast even for a poster. The device artwork path already uses
+DaemonRuntime::readNativeRecordingArtwork and the repository's existing
+findArtworkByBackendNativeId projection. Wire that same read owner into
+the Web controller at initialization. Only person requests need people.
+Keep manual relationship precedence, native gallery ordinal and portrait
+selection, validated local file access, and all public/auth scope checks.
+Unconfigured standalone controllers retain the original reader.
+Regression exercises poster/preferred/gallery without full detail or cast,
+person image with cast, unchanged detail, and compatibility fallback.
+This removes redundant detail reads, not the original byte validation or
+decoder policy; no measured browser speedup is claimed. Native CI pending.

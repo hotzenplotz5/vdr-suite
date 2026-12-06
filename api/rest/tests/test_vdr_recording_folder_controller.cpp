@@ -510,6 +510,24 @@ int main()
     assert(contains(nativeMetadata.body, "\"name\":\"Tom Hanks\""));
     assert(contains(nativeMetadata.body, "\"characterName\":\"Robert Langdon\""));
 
+    auto artworkRecord = controller.findNativeMetadata(
+        "default", "/srv/vdr/video/Movies/Movie/2026-07-02.20.15.1-0.rec");
+    artworkRecord.metadata.people.at(0).image = artworkRecord.metadata.preferredArtwork;
+    int artworkLookupCalls = 0;
+    int artworkPeopleCalls = 0;
+    controller.setNativeArtworkLookup(
+        [&](const std::string& backendId, const std::string& nativeId, bool includePeople)
+        {
+            ++artworkLookupCalls;
+            if (includePeople) ++artworkPeopleCalls;
+            if (backendId != "default" || nativeId != artworkRecord.backendNativeId)
+                return VdrRecordingNativeMetadataRecord{};
+            auto result = artworkRecord;
+            if (!includePeople) result.metadata.people.clear();
+            return result;
+        });
+    const auto fullReadsBeforeImages = nativeLookupCalls;
+
     const ApiResponse posterImage = controller.getMetadataImage(
         "default",
         "/srv/vdr/video/Movies/Movie/2026-07-02.20.15.1-0.rec",
@@ -526,6 +544,8 @@ int main()
         0);
     assert(preferredImage.statusCode == 200);
     assert(preferredImage.body == "LANDSCAPE");
+    assert(artworkLookupCalls == 2 && artworkPeopleCalls == 0);
+    assert(nativeLookupCalls == fullReadsBeforeImages);
 
     const ApiResponse missingMetadata = controller.getMetadata(
         "default",
@@ -533,6 +553,24 @@ int main()
     assert(manualLookupCalls == 4);
     assert(missingMetadata.statusCode == 200);
     assert(contains(missingMetadata.body, "\"available\":false"));
+
+    const auto fullReadsBeforePerson = nativeLookupCalls;
+    const auto personImage = controller.getMetadataImage(
+        "default", artworkRecord.backendNativeId, "person", 0);
+    assert(personImage.statusCode == 200 && personImage.body == "LANDSCAPE");
+    const auto galleryImage = controller.getMetadataImage(
+        "default", artworkRecord.backendNativeId, "gallery", 0);
+    assert(galleryImage.statusCode == 200 && galleryImage.body == "PORTRAIT");
+    assert(artworkLookupCalls == 4 && artworkPeopleCalls == 1);
+    assert(nativeLookupCalls == fullReadsBeforePerson);
+    const auto detailAgain = controller.getMetadata("default", artworkRecord.backendNativeId);
+    assert(contains(detailAgain.body, "Tom Hanks"));
+    assert(nativeLookupCalls > fullReadsBeforePerson);
+    // Standalone controller users without the optional narrow lookup retain
+    // the original full-reader behavior.
+    controller.setNativeArtworkLookup({});
+    assert(controller.getMetadataImage("default", artworkRecord.backendNativeId,
+        "poster", 0).body == "PORTRAIT");
 
     assert(repository.upsertRecordingsForBackend(
         "default",

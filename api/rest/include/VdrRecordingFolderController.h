@@ -108,6 +108,16 @@ public:
         const std::string& backendId,
         const std::string& publicRecordingId) const;
 
+    // Reuse the persisted artwork-only read path for binary image requests.
+    // The full detail lookup remains the compatibility default.
+    using NativeArtworkLookup = std::function<VdrRecordingNativeMetadataRecord(
+        const std::string& backendId, const std::string& backendNativeId,
+        bool includePeople)>;
+    void setNativeArtworkLookup(NativeArtworkLookup lookup)
+    {
+        nativeArtworkLookup_ = std::move(lookup);
+    }
+
     // Shared persisted native-detail lookup; no provider fetch.
     VdrRecordingNativeMetadataRecord findNativeMetadata(
         const std::string& backendId, const std::string& backendNativeId) const
@@ -173,6 +183,7 @@ private:
     PublicRecordingNativeLookup publicRecordingNativeLookup_;
     PublicRecordingIdLookup publicRecordingIdLookup_;
     NativeMetadataLookup nativeMetadataLookup_;
+    NativeArtworkLookup nativeArtworkLookup_;
     ManualMetadataLookup manualMetadataLookup_;
     ManualMetadataBatchLookup manualMetadataBatchLookup_;
     std::vector<std::string> metadataImageAllowedRoots_;
