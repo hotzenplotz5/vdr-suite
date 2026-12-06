@@ -138,6 +138,9 @@ LIVE_FIXTURES = {
     "h264-sd": ("720x576", "libx264", "main", "3.0", "64/45"),
     "h264-hd": ("1920x1080", "libx264", "high", "4.1", "1/1"),
     "mpeg2-sd": ("720x576", "mpeg2video", "main", "main", "64/45"),
+    "h264-sd-704": ("704x576", "libx264", "main", "3.0", "16/11"),
+    "h264-sd-544": ("544x576", "libx264", "main", "3.0", "32/17"),
+    "h264-hd-1440": ("1440x1080", "libx264", "high", "4.1", "4/3"),
 }
 
 
@@ -593,6 +596,32 @@ def calibrate_live_deinterlace(
     return speed
 
 
+def calibrate_live_fixtures(
+    ffmpeg: str, ffprobe: str, names: list[str], profile: pathlib.Path,
+    seconds: int, device: pathlib.Path,
+) -> int:
+    """Measure each requested fixture independently; keep successful samples."""
+    failed = 0
+    for name in dict.fromkeys(names):
+        print(f"LIVE_FIXTURE={name}", flush=True)
+        try:
+            with tempfile.TemporaryDirectory(prefix="vdr-suite-live-fixture-") as temp:
+                source = generate_live_fixture(ffmpeg, name, seconds, pathlib.Path(temp))
+                speed = calibrate_live_deinterlace(
+                    ffmpeg, ffprobe, source, profile, seconds, 0, device,
+                    native=True, fixture_name=name)
+        except (RuntimeError, OSError, ValueError, TypeError, subprocess.TimeoutExpired) as error:
+            failed += 1
+            print(f"LIVE_FIXTURE_RESULT={name} FAILED: {error}", file=sys.stderr, flush=True)
+            continue
+        verdict = "PASS" if speed >= MINIMUM_REALTIME_SPEED else "slow"
+        print(f"LIVE_NATIVE_VAAPI={speed:.3f}x {verdict}")
+        print(f"LIVE_FIXTURE_RESULT={name} {verdict}", flush=True)
+    total = len(set(names))
+    print(f"LIVE_FIXTURE_SUMMARY measured={total - failed} failed={failed} total={total}")
+    return 3 if failed else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -641,8 +670,12 @@ def main() -> int:
         help="benchmark a detected native interlaced H.264/MPEG-2 format and preserve all other samples",
     )
     parser.add_argument(
-        "--live-fixture", choices=tuple(LIVE_FIXTURES),
-        help="generate a DVB-like TS reference and benchmark its exact native VAAPI format; use --real-seconds for duration",
+        "--live-fixture", choices=tuple(LIVE_FIXTURES), action="append",
+        help="benchmark a generated native VAAPI reference; repeat for multiple formats; use --real-seconds for duration",
+    )
+    parser.add_argument(
+        "--live-fixtures", action="store_true",
+        help="benchmark all generated Live references sequentially",
     )
     parser.add_argument(
         "--uhd-source",
@@ -675,8 +708,11 @@ def main() -> int:
         return 2
     live_sources = [source for source in (args.live_deinterlace_source, args.live_mpeg2_sd_source,
                                           args.live_native_source) if source]
-    if live_sources or args.live_fixture:
-        if len(live_sources) + bool(args.live_fixture) != 1 or args.no_vaapi or args.standard_source or args.deinterlace_source or args.uhd_source:
+    fixture_names = list(LIVE_FIXTURES) if args.live_fixtures else (args.live_fixture or [])
+    if live_sources or fixture_names:
+        if (len(live_sources) + bool(fixture_names) != 1 or
+                (args.live_fixtures and args.live_fixture) or args.no_vaapi or
+                args.standard_source or args.deinterlace_source or args.uhd_source):
             parser.error("select exactly one live hardware-only calibration")
         mpeg2_sd = bool(args.live_mpeg2_sd_source)
         ffprobe = shutil.which("ffprobe")
@@ -684,26 +720,21 @@ def main() -> int:
         if not ffprobe or not str(device).startswith("/dev/dri/") or not device.exists():
             print("live VAAPI: ffprobe or render device unavailable", file=sys.stderr)
             return 2
+        if fixture_names:
+            return calibrate_live_fixtures(
+                ffmpeg, ffprobe, fixture_names, pathlib.Path(args.output),
+                args.real_seconds, device)
         try:
-            if args.live_fixture:
-                with tempfile.TemporaryDirectory(prefix="vdr-suite-live-fixture-") as temp:
-                    source = generate_live_fixture(ffmpeg, args.live_fixture,
-                                                   args.real_seconds, pathlib.Path(temp))
-                    speed = calibrate_live_deinterlace(
-                        ffmpeg, ffprobe, source, pathlib.Path(args.output),
-                        args.real_seconds, 0, device, native=True,
-                        fixture_name=args.live_fixture)
-            else:
-                source = resolve_reference(live_sources[0])
-                assert source is not None
-                speed = calibrate_live_deinterlace(
-                    ffmpeg, ffprobe, source, pathlib.Path(args.output),
-                    args.real_seconds, args.real_start, device, mpeg2_sd, bool(args.live_native_source))
+            source = resolve_reference(live_sources[0])
+            assert source is not None
+            speed = calibrate_live_deinterlace(
+                ffmpeg, ffprobe, source, pathlib.Path(args.output),
+                args.real_seconds, args.real_start, device, mpeg2_sd, bool(args.live_native_source))
         except (RuntimeError, OSError, ValueError, TypeError, subprocess.TimeoutExpired) as error:
             print(f"live VAAPI: {error}", file=sys.stderr)
             return 3
         verdict = "PASS" if speed >= MINIMUM_REALTIME_SPEED else "slow"
-        label = "LIVE_NATIVE_VAAPI" if args.live_native_source or args.live_fixture else ("LIVE_SD_VAAPI" if mpeg2_sd else "LIVE_VAAPI")
+        label = "LIVE_NATIVE_VAAPI" if args.live_native_source else ("LIVE_SD_VAAPI" if mpeg2_sd else "LIVE_VAAPI")
         print(f"{label}={speed:.3f}x {verdict}")
         print(f"Updated {args.output}; existing software/UHD samples preserved.")
         return 0
