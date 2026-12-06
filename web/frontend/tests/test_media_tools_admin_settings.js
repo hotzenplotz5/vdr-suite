@@ -373,6 +373,40 @@ async function test() {
   assert(!managed.elements.some(e => e.tag === 'pre'),
     'no generated shell command belongs in the settings UX');
 
+  // Legacy conflicting configuration: warning immediately, red field,
+  // disabled save and no invalid request, then recover without reload.
+  for (const [path, reason] of [
+    ['/data/video/Filme', 'Das Importverzeichnis liegt innerhalb des VDR-Aufnahmeverzeichnisses.'],
+    ['/data/video', 'Das Importverzeichnis ist identisch mit dem VDR-Aufnahmeverzeichnis.'],
+    ['/data', 'Das VDR-Aufnahmeverzeichnis liegt innerhalb des Importverzeichnisses.']
+  ]) {
+    const legacy = harness(() => response(200, {
+      backendId: 'default', desiredEnabled: true, revision: 1
+    }), {count: 0}, {
+      backendId: 'default', videoRoot: '/data/video',
+      revision: '1234567890abcdef', sources: [{path, name: 'Filme'}]
+    });
+    legacy.window.VdrSuiteAddonSettings.render(legacy.parent, 'default');
+    await flush();
+    const warning = legacy.elements.find(e => e.className === 'settings-media-import-warning');
+    const input = legacy.elements.find(e => e.className === 'settings-media-import-invalid');
+    const save = legacy.elements.find(e => e.textContent === 'Speichern');
+    assert(warning && !warning.hidden && input && save.disabled);
+    assert.equal(warning.children[0].textContent, '⚠ Ungültiges Importverzeichnis');
+    assert.equal(warning.children[1].children[0].textContent, reason);
+    assert.equal(warning.children[1].children[2].textContent, '/data/Filme');
+    save.handlers.click();
+    await flush();
+    assert.equal(legacy.requests.filter(r => r.options.method === 'POST').length, 0);
+    input.value = '/data/Filme';
+    input.handlers.input();
+    assert(warning.hidden && !save.disabled);
+    assert.equal(input.className, '');
+    save.handlers.click();
+    await flush();
+    assert.equal(legacy.sourceStore.sources[0].path, '/data/Filme');
+  }
+
   // MLD first installation: no root-owned source TSV yet. A successful
   // authenticated GET returns an empty editor with the trusted VDR video root.
   // Creating the very first source uses the same CSRF-protected POST contract.
@@ -452,8 +486,7 @@ async function test() {
     'destination cannot be edited after initial save');
   assert(noVideoRoot.requests.some(r => r.options.method === 'POST' &&
     JSON.parse(r.options.body).videoRoot === '%2Fdata%2Ftv'));
-  assert(noVideoRoot.elements.some(e => e.textContent ===
-    'Aufnahmeziel: /data/tv (bleibt unverändert)'));
+  assert(noVideoRoot.elements.some(e => e.tag === 'code' && e.textContent === '/data/tv'));
 
   // Empty source arrays are valid ONLY with the explicit first-run marker.
   const invalidEmpty = harness(() => response(200, {

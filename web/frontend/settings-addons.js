@@ -99,6 +99,22 @@
   function overlap(a, b) {
     return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
   }
+  function rootConflict(rows, index, videoRoot) {
+    const path = rows[index].path;
+    if (!sourcePath(path)) return '';
+    if (sourcePath(videoRoot) && overlap(path, videoRoot)) {
+      if (path === videoRoot)
+        return 'Das Importverzeichnis ist identisch mit dem VDR-Aufnahmeverzeichnis.';
+      if (path.startsWith(videoRoot + '/'))
+        return 'Das Importverzeichnis liegt innerhalb des VDR-Aufnahmeverzeichnisses.';
+      return 'Das VDR-Aufnahmeverzeichnis liegt innerhalb des Importverzeichnisses.';
+    }
+    const other = rows.find(function (entry, j) {
+      return j !== index && sourcePath(entry.path) && overlap(path, entry.path);
+    });
+    return other ? 'Das Importverzeichnis überschneidet sich mit der Importquelle „' +
+      other.path + '“.' : '';
+  }
   function sourceRequest(backendId, revision, sources, firstVideoRoot) {
     const session = global.VdrSuiteBrowserSession;
     const restoring = session && typeof session.restore === 'function'
@@ -144,8 +160,10 @@
                     ? 'VDR-Aufnahmeverzeichnis existiert nicht oder ist ungültig.'
                   : code === 'video_root_already_known'
                     ? 'VDR-Aufnahmeziel wurde inzwischen ermittelt. Bitte neu laden.'
-                  : code === 'invalid_sources' || code === 'overlapping_roots'
-                    ? 'Ordner ungültig, fehlen oder überschneiden sich.'
+                  : code === 'overlapping_roots'
+                    ? 'Import- und Aufnahmeverzeichnisse oder mehrere Importquellen überschneiden sich.'
+                  : code === 'invalid_sources'
+                    ? 'Importordner ungültig oder nicht verfügbar.'
                     : 'Importverzeichnisse können nicht gespeichert oder geladen werden.');
             err.status = response.status;
             throw err;
@@ -169,11 +187,15 @@
     const section = node('section');
     section.hidden = true;
     section.className = 'settings-media-import-source-editor';
-    section.appendChild(node('h4', 'Importverzeichnisse'));
+    section.appendChild(node('h4', 'Media Tools – Importverzeichnisse'));
     section.appendChild(node('p',
       'Importordner hinzufügen, benennen oder entfernen. ' +
       'Der oberste Eintrag ist das Standardverzeichnis.'));
     const destination = node('p', '');
+    const destinationLabel = node('div', 'VDR-Aufnahmeverzeichnis');
+    destinationLabel.className = 'settings-media-import-destination-label';
+    destination.className = 'settings-media-import-destination';
+    const destinationPath = node('code');
     const firstRootLabel = node('label', 'VDR-Aufnahmeverzeichnis (einmalig)');
     firstRootLabel.className = 'settings-media-import-source-row';
     const firstRootInput = node('input');
@@ -189,24 +211,61 @@
     status.setAttribute('role', 'status');
     add.type = 'button';
     save.type = 'button';
+    section.appendChild(destinationLabel);
     section.appendChild(destination);
     section.appendChild(firstRootLabel);
     section.appendChild(rowsContainer);
     section.appendChild(add);
-    section.appendChild(save);
     section.appendChild(status);
+    section.appendChild(save);
+    save.className = 'settings-media-import-save';
     card.appendChild(section);
 
     let state = null;
     let rows = [];
     let busy = false;
+    let rowFields = [];
 
+    function showDestination(root) {
+      destinationLabel.hidden = !root;
+      if (root) {
+        destination.textContent = '';
+        destinationPath.textContent = root;
+        destination.replaceChildren(destinationPath);
+      } else {
+        destination.replaceChildren();
+        destination.textContent = 'VDR-Aufnahmeverzeichnis konnte nicht automatisch ermittelt werden. ' +
+          'Bitte für die Ersteinrichtung das tatsächliche Aufnahmeziel eintragen.';
+      }
+    }
     function refreshControls() {
       add.disabled = busy || !state || rows.length >= 17;
       const target = state && (state.videoRoot ||
         (state.initialSetup === true ? firstRootInput.value : ''));
+      let conflict = false;
+      rowFields.forEach(function (field, index) {
+        const reason = state ? rootConflict(rows, index, target) : '';
+        field.input.setAttribute('aria-invalid', reason ? 'true' : 'false');
+        field.input.className = reason ? 'settings-media-import-invalid' : '';
+        field.warning.hidden = !reason;
+        field.reason.textContent = reason;
+        const example = target && sourcePath(target) &&
+          target.slice(0, target.lastIndexOf('/')) + '/Filme';
+        const showExample = reason && target && overlap(rows[index].path, target) &&
+          example && !overlap(example, target) &&
+          rows.every(function (entry, j) {
+            return j === index || !sourcePath(entry.path) || !overlap(example, entry.path);
+          });
+        field.hint.textContent = ' Bitte verwende einen separaten Ordner' +
+          (showExample ? ', beispielsweise ' : '.');
+        field.example.textContent = showExample ? example : '';
+        field.period.textContent = showExample ? '.' : '';
+        conflict = conflict || Boolean(reason);
+      });
       save.disabled = busy || !state || !sourcePath(target) ||
-        rows.length === 0;
+        rows.length === 0 || conflict || rows.some(function (entry) {
+          return !sourcePath(entry.path) || !sourceName(entry.name);
+        });
     }
     firstRootInput.addEventListener('input', function () {
       status.textContent = 'Noch nicht gespeichert.';
@@ -214,10 +273,11 @@
     });
     function renderRows() {
       rowsContainer.replaceChildren();
+      rowFields = [];
       rows.forEach(function (entry, index) {
         const row = node('div');
         row.className = 'settings-media-import-source-row';
-        const labelPath = node('label', 'Verzeichnis');
+        const labelPath = node('label', 'Importverzeichnis');
         const inputPath = node('input');
         inputPath.type = 'text';
         inputPath.value = entry.path;
@@ -230,13 +290,33 @@
         inputPath.addEventListener('input', function () {
           entry.path = inputPath.value;
           status.textContent = 'Noch nicht gespeichert.';
+          refreshControls();
         });
         inputName.addEventListener('input', function () {
           entry.name = inputName.value;
           status.textContent = 'Noch nicht gespeichert.';
+          refreshControls();
         });
+        const warning = node('div');
+        warning.className = 'settings-media-import-warning';
+        warning.setAttribute('role', 'alert');
+        warning.hidden = true;
+        const heading = node('strong', '⚠ Ungültiges Importverzeichnis');
+        const details = node('p');
+        const reason = node('span');
+        const hint = node('span');
+        const example = node('code');
+        const period = node('span');
+        details.appendChild(reason);
+        details.appendChild(hint);
+        details.appendChild(example);
+        details.appendChild(period);
+        warning.appendChild(heading);
+        warning.appendChild(details);
+        rowFields.push({input: inputPath, warning, reason, hint, example, period});
         row.appendChild(labelPath);
         row.appendChild(labelName);
+        row.appendChild(warning);
         if (index === 0) row.appendChild(node('strong', 'Standard'));
         else {
           const makeDefault = node('button', 'Als Standard festlegen');
@@ -271,10 +351,7 @@
         rows = value.sources.map(function (item) {
           return {path: item.path, name: item.name};
         });
-        destination.textContent = value.videoRoot
-          ? 'Aufnahmeziel: ' + value.videoRoot + ' (bleibt unverändert)'
-          : 'VDR-Aufnahmeverzeichnis konnte nicht automatisch ermittelt werden. ' +
-            'Bitte für die Ersteinrichtung das tatsächliche Aufnahmeziel eintragen.';
+        showDestination(value.videoRoot);
         firstRootLabel.hidden = !(value.initialSetup === true && !value.videoRoot);
         firstRootInput.value = '';
         section.hidden = false;
@@ -312,10 +389,7 @@
       }
       for (let i = 0; i < rows.length; ++i) {
         if (!sourcePath(rows[i].path) || !sourceName(rows[i].name) ||
-            overlap(rows[i].path, videoRoot) ||
-            rows.some(function (other, j) {
-              return j !== i && overlap(rows[i].path, other.path);
-            })) {
+            rootConflict(rows, i, videoRoot)) {
           status.textContent = 'Bitte gültige, getrennte Verzeichnisse und Namen eingeben.';
           return;
         }
@@ -331,8 +405,7 @@
         });
         firstRootLabel.hidden = true;
         firstRootInput.value = '';
-        destination.textContent = 'Aufnahmeziel: ' + result.videoRoot +
-          ' (bleibt unverändert)';
+        showDestination(result.videoRoot);
         renderRows();
         status.textContent = 'Gespeichert. Der Backend-Agent übernimmt die ' +
           'Änderung beim nächsten Scan; kein Neustart erforderlich.';
