@@ -65,6 +65,10 @@ async function run(){
   const key=(k)=>doc.listeners.keydown({key:k,target:doc.activeElement,preventDefault(){},stopPropagation(){}});
   await flush();
   assert.equal(gallery().children.length,1);
+  const css=doc.getElementById('image-gallery-style').textContent;
+  assert(css.includes('grid-template-columns:repeat(4,minmax(0,1fr))'));
+  assert(css.includes('grid-template-columns:repeat(2,minmax(0,1fr))'));
+  assert(css.includes('.image-gallery .image-gallery-tile{') && css.includes('border:0;border-radius:.2rem'));
   gallery().children[0].emit('click');
   await flush();
   assert.deepEqual(requests,[['pictures','']]);
@@ -72,6 +76,12 @@ async function run(){
   const first=gallery().children[0];
   key('ArrowRight');
   assert.equal(selected(),1);
+  window.matchMedia=()=>({matches:true});
+  key('ArrowDown');assert.equal(selected(),3);
+  key('ArrowUp');assert.equal(selected(),1);
+  window.matchMedia=()=>({matches:false});
+  key('ArrowDown');assert.equal(selected(),5);
+  key('ArrowUp');assert.equal(selected(),1);
   assert.equal(gallery().children[0],first,'moving focus must keep existing image tiles');
   byText(root(),'More pictures').emit('click');
   assert.equal(selected(),81);
