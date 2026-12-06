@@ -4196,6 +4196,7 @@
         const scanMessage = ({
           addon_not_installed: 'Media Tools ist auf diesem Backend nicht installiert.',
           handler_unavailable: 'Media Tools nicht verfügbar: Installation oder Handler konnte nicht verifiziert werden.',
+          import_lock_unavailable: 'Media Tools momentan nicht verfügbar: Die Import-Synchronisationsdatei konnte nicht verwendet werden. Paketinstallation, Zugriffsrechte oder laufende Wartung prüfen.',
           source_unavailable: 'Importquellen nicht verfügbar: Verzeichnis oder Quellenkonfiguration prüfen.',
           overlapping_roots: 'Ungültiges Importverzeichnis: Import- und VDR-Aufnahmeverzeichnis überschneiden sich. Bitte unter Einstellungen → Add-ons → Media Tools einen separaten Importordner außerhalb des Aufnahmeverzeichnisses wählen.',
           invalid_source_snapshot: 'Der Backend-Agent hat eine ungültige Quellenliste geliefert.',

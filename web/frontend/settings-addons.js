@@ -426,9 +426,8 @@
     card.className = 'module-placeholder settings-card settings-addons-card';
     card.appendChild(node('h3', 'Media Tools'));
     card.appendChild(node('p',
-      'Media Tools werden separat installiert. Diese Anzeige prüft ' +
-      'den gespeicherten Aktivierungszustand. Die Verfügbarkeit der ' +
-      'lokalen Worker wird bei Import- und Shrink-Aufträgen geprüft.'));
+      'Media Tools werden separat installiert. Hier kannst du das Add-on aktivieren, ' +
+      'seine Betriebsbereitschaft prüfen und Importverzeichnisse konfigurieren.'));
     const status = node('p', 'Aktivierung wird geladen …');
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');

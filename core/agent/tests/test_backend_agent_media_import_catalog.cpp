@@ -540,6 +540,12 @@ int main()
         assert(items.size() == 1 && scanError == "handler_unavailable");
         assert(!failed.observedInstallation(live, "backend", 101, origin, version, sha256));
         assert(failed.publish(actor, live, "backend", "instance", 7,
+            {}, 101, {}, {}, {}, {}, true, {}, {}, "import_lock_unavailable"));
+        assert(failed.listLastObserved("backend", items, labels, nullptr,
+            nullptr, nullptr, &scanError));
+        assert(scanError == "import_lock_unavailable");
+        assert(!failed.observedInstallation(live, "backend", 101, origin, version, sha256));
+        assert(failed.publish(actor, live, "backend", "instance", 7,
             {}, 101, "manual", "0.1.0", approvedSha, {}, true, {}, {}, "source_unavailable"));
         assert(failed.observedInstallation(live, "backend", 101, origin, version, sha256));
         assert(!failed.list(live, "backend", 101, items));

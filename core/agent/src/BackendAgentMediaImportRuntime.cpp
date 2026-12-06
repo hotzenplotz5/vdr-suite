@@ -68,7 +68,10 @@ bool BackendAgentMediaImportRuntime::verifiedInstallation(
         auto lock = vdrsuite::mediatools::MediaToolsImportRunLock::tryAcquire(
             trustedRoot_,
             vdrsuite::mediatools::MediaToolsImportRunLock::Mode::sharedExecution);
-        if (!lock) return false;
+        if (!lock) {
+            out.diagnostic = "import_lock_unavailable";
+            return false;
+        }
         const auto snapshot = vdrsuite::addons::inspectMediaToolsInstallSnapshot(
             trustedRoot_);
         if (!snapshot.bytesVerified()) return false;
@@ -170,7 +173,13 @@ bool BackendAgentMediaImportRuntime::listTrustedSourceObservationWithEvidence(
     try {
         auto lock = MediaToolsImportRunLock::tryAcquire(
             trustedRoot_, MediaToolsImportRunLock::Mode::sharedExecution);
-        if (!lock) return false;
+        if (!lock) {
+            // No current lock proof: do not publish earlier installation
+            // evidence as ready after a concurrent maintenance transition.
+            installed = {};
+            installed.diagnostic = "import_lock_unavailable";
+            return false;
+        }
         LocalMediaImportSource selected;
         if (!inventory_.listTrustedSourceSnapshot(
                 backendId_, labels, partial, selectedSourceId, &selected,

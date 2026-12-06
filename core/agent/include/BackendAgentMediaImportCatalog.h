@@ -317,6 +317,7 @@ public:
               scanError != "addon_not_installed" &&
               scanError != "source_unavailable" &&
               scanError != "overlapping_roots" &&
+              scanError != "import_lock_unavailable" &&
               scanError != "invalid_source_snapshot") || !ids.empty()))
             return false;
         std::vector<std::string> sorted = ids;

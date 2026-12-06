@@ -1852,6 +1852,11 @@ function renderHevcHomeActivity() {}
   await settle();
   assert(findClass(mount, 'media-import-scan-notice').textContent.includes('Handler konnte nicht verifiziert'));
   assert.strictEqual(staleSelection.value, SOURCE);
+  sourceScanError = 'import_lock_unavailable';
+  await findClass(mount, 'media-import-reload').listeners.click();
+  await settle();
+  assert(findClass(mount, 'media-import-scan-notice').textContent.includes(
+    'Import-Synchronisationsdatei konnte nicht verwendet werden'));
   sourceScanError = 'overlapping_roots';
   await findClass(mount, 'media-import-reload').listeners.click();
   await settle();

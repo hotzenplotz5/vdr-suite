@@ -2375,7 +2375,8 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
         installed.sha256.empty()) {
         scanError = installed.sha256.empty()
             ? (installed.diagnostic == "addon_not_installed" ?
-               "addon_not_installed" : "handler_unavailable")
+               "addon_not_installed" : installed.diagnostic == "import_lock_unavailable"
+                ? "import_lock_unavailable" : "handler_unavailable")
             : (installed.diagnostic == "overlapping_roots"
                 ? "overlapping_roots" : "source_unavailable");
         ids.clear();
