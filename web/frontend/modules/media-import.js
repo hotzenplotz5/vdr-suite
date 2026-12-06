@@ -4197,6 +4197,7 @@
           addon_not_installed: 'Media Tools ist auf diesem Backend nicht installiert.',
           handler_unavailable: 'Media Tools nicht verfügbar: Installation oder Handler konnte nicht verifiziert werden.',
           source_unavailable: 'Importquellen nicht verfügbar: Verzeichnis oder Quellenkonfiguration prüfen.',
+          overlapping_roots: 'Ungültiges Importverzeichnis: Import- und VDR-Aufnahmeverzeichnis überschneiden sich. Bitte unter Einstellungen → Add-ons → Media Tools einen separaten Importordner außerhalb des Aufnahmeverzeichnisses wählen.',
           invalid_source_snapshot: 'Der Backend-Agent hat eine ungültige Quellenliste geliefert.',
           agent_unavailable: 'Backend-Agent nicht erreichbar oder nicht bereit.'
         })[scanError] || (scanError ? 'Quellen konnten nicht geprüft werden.' : '');

@@ -316,6 +316,7 @@ public:
             ((scanError != "handler_unavailable" &&
               scanError != "addon_not_installed" &&
               scanError != "source_unavailable" &&
+              scanError != "overlapping_roots" &&
               scanError != "invalid_source_snapshot") || !ids.empty()))
             return false;
         std::vector<std::string> sorted = ids;

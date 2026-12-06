@@ -173,7 +173,8 @@ bool BackendAgentMediaImportRuntime::listTrustedSourceObservationWithEvidence(
         if (!lock) return false;
         LocalMediaImportSource selected;
         if (!inventory_.listTrustedSourceSnapshot(
-                backendId_, labels, partial, selectedSourceId, &selected))
+                backendId_, labels, partial, selectedSourceId, &selected,
+                &installed.diagnostic))
             return false;
         for (const auto& item : labels) ids.push_back(item.sourceId);
         if (!selectedSourceId.empty()) {

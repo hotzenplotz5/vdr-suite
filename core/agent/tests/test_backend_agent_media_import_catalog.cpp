@@ -543,6 +543,12 @@ int main()
             {}, 101, "manual", "0.1.0", approvedSha, {}, true, {}, {}, "source_unavailable"));
         assert(failed.observedInstallation(live, "backend", 101, origin, version, sha256));
         assert(!failed.list(live, "backend", 101, items));
+        assert(failed.publish(actor, live, "backend", "instance", 7,
+            {}, 101, "manual", "0.1.0", approvedSha, {}, true, {}, {}, "overlapping_roots"));
+        assert(failed.listLastObserved("backend", items, labels, nullptr,
+            nullptr, nullptr, &scanError));
+        assert(scanError == "overlapping_roots");
+        assert(!failed.list(live, "backend", 101, items));
         assert(failed.requestPreview(live, "backend", 101, exact100.front(), observed)
             == BackendAgentMediaImportCatalog::PreviewState::denied);
         assert(failed.publish(actor, live, "backend", "instance", 7,

@@ -229,8 +229,10 @@ int main()
                             scanRow(fixture.destination, nestedRoot),
                             scanRow(fixture.destination, fixture.destination)}) {
         fixture.write(row);
+        std::string diagnostic;
         assert(!inventory.listTrustedSourceSnapshot("backend", labels, partial,
-            "", nullptr));
+            "", nullptr, &diagnostic));
+        assert(diagnostic == "overlapping_roots");
         assert(labels.empty());
     }
     fixture.write();

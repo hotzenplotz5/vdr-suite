@@ -394,11 +394,13 @@ bool scanDirectory(const std::array<std::string, 6>& entry,
 }
 
 bool inventorySources(const std::filesystem::path& root, const std::string& backendId,
-                      std::vector<IndexedSource>& sources, bool* partial = nullptr)
+                      std::vector<IndexedSource>& sources, bool* partial = nullptr,
+                      std::string* diagnostic = nullptr)
 {
     sources.clear();
     bool truncated = false;
     if (partial) *partial = false;
+    if (diagnostic) diagnostic->clear();
     std::string content;
     if (!readInventory(root, content)) return false;
     std::istringstream input(content);
@@ -420,6 +422,12 @@ bool inventorySources(const std::filesystem::path& root, const std::string& back
             const bool isDefault = firstBackendRoot;
             firstBackendRoot = false;
             if (entry[4] == "*") {
+                const std::filesystem::path sourceRoot(entry[2]), videoRoot(entry[3]);
+                if (!disjointConfiguredRoots(sourceRoot, videoRoot) &&
+                    validConfiguredRoot(sourceRoot) && validConfiguredRoot(videoRoot)) {
+                    if (diagnostic) *diagnostic = "overlapping_roots";
+                    return false;
+                }
                 if (!scanDirectory(entry, sources, truncated, isDefault))
                     return false;
             } else {
@@ -503,14 +511,15 @@ bool RootOwnedMediaImportInventory::listTrustedSourceIds(
 bool RootOwnedMediaImportInventory::listTrustedSourceSnapshot(
     const std::string& backendId, std::vector<MediaImportSourceLabel>& out,
     bool& partial, const std::string& selectedSourceId,
-    LocalMediaImportSource* selectedSource)
+    LocalMediaImportSource* selectedSource, std::string* diagnostic)
 {
+    if (diagnostic) diagnostic->clear();
     out.clear();
     partial = true;
     if (selectedSource) *selectedSource = {};
     if (!inventoryIdentifier(backendId, 1)) return false;
     std::vector<IndexedSource> sources;
-    if (!inventorySources(installRoot_, backendId, sources, &partial)) {
+    if (!inventorySources(installRoot_, backendId, sources, &partial, diagnostic)) {
         partial = true;
         return false;
     }

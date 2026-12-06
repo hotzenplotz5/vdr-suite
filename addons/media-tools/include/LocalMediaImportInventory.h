@@ -34,7 +34,8 @@ public:
         const std::string& backendId,
         std::vector<MediaImportSourceLabel>& sources, bool& partial,
         const std::string& selectedSourceId = {},
-        LocalMediaImportSource* selectedSource = nullptr);
+        LocalMediaImportSource* selectedSource = nullptr,
+        std::string* diagnostic = nullptr);
 
 
 private:

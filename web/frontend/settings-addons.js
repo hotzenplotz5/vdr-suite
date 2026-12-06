@@ -314,9 +314,9 @@
         warning.appendChild(heading);
         warning.appendChild(details);
         rowFields.push({input: inputPath, warning, reason, hint, example, period});
+        labelPath.appendChild(warning);
         row.appendChild(labelPath);
         row.appendChild(labelName);
-        row.appendChild(warning);
         if (index === 0) row.appendChild(node('strong', 'Standard'));
         else {
           const makeDefault = node('button', 'Als Standard festlegen');
