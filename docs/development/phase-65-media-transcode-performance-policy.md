@@ -1158,3 +1158,16 @@ No persistent cache or background scheduler added. Full native
 compile/test and equivalent warm-host before/after profiling remain
 pending. Do not infer a speedup or maximum stream count before the
 real measurement, or conflate startup warmup with sustained idle load.
+
+The first yaVDR GCC 15 optimized compile excerpt for 85850bb19667
+reported eight -Wfree-nonheap-object diagnostics at temporary
+vector<string> initializer-list call sites (SearchTimer dispatch
+and native timer-delete payload exact-key validation), plus two
+-Wswitch diagnostics for narrow HbbTV and Music playback events.
+Avoid the temporary initializer-list vector construction while
+retaining all diagnostic text, parser key and validation semantics.
+Explicitly handle the two existing narrow events as no snapshot work;
+extend the existing planner regression for both alone and mixed with
+a timer event. Keep -O2 and warning flags; no warning suppression or
+new warning-as-error gate. GCC 15 warning resolution and complete
+optimized build output require confirmation on the actual toolchain.

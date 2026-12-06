@@ -6,11 +6,11 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <sstream>
 #include <string>
-#include <vector>
 
 namespace vdrsuite::agent
 {
@@ -164,10 +164,10 @@ private:
 
 inline bool exactKeys(
     const std::map<std::string, Value>& values,
-    const std::vector<std::string>& expected)
+    std::initializer_list<const char*> expected)
 {
     if (values.size() != expected.size()) return false;
-    return std::all_of(expected.begin(), expected.end(), [&](const std::string& key) {
+    return std::all_of(expected.begin(), expected.end(), [&](const char* key) {
         return values.count(key) == 1;
     });
 }

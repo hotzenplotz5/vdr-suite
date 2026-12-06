@@ -184,6 +184,20 @@ static void test_music_event_does_not_refresh_snapshot_domains()
 int main()
 {
     test_music_event_does_not_refresh_snapshot_domains();
+    for (const auto type : {VdrChangeType::MusicPlaybackChanged,
+                            VdrChangeType::HbbtvPresentationChanged}) {
+        SnapshotRefreshPlanner planner;
+        const auto narrow = planner.createPlan({VdrChangeEvent(type)});
+        assert(!narrow.hasRefreshWork());
+        assert(!narrow.requiresFullSnapshot());
+        assert(!narrow.hasSelectiveEventRefresh());
+        const auto mixed = planner.createPlan({
+            VdrChangeEvent(type), VdrChangeEvent(VdrChangeType::TimersChanged)});
+        assert(mixed.shouldRefreshTimers());
+        assert(!mixed.shouldRefreshRecordings());
+        assert(!mixed.shouldRefreshEvents());
+        assert(!mixed.requiresFullSnapshot());
+    }
     test_empty_events_create_empty_plan();
     test_single_domain_event_creates_matching_domain_refresh();
     test_multiple_lightweight_domain_events_are_merged_into_one_plan();

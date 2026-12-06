@@ -273,11 +273,13 @@ SearchTimerWorkflowCommandDispatchService::dispatchPlan(
 {
     if (!plan.valid() || !plan.hasExecutionWork())
     {
+        std::vector<std::string> errors;
+        errors.emplace_back("workflow plan is not executable");
         SearchTimerWorkflowExecutionResult result =
             SearchTimerWorkflowExecutionResult::blockedResult(
                 plan,
                 "workflow plan is not executable",
-                {"workflow plan is not executable"});
+                errors);
         result.dispatchStage = "validation-blocked";
         return applyDispatchOptions(result, options);
     }
@@ -285,35 +287,41 @@ SearchTimerWorkflowCommandDispatchService::dispatchPlan(
     if (plan.requiresExplicitOperatorConfirmation() &&
         !options.explicitOperatorConfirmation())
     {
+        std::vector<std::string> errors;
+        errors.emplace_back("explicit operator confirmation is required");
         SearchTimerWorkflowExecutionResult result =
             SearchTimerWorkflowExecutionResult::blockedResult(
                 plan,
                 "explicit operator confirmation is required",
-                {"explicit operator confirmation is required"});
+                errors);
         result.dispatchStage = "confirmation-required";
         return applyDispatchOptions(result, options);
     }
 
     if (!plan.writeOperation())
     {
+        std::vector<std::string> warnings;
+        warnings.emplace_back("no command request is required for read-only workflow step");
         SearchTimerWorkflowExecutionResult result =
             SearchTimerWorkflowExecutionResult::acceptedSkeleton(
                 plan,
                 options.explicitOperatorConfirmation(),
                 "read-only workflow plan has no command dispatch work",
-                {"no command request is required for read-only workflow step"});
+                warnings);
         result.dispatchStage = "read-only-no-dispatch";
         return applyDispatchOptions(result, options);
     }
 
     if (plan.executionMode() == SearchTimerWorkflowExecutionMode::DryRun)
     {
+        std::vector<std::string> warnings;
+        warnings.emplace_back("execution mode dryRun does not map command requests");
         SearchTimerWorkflowExecutionResult result =
             SearchTimerWorkflowExecutionResult::acceptedSkeleton(
                 plan,
                 options.explicitOperatorConfirmation(),
                 "write workflow accepted by dry-run execution mode",
-                {"execution mode dryRun does not map command requests"});
+                warnings);
         result.commandRequestMapped = false;
         result.realExecutionEnabled = false;
         result.dispatchStage = "dry-run";
@@ -344,11 +352,13 @@ SearchTimerWorkflowCommandDispatchService::dispatchPlan(
     }
     else
     {
+        std::vector<std::string> errors;
+        errors.emplace_back("workflow plan cannot be mapped to a command request");
         SearchTimerWorkflowExecutionResult result =
             SearchTimerWorkflowExecutionResult::blockedResult(
                 plan,
                 "workflow plan cannot be mapped to a command request",
-                {"workflow plan cannot be mapped to a command request"});
+                errors);
         result.dispatchStage = "command-request-mapping-failed";
         return applyDispatchOptions(result, options);
     }
@@ -356,11 +366,13 @@ SearchTimerWorkflowCommandDispatchService::dispatchPlan(
     if (plan.executionMode() == SearchTimerWorkflowExecutionMode::Execute &&
         !options.executorOptInEnabled())
     {
+        std::vector<std::string> errors;
+        errors.emplace_back("real execution mode requires executor opt-in");
         SearchTimerWorkflowExecutionResult result =
             SearchTimerWorkflowExecutionResult::blockedResult(
                 plan,
                 "real execution mode requires executor opt-in",
-                {"real execution mode requires executor opt-in"});
+                errors);
         result.commandRequestMapped = true;
         result.realExecutionEnabled = false;
         result.dispatchStage = "executor-opt-in-required";

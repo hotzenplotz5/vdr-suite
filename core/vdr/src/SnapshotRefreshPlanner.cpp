@@ -75,8 +75,12 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
             }
             break;
         case VdrChangeType::MusicChanged:
+        case VdrChangeType::MusicPlaybackChanged:
             // Native Music hints invalidate the optional Music read model only.
             // No VDR snapshot, EPG or recordings refresh is needed.
+            break;
+        case VdrChangeType::HbbtvPresentationChanged:
+            // HbbTV presentation has its own narrow SSE readback.
             break;
         case VdrChangeType::LiveOverlayChanged:
             // The live overlay is a separately resolved read model. Its change
