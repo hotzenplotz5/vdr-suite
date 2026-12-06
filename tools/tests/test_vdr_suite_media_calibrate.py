@@ -186,3 +186,26 @@ assert not module.live_output_supported({"streams": [
     dict(h264_sd, field_order="progressive", r_frame_rate="50/1"),
     dict(audio, codec_name="aac", channels=2)
 ], "format": {"duration": "20.02"}}, 20, h264_sd, native=True)
+
+# Real DVB H.264 SD: the nominal timestamp grid can be twice the picture rate.
+dvb_sd = dict(h264_sd, r_frame_rate="50/1", avg_frame_rate="25/1",
+              sample_aspect_ratio="16:11", display_aspect_ratio="20:11")
+dvb_output = {"streams": [
+    dict(dvb_sd, field_order="progressive", profile="High", r_frame_rate="25/1",
+         avg_frame_rate="3180800/128137"),
+    dict(audio, codec_name="aac", channels=2)
+], "format": {"duration": "20.021406"}}
+assert module.live_native_calibration_key(dvb_sd) == "live-native.h264.720x576.main.30.50-1.vaapi"
+assert module.live_output_supported(dvb_output, 20, dvb_sd, native=True)
+# Unknown average can use the nominal or half-nominal interlaced cadence.
+assert module.live_frame_rate_supported({"r_frame_rate": "25/1"},
+                                       dict(dvb_sd, avg_frame_rate="0/0"), 20)
+assert module.live_frame_rate_supported({"r_frame_rate": "30000/1001"},
+                                       dict(dvb_sd, avg_frame_rate="30000/1001"), 20)
+for rate in ("50/1", "12/1", "0/0", "N/A", "garbage"):
+    assert not module.live_frame_rate_supported({"r_frame_rate": rate}, dvb_sd, 20)
+for changes in (dict(width=704), dict(field_order="tt"),
+                dict(sample_aspect_ratio="64:45"), dict(display_aspect_ratio="16:9")):
+    bad = dict(dvb_output, streams=[dict(dvb_output["streams"][0], **changes),
+                                   dvb_output["streams"][1]])
+    assert not module.live_output_supported(bad, 20, dvb_sd, native=True)

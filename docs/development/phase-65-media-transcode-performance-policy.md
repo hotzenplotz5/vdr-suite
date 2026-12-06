@@ -475,3 +475,22 @@ probe and worker command remain unchanged. The production provisioning
 regression includes a generated interlaced H.264 SD TS with and without matching
 calibration, in addition to the existing fixtures. Hardware throughput and
 actual RTL/ProSieben/TELE5 playback remain separate real-VDR acceptance.
+
+### LIVE-PERF.4b — real H.264 SD reference and cadence correction
+
+2026-12-06 host evidence: Ein Weihnachtsprinz in Queens, H.264 Main level 30,
+720x576i, SDR BT.470 BG, SAR 16:11 / DAR 20:11, MP2 audio. FFprobe reported
+r_frame_rate=50/1 and avg_frame_rate=25/1. The unchanged native VAAPI transform
+produced progressive H.264 High level 30, 720x576, r_frame_rate=25/1, 497
+decoded pictures, 20.021406 seconds, identical aspect ratios and stereo AAC.
+FFmpeg exited 0 at 14.3x (offline measurement; not live concurrency evidence).
+Input reference-picture/PES warnings were present. The old validation rejected
+the correct cadence and left the profile unchanged. The corrected validator
+uses positive source avg_frame_rate as picture-rate evidence, allowing one
+frame of estimation error over the measurement interval; if unavailable,
+the interlaced nominal rate or its half are accepted. Resolution, scan,
+pixel format, aspect ratios, audio and duration checks remain. The existing
+nominal-rate calibration key is intentionally unchanged to match the live
+probe (`live-native.h264.720x576.main.30.50-1.vaapi`). The 14.3x observation
+is diagnostic evidence only; a successful official recalibration and
+real channel selection are still required.

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from fractions import Fraction
 from typing import Dict, Optional
 
 PRESETS = ("superfast", "veryfast", "faster", "fast")
@@ -311,7 +312,7 @@ LIVE_DEINTERLACE_FILTER = (
 def probe_live_reference(ffprobe: str, source: pathlib.Path) -> dict:
     completed = subprocess.run(
         [ffprobe, "-v", "error", "-f", "mpegts", "-show_entries",
-         "stream=codec_type,codec_name,profile,pix_fmt,field_order,width,height,level,color_transfer,r_frame_rate,sample_aspect_ratio,display_aspect_ratio",
+         "stream=codec_type,codec_name,profile,pix_fmt,field_order,width,height,level,color_transfer,r_frame_rate,avg_frame_rate,sample_aspect_ratio,display_aspect_ratio",
          "-of", "json", str(source)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         timeout=30, check=False,
@@ -403,6 +404,31 @@ def live_vaapi_command(
     ]
 
 
+def positive_frame_rate(value: object) -> Fraction | None:
+    try:
+        rate = Fraction(value) if isinstance(value, str) else None
+    except (ValueError, ZeroDivisionError):
+        return None
+    return rate if rate is not None and rate > 0 else None
+
+
+def live_frame_rate_supported(video: dict, reference: dict, seconds: int) -> bool:
+    # r_frame_rate is a nominal timestamp grid, not necessarily the actual
+    # picture cadence. Interlaced DVB can report r=50/1, avg=25/1.
+    # rate=frame produces one progressive picture per decoded source frame.
+    output = positive_frame_rate(video.get("r_frame_rate"))
+    average = positive_frame_rate(reference.get("avg_frame_rate"))
+    if output is None:
+        return False
+    if average is not None:
+        # Allow one frame of estimation error over the measured interval.
+        return abs(output - average) * seconds <= 1
+    nominal = positive_frame_rate(reference.get("r_frame_rate"))
+    return nominal is not None and (output == nominal or (
+        reference.get("field_order") in ("tt", "bb", "tb", "bt")
+        and output == nominal / 2))
+
+
 def live_output_supported(probe: dict, seconds: int, reference: dict | None = None, native: bool = False) -> bool:
     streams = probe.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), {})
@@ -420,7 +446,7 @@ def live_output_supported(probe: dict, seconds: int, reference: dict | None = No
                 for key in ("display_aspect_ratio", "sample_aspect_ratio"))
         ))
         and (not native or (reference is not None and
-             video.get("r_frame_rate") == reference.get("r_frame_rate")))
+             live_frame_rate_supported(video, reference, seconds)))
         and audio.get("codec_name") == "aac" and audio.get("channels") == 2
         and math.isfinite(duration) and duration >= seconds - 0.5
     )
@@ -496,7 +522,10 @@ def calibrate_live_deinterlace(
             timeout=30, check=False,
         )
         if checked.returncode != 0 or not live_output_supported(json.loads(checked.stdout), seconds, sd_video, native):
-            raise RuntimeError("live VAAPI output is not complete progressive H.264/AAC")
+            raise RuntimeError("live VAAPI output validation failed; source=" +
+                               json.dumps(sd_video, sort_keys=True) +
+                               "; output=" + checked.stdout.strip() +
+                               "; probe stderr=" + checked.stderr.strip())
     if profile.read_text(encoding="utf-8") != original:
         raise RuntimeError("calibration profile changed during measurement")
     write_profile_lines(profile, merge_live_vaapi_sample(
