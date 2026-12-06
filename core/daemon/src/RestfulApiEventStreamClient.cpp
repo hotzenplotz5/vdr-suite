@@ -1,4 +1,6 @@
 #include "RestfulApiEventStreamClient.h"
+#include "JsonSyntaxValidator.h"
+#include "JsonStringDecoder.h"
 
 #include <arpa/inet.h>
 #include <cstring>
@@ -16,7 +18,7 @@ RestfulApiEventStreamClient::RestfulApiEventStreamClient(
     std::string backendId,
     std::string host,
     int port,
-    std::function<void(const std::string& backendId)> onChangeHint)
+    std::function<void(const std::string& backendId, const ChangeHint&)> onChangeHint)
     : backendId_(std::move(backendId)),
       host_(std::move(host)),
       port_(port),
@@ -200,22 +202,106 @@ bool RestfulApiEventStreamClient::readLoop(int socketFd)
 
 void RestfulApiEventStreamClient::handleSseBlock(const std::string& block)
 {
-    if (!blockIsChangeEvent(block)) {
-        return;
-    }
+    const auto hint = parseChangeHint(block);
+    if (!hint) return;
 
-    std::cout
-        << "restfulapi event stream change hint for backend "
-        << backendId_
-        << std::endl;
+    std::cout << "restfulapi event stream change hint for backend " << backendId_
+        << " channels=" << hint->channels << " recordings=" << hint->recordings
+        << " timers=" << hint->timers << " events=" << hint->events
+        << " broadFallback=" << hint->broadFallback << std::endl;
 
-    if (onChangeHint_) {
-        onChangeHint_(backendId_);
-    }
+    if (onChangeHint_) onChangeHint_(backendId_, *hint);
 }
 
-bool RestfulApiEventStreamClient::blockIsChangeEvent(const std::string& block) const
+std::optional<RestfulApiEventStreamClient::ChangeHint>
+RestfulApiEventStreamClient::parseChangeHint(const std::string& block)
 {
-    return block.find("event: vdr-change") != std::string::npos &&
-        block.find("\"domains\"") != std::string::npos;
+    std::istringstream lines(block);
+    std::string line, event, data;
+    while (std::getline(lines, line))
+    {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.compare(0, 6, "event:") == 0)
+        {
+            event = line.substr(6);
+            if (!event.empty() && event.front() == ' ') event.erase(0, 1);
+        }
+        else if (line.compare(0, 5, "data:") == 0)
+        {
+            auto value = line.substr(5);
+            if (!value.empty() && value.front() == ' ') value.erase(0, 1);
+            if (!data.empty()) data += '\n';
+            data += value;
+        }
+    }
+    if (event != "vdr-change") return std::nullopt;
+
+    // Unknown or malformed change events retain the old conservative
+    // invalidation path. Never silently lose a possibly relevant change.
+    ChangeHint fallback;
+    fallback.broadFallback = true;
+    vdrsuite::JsonSyntaxValidator validator(data);
+    if (!validator.valid()) return fallback;
+
+    std::size_t p = 0;
+    const auto skip = [&] {
+        p = data.find_first_not_of(" \t\r\n", p);
+        if (p == std::string::npos) p = data.size();
+    };
+    const auto consume = [&](char ch) {
+        skip();
+        if (p >= data.size() || data[p] != ch) return false;
+        ++p;
+        return true;
+    };
+    const auto readString = [&](std::string& value) {
+        skip();
+        std::size_t end = p;
+        if (p >= data.size() || data[p] != '"' ||
+            !validator.valueEnd(p, end)) return false;
+        value = vdrsuite::decodeJsonStringEscapes(data.substr(p + 1, end - p - 2));
+        p = end;
+        return true;
+    };
+
+    if (!consume('{')) return fallback;
+    ChangeHint hint;
+    bool seenDomains = false;
+    bool anyDomain = false;
+    while (!consume('}'))
+    {
+        std::string key;
+        if (!readString(key) || !consume(':')) return fallback;
+        if (key == "domains")
+        {
+            if (seenDomains || !consume('[')) return fallback;
+            seenDomains = true;
+            if (!consume(']'))
+            {
+                do {
+                    std::string domain;
+                    if (!readString(domain)) return fallback;
+                    anyDomain = true;
+                    if (domain == "channels") hint.channels = true;
+                    else if (domain == "recordings") hint.recordings = true;
+                    else if (domain == "timers") hint.timers = true;
+                    else if (domain == "events") hint.events = true;
+                    else return fallback;
+                } while (consume(','));
+                if (!consume(']')) return fallback;
+            }
+        }
+        else
+        {
+            std::size_t end = p;
+            if (!validator.valueEnd(p, end)) return fallback;
+            p = end;
+        }
+        if (!consume(',')) {
+            if (!consume('}')) return fallback;
+            break;
+        }
+    }
+    if (!seenDomains || !anyDomain) return fallback;
+    return hint;
 }

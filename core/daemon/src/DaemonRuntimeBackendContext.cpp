@@ -230,11 +230,15 @@ std::unique_ptr<BackendRuntimeContext> DaemonRuntime::createBackendRuntimeContex
         context->backendId,
         backendConfig.host,
         backendConfig.port + 1,
-        [this](const std::string& backendId) {
+        [this](const std::string& backendId,
+               const RestfulApiEventStreamClient::ChangeHint& hint) {
             externalVdrChangeHint_.store(true);
-            epgCacheDirtyHint_.store(true);
-            EpgMetadataMaterializationQueue::instance().notifyDirty();
-            recordingCacheRefreshQueue_.request(backendId);
+            if (hint.refreshEpg()) {
+                epgCacheDirtyHint_.store(true);
+                EpgMetadataMaterializationQueue::instance().notifyDirty();
+            }
+            if (hint.refreshRecordings())
+                recordingCacheRefreshQueue_.request(backendId);
         });
 
     const RuntimeSuiteBridgeConfig& suiteBridgeConfig =

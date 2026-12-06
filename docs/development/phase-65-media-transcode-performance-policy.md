@@ -1269,3 +1269,33 @@ completed successfully: VDR-Suite CI 47663322154, Recording R2
 47663322246. This confirms build, deployment and CI, not warm-host
 CPU reduction or real metadata freshness/parallel playback acceptance.
 No repeat installation for the documentation record.
+
+### LIVE-PERF.7 — domain-aware RESTfulAPI change hints
+
+On installed 1fdb866a, 2026-12-06 16:13:34 native playback plus
+one Copy FFmpeg worker, ten intervals: host CPU 25.92%, daemon
+77.08%, VDR 10.83%, Copy 8.04% of one logical CPU; CPU PSI some
+0.716%. Unlike the prior native-only sample this overlaps an
+EPG and recording cache refresh; it is not an idle comparison.
+PID 15887 at 5:11 runtime, SHA256 matches deployment. TID 15901
+50% in top, actual call graph not captured in this run.
+The EPG startup refresh succeeded with 13,620 events at 16:09:19;
+one Genre continuation failure at 16:09:26. At 16:13:06 a
+RESTfulAPI SSE hint preceded simultaneous EPG and recording
+refresh; recording provider timed out, retry succeeded at 16:13:39.
+Artwork warmup mostly milliseconds in this run, with occasional
+~1 s outliers; not proof of complete prewarm optimization.
+
+RESTfulAPI fork master 79b37d60255f74d26500e2136761f446fd383c1c
+eventsstreamthread.cpp sends a vdr-change JSON domains array
+(channels, recordings, timers, events). Previously the consumer
+discarded those domains and requested both heavy refreshes for
+every change. Parse the actual payload; events/channels wake EPG,
+recordings wake recording cache, timers retain the general change
+hint only. Unknown/malformed change hints retain conservative
+invalidation, hello and heartbeat do not invalidate. The existing
+authoritative change-state recovery remains intact. No plugin
+changes, new service or polling. Existing backend runtime test
+covers single/mixed/unknown domains and malformed payload.
+The actual event domains of the measured incident are unknown;
+new bounded boolean diagnostics expose them on future events.

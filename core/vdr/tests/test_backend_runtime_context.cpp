@@ -1,5 +1,6 @@
 #include "BackendRuntimeContext.h"
 #include "IVdrAdapter.h"
+#include "RestfulApiEventStreamClient.h"
 #include "SnapshotCache.h"
 #include "SnapshotCacheService.h"
 
@@ -90,8 +91,36 @@ static void test_backend_runtime_context_can_own_backend_runtime_chain()
     assert(snapshot->status.mode == "runtime-context-test");
 }
 
+static void test_restfulapi_hint_routes_only_changed_domains()
+{
+    using Client = RestfulApiEventStreamClient;
+    const auto parse = [](const std::string& json) {
+        return Client::parseChangeHint("event: vdr-change\nid: 42\ndata: " + json);
+    };
+    auto hint = parse(R"({"source":"restfulapi","domains":["timers"]})");
+    assert(hint && hint->timers && !hint->refreshEpg() && !hint->refreshRecordings());
+    hint = parse(R"({"source":"restfulapi","domains":["events"]})");
+    assert(hint && hint->refreshEpg() && !hint->refreshRecordings());
+    hint = parse(R"({"source":"restfulapi","domains":["recordings"]})");
+    assert(hint && !hint->refreshEpg() && hint->refreshRecordings());
+    hint = parse(R"({"domains":["channels","recordings"],"source":"restfulapi"})");
+    assert(hint && hint->refreshEpg() && hint->refreshRecordings() && !hint->broadFallback);
+    hint = parse(R"({"nested":{"domains":["recordings"]},"domains":["timers"]})");
+    assert(hint && !hint->refreshEpg() && !hint->refreshRecordings());
+    for (const auto* data : {R"({"domains":["future-domain"]})",
+                             R"({"domains":["events"],"domains":["timers"]})",
+                             R"({"domains":[]})", R"({"domains":42})", "{"})
+    {
+        hint = parse(data);
+        assert(hint && hint->broadFallback && hint->refreshEpg() && hint->refreshRecordings());
+    }
+    assert(!Client::parseChangeHint("event: hello\ndata: {\"domains\":[]}"));
+    assert(!Client::parseChangeHint(": heartbeat"));
+}
+
 int main()
 {
+    test_restfulapi_hint_routes_only_changed_domains();
     test_backend_runtime_context_can_own_backend_runtime_chain();
 
     std::cout << "test_backend_runtime_context passed" << std::endl;
