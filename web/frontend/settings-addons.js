@@ -424,7 +424,9 @@
             ? 'Media Tools aktiviert und betriebsbereit'
             : (trusted && ready && !bound
               ? 'Media Tools aktiviert; Agent-Freigabe ist veraltet'
-              : 'Media Tools aktiviert; Worker-Verfügbarkeit wird beim Auftrag geprüft'))
+              : (!trusted
+                ? 'Media Tools aktiviert; Worker-Installation nicht bestätigt'
+                : 'Media Tools aktiviert; Backend-Agent nicht betriebsbereit')))
           : 'Media Tools deaktiviert';
         details.textContent = 'Backend: ' + backendId +
           ' · Freigabe-Revision: ' + result.revision +

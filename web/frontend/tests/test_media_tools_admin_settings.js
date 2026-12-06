@@ -291,12 +291,22 @@ async function test() {
   stale.window.VdrSuiteAddonSettings.render(stale.parent, 'default');
   await flush();
   assert.ok(stale.elements.some(e =>
-    e.textContent === 'Media Tools aktiviert; Worker-Verfügbarkeit wird beim Auftrag geprüft'));
+    e.textContent === 'Media Tools aktiviert; Worker-Installation nicht bestätigt'));
   assert.ok(!stale.elements.find(e => e.textContent === 'Deaktivieren').disabled);
   assert.ok(stale.elements.find(e =>
     e.textContent === 'Agent-Freigabe erneuern').hidden);
   assert.equal(stale.requests.filter(r =>
     r.options.method === 'POST').length, 0);
+
+  const enabledOffline = harness(() => response(200, {
+    backendId: 'default', desiredEnabled: true, revision: 1,
+    providerVerified: true, agentReady: false, activationBoundToProvider: false
+  }), {count: 0});
+  enabledOffline.window.VdrSuiteAddonSettings.render(enabledOffline.parent, 'default');
+  await flush();
+  assert.ok(enabledOffline.elements.some(e =>
+    e.textContent === 'Media Tools aktiviert; Backend-Agent nicht betriebsbereit'));
+  assert.ok(!enabledOffline.elements.find(e => e.textContent === 'Deaktivieren').disabled);
 
   // MT.UX2: actual administrator save, no generated shell command.
   const managed = harness(() => response(200, {

@@ -78,13 +78,15 @@ vm.runInContext([
 ].join('\n'), ctx);
 
 async function test() {
-  // Configured and installed != enabled; navigation remains usable, while
-  // no Home shortcut advertises an inactive add-on.
-  assert.equal(await ctx.refreshMediaImportVisibility('default'), true);
-  assert.equal(tab.hidden, false);
+  // Installed is not enabled. Explicit admin disable removes both entries,
+  // even when a stale capability says that an operation is available.
+  assert.equal(await ctx.refreshMediaImportVisibility('default'), false);
+  assert.equal(tab.hidden, true);
+  assert.equal(tab.disabled, true);
   assert.equal(host.children.length, 0);
   capability = true;
-  assert.equal(await ctx.refreshMediaImportVisibility('default'), true);
+  assert.equal(await ctx.refreshMediaImportVisibility('default'), false);
+  assert.equal(tab.hidden, true);
   assert.equal(host.children.length, 0,
     'disabled admin intent must override a stale available capability');
   capability = false;
@@ -116,6 +118,15 @@ async function test() {
   adminStatus = {installationState: 'present', desiredEnabled: true};
   assert.equal(await ctx.refreshMediaImportVisibility('default'), true);
   assert.equal(host.children.length, 1, 'installed and active is restored');
+  host.children[0].children[0].handlers.click();
+  adminStatus = {installationState: 'present', desiredEnabled: false};
+  assert.equal(await ctx.refreshMediaImportVisibility('default'), false);
+  assert.equal(tab.hidden, true);
+  assert.equal(host.children.length, 0);
+  assert.equal(ctx.readClicked(), 'overview', 'leave explicitly disabled module');
+  adminStatus = {installationState: 'present', desiredEnabled: true};
+  assert.equal(await ctx.refreshMediaImportVisibility('default'), true);
+  assert.equal(tab.hidden, false, 'reenable without browser reload');
   ctx.logout();
   assert.equal(host.children.length, 0);
   assert.equal(await ctx.refreshMediaImportVisibility('default'), false);

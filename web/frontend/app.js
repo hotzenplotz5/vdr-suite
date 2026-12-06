@@ -320,7 +320,11 @@ function refreshMediaImportVisibility(backendId) {
     // An explicit, intact local package observation may hide the navigation;
     // loss of an Agent lease is NOT evidence that a package was removed.
     const absent = status && status.installationState === 'absent' && !available;
-    if (absent) {
+    const activationKnown = status &&
+      typeof status.desiredEnabled === 'boolean';
+    const explicitlyDisabled = activationKnown && status.desiredEnabled === false &&
+      status.activatedByInstall !== true;
+    if (absent || explicitlyDisabled) {
       mediaImportKnownBackendId = '';
       mediaToolsHomeAllowedBackendId = '';
       mediaImportTab.hidden = true;
@@ -341,11 +345,8 @@ function refreshMediaImportVisibility(backendId) {
       'Media Tools ist installiert oder der Paketstatus ist ungeklärt. ' +
       'Aktivierung und Agent-Status in den Einstellungen prüfen.';
 
-    // A known disabled administrator preference takes precedence over a
-    // stale/optimistic capability observation. The tab stays available for
-    // browsing and configuration; the Home shortcut represents activation.
-    const activationKnown = status &&
-      typeof status.desiredEnabled === 'boolean';
+    // Explicit disable was handled above; temporary worker failures must
+    // not hide a configured active module. Settings remain independent.
     const enabledByAdmin = activationKnown &&
       (status.desiredEnabled === true || status.activatedByInstall === true);
     if (activationKnown)
