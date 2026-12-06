@@ -221,7 +221,14 @@ fixture_cases = {
     "h264-hd": (dict(video, sample_aspect_ratio="1:1",
                      r_frame_rate="25/1", avg_frame_rate="25/1"), "libx264"),
     "mpeg2-sd": (dict(sd, r_frame_rate="25/1", avg_frame_rate="25/1"), "mpeg2video"),
+    "h264-sd-704": (dict(h264_sd, width=704, sample_aspect_ratio="16:11",
+                         avg_frame_rate="25/1"), "libx264"),
+    "h264-sd-544": (dict(h264_sd, width=544, sample_aspect_ratio="32:17",
+                         avg_frame_rate="25/1"), "libx264"),
+    "h264-hd-1440": (dict(video, width=1440, sample_aspect_ratio="4:3",
+                          r_frame_rate="25/1", avg_frame_rate="25/1"), "libx264"),
 }
+assert set(fixture_cases) == set(module.LIVE_FIXTURES)
 for name, (fixture_video, encoder) in fixture_cases.items():
     command = module.live_fixture_command("ffmpeg", name, 15, pathlib.Path("fixture.ts"))
     assert command[command.index("-t") + 1] == "17"
@@ -264,3 +271,60 @@ if ffmpeg and ffprobe:
             print(f"live fixture {name}: PASS")
 else:
     print("live fixture integration: skipped (ffmpeg/ffprobe unavailable)")
+
+
+# Batch selection is ordered, deduplicated and continues after one format
+# fails. Use actual profile merge/write with a simulated measurement here;
+# real hardware validation is a separate operator run.
+from unittest.mock import patch
+import contextlib
+import io
+
+with tempfile.TemporaryDirectory(prefix="vdr-suite-batch-test-") as temp:
+    root = pathlib.Path(temp)
+    profile = root / "profile.conf"
+    module.write_profile_lines(profile, real_profile)
+    generated_paths = []
+    calls = []
+
+    def fake_generate(ffmpeg, name, seconds, directory):
+        assert seconds == 15
+        generated_paths.append(directory)
+        if name == "h264-sd-704":
+            raise RuntimeError("fixture unavailable")
+        return directory / (name + ".ts")
+
+    def fake_measure(ffmpeg, ffprobe, source, output_profile, seconds, start,
+                     render_device, *, native, fixture_name):
+        assert native and start == 0 and render_device == device
+        assert output_profile == profile
+        calls.append(fixture_name)
+        observed, _ = fixture_cases[fixture_name]
+        observed_key = module.live_native_calibration_key(observed)
+        module.write_profile_lines(output_profile, module.merge_live_vaapi_sample(
+            output_profile.read_text().splitlines(), device, 2.5, seconds, start,
+            native_key=observed_key,
+            source_kind="generated-live-fixture-v1:" + fixture_name))
+        return 2.5
+
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with patch.object(module, "generate_live_fixture", fake_generate), \
+         patch.object(module, "calibrate_live_deinterlace", fake_measure), \
+         contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        rc = module.calibrate_live_fixtures(
+            "ffmpeg", "ffprobe",
+            ["h264-sd-544", "h264-sd-704", "h264-sd-544", "h264-hd-1440"],
+            profile, 15, device)
+    assert rc == 3
+    assert calls == ["h264-sd-544", "h264-hd-1440"]
+    assert "measured=2 failed=1 total=3" in stdout.getvalue()
+    assert "h264-sd-704 FAILED" in stderr.getvalue()
+    assert all(not directory.exists() for directory in generated_paths)
+    lines = profile.read_text().splitlines()
+    assert all(line in lines for line in real_profile if line)
+    for name in calls:
+        observed_key = module.live_native_calibration_key(fixture_cases[name][0])
+        assert observed_key + "=2.500" in lines
+    failed_key = module.live_native_calibration_key(fixture_cases["h264-sd-704"][0])
+    assert not any(line.startswith(failed_key + "=") for line in lines)
+    print("live fixture batch: PASS")
