@@ -258,6 +258,78 @@ void TestAbandonedConsumerWindow()
   assert(active.Expired(start + hours(3) + seconds(30)));
 }
 
+void TestReplayBatchPreservesOrderAndWrap()
+{
+  SuiteBridgeTsReplayBuffer replay(128);
+  for (std::uint32_t i = 0; i < 160; ++i)
+    assert(replay.Push(MakePacket(i), i % 16 == 0) ==
+           SuiteBridgeTsReplayBuffer::PushResult::Accepted);
+  std::array<std::uint8_t, 64 * SuiteBridgeTsPacketBuffer::PacketSize> batch{};
+  std::size_t count = 99;
+  assert(replay.ReadBatch(0, batch.data(), 64, count) ==
+         SuiteBridgeTsReplayBuffer::ReadResult::Overrun && count == 0);
+  assert(replay.ReadBatch(100, batch.data(), 64, count) ==
+         SuiteBridgeTsReplayBuffer::ReadResult::Available && count == 60);
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto expected = MakePacket(100 + i);
+    assert(std::equal(expected.begin(), expected.end(),
+        batch.begin() + i * expected.size()));
+  }
+  assert(replay.ReadBatch(160, batch.data(), 64, count) ==
+         SuiteBridgeTsReplayBuffer::ReadResult::NotYetAvailable && count == 0);
+}
+
+void TestBatchedSocketPrefixBeforeConsumerReads()
+{
+  int sockets[2];
+  assert(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+  const int requested = 106496;
+  assert(::setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF,
+                     &requested, sizeof(requested)) == 0);
+  const auto packetBytes = SuiteBridgeTsPacketBuffer::PacketSize;
+  SuiteBridgeTsReplayBuffer replay(512);
+  for (std::uint32_t i = 0; i < 512; ++i)
+    assert(replay.Push(MakePacket(i), i == 0) ==
+           SuiteBridgeTsReplayBuffer::PushResult::Accepted);
+  std::atomic<bool> stopping{false}, terminal{false}, completed{false};
+  std::thread writer([&] {
+    std::array<std::uint8_t, 64 * SuiteBridgeTsPacketBuffer::PacketSize> batch{};
+    for (std::size_t cursor = 0; cursor < 512;) {
+      std::size_t count = 0;
+      assert(replay.ReadBatch(cursor, batch.data(), 64, count) ==
+             SuiteBridgeTsReplayBuffer::ReadResult::Available);
+      if (!SuiteBridgeLiveSendAll(sockets[0], batch.data(), count * packetBytes,
+                                 stopping, terminal)) return;
+      cursor += count;
+    }
+    completed.store(true);
+  });
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!completed.load() && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  stopping.store(true);
+  writer.join();
+  assert(completed.load()); // 96 KiB without a single consuming read.
+  std::vector<std::uint8_t> bytes(512 * packetBytes);
+  const auto peek = ::recv(sockets[1], bytes.data(), bytes.size(), MSG_PEEK | MSG_DONTWAIT);
+  assert(peek == static_cast<ssize_t>(bytes.size()));
+  for (std::size_t i = 0; i < 512; ++i) {
+    const auto expected = MakePacket(i);
+    assert(std::equal(expected.begin(), expected.end(), bytes.begin() + i * packetBytes));
+  }
+  std::vector<std::uint8_t> consumed(bytes.size());
+  std::size_t offset = 0;
+  while (offset < consumed.size()) {
+    const auto n = ::recv(sockets[1], consumed.data() + offset,
+                         consumed.size() - offset, MSG_DONTWAIT);
+    assert(n > 0);
+    offset += static_cast<std::size_t>(n);
+  }
+  assert(consumed == bytes);
+  ::close(sockets[0]);
+  ::close(sockets[1]);
+}
+
 void TestReplayStartUnavailableUntilCleanBoundary()
 {
   SuiteBridgeTsReplayBuffer buffer(4);
@@ -413,6 +485,8 @@ int main()
   TestSocketWriterFailsClosedOnDisconnect();
   TestPeerDisconnectWithoutPackets();
   TestAbandonedConsumerWindow();
+  TestReplayBatchPreservesOrderAndWrap();
+  TestBatchedSocketPrefixBeforeConsumerReads();
   TestReplayStartUnavailableUntilCleanBoundary();
   TestReplayReconnectStartsAtLatestCleanBoundary();
   TestReplayPreStartHistoryMayBeDiscarded();

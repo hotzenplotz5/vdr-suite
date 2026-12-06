@@ -13,6 +13,7 @@
 #include <vdr/tools.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -116,6 +117,7 @@ private:
         MIN_TS_PACKETS_FOR_FRAME_DETECTOR * SuiteBridgeTsPacketBuffer::PacketSize;
     static constexpr std::size_t AnalysisMaximumBytes = SharedState::BufferBytes;
     static constexpr std::size_t WorkPacketsPerCycle = 512;
+    static constexpr std::size_t SocketBatchPackets = 64;
 
     std::string leaseId;
     std::string channelId;
@@ -501,22 +503,29 @@ private:
         }
 
         if (client >= 0 && clientStarted) {
-          for (std::size_t sent = 0; sent < WorkPacketsPerCycle; ++sent) {
-            Packet packet{};
-            const auto result = replay.Read(clientCursor, packet);
+          std::array<std::uint8_t, SocketBatchPackets * SuiteBridgeTsPacketBuffer::PacketSize> batch{};
+          for (std::size_t sent = 0; sent < WorkPacketsPerCycle;) {
+            std::size_t count = 0;
+            const auto result = replay.ReadBatch(clientCursor, batch.data(),
+                std::min(SocketBatchPackets, WorkPacketsPerCycle - sent), count);
             if (result == SuiteBridgeTsReplayBuffer::ReadResult::NotYetAvailable) break;
             if (result == SuiteBridgeTsReplayBuffer::ReadResult::Overrun) {
               state->MarkTerminal(TerminalReason::ClientReplayOverrun);
               break;
             }
-            if (!SendPacket(client, packet)) {
+            // Do not wait to fill a batch. Send what is already available,
+            // preserving the exact original TS order and replay cursor.
+            if (!SuiteBridgeLiveSendAll(client, batch.data(),
+                    count * SuiteBridgeTsPacketBuffer::PacketSize,
+                    state->stopping, state->terminal)) {
               DisconnectClient(client);
               client = -1;
               clientStarted = false;
               consumerWindow.Disconnected(SuiteBridgeLiveConsumerWindow::Clock::now());
               break;
             }
-            ++clientCursor;
+            clientCursor += count;
+            sent += count;
             didWork = true;
           }
         }

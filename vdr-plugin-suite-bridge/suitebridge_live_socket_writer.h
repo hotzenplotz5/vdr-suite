@@ -63,41 +63,28 @@ inline bool SuiteBridgeLiveSendAll(
       return false;
     }
 
-    pollfd descriptor {};
-    descriptor.fd = fd;
-    descriptor.events = POLLOUT;
-    const int polled = ::poll(&descriptor, 1, 250);
-    if (polled < 0) {
-      if (errno == EINTR) continue;
-      return false;
-    }
-    if (polled == 0) {
-      // POLLOUT backpressure is not a disconnect. The receiver-side bounded
-      // TS buffer remains the hard fail-closed limit; retry here so a short
-      // consumer pause cannot tear down an otherwise healthy Live source.
-      continue;
-    }
-    if ((descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
-      return false;
-    }
-    if ((descriptor.revents & POLLOUT) == 0) continue;
-
-    const ssize_t written = ::send(
-        fd,
-        data + offset,
-        size - offset,
+    // POLLOUT on AF_UNIX is conservative: polling before every small
+    // write can stop at about a quarter of the actual send queue.
+    // Always try a nonblocking send first, then wait only on EAGAIN.
+    const ssize_t written = ::send(fd, data + offset, size - offset,
+        MSG_DONTWAIT
 #ifdef MSG_NOSIGNAL
-        MSG_NOSIGNAL
-#else
-        0
+        | MSG_NOSIGNAL
 #endif
     );
     if (written > 0) {
       offset += static_cast<std::size_t>(written);
       continue;
     }
-    if (written < 0 &&
-        (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+    if (written < 0 && errno == EINTR) continue;
+    if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      pollfd descriptor{};
+      descriptor.fd = fd;
+      descriptor.events = POLLOUT;
+      const int polled = ::poll(&descriptor, 1, 250);
+      if (polled < 0 && errno != EINTR) return false;
+      if (polled > 0 && (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)))
+        return false;
       continue;
     }
     return false;

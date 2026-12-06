@@ -253,3 +253,20 @@ channel-switch path, live priority, public error code and daemon remain
 unchanged. Attach failures log the precise failed step. The existing live TS
 transport regression covers peer disconnect and the reconnect/expiry window.
 Real VDR receiver/channel-switch acceptance remains pending.
+
+## LIVE-PERF.4 follow-up — bounded TS socket batching
+
+Real SD sessions on 2026-12-06 all stopped growing their non-consuming
+probe prefix at exactly 13160 bytes (70 TS packets), despite waiting 1.4 s.
+An isolated Linux socketpair with the default 212992-byte SO_SNDBUF and
+POLLOUT before each 188-byte send reproduced precisely 70 packets. This
+is a transport bottleneck, not proof of which codec parameter was missing.
+The existing writer now sends already available replay packets in bounded
+64-packet batches (no wait to fill a batch), tries nonblocking send first,
+and polls only on EAGAIN. Cursor advances only after successful full batch
+transfer. PAT/PMT, reconnect start, existing 512-packet work cap, 5 MiB
+buffers, backpressure/terminal handling and one consumer are unchanged.
+Regression covers ring wrap, incomplete batch, overrun, byte-exact peek and
+subsequent read of 512 packets without prior consuming reads, plus existing
+backpressure/disconnect tests. No daemon or Music changes. Real SD VAAPI
+eligibility after this fix remains to be verified.
