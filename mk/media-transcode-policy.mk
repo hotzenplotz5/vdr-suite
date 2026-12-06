@@ -18,6 +18,7 @@ install-media-transcode-settings-frontend:
 
 test-phase65-media-transcode-calibrator-policy:
 	python3 tools/tests/test_vdr_suite_media_calibrate.py
+	python3 tools/tests/test_vdr_suite_media_resources.py
 
 test-phase65-media-transcode-calibrator-install: test-phase65-media-transcode-calibrator-policy
 	python3 -m py_compile tools/vdr_suite_media_calibrate.py

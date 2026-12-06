@@ -963,3 +963,77 @@ coverage and the existing-profile systemd acceptance remain as recorded.
 LIVE-PERF.7 may proceed on this accepted baseline without another build
 or calibration. Client-specific optimization remains deferred to
 LIVE-PERF.8.
+
+
+## LIVE-PERF.7 — host-wide resource evidence and dynamic policy plan
+
+Status: implementation started; diagnostic first slice, no resource-dependent
+production encoder decision or concurrent-capacity claim yet.
+
+Existing ownership and constraints:
+
+- Live resolves the backend policy before its single worker, after the bounded
+  source probe. Compatible progressive H.264 keeps video-copy priority.
+- Recording has direct delivery, continuous stream and HLS paths, including
+  existing seek/track replacement. HbbTV has its own existing media runtime.
+  Inspect the production policy resolution for each path before altering it;
+  a resolved presentation and forced modes retain their existing contract.
+- The common MediaTranscodePolicy owns calibrated eligibility and the 1.25x
+  single-workload threshold. No conversion of a calibration speed to a
+  session count or universal correction factor.
+- Media Tools HEVC shrink uses its existing Agent execution and separate
+  process runner, including software fallback. Source/backend identity is
+  not execution-host identity. Native VDR output and external processes may
+  also use the same GPU. No new scheduler or queue.
+
+Implementation sequence:
+
+1. Measure real overlapping playback using kernel counters and exact observed
+   FFmpeg video paths, including native VDR output. Record missing observations
+   as unknown. Collect CPU pressure, CPU time, DRM engine time and playback
+   continuity, not inferred theoretical capacity.
+2. Trace the actual new-session policy call sites and shared worker lifecycle.
+   Use the existing policy as the single decision owner. Integrate current
+   execution-host resource observations with matching calibration, first
+   preserving copy and forced modes. No in-session encoder switch or global
+   admission limit. Unknown telemetry preserves existing calibrated behavior.
+3. Coordinate competing batch work through its existing execution path only
+   when overlap evidence demonstrates a need; preserve its operation identity,
+   review and result semantics. Do not pause, kill or retry active jobs blindly.
+4. Regression-test selection, missing/stale evidence, simultaneous provisioning,
+   cleanup, playback continuity and background competition. Then validate real
+   parallel workloads on yaVDR. Report only demonstrated combinations, not
+   an extrapolated maximum stream count. Existing SSE remains the frontend
+   status channel if a UI observation is needed.
+
+First implementation: tools/vdr_suite_media_resources.py is a bounded,
+read-only operator measurement for the installed host (not a daemon service,
+new production scheduler or frontend polling mechanism). Linux /proc/stat
+deltas report host non-idle/non-iowait CPU time, per-process stat deltas report
+percent of one logical CPU and optional CPU PSI reports the fraction of time
+at least one runnable task waited. DRM fdinfo engine nanosecond deltas are
+reported per device and client as engine seconds per wall second, deduplicating
+shared/duplicate descriptors. Missing data, changed process identity and
+counter resets are not zero-load evidence. Descriptor coverage and unmatched
+clients are reported; this is not total GPU utilization or proof of engine
+capacity. Only allowlisted encoder names and numeric process identifiers are
+printed, not full command lines, credentials or recording paths.
+
+Seven focused regression tests passed on the exact diagnostic/test blobs in a
+local isolated Python environment, plus a one-interval /proc smoke run without
+real GPU access. The existing calibration-policy test target also runs the
+new diagnostic regression. No daemon, package, profile or playback behavior
+change, compilation, restart, installation or benchmark required.
+
+Real measurement: with existing installed product code, keep native VDR
+output unchanged and collect an idle reference, then one SD VAAPI stream
+plus one progressive HD Copy stream, then add a second SD VAAPI stream if
+the existing provider/tuner and independent client owners allow it. Separately
+add Recording playback to a demonstrated combination, and observe an already
+authorized background transcode if available. Use real client playback, record
+actual encoder and observed picture/audio continuity for each combination;
+an unavailable tuner/client is not a GPU capacity result. Do not repeat
+accepted isolated calibration. The operator can run
+python3 tools/vdr_suite_media_resources.py --samples 5 --interval 2
+from the repository, using the existing root shell. These short intervals
+establish baseline observations, not long-duration playback acceptance.
