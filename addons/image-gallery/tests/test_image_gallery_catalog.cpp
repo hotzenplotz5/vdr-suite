@@ -14,6 +14,8 @@ int main()
     assert(isPhotoFilename("Urlaub 01.JPEG"));
     assert(isPhotoFilename("Bäume.png"));
     assert(isPhotoFilename("photo.webp"));
+    assert(isPhotoFilename("IMG_001.HEIC"));
+    assert(isPhotoFilename("IMG_002.heif"));
     assert(!isPhotoFilename("bild.jpg.txt"));
     assert(!isPhotoFilename("index"));
 

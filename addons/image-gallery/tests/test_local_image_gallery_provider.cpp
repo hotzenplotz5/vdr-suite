@@ -67,6 +67,15 @@ int main()
     assert(photo.contentType == "image/png" && photo.bytes == png);
     assert(readLocalPhoto(source, "Alias/Bäume.PNG", 7).status == PhotoReadStatus::exceedsBudget);
     assert(readLocalPhoto(source, "Bild 2.jpg", 1024).status == PhotoReadStatus::unsupported);
+    const std::string heic = std::string("\x00\x00\x00\x18" "ftypheic" "\x00\x00\x00\x00" "mif1heic",24);
+    std::ofstream(root / "Apple.HEIC", std::ios::binary) << heic;
+    const auto apple = readLocalPhoto(source,"Apple.HEIC",1024);
+    assert(apple.status == PhotoReadStatus::ready && apple.contentType == "image/heic" && apple.bytes == heic);
+    const std::string generic = std::string("\x00\x00\x00\x10" "ftypmif1" "\x00\x00\x00\x00",16);
+    std::ofstream(root / "Generic.heif", std::ios::binary) << generic;
+    assert(readLocalPhoto(source,"Generic.heif",1024).contentType == "image/heif");
+    std::ofstream(root / "Fake.heic", std::ios::binary) << std::string("\x00\x00\x00\x10" "ftypisom" "\x00\x00\x00\x00",16);
+    assert(readLocalPhoto(source,"Fake.heic",1024).status == PhotoReadStatus::unsupported);
     assert(readLocalPhoto(source, "Escape.jpg", 1024).status == PhotoReadStatus::unavailable);
     assert(readLocalPhoto(source, "Escape/private.jpg", 1024).status == PhotoReadStatus::unavailable);
     assert(readLocalPhoto(source, "../outside/private.jpg", 1024).status == PhotoReadStatus::unavailable);

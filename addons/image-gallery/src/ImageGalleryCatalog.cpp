@@ -53,7 +53,8 @@ bool isPhotoFilename(const std::string& name)
     // Initial web format candidates; byte validation/decoder support is
     // the image provider's responsibility, not inferred from the suffix.
     return extension == ".jpg" || extension == ".jpeg" ||
-           extension == ".png" || extension == ".bmp" || extension == ".webp";
+           extension == ".png" || extension == ".bmp" || extension == ".webp" ||
+           extension == ".heic" || extension == ".heif";
 }
 
 std::vector<Entry> galleryEntries(std::vector<Entry> entries)

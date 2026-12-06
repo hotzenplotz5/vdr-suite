@@ -170,8 +170,10 @@ bool makeRoom(int directory, std::size_t incoming) {
 }
 } // namespace
 
-ArtworkPreviewCache::ArtworkPreviewCache(std::string directory, std::string executable)
-    : directory_(std::move(directory)), executable_(std::move(executable)) {}
+ArtworkPreviewCache::ArtworkPreviewCache(std::string directory, std::string executable,
+                                         std::string heifExecutable)
+    : directory_(std::move(directory)), executable_(std::move(executable)),
+      heifExecutable_(std::move(heifExecutable)) {}
 
 std::string ArtworkPreviewCache::home(const std::string& identity, const std::string& type,
                                      const std::string& source) const {
@@ -190,6 +192,7 @@ std::string ArtworkPreviewCache::gallery(const std::string& type, const std::str
 std::string ArtworkPreviewCache::renderHome(const std::string& identity, const std::string& type,
                                            const std::string& source, bool background, bool gallery) const {
     if (source.empty() || source.size() > (gallery ? 64U * 1024U * 1024U : MaxInput)) return {};
+    const bool heif = gallery && (type == "image/heic" || type == "image/heif");
     Dimensions size = dimensions(source, type);
     if (gallery && type == "image/bmp" && source.size() >= 54 && source.compare(0,2,"BM") == 0) {
         const auto le32 = [&](std::size_t i) { return le24(source,i) | (byte(source,i+3) << 24); };
@@ -197,9 +200,11 @@ std::string ArtworkPreviewCache::renderHome(const std::string& identity, const s
         const auto height = (rawHeight & 0x80000000U) ? 0U - rawHeight : rawHeight;
         if (le32(14) >= 40 && width < 0x80000000U) size = {width,height};
     }
-    if (!size.width || !size.height || size.width > 16384 || size.height > 16384 ||
+    // HEIF dimensions and primary-image transforms are validated inside the
+    // isolated helper, under the same process limits as the other decoders.
+    if (!heif && (!size.width || !size.height || size.width > 16384 || size.height > 16384 ||
         static_cast<std::uint64_t>(size.width) * size.height > (gallery ? 64000000U : 40000000U) ||
-        (!gallery && size.width <= 400 && size.height <= 600 && source.size() <= MaxOutput)) return {};
+        (!gallery && size.width <= 400 && size.height <= 600 && source.size() <= MaxOutput))) return {};
     if (gallery && type == "image/jpeg" && size.width <= 896 && size.height <= 896 && source.size() <= MaxOutput)
         return source;
     // A small but uncompressed/noisy PNG can exceed 1 MiB. Preserve small
@@ -258,7 +263,7 @@ std::string ArtworkPreviewCache::renderHome(const std::string& identity, const s
     if (input.value < 0) return fail();
     ::unlinkat(directory.value, ".input", 0);
     if (!writeAll(input.value, source)) return fail();
-    const double scale = std::min(1.0, std::min(400.0 / size.width, 600.0 / size.height));
+    const double scale = heif ? 1.0 : std::min(1.0, std::min(400.0 / size.width, 600.0 / size.height));
     const unsigned width = std::max(1u, static_cast<unsigned>(size.width * scale));
     const unsigned height = std::max(1u, static_cast<unsigned>(size.height * scale));
     const std::string format = type == "image/jpeg" ? "jpeg_pipe" : type == "image/png" ? "png_pipe" :
@@ -266,11 +271,15 @@ std::string ArtworkPreviewCache::renderHome(const std::string& identity, const s
     const std::string filter = gallery
         ? "scale=w=\'min(iw,896)\':h=\'min(ih,896)\':force_original_aspect_ratio=decrease,setsar=1"
         : "scale=" + std::to_string(width) + ":" + std::to_string(height) + ",setsar=1";
-    const auto result = MediaProcessRunner{}.runAndCapture({
+    const auto inputPath = "/proc/" + std::to_string(::getpid()) + "/fd/" + std::to_string(input.value);
+    const auto result = heif
+        ? MediaProcessRunner{}.runAndCapture({heifExecutable_, inputPath}, "/",
+            std::chrono::seconds(5), MaxOutput, {768 * 1024 * 1024, 4, 0})
+        : MediaProcessRunner{}.runAndCapture({
         executable_, "-nostdin", "-v", "error", "-max_alloc", "134217728",
         "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file,pipe",
         "-f", format, "-i",
-        "/proc/" + std::to_string(::getpid()) + "/fd/" + std::to_string(input.value),
+        inputPath,
         "-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn", "-map_metadata", "-1",
         "-vf", filter,
         "-threads", "1", "-c:v", "mjpeg", "-q:v", "6", "-pix_fmt", "yuvj420p",

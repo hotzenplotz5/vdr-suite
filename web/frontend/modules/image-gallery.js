@@ -94,6 +94,7 @@
       .image-gallery-full img{max-width:100%;max-height:100%;object-fit:contain;transition:transform .18s ease}
       .image-gallery-full-controls{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:.4rem;flex-wrap:wrap;padding:.7rem;background:linear-gradient(transparent,#000b)}
       .image-gallery-info{position:absolute;top:1rem;left:1rem;padding:.8rem;background:#111d;max-width:90%;overflow-wrap:anywhere}
+      .image-gallery-full-error{position:absolute;max-width:85%;padding:1rem;text-align:center;background:#111d;overflow-wrap:anywhere}
       .image-gallery-home-rail .image-gallery-home-card{flex:0 0 clamp(9rem,20vw,16rem);min-width:0;aspect-ratio:4/3;overflow:hidden;position:relative;padding:0;border-radius:.55rem}
       .image-gallery-home-rail .image-gallery-home-card img{width:100%;height:100%;object-fit:cover;display:block}
       /* Other Home owners use flex order 40–60 on the detail shell.
@@ -125,7 +126,7 @@
     try { preferences = JSON.parse(global.localStorage.getItem('vdr-suite.image-gallery.slideshow') || '{}') || {}; } catch (_) {}
     const interval = Math.max(1000, Math.min(60000, Number(settings.intervalMs || preferences.intervalMs) || 5000));
     const repeat = settings.repeat === undefined ? preferences.repeat === true : settings.repeat === true;
-    let bar, gallery, message, pages, previousPage, nextPage, pageInfo, fullImage, fullInfo, slideButton, fullPath, preload;
+    let bar, gallery, message, pages, previousPage, nextPage, pageInfo, fullImage, fullInfo, fullError, slideButton, fullPath, preload;
     let renderedEntries, renderedMode, renderedStatus, renderedDirectory, renderedSource;
     const gridPageSize = 80; // divisible by both TV (4) and mobile (2) columns
     const tiles = new Map();
@@ -260,7 +261,7 @@
     }
     function closeOverlay() {
       if (overlay) overlay.remove();
-      overlay = null; fullPath = null; fullImage = null; preload = null;
+      overlay = null; fullPath = null; fullImage = null; fullError = null; preload = null;
     }
     function renderFull(focus) {
       if (!s.full || !source) { closeOverlay(); return; }
@@ -272,8 +273,19 @@
         overlay.setAttribute('aria-modal','true');
         fullImage = node('img');
         fullInfo = node('div','image-gallery-info');
+        fullError = node('div','image-gallery-full-error');
+        fullError.setAttribute('role','status');
+        fullError.hidden = true;
+        fullImage.addEventListener('error', () => {
+          if (!fullError || !s.full) return;
+          fullError.textContent = settings.locale === 'en'
+            ? 'Image cannot be displayed. Check the image or decoder.'
+            : 'Bild kann nicht angezeigt werden. Bitte Bilddatei oder Decoder prüfen.';
+          fullError.hidden = false;
+        });
         fullImage.addEventListener('load', () => {
           if (!fullImage || !fullInfo || !s.full) return;
+          fullError.hidden = true;
           const current = s.entries[s.selected];
           fullInfo.textContent = current.name + (fullImage.naturalWidth ?
             ' · ' + fullImage.naturalWidth + ' × ' + fullImage.naturalHeight : '');
@@ -288,13 +300,19 @@
           button(labels.zoom, () => { nav.zoom(); renderFull(false); }),
           button(labels.info, () => { s.info = !s.info; renderFull(false); }),
           button(labels.close,closePhoto));
-        overlay.append(fullImage,fullInfo,controls);
+        overlay.append(fullImage,fullInfo,fullError,controls);
         swipe(fullImage, delta => step(delta,false));
         doc.body.appendChild(overlay);
       }
-      const url = adapter.originalUrl(source.id,entry.relativePath);
+      // Browser/CEF HEIF support is not portable. The same bounded JPEG
+      // derivative serves the viewer and grid; the original API is unchanged.
+      const displayUrl = item => /\.hei[cf]$/i.test(item.relativePath)
+        ? adapter.previewUrl(source.id,item.relativePath)
+        : adapter.originalUrl(source.id,item.relativePath);
+      const url = displayUrl(entry);
       if (url !== fullPath) {
         fullPath = url;
+        fullError.hidden = true;
         fullImage.alt = entry.name;
         fullImage.src = url;
         const next = s.entries.slice(s.selected + 1).find(x => !x.directory) ||
@@ -302,7 +320,7 @@
         preload = null;
         if (next && next !== entry) {
           preload = node('img');
-          preload.src = adapter.originalUrl(source.id,next.relativePath);
+          preload.src = displayUrl(next);
         }
       }
       const turned = s.rotation % 180 !== 0;

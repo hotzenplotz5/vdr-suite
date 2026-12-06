@@ -164,10 +164,10 @@ class PackagingProfileTests(unittest.TestCase):
         self.assertNotIn('src="../frontend/modules/image-gallery.js"', index)
 
     @unittest.skipUnless(shutil.which("make") and shutil.which("install"), "stage tools unavailable")
-    def test_image_gallery_runtime_stage_contains_exact_files(self):
+    def test_image_gallery_ui_stage_contains_exact_files(self):
         with TemporaryDirectory(prefix="image-gallery-stage-") as temp:
             root = Path(temp)
-            subprocess.run(["make", "stage-image-gallery-runtime",
+            subprocess.run(["make", "stage-image-gallery-ui",
                             "DESTDIR=" + str(root), "PREFIX=/usr"],
                            cwd=ROOT, check=True, capture_output=True, text=True)
             files = {str(p.relative_to(root)): p for p in root.rglob("*") if p.is_file()}

@@ -12,7 +12,8 @@ class ArtworkPreviewCache
 public:
     explicit ArtworkPreviewCache(
         std::string directory = "/var/cache/vdr-suite/artwork-previews",
-        std::string executable = "/usr/bin/ffmpeg");
+        std::string executable = "/usr/bin/ffmpeg",
+        std::string heifExecutable = "/usr/libexec/vdr-suite/addons/image/vdr-suite-heif-preview");
 
     // Empty means use the original response. Successful output is image/jpeg.
     std::string home(const std::string& identity, const std::string& contentType,
@@ -31,6 +32,7 @@ private:
                            const std::string& source, bool background, bool gallery = false) const;
     std::string directory_;
     std::string executable_;
+    std::string heifExecutable_;
     mutable std::mutex mutex_;
     mutable std::map<std::string, std::chrono::steady_clock::time_point> failures_;
 };

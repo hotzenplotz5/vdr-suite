@@ -20,12 +20,22 @@ check-addon-registry:
 stage-addon:
 	python3 tools/addons/addon_contract.py stage --module "$(MODULE)" --destdir "$(DESTDIR)" --prefix "$(PREFIX)"
 
-# Explicit optional image UI stage. The metadata contract validates the isolated
-# destination before any files are copied. No base installation dependency.
-.PHONY: stage-image-gallery-runtime
-stage-image-gallery-runtime:
+# Optional gallery UI and isolated HEIF decoder. Base install and the
+# plugin-only package never build or install this helper.
+.PHONY: stage-image-gallery-runtime stage-image-gallery-ui addon-image-heif
+stage-image-gallery-ui:
 	$(MAKE) stage-addon MODULE=image DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
 	$(INSTALL) -D -m 0644 web/frontend/modules/image-gallery.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/image-gallery.js"
+
+addon-image-heif: $(BUILD_DIR)/addons/vdr-suite-heif-preview
+
+$(BUILD_DIR)/addons/vdr-suite-heif-preview: addons/image-gallery/src/HeifPreviewMain.cpp
+	mkdir -p "$(BUILD_DIR)/addons"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Werror $< -o "$@" $( $(PKG_CONFIG) --cflags --libs libheif libjpeg )
+
+stage-image-gallery-runtime: addon-image-heif
+	$(MAKE) stage-image-gallery-ui DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
+	$(INSTALL) -D -m 0755 "$(BUILD_DIR)/addons/vdr-suite-heif-preview" "$(DESTDIR)$(PREFIX)/libexec/vdr-suite/addons/image/vdr-suite-heif-preview"
 
 # Explicit optional Music runtime asset; never a base-install dependency.
 .PHONY: stage-music-runtime
@@ -865,3 +875,14 @@ test-addon-image-api:
 	"$(BUILD_DIR)/addons/test_image_gallery_api"
 
 test-ci-fast: test-addon-image-api
+
+# Real coded single/grid/rotation HEIF fixtures, generated offline with FFmpeg.
+.PHONY: test-addon-image-heif
+test-addon-image-heif: addon-image-heif
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -Icore/media/include \
+		core/media/src/ArtworkPreviewCache.cpp core/media/src/MediaProcessRunner.cpp \
+		addons/image-gallery/tests/test_heif_preview.cpp -lcrypto -pthread \
+		-o "$(BUILD_DIR)/addons/test_heif_preview"
+	python3 addons/image-gallery/tests/test_heif_preview.py "$(BUILD_DIR)/addons/vdr-suite-heif-preview" "$(BUILD_DIR)/addons/test_heif_preview"
+
+test-ci-fast: test-addon-image-heif
