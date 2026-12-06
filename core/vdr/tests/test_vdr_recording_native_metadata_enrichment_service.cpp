@@ -3,6 +3,7 @@
 #include "VdrRecordingNativeIdentity.h"
 #include "VdrRecordingNativeMetadataEnrichmentService.h"
 
+#include <sqlite3.h>
 #include <cassert>
 #include <cstdio>
 #include <deque>
@@ -170,7 +171,23 @@ int main()
     { auto x = repository.searchPeople("default", {"Tom Hanks", "", "", "actor", 20, 0}); assert(x.totalCount == 2); }
 
     // Found and negative entries stay quiet until their separate TTL expires.
+    // The fresh-inventory path reads only keys and lightweight refresh facts;
+    // no per-recording detail/people/artwork queries or empty write transaction.
+    std::vector<std::string> statements;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+        [](unsigned, void* context, void* statement, void*) -> int {
+            const char* sql = sqlite3_sql(static_cast<sqlite3_stmt*>(statement));
+            if (sql) static_cast<std::vector<std::string>*>(context)->emplace_back(sql);
+            return 0;
+        }, &statements) == SQLITE_OK);
     assert(service.reconcileInventory(initial, 1010) == 0);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+    assert(statements.size() == 2);
+    for (const auto& sql : statements)
+    {
+        assert(sql.find("SELECT recording_key") == 0);
+        assert(sql.find("vdr_recording_native_metadata") != std::string::npos);
+    }
     assert(service.reconcileInventory(initial, 1021) == 1);
     service.clearQueue();
     assert(service.status().queuedCount == 0);

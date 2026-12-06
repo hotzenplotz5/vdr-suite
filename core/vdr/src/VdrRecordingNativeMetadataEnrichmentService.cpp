@@ -115,6 +115,14 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
         status_.lastError = "ambiguous recording identity key";
     }
 
+    std::unordered_map<std::string, VdrRecordingNativeMetadataRefreshState> states;
+    if (!repository_.readRefreshStates(backendId_, states))
+    {
+        status_.lastError = "failed to read recording metadata refresh states";
+        status_.queuedCount = queue_.size();
+        return queue_.size();
+    }
+
     for (const auto& entry : nativeIdByKey)
     {
         if (ambiguousKeys.find(entry.first) != ambiguousKeys.end())
@@ -122,15 +130,15 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
             continue;
         }
 
-        const VdrRecordingNativeMetadataRecord record = repository_.find(backendId_, entry.first);
-        if (!shouldQueue(record, now))
+        const auto found = states.find(entry.first);
+        if (found != states.end() && !shouldQueue(found->second, now))
         {
             continue;
         }
 
-        if (record.exists() &&
-            record.retryCount >= config_.maximumRetryCount &&
-            record.nextRetryAt > now)
+        if (found != states.end() &&
+            found->second.retryCount >= config_.maximumRetryCount &&
+            found->second.nextRetryAt > now)
         {
             ++status_.exhaustedRecordings;
             continue;
@@ -144,14 +152,9 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
 }
 
 bool VdrRecordingNativeMetadataEnrichmentService::shouldQueue(
-    const VdrRecordingNativeMetadataRecord& record,
+    const VdrRecordingNativeMetadataRefreshState& record,
     std::int64_t now) const
 {
-    if (!record.exists())
-    {
-        return true;
-    }
-
     if (record.retryCount > 0)
     {
         if (record.retryCount >= config_.maximumRetryCount)

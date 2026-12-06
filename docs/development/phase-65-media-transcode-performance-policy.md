@@ -1320,3 +1320,23 @@ one attempted candidate before failure and both candidates processed
 after release. The exact competing production connection is not
 identified by the generic SQLite log. Full CI and host installation
 of this follow-up remain pending.
+
+### LIVE-PERF.7 — eliminate recording metadata detail reads during scheduling
+
+Source inspection confirms the existing 60-second recording metadata
+maintenance reconciles inventory and calls full repository.find for
+each valid unique recording, even when no enrichment is due. Each
+successful full read additionally loads genre/country/network lists,
+people and images, which the scheduling predicate never consumes.
+At the observed 1,126 recordings this means up to 1,126 full reads per
+maintenance pass before child queries, not a measured daily count.
+Use one backend-scoped lightweight refresh-state query, preserving
+the existing shouldQueue predicate, inventory identities, retry,
+positive/negative TTL and queue limits. Missing states are eligible;
+failed bulk reads do not masquerade as missing metadata. Skip the
+empty write transaction when no metadata identities need deletion;
+retain actual stale deletion and report failed inventory scans.
+No new cache authority, schema, TTL or background worker.
+Existing enrichment regression traces the fresh-inventory path:
+two SELECT statements and no detail or empty write transaction.
+Native CI and host performance measurements pending.

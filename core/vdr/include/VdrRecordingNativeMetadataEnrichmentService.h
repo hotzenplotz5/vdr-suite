@@ -74,7 +74,7 @@ private:
     VdrRecordingNativeMetadataEnrichmentStatus status_;
 
     bool shouldQueue(
-        const VdrRecordingNativeMetadataRecord& record,
+        const VdrRecordingNativeMetadataRefreshState& record,
         std::int64_t now) const;
     bool enqueueLocked(const QueueEntry& entry);
     bool pop(QueueEntry& entry);
