@@ -893,3 +893,13 @@ common unit wiring. Also corrected the proven four-line lifecycle size
 regression from the preceding wizard commit by passing the existing event
 hub to RecordingMediaHttpRuntime; the existing architecture limit remains
 unchanged. No productive installation or recalibration was performed.
+
+
+Actual yaVDR acceptance of the existing-profile branch (2026-12-06):
+checkout `99e6f3b6220237cf646cb55d1b6e5c583e00925a`, source CLI
+`--first-run --output /var/lib/vdr-suite/media-transcode-performance.conf`
+reported `MEDIA_FIRST_RUN=PROFILE_PRESENT`, `FIRST_RUN_RC=0` and
+`PRODUCTION_PROFILE_UNCHANGED=YES`; daemon active, build and install
+skipped. No repeat benchmark is required for this branch. This verifies
+the non-mutating helper behavior on the existing host, not a real package
+first-start, an absent-profile hardware run, or browser wizard acceptance.
