@@ -84,6 +84,7 @@ def run():
         # Exercise the actual optional runtime staging target, not a second
         # hand-built package layout. No system directories are modified.
         stage = root / "stage"
+        stage.mkdir()
         subprocess.run(["make", "stage-image-gallery-runtime", "PREFIX=/usr",
                         "DESTDIR=" + str(stage),
                         "BUILD_DIR=" + str(Path(helper).parent.parent)],
