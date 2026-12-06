@@ -1185,3 +1185,35 @@ nice code compiled without warnings with GCC 14.2 -O2 -Wall -Wextra
 -D_FORTIFY_SOURCE=2 in a local fixture; Unicode, malformed bytes,
 embedded NUL and locale restoration checks passed. Full GCC 15 build
 and integrated tests remain pending. No warning flags disabled.
+
+### LIVE-PERF.7 — optimized GCC 15 deployment evidence (2026-12-06)
+
+The operator successfully staged and deployed 85850bb19667594cfdf1056c0c8346047927048e
+using the canonical stage-install-runtime, deploy-install-runtime and
+check-install-runtime-deployment targets. The daemon-only installer
+had rejected the previous live binary with LIVE_BINARY_HARDLINK;
+no hardlink, owner or permission repair was performed. The canonical
+stage G2HUAPLs contained 100 files and 28 directories; deployment match
+was YES, daemon active PID 11056. Candidate, installed and running
+binary SHA256 were all
+2d730082d95cf7996c61691b3733c349198a7d19d7d0ba5ad1fdb81fc4d5a3f4.
+
+The following incremental product-code pin
+e7315df8e4377094c0daac5edbd8b3761314a615 combines the GCC warning
+corrections d8a15e3fc, 932ddc740, e94878381 and e7315df8.
+The actual operator GCC 15 incremental build log reports
+WARNING_COUNT=0 and BUILD_RC=0. This verifies the incremental
+compile, not a clean rebuild of every cached object or unrelated
+plugin/package targets. No warning suppression was added.
+Canonical stage runtime-stage.7x1v0ajH (100 files, 28 directories)
+was sealed and deployed; RUNTIME_DEPLOYMENT_MATCH=YES and service
+active PID 11851. Candidate, installed and running binary SHA256:
+ba8e3a03fb3c52195df24b71d8f16a8c404dce3e8b197734ceec8b721a556ea9.
+Existing backend-agent.conf and optional Music/Image Gallery modules
+were preserved by the canonical deployment. No repeat installation,
+recalibration or rebuild for this documentation-only record.
+At recording time VIDAA workflow 47660977341 passed; full CI
+47660977470, Recording R2 47660977423, Public-v1 47660977438 and
+add-on checks 47660977484 were still in progress.
+Post-optimization CPU/GPU measurements, warm-state comparison,
+parallel playback acceptance and dynamic resource policy remain open.
