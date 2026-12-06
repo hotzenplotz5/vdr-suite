@@ -523,8 +523,11 @@ MetadataRepository::getManualRecordingMetadata(
     ManualRecordingMetadataAssignment result = manualRepository().findSelected(
         backend,
         resolveResourceKey(database_, backend, resourceKey), includePeople);
-    if (includePeople && ensureManualPersonProfileSchema())
-        applyStoredProfiles(result, loadStoredProfiles(database_));
+    if (includePeople && ensureManualPersonProfileSchema() &&
+        result.found && !result.metadataAssignmentId.empty() &&
+        !result.people.empty())
+        applyStoredProfiles(result,
+            loadStoredProfiles(database_, result.metadataAssignmentId));
     return result;
 }
 
@@ -550,14 +553,16 @@ MetadataRepository::getManualRecordingMetadataReadOnly(
 
 std::map<std::string, ManualRecordingMetadataAssignment>
 MetadataRepository::getManualRecordingMetadataForBackend(
-    const std::string& backendId)
+    const std::string& backendId,
+    bool includePeople)
 {
     std::map<std::string, ManualRecordingMetadataAssignment> result;
     const std::string backend = normalizedBackendId(backendId);
     ManualRecordingMetadataAssignmentRepository& repository =
         manualRepository();
     if (!repository.ensureSchema()) return result;
-    const bool profileSchemaReady = ensureManualPersonProfileSchema();
+    const bool profileSchemaReady =
+        includePeople && ensureManualPersonProfileSchema();
 
     const bool cacheAvailable = database_.tableExists("vdr_recording_cache");
     const std::string lookup = cacheAvailable
@@ -574,26 +579,33 @@ MetadataRepository::getManualRecordingMetadataForBackend(
         ? "LEFT JOIN vdr_recording_cache c "
           "ON c.backend_id=v.backend_id AND c.cache_key=v.resource_key "
         : "";
+    const std::string peopleColumns = includePeople
+        ? ",r.person_entity_id,p.provider_id,p.external_namespace,p.external_id,"
+          "p.display_name,p.normalized_name,r.role,r.character_name,r.ordinal "
+        : " ";
+    const std::string peopleJoin = includePeople
+        ? "LEFT JOIN suite_metadata_recording_person_relations r "
+          "ON r.metadata_assignment_id=v.metadata_assignment_id "
+          "LEFT JOIN suite_metadata_person_values p "
+          "ON p.metadata_entity_id=r.person_entity_id "
+        : "";
+    const std::string peopleOrder = includePeople
+        ? ",r.ordinal,p.name_folded,p.external_id"
+        : "";
     const std::string sql =
         "SELECT " + lookup + ","
         "v.backend_id,v.resource_key,v.metadata_target_id,v.metadata_assignment_id,"
         "a.metadata_entity_id,v.provider_id,v.external_namespace,v.external_id,"
         "v.media_type,v.title,v.original_title,v.overview,v.release_date,"
         "v.poster_reference,v.season_number,v.episode_number,v.actor_ref,"
-        "v.revision,a.relationship_locked,v.cast_complete,"
-        "r.person_entity_id,p.provider_id,p.external_namespace,p.external_id,"
-        "p.display_name,p.normalized_name,r.role,r.character_name,r.ordinal "
+        "v.revision,a.relationship_locked,v.cast_complete" + peopleColumns +
         "FROM suite_metadata_manual_assignment_values v "
         "JOIN suite_metadata_assignments a "
         "ON a.metadata_assignment_id=v.metadata_assignment_id " +
-        activeTargetJoin + cacheJoin +
-        "LEFT JOIN suite_metadata_recording_person_relations r "
-        "ON r.metadata_assignment_id=v.metadata_assignment_id "
-        "LEFT JOIN suite_metadata_person_values p "
-        "ON p.metadata_entity_id=r.person_entity_id "
+        activeTargetJoin + cacheJoin + peopleJoin +
         "WHERE v.backend_id=? AND a.assignment_state='selected' "
         "AND a.manual_assignment=1 "
-        "ORDER BY v.metadata_assignment_id,r.ordinal,p.name_folded,p.external_id;";
+        "ORDER BY v.metadata_assignment_id" + peopleOrder + ";";
 
     sqlite3_stmt* statement = nullptr;
     if (sqlite3_prepare_v2(
@@ -621,11 +633,13 @@ MetadataRepository::getManualRecordingMetadataForBackend(
         auto insertion = assignments.emplace(
             row.metadataAssignmentId,
             row);
-        ManualRecordingMetadataAssignment& assignment = insertion.first->second;
-        const ManualRecordingMetadataPerson person =
-            readManualPerson(statement, 21);
-        if (!person.metadataEntityId.empty())
-            assignment.people.push_back(person);
+        if (includePeople)
+        {
+            const ManualRecordingMetadataPerson person =
+                readManualPerson(statement, 21);
+            if (!person.metadataEntityId.empty())
+                insertion.first->second.people.push_back(person);
+        }
 
         if (!lookupKey.empty()) aliases[lookupKey] = row.metadataAssignmentId;
         if (!row.resourceKey.empty())

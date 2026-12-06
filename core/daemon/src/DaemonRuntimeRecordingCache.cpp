@@ -213,7 +213,7 @@ bool repairSelectedLegacyImportInfo(
     // Fetch only the selected assignments once rather than opening every
     // native info file on a backend with thousands of recordings.
     const auto selectedAssignments =
-        metadata.getManualRecordingMetadataForBackend(backendId);
+        metadata.getManualRecordingMetadataForBackend(backendId, false);
     if (selectedAssignments.empty()) return false;
     bool changed = false;
     for (const auto& rec : recordings)

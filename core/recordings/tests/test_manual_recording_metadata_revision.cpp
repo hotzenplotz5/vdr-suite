@@ -71,6 +71,7 @@ struct SqlTraceState
     int manualSchemaStatements = 0;
     int peopleReads = 0;
     int profileReads = 0;
+    int unscopedProfileReads = 0;
 };
 
 int traceSql(
@@ -99,6 +100,8 @@ int traceSql(
     if (std::strstr(sql, "FROM suite_metadata_person_profiles") ||
         std::strstr(sql, "JOIN suite_metadata_person_profiles"))
         state.profileReads += 1;
+    if (std::strstr(sql, "FROM suite_metadata_person_profiles;"))
+        state.unscopedProfileReads += 1;
     return 0;
 }
 }
@@ -268,6 +271,22 @@ int main()
     assert(traceState.manualBatchReads == 1);
     assert(traceState.manualSchemaStatements == 0);
 
+    traceState = {};
+    const auto narrowBatch =
+        repository.getManualRecordingMetadataForBackend("default", false);
+    assert(narrowBatch.size() == batch.size());
+    for (const auto& entry : batch)
+    {
+        const auto& narrow = narrowBatch.at(entry.first);
+        assert(narrow.metadataAssignmentId == entry.second.metadataAssignmentId);
+        assert(narrow.title == entry.second.title);
+        assert(narrow.revision == entry.second.revision);
+        assert(narrow.people.empty());
+    }
+    assert(traceState.manualBatchReads == 0);
+    assert(traceState.peopleReads == 0 && traceState.profileReads == 0);
+    assert(traceState.manualSchemaStatements == 0);
+
     sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr);
 
     // P7: actual MetadataRepository facade creates the manual person-profile
@@ -311,6 +330,13 @@ int main()
         "default", "/video/other.rec", false);
     assert(narrowWeb.found && narrowWeb.relationshipLocked && narrowWeb.people.empty());
     assert(imageTrace.peopleReads == 0 && imageTrace.profileReads == 0);
+    const auto fullWeb = repository.getManualRecordingMetadata(
+        "default", "/video/other.rec");
+    assert(fullWeb.found && fullWeb.people.size() == 1U);
+    assert(fullWeb.people[0].profileReference == "cached-profile");
+    assert(imageTrace.peopleReads == 1 && imageTrace.profileReads > 0);
+    assert(imageTrace.unscopedProfileReads == 0);
+    imageTrace = {};
     assert(database.execute("PRAGMA query_only=ON;"));
     const auto narrowReadOnly = repository.getManualRecordingMetadataReadOnly(
         "default", "/video/other.rec", false);
