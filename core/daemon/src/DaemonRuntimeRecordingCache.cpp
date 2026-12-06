@@ -53,6 +53,18 @@ bool assignFrozenMetadataAfterImport(
     const auto succeeded = operations.listByActionFamilyAndStates(
         "media.import", {State::succeeded}, 256);
     if (!succeeded.ok()) return false;
+    // The path digest is a pure function of the exact string. Reuse it only
+    // within this inventory pass, including digests of canonical path strings.
+    // Keep filesystem canonicalization itself fresh and all existing proof,
+    // ambiguity and native writer checks unchanged.
+    std::map<std::string, std::string> pathEvidence;
+    const auto evidenceFor = [&pathEvidence](const std::string& path)
+        -> const std::string& {
+        const auto found = pathEvidence.find(path);
+        if (found != pathEvidence.end()) return found->second;
+        return pathEvidence.emplace(
+            path, vdrsuite::mediatools::recordingPathEvidence(path)).first->second;
+    };
     bool changed = false;
     for (const auto& op : succeeded.operations) {
         if (op.backendId != backendId || op.resourceType != "MediaImportSource")
@@ -94,9 +106,8 @@ bool assignFrozenMetadataAfterImport(
             if (rec.backendId != backendId || rec.backendNativeId.empty() ||
                 rec.title.empty() || rec.id.empty())
                 continue;
-            using vdrsuite::mediatools::recordingPathEvidence;
-            bool same = recordingPathEvidence(rec.backendNativeId) == proof ||
-                recordingPathEvidence(rec.path) == proof;
+            bool same = evidenceFor(rec.backendNativeId) == proof ||
+                evidenceFor(rec.path) == proof;
             if (!same) {
                 const std::filesystem::path native(rec.backendNativeId);
                 if (native.is_absolute() && native.extension() == ".rec" &&
@@ -105,7 +116,7 @@ bool assignFrozenMetadataAfterImport(
                     const auto canonical =
                         std::filesystem::canonical(native, error);
                     same = !error &&
-                        recordingPathEvidence(canonical.string()) == proof;
+                        evidenceFor(canonical.string()) == proof;
                 }
             }
             if (!same) continue;

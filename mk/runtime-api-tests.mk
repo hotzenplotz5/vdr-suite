@@ -197,8 +197,10 @@ test-mock-http-client:
 		-o $(BUILD_DIR)/test_mock_http_client
 	$(BUILD_DIR)/test_mock_http_client
 
+# The standalone installer otherwise compiles the daemon at compiler default -O0.
+# Respect explicit optimization flags from packaging or local debug builds.
 daemon:
-	$(BUILD_CXX) $(CXXFLAGS) -pthread -Icore/timers/include \
+	$(BUILD_CXX) $(if $(filter -O%,$(CXXFLAGS)),,-O2) $(CXXFLAGS) -pthread -Icore/timers/include \
 		$(SQLITE_SRC) \
 		$(VDR_SRC) \
 		$(RUNTIME_SRC) \

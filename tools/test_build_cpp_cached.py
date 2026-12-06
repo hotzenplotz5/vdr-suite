@@ -150,6 +150,21 @@ def main() -> int:
         if count("hit", "shared.cpp") != 1:
             raise AssertionError(f"stable object not reused: {delta}")
 
+        # A change in optimization is a real object identity change, unlike
+        # the version-only fallback. Repeated optimized builds still reuse it.
+        optimized = ["-O2", *v2]
+        before = len(events(trace))
+        run(optimized, root, trace)
+        subprocess.run([str(root / ".build" / "new-version")], check=True)
+        delta = events(trace)[before:]
+        if count("compile", "shared.cpp") != 1:
+            raise AssertionError(f"optimization change reused incompatible object: {delta}")
+        before = len(events(trace))
+        run(optimized, root, trace)
+        delta = events(trace)[before:]
+        if count("compile", "shared.cpp") or count("hit", "shared.cpp") != 1:
+            raise AssertionError(f"optimized object was not reused: {delta}")
+
     print("cached C++ build contract ok")
     return 0
 

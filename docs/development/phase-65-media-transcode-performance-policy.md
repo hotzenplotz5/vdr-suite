@@ -1121,3 +1121,40 @@ retention with no current calibration, unchanged-audio no-op and
 rejection of a genuinely different video geometry. CI validation is
 pending at the time of this change. This is a prerequisite for dynamic
 new-session selection, not the dynamic selection implementation itself.
+
+### LIVE-PERF.7 — measured Core CPU overhead (2026-12-06)
+
+Operator CPU profiles identify the installed executable as SHA256
+10026a95051925758a1162c921b88029d3c4aba644f9435c2a8be5013af00b0e,
+product source 99e6f3b6220237cf646cb55d1b6e5c583e00925a. At 14:57
+one daemon thread consumed 93–99.9% of one logical CPU and the
+main thread 40–48.8%. The flat profile contained 577 cycle samples.
+The 14:59 DWARF call-graph profile (796 cycle samples, no lost
+samples, host uptime four minutes) attributes 77.87% inclusive to
+refreshRecordingCacheForAllBackends, including 47.51% to
+assignFrozenMetadataAfterImport, 28.03% to recordingPathEvidence,
+11.80% to canonical path resolution, 13.40% to provider inventory
+read/enrichment, and 10.45% to Recording genre-index refresh.
+The EPG warmup worker has a separate 16.24% inclusive stack.
+These are overlapping inclusive sample weights, not additive
+wall-clock percentages or evidence of steady-state idle cost.
+
+The retained installer build log has no -O flag. The daemon recipe
+now defaults to -O2 only when CXXFLAGS has no explicit optimization
+option. Caller optimization (including -O0) is respected; no native
+CPU target, NDEBUG, extra admission rule, or blanket test flag change.
+The cache regression covers recompilation when optimization changes
+and subsequent reuse. One unavoidable build with the new flags is
+required; subsequent unchanged optimized objects remain cacheable.
+
+The measured import path loop recalculated a deterministic path digest
+for each recording and each eligible historical import. Reuse the
+digest of the exact string for the current inventory pass only; keep
+canonical filesystem resolution fresh and the existing ambiguity,
+proof, native writer and retry contracts. The two measured genre
+signature/folder helpers reuse immutable function-local registries
+rather than reconstructing the same alias tables for every input.
+No persistent cache or background scheduler added. Full native
+compile/test and equivalent warm-host before/after profiling remain
+pending. Do not infer a speedup or maximum stream count before the
+real measurement, or conflate startup warmup with sustained idle load.

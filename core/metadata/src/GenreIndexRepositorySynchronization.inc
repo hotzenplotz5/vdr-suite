@@ -18,7 +18,7 @@ std::string recordingFolderGenreCandidate(
     }
     if (candidate.empty()) return {};
 
-    CanonicalGenreRegistry registry;
+    static const CanonicalGenreRegistry registry;
     const CanonicalGenre genre = registry.classify(candidate);
     if (!genre.known ||
         genre.id == "unclassified" ||
@@ -84,7 +84,7 @@ RecordingEvidenceSignature desiredRecordingEvidenceSignature(
     signature.nativeId = input.nativeId;
     signature.lifecycleState = "active";
 
-    CanonicalGenreRegistry registry;
+    static const CanonicalGenreRegistry registry;
     std::vector<std::string> values = input.originalValues;
     if (values.empty()) values.push_back("");
 
