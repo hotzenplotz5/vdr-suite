@@ -646,3 +646,36 @@ Use a temporary profile copy for comparisons on an already calibrated host.
 The expanded catalog and batch behavior require focused regression and real
 hardware acceptance. No automatic calibration at daemon startup, new playback
 gate, client change or new daemon build is introduced.
+
+
+### LIVE-PERF.5 — expanded catalog hardware acceptance (2026-12-06)
+
+Real yaVDR checkout `ba32ffb59c6eb4cd75e093c9c70ea1e885a5e890`:
+all six generation/probe regressions and the batch regression passed
+(`REGRESSION_RC=0`). The three additional 15-second VAAPI measurements
+on `/dev/dri/renderD128` completed in a single selected batch:
+
+| Fixture | Observed exact key (without .vaapi suffix) | Speed |
+| --- | --- | ---: |
+| h264-sd-704 | live-native.h264.704x576.main.30.25-1 | 16.000x |
+| h264-sd-544 | live-native.h264.544x576.main.30.25-1 | 16.500x |
+| h264-hd-1440 | live-native.h264.1440x1080.high.41.25-1 | 7.990x |
+
+`LIVE_FIXTURE_SUMMARY measured=3 failed=0 total=3`, `BATCH_RC=0`.
+The temporary profile added exactly the three new measurements and their
+provenance; the previous real DVB H.264 SD 50/1 measurement was retained.
+`PRODUCTION_PROFILE_UNCHANGED=YES`; daemon active at `git-638eeb9e7f01`;
+build and apply skipped. Together with the preceding accepted measurements,
+all six catalog entries have real hardware evidence. No repeat benchmark
+is necessary for these unchanged references. The full catalog is not a
+claim to cover every DVB format or concurrent stream capacity.
+
+All four CI workflows passed for the tested source checkpoint:
+[VDR-Suite CI](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47628955671),
+[Recording R2](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47628955613),
+[Public-v1](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47628955601),
+[VIDAA focused](https://github.com/hotzenplotz5/vdr-suite/actions/runs/47628955611).
+The catalog and batch hardware acceptance is complete; production profile
+activation was intentionally not performed. LIVE-PERF.6 is the operator
+calibration wizard based on these existing calibration commands, with
+LIVE-PERF.7 resources and LIVE-PERF.8 clients following.
