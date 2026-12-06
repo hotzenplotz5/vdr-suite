@@ -8,6 +8,8 @@
 #include "MediaSessionRepository.h"
 #include "RecordingDirectSourceRegistry.h"
 #include "RecordingSourceFingerprint.h"
+#include "MediaFileSourceRegistry.h"
+#include "MusicMediaSessionRuntime.h"
 
 #include <cassert>
 #include <chrono>
@@ -147,6 +149,7 @@ int main()
 
     MediaAccessGrantAuthenticator authenticator(sessionRepository, 300, 60);
     MediaHlsArtifactReader artifactReader(root.string());
+    MediaFileSourceRegistry fileSources;
     bool publicAuthorized = true;
     MediaGatewayHttpServer gateway(
         std::make_unique<FallbackServer>(),
@@ -159,13 +162,19 @@ int main()
             const std::string& actor,
             const std::string& backend,
             bool publicV1Path) {
-            // Fixture binds only the HLS issuance to Public-v1. The
-            // direct-progression and live legacy sessions are unchanged.
+            // Music Browser sessions have a registered source and exact owner.
+            if(fileSources.lookup(session)) {
+                const auto stored=sessionRepository.findSession(session);
+                return publicAuthorized && publicV1Path && stored &&
+                    stored->resourceKind=="music-track" && stored->actorId==actor &&
+                    stored->backendId==backend;
+            }
+            // The direct-progression and live legacy sessions are unchanged.
             if (session != issued.session.sessionId)
                 return !publicV1Path;
             return publicAuthorized && actor == "actor-1" &&
                 backend == "default";
-        });
+        }, &fileSources);
 
     const std::string prefix =
         "/api/media/sessions/" + issued.session.sessionId + "/hls/";
@@ -404,6 +413,99 @@ int main()
         assert(response.statusCode == 401);
         assert(response.body.find("media_access_inactive") != std::string::npos);
     }
+
+    // Independent audio uses the same issued bundle and grant checks.
+    auto musicRequest=recordingRequest("music-audio-direct");
+    musicRequest.resourceKind="music-track"; musicRequest.providerId="local-vdr-music";
+    auto music=issuer.issue(musicRequest);
+    assert(music.issued);
+    auto audioRoot=root/"music"; std::filesystem::create_directories(audioRoot/"album");
+    std::string audio(2*MediaFileSource::ChunkBytes+11,'x');
+    audio.replace(3,6,"abcdef");
+    writeFile(audioRoot/"album"/"track.flac",audio);
+    const auto deadline=MediaFileSource::Clock::now()+std::chrono::hours(1);
+    auto source=MediaFileSource::openAudio(audioRoot.string(),"album/track.flac",deadline);
+    assert(source && source->size()==audio.size());
+    assert(!MediaFileSource::openAudio(audioRoot.string(),"../direct.rec/00001.ts",deadline));
+    std::filesystem::create_symlink(audioRoot/"album"/"track.flac",audioRoot/"link.flac");
+    assert(!MediaFileSource::openAudio(audioRoot.string(),"link.flac",deadline));
+    std::filesystem::create_directory_symlink(audioRoot/"album",audioRoot/"linkdir");
+    assert(!MediaFileSource::openAudio(audioRoot.string(),"linkdir/track.flac",deadline));
+    assert(fileSources.registerSource(music.session.sessionId,source));
+    assert(sessionRepository.activateBundle(music.session.sessionId));
+    HttpServerRequest musicHttp;
+    musicHttp.method="GET";
+    musicHttp.path="/api/v1/media/sessions/"+music.session.sessionId+"/music/audio";
+    assert(gateway.handleRequest(musicHttp).statusCode==401);
+    musicHttp.headers["Cookie"]="vdr_suite_media="+directIssued.session.accessCredential;
+    assert(gateway.handleRequest(musicHttp).statusCode==401);
+    musicHttp.headers["Cookie"]="vdr_suite_media="+music.session.accessCredential;
+    auto complete=gateway.handleRequest(musicHttp);
+    assert(complete.statusCode==200 && complete.body.empty() && complete.streamBodyRead);
+    assert(complete.headers.at("Content-Type")=="audio/flac");
+    assert(complete.headers.at("Content-Length")==std::to_string(audio.size()));
+    std::string received;
+    for(;;) {
+        auto bytes=complete.streamBodyRead();
+        if(bytes.empty()) break;
+        assert(bytes.size()<=MediaFileSource::ChunkBytes);
+        received+=bytes;
+    }
+    assert(received==audio);
+    musicHttp.headers["Range"]="bytes=3-8";
+    auto partial=gateway.handleRequest(musicHttp);
+    assert(partial.statusCode==206 && partial.headers.at("Content-Range")==
+        "bytes 3-8/"+std::to_string(audio.size()));
+    assert(partial.streamBodyRead()=="abcdef" && partial.streamBodyRead().empty());
+    musicHttp.headers["Range"]="bytes=-3";
+    auto suffix=gateway.handleRequest(musicHttp);
+    assert(suffix.statusCode==206 && suffix.streamBodyRead()=="xxx");
+    musicHttp.headers["Range"]="bytes="+std::to_string(audio.size())+"-";
+    assert(gateway.handleRequest(musicHttp).statusCode==416);
+    musicHttp.headers["Range"]="bytes=0-1,4-5";
+    assert(gateway.handleRequest(musicHttp).statusCode==400);
+    musicHttp.headers.erase("Range");
+    auto inFlight=gateway.handleRequest(musicHttp);
+    assert(inFlight.streamBodyRead().size()==MediaFileSource::ChunkBytes);
+    fileSources.remove(music.session.sessionId);
+    assert(inFlight.streamBodyRead().empty());
+    assert(sessionRepository.endBundle(music.session.sessionId,"client_stop"));
+    assert(gateway.handleRequest(musicHttp).statusCode==401);
+    // File identity changes cannot redirect an existing opened session.
+    auto changed=MediaFileSource::openAudio(audioRoot.string(),"album/track.flac",deadline);
+    writeFile(audioRoot/"album"/"track.flac","changed");
+    assert(changed && !changed->available() && changed->read(0,7).empty());
+
+    // Real owner provisions a common MediaSession and binds only the
+    // requested track. Another actor/backend cannot stop it.
+    writeFile(audioRoot/"album"/"track.flac",audio);
+    MusicMediaSessionRuntime musicRuntime(sessionRepository,issuer,fileSources);
+    auto owner=musicRuntime.create("actor-1","default",17,audioRoot.string(),"album/track.flac");
+    assert(owner.status==201 && owner.issuance.issued);
+    const auto sessionId=owner.issuance.session.sessionId;
+    auto stored=sessionRepository.findSession(sessionId);
+    assert(stored && stored->resourceKind=="music-track" && stored->resourceId=="17");
+    assert(musicRuntime.stop("other","default",sessionId)==MusicMediaSessionRuntime::Stop::NotFound);
+    assert(musicRuntime.stop("actor-1","other",sessionId)==MusicMediaSessionRuntime::Stop::NotFound);
+    musicHttp.path="/api/v1/media/sessions/"+sessionId+"/music/audio";
+    musicHttp.headers["Cookie"]="vdr_suite_media="+owner.issuance.session.accessCredential;
+    publicAuthorized=false;
+    assert(gateway.handleRequest(musicHttp).statusCode==403);
+    publicAuthorized=true;
+    auto ownedResponse=gateway.handleRequest(musicHttp);
+    assert(ownedResponse.statusCode==200 && ownedResponse.streamBodyRead);
+    assert(ownedResponse.streamBodyRead().size()==MediaFileSource::ChunkBytes);
+    assert(musicRuntime.stop("actor-1","default",sessionId)==MusicMediaSessionRuntime::Stop::Stopped);
+    assert(ownedResponse.streamBodyRead().empty());
+    assert(gateway.handleRequest(musicHttp).statusCode==401);
+    auto concurrentA=musicRuntime.create("actor-1","default",17,audioRoot.string(),"album/track.flac");
+    auto concurrentB=musicRuntime.create("actor-2","default",17,audioRoot.string(),"album/track.flac");
+    assert(concurrentA.status==201 && concurrentB.status==201);
+    assert(concurrentA.issuance.session.sessionId!=concurrentB.issuance.session.sessionId);
+    assert(musicRuntime.stop("actor-1","default",concurrentA.issuance.session.sessionId)==MusicMediaSessionRuntime::Stop::Stopped);
+    assert(fileSources.lookup(concurrentB.issuance.session.sessionId)->available());
+    musicRuntime.revokeBackend("default");
+    assert(!fileSources.lookup(concurrentB.issuance.session.sessionId));
 
     auto streamIssued = issuer.issue(recordingRequest("progressive-fmp4"));
     assert(streamIssued.issued);

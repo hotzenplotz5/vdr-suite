@@ -16,9 +16,9 @@ import uuid
 MANIFEST_NAME = ".vdr-suite-install-runtime-manifest.json"
 SCHEMA_VERSION = 2
 FRONTEND_ROOT = Path("usr/share/vdr-suite/web/frontend")
-# Separate package/manual payload from stage-image-gallery-runtime.
+# Separate package/manual payloads from explicit optional stage targets.
 # Never derive executable frontend paths from installed add-on metadata.
-OPTIONAL_FRONTEND_FILES = (Path("modules/image-gallery.js"),)
+OPTIONAL_FRONTEND_FILES = (Path("modules/image-gallery.js"), Path("modules/music.js"))
 REQUIRED_STAGE_FILES = (
     Path("usr/sbin/vdr-suite-daemon"),
     FRONTEND_ROOT / "index.html",

@@ -77,8 +77,9 @@ The staged frontend tree at
 tree. Stale live-only base files are removed by that replacement. This prevents the
 known half-upgraded state where only selected frontend files were copied.
 
-An explicitly separate optional frontend asset, currently only
-`modules/image-gallery.js` from `stage-image-gallery-runtime`, is preserved
+Explicitly separate optional frontend assets, `modules/image-gallery.js`
+from `stage-image-gallery-runtime` and `modules/music.js` from
+`stage-music-runtime`, are preserved
 if already present as a regular file and not owned by the sealed base stage.
 The replacement links that existing file into the candidate before swapping
 trees, retaining its bytes, mode and ownership. Both full and frontend-only
@@ -106,7 +107,7 @@ installation. Existing shared ancestor directory modes are intentionally
 excluded from stage-mode comparison, since they are host-owned and must be
 preserved; private runtime directories and the managed frontend tree are still
 mode-checked. For the frontend it additionally requires an exact base file-set
-match, except for the explicit regular optional asset above when not part of
+match, except for the explicit regular optional assets above when not part of
 the sealed stage. Its content/version is outside base acceptance. Missing or
 changed base files, unknown extras, and symlinks still fail the check.
 

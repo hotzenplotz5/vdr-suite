@@ -1,4 +1,5 @@
 #include "SuiteBridgeLocalControlTransport.h"
+#include "../../../addons/music/include/MusicMutationApi.h"
 
 #include <algorithm>
 #include <atomic>
@@ -340,7 +341,9 @@ void serveOperation(
     int replyCode,
     std::string payload,
     std::size_t expectedNewlines = 0,
-    const std::string& expectedPayload = {})
+    const std::string& expectedPayload = {},
+    const std::vector<std::string>& morePayloads = {},
+    std::chrono::milliseconds responseDelay = std::chrono::milliseconds(0))
 {
     const int listener =
         socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
@@ -371,12 +374,16 @@ void serveOperation(
     std::string reason;
     assert(decodeRequest(bytes, request, reason));
     assert(request.operation == expectedOperation);
-    if (!expectedPayload.empty())
+    if (!expectedPayload.empty()) {
+        // Typed Music frames are binary; a length or ID byte may be 0x0a.
+        // Exact byte equality is stronger than the legacy line-count check.
         assert(request.payload == expectedPayload);
-    assert(std::count(
-        request.payload.begin(),
-        request.payload.end(),
-        '\n') == static_cast<std::ptrdiff_t>(expectedNewlines));
+    } else {
+        assert(std::count(
+            request.payload.begin(),
+            request.payload.end(),
+            '\n') == static_cast<std::ptrdiff_t>(expectedNewlines));
+    }
 
     Response response;
     response.result =
@@ -388,10 +395,16 @@ void serveOperation(
     response.requestId = request.requestId;
     response.replyCode = replyCode;
     response.payload = std::move(payload);
+    if (responseDelay.count()>0) std::this_thread::sleep_for(responseDelay);
 
     assert(encodeResponse(response, bytes));
     assert(send(client, bytes.data(), bytes.size(), 0) ==
         static_cast<ssize_t>(bytes.size()));
+    for (const auto &part:morePayloads) {
+        response.payload=part;
+        assert(encodeResponse(response,bytes));
+        assert(send(client,bytes.data(),bytes.size(),0)==static_cast<ssize_t>(bytes.size()));
+    }
 
     close(client);
     close(listener);
@@ -421,7 +434,7 @@ void sendPresentationEventResponse(
 }
 
 void servePresentationEventStream(const std::string& path,
-    Operation operation = Operation::HbbtvPresentationSubscribe)
+    Operation operation = Operation::HbbtvPresentationSubscribe,bool legacyMusic=false)
 {
     const int listener = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     assert(listener >= 0);
@@ -445,13 +458,22 @@ void servePresentationEventStream(const std::string& path,
         std::string reason;
         assert(decodeRequest(bytes, request, reason));
         assert(request.operation == operation);
-        assert(request.payload.empty());
+        if(operation==Operation::MusicSubscribe&&legacyMusic&&connection==0) {
+            assert(request.payload==MusicDetailedSubscription);
+            Response rejected;rejected.requestId=request.requestId;rejected.result=Result::ProtocolMismatch;
+            assert(encodeResponse(rejected,bytes));
+            assert(send(client,bytes.data(),bytes.size(),MSG_NOSIGNAL)==static_cast<ssize_t>(bytes.size()));
+            close(client);continue;
+        }
+        if(operation==Operation::MusicSubscribe&&!legacyMusic)assert(request.payload==MusicDetailedSubscription);
+        else assert(request.payload.empty());
 
         if (operation == Operation::StatusSubscribe || operation == Operation::MusicSubscribe) {
             const char *hint = operation == Operation::MusicSubscribe ? MusicChangedHint : StatusChangedHint;
             sendPresentationEventResponse(client, request.requestId, hint);
             if (connection != 0) {
-                sendPresentationEventResponse(client, request.requestId, hint);
+                sendPresentationEventResponse(client, request.requestId,
+                    operation==Operation::MusicSubscribe&&!legacyMusic?MusicPlaybackChangedHint:hint);
                 char byte = 0;
                 (void)recv(client, &byte, sizeof(byte), 0);
             }
@@ -593,6 +615,284 @@ int main()
     assert(music.transportSucceeded() && music.replyCode == 900);
     assert(music.payload == "{\"schema\":1,\"flags\":0,\"playback\":null}");
     musicServer.join();
+
+    {
+        namespace addon=vdrsuite::musicaddon;
+        const std::string snapshot=R"({"schema":1,"flags":2047,"playback":{"mode":2,"sequence":18446744073709551615,"queueRevision":8,"libraryRevision":3,"trackId":17,"positionMs":1500,"durationMs":-1,"selected":1,"count":8,"loop":1,"shuffle":0,"stream":0,"scan":2,"title":"B\u00f6rse \"live\"","artist":"Artist"}})";
+        addon::Snapshot parsed;
+        assert(addon::decodeSnapshot(snapshot,parsed));
+        assert(parsed.supports(addon::LibraryEnabled|addon::AlbumArtworkId));
+        assert(parsed.playback && parsed.playback->sequence==UINT64_MAX &&
+               parsed.playback->trackId==17 && parsed.playback->durationMs==-1 &&
+               parsed.playback->title=="Börse \"live\"" && parsed.playback->loop);
+        assert(!addon::decodeSnapshot(snapshot+"{}",parsed));
+        assert(!addon::decodeSnapshot("{\"schema\":1,\"flags\":1,\"playback\":null}",parsed));
+        assert(!addon::decodeSnapshot("{\"schema\":1,\"flags\":0,\"playback\":null,\"filename\":\"secret\"}",parsed));
+        assert(addon::decodeSnapshot("{\"schema\":1,\"flags\":0,\"playback\":null}",parsed) && !parsed.playback);
+        // Actual socket composition, not a second fake provider implementation.
+        addon::MusicRuntime runtime("backend-music",musicConfig);
+        assert(runtime.backendId()=="backend-music" && runtime.hintRevision()==0);
+        auto missingSnapshot=runtime.snapshot();
+        assert(missingSnapshot.status==addon::SnapshotStatus::Unavailable && !missingSnapshot.snapshot);
+        std::thread provider([&] { serveOperation(musicPath,Operation::MusicSnapshot,900,snapshot); });
+        waitForSocket(musicPath);
+        const auto read=runtime.snapshot();
+        assert(read.status==addon::SnapshotStatus::Ready && read.snapshot &&
+               read.snapshot->playback && read.snapshot->playback->trackId==17 && read.hintRevision==0);
+        provider.join();
+        assert(!runtime.snapshot().snapshot); // unavailable never becomes fresh stale data
+        std::thread malformed([&] {
+            serveOperation(musicPath,Operation::MusicSnapshot,900,"{\"schema\":2,\"flags\":0,\"playback\":null}");
+        });
+        waitForSocket(musicPath);
+        const auto bad=runtime.snapshot();
+        assert(bad.status==addon::SnapshotStatus::Failed && !bad.snapshot);
+        malformed.join();
+
+        addon::ReadRequest request;
+        assert(addon::parseReadRequest("/api/v1/addons/music/capabilities?backendId=backend-music",request));
+        assert(!addon::parseReadRequest("/api/v1/addons/music/capabilities?backendId=backend-music&backendId=other",request));
+        assert(!addon::parseReadRequest("/api/v1/addons/music/playback?backendId=../secret",request));
+        unsigned reads=0;
+        auto get=[&] { ++reads; return read; };
+        auto disabled=addon::readMusicApi(request,false,get);
+        assert(disabled.statusCode==200 && reads==0 &&
+               disabled.body.find("\"enabled\":false")!=std::string::npos);
+        auto capabilities=addon::readMusicApi(request,true,get);
+        assert(capabilities.statusCode==200 && reads==1 &&
+               capabilities.body.find("\"albumArtworkId\":true")!=std::string::npos);
+        assert(addon::parseReadRequest("/api/v1/addons/music/playback?backendId=backend-music",request));
+        assert(addon::readMusicApi(request,false,get).statusCode==404 && reads==1);
+        auto playback=addon::readMusicApi(request,true,get);
+        assert(playback.statusCode==200 && reads==2 &&
+               playback.body.find("\"sequence\":\"18446744073709551615\"")!=std::string::npos &&
+               playback.body.find("\"trackId\":\"17\"")!=std::string::npos &&
+               playback.body.find("\"positionAnchorMs\":1500")!=std::string::npos &&
+               playback.body.find("filename")==std::string::npos);
+        assert(addon::readMusicApi(request,true,[&] {return missingSnapshot;}).statusCode==503);
+        assert(addon::readMusicApi(request,true,[&] {return bad;}).statusCode==503);
+        namespace native=vdrsuite::agent::music;
+        const std::string base="/api/v1/addons/music/";
+        assert(addon::parseReadRequest(base+"tracks?backendId=backend-music&search=B%C3%B6rse+live&favorites=1&limit=2&offset=8",request));
+        assert(request.query.search=="Börse live" && request.query.flags==2 &&
+               request.query.limit==2 && request.query.offset==8);
+        assert(!addon::parseReadRequest(base+"albums?backendId=backend-music&source=%2Fprivate",request));
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&album=Ambiguous",request));
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&search=%00",request));
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&limit=13",request));
+        assert(!addon::parseReadRequest(base+"artists?backendId=backend-music&search=x",request));
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&offset=2147483648",request));
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&playlistId=9223372036854775808",request));
+        assert(addon::parseReadRequest(base+"tracks?backendId=backend-music&playlistId=9223372036854775807",request));
+        assert(request.query.playlistId==INT64_MAX);
+        assert(addon::parseReadRequest(base+"albums?backendId=backend-music&artist=B%C3%B6rse&limit=2",request));
+        auto q=request.query; q.flags=native::ArtworkId;
+        native::Page page; page.kind=native::Albums; page.status=0; page.flags=16|64;
+        native::Row album; album.id=17; album.title="Cover \"Album\"";
+        album.source="/private/native/source"; album.albumArtist="Börse";
+        album.count=12; album.flags=64;
+        page.rows.push_back(album);
+        std::string wire,response;
+        assert(native::encodeQuery(q,wire)&&native::encodePage(page,response));
+        std::thread catalogProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        auto catalog=[&](const native::Query& query,native::Page& result) {
+            return runtime.catalog(query,result);
+        };
+        assert(addon::readMusicApi(request,false,get,catalog).statusCode==404);
+        auto albums=addon::readMusicApi(request,true,get,catalog);
+        assert(albums.statusCode==200 &&
+               albums.body.find("\"trackCount\":12")!=std::string::npos &&
+               albums.body.find("\"artworkTrackId\":\"17\"")!=std::string::npos &&
+               albums.body.find("\"more\":true")!=std::string::npos &&
+               albums.body.find("/private")==std::string::npos &&
+               albums.body.find("\"albumId\":null")!=std::string::npos);
+        catalogProvider.join();
+        assert(addon::readMusicApi(request,true,get,catalog).statusCode==503);
+        // Current provider: duplicate release names in distinct source
+        // groups have distinct stable IDs, independent of cover selection.
+        auto aliasRead=read;
+        aliasRead.snapshot->flags|=addon::AlbumSourceAlias;
+        auto getAlias=[&] { return aliasRead; };
+        q.flags|=native::AlbumSourceAlias;
+        page.flags|=native::AlbumSourceAlias;
+        auto first=album;
+        first.flags|=native::AlbumSourceAlias;
+        first.source="0123456789abcdef0123456789abcdef";
+        auto second=first;
+        second.source="abcdef0123456789abcdef0123456789";
+        second.id=23; second.count=4;
+        page.rows={first,second};
+        const auto firstId=addon::albumIdentity(first),secondId=addon::albumIdentity(second);
+        assert(!firstId.empty() && firstId!=secondId);
+        auto changedCover=first; changedCover.id=91;
+        assert(addon::albumIdentity(changedCover)==firstId);
+        auto truncated=first; truncated.flags=32;
+        assert(addon::albumIdentity(truncated).empty());
+        auto badAlias=first; badAlias.source="/private";
+        assert(addon::albumIdentity(badAlias).empty());
+        assert(native::encodeQuery(q,wire)&&native::encodePage(page,response));
+        std::thread aliasProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        auto aliased=addon::readMusicApi(request,true,getAlias,catalog);
+        assert(aliased.statusCode==200 && aliased.body.find(firstId)!=std::string::npos &&
+               aliased.body.find(secondId)!=std::string::npos && aliased.body.find("/private")==std::string::npos);
+        aliasProvider.join();
+        // New provider capabilities use the existing typed socket transport.
+        auto discoveryRead=aliasRead;
+        discoveryRead.snapshot->flags|=addon::GroupGenre|addon::RandomAlbumSample;
+        auto getDiscovery=[&] { return discoveryRead; };
+        assert(!addon::parseReadRequest(base+"tracks?backendId=backend-music&sample=1",request));
+        assert(!addon::parseReadRequest(base+"albums?backendId=backend-music&sample=1&offset=1",request));
+        assert(addon::parseReadRequest(base+"albums?backendId=backend-music&sample=1&limit=2",request));
+        assert(addon::readMusicApi(request,true,getAlias,catalog).statusCode==409);
+        auto sampleQuery=request.query; sampleQuery.flags|=native::ArtworkId|native::AlbumSourceAlias;
+        auto samplePage=page; samplePage.flags&=~16U;
+        assert(native::encodeQuery(sampleQuery,wire)&&native::encodePage(samplePage,response));
+        std::thread sampleProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        const auto sample=addon::readMusicApi(request,true,getDiscovery,catalog);
+        assert(sample.statusCode==200 && sample.body.find(firstId)!=std::string::npos &&
+               sample.body.find(secondId)!=std::string::npos && sample.body.find("\"more\":false")!=std::string::npos);
+        sampleProvider.join();
+        assert(addon::parseReadRequest(base+"artists?backendId=backend-music&genre=Jazz",request));
+        assert(addon::readMusicApi(request,true,getAlias,catalog).statusCode==409);
+        native::Page artistPage;artistPage.kind=native::Artists;artistPage.status=0;
+        native::Row artistRow;artistRow.title="Artist";artistRow.count=2;artistPage.rows={artistRow};
+        assert(native::encodeQuery(request.query,wire)&&native::encodePage(artistPage,response));
+        std::thread artistProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        assert(addon::readMusicApi(request,true,getDiscovery,catalog).statusCode==200);
+        artistProvider.join();
+        assert(!addon::parseReadRequest(base+"history?backendId=backend-music&actorId=other",request));
+        assert(!addon::parseReadRequest(base+"history?backendId=backend-music&limit=13",request));
+        assert(addon::parseReadRequest(base+"history?backendId=backend-music&limit=1",request));
+        discoveryRead.snapshot->flags|=addon::ExactTrackQuery|addon::TrackHistoryQuery;
+        native::Query historyQuery;historyQuery.kind=native::TrackHistory;historyQuery.trackId=71;historyQuery.limit=1;
+        native::Page historyPage;historyPage.kind=historyQuery.kind;historyPage.status=0;
+        auto historyRow=first;historyRow.id=71;historyRow.album=first.title;historyRow.title="Heard title";
+        historyRow.flags=native::AlbumSourceAlias;historyPage.rows={historyRow};
+        assert(native::encodeQuery(historyQuery,wire)&&native::encodePage(historyPage,response));
+        std::thread historyProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        auto historyIds=[](unsigned limit)->std::optional<std::vector<std::string>> {
+            assert(limit==1);return std::vector<std::string>{"71"};
+        };
+        assert(addon::readMusicApi(request,false,getDiscovery,catalog,{},historyIds).statusCode==404);
+        const auto historyResponse=addon::readMusicApi(request,true,getDiscovery,catalog,{},historyIds);
+        assert(historyResponse.statusCode==200 && historyResponse.body.find(firstId)!=std::string::npos &&
+               historyResponse.body.find("Heard title")!=std::string::npos &&
+               historyResponse.body.find("\"playbackMode\":\"local\"")!=std::string::npos);
+        historyProvider.join();
+        addon::MutationRequest heard;
+        assert(addon::parseMutationRequest(base+"session?backendId=backend-music",
+               R"({"action":"heard","sessionId":"ms_0123456789abcdef0123456789abcdef"})",heard));
+        assert(heard.endpoint==addon::MutationEndpoint::SessionHeard);
+        assert(!addon::parseMutationRequest(base+"session?backendId=backend-music",
+               R"({"action":"heard","sessionId":"ms_0123456789abcdef0123456789abcdef","trackId":"71"})",heard));
+        const auto albumUri=base+"tracks?backendId=backend-music&albumId=";
+        assert(!addon::parseReadRequest(albumUri+"17",request));
+        assert(!addon::parseReadRequest(albumUri+firstId+"&albumId="+secondId,request));
+        assert(!addon::parseReadRequest(albumUri+firstId+"&source=/private",request));
+        assert(!addon::parseReadRequest(albumUri+"a1."+first.source+".00.",request));
+        assert(!addon::parseReadRequest(base+"albums?backendId=backend-music&albumId="+firstId,request));
+        assert(addon::parseReadRequest(albumUri+firstId+"&limit=1&offset=2",request));
+        assert(request.query.source==first.source && request.query.album==first.title &&
+               request.query.albumArtist==first.albumArtist && request.query.flags==(1U|native::AlbumSourceAlias) &&
+               request.query.limit==1 && request.query.offset==2);
+        assert(addon::readMusicApi(request,true,get,catalog).statusCode==409);
+        native::Page exact; exact.kind=native::Tracks; exact.status=0;
+        native::Row exactTrack; exactTrack.id=71; exactTrack.source="/private/native/source";
+        exactTrack.title="Exact track"; exactTrack.album=first.title; exactTrack.albumArtist=first.albumArtist;
+        exact.rows={exactTrack};
+        assert(native::encodeQuery(request.query,wire)&&native::encodePage(exact,response));
+        std::thread tracksProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        const auto exactPage=addon::readMusicApi(request,true,getAlias,catalog);
+        assert(exactPage.statusCode==200 && exactPage.body.find("Exact track")!=std::string::npos &&
+               exactPage.body.find("/private")==std::string::npos);
+        tracksProvider.join();
+        assert(addon::parseReadRequest(albumUri+secondId,request) && request.query.source==second.source);
+        auto queueRead=aliasRead; queueRead.snapshot->flags|=addon::QueuePage;
+        const auto queueUri=base+"queue?backendId=backend-music";
+        assert(!addon::parseReadRequest(queueUri+"&search=x",request));
+        assert(addon::parseReadRequest(queueUri+"&limit=1&offset=1",request));
+        assert(addon::readMusicApi(request,true,get,catalog).statusCode==503);
+        native::Page queue; queue.kind=native::Queue; queue.status=0; queue.total=3;
+        queue.selected=1; queue.queueRevision=UINT64_MAX; queue.flags=16;
+        native::Row queued; queued.id=71; queued.number=2; queued.title="Second";
+        queue.rows={queued};
+        assert(native::encodeQuery(request.query,wire)&&native::encodePage(queue,response));
+        std::thread queueProvider([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        const auto queuePage=addon::readMusicApi(request,true,[&] {return queueRead;},catalog);
+        assert(queuePage.statusCode==200 &&
+               queuePage.body.find("\"queueRevision\":\"18446744073709551615\"")!=std::string::npos &&
+               queuePage.body.find("\"position\":2")!=std::string::npos &&
+               queuePage.body.find("\"count\":3")!=std::string::npos &&
+               queuePage.body.find("\"selected\":1")!=std::string::npos);
+        queueProvider.join();
+        queued.number=3; queue.rows={queued};
+        assert(native::encodePage(queue,response));
+        native::Page rejectedQueue;
+        assert(!native::decodePage(response,request.query,rejectedQueue));
+        auto lyricsRead=queueRead; lyricsRead.snapshot->flags|=addon::LyricsPage;
+        const auto lyricsUri=base+"lyrics?backendId=backend-music";
+        assert(!addon::parseReadRequest(lyricsUri,request));
+        assert(!addon::parseReadRequest(lyricsUri+"&trackId=0",request));
+        assert(!addon::parseReadRequest(lyricsUri+"&trackId=71&search=x",request));
+        assert(addon::parseReadRequest(lyricsUri+"&trackId=71&limit=1&offset=1",request));
+        assert(addon::readMusicApi(request,true,get,catalog).statusCode==503);
+        native::Page lyrics; lyrics.kind=native::Lyrics; lyrics.status=0; lyrics.lyricsTrackId=71;
+        lyrics.lyricsRevision=99; lyrics.lyricsState=1;
+        assert(native::encodeQuery(request.query,wire)&&native::encodePage(lyrics,response));
+        std::thread pendingLyrics([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        auto lyricState=addon::readMusicApi(request,true,[&] {return lyricsRead;},catalog);
+        assert(lyricState.statusCode==200 && lyricState.body.find("\"state\":\"pending\"")!=std::string::npos);
+        pendingLyrics.join();
+        lyrics.lyricsState=2; lyrics.lyricsKind=2; lyrics.lyricsOrigin=1; lyrics.total=3; lyrics.flags=16;
+        lyrics.lines={{1200,"Fixture line"}};
+        assert(native::encodePage(lyrics,response));
+        std::thread completedLyrics([&] {
+            serveOperation(musicPath,Operation::MusicCatalogQuery,900,response,0,wire);
+        });
+        waitForSocket(musicPath);
+        lyricState=addon::readMusicApi(request,true,[&] {return lyricsRead;},catalog);
+        assert(lyricState.statusCode==200 && lyricState.body.find("\"kind\":\"timed\"")!=std::string::npos &&
+               lyricState.body.find("\"timeMs\":1200")!=std::string::npos &&
+               lyricState.body.find("Fixture line")!=std::string::npos);
+        completedLyrics.join();
+        lyrics.lyricsTrackId=72;
+        assert(native::encodePage(lyrics,response));
+        assert(!native::decodePage(response,request.query,rejectedQueue));
+        assert(addon::parseReadRequest(base+"tracks?backendId=backend-music",request));
+        native::Page tracks; tracks.kind=native::Tracks; tracks.status=0; tracks.flags=32;
+        native::Row track; track.id=INT64_MAX; track.title=std::string("Bad")+char(0xff);
+        track.source="/private"; track.favorite=1; track.flags=32;
+        tracks.rows.push_back(track);
+        const auto projected=addon::read_detail::catalogJson(request,tracks);
+        assert(vdrsuite::agent::osd_json::validUtf8(projected) &&
+               projected.find("\"trackId\":\"9223372036854775807\"")!=std::string::npos &&
+               projected.find("\"truncated\":true")!=std::string::npos &&
+               projected.find("/private")==std::string::npos);
+    }
 
     const std::string nativePath =
         "/tmp/vdr-suite-native-probe-control-" +
@@ -1131,6 +1431,239 @@ int main()
         assert(reply.transportSucceeded() && reply.replyCode==900);
         assert(received.rows.size()==1 && received.rows[0].count==12 && received.rows[0].id==8);
         catalogServer.join();
+        query={}; query.kind=catalog::TrackSource; query.trackId=17; query.limit=1;
+        assert(catalog::encodeQuery(query,request));
+        expected={}; expected.kind=query.kind; expected.status=0;
+        catalog::Row track; track.id=17; track.flags=catalog::LocalSource;
+        track.source="/srv/music"; track.relativePath="album/track.flac";
+        expected.rows.push_back(track);
+        assert(catalog::encodePage(expected,response));
+        auto wrong=query; wrong.trackId=18;
+        assert(!catalog::decodePage(response,wrong,received));
+        expected.rows[0].relativePath="../outside.flac";
+        std::string invalid; assert(!catalog::encodePage(expected,invalid));
+        query.source="/arbitrary"; assert(!catalog::encodeQuery(query,invalid)); query.source.clear();
+        std::thread sourceServer([&] {
+            serveOperation(catalogPath,Operation::MusicCatalogQuery,900,response,0,request);
+        });
+        waitForSocket(catalogPath);
+        const auto sourceReply=transport.queryMusicCatalog(query,received);
+        assert(sourceReply.transportSucceeded() && sourceReply.replyCode==900);
+        assert(received.rows.size()==1 && received.rows[0].relativePath=="album/track.flac");
+        sourceServer.join();
+        query.kind=catalog::TrackAudio;
+        expected.kind=query.kind; expected.rows={track};
+        auto &gain=expected.rows[0];
+        gain.flags|=catalog::TrackGain|catalog::TrackPeak|catalog::AlbumGain|catalog::AlbumPeak;
+        gain.disc=-6250;gain.number=0;gain.durationMs=750000;gain.count=1250000;
+        assert(catalog::encodeQuery(query,request)&&catalog::encodePage(expected,response));
+        assert(catalog::decodePage(response,query,received) && received.rows[0].disc==-6250);
+        gain.disc=-60001;assert(!catalog::encodePage(expected,invalid));gain.disc=-6250;
+        gain.flags&=~catalog::TrackPeak;assert(!catalog::encodePage(expected,invalid));gain.flags|=catalog::TrackPeak;
+        gain.durationMs=64000001;assert(!catalog::encodePage(expected,invalid));gain.durationMs=750000;
+        std::thread gainServer([&] {
+            serveOperation(catalogPath,Operation::MusicCatalogQuery,900,response,0,request);
+        });
+        waitForSocket(catalogPath);
+        const auto gainReply=transport.queryMusicCatalog(query,received);
+        assert(gainReply.transportSucceeded() && gainReply.replyCode==900);
+        assert(received.rows.size()==1 && received.rows[0].number==0 && received.rows[0].count==1250000);
+        gainServer.join();
+        query.kind=catalog::TrackHistory;expected={};expected.kind=query.kind;expected.status=0;
+        track={};track.id=17;track.title="Track";track.album="Sampler";track.albumArtist="Various Artists";
+        track.source="0123456789abcdef0123456789abcdef";track.flags=catalog::AlbumSourceAlias;
+        expected.rows={track};
+        assert(catalog::encodeQuery(query,request)&&catalog::encodePage(expected,response));
+        assert(catalog::decodePage(response,query,received) && received.rows[0].source==track.source);
+        expected.rows[0].source="/private/music";assert(!catalog::encodePage(expected,invalid));
+        expected.rows[0]=track;expected.rows[0].relativePath="private.flac";assert(!catalog::encodePage(expected,invalid));
+        expected.rows[0]=track;expected.rows[0].flags|=catalog::LocalSource;assert(!catalog::encodePage(expected,invalid));
+        std::thread historyServer([&] {
+            serveOperation(catalogPath,Operation::MusicCatalogQuery,900,response,0,request);
+        });
+        waitForSocket(catalogPath);
+        const auto historyReply=transport.queryMusicCatalog(query,received);
+        assert(historyReply.transportSucceeded() && historyReply.replyCode==900);
+        assert(received.rows.size()==1 && received.rows[0].source==track.source && received.rows[0].relativePath.empty());
+        historyServer.join();
+    }
+
+    {
+        namespace music = vdrsuite::agent::music;
+        const std::string path = hbbtvEventPath + "-music-control";
+        const music::Control request{music::Action::SetShuffle,1};
+        std::string payload;
+        assert(music::encodeControl(request,payload));
+        std::thread provider([&] {
+            serveOperation(path,Operation::MusicPlaybackControl,451,"1",0,payload);
+        });
+        waitForSocket(path);
+        hbbtvEventConfig.socketPath=path;
+        namespace addon=vdrsuite::musicaddon;
+        addon::MusicRuntime runtime("default",hbbtvEventConfig);
+        addon::MutationRequest api;
+        const std::string uri="/api/v1/addons/music/control?backendId=default";
+        assert(!addon::parseMutationRequest(uri,R"({"action":"next","action":"stop"})",api));
+        assert(!addon::parseMutationRequest(uri,R"({"action":"seekRelative","seconds":0})",api));
+        assert(!addon::parseMutationRequest(uri,R"({"action":"setShuffle","enabled":1})",api));
+        assert(!addon::parseMutationRequest(uri,R"({"action":"next","backendId":"other"})",api));
+        assert(!addon::parseMutationRequest(uri+"&backendId=other",R"({"action":"next"})",api));
+        assert(addon::parseMutationRequest(uri,R"({"enabled":true,"action":"setShuffle"})",api));
+        assert(addon::mutateMusicApi(api,false,&runtime).statusCode==404);
+        assert(addon::mutateMusicApi(api,true,&runtime).statusCode==409);
+        provider.join();
+        assert(addon::mutateMusicApi(api,true,&runtime).body.find("music_outcome_unknown")!=std::string::npos);
+        std::thread accepted([&] { serveOperation(path,Operation::MusicPlaybackControl,900,"0",0,payload); });
+        waitForSocket(path);
+        assert(addon::mutateMusicApi(api,true,&runtime).statusCode==202);
+        accepted.join();
+    }
+
+    {
+        namespace music = vdrsuite::agent::music;
+        const std::string path = hbbtvEventPath + "-music-play";
+        namespace addon=vdrsuite::musicaddon;
+        music::Row album; album.source="0123456789abcdef0123456789abcdef";
+        album.title="Same Album"; album.albumArtist=""; album.flags=music::AlbumSourceAlias;
+        const std::string albumId=addon::albumIdentity(album);
+        const music::Play request{music::PlayKind::AlbumAlias,true,0,album.source,album.title,album.albumArtist};
+        std::string payload, response;
+        assert(music::encodePlay(request,payload));
+        assert(music::encodePlayResult({0,12},response));
+        std::thread provider([&] {
+            serveOperation(path,Operation::MusicCatalogPlay,900,response,0,payload);
+        });
+        waitForSocket(path);
+        hbbtvEventConfig.socketPath=path;
+        addon::MusicRuntime runtime("default",hbbtvEventConfig);
+        addon::MutationRequest api;
+        const std::string uri="/api/v1/addons/music/play?backendId=default";
+        assert(!addon::parseMutationRequest(uri,R"({"kind":"album","albumId":"17","enqueue":false})",api));
+        assert(!addon::parseMutationRequest(uri,R"({"kind":"track","trackId":17,"enqueue":false})",api));
+        assert(addon::parseMutationRequest(uri,R"({"kind":"playlist","playlistId":"23","enqueue":true})",api));
+        assert(addon::parseMutationRequest(uri,R"({"kind":"track","trackId":"9223372036854775807","enqueue":false})",api));
+        assert(addon::parseMutationRequest(uri,"{\"kind\":\"album\",\"albumId\":\""+albumId+"\",\"enqueue\":true}",api));
+        const auto queued=addon::mutateMusicApi(api,true,&runtime);
+        assert(queued.statusCode==202 && queued.body.find("\"count\":12")!=std::string::npos &&
+               queued.body.find("\"status\":\"queued\"")!=std::string::npos);
+        provider.join();
+    }
+
+    {
+        namespace music = vdrsuite::agent::music;
+        const std::string path=hbbtvEventPath+"-music-artwork";
+        std::string request;
+        assert(music::encodeArtworkRequest(17,request));
+        music::ArtworkResult expected{17,0,std::string("\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\2\0\0\0\2\0",24)};
+        expected.png.resize(3*music::ArtworkChunkBytes+19,'x');
+        expected.png[12345]='\0';
+        std::vector<std::string> frames;
+        for(std::size_t offset=0;offset<expected.png.size();offset+=music::ArtworkChunkBytes) {
+            std::string part;
+            assert(music::encodeArtworkChunk(expected,offset,part));
+            frames.push_back(std::move(part));
+        }
+        for(bool truncated:{false,true}) {
+            std::vector<std::string> more;
+            if(!truncated) more.assign(frames.begin()+1,frames.end());
+            std::thread provider([&] {
+                // A cold native render can exceed the ordinary 300ms fixture deadline.
+                serveOperation(path,Operation::MusicCatalogArtwork,900,frames.front(),0,request,more,
+                    truncated?std::chrono::milliseconds(0):std::chrono::milliseconds(400));
+            });
+            waitForSocket(path);
+            hbbtvEventConfig.socketPath=path;
+            auto artworkConfig=hbbtvEventConfig;
+            artworkConfig.musicArtworkTimeout=std::chrono::milliseconds(1500);
+            namespace addon=vdrsuite::musicaddon;
+            addon::MusicRuntime runtime("backend-music",artworkConfig);
+            addon::ReadRequest api;
+            const std::string uri="/api/v1/addons/music/artwork?backendId=backend-music";
+            assert(!addon::parseReadRequest(uri,api));
+            assert(!addon::parseReadRequest(uri+"&trackId=0",api));
+            assert(!addon::parseReadRequest(uri+"&trackId=9223372036854775808",api));
+            assert(!addon::parseReadRequest(uri+"&trackId=17&trackId=18",api));
+            assert(!addon::parseReadRequest(uri+"&trackId=17&path=/private",api));
+            assert(addon::parseReadRequest(uri+"&trackId=17",api));
+            addon::SnapshotRead state;
+            state.status=addon::SnapshotStatus::Ready;
+            state.snapshot=addon::Snapshot{};
+            state.snapshot->flags=addon::LibraryEnabled|addon::Artwork;
+            unsigned reads=0;
+            auto artwork=[&](std::int64_t id,music::ArtworkResult &image) {
+                ++reads; return runtime.artwork(id,image);
+            };
+            auto snapshot=[&] { return state; };
+            assert(addon::readMusicApi(api,false,snapshot,{},artwork).statusCode==404 && reads==0);
+            const auto response=addon::readMusicApi(api,true,snapshot,{},artwork);
+            assert(reads==1);
+            if(truncated) assert(response.statusCode==503 && response.contentType=="application/json");
+            else assert(response.statusCode==200 && response.contentType=="image/png" &&
+                        response.body==expected.png && response.headers.at("Cache-Control")=="no-store");
+            provider.join();
+        }
+    }
+
+    {
+        namespace music=vdrsuite::agent::music;
+        const std::string path=hbbtvEventPath+"-music-edit";
+        const music::Edit edit{music::EditKind::Favorite,true,17,0,{}};
+        std::string payload;
+        assert(music::encodeEdit(edit,payload));
+        std::thread provider([&] {
+            serveOperation(path,Operation::MusicCatalogEdit,900,"0",0,payload);
+        });
+        waitForSocket(path);
+        hbbtvEventConfig.socketPath=path;
+        namespace addon=vdrsuite::musicaddon;
+        addon::MusicRuntime runtime("default",hbbtvEventConfig);
+        addon::MutationRequest api;
+        const std::string uri="/api/v1/addons/music/edit?backendId=default";
+        assert(!addon::parseMutationRequest(uri,R"({"action":"deletePlaylist","playlistId":"0"})",api));
+        assert(!addon::parseMutationRequest(uri,R"({"action":"createPlaylist","name":"Mix","trackId":"2"})",api));
+        for(const std::string &body:{
+            std::string(R"({"action":"createPlaylist","name":"Mix"})"),
+            std::string(R"({"action":"appendTrack","trackId":"17","name":"Mix"})"),
+            std::string(R"({"action":"renamePlaylist","playlistId":"2","name":"New"})"),
+            std::string(R"({"action":"deletePlaylist","playlistId":"2"})"),
+            std::string(R"({"action":"removeTrack","playlistId":"2","trackId":"17"})"),
+            std::string(R"({"action":"moveUp","playlistId":"2","trackId":"17"})"),
+            std::string(R"({"action":"moveDown","playlistId":"2","trackId":"17"})")})
+            assert(addon::parseMutationRequest(uri,body,api));
+        assert(addon::parseMutationRequest(uri,R"({"action":"setFavorite","trackId":"17","favorite":true})",api));
+        const auto completed=addon::mutateMusicApi(api,true,&runtime);
+        assert(completed.statusCode==200 && completed.body.find("\"status\":\"completed\"")!=std::string::npos);
+        provider.join();
+    }
+    {
+        namespace music=vdrsuite::agent::music;
+        const std::string path=hbbtvEventPath+"-music-scan";
+        std::string payload;
+        assert(music::encodeScan(music::ScanAction::Full,payload));
+        std::thread provider([&] {
+            serveOperation(path,Operation::MusicCatalogScan,451,"3",0,payload);
+        });
+        waitForSocket(path);
+        hbbtvEventConfig.socketPath=path;
+        namespace addon=vdrsuite::musicaddon;
+        addon::MusicRuntime runtime("default",hbbtvEventConfig);
+        addon::MutationRequest api;
+        const std::string uri="/api/v1/addons/music/scan?backendId=default";
+        assert(!addon::parseMutationRequest(uri,R"({"action":"full","path":"/private"})",api));
+        const std::string sessionUri="/api/v1/addons/music/session?backendId=default";
+        assert(addon::parseMutationRequest(sessionUri,R"({"action":"create","trackId":"9223372036854775807"})",api));
+        assert(api.endpoint==addon::MutationEndpoint::SessionCreate && api.sessionTrackId==INT64_MAX);
+        assert(addon::parseMutationRequest(sessionUri,R"({"action":"stop","sessionId":"ms_fixture"})",api));
+        assert(api.endpoint==addon::MutationEndpoint::SessionStop && api.sessionId=="ms_fixture");
+        assert(!addon::parseMutationRequest(sessionUri,R"({"action":"create","trackId":"17","path":"/private"})",api));
+        assert(!addon::parseMutationRequest(sessionUri,R"({"action":"create","trackId":"0"})",api));
+        assert(!addon::parseMutationRequest(sessionUri,R"({"action":"stop","sessionId":"../outside"})",api));
+        assert(addon::parseMutationRequest(uri,R"({"action":"cancel"})",api));
+        assert(addon::parseMutationRequest(uri,R"({"action":"incremental"})",api));
+        assert(addon::parseMutationRequest(uri,R"({"action":"full"})",api));
+        const auto busy=addon::mutateMusicApi(api,true,&runtime);
+        assert(busy.statusCode==503 && busy.body.find("music_native_busy")!=std::string::npos);
+        provider.join();
     }
 
     const std::string musicEventPath = hbbtvEventPath + "-music";
@@ -1139,9 +1672,9 @@ int main()
     });
     waitForSocket(musicEventPath);
     hbbtvEventConfig.socketPath = musicEventPath;
-    SuiteBridgeLocalControlTransport musicEvents(hbbtvEventConfig);
+    vdrsuite::musicaddon::MusicRuntime musicEvents("backend-music",hbbtvEventConfig);
     int musicHints = 0;
-    assert(musicEvents.startMusicEvents([&] {
+    assert(musicEvents.startEvents([&] {
         std::lock_guard<std::mutex> lock(hbbtvEventMutex);
         ++musicHints;
         hbbtvEventChanged.notify_all();
@@ -1151,9 +1684,28 @@ int main()
         assert(hbbtvEventChanged.wait_for(lock, std::chrono::seconds(3),
             [&] { return musicHints >= 3; }));
     }
-    musicEvents.stopMusicEvents();
+    musicEvents.stopEvents();
     musicEventServer.join();
-    assert(musicHints == 3);
+    assert(musicHints == 3 && musicEvents.hintRevision()==3);
+    assert(musicEvents.catalogHintRevision()==2);
+    // New daemon to old bridge: explicit frame rejection downgrades once;
+    // legacy hints remain conservative and the subscription stays live.
+    std::thread legacyMusicServer([&]{
+        servePresentationEventStream(musicEventPath,Operation::MusicSubscribe,true);
+    });
+    waitForSocket(musicEventPath);
+    vdrsuite::musicaddon::MusicRuntime legacyMusicEvents("backend-music",hbbtvEventConfig);
+    int legacyMusicHints=0;
+    assert(legacyMusicEvents.startEvents([&]{
+        std::lock_guard<std::mutex> lock(hbbtvEventMutex);
+        ++legacyMusicHints;hbbtvEventChanged.notify_all();
+    }));
+    {
+        std::unique_lock<std::mutex> lock(hbbtvEventMutex);
+        assert(hbbtvEventChanged.wait_for(lock,std::chrono::seconds(3),[&]{return legacyMusicHints>=2;}));
+    }
+    legacyMusicEvents.stopEvents();legacyMusicServer.join();
+    assert(legacyMusicHints==2&&legacyMusicEvents.catalogHintRevision()==2);
 
     RecordingMetadataTimeoutTransport recordingMetadataTimeout;
     SuiteBridgePrioritizedRecordingMetadataTransport

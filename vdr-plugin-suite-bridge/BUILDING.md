@@ -165,3 +165,108 @@ The private binary page uses length-prefixed exact source/album identities
 and omits the native path and error text. Twelve rows guarantee that even
 maximum-length projected fields fit the existing 128 KiB frame; callers page
 using the native MORE flag. No public API or runtime activation is added.
+
+MusicPlaybackControl (29) uses its own single pending native main-thread slot,
+independent of an outstanding catalog query. Supports play/resume, pause,
+stop, next/previous, relative seek and explicit loop/shuffle. Native result
+is not decoder confirmation. No fallback/replay on timeout. Existing music
+change hints and snapshot remain the authoritative playback observations.
+
+MusicCatalogPlay (30) passes a positive track/playlist ID or exact native
+source/album/albumArtist tuple (album ID zero), replace or enqueue. Native
+query admission is not completion; the socket response waits for the matching
+MP3-CatalogPlayResult-v1 callback, independently of catalog and playback
+control slots. Returns native status and admitted track count, not decoder
+success. Timeout after dispatch is uncertain; no automatic replay. Observe
+actual playback via existing music hints/snapshot. No native paths in errors.
+
+MusicCatalogArtwork (31) takes a native positive track ID, copies the native
+borrowed PNG on the main-thread completion callback (native 512x512 and
+8 MiB bound), and streams it over the original request socket in ordered
+64 KiB binary chunks with total length/offset/identity/status. The existing
+accept poll loop makes nonblocking one-frame progress alongside other
+requests. At most one native request and one transfer are live; no persistent
+cover cache, transcoder, path input or larger shared frame. Empty successful
+image is distinct from failure; partial/mismatched transfers never publish a
+partial result. The separate configurable artwork operation deadline defaults
+to seven seconds (native converter child deadline is five seconds plus query,
+main-thread handoff and transfer). Other operation deadlines are unchanged.
+
+MusicCatalogEdit (32) mirrors native favorite and named/saved playlist edits
+with a separate asynchronous result slot. No SQL or copied database, raw
+provider error, automatic replay or early success. Completion is native
+edit status; existing library revision/events provide readback. MusicCatalogScan
+(33) submits incremental/full/cancel through the native scan service on
+MainThreadHook; accepted means request admission, not scan completion.
+The existing scan snapshot/events report progress/state. Slots are independent
+of pending catalog reads, artwork, play and each other; no new worker thread.
+
+MusicCatalogQuery also carries the opt-in native album source alias flag
+(128, capability 2048) in the existing v1 fields. Album rows may expose
+an opaque source alias; exact track expansion sends it with the original
+album and effective artist. The bridge preserves native flags and identity
+without exposing the private cover path or changing any frame/ABI layout.
+
+MusicCatalogPlay supports optional native AlbumAlias kind 4 (capability
+4096), with the provider's source alias and exact album/artist instead of
+a source path. Existing queue worker and ABI layout remain unchanged.
+
+MusicCatalogQuery kind 6 delegates bounded queue-page reads to native
+MP3-QueuePage-v1 (MP3 462158d). Existing main-thread catalog slot and
+socket are reused. Only this kind adds queueRevision, selected and total
+to the page header; native row position is encoded as number. No paths.
+
+MusicCatalogQuery kind 7 delegates current-track lyrics to native
+MP3-LyricsPage-v1 (MP3 bafab98); same catalog slot and socket. It carries
+full bounded lines, current track ID, worker revision/state and lyric kind.
+Native event kind 7 is accepted by the existing Music hint path.
+
+MusicCatalogQuery private kind 8 maps to native TRACK_BY_ID kind 6 (MP3 a410618). It returns only exact configured-source evidence for the requested ID; ordinary catalog responses retain their previous layout and omit native paths. The local socket tests cover native dispatch, reply identity and malformed paths. No public media capability is activated.
+
+
+Development MUSIC.H: the existing MP3 catalog ABI and SuiteBridge transport pass optional genre filters for grouped artist/album queries and the request-only random album sample flag without changing struct or wire layout. Capability bits originate from the native provider; the control-plane and Core socket regressions cover the additive query path.
+
+MUSIC.H5 metadata-only TrackHistory maps private kind 10 to native kind 8, preserves exact native album alias, and rejects raw paths. Existing control-plane regression covers the real request and callback path; provider commit ce8d1645467b2693fdce91f981fb9d63c382fe27.
+
+MUSIC history batch: private kind 11 carries up to 12 ordered exact track IDs; the optional MP3-CatalogHistoryReadSubmit-v1 service shares direct take/cancel and the existing catalog slot. Native kind 9 returns metadata-only rows in order, deleted IDs omitted. No public API shape change; older bridge/provider combinations retain individual history reads. Native MP3 prerequisite 43e6971652ed18538c5c313cfef8b1b7b8778fef. Socket regression covers order, missing identity and no duplicate request IDs. CI and host latency acceptance pending.
+
+Direct Music catalog/artwork requests use the existing accept-loop readiness interval of 10ms while an actual direct job is pending (100ms idle unchanged); no additional worker or poll loop. Direct artwork transfer logs now include total, submit, native, transfer milliseconds and byte count in the existing request log. No source path, title or credentials are logged. This is a bounded readiness optimization, not a fully event-driven native completion mechanism. Physical latency acceptance pending.
+
+## MUSIC-PERF.8 — opt-in typed music hints
+
+MusicSubscribe still accepts an empty request and emits the same generic v1 hint to legacy consumers. An opt-in single byte `2` permits a distinct playback-only hint; first/reconnect, native sequence gaps, scan/library events and changed library revisions remain broad. No borrowed state, new socket, worker or poll. Existing control-plane regression extended; daemon opt-in and SSE propagation are subsequent integration work.
+
+The daemon now opts into detailed music hints, with empty-subscription fallback after an explicit legacy frame rejection. Existing `music` SSE domain remains; playback-only and broad catalog markers are carried separately. CI pending.
+
+## Live receiver orphan cleanup (LIVE-PERF.2 follow-up)
+
+Host logs on 2026-12-05 showed competing channel switches on the VDR main
+thread and live-control thread, a native "Kanal nicht verfügbar!" response,
+and a remaining live socket without an FFmpeg process. The socket alone does
+not prove an attached receiver or the cause of the native switch failure.
+The existing writer now recognizes a disconnected consumer without waiting
+for another TS packet, retains a bounded 30-second reconnect/start window,
+and marks prolonged consumer absence terminal. Before OPEN, the existing
+session owner stops and erases terminal/preempted sessions; active consumers
+are not evicted. CLOSE serializes receiver detachment with OPEN. The native
+channel-switch path, live priority, public error code and daemon remain
+unchanged. Attach failures log the precise failed step. The existing live TS
+transport regression covers peer disconnect and the reconnect/expiry window.
+Real VDR receiver/channel-switch acceptance remains pending.
+
+## LIVE-PERF.4 follow-up — bounded TS socket batching
+
+Real SD sessions on 2026-12-06 all stopped growing their non-consuming
+probe prefix at exactly 13160 bytes (70 TS packets), despite waiting 1.4 s.
+An isolated Linux socketpair with the default 212992-byte SO_SNDBUF and
+POLLOUT before each 188-byte send reproduced precisely 70 packets. This
+is a transport bottleneck, not proof of which codec parameter was missing.
+The existing writer now sends already available replay packets in bounded
+64-packet batches (no wait to fill a batch), tries nonblocking send first,
+and polls only on EAGAIN. Cursor advances only after successful full batch
+transfer. PAT/PMT, reconnect start, existing 512-packet work cap, 5 MiB
+buffers, backpressure/terminal handling and one consumer are unchanged.
+Regression covers ring wrap, incomplete batch, overrun, byte-exact peek and
+subsequent read of 512 packets without prior consuming reads, plus existing
+backpressure/disconnect tests. No daemon or Music changes. Real SD VAAPI
+eligibility after this fix remains to be verified.

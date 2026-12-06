@@ -215,6 +215,43 @@ int main()
     assert(!afterRestart.authenticated);
     assert(afterRestart.reasonCode == "media_access_inactive");
 
+    // Existing media persistence owns Music activity. Issuance, prefetch
+    // retirement, recording sessions and foreign scopes cannot create a
+    // history row without the explicit canonical owner observation.
+    using Activity=MediaSessionRepository::MusicActivity;
+    assert(repository.recordMusicActivity("actor-1","default",issued.session.sessionId)==Activity::NotFound);
+    auto musicRequest=request();
+    musicRequest.resourceKind="music-track";musicRequest.resourceId="71";
+    musicRequest.presentationProfileId="music-audio-direct";
+    musicRequest.providerId="local-vdr-music";
+    auto music=issuer.issue(musicRequest);assert(music.issued);
+    assert(repository.recordMusicActivity("actor-1","default",music.session.sessionId)==Activity::NotFound);
+    assert(repository.activateBundle(music.session.sessionId));
+    assert(repository.recentMusicTracks("actor-1","default",12)->empty());
+    assert(repository.recordMusicActivity("another","default",music.session.sessionId)==Activity::NotFound);
+    assert(repository.recordMusicActivity("actor-1","other",music.session.sessionId)==Activity::NotFound);
+    assert(repository.recordMusicActivity("actor-1","default",music.session.sessionId)==Activity::Recorded);
+    assert(repository.recentMusicTracks("actor-1","default",12)==std::vector<std::string>{"71"});
+    assert(repository.recentMusicTracks("another","default",12)->empty());
+    assert(repository.recentMusicTracks("actor-1","other",12)->empty());
+    assert(repository.endBundle(music.session.sessionId,"client_closed"));
+    assert(repository.recordMusicActivity("actor-1","default",music.session.sessionId)==Activity::Recorded);
+    assert(repository.recentMusicTracks("actor-1","default",12)->size()==1);
+    // Simulate bounded, already-issued local sessions without another
+    // decoder or 100 entropy-dependent media grants. Mark each explicitly.
+    for(int i=1;i<=105;++i) {
+        const auto id="music-fixture-"+std::to_string(i);
+        const auto track=std::to_string(1000+i);
+        assert(database.execute("INSERT INTO media_sessions(session_id,actor_id,backend_id,resource_kind,resource_id,state,presentation_profile_id) VALUES('"+id+"','actor-1','default','music-track','"+track+"','ready','music-audio-direct');"));
+        assert(repository.recordMusicActivity("actor-1","default",id)==Activity::Recorded);
+    }
+    const auto recent=repository.recentMusicTracks("actor-1","default",100);
+    assert(recent&&recent->size()==100);
+    assert(repository.recordMusicActivity("actor-1","default",music.session.sessionId)==Activity::Recorded);
+    assert(repository.recentMusicTracks("actor-1","default",100)==recent);
+    assert(repository.ensureSchema());
+    assert(repository.recentMusicTracks("actor-1","default",100)==recent);
+    music.session.clearSecret();
     issued.session.clearSecret();
     second.session.clearSecret();
     return 0;

@@ -40,6 +40,7 @@ The table below separates completed foundations from separately gated or future 
 | Native Recording marks/cutting | Completed non-numbered capability | VDR remains canonical marks/cutter authority. |
 | Teletext / HbbTV | Completed numbered domain | Phase 67 / ADR-0054 / Phase-67 closeout. |
 | Legacy OSD compatibility | Completed numbered domain | Phase 68 / ADR-0047 / Phase-68 closeout. |
+| Stable public API/SDK | Completed numbered domain | Historical Phase 69 accepted scope; distinct from the subsequent F1–F8 coverage and real-device acceptance. |
 | Public API v1 / reference client | F1–F7 source-integrated | PR #563 merged to main on 04.12.2026, feature freeze. [API guide](../api/README.md); final F8 acceptance and full documented contract parity are not claimed. |
 | Additive Account and Device Recording R2 APIs | Separately gated expansion | Later Account contracts and Recording R2/Device source must be tracked independently; merged code does not imply hardware or external-client acceptance. |
 | Recommendation/content graph | Later vision, NOT STARTED | Phase 70. |

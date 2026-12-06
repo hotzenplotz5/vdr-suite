@@ -501,6 +501,24 @@ const channelD = {id: 'D', name: 'Sender D', enabled: true};
   assert.ok(!source.includes('navigator.userAgent'));
   assert.ok(!source.includes('fetch('));
 
+  // Music and recordings use the existing shell, without changing its
+  // live-to-live replacement ownership protocol.
+  let audioStops=0,recordingStops=0;
+  const audioOwner=()=>{audioStops++;};
+  const recordingOwner=()=>{recordingStops++;};
+  playbackShell.claimMusic(audioOwner);
+  assert.strictEqual(playbackShell.hasMusic(),true);
+  assert.throws(()=>richWindow.VdrSuiteRecordings2Playback.createLivePanel(channelA,'living-room',{ownerIntent:'preview'}),/Musikwiedergabe/);
+  assert.strictEqual(audioStops,0,'automatic preview cannot interrupt music');
+  playbackShell.claimRecording(recordingOwner);
+  assert.strictEqual(audioStops,1);
+  assert.strictEqual(playbackShell.hasMusic(),false);
+  playbackShell.claimMusic(audioOwner);
+  assert.strictEqual(recordingStops,1);
+  assert.strictEqual(playbackShell.releaseMusic(()=>{}),false);
+  assert.strictEqual(playbackShell.hasMusic(),true);
+  assert.strictEqual(playbackShell.releaseMusic(audioOwner),true);
+  assert.strictEqual(playbackShell.hasMusic(),false);
   console.log('persistent Live playback shell lifecycle ok');
 })().catch(error => {
   console.error(error);

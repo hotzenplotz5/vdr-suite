@@ -11,6 +11,10 @@
 #include "ISuiteBridgeLocalTransport.h"
 #include "SuiteBridgeControlPlaneProtocol.h"
 #include "SuiteBridgeMusicCatalogProtocol.h"
+#include "SuiteBridgeMusicControlProtocol.h"
+#include "SuiteBridgeMusicPlayProtocol.h"
+#include "SuiteBridgeMusicArtworkProtocol.h"
+#include "SuiteBridgeMusicEditProtocol.h"
 #include "SuiteBridgeControlSocketPath.h"
 #include "SuiteBridgeLiveSourceTransport.h"
 
@@ -30,6 +34,8 @@ struct SuiteBridgeLocalControlTransportConfig
     std::chrono::milliseconds connectTimeout{250};
     std::chrono::milliseconds ioTimeout{500};
     std::chrono::milliseconds operationTimeout{1000};
+    // Native preview conversion alone has a five-second child deadline.
+    std::chrono::milliseconds musicArtworkTimeout{7000};
 };
 
 class SuiteBridgeLocalControlTransport final :
@@ -56,6 +62,7 @@ public:
     bool startStatusEvents(std::function<void()> handler);
     void stopStatusEvents();
     bool startMusicEvents(std::function<void()> handler);
+    bool startDetailedMusicEvents(std::function<void(bool)> handler);
     void stopMusicEvents();
 
     SuiteBridgeCommandReply execute(
@@ -68,6 +75,11 @@ public:
 
     // Private read-only native provider snapshot, not an activation grant.
     SuiteBridgeCommandReply readMusicSnapshot();
+    SuiteBridgeCommandReply editMusicCatalog(const music::Edit &request,music::CatalogStatus &status);
+    SuiteBridgeCommandReply scanMusicCatalog(music::ScanAction action,music::CatalogStatus &status);
+    SuiteBridgeCommandReply readMusicArtwork(std::int64_t trackId,music::ArtworkResult &result);
+    SuiteBridgeCommandReply playMusicCatalog(const music::Play &request, music::PlayResult &result);
+    SuiteBridgeCommandReply controlMusicPlayback(const music::Control &control, music::ControlStatus &status);
     // Private result projection; native status is distinct from transport success.
     SuiteBridgeCommandReply queryMusicCatalog(const music::Query &query, music::Page &page);
 
@@ -131,11 +143,12 @@ private:
     static bool safeToken(const std::string&);
     SuiteBridgeCommandReply executeOperation(
         control::Operation,
-        const std::string&);
+        const std::string&,
+        music::ArtworkResult *artwork=nullptr);
     using EventPayloadHandler = std::function<bool(const std::string&)>;
-    bool startEventStream(control::Operation, EventPayloadHandler);
+    bool startEventStream(control::Operation, EventPayloadHandler, bool detailedMusic=false);
     void stopEventStream();
-    void runEventStream(control::Operation, EventPayloadHandler);
+    void runEventStream(control::Operation, EventPayloadHandler, bool detailedMusic);
 
     SuiteBridgeLocalControlTransportConfig config_;
     std::atomic<std::uint64_t> nextRequestId_{1};

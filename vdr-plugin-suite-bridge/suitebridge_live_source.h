@@ -13,6 +13,7 @@
 #include <vdr/tools.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -45,6 +46,7 @@ private:
     ReplayWindowExhausted,
     FrameBoundaryUnavailable,
     ClientReplayOverrun,
+    ConsumerAbsent,
   };
 
   struct SharedState final {
@@ -115,6 +117,7 @@ private:
         MIN_TS_PACKETS_FOR_FRAME_DETECTOR * SuiteBridgeTsPacketBuffer::PacketSize;
     static constexpr std::size_t AnalysisMaximumBytes = SharedState::BufferBytes;
     static constexpr std::size_t WorkPacketsPerCycle = 512;
+    static constexpr std::size_t SocketBatchPackets = 64;
 
     std::string leaseId;
     std::string channelId;
@@ -167,12 +170,18 @@ private:
 
     bool Attach()
     {
+      const auto rejected = [this](const char *step) {
+        esyslog("suitebridge: live-source event=attach-failed lease=%s channel=%s step=%s",
+                leaseId.c_str(), channelId.c_str(), step);
+        return false;
+      };
       const tChannelID nativeId = tChannelID::FromString(channelId.c_str());
-      if (!nativeId.Valid()) return false;
+      if (!nativeId.Valid()) return rejected("invalid-channel-id");
       LOCK_CHANNELS_READ;
       const cChannel *channel = Channels->GetByChannelID(nativeId);
-      if (channel == nullptr || channel->GroupSep()) return false;
-      if (!PrepareStartupPackets(channel) || !PrepareFrameDetector(channel)) return false;
+      if (channel == nullptr || channel->GroupSep()) return rejected("channel-missing");
+      if (!PrepareStartupPackets(channel)) return rejected("startup-packets");
+      if (!PrepareFrameDetector(channel)) return rejected("frame-detector");
 
       // Match VDR's normal live-channel control path exactly. Both SVDRP CHAN
       // and RESTfulAPI's /remote/switch end up in cChannels::SwitchTo(), which
@@ -180,17 +189,17 @@ private:
       // own device selection, receiver detachment and Transfer Mode. The Suite
       // receiver then attaches to the device VDR actually selected instead of
       // tuning a second non-live-view device in parallel.
-      if (!Channels->SwitchTo(channel->Number())) return false;
+      if (!Channels->SwitchTo(channel->Number())) return rejected("channel-switch");
       device = cDevice::ActualDevice();
       if (device == nullptr || !device->IsTunedToTransponder(channel)) {
         device = nullptr;
-        return false;
+        return rejected("actual-device-not-tuned");
       }
       receiver = std::make_unique<LiveReceiver>(channel, state);
       if (!device->AttachReceiver(receiver.get())) {
         receiver.reset();
         device = nullptr;
-        return false;
+        return rejected("attach-receiver");
       }
       return true;
     }
@@ -252,6 +261,8 @@ private:
           return "frame_boundary_unavailable";
         case TerminalReason::ClientReplayOverrun:
           return "client_replay_overrun";
+        case TerminalReason::ConsumerAbsent:
+          return "consumer_absent";
         case TerminalReason::None:
           break;
       }
@@ -437,11 +448,26 @@ private:
       int client = -1;
       bool clientStarted = false;
       ReplaySequence clientCursor = 0;
+      SuiteBridgeLiveConsumerWindow consumerWindow(
+          SuiteBridgeLiveConsumerWindow::Clock::now());
 
       while (true) {
         if (StoppingOrTerminal()) break;
         if (receiver == nullptr || !receiver->IsAttached()) {
           state->MarkTerminal(TerminalReason::ReceiverPreempted);
+          break;
+        }
+
+        // Detect a closed peer even during an idle/no-frame source. Keep
+        // short reconnects possible; prolonged absence terminates the lease.
+        if (client >= 0 && SuiteBridgeLivePeerGone(client)) {
+          DisconnectClient(client);
+          client = -1;
+          clientStarted = false;
+          consumerWindow.Disconnected(SuiteBridgeLiveConsumerWindow::Clock::now());
+        }
+        if (consumerWindow.Expired(SuiteBridgeLiveConsumerWindow::Clock::now())) {
+          state->MarkTerminal(TerminalReason::ConsumerAbsent);
           break;
         }
 
@@ -455,6 +481,7 @@ private:
         if (StoppingOrTerminal()) break;
 
         if (client < 0 && TryAcceptClient(client)) {
+          consumerWindow.Connected();
           clientStarted = false;
           clientCursor = 0;
           didWork = true;
@@ -466,6 +493,7 @@ private:
             if (!SendStartupPackets(client)) {
               DisconnectClient(client);
               client = -1;
+              consumerWindow.Disconnected(SuiteBridgeLiveConsumerWindow::Clock::now());
             } else {
               clientCursor = start;
               clientStarted = true;
@@ -475,21 +503,29 @@ private:
         }
 
         if (client >= 0 && clientStarted) {
-          for (std::size_t sent = 0; sent < WorkPacketsPerCycle; ++sent) {
-            Packet packet{};
-            const auto result = replay.Read(clientCursor, packet);
+          std::array<std::uint8_t, SocketBatchPackets * SuiteBridgeTsPacketBuffer::PacketSize> batch{};
+          for (std::size_t sent = 0; sent < WorkPacketsPerCycle;) {
+            std::size_t count = 0;
+            const auto result = replay.ReadBatch(clientCursor, batch.data(),
+                std::min(SocketBatchPackets, WorkPacketsPerCycle - sent), count);
             if (result == SuiteBridgeTsReplayBuffer::ReadResult::NotYetAvailable) break;
             if (result == SuiteBridgeTsReplayBuffer::ReadResult::Overrun) {
               state->MarkTerminal(TerminalReason::ClientReplayOverrun);
               break;
             }
-            if (!SendPacket(client, packet)) {
+            // Do not wait to fill a batch. Send what is already available,
+            // preserving the exact original TS order and replay cursor.
+            if (!SuiteBridgeLiveSendAll(client, batch.data(),
+                    count * SuiteBridgeTsPacketBuffer::PacketSize,
+                    state->stopping, state->terminal)) {
               DisconnectClient(client);
               client = -1;
               clientStarted = false;
+              consumerWindow.Disconnected(SuiteBridgeLiveConsumerWindow::Clock::now());
               break;
             }
-            ++clientCursor;
+            clientCursor += count;
+            sent += count;
             didWork = true;
           }
         }
@@ -606,6 +642,20 @@ private:
     std::shared_ptr<Session> session;
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      // A missed CLOSE must not leave a terminal/preempted receiver attached
+      // or consume a session slot during the next channel switch. Serialize
+      // removal and Stop with OPEN; never evict a healthy live consumer.
+      for (auto it = sessions_.begin(); it != sessions_.end();) {
+        auto &old = it->second;
+        if (!old->state->terminal.load(std::memory_order_acquire) && old->Attached()) {
+          ++it;
+          continue;
+        }
+        isyslog("suitebridge: live-source event=reap lease=%s channel=%s reason=%s",
+                old->leaseId.c_str(), old->channelId.c_str(), old->Reason().c_str());
+        old->Stop();
+        it = sessions_.erase(it);
+      }
       auto existing = sessions_.find(leaseId);
       if (existing != sessions_.end()) {
         if (existing->second->channelId == channelId && existing->second->Attached()) {
@@ -661,9 +711,10 @@ private:
         return result;
       }
       session = found->second;
+      // Do not allow another OPEN to race with receiver detachment.
+      session->Stop();
       sessions_.erase(found);
     }
-    session->Stop();
     isyslog("suitebridge: live-source event=close lease=%s channel=%s",
             leaseId.c_str(), session->channelId.c_str());
     result.replyCode = 250;

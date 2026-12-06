@@ -181,6 +181,28 @@ class PackagingProfileTests(unittest.TestCase):
             for rel, source in expected.items():
                 self.assertEqual(files[rel].read_bytes(), source.read_bytes(), rel)
 
+    @unittest.skipUnless(shutil.which("make") and shutil.which("install"), "stage tools unavailable")
+    def test_music_runtime_stage_contains_exact_files(self):
+        install = (ROOT / "mk/install.mk").read_text(encoding="utf-8")
+        self.assertNotIn("modules/music.js", install)
+        index = (ROOT / "web/frontend/index.html").read_text(encoding="utf-8")
+        self.assertNotIn('src="../frontend/modules/music.js"', index)
+        with TemporaryDirectory(prefix="music-stage-") as temp:
+            root = Path(temp)
+            subprocess.run(["make", "stage-music-runtime",
+                            "DESTDIR=" + str(root), "PREFIX=/usr"],
+                           cwd=ROOT, check=True, capture_output=True, text=True)
+            files = {str(p.relative_to(root)): p for p in root.rglob("*") if p.is_file()}
+            expected = {
+                "usr/share/vdr-suite/addons/music/" + name: ROOT / "modules/music" / name
+                for name in ("addon.json", "README.md", "AGENTS.md")
+            }
+            expected["usr/share/vdr-suite/web/frontend/modules/music.js"] = (
+                ROOT / "web/frontend/modules/music.js")
+            self.assertEqual(set(files), set(expected))
+            for rel, source in expected.items():
+                self.assertEqual(files[rel].read_bytes(), source.read_bytes(), rel)
+
     @unittest.skipUnless(shutil.which("git"), "Git unavailable")
     def test_build_artifacts_ignored_but_metadata_tracked(self):
         with TemporaryDirectory(prefix="packaging-ignore-") as temp:

@@ -29,7 +29,7 @@
     return restore.then(function () {
       const csrf = session && typeof session.csrfHeaders === 'function'
         ? session.csrfHeaders() : {};
-      const endpoint = moduleId === 'image' ? '/api/v1/addons/image/activation' : path;
+      const endpoint = moduleId === 'music' ? '/api/v1/addons/music/activation' : moduleId === 'image' ? '/api/v1/addons/image/activation' : path;
       const url = mutation ? endpoint : endpoint + '?backendId=' + encodeURIComponent(backendId);
       const options = {
         credentials: 'same-origin', cache: 'no-store',
@@ -620,6 +620,46 @@
     return card;
   }
 
+  function renderMusic(parent,backendId) {
+    const en=String(global.document.documentElement.lang||'').startsWith('en');
+    const word=(de,english)=>en?english:de;
+    const card=node('article');
+    card.className='module-placeholder settings-card settings-addons-card';card.hidden=true;
+    const status=node('p',word('Wird geladen …','Loading …'));status.setAttribute('role','status');
+    const toggle=node('button',word('Aktivieren','Enable'));toggle.type='button';
+    card.appendChild(node('h3',word('Musik','Music')));card.appendChild(status);card.appendChild(toggle);parent.appendChild(card);
+    let current=null,busy=true;
+    function describe() {
+      toggle.disabled=busy||!current||current.installationState==='absent';
+      if(!current)return;
+      toggle.textContent=current.desiredEnabled?word('Deaktivieren','Disable'):word('Aktivieren','Enable');
+      status.textContent=current.installationState==='absent'?word('Addon nicht installiert','Add-on not installed'):
+        current.desiredEnabled?word('Aktivierung gewünscht · nativer MP3-Provider','Activation requested · native MP3 provider'):word('Deaktiviert','Disabled');
+    }
+    function notify() {
+      if(typeof global.dispatchEvent==='function'&&typeof global.CustomEvent==='function')
+        global.dispatchEvent(new global.CustomEvent('vdr-suite:music-activation-changed',{detail:{backendId}}));
+    }
+    function read() {
+      return request(backendId,false,undefined,undefined,'music').then(result=>{current=result;card.hidden=false;describe();});
+    }
+    toggle.addEventListener('click',()=>{
+      if(busy||!current)return;
+      busy=true;describe();
+      request(backendId,true,current.revision,!current.desiredEnabled,'music').then(result=>{
+        current=result;describe();notify();
+      }).catch(error=>read().catch(()=>{}).then(()=>{
+        status.textContent=word('Änderung nicht bestätigt: ','Change not confirmed: ')+error.message;
+      })).finally(()=>{busy=false;toggle.disabled=!current||current.installationState==='absent';});
+    });
+    describe();
+    read().catch(error=>{
+      if([401,403,404].includes(error.httpStatus))return;
+      card.hidden=false;status.textContent=word('Aktivierungsstatus nicht verfügbar: ','Activation state unavailable: ')+error.message;
+    }).finally(()=>{busy=false;toggle.disabled=!current||current.installationState==='absent';});
+    return card;
+  }
+
   // Read-only observation for the shared Home/nav owner. The server keeps
   // this admin-scoped; callers without the grant must handle its denial.
   function readActivationState(backendId) {
@@ -628,6 +668,7 @@
   global.VdrSuiteAddonSettings = Object.freeze({
     render: render,
     renderImageGallery: renderImageGallery,
+    renderMusic: renderMusic,
     readActivationState: readActivationState
   });
 })(window);

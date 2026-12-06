@@ -84,6 +84,24 @@ public:
     return ReadResult::Available;
   }
 
+  // Copy a bounded contiguous sequence of already available packets, without
+  // waiting for more data or advancing the caller's cursor.
+  ReadResult ReadBatch(Sequence sequence, std::uint8_t *output,
+                       std::size_t maximumPackets, std::size_t &count) const noexcept
+  {
+    count = 0;
+    if (sequence < oldestSequence_) return ReadResult::Overrun;
+    if (sequence >= nextSequence_ || maximumPackets == 0)
+      return ReadResult::NotYetAvailable;
+    while (count < maximumPackets && sequence < nextSequence_) {
+      const auto &packet = slots_[static_cast<std::size_t>(sequence % slots_.size())];
+      std::memcpy(output + count * packet.size(), packet.data(), packet.size());
+      ++sequence;
+      ++count;
+    }
+    return ReadResult::Available;
+  }
+
   std::size_t CapacityPackets() const noexcept { return slots_.size(); }
   std::size_t Size() const noexcept { return size_; }
   Sequence OldestSequence() const noexcept { return oldestSequence_; }

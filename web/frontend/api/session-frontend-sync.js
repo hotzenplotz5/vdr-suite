@@ -2214,10 +2214,21 @@
       stopActive(true);
     }
 
+    function claimRecordingPlayback() {
+      const shell = global.VdrSuitePlaybackShell;
+      if (shell && typeof shell.claimRecording === 'function') shell.claimRecording(destroy);
+    }
+
+    function releaseRecordingPlayback() {
+      const shell = global.VdrSuitePlaybackShell;
+      if (shell && typeof shell.releaseRecording === 'function') shell.releaseRecording(destroy);
+    }
+
     function startPlayback(options) {
       if ((started && !stopped) || destroyed) return sessionCreationPromise;
       const settings = options && typeof options === 'object' ? options : {};
       const shouldAutoPlay = settings.autoPlay !== false;
+      if (shouldAutoPlay) claimRecordingPlayback();
       started = true;
       stopped = false;
       stopIssued = false;
@@ -2302,6 +2313,7 @@
     function playPlayback() {
       if (!started) return startPlayback();
       if (destroyed || stopped || seekInFlight) return Promise.resolve(false);
+      claimRecordingPlayback();
       if (fallbackPanel) {
         return typeof fallbackPanel.play === 'function'
           ? fallbackPanel.play()
@@ -2330,6 +2342,7 @@
     }
 
     function stopPlayback() {
+      releaseRecordingPlayback();
       // The fast owner remains the public canonical owner after switching to
       // HLS. Navigation must delegate Stop to that active child, otherwise
       // only destroy() runs and the final HLS checkpoint is lost.
@@ -2499,6 +2512,7 @@
 
     function destroy() {
       if (destroyed) return;
+      releaseRecordingPlayback();
       if (!stopped && started && !fallbackPanel) {
         stoppedPositionSeconds = Math.max(0, Math.floor(positionSeconds()));
         stoppedResumeSupported = Boolean(resumeSupported && stoppedPositionSeconds > 0);
@@ -2559,6 +2573,7 @@
     video.addEventListener('play', function () {
       updateControls();
       if (!destroyed && !fallbackPanel && !stopped) {
+        claimRecordingPlayback();
         publishLifecycle('play-requested', {
           state: firstMediaReported ? 'playing' : 'starting',
           sessionId: activeSessionId,
@@ -2606,6 +2621,7 @@
           stoppedResumeSupported = false;
         }
         stopped = true;
+        releaseRecordingPlayback();
         seekPreparing = false;
         clearIndexStatusEvents();
         clearWaitingLiveness();

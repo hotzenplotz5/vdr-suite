@@ -14,6 +14,8 @@ constexpr std::uint16_t ProtocolMajor = 1;
 constexpr std::uint16_t ProtocolMinor = 0;
 constexpr const char* StatusChangedHint = "status-changed-v1";
 constexpr const char* MusicChangedHint = "music-changed-v1";
+constexpr const char* MusicPlaybackChangedHint = "music-playback-changed-v1";
+constexpr const char* MusicDetailedSubscription = "2";
 constexpr std::size_t RequestHeaderBytes = 32;
 constexpr std::size_t ResponseHeaderBytes = 32;
 // Preserve the 2048-byte limit for existing operations; only the new
@@ -56,6 +58,11 @@ enum class Operation : std::uint16_t
     MusicSnapshot = 26,
     MusicSubscribe = 27,
     MusicCatalogQuery = 28,
+    MusicPlaybackControl = 29,
+    MusicCatalogPlay = 30,
+    MusicCatalogArtwork = 31,
+    MusicCatalogEdit = 32,
+    MusicCatalogScan = 33,
 };
 
 enum class ServiceClass : std::uint16_t
@@ -131,6 +138,11 @@ inline const char* operationName(Operation operation)
         case Operation::MusicSnapshot: return "music-snapshot";
         case Operation::MusicSubscribe: return "music-subscribe";
         case Operation::MusicCatalogQuery: return "music-catalog-query";
+        case Operation::MusicPlaybackControl: return "music-playback-control";
+        case Operation::MusicCatalogPlay: return "music-catalog-play";
+        case Operation::MusicCatalogArtwork: return "music-catalog-artwork";
+        case Operation::MusicCatalogEdit: return "music-catalog-edit";
+        case Operation::MusicCatalogScan: return "music-catalog-scan";
     }
     return "unknown";
 }
@@ -138,7 +150,7 @@ inline const char* operationName(Operation operation)
 inline bool knownOperation(Operation operation)
 {
     const auto value = static_cast<std::uint16_t>(operation);
-    return value >= 1 && value <= 28;
+    return value >= 1 && value <= 33;
 }
 
 inline ServiceClass serviceClass(Operation operation)
@@ -167,6 +179,7 @@ inline ServiceClass serviceClass(Operation operation)
         case Operation::EpgArtwork:
         case Operation::RecordingMetadata:
         case Operation::EpgTypeSnapshot:
+        case Operation::MusicCatalogArtwork:
             return ServiceClass::BackgroundProvider;
         default:
             return ServiceClass::CriticalControl;
@@ -177,11 +190,16 @@ inline std::size_t requestPayloadLimit(Operation operation)
 {
     if (operation == Operation::HbbtvPresentationSubscribe ||
         operation == Operation::StatusSubscribe ||
-        operation == Operation::MusicSnapshot ||
-        operation == Operation::MusicSubscribe)
+        operation == Operation::MusicSnapshot)
         return 0;
+    if (operation == Operation::MusicSubscribe) return 1;
+    if (operation == Operation::MusicCatalogScan) return 8;
+    if (operation == Operation::MusicCatalogEdit) return 287;
+    if (operation == Operation::MusicPlaybackControl ||
+        operation == Operation::MusicCatalogArtwork) return 12;
     return operation == Operation::SearchTimerCasExecute ||
-        operation == Operation::MusicCatalogQuery
+        operation == Operation::MusicCatalogQuery ||
+        operation == Operation::MusicCatalogPlay
         ? MaximumRequestPayloadBytes
         : LegacyMaximumRequestPayloadBytes;
 }

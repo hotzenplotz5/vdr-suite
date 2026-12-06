@@ -21,6 +21,46 @@ VDR-Suite shall support **optional source-packageable add-ons** on top of existi
 - **External processors:** restricted subprocess/worker behind the owning backend/Agent. They are not browser APIs, VDR plugin threads, database clients or independent schedulers.
 - **Clients:** discover only server-authorized capabilities; a hidden menu item is not an authorization control.
 
+### Mandatory Home performance and UI contract (maintainer, 2026-12-05)
+
+Home's existing fast initial render, warm return, Live Hero and ongoing VDR
+output/recording continuity take precedence over every optional add-on.
+This is a binding design and implementation requirement for **all** current
+and future add-ons, not merely an optimization task after feature delivery.
+
+- Integrate with the existing Home composition, viewport demand, artwork
+  and event-driven owners; never block the initial Home paint on optional
+  capabilities, catalog, metadata, thumbnails, scans or external services.
+- Reuse already authorized, bounded data and artwork where supported by
+  the existing cache and session contracts. Avoid repeated catalog work
+  on warm navigation, duplicate in-flight requests and initial SSE
+  refreshes. Do not fetch a whole library to render a short rail.
+- Schedule only bounded demand for visible or immediately approaching
+  content, respecting the native provider's actual capacity and the
+  existing priority of interactive playback. Do not burst requests for
+  every tile, perform filesystem/network/SQL/decoding work on the VDR
+  main thread, or introduce periodic polling, independent caches or
+  speculative prefetch competing with Home or playback.
+- A deferred request is not a performance fix if the same unbounded or
+  redundant work is simply moved later. Prefer reduced work, cache hits,
+  native bounded projections and incremental presentation.
+- Match the existing Home visual language: consistent headings, compact
+  cards, one clear primary action, secondary actions progressively
+  disclosed. No technical control panels or repeated button walls on Home.
+  Preserve the user's explicit rail order and test actual injected CSS
+  and real composed runtime, not only static markup.
+- Use the existing regression and real-device acceptance processes to
+  demonstrate cold/warm Home behavior, optional rail loading, request
+  counts, cache reuse, mobile interaction and uninterrupted TV/recording
+  playback with the add-on enabled. A green CI alone is not evidence of
+  physical performance. Report measured observations and remaining
+  limitations honestly; no invented numeric performance claims.
+
+Follow [the existing Home performance hardening contract](../development/post-phase-66-home-performance-hardening.md)
+and [browser performance acceptance](../development/browser-performance-hardening-acceptance.md).
+This requirement does not introduce new CI workflows, authorization
+rules, installation gates or permissions.
+
 ### Module package metadata v1
 
 Every `modules/<name>/` contains `addon.json`, `README.md` and `AGENTS.md`. The versioned JSON manifest has a strict schema and a unique module ID/package name. For the scaffold release its state is `scaffold`; **entrypoints, advertised capabilities, required permissions and dependencies are empty**. Presence/staging must never activate routes, inject frontend scripts, launch processes or grant rights.

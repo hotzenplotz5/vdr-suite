@@ -41,6 +41,7 @@
 #include "MediaAccessCredentialHttp.h"
 #include "MediaTranscodeSettingsApiRuntime.h"
 #include "RecordingDirectSourceRegistry.h"
+#include "MusicMediaSessionRuntime.h"
 #include "RecordingMediaSessionController.h"
 #include "SimpleHttpListener.h"
 #include "SuiteBridgeLocalControlTransport.h"
@@ -82,7 +83,8 @@ int runRecordingMediaHttpRuntime(
     std::function<bool()> shouldStop,
     std::function<void()> onTick,
     const HttpListenerWakeup& lifecycleWakeup,
-    std::function<void(const std::string&)> onIndexCompleted)
+    std::function<void(const std::string&)> onIndexCompleted,
+    MusicMediaSessionRuntime*& musicRuntime)
 {
     MediaSessionRepository mediaSessionRepository(database);
     if (!mediaSessionRepository.ensureSchema()) {
@@ -101,6 +103,8 @@ int runRecordingMediaHttpRuntime(
     MediaRouteLeaseRepository mediaRouteLeaseRepository(database);
     MediaSessionIssuanceService mediaSessionIssuanceService(mediaSessionRepository);
     RecordingDirectSourceRegistry recordingDirectSourceRegistry;
+    MediaFileSourceRegistry musicFileSources;
+    MusicMediaSessionRuntime musicSessions(mediaSessionRepository,mediaSessionIssuanceService,musicFileSources);
     RecordingMediaSessionController recordingMediaSessionController(
         recordingQueryService,
         mediaSessionRepository,
@@ -893,6 +897,7 @@ int runRecordingMediaHttpRuntime(
          &liveMediaSessionController,
          &hbbtvMediaSessionController,
          &deviceSessions,
+         &musicSessions,
          nextMediaSessionReap,
          onTick = std::move(onTick),
          onIndexCompleted = std::move(onIndexCompleted)]() mutable {
@@ -913,6 +918,7 @@ int runRecordingMediaHttpRuntime(
                 // fail and the worker reaper closes the native receiver.
                 liveMediaSessionController.reapInactiveSessions(0);
                 hbbtvMediaSessionController.reapInactiveSessions(0);
+                musicSessions.reapInactive(MediaAccessIdleTimeoutSeconds);
                 nextMediaSessionReap = now + MediaSessionReapInterval;
             }
             if (onTick) onTick();
@@ -926,9 +932,16 @@ int runRecordingMediaHttpRuntime(
         mediaHlsArtifactReader,
         MediaSessionWorkspaceRoot,
         &recordingDirectSourceRegistry,
-        [&deviceSessions, &recordingMediaSessionController](const std::string& sessionId,
+        [&deviceSessions, &recordingMediaSessionController, &musicFileSources, &mediaSessionRepository](const std::string& sessionId,
             const std::string& actorId,
             const std::string& backendId, bool publicV1Path) {
+            // Music is a Browser-issued Public-v1 session, not a Device
+            // session. Only its registered source and exact owner qualify.
+            if(musicFileSources.lookup(sessionId)) {
+                const auto stored=mediaSessionRepository.findSession(sessionId);
+                return publicV1Path && stored && stored->resourceKind=="music-track" &&
+                    stored->actorId==actorId && stored->backendId==backendId;
+            }
             // Gateway already verified the session-bound media credential
             // and active lease. Only the existing Browser recording owner
             // can mark its own versioned transport. Device authorization
@@ -937,7 +950,7 @@ int runRecordingMediaHttpRuntime(
                 return publicV1Path;
             return deviceSessions.authorized(
                 sessionId, actorId, backendId, publicV1Path);
-        });
+        }, &musicFileSources);
     httpListener = std::make_unique<SimpleHttpListener>(
         listenHost,
         listenPort,
@@ -955,6 +968,13 @@ int runRecordingMediaHttpRuntime(
     std::cout << "vdr-suite-daemon serving HTTP on "
               << listenHost << ":" << listenPort << std::endl;
 
+    // The existing listener owns all session API calls. Do not retain a
+    // pointer to this stack-owned runtime after the HTTP composition exits.
+    struct MusicBinding {
+        MusicMediaSessionRuntime*& target;
+        ~MusicBinding() {target=nullptr;}
+    } musicBinding{musicRuntime};
+    musicRuntime=&musicSessions;
     const int result = httpListener->runUntilStopped();
 
     httpListener.reset();

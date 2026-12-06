@@ -26,6 +26,9 @@
 #include "AddonActivationHttpPayload.h"
 #include "LocalMediaImportSourceAdmin.h"
 #include "../../../addons/image-gallery/include/ImageGalleryApi.h"
+#include "../../../addons/music/include/MusicMutationApi.h"
+#include "MusicMediaSessionRuntime.h"
+#include "MediaAccessCredentialHttp.h"
 #include <fstream>
 #include <filesystem>
 
@@ -7241,12 +7244,19 @@ bool DaemonRuntime::initialize()
             [this](const std::string& moduleId, const std::string& backendId)
               -> std::optional<AddonAdministrationService::TrustedActivationSnapshot>
             {
-                if (moduleId != "rectools" && moduleId != "image") return std::nullopt;
+                if (moduleId != "rectools" && moduleId != "image" && moduleId != "music") return std::nullopt;
                 const auto access = backendAccessPolicy_->canWriteToBackend(
                     *backendRegistryService_, backendId);
                 if (!access.backendFound || !access.allowed || access.readOnly)
                     return std::nullopt;
                 RuntimeEvidence evidence;
+                if (moduleId == "music") {
+                    for (const auto& context : backendRuntimeContexts_) {
+                        if (context && context->backendId == backendId && context->musicRuntime)
+                            return AddonAdministrationService::TrustedActivationSnapshot{access, evidence};
+                    }
+                    return std::nullopt;
+                }
                 if (moduleId == "image") {
                     if (backendId != config_.suiteBridge().backendId) return std::nullopt;
                     return AddonAdministrationService::TrustedActivationSnapshot{access, evidence};
@@ -7312,6 +7322,8 @@ bool DaemonRuntime::initialize()
             case IntentStatus::revisionConflict: code = 409; break;
             case IntentStatus::unavailable: code = 503; break;
         }
+        if (code == 200 && moduleId == "music")
+            recordingCompletionWakeup_.notifyPending(musicEventRefreshHint_);
         if (code != 200) return problem(code,
             result.status == IntentStatus::revisionConflict
                 ? "revision_conflict" : (result.status == IntentStatus::ineligible
@@ -7323,8 +7335,8 @@ bool DaemonRuntime::initialize()
             parsed.backendId + "\",\"desiredEnabled\":" +
             (result.intent.desiredEnabled ? "true" : "false") +
             ",\"revision\":" + std::to_string(result.intent.revision) +
-            (moduleId == "image" ? std::string(",\"installationState\":\"") +
-                (imagePayloadAvailable() ? "present" : "absent") + "\"" : "") + "}";
+            (moduleId == "image" || moduleId == "music" ? std::string(",\"installationState\":\"") +
+                ((moduleId == "music" ? musicPayloadAvailable() : imagePayloadAvailable()) ? "present" : "absent") + "\"" : "") + "}";
         return response;
     };
     auto addonActivationLookup = [this, imagePayloadAvailable](
@@ -7359,11 +7371,11 @@ bool DaemonRuntime::initialize()
             return response;
         }
         response.statusCode = 200;
-        if (moduleId == "image") {
-            response.body = std::string("{\"moduleId\":\"image\",\"backendId\":\"") + backendId +
+        if (moduleId == "image" || moduleId == "music") {
+            response.body = std::string("{\"moduleId\":\"") + moduleId + "\",\"backendId\":\"" + backendId +
                 "\",\"desiredEnabled\":" + (current.intent.desiredEnabled ? "true" : "false") +
                 ",\"revision\":" + std::to_string(current.intent.revision) +
-                ",\"installationState\":\"" + (imagePayloadAvailable() ? "present" : "absent") + "\"}";
+                ",\"installationState\":\"" + ((moduleId == "music" ? musicPayloadAvailable() : imagePayloadAvailable()) ? "present" : "absent") + "\"}";
             return response;
         }
         // Explicit administrative installation plus independent Core approval
@@ -7469,6 +7481,13 @@ bool DaemonRuntime::initialize()
         [addonActivationLookup](const RequestSecurityContext& actor, const std::string& uri) {
             return addonActivationLookup(actor, uri, "image");
         });
+    browserHttpServer->setMusicActivation(
+        [addonActivationMutation](const RequestSecurityContext& actor, const std::string& body) {
+            return addonActivationMutation(actor, body, "music");
+        },
+        [addonActivationLookup](const RequestSecurityContext& actor, const std::string& uri) {
+            return addonActivationLookup(actor, uri, "music");
+        });
     // The local picture provider is independent of VDR or Agent availability.
     // Store configuration next to the daemon's existing state database.
     const auto imageBackend = config_.suiteBridge().backendId;
@@ -7500,6 +7519,165 @@ bool DaemonRuntime::initialize()
             if (intent.status != vdrsuite::addons::IntentStatus::ok)
                 return ApiResponse{503, "application/json", "{\"error\":\"activation_unavailable\"}", {}};
             return imageApi->get(uri, intent.intent.desiredEnabled && imagePayloadAvailable());
+        });
+    auto musicAdmission=[this](const std::string& backendId,
+        vdrsuite::musicaddon::MusicRuntime*& runtime,bool& enabled) -> std::optional<ApiResponse> {
+            using namespace vdrsuite::musicaddon;
+            if (!backendRegistryService_ || !mediaImportActivationIntents_)
+                return read_detail::error(503,"activation_unavailable");
+            const auto backend=backendRegistryService_->getBackend(backendId);
+            if (!backend || !backend->enabled)
+                return read_detail::error(404,"music_backend_unavailable");
+            const auto intent=mediaImportActivationIntents_->readForAdmission(
+                "music",backendId);
+            if (intent.status!=vdrsuite::addons::IntentStatus::ok)
+                return read_detail::error(503,"activation_unavailable");
+            runtime=nullptr;
+            bool eventsStarted=false;
+            for (const auto& context:backendRuntimeContexts_) {
+                if (context && context->backendId==backendId) {
+                    runtime=context->musicRuntime.get();
+                    eventsStarted=context->musicEventsStarted;
+                    break;
+                }
+            }
+            // The existing subscription already wakes the serial owner.
+            enabled=intent.intent.desiredEnabled && musicPayloadAvailable() && runtime;
+            if (enabled && !eventsStarted)
+                recordingCompletionWakeup_.notifyPending(musicEventRefreshHint_);
+            return std::nullopt;
+        };
+    browserHttpServer->setMusicReadApi(
+        [this,musicAdmission](const RequestSecurityContext& context,const std::string& uri,
+                              DeferredProviderRead* deferred) -> ApiResponse {
+            using namespace vdrsuite::musicaddon;
+            ReadRequest request;
+            if (!parseReadRequest(uri,request)) return read_detail::error(400,"invalid_music_query");
+            MusicRuntime *runtime=nullptr; bool enabled=false;
+            if (auto failure=musicAdmission(request.backendId,runtime,enabled)) return *failure;
+            if (!enabled) return readMusicApi(request,false,{});
+            // Core repository/session reads remain on the serial owner.
+            // Only already-admitted native provider reads cross the existing
+            // backend foreground worker boundary. No HTTP or DB re-entry.
+            std::optional<std::vector<std::string>> historyIds;
+            if(request.endpoint==ReadEndpoint::History && musicMediaSessionRuntime_)
+                historyIds=musicMediaSessionRuntime_->recentTracks(
+                    context.actor.actorId,request.backendId,request.query.limit);
+            const auto acquire=[runtime,request,historyIds=std::move(historyIds)] {
+                return readMusicApi(request,true,[runtime,request] {
+                        return request.endpoint==ReadEndpoint::Playback
+                            ? runtime->snapshot() : runtime->metadataSnapshot();
+                    },[runtime](const native::Query& q,native::Page& page) {
+                        return runtime->catalog(q,page);
+                    },[runtime](std::int64_t id,native::ArtworkResult& image) {
+                        return runtime->artwork(id,image);
+                    },[&historyIds](unsigned) { return historyIds; });
+            };
+            if (deferred && providerPollingAsync_) {
+                const CacheRefreshScheduler schedule=[this](const std::string& backendId,
+                    std::function<void()> read) {
+                    return backendPollingCoordinator_->requestForegroundRead(
+                        backendId,std::move(read),
+                        [this] { recordingCompletionWakeup_.notify(); });
+                };
+                if (tryDeferProviderRead<ApiResponse>(schedule,request.backendId,acquire,
+                    [this,musicAdmission,request,runtime](ApiResponse result) {
+                        MusicRuntime* current=nullptr; bool stillEnabled=false;
+                        if(auto failure=musicAdmission(request.backendId,current,stillEnabled))
+                            return *failure;
+                        if(!stillEnabled) return readMusicApi(request,false,{});
+                        if(current!=runtime) return read_detail::error(503,"music_provider_unavailable");
+                        return result;
+                    },*deferred)) return {};
+                // Existing worker saturation must never send a slow native
+                // cover read back to the synchronous HTTP listener.
+                return read_detail::error(503,"music_provider_busy");
+            }
+            return acquire();
+        });
+    browserHttpServer->setMusicMutationApi(
+        [this,musicAdmission](const RequestSecurityContext& context,const std::string& uri,
+                         const std::string& body,const std::string& admittedBackend) -> ApiResponse {
+            using namespace vdrsuite::musicaddon;
+            MutationRequest request;
+            if (!parseMutationRequest(uri,body,request)||request.backendId!=admittedBackend)
+                return read_detail::error(400,"invalid_music_mutation");
+            using Endpoint=MutationEndpoint;
+            // Stop stays available after disabling the add-on; exact actor,
+            // backend and music-session identity are checked by the owner.
+            if(request.endpoint==Endpoint::SessionStop) {
+                if(!musicMediaSessionRuntime_) return read_detail::error(503,"music_session_unavailable");
+                const auto stopped=musicMediaSessionRuntime_->stop(
+                    context.actor.actorId,request.backendId,request.sessionId);
+                if(stopped==MusicMediaSessionRuntime::Stop::NotFound)
+                    return read_detail::error(404,"music_session_not_found");
+                if(stopped==MusicMediaSessionRuntime::Stop::Failed)
+                    return read_detail::error(503,"music_session_stop_failed");
+                auto response=read_detail::json(200,"{\"mediaSession\":{\"id\":"+
+                    read_detail::quote(request.sessionId)+",\"state\":\"ended\"}}");
+                response.headers["Set-Cookie"]=MediaAccessCredentialHttp::expiredPublicV1SessionCookie(request.sessionId,"");
+                return response;
+            }
+            MusicRuntime *runtime=nullptr; bool enabled=false;
+            if (auto failure=musicAdmission(request.backendId,runtime,enabled)) return *failure;
+            if(request.endpoint==Endpoint::SessionHeard) {
+                if(!enabled)return read_detail::error(404,"music_disabled");
+                if(!musicMediaSessionRuntime_)return read_detail::error(503,"music_history_unavailable");
+                using Activity=MediaSessionRepository::MusicActivity;
+                const auto outcome=musicMediaSessionRuntime_->recordHeard(
+                    context.actor.actorId,request.backendId,request.sessionId);
+                if(outcome==Activity::NotFound)return read_detail::error(404,"music_session_not_found");
+                if(outcome==Activity::Failed)return read_detail::error(503,"music_history_unavailable");
+                return read_detail::json(200,R"({"status":"recorded","playbackMode":"local"})");
+            }
+            if(request.endpoint==Endpoint::SessionCreate) {
+                if(!enabled) return read_detail::error(404,"music_disabled");
+                if(!runtime || !musicMediaSessionRuntime_)
+                    return read_detail::error(503,"music_session_unavailable");
+                native::Page page;
+                const auto snapshot=runtime->snapshot();
+                const bool gainMetadata=snapshot.snapshot && snapshot.snapshot->supports(TrackAudioQuery);
+                const auto reply=runtime->resolveTrackSource(request.sessionTrackId,page,gainMetadata);
+                if(!reply.transportSucceeded() || reply.replyCode!=900 || page.status)
+                    return read_detail::error(503,"music_source_lookup_failed");
+                if(page.rows.empty()) return read_detail::error(404,"music_track_not_found");
+                if(page.rows.size()!=1 || page.rows[0].id!=request.sessionTrackId ||
+                    !(page.rows[0].flags&native::LocalSource))
+                    return read_detail::error(409,"music_source_unavailable");
+                const auto& row=page.rows[0];
+                auto created=musicMediaSessionRuntime_->create(context.actor.actorId,request.backendId,
+                    request.sessionTrackId,row.source,row.relativePath);
+                if(created.status!=201) return read_detail::error(created.status,created.reason.c_str());
+                auto& issued=created.issuance.session;
+                const auto cookie=MediaAccessCredentialHttp::publicV1SessionCookie(issued.sessionId,
+                    issued.accessCredential,MusicMediaSessionRuntime::LifetimeSeconds,"");
+                issued.clearSecret();
+                if(cookie.empty()) {
+                    musicMediaSessionRuntime_->stop(context.actor.actorId,request.backendId,issued.sessionId);
+                    return read_detail::error(503,"music_session_cookie_failed");
+                }
+                // Public values are fixed-point numbers, never native row
+                // fields or file paths. Missing tags are explicit nulls.
+                const auto gain=[&](std::uint32_t flag,std::int64_t value) {
+                    return gainMetadata&&(row.flags&flag)?std::to_string(value):std::string("null");
+                };
+                const auto replayGain=std::string("{\"trackGainMilliDb\":")+gain(native::TrackGain,row.disc)+
+                    ",\"trackPeakMillionths\":"+gain(native::TrackPeak,row.durationMs)+
+                    ",\"albumGainMilliDb\":"+gain(native::AlbumGain,row.number)+
+                    ",\"albumPeakMillionths\":"+gain(native::AlbumPeak,row.count)+"}";
+                auto response=read_detail::json(201,"{\"mediaSession\":{\"id\":"+read_detail::quote(issued.sessionId)+
+                    ",\"backendId\":"+read_detail::quote(request.backendId)+
+                    ",\"trackId\":"+read_detail::quote(std::to_string(request.sessionTrackId))+
+                    ",\"state\":\"ready\",\"presentationProfileId\":\"music-audio-direct\",\"streamUrl\":"+
+                    read_detail::quote("/api/v1/media/sessions/"+issued.sessionId+"/music/audio")+
+                    ",\"contentType\":"+read_detail::quote(created.contentType)+
+                    ",\"byteLength\":"+read_detail::quote(std::to_string(created.byteLength))+
+                    ",\"replayGain\":"+replayGain+
+                    ",\"expiresAt\":"+read_detail::quote(issued.expiresAt)+"}}");
+                response.headers["Set-Cookie"]=cookie;
+                return response;
+            }
+            return mutateMusicApi(request,enabled,runtime);
         });
     auto clientHttpServer = std::make_unique<RecordingArtworkHttpServer>(
         std::move(browserHttpServer), recordingArtworkService_);

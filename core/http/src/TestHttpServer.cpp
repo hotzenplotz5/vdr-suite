@@ -2322,6 +2322,31 @@ HttpServerResponse TestHttpServer::handleRequest(
                 : ApiResponse{503, "application/json",
                       "{\"error\":\"addon_activation_unavailable\"}", {}};
         }
+        else if (pathWithoutQuery(request.path) ==
+                "/api/v1/addons/music/activation")
+        {
+            apiResponse = musicActivationLookup_
+                ? musicActivationLookup_(gate.context, request.path)
+                : ApiResponse{503, "application/json",
+                      "{\"error\":\"addon_activation_unavailable\"}", {}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/music/capabilities" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/playback" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/tracks" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/artists" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/albums" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/genres" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/playlists" ||
+                  pathWithoutQuery(request.path) == "/api/v1/addons/music/artwork" ||
+                  pathWithoutQuery(request.path) == "/api/v1/addons/music/queue" ||
+                  pathWithoutQuery(request.path) == "/api/v1/addons/music/lyrics" ||
+                  pathWithoutQuery(request.path) == "/api/v1/addons/music/history")
+        {
+            apiResponse = musicReadLookup_
+                ? musicReadLookup_(gate.context,request.path,
+                    request.deferLiveTimerRead ? &deferredProviderRead : nullptr)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"music_runtime_unavailable"}})",{}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/image/sources" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/image/library" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/image/browse" ||
@@ -2400,6 +2425,14 @@ HttpServerResponse TestHttpServer::handleRequest(
                 : ApiResponse{503, "application/json",
                       "{\"error\":\"addon_activation_unavailable\"}", {}};
         }
+        else if (pathWithoutQuery(request.path) ==
+                "/api/v1/addons/music/activation")
+        {
+            apiResponse = musicActivationMutation_
+                ? musicActivationMutation_(gate.context, request.body)
+                : ApiResponse{503, "application/json",
+                      "{\"error\":\"addon_activation_unavailable\"}", {}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/image/sources")
         {
             apiResponse = imageSourcesMutation_
@@ -2414,6 +2447,16 @@ HttpServerResponse TestHttpServer::handleRequest(
                 : ApiResponse{503, "application/json",
                       "{\"error\":\"addon_sources_unavailable\"}", {}};
         } 
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/music/control" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/play" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/edit" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/scan" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/music/session")
+        {
+            apiResponse = musicMutationLookup_
+                ? musicMutationLookup_(gate.context,request.path,request.body,gate.authorizationDecision.backendId)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"music_runtime_unavailable"}})",{}};
+        }
         else if (pathWithoutQuery(request.path) ==
                 "/api/v1/addons/media-tools/encoding")
         {
@@ -2491,8 +2534,16 @@ HttpServerResponse TestHttpServer::handleRequest(
     if (deferredCacheRefresh || deferredProviderRead) {
         HttpServerResponse pending;
         const bool orderedRefresh = static_cast<bool>(deferredCacheRefresh);
+        HttpServerRequest musicArtworkRequest;
+        if(request.method=="GET" && (pathWithoutQuery(request.path)=="/api/v1/addons/music/capabilities" ||
+             pathWithoutQuery(request.path)=="/api/v1/addons/music/artwork")) {
+            musicArtworkRequest.method=request.method;
+            musicArtworkRequest.path=request.path;
+            musicArtworkRequest.headers=request.headers;
+        }
         auto completion =
-            [this, gate, complete = orderedRefresh ? std::move(deferredCacheRefresh)
+            [this, gate, musicArtworkRequest=std::move(musicArtworkRequest),
+             complete = orderedRefresh ? std::move(deferredCacheRefresh)
                                                    : std::move(deferredProviderRead)]
                 (HttpServerResponse& out, bool cancelled) mutable {
                 std::optional<ApiResponse> result;
@@ -2508,8 +2559,12 @@ HttpServerResponse TestHttpServer::handleRequest(
                     !securityHttpGate_->appendProtectedMutationOutcome(gate, result->statusCode)) {
                     out = securityHttpGate_->outcomeAccountabilityUnavailableResponse(gate.context);
                 } else {
-                    out = finalizeResponse(gate.context, mapApiResponse(
-                        result->statusCode, result->contentType, result->body, result->headers));
+                    auto response=mapApiResponse(result->statusCode,result->contentType,
+                        result->body,result->headers);
+                    if(!musicArtworkRequest.path.empty())
+                        vdrsuite::http::addMusicArtworkScope(musicArtworkRequest,response,
+                            gate.context,gate.browserAuthenticated,gate.authorizationDecision.backendId);
+                    out = finalizeResponse(gate.context,std::move(response));
                 }
                 return true;
             };
@@ -2545,6 +2600,8 @@ HttpServerResponse TestHttpServer::handleRequest(
         response.deferredMediaShrinkReviewBody = std::move(deferredMediaShrinkReviewBody);
     if (response.statusCode == 200 && deferredLiveTimerBody.valid())
         response.deferredLiveTimerBody = std::move(deferredLiveTimerBody);
+    vdrsuite::http::addMusicArtworkScope(request,response,gate.context,
+        gate.browserAuthenticated,gate.authorizationDecision.backendId);
     vdrsuite::http::addHomeCacheScope(request, response, gate.context,
         gate.browserAuthenticated, gate.authorizationDecision.backendId);
     vdrsuite::http::addDirectHomeArtworkFallbackScope(request, response,
@@ -2588,7 +2645,8 @@ HttpServerResponse TestHttpServer::handleRequest(
     // playback, forwarded requests, errors or unrelated Set-Cookie headers.
     if (request.method == "POST" &&
         (request.path == "/api/media/sessions" ||
-         request.path == "/api/v1/browser/recording-playback-sessions") &&
+         request.path == "/api/v1/browser/recording-playback-sessions" ||
+         pathWithoutQuery(request.path) == "/api/v1/addons/music/session") &&
         response.statusCode == 201)
     {
         auto cookie = response.headers.find("Set-Cookie");
