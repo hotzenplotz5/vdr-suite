@@ -75,6 +75,23 @@ case "$backend" in
     fi ;;
 esac
 
+printf '\n%s\n' '=== IMPORT RUN LOCK (NOT AN APPROVAL) ==='
+lock=/etc/vdr-suite/addon-approvals/rectools.import-running.lock
+if [ -e "$lock" ] || [ -L "$lock" ]; then
+  metadata=$(stat -c 'uid=%u mode=%a links=%h bytes=%s type=%F' "$lock" 2>/dev/null)
+  printf 'IMPORT_RUN_LOCK: %s\n' "${metadata:-STAT_FAILED}"
+else
+  echo 'IMPORT_RUN_LOCK: MISSING_OR_INACCESSIBLE'
+fi
+echo 'Metadata alone does not establish Agent access or lock availability.'
+for tool in ffmpeg ffprobe; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    printf '%s: FOUND_IN_DIAGNOSTIC_PATH\n' "$tool"
+  else
+    printf '%s: NOT_FOUND_IN_DIAGNOSTIC_PATH\n' "$tool"
+  fi
+done
+
 printf '\n%s\n' '=== SOURCE PATH EXISTENCE (NO PATHS) ==='
 ledger=/etc/vdr-suite/addon-sources/media-import.tsv
 if [ -r "$ledger" ]; then

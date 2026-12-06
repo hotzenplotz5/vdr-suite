@@ -6,6 +6,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import stat
 
 import diagnose_mld_media_tools_approvals as diag
 
@@ -64,6 +67,34 @@ class MldApprovalFormatDiagnosticTest(unittest.TestCase):
         self.assertIn("LOCAL_APPROVAL_FORMAT=MISSING", text)
         self.assertIn("LEGACY_APPROVALS_OPTIONAL_FOR_MATCHING_TRUSTED_PACKAGES", text)
         self.assertNotIn(self.digest, text)
+
+    def test_run_lock_metadata_distinguishes_existing_prerequisite(self):
+        lock = self.dir / "rectools.import-running.lock"
+        directory = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
+        valid = SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0,
+                                st_nlink=1, st_size=0)
+        def probe(file_info):
+            def fake_lstat(path):
+                if path == lock:
+                    if isinstance(file_info, Exception):
+                        raise file_info
+                    return file_info
+                return directory
+            with patch.object(Path, "lstat", fake_lstat):
+                return diag.run_lock_metadata(self.root)
+        self.assertEqual(probe(FileNotFoundError()), "MISSING")
+        self.assertEqual(probe(valid), "METADATA_OK")
+        self.assertEqual(probe(SimpleNamespace(**dict(vars(valid), st_size=1))),
+                         "INVALID_LINK_COUNT_OR_SIZE")
+        self.assertEqual(probe(SimpleNamespace(**dict(vars(valid), st_nlink=2))),
+                         "INVALID_LINK_COUNT_OR_SIZE")
+        self.assertEqual(probe(SimpleNamespace(**dict(vars(valid), st_uid=1000))),
+                         "INVALID_OWNER_OR_MODE")
+        self.assertEqual(probe(SimpleNamespace(**dict(vars(valid), st_mode=stat.S_IFLNK))),
+                         "INVALID_TYPE")
+        self.assertEqual(probe(SimpleNamespace(**dict(vars(valid), st_mode=stat.S_IFREG | 0o666))),
+                         "INVALID_OWNER_OR_MODE")
+        self.assertFalse(lock.exists(), "diagnostic must not create the lock")
 
     def test_package_handler_changed_after_packaging(self):
         self.package_manifests()

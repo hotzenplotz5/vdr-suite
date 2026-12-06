@@ -119,6 +119,40 @@ def read_manifest(path):
         return "INVALID_JSON", None
 
 
+def run_lock_metadata(root):
+    """Describe the existing run-lock inode, not runtime availability.
+
+    Do not open, create, acquire or replace the lock. The Agent's own
+    credentials and flock result remain authoritative.
+    """
+    directory = root
+    try:
+        for component in ("etc", "vdr-suite", "addon-approvals"):
+            directory = directory / component
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                return "UNSAFE_DIRECTORY_TYPE"
+            if info.st_uid != 0 or info.st_mode & 0o022:
+                return "UNSAFE_DIRECTORY_OWNER_OR_MODE"
+    except FileNotFoundError:
+        return "DIRECTORY_MISSING"
+    except OSError:
+        return "DIRECTORY_UNREADABLE"
+    try:
+        info = (directory / "rectools.import-running.lock").lstat()
+    except FileNotFoundError:
+        return "MISSING"
+    except OSError:
+        return "UNREADABLE"
+    if not stat.S_ISREG(info.st_mode):
+        return "INVALID_TYPE"
+    if info.st_uid != 0 or info.st_mode & 0o022:
+        return "INVALID_OWNER_OR_MODE"
+    if info.st_nlink != 1 or info.st_size != 0:
+        return "INVALID_LINK_COUNT_OR_SIZE"
+    return "METADATA_OK"
+
+
 def report_package(root):
     handler = root / HANDLER
     shared_dir = root / "usr/share/vdr-suite/addons/rectools"
@@ -139,6 +173,8 @@ def report_package(root):
            else "NOT_CHECKED"))
     inventory_status, _ = read_manifest(shared_dir / "media-tools-install-inventory.json")
     print("PACKAGE_INVENTORY=" + inventory_status)
+    print("IMPORT_RUN_LOCK=" + run_lock_metadata(root))
+    print("IMPORT_RUN_LOCK_METADATA_ONLY=NO_WORKER_READINESS_DECISION")
     print("LEGACY_APPROVALS_OPTIONAL_FOR_MATCHING_TRUSTED_PACKAGES")
 
 

@@ -36,6 +36,7 @@ for path in \
     /etc/vdr-suite \
     /etc/vdr-suite/addon-sources \
     /etc/vdr-suite/addon-approvals \
+    /etc/vdr-suite/addon-approvals/rectools.import-running.lock \
     /etc/vdr-suite/backend-agent.conf \
     /etc/vdr-suite/addon-sources/media-import.tsv; do
     if [ -e "$path" ] || [ -L "$path" ]; then
