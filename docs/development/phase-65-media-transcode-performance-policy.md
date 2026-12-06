@@ -592,3 +592,57 @@ software encoders are available. Real hardware execution of the generated
 mode and comparison against real-source throughput remain pending. The
 calibration wizard, additional source variants and dynamic resources are
 subsequent work; TV clients remain deferred until after the server phases.
+
+
+### LIVE-PERF.5 — first real hardware acceptance (2026-12-06)
+
+The host checkout at `66f6f536339c52aa3c373414399c5171b8de62df`
+passed the existing calibration regression, including actual generation and
+probe of all three initial references. A 15-second native VAAPI benchmark
+per generated reference on `/dev/dri/renderD128` yielded:
+
+| Fixture | Observed exact key (without .vaapi suffix) | Speed |
+| --- | --- | ---: |
+| h264-sd | live-native.h264.720x576.main.30.25-1 | 15.500x |
+| h264-hd | live-native.h264.1920x1080.high.41.25-1 | 6.190x |
+| mpeg2-sd | live-native.mpeg2video.720x576.main.8.25-1 | 15.600x |
+
+All three passed output validation and exceeded 1.25x; every return code was
+zero. Compared with earlier real-source speeds (13.300x, 6.850x, 11.200x,
+respectively), the generated samples differ by approximately +16.5%, -9.6%
+and +39.3%. These are individual runs with different source content, duration
+and potentially different exact formats, not a statistically controlled
+comparison or evidence for a universal correction factor.
+The temporary profile diff added only the three measured entries and their
+provenance. The production profile hash was unchanged; daemon
+`git-638eeb9e7f01` remained active. No build or installation took place.
+
+### LIVE-PERF.5 — expanded geometries and sequential calibration
+
+The catalog additionally includes H.264 Main level 3.0 at 704x576i
+(`h264-sd-704`, SAR 16:11) and 544x576i (`h264-sd-544`, SAR 32:17),
+and H.264 High level 4.1 at 1440x1080i (`h264-hd-1440`, SAR 4:3).
+Each uses 25 pictures/s, stereo MP2 audio and the existing exact probe and
+output validation; these are representative formats, not a new whitelist.
+
+After initial standard calibration establishes the v4 profile, a new system
+can measure the entire generated catalog in one invocation:
+
+```bash
+python3 tools/vdr_suite_media_calibrate.py --live-fixtures --real-seconds 30
+```
+
+Alternatively repeat `--live-fixture NAME` to select only desired references.
+Duplicates are measured once; selection order is preserved. Each fixture
+uses the existing independent profile merge and temporary-file lifecycle.
+A failed generation or benchmark is reported for that fixture and does not
+discard other successful measurements. The batch reports measured/failed/total
+and exits 3 if any fixture failed; a measured speed below 1.25x is reported as
+slow, not a hardware admission success. The existing policy decides whether
+a measured sample meets its threshold. A selected fixture replaces only its
+exact observed key, so existing real-source evidence at other keys is retained.
+Use a temporary profile copy for comparisons on an already calibrated host.
+
+The expanded catalog and batch behavior require focused regression and real
+hardware acceptance. No automatic calibration at daemon startup, new playback
+gate, client change or new daemon build is introduced.
