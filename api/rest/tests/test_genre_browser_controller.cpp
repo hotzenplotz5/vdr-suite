@@ -488,6 +488,15 @@ int main()
     assert(GenreBrowserApiRuntime::projectRecordingCard(unicodeEpisode, unicodeCard) == "folder:serien/ärzte");
     unicodeEpisode.path = "Serien/ärzte/Staffel 2/Folge";
     assert(GenreBrowserApiRuntime::projectRecordingCard(unicodeEpisode, unicodeCard) == "folder:serien/ärzte");
+    unicodeEpisode.path = "Serien/\u0130/Staffel 1/Folge";
+    assert(GenreBrowserApiRuntime::projectRecordingCard(unicodeEpisode, unicodeCard) ==
+        "folder:serien/i\u0307");
+    unicodeEpisode.path = "Serien/\U00010400/Folge";
+    assert(GenreBrowserApiRuntime::projectRecordingCard(unicodeEpisode, unicodeCard) ==
+        "folder:serien/\U00010428");
+    unicodeEpisode.path = "Serien/ABC\xFF/Folge";
+    assert(GenreBrowserApiRuntime::projectRecordingCard(unicodeEpisode, unicodeCard) ==
+        "folder:serien/abc\xFF");
     assert(fallbackCard.seriesFolderTitle == "Band_Of_Brothers");
     assert(!fallbackCard.seriesNativeMetadataAvailable);
     assert(nativeCard.seriesNativeMetadataAvailable);

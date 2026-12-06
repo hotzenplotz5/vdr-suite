@@ -146,7 +146,10 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
         ::setpgid(0, 0);
         ::close(pipeFds[0]);
         // Best effort only; lack of permission must not break a media read.
-        if (limits.niceAdjustment > 0) (void)::nice(limits.niceAdjustment);
+        if (limits.niceAdjustment > 0) {
+            const int result = ::nice(limits.niceAdjustment);
+            (void)result; // Priority adjustment remains best effort.
+        }
         const rlimit memoryLimit{limits.addressSpaceBytes, limits.addressSpaceBytes};
         const rlimit cpuLimit{limits.cpuSeconds, limits.cpuSeconds};
         if ((limits.addressSpaceBytes && ::setrlimit(RLIMIT_AS, &memoryLimit) != 0) ||

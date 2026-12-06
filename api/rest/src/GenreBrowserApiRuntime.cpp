@@ -15,8 +15,8 @@
 
 #include <algorithm>
 #include <chrono>
-#include <codecvt>
-#include <locale>
+#include <climits>
+#include <cwchar>
 #include <locale.h>
 #include <wctype.h>
 #include <cstdint>
@@ -690,18 +690,43 @@ std::string GenreBrowserApiRuntime::projectRecordingCard(
         static const auto utf8 = newlocale(LC_CTYPE_MASK, "C.UTF-8", nullptr);
         if (utf8)
         {
-            try
+            // Use an explicit thread locale, never change the process locale.
+            const locale_t previous = uselocale(utf8);
+            if (previous)
             {
-                std::wstring_convert<std::codecvt_utf8<wchar_t>> convert;
-                std::wstring lower;
-                for (wchar_t c : convert.from_bytes(text))
+                struct RestoreLocale
                 {
-                    if (c == L'\u0130') lower += L"i\u0307";
-                    else lower += static_cast<wchar_t>(towlower_l(c, utf8));
+                    locale_t previous;
+                    ~RestoreLocale() { uselocale(previous); }
+                } restore{previous};
+                std::mbstate_t inputState{}, outputState{};
+                std::string lower;
+                bool valid = true;
+                for (std::size_t offset = 0; offset < text.size();)
+                {
+                    wchar_t c = 0;
+                    const auto consumed = std::mbrtowc(&c, text.data() + offset,
+                        text.size() - offset, &inputState);
+                    if (consumed == static_cast<std::size_t>(-1) ||
+                        consumed == static_cast<std::size_t>(-2))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    offset += consumed == 0 ? 1 : consumed;
+                    if (c == L'\u0130') { lower += "i\xCC\x87"; continue; }
+                    char bytes[MB_LEN_MAX];
+                    const auto written = std::wcrtomb(bytes,
+                        static_cast<wchar_t>(towlower_l(c, utf8)), &outputState);
+                    if (written == static_cast<std::size_t>(-1))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    lower.append(bytes, written);
                 }
-                return convert.to_bytes(lower);
+                if (valid) return lower;
             }
-            catch (const std::range_error&) { /* malformed legacy bytes */ }
         }
         for (char& c : text)
             if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));

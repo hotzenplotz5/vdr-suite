@@ -1171,3 +1171,17 @@ extend the existing planner regression for both alone and mixed with
 a timer event. Keep -O2 and warning flags; no warning suppression or
 new warning-as-error gate. GCC 15 warning resolution and complete
 optimized build output require confirmation on the actual toolchain.
+
+A subsequent excerpt of the same 85850bb19667 GCC 15 build reported
+two additional warnings: deprecated wstring_convert in Series card
+grouping and ignored nice() result in MediaProcessRunner. Convert UTF-8
+with the existing C.UTF-8 locale using standard multibyte conversion,
+restore the calling thread locale on every path, preserve Unicode lower
+case (including dotted capital I), and use ASCII fallback for malformed
+legacy bytes. Extend the existing Genre card projection regression.
+Explicitly consume the nice return value without making best-effort
+priority adjustment an admission failure. The extracted conversion and
+nice code compiled without warnings with GCC 14.2 -O2 -Wall -Wextra
+-D_FORTIFY_SOURCE=2 in a local fixture; Unicode, malformed bytes,
+embedded NUL and locale restoration checks passed. Full GCC 15 build
+and integrated tests remain pending. No warning flags disabled.
