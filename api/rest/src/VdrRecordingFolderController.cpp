@@ -1271,10 +1271,11 @@ ApiResponse VdrRecordingFolderController::getMetadataImage(
         kind != "person" && kind != "gallery")
         return jsonError(400, "unsupported recording metadata image kind");
 
-    if (manualMetadataLookup_)
+    if (manualArtworkLookup_ || manualMetadataLookup_)
     {
-        const ManualRecordingMetadataAssignment manual =
-            manualMetadataLookup_(backendId, backendNativeId);
+        const ManualRecordingMetadataAssignment manual = manualArtworkLookup_
+            ? manualArtworkLookup_(backendId, backendNativeId, kind == "person")
+            : manualMetadataLookup_(backendId, backendNativeId);
         if (manual.found && manual.relationshipLocked)
         {
             std::string localPath;

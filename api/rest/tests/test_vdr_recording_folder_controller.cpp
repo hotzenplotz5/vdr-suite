@@ -526,6 +526,29 @@ int main()
             if (!includePeople) result.metadata.people.clear();
             return result;
         });
+    int manualArtworkReads = 0;
+    int manualArtworkPeopleReads = 0;
+    bool useManualArtwork = false;
+    controller.setManualArtworkLookup(
+        [&](const std::string& backendId, const std::string& nativeId, bool includePeople)
+        {
+            ++manualArtworkReads;
+            if (includePeople) ++manualArtworkPeopleReads;
+            if (!useManualArtwork || backendId != "default" ||
+                nativeId != artworkRecord.backendNativeId)
+                return ManualRecordingMetadataAssignment{};
+            auto result = rootManualAssignment();
+            // The test fixture lives outside the trusted manual image root.
+            // A selected but unavailable manual poster must not fall through
+            // to a native poster; a missing manual portrait may fall through.
+            result.posterReference = "/tmp/vdr-suite-movie-landscape.jpg";
+            if (includePeople) {
+                ManualRecordingMetadataPerson person;
+                person.profilePath = "/tmp/vdr-suite-movie-poster.jpg";
+                result.people.push_back(person);
+            }
+            return result;
+        });
     const auto fullReadsBeforeImages = nativeLookupCalls;
 
     const ApiResponse posterImage = controller.getMetadataImage(
@@ -550,7 +573,8 @@ int main()
     const ApiResponse missingMetadata = controller.getMetadata(
         "default",
         "/srv/vdr/video/Movies/Missing.rec");
-    assert(manualLookupCalls == 4);
+    assert(manualLookupCalls == 2);
+    assert(manualArtworkReads == 2 && manualArtworkPeopleReads == 0);
     assert(missingMetadata.statusCode == 200);
     assert(contains(missingMetadata.body, "\"available\":false"));
 
@@ -562,13 +586,24 @@ int main()
         "default", artworkRecord.backendNativeId, "gallery", 0);
     assert(galleryImage.statusCode == 200 && galleryImage.body == "PORTRAIT");
     assert(artworkLookupCalls == 4 && artworkPeopleCalls == 1);
+    assert(manualArtworkReads == 4 && manualArtworkPeopleReads == 1);
     assert(nativeLookupCalls == fullReadsBeforePerson);
+    useManualArtwork = true;
+    const auto manualPoster = controller.getMetadataImage(
+        "default", artworkRecord.backendNativeId, "poster", 0);
+    assert(manualPoster.statusCode == 404 && artworkLookupCalls == 4);
+    const auto manualPerson = controller.getMetadataImage(
+        "default", artworkRecord.backendNativeId, "person", 0);
+    assert(manualPerson.statusCode == 200 && manualPerson.body == "LANDSCAPE");
+    assert(manualArtworkReads == 6 && manualArtworkPeopleReads == 2);
+    assert(artworkLookupCalls == 5 && artworkPeopleCalls == 2 && manualLookupCalls == 2);
     const auto detailAgain = controller.getMetadata("default", artworkRecord.backendNativeId);
     assert(contains(detailAgain.body, "Tom Hanks"));
     assert(nativeLookupCalls > fullReadsBeforePerson);
     // Standalone controller users without the optional narrow lookup retain
     // the original full-reader behavior.
     controller.setNativeArtworkLookup({});
+    controller.setManualArtworkLookup({});
     assert(controller.getMetadataImage("default", artworkRecord.backendNativeId,
         "poster", 0).body == "PORTRAIT");
 

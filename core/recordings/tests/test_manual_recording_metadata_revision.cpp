@@ -69,6 +69,8 @@ struct SqlTraceState
 {
     int manualBatchReads = 0;
     int manualSchemaStatements = 0;
+    int peopleReads = 0;
+    int profileReads = 0;
 };
 
 int traceSql(
@@ -92,6 +94,11 @@ int traceSql(
             sql,
             "CREATE TABLE IF NOT EXISTS suite_metadata_manual_assignment_values"))
         state.manualSchemaStatements += 1;
+    if (std::strstr(sql, "SELECT r.person_entity_id,p.provider_id"))
+        state.peopleReads += 1;
+    if (std::strstr(sql, "FROM suite_metadata_person_profiles") ||
+        std::strstr(sql, "JOIN suite_metadata_person_profiles"))
+        state.profileReads += 1;
     return 0;
 }
 }
@@ -297,7 +304,19 @@ int main()
         "('tmdb','person','31','cached-profile',"
         "'/var/cache/vdr-suite/recording-metadata/posters/person31.jpg');"));
     const int changesBefore = sqlite3_total_changes(database.handle());
+    SqlTraceState imageTrace;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+        traceSql, &imageTrace) == SQLITE_OK);
+    const auto narrowWeb = repository.getManualRecordingMetadata(
+        "default", "/video/other.rec", false);
+    assert(narrowWeb.found && narrowWeb.relationshipLocked && narrowWeb.people.empty());
+    assert(imageTrace.peopleReads == 0 && imageTrace.profileReads == 0);
     assert(database.execute("PRAGMA query_only=ON;"));
+    const auto narrowReadOnly = repository.getManualRecordingMetadataReadOnly(
+        "default", "/video/other.rec", false);
+    assert(narrowReadOnly.found && narrowReadOnly.people.empty());
+    assert(narrowReadOnly.metadataAssignmentId == narrowWeb.metadataAssignmentId);
+    assert(imageTrace.peopleReads == 0 && imageTrace.profileReads == 0);
     const auto readOnly = repository.getManualRecordingMetadataReadOnly(
         "default", "/video/other.rec");
     assert(readOnly.found && readOnly.people.size() == 1U);
@@ -305,6 +324,10 @@ int main()
     assert(readOnly.people[0].profileReference == "cached-profile");
     assert(readOnly.people[0].profilePath ==
         "/var/cache/vdr-suite/recording-metadata/posters/person31.jpg");
+    assert(readOnly.posterReference == narrowWeb.posterReference);
+    assert(readOnly.revision == narrowWeb.revision);
+    assert(imageTrace.peopleReads == 1 && imageTrace.profileReads > 0);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
     assert(!repository.getManualRecordingMetadataReadOnly(
         "default", "/video/example.rec").found);
     assert(!repository.getManualRecordingMetadataReadOnly(

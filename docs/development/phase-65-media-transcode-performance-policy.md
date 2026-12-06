@@ -1357,3 +1357,20 @@ Regression exercises poster/preferred/gallery without full detail or cast,
 person image with cast, unchanged detail, and compatibility fallback.
 This removes redundant detail reads, not the original byte validation or
 decoder policy; no measured browser speedup is claimed. Native CI pending.
+
+### LIVE-PERF.7 — skip manual cast/profile reads for non-person artwork
+
+The Web binary metadata image route still called the full manual selection
+reader before the narrow native artwork lookup. The full reader loads cast
+and stored profile facts even for a poster, preferred artwork or gallery.
+Pass an explicit includePeople projection through the existing manual
+selection owner, retaining the original identity lookup, selected
+relationship, schema/active-binding semantics of each read path, and
+full detail/portrait defaults. Use it for Web non-person images and
+the historical import's existing assignment comparison, which also does
+not consume people. No image authorization, cache or metadata mutation
+policy change. The existing repository regression traces zero cast/profile
+SELECTs for the narrow reads and verifies the full read retains persisted
+profiles. The existing Web controller regression checks manual precedence,
+native fallback, portrait requests, detail and compatibility fallback.
+Full candidate compilation, CI and real browser timing remain to be verified.

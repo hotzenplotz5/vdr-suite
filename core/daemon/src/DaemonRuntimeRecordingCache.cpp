@@ -132,7 +132,7 @@ bool assignFrozenMetadataAfterImport(
         // immutable import snapshot exactly, its native info may still need
         // repair after an older daemon crash or installation.
         const auto existing = metadata.getManualRecordingMetadataReadOnly(
-            backendId, matched->backendNativeId);
+            backendId, matched->backendNativeId, false);
         if (existing.found &&
             (existing.providerId != "tmdb" ||
              existing.externalNamespace != selected.externalNamespace ||

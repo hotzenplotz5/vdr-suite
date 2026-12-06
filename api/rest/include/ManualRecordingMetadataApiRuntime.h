@@ -32,12 +32,13 @@ public:
 
     ManualRecordingMetadataAssignment findSelected(
         const std::string& backendId,
-        const std::string& resourceKey) const
+        const std::string& resourceKey,
+        bool includePeople = true) const
     {
         MetadataController* metadata = controller();
         return metadata == nullptr
             ? ManualRecordingMetadataAssignment{}
-            : metadata->findManualRecordingMetadata(backendId, resourceKey);
+            : metadata->findManualRecordingMetadata(backendId, resourceKey, includePeople);
     }
 
     std::map<std::string, ManualRecordingMetadataAssignment>

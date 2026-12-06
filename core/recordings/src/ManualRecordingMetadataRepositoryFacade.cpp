@@ -516,13 +516,14 @@ bool MetadataRepository::withdrawManualRecordingMetadata(
 ManualRecordingMetadataAssignment
 MetadataRepository::getManualRecordingMetadata(
     const std::string& backendId,
-    const std::string& resourceKey)
+    const std::string& resourceKey,
+    bool includePeople)
 {
     const std::string backend = normalizedBackendId(backendId);
     ManualRecordingMetadataAssignment result = manualRepository().findSelected(
         backend,
-        resolveResourceKey(database_, backend, resourceKey));
-    if (ensureManualPersonProfileSchema())
+        resolveResourceKey(database_, backend, resourceKey), includePeople);
+    if (includePeople && ensureManualPersonProfileSchema())
         applyStoredProfiles(result, loadStoredProfiles(database_));
     return result;
 }
@@ -530,7 +531,8 @@ MetadataRepository::getManualRecordingMetadata(
 ManualRecordingMetadataAssignment
 MetadataRepository::getManualRecordingMetadataReadOnly(
     const std::string& backendId,
-    const std::string& resourceKey)
+    const std::string& resourceKey,
+    bool includePeople)
 {
     // Resolve the SAME canonical cache identity as Web manual metadata.
     // Existing locally persisted portrait facts are read-only data: no
@@ -538,7 +540,7 @@ MetadataRepository::getManualRecordingMetadataReadOnly(
     const std::string backend = normalizedBackendId(backendId);
     auto result = manualRepository().findSelectedReadOnly(
         backend,
-        resolveResourceKey(database_, backend, resourceKey));
+        resolveResourceKey(database_, backend, resourceKey), includePeople);
     if (result.found && !result.metadataAssignmentId.empty() &&
         !result.people.empty())
         applyStoredProfiles(result,
