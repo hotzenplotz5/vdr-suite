@@ -491,6 +491,50 @@ frame of estimation error over the measurement interval; if unavailable,
 the interlaced nominal rate or its half are accepted. Resolution, scan,
 pixel format, aspect ratios, audio and duration checks remain. The existing
 nominal-rate calibration key is intentionally unchanged to match the live
-probe (`live-native.h264.720x576.main.30.50-1.vaapi`). The 14.3x observation
-is diagnostic evidence only; a successful official recalibration and
-real channel selection are still required.
+probe (`live-native.h264.720x576.main.30.50-1.vaapi`). The 14.3x observation is diagnostic evidence only.
+
+### LIVE-PERF.4b — official calibration and real Live selection (2026-12-06)
+
+The corrected calibrator completed successfully on the real yaVDR host with
+`LIVE_NATIVE_VAAPI=13.300x PASS` and `CALIBRATION_RC=0`. The installed
+profile contains `live-native.h264.720x576.main.30.50-1.vaapi=13.300`
+and retains UHD 4.550x, HD deinterlace 6.850x and MPEG-2 SD 11.200x.
+The sealed daemon for
+`638eeb9e7f01d7ca9f6bb4e1daae0d192f7f611d` was reused and installed
+successfully (running SHA-256
+`4ea62074f89d2ecc86f988dce68f9a3d493dc8ba083b21d41d1cdeb03ab28e55`).
+The service was active before and after the six-channel test at 09:17–09:19
+local time.
+
+| Channel | Detected source | Actual video worker | Probe ms | FFmpeg CPU (second top sample) |
+| --- | --- | --- | ---: | ---: |
+| RTL SD | H.264 720x576i | h264_vaapi | 1028 | 12.9% |
+| ProSieben SD | H.264 720x576i | h264_vaapi | 1574 | 11.0% |
+| TELE5 SD | H.264 720x576i | h264_vaapi | 1444 | 12.0% |
+| kabel eins SD | H.264 720x576i | h264_vaapi | 1578 | 11.0% |
+| Das Erste HD | H.264 1280x720p | copy | 1571 | 5.0% |
+| ZDF HD | H.264 1280x720p | copy | 230 | 5.0% |
+
+All six matched their expected video path with one probe attempt each.
+Each SD probe reported the exact calibrated H.264 key, and its session ID
+matched the active worker output path. Each SD worker used VAAPI decode,
+`deinterlace_vaapi`, NV12 and `h264_vaapi` without explicit geometry
+scaling; nonzero DRM video and video-enhance engine counters were observed.
+Both HD workers used `-c:v copy`. All six normalized audio to AAC stereo.
+No sampled worker used libx264. An additional progressive copy probe appeared
+in the RTL test window; the RTL result uses the session matching the active
+720x576i worker, not that earlier probe.
+
+REAL-VDR encoder selection: PASS (four SD VAAPI, two HD Copy). These are
+short single-worker observations, not concurrent capacity evidence.
+The second top sample is per-process CPU as a percentage of one logical CPU;
+DRM fdinfo values are cumulative engine time, not utilization percentages.
+Probe duration is not end-to-end startup latency. The operator's subjective
+picture/audio/aspect-ratio/start-time fields were empty, so those observations
+remain unrecorded; exact output cadence and aspect ratio were verified by the
+offline calibration, not measured separately for each live channel. Real
+1080i H.264 and MPEG-2 SD live acceptance remain separate from this H.264 SD
+and progressive HD test.
+
+No new compilation, installation or calibration is required for this
+documentation-only evidence update.
