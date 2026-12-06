@@ -2,6 +2,7 @@
 
 #include "BasicHttpClient.h"
 #include "EpgEventRepository.h"
+#include "EpgMetadataMaterializationQueue.h"
 #include "EpgSeriesArtworkFallbackOrphanCleaner.h"
 #include "GenreBrowserApiRuntime.h"
 #include "GlobalSearchApiRuntime.h"
@@ -232,6 +233,7 @@ std::unique_ptr<BackendRuntimeContext> DaemonRuntime::createBackendRuntimeContex
         [this](const std::string& backendId) {
             externalVdrChangeHint_.store(true);
             epgCacheDirtyHint_.store(true);
+            EpgMetadataMaterializationQueue::instance().notifyDirty();
             recordingCacheRefreshQueue_.request(backendId);
         });
 

@@ -52,7 +52,8 @@ public:
         const std::string& backendId,
         std::int64_t fromTime,
         std::int64_t untilTime,
-        int enrichmentLimit = 8);
+        int enrichmentLimit = 8,
+        std::int64_t* nextEligibleEpoch = nullptr);
 
     bool tryHandleGet(
         const std::string& requestTarget,

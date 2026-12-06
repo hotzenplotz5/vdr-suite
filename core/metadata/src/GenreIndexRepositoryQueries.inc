@@ -840,8 +840,10 @@ std::vector<GenreEpgRefreshCandidate> GenreIndexRepository::epgRefreshCandidates
     std::int64_t untilTime,
     const std::string& providerId,
     std::int64_t freshAfterEpoch,
-    int limit) const
+    int limit,
+    bool* querySucceeded) const
 {
+    if (querySucceeded) *querySucceeded = false;
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     std::vector<GenreEpgRefreshCandidate> candidates;
     if (!ensureSchemaLocked() || untilTime <= fromTime) return candidates;
@@ -903,7 +905,8 @@ std::vector<GenreEpgRefreshCandidate> GenreIndexRepository::epgRefreshCandidates
     bindText(statement, 4, providerIdFor(providerId, "vdr-epg"));
     sqlite3_bind_int64(statement, 5, freshAfterEpoch);
     sqlite3_bind_int(statement, 6, boundedCandidateLimit);
-    while (sqlite3_step(statement) == SQLITE_ROW)
+    int rc;
+    while ((rc = sqlite3_step(statement)) == SQLITE_ROW)
     {
         GenreEpgRefreshCandidate candidate;
         candidate.backendId = columnText(statement, 0);
@@ -919,7 +922,63 @@ std::vector<GenreEpgRefreshCandidate> GenreIndexRepository::epgRefreshCandidates
         candidates.push_back(std::move(candidate));
     }
     sqlite3_finalize(statement);
+    if (querySucceeded) *querySucceeded = rc == SQLITE_DONE;
     return candidates;
+}
+
+bool GenreIndexRepository::nextEpgRefreshEpoch(
+    const std::string& backendId,
+    std::int64_t fromTime,
+    std::int64_t untilTime,
+    const std::string& providerId,
+    std::int64_t freshnessSeconds,
+    std::int64_t& nextEpoch) const
+{
+    nextEpoch = 0;
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (!ensureSchemaLocked() || untilTime <= fromTime || freshnessSeconds < 0)
+        return false;
+
+    const bool tenDigit = fromTime >= 1000000000LL &&
+        fromTime <= 9999999999LL && untilTime <= 9999999999LL;
+    // Keep the candidate predicate's malformed-epoch exclusion even for
+    // future events entering the moving window.
+    const std::string validTimes = tenDigit
+        ? "AND length(e.end_time)=10 AND length(e.start_time)=10 "
+          "AND e.end_time NOT GLOB '*[^0-9]*' "
+          "AND e.start_time NOT GLOB '*[^0-9]*' AND e.end_time>? "
+        : "AND CAST(e.end_time AS INTEGER)>? ";
+    const std::string sql =
+        "WITH next_due AS (SELECT CAST(e.end_time AS INTEGER) AS event_end,"
+        "MAX(?,CAST(e.start_time AS INTEGER)-?+1,"
+        "COALESCE((SELECT MAX(a.observed_at)+?+1 "
+        "FROM suite_metadata_target_bindings b "
+        "JOIN suite_metadata_genre_assignments a ON a.metadata_target_id=b.metadata_target_id "
+        "WHERE b.backend_id=e.backend_id AND b.target_type='program-event' "
+        "AND b.channel_id=e.channel_id AND b.native_id=e.event_id AND a.provider_id=?),?)) AS due "
+        "FROM epg_events e WHERE e.backend_id=? " + validTimes +
+        ") SELECT MIN(due) FROM next_due WHERE due<event_end;";
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(database_.handle(), sql.c_str(), -1,
+            &statement, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(statement, 1, fromTime);
+    sqlite3_bind_int64(statement, 2, untilTime - fromTime);
+    sqlite3_bind_int64(statement, 3, freshnessSeconds);
+    bindText(statement, 4, providerIdFor(providerId, "vdr-epg"));
+    sqlite3_bind_int64(statement, 5, fromTime);
+    bindText(statement, 6, normalizeBackendId(backendId));
+    sqlite3_bind_int64(statement, 7, fromTime);
+    int rc = sqlite3_step(statement);
+    if (rc == SQLITE_ROW)
+    {
+        if (sqlite3_column_type(statement, 0) != SQLITE_NULL)
+            nextEpoch = sqlite3_column_int64(statement, 0);
+        rc = sqlite3_step(statement);
+    }
+    const bool ok = rc == SQLITE_DONE;
+    sqlite3_finalize(statement);
+    return ok;
 }
 
 bool GenreIndexRepository::genreExists(const std::string& genreId) const

@@ -270,7 +270,18 @@ public:
         std::int64_t untilTime,
         const std::string& providerId,
         std::int64_t freshAfterEpoch,
-        int limit) const;
+        int limit,
+        bool* querySucceeded = nullptr) const;
+
+    // Earliest eligibility of an event in the moving window, including
+    // future window entry and expired provider evidence. Zero means none.
+    bool nextEpgRefreshEpoch(
+        const std::string& backendId,
+        std::int64_t fromTime,
+        std::int64_t untilTime,
+        const std::string& providerId,
+        std::int64_t freshnessSeconds,
+        std::int64_t& nextEpoch) const;
 
     bool genreExists(const std::string& genreId) const;
 

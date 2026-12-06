@@ -1217,3 +1217,40 @@ At recording time VIDAA workflow 47660977341 passed; full CI
 add-on checks 47660977484 were still in progress.
 Post-optimization CPU/GPU measurements, warm-state comparison,
 parallel playback acceptance and dynamic resource policy remain open.
+
+### LIVE-PERF.7 — verified EPG worker hotspot and deadline-driven continuation
+
+On optimized product e7315df8, host native playback (no FFmpeg worker)
+at 15:34:49 measured five intervals: host CPU busy mean 19.56%,
+daemon 62.60% of one logical CPU, native VDR 9.44%. The original
+native-only observation was 22.15% host and 71.62% daemon; different
+background workload/uptime prevents isolating the compiler effect.
+Thread 11865 was running at 49.3% of one core. Its later targeted
+profile after 5:26 daemon runtime contained 490 cycle samples, zero
+lost; 97.33% inclusive under runEpgCacheWarmupWorker ->
+continueEpgEnrichment -> enrichEpgIndex -> epgRefreshCandidates ->
+sqlite3_step. Journal shows 13,656 events and 344 channels,
+1,126 recordings, consecutive recording dirty refreshes and many
+~1.85 s artwork prewarm operations. EPG refresh reported
+genreIndexed=false: neither success of all metadata writes nor
+exhaustion can be inferred from that observation.
+
+The existing one-second continuation is now a rate limit only for
+actual due work. Successful EPG cache persistence (including explicit
+API refresh) wakes the existing metadata queue for that backend.
+Dirty stream hints wake the same condition variable with the existing
+120-second debounce. On exhaustion calculate the earliest real
+eligibility from the exact provider freshness predicate, event
+expiry and moving window entry. A missing resolver/no future eligible
+events has no continuation deadline. Pending ETYPES pages retain
+one-second pacing and completed snapshots retain 15-minute refresh.
+Demand and shutdown retain their existing notification paths.
+Differentiate SQLite failure from an empty successful selection;
+do not immediately rescan failed persistence in the same drain.
+Failure uses the existing 60-second transport retry duration.
+No new service, scheduler, schema, admission gate or frontend polling.
+Existing fast-path and queue tests cover deadline/expiry, malformed
+epochs, successful empty vs SQL failure, backend storage wake and
+dirty debounce. Full native compile/CI and repeated real profiling
+pending. Recording refresh duplication and artwork prewarm are
+separate measured follow-ups; this patch does not change them.

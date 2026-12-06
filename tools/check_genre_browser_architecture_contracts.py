@@ -117,7 +117,7 @@ require("refreshEpgIndex" in epg_worker, "EPG worker does not materialize the ge
 require("result.stored" in epg_worker, "EPG genre materialization must follow a stored cache refresh")
 require("continueEpgEnrichment" in epg_worker, "periodic EPG enrichment continuation is missing")
 periodic_start = epg_worker.find(
-    "if (secondsSinceEpgContinuation >= PeriodicEpgContinuationSeconds)"
+    "if (now >= continuationDeadline())"
 )
 periodic_end = epg_worker.find("if (!epgCacheDirtyHint_.load())", periodic_start)
 require(

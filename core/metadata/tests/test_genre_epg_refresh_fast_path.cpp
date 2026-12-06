@@ -99,6 +99,46 @@ int main()
         nullptr,
         nullptr) == SQLITE_OK);
 
+    // Exhaustion schedules window entry or evidence expiry, not a
+    // repeated empty candidate query.
+    std::int64_t next = 0;
+    assert(repository.nextEpgRefreshEpoch("a", 1700000000LL,
+        1700000300LL, "tvscraper", 60, next));
+    assert(next == 1700000000LL);
+    GenreEvidenceInput evidence;
+    evidence.backendId = "a";
+    evidence.targetType = "program-event";
+    evidence.resourceKey = "C1\n1";
+    evidence.nativeId = "1";
+    evidence.channelId = "C1";
+    evidence.startTime = 1700000100LL;
+    evidence.endTime = 1700000200LL;
+    evidence.providerId = "tvscraper";
+    evidence.sourceKind = "scraper-metadata";
+    evidence.originalValues = {"Drama"};
+    evidence.observedAt = 1700000000LL;
+    assert(repository.replaceEvidence(evidence));
+    assert(repository.nextEpgRefreshEpoch("a", 1700000000LL,
+        1700000300LL, "tvscraper", 60, next));
+    assert(next == 1700000001LL); // future upper-bound event enters
+    assert(database.execute("DELETE FROM epg_events WHERE event_id='3';"));
+    assert(repository.nextEpgRefreshEpoch("a", 1700000000LL,
+        1700000300LL, "tvscraper", 60, next));
+    assert(next == 1700000061LL); // freshness comparison is inclusive
+    bool querySucceeded = false;
+    assert(repository.epgRefreshCandidates("a", 1700000000LL,
+        1700000300LL, "tvscraper", 1699999940LL, 8, &querySucceeded).empty());
+    assert(querySucceeded);
+    assert(repository.nextEpgRefreshEpoch("a", 1700000000LL,
+        1700000300LL, "tvscraper", 200, next));
+    assert(next == 0); // evidence expires after the event has ended
+    assert(database.execute("DROP TABLE epg_events;"));
+    assert(repository.epgRefreshCandidates("a", 1700000000LL,
+        1700000300LL, "tvscraper", 1699999940LL, 8, &querySucceeded).empty());
+    assert(!querySucceeded); // database failure is not exhaustion
+    assert(!repository.nextEpgRefreshEpoch("a", 1700000000LL,
+        1700000300LL, "tvscraper", 60, next));
+
     database.close();
     std::remove(filename.c_str());
     std::remove((filename + "-wal").c_str());

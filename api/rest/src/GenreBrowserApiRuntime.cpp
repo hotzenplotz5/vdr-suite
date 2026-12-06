@@ -128,9 +128,16 @@ bool enrichEpgIndex(
     const std::string& normalizedBackendId,
     std::int64_t fromTime,
     std::int64_t untilTime,
-    int enrichmentLimit)
+    int enrichmentLimit,
+    std::int64_t* nextEligibleEpoch = nullptr)
 {
-    if (resolver == nullptr || enrichmentLimit <= 0) return true;
+    if (nextEligibleEpoch)
+        *nextEligibleEpoch = nowEpochSeconds() + TransportRetrySeconds;
+    if (resolver == nullptr || enrichmentLimit <= 0)
+    {
+        if (nextEligibleEpoch) *nextEligibleEpoch = 0;
+        return true;
+    }
 
     bool success = true;
     int remaining = enrichmentLimit;
@@ -141,6 +148,7 @@ bool enrichEpgIndex(
             remaining,
             MaximumEnrichmentBatchSize);
         const std::int64_t now = nowEpochSeconds();
+        bool querySucceeded = false;
         const std::vector<GenreEpgRefreshCandidate> candidates =
             repository.epgRefreshCandidates(
                 normalizedBackendId,
@@ -148,8 +156,15 @@ bool enrichEpgIndex(
                 untilTime,
                 "tvscraper",
                 now - ResolverFreshnessSeconds,
-                batchLimit);
+                batchLimit,
+                &querySucceeded);
 
+        if (!querySucceeded)
+        {
+            if (nextEligibleEpoch)
+                *nextEligibleEpoch = nowEpochSeconds() + TransportRetrySeconds;
+            return false;
+        }
         if (candidates.empty()) break;
 
         for (const GenreEpgRefreshCandidate& candidate : candidates)
@@ -237,9 +252,22 @@ bool enrichEpgIndex(
         }
 
         remaining -= static_cast<int>(candidates.size());
-        if (static_cast<int>(candidates.size()) < batchLimit) break;
+        // A failed persistence cannot make the same candidate fresh.
+        // Do not immediately rescan it repeatedly within this batch drain.
+        if (!success || static_cast<int>(candidates.size()) < batchLimit) break;
     }
 
+    if (success && nextEligibleEpoch)
+    {
+        if (remaining <= 0)
+            *nextEligibleEpoch = nowEpochSeconds();
+        else
+            success = repository.nextEpgRefreshEpoch(
+                normalizedBackendId, fromTime, untilTime, "tvscraper",
+                ResolverFreshnessSeconds, *nextEligibleEpoch);
+    }
+    if (!success && nextEligibleEpoch)
+        *nextEligibleEpoch = nowEpochSeconds() + TransportRetrySeconds;
     return success;
 }
 }
@@ -416,7 +444,8 @@ bool GenreBrowserApiRuntime::continueEpgEnrichment(
     const std::string& backendId,
     std::int64_t fromTime,
     std::int64_t untilTime,
-    int enrichmentLimit)
+    int enrichmentLimit,
+    std::int64_t* nextEligibleEpoch)
 {
     GenreIndexRepository* repository = nullptr;
     IEpgScraperMetadataResolver* resolver = nullptr;
@@ -428,6 +457,8 @@ bool GenreBrowserApiRuntime::continueEpgEnrichment(
         const auto resolverEntry = epgResolvers_.find(normalizedBackendId);
         if (resolverEntry != epgResolvers_.end()) resolver = resolverEntry->second;
     }
+    if (nextEligibleEpoch)
+        *nextEligibleEpoch = nowEpochSeconds() + TransportRetrySeconds;
     if (repository == nullptr) return false;
 
     normalizeEpgWindow(fromTime, untilTime);
@@ -437,7 +468,8 @@ bool GenreBrowserApiRuntime::continueEpgEnrichment(
         normalizedBackendId,
         fromTime,
         untilTime,
-        enrichmentLimit);
+        enrichmentLimit,
+        nextEligibleEpoch);
 }
 
 bool GenreBrowserApiRuntime::tryHandleGet(

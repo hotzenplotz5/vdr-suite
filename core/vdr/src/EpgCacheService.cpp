@@ -1,6 +1,7 @@
 #include "EpgCacheService.h"
 
 #include "EpgArtworkEnrichmentService.h"
+#include "EpgMetadataMaterializationQueue.h"
 #include "SearchTimerPreviewEpgCache.h"
 
 #include <chrono>
@@ -180,6 +181,11 @@ EpgCacheRefreshResult EpgCacheService::completeBackendWindow(
             normalizedBackendId,
             events);
     }
+
+    // Both the background and explicit API refresh use this committed
+    // cache boundary. Wake the existing Genre worker, not a second poller.
+    if (result.stored)
+        EpgMetadataMaterializationQueue::instance().notifyCacheStored(normalizedBackendId);
 
     // The EPG warmup already fetched this bounded native event window.
     // Reuse its successful authoritative payload for SearchTimer matching.

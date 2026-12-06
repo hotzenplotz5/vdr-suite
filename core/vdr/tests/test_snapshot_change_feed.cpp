@@ -183,6 +183,29 @@ static void test_epg_metadata_worker_wakes_on_demand_and_stop()
     const auto maintenance = Clock::now() + milliseconds(40);
     queue.waitUntil(maintenance, Clock::now(), stop);
     assert(Clock::now() >= maintenance);
+
+    auto idle = std::async(std::launch::async, [&] {
+        queue.waitUntil(Clock::time_point::max(), Clock::now(), stop);
+    });
+    assert(idle.wait_for(milliseconds(20)) == std::future_status::timeout);
+    queue.notifyCacheStored("backend-b");
+    assert(idle.wait_for(seconds(2)) == std::future_status::ready);
+    idle.get();
+    assert(queue.takeStoredBackends() == std::set<std::string>{"backend-b"});
+    assert(queue.takeStoredBackends().empty());
+
+    std::atomic<bool> dirty{false};
+    const auto debounce = Clock::now() + milliseconds(80);
+    auto dirtyWaiter = std::async(std::launch::async, [&] {
+        queue.waitUntil(Clock::time_point::max(), Clock::now(), stop,
+                        &dirty, debounce);
+    });
+    dirty.store(true);
+    queue.notifyDirty();
+    assert(dirtyWaiter.wait_for(seconds(2)) == std::future_status::ready);
+    dirtyWaiter.get();
+    assert(Clock::now() >= debounce);
+    queue.reset();
 }
 
 static void test_epg_metadata_completion_uses_narrow_backend_domain()

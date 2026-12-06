@@ -6,6 +6,7 @@
 #include "VdrChannelCacheRepository.h"
 #include "VdrEventQuery.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <exception>
@@ -259,6 +260,30 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
             std::chrono::steady_clock::time_point;
         std::unordered_map<std::string, SnapshotCompletionTime>
             epgTypeSnapshotCompletedAt;
+        std::unordered_map<std::string, SnapshotCompletionTime> enrichmentDue;
+
+        const auto continuationDeadline = [&] {
+            auto due = SnapshotCompletionTime::max();
+            for (const auto& context : backendRuntimeContexts_)
+            {
+                if (!context) continue;
+                const auto enrichment = enrichmentDue.find(context->backendId);
+                due = std::min(due, enrichment == enrichmentDue.end()
+                    ? lastEpgContinuation : enrichment->second);
+                if (!context->epgTypeSnapshotTransport ||
+                    !context->epgTypeSnapshotSupported) continue;
+                const auto completed = epgTypeSnapshotCompletedAt.find(context->backendId);
+                const bool valid = context->epgTypeSnapshotFrom > 0 &&
+                    context->epgTypeSnapshotUntil > context->epgTypeSnapshotFrom;
+                due = std::min(due, !valid || !context->epgTypeSnapshotComplete ||
+                    completed == epgTypeSnapshotCompletedAt.end()
+                    ? lastEpgContinuation : completed->second +
+                        std::chrono::seconds(EpgTypeSnapshotRefreshSeconds));
+            }
+            // Keep the existing one-second pacing only while work is due.
+            return std::max(due, lastEpgContinuation +
+                std::chrono::seconds(PeriodicEpgContinuationSeconds));
+        };
 
         for (const auto& backendRuntimeContext :
              backendRuntimeContexts_)
@@ -274,9 +299,12 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
 
         while (!epgCacheWarmupStopRequested_.load()) {
             metadataQueue.waitUntil(
-                lastEpgContinuation + std::chrono::seconds(PeriodicEpgContinuationSeconds),
-                nextDemand, epgCacheWarmupStopRequested_);
+                continuationDeadline(), nextDemand, epgCacheWarmupStopRequested_,
+                &epgCacheDirtyHint_,
+                lastRefresh + std::chrono::seconds(dirtyDebounceSeconds));
             if (epgCacheWarmupStopRequested_.load()) return;
+            for (const auto& backend : metadataQueue.takeStoredBackends())
+                enrichmentDue.erase(backend);
 
             if (std::chrono::steady_clock::now() >= nextDemand &&
                 metadataQueue.hasQueuedRequests()) {
@@ -299,11 +327,7 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
             }
 
             const auto now = std::chrono::steady_clock::now();
-            const auto secondsSinceEpgContinuation =
-                std::chrono::duration_cast<std::chrono::seconds>(
-                    now - lastEpgContinuation).count();
-
-            if (secondsSinceEpgContinuation >= PeriodicEpgContinuationSeconds) {
+            if (now >= continuationDeadline()) {
                 auto refreshLease =
                     DaemonCacheRefreshExecutionGate::acquire();
                 if (epgCacheWarmupStopRequested_.load()) {
@@ -376,11 +400,26 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
                         }
                     }
 
-                    GenreBrowserApiRuntime::instance().continueEpgEnrichment(
-                        backendRuntimeContext->backendId,
-                        fromTime,
-                        fromTime + GenreWindowSeconds,
-                        PeriodicGenreEnrichmentBatchSize);
+                    const auto due = enrichmentDue.find(backendRuntimeContext->backendId);
+                    if (due == enrichmentDue.end() || now >= due->second)
+                    {
+                        std::int64_t nextEpoch = 0;
+                        const bool success =
+                            GenreBrowserApiRuntime::instance().continueEpgEnrichment(
+                                backendRuntimeContext->backendId,
+                                fromTime,
+                                fromTime + GenreWindowSeconds,
+                                PeriodicGenreEnrichmentBatchSize,
+                                &nextEpoch);
+                        const auto completed = std::chrono::steady_clock::now();
+                        enrichmentDue[backendRuntimeContext->backendId] =
+                            nextEpoch == 0 ? SnapshotCompletionTime::max() :
+                            completed + std::chrono::seconds(
+                                std::max<std::int64_t>(0, nextEpoch - epgGenreEpochSeconds()));
+                        if (!success)
+                            std::cerr << "EPG Genre continuation failed: backend="
+                                      << backendRuntimeContext->backendId << std::endl;
+                    }
                 }
                 lastEpgContinuation = std::chrono::steady_clock::now();
             }
