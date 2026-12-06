@@ -948,3 +948,18 @@ profile adoption; the apply action is still visible and the candidate is
 explicitly not active. No repeat calibration or build is needed for
 adoption acceptance. Actual absent-profile first installation and MLD
 package delivery remain separate open acceptance items.
+
+
+Final operator acceptance, 2026-12-06: the operator explicitly confirmed
+PASS after selecting "Profil übernehmen" and observing "Kandidatenprofil
+ist aktiv" in the installed mobile browser. This completes the real
+yaVDR wizard start/progress/preview/adoption path. The six measured
+reference values and three retained samples above constitute the accepted
+candidate. The confirmation is operator UI evidence, not an independent
+post-apply file hash or subsequent media-session trace. Actual SSE
+reconnection after navigation, absent-profile first installation and MLD
+package delivery were not separately demonstrated on hardware; automated
+coverage and the existing-profile systemd acceptance remain as recorded.
+LIVE-PERF.7 may proceed on this accepted baseline without another build
+or calibration. Client-specific optimization remains deferred to
+LIVE-PERF.8.
