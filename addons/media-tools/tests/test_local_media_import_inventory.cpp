@@ -216,6 +216,25 @@ int main()
     fs::remove(fixture.source);
     fs::rename(fixture.source.string() + ".saved", fixture.source);
 
+    // Existing import policy prohibits overlapping source/recording roots.
+    // Legacy or externally generated configuration must report a failed scan,
+    // not a successful empty library, including an actually empty directory.
+    const auto nestedRoot = fixture.destination / "Filme";
+    fs::create_directory(nestedRoot);
+    const auto scanRow = [&](const fs::path& input, const fs::path& output) {
+        return std::string("backend\t") + Key + "\t" + input.string() +
+            "\t" + output.string() + "\t*\n";
+    };
+    for (const auto& row : {scanRow(nestedRoot, fixture.destination),
+                            scanRow(fixture.destination, nestedRoot),
+                            scanRow(fixture.destination, fixture.destination)}) {
+        fixture.write(row);
+        assert(!inventory.listTrustedSourceSnapshot("backend", labels, partial,
+            "", nullptr));
+        assert(labels.empty());
+    }
+    fixture.write();
+
     // One root-owned directory directive discovers both direct and nested
     // stable sources, without a client-supplied filesystem path.
     fs::create_directories(fixture.root / "media/input/subfolder");

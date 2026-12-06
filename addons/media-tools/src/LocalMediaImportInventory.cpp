@@ -250,6 +250,21 @@ bool validConfiguredRoot(const std::filesystem::path& root) {
     return fs::is_directory(root);
 }
 
+// Match the existing import policy before scanning a directory. Otherwise
+// every candidate can be rejected individually and an invalid configuration
+// looks like a successful empty scan.
+bool disjointConfiguredRoots(const std::filesystem::path& sourceRoot,
+                             const std::filesystem::path& videoRoot) {
+    const auto inside = [](const auto& root, const auto& child) {
+        const auto relative = child.lexically_relative(root);
+        if (relative.empty() || relative.is_absolute()) return false;
+        for (const auto& part : relative) if (part == "..") return false;
+        return true;
+    };
+    return sourceRoot != videoRoot && !inside(sourceRoot, videoRoot) &&
+        !inside(videoRoot, sourceRoot);
+}
+
 // Marked names are exposed ONLY as observations. Ordinary imports still
 // require inspectImport(), which categorically rejects them.
 bool inspectMarkedSource(const std::filesystem::path& sourceRoot,
@@ -267,14 +282,7 @@ bool inspectMarkedSource(const std::filesystem::path& sourceRoot,
     if (relative.empty() || relative.is_absolute()) return false;
     for (const auto& component : relative)
         if (component == ".." || component == ".") return false;
-    const auto inside = [](const fs::path& root, const fs::path& child) {
-        const auto relative = child.lexically_relative(root);
-        if (relative.empty() || relative.is_absolute()) return false;
-        for (const auto& item : relative) if (item == "..") return false;
-        return true;
-    };
-    if (inside(sourceRoot, videoRoot) || inside(videoRoot, sourceRoot))
-        return false;
+    if (!disjointConfiguredRoots(sourceRoot, videoRoot)) return false;
     const std::string name = path.filename().string();
     if (name.empty() || name.front() == '.' ||
         name.size() > 255 || name.find_first_of("\r\n\t") != std::string::npos)
@@ -324,7 +332,8 @@ bool scanDirectory(const std::array<std::string, 6>& entry,
 {
     namespace fs = std::filesystem;
     const fs::path sourceRoot(entry[2]), videoRoot(entry[3]);
-    if (!validConfiguredRoot(sourceRoot) || !validConfiguredRoot(videoRoot))
+    if (!validConfiguredRoot(sourceRoot) || !validConfiguredRoot(videoRoot) ||
+        !disjointConfiguredRoots(sourceRoot, videoRoot))
         return false;
     // Walk every nested directory, not just the first two levels. An
     // iterative queue avoids unbounded recursive call stacks; never follow
