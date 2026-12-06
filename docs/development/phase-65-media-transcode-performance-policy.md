@@ -538,3 +538,57 @@ and progressive HD test.
 
 No new compilation, installation or calibration is required for this
 documentation-only evidence update.
+
+
+## LIVE-PERF.5 — standardized synthetic Live calibration references (first slice)
+
+The existing calibrator can generate versioned DVB-like MPEG-TS references
+locally using FFmpeg lavfi, rather than requiring an operator to locate a
+Recording. No downloaded media, tuner reservation or persistent fixture cache
+is required. The initial catalog covers the implemented 8-bit SDR interlaced
+Live VAAPI family:
+
+| Fixture | Source format | Picture cadence | SAR |
+| --- | --- | --- | --- |
+| h264-sd | H.264 Main level 3.0, 720x576i | 25 fps | 64:45 |
+| h264-hd | H.264 High level 4.1, 1920x1080i | 25 fps | 1:1 |
+| mpeg2-sd | MPEG-2 Main@Main, 720x576i | 25 fps | 64:45 |
+
+All three contain moving test patterns and stereo MP2 audio; the same native
+hardware decode/deinterlace/encode and AAC normalization command as the
+existing real-reference calibrator is benchmarked. Generation is outside the
+timed benchmark. Generated source and output are temporary and automatically
+removed. No production playback, client or daemon code changes.
+
+For example, after the ordinary performance calibration has created a
+version-4 profile, explicitly benchmark a generated reference:
+
+```bash
+python3 tools/vdr_suite_media_calibrate.py --live-fixture h264-sd --real-seconds 30
+```
+
+The generated mode starts at zero and creates two extra media seconds.
+The existing source probe validates the generated format, and the existing
+output validation checks geometry, aspect ratios, cadence, audio and duration.
+The exact observed nominal-rate key is printed as `LIVE_FIXTURE_KEY`.
+Only that key is updated, with `generated-live-fixture-v1:<name>` source
+provenance; all other profile samples are preserved. An explicitly selected
+fixture recalibrates its matching key, including any previous real-reference
+sample at that exact key. Use `--output` with a copy of the current profile
+for an isolated comparison.
+
+In particular, local FFmpeg 7.1.5 generation produced H.264 SD at nominal
+25/1 and average 25/1. This is not the previously measured real DVB
+50/1-nominal, 25/1-average format, so its native key must not authorize or
+overwrite the 50/1 entry. No key alias, model-based speed assumption, change
+to the existing 1.25x threshold or new codec/format permission is introduced.
+Synthetic patterns are repeatable in format and recipe, not guaranteed
+bit-identical across encoder versions, nor a proven worst-case broadcast
+workload. Measured real sources remain available through the existing options.
+
+Focused regression covers generated command construction, source validation,
+exact-key/provenance preservation and actual generation/probe when the
+software encoders are available. Real hardware execution of the generated
+mode and comparison against real-source throughput remain pending. The
+calibration wizard, additional source variants and dynamic resources are
+subsequent work; TV clients remain deferred until after the server phases.
