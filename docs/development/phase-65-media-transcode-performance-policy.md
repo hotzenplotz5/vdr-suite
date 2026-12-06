@@ -857,3 +857,39 @@ existing browser CSRF protection and an Idempotency-Key. The existing
 The frontend integration test exercises actual start, progress, reconnect,
 unmount/remount, and adoption with the shared event interface. The active
 profile rename is followed by directory fsync and exact readback.
+
+
+### LIVE-PERF.6 — automatic initial calibration
+
+Maintainer approved automatic initial calibration when no profile exists.
+The same installed helper supports `--first-run`: it skips any existing
+profile before probing tools or hardware, uses the existing wizard preview
+engine on an absent profile and publishes its completed candidate with
+atomic create-only semantics. It never replaces existing operator evidence,
+even if another writer creates a profile during measurement. Software-only
+and partial valid base results remain usable; failure produces no new
+profile and leaves the daemon available. A subsequent first-run trigger can
+retry only if a profile is still absent. No new service, table, playback
+admission rule or synchronous daemon-start benchmark is introduced.
+
+The existing `vdr-suite-first-run.service` now reads the daemon defaults and
+runs the installed calibration helper before the independent Agent
+onboarding step. The former Agent-specific path conditions apply only to
+the Agent step, so missing Agent files do not skip calibration. The
+calibrator's failure is non-fatal to the existing onboarding. The unit
+remains ordered after the daemon and is requested through its existing
+Wants relationship; the package staging process does not run benchmarks.
+The longer oneshot timeout accommodates the existing measurement budget.
+Native installations with nonstandard helper directories can override
+the calibration ExecStart through the existing systemd deployment
+configuration. Debian package ownership already includes the helper and unit.
+The MLD native recipe must ship the same current unit and helper; its
+actual package installation remains unverified.
+
+Focused tests cover absent and existing profiles, software-only initial
+results, partial/failure handling, and a concurrently created profile without
+real GPU measurement. The existing first-run packaging test verifies the
+common unit wiring. Also corrected the proven four-line lifecycle size
+regression from the preceding wizard commit by passing the existing event
+hub to RecordingMediaHttpRuntime; the existing architecture limit remains
+unchanged. No productive installation or recalibration was performed.

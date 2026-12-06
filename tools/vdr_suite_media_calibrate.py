@@ -718,6 +718,37 @@ def wizard_preview(source: pathlib.Path, output: pathlib.Path, seconds: int,
         return rc
 
 
+def first_run_calibrate(profile: pathlib.Path, seconds: int, real_seconds: int,
+                        device: Optional[pathlib.Path], no_vaapi: bool) -> int:
+    """Initialize an absent profile once; never replace any existing file."""
+    if os.path.lexists(profile):
+        print("MEDIA_FIRST_RUN=PROFILE_PRESENT", flush=True)
+        return 0
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    # Stage beside the configured profile so publishing is atomic, even when
+    # /tmp and the persistent state directory are on different filesystems.
+    with tempfile.TemporaryDirectory(prefix=".media-first-run-", dir=profile.parent) as temp:
+        candidate = pathlib.Path(temp) / "profile.conf"
+        rc = wizard_preview(profile, candidate, seconds, real_seconds, device, no_vaapi)
+        if rc not in (0, 3) or not candidate.is_file():
+            print("MEDIA_FIRST_RUN=FAILED", file=sys.stderr, flush=True)
+            return rc or 3
+        try:
+            # Unlike rename/replace, link fails if another writer has created
+            # the profile during measurement. Never overwrite operator data.
+            os.link(candidate, profile)
+        except FileExistsError:
+            print("MEDIA_FIRST_RUN=PROFILE_PRESENT", flush=True)
+            return 0
+        directory = os.open(profile.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        print("MEDIA_FIRST_RUN=" + ("PARTIAL" if rc else "CREATED"), flush=True)
+        return 0
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -728,6 +759,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument(
         "--wizard-contract", action="store_true",
         help="print the supported calibration wizard protocol and exit without measuring",
+    )
+    parser.add_argument(
+        "--first-run", action="store_true",
+        help="initialize the configured performance profile only if absent",
     )
     parser.add_argument(
         "--wizard-preview", action="store_true",
@@ -813,6 +848,23 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.real_start < 0 or args.real_start > 3600:
         parser.error("--real-start must be between 0 and 3600")
 
+    if args.first_run:
+        if any((args.wizard_preview, args.profile_source, args.standard_source,
+                args.deinterlace_source, args.uhd_source, args.live_deinterlace_source,
+                args.live_mpeg2_sd_source, args.live_native_source,
+                args.live_fixture, args.live_fixtures)):
+            parser.error("--first-run uses the existing generated catalog")
+        try:
+            return first_run_calibrate(
+                pathlib.Path(args.output or os.environ.get(
+                    "VDR_SUITE_MEDIA_TRANSCODE_PROFILE") or
+                    "/var/lib/vdr-suite/media-transcode-performance.conf"),
+                args.seconds, args.real_seconds,
+                pathlib.Path(args.vaapi_device) if args.vaapi_device else None,
+                args.no_vaapi)
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+            print(f"MEDIA_FIRST_RUN=FAILED: {error}", file=sys.stderr, flush=True)
+            return 3
     if args.wizard_preview:
         if not args.output:
             parser.error("--wizard-preview requires explicit --output")

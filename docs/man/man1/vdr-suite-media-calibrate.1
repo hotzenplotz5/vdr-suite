@@ -4,6 +4,7 @@ vdr-suite-media-calibrate \- benchmark transcoding performance for VDR-Suite aut
 .SH SYNOPSIS
 .B vdr-suite-media-calibrate
 .RI [ --wizard-contract ]
+.RI [ --first-run ]
 .RI [ --wizard-preview ]
 .RI [ --profile-source " FILE" ]
 .RI [ --output " FILE" ]
@@ -35,6 +36,15 @@ the new auto policy is loaded after an operator-controlled daemon restart.
 .B --wizard-contract
 Print the supported wizard protocol identifier and exit without probing,
 benchmarking or writing any profile.
+.TP
+.B --first-run
+Initialize the configured performance profile if no file exists.
+Uses the wizard's standard and generated Live references. With no available
+VAAPI path, software measurements remain possible. A partial candidate with
+valid base measurements may be installed. An existing profile is never
+replaced; even a file created concurrently during measurement is retained.
+Uses VDR_SUITE_MEDIA_TRANSCODE_PROFILE or the standard default, unless
+--output is explicitly supplied. Intended for the existing first-run unit.
 .TP
 .B --wizard-preview
 Prepare a separate candidate profile using existing measurements and the

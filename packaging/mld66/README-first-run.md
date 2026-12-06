@@ -340,3 +340,17 @@ The wizard protocol is verified with `vdr-suite-media-calibrate --wizard-contrac
 (expected `vdr-suite-media-calibrate-wizard=2`); this performs no benchmark.
 Do not install an additional legacy copy in `/usr/local/bin`.
 The external MLD recipe and real installed helper remain unverified.
+
+
+### Automatic initial media calibration
+
+The common `vdr-suite-first-run.service` invokes the packaged
+`/usr/bin/vdr-suite-media-calibrate --first-run --real-seconds 15` after
+daemon activation, independently of local Agent enrollment. It creates
+the configured performance profile only when absent, preserving any
+existing measurements. A failed or unsupported calibration does not
+prevent the running daemon or Agent onboarding. Ensure the native MLD
+package stages the current shared first-run unit and helper, with Python
+3 and FFmpeg/FFprobe support; do not benchmark in BitBake staging or
+duplicate the calibration implementation. No actual MLD installation
+evidence for this new behavior exists yet.

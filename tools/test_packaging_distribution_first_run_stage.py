@@ -284,8 +284,13 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                 self.assertIn("packaging/systemd/" + name, makefile)
                 self.assertIn("usr/lib/systemd/system/" + name, manifest)
                 self.assertIn(name, daemon_unit)
-        self.assertIn("ExecStart=/usr/sbin/vdr-suite-backend-agent-autostart --auto-first-run",
+        self.assertIn("exec /usr/sbin/vdr-suite-backend-agent-autostart --auto-first-run",
                       first_run_unit)
+        self.assertIn("ExecStart=-/usr/bin/vdr-suite-media-calibrate --first-run --real-seconds 15",
+                      first_run_unit)
+        self.assertIn("EnvironmentFile=-/etc/default/vdr-suite-daemon", first_run_unit)
+        self.assertNotIn("ConditionPathExists=", first_run_unit)
+        self.assertIn("usr/bin/vdr-suite-media-calibrate", manifest)
         self.assertIn("After=network-online.target vdr.service vdr-suite-daemon.service",
                       first_run_unit)
         self.assertIn("PathChanged=/etc/vdr-suite/backend-agent.conf", first_run_path)

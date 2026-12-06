@@ -12,6 +12,7 @@
 #include "ContinueWatchingApiRuntime.h"
 #include "DeviceMediaProfileRepository.h"
 #include "DeviceMediaProfileQuery.h"
+#include "DeviceLiveEventHub.h"
 #include "IHttpServer.h"
 #include "LiveMediaSessionController.h"
 #include "LiveMediaSessionRequestParser.h"
@@ -87,7 +88,7 @@ int runRecordingMediaHttpRuntime(
     const HttpListenerWakeup& lifecycleWakeup,
     std::function<void(const std::string&)> onIndexCompleted,
     MusicMediaSessionRuntime*& musicRuntime,
-    std::function<void(const std::string&)> onOperationChanged)
+    std::shared_ptr<DeviceLiveEventHub> eventHub)
 {
     MediaSessionRepository mediaSessionRepository(database);
     if (!mediaSessionRepository.ensureSchema()) {
@@ -107,7 +108,9 @@ int runRecordingMediaHttpRuntime(
     MediaCalibrationOperationRuntime calibration(database,
         [&calibrationGenerations](const std::string& backend) {
             return calibrationGenerations.latestGeneration(backend);
-        }, std::move(onOperationChanged));
+        }, [eventHub](const std::string& operationId) {
+            if (eventHub) eventHub->publishOperation(operationId);
+        });
     auto& transcodeSettings = MediaTranscodeSettingsApiRuntime::instance();
     transcodeSettings.setCalibrationHandler(
         [&calibration](const std::string& backend, const std::string& actor,

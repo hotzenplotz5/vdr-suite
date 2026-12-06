@@ -397,3 +397,49 @@ with tempfile.TemporaryDirectory(prefix="vdr-suite-wizard-test-") as temp:
     assert key + "=8.000" in candidate.read_text()
     assert real_key + "=13.300" in candidate.read_text()
 print("wizard preview: PASS")
+
+
+# First-run uses the real staged initialization path with simulated
+# benchmark output. Existing files (including invalid/old profiles) are
+# never changed, and failure/partial results are handled independently.
+with tempfile.TemporaryDirectory(prefix="vdr-suite-first-run-test-") as temp:
+    root = pathlib.Path(temp)
+    active = root / "state" / "active.conf"
+    def base_measure(args):
+        assert "--no-vaapi" in args
+        module.write_profile_lines(pathlib.Path(args[args.index("--output") + 1]),
+                                   ["version=4", "standard.veryfast=2.000", ""])
+        return 0
+    with patch.object(module, "main", base_measure), contextlib.redirect_stdout(io.StringIO()) as log:
+        assert module.first_run_calibrate(active, 6, 15, None, True) == 0
+    assert "MEDIA_FIRST_RUN=CREATED" in log.getvalue()
+    assert active.read_text() == "version=4\nstandard.veryfast=2.000\n"
+    before = active.read_bytes()
+    with patch.object(module, "wizard_preview", side_effect=AssertionError("unexpected benchmark")), \
+         contextlib.redirect_stdout(io.StringIO()) as log, \
+         patch.dict(module.os.environ, {"VDR_SUITE_MEDIA_TRANSCODE_PROFILE": str(active)}):
+        assert module.main(["--first-run"]) == 0
+    assert "MEDIA_FIRST_RUN=PROFILE_PRESENT" in log.getvalue()
+    assert active.read_bytes() == before
+    missing = root / "missing.conf"
+    with patch.object(module, "wizard_preview", return_value=3), \
+         contextlib.redirect_stderr(io.StringIO()):
+        assert module.first_run_calibrate(missing, 6, 15, None, True) == 3
+    assert not missing.exists()
+    def partial(source, candidate, *args):
+        module.write_profile_lines(candidate, ["version=4", "standard.veryfast=2.000", ""])
+        return 3
+    with patch.object(module, "wizard_preview", partial), contextlib.redirect_stdout(io.StringIO()) as log:
+        assert module.first_run_calibrate(missing, 6, 15, None, False) == 0
+    assert "MEDIA_FIRST_RUN=PARTIAL" in log.getvalue()
+    assert missing.is_file()
+    concurrent = root / "concurrent.conf"
+    def appeared(source, candidate, *args):
+        source.write_text("operator-owned profile\n")
+        module.write_profile_lines(candidate, ["version=4", "standard.veryfast=2.000", ""])
+        return 0
+    with patch.object(module, "wizard_preview", appeared), contextlib.redirect_stdout(io.StringIO()):
+        assert module.first_run_calibrate(concurrent, 6, 15, None, True) == 0
+    assert concurrent.read_text() == "operator-owned profile\n"
+    assert not list(root.rglob(".media-first-run-*"))
+print("first-run calibration: PASS")

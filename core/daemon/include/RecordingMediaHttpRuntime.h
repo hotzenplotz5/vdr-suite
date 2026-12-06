@@ -11,6 +11,7 @@ class SimpleHttpListener;
 class HttpListenerWakeup;
 class VdrRecordingQueryService;
 class MusicMediaSessionRuntime;
+class DeviceLiveEventHub;
 
 int runRecordingMediaHttpRuntime(
     Database& database,
@@ -25,4 +26,4 @@ int runRecordingMediaHttpRuntime(
     const HttpListenerWakeup& lifecycleWakeup,
     std::function<void(const std::string&)> onIndexCompleted,
     MusicMediaSessionRuntime*& musicRuntime,
-    std::function<void(const std::string&)> onOperationChanged);
+    std::shared_ptr<DeviceLiveEventHub> eventHub);

@@ -103,8 +103,10 @@ The daemon package also includes the `/usr/bin/vdr-suite-logo-sync` and
 `/usr/bin/vdr-suite-media-calibrate` utilities, with dedicated section-1
 manual pages. Logo synchronization may download third-party artwork, which
 remains subject to its own provenance and usage rights. Media calibration
-benchmarks FFmpeg workloads and writes a persistent performance profile, so
-it is an explicit operator action, not part of package installation.
+benchmarks FFmpeg workloads and writes a persistent performance profile.
+The existing first-run service initializes it automatically when absent after
+first daemon activation; package staging itself does not benchmark. Existing
+profiles are retained and further calibration is an explicit operator action.
 
 **Packaged artwork versus runtime cache:** The Debian build stages VDR-Suite's
 bundled branding, genre artwork and live-remote illustration at

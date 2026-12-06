@@ -149,10 +149,11 @@ def main() -> int:
     for path, required in [
         (FIRST_RUN_UNIT_PATH, [
             "After=network-online.target vdr.service vdr-suite-daemon.service",
-            "ConditionPathExists=/usr/sbin/vdr-suite-backend-agent-autostart",
             "Type=oneshot",
-            "ExecStart=/usr/sbin/vdr-suite-backend-agent-autostart --auto-first-run",
-            "TimeoutStartSec=120",
+            "EnvironmentFile=-/etc/default/vdr-suite-daemon",
+            "ExecStart=-/usr/bin/vdr-suite-media-calibrate --first-run --real-seconds 15",
+            "ExecStart=/bin/sh -c 'if [ -x /usr/sbin/vdr-suite-backend-agent-autostart ] && [ -f /etc/vdr-suite/backend-agent.conf ]; then exec /usr/sbin/vdr-suite-backend-agent-autostart --auto-first-run; fi'",
+            "TimeoutStartSec=3h",
         ]),
         (FIRST_RUN_PATH_PATH, [
             "After=vdr-suite-daemon.service",
