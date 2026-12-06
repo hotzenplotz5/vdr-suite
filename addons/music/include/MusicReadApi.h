@@ -459,7 +459,10 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
                 if(!native::validHistoryTrack(row))return error(503,"music_history_invalid");
                 auto album=row;album.title=row.album;albumId=albumIdentity(album);
             }
-            if(!first)body+=',';first=false;
+            if (!first) {
+                body += ',';
+            }
+            first = false;
             body+="{\"trackId\":"+quote((*ids)[i])+",\"title\":"+display(row.title)+
                 ",\"artist\":"+display(row.artist)+",\"album\":"+display(row.album)+
                 ",\"albumArtist\":"+display(row.albumArtist)+",\"albumId\":"+
