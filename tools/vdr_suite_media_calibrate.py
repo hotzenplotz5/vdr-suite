@@ -301,8 +301,8 @@ def write_profile_lines(path: pathlib.Path, lines: list[str]) -> None:
             temporary.unlink()
 
 
-# Live claims only measured native 1080i H.264 or 720x576 MPEG-2 SD.
-# It does not activate recording deinterlacing.
+# Native live calibration uses the same filter as production and does not
+# activate recording deinterlacing.
 LIVE_DEINTERLACE_FILTER = (
     "deinterlace_vaapi=mode=default:rate=frame:auto=1,scale_vaapi=format=nv12"
 )
@@ -311,7 +311,7 @@ LIVE_DEINTERLACE_FILTER = (
 def probe_live_reference(ffprobe: str, source: pathlib.Path) -> dict:
     completed = subprocess.run(
         [ffprobe, "-v", "error", "-f", "mpegts", "-show_entries",
-         "stream=codec_type,codec_name,profile,pix_fmt,field_order,width,height,level,color_transfer,sample_aspect_ratio,display_aspect_ratio",
+         "stream=codec_type,codec_name,profile,pix_fmt,field_order,width,height,level,color_transfer,r_frame_rate,sample_aspect_ratio,display_aspect_ratio",
          "-of", "json", str(source)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         timeout=30, check=False,
@@ -321,9 +321,37 @@ def probe_live_reference(ffprobe: str, source: pathlib.Path) -> dict:
     return json.loads(completed.stdout)
 
 
-def live_reference_supported(probe: dict, mpeg2_sd: bool = False) -> bool:
+def live_native_calibration_key(video: dict) -> str:
+    codec = video.get("codec_name")
+    profile = video.get("profile")
+    level = video.get("level")
+    width, height = video.get("width"), video.get("height")
+    profiles = {"High": "high", "Main": "main", "Baseline": "baseline",
+                "Constrained Baseline": "constrained-baseline"}
+    if not (isinstance(level, int) and (
+            (codec == "h264" and profile in profiles and 0 < level <= 42)
+            or (codec == "mpeg2video" and profile == "Main" and level == 8))):
+        return ""
+    if not all(isinstance(n, int) and n > 0 and n % 2 == 0 for n in (width, height)):
+        return ""
+    if (video.get("pix_fmt") != "yuv420p"
+            or video.get("field_order") not in ("tt", "bb", "tb", "bt")
+            or video.get("color_transfer", "unknown") not in (
+                "", "unknown", "unspecified", "bt709", "smpte170m", "bt470m",
+                "bt470bg", "iec61966-2-1")):
+        return ""
+    rate = video.get("r_frame_rate", "").split("/")
+    if len(rate) != 2 or not all(n.isascii() and n.isdecimal() and
+                                0 < int(n) <= 2147483647 for n in rate):
+        return ""
+    return f"live-native.{codec}.{width}x{height}.{profiles[profile]}.{level}.{rate[0]}-{rate[1]}.vaapi"
+
+
+def live_reference_supported(probe: dict, mpeg2_sd: bool = False, native: bool = False) -> bool:
     streams = probe.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), {})
+    if native:
+        return bool(live_native_calibration_key(video)) and any(s.get("codec_type") == "audio" for s in streams)
     codec_supported = (
         video.get("codec_name") == "mpeg2video"
         and video.get("profile") == "Main"
@@ -375,7 +403,7 @@ def live_vaapi_command(
     ]
 
 
-def live_output_supported(probe: dict, seconds: int, reference: dict | None = None) -> bool:
+def live_output_supported(probe: dict, seconds: int, reference: dict | None = None, native: bool = False) -> bool:
     streams = probe.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), {})
     audio = next((s for s in streams if s.get("codec_type") == "audio"), {})
@@ -387,9 +415,12 @@ def live_output_supported(probe: dict, seconds: int, reference: dict | None = No
         and video.get("width") == (reference["width"] if reference else 1920)
         and video.get("height") == (reference["height"] if reference else 1080)
         and (not reference or (
-            video.get("display_aspect_ratio") == reference.get("display_aspect_ratio")
-            and video.get("sample_aspect_ratio") == reference.get("sample_aspect_ratio")
+            all(reference.get(key) in (None, "", "N/A", "0:1") or
+                video.get(key) == reference.get(key)
+                for key in ("display_aspect_ratio", "sample_aspect_ratio"))
         ))
+        and (not native or (reference is not None and
+             video.get("r_frame_rate") == reference.get("r_frame_rate")))
         and audio.get("codec_name") == "aac" and audio.get("channels") == 2
         and math.isfinite(duration) and duration >= seconds - 0.5
     )
@@ -397,7 +428,7 @@ def live_output_supported(probe: dict, seconds: int, reference: dict | None = No
 
 def merge_live_vaapi_sample(
     lines: list[str], device: pathlib.Path, speed: float, seconds: int,
-    start_seconds: int, mpeg2_sd: bool = False,
+    start_seconds: int, mpeg2_sd: bool = False, native_key: str = "",
 ) -> list[str]:
     # Preserve all existing calibration values; do not generate or remeasure
     # software/UHD workloads merely to update one live transformation.
@@ -410,9 +441,9 @@ def merge_live_vaapi_sample(
         raise RuntimeError("existing calibration uses a different VAAPI device")
     if not math.isfinite(speed) or not 0 < speed <= 100:
         raise RuntimeError("invalid measured VAAPI speed")
-    key = "live-mpeg2-sd.vaapi" if mpeg2_sd else "deinterlace.vaapi"
-    comment = "live-mpeg2-sd.vaapi" if mpeg2_sd else "live-deinterlace.vaapi"
-    source_kind = "real-576i-mpeg2-sdr-with-audio" if mpeg2_sd else "real-1080i-h264-sdr-with-audio"
+    key = native_key or ("live-mpeg2-sd.vaapi" if mpeg2_sd else "deinterlace.vaapi")
+    comment = native_key or ("live-mpeg2-sd.vaapi" if mpeg2_sd else "live-deinterlace.vaapi")
+    source_kind = "real-native-interlaced-sdr-with-audio" if native_key else ("real-576i-mpeg2-sdr-with-audio" if mpeg2_sd else "real-1080i-h264-sdr-with-audio")
     updated = [
         l for l in lines if not l.strip().startswith(
             (f"{key}=", f"# {comment}.")
@@ -432,17 +463,20 @@ def merge_live_vaapi_sample(
 def calibrate_live_deinterlace(
     ffmpeg: str, ffprobe: str, source: pathlib.Path, profile: pathlib.Path,
     seconds: int, start_seconds: int, device: pathlib.Path,
-    mpeg2_sd: bool = False,
+    mpeg2_sd: bool = False, native: bool = False,
 ) -> float:
     original = profile.read_text(encoding="utf-8")
     # Validate that the requested update can preserve existing calibration
     # evidence before starting the explicit hardware benchmark.
-    merge_live_vaapi_sample(original.splitlines(), device, 1.0, seconds, start_seconds, mpeg2_sd)
     reference = probe_live_reference(ffprobe, source)
-    if not live_reference_supported(reference, mpeg2_sd):
-        raise RuntimeError("reference must be 8-bit SDR 720x576i MPEG-2 with audio" if mpeg2_sd
-                           else "reference must be 8-bit SDR 1080i H.264 with audio")
-    sd_video = next(s for s in reference["streams"] if s.get("codec_type") == "video") if mpeg2_sd else None
+    if not live_reference_supported(reference, mpeg2_sd, native):
+        raise RuntimeError("reference must be a supported interlaced SDR H.264/MPEG-2 source with audio" if native else
+                           "reference must be 8-bit SDR 720x576i MPEG-2 with audio" if mpeg2_sd else
+                           "reference must be 8-bit SDR 1080i H.264 with audio")
+    video = next(s for s in reference["streams"] if s.get("codec_type") == "video")
+    native_key = live_native_calibration_key(video) if native else ""
+    sd_video = video if mpeg2_sd or native else None
+    merge_live_vaapi_sample(original.splitlines(), device, 1.0, seconds, start_seconds, mpeg2_sd, native_key)
     with tempfile.TemporaryDirectory(prefix="vdr-suite-live-vaapi-") as temp:
         output = pathlib.Path(temp) / "live.fmp4"
         completed = subprocess.run(
@@ -456,17 +490,17 @@ def calibrate_live_deinterlace(
         speed = speed_from_completed(completed, "live-deinterlace/vaapi")
         checked = subprocess.run(
             [ffprobe, "-v", "error", "-show_entries",
-             "stream=codec_type,codec_name,width,height,field_order,pix_fmt,channels,sample_aspect_ratio,display_aspect_ratio:format=duration",
+             "stream=codec_type,codec_name,width,height,field_order,pix_fmt,channels,r_frame_rate,sample_aspect_ratio,display_aspect_ratio:format=duration",
              "-of", "json", str(output)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             timeout=30, check=False,
         )
-        if checked.returncode != 0 or not live_output_supported(json.loads(checked.stdout), seconds, sd_video):
+        if checked.returncode != 0 or not live_output_supported(json.loads(checked.stdout), seconds, sd_video, native):
             raise RuntimeError("live VAAPI output is not complete progressive H.264/AAC")
     if profile.read_text(encoding="utf-8") != original:
         raise RuntimeError("calibration profile changed during measurement")
     write_profile_lines(profile, merge_live_vaapi_sample(
-        original.splitlines(), device, speed, seconds, start_seconds, mpeg2_sd))
+        original.splitlines(), device, speed, seconds, start_seconds, mpeg2_sd, native_key))
     return speed
 
 
@@ -514,6 +548,10 @@ def main() -> int:
         help="benchmark only live 720x576i MPEG-2 VAAPI and preserve all other samples",
     )
     parser.add_argument(
+        "--live-native-source",
+        help="benchmark a detected native interlaced H.264/MPEG-2 format and preserve all other samples",
+    )
+    parser.add_argument(
         "--uhd-source",
         help="optional real UHD file or .rec directory for the UHD workload",
     )
@@ -542,8 +580,10 @@ def main() -> int:
     if not ffmpeg:
         print("vdr-suite-media-calibrate: ffmpeg not found", file=sys.stderr)
         return 2
-    if args.live_deinterlace_source or args.live_mpeg2_sd_source:
-        if (args.live_deinterlace_source and args.live_mpeg2_sd_source) or args.no_vaapi or args.standard_source or args.deinterlace_source or args.uhd_source:
+    live_sources = [source for source in (args.live_deinterlace_source, args.live_mpeg2_sd_source,
+                                          args.live_native_source) if source]
+    if live_sources:
+        if len(live_sources) != 1 or args.no_vaapi or args.standard_source or args.deinterlace_source or args.uhd_source:
             parser.error("select exactly one live hardware-only calibration")
         mpeg2_sd = bool(args.live_mpeg2_sd_source)
         ffprobe = shutil.which("ffprobe")
@@ -552,16 +592,16 @@ def main() -> int:
             print("live VAAPI: ffprobe or render device unavailable", file=sys.stderr)
             return 2
         try:
-            source = resolve_reference(args.live_mpeg2_sd_source or args.live_deinterlace_source)
+            source = resolve_reference(live_sources[0])
             assert source is not None
             speed = calibrate_live_deinterlace(
                 ffmpeg, ffprobe, source, pathlib.Path(args.output),
-                args.real_seconds, args.real_start, device, mpeg2_sd)
+                args.real_seconds, args.real_start, device, mpeg2_sd, bool(args.live_native_source))
         except (RuntimeError, OSError, ValueError, TypeError, subprocess.TimeoutExpired) as error:
             print(f"live VAAPI: {error}", file=sys.stderr)
             return 3
         verdict = "PASS" if speed >= MINIMUM_REALTIME_SPEED else "slow"
-        label = "LIVE_SD_VAAPI" if mpeg2_sd else "LIVE_VAAPI"
+        label = "LIVE_NATIVE_VAAPI" if args.live_native_source else ("LIVE_SD_VAAPI" if mpeg2_sd else "LIVE_VAAPI")
         print(f"{label}={speed:.3f}x {verdict}")
         print(f"Updated {args.output}; existing software/UHD samples preserved.")
         return 0

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MediaCapabilities.h"
+#include "MediaLiveVideoFormat.h"
 
 #include <map>
 #include <optional>
@@ -36,6 +37,7 @@ struct MediaTranscodePolicyConfig
     double minimumRealtimeSpeed = 1.25;
     // Separate measured MPEG-2 SD decode/deinterlace/encode evidence.
     std::optional<double> liveMpeg2SdVaapiSpeed;
+    std::map<std::string, double> liveNativeVaapiSpeeds;
 };
 
 using MediaTranscodePerformanceSamples = std::map<
@@ -81,8 +83,8 @@ public:
     // Only the live runtime supplies positive bounded source-probe evidence.
     MediaPresentationProfile applyLive(
         const MediaPresentationProfile& profile,
-        bool provenH264Deinterlace,
-        bool provenMpeg2Sd = false) const;
+        const MediaLiveVideoFormat& source,
+        const ClientMediaCapabilities& client = {}) const;
 
     MediaSoftwareEncoderPreset selectPreset(
         MediaTranscodeWorkload workload) const;
@@ -112,8 +114,9 @@ public:
 private:
     MediaPresentationProfile applyImpl(
         const MediaPresentationProfile& profile,
-        bool provenLiveH264Deinterlace,
-        bool provenLiveMpeg2Sd) const;
+        const MediaLiveVideoFormat& source) const;
+
+    std::optional<double> liveNativeSpeed(const MediaLiveVideoFormat& source) const;
 
     MediaTranscodePresetMode modeFor(
         MediaTranscodeWorkload workload) const;

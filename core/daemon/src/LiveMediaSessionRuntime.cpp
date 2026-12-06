@@ -250,8 +250,7 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         // The overall adaptation remains Transcode because audio is normalized.
         presentation.reason = "live_progressive_h264_video_copy_selected";
     }
-    result.presentation = sessionPolicy.applyLive(presentation, evidence.liveH264Deinterlace,
-                                                  evidence.liveMpeg2Sd);
+    result.presentation = sessionPolicy.applyLive(presentation, evidence.format, clientCapabilities);
     // Keep source evidence separate from the calibrated encoder decision.
     // These bounded numeric diagnostics do not expose private socket paths.
     std::cerr << "live_codec_probe session_id=" << sessionId
@@ -260,8 +259,16 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
               << " elapsed_ms=" << evidence.elapsedMs
               << " evidence=" << evidence.reason
               << " copy=" << (evidence.copy ? 1 : 0)
-              << " vaapi_eligible=" << ((evidence.liveH264Deinterlace || evidence.liveMpeg2Sd) ? 1 : 0)
-              << " mpeg2_sd_eligible=" << (evidence.liveMpeg2Sd ? 1 : 0)
+              << " vaapi_eligible=" << (evidence.nativeCandidate ? 1 : 0)
+              << " codec=" << evidence.format.codecName()
+              << " scan=" << (evidence.format.interlaced() ? "interlaced" :
+                  evidence.format.fieldOrder == "progressive" ? "progressive" : "unknown")
+              << " width=" << evidence.format.width
+              << " height=" << evidence.format.height
+              << " native_calibration_key=" << evidence.format.nativeCalibrationKey()
+              << " mpeg2_sd_eligible=" << (evidence.nativeCandidate &&
+                  evidence.format.codec == MediaCodec::Mpeg2Video &&
+                  evidence.format.width == 720 && evidence.format.height == 576 ? 1 : 0)
               << std::endl;
     if (!result.presentation.available) {
         closeProvider();

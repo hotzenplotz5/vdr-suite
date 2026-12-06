@@ -559,8 +559,9 @@ int main()
         "codec_name=h264|profile=High|width=1920|height=1080|"
         "pix_fmt=yuv420p|level=40|field_order=tt|color_transfer=bt709";
     const auto eligibleHardware = [&](const std::string& metadata) {
-        return hbbtv_media::compatibleVideo(metadata, browserCapabilities(),
-                                            hbbtv_media::SocketMode::BoundedLive, true);
+        const auto format = hbbtv_media::videoFormat(metadata);
+        return format.codec == MediaCodec::H264 && format.nativeDeinterlaceSupported() &&
+            mediaLiveNativeSizeFits(format, browserCapabilities());
     };
     assert(!hbbtv_media::knownOtherVideoCodec(
         "codec_name=mpeg2video|width=0\n\ncodec_name=mpeg2video|height=0"));
@@ -568,18 +569,18 @@ int main()
         "codec_name=mpeg2video|profile=Main|width=720|height=576|"
         "pix_fmt=yuv420p|level=8|field_order=tt|color_transfer=unknown";
     const auto eligibleSd = [&](const std::string& metadata) {
-        return hbbtv_media::compatibleVideo(metadata, browserCapabilities(),
-                                            hbbtv_media::SocketMode::BoundedLive, true, true);
+        const auto format = hbbtv_media::videoFormat(metadata);
+        return format.codec == MediaCodec::Mpeg2Video && format.nativeDeinterlaceSupported() &&
+            mediaLiveNativeSizeFits(format, browserCapabilities());
     };
     assert(eligibleSd(mpeg2Sd));
     assert(!eligibleSd(interlaced1080));
     assert(!eligibleSd(safe));
     assert(!compatible(mpeg2Sd));
     assert(!eligibleHardware(mpeg2Sd));
-    assert(!hbbtv_media::compatibleVideo(mpeg2Sd, smallClient,
-                                         hbbtv_media::SocketMode::BoundedLive, true, true));
+    assert(!mediaLiveNativeSizeFits(hbbtv_media::videoFormat(mpeg2Sd), smallClient));
     for (const auto& change : std::vector<std::pair<std::string, std::string>>{
-             {"width=720", "width=544"}, {"height=576", "height=480"},
+             {"width=720", "width=0"}, {"height=576", "height=575"},
              {"field_order=tt", "field_order=unknown"},
              {"field_order=tt", "field_order=progressive"},
              {"pix_fmt=yuv420p", "pix_fmt=yuv422p"},
@@ -597,19 +598,52 @@ int main()
     assert(eligibleHardware(interlaced1080));
     assert(!eligibleHardware(safe));
     assert(!eligibleHardware(""));
-    assert(!hbbtv_media::compatibleVideo(interlaced1080, smallClient,
-                                         hbbtv_media::SocketMode::BoundedLive, true));
+    assert(!mediaLiveNativeSizeFits(hbbtv_media::videoFormat(interlaced1080), smallClient));
     for (const auto& change : std::vector<std::pair<std::string, std::string>>{
              {"codec_name=h264", "codec_name=mpeg2video"},
              {"codec_name=h264", "codec_name=hevc"},
              {"pix_fmt=yuv420p", "pix_fmt=yuv420p10le"},
              {"field_order=tt", "field_order=unknown"},
-             {"height=1080", "height=576"},
+             {"height=1080", "height=0"},
              {"color_transfer=bt709", "color_transfer=smpte2084"}}) {
         auto unsafe = interlaced1080;
         unsafe.replace(unsafe.find(change.first), change.first.size(), change.second);
         assert(!eligibleHardware(unsafe));
     }
+
+    const std::string h264Sd = "codec_name=h264|profile=Main|width=720|height=576|"
+        "pix_fmt=yuv420p|level=30|field_order=tt|color_transfer=bt470bg|"
+        "r_frame_rate=25/1|sample_aspect_ratio=64:45|display_aspect_ratio=16:9";
+    assert(eligibleHardware(h264Sd));
+    assert(!compatible(h264Sd));
+    const auto sdFormat = hbbtv_media::videoFormat(h264Sd + "\n" + h264Sd);
+    assert(sdFormat.nativeCalibrationKey() == "live-native.h264.720x576.main.30.25-1.vaapi");
+    assert(sdFormat.sampleAspectRatio == "64:45" && sdFormat.displayAspectRatio == "16:9");
+    assert(!hbbtv_media::videoFormat(h264Sd + "\n" + interlaced1080).nativeDeinterlaceSupported());
+    for (const auto& dimensions : std::vector<std::pair<int, int>>{
+             {352, 288}, {480, 576}, {544, 576}, {704, 576}, {720, 480},
+             {1440, 1080}, {1920, 1080}}) {
+        auto format = sdFormat;
+        format.width = dimensions.first; format.height = dimensions.second;
+        assert(format.nativeDeinterlaceSupported());
+        assert(!format.nativeCalibrationKey().empty());
+        auto progressive = h264Sd;
+        progressive.replace(progressive.find("width=720"), 9, "width=" + std::to_string(format.width));
+        progressive.replace(progressive.find("height=576"), 10, "height=" + std::to_string(format.height));
+        progressive.replace(progressive.find("field_order=tt"), 14, "field_order=progressive");
+        assert(compatible(progressive));
+    }
+
+    const std::string generatedSd = workspaceRoot + "/generated-h264-sd.ts";
+    const auto generated = MediaProcessRunner().runAndCapture({
+        "/usr/bin/ffmpeg", "-v", "error", "-y", "-f", "lavfi",
+        "-i", "color=c=black:size=720x576:rate=25", "-t", "0.24",
+        "-threads", "1", "-c:v", "libx264", "-preset", "ultrafast",
+        "-profile:v", "main", "-level:v", "3.0", "-pix_fmt", "yuv420p",
+        "-flags", "+ilme+ildct", "-x264-params", "tff=1",
+        "-vf", "setsar=64/45", "-an", "-f", "mpegts", generatedSd
+    }, workspaceRoot, std::chrono::seconds(10), 16384);
+    assert(generated.success);
 
     // Real, persistent TS fixtures exercise the production provisioning path
     // and real ffprobe. No encoder or real VDR is needed by these tests.
@@ -620,11 +654,14 @@ int main()
         bool hardware = false;
         int delayMs = 0;
         std::size_t prefixBytes = 0;
+        bool exactCalibration = false;
     };
     const SourceCase sources[] = {
         {"live-progressive-720p50.mpegts", true},
         {"hbbtv-progressive-h264.mpegts", true},
         {"live-interlaced-1080i50.mpegts", false, false, true},
+        {"generated-h264-sd", false},
+        {"generated-h264-sd", false, false, true, 0, 0, true},
         {"live-mpeg2.mpegts", false},
         {"live-hevc.mpegts", false},
         {"live-progressive-720p50.mpegts", false, true},
@@ -640,8 +677,9 @@ int main()
     for (const auto& sourceCase : sources) {
         std::string ts;
         if (sourceCase.filename) {
-            std::ifstream fixture(std::string("core/daemon/tests/fixtures/") +
-                                  sourceCase.filename, std::ios::binary);
+            std::ifstream fixture(std::string(sourceCase.filename) == "generated-h264-sd" ?
+                generatedSd : std::string("core/daemon/tests/fixtures/") + sourceCase.filename,
+                std::ios::binary);
             assert(fixture.is_open());
             ts.assign(std::istreambuf_iterator<char>(fixture),
                       std::istreambuf_iterator<char>());
@@ -691,6 +729,8 @@ int main()
         MediaTranscodePolicyConfig autoConfig;
         autoConfig.vaapiAvailable = true;
         autoConfig.calibrationProfileValid = true;
+        if (sourceCase.exactCalibration)
+            autoConfig.liveNativeVaapiSpeeds[sdFormat.nativeCalibrationKey()] = 8.0;
         MediaTranscodePerformanceSamples sw;
         sw[MediaTranscodeWorkload::Deinterlace][MediaSoftwareEncoderPreset::Veryfast] = 1.56;
         MediaHardwareTranscodePerformanceSamples hw;

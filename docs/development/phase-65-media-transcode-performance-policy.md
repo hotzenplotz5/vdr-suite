@@ -438,3 +438,40 @@ recordings, HbbTV and UHD policy are unchanged. The explicit
 `--live-mpeg2-sd-source` calibration preserves existing samples and verifies
 native resolution, progressive H.264/AAC, duration and aspect ratio.
 Real Live-TV acceptance and CPU/load comparison remain pending.
+
+## LIVE-PERF.4b — native format evidence and calibration
+
+The live socket probe now reads codec, profile, level, geometry, scan type,
+pixel format, transfer, frame rate and sample/display aspect ratio independently
+from the encoder choice. The existing native H.264 copy path is unchanged.
+For the implemented interlaced SDR 8-bit H.264 and MPEG-2 decode/filter/encode
+family, native geometry is no longer an exact resolution whitelist. Client size
+limits and the existing codec/pixel/scan constraints remain. HEVC/HDR/10-bit
+live hardware transforms are not claimed by this slice.
+
+Automatic VAAPI for a newly supported format requires its own measured
+codec/profile/level/geometry/frame-rate sample on the same render node, e.g.:
+
+```text
+live-native.h264.720x576.main.30.25-1.vaapi=8.000
+```
+
+The number above is an illustrative schema example, not measured host evidence.
+The existing 1080i H.264 and 720x576i MPEG-2 calibration entries keep their
+previous scope. A matching exact sample takes precedence. Without matching
+evidence, Auto retains its existing measured software fallback. Forced modes
+retain their existing semantics. No new playback admission or configuration gate.
+
+Use an actual representative recording from the source family:
+
+```bash
+python3 tools/vdr_suite_media_calibrate.py --live-native-source /path/to/recording.rec --real-seconds 20 --real-start 15
+```
+
+The tool identifies the format itself, measures the same native VAAPI transform,
+checks progressive H.264/AAC output, duration, dimensions and known aspect
+ratios, and preserves existing profile values. The one-consumer bounded socket
+probe and worker command remain unchanged. The production provisioning
+regression includes a generated interlaced H.264 SD TS with and without matching
+calibration, in addition to the existing fixtures. Hardware throughput and
+actual RTL/ProSieben/TELE5 playback remain separate real-VDR acceptance.

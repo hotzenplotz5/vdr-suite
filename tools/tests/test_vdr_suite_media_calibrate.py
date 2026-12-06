@@ -159,3 +159,30 @@ sd_output = {"streams": [dict(sd, codec_name="h264", field_order="progressive"),
 assert module.live_output_supported(sd_output, 20, sd)
 sd_output["streams"][0]["display_aspect_ratio"] = "4:3"
 assert not module.live_output_supported(sd_output, 20, sd)
+
+# Native format calibration is independent of the previously accepted 1080i
+# and MPEG-2 SD samples. Keep SAR/DAR and each format's own measured speed.
+h264_sd = dict(video, profile="Main", level=30, width=720, height=576,
+               r_frame_rate="25/1", color_transfer="bt470bg",
+               sample_aspect_ratio="64:45", display_aspect_ratio="16:9")
+key = "live-native.h264.720x576.main.30.25-1.vaapi"
+assert module.live_native_calibration_key(h264_sd) == key
+assert module.live_reference_supported({"streams": [h264_sd, audio]}, native=True)
+for width, height in ((352, 288), (480, 576), (544, 576), (704, 576),
+                      (720, 480), (1440, 1080), (1920, 1080)):
+    assert module.live_native_calibration_key(dict(h264_sd, width=width, height=height))
+for changes in (dict(width=0), dict(height=575), dict(r_frame_rate="0/0"),
+                dict(field_order="unknown"), dict(pix_fmt="yuv420p10le"),
+                dict(codec_name="hevc"), dict(color_transfer="arib-std-b67")):
+    assert not module.live_native_calibration_key(dict(h264_sd, **changes))
+native_profile = module.merge_live_vaapi_sample(sd_profile, device, 8.0, 20, 15, native_key=key)
+assert all(line in native_profile for line in sd_profile if line)
+assert key + "=8.000" in native_profile
+assert key + "=8.000" not in module.merge_live_vaapi_sample(native_profile, device, 2.0, 20, 15, native_key=key)
+assert module.live_output_supported({"streams": [
+    dict(h264_sd, field_order="progressive"), dict(audio, codec_name="aac", channels=2)
+], "format": {"duration": "20.02"}}, 20, h264_sd, native=True)
+assert not module.live_output_supported({"streams": [
+    dict(h264_sd, field_order="progressive", r_frame_rate="50/1"),
+    dict(audio, codec_name="aac", channels=2)
+], "format": {"duration": "20.02"}}, 20, h264_sd, native=True)

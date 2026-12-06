@@ -1,5 +1,6 @@
 #include "MediaTranscodePolicy.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -137,6 +138,7 @@ struct LoadedPerformanceProfile
     MediaHardwareTranscodePerformanceSamples hardware;
     std::string vaapiDevice;
     std::optional<double> liveMpeg2SdVaapiSpeed;
+    std::map<std::string, double> liveNativeVaapiSpeeds;
 };
 
 LoadedPerformanceProfile loadPerformanceProfile(const std::string& path)
@@ -177,6 +179,14 @@ LoadedPerformanceProfile loadPerformanceProfile(const std::string& path)
         if (key == "version") continue;
         if (key == "vaapi.device") {
             if (validVaapiDevice(value)) profile.vaapiDevice = value;
+            continue;
+        }
+
+        if (key.rfind("live-native.", 0) == 0 &&
+            key.size() > 6 && key.compare(key.size() - 6, 6, ".vaapi") == 0) {
+            double speed = 0.0;
+            if (version4 && positiveFiniteDouble(value, speed))
+                profile.liveNativeVaapiSpeeds[key] = speed;
             continue;
         }
 
@@ -400,8 +410,10 @@ MediaTranscodePolicy MediaTranscodePolicy::fromEnvironment(
         if (deinterlace != performance.hardware.end())
             deinterlace->second.erase(MediaVideoEncoderBackend::Vaapi);
     }
-    if (performance.vaapiDevice == config.vaapiDevice)
+    if (performance.vaapiDevice == config.vaapiDevice) {
         config.liveMpeg2SdVaapiSpeed = performance.liveMpeg2SdVaapiSpeed;
+        config.liveNativeVaapiSpeeds = std::move(performance.liveNativeVaapiSpeeds);
+    }
     return MediaTranscodePolicy(
         std::move(config),
         std::move(performance.software),
@@ -504,18 +516,23 @@ MediaTranscodePolicyDiagnostics MediaTranscodePolicy::diagnostics() const
     result.vaapiAvailable = config_.vaapiAvailable &&
         validVaapiDevice(config_.vaapiDevice);
     result.vaapiCalibrated = config_.calibrationProfileValid &&
-        (anyVaapiCalibration(hardwareSamples_) || config_.liveMpeg2SdVaapiSpeed.has_value());
+        (anyVaapiCalibration(hardwareSamples_) || config_.liveMpeg2SdVaapiSpeed.has_value() ||
+         !config_.liveNativeVaapiSpeeds.empty());
     result.vaapiSuitable = result.vaapiAvailable &&
         config_.calibrationProfileValid &&
         (anyVaapiSuitable(hardwareSamples_, config_.minimumRealtimeSpeed) ||
          (config_.liveMpeg2SdVaapiSpeed.has_value() &&
-          *config_.liveMpeg2SdVaapiSpeed >= config_.minimumRealtimeSpeed));
+          *config_.liveMpeg2SdVaapiSpeed >= config_.minimumRealtimeSpeed) ||
+         std::any_of(config_.liveNativeVaapiSpeeds.begin(), config_.liveNativeVaapiSpeeds.end(),
+             [&](const auto& entry) { return entry.second >= config_.minimumRealtimeSpeed; }));
     result.forcedVaapiBelowThreshold =
         config_.videoEncoderMode == MediaVideoEncoderMode::Vaapi &&
         result.vaapiAvailable && result.vaapiCalibrated &&
         (anyVaapiBelowThreshold(hardwareSamples_, config_.minimumRealtimeSpeed) ||
          (config_.liveMpeg2SdVaapiSpeed.has_value() &&
-          *config_.liveMpeg2SdVaapiSpeed < config_.minimumRealtimeSpeed));
+          *config_.liveMpeg2SdVaapiSpeed < config_.minimumRealtimeSpeed) ||
+         std::any_of(config_.liveNativeVaapiSpeeds.begin(), config_.liveNativeVaapiSpeeds.end(),
+             [&](const auto& entry) { return entry.second < config_.minimumRealtimeSpeed; }));
 
     if (!result.vaapiAvailable) {
         result.vaapiReason = "VAAPI device is not available on the execution host";
@@ -535,19 +552,36 @@ MediaTranscodePolicyDiagnostics MediaTranscodePolicy::diagnostics() const
 MediaPresentationProfile MediaTranscodePolicy::apply(
     const MediaPresentationProfile& profile) const
 {
-    return applyImpl(profile, false, false);
+    return applyImpl(profile, {});
 }
 
 MediaPresentationProfile MediaTranscodePolicy::applyLive(
     const MediaPresentationProfile& profile,
-    bool provenH264Deinterlace, bool provenMpeg2Sd) const
+    const MediaLiveVideoFormat& source,
+    const ClientMediaCapabilities& client) const
 {
-    return applyImpl(profile, provenH264Deinterlace, provenMpeg2Sd);
+    return applyImpl(profile, mediaLiveNativeSizeFits(source, client)
+        ? source : MediaLiveVideoFormat{});
+}
+
+std::optional<double> MediaTranscodePolicy::liveNativeSpeed(
+    const MediaLiveVideoFormat& source) const
+{
+    if (!config_.calibrationProfileValid) return std::nullopt;
+    const auto exact = config_.liveNativeVaapiSpeeds.find(source.nativeCalibrationKey());
+    if (exact != config_.liveNativeVaapiSpeeds.end()) return exact->second;
+    // Preserve the two previously accepted calibration contracts. They
+    // must not authorize any other source geometry or codec.
+    if (source.codec == MediaCodec::H264 && source.width == 1920 && source.height == 1080)
+        return hardwareSpeed(MediaTranscodeWorkload::Deinterlace, MediaVideoEncoderBackend::Vaapi);
+    if (source.codec == MediaCodec::Mpeg2Video && source.width == 720 && source.height == 576)
+        return config_.liveMpeg2SdVaapiSpeed;
+    return std::nullopt;
 }
 
 MediaPresentationProfile MediaTranscodePolicy::applyImpl(
     const MediaPresentationProfile& profile,
-    bool provenLiveH264Deinterlace, bool provenLiveMpeg2Sd) const
+    const MediaLiveVideoFormat& source) const
 {
     MediaPresentationProfile result = profile;
     if (result.videoEncoderPolicyResolved ||
@@ -577,7 +611,7 @@ MediaPresentationProfile MediaTranscodePolicy::applyImpl(
         return result;
     }
 
-    const bool liveDeinterlaceSupported = (provenLiveH264Deinterlace || provenLiveMpeg2Sd) &&
+    const bool liveDeinterlaceSupported = source.nativeDeinterlaceSupported() &&
         result.profileId == "live-progressive-fmp4" &&
         result.protocol == MediaDeliveryProtocol::Progressive &&
         result.container == MediaContainer::Fmp4 &&
@@ -606,8 +640,8 @@ MediaPresentationProfile MediaTranscodePolicy::applyImpl(
     }
 
     if (vaapiSupported && vaapiAvailable) {
-        const std::optional<double> measured = liveDeinterlaceSupported && provenLiveMpeg2Sd
-            ? (config_.calibrationProfileValid ? config_.liveMpeg2SdVaapiSpeed : std::nullopt)
+        const std::optional<double> measured = liveDeinterlaceSupported
+            ? liveNativeSpeed(source)
             : hardwareSpeed(workload, MediaVideoEncoderBackend::Vaapi);
         if (measured.has_value() &&
             measured.value() >= config_.minimumRealtimeSpeed) {

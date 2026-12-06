@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MediaCapabilities.h"
+#include "MediaLiveVideoFormat.h"
 #include "MediaProcessRunner.h"
 
 #include <algorithm>
@@ -13,6 +14,8 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <vector>
 #include <fcntl.h>
 #include <poll.h>
@@ -25,19 +28,13 @@ namespace hbbtv_media
 {
 enum class SocketMode { AllowIdle, BoundedLive };
 
-// Only positive stream evidence permits video copy. Unknown field order is
-// deliberately not interpreted as progressive. Audio is still normalized.
-inline bool compatibleVideo(const std::string& output,
-                            const ClientMediaCapabilities& client,
-                            SocketMode mode = SocketMode::AllowIdle,
-                            bool liveDeinterlace = false,
-                            bool liveMpeg2Sd = false)
+// Parsing is independent of the client and transformation decision. ffprobe
+// may report the same selected stream twice (program and stream sections).
+inline std::vector<MediaLiveVideoFormat> videoFormats(const std::string& output)
 {
-    if ((liveDeinterlace || liveMpeg2Sd) && mode != SocketMode::BoundedLive) return false;
-    if (liveMpeg2Sd && !liveDeinterlace) return false;
+    std::vector<MediaLiveVideoFormat> formats;
     std::istringstream lines(output);
     std::string line;
-    bool found = false;
     while (std::getline(lines, line)) {
         std::map<std::string, std::string> fields;
         std::istringstream items(line);
@@ -51,52 +48,63 @@ inline bool compatibleVideo(const std::string& output,
         const auto number = [&](const char* key) {
             const auto& value = fields[key];
             int parsed = 0;
-            const auto result = std::from_chars(value.data(),
-                value.data() + value.size(), parsed);
-            return result.ec == std::errc{} &&
-                result.ptr == value.data() + value.size() ? parsed : 0;
+            const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
+            return result.ec == std::errc{} && result.ptr == value.data() + value.size() ? parsed : 0;
         };
-        const auto& profile = fields["profile"];
-        const auto& transfer = fields["color_transfer"];
-        const int width = number("width"), height = number("height");
-        const int level = number("level");
-        const auto& scan = fields["field_order"];
-        const bool interlaced = scan == "tt" || scan == "bb" || scan == "tb" || scan == "bt";
-        const bool scanSupported = liveDeinterlace
-            ? (interlaced && (liveMpeg2Sd
-                  ? width == 720 && height == 576
-                  : width == 1920 && height == 1080))
-            : scan == "progressive";
-        const bool codecSupported = liveMpeg2Sd
-            ? (fields["codec_name"] == "mpeg2video" && profile == "Main" && level == 8)
-            : (fields["codec_name"] == "h264" && level > 0 && level <= 42 &&
-               (profile == "High" || profile == "Main" ||
-                profile == "Baseline" || profile == "Constrained Baseline"));
-        if (!codecSupported ||
-            fields["pix_fmt"] != "yuv420p" || !scanSupported ||
-            width <= 0 || height <= 0 ||
-            (client.maxVideoWidth > 0 && width > client.maxVideoWidth) ||
-            (client.maxVideoHeight > 0 && height > client.maxVideoHeight) ||
-            transfer == "smpte2084" || transfer == "arib-std-b67")
-            return false;
-        // Broadcast H.264 with explicitly non-SDR transfer is not a copy
-        // candidate. Unspecified transfer is common for conventional 8-bit DVB.
-        if (mode == SocketMode::BoundedLive && !transfer.empty() &&
-            transfer != "unknown" && transfer != "unspecified" &&
-            transfer != "bt709" && transfer != "smpte170m" &&
-            transfer != "bt470m" && transfer != "bt470bg" &&
-            transfer != "iec61966-2-1") return false;
-        found = true;
+        MediaLiveVideoFormat format;
+        const auto& codec = fields["codec_name"];
+        format.codec = codec == "h264" ? MediaCodec::H264 :
+            codec == "mpeg2video" ? MediaCodec::Mpeg2Video :
+            codec == "hevc" ? MediaCodec::H265 : MediaCodec::Unknown;
+        format.width = number("width");
+        format.height = number("height");
+        format.level = number("level");
+        format.profile = fields["profile"];
+        format.pixelFormat = fields["pix_fmt"];
+        format.fieldOrder = fields["field_order"];
+        format.colorTransfer = fields["color_transfer"];
+        format.frameRate = fields["r_frame_rate"];
+        format.sampleAspectRatio = fields["sample_aspect_ratio"];
+        format.displayAspectRatio = fields["display_aspect_ratio"];
+        formats.push_back(std::move(format));
     }
-    return found;
+    return formats;
 }
 
-// Hardware eligibility requires positive 8-bit SDR 1080i H.264 evidence.
+// Reject contradictory evidence rather than selecting whichever row happens
+// to appear first. Unknown scan is never inferred to be progressive.
+inline MediaLiveVideoFormat videoFormat(const std::string& output)
+{
+    const auto formats = videoFormats(output);
+    if (formats.empty()) return {};
+    const auto& first = formats.front();
+    const auto signature = [](const MediaLiveVideoFormat& v) {
+        return std::tie(v.codec, v.width, v.height, v.level, v.profile, v.pixelFormat,
+            v.fieldOrder, v.colorTransfer, v.frameRate, v.sampleAspectRatio, v.displayAspectRatio);
+    };
+    for (const auto& format : formats)
+        if (signature(format) != signature(first)) return {};
+    return first;
+}
+
+inline bool compatibleVideo(const std::string& output,
+                            const ClientMediaCapabilities& client,
+                            SocketMode mode = SocketMode::AllowIdle)
+{
+    const auto formats = videoFormats(output);
+    return !formats.empty() && std::all_of(formats.begin(), formats.end(), [&](const auto& format) {
+        return format.h264Compatible() && format.pixelFormat == "yuv420p" &&
+            format.fieldOrder == "progressive" &&
+            mediaLiveNativeSizeFits(format, client) &&
+            format.sdr(mode == SocketMode::BoundedLive);
+    });
+}
+
 struct VideoEvidence
 {
     bool copy = false;
-    bool liveH264Deinterlace = false;
-    bool liveMpeg2Sd = false;
+    bool nativeCandidate = false;
+    MediaLiveVideoFormat format;
     unsigned attempts = 0;
     std::size_t sampleBytes = 0;
     long long elapsedMs = 0;
@@ -252,7 +260,7 @@ private:
                 evidence = probePrefix(directory, client, prefix, count, timeout);
                 lastProbeBytes = count;
                 ++attempts;
-                if (evidence.copy || evidence.liveH264Deinterlace || evidence.liveMpeg2Sd ||
+                if (evidence.copy || (evidence.nativeCandidate && !evidence.format.nativeCalibrationKey().empty()) ||
                     std::strcmp(evidence.reason, "other_codec") == 0 ||
                     attempts >= 2 || peerClosed) break;
                 // Retry only on genuinely new bytes. In particular, do not
@@ -295,21 +303,18 @@ private:
                 "/usr/bin/ffprobe", "-v", "error", "-f", "mpegts",
                 "-analyzeduration", "1000000", "-probesize", "262144",
                 "-select_streams", "v:0", "-show_entries",
-                "stream=codec_name,profile,pix_fmt,field_order,width,height,level,color_transfer",
+                "stream=codec_name,profile,pix_fmt,field_order,width,height,level,color_transfer,r_frame_rate,sample_aspect_ratio,display_aspect_ratio",
                 "-of", "compact=p=0:nk=0", sample
             }, directory, timeout, 16384);
             evidence.reason = probe.timedOut ? "probe_timeout" : "probe_failed";
             if (probe.success) {
                 evidence.copy = compatibleVideo(probe.output, client, mode_);
-                if (!evidence.copy && mode_ == SocketMode::BoundedLive)
-                    evidence.liveH264Deinterlace =
-                        compatibleVideo(probe.output, client, mode_, true);
-                if (!evidence.copy && mode_ == SocketMode::BoundedLive)
-                    evidence.liveMpeg2Sd =
-                        compatibleVideo(probe.output, client, mode_, true, true);
+                evidence.format = videoFormat(probe.output);
+                evidence.nativeCandidate = !evidence.copy && mode_ == SocketMode::BoundedLive &&
+                    evidence.format.nativeDeinterlaceSupported() &&
+                    mediaLiveNativeSizeFits(evidence.format, client);
                 evidence.reason = evidence.copy ? "copy_eligible" :
-                    evidence.liveH264Deinterlace ? "vaapi_eligible" :
-                    evidence.liveMpeg2Sd ? "mpeg2_sd_vaapi_eligible" :
+                    evidence.nativeCandidate ? "native_deinterlace_candidate" :
                     knownOtherVideoCodec(probe.output) ? "other_codec" :
                     "incomplete_or_unsupported";
             }
