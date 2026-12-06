@@ -176,7 +176,14 @@ RecordingEvidenceSignature desiredRecordingEvidenceSignature(
 // EPG reconciliation must not rewrite the same DVB evidence on every
 // warmup. Compare the exact stored normalized evidence, not just a timestamp
 // or a source descriptor: changed genre mappings still need reconciliation.
-bool epgDvbEvidenceAlreadyCurrent(
+enum class EpgEvidenceComparison
+{
+    Current,
+    Changed,
+    ReadFailed
+};
+
+EpgEvidenceComparison compareEpgDvbEvidence(
     sqlite3* database, const GenreEvidenceInput& input)
 {
     const char* sql =
@@ -192,7 +199,7 @@ bool epgDvbEvidenceAlreadyCurrent(
         "ORDER BY a.ordinal,a.provider_id,a.genre_id,a.original_value;";
     sqlite3_stmt* statement = nullptr;
     if (sqlite3_prepare_v2(database, sql, -1, &statement, nullptr) != SQLITE_OK)
-        return false;
+        return EpgEvidenceComparison::ReadFailed;
 
     bindText(statement, 1, GenreIndexRepository::stableTargetId(
         "program-event", input.backendId, input.resourceKey));
@@ -227,8 +234,12 @@ bool epgDvbEvidenceAlreadyCurrent(
         existing.assignments.push_back(std::move(assignment));
     }
     sqlite3_finalize(statement);
-    return found && matchingTimes && stepResult == SQLITE_DONE &&
-        existing == desiredRecordingEvidenceSignature(input);
+    if (stepResult != SQLITE_DONE)
+        return EpgEvidenceComparison::ReadFailed;
+    return found && matchingTimes &&
+        existing == desiredRecordingEvidenceSignature(input)
+        ? EpgEvidenceComparison::Current
+        : EpgEvidenceComparison::Changed;
 }
 
 bool readRecordingEvidenceSignatures(
@@ -601,7 +612,8 @@ bool GenreIndexRepository::synchronizeEpgCache(
         sqlite3_bind_int64(statement, 2, fromTime);
         sqlite3_bind_int64(statement, 3, untilTime);
 
-        while (sqlite3_step(statement) == SQLITE_ROW)
+        int sourceResult = SQLITE_ROW;
+        while ((sourceResult = sqlite3_step(statement)) == SQLITE_ROW)
         {
             GenreEvidenceInput input;
             input.backendId = normalizedBackend;
@@ -619,6 +631,7 @@ bool GenreIndexRepository::synchronizeEpgCache(
             rows.push_back(std::move(input));
         }
         sqlite3_finalize(statement);
+        if (sourceResult != SQLITE_DONE) return false;
     }
 
     const auto rowsReadAt = std::chrono::steady_clock::now();
@@ -655,7 +668,15 @@ bool GenreIndexRepository::synchronizeEpgCache(
             // transaction if a changed row is found; do not re-write no-ops.
             for (std::size_t index = begin; index < end; ++index)
             {
-                if (epgDvbEvidenceAlreadyCurrent(database_.handle(), rows[index]))
+                const auto comparison = compareEpgDvbEvidence(
+                    database_.handle(), rows[index]);
+                if (comparison == EpgEvidenceComparison::ReadFailed)
+                {
+                    if (transactionOpen && database_.transactionActive())
+                        database_.execute("ROLLBACK;");
+                    return false;
+                }
+                if (comparison == EpgEvidenceComparison::Current)
                 {
                     ++unchangedCount;
                 }

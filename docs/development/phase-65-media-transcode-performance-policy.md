@@ -1391,3 +1391,31 @@ contract tests, not a production boundary failure. Register exactly the
 existing disposable contention and inventory trace fixtures under ADR-0050,
 including positive and look-alike negative checks. No production exemption
 or disabled guard. Native CI and host measurements remain pending.
+
+### LIVE-PERF.7 — native-only follow-up and failed EPG evidence reads
+
+Operator report: checkout 2433974d, installed and running binary SHA256
+bfe7c0093356711c77cde5e764a74b24392a1201bc598623afb05b4f222193d5
+match, PID 20247 at 1:36:35 uptime. Checkout plus binary equality alone
+are not a complete build provenance proof. Ten ~2.074 s native-only
+intervals, four logical CPUs: host CPU mean 7.17%, daemon 4.63%,
+native VDR 16.87% of one logical CPU; daemon lifetime mean 4.4%.
+No additional FFmpeg worker observed. The earlier baseline was host
+22.15% and daemon 71.62% of one core; workloads and durations are not
+identical. One generic SQLite lock error from PID 20247 at 16:48:31;
+earlier processes also reported nested BEGIN and rollback without a
+transaction. The exact competing writer is not identified.
+All four push workflows at fc6d4495 completed successfully; this does
+not establish that those newer changes were installed on the host.
+
+Source inspection identifies two independent EPG Genre error paths:
+a failed persisted evidence read was treated as changed evidence, and
+an interrupted source SELECT could be treated as a complete snapshot.
+Distinguish current, changed and failed evidence; abort on read failure,
+rolling back only an active transaction opened by this batch. Require
+successful source completion before any reconciliation or retirement.
+Retain normal changed evidence, atomic event batches and existing retry
+behavior. Regression injects denied evidence reads and interrupted
+source SELECTs, asserts no write transaction and unchanged browse data,
+and verifies retry. No SQLite timeout or schema change. Candidate CI
+and host validation pending; this is not attribution of the host error.
