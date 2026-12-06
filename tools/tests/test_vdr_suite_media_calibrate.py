@@ -209,3 +209,58 @@ for changes in (dict(width=704), dict(field_order="tt"),
     bad = dict(dvb_output, streams=[dict(dvb_output["streams"][0], **changes),
                                    dvb_output["streams"][1]])
     assert not module.live_output_supported(bad, 20, dvb_sd, native=True)
+
+
+# LIVE-PERF.5: generated references retain the exact observed format key and
+# never imply that 25/1 synthetic H.264 authorizes 50/1 real DVB material.
+import shutil
+import tempfile
+
+fixture_cases = {
+    "h264-sd": (dict(h264_sd, avg_frame_rate="25/1"), "libx264"),
+    "h264-hd": (dict(video, sample_aspect_ratio="1:1",
+                     r_frame_rate="25/1", avg_frame_rate="25/1"), "libx264"),
+    "mpeg2-sd": (dict(sd, r_frame_rate="25/1", avg_frame_rate="25/1"), "mpeg2video"),
+}
+for name, (fixture_video, encoder) in fixture_cases.items():
+    command = module.live_fixture_command("ffmpeg", name, 15, pathlib.Path("fixture.ts"))
+    assert command[command.index("-t") + 1] == "17"
+    assert command[command.index("-c:v") + 1] == encoder
+    assert command[command.index("-c:a") + 1] == "mp2"
+    assert command[-3:] == ["-f", "mpegts", "fixture.ts"]
+    assert module.live_fixture_matches(name, fixture_video)
+    for changes in (dict(width=352), dict(field_order="progressive"),
+                    dict(avg_frame_rate="50/1"), dict(profile="unknown"),
+                    dict(sample_aspect_ratio="2:1"), dict(pix_fmt="yuv420p10le")):
+        assert not module.live_fixture_matches(name, dict(fixture_video, **changes))
+
+real_key = module.live_native_calibration_key(dvb_sd)
+real_profile = module.merge_live_vaapi_sample(sd_profile, device, 13.3, 20, 15,
+                                               native_key=real_key)
+fixture_profile = module.merge_live_vaapi_sample(
+    real_profile, device, 8.0, 15, 0, native_key=key,
+    source_kind="generated-live-fixture-v1:h264-sd")
+assert real_key + "=13.300" in fixture_profile
+assert key + "=8.000" in fixture_profile
+assert "# " + key + ".source=generated-live-fixture-v1:h264-sd" in fixture_profile
+assert all(line in fixture_profile for line in real_profile if line)
+
+# Exercise actual generator and ffprobe where the optional software encoders
+# exist. No GPU or installed performance profile is needed for this test.
+ffmpeg = shutil.which("ffmpeg")
+ffprobe = shutil.which("ffprobe")
+if ffmpeg and ffprobe:
+    with tempfile.TemporaryDirectory(prefix="vdr-suite-live-fixture-test-") as temp:
+        for name, (_, encoder) in fixture_cases.items():
+            if not module.ffmpeg_has_encoder(ffmpeg, encoder):
+                print(f"live fixture {name}: skipped (encoder unavailable)")
+                continue
+            source = module.generate_live_fixture(ffmpeg, name, 1, pathlib.Path(temp))
+            probe = module.probe_live_reference(ffprobe, source)
+            assert module.live_reference_supported(probe, native=True), probe
+            observed = next(s for s in probe["streams"] if s["codec_type"] == "video")
+            assert module.live_fixture_matches(name, observed), observed
+            assert module.live_native_calibration_key(observed)
+            print(f"live fixture {name}: PASS")
+else:
+    print("live fixture integration: skipped (ffmpeg/ffprobe unavailable)")
