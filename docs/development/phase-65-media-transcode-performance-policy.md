@@ -785,3 +785,75 @@ settings POST, playback or startup. A fake-helper regression covers the
 argument contract, old protocol detection and partial candidate readback.
 Browser admission and activation are still to be wired; no new playback rule,
 device permission or queue is added.
+
+
+### LIVE-PERF.6 — durable host preview operation
+
+The settings API now admits a preview through the existing ADR-0042
+MutationOperation journal, with the selected registered backend/generation
+as correlation context. Host-wide calibration uses the existing global
+settings grant scope, not a new permission, and leaves ordinary backend
+encoder settings and playback authorization unchanged. The fixed command
+runs in a single host worker; independent measurements do not overlap.
+The operation owner can reconnect and read the last candidate, and
+existing Operation SSE receives each committed transition. The candidate
+lives beside the configured profile in a private directory. No active
+profile change occurs; interrupted work is recorded without replay. The
+worker is joined and its process group cancelled on daemon shutdown.
+The API returns only diagnostics and opaque operation identity; neither
+helper logs, paths nor the source fingerprint are exposed. A missing
+backend generation is reported rather than invented. The test composes
+the real settings route, durable operation repository and worker using a
+fast stand-in for the calibrated helper. The browser card starts a preview explicitly, reads the latest actor-owned
+operation on mount and uses the existing Client API Operation SSE on
+hello, operation and resync to read current state. Closing the card only
+closes its SSE subscription; it does not cancel the host operation. The
+candidate is displayed separately from the active profile.
+
+
+### LIVE-PERF.6 — explicit candidate activation
+
+The existing settings route accepts a second explicit action containing the
+actor-owned preview operation ID. It reserves a separate canonical
+`media.calibration.apply` operation; it does not rewrite a completed
+preview's lifecycle. The worker's immutable result reference binds the source
+SHA-256 and SHA-256 of the completed private candidate. Before adoption the
+Core verifies candidate bytes, checks that the current source still matches
+the preview (or already equals the candidate), then writes and fsyncs a
+same-directory temporary file and atomically renames it over the configured
+profile. It reads back the installed digest before reporting success.
+A changed profile yields a conflict without replacing newer evidence.
+As with the existing CLI writer, independent non-cooperating external file
+writers must not race the final rename. No hardware run or service restart
+is performed during activation. New media sessions read the new profile
+through the existing policy; existing sessions retain their chosen encoder.
+
+The apply button is part of the preview card; the active profile and
+candidate are independently displayed. No additional confirmation dialog,
+new permission vocabulary, database table, scheduler, polling fallback or
+client change is introduced. Recovery checks exact readback for interrupted
+activation and never repeats it automatically. Contract tests exercise
+preview admission, duplicate identity, actor ownership, state notification,
+source conflict, successful explicit activation, and reopened readback with
+a fake helper. Actual browser/daemon installation acceptance is still open.
+
+
+Progress uses the existing operation revision and SSE invalidation: each
+actual `LIVE_FIXTURE_RESULT` updates the dispatching operation's internal
+progress reference. The card reports processed reference formats (including
+retained and failed ones), not a fabricated percentage or concurrent stream
+count. For first-run base calibration, the running state remains visible
+until the first Live fixture result. The host can keep executing after the
+browser disconnects.
+
+
+Browser settings route (private first-party surface, not a new public-v1
+resource): GET `/api/backends/{backendId}/settings/media-transcode/calibration`
+reads the latest actor-owned preview for that context. POST with
+`{"backendId":"..."}` reserves a preview; POST with the additional
+`previewOperationId` selects adoption of that exact result. Both use the
+existing browser CSRF protection and an Idempotency-Key. The existing
+`/api/v1/operations/{operationId}/events` carries only change hints.
+The frontend integration test exercises actual start, progress, reconnect,
+unmount/remount, and adoption with the shared event interface. The active
+profile rename is followed by directory fsync and exact readback.

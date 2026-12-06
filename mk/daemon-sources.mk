@@ -225,6 +225,7 @@ DAEMON_SRC := \
         core/metadata/src/RecordingSeriesHierarchyOverrideRepository.cpp \
         core/daemon/src/SeriesArtworkBackendSettingsService.cpp \
         core/daemon/src/MediaTranscodeBackendSettingsService.cpp \
+        core/daemon/src/MediaCalibrationOperationRuntime.cpp \
         core/daemon/src/RecordingArtworkHttpServer.cpp \
         core/daemon/src/RestfulApiEventStreamClient.cpp \
         core/daemon/src/EmbeddedBackendLifecycle.cpp \

@@ -628,6 +628,7 @@ def calibrate_live_fixtures(
         except (RuntimeError, OSError, ValueError, TypeError, subprocess.TimeoutExpired) as error:
             failed += 1
             print(f"LIVE_FIXTURE_RESULT={name} FAILED: {error}", file=sys.stderr, flush=True)
+            print(f"LIVE_FIXTURE_RESULT={name} FAILED", flush=True)
             continue
         if speed is None:
             retained += 1

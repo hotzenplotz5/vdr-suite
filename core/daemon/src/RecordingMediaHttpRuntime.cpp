@@ -40,6 +40,8 @@
 #include "VdrRecordingCacheRepository.h"
 #include "MediaAccessCredentialHttp.h"
 #include "MediaTranscodeSettingsApiRuntime.h"
+#include "MediaCalibrationOperationRuntime.h"
+#include "BackendRuntimeGeneration.h"
 #include "RecordingDirectSourceRegistry.h"
 #include "MusicMediaSessionRuntime.h"
 #include "RecordingMediaSessionController.h"
@@ -84,7 +86,8 @@ int runRecordingMediaHttpRuntime(
     std::function<void()> onTick,
     const HttpListenerWakeup& lifecycleWakeup,
     std::function<void(const std::string&)> onIndexCompleted,
-    MusicMediaSessionRuntime*& musicRuntime)
+    MusicMediaSessionRuntime*& musicRuntime,
+    std::function<void(const std::string&)> onOperationChanged)
 {
     MediaSessionRepository mediaSessionRepository(database);
     if (!mediaSessionRepository.ensureSchema()) {
@@ -99,6 +102,27 @@ int runRecordingMediaHttpRuntime(
         std::cerr << "failed to initialize media transcode settings runtime" << std::endl;
         return 1;
     }
+
+    BackendRuntimeGenerationRepository calibrationGenerations(database);
+    MediaCalibrationOperationRuntime calibration(database,
+        [&calibrationGenerations](const std::string& backend) {
+            return calibrationGenerations.latestGeneration(backend);
+        }, std::move(onOperationChanged));
+    auto& transcodeSettings = MediaTranscodeSettingsApiRuntime::instance();
+    transcodeSettings.setCalibrationHandler(
+        [&calibration](const std::string& backend, const std::string& actor,
+                       const std::string& key, const std::string& preview,
+                       MediaTranscodeSettingsApiRuntime::CalibrationAction action) {
+            using Action = MediaTranscodeSettingsApiRuntime::CalibrationAction;
+            return MediaTranscodeSettingsApiRuntime::calibrationResponse(
+                action == Action::Apply ? calibration.apply(backend, actor, key, preview) :
+                action == Action::Preview ? calibration.start(backend, actor, key) :
+                                            calibration.latest(backend, actor));
+        });
+    struct CalibrationBinding {
+        MediaTranscodeSettingsApiRuntime& runtime;
+        ~CalibrationBinding() { runtime.setCalibrationHandler({}); }
+    } calibrationBinding{transcodeSettings};
 
     MediaRouteLeaseRepository mediaRouteLeaseRepository(database);
     MediaSessionIssuanceService mediaSessionIssuanceService(mediaSessionRepository);

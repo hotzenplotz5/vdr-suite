@@ -126,4 +126,125 @@ assert(toolStatus('ready').includes('Kompatibles Werkzeug'));
 assert(toolStatus('missing').includes('fehlt'));
 assert(toolStatus('incompatible').includes('veraltet'));
 assert(toolStatus(undefined).includes('unbekannt'));
-console.log('test_media_transcode_settings_runtime passed');
+const lifecycleStart = source.indexOf('function calibrationRunning(');
+const lifecycleEnd = source.indexOf('function bindCalibration(', lifecycleStart);
+const lifecycle = new Function('text',
+  source.slice(lifecycleStart, lifecycleEnd) + '\nreturn {calibrationRunning,calibrationStateText};')(de => de);
+assert(lifecycle.calibrationRunning('dispatching'));
+assert(lifecycle.calibrationStateText({operationId:'op_1',state:'dispatching',completedFixtures:2,totalFixtures:6}).includes('2/6'));
+assert(lifecycle.calibrationRunning('executed_unverified'));
+assert(!lifecycle.calibrationRunning('succeeded'));
+assert(lifecycle.calibrationStateText({operationId:'op_1',state:'succeeded',candidateAvailable:true,
+  liveStatus:'partial'}).includes('Teilweise'));
+assert(source.includes('createClientOperationUpdateSource(nextId)'));
+assert(source.includes("events.addEventListener('hello', read)"));
+assert(source.includes("events.addEventListener('resync', read)"));
+assert(source.includes("'Idempotency-Key': key"));
+assert(source.includes('previewOperationId: previewId'));
+assert(source.includes('data-media-transcode-apply'));
+assert(lifecycle.calibrationStateText({operationId:'op_1',state:'succeeded',
+  candidateAvailable:true,profileActive:true}).includes('ist aktiv'));
+assert(!source.includes('setInterval('));
+// Exercise the real card controller with a minimal DOM and the shared
+// Operation SSE interface. No timers drive production status updates.
+async function exerciseCalibrationCard() {
+  class Node {
+    constructor(tag, attrs, content) {
+      this.tag = tag; this.attrs = attrs || {}; this.children = [];
+      this.listeners = {}; this.value = content || ''; this.disabled = false;
+    }
+    appendChild(child) { child.parent = this; this.children.push(child); return child; }
+    set textContent(value) { this.value = value; this.children = []; }
+    get textContent() { return this.value; }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+    remove() { if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this); }
+    find(predicate) {
+      if (predicate(this)) return this;
+      for (const child of this.children) {
+        const result = child.find(predicate);
+        if (result) return result;
+      }
+    }
+  }
+  class Events {
+    constructor(id) { this.id = id; this.handlers = {}; this.closed = false; }
+    addEventListener(name, callback) { this.handlers[name] = callback; }
+    close() { this.closed = true; }
+    emit(name, data) { if (this.handlers[name]) this.handlers[name]({data:JSON.stringify(data)}); }
+  }
+  const sources = [], requests = [];
+  let activeReads = 0, ids = 0;
+  let remote = {operationId:'',state:'',candidateAvailable:false};
+  const op = 'op_' + 'a'.repeat(32);
+  const api = {
+    createClientOperationUpdateSource(id) {
+      const events = new Events(id); sources.push(events); return events;
+    }
+  };
+  const host = {VdrSuiteClientApi:api, crypto:{randomUUID:()=> 'key-' + (++ids)}};
+  const fetcher = (url, options) => {
+    requests.push({url, options});
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      if (body.previewOperationId) {
+        assert.strictEqual(body.previewOperationId, op);
+        remote = Object.assign({}, remote, {profileActive:true});
+      } else {
+        remote = {operationId:op,state:'accepted',candidateAvailable:false};
+      }
+    }
+    return Promise.resolve(Object.assign({}, remote));
+  };
+  const begin = source.indexOf('function calibrationRunning(');
+  const end = source.indexOf('function settingsMount(', begin);
+  const bind = new Function('text','element','apiPath','global','fetch','parseResponse',
+    'csrfHeaders','liveCalibrationRows','requestSettings','applySnapshot',
+    source.slice(begin,end) + '\nreturn bindCalibration;')(
+    de=>de, (tag,attrs,content)=>new Node(tag,attrs,content),
+    id=>'/api/backends/'+id+'/settings/media-transcode', host, fetcher, x=>x,
+    ()=>({'X-CSRF-Token':'test-csrf'}), ()=>[],
+    ()=>{++activeReads; return Promise.resolve({});}, ()=>{});
+  const drain = () => new Promise(resolve => setImmediate(resolve));
+  const card = new Node('article');
+  let dispose = bind(card,'backend-a');
+  await drain();
+  const button = label => card.find(n => n.tag === 'button' && n.textContent === label);
+  const status = () => card.find(n => n.attrs.role === 'status').textContent;
+  button('Kalibrierung starten').listeners.click();
+  await drain();
+  assert.strictEqual(requests.filter(r=>r.options.method==='POST').length,1);
+  const post = requests.find(r=>r.options.method==='POST').options;
+  assert.strictEqual(post.headers['X-CSRF-Token'],'test-csrf');
+  assert.strictEqual(post.headers['Idempotency-Key'],'key-1');
+  assert.strictEqual(sources.length,1);
+  remote = {operationId:op,state:'dispatching',completedFixtures:2,totalFixtures:6};
+  sources[0].emit('operation',{operationId:op});
+  await drain();
+  assert(status().includes('2/6'));
+  const count = requests.length;
+  sources[0].onerror();
+  await drain();
+  assert.strictEqual(requests.length,count);
+  remote.completedFixtures = 3;
+  sources[0].emit('hello',{});
+  await drain();
+  assert(status().includes('3/6'));
+  dispose();
+  assert(sources[0].closed);
+  remote = {operationId:op,state:'succeeded',candidateAvailable:true,
+    liveStatus:'complete',profileActive:false};
+  dispose = bind(card,'backend-a');
+  await drain();
+  assert.strictEqual(requests.filter(r=>r.options.method==='POST').length,1);
+  assert(button('Profil übernehmen'));
+  button('Profil übernehmen').listeners.click();
+  await drain();
+  assert(status().includes('ist aktiv'));
+  assert.strictEqual(activeReads,1);
+  assert.strictEqual(requests.filter(r=>r.options.method==='POST').length,2);
+  assert(!button('Profil übernehmen'));
+  dispose();
+}
+exerciseCalibrationCard().then(() => {
+  console.log('test_media_transcode_settings_runtime passed');
+}).catch(error => { console.error(error); process.exitCode = 1; });

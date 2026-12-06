@@ -227,7 +227,10 @@ int DaemonRuntime::run()
                 backendId);
             liveTransportService_->publishChangeFeedEntry(
                 snapshotChangeFeed_->entries().back());
-        }, musicMediaSessionRuntime_);
+        }, musicMediaSessionRuntime_,
+        [this](const std::string& operationId) {
+            if (deviceLiveEventHub_) deviceLiveEventHub_->publishOperation(operationId);
+        });
     } catch (...) {
         stopProviderPolling();
         stopMediaShrinkRecovery();

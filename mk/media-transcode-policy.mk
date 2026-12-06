@@ -52,6 +52,10 @@ test-phase65-media-transcode-settings-api:
 		core/media/src/MediaProcessRunner.cpp \
 		core/daemon/src/MediaTranscodeBackendSettingsService.cpp \
 		api/rest/src/MediaTranscodeSettingsApiRuntime.cpp \
+		core/daemon/src/MediaCalibrationOperationRuntime.cpp \
+		core/operations/src/MutationOperation.cpp \
+		core/operations/src/MutationOperationIdentity.cpp \
+		core/operations/src/MutationOperationRepository.cpp \
 		api/rest/tests/test_media_transcode_settings_api_runtime.cpp \
 		$(LDFLAGS) -lsqlite3 \
 		-o $(BUILD_DIR)/test_phase65_media_transcode_settings_api

@@ -254,7 +254,13 @@ public:
                 std::string("/settings/series-artwork").size(),
                 "/settings/series-artwork") == 0;
         std::string mediaTranscodeSettingsBackendId;
-        const bool isMediaTranscodeSettingsRoute =
+        const std::string calibrationSuffix = "/calibration";
+        const bool isMediaCalibrationRoute = path.size() > calibrationSuffix.size() &&
+            path.compare(path.size() - calibrationSuffix.size(), calibrationSuffix.size(),
+                         calibrationSuffix) == 0 &&
+            mediaTranscodeSettingsRoute(path.substr(0, path.size() - calibrationSuffix.size()),
+                                        mediaTranscodeSettingsBackendId);
+        const bool isMediaTranscodeSettingsRoute = isMediaCalibrationRoute ||
             mediaTranscodeSettingsRoute(path, mediaTranscodeSettingsBackendId);
         const bool isMediaTranscodeSettingsGet =
             request.method == "GET" && isMediaTranscodeSettingsRoute;
@@ -1608,7 +1614,8 @@ public:
 
             AuthorizationRequest settingsRequest;
             settingsRequest.permission = "backend.settings.media-transcode.read";
-            settingsRequest.backendId = mediaTranscodeSettingsBackendId;
+            settingsRequest.backendId = isMediaCalibrationRoute && !mediaTranscodeSettingsBackendId.empty()
+                ? "*" : mediaTranscodeSettingsBackendId;
             settingsRequest.action = "backend.settings.media-transcode.read";
             const AuthorizationDecision decision =
                 authorizationService_.authorize(gate.context, settingsRequest);
@@ -3379,7 +3386,10 @@ public:
         {
             requestToAuthorize.permission = "backend.settings.media-transcode.modify";
             requestToAuthorize.action = "backend.settings.media-transcode.modify";
-            requestToAuthorize.backendId = mediaTranscodeSettingsBackendId;
+            // Calibration is host-wide; reuse the existing global grant scope.
+            // Ordinary encoder settings remain backend-scoped.
+            requestToAuthorize.backendId = isMediaCalibrationRoute && !mediaTranscodeSettingsBackendId.empty()
+                ? "*" : mediaTranscodeSettingsBackendId;
         }
         else if (isPublicDeviceLiveSessionCreate ||
                  isPublicDeviceLiveSessionStop)

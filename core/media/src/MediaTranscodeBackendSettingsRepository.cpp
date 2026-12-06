@@ -25,6 +25,7 @@ std::string columnText(sqlite3_stmt* statement, int column)
 
 bool MediaTranscodeBackendSettingsRepository::ensureSchema() const
 {
+    auto lease = database_.acquireTransactionLease();
     return database_.execute(
         "CREATE TABLE IF NOT EXISTS backend_media_transcode_settings ("
         "backend_id TEXT PRIMARY KEY,"
@@ -38,6 +39,7 @@ bool MediaTranscodeBackendSettingsRepository::readManagedMode(
     const std::string& backendId,
     std::string& mode) const
 {
+    auto lease = database_.acquireTransactionLease();
     mode.clear();
     if (!database_.isOpen() || !ensureSchema()) return false;
 
@@ -62,6 +64,7 @@ bool MediaTranscodeBackendSettingsRepository::storeManagedMode(
     const std::string& backendId,
     const std::string& mode) const
 {
+    auto lease = database_.acquireTransactionLease();
     if (!database_.isOpen() || !ensureSchema()) return false;
 
     sqlite3_stmt* statement = nullptr;
@@ -89,6 +92,7 @@ bool MediaTranscodeBackendSettingsRepository::storeManagedMode(
 bool MediaTranscodeBackendSettingsRepository::clearManagedMode(
     const std::string& backendId) const
 {
+    auto lease = database_.acquireTransactionLease();
     if (!database_.isOpen() || !ensureSchema()) return false;
 
     sqlite3_stmt* statement = nullptr;

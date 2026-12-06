@@ -4,6 +4,8 @@
   const CARD_ID = 'media-transcode-backend-settings-card';
   const STYLE_ID = 'media-transcode-backend-settings-style';
   let loadingBackendId = '';
+  let calibrationCard = null;
+  let disposeCalibration = null;
 
   function english() {
     return String(document.documentElement.lang || '').toLowerCase().startsWith('en');
@@ -62,7 +64,9 @@
               'Transkodierungs-Einstellung konnte nicht geladen oder gespeichert werden.',
               'The transcoding setting could not be loaded or saved.'
             );
-        throw new Error(message);
+        const failure = new Error(message);
+        failure.statusCode = response.status;
+        throw failure;
       }
       return payload || {};
     });
@@ -411,6 +415,205 @@
     return card;
   }
 
+  function calibrationRunning(state) {
+    return ['accepted', 'queued', 'dispatching', 'executed_unverified'].includes(state);
+  }
+
+  function calibrationStateText(snapshot) {
+    if (!snapshot.operationId) return text('Noch kein Kalibrierungsauftrag.', 'No calibration request yet.');
+    switch (snapshot.state) {
+      case 'accepted':
+      case 'queued':
+        return text('Kalibrierung angenommen.', 'Calibration accepted.');
+      case 'dispatching':
+        return text('Kalibrierung läuft auf dem Server …', 'Calibration running on the server …') +
+          (snapshot.totalFixtures ? ' ' + snapshot.completedFixtures + '/' + snapshot.totalFixtures +
+            text(' Referenzformate bearbeitet.', ' reference formats processed.') : '');
+      case 'executed_unverified':
+        return text('Ergebnisse werden geprüft …', 'Checking results …');
+      case 'succeeded':
+        if (!snapshot.candidateAvailable) return text('Kandidatenprofil nicht verfügbar.', 'Candidate profile unavailable.');
+        if (snapshot.profileActive) return text('Kandidatenprofil ist aktiv.', 'Candidate profile is active.');
+        if (snapshot.liveStatus === 'partial') return text('Teilweise erfolgreich – Vorschau verfügbar.', 'Partially successful – preview available.');
+        if (snapshot.liveStatus === 'unavailable') return text('Vorschau verfügbar; Live-VAAPI nicht verfügbar.', 'Preview available; Live VAAPI unavailable.');
+        return text('Vorschau fertig. Aktives Profil unverändert.', 'Preview ready. Active profile unchanged.');
+      case 'outcome_unknown':
+        return text('Auftragsstatus unklar. Nicht automatisch erneut starten.', 'Operation status unknown. Do not retry automatically.');
+      default:
+        return text('Kalibrierung nicht abgeschlossen: ', 'Calibration did not complete: ') +
+          String(snapshot.errorCode || snapshot.state);
+    }
+  }
+
+  function bindCalibration(card, id) {
+    const section = element('section', {className: 'media-transcode-settings-grid'});
+    section.appendChild(element('h4', {}, text('Kalibrierungswizard', 'Calibration wizard')));
+    section.appendChild(element('p', {className: 'media-transcode-settings-muted'}, text(
+      'Misst fehlende Referenzformate auf dem FFmpeg-Ausführungshost. Laufende Wiedergaben bleiben unberührt; für möglichst genaue Messungen am besten keine weitere Transkodierung starten. Die Vorschau verändert das aktive Profil nicht.',
+      'Measures missing reference formats on the FFmpeg execution host. Running playback is unchanged; for accurate measurements avoid other transcoding. The preview does not change the active profile.'
+    )));
+    const actions = element('div', {className: 'media-transcode-settings-actions'});
+    const start = element('button', {type: 'button', className: 'primary-button'}, text('Kalibrierung starten', 'Start calibration'));
+    const refresh = element('button', {type: 'button'}, text('Status aktualisieren', 'Refresh status'));
+    const status = element('p', {role: 'status', 'aria-live': 'polite'}, '');
+    const results = element('div', {'data-media-transcode-candidate': 'true'});
+    actions.appendChild(start);
+    actions.appendChild(refresh);
+    section.appendChild(actions);
+    section.appendChild(status);
+    section.appendChild(results);
+    card.appendChild(section);
+    const url = apiPath(id) + '/calibration';
+    let events = null;
+    let operationId = '';
+    let disposed = false;
+    let reading = false;
+    let readAgain = false;
+    let submitting = false;
+    let requestKey = '';
+    let applyKey = '';
+    let state = '';
+    function closeEvents() {
+      if (events) events.close();
+      events = null;
+    }
+    function subscribe(nextId) {
+      if (operationId === nextId && events) return;
+      closeEvents();
+      operationId = nextId;
+      const api = global.VdrSuiteClientApi;
+      if (!api || typeof api.createClientOperationUpdateSource !== 'function') return;
+      events = api.createClientOperationUpdateSource(nextId);
+      if (!events) return;
+      const hint = event => {
+        let data;
+        try { data = JSON.parse(String(event.data || '')); } catch (_) { return; }
+        if (data && data.operationId === operationId) read();
+      };
+      events.onmessage = hint;
+      events.addEventListener('operation', hint);
+      events.addEventListener('hello', read);
+      events.addEventListener('resync', read);
+      events.onerror = () => {
+        if (!disposed) status.textContent = text(
+          'Live-Status unterbrochen; Serverauftrag läuft unabhängig weiter.',
+          'Live status disconnected; the server operation continues independently.'
+        );
+      };
+    }
+    function display(snapshot) {
+      if (disposed) return;
+      state = String(snapshot.state || '');
+      status.textContent = calibrationStateText(snapshot);
+      start.disabled = submitting || calibrationRunning(state);
+      results.textContent = '';
+      if (snapshot.candidateAvailable) {
+        results.appendChild(element('h5', {}, snapshot.profileActive ?
+          text('Kandidatenprofil (aktiv)', 'Candidate profile (active)') :
+          text('Kandidatenprofil (nicht aktiv)', 'Candidate profile (not active)')));
+        const list = element('dl', {className: 'media-transcode-settings-diagnostics'});
+        liveCalibrationRows(snapshot).forEach(row => {
+          const item = element('div', {});
+          item.appendChild(element('dt', {}, row.key));
+          item.appendChild(element('dd', {}, row.value));
+          list.appendChild(item);
+        });
+        results.appendChild(list);
+        if (snapshot.sourceChanged && !snapshot.profileActive) results.appendChild(element('p', {}, text(
+          'Das aktive Profil wurde seit der Vorschau geändert.',
+          'The active profile changed since the preview.'
+        )));
+        if (!snapshot.profileActive && state === 'succeeded') {
+          const adopt = element('button', {type: 'button', className: 'primary-button',
+            'data-media-transcode-apply': 'true'}, text('Profil übernehmen', 'Apply profile'));
+          adopt.addEventListener('click', () => submit(String(snapshot.operationId), adopt));
+          results.appendChild(adopt);
+        }
+      }
+      if (calibrationRunning(state) && snapshot.operationId) {
+        subscribe(String(snapshot.operationId));
+      } else {
+        closeEvents();
+        operationId = '';
+      }
+    }
+    function read() {
+      if (disposed) return;
+      if (reading || submitting) { readAgain = true; return; }
+      reading = true;
+      return fetch(url, {method: 'GET', credentials: 'same-origin',
+        cache: 'no-store', headers: {Accept: 'application/json'}})
+        .then(parseResponse).then(snapshot => {
+          if (submitting) readAgain = true;
+          else display(snapshot);
+        }).catch(error => {
+          if (!disposed) status.textContent = error.message;
+        }).finally(() => {
+          reading = false;
+          if (readAgain && !disposed) { readAgain = false; read(); }
+        });
+    }
+    refresh.addEventListener('click', read);
+    function submit(previewId, button) {
+      if (disposed || submitting || calibrationRunning(state)) return;
+      let key = previewId ? applyKey : requestKey;
+      if (!key) {
+        // Match the existing operation admission convention; never generate
+        // another key merely because a response was lost.
+        if (global.crypto && typeof global.crypto.randomUUID === 'function')
+          key = global.crypto.randomUUID();
+        else if (global.crypto && typeof global.crypto.getRandomValues === 'function')
+          key = Array.from(global.crypto.getRandomValues(new Uint8Array(16)),
+            value => value.toString(16).padStart(2, '0')).join('');
+        else {
+          status.textContent = text('Vorgangs-ID konnte nicht erzeugt werden.', 'Could not create operation identity.');
+          return;
+        }
+      }
+      if (previewId) applyKey = key;
+      else requestKey = key;
+      submitting = true;
+      start.disabled = true;
+      if (button) button.disabled = true;
+      status.textContent = previewId ? text('Profil wird übernommen …', 'Applying profile …') :
+        text('Kalibrierung wird beauftragt …', 'Requesting calibration …');
+      fetch(url, {method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: Object.assign({Accept: 'application/json', 'Content-Type': 'application/json',
+          'Idempotency-Key': key}, csrfHeaders()),
+        body: JSON.stringify(previewId ? {backendId: id, previewOperationId: previewId} :
+          {backendId: id})}).then(parseResponse).then(snapshot => {
+          if (previewId) {
+            applyKey = '';
+            requestSettings(id).then(active => { if (!disposed) applySnapshot(card, active); })
+              .catch(error => { if (!disposed) status.textContent = error.message; });
+          } else {
+            requestKey = '';
+            applyKey = '';
+          }
+          display(snapshot);
+          readAgain = true;
+        }).catch(error => {
+          // A definitive HTTP rejection may be corrected by the operator.
+          // An uncertain response retains the original idempotency key.
+          if (error.statusCode >= 400 && error.statusCode < 500) {
+            if (previewId) applyKey = '';
+            else requestKey = '';
+          }
+          if (!disposed) status.textContent = error.message;
+        }).finally(() => {
+          submitting = false;
+          if (!disposed) {
+            start.disabled = calibrationRunning(state);
+            if (button) button.disabled = false;
+            if (readAgain) { readAgain = false; read(); }
+          }
+        });
+    }
+    start.addEventListener('click', () => submit('', start));
+    read();
+    return () => { disposed = true; closeEvents(); section.remove(); };
+  }
+
   function settingsMount() {
     return document.querySelector('[data-settings-category="playback"]') ||
       document.querySelector('.settings-panel') ||
@@ -418,13 +621,25 @@
   }
 
   function mount() {
+    if (calibrationCard && (!calibrationCard.isConnected || !selectedSettingsModule() ||
+        calibrationCard.dataset.backendId !== backendId())) {
+      if (disposeCalibration) disposeCalibration();
+      calibrationCard = null;
+      disposeCalibration = null;
+    }
     if (!selectedSettingsModule()) return;
     const id = backendId();
     const target = settingsMount();
     if (!target || !id) return;
 
     const existing = document.getElementById(CARD_ID);
-    if (existing && existing.dataset.backendId === id) return;
+    if (existing && existing.dataset.backendId === id) {
+      if (calibrationCard !== existing) {
+        calibrationCard = existing;
+        disposeCalibration = bindCalibration(existing, id);
+      }
+      return;
+    }
     if (existing) existing.remove();
     if (loadingBackendId === id) return;
 
@@ -433,6 +648,8 @@
     card.dataset.backendId = id;
     target.appendChild(card);
     loadingBackendId = id;
+    calibrationCard = card;
+    disposeCalibration = bindCalibration(card, id);
 
     requestSettings(id).then(function (snapshot) {
       applySnapshot(card, snapshot);

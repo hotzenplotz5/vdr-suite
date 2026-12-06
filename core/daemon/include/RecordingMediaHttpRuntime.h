@@ -24,4 +24,5 @@ int runRecordingMediaHttpRuntime(
     std::function<void()> onTick,
     const HttpListenerWakeup& lifecycleWakeup,
     std::function<void(const std::string&)> onIndexCompleted,
-    MusicMediaSessionRuntime*& musicRuntime);
+    MusicMediaSessionRuntime*& musicRuntime,
+    std::function<void(const std::string&)> onOperationChanged);

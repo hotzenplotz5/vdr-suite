@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <sys/types.h>
 #include <vector>
@@ -34,7 +36,9 @@ public:
         const std::string& workingDirectory,
         std::chrono::milliseconds timeout,
         std::size_t maximumOutputBytes,
-        MediaProcessLimits limits = {}) const;
+        MediaProcessLimits limits = {},
+        const std::atomic<bool>* stopRequested = nullptr,
+        const std::function<void(const std::string&)>& onOutput = {}) const;
 
     pid_t spawnLogged(
         const std::vector<std::string>& argv,

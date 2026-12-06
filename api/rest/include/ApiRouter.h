@@ -495,7 +495,7 @@ public:
 
         if (MediaTranscodeSettingsApiRuntime::instance().tryHandleGet(
                 requestTarget,
-                response))
+                response, actorRef))
         {
             return response;
         }
@@ -782,7 +782,7 @@ public:
         if (MediaTranscodeSettingsApiRuntime::instance().tryHandlePost(
                 requestTarget,
                 body,
-                response))
+                response, actorRef, idempotencyKey))
         {
             return response;
         }

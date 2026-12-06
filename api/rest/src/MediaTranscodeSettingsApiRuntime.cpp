@@ -1,6 +1,7 @@
 #include "MediaTranscodeSettingsApiRuntime.h"
 
 #include "MediaTranscodeBackendSettingsService.h"
+#include "MediaCalibrationOperationRuntime.h"
 #include "Database.h"
 
 #include <cctype>
@@ -38,6 +39,15 @@ bool routeBackendId(
         prefix.size(),
         path.size() - prefix.size() - suffix.size());
     return MediaTranscodeBackendSettingsService::validBackendId(backendId);
+}
+
+bool calibrationRoute(const std::string& target, std::string& backend)
+{
+    const auto path = requestPath(target);
+    const std::string suffix = "/calibration";
+    return path.size() > suffix.size() &&
+        path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+        routeBackendId(path.substr(0, path.size() - suffix.size()), backend);
 }
 
 std::string jsonEscape(const std::string& value)
@@ -291,6 +301,7 @@ void MediaTranscodeSettingsApiRuntime::reset()
 {
     std::lock_guard<std::mutex> lock(mutex_);
     services_.clear();
+    calibrationHandler_ = {};
     database_ = nullptr;
 }
 
@@ -314,11 +325,61 @@ MediaTranscodeSettingsApiRuntime::findOrCreateService(
     return result;
 }
 
+void MediaTranscodeSettingsApiRuntime::setCalibrationHandler(CalibrationHandler handler)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    calibrationHandler_ = std::move(handler);
+}
+
+ApiResponse MediaTranscodeSettingsApiRuntime::calibrationResponse(
+    const MediaCalibrationOperationSnapshot& result)
+{
+    if (result.statusCode >= 400)
+        return errorResponse(result.statusCode, result.errorCode,
+            "Calibration request could not be completed: " + result.errorCode);
+    ApiResponse response;
+    response.statusCode = result.statusCode;
+    response.contentType = "application/json";
+    response.headers["Cache-Control"] = "no-store";
+    std::ostringstream out;
+    out << "{\"operationId\":\"" << jsonEscape(result.operationId)
+        << "\",\"state\":\"" << jsonEscape(result.state)
+        << "\",\"errorCode\":\"" << jsonEscape(result.errorCode)
+        << "\",\"liveStatus\":\"" << jsonEscape(result.liveStatus)
+        << "\",\"sourceChanged\":" << jsonBool(result.sourceChanged)
+        << ",\"candidateAvailable\":" << jsonBool(result.candidateAvailable)
+        << ",\"profileActive\":" << jsonBool(result.profileActive)
+        << ",\"completedFixtures\":" << result.completedFixtures
+        << ",\"totalFixtures\":" << result.totalFixtures
+        << ",\"minimumRealtimeThreshold\":" << result.diagnostics.minimumRealtimeSpeed
+        << ",\"vaapi\":{\"available\":" << jsonBool(result.diagnostics.vaapiAvailable)
+        << "},\"liveVaapiSamples\":[";
+    bool first = true;
+    for (const auto& entry : result.diagnostics.liveVaapiSamples) {
+        if (!first) out << ',';
+        first = false;
+        out << "{\"key\":\"" << jsonEscape(entry.first) << "\",\"speed\":" << entry.second << "}";
+    }
+    out << "]}";
+    response.body = out.str();
+    return response;
+}
+
 bool MediaTranscodeSettingsApiRuntime::tryHandleGet(
     const std::string& requestTarget,
-    ApiResponse& response) const
+    ApiResponse& response, const std::string& actorRef) const
 {
     std::string backendId;
+    if (calibrationRoute(requestTarget, backendId)) {
+        CalibrationHandler handler;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            handler = calibrationHandler_;
+        }
+        response = handler ? handler(backendId, actorRef, "", "", CalibrationAction::Read) :
+            errorResponse(503, "calibration_unavailable", "Calibration unavailable");
+        return true;
+    }
     if (!routeBackendId(requestTarget, backendId)) return false;
 
     MediaTranscodeBackendSettingsService* service = findOrCreateService(backendId);
@@ -349,9 +410,33 @@ bool MediaTranscodeSettingsApiRuntime::tryHandleGet(
 bool MediaTranscodeSettingsApiRuntime::tryHandlePost(
     const std::string& requestTarget,
     const std::string& body,
-    ApiResponse& response) const
+    ApiResponse& response, const std::string& actorRef,
+    const std::string& idempotencyKey) const
 {
     std::string backendId;
+    if (calibrationRoute(requestTarget, backendId)) {
+        std::map<std::string, std::string> strings;
+        std::map<std::string, bool> booleans;
+        const bool parsed = FlatJsonParser(body).parse(strings, booleans);
+        const std::string previewId = stringValue(strings, "previewOperationId");
+        const bool apply = strings.count("previewOperationId") != 0;
+        if (!parsed || strings.size() != (apply ? 2U : 1U) ||
+            (apply && previewId.empty()) || stringValue(strings, "backendId") != backendId ||
+            !booleans.empty() || idempotencyKey.empty()) {
+            response = errorResponse(400, "invalid_calibration_payload",
+                "Calibration requires the selected backend and an Idempotency-Key");
+            return true;
+        }
+        CalibrationHandler handler;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            handler = calibrationHandler_;
+        }
+        response = handler ? handler(backendId, actorRef, idempotencyKey, previewId,
+            apply ? CalibrationAction::Apply : CalibrationAction::Preview) :
+            errorResponse(503, "calibration_unavailable", "Calibration unavailable");
+        return true;
+    }
     if (!routeBackendId(requestTarget, backendId)) return false;
 
     std::map<std::string, std::string> strings;

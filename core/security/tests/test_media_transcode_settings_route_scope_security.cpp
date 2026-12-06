@@ -212,5 +212,18 @@ int main()
             "invalid_backend_scope") != std::string::npos);
     }
 
+    // A host-wide preview uses existing global settings grants; ordinary
+    // per-backend encoder configuration remains unchanged.
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+        const std::string path = "/api/backends/backend-b/settings/media-transcode/calibration";
+        assert(fixture.grantRepository.ensureGrant(fixture.actorId, "role.admin", "backend-b"));
+        assert(!fixture.gate.evaluate(browserPost(fixture, path, "backend-b", true)).allowed);
+        assert(fixture.grantRepository.ensureGrant(fixture.actorId, "role.admin", "*"));
+        const auto start = fixture.gate.evaluate(browserPost(fixture, path, "backend-b", true));
+        assert(start.allowed && start.authorizationDecision.backendId == "*");
+        assert(!fixture.gate.evaluate(browserPost(fixture, path, "backend-b", false)).allowed);
+        assert(fixture.gate.evaluate(browserGet(fixture, path)).allowed);
+    }
     return 0;
 }

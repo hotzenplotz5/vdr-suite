@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <regex>
+#include <set>
 #include <unistd.h>
 #include <utility>
 
@@ -287,7 +288,9 @@ bool MediaTranscodeBackendSettingsService::resolvePolicy(
 
 MediaCalibrationPreviewResult
 MediaTranscodeBackendSettingsService::prepareCalibrationPreview(
-    const std::string& candidateProfilePath) const
+    const std::string& candidateProfilePath,
+    const std::atomic<bool>* stopRequested,
+    const std::function<void(unsigned, unsigned)>& progress) const
 {
     MediaCalibrationPreviewResult result;
     MediaTranscodePolicy current;
@@ -314,14 +317,42 @@ MediaTranscodeBackendSettingsService::prepareCalibrationPreview(
         result.reason = "profile_path_unavailable";
         return result;
     }
-    // Fixed server-owned arguments. The enclosing timeout accommodates the
-    // existing individual fixture and benchmark timeouts.
+    // Fixed server-owned arguments. Progress is based on actual completed
+    // fixture records, not elapsed time or predicted throughput.
+    std::string pending;
+    std::set<std::string> completed;
+    const auto observe = [&](const std::string& chunk) {
+        if (!progress) return;
+        pending += chunk;
+        std::size_t end;
+        static const std::set<std::string> catalog{
+            "h264-sd", "h264-hd", "mpeg2-sd", "h264-sd-704", "h264-sd-544", "h264-hd-1440"};
+        constexpr const char* prefix = "LIVE_FIXTURE_RESULT=";
+        while ((end = pending.find('\n')) != std::string::npos) {
+            const std::string line = pending.substr(0, end);
+            pending.erase(0, end + 1);
+            if (line.rfind(prefix, 0) != 0) continue;
+            const auto space = line.find(' ');
+            if (space == std::string::npos) continue;
+            const auto name = line.substr(std::string(prefix).size(),
+                space - std::string(prefix).size());
+            const auto outcome = line.substr(space + 1);
+            if (catalog.count(name) &&
+                (outcome == "PASS" || outcome == "slow" || outcome == "retained" || outcome == "FAILED") &&
+                completed.insert(name).second)
+                progress(static_cast<unsigned>(completed.size()),
+                         static_cast<unsigned>(catalog.size()));
+        }
+    };
+    // The enclosing timeout accommodates the existing helper timeouts.
     const auto process = MediaProcessRunner().runAndCapture(
         {executable, "--wizard-preview", "--profile-source", source.string(),
          "--output", candidate.string(), "--vaapi-device", current.vaapiDevice(),
          "--real-seconds", "15"},
-        "/", std::chrono::hours(3), 64U * 1024U);
-    if (!process.completed || (process.exitCode != 0 && process.exitCode != 3)) {
+        "/", std::chrono::hours(3), 64U * 1024U, {}, stopRequested, observe);
+    if (!process.completed || process.timedOut || process.outputLimitExceeded ||
+        process.reasonCode == "process_cancelled" ||
+        (process.exitCode != 0 && process.exitCode != 3)) {
         result.reason = "calibration_preview_execution_failed";
         return result;
     }

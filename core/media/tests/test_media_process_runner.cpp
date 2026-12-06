@@ -104,6 +104,20 @@ int main()
         assert(result.reasonCode == "process_output_limit_exceeded");
     }
 
+    {
+        std::atomic<bool> stop{false};
+        std::thread cancel([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            stop.store(true);
+        });
+        const auto result = runner.runAndCapture(
+            {"/bin/sh", "-c", "sleep 30 & wait"}, workingDirectory,
+            std::chrono::seconds(5), 4096, {}, &stop);
+        cancel.join();
+        assert(result.started && result.completed && !result.success);
+        assert(!result.timedOut && result.reasonCode == "process_cancelled");
+    }
+
     const std::filesystem::path testRoot =
         std::filesystem::temp_directory_path() /
         "vdr-suite-phase65-process-runner-test";

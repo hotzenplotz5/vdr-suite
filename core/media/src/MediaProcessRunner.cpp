@@ -102,12 +102,19 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
     const std::string& workingDirectory,
     std::chrono::milliseconds timeout,
     std::size_t maximumOutputBytes,
-    MediaProcessLimits limits) const
+    MediaProcessLimits limits,
+    const std::atomic<bool>* stopRequested,
+    const std::function<void(const std::string&)>& onOutput) const
 {
     MediaProcessCaptureResult result;
     if (!validInvocation(argv, workingDirectory) ||
         timeout.count() <= 0 || maximumOutputBytes == 0) {
         result.reasonCode = "invalid_process_invocation";
+        return result;
+    }
+
+    if (stopRequested && stopRequested->load()) {
+        result.reasonCode = "process_cancelled";
         return result;
     }
 
@@ -184,6 +191,10 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
                     break;
                 }
                 result.output.append(buffer, bytes);
+                if (onOutput) {
+                    try { onOutput(std::string(buffer, bytes)); }
+                    catch (...) { /* advisory progress must not orphan the child */ }
+                }
                 continue;
             }
             if (readBytes == 0) {
@@ -213,6 +224,11 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
             break;
         }
 
+        if (stopRequested && stopRequested->load()) {
+            result.reasonCode = "process_cancelled";
+            signalProcessGroup(pid, SIGKILL);
+            break;
+        }
         if (std::chrono::steady_clock::now() >= deadline) {
             result.timedOut = true;
             result.reasonCode = "process_timeout";
@@ -243,6 +259,7 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
         result.completed &&
         !result.timedOut &&
         !result.outputLimitExceeded &&
+        result.reasonCode != "process_cancelled" &&
         result.exitCode == 0;
     return result;
 }

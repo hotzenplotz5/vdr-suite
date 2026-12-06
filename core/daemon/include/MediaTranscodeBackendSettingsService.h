@@ -3,6 +3,7 @@
 #include "MediaTranscodeBackendSettingsRepository.h"
 #include "MediaTranscodePolicy.h"
 
+#include <atomic>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -68,7 +69,9 @@ public:
     // Internal operation-worker entry point. The caller owns its private
     // candidate path, durable lifecycle and publication; no HTTP or activation.
     MediaCalibrationPreviewResult prepareCalibrationPreview(
-        const std::string& candidateProfilePath) const;
+        const std::string& candidateProfilePath,
+        const std::atomic<bool>* stopRequested = nullptr,
+        const std::function<void(unsigned, unsigned)>& progress = {}) const;
 
     const std::string& backendId() const
     {
