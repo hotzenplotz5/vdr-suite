@@ -247,7 +247,11 @@ bool enrichEpgIndex(
                     mediaTypeEvidence);
             if (!evidenceStored)
             {
+                // Do not resolve or write the rest of the batch against a
+                // failing store. Uncommitted candidates remain eligible and
+                // the existing retry deadline is calculated below.
                 success = false;
+                break;
             }
         }
 

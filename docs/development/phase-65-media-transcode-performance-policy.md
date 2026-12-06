@@ -1299,3 +1299,24 @@ changes, new service or polling. Existing backend runtime test
 covers single/mixed/unknown domains and malformed payload.
 The actual event domains of the measured incident are unknown;
 new bounded boolean diagnostics expose them on future events.
+
+### LIVE-PERF.7 — first observed quiescent EPG worker and write contention
+
+On the still-installed 1fdb866a runtime PID 15887 at 16:19:34,
+top reports 95.6% system CPU idle, all 33 daemon threads sleeping,
+and the formerly hot thread 15901 at 0.0% CPU. A subsequent
+15-second targeted perf recording had no samples. This is the first
+observed quiescent state after the deadline-driven EPG change,
+not a sustained-load average or full parallel playback acceptance.
+The earlier journal confirms eight "SQLite error: database is locked"
+messages at 16:09:26 followed by one failed Genre continuation.
+The existing candidate loop still resolved and attempted persistence
+for all eight candidates after the first failed write. End that drain
+on the first persistence failure; leave uncommitted candidates
+eligible for the existing 60-second retry. No global SQLite timeout,
+transaction ownership, schema or lock policy changes. Regression
+uses a competing SQLite writer on the same test database, verifies
+one attempted candidate before failure and both candidates processed
+after release. The exact competing production connection is not
+identified by the generic SQLite log. Full CI and host installation
+of this follow-up remain pending.

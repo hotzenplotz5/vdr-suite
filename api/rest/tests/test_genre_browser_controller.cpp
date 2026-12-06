@@ -8,6 +8,8 @@
 #include "IEpgScraperMetadataResolver.h"
 #include "PublicApiRuntime.h"
 
+#include <sqlite3.h>
+
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -662,6 +664,40 @@ int main()
     assert(contains(
         thriller,
         "/api/epg/cache/metadata/image?backend=default&channelId=C-1&eventId=100&kind=gallery&index=1"));
+
+    // Hold a real SQLite writer transaction on an independent handle.
+    // The failed batch must stop after the first candidate; nothing is
+    // lost and both candidates are eligible once the writer releases.
+    const std::string start = std::to_string(now + 600);
+    const std::string end = std::to_string(now + 3600);
+    assert(database.execute(
+        "INSERT INTO epg_events VALUES"
+        "('contention-test','C-1','9001','First','','','" + start +
+        "','" + end + "',3000,''),"
+        "('contention-test','C-1','9002','Second','','','" + start +
+        "','" + end + "',3000,'');"));
+    FakeEpgResolver contentionResolver;
+    runtime.registerEpgScraperMetadataResolver("contention-test", contentionResolver);
+    Database competingWriter;
+    assert(competingWriter.open(filename));
+    assert(competingWriter.execute("BEGIN IMMEDIATE TRANSACTION;"));
+    assert(sqlite3_busy_timeout(database.handle(), 0) == SQLITE_OK);
+    const auto retryStarted = nowEpochSeconds();
+    std::int64_t retryEpoch = 0;
+    assert(!runtime.continueEpgEnrichment(
+        "contention-test", now, now + 172800, 8, &retryEpoch));
+    assert(contentionResolver.calls == 1);
+    assert(retryEpoch >= retryStarted + 60);
+    assert(retryEpoch <= nowEpochSeconds() + 60);
+    assert(competingWriter.execute("ROLLBACK;"));
+    competingWriter.close();
+    assert(sqlite3_busy_timeout(database.handle(), 5000) == SQLITE_OK);
+    assert(runtime.continueEpgEnrichment(
+        "contention-test", now, now + 172800, 8, &retryEpoch));
+    assert(contentionResolver.calls == 3);
+    assert(runtime.continueEpgEnrichment(
+        "contention-test", now, now + 172800, 8, &retryEpoch));
+    assert(contentionResolver.calls == 3);
 
     runtime.reset();
     database.close();
