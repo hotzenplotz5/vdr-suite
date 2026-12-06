@@ -132,6 +132,59 @@ def generate_fixture(
     return output
 
 
+# Versioned synthetic DVB-like references. The actual probe, not the
+# fixture name, determines the exact native calibration key.
+LIVE_FIXTURES = {
+    "h264-sd": ("720x576", "libx264", "main", "3.0", "64/45"),
+    "h264-hd": ("1920x1080", "libx264", "high", "4.1", "1/1"),
+    "mpeg2-sd": ("720x576", "mpeg2video", "main", "main", "64/45"),
+}
+
+
+def live_fixture_command(ffmpeg: str, name: str, seconds: int,
+                         output: pathlib.Path) -> list[str]:
+    size, encoder, profile, level, sar = LIVE_FIXTURES[name]
+    codec_options = (
+        ["-preset", "veryfast", "-crf", "18", "-x264-params", "tff=1"]
+        if encoder == "libx264" else
+        ["-b:v", "6M", "-maxrate", "8M", "-bufsize", "1835008", "-top", "1"]
+    )
+    return [
+        ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
+        "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=50",
+        "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000",
+        "-t", str(seconds + 2),
+        "-vf", f"tinterlace=mode=interleave_top,setsar={sar}",
+        "-c:v", encoder, "-profile:v", profile, "-level:v", level,
+        "-flags", "+ilme+ildct", *codec_options,
+        "-pix_fmt", "yuv420p", "-c:a", "mp2", "-b:a", "192k", "-ac", "2",
+        "-f", "mpegts", str(output),
+    ]
+
+
+def generate_live_fixture(ffmpeg: str, name: str, seconds: int,
+                          root: pathlib.Path) -> pathlib.Path:
+    output = root / f"{name}.ts"
+    run_checked(live_fixture_command(ffmpeg, name, seconds, output),
+                timeout=max(120, (seconds + 2) * 30),
+                description=f"live fixture generation for {name}")
+    return output
+
+
+def live_fixture_matches(name: str, video: dict) -> bool:
+    size, encoder, profile, level, sar = LIVE_FIXTURES[name]
+    width, height = (int(value) for value in size.split("x"))
+    return (
+        video.get("codec_name") == ("h264" if encoder == "libx264" else encoder)
+        and video.get("profile") == profile.capitalize()
+        and video.get("level") == (int(level.replace(".", "")) if encoder == "libx264" else 8)
+        and (video.get("width"), video.get("height")) == (width, height)
+        and video.get("sample_aspect_ratio") == sar.replace("/", ":")
+        and positive_frame_rate(video.get("avg_frame_rate")) == Fraction(25)
+        and bool(live_native_calibration_key(video))
+    )
+
+
 def speed_from_completed(
     completed: subprocess.CompletedProcess[str], description: str
 ) -> float:
@@ -455,6 +508,7 @@ def live_output_supported(probe: dict, seconds: int, reference: dict | None = No
 def merge_live_vaapi_sample(
     lines: list[str], device: pathlib.Path, speed: float, seconds: int,
     start_seconds: int, mpeg2_sd: bool = False, native_key: str = "",
+    source_kind: str = "",
 ) -> list[str]:
     # Preserve all existing calibration values; do not generate or remeasure
     # software/UHD workloads merely to update one live transformation.
@@ -469,7 +523,7 @@ def merge_live_vaapi_sample(
         raise RuntimeError("invalid measured VAAPI speed")
     key = native_key or ("live-mpeg2-sd.vaapi" if mpeg2_sd else "deinterlace.vaapi")
     comment = native_key or ("live-mpeg2-sd.vaapi" if mpeg2_sd else "live-deinterlace.vaapi")
-    source_kind = "real-native-interlaced-sdr-with-audio" if native_key else ("real-576i-mpeg2-sdr-with-audio" if mpeg2_sd else "real-1080i-h264-sdr-with-audio")
+    source_kind = source_kind or ("real-native-interlaced-sdr-with-audio" if native_key else ("real-576i-mpeg2-sdr-with-audio" if mpeg2_sd else "real-1080i-h264-sdr-with-audio"))
     updated = [
         l for l in lines if not l.strip().startswith(
             (f"{key}=", f"# {comment}.")
@@ -489,7 +543,7 @@ def merge_live_vaapi_sample(
 def calibrate_live_deinterlace(
     ffmpeg: str, ffprobe: str, source: pathlib.Path, profile: pathlib.Path,
     seconds: int, start_seconds: int, device: pathlib.Path,
-    mpeg2_sd: bool = False, native: bool = False,
+    mpeg2_sd: bool = False, native: bool = False, fixture_name: str = "",
 ) -> float:
     original = profile.read_text(encoding="utf-8")
     # Validate that the requested update can preserve existing calibration
@@ -500,7 +554,13 @@ def calibrate_live_deinterlace(
                            "reference must be 8-bit SDR 720x576i MPEG-2 with audio" if mpeg2_sd else
                            "reference must be 8-bit SDR 1080i H.264 with audio")
     video = next(s for s in reference["streams"] if s.get("codec_type") == "video")
+    if fixture_name and not live_fixture_matches(fixture_name, video):
+        raise RuntimeError("generated live fixture format mismatch: " +
+                           json.dumps(video, sort_keys=True))
     native_key = live_native_calibration_key(video) if native else ""
+    source_kind = f"generated-live-fixture-v1:{fixture_name}" if fixture_name else ""
+    if fixture_name:
+        print(f"LIVE_FIXTURE_KEY={native_key}")
     sd_video = video if mpeg2_sd or native else None
     merge_live_vaapi_sample(original.splitlines(), device, 1.0, seconds, start_seconds, mpeg2_sd, native_key)
     with tempfile.TemporaryDirectory(prefix="vdr-suite-live-vaapi-") as temp:
@@ -529,7 +589,7 @@ def calibrate_live_deinterlace(
     if profile.read_text(encoding="utf-8") != original:
         raise RuntimeError("calibration profile changed during measurement")
     write_profile_lines(profile, merge_live_vaapi_sample(
-        original.splitlines(), device, speed, seconds, start_seconds, mpeg2_sd, native_key))
+        original.splitlines(), device, speed, seconds, start_seconds, mpeg2_sd, native_key, source_kind))
     return speed
 
 
@@ -581,6 +641,10 @@ def main() -> int:
         help="benchmark a detected native interlaced H.264/MPEG-2 format and preserve all other samples",
     )
     parser.add_argument(
+        "--live-fixture", choices=tuple(LIVE_FIXTURES),
+        help="generate a DVB-like TS reference and benchmark its exact native VAAPI format; use --real-seconds for duration",
+    )
+    parser.add_argument(
         "--uhd-source",
         help="optional real UHD file or .rec directory for the UHD workload",
     )
@@ -611,8 +675,8 @@ def main() -> int:
         return 2
     live_sources = [source for source in (args.live_deinterlace_source, args.live_mpeg2_sd_source,
                                           args.live_native_source) if source]
-    if live_sources:
-        if len(live_sources) != 1 or args.no_vaapi or args.standard_source or args.deinterlace_source or args.uhd_source:
+    if live_sources or args.live_fixture:
+        if len(live_sources) + bool(args.live_fixture) != 1 or args.no_vaapi or args.standard_source or args.deinterlace_source or args.uhd_source:
             parser.error("select exactly one live hardware-only calibration")
         mpeg2_sd = bool(args.live_mpeg2_sd_source)
         ffprobe = shutil.which("ffprobe")
@@ -621,16 +685,25 @@ def main() -> int:
             print("live VAAPI: ffprobe or render device unavailable", file=sys.stderr)
             return 2
         try:
-            source = resolve_reference(live_sources[0])
-            assert source is not None
-            speed = calibrate_live_deinterlace(
-                ffmpeg, ffprobe, source, pathlib.Path(args.output),
-                args.real_seconds, args.real_start, device, mpeg2_sd, bool(args.live_native_source))
+            if args.live_fixture:
+                with tempfile.TemporaryDirectory(prefix="vdr-suite-live-fixture-") as temp:
+                    source = generate_live_fixture(ffmpeg, args.live_fixture,
+                                                   args.real_seconds, pathlib.Path(temp))
+                    speed = calibrate_live_deinterlace(
+                        ffmpeg, ffprobe, source, pathlib.Path(args.output),
+                        args.real_seconds, 0, device, native=True,
+                        fixture_name=args.live_fixture)
+            else:
+                source = resolve_reference(live_sources[0])
+                assert source is not None
+                speed = calibrate_live_deinterlace(
+                    ffmpeg, ffprobe, source, pathlib.Path(args.output),
+                    args.real_seconds, args.real_start, device, mpeg2_sd, bool(args.live_native_source))
         except (RuntimeError, OSError, ValueError, TypeError, subprocess.TimeoutExpired) as error:
             print(f"live VAAPI: {error}", file=sys.stderr)
             return 3
         verdict = "PASS" if speed >= MINIMUM_REALTIME_SPEED else "slow"
-        label = "LIVE_NATIVE_VAAPI" if args.live_native_source else ("LIVE_SD_VAAPI" if mpeg2_sd else "LIVE_VAAPI")
+        label = "LIVE_NATIVE_VAAPI" if args.live_native_source or args.live_fixture else ("LIVE_SD_VAAPI" if mpeg2_sd else "LIVE_VAAPI")
         print(f"{label}={speed:.3f}x {verdict}")
         print(f"Updated {args.output}; existing software/UHD samples preserved.")
         return 0
