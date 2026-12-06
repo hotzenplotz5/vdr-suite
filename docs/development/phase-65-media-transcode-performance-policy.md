@@ -1254,3 +1254,18 @@ epochs, successful empty vs SQL failure, backend storage wake and
 dirty debounce. Full native compile/CI and repeated real profiling
 pending. Recording refresh duplication and artwork prewarm are
 separate measured follow-ups; this patch does not change them.
+
+The operator's incremental GCC 15 build of product pin
+1fdb866a20d66431532f0da5f0aba371fd5ae8e6 (including the EPG deadline
+change 38bac4ec and follow-up regressions) reports WARNING_COUNT=0
+and BUILD_RC=0. Canonical runtime-stage.wY4g5EYN sealed 100 files
+and 28 directories, deployed with RUNTIME_DEPLOYMENT_MATCH=YES;
+service active, PID 15887. Candidate, installed and running SHA256:
+463bc6d03dead39bef5c9e52ed05a035f02ad8f7751e4172f189a75dfc74cf59.
+Existing backend-agent configuration and optional Music/Image
+frontend modules were preserved. Exact product pin workflows all
+completed successfully: VDR-Suite CI 47663322154, Recording R2
+47663322207, Public-v1 Recording + Genre 47663322152 and VIDAA
+47663322246. This confirms build, deployment and CI, not warm-host
+CPU reduction or real metadata freshness/parallel playback acceptance.
+No repeat installation for the documentation record.
