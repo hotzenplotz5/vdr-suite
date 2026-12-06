@@ -127,6 +127,21 @@ async function test() {
   adminStatus = {installationState: 'present', desiredEnabled: true};
   assert.equal(await ctx.refreshMediaImportVisibility('default'), true);
   assert.equal(tab.hidden, false, 'reenable without browser reload');
+  // Normal users cannot read admin settings; Core's advisory disable still
+  // hides both entries, even if the Agent is offline.
+  adminStatus = null;
+  moduleApi.readCapabilityState = () => Promise.resolve({
+    available: false, explicitlyDisabled: true
+  });
+  assert.equal(await ctx.refreshMediaImportVisibility('default'), false);
+  assert.equal(tab.hidden, true);
+  assert.equal(host.children.length, 0);
+  moduleApi.readCapabilityState = () => Promise.resolve({
+    available: true, explicitlyDisabled: false
+  });
+  assert.equal(await ctx.refreshMediaImportVisibility('default'), true);
+  assert.equal(tab.hidden, false);
+  assert.equal(host.children.length, 1);
   ctx.logout();
   assert.equal(host.children.length, 0);
   assert.equal(await ctx.refreshMediaImportVisibility('default'), false);

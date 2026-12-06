@@ -6242,12 +6242,19 @@ void PublicApiRuntime::resetMediaImportCapabilityLookup()
 bool PublicApiRuntime::lookupMediaImportCapability(
     const std::string& actorId, const std::string& backendId) const
 {
+    return observeMediaImportCapability(actorId, backendId).available;
+}
+
+PublicApiRuntime::MediaImportCapabilityObservation
+PublicApiRuntime::observeMediaImportCapability(
+    const std::string& actorId, const std::string& backendId) const
+{
     MediaImportCapabilityLookup lookup;
     {
         std::lock_guard<std::mutex> lock(mediaImportCapabilityLookupMutex_);
         lookup = mediaImportCapabilityLookup_;
     }
-    return lookup && lookup(actorId, backendId);
+    return lookup ? lookup(actorId, backendId) : MediaImportCapabilityObservation{};
 }
 
 void PublicApiRuntime::registerSearchTimerCreate(SearchTimerCreate handler)
@@ -10040,12 +10047,13 @@ bool PublicApiRuntime::tryHandleGet(
                 requestId, correlationId);
             return true;
         }
-        const bool available = lookupMediaImportCapability(
+        const auto observation = observeMediaImportCapability(
             actorRef, mediaCapabilityBackendId);
         response = jsonResponse(
             "{\"backendId\":\"" + jsonEscape(mediaCapabilityBackendId) +
             "\",\"capability\":\"addons.media.import\",\"available\":" +
-            std::string(available ? "true" : "false") +
+            std::string(observation.available ? "true" : "false") +
+            (observation.explicitlyDisabled ? ",\"explicitlyDisabled\":true" : "") +
             ",\"links\":{\"self\":\"" + jsonEscape(path) + "\"}}",
             requestId, correlationId);
         return true;

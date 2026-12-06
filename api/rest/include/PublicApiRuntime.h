@@ -1793,9 +1793,16 @@ public:
         const std::string& actorId, const std::string& backendId,
         const std::string& sourceId, bool refresh, bool cachedFirst)>;
 
+    struct MediaImportCapabilityObservation {
+        bool available = false;
+        bool explicitlyDisabled = false;
+        MediaImportCapabilityObservation() = default;
+        MediaImportCapabilityObservation(bool value, bool disabled = false)
+            : available(value && !disabled), explicitlyDisabled(disabled) {}
+    };
     using MediaImportCapabilityLookup =
-        std::function<bool(const std::string& actorId,
-                           const std::string& backendId)>;
+        std::function<MediaImportCapabilityObservation(const std::string& actorId,
+                                                        const std::string& backendId)>;
 
     using BackendCollectionLookup =
         std::function<PublicBackendCollectionResult(
@@ -2069,6 +2076,8 @@ public:
 
     void registerMediaImportCapabilityLookup(MediaImportCapabilityLookup lookup);
     void resetMediaImportCapabilityLookup();
+    MediaImportCapabilityObservation observeMediaImportCapability(
+        const std::string& actorId, const std::string& backendId) const;
     bool lookupMediaImportCapability(const std::string& actorId,
                                      const std::string& backendId) const;
 

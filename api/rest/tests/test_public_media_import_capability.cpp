@@ -102,6 +102,21 @@ int main()
     assert(patch.statusCode == 405);
     assert(patch.headers.at("Allow") == "GET");
 
+    api.registerMediaImportCapabilityLookup(
+        [](const std::string& actor, const std::string&) {
+            return PublicApiRuntime::MediaImportCapabilityObservation{
+                false, actor == "actor:alice"};
+        });
+    ApiResponse disabled;
+    assert(api.tryHandleGet(path, "actor:alice", "disabled", "", disabled,
+                            "", "", scopes));
+    assert(disabled.body.find("\"explicitlyDisabled\":true") != std::string::npos);
+    assert(disabled.body.find("\"available\":false") != std::string::npos);
+    ApiResponse undisclosed;
+    assert(api.tryHandleGet(path, "actor:bob", "undisclosed", "", undisclosed,
+                            "", "", scopes));
+    assert(undisclosed.body.find("explicitlyDisabled") == std::string::npos);
+
     api.resetMediaImportCapabilityLookup();
     return 0;
 }

@@ -81,7 +81,17 @@ def run():
         for name, grid, rotate in (("single", False, False), ("grid", True, False),
                                    ("rotated", True, True)):
             (root / (name + ".heic")).write_bytes(make_fixture(root, grid, rotate))
-        subprocess.run([test, helper, directory], check=True, timeout=30)
+        # Exercise the actual optional runtime staging target, not a second
+        # hand-built package layout. No system directories are modified.
+        stage = root / "stage"
+        subprocess.run(["make", "stage-image-gallery-runtime", "PREFIX=/usr",
+                        "DESTDIR=" + str(stage),
+                        "BUILD_DIR=" + str(Path(helper).parent.parent)],
+                       check=True, timeout=60)
+        installed = stage / "usr/libexec/vdr-suite/addons/image/vdr-suite-heif-preview"
+        assert installed.read_bytes() == Path(helper).read_bytes()
+        assert (stage / "usr/share/vdr-suite/web/frontend/modules/image-gallery.js").is_file()
+        subprocess.run([test, str(installed), directory], check=True, timeout=30)
         for name, width, height in (("single", 64, 64), ("grid", 128, 64),
                                     ("rotated", 64, 128)):
             path = str(root / (name + ".jpg"))

@@ -279,14 +279,19 @@ function refreshMediaImportVisibility(backendId) {
     return Promise.resolve(false);
 
   // The capability describes whether an action is possible NOW; it is not a
-  // package presence or configured-activation check. Read the existing admin
-  // status when permitted. Non-admins and transient read failures get "unknown",
-  // never a speculative "not installed" or a new browser-level deny.
+  // package presence check. The Core observation also carries explicit disable
+  // for authorized non-admins. Read existing admin status when permitted;
+  // transient read failures are never speculative evidence of uninstall.
   const addon = window.VdrSuiteAddonSettings;
   const capability = Promise.resolve().then(function () {
-    return moduleApi.checkCapability(backendId);
-  }).then(function (available) {
-    return {available: available === true};
+    return typeof moduleApi.readCapabilityState === 'function'
+      ? moduleApi.readCapabilityState(backendId)
+      : moduleApi.checkCapability(backendId);
+  }).then(function (state) {
+    return {
+      available: state === true || Boolean(state && state.available === true),
+      explicitlyDisabled: Boolean(state && state.explicitlyDisabled === true)
+    };
   }, function (error) {
     return {error: error};
   });
@@ -322,8 +327,9 @@ function refreshMediaImportVisibility(backendId) {
     const absent = status && status.installationState === 'absent' && !available;
     const activationKnown = status &&
       typeof status.desiredEnabled === 'boolean';
-    const explicitlyDisabled = activationKnown && status.desiredEnabled === false &&
-      status.activatedByInstall !== true;
+    const explicitlyDisabled = cap.explicitlyDisabled === true ||
+      (activationKnown && status.desiredEnabled === false &&
+       status.activatedByInstall !== true);
     if (absent || explicitlyDisabled) {
       mediaImportKnownBackendId = '';
       mediaToolsHomeAllowedBackendId = '';

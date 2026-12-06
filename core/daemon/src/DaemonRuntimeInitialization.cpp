@@ -1029,8 +1029,11 @@ bool DaemonRuntime::initialize()
         });
     PublicApiRuntime::instance().registerMediaImportCapabilityLookup(
         [this](const std::string& actorId, const std::string& backendId)
+            -> PublicApiRuntime::MediaImportCapabilityObservation
         {
-            if (!mediaImportOperationFence_) return false;
+            if (!mediaImportOperationFence_) return {};
+            if (mediaImportOperationFence_->explicitlyDisabledForBrowse(actorId, backendId))
+                return {false, true};
             const auto now = std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
             std::string reason;

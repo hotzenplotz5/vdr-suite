@@ -102,13 +102,22 @@
 
   // Advisory observation for the shell tab; NEVER an import/delete gate.
   // Core alone authorizes an explicitly confirmed action on its POST route.
-  function checkCapability(backendId) {
+  function readCapabilityState(backendId) {
     return publicClient().getMediaImportCapability(readOptions(backendId))
       .then(function (result) {
-        return Boolean(result && result.available === true &&
-          result.backendId === backendId &&
-          result.capability === 'addons.media.import');
+        const valid = result && result.backendId === backendId &&
+          result.capability === 'addons.media.import';
+        return {
+          available: Boolean(valid && result.available === true),
+          explicitlyDisabled: Boolean(valid && result.explicitlyDisabled === true)
+        };
       });
+  }
+
+  function checkCapability(backendId) {
+    return readCapabilityState(backendId).then(function (state) {
+      return state.available;
+    });
   }
 
   function makeKey() {
@@ -6007,6 +6016,7 @@
 
   const api = Object.freeze({
     checkCapability: checkCapability,
+    readCapabilityState: readCapabilityState,
     activate: activate,
     deactivate: deactivate,
     clearSession: clearSession
