@@ -903,3 +903,48 @@ reported `MEDIA_FIRST_RUN=PROFILE_PRESENT`, `FIRST_RUN_RC=0` and
 skipped. No repeat benchmark is required for this branch. This verifies
 the non-mutating helper behavior on the existing host, not a real package
 first-start, an absent-profile hardware run, or browser wizard acceptance.
+
+
+### LIVE-PERF.6 — deployed yaVDR and browser preview evidence (2026-12-06)
+
+Product-code pin `99e6f3b6220237cf646cb55d1b6e5c583e00925a`.
+The four regular workflows at documentation HEAD
+`372cd6b5727235ecae8a701958cbd0b200455e8c` passed (VDR-Suite CI
+13927, Recording R2 3447, Public-v1 3488, VIDAA 3469).
+The existing installer flagged the new runtime's ensureSchema call;
+review established that MutationOperationRepository.cpp is byte-identical
+to the previously deployed source and the old daemon already initialized
+that schema. The operator applied the sealed daemon with the reviewed
+no-backup decision, then deployed the sealed full runtime (106 files,
+33 directories) and verified RUNTIME_DEPLOYMENT_MATCH=YES.
+Candidate, installed executable and running /proc/62212/exe all reported
+SHA-256 `10026a95051925758a1162c921b88029d3c4aba644f9435c2a8be5013af00b0e`.
+Existing daemon/agent configuration and optional Music/Image Gallery
+frontend files were preserved. Installed helper reported wizard protocol 2.
+Actual systemd first-run invocation at 13:54:27 reported
+MEDIA_FIRST_RUN=PROFILE_PRESENT, LOCAL_BACKEND_SETUP=ALREADY_CONFIGURED
+and Result=success. Production profile remained unchanged.
+
+Actual mobile browser screenshots at 14:01–14:02 show no initial
+calibration request, running request, progress 5/6 and completed candidate
+with the explicit apply action. The active profile was reported unchanged.
+All six generated reference samples are displayed as realtime-capable:
+
+| Generated native format (nominal 25/1 key) | VAAPI speed |
+|---|---:|
+| H.264 Main L3.0 544x576 interlaced | 15.900x |
+| H.264 Main L3.0 704x576 interlaced | 15.300x |
+| H.264 Main L3.0 720x576 interlaced | 14.300x |
+| H.264 High L4.1 1440x1080 interlaced | 7.910x |
+| H.264 High L4.1 1920x1080 interlaced | 6.150x |
+| MPEG-2 Main@Main 720x576 interlaced | 16.200x |
+
+Existing deinterlace.vaapi=6.850, live-mpeg2-sd.vaapi=11.200 and
+live-native.h264.720x576.main.30.50-1.vaapi=13.300 are retained in the
+candidate. These are isolated reference measurements, not concurrent
+stream capacity. Browser preview acceptance passes. The screenshots do
+not independently establish SSE reconnect after navigation or a successful
+profile adoption; the apply action is still visible and the candidate is
+explicitly not active. No repeat calibration or build is needed for
+adoption acceptance. Actual absent-profile first installation and MLD
+package delivery remain separate open acceptance items.
