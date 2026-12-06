@@ -3,7 +3,6 @@
 #include "LocalVdrRecordingSourceResolver.h"
 #include "MediaPresentationSelector.h"
 #include "MediaSessionRepository.h"
-#include "MediaTranscodeSettingsApiRuntime.h"
 #include "RecordingMediaSessionRequestParser.h"
 #include "RecordingMediaSessionRuntime.h"
 #include "RecordingMediaTrackContract.h"
@@ -104,15 +103,6 @@ bool appendRecordingSubtitleSidecar(
     return RecordingSubtitleSidecar::appendTo(
         source,
         resolved.source.recordingDirectory);
-}
-
-std::string transcodePolicyReasonCode(const MediaPresentationProfile& profile)
-{
-    if (profile.reason.find("forced VAAPI does not support") != std::string::npos)
-        return "forced_vaapi_transformation_unsupported";
-    if (profile.reason.find("forced VAAPI is unavailable") != std::string::npos)
-        return "forced_vaapi_unavailable";
-    return "media_transcode_capacity_unproven";
 }
 
 ApiResponse trackResponse(
@@ -374,12 +364,8 @@ ApiResponse RecordingMediaSessionController::selectAudioTrack(
         source, request.capabilities, sourceAudioStreamIndex);
     if (!profile.available || profile.profileId != "progressive-fmp4")
         return jsonError(409, "recording_audio_track_selection_unsupported");
-    if (profile.videoAction == MediaTrackAction::Transcode) {
-        const MediaTranscodePolicy policy =
-            MediaTranscodeSettingsApiRuntime::instance().resolvePolicy(request.backendId);
-        profile = policy.apply(profile);
-        if (!profile.available) return jsonError(503, transcodePolicyReasonCode(profile));
-    }
+    // The existing runtime retains the session's resolved video encoder.
+    // Audio-only replacement is not a new-session policy decision.
 
     const RecordingMediaSessionAudioTrackSelectionResult selected =
         mediaSessionRuntime_->selectAudioTrack(request.sessionId, profile, request.positionSeconds);

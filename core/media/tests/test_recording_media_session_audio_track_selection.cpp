@@ -215,6 +215,62 @@ int main()
     assert(runtime.stop(noTimeline.session.sessionId, "client_closed"));
     noTimeline.session.clearSecret();
 
+    // A session provisioned under an earlier encoder decision must keep it
+    // when an audio selector supplies an unresolved profile. The default
+    // runtime policy has no calibrated encoder.
+    for (const auto backend : {MediaVideoEncoderBackend::SoftwareX264,
+                               MediaVideoEncoderBackend::Vaapi}) {
+        auto transcodeSession = issuer.issue(issuanceRequest());
+        assert(transcodeSession.issued);
+        auto video = profile(0, MediaCodec::Aac, MediaTrackAction::Copy);
+        video.videoAction = MediaTrackAction::Transcode;
+        video.adaptationClass = MediaAdaptationClass::Transcode;
+        video.videoTranscodeWorkload = MediaTranscodeWorkload::Standard;
+        auto initial = video;
+        initial.videoEncoderBackend = backend;
+        initial.videoEncoderPreset = MediaSoftwareEncoderPreset::Fast;
+        initial.videoEncoderPolicyResolved = true;
+        if (backend == MediaVideoEncoderBackend::Vaapi)
+            initial.videoHardwareDevice = "/dev/dri/renderD128";
+
+        assert(!MediaTranscodePolicy{}.apply(video).available);
+        assert(runtime.provisionStream(
+            transcodeSession.session.sessionId,
+            transcodeSession.session.workspaceId,
+            transcodeSession.session.grantId,
+            initial, {segment.string()}, 3600, {3600.0}).ready);
+        const int beforeSwitch = spawnCalls;
+        auto audio = video;
+        audio.sourceAudioStreamIndex = 1;
+        audio.videoTranscodeWorkload = MediaTranscodeWorkload::None;
+        const auto changed = runtime.selectAudioTrack(
+            transcodeSession.session.sessionId, audio, 125);
+        assert(changed.selected && changed.restarted);
+        assert(spawnCalls == beforeSwitch + 1);
+        assert(containsPair(commands.back(), "-map", "0:a:1?"));
+        if (backend == MediaVideoEncoderBackend::Vaapi) {
+            assert(containsPair(commands.back(), "-c:v", "h264_vaapi"));
+            assert(containsPair(commands.back(), "-init_hw_device", "vaapi=va:/dev/dri/renderD128"));
+        }
+        else {
+            assert(containsPair(commands.back(), "-c:v", "libx264"));
+            assert(containsPair(commands.back(), "-preset", "fast"));
+        }
+        const auto unchanged = runtime.selectAudioTrack(
+            transcodeSession.session.sessionId, audio, 130);
+        assert(unchanged.selected && !unchanged.restarted);
+        auto differentVideo = audio;
+        differentVideo.targetVideoWidth = 1280;
+        const auto rejected = runtime.selectAudioTrack(
+            transcodeSession.session.sessionId, differentVideo, 135);
+        assert(!rejected.selected);
+        assert(rejected.reasonCode == "recording_audio_track_selection_video_change_not_allowed");
+        assert(spawnCalls == beforeSwitch + 1);
+
+        assert(runtime.stop(transcodeSession.session.sessionId, "client_closed"));
+        transcodeSession.session.clearSecret();
+    }
+
     std::filesystem::remove_all(root);
     return 0;
 }

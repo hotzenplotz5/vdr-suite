@@ -1076,3 +1076,48 @@ established. Do not attribute this baseline to FFmpeg or assume resource
 saturation, or use these short observations to define production CPU/GPU
 thresholds or maximum session counts. No production policy or admission
 change follows from these two samples alone.
+
+### LIVE-PERF.7a — observed Copy plus VAAPI (2026-12-06)
+
+At 14:46:23 CET five intervals showed simultaneous native VDR, FFmpeg
+video Copy (68569) and H.264 VAAPI (68630), both workers parented by
+the active Suite daemon (62212). Source probes at 14:45:34 and 14:46:12
+reported progressive H.264 1280x720, Copy eligible, and interlaced
+H.264 720x576, native deinterlacing eligible, respectively. Exact key:
+live-native.h264.720x576.main.30.50-1.vaapi. No worker terminal event
+was present in the supplied journal excerpt. Concurrent workers are
+demonstrated, not continuous client-side picture/audio acceptance.
+
+Mean host CPU busy 39.16%, iowait 2.20%, CPU PSI some 3.29%;
+daemon 119.60%, native VDR 10.25%, Copy 5.07% and VAAPI 12.07%
+of one logical CPU. The workers together consume approximately
+4.29% of this four-logical-CPU host; daemon approximately 29.90%.
+CPU busy ranges from 33.25% to 47.06%; CPU PSI some from 1.43% to
+6.54%. Daemon activity is the major observed contributor; its hot
+threads and workload remain unidentified.
+
+All intervals report four DRM descriptors and no missing, unparsed
+or unmatched clients. VDR client 18 mean render/video/video-enhance
+engine-s/s: 0.077/0.023/0.065; FFmpeg client 42: 0.085/0.093/0.044.
+Native VDR GPU workload differs from A; not every delta is attributable
+to the extra stream. No saturation threshold, maximum capacity or
+software fallback preference follows from this short observation.
+Continue with another independent SD stream where available and
+read-only daemon thread diagnostics; no repeated calibration or install.
+
+### LIVE-PERF.7b — preserve resolved video during audio-only replacement
+
+The existing Recording audio-track controller and runtime previously
+reapplied the new-session video encoder policy before checking that
+video had not changed. This could reject a legitimate audio-only change
+after encoder settings or future resource observations changed.
+The controller now passes its selected, unresolved presentation to the
+existing runtime, which retains the active session encoder, preset and
+device for an unresolved transcode request under the existing session
+lock. Workload normalization and existing video compatibility checks
+remain; no new rejection, session scheduler or capacity limit.
+The existing runtime regression covers both software and VAAPI encoder
+retention with no current calibration, unchanged-audio no-op and
+rejection of a genuinely different video geometry. CI validation is
+pending at the time of this change. This is a prerequisite for dynamic
+new-session selection, not the dynamic selection implementation itself.
