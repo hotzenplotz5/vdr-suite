@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <regex>
 #include <unistd.h>
 #include <utility>
 
@@ -13,19 +15,21 @@ namespace
 constexpr const char* FfmpegExecutable = "/usr/bin/ffmpeg";
 constexpr const char* DefaultCalibratorExecutable = "/usr/bin/vdr-suite-media-calibrate";
 
+std::string calibratorExecutable()
+{
+    // Same native helper for discovery and preview; no PATH lookup.
+    const char* configured = std::getenv("VDR_SUITE_MEDIA_CALIBRATOR");
+    return configured && *configured ? configured : DefaultCalibratorExecutable;
+}
+
 std::string probeCalibrator()
 {
-    // Use the system package layout, never an ambient PATH lookup that may
-    // select a stale /usr/local executable. Other native layouts can set
-    // the absolute helper path in the service deployment configuration.
-    const char* configured = std::getenv("VDR_SUITE_MEDIA_CALIBRATOR");
-    const std::string executable = configured && *configured
-        ? configured : DefaultCalibratorExecutable;
+    const std::string executable = calibratorExecutable();
     if (executable.front() != '/') return "incompatible";
     if (::access(executable.c_str(), R_OK | X_OK) != 0) return "missing";
     const auto probe = MediaProcessRunner().runAndCapture(
         {executable, "--wizard-contract"}, "/", std::chrono::seconds(3), 1024U);
-    return probe.success && probe.output == "vdr-suite-media-calibrate-wizard=1\n"
+    return probe.success && probe.output == "vdr-suite-media-calibrate-wizard=2\n"
         ? "ready" : "incompatible";
 }
 constexpr auto VaapiCapabilityProbeTimeout = std::chrono::seconds(3);
@@ -278,4 +282,78 @@ bool MediaTranscodeBackendSettingsService::resolvePolicy(
 
     policy = resolvePolicyLocked(managed);
     return true;
+}
+
+
+MediaCalibrationPreviewResult
+MediaTranscodeBackendSettingsService::prepareCalibrationPreview(
+    const std::string& candidateProfilePath) const
+{
+    MediaCalibrationPreviewResult result;
+    MediaTranscodePolicy current;
+    // Resolve the playback execution host, releasing the settings mutex
+    // before starting the potentially long hardware workload.
+    if (!resolvePolicy(current)) {
+        result.reason = "settings_unavailable";
+        return result;
+    }
+    const std::string executable = calibratorExecutable();
+    if (probeCalibrator() != "ready") {
+        result.reason = "calibrator_unavailable";
+        return result;
+    }
+    std::error_code error;
+    const auto source = std::filesystem::absolute(
+        MediaTranscodePolicy::performanceProfilePath(), error);
+    if (error || candidateProfilePath.empty()) {
+        result.reason = "profile_path_unavailable";
+        return result;
+    }
+    const auto candidate = std::filesystem::absolute(candidateProfilePath, error);
+    if (error) {
+        result.reason = "profile_path_unavailable";
+        return result;
+    }
+    // Fixed server-owned arguments. The enclosing timeout accommodates the
+    // existing individual fixture and benchmark timeouts.
+    const auto process = MediaProcessRunner().runAndCapture(
+        {executable, "--wizard-preview", "--profile-source", source.string(),
+         "--output", candidate.string(), "--vaapi-device", current.vaapiDevice(),
+         "--real-seconds", "15"},
+        "/", std::chrono::hours(3), 64U * 1024U);
+    if (!process.completed || (process.exitCode != 0 && process.exitCode != 3)) {
+        result.reason = "calibration_preview_execution_failed";
+        return result;
+    }
+    constexpr const char* prefix = "WIZARD_PREVIEW=";
+    const auto start = process.output.rfind(prefix);
+    if (start == std::string::npos ||
+        (start != 0 && process.output[start - 1] != '\n')) {
+        result.reason = "calibration_preview_report_missing";
+        return result;
+    }
+    const auto report = process.output.substr(start);
+    static const std::regex reportPattern(
+        R"rx(WIZARD_PREVIEW=\{"candidateWritten": true, "liveStatus": "(complete|partial|skipped|unavailable)", "sourceChanged": (true|false), "sourceSha256": (null|"[0-9a-f]{64}")\}\n)rx");
+    std::smatch match;
+    if (!std::regex_match(report, match, reportPattern) ||
+        (process.exitCode == 3) != (match[1].str() == "partial")) {
+        result.reason = "calibration_preview_report_invalid";
+        return result;
+    }
+    result.liveStatus = match[1].str();
+    result.sourceChanged = match[2].str() == "true";
+    const std::string fingerprint = match[3].str();
+    if (fingerprint != "null")
+        result.sourceSha256 = fingerprint.substr(1, fingerprint.size() - 2);
+
+    // Reuse the production profile reader; never change global environment
+    // variables or activate the staged file.
+    result.diagnostics = MediaTranscodePolicy::fromEnvironment(
+        current.videoEncoderMode(), current.diagnostics().vaapiAvailable,
+        candidate.string()).diagnostics();
+    result.candidateAvailable = result.diagnostics.calibrationProfilePresent &&
+        result.diagnostics.calibrationProfileValid;
+    result.reason = result.candidateAvailable ? "preview_ready" : "candidate_profile_invalid";
+    return result;
 }

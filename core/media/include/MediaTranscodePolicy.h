@@ -77,7 +77,10 @@ public:
 
     static MediaTranscodePolicy fromEnvironment(
         std::optional<MediaVideoEncoderMode> managedMode = std::nullopt,
-        std::optional<bool> vaapiAvailable = std::nullopt);
+        std::optional<bool> vaapiAvailable = std::nullopt,
+        const std::string& profileOverride = {});
+
+    static std::string performanceProfilePath();
 
     MediaPresentationProfile apply(
         const MediaPresentationProfile& profile) const;

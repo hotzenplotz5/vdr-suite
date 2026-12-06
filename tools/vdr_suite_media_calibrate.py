@@ -21,7 +21,7 @@ PRESETS = ("superfast", "veryfast", "faster", "fast")
 QUALITY_ORDER = ("fast", "faster", "veryfast", "superfast")
 MINIMUM_REALTIME_SPEED = 1.25
 PROFILE_VERSION = 4
-WIZARD_CONTRACT = "vdr-suite-media-calibrate-wizard=1"
+WIZARD_CONTRACT = "vdr-suite-media-calibrate-wizard=2"
 DEFAULT_REAL_SOURCE_SECONDS = 30
 DEFAULT_REAL_SOURCE_START = 15
 DEFAULT_VAAPI_DEVICE = "/dev/dri/renderD128"

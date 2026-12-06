@@ -346,9 +346,16 @@ const char* MediaTranscodePolicy::videoEncoderModeName(MediaVideoEncoderMode mod
     return "auto";
 }
 
+std::string MediaTranscodePolicy::performanceProfilePath()
+{
+    const char* raw = std::getenv("VDR_SUITE_MEDIA_TRANSCODE_PROFILE");
+    return raw && *raw ? raw : DefaultPerformanceProfilePath;
+}
+
 MediaTranscodePolicy MediaTranscodePolicy::fromEnvironment(
     std::optional<MediaVideoEncoderMode> managedMode,
-    std::optional<bool> vaapiAvailable)
+    std::optional<bool> vaapiAvailable,
+    const std::string& profileOverride)
 {
     MediaTranscodePolicyConfig config;
 
@@ -382,10 +389,8 @@ MediaTranscodePolicy MediaTranscodePolicy::fromEnvironment(
         }
     }
 
-    std::string profilePath = DefaultPerformanceProfilePath;
-    if (const char* raw = std::getenv("VDR_SUITE_MEDIA_TRANSCODE_PROFILE")) {
-        if (*raw != '\0') profilePath = raw;
-    }
+    const std::string profilePath = profileOverride.empty()
+        ? performanceProfilePath() : profileOverride;
 
     LoadedPerformanceProfile performance = loadPerformanceProfile(profilePath);
     config.calibrationProfilePresent = performance.present;

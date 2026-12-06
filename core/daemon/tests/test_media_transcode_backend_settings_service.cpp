@@ -76,7 +76,42 @@ int main()
                << "printf '%s\\n' vdr-suite-media-calibrate-wizard=1\n";
         assert(helper.good());
     }
+    assert(settings.get().calibratorStatus == "incompatible");
+    {
+        std::ofstream helper(helperPath);
+        helper << "#!/bin/sh\n"
+               << "if [ \"$1\" = --wizard-contract ]; then "
+               << "printf '%s\\n' vdr-suite-media-calibrate-wizard=2; exit 0; fi\n"
+               << "test \"$1\" = --wizard-preview && test \"$2\" = --profile-source "
+               << "&& test \"$4\" = --output && test \"$6\" = --vaapi-device "
+               << "&& test \"$7\" = /dev/dri/renderD129 "
+               << "&& test \"$8\" = --real-seconds && test \"$9\" = 15 || exit 1\n"
+               << "printf 'version=4\\nvaapi.device=/dev/dri/renderD129\\n"
+               << "live-native.h264.720x576.main.30.25-1.vaapi=8.000\\n' > \"$5\"\n"
+               << "printf '%s\\n' 'WIZARD_PREVIEW={\"candidateWritten\": true, "
+               << "\"liveStatus\": \"partial\", \"sourceChanged\": false, "
+               << "\"sourceSha256\": null}'\nexit 3\n";
+        assert(helper.good());
+    }
     assert(settings.get().calibratorStatus == "ready");
+    char previewDirectory[] = "/tmp/vdr-suite-core-preview-XXXXXX";
+    assert(mkdtemp(previewDirectory) != nullptr);
+    const std::string sourcePath = std::string(previewDirectory) + "/active.conf";
+    const std::string candidatePath = std::string(previewDirectory) + "/candidate.conf";
+    setenv("VDR_SUITE_MEDIA_TRANSCODE_PROFILE", sourcePath.c_str(), 1);
+    setenv("VDR_SUITE_MEDIA_VAAPI_DEVICE", "/dev/dri/renderD129", 1);
+    const auto preview = settings.prepareCalibrationPreview(candidatePath);
+    assert(preview.candidateAvailable);
+    assert(preview.liveStatus == "partial");
+    assert(!preview.sourceChanged && !preview.sourceSha256.has_value());
+    assert(preview.diagnostics.liveVaapiSamples.at(
+        "live-native.h264.720x576.main.30.25-1.vaapi") == 8.0);
+    assert(access(sourcePath.c_str(), F_OK) != 0);
+    assert(!settings.get().diagnostics.calibrationProfilePresent);
+    unlink(candidatePath.c_str());
+    rmdir(previewDirectory);
+    unsetenv("VDR_SUITE_MEDIA_TRANSCODE_PROFILE");
+    unsetenv("VDR_SUITE_MEDIA_VAAPI_DEVICE");
     setenv("VDR_SUITE_MEDIA_CALIBRATOR", "relative-helper", 1);
     assert(settings.get().calibratorStatus == "incompatible");
     setenv("VDR_SUITE_MEDIA_CALIBRATOR", helperPath, 1);

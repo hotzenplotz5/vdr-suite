@@ -35,6 +35,16 @@ struct MediaTranscodeBackendSettingsUpdateResult
     MediaTranscodeBackendSettingsSnapshot settings;
 };
 
+struct MediaCalibrationPreviewResult
+{
+    bool candidateAvailable = false;
+    bool sourceChanged = false;
+    std::optional<std::string> sourceSha256;
+    std::string liveStatus;
+    std::string reason;
+    MediaTranscodePolicyDiagnostics diagnostics;
+};
+
 class MediaTranscodeBackendSettingsService
 {
 public:
@@ -54,6 +64,11 @@ public:
         const MediaTranscodeBackendSettingsUpdate& request);
 
     bool resolvePolicy(MediaTranscodePolicy& policy) const;
+
+    // Internal operation-worker entry point. The caller owns its private
+    // candidate path, durable lifecycle and publication; no HTTP or activation.
+    MediaCalibrationPreviewResult prepareCalibrationPreview(
+        const std::string& candidateProfilePath) const;
 
     const std::string& backendId() const
     {

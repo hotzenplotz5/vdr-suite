@@ -15,7 +15,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 assert module.PROFILE_VERSION == 4
-assert module.WIZARD_CONTRACT == "vdr-suite-media-calibrate-wizard=1"
+assert module.WIZARD_CONTRACT == "vdr-suite-media-calibrate-wizard=2"
 assert module.DEFAULT_REAL_SOURCE_SECONDS == 30
 assert module.DEFAULT_REAL_SOURCE_START == 15
 assert module.DEFAULT_VAAPI_DEVICE == "/dev/dri/renderD128"
@@ -337,7 +337,7 @@ with patch.object(sys, "argv", ["vdr-suite-media-calibrate", "--wizard-contract"
      patch.object(module.shutil, "which", side_effect=AssertionError("unexpected tool probe")), \
      contextlib.redirect_stdout(io.StringIO()) as handshake:
     assert module.main() == 0
-assert handshake.getvalue() == "vdr-suite-media-calibrate-wizard=1\n"
+assert handshake.getvalue() == "vdr-suite-media-calibrate-wizard=2\n"
 print("wizard contract: PASS")
 
 

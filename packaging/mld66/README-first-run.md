@@ -337,6 +337,6 @@ The native recipe must include this executable in the matching runtime
 package, with its Python 3 standard library and FFmpeg/FFprobe dependencies.
 If it uses an explicit native directory override, retain that configuration.
 The wizard protocol is verified with `vdr-suite-media-calibrate --wizard-contract`
-(expected `vdr-suite-media-calibrate-wizard=1`); this performs no benchmark.
+(expected `vdr-suite-media-calibrate-wizard=2`); this performs no benchmark.
 Do not install an additional legacy copy in `/usr/local/bin`.
 The external MLD recipe and real installed helper remain unverified.

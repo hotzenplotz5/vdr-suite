@@ -759,3 +759,29 @@ with simulated measurements and prove that the source is unchanged; no
 duplicate hardware calibration is needed to validate those behaviors.
 Browser execution still needs the existing durable operation and SSE
 lifecycle, host-scoped authority and candidate activation integration.
+
+
+### LIVE-PERF.6 — host execution and candidate readback
+
+The installed helper protocol is now version 2: version 1 only advertised
+fixture support, not the wizard preview command. Older helpers are reported
+as incompatible with the new wizard, without changing ordinary playback.
+The actual yaVDR preview test at `d5d70a40b8b36e9e76f7193a978dc684b627aa3a`
+returned zero with `candidateWritten=true`, `liveStatus=skipped`,
+`sourceChanged=false`; the diff was empty and production SHA-256 unchanged
+(`b23d2fd6d26a4b2b953280dee2d9943a70ef85c0dfb449d3bd27478547bf4cd6`).
+Daemon active, no build, install or hardware benchmark.
+
+The core settings service now exposes an internal worker entry point for
+preparing a candidate with the same configured executable, active profile
+and selected render node as the existing policy. It releases the settings
+lock before execution, uses MediaProcessRunner, parses only the versioned
+final report and reads candidate diagnostics with the same production
+profile parser, without changing the environment or activating the profile.
+Partial results remain available for review. The operation owner must
+supply a private candidate path and own the existing durable operation
+lifecycle and SSE publication. This entry point is not called by HTTP GET,
+settings POST, playback or startup. A fake-helper regression covers the
+argument contract, old protocol detection and partial candidate readback.
+Browser admission and activation are still to be wired; no new playback rule,
+device permission or queue is added.
