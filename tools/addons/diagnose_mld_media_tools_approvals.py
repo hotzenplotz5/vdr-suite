@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only, standalone MLD Media Tools approval-format diagnostic.
+"""Read-only, standalone MLD Media Tools package and legacy approval diagnostic.
 
 Uses only Python's standard library. No approvals are issued, modified or
 interpreted as permission to execute a handler. Outputs no backend ID,
@@ -54,7 +54,7 @@ def read_record(path, backend_id=None):
                 value["package"] != "vdr-suite-addon-media-tools" or
                 type(value["schemaVersion"]) is not int or
                 value["schemaVersion"] != 1 or
-                value["origin"] not in ("manual", "debian") or
+                value["origin"] not in ("manual", "debian", "package") or
                 value["state"] not in ("approved", "revoked") or
                 value["version"] != "0.1.0" or
                 not isinstance(value["sha256"], str) or
@@ -101,6 +101,47 @@ def check_handler_digest(path, approved):
         return "NOT_READABLE"
 
 
+def read_manifest(path):
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 65536:
+            return "INVALID_FILE", None
+        value = json.loads(path.read_text(encoding="utf-8"),
+                           object_pairs_hook=_unique_pairs)
+        if not isinstance(value, dict):
+            return "INVALID_JSON", None
+        return "PRESENT", value
+    except FileNotFoundError:
+        return "MISSING", None
+    except (OSError, UnicodeError):
+        return "UNREADABLE", None
+    except ValueError:
+        return "INVALID_JSON", None
+
+
+def report_package(root):
+    handler = root / HANDLER
+    shared_dir = root / "usr/share/vdr-suite/addons/rectools"
+    local_status, local = read_manifest(handler.parent / "addon.json")
+    shared_status, shared = read_manifest(shared_dir / "addon.json")
+    print("PACKAGE_LIBEXEC_MANIFEST=" + local_status)
+    print("PACKAGE_SHARE_MANIFEST=" + shared_status)
+    sha = (local or {}).get("packageSha256")
+    valid = isinstance(sha, str) and DIGEST.fullmatch(sha) is not None
+    print("PACKAGE_SHA256=" + ("PRESENT" if valid else "MISSING_OR_INVALID"))
+    print("PACKAGE_HANDLER_HASH=" +
+          check_handler_digest(handler, sha if valid else None))
+    companion = dict(local or {})
+    companion.pop("packageSha256", None)
+    print("PACKAGE_MANIFEST_PAIR=" +
+          ("MATCH" if local is not None and shared is not None and companion == shared
+           else "MISMATCH" if local is not None and shared is not None
+           else "NOT_CHECKED"))
+    inventory_status, _ = read_manifest(shared_dir / "media-tools-install-inventory.json")
+    print("PACKAGE_INVENTORY=" + inventory_status)
+    print("LEGACY_APPROVALS_OPTIONAL_FOR_MATCHING_TRUSTED_PACKAGES")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default="/",
@@ -119,7 +160,9 @@ def main(argv=None):
 
     directory = root / APPROVAL_DIR
     local_status, local_sha = read_record(directory / "rectools.json")
-    print("=== MLD MEDIA TOOLS APPROVAL FORMAT DIAG V1 ===")
+    print("=== MLD MEDIA TOOLS PACKAGE AND LEGACY DIAG V2 ===")
+    report_package(root)
+    print("=== LEGACY APPROVAL FORMAT (NOT PACKAGE TRUST) ===")
     print("BACKEND_ID=" + ("PRESENT" if backend is not None else "UNKNOWN"))
     print("LOCAL_APPROVAL_FORMAT=" + local_status)
     print("LOCAL_APPROVAL_HANDLER_HASH=" +
