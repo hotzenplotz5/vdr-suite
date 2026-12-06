@@ -1,6 +1,7 @@
 #include "Database.h"
 #include "EpgArtworkEnrichmentService.h"
 #include "EpgCacheService.h"
+#include "EpgMetadataMaterializationQueue.h"
 #include "SearchTimerPreviewEpgCache.h"
 #include "IVdrAdapter.h"
 #include "VdrService.h"
@@ -613,8 +614,11 @@ static void test_failed_provider_refresh_preserves_authoritative_window()
     query.from = 100;
     query.timespan = 7200;
     query.channelEventLimit = 5;
+    auto& queue = EpgMetadataMaterializationQueue::instance();
+    queue.reset();
     adapter.events = {make_event("old", "channel-1", "Retained", "120", "180")};
     assert(service.refreshBackendWindow("home", query, true).stored);
+    assert(queue.takeStoredBackends() == std::set<std::string>{"home"});
     const auto ready = preview.sharedEventsForBackend("home");
     assert(ready && ready->size() == 1);
 
@@ -625,6 +629,7 @@ static void test_failed_provider_refresh_preserves_authoritative_window()
     assert(service.getStatusForBackend("home").lastRefreshStored);
     const auto failed = service.completeBackendWindow("home", query, acquired, true);
     assert(failed.accepted && !failed.fetched && !failed.stored);
+    assert(queue.takeStoredBackends().empty());
     assert(service.countForBackend("home") == 1);
     assert(preview.sharedEventsForBackend("home") == ready);
     const auto status = service.getStatusForBackend("home");
@@ -634,6 +639,7 @@ static void test_failed_provider_refresh_preserves_authoritative_window()
     adapter.events.clear();
     const auto empty = service.refreshBackendWindow("home", query);
     assert(empty.accepted && empty.fetched && empty.stored);
+    assert(queue.takeStoredBackends() == std::set<std::string>{"home"});
     assert(service.countForBackend("home") == 0);
     std::cout << "EPG_FAILED_PROVIDER_RETAINS_AUTHORITATIVE_WINDOW=PASS\n";
 }

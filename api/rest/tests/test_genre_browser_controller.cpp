@@ -594,12 +594,19 @@ int main()
     assert(resolver.calls == 0);
     assert(!runtime.tryHandleGet("/api/vdr/live/overlay", routed));
 
+    const std::int64_t drainStarted = nowEpochSeconds();
+    std::int64_t nextEligible = 0;
     assert(runtime.continueEpgEnrichment(
-        "default", now, now + 172800, 70));
+        "default", now, now + 172800, 70, &nextEligible));
     assert(resolver.calls == 70);
+    assert(nextEligible >= drainStarted && nextEligible <= nowEpochSeconds());
     assert(runtime.continueEpgEnrichment(
-        "default", now, now + 172800, 70));
+        "default", now, now + 172800, 70, &nextEligible));
     assert(resolver.calls == 70);
+    // The two failed transport resolutions retain their existing sixty-second
+    // retry policy; no immediate empty-query loop after a successful drain.
+    assert(nextEligible >= drainStarted + 61);
+    assert(nextEligible <= nowEpochSeconds() + 61);
 
     ApiResponse series;
     assert(runtime.tryHandleGet(

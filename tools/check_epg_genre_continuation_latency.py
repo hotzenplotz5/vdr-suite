@@ -25,11 +25,14 @@ require(
     "TVScraper genre continuation must use a bounded eight-item batch",
 )
 require(
-    "secondsSinceEpgContinuation >= PeriodicEpgContinuationSeconds" in WORKER,
-    "EPG continuation scheduling must use the bounded one-second constant",
+    "lastEpgContinuation +" in WORKER
+    and "std::chrono::seconds(PeriodicEpgContinuationSeconds)" in WORKER
+    and "if (now >= continuationDeadline())" in WORKER,
+    "Due EPG work must retain the bounded one-second pacing",
 )
 require(
-    "PeriodicGenreEnrichmentBatchSize);" in WORKER,
+    "PeriodicGenreEnrichmentBatchSize," in WORKER
+    and "&nextEpoch);" in WORKER,
     "periodic genre enrichment must use the latency-safe bounded batch",
 )
 require(
