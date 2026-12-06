@@ -51,6 +51,68 @@ Eigene Quell-/Videoverzeichnisse müssen wie bisher für das Agent-Konto
 und dessen systemd-Sandbox zugänglich sein. Die neue Paketierung und
 der tatsächliche Import müssen auf MLD noch getestet werden.
 
+## MLD-Praxisabnahme – Rückmeldungen vom 6. Dezember 2026
+
+Ausgangsrevision: `ba32ffb59c6eb4cd75e093c9c70ea1e885a5e890`. Die
+Rückmeldungen zu den Paketprüfsummen, Aktivierung und Image Gallery stammen
+von den Testern; sie sind keine neue CI- oder Hardwareabnahme dieser Revision.
+
+| Arbeitspaket | Umsetzung / nächster Nachweis |
+| --- | --- |
+| MLD-01 – Media Tools | Der normale Agent registriert den Worker automatisch. Der Agent prüft das bestehende Import-Lock und die Paketbytes; der Core akzeptiert die Paket-Herkunft bei unabhängiger Übereinstimmung. Überlappende Quell-/Aufnahmewurzeln bei Verzeichnisscans melden jetzt einen Fehler statt einer leeren Bibliothek (`cb32db97729e09f2a6103204beb4893b902342ed`). Installation, Quellenkonfiguration, tatsächlich gefundene MP4, Vorschau, Import und HEVC-Shrink auf MLD noch nachweisen. |
+| MLD-02 – Betriebsbereitschaft | Bestehende Diagnosen um Lock-Metadaten erweitert (`f15a2b1cedcae0e17ca0252ccbd120d9e27fe124`); Anzeige unterscheidet fehlenden Vertrauensnachweis und nicht betriebsbereiten Agent (`cb447e65009422ef0d0d5ba3edd1c99071d84704`). Tatsächliche Fehlerursache und leerer/fehlgeschlagener Scan getrennt prüfen. |
+| MLD-03 – Navigation | Bei bekanntem explizit deaktiviertem Zustand verschwindet Media Tools aus Menü und Home, Einstellungen bleiben erreichbar. Aktivierung, erneute Deaktivierung und Deinstallation ohne F5, auch für Nicht-Administratoren, am installierten Build prüfen. |
+| MLD-04 – First Admin | MLD.F8 in [der First-Admin-Roadmap](../../docs/planning/mld-searchtimer-public-v1-roadmap.md) und `finishFirstAdminPresentation` im Browser bereits vorhanden: einmaliger Reload nach bestätigter Anmeldung, keine zweite Bootstrap-Implementierung. Tatsächliche installierte JS-Version, Anmeldung, Backend, Menü, SSE und Home ohne manuelles F5 prüfen. |
+| IMG-01.1 – Galerie | Kompakter Werkzeugbereich, flaches Raster, übereinstimmende responsive Tastaturnavigation (`744546fa9c783d5aa1e10f271fb93420c39c76da`); Browser/CEF/TV und kleine Viewports noch visuell abnehmen. |
+| IMG-01.2 – Screenshots | Der Dateiname `restfulapi.jpg` und ein Screenshot-Download-Owner sind in der untersuchten Suite-Galerie nicht vorhanden. Tatsächlichen Request, Content-Disposition und speichernden Owner bestimmen; Zeitstempel plus kollisionssicheren Suffix dort ergänzen, nicht in der lesenden Galerie. |
+| IMG-01.3 – HEIC/HEIF | Derzeit werden JPG/JPEG, PNG, BMP und WebP akzeptiert. HEIF ist weder im Katalog noch im Provider/Preview-Decoder zugelassen. Bestehende begrenzte JPEG-Preview-Verarbeitung nutzen; FFmpeg-Version und Einzelbild-/Grid-Unterstützung gegen libheif auf MLD und Ubuntu prüfen. Echte orientierte HEIC/HEIF-Fixtures, Thumbnail/Vollbild, defekte Dateien und unveränderte Originalbytes abnehmen; reine Endungserweiterung wäre keine fertige Unterstützung. |
+| MLD-05 – Live-Encoder | LIVE-PERF/Kalibrierung läuft auf main, keine zweite Encoderwahl. MLD-Rezept muss das vorhandene `vdr-suite-media-calibrate` mit der installierten Backend-Version ausliefern und das vorhandene Profil verwenden; tatsächliche MLD-Auslieferung nicht verifiziert. Helmut: Live und Aufnahme, SD/HD, Encoderentscheidung und Wiedergabe ohne manuelles x264 vergleichen. |
+| MLD-06 – Gesamtabnahme | Für Media Tools, Image Gallery, Musik und IPTV separat den unten genannten Lebenszyklus protokollieren. Kein CI-Erfolg ersetzt den echten Paket- oder Gerätetest. |
+
+### Paketadapter und konkrete Quellenkonfiguration
+
+Die geschützte Lock-Datei ist ein langlebiger Synchronisations-Inode, keine
+manuelle Freigabe. Das MLD-Paket muss die wiederholsichere Initialisierung
+aus [dem Debian-Postinst](../../debian/vdr-suite-addon-media-tools.postinst)
+bei der normalen Paketinstallation übernehmen, nicht in den Worker oder
+Agent verlagern. Root-eigene, nicht gruppen-/weltbeschreibbare Verzeichnisse;
+die leere Datei muss für den Agent lesbar sein (normalerweise 0644).
+Bestehende Datei weder ersetzen noch löschen, auch nicht bei Update oder
+Deinstallation; vorhandene unsichere Pfade nicht stillschweigend ändern.
+Pits tatsächliche Datei und der externe Rezept-Hook sind noch unbestätigt.
+
+Import- und Aufnahmeverzeichnis müssen nach der bestehenden Import-Policy
+verschiedene, nicht ineinander liegende reale Verzeichnisse sein. Wenn
+`/data/video` tatsächlich der Aufnahme-Root ist, ist
+`/data/video/Filme` kein zulässiger Import-Root. Eine separate Quelle neben
+dem Aufnahme-Root konfigurieren (z. B. `/data/Filme`, sofern vorhanden);
+keine produktiven Dateien automatisch verschieben. Auch Symlink-Komponenten,
+Agent-Leserechte, Ziel-Schreibrechte und systemd-Sandbox sowie die
+Stabilitätszeit frisch kopierter Filme prüfen. Ein Hash-Match allein beweist
+weder eine lebende Agent-Verbindung noch verfügbare Quellen.
+
+### MLD-06: praktische Lebenszyklusmatrix
+
+Für jedes Add-on an einer regulären Paketinstallation auf MLD und
+Ubuntu/yaVDR prüfen: installieren, automatisch erkennen, aktivieren,
+konfigurieren, tatsächlich nutzen, aktualisieren, deaktivieren,
+deinstallieren. Administrative Einstellungen dürfen nicht vom aktiven
+Menüpunkt abhängen. Erlaubte Benutzerzugriffe, deaktivierter Zustand,
+temporäre Backend-Störung und Entfernen des Pakets getrennt prüfen.
+Konfiguration und Originaldaten erhalten; keine zusätzlichen manuellen
+Freigabedateien oder Prüfsummenrotation.
+
+| Add-on | Reale Nutzung / Update-Abnahme | MLD | Ubuntu/yaVDR |
+| --- | --- | --- | --- |
+| Media Tools | Scan, Vorschau, Import, HEVC-Shrink, Paketupdate ohne Freigabe | offen | offen |
+| Image Gallery | Lokale Quelle, Raster/Cover Flow, Vollbild, Formate, Update | teilweise von Pit berichtet; neuer Stand offen | offen |
+| Musik | Quelle, Wiedergabe, Navigation/Home, Update/Entfernen | offen | offen |
+| IPTV | Quellen-/Senderkonfiguration, Wiedergabe, Update/Entfernen | offen | offen |
+
+Commit, Package-Version, Build-/Workflow-Link und beobachtetes Ergebnis je
+Test notieren. Externe MLD-BitBake-Änderung, Paketinstallation und
+Geräteabnahme wurden hier nicht durchgeführt.
+
 ## MLD binary version identity (24 November 2026)
 
 Skippy reported `source-unversioned` in **Installierter VDR-Suite-Stand**.
