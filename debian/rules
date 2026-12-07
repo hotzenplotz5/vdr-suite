@@ -13,6 +13,8 @@ MEDIA_TOOLS_BASE := $(CURDIR)/debian/.media-tools-base-stage
 
 override_dh_auto_build:
 ifeq ($(PLUGIN_ONLY),)
+	# Build the small HEIF helper before the daemon; staging reuses it.
+	$(MAKE) addon-image-heif PREFIX=/usr
 	$(MAKE) build-installable addon-media-import addon-media-shrink addon-media-check PREFIX=/usr
 endif
 	$(MAKE) -C vdr-plugin-suite-bridge

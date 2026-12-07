@@ -20,6 +20,7 @@ class PackagingProfileTests(unittest.TestCase):
                     cwd=ROOT, text=True, capture_output=True, check=True)
                 self.assertIn("vdr-plugin-suite-bridge", run.stdout)
                 self.assertNotIn("build-installable", run.stdout)
+                self.assertNotIn("addon-image-heif", run.stdout)
                 self.assertNotIn("make install DESTDIR=", run.stdout)
                 self.assertNotIn("/bin/echo install DESTDIR=", run.stdout)
 
@@ -30,6 +31,9 @@ class PackagingProfileTests(unittest.TestCase):
              "DEB_BUILD_PROFILES=", "MAKE=/bin/echo"],
             cwd=ROOT, text=True, capture_output=True, check=True)
         self.assertIn("build-installable", run.stdout)
+        self.assertIn("addon-image-heif", run.stdout)
+        self.assertLess(run.stdout.index("addon-image-heif"),
+                        run.stdout.index("build-installable"))
         self.assertIn("vdr-plugin-suite-bridge", run.stdout)
 
     @unittest.skipUnless(shutil.which("make"), "GNU make unavailable")
@@ -152,6 +156,22 @@ class PackagingProfileTests(unittest.TestCase):
                 self.assertNotIn("addon-media-import", done.stdout)
                 self.assertNotIn("stage-install-runtime", done.stdout)
                 self.assertNotIn("stage-image-gallery-runtime", done.stdout)
+
+    def test_image_gallery_heif_build_dependencies(self):
+        control = (ROOT / "debian/control").read_text(encoding="utf-8")
+        for dependency in ("libheif-dev", "libjpeg-dev", "zlib1g-dev"):
+            with self.subTest(dependency=dependency):
+                self.assertIn(dependency + " <!plugin-only>", control)
+
+    @unittest.skipUnless(shutil.which("make"), "GNU make unavailable")
+    def test_image_gallery_heif_pkg_config_failure_stops_compile(self):
+        with TemporaryDirectory(prefix="image-heif-build-") as temp:
+            run = subprocess.run(
+                ["make", "addon-image-heif", "BUILD_DIR=" + temp,
+                 "PKG_CONFIG=/bin/false", "CXX=/bin/true"],
+                cwd=ROOT, text=True, capture_output=True)
+            self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertFalse((Path(temp) / "addons/vdr-suite-heif-preview").exists())
 
     def test_image_gallery_stages_separately(self):
         control = (ROOT / "debian/control").read_text(encoding="utf-8")
