@@ -217,11 +217,9 @@ PublicSeriesCovers publicSeriesCovers(
 {
     PublicSeriesCovers result;
     if (service)
-        for (auto& cover : service->get(backendId).coverOverrides)
-        {
-            const auto group = PublicSeriesGroupKey::fromLegacy(backendId, cover.seriesKey);
-            if (!group.empty()) result.emplace(group, std::move(cover));
-        }
+        for (const auto& cover : service->get(backendId).coverOverrides)
+            for (const auto& group : PublicSeriesGroupKey::coverKeys(backendId, cover.seriesKey))
+                result.insert_or_assign(group, cover);
     return result;
 }
 

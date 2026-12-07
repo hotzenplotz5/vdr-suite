@@ -112,6 +112,11 @@ int main()
 
     runtime.reset();
     runtime.registerBackend("default", service);
+    int coverChanges = 0;
+    runtime.registerCoverChangedCallback([&](const std::string& backendId) {
+        assert(backendId == "default");
+        ++coverChanges;
+    });
 
     ApiResponse response;
 
@@ -151,6 +156,11 @@ int main()
     const auto publicGroupKey = PublicSeriesGroupKey::fromLegacy("default", seriesKey);
     assert(publicGroupKey.size() == 36U && publicGroupKey.rfind("sg1_", 0U) == 0U);
     assert(publicGroupKey != PublicSeriesGroupKey::fromLegacy("other", seriesKey));
+    const auto legacyKeys = PublicSeriesGroupKey::coverKeys("default", seriesKey);
+    assert(legacyKeys.size() == 1U && legacyKeys.front() == publicGroupKey);
+    const auto storedPublicKeys = PublicSeriesGroupKey::coverKeys("default", publicGroupKey);
+    assert(storedPublicKeys.size() == 2U && storedPublicKeys.front() == publicGroupKey);
+    assert(coverChanges == 1);
     assert(response.body.find("\"publicGroupKey\":\"" + publicGroupKey + "\"") !=
            std::string::npos);
     assert(response.body.find("\"revision\":1") !=
@@ -182,6 +192,8 @@ int main()
     assert(response.body.find("\"coverOverrides\":[]") !=
            std::string::npos);
 
+    assert(coverChanges == 2);
+
     const std::string tmdbBody =
         "{"
         "\"backendId\":\"default\","
@@ -200,6 +212,7 @@ int main()
 
     assert(response.statusCode == 200);
 
+    assert(coverChanges == 3);
     assert(
         response.body.find(
             "/settings/series-artwork/image?seriesKey=") !=

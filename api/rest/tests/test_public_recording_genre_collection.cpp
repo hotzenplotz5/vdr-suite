@@ -182,6 +182,37 @@ int main()
     assert(api.tryHandleGet("/api/v1/genres?backendId=home",
         "","unauth","",unauth,"","",{"home"}));
     assert(unauth.statusCode == 401);
+    // The existing authenticated artwork bytes route accepts the new
+    // opaque group-cover ID, not arbitrary URLs or another backend.
+    api.registerRecordingArtworkLookup([](const PublicRecordingArtworkRequest& request) {
+        PublicRecordingArtworkResult result;
+        result.status = PublicRecordingArtworkStatus::notFound;
+        if (request.backendId == "home" &&
+            request.recordingId == "rec_0123456789abcdef0123456789abcdef" &&
+            request.artworkId == "sc1_11111111111111111111111111111111")
+        {
+            result.status = PublicRecordingArtworkStatus::ok;
+            result.contentType = "image/jpeg";
+            result.content = "series-cover-bytes";
+        }
+        return result;
+    });
+    const std::string coverPath = "/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork/sc1_11111111111111111111111111111111";
+    ApiResponse coverResponse;
+    assert(api.tryHandleGet(coverPath + "?backendId=home&variant=home",
+        "actor:tv", "cover", "", coverResponse, "", "", {"home"}));
+    assert(coverResponse.statusCode == 200 && coverResponse.body == "series-cover-bytes");
+    assert(api.tryHandleGet(coverPath + "?backendId=home", "", "cover-unauth",
+        "", coverResponse, "", "", {"home"}));
+    assert(coverResponse.statusCode == 401);
+    assert(api.tryHandleGet(coverPath + "?backendId=outside", "actor:tv", "cover-outside",
+        "", coverResponse, "", "", {"home"}));
+    assert(coverResponse.statusCode == 400);
+    assert(api.tryHandleGet(coverPath + "x?backendId=home", "actor:tv", "cover-malformed",
+        "", coverResponse, "", "", {"home"}));
+    assert(coverResponse.statusCode == 400);
+    api.resetRecordingArtworkLookup();
+
     // Same canonical Web EPG taxonomy projected to an independent,
     // grant-scoped Public-v1 route (never a client-side parallel index).
     api.resetEpgGenreLookup();
