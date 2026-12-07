@@ -15,6 +15,7 @@ const publishedRecordingId = 'rec_' + 'e'.repeat(32);
 const calls = [];
 const sources = [];
 let stageState = 'dispatching';
+let recoveryClosed = false;
 let publishState = 'dispatching';
 let durableState = 'none';
 const storage = new Map();
@@ -95,7 +96,7 @@ const api = {
     calls.push({action: 'readOperation', request});
     if (request.operationId === stageOperationId)
       return Promise.resolve({backendId, operationId: stageOperationId,
-        action: 'stage', state: stageState,
+        action: 'stage', state: stageState, recoveryClosed,
         failureCode: stageState === 'failed_verified' ? 'ffmpeg_failed' : '',
         resultReconciled: stageState === 'succeeded',
         reviewId: stageState === 'succeeded' ? reviewId : ''});
@@ -459,6 +460,22 @@ function nodesByTag(tag) {
     'read-only recovery shows the restored operation in a simple status');
   assert.strictEqual(calls.filter(c => c.action === 'stage').length, 1,
     'read-only recovery never reissues an old Stage');
+
+  // Administrative closure preserves unknown and performs no automatic POST.
+  const stageStorageKey = 'vdr-suite-hevc-v1.' + backendId + '.' + recordingId + '.stage';
+  const originalStageStorage = storage.get(stageStorageKey);
+  recoveryClosed = true;
+  const closedRoot = new Node('main');
+  closedRoot.appendChild(new Node('div', 'recordings2-detail-copy'));
+  closedRoot.appendChild(new Node('details', 'recordings2-actions'));
+  context.VdrSuiteRecordings2HeroDetail.enhance(closedRoot, recording, backendId, {});
+  await flush();
+  assert(closedRoot.querySelector('.recordings2-hevc-operation-status')
+    .textContent.includes('Wiederherstellung beendet'));
+  assert.strictEqual(storage.has(stageStorageKey), false);
+  assert.strictEqual(calls.filter(c => c.action === 'stage').length, 1);
+  recoveryClosed = false;
+  storage.set(stageStorageKey, originalStageStorage);
 
   // A genuinely verified no-effect result is distinct from outcome_unknown:
   // it lifts the saved one-shot block but NEVER dispatches automatically.

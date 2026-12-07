@@ -7,6 +7,10 @@
 #include "BackendAgentRecordingCut.h"
 #include "BackendAgentRecordingMarksModify.h"
 #include "Database.h"
+#include "MediaShrinkAgentExecutor.h"
+#include "MediaShrinkReviewRepository.h"
+#include "MutationOperationRepository.h"
+#include <unistd.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -90,7 +94,8 @@ void usage()
            "--set-recording-cut-owner | --clear-recording-cut-owner | "
            "--enqueue-probe | --enqueue-native-probe [--deadline-seconds N] | "
            "--replay COMMAND_ID | --arm-lost-receipt-response | "
-           "--arm-lost-result-response)"
+           "--arm-lost-result-response | --close-hevc-stage-recovery OPERATION_ID | "
+           "--reopen-hevc-stage-recovery OPERATION_ID)"
         << std::endl;
 }
 }
@@ -100,6 +105,7 @@ int main(int argc, char** argv)
     std::string databasePath = "/var/lib/vdr-suite/vdr-suite.db";
     std::string backendId = "default";
     std::string replayId;
+    std::string recoveryId;
     int deadlineSeconds = 300;
     enum class Action
     {
@@ -124,6 +130,8 @@ int main(int argc, char** argv)
         EnqueueLegacyProbe,
         EnqueueNativeProbe,
         Replay,
+        CloseRecovery,
+        ReopenRecovery,
         FaultReceipt,
         FaultResult
     };
@@ -177,6 +185,15 @@ int main(int argc, char** argv)
             action = action == Action::None ? Action::Replay : Action::None;
             replayId = argv[++index];
         }
+        else if ((argument == "--close-hevc-stage-recovery" ||
+                  argument == "--reopen-hevc-stage-recovery") && index + 1 < argc)
+        {
+            action = action == Action::None
+                ? (argument == "--close-hevc-stage-recovery"
+                    ? Action::CloseRecovery : Action::ReopenRecovery)
+                : Action::None;
+            recoveryId = argv[++index];
+        }
         else if (argument == "--arm-lost-receipt-response")
             action = action == Action::None ? Action::FaultReceipt : Action::None;
         else if (argument == "--arm-lost-result-response")
@@ -196,6 +213,15 @@ int main(int argc, char** argv)
         return 64;
     }
 
+    const bool recovery = action == Action::CloseRecovery ||
+                          action == Action::ReopenRecovery;
+    if (recovery && (::geteuid() != 0 ||
+        !vdrsuite::mediatools::shrinkOpaqueId(recoveryId, "op_")))
+    {
+        std::cerr << "HEVC recovery administration requires root and an exact operation ID" << std::endl;
+        return 64;
+    }
+
     Database database;
     if (!database.open(databasePath))
     {
@@ -205,6 +231,98 @@ int main(int argc, char** argv)
     AccountabilityEventRepository accountability(database);
     BackendAgentRepository agents(database);
     BackendAgentCommandRepository commands(database);
+    if (recovery)
+    {
+        using namespace vdrsuite::operations;
+        MutationOperationRepository operations(database);
+        vdrsuite::addons::MediaShrinkReviewRepository reviews(database, operations);
+        const auto selected = operations.findById(recoveryId);
+        const auto assignment = commands.findAssignmentForOperation(
+            backendId, recoveryId, vdrsuite::mediatools::kMediaShrinkStageCommandType);
+        const auto payload = operations.findPayloadByOperationId(recoveryId);
+        if (!selected.ok() || !assignment || !payload.ok())
+        {
+            std::cerr << "original_stage_assignment_unavailable" << std::endl;
+            return 1;
+        }
+        const auto& op = selected.operation;
+        const auto result = commands.resultForCommand(assignment->commandId);
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        vdrsuite::mediatools::MediaShrinkAgentSelection selection;
+        if (op.backendId != backendId || op.operationId != recoveryId ||
+            op.actionFamily != "media.shrink.stage" ||
+            op.resourceType != "Recording" || op.state != MutationOperationState::outcomeUnknown ||
+            op.backendGeneration != assignment->backendGeneration ||
+            assignment->operationId != op.operationId ||
+            assignment->backendId != backendId || assignment->deadline > now ||
+            !backendAgentCommandValidAssignment(*assignment) ||
+            payload.payload.payloadType != assignment->commandType ||
+            payload.payload.payloadVersion != assignment->payloadVersion ||
+            payload.payload.payload != assignment->payload ||
+            !vdrsuite::mediatools::parseMediaShrinkAgentSelection(
+                assignment->commandType, assignment->payload, selection) ||
+            selection.recordingId != op.resourceId ||
+            !result || !backendAgentCommandValidResult(*result) ||
+            result->commandId != assignment->commandId ||
+            result->requestFingerprint != assignment->requestFingerprint ||
+            result->jobId != assignment->jobId ||
+            result->attemptId != assignment->attemptId ||
+            result->claimEpoch != assignment->claimEpoch ||
+            result->backendId != assignment->backendId ||
+            result->agentId != assignment->agentId ||
+            result->agentInstanceId != assignment->agentInstanceId ||
+            result->backendGeneration != assignment->backendGeneration ||
+            result->completedAt < assignment->assignedAt ||
+            result->completedAt > now ||
+            result->errorCategory != "executor_unknown" ||
+            !vdrsuite::mediatools::shrinkUnknownStageAllowsPrivateReadback(*result))
+        {
+            std::cerr << "stage_not_eligible_for_administrative_recovery_disposition" << std::endl;
+            return 1;
+        }
+        const bool closed = action == Action::CloseRecovery;
+        const std::string original = "agent.media.shrink:" + assignment->commandId;
+        const auto stopped = vdrsuite::addons::mediaShrinkRecoveryClosedReference(
+            assignment->commandId);
+        if (op.resultReference != original && op.resultReference != stopped)
+        {
+            std::cerr << "stage_reference_mismatch" << std::endl;
+            return 1;
+        }
+        // Audit the explicit request before the canonical Operations CAS.
+        // Never fabricate a verified execution result.
+        const auto context = administrator(backendId);
+        AccountabilityEvent event;
+        event.eventId = backendAgentGenerateOpaqueId("evt_", 12);
+        event.classes = "accountability,backend-agent-command";
+        event.eventType = "media.shrink.recovery.administration";
+        event.severity = "info";
+        event.occurredAt = std::to_string(now);
+        event.actorId = context.actor.actorId;
+        event.actorType = actorTypeName(context.actor.type);
+        event.authenticationState = authenticationStateName(context.authenticationState);
+        event.permission = "role.admin";
+        event.backendId = backendId;
+        event.operationId = recoveryId;
+        event.requestId = context.requestId;
+        event.correlationId = context.correlationId;
+        event.action = closed ? "media.shrink.recovery.close" : "media.shrink.recovery.reopen";
+        event.decision = "allow";
+        event.reasonCode = "explicit_local_operator_disposition";
+        event.outcome = "requested";
+        if (!accountability.append(event) ||
+            !reviews.setStageRecoveryClosed(backendId, recoveryId,
+                op.operationRevision, assignment->commandId, closed, now))
+        {
+            std::cerr << "recovery_disposition_not_committed" << std::endl;
+            return 1;
+        }
+        std::cout << "{\"operationId\":\"" << escape(recoveryId)
+                  << "\",\"state\":\"outcome_unknown\",\"recoveryClosed\":"
+                  << (closed ? "true" : "false") << "}" << std::endl;
+        return 0;
+    }
     const bool statusOnly =
         action == Action::Status ||
         action == Action::ProviderOwnershipStatus ||

@@ -4436,7 +4436,9 @@ function renderHevcHomeActivity() {
       if (op.state === 'succeeded' && op.resultReconciled === true)
         stateNode.textContent = 'HEVC-Kandidat geprüft und fertig – zur Veröffentlichung bereit.';
       else if (op.state === 'outcome_unknown')
-        stateNode.textContent = 'Ergebnis noch ungeklärt. Der Core prüft den vorhandenen Kandidaten.';
+        stateNode.textContent = op.recoveryClosed === true
+          ? 'HEVC-Wiederherstellung beendet; ursprünglicher Ausgang ungeklärt.'
+          : 'Ergebnis noch ungeklärt. Der Core prüft den vorhandenen Kandidaten.';
       else if (op.state === 'failed_verified')
         stateNode.textContent = 'Konvertierung fehlgeschlagen; kein bestätigter Kandidat.';
       else if (op.state === 'dispatching')

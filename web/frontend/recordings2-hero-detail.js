@@ -1002,7 +1002,11 @@
             Object.prototype.hasOwnProperty.call(failureLabels, operation.failureCode)
             ? operation.failureCode : '';
           const hint = code ? failureLabels[code] + ' ' : '';
-          const explanation = operation.state === 'outcome_unknown'
+          const recoveryClosed = action === 'stage' &&
+            operation.state === 'outcome_unknown' && operation.recoveryClosed === true;
+          const explanation = recoveryClosed
+            ? 'Wiederherstellung administrativ beendet; ursprünglicher Ausgang ungeklärt. Nur ein neuer ausdrücklicher Start ist möglich.'
+            : operation.state === 'outcome_unknown'
             ? hint + 'Ausgang ungeklärt. Keine automatische Wiederholung; Nachprüfung erforderlich.'
             : operation.state === 'failed_verified'
               ? hint + 'Fehlgeschlagen, ohne veröffentlichten Kandidaten. Ein neuer Versuch ist nur ausdrücklich möglich.'
@@ -1011,7 +1015,9 @@
                 : 'Ausführung/Prüfung noch nicht abgeschlossen.';
           // Show the precise operation identity: a previously saved attempt
           // can differ from another command inspected in the backend journal.
-          const simpleStatus = operation.state === 'succeeded'
+          const simpleStatus = recoveryClosed
+            ? 'HEVC-Wiederherstellung beendet. Ausgang ungeklärt.'
+            : operation.state === 'succeeded'
             ? (action === 'stage'
                 ? 'HEVC fertig – der verkleinerte Film ist vorhanden.'
                 : 'HEVC-Aufnahme erfolgreich hinzugefügt.')
@@ -1025,14 +1031,16 @@
           // A verified one-click Stage remains subscribed until the
           // existing Publish completes; Core sends its completion hint on
           // this same Stage operation stream.
-          if ((operation.resultReconciled === true &&
+          if (recoveryClosed || (operation.resultReconciled === true &&
                !(action === 'stage' && autoPublishRequested)) ||
               ['rejected', 'conflict', 'failed_before_dispatch',
                'failed_verified', 'cancelled'].includes(operation.state))
             closeOperationStream(action);
           // A Core-verified no-effect failure may be explicitly retried with
-          // a NEW key. Uncertainty must never clear the one-shot fence.
-          if (action === 'stage' && operation.state === 'failed_verified') {
+          // a NEW key. Explicit closure also releases the old reference,
+          // without submitting a job. Unacknowledged uncertainty retains it.
+          if (action === 'stage' &&
+              (operation.state === 'failed_verified' || recoveryClosed)) {
             try {
               global.sessionStorage.removeItem(storageName('stage'));
             } catch (_) {}

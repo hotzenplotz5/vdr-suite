@@ -10,6 +10,20 @@ namespace vdrsuite::operations { class MutationOperationRepository; }
 
 namespace vdrsuite::addons {
 
+// Administrative closure ends recovery, not the historical unknown outcome.
+// Keep the original command identity in the canonical operation reference.
+inline std::string mediaShrinkRecoveryClosedReference(const std::string& commandId) {
+    return "agent.media.shrink:" + commandId + ":recovery_closed";
+}
+inline bool mediaShrinkRecoveryClosed(const std::string& reference) {
+    const std::string prefix = "agent.media.shrink:cmd_";
+    const std::string suffix = ":recovery_closed";
+    return reference.size() > prefix.size() + suffix.size() &&
+        reference.compare(0, prefix.size(), prefix) == 0 &&
+        reference.compare(reference.size() - suffix.size(), suffix.size(),
+                          suffix) == 0;
+}
+
 // A review binding in the existing Suite Core SQLite database. This is NOT
 // a command queue, a filesystem pathname registry, or execution authority.
 // Only completed canonical stage operations can create review bindings.
@@ -48,6 +62,19 @@ public:
     // join. The caller still checks the full immutable Stage payload.
     std::vector<std::string> listAutoPublishStageOperationIds(
         std::size_t limit) const;
+
+    // Page unresolved Stages and succeeded Stages missing their review.
+    // Closed recovery rows are status-only hints, never candidate probes.
+    std::vector<std::string> listStageRecoveryOperationIds(
+        const std::string& afterOperationId, std::size_t limit) const;
+
+    // Explicit local administrative disposition, revision-fenced against
+    // the original unknown Stage. The operator tool validates the durable
+    // Agent result first. No command journal or media bytes are changed.
+    bool setStageRecoveryClosed(
+        const std::string& backendId, const std::string& operationId,
+        const std::string& expectedRevision, const std::string& commandId,
+        bool closed, std::int64_t now);
 
     // Exact successful stage Operation required. Its opaque resultReference
     // must equal reviewId; no path or worker-selected authorization is stored.

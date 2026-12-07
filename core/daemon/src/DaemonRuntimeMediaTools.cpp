@@ -145,6 +145,7 @@ void DaemonRuntime::runMediaShrinkRecoveryWorker()
     // Report a reason once per distinct operation/reason. A long-lived
     // uncertain Stage must not spam journald at every maintenance tick.
     std::map<std::string, std::string> reported;
+    std::string recoveryCursor;
     const auto report = [&reported](const std::string& operationId,
                                     const std::string& reason) {
         if (reason.empty() || reported[operationId] == reason) return;
@@ -158,28 +159,44 @@ void DaemonRuntime::runMediaShrinkRecoveryWorker()
             if (mutationOperationRepository_ &&
                 backendAgentCommandRepository_ &&
                 mediaShrinkPlanRuntime_ && mediaShrinkReviewRepository_) {
-                // Prioritize uncertain operations: old successful reviews
-                // must never starve recovery by filling the bounded scan.
-                auto pending =
-                    mutationOperationRepository_->listByActionFamilyAndStates(
-                        "media.shrink.stage", {State::outcomeUnknown}, 32);
-                // Also heal a crash between Stage CAS and review registration.
-                const auto completed =
-                    mutationOperationRepository_->listByActionFamilyAndStates(
-                        "media.shrink.stage", {State::succeeded}, 16);
-                if (pending.ok() && completed.ok()) {
-                    pending.operations.insert(pending.operations.end(),
-                        completed.operations.begin(),
-                        completed.operations.end());
-                    for (const auto& op : pending.operations) {
+                // Page the Stage journal; old unresolved entries and
+                // already registered reviews cannot starve newer recovery.
+                constexpr std::size_t pageSize = 48;
+                const auto pending =
+                    mediaShrinkReviewRepository_->listStageRecoveryOperationIds(
+                        recoveryCursor, pageSize);
+                recoveryCursor = pending.size() == pageSize
+                    ? pending.back() : std::string{};
+                if (!pending.empty()) {
+                    for (const auto& operationId : pending) {
                         if (mediaShrinkRecoveryStopRequested_.load()) break;
-                        // Completed reviews need no further media probing.
-                        // Only a crashed CAS->register gap needs readback.
+                        const auto selected =
+                            mutationOperationRepository_->findById(operationId);
+                        if (!selected.ok()) continue;
+                        const auto& op = selected.operation;
+                        if (op.actionFamily != "media.shrink.stage" ||
+                            (op.state != State::outcomeUnknown &&
+                             op.state != State::succeeded)) continue;
+                        if (op.state == State::outcomeUnknown &&
+                            vdrsuite::addons::mediaShrinkRecoveryClosed(
+                                op.resultReference)) {
+                            // Status-only; no filesystem readback or dispatch.
+                            if (reported[op.operationId] != "operator_closed") {
+                                reported[op.operationId] = "operator_closed";
+                                if (deviceLiveEventHub_)
+                                    deviceLiveEventHub_->publishOperation(op.operationId);
+                            }
+                            continue;
+                        }
+                        if (reported[op.operationId] == "operator_closed") {
+                            reported.erase(op.operationId);
+                            if (deviceLiveEventHub_)
+                                deviceLiveEventHub_->publishOperation(op.operationId);
+                        }
                         if (op.state == State::succeeded &&
                             mediaShrinkReviewRepository_->find(
                                 op.actorId, op.backendId,
-                                op.resultReference).ok())
-                            continue;
+                                op.resultReference).ok()) continue;
                         const auto assignment =
                             backendAgentCommandRepository_->
                                 findAssignmentForOperation(

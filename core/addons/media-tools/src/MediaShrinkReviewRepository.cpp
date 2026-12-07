@@ -184,6 +184,68 @@ MediaShrinkReviewRepository::listAutoPublishStageOperationIds(
     return stageIds;
 }
 
+std::vector<std::string>
+MediaShrinkReviewRepository::listStageRecoveryOperationIds(
+    const std::string& afterOperationId, std::size_t limit) const {
+    if (limit == 0 || limit > 128 ||
+        (!afterOperationId.empty() && !identity(afterOperationId))) return {};
+    auto lease = database_.acquireTransactionLease();
+    Statement query(database_.handle(),
+        "SELECT m.operation_id FROM mutation_operations m "
+        "WHERE m.action_family='media.shrink.stage' AND m.operation_id>? "
+        "AND (m.state='outcome_unknown' OR "
+        "(m.state='succeeded' AND NOT EXISTS ("
+        "SELECT 1 FROM addon_media_shrink_reviews r "
+        "WHERE r.stage_operation_id=m.operation_id AND r.actor_id=m.actor_id "
+        "AND r.backend_id=m.backend_id AND r.review_id=m.result_reference))) "
+        "ORDER BY m.operation_id LIMIT ?;");
+    if (!query.get() || !bind(query.get(), 1, afterOperationId) ||
+        sqlite3_bind_int64(query.get(), 2,
+            static_cast<sqlite3_int64>(limit)) != SQLITE_OK) return {};
+    std::vector<std::string> ids;
+    for (;;) {
+        const int step = sqlite3_step(query.get());
+        if (step == SQLITE_DONE) return ids;
+        if (step != SQLITE_ROW) return {};
+        ids.push_back(field(query.get(), 0));
+    }
+}
+
+bool MediaShrinkReviewRepository::setStageRecoveryClosed(
+    const std::string& backendId, const std::string& operationId,
+    const std::string& expectedRevision, const std::string& commandId,
+    bool closed, std::int64_t now) {
+    if (!opaque(operationId, "op_") || !identity(backendId) ||
+        !identity(commandId) || commandId.rfind("cmd_", 0) != 0 ||
+        commandId.size() <= 4 || now <= 0 ||
+        operations_.databaseIdentity() != &database_) return false;
+    auto lease = database_.acquireTransactionLease();
+    const auto selected = operations_.findById(operationId);
+    if (!selected.ok()) return false;
+    const auto& op = selected.operation;
+    if (op.backendId != backendId || op.operationRevision != expectedRevision ||
+        op.actionFamily != "media.shrink.stage" ||
+        op.resourceType != "Recording" || !opaque(op.resourceId, "rec_") ||
+        op.verificationPolicy != MutationOperationVerificationPolicy::readbackRequired ||
+        op.state != MutationOperationState::outcomeUnknown) return false;
+    const std::string open = "agent.media.shrink:" + commandId;
+    const std::string stopped = mediaShrinkRecoveryClosedReference(commandId);
+    const auto& target = closed ? stopped : open;
+    const auto& previous = closed ? open : stopped;
+    if (op.resultReference != previous && op.resultReference != target) return false;
+    {
+        Statement review(database_.handle(),
+            "SELECT 1 FROM addon_media_shrink_reviews WHERE stage_operation_id=?;");
+        if (!review.get() || !bind(review.get(), 1, operationId) ||
+            sqlite3_step(review.get()) != SQLITE_DONE) return false;
+    }
+    if (op.resultReference == target) return true;
+    // The existing Operations CAS arbitrates races with verified recovery.
+    return operations_.transition(operationId, expectedRevision,
+        MutationOperationState::outcomeUnknown, MutationOperationState::outcomeUnknown,
+        target, now).ok();
+}
+
 bool MediaShrinkReviewRepository::ensureSchema() {
     auto lease = database_.acquireTransactionLease();
     if (operations_.databaseIdentity() != &database_) return false;

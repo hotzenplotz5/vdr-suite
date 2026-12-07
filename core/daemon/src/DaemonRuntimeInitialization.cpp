@@ -16,6 +16,7 @@
 #include "MediaImportRecordingEvidence.h"
 #include "MediaToolsAgentExecutor.h"
 #include "MediaShrinkOperationAdmission.h"
+#include "MediaShrinkReviewRepository.h"
 #include "DaemonMediaShrinkAdmissionAuthority.h"
 #include "BackendAgentMediaShrinkAssignment.h"
 #include "BackendAgentMediaImportAssignment.h"
@@ -6917,6 +6918,10 @@ bool DaemonRuntime::initialize()
                 "\",\"resultReconciled\":" +
                 (op.state == vdrsuite::operations::MutationOperationState::succeeded
                     ? "true" : "false");
+            if (stage && op.state ==
+                    vdrsuite::operations::MutationOperationState::outcomeUnknown &&
+                vdrsuite::addons::mediaShrinkRecoveryClosed(op.resultReference))
+                body += ",\"recoveryClosed\":true";
             if (op.state == vdrsuite::operations::MutationOperationState::succeeded) {
                 const char* prefix = stage ? "shk_" : "rec_";
                 if (!vdrsuite::mediatools::shrinkOpaqueId(
@@ -6994,6 +6999,10 @@ bool DaemonRuntime::initialize()
                 if (op.resourceType != "Recording" ||
                     op.resourceId != recordingId ||
                     op.backendId != backend || op.actorId != actor)
+                    continue;
+                // Acknowledged recovery is history, not an active recording job.
+                if (op.state == MutationOperationState::outcomeUnknown &&
+                    vdrsuite::addons::mediaShrinkRecoveryClosed(op.resultReference))
                     continue;
                 if (!unfinished) unfinished = &op;
                 if (op.state != MutationOperationState::succeeded ||

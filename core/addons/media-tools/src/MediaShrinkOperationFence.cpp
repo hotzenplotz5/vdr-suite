@@ -153,6 +153,15 @@ bool MediaShrinkOperationFence::applyResult(
     // independent VDR Recording reconciliation and a new rec_ identity.
     const std::string reference =
         "agent.media.shrink:" + assignment.commandId;
+    if (stage && op.state == State::outcomeUnknown &&
+        target == State::outcomeUnknown &&
+        op.resultReference == mediaShrinkRecoveryClosedReference(assignment.commandId) &&
+        vdrsuite::mediatools::shrinkUnknownStageAllowsPrivateReadback(result) &&
+        result.errorCategory == "executor_unknown") {
+        // Immutable Agent replay must not undo the operator's disposition.
+        reason = "media_shrink_recovery_closed_by_operator";
+        return true;
+    }
     if (op.state == target && op.resultReference == reference) {
         reason = "media_shrink_result_already_applied";
         return true;
