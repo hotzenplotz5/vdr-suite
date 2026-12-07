@@ -1925,8 +1925,10 @@
       const rich = richMetadata && richMetadata.available === true ? richMetadata : {};
       const episodeTitle = text(card.episodeName) || text(rich.episodeName) || episodeLeafTitle(recording) || 'Folge';
       const cardTitle = text(card.mediaType) === 'series' ? text(card.title) : '';
-      const seriesTitle = cardTitle && cardTitle.toLocaleLowerCase() !== episodeTitle.toLocaleLowerCase()
-        ? cardTitle : text(rich.seriesTitle) || text(grouping.folderTitle) || recordingTitle(recording);
+      const richSeriesTitle = text(rich.seriesTitle) || (rich.mediaType === 'series' ? text(rich.title) : '');
+      const seriesTitle = richSeriesTitle && richSeriesTitle.toLocaleLowerCase() !== episodeTitle.toLocaleLowerCase()
+        ? richSeriesTitle : cardTitle && cardTitle.toLocaleLowerCase() !== episodeTitle.toLocaleLowerCase()
+          ? cardTitle : text(grouping.folderTitle) || recordingTitle(recording);
       const scopedBackend = recordingBackendId(recording, backendId);
       const posterUrl = recordingPosterUrl(recording) || recordingMetadataPosterUrl(rich);
       return {
@@ -5498,7 +5500,27 @@
           posterUrl: seriesCoverPosterUrl(series, backendId)};
       }));
       if (rendered && seriesCurrent()) markSeriesWarm(backendId);
-      if (recordings.every(isPublicHomeRecording)) return rendered;
+      if (recordings.every(isPublicHomeRecording)) {
+        // Keep the immediate compact projection, then repair incomplete groups
+        // through the existing bounded, authenticated metadata owner.
+        const incomplete = state.seriesProjection.filter(function (series) {
+          return !seriesCoverPosterUrl(series, backendId) || !series.nativeMetadataAvailable;
+        });
+        const representatives = incomplete.map(function (series) {
+          const member = series.episodes.find(function (item) {
+            return item && item.recording && seriesMetadataReadKey(item.recording);
+          });
+          return member && member.recording;
+        }).filter(Boolean);
+        if (representatives.length) {
+          fetchSeriesRecordingMetadata(client, representatives, backendId, generation,
+            function () {
+              if (seriesCurrent()) applySeriesProjection(recordings, backendId,
+                resolvedSeriesMetadata(generation, backendId));
+            }, {priority: true, publicOnDemand: true, refreshUnsettled: true});
+        }
+        return rendered;
+      }
 
       if (client && typeof client.requestJson === 'function') {
         // Scoped corrections already have an authoritative fresh read below.
