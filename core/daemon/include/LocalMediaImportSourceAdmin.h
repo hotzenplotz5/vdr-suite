@@ -101,13 +101,19 @@ inline bool overlap(const std::string& a, const std::string& b) {
     return a == b || a.compare(0, b.size()+1, b+"/") == 0 ||
         b.compare(0, a.size()+1, a+"/") == 0;
 }
-inline bool protectedConfigDirs() {
+inline bool protectedConfigDirs(bool allowMissingSources = false) {
     for (const char* path : {"/etc/vdr-suite",
                               "/etc/vdr-suite/addon-sources",
                               "/etc/vdr-suite/addon-approvals"}) {
         struct stat st{};
-        if (::lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) ||
-            st.st_uid != 0 || (st.st_mode & 0022) != 0)
+        if (::lstat(path, &st) != 0) {
+            if (allowMissingSources && errno == ENOENT &&
+                std::strcmp(path, "/etc/vdr-suite/addon-sources") == 0)
+                continue;
+            return false;
+        }
+        if (!S_ISDIR(st.st_mode) || st.st_uid != 0 ||
+            (st.st_mode & 0022) != 0)
             return false;
     }
     return true;
@@ -265,7 +271,7 @@ inline bool inventoryAbsent() {
     return ::lstat(Ledger, &st) != 0 && errno == ENOENT;
 }
 inline bool initialSnapshot(Snapshot& out, const std::string& trustedVideoRoot) {
-    if (!protectedConfigDirs() || !inventoryAbsent()) return false;
+    if (!protectedConfigDirs(true) || !inventoryAbsent()) return false;
     std::string local;
     if (!localBackend(local)) return false;
     out = {};
@@ -352,7 +358,7 @@ inline ApiResponse save(const std::string& body,
     if (!parseBody(body, backend, expected, proposed, &requestedVideoRoot))
         return error(422, "invalid_sources");
     if (::geteuid() != 0) return error(503, "sources_not_writable");
-    if (!protectedConfigDirs())
+    if (!protectedConfigDirs(true))
         return error(503, "source_lock_unavailable");
     // Only an authenticated first save may prepare the existing import
     // lifetime lock if the package deliberately did not ship host state.
@@ -437,6 +443,13 @@ inline ApiResponse save(const std::string& body,
                 "\t*\t" + proposed[i].name + "\n";
         }
         if (output == "") { result = error(422, "empty_sources"); break; }
+        // First-run packages may omit the empty source directory.
+        // Prepare it only after the authorized save has been validated.
+        if (creating) {
+            if (::mkdir("/etc/vdr-suite/addon-sources", 0755) != 0 &&
+                errno != EEXIST) break;
+        }
+        if (!protectedConfigDirs()) break;
         char temp[] = "/etc/vdr-suite/addon-sources/.media-import-XXXXXXXX";
         const int fd = ::mkstemp(temp);
         if (fd < 0) break;
