@@ -164,7 +164,15 @@
                     ? 'Import- und Aufnahmeverzeichnisse oder mehrere Importquellen überschneiden sich.'
                   : code === 'invalid_sources'
                     ? 'Importordner ungültig oder nicht verfügbar.'
+                    : code === 'sources_unavailable'
+                      ? 'Quellenkonfiguration auf dem Server nicht verfügbar. Paketverzeichnisse und lokale Backend-Konfiguration prüfen.'
+                    : code === 'source_lock_unavailable'
+                      ? 'Konfigurationsverzeichnisse oder Import-Synchronisationsdatei nicht verfügbar.'
+                    : code === 'sources_not_writable'
+                      ? 'Der Server kann die Quellenkonfiguration nicht schreiben.'
                     : 'Importverzeichnisse können nicht gespeichert oder geladen werden.');
+            err.message += ' (HTTP ' + response.status +
+              (typeof code === 'string' && /^[a-z0-9_]{1,64}$/.test(code) ? ', ' + code : '') + ')';
             err.status = response.status;
             throw err;
           }
@@ -227,6 +235,7 @@
     let rowFields = [];
 
     function showDestination(root) {
+      destination.hidden = false;
       destinationLabel.hidden = !root;
       if (root) {
         destination.textContent = '';
@@ -361,12 +370,21 @@
             'Bitte einen Importordner hinzufügen und speichern.'
           : 'Einstellungen geladen.';
       }).catch(function (error) {
-        state = null;
-        // A failed backend configuration read is visible to an already
-        // authorized administrator; 401/403 must still hide the panel.
-        section.hidden = error.status === 401 || error.status === 403;
+        // No successful initial read means no editable destination yet.
+        // On refresh, retain the last successful snapshot and draft instead
+        // of erasing it or turning a transient failure into a permanent gate.
+        const denied = error.status === 401 || error.status === 403;
+        if (denied || !state) {
+          state = null;
+          firstRootLabel.hidden = true;
+          destinationLabel.hidden = true;
+          destination.hidden = true;
+        }
+        section.hidden = denied;
         status.textContent = 'Quellen konnten nicht geladen werden: ' +
-          error.message;
+          error.message + (denied ? '' : state
+            ? ' Zuletzt geladene Einstellungen. Über „Status aktualisieren“ erneut prüfen.'
+            : ' Bitte „Status aktualisieren“ verwenden, um die Einrichtung erneut zu laden.');
       }).finally(function () {
         busy = false;
         refreshControls();

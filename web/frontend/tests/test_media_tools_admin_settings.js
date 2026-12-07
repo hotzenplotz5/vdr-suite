@@ -5,7 +5,7 @@ const vm = require('node:vm');
 
 const script = fs.readFileSync('web/frontend/settings-addons.js', 'utf8');
 
-function harness(reply, restored, initialSources) {
+function harness(reply, restored, initialSources, sourceReadFailure) {
   const requests = [];
   const elements = [];
   function element(tag) {
@@ -57,6 +57,8 @@ function harness(reply, restored, initialSources) {
         } else {
           assert.equal(url,
             '/api/v1/addons/rectools/sources?backendId=default');
+          const failure = sourceReadFailure && sourceReadFailure();
+          if (failure) return Promise.resolve(failure);
         }
         return Promise.resolve(response(200, sourceStore));
       }
@@ -487,6 +489,40 @@ async function test() {
   assert(noVideoRoot.requests.some(r => r.options.method === 'POST' &&
     JSON.parse(r.options.body).videoRoot === '%2Fdata%2Ftv'));
   assert(noVideoRoot.elements.some(e => e.tag === 'code' && e.textContent === '/data/tv'));
+
+  // A failed initial GET must not masquerade as an editable first-run
+  // form. Existing status refresh recovers without page reload or new grants.
+  let failRead = true;
+  const recovery = harness(() => response(200, {
+    backendId: 'default', desiredEnabled: false, revision: 0
+  }), {count: 0}, {
+    backendId: 'default', videoRoot: '', revision: 'cbf29ce484222325',
+    sources: [], initialSetup: true
+  }, () => failRead ? response(503, {error: 'sources_unavailable'}) : null);
+  recovery.window.VdrSuiteAddonSettings.render(recovery.parent, 'default');
+  await flush();
+  const recoveryTarget = recovery.elements.find(e =>
+    e.textContent === 'VDR-Aufnahmeverzeichnis (einmalig)');
+  const recoveryAdd = recovery.elements.find(e =>
+    e.textContent === '+ Importordner hinzufügen');
+  assert(recoveryTarget.hidden && recoveryAdd.disabled);
+  assert(recovery.elements.some(e => e.textContent.includes('HTTP 503, sources_unavailable')));
+  failRead = false;
+  recovery.elements.find(e => e.textContent === 'Status aktualisieren').handlers.click();
+  await flush();
+  assert(!recoveryTarget.hidden && !recoveryAdd.disabled,
+    'first source configuration is available after successful read');
+  recoveryTarget.children[0].value = '/data/tv';
+  recoveryTarget.children[0].handlers.input();
+  failRead = true;
+  recovery.elements.find(e => e.textContent === 'Status aktualisieren').handlers.click();
+  await flush();
+  assert(!recoveryTarget.hidden && !recoveryAdd.disabled);
+  assert.equal(recoveryTarget.children[0].value, '/data/tv');
+  assert(recovery.elements.some(e => e.textContent.includes('Zuletzt geladene Einstellungen')));
+  const css = fs.readFileSync('web/frontend/style.css','utf8');
+  assert(/\.settings-media-import-source-row\[hidden\][^{]*\{\s*display:\s*none\s*!important/.test(css),
+    'grid layout must not override the HTML hidden attribute');
 
   // Empty source arrays are valid ONLY with the explicit first-run marker.
   const invalidEmpty = harness(() => response(200, {

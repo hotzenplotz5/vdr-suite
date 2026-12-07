@@ -4667,6 +4667,9 @@ body.channel-sorter-dragging * {
   border: 1px solid rgba(148, 163, 184, .2);
   border-radius: .7rem;
 }
+.settings-media-import-source-row[hidden],
+.settings-media-import-destination-label[hidden],
+.settings-media-import-destination[hidden] { display: none !important; }
 .settings-media-import-source-row label { display: grid; gap: .35rem; }
 .settings-media-import-source-row input {
   box-sizing: border-box;
