@@ -69,6 +69,8 @@
 #include "HttpRequest.h"
 #include "PublicRecordingDisplayName.h"
 #include "PublicSeriesGroupKey.h"
+#include "RestQueryParameters.h"
+#include "SeriesArtworkSettingsApiRuntime.h"
 #include "PublicSearchProjection.h"
 #include "GenreBrowserApiRuntime.h"
 #include "GlobalSearchApiRuntime.h"
@@ -195,6 +197,57 @@ void projectPublicRecordingCard(const std::string& backendId,
     entry.card.seriesHierarchyEpisodeStart = std::move(card.seriesHierarchyEpisodeStart);
     entry.card.seriesHierarchyEpisodeEnd = std::move(card.seriesHierarchyEpisodeEnd);
     entry.card.seriesHierarchyRevision = std::move(card.seriesHierarchyRevision);
+}
+
+// The existing settings service owns persisted selections and image validation.
+using PublicSeriesCovers = std::map<std::string, SeriesArtworkCoverOverride>;
+
+SeriesArtworkBackendSettingsService* publicSeriesCoverService(
+    const std::vector<std::unique_ptr<BackendRuntimeContext>>& contexts,
+    const std::string& backendId)
+{
+    for (const auto& context : contexts)
+        if (context->backendId == backendId)
+            return context->epgSeriesArtworkSettingsService.get();
+    return nullptr;
+}
+
+PublicSeriesCovers publicSeriesCovers(
+    SeriesArtworkBackendSettingsService* service, const std::string& backendId)
+{
+    PublicSeriesCovers result;
+    if (service)
+        for (auto& cover : service->get(backendId).coverOverrides)
+        {
+            const auto group = PublicSeriesGroupKey::fromLegacy(backendId, cover.seriesKey);
+            if (!group.empty()) result.emplace(group, std::move(cover));
+        }
+    return result;
+}
+
+PublicSeriesCovers::const_iterator publicSeriesCoverFor(
+    const PublicSeriesCovers& covers, const PublicGenreRecordingItem& card)
+{
+    if (card.seriesGroupKey.empty()) return covers.end();
+    auto found = covers.find(card.seriesGroupKey);
+    if (found != covers.end()) return found;
+    for (const auto& alias : card.seriesCoverGroupKeys)
+    {
+        found = covers.find(alias);
+        if (found != covers.end()) return found;
+    }
+    return covers.end();
+}
+
+std::string publicSeriesCoverArtworkId(const std::string& backendId,
+    const SeriesArtworkCoverOverride& cover)
+{
+    const auto key = PublicSeriesGroupKey::fromLegacy(backendId,
+        "series-cover-artwork/1\n" + cover.seriesKey + "\n" +
+        std::to_string(cover.revision) + "\n" + cover.posterUrl + "\n" +
+        cover.providerId + "\n" + cover.externalNamespace + "\n" +
+        cover.externalId + "\n" + cover.posterReference);
+    return key.empty() ? std::string{} : "sc1_" + key.substr(4);
 }
 
 bool searchCasReplayMatches(
@@ -2123,6 +2176,11 @@ bool DaemonRuntime::initialize()
                 recordingPresentationChangeQueue_.request(
                     backendId, recordingNativeId);
             });
+
+    SeriesArtworkSettingsApiRuntime::instance().registerCoverChangedCallback(
+        [this](const std::string& backendId) {
+            recordingPresentationChangeQueue_.request(backendId);
+        });
 
     // Resolve public recording identities against the same current cache as
     // Public-v1 detail. Metadata editing does not require a playable media ID.
@@ -4070,6 +4128,11 @@ bool DaemonRuntime::initialize()
                     request.backendId, nativeIds);
                 if (publicIds.size() != nativeIds.size())
                     return PublicGenreCollectionResult{};
+                // One settings snapshot per page, never one query per card.
+                const auto covers = request.genreId == "series"
+                    ? publicSeriesCovers(publicSeriesCoverService(
+                        backendRuntimeContexts_, request.backendId), request.backendId)
+                    : PublicSeriesCovers{};
                 for (const auto& item : page.recordings)
                 {
                     VdrRecording found;
@@ -4097,6 +4160,13 @@ bool DaemonRuntime::initialize()
                     projectPublicGenreRecordingCard(request.backendId, found, item,
                         item.seriesManualRevision > 0, item.manualCardPosterReference,
                         item.seriesManualRevision, view);
+                    const auto cover = publicSeriesCoverFor(covers, view);
+                    if (cover != covers.end())
+                    {
+                        view.seriesCoverGroupKey = cover->first;
+                        view.seriesCoverArtworkId =
+                            publicSeriesCoverArtworkId(request.backendId, cover->second);
+                    }
                     // A locked manual assignment is exclusive, including an
                     // intentionally missing poster. Otherwise reuse the same
                     // existing native artwork fallback as the Home cards.
@@ -6583,6 +6653,68 @@ bool DaemonRuntime::initialize()
             if (!bound || *bound != request.recordingId)
             {
                 result.status = PublicRecordingArtworkStatus::notFound;
+                return result;
+            }
+
+            // Series-cover IDs require an exact current member and assignment.
+            // Ordinary episode artwork keeps its existing path.
+            if (request.artworkId.rfind("sc1_", 0) == 0)
+            {
+                result.status = PublicRecordingArtworkStatus::notFound;
+                auto* service = publicSeriesCoverService(
+                    backendRuntimeContexts_, request.backendId);
+                if (!service) return result;
+                GenreRecordingPage cardPage;
+                if (!GenreBrowserApiRuntime::instance().recordingCards(
+                    request.backendId, {found.recording.backendNativeId}, cardPage))
+                    return result;
+                const auto summary = std::find_if(cardPage.recordings.begin(),
+                    cardPage.recordings.end(), [&](const auto& item) {
+                        return item.backendNativeId == found.recording.backendNativeId;
+                    });
+                if (summary == cardPage.recordings.end()) return result;
+                PublicGenreRecordingItem card;
+                projectPublicGenreRecordingCard(request.backendId, found.recording, *summary,
+                    summary->seriesManualRevision > 0, summary->manualCardPosterReference,
+                    summary->seriesManualRevision, card);
+                const auto covers = publicSeriesCovers(service, request.backendId);
+                const auto match = publicSeriesCoverFor(covers, card);
+                if (match == covers.end() ||
+                    publicSeriesCoverArtworkId(request.backendId, match->second) != request.artworkId)
+                    return result;
+                const auto& cover = match->second;
+                if (cover.providerId == "tmdb")
+                {
+                    const auto image = service->coverImage(request.backendId, cover.seriesKey);
+                    if (!image.success || image.coverRevision != std::to_string(cover.revision))
+                        return result;
+                    result.contentType = image.contentType;
+                    result.content = image.body;
+                }
+                else
+                {
+                    // Reuse the internal Web metadata image owner for legacy
+                    // persisted selections, never an arbitrary external URL.
+                    const auto queryStart = cover.posterUrl.find('?');
+                    const auto path = cover.posterUrl.substr(0, queryStart);
+                    if (queryStart == std::string::npos ||
+                        (path != "/api/vdr/recordings/metadata/image" &&
+                         path != "/api/recordings/metadata/image") ||
+                        !vdrRecordingFolderController_)
+                        return result;
+                    const auto query = RestQueryParameters::parse(cover.posterUrl.substr(queryStart + 1));
+                    const auto backendId = query.get("backend", "default");
+                    if ((backendId.empty() ? "default" : backendId) != request.backendId ||
+                        query.get("backendNativeId").empty())
+                        return result;
+                    const auto image = vdrRecordingFolderController_->getMetadataImage(
+                        request.backendId, query.get("backendNativeId"),
+                        query.get("kind"), query.getInt("index", 0));
+                    if (image.statusCode != 200) return result;
+                    result.contentType = image.contentType;
+                    result.content = image.body;
+                }
+                result.status = PublicRecordingArtworkStatus::ok;
                 return result;
             }
 

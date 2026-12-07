@@ -17211,9 +17211,9 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{32}$"
+              "pattern": "^(sc1_)?[0-9a-f]{32}$"
             },
-            "description": "Opaque Recording artwork ID, not a local filename or provider ID"
+            "description": "Opaque Recording artwork ID or selected Series-cover ID, not a local filename or provider ID"
           },
           {
             "name": "variant",
@@ -28087,6 +28087,16 @@
               "pattern": "^sg1_[0-9a-f]{32}$"
             },
             "description": "Aliases for previously persisted Series cover overrides."
+          },
+          "seriesCoverArtworkId": {
+            "type": "string",
+            "pattern": "^sc1_[0-9a-f]{32}$",
+            "description": "Optional current manual Series-cover artwork reference; fetch through this member's authenticated Recording artwork route. Independent of preferredArtworkId."
+          },
+          "seriesCoverGroupKey": {
+            "type": "string",
+            "pattern": "^sg1_[0-9a-f]{32}$",
+            "description": "The selected manual cover's group alias; prefer an exact seriesGrouping.groupKey match over alias matches."
           },
           "cardMetadata": {
             "$ref": "#/components/schemas/PublicRecordingCardMetadata"

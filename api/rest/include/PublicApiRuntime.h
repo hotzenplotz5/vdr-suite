@@ -655,6 +655,8 @@ struct PublicGenreRecordingItem
     std::string cardMediaType;
     std::string preferredArtworkId;
     std::vector<std::string> seriesCoverGroupKeys = {};
+    // Manual Series cover is distinct from this episode's own poster.
+    std::string seriesCoverArtworkId, seriesCoverGroupKey;
     // Page-independent grouping evidence for the existing Series UI.
     std::string seriesGroupKey;
     std::string seriesFolderTitle;

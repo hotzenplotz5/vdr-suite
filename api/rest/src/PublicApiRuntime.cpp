@@ -5122,6 +5122,9 @@ ApiResponse publicGenreCollectionResponse(
             if (!item.preferredArtworkId.empty())
                 body += ",\"preferredArtworkId\":\"" + item.preferredArtworkId + "\"";
             appendPublicRecordingCard(body, item);
+            if (!item.seriesCoverArtworkId.empty())
+                body += ",\"seriesCoverArtworkId\":\"" + item.seriesCoverArtworkId +
+                    "\",\"seriesCoverGroupKey\":\"" + item.seriesCoverGroupKey + "\"";
             if (!item.seriesCoverGroupKeys.empty())
             {
                 body += ",\"seriesCoverGroupKeys\":[";
@@ -7816,7 +7819,8 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
               rawQuery == "variant=home&" + backendQuery));
         if (!validHexId(recordingId, "rec_") ||
             (artworkMarker + 8U < path.size() && artworkId.empty()) ||
-            (!artworkId.empty() && !validHexId(artworkId, "")) ||
+            (!artworkId.empty() && !validHexId(artworkId, "") &&
+             !validHexId(artworkId, "sc1_")) ||
             authorizedBackendIds.size() != 1U ||
             authorizedBackendIds.front().empty() ||
             authorizedBackendIds.front() == "*" ||
@@ -8608,7 +8612,11 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
                         (!item.preferredArtworkId.empty() &&
                             !validHexId(item.preferredArtworkId, "")) ||
                         (!item.seriesGroupKey.empty() &&
-                            !validHexId(item.seriesGroupKey, "sg1_")))
+                            !validHexId(item.seriesGroupKey, "sg1_")) ||
+                        (item.seriesCoverArtworkId.empty() != item.seriesCoverGroupKey.empty()) ||
+                        (!item.seriesCoverArtworkId.empty() &&
+                            (!validHexId(item.seriesCoverArtworkId, "sc1_") ||
+                             !validHexId(item.seriesCoverGroupKey, "sg1_"))))
                     {
                         response = serviceUnavailableProblem(
                             path, requestId, correlationId);

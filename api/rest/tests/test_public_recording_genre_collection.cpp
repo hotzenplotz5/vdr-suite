@@ -36,6 +36,8 @@ int main()
                 {
                     item.preferredArtworkId = "fedcba9876543210fedcba9876543210";
                     item.seriesGroupKey = "sg1_0123456789abcdef0123456789abcdef";
+                    item.seriesCoverGroupKey = item.seriesGroupKey;
+                    item.seriesCoverArtworkId = "sc1_11111111111111111111111111111111";
                     item.seriesFolderTitle = "Testserie";
                     item.seriesAncestorFolderIds = {
                         "fld1_0123456789abcdef0123456789abcdef",
@@ -117,6 +119,8 @@ int main()
     assert(recordings.body.find("\"seasonNumber\":2,\"episodeNumber\":7") != std::string::npos);
     assert(recordings.body.find("resourceKey") == std::string::npos);
     assert(recordings.body.find("providerId") == std::string::npos);
+    assert(recordings.body.find("\"seriesCoverArtworkId\":\"sc1_11111111111111111111111111111111\"") != std::string::npos);
+    assert(recordings.body.find("\"seriesCoverGroupKey\":\"sg1_0123456789abcdef0123456789abcdef\"") != std::string::npos);
     const std::string artworkField =
         "\"preferredArtworkId\":\"fedcba9876543210fedcba9876543210\"";
     const auto artworkPos = recordings.body.find(artworkField);
@@ -137,6 +141,7 @@ int main()
     assert(withoutArtwork.body.find("preferredArtworkId") == std::string::npos);
     assert(withoutArtwork.body.find("seriesHierarchyOverride") == std::string::npos);
     assert(withoutArtwork.body.find("seriesGrouping") == std::string::npos);
+    assert(withoutArtwork.body.find("seriesCoverArtworkId") == std::string::npos);
     assert(recordings.body.find("\"seriesGrouping\":{\"groupKey\":\"sg1_0123456789abcdef0123456789abcdef\",\"folderTitle\":\"Testserie\",\"nativeMetadataAvailable\":true,\"ancestorFolderIds\":[\"fld1_0123456789abcdef0123456789abcdef\",\"fld1_fedcba9876543210fedcba9876543210\"]}") != std::string::npos);
     assert(recordings.body.find("\"seriesHierarchyOverride\":{\"available\":true,\"groupType\":\"special\",\"seasonNumber\":0,\"groupLabel\":\"Pilot / Miniserie\",\"sortOrder\":-100,\"episodeStart\":1,\"episodeEnd\":2,\"revision\":3}") != std::string::npos);
     ApiResponse badArtwork;

@@ -157,3 +157,7 @@ metadata and validated image-file reader. The existing artwork collection
 kind enumeration is unchanged; clients discover the additional images in
 Recording detail. No native paths or provider credentials are returned. This
 source slice still requires C++ and device/Web acceptance.
+
+## Manual Series covers
+
+Series members from `GET /api/v1/genres/recordings?backendId=...&genreId=series` may include the paired optional `seriesCoverArtworkId` (`sc1_` plus 32 hex characters) and `seriesCoverGroupKey`. This is the existing persisted Web cover assignment, not a replacement for the episode's `preferredArtworkId`. Prefer the exact `seriesGrouping.groupKey`, then the first matching member alias. Fetch the bytes using the member's `rec_` identity through the existing authenticated Recording artwork route (also supports `variant=home`). The Core re-resolves membership and the current assignment; wrong backend, unrelated member, removed or superseded assignments cannot deliver that cover. Both cached TMDb cover selections and existing internal recording-metadata selections use their existing validated image owners. No provider URL, credentials or native paths are exposed. Successful set/clear operations request the existing backend-scoped Recording presentation invalidation; clients reuse the normal SSE readback. Counts, order, paging, ordinary episode images and existing grants are unchanged.

@@ -2,6 +2,7 @@
 
 #include "DashboardController.h"
 
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
@@ -18,6 +19,7 @@ public:
         SeriesArtworkBackendSettingsService& service);
 
     void reset();
+    void registerCoverChangedCallback(std::function<void(const std::string&)> callback);
 
     bool tryHandleGet(
         const std::string& requestTarget,
@@ -36,4 +38,5 @@ private:
 
     mutable std::mutex mutex_;
     std::map<std::string, SeriesArtworkBackendSettingsService*> services_;
+    std::function<void(const std::string&)> coverChanged_;
 };
