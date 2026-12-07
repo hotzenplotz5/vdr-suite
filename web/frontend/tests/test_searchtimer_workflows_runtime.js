@@ -574,6 +574,10 @@ async function checkEditorFullWrites() {
   assert(form);
   assert(form.elements.active);
   assert(form.elements.priority);
+  const seriesField = form.elements.useSeriesRecording.parentElement;
+  const directoryField = form.elements.directory.parentElement;
+  assert.strictEqual(seriesField.parentElement, directoryField.parentElement,
+    'series option is beside recording directory, not in additional epgsearch rules');
   assert(form.elements.useTime);
   assert.strictEqual(form.elements.startTime.type, 'time');
   assert.strictEqual(form.elements.stopTime.type, 'time');
@@ -585,6 +589,7 @@ async function checkEditorFullWrites() {
   assert(form.elements.deleteMode);
   form.elements.query.value = 'Tatort';
   form.elements.priority.value = '50';
+  form.elements.useSeriesRecording.checked = true;
   form.elements.active.checked = true;
   form.elements.useTime.checked = true;
   form.elements.startTime.value = '09:30';
@@ -647,6 +652,7 @@ async function checkEditorFullWrites() {
   assert.strictEqual(request.payload.confirmed, true);
   assert.strictEqual(request.payload.active, true);
   assert.strictEqual(request.payload.priority, 50);
+  assert.strictEqual(request.payload.useSeriesRecording, true);
   assert.strictEqual(request.payload.useTime, true);
   assert.strictEqual(request.payload.startTime, 930);
   assert.strictEqual(request.payload.stopTime, 1130);
