@@ -331,8 +331,12 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                         stub = bin_dir / name
                         marker = "NATIVE" if name == "svdrpsend" else "MLD"
                         stub.write_text(
-                            "#!/bin/sh\nprintf 'SVDRP_TEST="
-                            + marker + "\n'\n",
+                            "#!/bin/sh\n"
+                            "case \"$3\" in\n"
+                            "NLCAP) printf '250 {\"capability\":\"vdr.live.stream\","
+                            "\"available\":true}\\n' ;;\n"
+                            "*) printf 'SVDRP_TEST=" + marker + "\\n' ;;\n"
+                            "esac\n",
                             encoding="utf-8",
                         )
                         stub.chmod(0o755)
@@ -346,6 +350,13 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                             )
                             self.assertIn("SVDRP_TEST=" + chosen,
                                           completed.stdout)
+                            if filename == "mld66-live-readonly-diagnostics.sh":
+                                self.assertIn("SUITEBRIDGE_NLCAP=AVAILABLE",
+                                              completed.stdout)
+                                self.assertIn("DEFAULT_CONTROL_SOCKET=",
+                                              completed.stdout)
+                                self.assertIn("LIVE_TMPFILES_CONFIG=",
+                                              completed.stdout)
                             self.assertNotIn(
                                 "SUITEBRIDGE_CAPS=FAILED_OR_UNAVAILABLE",
                                 completed.stdout,

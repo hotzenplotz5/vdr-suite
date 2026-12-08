@@ -124,6 +124,28 @@ die Details und der direkte Dekodiertest stehen im
 [Image-Gallery-README](../../addons/image-gallery/README.md#read-only-heicheif-diagnostics).
 Tatsächliche Paket-/Host-Abnahme bleibt separat erforderlich.
 
+### MLD-07: Live-Provider-Capability (Rückmeldung 8. Dezember 2026)
+
+Helmut meldet `live_provider_capability_unavailable` beim Start von Live-TV.
+Der Fehler entsteht in der Provider-Abfrage vor dem Encoder-/Streamstart.
+Die allgemeine SVDRP-CAPS-Anzeige allein belegt den konkreten NLCAP-Vertrag
+nicht. Das vorhandene lesende Diagnosewerkzeug
+`sh tools/mld66-live-readonly-diagnostics.sh --caps` prüft zusätzlich
+`NLCAP 1` auf dem SVDRP-Kompatibilitätspfad, die Standard-Socketpfade,
+tmpfiles-Konfiguration und protokollierte Control-Plane-Starts.
+
+Die MLD-Rezeptintegration muss die vorhandene
+`packaging/systemd/vdr-suite-live.conf` bzw. gleichwertige private
+Laufzeitverzeichnisse vor VDR-Start bereitstellen. Das eigenständige
+Plugin-Makefile installiert nur die Pluginbibliothek; das gemeinsame
+`install-phase65-live-socket-runtime`-Target stellt die tmpfiles-Datei
+im isolierten Paketbaum bereit. Abweichende Socketpfade müssen in den
+beteiligten Prozessen übereinstimmen. Socket-Existenz und SVDRP-NLCAP
+belegen noch keinen erfolgreichen privaten Unix-Handshake.
+Keine Rechteänderung, kein Service-Neustart und keine Umgehung der
+Provider-Autorisierung aus der Diagnose ableiten. Tatsächlicher MLD-Fehler
+und externe Rezeptintegration bleiben bis zum Host-Nachweis offen.
+
 ### MLD-06: praktische Lebenszyklusmatrix
 
 Für jedes Add-on an einer regulären Paketinstallation auf MLD und
