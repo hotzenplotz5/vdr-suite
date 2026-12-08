@@ -17,7 +17,13 @@ bool validSize(int width, int height) {
     return width > 0 && height > 0 && width <= MaxSide && height <= MaxSide &&
         static_cast<std::int64_t>(width) * height <= MaxPixels;
 }
-bool ok(heif_error error) { return error.code == heif_error_Ok; }
+bool ok(const char* operation, heif_error error) {
+    if (error.code == heif_error_Ok) return true;
+    std::fprintf(stderr, "HEIF %s failed: code=%d subcode=%d message=%s\n",
+                 operation, static_cast<int>(error.code),
+                 static_cast<int>(error.subcode), error.message ? error.message : "unknown");
+    return false;
+}
 }
 
 int main(int argc, char** argv) {
@@ -27,9 +33,9 @@ int main(int argc, char** argv) {
     if (!context) return 1;
     heif_context_set_maximum_image_size_limit(context.get(), MaxSide);
     heif_context_set_max_decoding_threads(context.get(), 1);
-    if (!ok(heif_context_read_from_file(context.get(), argv[1], nullptr))) return 1;
+    if (!ok("read", heif_context_read_from_file(context.get(), argv[1], nullptr))) return 1;
     heif_image_handle* rawHandle = nullptr;
-    if (!ok(heif_context_get_primary_image_handle(context.get(), &rawHandle))) return 1;
+    if (!ok("primary image", heif_context_get_primary_image_handle(context.get(), &rawHandle))) return 1;
     std::unique_ptr<heif_image_handle, decltype(&heif_image_handle_release)> handle(
         rawHandle, heif_image_handle_release);
     if (!validSize(heif_image_handle_get_width(handle.get()),
@@ -37,7 +43,7 @@ int main(int argc, char** argv) {
     heif_image* rawImage = nullptr;
     // Decode the primary image, including its grid and rotation/mirroring
     // transforms. Never enumerate auxiliary images or expose metadata.
-    if (!ok(heif_decode_image(handle.get(), &rawImage, heif_colorspace_RGB,
+    if (!ok("decode", heif_decode_image(handle.get(), &rawImage, heif_colorspace_RGB,
                               heif_chroma_interleaved_RGB, nullptr))) return 1;
     std::unique_ptr<heif_image, decltype(&heif_image_release)> image(rawImage, heif_image_release);
     int width = heif_image_get_width(image.get(), heif_channel_interleaved);
@@ -48,7 +54,7 @@ int main(int argc, char** argv) {
         width = std::max(1, width * PreviewSide / longest);
         height = std::max(1, height * PreviewSide / longest);
         heif_image* scaled = nullptr;
-        if (!ok(heif_image_scale_image(image.get(), &scaled, width, height, nullptr))) return 1;
+        if (!ok("scale", heif_image_scale_image(image.get(), &scaled, width, height, nullptr))) return 1;
         image.reset(scaled);
     }
     int stride = 0;

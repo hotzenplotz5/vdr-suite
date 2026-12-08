@@ -81,6 +81,11 @@ def run():
         for name, grid, rotate in (("single", False, False), ("grid", True, False),
                                    ("rotated", True, True)):
             (root / (name + ".heic")).write_bytes(make_fixture(root, grid, rotate))
+        invalid = root / "invalid.heic"
+        invalid.write_bytes(b"not a HEIF file")
+        failure = subprocess.run([helper, str(invalid)], capture_output=True, timeout=10)
+        assert failure.returncode != 0 and not failure.stdout
+        assert b"HEIF read failed: code=" in failure.stderr, failure.stderr
         # Exercise the actual optional runtime staging target, not a second
         # hand-built package layout. No system directories are modified.
         stage = root / "stage"
