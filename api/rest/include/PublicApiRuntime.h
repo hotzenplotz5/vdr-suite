@@ -357,6 +357,8 @@ struct PublicRecordingCardPresentation
     // Compact presentation only; no native identity, provider ID or path.
     std::string cardTitle;
     std::string cardMediaType;
+    // Optional film collection presentation, not a Recording action identity.
+    std::string movieCollectionGroupKey, movieCollectionName;
     // Page-independent grouping evidence for the existing Series UI.
     std::string seriesGroupKey;
     std::string seriesFolderTitle;
@@ -657,6 +659,8 @@ struct PublicGenreRecordingItem
     std::vector<std::string> seriesCoverGroupKeys = {};
     // Manual Series cover is distinct from this episode's own poster.
     std::string seriesCoverArtworkId, seriesCoverGroupKey;
+    // Optional film collection presentation, not a Recording action identity.
+    std::string movieCollectionGroupKey, movieCollectionName;
     // Page-independent grouping evidence for the existing Series UI.
     std::string seriesGroupKey;
     std::string seriesFolderTitle;

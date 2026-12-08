@@ -137,6 +137,14 @@ void projectPublicGenreRecordingCard(const std::string& backendId,
     PublicGenreRecordingItem& card)
 {
     const auto seed = GenreBrowserApiRuntime::projectRecordingCard(summary, card);
+    if (!manualSelected && summary.nativeCardMetadataAvailable &&
+        summary.nativeCardMediaType == "movie" && !summary.movieCollectionName.empty())
+    {
+        card.movieCollectionGroupKey = PublicSeriesGroupKey::movieCollection(
+            backendId, summary.seriesProvider, summary.movieCollectionId);
+        if (!card.movieCollectionGroupKey.empty())
+            card.movieCollectionName = summary.movieCollectionName;
+    }
     if (!seed.empty())
     {
         card.seriesGroupKey = PublicSeriesGroupKey::fromLegacy(backendId, seed);
@@ -182,6 +190,8 @@ void projectPublicRecordingCard(const std::string& backendId,
     entry.seriesCoverGroupKeys = std::move(card.seriesCoverGroupKeys);
     entry.card.cardTitle = std::move(card.cardTitle);
     entry.card.cardMediaType = std::move(card.cardMediaType);
+    entry.card.movieCollectionGroupKey = std::move(card.movieCollectionGroupKey);
+    entry.card.movieCollectionName = std::move(card.movieCollectionName);
     entry.card.seriesGroupKey = std::move(card.seriesGroupKey);
     entry.card.seriesFolderTitle = std::move(card.seriesFolderTitle);
     entry.card.seriesAncestorFolderIds = std::move(card.seriesAncestorFolderIds);

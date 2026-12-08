@@ -27760,6 +27760,9 @@
               "cardMetadata": {
                 "$ref": "#/components/schemas/PublicRecordingCardMetadata"
               },
+              "movieCollection": {
+                "$ref": "#/components/schemas/PublicRecordingMovieCollection"
+              },
               "seriesGrouping": {
                 "$ref": "#/components/schemas/PublicRecordingSeriesGrouping"
               },
@@ -27974,6 +27977,15 @@
           }
         }
       },
+      "PublicRecordingMovieCollection": {
+        "type": "object",
+        "required": ["groupKey", "title"],
+        "properties": {
+          "groupKey": {"type": "string", "pattern": "^mc1_[0-9a-f]{32}$"},
+          "title": {"type": "string", "maxLength": 1024}
+        },
+        "description": "Optional backend-scoped native film collection presentation. Not a recording action identity."
+      },
       "PublicRecordingSeriesGrouping": {
         "type": "object",
         "description": "Read-only backend-scoped group key for initial Series presentation; not a folder or recording identifier.",
@@ -28115,6 +28127,9 @@
           },
           "cardMetadata": {
             "$ref": "#/components/schemas/PublicRecordingCardMetadata"
+          },
+          "movieCollection": {
+            "$ref": "#/components/schemas/PublicRecordingMovieCollection"
           },
           "seriesGrouping": {
             "$ref": "#/components/schemas/PublicRecordingSeriesGrouping"

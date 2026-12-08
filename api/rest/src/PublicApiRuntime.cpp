@@ -4897,6 +4897,13 @@ void appendPublicRecordingCard(std::string& body, const Card& item)
             "\",\"seasonNumber\":" + std::to_string(item.seasonNumber) +
             ",\"episodeNumber\":" + std::to_string(item.episodeNumber) + "}";
     }
+    // Optional grouping must never invalidate otherwise usable recordings.
+    if (validHexId(item.movieCollectionGroupKey, "mc1_") &&
+        !item.movieCollectionName.empty() && item.movieCollectionName.size() <= 1024U)
+    {
+        body += ",\"movieCollection\":{\"groupKey\":\"" + item.movieCollectionGroupKey +
+            "\",\"title\":\"" + jsonEscape(item.movieCollectionName) + "\"}";
+    }
     if (!item.seriesGroupKey.empty())
     {
         body += ",\"seriesGrouping\":{\"groupKey\":\"" + item.seriesGroupKey +

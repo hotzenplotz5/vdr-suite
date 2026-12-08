@@ -30,6 +30,17 @@ inline std::string fromLegacy(
     return out;
 }
 
+// A separate opaque presentation namespace for a persisted native movie
+// collection. Provider and backend scope prevent same-name/ID collisions.
+inline std::string movieCollection(const std::string& backendId,
+    const std::string& provider, long long collectionId)
+{
+    if (provider.empty() || collectionId <= 0) return {};
+    const auto key = fromLegacy(backendId, "movie-collection:" + provider + ":" +
+        std::to_string(collectionId));
+    return key.empty() ? std::string{} : "mc1_" + key.substr(4);
+}
+
 // Web settings index both the stored key and its public alias. A cover
 // created by the public-backed Web Series rail can already use an sg1_ key.
 inline std::vector<std::string> coverKeys(

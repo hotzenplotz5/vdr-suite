@@ -247,6 +247,21 @@ These HTTP reads cannot create Timer assignments, start playback or select track
 - [API entry](README.md)
 - [Documentation index](../docs/index.md)
 
+### Movie collection grouping
+
+The existing compact recording cards (folder/Home offset views and Genre
+membership) optionally include `movieCollection: {groupKey, title}`. The
+`mc1_` key is derived from the exact backend, persisted native provider and
+positive collection ID, not the film title or collection name. The existing
+page-scoped native metadata query supplies the facts; no extra per-member
+metadata request, provider lookup, or database migration is needed. A locked
+manual assignment, absent ID/name or older cache schema omits the optional
+object. Recordings remain individually playable by their existing `rec_` IDs;
+counts, order, pagination, grants, artwork and errors are unchanged. The Web
+owner's existing card selection and manual precedence remain authoritative;
+TV grouping is an additive presentation of these same facts. Kodi/Plex and
+real TV collection presentation have not yet been verified.
+
 ### Home discovery views
 
 `GET /api/v1/recordings?backendId=...&view=new&limit=12&offset=0` uses the same newest-recording query as Web Home. `view=movies` requires `movieReleaseYearFrom` and `movieReleaseYearTo` (inclusive) and reuses the Web owner's release-date order and manual metadata overlay. Both return the existing offset browse response with recording-only items and optional subtitle. Movie items additionally expose the effective `releaseDate` from the same native/manual query selection. Home cards optionally carry the existing opaque `preferredArtworkId`; a locked manual assignment takes precedence over cached artwork, with no fallback to old artwork when the selected manual poster is absent. No native path or extra permission. The legacy keyset and folder views remain unchanged.

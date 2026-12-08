@@ -292,6 +292,15 @@ int main()
         "UPDATE vdr_recording_native_metadata SET media_type='movie',title='Film aus Cache',"
         "preferred_artwork_path='/private/preferred.jpg' WHERE backend_id='default' AND recording_key='recording-1';"
         "DELETE FROM vdr_recording_native_artwork WHERE backend_id='default' AND recording_key='recording-1';"));
+    assert(database.execute(
+        "ALTER TABLE vdr_recording_native_metadata ADD COLUMN collection_id INTEGER DEFAULT 0;"
+        "ALTER TABLE vdr_recording_native_metadata ADD COLUMN collection_name TEXT DEFAULT '';"
+        "UPDATE vdr_recording_native_metadata SET collection_id=71,collection_name='Filmreihe' "
+        "WHERE backend_id='default' AND recording_key='recording-1';"));
+    const auto movieSummary = repository.recordingCards("default", {"native/one"});
+    assert(movieSummary.recordings.size() == 1U);
+    assert(movieSummary.recordings.front().movieCollectionId == 71);
+    assert(movieSummary.recordings.front().movieCollectionName == "Filmreihe");
     const ApiResponse movieCard = controller.getRecordings("default", "science-fiction", 10, 0);
     assert(contains(movieCard, "\"nativeCardMetadata\":{\"available\":true,\"mediaType\":\"movie\",\"title\":\"Film aus Cache\""));
     assert(contains(movieCard, "&kind=preferred&index=0"));
@@ -438,6 +447,7 @@ int main()
     assert(runtime.recordingPage("default", "action", 10, 0, membership));
     assert(membership.totalCount == 1 && membership.recordings.size() == 1);
     const auto& member = membership.recordings.front();
+    assert(member.movieCollectionId == 0 && member.movieCollectionName.empty());
     PublicGenreRecordingItem card;
     const auto membershipSeed = GenreBrowserApiRuntime::projectRecordingCard(member, card);
     assert(membershipSeed == "folder:movies");

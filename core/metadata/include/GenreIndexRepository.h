@@ -92,6 +92,9 @@ struct GenreRecordingItem
     std::string seriesTitle;
     std::string seriesProvider;
     long long seriesProviderId = 0;
+    // Existing native movie collection facts; never expose the raw provider ID.
+    long long movieCollectionId = 0;
+    std::string movieCollectionName;
     int seasonNumber = 0;
     int episodeNumber = 0;
     std::string episodeName;

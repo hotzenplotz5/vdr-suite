@@ -51,6 +51,11 @@ int main()
                     item.seriesHierarchyEpisodeEnd = 2;
                     item.seriesHierarchyRevision = 3;
                 }
+                if (i == 1U)
+                {
+                    item.movieCollectionGroupKey = "mc1_0123456789abcdef0123456789abcdef";
+                    item.movieCollectionName = "Filmreihe";
+                }
                 if (i == 1032U)
                     item.preferredArtworkId = "/private/poster.jpg";
                 item.episodeName = "Folge sieben";
@@ -141,6 +146,7 @@ int main()
     assert(withoutArtwork.body.find("preferredArtworkId") == std::string::npos);
     assert(withoutArtwork.body.find("seriesHierarchyOverride") == std::string::npos);
     assert(withoutArtwork.body.find("seriesGrouping") == std::string::npos);
+    assert(withoutArtwork.body.find("\"movieCollection\":{\"groupKey\":\"mc1_0123456789abcdef0123456789abcdef\",\"title\":\"Filmreihe\"}") != std::string::npos);
     assert(withoutArtwork.body.find("seriesCoverArtworkId") == std::string::npos);
     assert(recordings.body.find("\"seriesGrouping\":{\"groupKey\":\"sg1_0123456789abcdef0123456789abcdef\",\"folderTitle\":\"Testserie\",\"nativeMetadataAvailable\":true,\"ancestorFolderIds\":[\"fld1_0123456789abcdef0123456789abcdef\",\"fld1_fedcba9876543210fedcba9876543210\"]}") != std::string::npos);
     assert(recordings.body.find("\"seriesHierarchyOverride\":{\"available\":true,\"groupType\":\"special\",\"seasonNumber\":0,\"groupLabel\":\"Pilot / Miniserie\",\"sortOrder\":-100,\"episodeStart\":1,\"episodeEnd\":2,\"revision\":3}") != std::string::npos);

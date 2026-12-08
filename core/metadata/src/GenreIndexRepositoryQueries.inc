@@ -375,6 +375,12 @@ void GenreIndexRepository::populateRecordingCardSummariesLocked(GenreRecordingPa
     // One cache-only summary query for the page, without descriptions/cast/images.
     // Older/partial schemas keep the existing recording fallback.
     if (page.recordings.empty()) return;
+    // Old cache schemas may lack collection facts. Preserve their existing
+    // card/artwork reads rather than failing the entire summary query.
+    const bool hasCollection = sqlite3_table_column_metadata(database_.handle(), nullptr,
+        "vdr_recording_native_metadata", "collection_id", nullptr, nullptr, nullptr, nullptr, nullptr) == SQLITE_OK &&
+        sqlite3_table_column_metadata(database_.handle(), nullptr,
+        "vdr_recording_native_metadata", "collection_name", nullptr, nullptr, nullptr, nullptr, nullptr) == SQLITE_OK;
     std::string summarySql =
         "SELECT n.backend_native_id,n.title,n.provider,n.provider_id,"
         "n.season_number,n.episode_number,n.episode_name,"
@@ -387,7 +393,8 @@ void GenreIndexRepository::populateRecordingCardSummariesLocked(GenreRecordingPa
         "WHERE b.backend_id=n.backend_id AND b.target_type='recording' AND b.resource_key=n.recording_key "
         "AND ma.assignment_state='selected' AND ma.manual_assignment=1 AND ma.relationship_locked=1), "
         "COALESCE(p.path,n.preferred_artwork_path), "
-        "COALESCE(p.width,n.preferred_artwork_width), COALESCE(p.height,n.preferred_artwork_height) "
+        "COALESCE(p.width,n.preferred_artwork_width), COALESCE(p.height,n.preferred_artwork_height) " +
+        std::string(hasCollection ? ",n.collection_id,n.collection_name " : ",0,'' ") +
         "FROM vdr_recording_native_metadata n LEFT JOIN vdr_recording_native_artwork p "
         "ON p.backend_id=n.backend_id AND p.recording_key=n.recording_key AND p.ordinal=("
         "SELECT a.ordinal FROM vdr_recording_native_artwork a "
@@ -446,6 +453,11 @@ void GenreIndexRepository::populateRecordingCardSummariesLocked(GenreRecordingPa
                 item.cardArtworkPath = columnText(summary, 11);
                 item.cardArtworkWidth = sqlite3_column_int(summary, 12);
                 item.cardArtworkHeight = sqlite3_column_int(summary, 13);
+                if (item.nativeCardMetadataAvailable && mediaType == "movie")
+                {
+                    item.movieCollectionId = sqlite3_column_int64(summary, 14);
+                    item.movieCollectionName = columnText(summary, 15);
+                }
             }
         }
     }
@@ -492,6 +504,8 @@ void GenreIndexRepository::populateRecordingCardSummariesLocked(GenreRecordingPa
                 item.seriesTitle = columnText(manual, 1);
                 item.seriesProvider = "manual";
                 item.seriesProviderId = 0;
+                item.movieCollectionId = 0;
+                item.movieCollectionName.clear();
                 const int manualSeasonNumber =
                     sqlite3_column_int(manual, 2);
                 const int manualEpisodeNumber =

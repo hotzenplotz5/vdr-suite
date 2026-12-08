@@ -156,6 +156,13 @@ int main()
     const auto publicGroupKey = PublicSeriesGroupKey::fromLegacy("default", seriesKey);
     assert(publicGroupKey.size() == 36U && publicGroupKey.rfind("sg1_", 0U) == 0U);
     assert(publicGroupKey != PublicSeriesGroupKey::fromLegacy("other", seriesKey));
+    const auto movieKey = PublicSeriesGroupKey::movieCollection("default", "tvscraper", 71);
+    assert(movieKey.size() == 36U && movieKey.rfind("mc1_", 0U) == 0U);
+    assert(movieKey == PublicSeriesGroupKey::movieCollection("default", "tvscraper", 71));
+    assert(movieKey != PublicSeriesGroupKey::movieCollection("default", "tvscraper", 72));
+    assert(movieKey != PublicSeriesGroupKey::movieCollection("other", "tvscraper", 71));
+    assert(movieKey != PublicSeriesGroupKey::movieCollection("default", "other", 71));
+    assert(PublicSeriesGroupKey::movieCollection("default", "tvscraper", 0).empty());
     const auto legacyKeys = PublicSeriesGroupKey::coverKeys("default", seriesKey);
     assert(legacyKeys.size() == 1U && legacyKeys.front() == publicGroupKey);
     const auto storedPublicKeys = PublicSeriesGroupKey::coverKeys("default", publicGroupKey);

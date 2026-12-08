@@ -123,6 +123,11 @@ int main()
                     item.card.seriesGroupKey = "sg1_0123456789abcdef0123456789abcdef";
                     item.card.seriesAncestorFolderIds = {"fld1_0123456789abcdef0123456789abcdef"};
                 }
+                if (request.homeView == "movies")
+                {
+                    item.card.movieCollectionGroupKey = "mc1_0123456789abcdef0123456789abcdef";
+                    item.card.movieCollectionName = "Example collection";
+                }
                 if (request.offset == 0) page.recordings.push_back(item);
                 page.hasMore = request.offset == 0;
                 return page;
@@ -204,6 +209,7 @@ int main()
     assert(movies.body.find("\"subtitle\":\"2026\"") != std::string::npos);
     assert(movies.body.find("\"releaseDate\":\"2026-05-03\"") != std::string::npos);
     assert(movies.body.find("\"preferredArtworkId\":\"fedcba9876543210fedcba9876543210\"") != std::string::npos);
+    assert(movies.body.find("\"movieCollection\":{\"groupKey\":\"mc1_0123456789abcdef0123456789abcdef\",\"title\":\"Example collection\"}") != std::string::npos);
     assert(movies.body.find("backendNativeId") == std::string::npos);
     assert(movies.body.find("\"totalCount\":2") != std::string::npos);
     ApiResponse newly;
@@ -217,6 +223,7 @@ int main()
     assert(newly.body.find("fld1_0123456789abcdef0123456789abcdef") != std::string::npos);
     assert(newly.body.find("backendNativeId") == std::string::npos);
     assert(newly.body.find("releaseDate") == std::string::npos);
+    assert(newly.body.find("movieCollection") == std::string::npos);
     for (const std::string& query : {"view=movies", "view=new&movieReleaseYearFrom=2022",
                                     "view=movies&movieReleaseYearFrom=2026&movieReleaseYearTo=2022"}) {
         ApiResponse invalidHome;
