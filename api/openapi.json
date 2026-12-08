@@ -1014,6 +1014,21 @@
                     "agentReady": {
                       "type": "boolean"
                     },
+                    "agentReadinessReason": {
+                      "type": "string",
+                      "description": "Diagnostic reason for the existing Agent readiness decision; not execution authority.",
+                      "enum": [
+                        "runtime_unavailable",
+                        "agent_missing",
+                        "agent_revoked",
+                        "agent_incompatible",
+                        "agent_lease_expired",
+                        "backend_missing",
+                        "backend_not_writable",
+                        "import_capability_missing",
+                        "ready"
+                      ]
+                    },
                     "activationBoundToProvider": {
                       "type": "boolean"
                     }

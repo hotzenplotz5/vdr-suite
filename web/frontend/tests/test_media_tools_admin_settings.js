@@ -310,6 +310,32 @@ async function test() {
     e.textContent === 'Media Tools aktiviert; Backend-Agent nicht betriebsbereit'));
   assert.ok(!enabledOffline.elements.find(e => e.textContent === 'Deaktivieren').disabled);
 
+  const capabilityMissing = harness(() => response(200, {
+    backendId: 'default', desiredEnabled: true, revision: 1,
+    providerVerified: true, agentReady: false, activationBoundToProvider: false,
+    agentReadinessReason: 'import_capability_missing'
+  }), {count: 0}, {
+    backendId: 'default', videoRoot: '/data/tv',
+    revision: 'cbf29ce484222325', sources: [], initialSetup: true
+  });
+  capabilityMissing.window.VdrSuiteAddonSettings.render(capabilityMissing.parent, 'default');
+  await flush();
+  assert.ok(capabilityMissing.elements.some(e =>
+    e.textContent.includes('Agent meldet keine Import-Fähigkeit')));
+  assert.ok(capabilityMissing.elements.some(e =>
+    e.textContent.includes('Noch keine Importverzeichnisse eingerichtet')));
+  assert.ok(!capabilityMissing.elements.find(e => e.textContent === 'Deaktivieren').disabled);
+
+  const leaseExpired = harness(() => response(200, {
+    backendId: 'default', desiredEnabled: true, revision: 1,
+    providerVerified: true, agentReady: false, activationBoundToProvider: false,
+    agentReadinessReason: 'agent_lease_expired'
+  }), {count: 0});
+  leaseExpired.window.VdrSuiteAddonSettings.render(leaseExpired.parent, 'default');
+  await flush();
+  assert.ok(leaseExpired.elements.some(e =>
+    e.textContent.includes('Backend-Agent hat keine aktuelle Verbindung')));
+
   // MT.UX2: actual administrator save, no generated shell command.
   const managed = harness(() => response(200, {
     backendId: 'default', desiredEnabled: false, revision: 0,

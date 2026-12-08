@@ -508,6 +508,20 @@
         const trusted = result.providerVerified === true;
         const ready = result.agentReady === true;
         const bound = result.activationBoundToProvider === true;
+        const readinessMessages = {
+          runtime_unavailable: 'Agent-Laufzeitstatus nicht verfügbar',
+          agent_missing: 'Kein Backend-Agent registriert',
+          agent_revoked: 'Backend-Agent wurde widerrufen',
+          agent_incompatible: 'Backend-Agent ist inkompatibel',
+          agent_lease_expired: 'Backend-Agent hat keine aktuelle Verbindung',
+          backend_missing: 'Backend nicht gefunden',
+          backend_not_writable: 'Backend nicht beschreibbar',
+          import_capability_missing: 'Agent meldet keine Import-Fähigkeit; Importverzeichnisse und Agent-Protokoll prüfen'
+        };
+        const readinessMessage = Object.prototype.hasOwnProperty.call(
+          readinessMessages, result.agentReadinessReason)
+          ? readinessMessages[result.agentReadinessReason]
+          : 'Backend-Agent nicht betriebsbereit';
         status.textContent = absent ? 'Media Tools nicht installiert'
           : result.desiredEnabled
           ? (trusted && ready && bound
@@ -516,7 +530,7 @@
               ? 'Media Tools aktiviert; Agent-Freigabe ist veraltet'
               : (!trusted
                 ? 'Media Tools aktiviert; Worker-Installation nicht bestätigt'
-                : 'Media Tools aktiviert; Backend-Agent nicht betriebsbereit')))
+                : 'Media Tools aktiviert; ' + readinessMessage)))
           : 'Media Tools deaktiviert';
         details.textContent = 'Backend: ' + backendId +
           ' · Freigabe-Revision: ' + result.revision +

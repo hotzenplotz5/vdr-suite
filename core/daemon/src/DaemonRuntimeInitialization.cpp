@@ -7533,6 +7533,7 @@ bool DaemonRuntime::initialize()
         bool installedByAdministrator = false;
         bool providerVerified = false;
         bool agentReady = false;
+        std::string agentReadinessReason = "runtime_unavailable";
         bool activationBoundToProvider = false;
         if (backendAgentRepository_ && backendAgentCommandRepository_ &&
             backendAccessPolicy_ && backendRegistryService_)
@@ -7548,12 +7549,21 @@ bool DaemonRuntime::initialize()
                 backendId);
             const auto backend = backendAccessPolicy_->canWriteToBackend(
                 *backendRegistryService_, backendId);
-            agentReady = agent && !agent->revoked && !agent->incompatible &&
-                agent->leaseExpiresAt >= now && backend.backendFound &&
-                backend.allowed && !backend.readOnly &&
-                backendAgentCommandRepository_->hasCapability(
+            // Explain the existing readiness predicates; this does not change
+            // any capability, activation, or backend access decision.
+            if (!agent) agentReadinessReason = "agent_missing";
+            else if (agent->revoked) agentReadinessReason = "agent_revoked";
+            else if (agent->incompatible) agentReadinessReason = "agent_incompatible";
+            else if (agent->leaseExpiresAt < now) agentReadinessReason = "agent_lease_expired";
+            else if (!backend.backendFound) agentReadinessReason = "backend_missing";
+            else if (!backend.allowed || backend.readOnly)
+                agentReadinessReason = "backend_not_writable";
+            else if (!backendAgentCommandRepository_->hasCapability(
                     backendId, agent->agentId, agent->agentInstanceId,
-                    agent->backendGeneration, "addon.media.import");
+                    agent->backendGeneration, "addon.media.import"))
+                agentReadinessReason = "import_capability_missing";
+            else agentReadinessReason = "ready";
+            agentReady = agentReadinessReason == "ready";
             if (agentReady && providerVerified)
             {
                 // Desired-enable can outlive its pinned Agent/handler.
@@ -7583,6 +7593,7 @@ bool DaemonRuntime::initialize()
             (providerVerified ? "true" : "false") +
             ",\"installationState\":\"" + payloadState + "\"" +
             ",\"agentReady\":" + (agentReady ? "true" : "false") +
+            ",\"agentReadinessReason\":\"" + agentReadinessReason + "\"" +
             ",\"activationBoundToProvider\":" +
             (activationBoundToProvider ? "true" : "false") + "}";
         return response;
