@@ -153,6 +153,38 @@ def run_lock_metadata(root):
     return "METADATA_OK"
 
 
+def inventory_hash_status(root, record, package_sha):
+    """Check all seven final payload bytes; do not infer runtime readiness."""
+    if record is None:
+        return "NOT_CHECKED"
+    worker_dir = "usr/libexec/vdr-suite/addons/rectools/"
+    share_dir = "usr/share/vdr-suite/addons/rectools/"
+    expected = {share_dir + name: "metadata"
+                for name in ("addon.json", "README.md", "AGENTS.md")}
+    expected[worker_dir + "addon.json"] = "agent-metadata"
+    expected.update({worker_dir + "vdr-suite-media-" + name: "worker"
+                     for name in ("import", "check", "shrink")})
+    entries = record.get("files")
+    if (record.get("schema") != 1 or record.get("module") != "rectools" or
+            record.get("package") != "vdr-suite-addon-media-tools" or
+            not isinstance(entries, dict) or set(entries) != set(expected)):
+        return "INVALID_INVENTORY"
+    if (not package_sha or record.get("approved_handler_sha256") != package_sha or
+            not isinstance(entries[HANDLER], dict) or
+            entries[HANDLER].get("sha256") != package_sha):
+        return "HANDLER_DIGEST_MISMATCH"
+    for rel, role in expected.items():
+        entry = entries[rel]
+        if (not isinstance(entry, dict) or entry.get("role") != role or
+                not isinstance(entry.get("sha256"), str) or
+                not DIGEST.fullmatch(entry["sha256"])):
+            return "INVALID_INVENTORY"
+        result = check_handler_digest(root / rel, entry["sha256"])
+        if result != "MATCH":
+            return result
+    return "MATCH files=7"
+
+
 def report_package(root):
     handler = root / HANDLER
     shared_dir = root / "usr/share/vdr-suite/addons/rectools"
@@ -171,8 +203,10 @@ def report_package(root):
           ("MATCH" if local is not None and shared is not None and companion == shared
            else "MISMATCH" if local is not None and shared is not None
            else "NOT_CHECKED"))
-    inventory_status, _ = read_manifest(shared_dir / "media-tools-install-inventory.json")
+    inventory_status, inventory = read_manifest(shared_dir / "media-tools-install-inventory.json")
     print("PACKAGE_INVENTORY=" + inventory_status)
+    print("PACKAGE_INVENTORY_HASHES=" +
+          inventory_hash_status(root, inventory, sha if valid else None))
     print("IMPORT_RUN_LOCK=" + run_lock_metadata(root))
     print("IMPORT_RUN_LOCK_METADATA_ONLY=NO_WORKER_READINESS_DECISION")
     print("LEGACY_APPROVALS_OPTIONAL_FOR_MATCHING_TRUSTED_PACKAGES")
@@ -196,7 +230,7 @@ def main(argv=None):
 
     directory = root / APPROVAL_DIR
     local_status, local_sha = read_record(directory / "rectools.json")
-    print("=== MLD MEDIA TOOLS PACKAGE AND LEGACY DIAG V2 ===")
+    print("=== MLD MEDIA TOOLS PACKAGE AND LEGACY DIAG V3 ===")
     report_package(root)
     print("=== LEGACY APPROVAL FORMAT (NOT PACKAGE TRUST) ===")
     print("BACKEND_ID=" + ("PRESENT" if backend is not None else "UNKNOWN"))

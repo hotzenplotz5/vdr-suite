@@ -68,6 +68,37 @@ class MldApprovalFormatDiagnosticTest(unittest.TestCase):
         self.assertIn("LEGACY_APPROVALS_OPTIONAL_FOR_MATCHING_TRUSTED_PACKAGES", text)
         self.assertNotIn(self.digest, text)
 
+    def test_all_final_payload_hashes(self):
+        self.package_manifests()
+        worker_dir = self.handler.parent
+        shared = self.root / "usr/share/vdr-suite/addons/rectools"
+        entries = {}
+        for folder, name, role in [
+            (shared, "addon.json", "metadata"),
+            (shared, "README.md", "metadata"),
+            (shared, "AGENTS.md", "metadata"),
+            (worker_dir, "addon.json", "agent-metadata"),
+            (worker_dir, "vdr-suite-media-import", "worker"),
+            (worker_dir, "vdr-suite-media-check", "worker"),
+            (worker_dir, "vdr-suite-media-shrink", "worker"),
+        ]:
+            path = folder / name
+            if not path.exists():
+                path.write_bytes(b"fixture")
+            entries[path.relative_to(self.root).as_posix()] = {
+                "role": role, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        inventory = shared / "media-tools-install-inventory.json"
+        record = dict(schema=1, module="rectools",
+                      package="vdr-suite-addon-media-tools",
+                      approved_handler_sha256=self.digest, files=entries)
+        inventory.write_text(json.dumps(record))
+        self.assertIn("PACKAGE_INVENTORY_HASHES=MATCH files=7", self.run_probe())
+        (worker_dir / "vdr-suite-media-check").write_bytes(b"changed")
+        self.assertIn("PACKAGE_INVENTORY_HASHES=MISMATCH", self.run_probe())
+        record["files"].pop(diag.HANDLER)
+        inventory.write_text(json.dumps(record))
+        self.assertIn("PACKAGE_INVENTORY_HASHES=INVALID_INVENTORY", self.run_probe())
+
     def test_run_lock_metadata_distinguishes_existing_prerequisite(self):
         lock = self.dir / "rectools.import-running.lock"
         directory = SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0)
