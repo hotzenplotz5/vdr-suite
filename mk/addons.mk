@@ -16,6 +16,7 @@ check-addon-registry:
 	python3 -m unittest discover -s tools/addons -p 'test_dpkg_evidence.py'
 	python3 -m unittest discover -s tools/addons -p 'test_manual_handler_evidence.py'
 	python3 -m unittest discover -s tools/addons -p 'test_admin_approval_evidence.py'
+	python3 -m unittest discover -s tools/addons -p 'test_diagnose_mld_media_tools_approvals.py'
 
 stage-addon:
 	python3 tools/addons/addon_contract.py stage --module "$(MODULE)" --destdir "$(DESTDIR)" --prefix "$(PREFIX)"

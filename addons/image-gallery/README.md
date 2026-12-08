@@ -33,4 +33,24 @@ The add-on owns `include/`, `src/`, `tests/` and `assets/` here. Its browser run
 
 `make stage-image-gallery-runtime DESTDIR=/isolated/root PREFIX=/usr` stages the metadata, gallery UI and libheif/libjpeg decoder in an explicitly selected isolated destination. Building requires pkg-config, libheif and libjpeg development files; the runtime needs a HEVC decoder for libheif (e.g. libheif-plugin-libde265 where separately packaged). The helper is installed to /usr/libexec/vdr-suite/addons/image/vdr-suite-heif-preview for PREFIX=/usr. The UI-only staging target remains available to plugin-only packaging tests. The ordinary base install excludes the UI. The generic `make stage-addon MODULE=image ...` and `make build-addon-deb MODULE=image ...` remain **metadata-only** contracts; they are not functional gallery package builds. See [Image module rules](../../modules/image/AGENTS.md), [ADR-0068](../../docs/adr/ADR-0068-optional-addons-and-source-packaging.md) and the [roadmap](ROADMAP.md). Metadata retains the existing inert manifest schema and does not grant rights or register arbitrary executable code.
 
-Focused tests: `test-addon-image-catalog`, `test-addon-image-local-browse`, `test-addon-image-source-settings`, `test-addon-image-api`, `test-addon-image-gallery-frontend`. Full CI, actual package installation/upgrade and device acceptance must be recorded separately. No live installation is part of this work.
+### Read-only HEIC/HEIF diagnostics
+
+The helper explicitly initializes libheif's dynamic plugins and honors the
+distribution's linker flags. Check the actual installed helper without
+needing a private photo:
+
+```sh
+/usr/libexec/vdr-suite/addons/image/vdr-suite-heif-preview --decoder-info
+```
+
+`HEVC_DECODER=AVAILABLE` means libheif can find a registered HEVC decoder,
+not that every image decodes or that the daemon's service environment is
+identical. For a known failing local photo, invoke the helper directly
+with that file path as its only argument and discard stdout (the JPEG);
+libheif's error code and message are on stderr. The existing daemon preview
+runner suppresses stderr, so a failed browser preview alone does not
+expose the library error in the journal. Originals are unchanged. Where
+the distro splits plugins, include the actual HEVC decoder plugin and its
+dependencies, not just libheif and libjpeg.
+
+Focused tests: `test-addon-image-heif`, `test-addon-image-catalog`, `test-addon-image-local-browse`, `test-addon-image-source-settings`, `test-addon-image-api`, `test-addon-image-gallery-frontend`. Full CI, actual package installation/upgrade and device acceptance must be recorded separately. No live installation is part of this work.

@@ -45,8 +45,18 @@ und Deinstallation erhalten bleiben; sie ist keine Freigabedatei.
 Der Debian-Postinst zeigt die wiederholsichere Initialisierung.
 Bestehende Quellenkonfiguration und Rechte bleiben erhalten.
 
-Die alten Issuer/Diagnose-Skripte bleiben für Legacy-Installationen
-verfügbar; sie gehören nicht mehr zum normalen Paketinstallationsablauf.
+Die alten Issuer-Skripte bleiben für Legacy-Installationen verfügbar;
+sie gehören nicht mehr zum normalen Paketinstallationsablauf. Für die
+lesende Prüfung des endgültigen entpackten Paketbaums bzw. des installierten
+Hosts gibt es das vorhandene distributionsunabhängige Diagnoseskript
+[`diagnose_mld_media_tools_approvals.py`](../../tools/addons/diagnose_mld_media_tools_approvals.py).
+`--root` wählt den absoluten Paketbaum; ohne Argument gilt der installierte
+Host. `PACKAGE_HANDLER_HASH=MATCH`, `PACKAGE_MANIFEST_PAIR=MATCH` und
+`PACKAGE_INVENTORY_HASHES=MATCH files=7` belegen die Konsistenz der finalen
+Paketbytes. Die Prüfung erwartet das reale Inventarschema mit `files` als
+Pfad-Dictionary und gibt keine Hashes, Pfade oder Zugangsdaten aus. Sie
+verändert keine Dateien und ist keine Ausführungsfreigabe. Lock- und
+Legacy-Status im entpackten Paketbaum sind keine Hostdiagnose.
 Eigene Quell-/Videoverzeichnisse müssen wie bisher für das Agent-Konto
 und dessen systemd-Sandbox zugänglich sein. Die neue Paketierung und
 der tatsächliche Import müssen auf MLD noch getestet werden.
@@ -90,6 +100,29 @@ keine produktiven Dateien automatisch verschieben. Auch Symlink-Komponenten,
 Agent-Leserechte, Ziel-Schreibrechte und systemd-Sandbox sowie die
 Stabilitätszeit frisch kopierter Filme prüfen. Ein Hash-Match allein beweist
 weder eine lebende Agent-Verbindung noch verfügbare Quellen.
+
+### MLD-02 / IMG-01.3: Rückmeldung vom 8. Dezember 2026
+
+Pit berichtet über einen korrigierten x86-Nightly-Paketbau, weiterhin
+fehlende Media-Tools-Betriebsbereitschaft und HEIC-Decoderfehler.
+Der externe BitBake-Rezeptstand bleibt unbestätigt.
+
+Der Media-Tools-Adminstatus enthält den konkreten lesenden
+`agentReadinessReason` der vorhandenen Core-Prüfung. Bei
+`import_capability_missing` zuerst die im Webfrontend konfigurierten
+Importverzeichnisse und Agent-Laufzeitbeobachtung prüfen. Ein laufender
+systemd-Dienst ohne gültige Importquelle meldet nicht automatisch die
+Import-Capability. Der Agent protokolliert Änderungen des lokalen
+Quellbeobachtungsstatus als `Media Import source observation: ...`
+(z. B. `source_unavailable`, `import_lock_unavailable`, `handler_unavailable`,
+`scan_empty`, `sources_reported`), ohne Pfade oder Heartbeat-Spam.
+Die Diagnose ist unabhängig von der Autorisierung.
+
+Image Gallery übernimmt die Linkerflags und lädt libheif-Plugins explizit.
+Der installierte Helper unterstützt die lesende `--decoder-info`-Abfrage;
+die Details und der direkte Dekodiertest stehen im
+[Image-Gallery-README](../../addons/image-gallery/README.md#read-only-heicheif-diagnostics).
+Tatsächliche Paket-/Host-Abnahme bleibt separat erforderlich.
 
 ### MLD-06: praktische Lebenszyklusmatrix
 

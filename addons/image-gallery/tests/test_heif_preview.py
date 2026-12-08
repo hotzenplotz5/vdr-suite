@@ -69,6 +69,8 @@ def make_fixture(root, grid, rotate=False):
 
 def run():
     helper, test = map(lambda p: str(Path(p).resolve()), sys.argv[1:])
+    info = subprocess.check_output([helper, "--decoder-info"], timeout=10)
+    assert b"LIBHEIF_VERSION=" in info and b"HEVC_DECODER=AVAILABLE" in info, info
     with tempfile.TemporaryDirectory(prefix="vdr-image-heif-") as directory:
         root = Path(directory)
         for color in ("red", "blue"):

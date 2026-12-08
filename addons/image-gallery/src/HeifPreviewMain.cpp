@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <jpeglib.h>
 
@@ -28,6 +29,17 @@ bool ok(const char* operation, heif_error error) {
 
 int main(int argc, char** argv) {
     if (argc != 2) return 1;
+    // Explicitly initialize the library so dynamically packaged decoder
+    // plugins are loaded as well as built-in codecs.
+    if (!ok("init", heif_init(nullptr))) return 1;
+    struct LibraryLifetime { ~LibraryLifetime() { heif_deinit(); } } library;
+    if (std::strcmp(argv[1], "--decoder-info") == 0) {
+        std::printf("LIBHEIF_VERSION=%s\nHEVC_DECODER=%s\n",
+                    heif_get_version(),
+                    heif_have_decoder_for_format(heif_compression_HEVC)
+                        ? "AVAILABLE" : "UNAVAILABLE");
+        return 0;
+    }
     std::unique_ptr<heif_context, decltype(&heif_context_free)> context(
         heif_context_alloc(), heif_context_free);
     if (!context) return 1;
