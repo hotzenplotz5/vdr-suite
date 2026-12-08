@@ -88,7 +88,8 @@ int runRecordingMediaHttpRuntime(
     const HttpListenerWakeup& lifecycleWakeup,
     std::function<void(const std::string&)> onIndexCompleted,
     MusicMediaSessionRuntime*& musicRuntime,
-    std::shared_ptr<DeviceLiveEventHub> eventHub)
+    std::shared_ptr<DeviceLiveEventHub> eventHub,
+    std::function<bool(const vdrsuite::agent::native_replay::Observation&)> consumeNativeReplay)
 {
     MediaSessionRepository mediaSessionRepository(database);
     if (!mediaSessionRepository.ensureSchema()) {
@@ -449,7 +450,8 @@ int runRecordingMediaHttpRuntime(
                 // A nonzero position must be evidence from an owned, still
                 // active Recording MediaSession for this exact Recording.
                 // Session elapsed wall time is NEVER treated as a position.
-                if (!body.empty() && progress.positionSeconds > 0) {
+                const bool native = !body.empty() && progress.nativeDurationSeconds > 0;
+                if (!native && !body.empty() && progress.positionSeconds > 0) {
                     const auto owned = deviceSessions.describeOwned(
                         progress.sessionId, verifiedDevice);
                     if (!owned || owned->backendId != backendId ||
@@ -463,12 +465,28 @@ int runRecordingMediaHttpRuntime(
                 if (playbackActor.status == DevicePlaybackActorStatus::unavailable)
                     return error(503, "recording_progress_context_unavailable");
                 const std::string actorId = playbackActor.actorId;
+                if (native) {
+                    if (playbackActor.bindingRevision != progress.playbackAccountRevision)
+                        return error(409, "recording_playback_account_revision_conflict");
+                    // The client never supplies the native path or Device ID to
+                    // HTTP. Match the exact admitted identity against the
+                    // current backend's private, previously published sample.
+                    if (!verifiedDevice.device || !consumeNativeReplay)
+                        return error(503, "recording_native_evidence_unavailable");
+                    vdrsuite::agent::native_replay::Observation observed{
+                        verifiedDevice.device->deviceId, backendId, publicRecordingId,
+                        allowed.recording.backendNativeId, progress.operationId,
+                        progress.positionSeconds, progress.nativeDurationSeconds,
+                        progress.expectedRevision, progress.playbackAccountRevision};
+                    if (!consumeNativeReplay(observed))
+                        return error(409, "recording_native_evidence_unmatched");
+                }
                 return body.empty()
                     ? ContinueWatchingApiRuntime::instance().publicProgressGet(
                         actorId, allowed.recording, publicRecordingId,
                         playbackActor.bindingRevision)
                     : ContinueWatchingApiRuntime::instance().publicProgressUpdate(
-                        actorId, allowed.recording, publicRecordingId, progress);
+                        actorId, allowed.recording, publicRecordingId, progress, native);
             }
             if (target == collection) {
                 const auto request = RecordingMediaSessionRequestParser().parse(body);

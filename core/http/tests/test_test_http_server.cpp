@@ -255,6 +255,44 @@ int main()
             assert(runtime.tryHandlePost(route, list, "other-actor", history, "default", resolve));
             assert(history.statusCode == 200 && history.body == "{\"items\":[]}");
         }
+        // Native samples enter the same existing repositories only after the
+        // private backend evidence was verified by the HTTP runtime owner.
+        const std::string nativeId = "rec_0123456789abcdef0123456789abcdef";
+        const std::string nativeActor = "native-history-actor";
+        const auto nativeRequest = [&](int position, int duration, int rev, int binding) {
+            return ContinueWatchingApiRuntime::parsePublicProgressRequest(
+                std::string(R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","operationId":"native-op","positionSeconds":)")+
+                std::to_string(position)+",\"nativeDurationSeconds\":"+std::to_string(duration)+
+                ",\"expectedRevision\":"+std::to_string(rev)+",\"playbackAccountRevision\":"+
+                std::to_string(binding)+"}");
+        };
+        auto observed = nativeRequest(360,1800,0,3);
+        assert(observed.valid && observed.nativeDurationSeconds==1800 && observed.playbackAccountRevision==3);
+        assert(!nativeRequest(0,1800,0,3).valid && !nativeRequest(1800,1800,0,3).valid);
+        assert(!nativeRequest(360,1800,0,-1).valid);
+        assert(!ContinueWatchingApiRuntime::parsePublicProgressRequest(
+            R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","operationId":"native-op","positionSeconds":360,"expectedRevision":0})").valid);
+        assert(!ContinueWatchingApiRuntime::parsePublicProgressRequest(
+            R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","operationId":"native-op","positionSeconds":360,"expectedRevision":0,"nativeDurationSeconds":1800,"playbackAccountRevision":3,"sessionId":"ms_fake"})").valid);
+        runtime.takePendingProgressBackends();
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,observed).statusCode==400);
+        assert(runtime.takePendingProgressBackends().empty());
+        // A failure in the activity owner rolls the position CAS back too.
+        assert(historyDb.execute("CREATE TRIGGER native_history_fail BEFORE INSERT ON recently_watched_state BEGIN SELECT RAISE(ABORT,'test failure'); END;"));
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,observed,true).statusCode==503);
+        assert(runtime.publicProgressGet(nativeActor,recording,nativeId).body.find("\"revision\":0")!=std::string::npos);
+        assert(runtime.takePendingProgressBackends().empty());
+        assert(historyDb.execute("DROP TRIGGER native_history_fail;"));
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,observed,true).statusCode==200);
+        assert(runtime.publicProgressGet(nativeActor,recording,nativeId).body.find("\"positionSeconds\":360")!=std::string::npos);
+        assert(runtime.takePendingProgressBackends()==std::vector<std::string>{"default"});
+        assert(runtime.tryHandlePost(rw,list,nativeActor,history));
+        assert(history.body.find("\"positionSeconds\":360")!=std::string::npos);
+        observed.operationId="stale-native";observed.positionSeconds=480;
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,observed,true).statusCode==409);
+        assert(runtime.takePendingProgressBackends().empty());
+        assert(runtime.tryHandlePost(rw,list,nativeActor,history));
+        assert(history.body.find("\"positionSeconds\":360")!=std::string::npos);
         runtime.reset();
     }
     {

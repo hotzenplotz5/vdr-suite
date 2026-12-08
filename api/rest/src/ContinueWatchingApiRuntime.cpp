@@ -103,6 +103,15 @@ public:
         return false;
     }
 
+    bool exactNativeProgressFields() const
+    {
+        return strings_.size() == 3U && numbers_.size() == 4U && bools_.empty() &&
+            strings_.count("backendId") && strings_.count("recordingId") &&
+            strings_.count("operationId") && numbers_.count("positionSeconds") &&
+            numbers_.count("expectedRevision") && numbers_.count("nativeDurationSeconds") &&
+            numbers_.count("playbackAccountRevision");
+    }
+
     bool exactPublicProgressFields() const
     {
         return (strings_.size() == 3U || strings_.size() == 4U) &&
@@ -573,6 +582,7 @@ bool ContinueWatchingApiRuntime::configure(
 {
     std::lock_guard<std::mutex> lock(mutex_);
     pendingProgressBackends_.clear();
+    database_ = nullptr;
     publicRecordingIdLookup_ = {};
     publicHistoryArtworkLookup_ = {};
     repository_ = std::make_unique<ContinueWatchingRepository>(database);
@@ -651,6 +661,7 @@ bool ContinueWatchingApiRuntime::configure(
                 return recentTruth(recording);
             return std::nullopt;
         });
+    database_ = &database;
     recordings_ = &recordings;
     publicRecordingIdLookup_ = std::move(publicRecordingIdLookup);
     publicHistoryArtworkLookup_ = std::move(publicHistoryArtworkLookup);
@@ -664,6 +675,7 @@ void ContinueWatchingApiRuntime::reset()
     recentlyWatchedRepository_.reset();
     service_.reset();
     repository_.reset();
+    database_ = nullptr;
     recordings_ = nullptr;
     publicRecordingIdLookup_ = {};
     publicHistoryArtworkLookup_ = {};
@@ -685,7 +697,9 @@ PublicRecordingProgressRequest ContinueWatchingApiRuntime::parsePublicProgressRe
     PublicRecordingProgressRequest result;
     if (body.size() > 2048U) return result;
     Parser parser(body);
-    if (!parser.parse() || !parser.exactPublicProgressFields()) return result;
+    if (!parser.parse()) return result;
+    const bool native = parser.exactNativeProgressFields();
+    if (!native && !parser.exactPublicProgressFields()) return result;
     result.backendId = parser.stringValue("backendId");
     result.recordingId = parser.stringValue("recordingId");
     result.operationId = parser.stringValue("operationId");
@@ -695,7 +709,7 @@ PublicRecordingProgressRequest ContinueWatchingApiRuntime::parsePublicProgressRe
     if (result.backendId.empty() || result.recordingId.empty() ||
         result.operationId.empty() || result.operationId.size() > 128U ||
         position < 0 || position > INT_MAX || revision < 0 ||
-        (position > 0 && result.sessionId.empty()) ||
+        (!native && position > 0 && result.sessionId.empty()) ||
         result.sessionId.size() > 128U)
         return result;
     for (unsigned char ch : result.operationId) {
@@ -703,6 +717,15 @@ PublicRecordingProgressRequest ContinueWatchingApiRuntime::parsePublicProgressRe
     }
     for (unsigned char ch : result.sessionId) {
         if (ch < 0x21U || ch > 0x7eU) return result;
+    }
+    if (native) {
+        const auto duration = parser.numberValue("nativeDurationSeconds", -1);
+        const auto binding = parser.numberValue("playbackAccountRevision", -1);
+        // A measured last frame is not an explicit reset or confirmed EOF.
+        if (position <= 0 || duration <= position || duration > INT_MAX || binding < 0)
+            return result;
+        result.nativeDurationSeconds = static_cast<int>(duration);
+        result.playbackAccountRevision = binding;
     }
     result.positionSeconds = static_cast<int>(position);
     result.expectedRevision = revision;
@@ -847,7 +870,8 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressUpdate(
     const std::string& actorId,
     const VdrRecording& admittedRecording,
     const std::string& publicRecordingId,
-    const PublicRecordingProgressRequest& request) const
+    const PublicRecordingProgressRequest& request,
+    bool nativeEvidenceVerified) const
 {
     if (!request.valid || actorId.empty() ||
         admittedRecording.id.empty() || admittedRecording.backendNativeId.empty() ||
@@ -859,17 +883,39 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressUpdate(
     if (request.backendId != backendId)
         return errorResponse(400, "recording_progress_backend_mismatch");
 
+    const bool native = request.nativeDurationSeconds > 0;
+    if (native != nativeEvidenceVerified ||
+        (native && (request.positionSeconds <= 0 ||
+                    request.positionSeconds >= request.nativeDurationSeconds ||
+                    request.playbackAccountRevision < 0 || !request.sessionId.empty())))
+        return errorResponse(400, "recording_native_progress_invalid_evidence");
+
     // A client reports the last *observed* playback position. Neither wall
     // time nor an issued MediaSession is playback evidence. Exact completion
     // clears Resume without inventing a near-end threshold.
     int position = request.positionSeconds;
-    if (admittedRecording.recordingDurationKnown &&
+    if (!native && admittedRecording.recordingDurationKnown &&
         admittedRecording.durationSeconds > 0 &&
         position >= admittedRecording.durationSeconds)
         position = 0;
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (!repository_) return errorResponse(503, "recording_progress_unavailable");
+    // Native terminal observation updates both existing history owners as one
+    // SQLite transaction. No SSE before the durable commit; normal streaming
+    // checkpoints retain their original path and cadence.
+    struct NativeTransaction {
+        Database* db = nullptr;
+        bool active = false;
+        ~NativeTransaction() { if (active) db->execute("ROLLBACK;"); }
+    } transaction;
+    if (native) {
+        if (!database_ || !recentlyWatchedService_)
+            return errorResponse(503, "recording_progress_unavailable");
+        transaction.db = database_;
+        transaction.active = database_->execute("BEGIN IMMEDIATE;");
+        if (!transaction.active) return errorResponse(503, "recording_progress_unavailable");
+    }
     const auto mutation = repository_->updateConditional(
         actorId, backendId, admittedRecording.id,
         admittedRecording.backendNativeId, position,
@@ -885,9 +931,16 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressUpdate(
     if (mutation.status == ContinueWatchingMutationStatus::unavailable)
         return errorResponse(503, "recording_progress_unavailable");
 
+    if (native) {
+        if (!recentlyWatchedService_->recordActivity(actorId, backendId,
+                admittedRecording.id, position, true, true, true, false,
+                request.operationId, false) || !database_->execute("COMMIT;"))
+            return errorResponse(503, "recording_native_history_write_failed");
+        transaction.active = false;
+    }
     ApiResponse response;
     if (mutation.status == ContinueWatchingMutationStatus::applied &&
-        (position == 0 || mutation.revision == 1 ||
+        (native || position == 0 || mutation.revision == 1 ||
          mutation.revision % ContinueWatchingLiveRevisionInterval == 0))
         pendingProgressBackends_.insert(backendId);
 

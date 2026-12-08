@@ -30,6 +30,8 @@ struct PublicRecordingProgressRequest
     std::string operationId;
     std::string sessionId; // active owned Device Session for nonzero progress
     int positionSeconds = -1;
+    int nativeDurationSeconds = -1; // positive only for independently verified native evidence
+    std::int64_t playbackAccountRevision = -1;
     std::int64_t expectedRevision = -1;
     bool valid = false;
 };
@@ -70,7 +72,8 @@ public:
         const std::string& actorId,
         const VdrRecording& admittedRecording,
         const std::string& publicRecordingId,
-        const PublicRecordingProgressRequest& request) const;
+        const PublicRecordingProgressRequest& request,
+        bool nativeEvidenceVerified = false) const;
 
     // Uses the already authorized Browser backend and the daemon's canonical
     // Recording resolver. Legacy callers keep their existing identity contract.
@@ -93,6 +96,7 @@ private:
     std::unique_ptr<ContinueWatchingService> service_;
     std::unique_ptr<RecentlyWatchedRepository> recentlyWatchedRepository_;
     std::unique_ptr<RecentlyWatchedService> recentlyWatchedService_;
+    Database* database_ = nullptr;
     VdrRecordingCacheRepository* recordings_ = nullptr;
     PublicRecordingIdLookup publicRecordingIdLookup_;
     PublicHistoryArtworkLookup publicHistoryArtworkLookup_;

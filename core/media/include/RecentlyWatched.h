@@ -102,7 +102,8 @@ public:
         bool resumeSupportKnown,
         bool resumeSupported,
         bool ended,
-        const std::string& operationId);
+        const std::string& operationId,
+        bool allowDurationCompletion = true);
     std::vector<RecentlyWatchedItem> list(
         const std::string& actorId,
         const std::string& backendId);

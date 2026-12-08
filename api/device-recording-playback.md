@@ -190,3 +190,25 @@ The reference JavaScript client additionally exposes `getRecentlyWatched`,
 `selectRecordingSubtitle` (WebVTT text, or JSON data for off). These are
 transport wrappers over the existing Device runtime and do not add media
 paths, playback profiles, permissions or a second subtitle converter.
+
+## Native local VDR checkpoint (OSD.16)
+
+The existing Device progress POST accepts a separate, mutually exclusive
+native sample shape: backendId, recordingId, operationId, positionSeconds,
+expectedRevision, nativeDurationSeconds and playbackAccountRevision. Both
+revisions originate from the earlier authorized GET. A positive measured
+position strictly below native duration is required; this is not EOF or a
+zero-reset report. Do not send sessionId, native file paths or Device IDs.
+The existing streaming payload and its session ownership checks are unchanged.
+
+This path requires the exact configured local embedded VDR backend and a
+one-shot matching sample already copied into SuiteBridge via its native
+Service. The current Device, public/native Recording, backend, both revisions,
+operation and observed position/duration are matched server-side; the client
+cannot authorize itself through nativeMatchProof. The existing Device and
+account grants remain mandatory. A mismatch or changed binding returns 409;
+no blind retry. Success commits the existing ContinueWatching CAS and
+RecentlyWatched activity together and publishes the existing backend-scoped
+SSE hint. No new MediaSession or new persistent store. This is not remote
+Agent delivery or confirmed playback completion. Native client wiring and
+real VDR verification remain separate.

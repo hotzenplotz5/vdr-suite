@@ -227,7 +227,28 @@ int DaemonRuntime::run()
                 backendId);
             liveTransportService_->publishChangeFeedEntry(
                 snapshotChangeFeed_->entries().back());
-        }, musicMediaSessionRuntime_, deviceLiveEventHub_);
+        }, musicMediaSessionRuntime_, deviceLiveEventHub_,
+        [this](const vdrsuite::agent::native_replay::Observation& evidence) {
+            // Same configured local SuiteBridge boundary as status events.
+            // A remote SVDRP backend must never consult this host's socket.
+            const auto& config = config_.suiteBridge();
+            if (!config.enabled || config.backendId != evidence.backendId ||
+                (config.host != "127.0.0.1" && config.host != "localhost" && config.host != "::1"))
+                return false;
+            const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            if (!embeddedBackendLifecycleService_->statusForBackend(evidence.backendId, now).online)
+                return false;
+            for (const auto& context : backendRuntimeContexts_) {
+                if (!context || context->backendId != evidence.backendId ||
+                    !context->suiteBridgeAgentRuntime || !context->hbbtvLocalControlTransport)
+                    continue;
+                const auto reply = context->hbbtvLocalControlTransport->consumeNativeReplayEvidence(evidence);
+                return reply.transportSucceeded() && reply.replyCode == 900 &&
+                    reply.payload == "native_replay_evidence_matched";
+            }
+            return false;
+        });
     } catch (...) {
         stopProviderPolling();
         stopMediaShrinkRecovery();
