@@ -454,6 +454,10 @@ jobs:
           test "$(find "$RESOLUTE_BUILD_ROOT" -maxdepth 1 -name 'vdr-suite-daemon_*.deb' | wc -l)" -eq 0
           test "$(find "$RESOLUTE_BUILD_ROOT" -maxdepth 1 -name 'vdr-suite-backend-agent_*.deb' | wc -l)" -eq 0
           echo "RESOLUTE_SUITEBRIDGE_PLUGIN_ONLY=PASS"
+          # Exact candidate provenance accompanies the already verified binary.
+          mkdir -p package-artifacts-resolute
+          printf 'source_commit=%s\nvdr_version=%s\nvdr_abi=14\n' "$GITHUB_SHA" "$TARGET_VDR_VERSION" > package-artifacts-resolute/source-identity.txt
+          (cd "$RESOLUTE_BUILD_ROOT" && sha256sum vdr-plugin-suitebridge_*.deb) > package-artifacts-resolute/SHA256SUMS
       - name: Stage exact-build diagnostics under workspace
         if: always()
         shell: bash
@@ -613,6 +617,8 @@ jobs:
             grep -Fw 'vdr-abi-2.8.3-0yavdr'
           test "$(find package-artifacts-full-resolute -maxdepth 1 -name '*.deb' | wc -l)" -eq 3
           echo 'RESOLUTE_FULL_THREE_BINARIES_MANIFEST_ABI_P8=PASS'
+          printf 'source_commit=%s\nvdr_build_version=2.8.3\nvdr_abi=14\n' "$GITHUB_SHA" > package-artifacts-full-resolute/source-identity.txt
+          (cd package-artifacts-full-resolute && sha256sum ./*.deb) > package-artifacts-full-resolute/SHA256SUMS
       - name: Verify and stage fourth Media Tools binary
         shell: bash
         run: |
