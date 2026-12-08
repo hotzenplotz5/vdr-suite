@@ -212,3 +212,5 @@ RecentlyWatched activity together and publishes the existing backend-scoped
 SSE hint. No new MediaSession or new persistent store. This is not remote
 Agent delivery or confirmed playback completion. Native client wiring and
 real VDR verification remain separate.
+
+Native evidence expires after 15 seconds of monotonic process time. The Core releases its shared SQLite lease during private socket I/O, then repeats the Recording admission and live Device/account resolution before persistence. Revocation, rebinding or identity changes during that wait cannot authorize a history write. Expired and consumed samples are not retried.

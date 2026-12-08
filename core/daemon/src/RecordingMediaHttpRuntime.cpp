@@ -478,15 +478,36 @@ int runRecordingMediaHttpRuntime(
                         allowed.recording.backendNativeId, progress.operationId,
                         progress.positionSeconds, progress.nativeDurationSeconds,
                         progress.expectedRevision, progress.playbackAccountRevision};
-                    if (!consumeNativeReplay(observed))
+                    // Socket I/O must not hold the shared SQLite lease. The
+                    // second admission below fences changes during that wait.
+                    progressLease.unlock();
+                    const bool matched = consumeNativeReplay(observed);
+                    progressLease.lock();
+                    if (!matched)
                         return error(409, "recording_native_evidence_unmatched");
+                    const auto current = admission.admit(
+                        verifiedDevice, backendId, publicRecordingId);
+                    if (current.status != Status::ready ||
+                        current.recording.id != allowed.recording.id ||
+                        current.recording.backendNativeId != observed.nativeId)
+                        return error(409, "recording_native_identity_changed");
+                    const auto currentActor = playbackBinding.resolve(verifiedDevice, backendId);
+                    if (currentActor.status == DevicePlaybackActorStatus::forbidden)
+                        return error(403, "recording_progress_context_forbidden");
+                    if (currentActor.status == DevicePlaybackActorStatus::unavailable)
+                        return error(503, "recording_progress_context_unavailable");
+                    if (currentActor.actorId != actorId ||
+                        currentActor.bindingRevision != progress.playbackAccountRevision)
+                        return error(409, "recording_playback_account_revision_conflict");
+                    return ContinueWatchingApiRuntime::instance().publicProgressUpdate(
+                        currentActor.actorId, current.recording, publicRecordingId, progress, true);
                 }
                 return body.empty()
                     ? ContinueWatchingApiRuntime::instance().publicProgressGet(
                         actorId, allowed.recording, publicRecordingId,
                         playbackActor.bindingRevision)
                     : ContinueWatchingApiRuntime::instance().publicProgressUpdate(
-                        actorId, allowed.recording, publicRecordingId, progress, native);
+                        actorId, allowed.recording, publicRecordingId, progress);
             }
             if (target == collection) {
                 const auto request = RecordingMediaSessionRequestParser().parse(body);

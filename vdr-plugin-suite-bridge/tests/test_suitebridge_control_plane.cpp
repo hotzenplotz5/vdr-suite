@@ -305,6 +305,15 @@ int main()
   assert(checkReplay(replayPayload,1005).result==Result::StaleRejected);
   assert(checkReplay("malformed",1006).result==Result::StaleRejected);
   assert(server.SnapshotMetrics().executedByOperation[33]==6);
+  // Expiry is deterministic: the one-shot proof cannot outlive its short
+  // in-process dispatch window, even if the request was cancelled.
+  using EvidenceStore = vdrsuite::agent::native_replay::EvidenceStore;
+  const auto issued = EvidenceStore::Clock::now();
+  assert(replayEvidence.publish(evidence, issued));
+  assert(!replayEvidence.consume(replayPayload, issued+EvidenceStore::Lifetime));
+  assert(!replayEvidence.consume(replayPayload, issued));
+  assert(replayEvidence.publish(evidence, issued));
+  assert(replayEvidence.consume(replayPayload, issued+EvidenceStore::Lifetime-std::chrono::milliseconds(1)));
 
   const auto expired = transact(
       path,
