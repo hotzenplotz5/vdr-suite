@@ -270,3 +270,15 @@ Regression covers ring wrap, incomplete batch, overrun, byte-exact peek and
 subsequent read of 512 packets without prior consuming reads, plus existing
 backpressure/disconnect tests. No daemon or Music changes. Real SD VAAPI
 eligibility after this fix remains to be verified.
+
+OSD.16 native replay evidence: private control operation 34 consumes an exact
+one-shot sample previously copied through the local native VDR Service
+`SuiteBridge-NativeReplayEvidence-v1`. The control caller cannot publish it.
+The sample binds Device, backend, public and native Recording identities,
+operation, observed position/duration and both history/account revisions.
+The socket returns a fixed result only, not private paths or credentials.
+The same sample cannot be consumed twice. Stop clears pending evidence.
+The existing streaming POST and history stores are unchanged. Core authorization,
+backend ownership selection, activity/position writes and SuiteOSD publishing
+are not activated by this transport-only slice. The existing control-plane test
+exercises the actual socket, mismatches and one-shot behavior.

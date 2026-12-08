@@ -60,6 +60,11 @@ const char *cPluginSuiteBridge::Description(void)
 
 bool cPluginSuiteBridge::Service(const char *Id, void *Data)
 {
+  if (Id && std::strcmp(Id, vdrsuite::agent::native_replay::ServiceId)==0) {
+    if (!Data) return true;
+    return nativeReplayEvidence_.publish(
+        *static_cast<const vdrsuite::agent::native_replay::ServiceData*>(Data));
+  }
   if (Id != nullptr && std::strcmp(Id, "MP3-CatalogEditResult-v1") == 0) {
     if (Data == nullptr) return true;
     return controlPlane_.AcceptMusicEditResult(*static_cast<const MP3CatalogEditResultV1 *>(Data));
@@ -191,6 +196,11 @@ bool cPluginSuiteBridge::Start(void)
               return fields;
             };
 
+            if (operation == Operation::NativeReplayEvidence) {
+              const bool matched=nativeReplayEvidence_.consume(payload);
+              return SuiteBridgeCommandResult{true, matched?900:555,
+                  matched?"native_replay_evidence_matched":"native_replay_evidence_unmatched"};
+            }
             if (operation == Operation::LiveCapability) {
               if (!payload.empty()) {
                 return SuiteBridgeCommandResult{
@@ -430,6 +440,7 @@ void cPluginSuiteBridge::Stop(void)
         SuiteBridgePluginIdentity::Version);
 
     controlPlane_.Stop();
+    nativeReplayEvidence_.clear();
     musicEventPending_.store(0);
     musicChangeClassifier_.Reset();
     const auto controlMetrics = controlPlane_.SnapshotMetrics();

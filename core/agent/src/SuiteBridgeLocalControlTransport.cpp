@@ -660,6 +660,15 @@ SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::queryMusicCatalog(
     return reply;
 }
 
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::consumeNativeReplayEvidence(
+    const native_replay::Observation& observation)
+{
+    std::string payload;
+    if (!native_replay::encode(observation,payload))
+        return fail(SuiteBridgeTransportStatus::Failed,"invalid native replay evidence");
+    return executeOperation(control::Operation::NativeReplayEvidence,payload);
+}
+
 SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::readMusicSnapshot(){
  return executeOperation(control::Operation::MusicSnapshot,{});
 }

@@ -1,5 +1,6 @@
 #include "../suitebridge_control_plane.h"
 #include "../suitebridge_music_snapshot.h"
+#include "SuiteBridgeNativeReplayEvidence.h"
 #include <cstring>
 
 #include <algorithm>
@@ -228,9 +229,24 @@ int main()
   bool backgroundProviderStarted = false;
   bool releaseBackgroundProvider = false;
 
+  vdrsuite::agent::native_replay::EvidenceStore replayEvidence;
+  vdrsuite::agent::native_replay::Observation observation{
+      "device-test","default","rec_0123456789abcdef0123456789abcdef",
+      "/video/Private Recording/2026.rec","operation-1",123,3600,7,3};
+  std::string replayPayload;
+  assert(vdrsuite::agent::native_replay::encode(observation,replayPayload));
+  vdrsuite::agent::native_replay::ServiceData evidence;
+  evidence.payload=replayPayload.data();evidence.payloadBytes=replayPayload.size();
+  assert(!replayEvidence.consume(replayPayload));
+  assert(replayEvidence.publish(evidence));
   SuiteBridgeControlPlane server(path, 1, 1, 1, 1);
   assert(server.Start(
       [&](Operation operation, const std::string& payload) {
+        if (operation == Operation::NativeReplayEvidence) {
+          const bool matched=replayEvidence.consume(payload);
+          return SuiteBridgeCommandResult{true,matched?900:555,
+              matched?"native_replay_evidence_matched":"native_replay_evidence_unmatched"};
+        }
         if (operation == Operation::MusicSnapshot)
           return ReadSuiteBridgeMusicSnapshot(payload, provider);
         SuiteBridgeCommandResult result{true, 250, "{}"};
@@ -269,6 +285,26 @@ int main()
 
         return result;
       }));
+
+  auto checkReplay = [&](const std::string& value,std::uint64_t id) {
+    return transact(path,Operation::NativeReplayEvidence,id,
+        monotonicNowNanoseconds()+1000000000ULL,value);
+  };
+  auto changedObservation=observation;
+  changedObservation.playbackAccountRevision++;
+  std::string changedPayload;
+  assert(vdrsuite::agent::native_replay::encode(changedObservation,changedPayload));
+  assert(checkReplay(changedPayload,1001).result==Result::StaleRejected);
+  changedObservation=observation;changedObservation.nativeId+=".other";
+  assert(vdrsuite::agent::native_replay::encode(changedObservation,changedPayload));
+  assert(checkReplay(changedPayload,1002).result==Result::StaleRejected);
+  assert(checkReplay(replayPayload,1003).result==Result::Success);
+  assert(checkReplay(replayPayload,1004).result==Result::StaleRejected);
+  assert(replayEvidence.publish(evidence));
+  replayEvidence.clear();
+  assert(checkReplay(replayPayload,1005).result==Result::StaleRejected);
+  assert(checkReplay("malformed",1006).result==Result::StaleRejected);
+  assert(server.SnapshotMetrics().executedByOperation[33]==6);
 
   const auto expired = transact(
       path,
