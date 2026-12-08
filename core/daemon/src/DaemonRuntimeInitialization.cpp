@@ -3779,6 +3779,73 @@ bool DaemonRuntime::initialize()
                 result.status = PublicRecordingCollectionStatus::unavailable;
                 return result;
             }
+            if (request.homeView == "movie-collection")
+            {
+                // Resolve the clicked public Recording against the current backend.
+                // Neither the opaque group key nor a native provider ID authorizes a read.
+                PublicRecordingPlaybackTargetResolver resolver(*publicRecordingIdentities_,
+                    *vdrRecordingCacheRepository_);
+                const auto anchor = resolver.resolveForRead(request.backendId, request.movieCollectionOf);
+                if (anchor.status != PublicRecordingPlaybackTargetStatus::ready)
+                {
+                    result.status = PublicRecordingCollectionStatus::ok;
+                    return result;
+                }
+                auto& genres = GenreBrowserApiRuntime::instance();
+                GenreRecordingPage anchorPage;
+                if (!genres.recordingCards(request.backendId, {anchor.recording.backendNativeId}, anchorPage))
+                    return result;
+                if (anchorPage.recordings.size() != 1U)
+                {
+                    result.status = PublicRecordingCollectionStatus::ok;
+                    return result;
+                }
+                const auto& group = anchorPage.recordings.front();
+                if (group.movieCollectionName.empty() ||
+                    PublicSeriesGroupKey::movieCollection(request.backendId, group.seriesProvider,
+                        group.movieCollectionId) != request.movieCollectionKey)
+                {
+                    result.status = PublicRecordingCollectionStatus::ok;
+                    return result;
+                }
+                GenreRecordingPage members;
+                if (!genres.movieCollectionPage(request.backendId, group.seriesProvider,
+                    group.movieCollectionId, static_cast<int>(request.limit),
+                    static_cast<int>(request.offset), members)) return result;
+                std::set<std::string> nativeIds;
+                for (const auto& member : members.recordings) nativeIds.insert(member.backendNativeId);
+                const auto recordings = nativeIds.empty() ? std::vector<VdrRecording>{} :
+                    vdrRecordingCacheRepository_->findForBackendNativeIds(request.backendId, nativeIds);
+                PublicRecordingCollectionProjection projection(*publicRecordingIdentities_);
+                for (const auto& member : members.recordings)
+                {
+                    const auto found = std::find_if(recordings.begin(), recordings.end(),
+                        [&](const auto& r) { return r.backendNativeId == member.backendNativeId; });
+                    if (found == recordings.end()) return PublicRecordingCollectionResult{};
+                    const auto visible = projection.project(request.backendId, {*found});
+                    if (!visible.valid || visible.items.size() != 1U) return PublicRecordingCollectionResult{};
+                    const auto& item = visible.items.front();
+                    PublicRecordingCollectionItem entry;
+                    entry.recordingId = item.recordingId;
+                    entry.backendId = item.backendId;
+                    entry.title = member.seriesTitle.empty() ? item.title : member.seriesTitle;
+                    entry.subtitle = VdrRecordingMetadataJsonSerializer::presentationSubtitle(*found);
+                    entry.recordedAt = item.recordedAt;
+                    entry.durationSeconds = item.durationSeconds;
+                    entry.durationKnown = item.durationKnown;
+                    entry.edited = item.edited;
+                    entry.description = item.description;
+                    entry.sizeMb = item.sizeMb;
+                    projectPublicRecordingCard(request.backendId, *found, {}, members, entry);
+                    if (entry.preferredArtworkId.empty())
+                        entry.preferredArtworkId = resolveContinueWatchingPreferredArtwork(*found, {});
+                    result.recordings.push_back(std::move(entry));
+                }
+                result.totalEntries = static_cast<std::size_t>(members.totalCount);
+                result.hasMore = request.offset + result.recordings.size() < result.totalEntries;
+                result.status = PublicRecordingCollectionStatus::ok;
+                return result;
+            }
             if (!request.homeView.empty())
             {
                 if (!vdrRecordingQueryController_)

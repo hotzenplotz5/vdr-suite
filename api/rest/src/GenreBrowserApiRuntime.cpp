@@ -676,6 +676,16 @@ bool GenreBrowserApiRuntime::recordingCards(
     return true;
 }
 
+bool GenreBrowserApiRuntime::movieCollectionPage(const std::string& backendId,
+    const std::string& provider, long long collectionId, int limit, int offset,
+    GenreRecordingPage& result) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto* repository = readRepository_ ? readRepository_.get() : writerRepository_.get();
+    return repository && repository->movieCollectionPage(
+        backendId, provider, collectionId, limit, offset, result);
+}
+
 std::string GenreBrowserApiRuntime::projectRecordingCard(
     const GenreRecordingItem& source, PublicGenreRecordingItem& target)
 {

@@ -93,6 +93,9 @@ public:
     bool recordingCards(const std::string& backendId,
         const std::vector<std::string>& nativeIds, GenreRecordingPage& result) const;
 
+    bool movieCollectionPage(const std::string& backendId, const std::string& provider,
+        long long collectionId, int limit, int offset, GenreRecordingPage& result) const;
+
     // Projects card facts and returns the private, non-wire grouping seed
     // for the daemon's backend-scoped opaque Series group key.
     static std::string projectRecordingCard(

@@ -370,6 +370,62 @@ GenreRecordingPage GenreIndexRepository::recordingCards(
     return page;
 }
 
+bool GenreIndexRepository::movieCollectionPage(const std::string& backendId,
+    const std::string& provider, long long collectionId, int limit, int offset,
+    GenreRecordingPage& page) const
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    page = {};
+    page.backendId = backendId;
+    page.limit = limit;
+    page.offset = offset;
+    if (backendId.empty() || provider.empty() || collectionId <= 0 ||
+        limit < 1 || limit > 100 || offset < 0 || !ensureSchemaLocked())
+        return false;
+    // Query only this native group; current cache membership and the existing
+    // locked manual-assignment precedence determine the eligible recordings.
+    const char* sql =
+        "SELECT c.backend_native_id FROM vdr_recording_cache c "
+        "JOIN vdr_recording_native_metadata n ON n.backend_id=c.backend_id "
+        "AND n.recording_key=c.cache_key AND n.backend_native_id=c.backend_native_id "
+        "WHERE c.backend_id=? AND n.provider=? AND n.collection_id=? "
+        "AND n.media_type='movie' AND n.content_state='found' AND n.collection_name<>'' "
+        "AND NOT EXISTS (SELECT 1 FROM suite_metadata_target_bindings b "
+        "JOIN suite_metadata_assignments ma ON ma.metadata_target_id=b.metadata_target_id "
+        "WHERE b.backend_id=n.backend_id AND b.target_type='recording' AND b.resource_key=n.recording_key "
+        "AND ma.assignment_state='selected' AND ma.manual_assignment=1 AND ma.relationship_locked=1) "
+        "ORDER BY CASE WHEN n.release_date='' THEN 1 ELSE 0 END,n.release_date,c.start_time,c.backend_native_id;";
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(database_.handle(), sql, -1, &statement, nullptr) != SQLITE_OK)
+        return false;
+    bindText(statement, 1, backendId);
+    bindText(statement, 2, provider);
+    sqlite3_bind_int64(statement, 3, collectionId);
+    std::vector<std::string> ids;
+    int step = SQLITE_DONE;
+    int total = 0;
+    while ((step = sqlite3_step(statement)) == SQLITE_ROW)
+    {
+        if (total >= offset && ids.size() < static_cast<std::size_t>(limit))
+            ids.push_back(columnText(statement, 0));
+        ++total;
+    }
+    sqlite3_finalize(statement);
+    if (step != SQLITE_DONE) return false;
+    const auto selected = recordingCards(backendId, ids);
+    for (const auto& id : ids)
+    {
+        const auto row = std::find_if(selected.recordings.begin(), selected.recordings.end(),
+            [&](const auto& item) { return item.backendNativeId == id; });
+        if (row == selected.recordings.end() || row->movieCollectionId != collectionId ||
+            row->seriesProvider != provider)
+            return false; // membership changed during the read; do not mix groups
+        page.recordings.push_back(*row);
+    }
+    page.totalCount = total;
+    return true;
+}
+
 void GenreIndexRepository::populateRecordingCardSummariesLocked(GenreRecordingPage& page) const
 {
     // One cache-only summary query for the page, without descriptions/cast/images.

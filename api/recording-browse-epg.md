@@ -259,8 +259,16 @@ manual assignment, absent ID/name or older cache schema omits the optional
 object. Recordings remain individually playable by their existing `rec_` IDs;
 counts, order, pagination, grants, artwork and errors are unchanged. The Web
 owner's existing card selection and manual precedence remain authoritative;
-TV grouping is an additive presentation of these same facts. Kodi/Plex and
-real TV collection presentation have not yet been verified.
+TV grouping is an additive presentation of these same facts. Opening a group
+uses `GET /api/v1/recordings?backendId=...&view=movie-collection&movieCollectionOf=rec_...&movieCollectionKey=mc1_...&limit=12&offset=0`.
+The anchor is resolved with the existing public Recording identity and exact
+backend grant. A stale/missing anchor or changed collection returns an empty
+page rather than opening a different collection. The current native members
+are selected in Core, regardless of the parent rail's year or Genre filter,
+ordered by known release date, recording time and native tie-breaker. Missing
+release dates sort last. This uses the existing offset response and keeps each
+member individually selectable by `rec_`. No client-side full catalog scan.
+Kodi/Plex and real TV collection presentation have not yet been verified.
 
 ### Home discovery views
 

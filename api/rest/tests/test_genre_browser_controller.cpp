@@ -295,12 +295,23 @@ int main()
     assert(database.execute(
         "ALTER TABLE vdr_recording_native_metadata ADD COLUMN collection_id INTEGER DEFAULT 0;"
         "ALTER TABLE vdr_recording_native_metadata ADD COLUMN collection_name TEXT DEFAULT '';"
+        "ALTER TABLE vdr_recording_native_metadata ADD COLUMN release_date TEXT DEFAULT '';"
         "UPDATE vdr_recording_native_metadata SET collection_id=71,collection_name='Filmreihe' "
         "WHERE backend_id='default' AND recording_key='recording-1';"));
     const auto movieSummary = repository.recordingCards("default", {"native/one"});
     assert(movieSummary.recordings.size() == 1U);
     assert(movieSummary.recordings.front().movieCollectionId == 71);
     assert(movieSummary.recordings.front().movieCollectionName == "Filmreihe");
+    GenreRecordingPage filmGroup;
+    assert(repository.movieCollectionPage("default", "tvscraper", 71, 1, 0, filmGroup));
+    assert(filmGroup.totalCount == 1 && filmGroup.recordings.size() == 1U);
+    assert(filmGroup.recordings.front().backendNativeId == "native/one");
+    assert(repository.movieCollectionPage("default", "tvscraper", 71, 1, 1, filmGroup));
+    assert(filmGroup.totalCount == 1 && filmGroup.recordings.empty());
+    assert(repository.movieCollectionPage("remote", "tvscraper", 71, 1, 0, filmGroup));
+    assert(filmGroup.totalCount == 0 && filmGroup.recordings.empty());
+    assert(repository.movieCollectionPage("default", "tvscraper", 72, 1, 0, filmGroup));
+    assert(filmGroup.totalCount == 0 && filmGroup.recordings.empty());
     const ApiResponse movieCard = controller.getRecordings("default", "science-fiction", 10, 0);
     assert(contains(movieCard, "\"nativeCardMetadata\":{\"available\":true,\"mediaType\":\"movie\",\"title\":\"Film aus Cache\""));
     assert(contains(movieCard, "&kind=preferred&index=0"));
@@ -448,6 +459,14 @@ int main()
     assert(membership.totalCount == 1 && membership.recordings.size() == 1);
     const auto& member = membership.recordings.front();
     assert(member.movieCollectionId == 0 && member.movieCollectionName.empty());
+    // Even if a stale native movie row still carries the collection ID,
+    // the locked manual assignment is authoritative for membership.
+    assert(database.execute("UPDATE vdr_recording_native_metadata SET media_type='movie' "
+        "WHERE backend_id='default' AND recording_key='recording-1';"));
+    assert(repository.movieCollectionPage("default", "tvscraper", 71, 10, 0, filmGroup));
+    assert(filmGroup.totalCount == 0 && filmGroup.recordings.empty());
+    assert(database.execute("UPDATE vdr_recording_native_metadata SET media_type='series' "
+        "WHERE backend_id='default' AND recording_key='recording-1';"));
     PublicGenreRecordingItem card;
     const auto membershipSeed = GenreBrowserApiRuntime::projectRecordingCard(member, card);
     assert(membershipSeed == "folder:movies");

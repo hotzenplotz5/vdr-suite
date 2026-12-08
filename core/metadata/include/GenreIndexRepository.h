@@ -245,6 +245,10 @@ public:
         const std::string& backendId,
         const std::vector<std::string>& nativeIds) const;
 
+    // Select only the current native members of one persisted movie collection.
+    bool movieCollectionPage(const std::string& backendId, const std::string& provider,
+        long long collectionId, int limit, int offset, GenreRecordingPage& page) const;
+
     GenreEpgPage epgByGenre(
         const std::string& backendId,
         const std::string& genreId,

@@ -17395,15 +17395,30 @@
             "name": "view",
             "in": "query",
             "required": false,
-            "description": "Folder browse or Home discovery; when omitted use keyset list view.",
+            "description": "Folder browse, Home discovery or movie collection members; when omitted use keyset list view.",
             "schema": {
               "type": "string",
               "enum": [
                 "folders",
                 "new",
-                "movies"
+                "movies",
+                "movie-collection"
               ]
             }
+          },
+          {
+            "name": "movieCollectionOf",
+            "in": "query",
+            "required": false,
+            "description": "Required only for view=movie-collection; a current public member Recording ID.",
+            "schema": {"type": "string", "pattern": "^rec_[0-9a-f]{32}$"}
+          },
+          {
+            "name": "movieCollectionKey",
+            "in": "query",
+            "required": false,
+            "description": "Required only for view=movie-collection; the clicked card groupKey.",
+            "schema": {"type": "string", "pattern": "^mc1_[0-9a-f]{32}$"}
           },
           {
             "name": "movieReleaseYearFrom",

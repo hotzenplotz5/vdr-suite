@@ -989,6 +989,7 @@ struct PublicRecordingCollectionQuery
     std::size_t offset = 0U;
     std::string homeView;
     int movieReleaseYearFrom = 0, movieReleaseYearTo = 0;
+    std::string movieCollectionOf, movieCollectionKey;
 };
 
 bool parsePublicRecordingCollectionQuery(
@@ -1050,10 +1051,18 @@ bool parsePublicRecordingCollectionQuery(
         }
         else if (key == "view")
         {
-            if (viewSeen || (value != "folders" && value != "new" && value != "movies")) return false;
+            if (viewSeen || (value != "folders" && value != "new" && value != "movies" &&
+                             value != "movie-collection")) return false;
             viewSeen = true;
             query.browseFolders = value == "folders";
             if (!query.browseFolders) query.homeView = value;
+        }
+        else if (key == "movieCollectionOf" || key == "movieCollectionKey")
+        {
+            auto& target = key == "movieCollectionOf" ? query.movieCollectionOf : query.movieCollectionKey;
+            if (!target.empty() || !validHexId(value, key == "movieCollectionOf" ? "rec_" : "mc1_"))
+                return false;
+            target = value;
         }
         else if (key == "movieReleaseYearFrom" || key == "movieReleaseYearTo")
         {
@@ -1101,6 +1110,10 @@ bool parsePublicRecordingCollectionQuery(
         position = separator + 1U;
     }
     const bool yearsSeen = query.movieReleaseYearFrom != 0 || query.movieReleaseYearTo != 0;
+    if (query.homeView == "movie-collection")
+        return backendSeen && !folderSeen && !cursorSeen && !sortSeen && !orderSeen &&
+            !yearsSeen && !query.movieCollectionOf.empty() && !query.movieCollectionKey.empty();
+    if (!query.movieCollectionOf.empty() || !query.movieCollectionKey.empty()) return false;
     if (!query.homeView.empty())
         return backendSeen && !folderSeen && !cursorSeen && !sortSeen && !orderSeen &&
             (query.homeView == "movies" ?
@@ -8355,6 +8368,8 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
         read.homeView = query.homeView;
         read.movieReleaseYearFrom = query.movieReleaseYearFrom;
         read.movieReleaseYearTo = query.movieReleaseYearTo;
+        read.movieCollectionOf = query.movieCollectionOf;
+        read.movieCollectionKey = query.movieCollectionKey;
         const auto page = lookupRecordingCollection(read);
 
         switch (page.status)

@@ -433,6 +433,7 @@ struct PublicRecordingCollectionRequest
     std::size_t offset = 0U;
     std::string homeView;
     int movieReleaseYearFrom = 0, movieReleaseYearTo = 0;
+    std::string movieCollectionOf, movieCollectionKey;
 };
 
 struct PublicRecordingCollectionResult
