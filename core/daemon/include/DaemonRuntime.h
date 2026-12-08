@@ -210,6 +210,7 @@ private:
     static void handleSignal(int signalNumber);
     void pollVdrAndUpdateChangeFeed();
     std::string providerPollGeneration(const std::string& backendId) const;
+    bool consumeNativeReplayEvidence(const vdrsuite::agent::native_replay::Observation& evidence);
     void publishCompletedVdrPolls();
     void stopProviderPolling();
     std::vector<VdrChangeEvent> collectVdrPollingChanges(BackendRuntimeContext& context);
