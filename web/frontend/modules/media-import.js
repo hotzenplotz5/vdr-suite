@@ -4628,6 +4628,28 @@
     return (n / (1024 * 1024 * 1024)).toFixed(1) + ' GiB';
   }
 
+  function previewFailureLabel(plan) {
+    const diagnostics = {
+      agent_unavailable: 'Der Backend-Agent oder Media Tools ist nicht erreichbar.',
+      maintenance_busy: 'Media Tools ist gerade beschäftigt. Vorschau erneut prüfen.',
+      inventory_missing: 'Die Quelle ist im aktuellen Backend-Quelleninventar nicht mehr auffindbar.',
+      source_missing: 'Die Quelldatei wurde am ursprünglichen Speicherort nicht gefunden.',
+      source_unreadable: 'Die Quelldatei oder ihr Verzeichnis ist nicht lesbar.',
+      format_unsupported: 'Das Dateiformat wird vom Media-Importer nicht unterstützt.',
+      source_invalid: 'Quelldatei oder Quellpfad konnte nicht geprüft werden.',
+      source_changed: 'Die Quelldatei wurde seit dem Scan verändert.',
+      target_invalid: 'Der VDR-Zielordner konnte nicht sicher ermittelt werden.',
+      target_collision: 'Der VDR-Zielordner ist belegt, aber keine vollständige passende Aufnahme nachgewiesen.',
+      ffprobe_failed: 'FFprobe konnte den Videocodec nicht bestimmen (möglicherweise Zeitüberschreitung).',
+      capacity_failed: 'Die Berechnung des freien Speicherplatzes ist fehlgeschlagen.',
+      target_not_writable: 'Der VDR-Zielordner ist nicht beschreibbar.',
+      inspection_failed: 'Die Backend-Vorschau ist ohne nähere Fehlerdiagnose fehlgeschlagen.'
+    };
+    if (!plan || plan.status !== 'unavailable') return '';
+    return Object.prototype.hasOwnProperty.call(diagnostics, plan.failureCode)
+      ? diagnostics[plan.failureCode] : '';
+  }
+
   function renderPreviewCard(view, plan, source) {
     if (!view.previewCard) return;
     const card = view.previewCard;
@@ -4879,24 +4901,7 @@
         'Übernimmt die bestätigte TMDb-Zuordnung; die native ' +
         'VDR-info wird nach erfolgreicher Aktualisierung bestätigt.'));
     }
-    const diagnostics = {
-      agent_unavailable: 'Der Backend-Agent oder Media Tools ist nicht erreichbar.',
-      maintenance_busy: 'Media Tools ist gerade beschäftigt. Vorschau erneut prüfen.',
-      inventory_missing: 'Die Quelle ist im aktuellen Backend-Quelleninventar nicht mehr auffindbar.',
-      source_missing: 'Die Quelldatei wurde am ursprünglichen Speicherort nicht gefunden.',
-      source_unreadable: 'Die Quelldatei oder ihr Verzeichnis ist nicht lesbar.',
-      format_unsupported: 'Das Dateiformat wird vom Media-Importer nicht unterstützt.',
-      source_invalid: 'Quelldatei oder Quellpfad konnte nicht geprüft werden.',
-      source_changed: 'Die Quelldatei wurde seit dem Scan verändert.',
-      target_invalid: 'Der VDR-Zielordner konnte nicht sicher ermittelt werden.',
-      target_collision: 'Der VDR-Zielordner ist belegt, aber keine vollständige passende Aufnahme nachgewiesen.',
-      ffprobe_failed: 'FFprobe konnte den Videocodec nicht bestimmen (möglicherweise Zeitüberschreitung).',
-      capacity_failed: 'Die Berechnung des freien Speicherplatzes ist fehlgeschlagen.',
-      target_not_writable: 'Der VDR-Zielordner ist nicht beschreibbar.',
-      inspection_failed: 'Die Backend-Vorschau ist ohne nähere Fehlerdiagnose fehlgeschlagen.'
-    };
-    const failure = plan && plan.status === 'unavailable' &&
-      diagnostics[plan.failureCode] || '';
+    const failure = previewFailureLabel(plan);
     const note = !selected ? 'Ordner wählen und eine Episode anklicken.' :
       !plan ? (view.previewStatus || 'Quelle wird vom Backend-Agent geprüft …') :
       plan.status === 'duplicate'
@@ -5036,7 +5041,9 @@
     const description = !plan
       ? 'Diagnose ausstehend. Es wurde noch kein Importweg freigegeben.'
       : plan.status === 'unavailable'
-        ? 'Der Agent konnte Quelle, Codec oder Ziel nicht vollständig prüfen; ein genauerer Grund wurde nicht geliefert. Kein Import möglich.'
+        ? (previewFailureLabel(plan)
+          ? previewFailureLabel(plan) + ' Kein Import möglich.'
+          : 'Der Agent konnte Quelle, Codec oder Ziel nicht vollständig prüfen; ein genauerer Grund wurde nicht geliefert. Kein Import möglich.')
         : !ready && !needsEncode
           ? 'Import derzeit blockiert. Die Ursache steht in der Diagnose.'
         : optionalHevcEncode && view.localReencode.checked

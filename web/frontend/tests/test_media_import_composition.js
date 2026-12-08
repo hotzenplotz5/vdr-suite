@@ -3012,6 +3012,13 @@ function renderHevcHomeActivity() {}
     return (child.className || '').includes('media-import-preview-hint') &&
       child.textContent.includes('FFprobe');
   }), 'agent failure stage is visible for the actual selected source');
+  const technicalPreview = findClass(mount, 'media-import-preview').textContent;
+  assert(technicalPreview.includes('FFprobe'),
+    'technical details must show the same Agent failure stage');
+  assert(!technicalPreview.includes('ein genauerer Grund wurde nicht geliefert'),
+    'known failure must not be described as missing diagnostics');
+  assert(findClass(mount, 'media-import-start').disabled,
+    'diagnostic presentation does not enable import');
   delete batchProbeOverrides[SOURCE];
   previewInspectionStatus = 'ready';
   previewMode = 'forbidden';
