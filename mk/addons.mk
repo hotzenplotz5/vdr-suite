@@ -33,7 +33,7 @@ addon-image-heif: $(BUILD_DIR)/addons/vdr-suite-heif-preview
 $(BUILD_DIR)/addons/vdr-suite-heif-preview: addons/image-gallery/src/HeifPreviewMain.cpp
 	mkdir -p "$(BUILD_DIR)/addons"
 	flags="$$( $(PKG_CONFIG) --cflags --libs libheif libjpeg )" && \
-		$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Werror $< -o "$@" $flags $(LDFLAGS)
+		$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Werror $< -o "$@" $$flags $(LDFLAGS)
 
 stage-image-gallery-runtime: addon-image-heif
 	$(MAKE) stage-image-gallery-ui DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
