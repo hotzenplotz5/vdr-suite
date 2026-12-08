@@ -2448,6 +2448,14 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
                     ? "recording_present" : "unverified");
             }
     }
+    // Log the local result, not a Core readiness or authorization decision.
+    // Only transitions are logged: unchanged heartbeat observations stay quiet.
+    const std::string observationStatus = scanError.empty()
+        ? (ids.empty() ? "scan_empty" : "sources_reported") : scanError;
+    if (observationStatus != lastMediaImportObservationStatus_) {
+        lastMediaImportObservationStatus_ = observationStatus;
+        log("Media Import source observation: " + observationStatus);
+    }
     std::ostringstream body;
     body << "{\"backendId\":\"" << jsonEscape(state_.backendId)
          << "\",\"agentInstanceId\":\"" << jsonEscape(agentInstanceId_)
