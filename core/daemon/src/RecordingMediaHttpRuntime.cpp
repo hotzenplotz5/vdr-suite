@@ -465,7 +465,8 @@ int runRecordingMediaHttpRuntime(
                 const std::string actorId = playbackActor.actorId;
                 return body.empty()
                     ? ContinueWatchingApiRuntime::instance().publicProgressGet(
-                        actorId, allowed.recording, publicRecordingId)
+                        actorId, allowed.recording, publicRecordingId,
+                        playbackActor.bindingRevision)
                     : ContinueWatchingApiRuntime::instance().publicProgressUpdate(
                         actorId, allowed.recording, publicRecordingId, progress);
             }

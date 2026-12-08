@@ -18604,7 +18604,7 @@
         "description": "Existing ContinueWatching SQLite owner; no native recording identifiers or playback credential in result. A Device's actor is not implicitly an account or another Device. MediaSession profile decides actual start-at support.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
-          "authorization": "Verified current Device credential, media.recording.play@backendId and current public rec_ identity. Own Service-actor progress only; not a Human Account binding."
+          "authorization": "Verified current Device credential, media.recording.play@backendId and current public rec_ identity. Own Service actor, or explicitly bound active Human Account with current exact-backend playback grant."
         },
         "parameters": [
           {
@@ -18659,6 +18659,12 @@
                       "type": "integer",
                       "format": "int64",
                       "minimum": 0
+                    },
+                    "playbackAccountRevision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 0,
+                      "description": "Revision of the live Device playback-account binding, without any account identifier; older servers may omit it."
                     },
                     "durationSeconds": {
                       "type": [

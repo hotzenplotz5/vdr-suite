@@ -64,7 +64,8 @@ public:
     ApiResponse publicProgressGet(
         const std::string& actorId,
         const VdrRecording& admittedRecording,
-        const std::string& publicRecordingId) const;
+        const std::string& publicRecordingId,
+        std::optional<std::int64_t> playbackAccountRevision = std::nullopt) const;
     ApiResponse publicProgressUpdate(
         const std::string& actorId,
         const VdrRecording& admittedRecording,

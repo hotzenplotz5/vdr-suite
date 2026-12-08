@@ -794,7 +794,8 @@ ApiResponse ContinueWatchingApiRuntime::publicRecentlyWatched(
 ApiResponse ContinueWatchingApiRuntime::publicProgressGet(
     const std::string& actorId,
     const VdrRecording& admittedRecording,
-    const std::string& publicRecordingId) const
+    const std::string& publicRecordingId,
+    std::optional<std::int64_t> playbackAccountRevision) const
 {
     if (actorId.empty() || admittedRecording.id.empty() ||
         admittedRecording.backendNativeId.empty() ||
@@ -833,6 +834,10 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressGet(
         admittedRecording.durationSeconds > 0)
         response.body += std::to_string(admittedRecording.durationSeconds);
     else response.body += "null";
+    // Revision of the exact authorized Device-to-Account selection. This
+    // is not an account identifier or new authorization credential.
+    if (playbackAccountRevision && *playbackAccountRevision >= 0)
+        response.body += ",\"playbackAccountRevision\":" + std::to_string(*playbackAccountRevision);
     // Actual start-at support belongs to the selected MediaSession profile.
     response.body += ",\"resumeSupport\":\"profile_dependent\"}";
     return response;

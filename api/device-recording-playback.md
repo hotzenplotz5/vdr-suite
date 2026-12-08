@@ -102,7 +102,12 @@ resumeSupport}], limit: 50}`. Without explicit administrator-created Device-to-H
 
 `GET /api/v1/recording-playback-sessions/progress?backendId=...&recordingId=rec_...`
 returns `hasProgress`, `positionSeconds`, `revision`,
-`durationSeconds` (nullable) and `resumeSupport: "profile_dependent"`.
+`durationSeconds` (nullable), `playbackAccountRevision` (nonnegative, 0 for a
+never-linked Device) and `resumeSupport: "profile_dependent"`. The binding
+revision belongs to the same live authorized actor selection as the progress
+revision; it does not expose a Human Account ID. Older servers may omit this
+additive field. It is a readback for future native reporting, not authorization
+to omit the existing owned MediaSession on a nonzero streaming POST.
 The response contains only public identities. The actual playback engine decides
 whether its selected media profile implements resume; this read does not start it.
 
