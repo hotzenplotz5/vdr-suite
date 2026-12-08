@@ -721,8 +721,9 @@ PublicRecordingProgressRequest ContinueWatchingApiRuntime::parsePublicProgressRe
     if (native) {
         const auto duration = parser.numberValue("nativeDurationSeconds", -1);
         const auto binding = parser.numberValue("playbackAccountRevision", -1);
-        // A measured last frame is not an explicit reset or confirmed EOF.
-        if (position <= 0 || duration <= position || duration > INT_MAX || binding < 0)
+        // Equality represents a separately attested native terminal frame,
+        // never a near-end threshold or an explicit zero reset.
+        if (position <= 0 || duration < position || duration > INT_MAX || binding < 0)
             return result;
         result.nativeDurationSeconds = static_cast<int>(duration);
         result.playbackAccountRevision = binding;
@@ -886,14 +887,16 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressUpdate(
     const bool native = request.nativeDurationSeconds > 0;
     if (native != nativeEvidenceVerified ||
         (native && (request.positionSeconds <= 0 ||
-                    request.positionSeconds >= request.nativeDurationSeconds ||
+                    request.positionSeconds > request.nativeDurationSeconds ||
                     request.playbackAccountRevision < 0 || !request.sessionId.empty())))
         return errorResponse(400, "recording_native_progress_invalid_evidence");
 
     // A client reports the last *observed* playback position. Neither wall
     // time nor an issued MediaSession is playback evidence. Exact completion
     // clears Resume without inventing a near-end threshold.
+    const bool nativeCompleted = native && request.positionSeconds == request.nativeDurationSeconds;
     int position = request.positionSeconds;
+    if (nativeCompleted) position = 0;
     if (!native && admittedRecording.recordingDurationKnown &&
         admittedRecording.durationSeconds > 0 &&
         position >= admittedRecording.durationSeconds)
@@ -933,7 +936,7 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressUpdate(
 
     if (native) {
         if (!recentlyWatchedService_->recordActivity(actorId, backendId,
-                admittedRecording.id, position, true, true, true, false,
+                admittedRecording.id, request.positionSeconds, true, true, true, nativeCompleted,
                 request.operationId, false) || !database_->execute("COMMIT;"))
             return errorResponse(503, "recording_native_history_write_failed");
         transaction.active = false;

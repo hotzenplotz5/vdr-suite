@@ -197,8 +197,10 @@ The existing Device progress POST accepts a separate, mutually exclusive
 native sample shape: backendId, recordingId, operationId, positionSeconds,
 expectedRevision, nativeDurationSeconds and playbackAccountRevision. Both
 revisions originate from the earlier authorized GET. A positive measured
-position strictly below native duration is required; this is not EOF or a
-zero-reset report. Do not send sessionId, native file paths or Device IDs.
+position at or below native duration is required. Equality is reserved for
+an independently attested terminal sample: a measured final frame at
+normal forward replay termination of a finished recording. No time-based
+near-end threshold, implicit EOF or zero-reset report is accepted. Do not send sessionId, native file paths or Device IDs.
 The existing streaming payload and its session ownership checks are unchanged.
 
 This path requires the exact configured local embedded VDR backend and a
@@ -209,8 +211,10 @@ cannot authorize itself through nativeMatchProof. The existing Device and
 account grants remain mandatory. A mismatch or changed binding returns 409;
 no blind retry. Success commits the existing ContinueWatching CAS and
 RecentlyWatched activity together and publishes the existing backend-scoped
-SSE hint. No new MediaSession or new persistent store. This is not remote
-Agent delivery or confirmed playback completion. Native client wiring and
-real VDR verification remain separate.
+SSE hint. For attested equality, the same transaction stores a zero
+ContinueWatching tombstone and the measured terminal duration as completed
+RecentlyWatched activity; stale revisions cannot resurrect the old resume.
+No new MediaSession or new persistent store. Remote Agent delivery and real
+VDR verification remain separate.
 
 Native evidence expires after 15 seconds of monotonic process time. The Core releases its shared SQLite lease during private socket I/O, then repeats the Recording admission and live Device/account resolution before persistence. Revocation, rebinding or identity changes during that wait cannot authorize a history write. Expired and consumed samples are not retried.

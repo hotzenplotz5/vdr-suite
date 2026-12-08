@@ -268,7 +268,8 @@ int main()
         };
         auto observed = nativeRequest(360,1800,0,3);
         assert(observed.valid && observed.nativeDurationSeconds==1800 && observed.playbackAccountRevision==3);
-        assert(!nativeRequest(0,1800,0,3).valid && !nativeRequest(1800,1800,0,3).valid);
+        assert(!nativeRequest(0,1800,0,3).valid && !nativeRequest(1801,1800,0,3).valid);
+        assert(nativeRequest(1800,1800,0,3).valid);
         assert(!nativeRequest(360,1800,0,-1).valid);
         assert(!ContinueWatchingApiRuntime::parsePublicProgressRequest(
             R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","operationId":"native-op","positionSeconds":360,"expectedRevision":0})").valid);
@@ -293,6 +294,25 @@ int main()
         assert(runtime.takePendingProgressBackends().empty());
         assert(runtime.tryHandlePost(rw,list,nativeActor,history));
         assert(history.body.find("\"positionSeconds\":360")!=std::string::npos);
+        auto completed = nativeRequest(1800,1800,1,3);
+        completed.operationId="native-completed";
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,completed).statusCode==400);
+        assert(runtime.takePendingProgressBackends().empty());
+        auto staleCompleted = completed; staleCompleted.expectedRevision=0;
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,staleCompleted,true).statusCode==409);
+        assert(runtime.takePendingProgressBackends().empty());
+        auto result = runtime.publicProgressUpdate(nativeActor,recording,nativeId,completed,true);
+        assert(result.statusCode==200 && result.body.find("\"positionSeconds\":0")!=std::string::npos &&
+               result.body.find("\"revision\":2")!=std::string::npos);
+        assert(runtime.publicProgressGet(nativeActor,recording,nativeId).body.find("\"hasProgress\":false")!=std::string::npos);
+        assert(runtime.takePendingProgressBackends()==std::vector<std::string>{"default"});
+        assert(runtime.tryHandlePost(rw,list,nativeActor,history));
+        assert(history.body.find("\"positionSeconds\":1800")!=std::string::npos);
+        assert(history.body.find("\"completionKnown\":true")!=std::string::npos);
+        assert(history.body.find("\"completed\":true")!=std::string::npos);
+        observed.operationId="stale-after-completion";
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,observed,true).statusCode==409);
+        assert(runtime.takePendingProgressBackends().empty());
         runtime.reset();
     }
     {
