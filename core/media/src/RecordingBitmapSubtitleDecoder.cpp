@@ -67,22 +67,19 @@ bool copyRectangle(const AVSubtitleRect& source, BitmapSubtitleRect& target)
         static_cast<std::size_t>(source.nb_colors), target);
 }
 
-} // namespace
-
-BitmapSubtitleDecodeResult decodeRecordingBitmapSubtitles(
-    const std::string& concatPath,
-    int sourceSubtitleStreamIndex,
-    const std::function<bool(BitmapSubtitleEvent&&)>& consume)
+BitmapSubtitleDecodeResult decodeBitmapInput(
+    const std::string& inputPath, int sourceSubtitleStreamIndex,
+    const std::function<bool(BitmapSubtitleEvent&&)>& consume, bool sidecar)
 {
-    if (concatPath.empty() || sourceSubtitleStreamIndex < 0 || !consume)
+    if (inputPath.empty() || sourceSubtitleStreamIndex < 0 || !consume)
         return failure("recording_bitmap_subtitle_invalid_request");
 
-    const AVInputFormat* concat = av_find_input_format("concat");
-    if (!concat) return failure("recording_bitmap_subtitle_concat_unavailable");
+    const AVInputFormat* format = av_find_input_format(sidecar ? "matroska" : "concat");
+    if (!format) return failure("recording_bitmap_subtitle_input_format_unavailable");
     AVFormatContext* rawInput = nullptr;
     AVDictionary* options = nullptr;
-    av_dict_set(&options, "safe", "1", 0);
-    const int opened = avformat_open_input(&rawInput, concatPath.c_str(), concat, &options);
+    if (!sidecar) av_dict_set(&options, "safe", "1", 0);
+    const int opened = avformat_open_input(&rawInput, inputPath.c_str(), format, &options);
     av_dict_free(&options);
     std::unique_ptr<AVFormatContext, InputCloser> input(rawInput);
     if (opened < 0 || !input || avformat_find_stream_info(input.get(), nullptr) < 0)
@@ -102,6 +99,8 @@ BitmapSubtitleDecodeResult decodeRecordingBitmapSubtitles(
             ordinal++ == sourceSubtitleStreamIndex)
             selected = stream;
     }
+    if (sidecar && (videoWidth > 0 || ordinal != static_cast<int>(input->nb_streams)))
+        return failure("recording_bitmap_subtitle_sidecar_not_subtitle_only");
     if (!selected || !bitmapCodec(selected->codecpar->codec_id))
         return failure("recording_bitmap_subtitle_stream_not_found");
 
@@ -119,7 +118,7 @@ BitmapSubtitleDecodeResult decodeRecordingBitmapSubtitles(
     const AVRational milliseconds{1, 1000};
     // concat normalizes segment timestamps. Apply the same input origin
     // subtraction as FFmpeg's normal non-copyts playback.
-    const std::int64_t originMs = input->start_time == AV_NOPTS_VALUE ? 0 :
+    const std::int64_t originMs = sidecar || input->start_time == AV_NOPTS_VALUE ? 0 :
         av_rescale_q(input->start_time, AV_TIME_BASE_Q, milliseconds);
     int readResult = 0;
     while ((readResult = av_read_frame(input.get(), packet.get())) >= 0) {
@@ -164,6 +163,22 @@ BitmapSubtitleDecodeResult decodeRecordingBitmapSubtitles(
     if (readResult != AVERROR_EOF)
         return failure("recording_bitmap_subtitle_read_failed");
     return {true, false, {}};
+}
+
+} // namespace
+
+BitmapSubtitleDecodeResult decodeRecordingBitmapSubtitles(
+    const std::string& concatPath, int sourceSubtitleStreamIndex,
+    const std::function<bool(BitmapSubtitleEvent&&)>& consume)
+{
+    return decodeBitmapInput(concatPath, sourceSubtitleStreamIndex, consume, false);
+}
+
+BitmapSubtitleDecodeResult decodeRecordingBitmapSubtitleSidecar(
+    const std::string& path, int sourceSubtitleStreamIndex,
+    const std::function<bool(BitmapSubtitleEvent&&)>& consume)
+{
+    return decodeBitmapInput(path, sourceSubtitleStreamIndex, consume, true);
 }
 
 bool encodeBitmapSubtitlePng(const BitmapSubtitleRect& rect, std::string& png)
