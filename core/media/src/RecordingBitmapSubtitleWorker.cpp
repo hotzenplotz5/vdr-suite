@@ -10,6 +10,9 @@
 #include <deque>
 #include <string>
 #include <vector>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -104,8 +107,24 @@ private:
     std::size_t bytes_ = 0;
 };
 
-int createCache(int streamIndex)
+struct SourceFd
 {
+    int fd = -1;
+    ~SourceFd() { if (fd >= 0) ::close(fd); }
+};
+
+int createCache(int streamIndex, const std::string& sidecarPath, int sidecarIndex)
+{
+    SourceFd source;
+    if (!sidecarPath.empty()) {
+        const fs::path path(sidecarPath);
+        if (!path.is_absolute() || path.filename() != "subtitles.bitmap.mks")
+            return error("recording_bitmap_subtitle_sidecar_invalid");
+        source.fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        struct stat st {};
+        if (source.fd < 0 || ::fstat(source.fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+            return error("recording_bitmap_subtitle_sidecar_unavailable");
+    }
     const fs::path destination = bitmapSubtitleCacheDirectory(streamIndex);
     if (completeCache(destination)) {
         std::cout << "BITMAP_SUBTITLE_READY\n";
@@ -122,8 +141,7 @@ int createCache(int streamIndex)
     bool writeFailed = false;
     bool budgetExceeded = false;
     std::size_t indexEstimate = 64;
-    const auto decoded = decodeRecordingBitmapSubtitles("input.ffconcat", streamIndex,
-        [&](BitmapSubtitleEvent&& event) {
+    const auto consume = [&](BitmapSubtitleEvent&& event) {
             BitmapSubtitleCue cue;
             cue.startMs = event.startMs;
             cue.endMs = event.endMs;
@@ -165,7 +183,10 @@ int createCache(int streamIndex)
             indexEstimate += 128 + cue.rectangles.size() * 128;
             cues.push_back(std::move(cue));
             return true;
-        });
+    };
+    const auto decoded = source.fd < 0
+        ? decodeRecordingBitmapSubtitles("input.ffconcat", streamIndex, consume)
+        : decodeRecordingBitmapSubtitleSidecar("/proc/self/fd/" + std::to_string(source.fd), sidecarIndex, consume);
     if (budgetExceeded) return error("recording_bitmap_subtitle_cache_limit");
     if (writeFailed) return error("bitmap_subtitle_png_write_failed");
     if (!decoded.complete) return error(decoded.reasonCode.empty() ?
@@ -198,11 +219,13 @@ int createCache(int streamIndex)
 
 int main(int argc, char** argv)
 {
-    if (argc != 2) return error("bitmap_subtitle_stream_index_required");
-    int streamIndex = -1;
-    const std::string value(argv[1]);
-    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), streamIndex);
-    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || streamIndex < 0)
+    if (argc != 2 && argc != 4) return error("bitmap_subtitle_stream_index_required");
+    const auto parseIndex = [](const std::string& value, int& index) {
+        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), index);
+        return parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size() && index >= 0;
+    };
+    int streamIndex = -1, sidecarIndex = -1;
+    if (!parseIndex(argv[1], streamIndex) || (argc == 4 && !parseIndex(argv[3], sidecarIndex)))
         return error("bitmap_subtitle_stream_index_invalid");
-    return createCache(streamIndex);
+    return createCache(streamIndex, argc == 4 ? argv[2] : "", sidecarIndex);
 }
