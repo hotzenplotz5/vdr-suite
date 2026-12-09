@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -69,13 +70,13 @@ template <typename Event>
 inline const Event* activeBitmapSubtitleAt(
     const std::vector<Event>& events, std::int64_t positionMs)
 {
-    for (auto it = events.rbegin(); it != events.rend(); ++it) {
-        if (it->startMs > positionMs) continue;
-        if (it->rectangles.empty() || (it->endMs && positionMs >= *it->endMs))
-            return nullptr;
-        return &*it;
-    }
-    return nullptr;
+    const auto after = std::upper_bound(events.begin(), events.end(), positionMs,
+        [](std::int64_t position, const Event& event) { return position < event.startMs; });
+    if (after == events.begin()) return nullptr;
+    const auto& event = *(after - 1);
+    if (event.rectangles.empty() || (event.endMs && positionMs >= *event.endMs))
+        return nullptr;
+    return &event;
 }
 
 // Select display events for a half-open absolute Recording time window.
@@ -92,11 +93,10 @@ inline std::vector<std::size_t> bitmapSubtitleWindow(
     const auto* active = activeBitmapSubtitleAt(events, startMs);
     if (active && active->startMs < startMs)
         indexes.push_back(static_cast<std::size_t>(active - events.data()));
-    for (std::size_t i = 0; i < events.size(); ++i) {
-        if (events[i].startMs < startMs) continue;
-        if (events[i].startMs >= endMs) break;
-        indexes.push_back(i);
-    }
+    const auto first = std::lower_bound(events.begin(), events.end(), startMs,
+        [](const Event& event, std::int64_t position) { return event.startMs < position; });
+    for (auto it = first; it != events.end() && it->startMs < endMs; ++it)
+        indexes.push_back(static_cast<std::size_t>(it - events.begin()));
     return indexes;
 }
 
