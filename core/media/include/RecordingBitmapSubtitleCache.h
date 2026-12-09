@@ -13,6 +13,17 @@ namespace vdrsuite::media
 {
 
 inline constexpr std::int64_t BitmapSubtitleWindowDurationMs = 60000;
+// Keep the session's derived bitmap data bounded independently of video.
+// The index and each asset also fit the existing media artifact reader.
+inline constexpr std::size_t BitmapSubtitleSessionCacheBytes = 256U * 1024U * 1024U;
+inline constexpr std::size_t BitmapSubtitleMaximumArtifactBytes = 16U * 1024U * 1024U;
+
+inline bool consumeBitmapSubtitleBudget(std::size_t& remaining, std::size_t bytes)
+{
+    if (bytes > remaining) return false;
+    remaining -= bytes;
+    return true;
+}
 
 struct BitmapSubtitleAssetRect
 {
