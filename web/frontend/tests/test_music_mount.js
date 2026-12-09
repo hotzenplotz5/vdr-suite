@@ -24,14 +24,14 @@ vm.runInNewContext(fs.readFileSync('web/frontend/modules/music.js','utf8'),{wind
 const flush=()=>new Promise(r=>setImmediate(r));
 async function run(){
   const calls=[],handlers={},source={closed:false,addEventListener(k,f){handlers[k]=f;},close(){this.closed=true;}};
-  let playback={mode:'playing',trackId:'9223372036854775807',title:'Current',artist:'Artist',positionAnchorMs:1000,durationMs:60000,selected:1,count:2,queueRevision:'1',libraryRevision:'1',scan:'idle'},fail=false;
+  let playback={mode:'playing',trackId:'9223372036854775807',title:'Current',artist:'Artist',positionAnchorMs:1000,durationMs:60000,selected:1,count:2,queueRevision:'1',libraryRevision:'1',scan:'idle'},fail=false,favorite=false,editFail=false;
   const api={
     getMusicPlayback:async o=>{calls.push(['state',o.backendId]);return {playback};},
-    getMusicCatalog:async(kind,o)=>{calls.push([kind,o.backendId,{...o.query}]);if(fail)throw Error('offline');return kind==='lyrics'?{state:'ready',lines:[{timeMs:1000,text:'Line'}]}:kind==='albums'?{items:[{title:'Album',albumArtist:'Artist',albumId:'opaque',artworkTrackId:'5',trackCount:2}],more:true}:kind==='playlists'?{items:[{title:'Mix',playlistId:'opaque-list',trackCount:1}],more:false}:kind==='queue'?{queueRevision:playback.queueRevision,selected:1,items:[{title:'Queued',position:1}],more:false}:{items:[{title:'Song',trackId:'9223372036854775807',favorite:false,durationMs:183000}],more:false};},
+    getMusicCatalog:async(kind,o)=>{calls.push([kind,o.backendId,{...o.query}]);if(fail)throw Error('offline');return kind==='lyrics'?{state:'ready',lines:[{timeMs:1000,text:'Line'}]}:kind==='albums'?{items:[{title:'Album',albumArtist:'Artist',albumId:'opaque',artworkTrackId:'5',trackCount:2}],more:true}:kind==='playlists'?{items:[{title:'Mix',playlistId:'opaque-list',trackCount:1}],more:false}:kind==='queue'?{queueRevision:playback.queueRevision,selected:1,items:[{title:'Queued',position:1}],more:false}:{items:[{title:'Song',trackId:'9223372036854775807',favorite,durationMs:183000}],more:false};},
     musicArtworkUrl:o=>'/art/'+o.query.trackId,
     playMusic:async(o,b)=>calls.push(['play',o.backendId,{...b},o.headers]),
     controlMusic:async(o,b)=>calls.push(['control',o.backendId,{...b},o.headers]),
-    editMusic:async(o,b)=>calls.push(['edit',o.backendId,{...b},o.headers]),
+    editMusic:async(o,b)=>{calls.push(['edit',o.backendId,{...b},o.headers]);if(editFail)throw Error('offline');if(b.action==='setFavorite')favorite=b.favorite;},
     scanMusic:async(o,b)=>calls.push(['scan',o.backendId,{...b},o.headers])
   };
   const mounted=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{scan:true,catalog:true,catalogEdit:true,nativeControl:true,artwork:true,catalogPlay:true,albumIdentity:true,albumPlay:true,filteredAlbums:true,queue:true,lyrics:true},createSource:()=>source,mutationHeaders:()=>({'X-CSRF-Token':'fixture'})});
@@ -76,15 +76,32 @@ async function run(){
   byText('Player').emit('click');await flush();
   byText('Cover').emit('click');await flush();assert.equal(host.children[0].dataset.musicView,'cover');
   byText('Stop').emit('click');await flush();assert(byText('Song'),'stop from cover/player returns to the preceding library');
+  const favoriteButton=()=>byText('Toggle favorite');
+  assert.equal(favoriteButton()['aria-pressed'],'false');assert.equal(favoriteButton().parentNode.className,'suite-music-item-actions');
+  favoriteButton().emit('click');await flush();assert.equal(favoriteButton()['aria-pressed'],'true');
+  assert(calls.some(c=>c[0]==='edit'&&c[2].action==='setFavorite'&&c[2].favorite===true));
+  byText('Favorites').emit('click');await flush();assert.equal(calls.at(-1)[2].favorites,true);
+  favoriteButton().emit('click');await flush();assert.equal(favoriteButton()['aria-pressed'],'false');
   byText('Playlists').emit('click');await flush();
-  const name=host.find(e=>e['aria-label']==='Playlist name');
-  name.value='New mix';byText('Create playlist').emit('click');await flush();
+  const editor=host.find(e=>e.className==='suite-music-playlist-editor'),name=host.find(e=>e['aria-label']==='Playlist name');
+  assert.equal(editor.hidden,true);
+  assert.equal(byText('Mix · 1 tracks').parentNode.className,'suite-music-playlist-card');
+  byText('New playlist').emit('click');assert.equal(editor.hidden,false);
+  name.value='New mix';editor.emit('submit');await flush();
+  assert.equal(editor.hidden,true);
   assert(calls.some(c=>c[0]==='edit'&&c[2].action==='createPlaylist'&&c[2].name==='New mix'&&c[3]['X-CSRF-Token']==='fixture'));
-  name.value='Renamed';byText('Rename').emit('click');await flush();
+  byText('Rename').emit('click');assert.equal(name.value,'Mix');
+  name.value='Renamed';editor.emit('submit');await flush();
   assert(calls.some(c=>c[0]==='edit'&&c[2].action==='renamePlaylist'&&c[2].playlistId==='opaque-list'&&c[2].name==='Renamed'));
-  byText('Mix · 1 tracks').emit('click');await flush();name.value='Mix';
-  byText('Add to playlist').emit('click');await flush();
+  byText('Mix · 1 tracks').emit('click');await flush();
+  byText('Add to playlist').emit('click');await flush();assert.equal(editor.hidden,false);
+  assert(host.find(e=>e.textContent==='Add to playlist: Song'));
+  editor.find(e=>e.tagName==='button'&&e.textContent==='Mix').emit('click');assert.equal(name.value,'Mix');
+  editFail=true;editor.emit('submit');await flush();
+  assert.equal(editor.hidden,false);assert(host.find(e=>e.className==='suite-music-edit-status').textContent.includes('offline'));
+  editFail=false;editor.emit('submit');await flush();assert.equal(editor.hidden,true);
   assert(calls.some(c=>c[0]==='edit'&&c[2].action==='appendTrack'&&c[2].trackId==='9223372036854775807'&&c[2].name==='Mix'));
+  byText('Add to playlist').emit('click');await flush();byText('Cancel').emit('click');assert.equal(editor.hidden,true);
   for(const [label,action] of [['Move up','moveUp'],['Move down','moveDown'],['Remove','removeTrack']]){
     byText(label).emit('click');await flush();assert(calls.some(c=>c[0]==='edit'&&c[2].action===action&&c[2].playlistId==='opaque-list'&&c[2].trackId==='9223372036854775807'));
   }
