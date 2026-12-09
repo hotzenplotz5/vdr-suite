@@ -169,7 +169,8 @@ public:
 
     static bool bitmapSubtitleWorkerAvailable();
     RecordingMediaSessionBitmapSubtitleResult subtitleBitmapCache(
-        const std::string& sessionId, int sourceSubtitleStreamIndex);
+        const std::string& sessionId, int sourceSubtitleStreamIndex,
+        const std::string& externalSourcePath = {}, int externalSourceStreamIndex = -1);
 
     RecordingMediaSessionTrackState trackState(
         const std::string& sessionId) const;
