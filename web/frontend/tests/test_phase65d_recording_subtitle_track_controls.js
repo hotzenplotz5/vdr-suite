@@ -36,6 +36,9 @@ function node(tagName) {
     selected: false,
     parentNode: null,
     currentTime: upper === 'VIDEO' ? 0 : undefined,
+    videoWidth: 1920, videoHeight: 1080,
+    clientLeft: 0, clientTop: 0, scrollLeft: 0, scrollTop: 0,
+    getBoundingClientRect() { return {left:0,top:0,width:960,height:540}; },
     track: upper === 'TRACK' ? {mode: 'disabled'} : undefined,
     appendChild(child) {
       if (child.parentNode && typeof child.parentNode.removeChild === 'function') {
@@ -86,8 +89,11 @@ function node(tagName) {
       if (!listeners[name]) listeners[name] = [];
       listeners[name].push(callback);
     },
+    removeEventListener(name, callback) {
+      listeners[name] = (listeners[name] || []).filter(item => item !== callback);
+    },
     dispatch(name) {
-      (listeners[name] || []).forEach(callback => callback({target: this}));
+      (listeners[name] || []).slice().forEach(callback => callback({target: this}));
     }
   };
   Object.defineProperty(value, 'firstChild', {
@@ -184,6 +190,8 @@ function trackContract(audioTrackId, subtitleTrackId) {
   let inFallback = false;
   const statusRequests = [];
   const subtitleRequests = [];
+  const bitmapWindowRequests = [];
+  let bitmapAvailable = false;
 
   const fastElement = node('section');
   fastElement.className = 'recordings2-fast-player';
@@ -245,7 +253,7 @@ function trackContract(audioTrackId, subtitleTrackId) {
   });
 
   let assigned = {};
-  const document = {createElement: node};
+  const document = Object.assign(node('document'), {createElement: node});
   const window = {
     document,
     console,
@@ -264,13 +272,31 @@ function trackContract(audioTrackId, subtitleTrackId) {
             id: body.sessionId,
             state: 'ready',
             presentationProfileId: activeProfileId,
-            tracks: trackContract(activeAudioTrackId, activeSubtitleTrackId)
+            tracks: (function () {
+              const tracks = trackContract(activeAudioTrackId, activeSubtitleTrackId);
+              if (bitmapAvailable) {
+                tracks.subtitles.bitmapSelectionSupported = true;
+                tracks.subtitles.availableTracks[1].bitmapDeliveryFormat = 'bitmap-png';
+              }
+              return tracks;
+            }())
           }});
         }
         throw new Error('unexpected JSON operation ' + body.operation);
       }
     },
     fetch(requestPath, options) {
+      if (requestPath.includes('/recording/subtitles/')) {
+        bitmapWindowRequests.push(requestPath);
+        const start = Number(requestPath.match(/window-(\d+)\.json$/)[1]);
+        return Promise.resolve({ok:true,json() {
+          return Promise.resolve({windowStartMs:start,windowEndMs:start+60000,events:[
+            {startMs:start,endMs:null,canvasWidth:1920,canvasHeight:1080,
+              rectangles:[{x:100,y:200,width:320,height:80,forced:true,asset:'cue-0-0.png'}]},
+            {startMs:start+40000,endMs:null,canvasWidth:1920,canvasHeight:1080,rectangles:[]}
+          ]});
+        }});
+      }
       assert.strictEqual(requestPath, '/api/v1/browser/recording-playback-sessions/control');
       const body = JSON.parse(options.body);
       assert.strictEqual(body.operation, 'select-subtitle-track');
@@ -282,6 +308,15 @@ function trackContract(audioTrackId, subtitleTrackId) {
           headers: {get() { return 'application/json'; }},
           json() { return Promise.resolve({mediaSession: {id: body.sessionId}}); }
         });
+      }
+      if (body.subtitleTrackId === 'subtitle-2') {
+        assert.strictEqual(body.deliveryFormat, 'bitmap-png');
+        activeSubtitleTrackId = 'subtitle-2';
+        return Promise.resolve({ok:true,headers:{get() {return 'application/json';}},json() {
+          return Promise.resolve({deliveryFormat:'bitmap-png',windowDurationMs:60000,
+            basePath:'/api/v1/media/sessions/'+body.sessionId+'/recording/subtitles/subtitle-2/',
+            mediaSession:{id:body.sessionId,subtitleTrackId:'subtitle-2',state:'ready'}});
+        }});
       }
       assert.strictEqual(body.subtitleTrackId, 'subtitle-1');
       activeSubtitleTrackId = 'subtitle-1';
@@ -473,6 +508,43 @@ function trackContract(audioTrackId, subtitleTrackId) {
   assert.strictEqual(subtitleSelect.value, 'subtitle-1');
   assert.strictEqual(audioSelect.value, 'audio-2');
 
+  // Bitmap capability is negotiated independently of the legacy text contract.
+  bitmapAvailable = true;
+  activeSessionId = 'hls-session-bitmap';
+  activeSubtitleTrackId = '';
+  fallbackAbsolutePosition = 300;
+  hlsVideo.currentTime = 0;
+  await runNextTimer();
+  await flush(30);
+  assert.ok(subtitleSelect.children.some(option => option.value === 'subtitle-2'));
+  subtitleSelect.value = 'subtitle-2';
+  subtitleSelect.dispatch('change');
+  await flush(40);
+  let overlay = find(hlsVideo.parentNode, item => item.className === 'recording-bitmap-subtitle-overlay');
+  assert.ok(overlay, 'bitmap selection must mount an overlay on the existing video');
+  assert.strictEqual(find(hlsVideo, item => item.tagName === 'TRACK'), undefined);
+  assert.strictEqual(overlay.children.length, 1);
+  assert.ok(overlay.children[0].src.endsWith('/cue-0-0.png'));
+  assert.strictEqual(overlay.style.width, '960px');
+  assert.strictEqual(overlay.children[0].style.left, (100 * 100 / 1920) + '%');
+  hlsVideo.currentTime = 41;
+  hlsVideo.dispatch('timeupdate');
+  assert.strictEqual(overlay.children.length, 0, 'explicit clear removes PGS image');
+  hlsVideo.currentTime = 61;
+  hlsVideo.dispatch('seeked');
+  await flush(30);
+  assert.ok(bitmapWindowRequests.some(url => url.endsWith('window-360000.json')));
+  assert.strictEqual(overlay.children.length, 1);
+  hlsVideo.currentTime = 2;
+  hlsVideo.dispatch('seeked');
+  await flush(30);
+  assert.strictEqual(overlay.children.length, 1, 'backward seek restores active subtitle');
+  subtitleSelect.value = 'subtitle-1';
+  subtitleSelect.dispatch('change');
+  await flush(30);
+  assert.strictEqual(overlay.parentNode, null, 'switching back to text detaches bitmap layer');
+  mountedTrack = find(hlsVideo, item => item.tagName === 'TRACK');
+  assert.ok(mountedTrack);
   const finalUrl = mountedTrack.src;
   playback.destroy();
   assert.ok(revokedUrls.includes(finalUrl), 'owner destruction must revoke the final subtitle Blob');
