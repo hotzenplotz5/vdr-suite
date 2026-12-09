@@ -300,6 +300,7 @@
 
     let subtitleSelectionInFlight = false;
     let subtitlePreferenceTrackId = 'off';
+    let automaticForcedTrackId = '';
     let selectedSubtitleTrackId = '';
     let subtitleTracks = [];
     let subtitleSelectionSupported = false;
@@ -591,9 +592,11 @@
     function applySubtitlePreference(userInitiated) {
       if (disposed || subtitleSelectionInFlight) return Promise.resolve(false);
       const id = safeSessionId(panel.sessionId()) || activeSessionId;
-      const targetTrackId = safeSubtitleTrackId(subtitlePreferenceTrackId);
+      const automatic = subtitlePreferenceTrackId === 'auto';
+      const targetTrackId = automatic ? (automaticForcedTrackId || 'off') : safeSubtitleTrackId(subtitlePreferenceTrackId);
       if (!id || !targetTrackId || !subtitleSelectionSupported) return Promise.resolve(false);
       const base = streamBasePosition();
+      if (automatic && targetTrackId === 'off' && !selectedSubtitleTrackId && !managedSubtitleElement) return Promise.resolve(true);
       if (targetTrackId !== 'off' && appliedSubtitleSessionId === id &&
           appliedSubtitleBase === base && appliedSubtitleTrackId === targetTrackId && managedSubtitleElement) return Promise.resolve(true);
 
@@ -620,15 +623,15 @@
         if (targetTrackId === 'off' || result.off === true) {
           detachManagedSubtitle();
           selectedSubtitleTrackId = '';
-          subtitlePreferenceTrackId = 'off';
-          subtitleSelect.value = 'off';
+          subtitlePreferenceTrackId = automatic ? 'auto' : 'off';
+          subtitleSelect.value = subtitlePreferenceTrackId;
           if (userInitiated) setNote('Untertitel ausgeschaltet.', false);
         }
         else {
           if (result.bitmap) mountBitmap(track, result.bitmap, id, base);
           else mountWebVtt(track, result.webVtt, id, base);
           selectedSubtitleTrackId = targetTrackId;
-          subtitleSelect.value = targetTrackId;
+          subtitleSelect.value = automatic ? 'auto' : targetTrackId;
           if (userInitiated) setNote('Untertitel gewechselt.', false);
         }
         return true;
@@ -761,6 +764,27 @@
         subtitle && (subtitle.selectionSupported === true || subtitle.bitmapSelectionSupported === true) && subtitle.offSupported === true &&
         subtitleTracks.length > 0
       );
+      // Only a dedicated forced track with matching known audio language
+      // is automatically selected. Never select an arbitrary full track.
+      const audioLanguage = available.find(function (item) {return item.id === nextSelected;});
+      function languageKey(value) {
+        const lang = String(value || '').toLowerCase();
+        if (lang === 'de' || lang === 'deu' || lang === 'ger') return 'deu';
+        if (lang === 'en' || lang === 'eng') return 'eng';
+        if (lang === 'fr' || lang === 'fra' || lang === 'fre') return 'fra';
+        if (lang === 'nl' || lang === 'nld' || lang === 'dut') return 'nld';
+        if (lang === 'cs' || lang === 'ces' || lang === 'cze') return 'ces';
+        if (lang === 'es' || lang === 'spa') return 'spa';
+        if (lang === 'it' || lang === 'ita') return 'ita';
+        return lang === 'und' || lang === 'unknown' ? '' : lang;
+      }
+      const selectedLanguage = languageKey(audioLanguage && audioLanguage.language);
+      const forcedTracks = subtitleTracks.filter(function (track) { return track.forced === true; });
+      const matchingForced = forcedTracks.filter(function (track) {
+        return selectedLanguage && languageKey(track.language) === selectedLanguage;
+      });
+      const preferredForced = matchingForced.find(function (track) { return track.default === true; }) || matchingForced[0];
+      automaticForcedTrackId = preferredForced ? safeSubtitleTrackId(preferredForced.id) : '';
       selectedSubtitleTrackId = safeSubtitleTrackId(subtitle && subtitle.selectedTrackId);
       if (selectedSubtitleTrackId === 'off') selectedSubtitleTrackId = '';
 
@@ -769,13 +793,22 @@
       offOption.value = 'off';
       offOption.textContent = 'Aus';
       subtitleSelect.appendChild(offOption);
+      if (forcedTracks.length || subtitlePreferenceTrackId === 'auto') {
+        const autoOption = global.document.createElement('option');
+        autoOption.value = 'auto';
+        autoOption.textContent = 'Automatisch (erzwungen)';
+        subtitleSelect.appendChild(autoOption);
+      }
       subtitleTracks.forEach(function (track, index) {
         const option = global.document.createElement('option');
         option.value = safeSubtitleTrackId(track.id);
         option.textContent = subtitleTrackLabel(track, index);
         subtitleSelect.appendChild(option);
       });
-      if (subtitlePreferenceTrackId !== 'off' && findSubtitle(subtitlePreferenceTrackId)) {
+      if (subtitlePreferenceTrackId === 'auto') {
+        subtitleSelect.value = 'auto';
+      }
+      else if (subtitlePreferenceTrackId !== 'off' && findSubtitle(subtitlePreferenceTrackId)) {
         subtitleSelect.value = subtitlePreferenceTrackId;
       }
       else if (selectedSubtitleTrackId && findSubtitle(selectedSubtitleTrackId)) {
@@ -1052,7 +1085,7 @@
     });
 
     subtitleSelect.addEventListener('change', function () {
-      const target = safeSubtitleTrackId(subtitleSelect.value);
+      const target = subtitleSelect.value === 'auto' ? 'auto' : safeSubtitleTrackId(subtitleSelect.value);
       if (!target) return;
       const previousPreference = subtitlePreferenceTrackId;
       subtitlePreferenceTrackId = target;
