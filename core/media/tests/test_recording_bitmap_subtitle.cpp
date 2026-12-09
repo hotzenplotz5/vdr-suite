@@ -1,0 +1,42 @@
+#include "RecordingBitmapSubtitle.h"
+
+#include <cassert>
+
+using namespace vdrsuite::media;
+
+int main()
+{
+    BitmapSubtitleRect rect;
+    rect.x = 20;
+    rect.y = 30;
+    rect.width = 2;
+    rect.height = 2;
+    rect.forced = true;
+    const std::uint8_t indices[] = {0, 1, 255, 1, 2, 255};
+    const std::uint32_t palette[] = {0x00112233, 0x80445566, 0xff778899};
+    assert(expandBitmapPalette(indices, 3, palette, 3, rect));
+    const std::vector<std::uint8_t> expected = {
+        0x11, 0x22, 0x33, 0x00, 0x44, 0x55, 0x66, 0x80,
+        0x44, 0x55, 0x66, 0x80, 0x77, 0x88, 0x99, 0xff};
+    assert(rect.rgba == expected);
+    assert(rect.x == 20 && rect.y == 30 && rect.forced);
+    assert(!expandBitmapPalette(indices, 1, palette, 3, rect));
+    assert(!expandBitmapPalette(indices, 3, palette, 2, rect));
+    assert(rect.rgba == expected);
+
+    const std::vector<BitmapSubtitleEvent> events = {
+        {1000, std::nullopt, 1920, 1080, {rect}},
+        {3000, std::nullopt, 1920, 1080, {}},
+        {4000, 5000, 720, 576, {rect, rect}},
+        {6000, std::nullopt, 1920, 1080, {rect}},
+        {6000, std::nullopt, 1920, 1080, {}}};
+    assert(!activeBitmapSubtitleAt(events, 999));
+    assert(activeBitmapSubtitleAt(events, 1000) == &events[0]);
+    assert(activeBitmapSubtitleAt(events, 2999) == &events[0]);
+    assert(!activeBitmapSubtitleAt(events, 3000));
+    assert(activeBitmapSubtitleAt(events, 4500) == &events[2]);
+    assert(!activeBitmapSubtitleAt(events, 5000));
+    assert(!activeBitmapSubtitleAt(events, 6000));
+    assert(!activeBitmapSubtitleAt(events, 9000));
+    assert(activeBitmapSubtitleAt(events, 1500) == &events[0]);
+}
