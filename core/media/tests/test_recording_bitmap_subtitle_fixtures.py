@@ -110,6 +110,21 @@ def main():
             "-map", "0:s:0", "-c:s", "copy", "-f", "matroska", str(sidecar)
         ], cwd=root, check=True)
         subprocess.run([str(binary), *manifests, str(sidecar)], check=True)
+        sidecar_workspace = root / "workspace-sidecar"
+        sidecar_workspace.mkdir()
+        # Canonical public track 6 refers to ordinal 0 in the sidecar,
+        # not ordinal 5 in the recording.
+        subprocess.run([str(worker), "5", str(sidecar), "0"], cwd=sidecar_workspace,
+                       check=True, capture_output=True)
+        sidecar_index = sidecar_workspace / "bitmap-subtitle-6" / "index"
+        assert "E 5000 " in sidecar_index.read_text()
+        assert list(sidecar_index.parent.glob("cue-*.png"))
+        invalid_path = root / "wrong.mks"
+        shutil.copyfile(sidecar, invalid_path)
+        invalid = subprocess.run([str(worker), "6", str(invalid_path), "0"],
+                                 cwd=sidecar_workspace, capture_output=True)
+        assert invalid.returncode != 0
+        assert not (sidecar_workspace / "bitmap-subtitle-7").exists()
 
 
 if __name__ == "__main__":
