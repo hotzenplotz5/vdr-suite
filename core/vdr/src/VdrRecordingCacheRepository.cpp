@@ -697,6 +697,27 @@ std::vector<VdrRecording> VdrRecordingCacheRepository::findAllForBackend(
     return findForBackend(backendId, nullptr);
 }
 
+std::set<std::string> VdrRecordingCacheRepository::findNativeIdsForBackend(
+    const std::string& backendId) const
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(database_.handle(),
+            "SELECT backend_native_id FROM vdr_recording_cache WHERE backend_id = ?;",
+            -1, &stmt, nullptr) != SQLITE_OK)
+        return {};
+    bindText(stmt, 1, normalizeBackendId(backendId));
+    std::set<std::string> ids;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        auto id = columnText(stmt, 0);
+        if (!id.empty()) ids.insert(std::move(id));
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) return {};
+    return ids;
+}
+
 std::vector<VdrRecording> VdrRecordingCacheRepository::findForBackendRecordingIds(
     const std::string& backendId,
     const std::set<std::string>& recordingIds) const

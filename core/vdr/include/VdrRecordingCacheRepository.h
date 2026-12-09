@@ -87,6 +87,9 @@ public:
 
     std::vector<VdrRecording> findAllForBackend(
         const std::string& backendId) const;
+    // Lightweight exact native identities; no metadata payload decoding.
+    std::set<std::string> findNativeIdsForBackend(
+        const std::string& backendId) const;
     // The same sorted catalog projection, restricted to requested legacy IDs.
     std::vector<VdrRecording> findForBackendRecordingIds(
         const std::string& backendId,

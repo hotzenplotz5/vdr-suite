@@ -124,6 +124,11 @@ static void test_recording_cache_repository_upserts_and_reads_recordings()
 
     assert(repository.upsertRecordingsForBackend("home-vdr", recordings));
     assert(repository.countForBackend("home-vdr") == 2);
+    const auto nativeIds = repository.findNativeIdsForBackend("home-vdr");
+    assert(nativeIds.size() == 2);
+    assert(nativeIds.count(recordings[0].backendNativeId) == 1);
+    assert(nativeIds.count(recordings[1].backendNativeId) == 1);
+    assert(repository.findNativeIdsForBackend("other-vdr").empty());
 
     const std::vector<VdrRecording> cached =
         repository.findAllForBackend("home-vdr");
