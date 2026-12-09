@@ -60,6 +60,8 @@ const char* subtitleFormatName(MediaSubtitleFormat format)
 {
     switch (format) {
     case MediaSubtitleFormat::Dvb: return "dvb-subtitle";
+    case MediaSubtitleFormat::Dvd: return "dvd-subtitle";
+    case MediaSubtitleFormat::Pgs: return "pgs-subtitle";
     case MediaSubtitleFormat::Teletext: return "teletext";
     case MediaSubtitleFormat::WebVtt: return "webvtt";
     case MediaSubtitleFormat::SubRip: return "subrip";
