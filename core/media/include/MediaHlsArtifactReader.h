@@ -25,6 +25,11 @@ public:
 
     static bool allowedArtifactName(const std::string& artifactName);
 
+    static bool allowedBitmapSubtitleArtifactName(const std::string& trackId,
+        const std::string& artifactName);
+    MediaHlsArtifact readBitmapSubtitle(const std::string& workspaceId,
+        const std::string& trackId, const std::string& artifactName) const;
+
 private:
     std::string workspaceRoot_;
 };
