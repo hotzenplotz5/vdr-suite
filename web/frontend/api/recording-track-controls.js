@@ -449,6 +449,7 @@
       const changedPosition = !style || style.position === 'static';
       if (changedPosition) parent.style.position = 'relative';
       parent.appendChild(layer);
+      video.__vdrSuiteBitmapFullscreenTarget = parent;
       managedSubtitleElement = layer;
       appliedSubtitleSessionId = sessionId;
       appliedSubtitleBase = basePosition;
@@ -523,6 +524,7 @@
       managedBitmapCleanup = function () {
         stopped = true;
         generation++;
+        if (video.__vdrSuiteBitmapFullscreenTarget === parent) delete video.__vdrSuiteBitmapFullscreenTarget;
         listeners.forEach(function (name) { video.removeEventListener(name, render); });
         if (observer) observer.disconnect();
         global.document.removeEventListener('fullscreenchange', layout);
