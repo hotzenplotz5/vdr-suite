@@ -163,7 +163,7 @@
                   : code === 'overlapping_roots'
                     ? 'Import- und Aufnahmeverzeichnisse oder mehrere Importquellen überschneiden sich.'
                   : code === 'invalid_sources'
-                    ? 'Importordner ungültig oder nicht verfügbar.'
+                    ? 'Importordner ungültig oder nicht verfügbar. Lokalen absoluten Pfad und Anzeigenamen prüfen. Bei einem symbolischen Link den tatsächlichen Verzeichnispfad verwenden.'
                     : code === 'sources_unavailable'
                       ? 'Quellenkonfiguration auf dem Server nicht verfügbar. Paketverzeichnisse und lokale Backend-Konfiguration prüfen.'
                     : code === 'source_lock_unavailable'

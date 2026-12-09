@@ -1643,7 +1643,12 @@
       : candidates;
     if (selectedOnly && ids.length === 1) {
       // Use the existing individual preview, never a one-film batch POST.
+      // Discard the previous unconfirmed batch review, as for a new batch.
+      resetBatchReview(view);
       view.select.value = ids[0];
+      view.markedSelect.value = '';
+      view.releaseButton.disabled = true;
+      view.releaseButton.hidden = true;
       view.sourceDetails.textContent = 'Auswahl-ID: ' + ids[0];
       refreshSelectedPreview(view, true);
       setMobilePane(view, 'details');
@@ -5112,7 +5117,9 @@
           ? 'Bestehende VDR-Aufnahme festgestellt. Zum Aufräumen explizit „Dublette aus Importquelle löschen“ wählen.'
         : needsEncode
           ? 'Nächster Schritt: Oben einen Bearbeitungsweg wählen. Lokale Umkodierung braucht eine gesonderte Bestätigung.'
-          : 'Dieser Film ist derzeit nicht importierbar. Einen anderen Film wählen.';
+          : plan.failureCode === 'target_not_writable'
+          ? 'Das Aufnahmeverzeichnis für den Backend-Agent beschreibbar machen lassen und erneut prüfen. Ein anderer Film behebt dieses Zielproblem nicht.'
+          : 'Dieser Film ist derzeit nicht importierbar. Fehlerursache beheben oder einen anderen Film wählen.';
     view.preview.textContent = 'Vorschau: ' + name +
       '. Quellordner: ' + sourceFolder + '. ' + description +
       ' ' + details + ' ' + nextStep +
