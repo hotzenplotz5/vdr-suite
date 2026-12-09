@@ -65,8 +65,9 @@ inline bool expandBitmapPalette(
 
 // Events must be ordered by start time; equal timestamps retain decoder order.
 // Do not resurrect an earlier display after a clear or a newer expired event.
-inline const BitmapSubtitleEvent* activeBitmapSubtitleAt(
-    const std::vector<BitmapSubtitleEvent>& events, std::int64_t positionMs)
+template <typename Event>
+inline const Event* activeBitmapSubtitleAt(
+    const std::vector<Event>& events, std::int64_t positionMs)
 {
     for (auto it = events.rbegin(); it != events.rend(); ++it) {
         if (it->startMs > positionMs) continue;
@@ -81,8 +82,9 @@ inline const BitmapSubtitleEvent* activeBitmapSubtitleAt(
 // Carry the already active display into a new window, but never resurrect
 // an expired/cleared display. Returned indexes refer to the original event
 // vector; no bitmap payload is duplicated.
+template <typename Event>
 inline std::vector<std::size_t> bitmapSubtitleWindow(
-    const std::vector<BitmapSubtitleEvent>& events,
+    const std::vector<Event>& events,
     std::int64_t startMs, std::int64_t endMs)
 {
     std::vector<std::size_t> indexes;
