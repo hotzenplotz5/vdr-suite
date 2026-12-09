@@ -1,8 +1,8 @@
 # Bitmap subtitles on the Recording Public-v1 playback contract (draft)
 
 Status: implementation in progress on work/media-bitmap-subtitles. This is a
-design/acceptance proposal, not a claim that the routes or bitmap playback
-are already available. Text WebVTT and OFF are the existing production path.
+branch implementation and acceptance record, not a claim of released or
+runtime-accepted bitmap playback. Text WebVTT and OFF are the existing production path.
 
 ## Scope
 
@@ -48,6 +48,22 @@ retains these events without converting them to text.
   Window reads follow user actions and local media time, not new periodic
   server status polling. Existing owner lifecycle/SSE remains authoritative.
 
+## Implemented branch wire format
+
+Select bitmap delivery explicitly with `deliveryFormat: "bitmap-png"`.
+The selection response contains `deliveryFormat`, `windowDurationMs` (60000),
+`basePath`, and the bound `mediaSession` identity. Inventory advertises
+`bitmapSelectionSupported` and per-track `bitmapDeliveryFormat` independently
+of the legacy text capability. The existing session-authorized media gateway
+serves `GET /api/v1/media/sessions/{sessionId}/recording/subtitles/{trackId}/{artifact}`.
+Artifacts are `window-<absolute milliseconds>.json` and `cue-N-M.png`.
+Window events carry start/end milliseconds (null for open-ended), canvas
+width/height and positioned PNG rectangles with forced flags. Empty rectangle
+lists clear the preceding display. Existing text and OFF responses remain unchanged.
+The browser source now requests bitmap windows and overlays their rectangles
+on the existing video element; browser runtime/seek/fullscreen testing and
+formal OpenAPI/reference-client updates remain outstanding.
+
 ## Implementation and evidence
 
 1. Source inventory: DVD and PGS format recognition and regressions committed.
@@ -61,8 +77,10 @@ retains these events without converting them to text.
    compilation/runtime evidence is not yet available in the local environment
    (Libav development headers absent). Verify segment boundaries,
    demuxer start-time normalization and forced/clear semantics.
-   Production worker invocation, cache ownership, cancellation and
-   distribution packaging are not connected yet.
+   Native three-codec regression passed in Recording R2 run 48240148957
+   on the earlier decoder-only commit. Worker invocation, session cache,
+   cancellation, media-gateway delivery and full Debian package staging
+   are now connected in source; final integration tests remain outstanding.
 4. Production API selection, manifest/window/asset delivery and reference
    client compatibility; session teardown/expiry and cross-owner tests.
 5. Existing browser track owner: positioned transparent overlay, native
