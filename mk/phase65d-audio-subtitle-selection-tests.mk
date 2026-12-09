@@ -53,6 +53,10 @@ test-phase65d-recording-bitmap-subtitle:
 		core/media/tests/test_recording_bitmap_subtitle.cpp \
 		-o $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle
 	$(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle
+	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
+		core/media/tests/test_recording_bitmap_subtitle_cache.cpp \
+		-o $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_cache
+	$(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_cache
 
 # Native decoder coverage is run by Recording R2 CI with Libav headers.
 .PHONY: test-phase65d-recording-bitmap-subtitle-decoder
