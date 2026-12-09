@@ -46,7 +46,9 @@ enum class MediaSubtitleFormat
     WebVtt,
     SubRip,
     Ass,
-    MovText
+    MovText,
+    Dvd,
+    Pgs
 };
 
 enum class MediaAdaptationClass
