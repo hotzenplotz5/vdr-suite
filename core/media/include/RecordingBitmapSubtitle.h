@@ -1,0 +1,80 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <vector>
+
+namespace vdrsuite::media
+{
+
+// A decoded subtitle rectangle, in the subtitle canvas coordinate space.
+struct BitmapSubtitleRect
+{
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+    bool forced = false;
+    std::vector<std::uint8_t> rgba;
+};
+
+// An event replaces the previous display set. Empty rectangles clear it.
+// A missing end time means that the next display event ends this set (PGS).
+struct BitmapSubtitleEvent
+{
+    std::int64_t startMs = 0;
+    std::optional<std::int64_t> endMs;
+    int canvasWidth = 0;
+    int canvasHeight = 0;
+    std::vector<BitmapSubtitleRect> rectangles;
+};
+
+// FFmpeg bitmap palettes are native-endian uint32_t values in AARRGGBB order.
+// The indexed pixel plane can have padding at the end of each scanline.
+inline bool expandBitmapPalette(
+    const std::uint8_t* indices, std::size_t stride,
+    const std::uint32_t* palette, std::size_t paletteSize,
+    BitmapSubtitleRect& rect)
+{
+    if (!indices || !palette || rect.width <= 0 || rect.height <= 0 ||
+        stride < static_cast<std::size_t>(rect.width) || paletteSize == 0)
+        return false;
+    const auto width = static_cast<std::size_t>(rect.width);
+    const auto height = static_cast<std::size_t>(rect.height);
+    if (height > std::numeric_limits<std::size_t>::max() / stride ||
+        height > rect.rgba.max_size() / 4 / width)
+        return false;
+    std::vector<std::uint8_t> pixels(width * height * 4);
+    for (std::size_t y = 0; y < height; ++y) {
+        for (std::size_t x = 0; x < width; ++x) {
+            const auto index = indices[y * stride + x];
+            if (index >= paletteSize) return false;
+            const auto argb = palette[index];
+            const auto offset = (y * width + x) * 4;
+            pixels[offset] = static_cast<std::uint8_t>(argb >> 16);
+            pixels[offset + 1] = static_cast<std::uint8_t>(argb >> 8);
+            pixels[offset + 2] = static_cast<std::uint8_t>(argb);
+            pixels[offset + 3] = static_cast<std::uint8_t>(argb >> 24);
+        }
+    }
+    rect.rgba.swap(pixels);
+    return true;
+}
+
+// Events must be ordered by start time; equal timestamps retain decoder order.
+// Do not resurrect an earlier display after a clear or a newer expired event.
+inline const BitmapSubtitleEvent* activeBitmapSubtitleAt(
+    const std::vector<BitmapSubtitleEvent>& events, std::int64_t positionMs)
+{
+    for (auto it = events.rbegin(); it != events.rend(); ++it) {
+        if (it->startMs > positionMs) continue;
+        if (it->rectangles.empty() || (it->endMs && positionMs >= *it->endMs))
+            return nullptr;
+        return &*it;
+    }
+    return nullptr;
+}
+
+} // namespace vdrsuite::media
