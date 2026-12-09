@@ -190,6 +190,20 @@ int main(int argc, char** argv) {
         "-disposition:s:1", "default", bitmapSource.string()
     }, false);
     assert(bitmapCreated.exitCode == 0);
+    // Prove the generated input is populated before blaming the importer.
+    const auto sourcePacketInventory = [&](const fs::path& file) {
+        const auto result = runner.tools.run({
+            "/usr/bin/ffprobe", "-v", "error", "-select_streams", "s",
+            "-count_packets", "-show_entries", "stream=index,codec_name,nb_read_packets",
+            "-of", "compact=p=0:nk=0", file.string()
+        }, true);
+        std::cout << "BITMAP_INPUT_PACKETS=" << file.filename() << "\n"
+                  << result.output << std::flush;
+        assert(result.exitCode == 0 && !result.output.empty());
+        assert(result.output.find("nb_read_packets=N/A") == std::string::npos);
+    };
+    sourcePacketInventory(dvd);
+    sourcePacketInventory(bitmapSource);
     const auto bitmapBytes = fs::file_size(bitmapSource);
     const auto bitmapRecording = executeRemuxImport(
         inspectImport({fixture.input, fixture.video, bitmapSource}),
