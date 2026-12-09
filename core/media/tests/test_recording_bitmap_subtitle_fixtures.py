@@ -81,6 +81,11 @@ def main():
                   if line.startswith("E ")]
         visible_starts = [int(event[1]) for event in events if int(event[5]) > 0]
         assert visible_starts == [0, 3000], visible_starts
+        assets = [line.split()[-1] for line in
+                  (segmented / "bitmap-subtitle-1" / "index").read_text().splitlines()
+                  if line.startswith("R ")]
+        assert len(assets) == 2 and assets[0] == assets[1], assets
+        assert len(list((segmented / "bitmap-subtitle-1").glob("cue-*.png"))) == 1
         # A published cache from a different track consumes the same session
         # budget. Sparse data exercises the boundary without a large fixture.
         limited = root / "workspace-limited"
