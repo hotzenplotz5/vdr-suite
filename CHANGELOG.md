@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-09 — Modern Music library and browser dock (development)
+
+- Responsive album cover grid and detail header, clear local/TV actions, structured track rows, search/navigation and compact persistent browser player. Visible artwork uses the existing artwork lane and no new provider operation. Actual browser playback confirmed by maintainer screenshot after source fix; new visual layout acceptance pending.
+
 ## 2026-12-09 — Music source lookup physical test (development)
 
 - 2026-12-09 real yaVDR acceptance: paired MP3 fb81421 and SuiteBridge e6875ea built/installed against VDR ABI 14, local SuiteBridge control-plane regression passed, VDR and daemon active. Exact track 4890: TrackSource 10.6 ms and TrackAudio 10.5 ms, both Result=0 Reply=900 CatalogStatus=0 Rows=1 LocalSource=True, versus previous DeadlineExpired at 1002.0/1002.3 ms. This confirms the tested native source lookup deadline is resolved, not full browser playback, actual ReplayGain tag presence, concurrent workload or full MUSIC-PERF acceptance. MP3 CI 48280583404 completed success; Suite exact-head hosted CI not observed. Browser playback and native playback continuity remain open.
