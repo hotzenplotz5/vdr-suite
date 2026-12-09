@@ -70,6 +70,7 @@ This is a stable navigation page for development contracts and evidence. It does
 - [Phase 66 Closeout](phase-66-closeout.md)
 - [Phase 66 Media Home and Browse Experience](phase-66-media-home-browse-experience.md)
 - [Post-Phase-66 Home Rebuild Closeout](post-phase66-home-rebuild-closeout.md)
+- [Recording-Inventar, Native-Metadaten und Seriencover – 09.12.2026](recording-inventory-metadata-recovery-20261209.md) — realer lokaler VDR-Neustart ohne Bestandsverlust; visuelle Serienübersicht teilweise bestätigt.
 - [Post-Phase-66 Recording Detail Closeout](post-phase66-recording-detail-closeout.md)
 - [Post-Phase-66 Native Recording Editing Closeout](post-phase66-recording-editing-closeout.md)
 - [Recording Folder and Manual Genre Management](recording-folder-genre-management.md) — working branch contract; not merged yet.

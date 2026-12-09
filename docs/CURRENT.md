@@ -32,6 +32,19 @@ alte ABI-Annahmen sind nicht als neue Arbeitsaufträge zu lesen.
 Der [Feature-Freeze](planning/public-v1-coverage-roadmap.md)
 und die aktuelle Abnahmematrix bestimmen den verbleibenden Umfang.
 
+## Recording / Home Series – lokaler Bestandserhalt (09.12.2026)
+
+**REAL-YAVDR PASS (Bestandserhalt)** für den Produktcode
+[85602969e28f](https://github.com/hotzenplotz5/vdr-suite/commit/85602969e28fe6eabbdca9a1b4dc9aa13fd4015a)
+auf main. Beim VDR-Neustart wurden Teilinventare mit 272 und 552
+Aufnahmen erkannt und nicht übernommen; alle 1.125 Recording- und
+Native-Metadaten-Identitäten blieben in den Messungen erhalten.
+Vollständiger Readback mit 1.125 Aufnahmen und Genre-Index erfolgreich;
+alle vier CI-Läufe grün. Webfrontend/PWA aktualisiert; zehn sichtbare
+Serienkarten mit Cover und lesbaren Titeln bestätigt. Keine vollständige
+Remote-Backend-, Staffel- oder Performanceabnahme behauptet.
+[Abnahmeprotokoll](development/recording-inventory-metadata-recovery-20261209.md).
+
 ## API.V1.F5 – Restabgleich (24.11.2026; SOURCE)
 
 Suchtimer-Reads und kanonische Mutationen erlauben vorhandene
