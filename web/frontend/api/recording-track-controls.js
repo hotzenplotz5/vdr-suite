@@ -454,8 +454,11 @@
       appliedSubtitleSessionId = sessionId;
       appliedSubtitleBase = basePosition;
       appliedSubtitleTrackId = safeSubtitleTrackId(track.id);
-      let stopped = false, windowStart = -1, events = [], displayed = null;
-      let generation = 0;
+      let stopped = false, displayed = null;
+      const windows = new Map();
+      const images = new Map();
+      const prefetchMs = 10000;
+      const maximumPrefetchedImages = 12;
       const listeners = ['timeupdate', 'seeking', 'seeked', 'loadedmetadata', 'resize', 'play'];
       const layout = function () {
         const box = video.getBoundingClientRect(), outer = parent.getBoundingClientRect();
@@ -469,52 +472,95 @@
           width: w + 'px', height: h + 'px'
         });
       };
+      function requestWindow(start) {
+        if (windows.has(start)) return windows.get(start);
+        const entry = {events: null, failed: false};
+        windows.set(start, entry);
+        global.fetch(manifest.basePath + 'window-' + start + '.json', {
+          credentials: 'same-origin', cache: 'no-store'
+        }).then(function (response) {
+          if (!response.ok) throw new Error('Bilduntertitel konnten nicht geladen werden.');
+          return response.json();
+        }).then(function (payload) {
+          if (stopped || windows.get(start) !== entry) return;
+          if (!payload || payload.windowStartMs !== start ||
+              payload.windowEndMs !== start + manifest.windowDurationMs || !Array.isArray(payload.events))
+            throw new Error('Bilduntertitel-Zeitfenster ist ungültig.');
+          entry.events = payload.events;
+          render();
+        }).catch(function (error) {
+          if (stopped || windows.get(start) !== entry) return;
+          entry.failed = true;
+          const now = Math.max(0, Math.floor((basePosition + (Number(video.currentTime) || 0)) * 1000));
+          if (now >= start && now < start + manifest.windowDurationMs)
+            setNote(error.message, true);
+        });
+        return entry;
+      }
+      function imageFor(asset) {
+        if (!/^cue-[0-9]+-[0-9]+\.png$/.test(asset)) return null;
+        if (images.has(asset)) return images.get(asset);
+        const image = global.document.createElement('img');
+        image.alt = '';
+        image.draggable = false;
+        image.src = manifest.basePath + asset;
+        images.set(asset, image);
+        return image;
+      }
       function render() {
         if (stopped) return;
         layout();
         const ms = Math.max(0, Math.floor((basePosition + (Number(video.currentTime) || 0)) * 1000));
         const start = Math.floor(ms / manifest.windowDurationMs) * manifest.windowDurationMs;
-        if (start !== windowStart) {
-          windowStart = start;
-          events = [];
-          displayed = null;
-          clearChildren(layer);
-          const request = ++generation;
-          global.fetch(manifest.basePath + 'window-' + start + '.json', {
-            credentials: 'same-origin', cache: 'no-store'
-          }).then(function (response) {
-            if (!response.ok) throw new Error('Bilduntertitel konnten nicht geladen werden.');
-            return response.json();
-          }).then(function (payload) {
-            if (stopped || generation !== request) return;
-            if (!payload || payload.windowStartMs !== start || !Array.isArray(payload.events))
-              throw new Error('Bilduntertitel-Zeitfenster ist ungültig.');
-            events = payload.events;
-            render();
-          }).catch(function (error) {
-            if (!stopped && generation === request) setNote(error.message, true);
-          });
-          return;
-        }
+        const next = start + manifest.windowDurationMs;
+        // Keep only current and next window. Seek invalidates outstanding
+        // responses outside that pair; no independent server status polling.
+        windows.forEach(function (_, key) {
+          if (key !== start && key !== next) windows.delete(key);
+        });
+        const current = requestWindow(start);
+        const upcoming = next - ms <= prefetchMs ? requestWindow(next) : windows.get(next);
+        const events = current.events || [];
         let cue = null;
         events.forEach(function (event) {
           if (event.startMs <= ms && (!cue || event.startMs >= cue.startMs)) cue = event;
         });
         if (cue && cue.endMs !== null && ms >= cue.endMs) cue = null;
-        if (cue === displayed) return;
-        displayed = cue;
-        clearChildren(layer);
-        if (!cue || !(cue.canvasWidth > 0 && cue.canvasHeight > 0) || !Array.isArray(cue.rectangles)) return;
-        cue.rectangles.forEach(function (rect) {
-          if (!/^cue-[0-9]+-[0-9]+\.png$/.test(rect.asset)) return;
-          const image = global.document.createElement('img');
-          image.alt = '';
-          image.draggable = false;
-          Object.assign(image.style, {position: 'absolute',
-            left: (100 * rect.x / cue.canvasWidth) + '%', top: (100 * rect.y / cue.canvasHeight) + '%',
-            width: (100 * rect.width / cue.canvasWidth) + '%', height: (100 * rect.height / cue.canvasHeight) + '%'});
-          image.src = manifest.basePath + rect.asset;
-          layer.appendChild(image);
+        if (cue && (!Array.isArray(cue.rectangles) || !cue.rectangles.length)) cue = null;
+        const keep = new Set();
+        if (cue) cue.rectangles.forEach(function (rect) { keep.add(rect.asset); });
+        // Load only a bounded set of near-future PNGs and retain the actual
+        // image nodes, so displaying a prepared rectangle needs no new GET.
+        let prefetched = 0;
+        [events, upcoming && upcoming.events || []].forEach(function (group) {
+          group.forEach(function (event) {
+            if (event.startMs <= ms || event.startMs > ms + prefetchMs ||
+                !Array.isArray(event.rectangles)) return;
+            event.rectangles.forEach(function (rect) {
+              if (prefetched >= maximumPrefetchedImages || keep.has(rect.asset)) return;
+              if (imageFor(rect.asset)) {
+                keep.add(rect.asset);
+                prefetched++;
+              }
+            });
+          });
+        });
+        if (cue !== displayed) {
+          displayed = cue;
+          clearChildren(layer);
+          if (cue && cue.canvasWidth > 0 && cue.canvasHeight > 0) {
+            cue.rectangles.forEach(function (rect) {
+              const image = imageFor(rect.asset);
+              if (!image) return;
+              Object.assign(image.style, {position: 'absolute',
+                left: (100 * rect.x / cue.canvasWidth) + '%', top: (100 * rect.y / cue.canvasHeight) + '%',
+                width: (100 * rect.width / cue.canvasWidth) + '%', height: (100 * rect.height / cue.canvasHeight) + '%'});
+              layer.appendChild(image);
+            });
+          }
+        }
+        images.forEach(function (_, key) {
+          if (!keep.has(key)) images.delete(key);
         });
       }
       listeners.forEach(function (name) { video.addEventListener(name, render); });
@@ -523,7 +569,8 @@
       global.document.addEventListener('fullscreenchange', layout);
       managedBitmapCleanup = function () {
         stopped = true;
-        generation++;
+        windows.clear();
+        images.clear();
         if (video.__vdrSuiteBitmapFullscreenTarget === parent) delete video.__vdrSuiteBitmapFullscreenTarget;
         listeners.forEach(function (name) { video.removeEventListener(name, render); });
         if (observer) observer.disconnect();
