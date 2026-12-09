@@ -477,12 +477,13 @@ async function proveInitialHomeDefersNativeMetadata() {
   const opaque = createHarness(publicDetail, [opaqueCard], publicId);
   assert.strictEqual(await opaque.api.refreshForHome(), true);
   await flush();
-  assert.strictEqual(opaque.metadataCalls(), 0, 'no eager public detail fan-out');
+  assert.strictEqual(opaque.metadataCalls(), 1, 'incomplete Series gets one representative detail, not episode fan-out');
   const opaqueSeries = findElement(opaque.host, element => Boolean(element.__vdrSuiteSeries));
-  assert(opaqueSeries, 'opaque Series card must render before detail');
+  assert(opaqueSeries, 'opaque Series card must render');
+  assert.strictEqual(seriesImage(opaque).src, publicArtwork + '&variant=home');
   opaqueSeries.listeners.click[0]();
   await flush(16);
-  assert.strictEqual(opaque.metadataCalls(), 1, 'open Series resolves only missing public detail');
+  assert.strictEqual(opaque.metadataCalls(), 1, 'open Series reuses resolved representative detail');
   const enrichedMember = opaque.api.seriesMemberProjection(opaqueCard,
     {available:true, mediaType:'episode', episodeName:'Kanonischer Pilot',
       seasonNumber:1, episodeNumber:1, preferredArtwork:{available:true,url:publicArtwork}}, 'default');

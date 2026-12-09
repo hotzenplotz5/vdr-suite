@@ -630,4 +630,34 @@ api.loadSeriesCoverSeasons('default', {
   process.exitCode = 1;
 });
 
+// The actual compact public DTO may contain an escaped VDR folder label
+// despite native metadata being flagged available on the first member.
+const escapedGroup = 'sg1_' + 'e'.repeat(32);
+const escapedCard = {recordingId: 'rec_' + '1'.repeat(32), backendId: 'default',
+  recordedAt: '2026-12-01T20:00:00Z', title: 'Pilot',
+  cardMetadata: {mediaType: 'series', title: 'Stargate#3A_Universe', episodeName: 'Pilot'},
+  seriesGrouping: {groupKey: escapedGroup, folderTitle: 'Stargate#3A_Universe',
+    nativeMetadataAvailable: true}};
+const rawMember = api.seriesMemberProjection(escapedCard, null, 'default');
+assert.strictEqual(rawMember.seriesTitle, 'Stargate: Universe');
+const richMember = api.seriesMemberProjection(Object.assign({}, escapedCard, {
+  recordingId: 'rec_' + '2'.repeat(32), title: 'Second',
+  cardMetadata: {mediaType: 'series', title: 'Stargate#3A_Universe', episodeName: 'Second'}
+}), {available: true, mediaType: 'episode', seriesTitle: 'Stargate Universe',
+  episodeName: 'Second'}, 'default');
+assert.strictEqual(api.buildSeriesProjection([rawMember, richMember])[0].title, 'Stargate Universe');
+assert.strictEqual(api.buildSeriesProjection([richMember, rawMember])[0].title, 'Stargate Universe');
+const knickGroup = 'sg1_' + '9'.repeat(32);
+const knick = Object.assign({}, escapedCard, {
+  recordingId: 'rec_' + '3'.repeat(32),
+  cardMetadata: {mediaType: 'series', title: 'The_Knick'},
+  seriesGrouping: {groupKey: knickGroup, folderTitle: 'The_Knick', nativeMetadataAvailable: true},
+  seriesCoverGroupKey: knickGroup, seriesCoverArtworkId: 'sc1_' + '4'.repeat(32)
+});
+const knickSeries = api.buildSeriesProjection([api.seriesMemberProjection(knick, null, 'default')])[0];
+assert.strictEqual(knickSeries.title, 'The Knick');
+assert.strictEqual(api.seriesCoverPosterUrl(knickSeries, 'default'),
+  '/api/v1/recordings/' + knick.recordingId + '/artwork/' + knick.seriesCoverArtworkId + '?backendId=default');
+assert.strictEqual(api.seriesCoverPosterUrl(knickSeries, 'other'), '');
+assert.strictEqual(knickSeries.episodes[0].posterUrl, '', 'manual Series cover is not an episode poster');
 console.log('home Series cover override and hierarchy invariance ok');
