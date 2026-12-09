@@ -5580,9 +5580,15 @@
             series.needsTitleRepair;
         });
         const representatives = incomplete.map(function (series) {
-          const member = series.episodes.find(function (item) {
+          const candidates = series.episodes.filter(function (item) {
             return item && item.recording && seriesMetadataReadKey(item.recording);
           });
+          // During catalog recovery the first episode may not have metadata
+          // yet. Prefer a confirmed member from the same authoritative group
+          // instead of wasting the one bounded representative read.
+          const member = candidates.find(function (item) {
+            return item.nativeMetadataAvailable;
+          }) || candidates[0];
           return member && member.recording;
         }).filter(Boolean);
         if (representatives.length) {
