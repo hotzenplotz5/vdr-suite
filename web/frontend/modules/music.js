@@ -674,9 +674,20 @@
     const genreTabs=node('div',undefined,'suite-music-controls suite-music-genre-tabs');
     genreTabs.hidden=true;genreTabs.setAttribute('aria-label',word('Genre-Ansichten','Genre views'));
     const albumHeader=node('section',undefined,'suite-music-album-header'),albumArt=node('div',undefined,'suite-music-art-frame');
-    const albumCover=node('img',undefined,'suite-music-cover suite-music-album-preview'),albumPlaceholder=node('span','♫','suite-music-art-placeholder');
-    albumCover.alt='';albumCover.hidden=true;albumPlaceholder.setAttribute('aria-hidden','true');
-    albumArt.append(albumCover,albumPlaceholder);
+    const albumPlaceholder=node('span','♫','suite-music-art-placeholder');
+    albumPlaceholder.setAttribute('aria-hidden','true');
+    let albumCover;
+    function resetAlbumArtwork(){
+      // Never change src on a possibly in-flight image: its completion
+      // releases the shared artwork lane even after navigating away.
+      const image=node('img',undefined,'suite-music-cover suite-music-album-preview');
+      image.alt='';image.hidden=true;
+      image.addEventListener('load',()=>{if(albumCover===image){image.hidden=false;albumPlaceholder.hidden=true;}});
+      image.addEventListener('error',()=>{if(albumCover===image){image.hidden=true;albumPlaceholder.hidden=false;}});
+      albumCover=image;albumPlaceholder.hidden=false;
+      albumArt.replaceChildren(image,albumPlaceholder);
+    }
+    resetAlbumArtwork();
     const albumInfo=node('div'),albumTitle=node('h3'),albumMeta=node('p'),albumActions=node('div',undefined,'suite-music-item-actions');
     albumInfo.append(albumTitle,albumMeta,albumActions);albumHeader.append(albumArt,albumInfo);albumHeader.hidden=true;
     const playlistTools=node('div',undefined,'suite-music-controls'),playlistName=node('input');
@@ -751,8 +762,7 @@
       lastAlbumArtwork=id;albumCover.hidden=true;albumPlaceholder.hidden=false;
       requestLibraryArtwork(albumArt,albumCover,id);
     }
-    albumCover.addEventListener('load',()=>{albumCover.hidden=false;albumPlaceholder.hidden=true;});
-    albumCover.addEventListener('error',()=>{albumCover.hidden=true;albumPlaceholder.hidden=false;});
+
     const clock=ms=>Number.isFinite(ms)&&ms>=0?Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0'):'—';
     controls.hidden=features.nativeControl!==true;
     button(controls,word('Vorheriger Titel','Previous'),()=>command('controlMusic',{action:'previous'}));
@@ -802,7 +812,7 @@
     function navigate(next){
       route=next;++revision;page=null;paintedPage='';clearLibraryArtwork();rows.replaceChildren();pages.replaceChildren();heading.textContent=route.label;
       root.dataset.musicView=route.kind;player.hidden=features.catalog===true&&libraryRoute(route.kind);
-      lastAlbumArtwork='';albumCover.removeAttribute('src');albumCover.hidden=true;albumPlaceholder.hidden=false;
+      lastAlbumArtwork='';resetAlbumArtwork();
       paintRoute();paintGenreTabs();
       playlistTools.hidden=features.catalogEdit!==true||!['tracks','playlists'].includes(route.kind);
       createPlaylist.hidden=route.kind!=='playlists';
@@ -816,7 +826,7 @@
       albumHeader.hidden=!album;heading.hidden=album;
       for(const [kind,tab] of navigation){
         const selected=kind==='favorites'?route.kind==='tracks'&&!!route.query.favorites:
-          kind==='albums'&&album||kind===route.kind&&!route.query.favorites;
+          album?kind==='albums':kind===route.kind&&!route.query.favorites;
         if(selected)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current');
       }
       albumActions.replaceChildren();
@@ -904,6 +914,7 @@
         for(const [index,item] of (data.items||[]).entries()){
           const kind=route.kind,row=node('div',undefined,kind==='albums'?'suite-music-album-card':'suite-music-row');
           if(kind==='tracks')row.dataset.layout='track';
+          row.dataset.musicItem=kind;
           const primary=button(row,label(item),()=>{
             if(kind==='albums'&&item.albumId&&features.albumIdentity===true)open('tracks',{albumId:item.albumId},item.title,true,route.genreContext,item);
             else if(kind==='artists'&&features.filteredAlbums===true){

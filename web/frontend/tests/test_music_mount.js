@@ -40,7 +40,7 @@ async function run(){
   await flush();assert.equal(calls.filter(c=>c[0]==='albums').length,1);
   const album=byText('Album · Artist · 2 tracks');assert(album);album.focus();
   const playerCover=host.find(e=>e.tagName==='img'&&e.className==='suite-music-cover');
-  const albumCover=host.find(e=>e.tagName==='img'&&e.className.includes('suite-music-album-preview'));
+  let albumCover=host.find(e=>e.tagName==='img'&&e.className.includes('suite-music-album-preview'));
   assert.equal(playerCover.src,'/art/9223372036854775807','browsing albums cannot replace the playing track artwork');
   assert.equal(albumCover.hidden,true,'album list has no detached focus preview');
   const cardCover=host.find(e=>e.className==='suite-music-cover suite-music-card-cover');assert.equal(cardCover.src,'/art/5');
@@ -52,9 +52,11 @@ async function run(){
   assert.deepEqual(transport,['Previous','−10 s','Pause','Stop','+10 s','Next']);
   const views=byText('Player').parentNode.children.map(e=>e.textContent);
   assert.deepEqual(views,['Player','Lyrics','Cover','Music','Repeat','Shuffle']);
-  album.emit('click');await flush();assert.equal(calls.at(-1)[2].albumId,'opaque');assert.equal(albumCover.src,'/art/5');
+  album.emit('click');await flush();assert.equal(calls.at(-1)[2].albumId,'opaque');
+  albumCover=host.find(e=>e.tagName==='img'&&e.className.includes('suite-music-album-preview'));assert.equal(albumCover.src,'/art/5');
   assert.equal(host.find(e=>e.className==='suite-music-album-header').hidden,false);
   albumCover.emit('load');assert.equal(albumCover.hidden,false);
+  assert.equal(byText('Albums')['aria-current'],'page');assert.equal(byText('Tracks')['aria-current'],undefined);
   byText('Song').emit('click');await flush();assert(calls.some(c=>c[0]==='play'&&c[2].trackId==='9223372036854775807'&&c[3]['X-CSRF-Token']==='fixture'));
   const count=calls.length;handlers.update({data:JSON.stringify({backendId:'other',changedDomains:['music']})});await flush();assert.equal(calls.length,count);
   byText('Queue').emit('click');await flush();assert(byText('▶ 1. Queued'));
@@ -111,6 +113,28 @@ async function run(){
   assert.equal(genreCalls.at(-1)[1].albumId,'opaque-jazz');assert.equal(genreCalls.at(-1)[1].genre,undefined);
   tabs.find(e=>e.textContent==='Tracks').emit('click');await flush();
   assert.equal(genreCalls.at(-1)[1].genre,'Jazz');genreView.dispose();
+  // Library artwork uses the existing serialized native lane without issuing
+  // requests for unobserved albums; unchanged pages keep the card elements.
+  const libraryObservers=[];
+  window.IntersectionObserver=class {constructor(cb){this.cb=cb;this.targets=[];libraryObservers.push(this);}observe(e){this.targets.push(e);}unobserve(e){this.targets=this.targets.filter(t=>t!==e);}disconnect(){this.targets=[];}};
+  let libraryEvents={};
+  const librarySource={addEventListener(k,f){libraryEvents[k]=f;},close(){}};
+  const libraryApi={...api,getMusicCatalog:async(kind)=>kind==='albums'?{items:[
+    {title:'First',albumId:'first',artworkTrackId:'51'},{title:'Second',albumId:'second',artworkTrackId:'52'},{title:'Third',albumId:'third',artworkTrackId:'53'}],more:false}:{items:[],more:false}};
+  const library=window.VdrSuiteMusic.mount(host,{api:libraryApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,artwork:true,albumIdentity:true},createSource:()=>librarySource});
+  await flush();const libraryObserver=libraryObservers[0];assert.equal(libraryObserver.targets.length,3);
+  const frames=[...libraryObserver.targets],covers=frames.map(frame=>frame.find(e=>e.tagName==='img'));
+  assert(covers.every(img=>img.src===undefined),'no hidden album artwork requests');
+  libraryObserver.cb(frames.slice(0,2).map(target=>({target,isIntersecting:true})));
+  await flush();assert.equal(covers[0].src,'/art/51');assert.equal(covers[1].src,undefined);
+  covers[0].emit('load');await flush();assert.equal(covers[1].src,'/art/52');
+  libraryEvents.resync({});await flush();
+  assert(host.contains(frames[0]),'same catalog page retains mounted album cards');
+  libraryObserver.cb([{target:frames[2],isIntersecting:true}]);await flush();
+  byText('Tracks').emit('click');await flush();
+  covers[1].emit('load');await flush();
+  assert.equal(covers[2].src,undefined,'navigation drops queued stale album cover');
+  library.dispose();delete window.IntersectionObserver;
   // Bounded optional Home rails and exact navigation identity, with
   // library revision invalidation rather than replaying every catalog read.
   const home=doc.createElement('section'),homeCalls=[],homeOpens=[],homeEvents={};
