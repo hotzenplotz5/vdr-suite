@@ -9,7 +9,9 @@ runtime-accepted bitmap playback. Text WebVTT and OFF are the existing productio
 DVD/VobSub (dvd_subtitle), Blu-ray PGS (hdmv_pgs_subtitle) and DVB
 (dvb_subtitle) embedded in admitted Recording sources. Do not promise
 arbitrary MKV/DVD-image import, external IDX/SUB or SUP support until the
-corresponding source resolver and playback path are verified. No Live TV
+corresponding source resolver and playback path are verified. The canonical
+subtitle-only Matroska sidecar is a separate branch implementation described
+below; automatic import-side creation is not yet available. No Live TV
 changes in this Recording slice. No OCR or video re-encoding for subtitles.
 
 Reuse the canonical RecordingMediaSessionController, the runtime session
@@ -88,8 +90,40 @@ known current audio language, preferring its default flag. Off and manual
 selection remain distinct choices. Mixed tracks with only some forced
 rectangles do not imply automatic full-track selection.
 
-New budget, prefetch and automatic-selection regressions are committed;
-their latest integrated CI evidence is still outstanding.
+Budget, prefetch, automatic-selection and indexed two-segment DVB
+regressions passed in Recording R2 run 48249644440 at
+be41a9e418c0b66d5abb0c67b4bec7977880e657. Binary-search cue lookup and
+bounded recent exact-pixel PNG reuse were added subsequently; the focused
+native and browser/reference contract job passed in run 48251338891 at
+1b5ad225eb530135b0d18cb8f01ef7d5f78ee870. This verifies repeated DVB
+images share one asset across segments; it is not a measured full-length
+recording speedup.
+
+## Subtitle-only Matroska sidecar
+
+The existing Media Tools importer explicitly maps video/audio and uses
+`-sn`; a previously imported MKV therefore cannot be assumed to have kept
+its embedded PGS/DVD tracks. Preserve these in a subtitle-only Matroska
+container named `subtitles.bitmap.mks` inside the trusted VDR recording
+directory, without converting to DVB or OCR. Keep recording-relative
+timestamps, original codec, language, title and disposition; do not subtract
+the first subtitle packet's PTS when decoding a subtitle-only container.
+
+The branch now contains canonical sidecar discovery, subtitle-only FFprobe
+inventory, per-track external stream ordinal, native Matroska decoding and
+session worker invocation through the existing owned API. The worker opens
+only the resolved canonical regular sidecar with O_NOFOLLOW. Its public
+track ID remains independent of the sidecar's internal ordinal. Synthetic
+tests cover a first cue at 5000 ms, discovery and external ordinal mapping.
+These newer changes have not yet passed integrated CI. A local FFmpeg
+stream-copy/FFprobe check confirmed a DVD bitmap cue retains its 5 s PTS.
+
+**Still open:** Media Tools import-side creation and readback of that
+container, capacity accounting and real MKV import/playback acceptance.
+The new decoder path alone does not restore subtitles from already imported
+recordings that discarded them. No original media is modified by this work.
+The embedded recording path still scans the selected recording stream
+on first use; real long-recording extraction latency remains unmeasured.
 
 ## Implementation and evidence
 
