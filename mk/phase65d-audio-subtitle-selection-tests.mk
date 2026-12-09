@@ -77,7 +77,7 @@ test-phase65d-recording-bitmap-subtitle-decoder: bitmap-subtitle-worker
 		core/media/tests/test_recording_bitmap_subtitle_decoder.cpp \
 		$(shell $(PKG_CONFIG) --libs libavcodec libavformat libavutil) \
 		-o $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_decoder
-	python3 core/media/tests/test_recording_bitmap_subtitle_fixtures.py $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_decoder
+	python3 core/media/tests/test_recording_bitmap_subtitle_fixtures.py $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_decoder $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode
 
 test-phase65d-recording-subtitle-webvtt:
 	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
