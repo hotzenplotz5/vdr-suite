@@ -726,7 +726,10 @@
         '.suite-music-browser-cover{max-width:180px;display:block;margin:.5rem 0}'+
         '.suite-music-browser-queue button[aria-current=true]{border-color:#40d8e9}'+
         '.suite-music-status{min-height:1.4em}.suite-music [hidden]{display:none!important}'+
-        '@media(max-width:600px){.suite-music-player{grid-template-columns:minmax(0,1fr) 100px}.suite-music-replay-controls{grid-template-columns:repeat(3,minmax(0,1fr))}.suite-music{padding:.5rem}}';
+        '@media(max-width:600px){.suite-music-player{grid-template-columns:minmax(0,1fr) 100px}.suite-music-replay-controls{grid-template-columns:repeat(3,minmax(0,1fr))}.suite-music{padding:.5rem}}'+
+        '.suite-music[data-music-view]{container-type:inline-size;container-name:music-library}.suite-music[data-music-view]>*{min-width:0}.suite-music-item-title{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.suite-music-track-main .suite-music-item-subtitle{white-space:normal;overflow-wrap:anywhere}.suite-music-row-actions{min-width:0}.suite-music-row-actions[open]{max-width:100%;overflow-wrap:anywhere}.suite-music-playlist-choices button{max-width:100%;overflow-wrap:anywhere}.suite-music-player>div{min-width:0;overflow-wrap:anywhere}'+
+        '@container music-library (max-width:700px){.suite-music-rows[data-layout=albums]{grid-template-columns:repeat(auto-fill,minmax(min(100%,145px),1fr));gap:.6rem}.suite-music-row[data-layout=track]>button:first-child{flex-basis:100%}.suite-music-row[data-album-track=true]>.suite-music-item-actions{margin-left:0}.suite-music-replay-controls{grid-template-columns:repeat(3,minmax(0,1fr))}.suite-music-album-header{grid-template-columns:minmax(72px,28%) minmax(0,1fr);gap:.65rem}.suite-music nav button,.suite-music .suite-music-item-actions button{min-height:2.5rem}.suite-music .suite-music-row-actions summary{min-height:2.5rem;box-sizing:border-box}}'+
+        '@container music-library (max-width:420px){.suite-music-rows[data-layout=albums]{grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem}.suite-music-album-card{padding:.4rem}.suite-music-album-card .suite-music-item-actions{gap:.2rem}.suite-music .suite-music-item-actions button{padding:.4rem .5rem}.suite-music-search input{padding:.55rem .65rem}.suite-music-search button{padding:.45rem .65rem}.suite-music-rows[data-layout=artists],.suite-music-rows[data-layout=playlists]{grid-template-columns:minmax(0,1fr)}.suite-music-row[data-album-track=true]>button:first-child{grid-template-columns:2.6rem minmax(0,1fr) 2.75rem;gap:.3rem}.suite-music-player{grid-template-columns:minmax(0,1fr)}.suite-music-player .suite-music-cover{max-width:260px;justify-self:center;grid-row:1}}';
       doc.head.appendChild(css);
     }
     const root=node('section',undefined,'suite-music'), player=node('div',undefined,'suite-music-player');
@@ -1101,16 +1104,21 @@
               primary.appendChild(frame);
             }
             if(albumTracks){
-              // Number the returned native sequence, not unexposed ID3 track/disc tags.
-              const position=node('span',String(route.offset+index+1),'suite-music-track-position');
+              // Native tags describe the release; preserve native result order.
+              const tagged=Number.isInteger(item.number)&&item.number>0;
+              const disc=Number.isInteger(item.disc)&&item.disc>0?item.disc:null;
+              const position=node('span',String(tagged?item.number:route.offset+index+1),'suite-music-track-position');
+              position.title=tagged?word('Tracknummer','Track number'):word('Position in der Liste','List position');
+              if(disc)position.title=word('Disc','Disc')+' '+disc+' · '+position.title;
               const main=node('span',undefined,'suite-music-track-main');
               main.appendChild(node('span',item.title,'suite-music-item-title'));
-              if(item.artist||item.albumArtist)main.appendChild(node('small',item.artist||item.albumArtist,'suite-music-item-subtitle'));
+              const metadata=[item.artist||item.albumArtist,disc?'Disc '+disc:'',Number.isInteger(item.year)&&item.year>0?String(item.year):''].filter(Boolean).join(' · ');
+              if(metadata)main.appendChild(node('small',metadata,'suite-music-item-subtitle'));
               const duration=node('span',clock(item.durationMs),'suite-music-track-duration');
               primary.append(position,main,duration);
             }else{
               primary.appendChild(node('span',item.title,'suite-music-item-title'));
-              const subtitle=[item.artist||item.albumArtist,kind==='tracks'?item.album:'',kind==='tracks'&&Number.isFinite(item.durationMs)?clock(item.durationMs):'',kind==='albums'&&Number.isFinite(item.trackCount)?item.trackCount+' '+word('Titel','tracks'):''].filter(Boolean).join(' · ');
+              const subtitle=[item.artist||item.albumArtist,kind==='tracks'?item.album:'',kind==='tracks'&&Number.isInteger(item.year)&&item.year>0?String(item.year):'',kind==='tracks'&&Number.isFinite(item.durationMs)?clock(item.durationMs):'',kind==='albums'&&Number.isFinite(item.trackCount)?item.trackCount+' '+word('Titel','tracks'):''].filter(Boolean).join(' · ');
               if(subtitle)primary.appendChild(node('small',subtitle,'suite-music-item-subtitle'));
             }
           }

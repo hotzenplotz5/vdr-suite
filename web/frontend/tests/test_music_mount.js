@@ -27,7 +27,7 @@ async function run(){
   let playback={mode:'playing',trackId:'9223372036854775807',title:'Current',artist:'Artist',positionAnchorMs:1000,durationMs:60000,selected:1,count:2,queueRevision:'1',libraryRevision:'1',scan:'idle'},fail=false,favorite=false,editFail=false;
   const api={
     getMusicPlayback:async o=>{calls.push(['state',o.backendId]);return {playback};},
-    getMusicCatalog:async(kind,o)=>{calls.push([kind,o.backendId,{...o.query}]);if(fail)throw Error('offline');return kind==='lyrics'?{state:'ready',lines:[{timeMs:1000,text:'Line'}]}:kind==='albums'?{items:[{title:'Album',albumArtist:'Artist',albumId:'opaque',artworkTrackId:'5',trackCount:2}],more:true}:kind==='playlists'?{items:[{title:'Mix',playlistId:'opaque-list',trackCount:1}],more:false}:kind==='queue'?{queueRevision:playback.queueRevision,selected:1,items:[{title:'Queued',position:1}],more:false}:{items:[{title:'Song',trackId:'9223372036854775807',favorite,durationMs:183000}],more:false};},
+    getMusicCatalog:async(kind,o)=>{calls.push([kind,o.backendId,{...o.query}]);if(fail)throw Error('offline');return kind==='lyrics'?{state:'ready',lines:[{timeMs:1000,text:'Line'}]}:kind==='albums'?{items:[{title:'Album',albumArtist:'Artist',albumId:'opaque',artworkTrackId:'5',trackCount:2}],more:true}:kind==='playlists'?{items:[{title:'Mix',playlistId:'opaque-list',trackCount:1}],more:false}:kind==='queue'?{queueRevision:playback.queueRevision,selected:1,items:[{title:'Queued',position:1}],more:false}:{items:[{title:'Song',trackId:'9223372036854775807',favorite,durationMs:183000,number:7,disc:2,year:1994}],more:false};},
     musicArtworkUrl:o=>'/art/'+o.query.trackId,
     playMusic:async(o,b)=>calls.push(['play',o.backendId,{...b},o.headers]),
     controlMusic:async(o,b)=>calls.push(['control',o.backendId,{...b},o.headers]),
@@ -61,7 +61,9 @@ async function run(){
   assert.equal(albumRows.dataset.layout,'album-tracks');
   assert.equal(host.find(e=>e.className==='suite-music-album-track-heading').hidden,false);
   const songRow=byText('Song').parentNode;
-  assert.equal(songRow.find(e=>e.className==='suite-music-track-position').textContent,'1');
+  const taggedPosition=songRow.find(e=>e.className==='suite-music-track-position');
+  assert.equal(taggedPosition.textContent,'7');assert.equal(taggedPosition.title,'Disc 2 · Track number');
+  assert.equal(songRow.find(e=>e.className==='suite-music-item-subtitle').textContent,'Disc 2 · 1994');
   assert.equal(songRow.find(e=>e.className==='suite-music-track-duration').textContent,'3:03');
   byText('Song').emit('click');await flush();assert(calls.some(c=>c[0]==='play'&&c[2].trackId==='9223372036854775807'&&c[3]['X-CSRF-Token']==='fixture'));
   const count=calls.length;handlers.update({data:JSON.stringify({backendId:'other',changedDomains:['music']})});await flush();assert.equal(calls.length,count);
@@ -151,6 +153,7 @@ async function run(){
   byText('Next page').emit('click');await flush();
   assert.equal(genreCalls.at(-1)[1].offset,12);assert.equal(genreCalls.at(-1)[1].albumId,'opaque-jazz');
   assert.equal(host.find(e=>e.className==='suite-music-track-position').textContent,'13');
+  assert.equal(host.find(e=>e.className==='suite-music-track-position').title,'List position');
   assert.equal(host.find(e=>e.className==='suite-music-track-duration').textContent,'—');
   byText('Back').emit('click');await flush();assert.equal(artistHeader.hidden,false);
   assert.equal(genreCalls.at(-1)[1].offset,12);assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');
@@ -338,6 +341,10 @@ async function run(){
   assert(shellHtml.includes('data-now-playing="true"] .suite-music-browser > .suite-music-buffer-controls { grid-column:2; grid-row:4; }'));
   assert(shellHtml.includes('padding-right:calc(clamp(18rem,25vw,24rem) + 2rem)'));
   assert(shellHtml.includes('@media(min-width:1050px) and (min-height:520px)'));
+  assert(shellHtml.includes('padding-bottom:env(safe-area-inset-bottom,0px)'));
+  const libraryCss=doc.head.find(e=>e.tagName==='style'&&e.textContent.includes('container-name:music-library'));
+  assert(libraryCss);assert(libraryCss.textContent.includes('@container music-library (max-width:420px)'));
+  assert(libraryCss.textContent.includes('grid-template-columns:repeat(2,minmax(0,1fr))'));
   function extract(from,to){const a=app.indexOf(from),b=app.indexOf(to,a);assert(a>=0&&b>a);return app.slice(a,b);}
   const tab={hidden:true,disabled:true}, shellSource={closed:false,addEventListener(){},close(){this.closed=true;}};
   let capability=()=>Promise.resolve({enabled:true,providerFeatures:{scan:true,catalog:true,catalogEdit:true,nativeControl:true,artwork:true,catalogPlay:true,albumIdentity:true,albumPlay:true,filteredAlbums:true,queue:true,lyrics:true}});

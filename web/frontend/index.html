@@ -377,6 +377,10 @@
     @media(max-width:760px){ .suite-music-global[data-now-playing="true"]:not([hidden]) { max-height:86vh; } .suite-music-global[data-now-playing="true"] .suite-music-browser { grid-template-columns:minmax(0,1fr); padding:.75rem 2rem .75rem .75rem; gap:.4rem; } .suite-music-global[data-now-playing="true"] .suite-music-browser > * { grid-column:1; grid-row:auto; } .suite-music-global[data-now-playing="true"] .suite-music-now-playing-label { grid-row:1; } .suite-music-global[data-now-playing="true"] .suite-music-browser-cover,.suite-music-global[data-now-playing="true"] .suite-music-now-playing-placeholder { grid-row:2; width:min(100%,38vh); } .suite-music-global[data-now-playing="true"] .suite-music-browser > h3 { grid-row:3; } .suite-music-global[data-now-playing="true"] .suite-music-browser > h3 + p { grid-row:4; } .suite-music-global[data-now-playing="true"] .suite-music-browser > audio { grid-row:5; } .suite-music-global[data-now-playing="true"] .suite-music-browser > .suite-music-browser-transport { grid-row:6; } .suite-music-global[data-now-playing="true"] .suite-music-now-playing-back { grid-row:7; } }
 
     /* Direct and buffered controls occupy the same persistent player slot. */
+    .suite-music-global { padding-bottom:env(safe-area-inset-bottom,0px); box-sizing:border-box; }
+    .suite-music-global .suite-music-browser { box-sizing:border-box; min-width:0; }
+    .suite-music-global .suite-music-browser > audio { min-width:0; max-width:100%; }
+    .suite-music-global .suite-music-browser-transport { min-width:0; }
     .suite-music-global[data-now-playing="false"] .suite-music-browser { grid-template-columns:52px minmax(0,1fr) minmax(0,1.35fr); gap:.2rem .75rem; padding:.45rem 2.5rem .45rem .8rem; }
     .suite-music-global[data-now-playing="false"] .suite-music-browser-cover,
     .suite-music-global[data-now-playing="false"] .suite-music-now-playing-placeholder { grid-column:1; grid-row:1/3; margin:0; width:52px; max-width:52px; aspect-ratio:1; border-radius:8px; font-size:1.55rem; cursor:pointer; }
@@ -401,6 +405,12 @@
       .suite-music-global[data-now-playing="false"] .suite-music-browser > .suite-music-browser-transport { grid-column:1/-1; grid-row:4; }
       .suite-music-global[data-now-playing="true"] .suite-music-browser > .suite-music-buffer-controls { grid-column:1; grid-row:5; }
       .suite-music-global .suite-music-browser-transport > button:not(.suite-music-open-full):not(.suite-music-advanced) { min-width:2.5rem; min-height:2.5rem; }
+    }
+
+    @media(max-width:420px) {
+      .suite-music-global .suite-music-buffer-controls { grid-template-columns:auto minmax(0,1fr) auto; }
+      .suite-music-global .suite-music-buffer-controls input:last-child { grid-column:2/-1; }
+      .suite-music-global .suite-music-browser-transport { gap:.2rem; }
     }
 
     .media-home-hero {
