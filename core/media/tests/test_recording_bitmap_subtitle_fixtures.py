@@ -18,6 +18,7 @@ PGS = bytes.fromhex(
 
 def main():
     binary = pathlib.Path(sys.argv[1]).resolve()
+    worker = pathlib.Path(sys.argv[2]).resolve()
     with tempfile.TemporaryDirectory(prefix="vdrsuite-bitmap-subtitles-") as directory:
         root = pathlib.Path(directory)
         (root / "fixture.sup").write_bytes(PGS)
