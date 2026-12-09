@@ -514,7 +514,7 @@ an inventory, not evidence that performance is resolved.
 | MUSIC-PERF.6 | Compact revisioned Home discovery data, no repeated capability/catalog chains, independent actor history | Open; reads remain sequential |
 | MUSIC-PERF.7 | Existing authorized browser cache, canonical identity, coalescing, no stale grants, browser load/decode/paint measurements | Partial; real measurements open |
 | MUSIC-PERF.8 | Distinguish playback-only changes from catalog/scan invalidation; retain reconnect/gap correctness | Open |
-| MUSIC-PERF.9 | Native/product visual parity, stable rails, responsive layout, compact controls, nonblocking independent loading | Partial; desktop/mobile acceptance open |
+| MUSIC-PERF.9 | Native/product visual parity, stable rails, responsive layout, compact controls, nonblocking independent loading | Web UI slices 9.1–9.8 implemented; 9.9 verification open |
 | MUSIC-PERF.10 | Existing focused native, bridge, daemon, frontend, packaging and cross-addon regressions, exact-head CI | Open; no additional mandatory gates |
 | MUSIC-PERF.11 | Physical cold/warm/concurrent acceptance, timings, TV/recording continuity and missing vs failed covers | Open; no numerical speedup claimed |
 | MUSIC-PERF.12 | Both roadmaps/changelogs, compatible exact candidate, existing install/diagnostic contracts, maintainer acceptance | Open; no deployment or merge |
@@ -565,3 +565,19 @@ acceptance.
 - MUSIC-PERF.9.7: compact persistent Music player shows the track title without a repeated device prefix, retains its artwork slot even when no cover is available, and opens Now Playing directly from cover or fallback. Direct native audio controls and existing Gapless controls share the same grid slot in compact/expanded layouts; accessible transport labels remain on the existing owner. Mobile touch targets enlarged. Navigation, queue, options, pause, seek and retirement retain existing paths; no second audio owner, requests or polling. Spotify's documented bottom Now Playing entry, standard play/pause/skip and queue access (https://support.spotify.com/ag/article/now-playing/ and https://support.spotify.com/pg/article/play-queue/) are comparison points; no competitor runtime test. Existing production composition tests extended; real browser visual and physical playback acceptance remain open.
 
 - MUSIC-PERF.9.8: responsive library layout now follows the available container width, including desktop with the queue drawer, rather than only the viewport. Two-column album grid on narrow screens, wrapping long titles and playlist names, larger touch targets, narrow player controls and mobile safe-area padding. Album rows consume the existing native track `number`, `disc` and `year` fields (MusicReadApi.h); absent/zero track numbers use the explicitly labeled list position. No sorting, catalog queries, player or API changes. Existing mount regression covers native tags, missing tags, and CSS wiring; actual tablet/mobile/browser layout remains unverified. Local lyrics remain outside the native-only lyrics contract.
+
+### MUSIC-PERF.9.9 — Web UI acceptance evidence
+
+Product candidate: `b13341f37bd1bd8b70eb9e497b016cc46e1b4ed5`. This is a checklist for the existing acceptance process, not a new gate or a claim of full MUSIC-PERF completion.
+
+| Area | Source/fixture evidence | Actual browser/VDR acceptance still needed |
+| --- | --- | --- |
+| Album/artist navigation | Native bounded pages, exact album ID, genre/artist filters, back navigation, lazy artwork | Browse large library, long names, missing covers, warm return |
+| Album metadata | Native disc/number/year and labeled positional fallback, no reordering | Multi-disc release and untagged tracks |
+| Local playback | Existing production shell mount, persistent audio element, queue selection, full/compact view, retirement | Audible direct playback, seek, pause, volume, Gapless transition and fallback |
+| Native TV | Existing controls, current-track lyrics and SSE | Confirm TV playback and lyrics; no local lyrics claim |
+| Favorites/playlists | Existing edit API, CSRF, readback, failure retention | Edit a disposable playlist, reorder/remove, confirmed favorites |
+| Responsive | Injected stylesheet and shell CSS assertions | Desktop with queue, tablet portrait/landscape, 320–420px phone; no horizontal clipping or hidden controls |
+| Home / other media | Existing owner and bounded catalog/artwork paths, no new requests from presentation toggles | Cold/warm Home timings, playback continuity, recording/Live TV ownership and concurrent load |
+
+`test_music_mount.js`: 404 assertions executed successfully in V8 with Node/DOM fixture shims on the product candidate. Native Node execution, full frontend regression, hosted CI and real-browser acceptance are **NOT_VERIFIED**. The existing `make test-addon-music-frontend` runs the Music public-v1 client and mount tests; the existing CI frontend job invokes `make test-ci-frontend`. These are existing checks, not added test targets. Regular VDR-Suite CI triggers on pull requests and pushes to main; a branch-only push is not that trigger. No PR transition or merge performed. Independent browser lyrics remain unsupported by the current native-only endpoint. No overall speedup or physical Gapless guarantee is claimed; MUSIC-PERF.10–12 and other open performance items retain their existing scope.
