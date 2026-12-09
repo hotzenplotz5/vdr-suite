@@ -58,6 +58,21 @@ def main():
                                      capture_output=True)
             assert invalid.returncode != 0 and not (workspace / "bitmap-subtitle-2").exists()
             assert not list(workspace.glob(".bitmap-subtitle-*"))
+        # A published cache from a different track consumes the same session
+        # budget. Sparse data exercises the boundary without a large fixture.
+        limited = root / "workspace-limited"
+        limited.mkdir()
+        shutil.copyfile(root / "fixture.sup", limited / "fixture.sup")
+        shutil.copyfile(root / "pgs.ffconcat", limited / "input.ffconcat")
+        occupied = limited / "bitmap-subtitle-99"
+        occupied.mkdir()
+        with (occupied / "cue-0-0.png").open("wb") as file:
+            file.truncate(256 * 1024 * 1024)
+        rejected = subprocess.run([str(worker), "0"], cwd=limited, capture_output=True, text=True)
+        assert rejected.returncode != 0
+        assert "recording_bitmap_subtitle_cache_limit" in rejected.stderr
+        assert not (limited / "bitmap-subtitle-1").exists()
+        assert not list(limited.glob(".bitmap-subtitle-*"))
         subprocess.run([str(binary), *manifests], check=True)
 
 
