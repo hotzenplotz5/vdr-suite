@@ -168,7 +168,7 @@ int main()
     assert(service.reconcileInventory(initial, 1001) == 1);
     assert(service.processBatch(1001) == 1);
     assert(repository.find("default", forrestKey).metadata.title == "Forrest Gump");
-    { auto x = repository.searchPeople("default", {"Tom Hanks", "", "", "actor", 20, 0}); assert(x.totalCount == 2); }
+    { auto x = repository.searchPeople("default", {"Tom Hanks", "", "", "actor", 20, 0, "", ""}); assert(x.totalCount == 2); }
 
     // Found and negative entries stay quiet until their separate TTL expires.
     // The fresh-inventory path reads only keys and lightweight refresh facts;
@@ -200,7 +200,7 @@ int main()
     assert(resolver.calls[forrestKey] == 1);
     assert(resolver.calls[unknownKey] == 1);
     assert(resolver.calls[thirdKey] == 1);
-    { auto x = repository.searchPeople("default", {"Tom Hanks", "", "", "actor", 20, 0}); assert(x.totalCount == 2); }
+    { auto x = repository.searchPeople("default", {"Tom Hanks", "", "", "actor", 20, 0, "", ""}); assert(x.totalCount == 2); }
 
     assert(service.reconcileInventory(initial, 1021) == 1);
     service.clearQueue();
