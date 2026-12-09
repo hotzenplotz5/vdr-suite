@@ -1975,7 +1975,8 @@
       const episodeTitle = text(card.episodeName) || text(rich.episodeName) || episodeLeafTitle(recording) || 'Folge';
       const cardTitle = text(card.mediaType) === 'series' ? text(card.title) : '';
       const richSeriesTitle = text(rich.seriesTitle) || (rich.mediaType === 'series' ? text(rich.title) : '');
-      const folderTitle = seriesDisplayFolderTitle(grouping.folderTitle);
+      const rawFolderTitle = text(grouping.folderTitle);
+      const folderTitle = seriesDisplayFolderTitle(rawFolderTitle);
       const episodeNames = [episodeTitle, text(rich.episodeName), text(card.episodeName),
         episodeLeafTitle(recording)].filter(Boolean).map(function (name) {
           return name.toLocaleLowerCase();
@@ -1985,9 +1986,12 @@
       const safeCard = cardTitle && !episodeNames.includes(cardTitle.toLocaleLowerCase())
         ? cardTitle : '';
       const cardLabel = seriesDisplayFolderTitle(safeCard);
-      const seriesTitle = safeRich || cardLabel || folderTitle ||
-        seriesDisplayFolderTitle(recordingTitle(recording));
-      const titleRank = safeRich ? 3 : cardLabel && cardLabel !== folderTitle ? 2 : 1;
+      const rawTitle = safeRich || safeCard || rawFolderTitle || recordingTitle(recording);
+      const seriesTitle = seriesDisplayFolderTitle(rawTitle);
+      const encodedFallback = rawTitle !== seriesTitle &&
+        seriesTitle === folderTitle;
+      const titleRank = safeRich && !encodedFallback ? 3 :
+        cardLabel && (cardLabel !== folderTitle || safeCard !== rawFolderTitle) ? 2 : 1;
       const scopedBackend = recordingBackendId(recording, backendId);
       const posterUrl = recordingPosterUrl(recording) || recordingMetadataPosterUrl(rich);
       return {
@@ -1996,6 +2000,7 @@
         seriesKey: groupKey,
         seriesTitle: seriesTitle,
         titleRank: titleRank,
+        needsTitleRepair: titleRank === 1 && encodedFallback,
         seriesPath: '',
         posterUrl: posterUrl,
         nativeMetadataAvailable: grouping.nativeMetadataAvailable === true ||
@@ -2886,6 +2891,7 @@
           key: member.seriesKey,
           title: member.seriesTitle,
           titleRank: member.titleRank || 0,
+          needsTitleRepair: Boolean(member.needsTitleRepair),
           path: member.seriesPath,
           posterUrl: member.posterUrl,
           nativeMetadataAvailable: Boolean(member.nativeMetadataAvailable),
@@ -2898,6 +2904,7 @@
       if (member.titleRank > series.titleRank && member.seriesTitle) {
         series.title = member.seriesTitle;
         series.titleRank = member.titleRank;
+        series.needsTitleRepair = Boolean(member.needsTitleRepair);
       }
       if (member.nativeMetadataAvailable && !series.nativeMetadataAvailable) {
         series.nativeMetadataAvailable = true;
@@ -5570,7 +5577,7 @@
         // through the existing bounded, authenticated metadata owner.
         const incomplete = state.seriesProjection.filter(function (series) {
           return !seriesCoverPosterUrl(series, backendId) || !series.nativeMetadataAvailable ||
-            series.titleRank === 1;
+            series.needsTitleRepair;
         });
         const representatives = incomplete.map(function (series) {
           const member = series.episodes.find(function (item) {
