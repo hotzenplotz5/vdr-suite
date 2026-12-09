@@ -2,6 +2,7 @@
 #include "MediaCheck.h"
 #include "MediaShrink.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <chrono>
@@ -50,6 +51,10 @@ struct NativeFfmpegWithSyntheticVdrIndex final : ProcessRunner {
         assert(!command.empty());
         if (command[0] != "/usr/bin/vdr") {
             const auto result = tools.run(command, capture);
+            if (command[0] == "/usr/bin/ffprobe" &&
+                std::find(command.begin(), command.end(), "s") != command.end())
+                std::cout << "BITMAP_FIXTURE_PROBE=" << std::filesystem::path(command.back()).filename()
+                          << " exit=" << result.exitCode << "\n" << result.output << std::flush;
             if (result.exitCode != 0 && command[0] == "/usr/bin/ffmpeg") {
                 // Test fixture only: re-run failed FFmpeg against our own
                 // disposable file, printing bounded diagnostic stderr.
