@@ -224,7 +224,7 @@ const client = createClient({
   assert.strictEqual((await client.getLivePlaybackSession({sessionId})).mediaSession.state,'ready');
   await client.stopLivePlaybackSession({sessionId,backendId:'default'});
   assert.strictEqual(activeLiveSession,false);
-  assert.strictEqual(requests.length, 16);
+  assert.strictEqual(requests.length, 17);
   assert.strictEqual(requests.filter(r =>
     r.method === 'POST' && new URL(r.url).pathname ===
       '/api/v1/recording-playback-sessions').length, 1,
