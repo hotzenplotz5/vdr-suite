@@ -307,6 +307,7 @@ CI_PACKAGING_TESTS := \
 	test-install-staging
 
 EXTENDED_LOCAL_TESTS := \
+	test-phase65d-recording-bitmap-subtitle-decoder \
 	test-architecture \
 	test-backend-registry-capability-resolver \
 	test-backend-runtime-context \

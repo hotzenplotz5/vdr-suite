@@ -50,7 +50,7 @@ class PackagingProfileTests(unittest.TestCase):
     def test_packaging_manifests_assign_all_staged_helpers(self):
         daemon = (ROOT / "debian/vdr-suite-daemon.install").read_text(encoding="utf-8").splitlines()
         plugin = (ROOT / "debian/vdr-plugin-suitebridge.install").read_text(encoding="utf-8").splitlines()
-        for name in ("etc/nginx/snippets/vdr-suite.conf", "usr/bin/vdr-suite-media-calibrate"):
+        for name in ("etc/nginx/snippets/vdr-suite.conf", "usr/bin/vdr-suite-media-calibrate", "usr/sbin/vdr-suite-bitmap-subtitle-decode"):
             self.assertIn(name, daemon)
             self.assertNotIn(name, plugin)
         socket_config = "usr/lib/tmpfiles.d/vdr-suite-live.conf"
@@ -159,7 +159,7 @@ class PackagingProfileTests(unittest.TestCase):
 
     def test_image_gallery_heif_build_dependencies(self):
         control = (ROOT / "debian/control").read_text(encoding="utf-8")
-        for dependency in ("libheif-dev", "libjpeg-dev", "zlib1g-dev"):
+        for dependency in ("libheif-dev", "libjpeg-dev", "zlib1g-dev", "libavcodec-dev", "libavformat-dev", "libavutil-dev"):
             with self.subTest(dependency=dependency):
                 self.assertIn(dependency + " <!plugin-only>", control)
 

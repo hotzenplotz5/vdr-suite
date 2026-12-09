@@ -96,6 +96,15 @@ int main()
     assert(!symlink.available);
     assert(symlink.reasonCode == "recording_subtitle_sidecar_not_regular_file");
 
+    const auto bitmap = directory / "subtitles.bitmap.mks";
+    assert(RecordingSubtitleSidecar::discoverBitmapContainer(directory.string()).empty());
+    std::filesystem::create_symlink(target, bitmap);
+    assert(RecordingSubtitleSidecar::discoverBitmapContainer(directory.string()).empty());
+    std::filesystem::remove(bitmap);
+    std::ofstream(bitmap).close();
+    assert(RecordingSubtitleSidecar::discoverBitmapContainer(directory.string()).empty());
+    std::ofstream(bitmap) << "fixture";
+    assert(RecordingSubtitleSidecar::discoverBitmapContainer(directory.string()) == bitmap.string());
     std::filesystem::remove_all(directory);
     return 0;
 }

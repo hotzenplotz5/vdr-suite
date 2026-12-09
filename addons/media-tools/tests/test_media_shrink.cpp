@@ -178,6 +178,36 @@ std::string readFixtureFile(const fs::path& path) {
 int main() {
     int checks = 0;
     {
+        Fixture fixture;
+        FakeProcess runner;
+        const auto name = "subtitles.bitmap.mks";
+        const std::string original = "synthetic bitmap sidecar bytes";
+        std::ofstream(fixture.recording / name, std::ios::binary) << original;
+        const auto plan = inspectShrink(fixture.video, fixture.relative());
+        const auto candidate = stageShrink(plan, runner);
+        assert(readFixtureFile(candidate / name) == original);
+        std::ofstream(candidate / name, std::ios::binary | std::ios::trunc) << "stale";
+        assert(verifyShrinkCandidate(plan, candidate, runner) > 0);
+        const auto published = publishShrinkCandidate(plan, candidate, runner);
+        assert(readFixtureFile(published / name) == original);
+        assert(readFixtureFile(fixture.recording / name) == original);
+        ++checks;
+    }
+    {
+        Fixture fixture;
+        FakeProcess runner;
+        const auto name = "subtitles.bitmap.mks";
+        std::ofstream(fixture.recording / name) << "bitmap";
+        const auto plan = inspectShrink(fixture.video, fixture.relative());
+        const auto candidate = stageShrink(plan, runner);
+        std::filesystem::remove(candidate / name);
+        reject([&] { verifyShrinkCandidate(plan, candidate, runner); });
+        std::ofstream(candidate / name) << "bitmap";
+        std::ofstream(fixture.recording / name, std::ios::app) << "changed";
+        reject([&] { publishShrinkCandidate(plan, candidate, runner); });
+        ++checks;
+    }
+    {
         // The same backend-local tool profile applies to Shrink staging.
         Fixture fixture;
         FakeProcess runner;

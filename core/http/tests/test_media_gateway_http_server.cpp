@@ -299,6 +299,41 @@ int main()
         assert(response.body.find(root.string()) == std::string::npos);
     }
 
+    // Bitmap assets share the existing recording media-plane authorization.
+    const auto bitmapDir = workspace / "bitmap-subtitle-1";
+    std::filesystem::create_directories(bitmapDir);
+    writeFile(bitmapDir / "index",
+        "VDRSUITE_BITMAP_SUBTITLE_INDEX_V1\nE 1000 * 1920 1080 1\n"
+        "R 100 200 2 2 1 cue-0-0.png\nE 3000 * 1920 1080 0\n");
+    const std::string bitmapBytes("\x89PNG\r\n\x1a\n", 8);
+    writeFile(bitmapDir / "cue-0-0.png", bitmapBytes);
+    const std::string bitmapPrefix = "/api/v1/media/sessions/" +
+        issued.session.sessionId + "/recording/subtitles/subtitle-1/";
+    {
+        HttpServerRequest http;
+        http.method = "GET";
+        http.path = bitmapPrefix + "window-2000.json";
+        assert(gateway.handleRequest(http).statusCode == 401);
+        http.headers["Cookie"] = "vdr_suite_media=" + issued.session.accessCredential;
+        const auto window = gateway.handleRequest(http);
+        assert(window.statusCode == 200);
+        assert(window.headers.at("Content-Type") == "application/json");
+        assert(window.body.find("cue-0-0.png") != std::string::npos);
+        http.path = bitmapPrefix + "cue-0-0.png";
+        const auto png = gateway.handleRequest(http);
+        assert(png.statusCode == 200);
+        assert(png.headers.at("Content-Type") == "image/png");
+        assert(png.body == bitmapBytes);
+        publicAuthorized = false;
+        assert(gateway.handleRequest(http).statusCode == 403);
+        publicAuthorized = true;
+        http.headers["Cookie"] = "vdr_suite_media=" + directIssued.session.accessCredential;
+        assert(gateway.handleRequest(http).statusCode == 401);
+        http.headers["Cookie"] = "vdr_suite_media=" + issued.session.accessCredential;
+        http.path = bitmapPrefix + "../index";
+        assert(gateway.handleRequest(http).statusCode == 404);
+    }
+
     // After live device revocation, neither the Public-v1 nor the
     // equivalent legacy URL may serve the same Device-owned grant.
     publicAuthorized = false;

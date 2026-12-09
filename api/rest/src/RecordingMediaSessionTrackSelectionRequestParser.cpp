@@ -223,6 +223,14 @@ RecordingMediaSessionSubtitleTrackSelectionRequest RecordingMediaSessionRequestP
         return invalidSubtitleSelection("invalid_subtitle_track_id");
     if (!readNonNegativeIntField(body, "streamBasePositionSeconds", request.streamBasePositionSeconds))
         return invalidSubtitleSelection("invalid_recording_subtitle_stream_base");
+    std::size_t deliveryPosition = 0;
+    if (locateValue(body, "deliveryFormat", deliveryPosition)) {
+        std::string delivery;
+        if (!readStringAt(body, deliveryPosition, delivery) ||
+            (delivery != "webvtt" && delivery != "bitmap-png"))
+            return invalidSubtitleSelection("invalid_recording_subtitle_delivery_format");
+        request.bitmapDeliveryRequested = delivery == "bitmap-png";
+    }
     request.valid = true;
     return request;
 }

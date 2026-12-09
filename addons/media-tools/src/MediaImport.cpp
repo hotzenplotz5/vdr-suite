@@ -1121,6 +1121,112 @@ void requireProductionCapacity(const ImportPlan& plan) {
             "destination is not writable by the media worker");
 }
 
+namespace {
+struct ImportBitmapTrack {
+    std::size_t ordinal = 0;
+    std::string codec;
+    std::string language = "und";
+    bool defaultTrack = false;
+    bool forced = false;
+    bool hearingImpaired = false;
+    bool hasPackets = false;
+};
+
+std::vector<ImportBitmapTrack> probeImportBitmapTracks(
+    ProcessRunner& runner, const fs::path& path, bool readback) {
+    std::vector<std::string> argv{runner.executable(MediaTool::ffprobe), "-v", "error"};
+    if (readback) argv.push_back("-count_packets");
+    argv.insert(argv.end(), {"-select_streams", "s", "-show_entries",
+        "stream=codec_name,nb_read_packets:stream_disposition=default,forced,hearing_impaired:stream_tags=language",
+        "-of", "compact=p=0:nk=0", path.string()});
+    const auto report = runner.run(argv, true);
+    require(report.exitCode == 0 && !report.timedOut &&
+            report.output.size() < kMaxProcessOutput,
+            "cannot inspect bitmap subtitle inventory");
+    std::vector<ImportBitmapTrack> tracks;
+    std::istringstream lines(report.output);
+    std::size_t ordinal = 0;
+    for (std::string line; std::getline(lines, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        ImportBitmapTrack track;
+        track.ordinal = ordinal++;
+        std::istringstream fields(line);
+        for (std::string field; std::getline(fields, field, '|');) {
+            const auto eq = field.find('=');
+            if (eq == std::string::npos) continue;
+            const auto key = field.substr(0, eq);
+            const auto value = field.substr(eq + 1);
+            if (key == "codec_name") track.codec = value;
+            else if (key == "tag:language" && !value.empty()) track.language = value;
+            else if (key == "disposition:default") track.defaultTrack = value == "1";
+            else if (key == "disposition:forced") track.forced = value == "1";
+            else if (key == "disposition:hearing_impaired") track.hearingImpaired = value == "1";
+            else if (key == "nb_read_packets") track.hasPackets =
+                !value.empty() && value != "0" &&
+                std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+                    return ch >= '0' && ch <= '9';
+                });
+        }
+        require(!track.codec.empty(), "invalid bitmap subtitle inventory");
+        if (track.codec == "hdmv_pgs_subtitle" || track.codec == "dvd_subtitle")
+            tracks.push_back(std::move(track));
+        else if (readback)
+            require(false, "unexpected subtitle codec in import sidecar");
+    }
+    return tracks;
+}
+
+void stageEmbeddedBitmapSubtitles(ProcessRunner& runner, const fs::path& source,
+    const fs::path& recording, std::uint64_t remainingOutputBytes) {
+    // The existing import turns Matroska video into VDR TS. Keep only the
+    // supported embedded bitmap tracks, losslessly, in a recording-local
+    // subtitle-only Matroska container; existing SRT sidecars remain intact.
+    auto extension = source.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (extension != ".mkv") return;
+    const auto tracks = probeImportBitmapTracks(runner, source, false);
+    if (tracks.empty()) return;
+    require(remainingOutputBytes > 0, "bitmap subtitle staging budget exhausted");
+    const auto output = recording / "subtitles.bitmap.mks";
+    std::vector<std::string> argv{runner.executable(MediaTool::ffmpeg),
+        "-nostdin", "-hide_banner", "-v", "error", "-i", source.string()};
+    for (const auto& track : tracks)
+        argv.insert(argv.end(), {"-map", "0:s:" + std::to_string(track.ordinal)});
+    argv.insert(argv.end(), {"-c:s", "copy"});
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        std::string disposition;
+        const auto append = [&](const char* flag) {
+            if (!disposition.empty()) disposition += '+';
+            disposition += flag;
+        };
+        if (tracks[i].defaultTrack) append("default");
+        if (tracks[i].forced) append("forced");
+        if (tracks[i].hearingImpaired) append("hearing_impaired");
+        argv.insert(argv.end(), {"-disposition:s:" + std::to_string(i),
+            disposition.empty() ? "0" : disposition});
+    }
+    argv.insert(argv.end(), {"-default_mode", "passthrough",
+        "-avoid_negative_ts", "disabled", "-fs", std::to_string(remainingOutputBytes),
+        "-f", "matroska", "-y", output.string()});
+    runRequired(runner, MediaTool::ffmpeg, argv);
+    require(nonemptyRegular(output) && fs::file_size(output) < remainingOutputBytes,
+            "bitmap subtitle sidecar missing or reached output limit");
+    const auto actual = probeImportBitmapTracks(runner, output, true);
+    require(actual.size() == tracks.size(), "bitmap subtitle track count mismatch");
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        const auto track = std::to_string(i + 1);
+        require(actual[i].codec == tracks[i].codec, "bitmap subtitle codec mismatch on track " + track);
+        require(actual[i].language == tracks[i].language, "bitmap subtitle language mismatch on track " + track);
+        require(actual[i].defaultTrack == tracks[i].defaultTrack, "bitmap subtitle default disposition mismatch on track " + track);
+        require(actual[i].forced == tracks[i].forced, "bitmap subtitle forced disposition mismatch on track " + track);
+        require(actual[i].hearingImpaired == tracks[i].hearingImpaired, "bitmap subtitle hearing-impaired disposition mismatch on track " + track);
+        require(actual[i].hasPackets, "bitmap subtitle packet readback empty on track " + track);
+    }
+}
+} // namespace
+
 fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
                             const std::function<void(const ImportPlan&)>& capacityPreflight,
                             bool allowVideoReencode,
@@ -1294,6 +1400,10 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     require(transport.exitCode == 0 && transport.output.size() <= 2048 &&
             vdrMpegTsAudioReadback(transport.output),
             "import output has incompatible MPEG-TS or audio");
+    // Share the established output budget with the sidecar. Both outputs
+    // stay private and are promoted together only after readback and indexing.
+    stageEmbeddedBitmapSubtitles(runner, stagedSource, stagedRecording,
+        outputLimit - fs::file_size(output));
     runRequired(runner, MediaTool::vdr,
                 {runner.executable(MediaTool::vdr), "--genindex=" + stagedRecording.string()});
     require(nonemptyRegular(stagedRecording / "index"), "VDR index missing or empty");
