@@ -115,7 +115,9 @@ struct NativeFfmpegWithSyntheticVdrIndex final : ProcessRunner {
 };
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const bool bitmapOnly = argc == 2 && std::string(argv[1]) == "--bitmap-only";
+    assert(argc == 1 || bitmapOnly);
     Fixture fixture;
     NativeFfmpegWithSyntheticVdrIndex runner;
     const auto generated = runner.tools.run({
@@ -147,6 +149,76 @@ int main() {
     assert(report.syncErrors == 0 && report.transportErrors == 0);
     assert(report.trailingBytes == 0);
     assert(report.status() != "errors");
+
+    // Original, tiny, synthetic PGS display and clear; no commercial media.
+    const std::string hex =
+        "504700015f9000015f90160013078004381000008000000100000040006400c8"
+        "504700015f9000015f9017000a0100006400c800020002"
+        "504700015f9000015f9014000c0000001080800001eb8080ff"
+        "504700015f9000015f90150013000000c000200020101000001010000"
+        "504700015f9000015f90800000"
+        "504700041eb000041eb016000b0780043810000100000000"
+        "504700041eb000041eb0800000";
+    const auto sup = fixture.root / "fixture.sup";
+    {
+        std::ofstream output(sup, std::ios::binary);
+        for (std::size_t i = 0; i < hex.size(); i += 2)
+            output.put(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
+        assert(output.good());
+    }
+    const auto dvd = fixture.root / "dvd.mkv";
+    const auto dvdCreated = runner.tools.run({
+        "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-y",
+        "-f", "lavfi", "-i", "color=size=720x576:rate=25:duration=3",
+        "-fix_sub_duration", "-i", sup.string(), "-map", "0:v", "-map", "1:s",
+        "-c:v", "mpeg2video", "-c:s", "dvdsub", dvd.string()
+    }, false);
+    assert(dvdCreated.exitCode == 0);
+    const auto bitmapSource = fixture.input / "BitmapSample.mkv";
+    const auto bitmapCreated = runner.tools.run({
+        "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-y",
+        "-i", fixture.source.string(), "-itsoffset", "2", "-i", sup.string(),
+        "-itsoffset", "3", "-i", dvd.string(),
+        "-map", "0:v", "-map", "0:a", "-map", "1:s", "-map", "2:s", "-c", "copy",
+        "-metadata:s:s:0", "language=deu", "-metadata:s:s:0", "title=Deutsch Forced",
+        "-disposition:s:0", "forced", "-metadata:s:s:1", "language=eng",
+        "-disposition:s:1", "default", bitmapSource.string()
+    }, false);
+    assert(bitmapCreated.exitCode == 0);
+    const auto bitmapBytes = fs::file_size(bitmapSource);
+    const auto bitmapRecording = executeRemuxImport(
+        inspectImport({fixture.input, fixture.video, bitmapSource}),
+        runner, [](const ImportPlan&) {});
+    const auto bitmapSidecar = bitmapRecording / "subtitles.bitmap.mks";
+    assert(fs::is_regular_file(bitmapSidecar) &&
+           fs::is_regular_file(bitmapRecording / "00001.ts") &&
+           fs::is_regular_file(bitmapRecording / "index") &&
+           fs::file_size(bitmapSource) == bitmapBytes);
+    for (const std::string track : {"s:0", "s:1"}) {
+        const auto packetProbe = [&](const fs::path& file) {
+            return runner.tools.run({
+                "/usr/bin/ffprobe", "-v", "error", "-select_streams", track,
+                "-show_entries", "packet=pts_time,duration_time,data_hash",
+                "-show_data_hash", "sha256", "-of", "compact=p=0:nk=0", file.string()
+            }, true);
+        };
+        const auto before = packetProbe(bitmapSource);
+        const auto after = packetProbe(bitmapSidecar);
+        assert(before.exitCode == 0 && after.exitCode == 0 &&
+               !before.output.empty() && before.output == after.output);
+    }
+    const auto metadata = runner.tools.run({
+        "/usr/bin/ffprobe", "-v", "error", "-select_streams", "s:0",
+        "-show_entries", "stream_tags=title,language:stream_disposition=forced",
+        "-of", "default=nw=1", bitmapSidecar.string()
+    }, true);
+    assert(metadata.exitCode == 0 &&
+           metadata.output.find("Deutsch Forced") != std::string::npos &&
+           metadata.output.find("language=deu") != std::string::npos &&
+           metadata.output.find("forced=1") != std::string::npos);
+    std::cout << "MEDIA_IMPORT_BITMAP_SUBTITLES=PASS codecs=PGS,DVD packets_and_timestamps_preserved=YES\n";
+
+    if (bitmapOnly) return 0;
 
     // Exercise the same real FFmpeg/FFprobe and real or simulated VDR index
     // against the committed disposable .rec. The original MUST remain intact.
@@ -228,74 +300,6 @@ int main() {
            convertedCheck.transportErrors == 0);
     std::cout << "MEDIA_IMPORT_REAL_CODEC_FALLBACK=PASS"
               << " video=h264 audio=aac source_preserved=YES\n";
-
-    // Original, tiny, synthetic PGS display and clear; no commercial media.
-    const std::string hex =
-        "504700015f9000015f90160013078004381000008000000100000040006400c8"
-        "504700015f9000015f9017000a0100006400c800020002"
-        "504700015f9000015f9014000c0000001080800001eb8080ff"
-        "504700015f9000015f90150013000000c000200020101000001010000"
-        "504700015f9000015f90800000"
-        "504700041eb000041eb016000b0780043810000100000000"
-        "504700041eb000041eb0800000";
-    const auto sup = fixture.root / "fixture.sup";
-    {
-        std::ofstream output(sup, std::ios::binary);
-        for (std::size_t i = 0; i < hex.size(); i += 2)
-            output.put(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
-        assert(output.good());
-    }
-    const auto dvd = fixture.root / "dvd.mkv";
-    const auto dvdCreated = runner.tools.run({
-        "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-y",
-        "-f", "lavfi", "-i", "color=size=720x576:rate=25:duration=3",
-        "-fix_sub_duration", "-i", sup.string(), "-map", "0:v", "-map", "1:s",
-        "-c:v", "mpeg2video", "-c:s", "dvdsub", dvd.string()
-    }, false);
-    assert(dvdCreated.exitCode == 0);
-    const auto bitmapSource = fixture.input / "BitmapSample.mkv";
-    const auto bitmapCreated = runner.tools.run({
-        "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-y",
-        "-i", fixture.source.string(), "-itsoffset", "2", "-i", sup.string(),
-        "-itsoffset", "3", "-i", dvd.string(),
-        "-map", "0:v", "-map", "0:a", "-map", "1:s", "-map", "2:s", "-c", "copy",
-        "-metadata:s:s:0", "language=deu", "-metadata:s:s:0", "title=Deutsch Forced",
-        "-disposition:s:0", "forced", "-metadata:s:s:1", "language=eng",
-        "-disposition:s:1", "default", bitmapSource.string()
-    }, false);
-    assert(bitmapCreated.exitCode == 0);
-    const auto bitmapBytes = fs::file_size(bitmapSource);
-    const auto bitmapRecording = executeRemuxImport(
-        inspectImport({fixture.input, fixture.video, bitmapSource}),
-        runner, [](const ImportPlan&) {});
-    const auto bitmapSidecar = bitmapRecording / "subtitles.bitmap.mks";
-    assert(fs::is_regular_file(bitmapSidecar) &&
-           fs::is_regular_file(bitmapRecording / "00001.ts") &&
-           fs::is_regular_file(bitmapRecording / "index") &&
-           fs::file_size(bitmapSource) == bitmapBytes);
-    for (const std::string track : {"s:0", "s:1"}) {
-        const auto packetProbe = [&](const fs::path& file) {
-            return runner.tools.run({
-                "/usr/bin/ffprobe", "-v", "error", "-select_streams", track,
-                "-show_entries", "packet=pts_time,duration_time,data_hash",
-                "-show_data_hash", "sha256", "-of", "compact=p=0:nk=0", file.string()
-            }, true);
-        };
-        const auto before = packetProbe(bitmapSource);
-        const auto after = packetProbe(bitmapSidecar);
-        assert(before.exitCode == 0 && after.exitCode == 0 &&
-               !before.output.empty() && before.output == after.output);
-    }
-    const auto metadata = runner.tools.run({
-        "/usr/bin/ffprobe", "-v", "error", "-select_streams", "s:0",
-        "-show_entries", "stream_tags=title,language:stream_disposition=forced",
-        "-of", "default=nw=1", bitmapSidecar.string()
-    }, true);
-    assert(metadata.exitCode == 0 &&
-           metadata.output.find("Deutsch Forced") != std::string::npos &&
-           metadata.output.find("language=deu") != std::string::npos &&
-           metadata.output.find("forced=1") != std::string::npos);
-    std::cout << "MEDIA_IMPORT_BITMAP_SUBTITLES=PASS codecs=PGS,DVD packets_and_timestamps_preserved=YES\n";
 
     std::cout << "MEDIA_SHRINK_REAL_FFMPEG_SMOKE=PASS"
               << " original_preserved=YES candidate_published_new=YES"
