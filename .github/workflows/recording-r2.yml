@@ -23,6 +23,11 @@ jobs:
           sudo apt-get install -y build-essential make g++ sqlite3 libsqlite3-dev libcrypt-dev libcurl4-openssl-dev libssl-dev ffmpeg pkg-config libavcodec-dev libavformat-dev libavutil-dev
       - name: Run native bitmap subtitle decoder regression
         run: make test-phase65d-recording-bitmap-subtitle-decoder
+      - name: Run bitmap subtitle browser and reference client regression
+        run: |
+          node web/frontend/tests/test_phase65d_recording_subtitle_track_controls.js
+          node clients/reference-js/tests/test_public_v1_f7_device_resume_flow.js
+          python3 tools/check_public_v1_openapi.py
       - name: Run Recording Public API identity and permission tests
         run: |
           make -j2 --output-sync=target             test-public-recording-identity-repository             test-public-recording-collection-projection             test-public-recording-collection-api             test-public-recording-collection-security             test-recording-action-execution-controller             test-phase69-public-api-contract-root             test-security-device-authentication
