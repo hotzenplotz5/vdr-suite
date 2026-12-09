@@ -50,8 +50,6 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
 {
     std::unordered_map<std::string, std::string> nativeIdByKey;
     std::unordered_set<std::string> ambiguousKeys;
-    std::vector<std::string> activeKeys;
-    activeKeys.reserve(recordings.size());
 
     for (const VdrRecording& recording : recordings)
     {
@@ -71,19 +69,11 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
         }
     }
 
-    for (const auto& entry : nativeIdByKey)
-    {
-        if (ambiguousKeys.find(entry.first) == ambiguousKeys.end())
-        {
-            activeKeys.push_back(entry.first);
-        }
-    }
-
-    if (!repository_.removeMissingRecordings(backendId_, activeKeys))
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        status_.lastError = "failed to remove metadata for missing recordings";
-    }
+    // VDR publishes its recording list incrementally during directory scans.
+    // A successful inventory read is not proof that absent recordings were
+    // deleted. Keep native evidence (including artwork and people) independent
+    // of inventory membership; only the current inventory drives queued work
+    // and public recording visibility. Do not prune on a partial or empty read.
 
     std::lock_guard<std::mutex> lock(mutex_);
 
