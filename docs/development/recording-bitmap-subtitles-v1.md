@@ -11,7 +11,7 @@ DVD/VobSub (dvd_subtitle), Blu-ray PGS (hdmv_pgs_subtitle) and DVB
 arbitrary MKV/DVD-image import, external IDX/SUB or SUP support until the
 corresponding source resolver and playback path are verified. The canonical
 subtitle-only Matroska sidecar is a separate branch implementation described
-below; automatic import-side creation is not yet available. No Live TV
+below; automatic MKV import-side creation is now implemented on this branch. No Live TV
 changes in this Recording slice. No OCR or video re-encoding for subtitles.
 
 Reuse the canonical RecordingMediaSessionController, the runtime session
@@ -115,13 +115,33 @@ session worker invocation through the existing owned API. The worker opens
 only the resolved canonical regular sidecar with O_NOFOLLOW. Its public
 track ID remains independent of the sidecar's internal ordinal. Synthetic
 tests cover a first cue at 5000 ms, discovery and external ordinal mapping.
-These newer changes have not yet passed integrated CI. A local FFmpeg
-stream-copy/FFprobe check confirmed a DVD bitmap cue retains its 5 s PTS.
+The native decoder/worker and recording contract job passed in run
+48252494926 at 926b632edad5f566082baaca1ba3d15352d7b770, including the
+5 s PTS and external ordinal regressions; the daemon build passed too.
 
-**Still open:** Media Tools import-side creation and readback of that
-container, capacity accounting and real MKV import/playback acceptance.
-The new decoder path alone does not restore subtitles from already imported
-recordings that discarded them. No original media is modified by this work.
+Media Tools now stages embedded MKV PGS/DVD tracks in the canonical
+sidecar using FFmpeg stream copy. It retains the existing TS video/audio
+mapping, uses the remaining existing import output budget, validates
+nonempty output, codec/count/language/disposition and packet presence,
+and promotes the complete recording only after the existing index check.
+Text SRT sidecar behavior is unchanged. The importer does not yet extract
+embedded text tracks or bitmap tracks from other input container types.
+A local real FFmpeg/FFprobe experiment with both PGS and DVD in an audio/video
+MKV verified identical packet SHA-256 hashes, PTS and duration after copying.
+The exact importer regression (including failure cleanup) and focused real
+media fixture are committed but their latest CI results are pending.
+
+The existing non-destructive HEVC review/publish path now includes the
+canonical bitmap sidecar in its inspected source identity and copies it
+without altering the original. It uses the inspected bitmap file size as the
+copy bound rather than the smaller SRT limit. Its new regression checks
+preservation, stale candidate refresh and rejection of missing/changed
+sidecars; CI evidence remains pending.
+
+**Still open:** full-length real MKV and VDR playback acceptance, package
+installation and native TV clients. This does not restore subtitles from
+already imported recordings that discarded them. No original media is
+modified by this work.
 The embedded recording path still scans the selected recording stream
 on first use; real long-recording extraction latency remains unmeasured.
 
