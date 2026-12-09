@@ -166,4 +166,44 @@ BitmapSubtitleDecodeResult decodeRecordingBitmapSubtitles(
     return {true, false, {}};
 }
 
+bool encodeBitmapSubtitlePng(const BitmapSubtitleRect& rect, std::string& png)
+{
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const auto width = static_cast<std::size_t>(rect.width);
+    const auto height = static_cast<std::size_t>(rect.height);
+    if (height > std::numeric_limits<std::size_t>::max() / 4 / width ||
+        rect.rgba.size() != width * height * 4)
+        return false;
+    const AVCodec* encoder = avcodec_find_encoder(AV_CODEC_ID_PNG);
+    if (!encoder) return false;
+    std::unique_ptr<AVCodecContext, CodecCloser> codec(avcodec_alloc_context3(encoder));
+    if (!codec) return false;
+    codec->width = rect.width;
+    codec->height = rect.height;
+    codec->pix_fmt = AV_PIX_FMT_RGBA;
+    codec->time_base = AVRational{1, 1000};
+    if (avcodec_open2(codec.get(), encoder, nullptr) < 0) return false;
+    struct FrameCloser {
+        void operator()(AVFrame* frame) const { av_frame_free(&frame); }
+    };
+    std::unique_ptr<AVFrame, FrameCloser> frame(av_frame_alloc());
+    std::unique_ptr<AVPacket, PacketCloser> packet(av_packet_alloc());
+    if (!frame || !packet) return false;
+    frame->format = codec->pix_fmt;
+    frame->width = rect.width;
+    frame->height = rect.height;
+    frame->pts = 0;
+    if (av_frame_get_buffer(frame.get(), 32) < 0) return false;
+    for (std::size_t y = 0; y < height; ++y)
+        std::memcpy(frame->data[0] + y * frame->linesize[0],
+            rect.rgba.data() + y * width * 4, width * 4);
+    if (avcodec_send_frame(codec.get(), frame.get()) < 0 ||
+        avcodec_receive_packet(codec.get(), packet.get()) < 0 ||
+        !packet->data || packet->size <= 0)
+        return false;
+    png.assign(reinterpret_cast<const char*>(packet->data),
+        static_cast<std::size_t>(packet->size));
+    return true;
+}
+
 } // namespace vdrsuite::media
