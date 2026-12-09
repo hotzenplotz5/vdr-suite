@@ -96,7 +96,7 @@ test-addon-media-import-ffmpeg:
 		addons/media-tools/src/MediaShrink.cpp \
 		addons/media-tools/tests/test_media_import_ffmpeg.cpp \
 		-o "$(BUILD_DIR)/addons/test_media_import_ffmpeg"
-	"$(BUILD_DIR)/addons/test_media_import_ffmpeg"
+	"$(BUILD_DIR)/addons/test_media_import_ffmpeg" $(MEDIA_TOOLS_FFMPEG_TEST_ARGS)
 
 # Production source for the non-destructive HEVC review workflow.
 # Local admin invocation is explicit; no Agent/API shrink mutation is enabled.
