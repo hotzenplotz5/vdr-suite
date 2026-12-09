@@ -95,7 +95,7 @@
     });
   }
 
-  function selectSubtitleTrack(backendId, sessionId, trackId, streamBasePositionSeconds) {
+  function selectSubtitleTrack(backendId, sessionId, trackId, streamBasePositionSeconds, deliveryFormat) {
     const id = safeSessionId(sessionId);
     const subtitleTrackId = safeSubtitleTrackId(trackId);
     const streamBase = Math.max(0, Math.floor(Number(streamBasePositionSeconds) || 0));
@@ -105,13 +105,13 @@
     return global.fetch('/api/v1/browser/recording-playback-sessions/control', {
       method: 'POST',
       headers: Object.assign({'Content-Type': 'application/json'}, csrfHeaders()),
-      body: JSON.stringify({
+      body: JSON.stringify(Object.assign({
         operation: 'select-subtitle-track',
         backendId: text(backendId || 'default'),
         sessionId: id,
         subtitleTrackId: subtitleTrackId,
         streamBasePositionSeconds: streamBase
-      }),
+      }, deliveryFormat === 'bitmap-png' ? {deliveryFormat: 'bitmap-png'} : {})),
       cache: 'no-store',
       credentials: 'same-origin'
     }).then(function (response) {
@@ -130,6 +130,17 @@
       const contentType = response.headers && typeof response.headers.get === 'function'
         ? text(response.headers.get('Content-Type')).toLowerCase()
         : '';
+      if (deliveryFormat === 'bitmap-png') {
+        if (contentType.indexOf('application/json') < 0 || typeof response.json !== 'function')
+          throw new Error('Server hat keine Bilduntertitel geliefert.');
+        return response.json().then(function (payload) {
+          const expected = '/api/v1/media/sessions/' + id + '/recording/subtitles/' + subtitleTrackId + '/';
+          if (!payload || payload.deliveryFormat !== 'bitmap-png' ||
+              payload.basePath !== expected || payload.windowDurationMs !== 60000)
+            throw new Error('Bilduntertitel-Manifest ist ungültig.');
+          return {off: false, bitmap: payload};
+        });
+      }
       if (contentType.indexOf('text/vtt') < 0 || typeof response.text !== 'function') {
         throw new Error('Server hat keine WebVTT-Untertitelspur geliefert.');
       }
@@ -294,6 +305,8 @@
     let subtitleSelectionSupported = false;
     let managedSubtitleElement = null;
     let managedSubtitleUrl = '';
+    let managedBitmapCleanup = null;
+    let appliedSubtitleTrackId = '';
     let appliedSubtitleSessionId = '';
     let appliedSubtitleBase = -1;
 
@@ -346,6 +359,9 @@
     }
 
     function detachManagedSubtitle() {
+      if (managedBitmapCleanup) managedBitmapCleanup();
+      managedBitmapCleanup = null;
+      appliedSubtitleTrackId = '';
       if (managedSubtitleElement) {
         try {
           if (managedSubtitleElement.track) managedSubtitleElement.track.mode = 'disabled';
@@ -412,6 +428,107 @@
       managedSubtitleUrl = url;
       appliedSubtitleSessionId = sessionId;
       appliedSubtitleBase = basePosition;
+      appliedSubtitleTrackId = safeSubtitleTrackId(track.id);
+    }
+
+    // Render bitmap rectangles against the actual contained video image.
+    // Fetch only the current media-time window, never poll server state.
+    function mountBitmap(track, manifest, sessionId, basePosition) {
+      const video = currentVideo();
+      const parent = video && video.parentNode;
+      if (!parent || !parent.style || typeof video.addEventListener !== 'function')
+        throw new Error('Browser kann Bilduntertitel nicht einbinden.');
+      detachManagedSubtitle();
+      const layer = global.document.createElement('div');
+      layer.className = 'recording-bitmap-subtitle-overlay';
+      layer.setAttribute('aria-hidden', 'true');
+      Object.assign(layer.style, {position: 'absolute', pointerEvents: 'none',
+        overflow: 'hidden', zIndex: '2'});
+      const oldPosition = parent.style.position;
+      const style = typeof global.getComputedStyle === 'function' ? global.getComputedStyle(parent) : null;
+      const changedPosition = !style || style.position === 'static';
+      if (changedPosition) parent.style.position = 'relative';
+      parent.appendChild(layer);
+      managedSubtitleElement = layer;
+      appliedSubtitleSessionId = sessionId;
+      appliedSubtitleBase = basePosition;
+      appliedSubtitleTrackId = safeSubtitleTrackId(track.id);
+      let stopped = false, windowStart = -1, events = [], displayed = null;
+      let generation = 0;
+      const listeners = ['timeupdate', 'seeking', 'seeked', 'loadedmetadata', 'resize', 'play'];
+      const layout = function () {
+        const box = video.getBoundingClientRect(), outer = parent.getBoundingClientRect();
+        const ratio = video.videoWidth > 0 && video.videoHeight > 0
+          ? video.videoWidth / video.videoHeight : box.width / box.height;
+        if (!(ratio > 0 && box.width > 0 && box.height > 0)) return;
+        const w = Math.min(box.width, box.height * ratio), h = w / ratio;
+        Object.assign(layer.style, {
+          left: (box.left - outer.left - parent.clientLeft + parent.scrollLeft + (box.width - w) / 2) + 'px',
+          top: (box.top - outer.top - parent.clientTop + parent.scrollTop + (box.height - h) / 2) + 'px',
+          width: w + 'px', height: h + 'px'
+        });
+      };
+      function render() {
+        if (stopped) return;
+        layout();
+        const ms = Math.max(0, Math.floor((basePosition + (Number(video.currentTime) || 0)) * 1000));
+        const start = Math.floor(ms / manifest.windowDurationMs) * manifest.windowDurationMs;
+        if (start !== windowStart) {
+          windowStart = start;
+          events = [];
+          displayed = null;
+          clearChildren(layer);
+          const request = ++generation;
+          global.fetch(manifest.basePath + 'window-' + start + '.json', {
+            credentials: 'same-origin', cache: 'no-store'
+          }).then(function (response) {
+            if (!response.ok) throw new Error('Bilduntertitel konnten nicht geladen werden.');
+            return response.json();
+          }).then(function (payload) {
+            if (stopped || generation !== request) return;
+            if (!payload || payload.windowStartMs !== start || !Array.isArray(payload.events))
+              throw new Error('Bilduntertitel-Zeitfenster ist ungültig.');
+            events = payload.events;
+            render();
+          }).catch(function (error) {
+            if (!stopped && generation === request) setNote(error.message, true);
+          });
+          return;
+        }
+        let cue = null;
+        events.forEach(function (event) {
+          if (event.startMs <= ms && (!cue || event.startMs >= cue.startMs)) cue = event;
+        });
+        if (cue && cue.endMs !== null && ms >= cue.endMs) cue = null;
+        if (cue === displayed) return;
+        displayed = cue;
+        clearChildren(layer);
+        if (!cue || !(cue.canvasWidth > 0 && cue.canvasHeight > 0) || !Array.isArray(cue.rectangles)) return;
+        cue.rectangles.forEach(function (rect) {
+          if (!/^cue-[0-9]+-[0-9]+\.png$/.test(rect.asset)) return;
+          const image = global.document.createElement('img');
+          image.alt = '';
+          image.draggable = false;
+          Object.assign(image.style, {position: 'absolute',
+            left: (100 * rect.x / cue.canvasWidth) + '%', top: (100 * rect.y / cue.canvasHeight) + '%',
+            width: (100 * rect.width / cue.canvasWidth) + '%', height: (100 * rect.height / cue.canvasHeight) + '%'});
+          image.src = manifest.basePath + rect.asset;
+          layer.appendChild(image);
+        });
+      }
+      listeners.forEach(function (name) { video.addEventListener(name, render); });
+      const observer = typeof global.ResizeObserver === 'function' ? new global.ResizeObserver(layout) : null;
+      if (observer) observer.observe(video);
+      global.document.addEventListener('fullscreenchange', layout);
+      managedBitmapCleanup = function () {
+        stopped = true;
+        generation++;
+        listeners.forEach(function (name) { video.removeEventListener(name, render); });
+        if (observer) observer.disconnect();
+        global.document.removeEventListener('fullscreenchange', layout);
+        if (changedPosition && parent.style.position === 'relative') parent.style.position = oldPosition;
+      };
+      render();
     }
 
     function setNote(message, error) {
@@ -429,11 +546,12 @@
       if (!id || !targetTrackId || !subtitleSelectionSupported) return Promise.resolve(false);
       const base = streamBasePosition();
       if (targetTrackId !== 'off' && appliedSubtitleSessionId === id &&
-          appliedSubtitleBase === base && managedSubtitleElement) return Promise.resolve(true);
+          appliedSubtitleBase === base && appliedSubtitleTrackId === targetTrackId && managedSubtitleElement) return Promise.resolve(true);
 
       const track = targetTrackId === 'off' ? null : findSubtitle(targetTrackId);
-      if (targetTrackId !== 'off' && (!track || track.selectable !== true ||
-          text(track.deliveryFormat) !== 'webvtt')) return Promise.resolve(false);
+      const bitmap = track && text(track.bitmapDeliveryFormat) === 'bitmap-png';
+      if (targetTrackId !== 'off' && (!track || (!bitmap && (track.selectable !== true ||
+          text(track.deliveryFormat) !== 'webvtt')))) return Promise.resolve(false);
 
       subtitleSelectionInFlight = true;
       subtitleSelect.disabled = true;
@@ -442,7 +560,7 @@
         false
       );
 
-      return selectSubtitleTrack(backendId, id, targetTrackId, base).then(function (result) {
+      return selectSubtitleTrack(backendId, id, targetTrackId, base, bitmap ? 'bitmap-png' : undefined).then(function (result) {
         if (disposed) return false;
         const currentId = safeSessionId(panel.sessionId());
         const currentBase = streamBasePosition();
@@ -458,7 +576,8 @@
           if (userInitiated) setNote('Untertitel ausgeschaltet.', false);
         }
         else {
-          mountWebVtt(track, result.webVtt, id, base);
+          if (result.bitmap) mountBitmap(track, result.bitmap, id, base);
+          else mountWebVtt(track, result.webVtt, id, base);
           selectedSubtitleTrackId = targetTrackId;
           subtitleSelect.value = targetTrackId;
           if (userInitiated) setNote('Untertitel gewechselt.', false);
@@ -586,10 +705,11 @@
         ? subtitle.availableTracks : [];
       subtitleTracks = allSubtitleTracks.filter(function (track) {
         return Boolean(safeSubtitleTrackId(track && track.id)) &&
-          track.selectable === true && text(track.deliveryFormat) === 'webvtt';
+          ((track.selectable === true && text(track.deliveryFormat) === 'webvtt') ||
+           (subtitle.bitmapSelectionSupported === true && text(track.bitmapDeliveryFormat) === 'bitmap-png'));
       });
       subtitleSelectionSupported = Boolean(
-        subtitle && subtitle.selectionSupported === true && subtitle.offSupported === true &&
+        subtitle && (subtitle.selectionSupported === true || subtitle.bitmapSelectionSupported === true) && subtitle.offSupported === true &&
         subtitleTracks.length > 0
       );
       selectedSubtitleTrackId = safeSubtitleTrackId(subtitle && subtitle.selectedTrackId);
