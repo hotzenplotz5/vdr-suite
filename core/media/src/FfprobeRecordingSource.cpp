@@ -27,6 +27,8 @@ MediaCodec codecFromName(const std::string& name)
 MediaSubtitleFormat subtitleFormatFromName(const std::string& name)
 {
     if (name == "dvb_subtitle") return MediaSubtitleFormat::Dvb;
+    if (name == "dvd_subtitle") return MediaSubtitleFormat::Dvd;
+    if (name == "hdmv_pgs_subtitle") return MediaSubtitleFormat::Pgs;
     if (name == "dvb_teletext") return MediaSubtitleFormat::Teletext;
     if (name == "webvtt") return MediaSubtitleFormat::WebVtt;
     if (name == "subrip" || name == "srt") return MediaSubtitleFormat::SubRip;
