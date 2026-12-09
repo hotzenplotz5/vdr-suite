@@ -2407,17 +2407,32 @@
           !Number.isInteger(input.streamBasePositionSeconds) ||
           input.streamBasePositionSeconds < 0 || input.streamBasePositionSeconds > 2147483647)
         throw new Error('Subtitle selection requires a canonical track and stream base');
+      if (input.deliveryFormat !== undefined && !['webvtt','bitmap-png'].includes(input.deliveryFormat))
+        throw new Error('Unsupported subtitle delivery format');
       const path = browser ? '/api/v1/browser/recording-playback-sessions/control'
         : '/api/v1/recording-playback-sessions/' + sessionId + '/subtitles';
       return playbackPost(path, {
         operation:'select-subtitle-track',backendId,sessionId,
         subtitleTrackId:input.subtitleTrackId,
-        streamBasePositionSeconds:input.streamBasePositionSeconds
+        streamBasePositionSeconds:input.streamBasePositionSeconds,
+        ...(input.deliveryFormat !== undefined ? {deliveryFormat:input.deliveryFormat} : {})
       }, input, 'text/vtt, application/json').then(function(response) {
         const contentType = headerValue(response,'Content-Type');
         if (input.subtitleTrackId === 'off' && contentType &&
             contentType.split(';')[0].trim() === 'application/json')
           return parseJsonBody(response).then(data => ({contentType,data}));
+        if (input.subtitleTrackId !== 'off' && input.deliveryFormat === 'bitmap-png') {
+          if (!contentType || contentType.split(';')[0].trim() !== 'application/json')
+            throw new Error('Unexpected bitmap subtitle Content-Type');
+          return parseJsonBody(response).then(data => {
+            const expected = '/api/v1/media/sessions/' + sessionId + '/recording/subtitles/' + input.subtitleTrackId + '/';
+            if (!data || data.deliveryFormat !== 'bitmap-png' || data.basePath !== expected ||
+                data.windowDurationMs !== 60000 || !data.mediaSession ||
+                data.mediaSession.id !== sessionId || data.mediaSession.subtitleTrackId !== input.subtitleTrackId)
+              throw new Error('Invalid bitmap subtitle manifest');
+            return {contentType,data};
+          });
+        }
         if (input.subtitleTrackId !== 'off' && contentType &&
             contentType.split(';')[0].trim() === 'text/vtt')
           return response.text().then(text => {

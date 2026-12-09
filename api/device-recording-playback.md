@@ -31,7 +31,7 @@ The implementation guards active sessions, media fragments, track reads and subt
 | GET | `/api/v1/recording-playback-sessions/{sessionId}/trickplay?seconds=N` | Experimental JPEG frame from a completed VDR recording index, scoped to the currently authorized owned Device MediaSession; 10-second samples, no real-TV validation |
 | POST | `/api/v1/recording-playback-sessions/{sessionId}/stop` | Explicit owner-controlled teardown of session/process/lease/cookie |
 | GET | `/api/v1/recording-playback-sessions/{sessionId}/tracks` | Owner-only canonical audio/subtitle inventory, stripped of the internal native Recording ID |
-| POST | `/api/v1/recording-playback-sessions/{sessionId}/subtitles` | Device-only validated subtitle-track selection; returns WebVTT text for supported text tracks, or JSON for `off` |
+| POST | `/api/v1/recording-playback-sessions/{sessionId}/subtitles` | Device-only validated subtitle-track selection; returns WebVTT text, JSON for `off`, or a bitmap manifest on explicit `bitmap-png` opt-in |
 
 Both track and status GETs are `no-store`; tracks additionally set `X-Content-Type-Options: nosniff`. The track projection rejects invalid envelopes or an internal body over 64 KiB. The subtitle route reconstructs a safe internal request from parsed fields, removes `Set-Cookie`, enforces `no-store` and `nosniff`, and rejects unexpectedly large (over 1 MiB) or mismatched successful MIME/body output.
 
@@ -67,7 +67,7 @@ authorization. See the exact OpenAPI paths and returned player profile.
 4. Use only the returned scoped `mediaPath` and appropriate session-bound media credential. Native clients that cannot share the cookie jar may explicitly request `nativeMediaAccess` and use the returned credential only in the active player transport. Never expose credentials in URLs, manifests, logs or persistent client storage.
 5. Read status when needed for index readiness. `playback.durationSeconds` may be `null`; `playback.resume.preparing` does **not** implement saved resume position. Reconcile from the existing event/read contracts, without a new periodic content poller.
 6. Read `/tracks` only while the Device owns that active Session. An audio change is accomplished through verified session replacement using `audioTrackId`, not an unrestricted Device audio-update route.
-7. Select supported text subtitles through the owned `/subtitles` operation. WebVTT/SubRip/ASS/MovText conversions are source-dependent; DVB bitmap/Teletext are **not** guaranteed WebVTT text. `off` disables selection.
+7. Select supported text subtitles through the owned `/subtitles` operation. WebVTT/SubRip/ASS/MovText conversions are source-dependent. For DVD/PGS/DVB bitmap tracks, use the separate `bitmapSelectionSupported` and per-track `bitmapDeliveryFormat` capability when advertised; opt in with `deliveryFormat: "bitmap-png"`. The returned manifest contains `basePath` and `windowDurationMs` (60000); read `window-N.json` (absolute recording milliseconds) and the returned `cue-N-M.png` assets through the existing session-bound media credential. Empty rectangle sets clear the previous display. Teletext is unsupported. `off` disables selection. Bitmap support remains subject to branch integration and hardware acceptance.
 8. On STOP/BACK or credential/grant revocation, close the session and release playback state. Never fall back to private Browser media endpoints.
 
 The sample bodies, session cookie semantics, indexed-duration safety and media route details are in the [merged playback contract](../docs/development/public-v1-device-recording-playback.md). The underlying [index reconciliation notes](../docs/development/vidaa-index-status-public-v1-20261011.md) explicitly forbid treating VDR index generation as a read-only probe.
@@ -187,7 +187,7 @@ against competing older clients.
 
 The reference JavaScript client additionally exposes `getRecentlyWatched`,
 `getRecordingTrickplay` (JPEG bytes and index-derived sampleSeconds) and
-`selectRecordingSubtitle` (WebVTT text, or JSON data for off). These are
+`selectRecordingSubtitle` (WebVTT text, JSON data for off, or explicitly negotiated bitmap manifest). These are
 transport wrappers over the existing Device runtime and do not add media
 paths, playback profiles, permissions or a second subtitle converter.
 

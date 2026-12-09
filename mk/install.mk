@@ -96,6 +96,7 @@ install-runtime:
 	test -x $(BUILD_DIR)/vdr-suite-human-account-recover
 	$(INSTALL) -d $(DESTDIR)$(SBINDIR)
 	$(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-daemon $(DESTDIR)$(SBINDIR)/vdr-suite-daemon
+	if test -x "$(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode"; then $(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode $(DESTDIR)$(SBINDIR)/vdr-suite-bitmap-subtitle-decode; fi
 	$(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-backend-agent $(DESTDIR)$(SBINDIR)/vdr-suite-backend-agent
 	$(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-backend-agent-enroll $(DESTDIR)$(SBINDIR)/vdr-suite-backend-agent-enroll
 	$(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-backend-agent-admin $(DESTDIR)$(SBINDIR)/vdr-suite-backend-agent-admin

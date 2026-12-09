@@ -121,6 +121,14 @@ const client = createClient({
     if (path.endsWith('/subtitles') && init.method === 'POST') {
       assert.strictEqual(activeSession,true);
       const body=JSON.parse(init.body);
+      if (body.deliveryFormat === 'bitmap-png') {
+        assert.deepStrictEqual(body,{operation:'select-subtitle-track',backendId:'default',
+          sessionId,subtitleTrackId:'subtitle-2',streamBasePositionSeconds:90,deliveryFormat:'bitmap-png'});
+        return {...result(200,{deliveryFormat:'bitmap-png',windowDurationMs:60000,
+          mediaSession:{id:sessionId,state:'ready',subtitleTrackId:'subtitle-2'},
+          basePath:'/api/v1/media/sessions/'+sessionId+'/recording/subtitles/subtitle-2/'}),
+          headers:{get(){return 'application/json';}}};
+      }
       assert.deepStrictEqual(body,{operation:'select-subtitle-track',backendId:'default',
         sessionId,subtitleTrackId:body.subtitleTrackId,streamBasePositionSeconds:90});
       if (body.subtitleTrackId==='off')
@@ -204,6 +212,10 @@ const client = createClient({
   const sub = {sessionId,backendId:'default',streamBasePositionSeconds:90};
   assert.strictEqual((await client.selectRecordingSubtitle({...sub,subtitleTrackId:'subtitle-1'})).text,'WEBVTT\n\n');
   assert.strictEqual((await client.selectRecordingSubtitle({...sub,subtitleTrackId:'off'})).data.subtitleTrackId,'off');
+  const bitmap = await client.selectRecordingSubtitle({...sub,subtitleTrackId:'subtitle-2',deliveryFormat:'bitmap-png'});
+  assert.strictEqual(bitmap.data.deliveryFormat,'bitmap-png');
+  assert.strictEqual(bitmap.data.windowDurationMs,60000);
+  assert.ok(bitmap.data.basePath.endsWith('/recording/subtitles/subtitle-2/'));
   await client.stopRecordingPlaybackSession({sessionId, backendId:'default'});
   assert.strictEqual(activeSession, false);
   const live = await client.createLivePlaybackSession({backendId:'default',
@@ -212,7 +224,7 @@ const client = createClient({
   assert.strictEqual((await client.getLivePlaybackSession({sessionId})).mediaSession.state,'ready');
   await client.stopLivePlaybackSession({sessionId,backendId:'default'});
   assert.strictEqual(activeLiveSession,false);
-  assert.strictEqual(requests.length, 16);
+  assert.strictEqual(requests.length, 17);
   assert.strictEqual(requests.filter(r =>
     r.method === 'POST' && new URL(r.url).pathname ===
       '/api/v1/recording-playback-sessions').length, 1,

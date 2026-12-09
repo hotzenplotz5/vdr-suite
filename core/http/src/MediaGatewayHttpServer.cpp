@@ -26,6 +26,7 @@ constexpr const char* HlsMarker = "/hls/";
 constexpr const char* LiveSuffix = "/live/stream.mp4";
 constexpr const char* RecordingDirectSuffix = "/recording/stream.ts";
 constexpr const char* RecordingStreamSuffix = "/recording/stream.mp4";
+constexpr const char* BitmapSubtitleMarker = "/recording/subtitles/";
 constexpr const char* MusicAudioSuffix = "/music/audio";
 
 bool safeIdentifier(const std::string& value)
@@ -46,6 +47,8 @@ struct MediaPath
     bool live = false;
     bool recordingDirect = false;
     bool recordingStream = false;
+    bool bitmapSubtitle = false;
+    std::string subtitleTrackId;
     bool musicAudio = false;
     std::string sessionId;
     std::string artifactName;
@@ -59,6 +62,21 @@ MediaPath parseMediaPath(const std::string& path)
     result.publicV1 = prefix == PublicV1Prefix;
     if (path.rfind(prefix, 0) != 0 || path.find('?') != std::string::npos ||
         path.find('#') != std::string::npos) {
+        return result;
+    }
+
+    const std::size_t bitmapMarker = path.find(BitmapSubtitleMarker, prefix.size());
+    if (bitmapMarker != std::string::npos) {
+        result.sessionId = path.substr(prefix.size(), bitmapMarker - prefix.size());
+        const auto suffix = path.substr(bitmapMarker + std::string(BitmapSubtitleMarker).size());
+        const auto slash = suffix.find('/');
+        if (slash == std::string::npos) return result;
+        result.subtitleTrackId = suffix.substr(0, slash);
+        result.artifactName = suffix.substr(slash + 1);
+        result.bitmapSubtitle = true;
+        result.valid = result.publicV1 && safeIdentifier(result.sessionId) &&
+            MediaHlsArtifactReader::allowedBitmapSubtitleArtifactName(
+                result.subtitleTrackId, result.artifactName);
         return result;
     }
 
@@ -543,13 +561,15 @@ HttpServerResponse MediaGatewayHttpServer::handleRequest(
     }
 
     if (lease->presentationProfileId != "hls-fmp4" &&
-        lease->presentationProfileId != "hls-ts") {
+        lease->presentationProfileId != "hls-ts" &&
+        !(mediaPath.bitmapSubtitle && lease->presentationProfileId == "progressive-fmp4")) {
         return jsonError(409, "media_presentation_not_hls");
     }
 
-    const MediaHlsArtifact artifact = artifactReader_.read(
-        lease->workspaceId,
-        mediaPath.artifactName);
+    const MediaHlsArtifact artifact = mediaPath.bitmapSubtitle
+        ? artifactReader_.readBitmapSubtitle(lease->workspaceId,
+            mediaPath.subtitleTrackId, mediaPath.artifactName)
+        : artifactReader_.read(lease->workspaceId, mediaPath.artifactName);
     if (!artifact.found) {
         const int statusCode = artifact.reasonCode == "media_artifact_not_ready"
             ? 404

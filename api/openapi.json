@@ -17411,14 +17411,20 @@
             "in": "query",
             "required": false,
             "description": "Required only for view=movie-collection; a current public member Recording ID.",
-            "schema": {"type": "string", "pattern": "^rec_[0-9a-f]{32}$"}
+            "schema": {
+              "type": "string",
+              "pattern": "^rec_[0-9a-f]{32}$"
+            }
           },
           {
             "name": "movieCollectionKey",
             "in": "query",
             "required": false,
             "description": "Required only for view=movie-collection; the clicked card groupKey.",
-            "schema": {"type": "string", "pattern": "^mc1_[0-9a-f]{32}$"}
+            "schema": {
+              "type": "string",
+              "pattern": "^mc1_[0-9a-f]{32}$"
+            }
           },
           {
             "name": "movieReleaseYearFrom",
@@ -19011,7 +19017,7 @@
         ],
         "operationId": "controlBrowserRecordingPlaybackSession",
         "summary": "Control an owned Browser Recording playback session",
-        "description": "Uses the existing Recording MediaSession owner for stop, in-session seek, playback-status, track status, audio selection and browser-text subtitle selection. The existing session ID binds the recording; no native Recording ID is accepted or returned for controls. HLS audio replacement uses the established CREATE and owner lifecycle. Device and Live-TV paths are unchanged.",
+        "description": "Uses the existing Recording MediaSession owner for stop, in-session seek, playback-status, track status, audio selection and text and explicitly negotiated bitmap subtitle selection. The existing session ID binds the recording; no native Recording ID is accepted or returned for controls. HLS audio replacement uses the established CREATE and owner lifecycle. Device and Live-TV paths are unchanged.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
           "authorization": "Verified Browser Session, X-CSRF-Token and existing media.recording.play on exact backend."
@@ -19076,6 +19082,14 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 2147483647
+                  },
+                  "deliveryFormat": {
+                    "type": "string",
+                    "enum": [
+                      "webvtt",
+                      "bitmap-png"
+                    ],
+                    "description": "Explicit bitmap-png opt-in. Absent or webvtt preserves legacy text delivery."
                   }
                 },
                 "oneOf": [
@@ -19130,7 +19144,7 @@
         },
         "responses": {
           "200": {
-            "description": "Existing MediaSession result, normalized playback and track state, subtitle off JSON, or WebVTT for supported browser-text subtitles.",
+            "description": "Existing MediaSession result, normalized playback and track state, subtitle off JSON, or WebVTT for supported browser-text subtitles. Bitmap selection with deliveryFormat bitmap-png returns a RecordingBitmapSubtitleManifest.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19174,6 +19188,17 @@
                           "type": "string"
                         }
                       }
+                    },
+                    "deliveryFormat": {
+                      "type": "string",
+                      "const": "bitmap-png"
+                    },
+                    "windowDurationMs": {
+                      "type": "integer",
+                      "const": 60000
+                    },
+                    "basePath": {
+                      "type": "string"
                     }
                   }
                 }
@@ -20173,8 +20198,8 @@
           "Device Recording playback"
         ],
         "operationId": "selectDeviceRecordingSubtitleTrack",
-        "summary": "Select text subtitles or turn subtitle selection off",
-        "description": "Post-Phase-69 source-merged R2, not original accepted 69.F; no installed yaVDR/Hisense evidence. Requires verified Device credential and backend media.recording.play grant. Never fall back to browser-private /api/media/sessions. Every session GET checks active Device/owner; no persistent resume-position API. Device-only validated subtitle selection. Success is text/vtt; charset=utf-8 for a supported text track, or JSON when subtitleTrackId=off. Unsupported bitmap/Teletext remains unsupported. WebVTT projection is at most 1 MiB; no-store/nosniff.",
+        "summary": "Select text or bitmap subtitles, or turn subtitles off",
+        "description": "Post-Phase-69 source-merged R2, not original accepted 69.F; no installed yaVDR/Hisense evidence. Requires verified Device credential and backend media.recording.play grant. Never fall back to browser-private /api/media/sessions. Every session GET checks active Device/owner; no persistent resume-position API. Device-only validated subtitle selection. Success is text/vtt for supported text tracks, JSON for off, or a bitmap manifest on explicit bitmap-png opt-in for admitted DVD/PGS/DVB tracks. Teletext is not supported. Bitmap playback requires the decoder worker. WebVTT projection is at most 1 MiB; no-store/nosniff.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
           "authorization": "Verified VDR-Suite Device credential; active, owned Device session; media.recording.play@backendId for create/mutations (read rechecks current Device credential, session ownership and backend playback grant in the owner registry). Browser session, Basic authentication, or recordings.view alone do not authorize this API.",
@@ -20204,7 +20229,7 @@
         },
         "responses": {
           "200": {
-            "description": "Text WebVTT for supported subtitle tracks, JSON status for off; Content-Type depends on selection.",
+            "description": "WebVTT text, off JSON or negotiated bitmap manifest.",
             "content": {
               "text/vtt": {
                 "schema": {
@@ -20214,7 +20239,14 @@
               },
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeviceRecordingSubtitlesOff"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeviceRecordingSubtitlesOff"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RecordingBitmapSubtitleManifest"
+                    }
+                  ]
                 }
               }
             }
@@ -25820,6 +25852,244 @@
           }
         }
       }
+    },
+    "/api/v1/media/sessions/{sessionId}/recording/subtitles/{trackId}/{artifact}": {
+      "get": {
+        "tags": [
+          "Media transport"
+        ],
+        "operationId": "getPublicRecordingBitmapSubtitleArtifact",
+        "summary": "Read a recording bitmap subtitle time window or PNG",
+        "description": "Session-authorized media gateway for prepared bitmap tracks. Request window-<absolute milliseconds>.json or cue-N-M.png using the returned basePath. Windows cover 60000 ms and include a carried-in active display; empty rectangles clear it. Existing media grant, active lease and owner authorization apply to every read.",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Existing session-bound media grant, active route lease and current Device/resource grant, not the generic API actor credential."
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "Session identity returned by the authorized playback-session control plane.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          },
+          {
+            "name": "trackId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^subtitle-[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "artifact",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(window-[0-9]+\\.json|cue-[0-9]+-[0-9]+\\.png)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Time-window cue metadata or transparent PNG rectangle.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No caching.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "No MIME sniffing.",
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              },
+              "Cross-Origin-Resource-Policy": {
+                "description": "Same-origin resource policy.",
+                "schema": {
+                  "type": "string",
+                  "const": "same-origin"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingBitmapSubtitleWindow"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or mismatched scoped media credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Current Device/resource authorization denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invalid media path or stream/artifact not ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "When present, media artifact/stream is not ready; seconds.",
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Only GET is implemented.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No active route lease or incompatible presentation profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Cache read or validation failed."
+          }
+        },
+        "security": [
+          {
+            "mediaSessionCookie": []
+          },
+          {
+            "mediaAuthorization": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "mediaSession"
+      }
     }
   },
   "components": {
@@ -28012,10 +28282,19 @@
       },
       "PublicRecordingMovieCollection": {
         "type": "object",
-        "required": ["groupKey", "title"],
+        "required": [
+          "groupKey",
+          "title"
+        ],
         "properties": {
-          "groupKey": {"type": "string", "pattern": "^mc1_[0-9a-f]{32}$"},
-          "title": {"type": "string", "maxLength": 1024}
+          "groupKey": {
+            "type": "string",
+            "pattern": "^mc1_[0-9a-f]{32}$"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 1024
+          }
         },
         "description": "Optional backend-scoped native film collection presentation. Not a recording action identity."
       },
@@ -28726,6 +29005,10 @@
           },
           "forced": {
             "type": "boolean"
+          },
+          "bitmapDeliveryFormat": {
+            "type": "string",
+            "const": "bitmap-png"
           }
         }
       },
@@ -28773,6 +29056,9 @@
               "string",
               "null"
             ]
+          },
+          "bitmapSelectionSupported": {
+            "type": "boolean"
           }
         }
       },
@@ -28874,11 +29160,19 @@
           },
           "subtitleTrackId": {
             "type": "string",
-            "description": "Canonical subtitle-N index or off; DVB/Teletext cannot be promised as WebVTT."
+            "description": "Canonical subtitle-N index or off. Bitmap tracks require explicit bitmap-png delivery."
           },
           "streamBasePositionSeconds": {
             "type": "integer",
             "minimum": 0
+          },
+          "deliveryFormat": {
+            "type": "string",
+            "enum": [
+              "webvtt",
+              "bitmap-png"
+            ],
+            "description": "Explicit bitmap-png opt-in. Absent or webvtt preserves legacy text delivery."
           }
         }
       },
@@ -29162,6 +29456,139 @@
                   }
                 ]
               }
+            }
+          }
+        }
+      },
+      "RecordingBitmapSubtitleManifest": {
+        "type": "object",
+        "required": [
+          "mediaSession",
+          "deliveryFormat",
+          "windowDurationMs",
+          "basePath"
+        ],
+        "properties": {
+          "mediaSession": {
+            "type": "object",
+            "required": [
+              "id",
+              "state",
+              "subtitleTrackId"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "const": "ready"
+              },
+              "subtitleTrackId": {
+                "type": "string",
+                "pattern": "^subtitle-[1-9][0-9]*$"
+              }
+            }
+          },
+          "deliveryFormat": {
+            "type": "string",
+            "const": "bitmap-png"
+          },
+          "windowDurationMs": {
+            "type": "integer",
+            "const": 60000
+          },
+          "basePath": {
+            "type": "string",
+            "description": "Session-bound relative Public-v1 media path ending with a slash."
+          }
+        }
+      },
+      "RecordingBitmapSubtitleRectangle": {
+        "type": "object",
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height",
+          "forced",
+          "asset"
+        ],
+        "properties": {
+          "x": {
+            "type": "integer"
+          },
+          "y": {
+            "type": "integer"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "forced": {
+            "type": "boolean"
+          },
+          "asset": {
+            "type": "string",
+            "pattern": "^cue-[0-9]+-[0-9]+\\.png$"
+          }
+        }
+      },
+      "RecordingBitmapSubtitleEvent": {
+        "type": "object",
+        "required": [
+          "startMs",
+          "endMs",
+          "canvasWidth",
+          "canvasHeight",
+          "rectangles"
+        ],
+        "properties": {
+          "startMs": {
+            "type": "integer"
+          },
+          "endMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "canvasWidth": {
+            "type": "integer"
+          },
+          "canvasHeight": {
+            "type": "integer"
+          },
+          "rectangles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordingBitmapSubtitleRectangle"
+            }
+          }
+        }
+      },
+      "RecordingBitmapSubtitleWindow": {
+        "type": "object",
+        "required": [
+          "windowStartMs",
+          "windowEndMs",
+          "events"
+        ],
+        "properties": {
+          "windowStartMs": {
+            "type": "integer"
+          },
+          "windowEndMs": {
+            "type": "integer"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordingBitmapSubtitleEvent"
             }
           }
         }

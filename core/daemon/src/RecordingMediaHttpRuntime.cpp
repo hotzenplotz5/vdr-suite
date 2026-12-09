@@ -815,7 +815,8 @@ int runRecordingMediaHttpRuntime(
                     selection.backendId + "\",\"sessionId\":\"" + id +
                     "\",\"subtitleTrackId\":\"" + selection.subtitleTrackId +
                     "\",\"streamBasePositionSeconds\":" +
-                    std::to_string(selection.streamBasePositionSeconds) + "}";
+                    std::to_string(selection.streamBasePositionSeconds) +
+                    (selection.bitmapDeliveryRequested ? ",\"deliveryFormat\":\"bitmap-png\"}" : "}");
                 ApiResponse result = recordingMediaSessionController.handleRequest(
                     safeRequest, verifiedDevice.actor.actorId);
                 result.headers.erase("Set-Cookie");
@@ -826,8 +827,11 @@ int runRecordingMediaHttpRuntime(
                 if (result.statusCode == 200 &&
                     (result.body.size() > 1024U * 1024U ||
                      (selection.subtitleTrackId != "off" &&
-                      (result.contentType.rfind("text/vtt", 0) != 0 ||
-                       result.body.rfind("WEBVTT", 0) != 0)) ||
+                      (selection.bitmapDeliveryRequested ?
+                        (result.contentType != "application/json" ||
+                         result.body.find("\"deliveryFormat\":\"bitmap-png\"") == std::string::npos) :
+                        (result.contentType.rfind("text/vtt", 0) != 0 ||
+                         result.body.rfind("WEBVTT", 0) != 0))) ||
                      (selection.subtitleTrackId == "off" &&
                       result.contentType != "application/json")))
                     return error(503, "device_subtitle_delivery_invalid");

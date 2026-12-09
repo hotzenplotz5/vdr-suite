@@ -53,6 +53,7 @@ IMAGE_GALLERY_AUDITED = {
 }
 
 MEDIA_TRANSPORT_AUDITED = {
+    "/api/v1/media/sessions/{sessionId}/recording/subtitles/{trackId}/{artifact}": {"get": "BitmapSubtitleMarker"},
     "/api/v1/media/sessions/{sessionId}/hls/{artifact}": {"get": "HlsMarker"},
     "/api/v1/media/sessions/{sessionId}/live/stream.mp4": {"get": "LiveSuffix"},
     "/api/v1/media/sessions/{sessionId}/recording/stream.mp4": {"get": "RecordingStreamSuffix"},

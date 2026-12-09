@@ -22,6 +22,7 @@ public:
         int& sourceSubtitleStreamIndex);
 
     static bool subtitleTrackSelectable(MediaSubtitleFormat format);
+    static bool bitmapSubtitleFormat(MediaSubtitleFormat format);
 
     // subtitleOffSelectedState: -1 unknown, 0 not off, 1 off.
     static std::string json(
@@ -34,5 +35,6 @@ public:
             "profile_does_not_deliver_selectable_subtitles",
         bool subtitleOffSupported = true,
         int subtitleOffSelectedState = 1,
-        int selectedSubtitleStreamIndex = -1);
+        int selectedSubtitleStreamIndex = -1,
+        bool bitmapDeliveryAvailable = false);
 };

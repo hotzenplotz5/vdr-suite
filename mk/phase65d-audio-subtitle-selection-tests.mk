@@ -13,6 +13,7 @@ DAEMON_SRC += \
 	test-phase65d-recording-media-track-contract \
 	test-phase65d-recording-subtitle-sidecar \
 	test-phase65d-recording-subtitle-webvtt \
+	test-phase65d-recording-bitmap-subtitle \
 	test-phase65d-recording-audio-track-selection-request-parser \
 	test-phase65d-recording-subtitle-track-selection-request-parser \
 	test-phase65d-recording-audio-track-preference-parser \
@@ -46,6 +47,41 @@ test-phase65d-recording-subtitle-sidecar:
 		core/media/tests/test_recording_subtitle_sidecar.cpp \
 		-o $(BUILD_DIR)/test_phase65d_recording_subtitle_sidecar
 	$(BUILD_DIR)/test_phase65d_recording_subtitle_sidecar
+
+test-phase65d-recording-bitmap-subtitle:
+	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
+		core/media/tests/test_recording_bitmap_subtitle.cpp \
+		-o $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle
+	$(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle
+	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
+		core/media/tests/test_recording_bitmap_subtitle_cache.cpp \
+		-o $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_cache
+	$(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_cache
+
+# Native decoder coverage is run by Recording R2 CI with Libav headers.
+.PHONY: bitmap-subtitle-worker test-phase65d-recording-bitmap-subtitle-decoder
+ifneq ($(shell $(PKG_CONFIG) --exists libavcodec libavformat libavutil 2>/dev/null && printf yes),)
+build-runtime-binaries: bitmap-subtitle-worker
+endif
+
+bitmap-subtitle-worker: $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode
+
+$(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode: core/media/src/RecordingBitmapSubtitleDecoder.cpp core/media/src/RecordingBitmapSubtitleWorker.cpp core/media/include/RecordingBitmapSubtitleDecoder.h core/media/include/RecordingBitmapSubtitleCache.h core/media/include/RecordingBitmapSubtitle.h
+	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
+		$(shell $(PKG_CONFIG) --cflags libavcodec libavformat libavutil) \
+		core/media/src/RecordingBitmapSubtitleDecoder.cpp \
+		core/media/src/RecordingBitmapSubtitleWorker.cpp \
+		$(shell $(PKG_CONFIG) --libs libavcodec libavformat libavutil) \
+		-o $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode
+
+test-phase65d-recording-bitmap-subtitle-decoder: bitmap-subtitle-worker
+	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
+		$(shell $(PKG_CONFIG) --cflags libavcodec libavformat libavutil) \
+		core/media/src/RecordingBitmapSubtitleDecoder.cpp \
+		core/media/tests/test_recording_bitmap_subtitle_decoder.cpp \
+		$(shell $(PKG_CONFIG) --libs libavcodec libavformat libavutil) \
+		-o $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_decoder
+	python3 core/media/tests/test_recording_bitmap_subtitle_fixtures.py $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_decoder $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode
 
 test-phase65d-recording-subtitle-webvtt:
 	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
@@ -110,5 +146,5 @@ test-phase65d-recording-hls-audio-replacement:
 	node --check web/frontend/api/recording-fallback-controls.js
 	node web/frontend/tests/test_phase65d_recording_hls_audio_replacement.js
 
-test-fast: test-phase65d-recording-media-track-contract test-phase65d-recording-subtitle-sidecar test-phase65d-recording-subtitle-webvtt test-phase65d-recording-audio-track-selection-request-parser test-phase65d-recording-subtitle-track-selection-request-parser test-phase65d-recording-audio-track-preference-parser test-phase65d-recording-audio-track-selection-runtime
+test-fast: test-phase65d-recording-bitmap-subtitle test-phase65d-recording-media-track-contract test-phase65d-recording-subtitle-sidecar test-phase65d-recording-subtitle-webvtt test-phase65d-recording-audio-track-selection-request-parser test-phase65d-recording-subtitle-track-selection-request-parser test-phase65d-recording-audio-track-preference-parser test-phase65d-recording-audio-track-selection-runtime
 test-frontend-i18n: test-phase65d-recording-track-controls test-phase65d-recording-hls-audio-replacement

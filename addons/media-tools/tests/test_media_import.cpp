@@ -57,6 +57,10 @@ struct FakeProcess : ProcessRunner {
         return tools.encoding;
     }
     std::vector<std::string> lastVideoEncode;
+    std::vector<std::string> lastBitmapEncode;
+    std::string bitmapSourceReport, bitmapReadbackReport;
+    bool failBitmapCopy = false;
+    int bitmapCopies = 0;
     std::string executable(MediaTool tool) const override {
         return tools.forTool(tool);
     }
@@ -71,6 +75,10 @@ struct FakeProcess : ProcessRunner {
             assert(output);
             ++probes;
             const fs::path target = argv.back();
+            if (std::find(argv.begin(), argv.end(), "s") != argv.end()) {
+                return {0, target.filename() == "subtitles.bitmap.mks"
+                    ? bitmapReadbackReport : bitmapSourceReport};
+            }
             const bool duration = std::find(argv.begin(), argv.end(),
                 "format=duration") != argv.end();
             if (std::find(argv.begin(), argv.end(),
@@ -92,7 +100,7 @@ struct FakeProcess : ProcessRunner {
                 return {0, transcodes ? "h264\nh264\n" : codec + codec};
             }
             probedSource = target;
-            assert(probedSource.filename() == "input.mp4");
+            assert(probedSource.filename() == "input.mp4" || probedSource.filename() == "input.mkv");
             assert(fs::exists(probedSource));
             std::ifstream in(probedSource, std::ios::binary);
             const std::string data((std::istreambuf_iterator<char>(in)),
@@ -106,6 +114,13 @@ struct FakeProcess : ProcessRunner {
             assert(input != argv.end() && (input + 1) != argv.end());
             assert(fs::path(*(input + 1)) == probedSource);
             assert(std::find(argv.begin(), argv.end(), "-fs") != argv.end());
+            if (fs::path(argv.back()).filename() == "subtitles.bitmap.mks") {
+                ++bitmapCopies;
+                lastBitmapEncode = argv;
+                if (failBitmapCopy) return {1, ""};
+                std::ofstream(argv.back()) << "synthetic bitmap sidecar";
+                return {0, ""};
+            }
             const bool encodeVideo =
                 std::find(argv.begin(), argv.end(), "libx264") != argv.end();
             const bool encodeAudio =
@@ -154,6 +169,47 @@ void mustFail(F&& f) {
 
 int main() {
     int checks = 0;
+    {
+        const std::string sourceInventory =
+            "codec_name=subrip|nb_read_packets=N/A|disposition:default=0|disposition:forced=0\n"
+            "codec_name=hdmv_pgs_subtitle|nb_read_packets=N/A|disposition:default=0|disposition:forced=1|tag:language=deu\n"
+            "codec_name=dvd_subtitle|nb_read_packets=N/A|disposition:default=1|disposition:forced=0|tag:language=eng\n";
+        const std::string copiedInventory =
+            "codec_name=hdmv_pgs_subtitle|nb_read_packets=2|disposition:default=0|disposition:forced=1|tag:language=deu\n"
+            "codec_name=dvd_subtitle|nb_read_packets=1|disposition:default=1|disposition:forced=0|tag:language=eng\n";
+        for (int scenario = 0; scenario < 4; ++scenario) {
+            Fixture f;
+            const auto mkv = f.input / "Sample.mkv";
+            fs::rename(f.source, mkv);
+            f.source = mkv;
+            FakeProcess runner;
+            runner.bitmapSourceReport = scenario == 3 ? "" : sourceInventory;
+            runner.bitmapReadbackReport = scenario == 2 ? "" : copiedInventory;
+            runner.failBitmapCopy = scenario == 1;
+            const auto plan = inspectImport(f.request());
+            if (scenario == 1 || scenario == 2) {
+                mustFail([&] { (void)executeRemuxImport(plan, runner, [](const ImportPlan&) {}); });
+                assert(runner.indices == 0 && !fs::exists(plan.titleDirectory));
+            } else {
+                const auto result = executeRemuxImport(plan, runner, [](const ImportPlan&) {});
+                assert(fs::exists(result / "00001.ts") && fs::exists(result / "index"));
+                assert(fs::exists(result / "subtitles.bitmap.mks") == (scenario == 0));
+                if (scenario == 0) {
+                    const auto& args = runner.lastBitmapEncode;
+                    assert(runner.bitmapCopies == 1 && runner.remuxes == 1);
+                    assert(std::find(args.begin(), args.end(), "0:s:0") == args.end());
+                    assert(std::find(args.begin(), args.end(), "0:s:1") != args.end());
+                    assert(std::find(args.begin(), args.end(), "0:s:2") != args.end());
+                    assert(std::find(args.begin(), args.end(), "-c:s") != args.end());
+                    assert(std::find(args.begin(), args.end(), "copy") != args.end());
+                } else assert(runner.bitmapCopies == 0);
+            }
+            assert(fs::is_regular_file(f.source));
+            for (const auto& entry : fs::directory_iterator(f.video))
+                assert(entry.path().filename().string().rfind(".vdr-suite-import-", 0) != 0);
+            ++checks;
+        }
+    }
     {
         // MT.I3.2: configurable backend paths, unchanged production defaults.
         MediaToolExecutables defaults;

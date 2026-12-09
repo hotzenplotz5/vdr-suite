@@ -2,6 +2,7 @@
 #include "MediaCheck.h"
 #include "MediaShrink.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <chrono>
@@ -50,6 +51,10 @@ struct NativeFfmpegWithSyntheticVdrIndex final : ProcessRunner {
         assert(!command.empty());
         if (command[0] != "/usr/bin/vdr") {
             const auto result = tools.run(command, capture);
+            if (command[0] == "/usr/bin/ffprobe" &&
+                std::find(command.begin(), command.end(), "s") != command.end())
+                std::cout << "BITMAP_FIXTURE_PROBE=" << std::filesystem::path(command.back()).filename()
+                          << " exit=" << result.exitCode << "\n" << result.output << std::flush;
             if (result.exitCode != 0 && command[0] == "/usr/bin/ffmpeg") {
                 // Test fixture only: re-run failed FFmpeg against our own
                 // disposable file, printing bounded diagnostic stderr.
@@ -115,7 +120,9 @@ struct NativeFfmpegWithSyntheticVdrIndex final : ProcessRunner {
 };
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const bool bitmapOnly = argc == 2 && std::string(argv[1]) == "--bitmap-only";
+    assert(argc == 1 || bitmapOnly);
     Fixture fixture;
     NativeFfmpegWithSyntheticVdrIndex runner;
     const auto generated = runner.tools.run({
@@ -147,6 +154,120 @@ int main() {
     assert(report.syncErrors == 0 && report.transportErrors == 0);
     assert(report.trailingBytes == 0);
     assert(report.status() != "errors");
+
+    // Original, tiny, synthetic PGS display and clear; no commercial media.
+    const std::string hex =
+        "504700015f9000015f90160013078004381000008000000100000040006400c8"
+        "504700015f9000015f9017000a0100006400c800020002"
+        "504700015f9000015f9014000c0000001080800001eb8080ff"
+        "504700015f9000015f90150013000000c000200020101000001010000"
+        "504700015f9000015f90800000"
+        "504700041eb000041eb016000b0780043810000100000000"
+        "504700041eb000041eb0800000";
+    const auto sup = fixture.root / "fixture.sup";
+    {
+        std::ofstream output(sup, std::ios::binary);
+        for (std::size_t i = 0; i < hex.size(); i += 2)
+            output.put(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
+        assert(output.good());
+    }
+    // Deterministic 741-byte subtitle-only Matroska fixture. Generated from
+    // the synthetic PGS rectangle above with FFmpeg 7.1.5 dvdsub, then
+    // stream-copied to Matroska. FFmpeg 8.0.1's PGS -> DVD encoder fixture
+    // can produce an empty stream; do not make an import test depend on it.
+    // Contains one DVD bitmap packet at 0 ms, duration 2000 ms.
+    const std::string dvdHex =
+        "1a45dfa3a34286810142f7810142f2810442f381084282886d6174726f736b61"
+        "42878104428581021853806701000000000002b1114d9b74c0bf84829c61104d"
+        "bb8b53ab841549a96653ac81a14dbb8b53ab841654ae6b53ac81ef4dbb8c53ab"
+        "841254c36753ac8201cc4dbb8c53ab841c53bb6b53ac820291ec010000000000"
+        "0053000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000001549a966c9bf844dbfe39b"
+        "2ad7b1830f42404d808c4c61766636312e372e31303357418c4c61766636312e"
+        "372e31303373a490db099fc105d01839a1fcf09bd5bdfc47448988409f400000"
+        "0000001654ae6b40d7bf842805318dae01000000000000c8d7810173c588ca4a"
+        "b3dcae03db089c810022b59c83756e648881008688535f564f42535542838111"
+        "55ee810063a2409873697a653a203139323078313038300a70616c657474653a"
+        "203030303030302c203030303066662c203030666630302c206666303030302c"
+        "206666666630302c206666303066662c203030666666662c206666666666662c"
+        "203830383030302c203830383066662c203830303038302c203830666638302c"
+        "203030383038302c206666383038302c203535353535352c206161616161610a"
+        "1254c3674081bf84a01eaa1d73739f63c08067c89945a387454e434f44455244"
+        "878c4c61766636312e372e3130337373d663c08b63c588ca4ab3dcae03db0867"
+        "c8a145a387454e434f4445524487944c61766336312e31392e31303120647664"
+        "73756267c8a145a3884455524154494f4e44879330303a30303a30322e303030"
+        "303030303030001f43b675b9bf84ac8207ede78100a0aea1a881000000002400"
+        "0690900000001e0300700400f0050640650c80c9060004000500ff00af001e02"
+        "ff9b8207d01c53bb6b9bbf84f1d009febb93b38100b78ef78101f1820253f081"
+        "09b28207d0";
+    const auto dvd = fixture.root / "dvd.mks";
+    {
+        std::ofstream output(dvd, std::ios::binary);
+        for (std::size_t i = 0; i < dvdHex.size(); i += 2)
+            output.put(static_cast<char>(std::stoi(dvdHex.substr(i, 2), nullptr, 16)));
+        assert(output.good());
+    }
+    assert(fs::file_size(dvd) == 741);
+    const auto bitmapSource = fixture.input / "BitmapSample.mkv";
+    const auto bitmapCreated = runner.tools.run({
+        "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-y",
+        "-i", fixture.source.string(), "-itsoffset", "2", "-i", sup.string(),
+        "-itsoffset", "3", "-i", dvd.string(),
+        "-map", "0:v", "-map", "0:a", "-map", "1:s", "-map", "2:s", "-c", "copy",
+        "-metadata:s:s:0", "language=deu", "-metadata:s:s:0", "title=Deutsch Forced",
+        "-disposition:s:0", "forced", "-metadata:s:s:1", "language=eng",
+        "-disposition:s:1", "default", bitmapSource.string()
+    }, false);
+    assert(bitmapCreated.exitCode == 0);
+    // Prove the generated input is populated before blaming the importer.
+    const auto sourcePacketInventory = [&](const fs::path& file) {
+        const auto result = runner.tools.run({
+            "/usr/bin/ffprobe", "-v", "error", "-select_streams", "s",
+            "-count_packets", "-show_entries", "stream=index,codec_name,nb_read_packets",
+            "-of", "compact=p=0:nk=0", file.string()
+        }, true);
+        std::cout << "BITMAP_INPUT_PACKETS=" << file.filename() << "\n"
+                  << result.output << std::flush;
+        assert(result.exitCode == 0 && !result.output.empty());
+        assert(result.output.find("nb_read_packets=N/A") == std::string::npos);
+    };
+    sourcePacketInventory(dvd);
+    sourcePacketInventory(bitmapSource);
+    const auto bitmapBytes = fs::file_size(bitmapSource);
+    const auto bitmapRecording = executeRemuxImport(
+        inspectImport({fixture.input, fixture.video, bitmapSource}),
+        runner, [](const ImportPlan&) {});
+    const auto bitmapSidecar = bitmapRecording / "subtitles.bitmap.mks";
+    assert(fs::is_regular_file(bitmapSidecar) &&
+           fs::is_regular_file(bitmapRecording / "00001.ts") &&
+           fs::is_regular_file(bitmapRecording / "index") &&
+           fs::file_size(bitmapSource) == bitmapBytes);
+    for (const std::string track : {"s:0", "s:1"}) {
+        const auto packetProbe = [&](const fs::path& file) {
+            return runner.tools.run({
+                "/usr/bin/ffprobe", "-v", "error", "-select_streams", track,
+                "-show_entries", "packet=pts_time,duration_time,data_hash",
+                "-show_data_hash", "sha256", "-of", "compact=p=0:nk=0", file.string()
+            }, true);
+        };
+        const auto before = packetProbe(bitmapSource);
+        const auto after = packetProbe(bitmapSidecar);
+        assert(before.exitCode == 0 && after.exitCode == 0 &&
+               !before.output.empty() && before.output == after.output);
+    }
+    const auto metadata = runner.tools.run({
+        "/usr/bin/ffprobe", "-v", "error", "-select_streams", "s:0",
+        "-show_entries", "stream_tags=title,language:stream_disposition=forced",
+        "-of", "default=nw=1", bitmapSidecar.string()
+    }, true);
+    assert(metadata.exitCode == 0 &&
+           metadata.output.find("Deutsch Forced") != std::string::npos &&
+           metadata.output.find("language=deu") != std::string::npos &&
+           metadata.output.find("forced=1") != std::string::npos);
+    std::cout << "MEDIA_IMPORT_BITMAP_SUBTITLES=PASS codecs=PGS,DVD packets_and_timestamps_preserved=YES\n";
+
+    if (bitmapOnly) return 0;
 
     // Exercise the same real FFmpeg/FFprobe and real or simulated VDR index
     // against the committed disposable .rec. The original MUST remain intact.
