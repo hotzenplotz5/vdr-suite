@@ -4206,7 +4206,8 @@
           addon_not_installed: 'Media Tools ist auf diesem Backend nicht installiert.',
           handler_unavailable: 'Media Tools nicht verfügbar: Installation oder Handler konnte nicht verifiziert werden.',
           import_lock_unavailable: 'Media Tools momentan nicht verfügbar: Die Import-Synchronisationsdatei konnte nicht verwendet werden. Paketinstallation, Zugriffsrechte oder laufende Wartung prüfen.',
-          source_unavailable: 'Importquellen nicht verfügbar: Verzeichnis oder Quellenkonfiguration prüfen.',
+          source_unavailable: 'Importquellen nicht verfügbar: Verzeichnis oder Quellenkonfiguration prüfen. ' +
+            'Importordner unter Einstellungen → Add-ons → Media Tools einrichten oder überprüfen.',
           overlapping_roots: 'Ungültiges Importverzeichnis: Import- und VDR-Aufnahmeverzeichnis überschneiden sich. Bitte unter Einstellungen → Add-ons → Media Tools einen separaten Importordner außerhalb des Aufnahmeverzeichnisses wählen.',
           invalid_source_snapshot: 'Der Backend-Agent hat eine ungültige Quellenliste geliefert.',
           agent_unavailable: 'Backend-Agent nicht erreichbar oder nicht bereit.'
@@ -4352,7 +4353,8 @@
           : uncertainEmpty
           ? 'Keine Quellen verfügbar. Der Scanstatus ist unklar; Installation, Agent und Quellenkonfiguration prüfen.'
           : items.length === 0
-          ? 'Scan abgeschlossen: Keine unterstützten Filme gefunden.'
+          ? 'Scan abgeschlossen: Keine unterstützten Filme gefunden. ' +
+            'Importordner unter Einstellungen → Add-ons → Media Tools prüfen und danach erneut scannen.'
           : bounded && items.length >= MAX_IMPORT_FILMS
           ? 'Importgrenze: Höchstens 100 Filme pro Durchlauf. ' +
             '100 geprüfte Quellen werden angezeigt. Der Scan ist nicht ' +
@@ -5465,8 +5467,20 @@
     const root = element('section', 'media-import-panel');
     root.dataset.mobilePane = 'media';
     const heading = element('h3', '', 'Media Tools');
-    const guidance = element('p', '', 'Importquellen durchsuchen, Folgen prüfen und passende Filme ' +
-      'gezielt importieren. Erkannten Dubletten wird automatisch die Rectools-Markierung zugewiesen.');
+    const guidance = element('p', '', 'Vorhandene Videodateien (z. B. MP4 oder MKV) ' +
+      'als reguläre VDR-Aufnahmen importieren. Fertige Aufnahmen werden im Menü „Aufnahmen“ abgespielt. ' +
+      'Erkannten Dubletten wird automatisch die Rectools-Markierung zugewiesen.');
+    const setupHint = element('details', 'media-import-setup-help');
+    setupHint.appendChild(element('summary', '', 'Erste Schritte – wo liegen meine Filme?'));
+    setupHint.appendChild(element('p', '',
+      'Importordner einrichten unter Einstellungen → Add-ons → Media Tools → Importverzeichnisse. ' +
+      'Trage dort die lokalen Ordner deines VDR-Backends ein, z. B. /data/mp4 und /data/mkv, ' +
+      'jeweils mit einem Anzeigenamen. Das Aufnahmeverzeichnis ist das separate Ziel. ' +
+      'Hostname und IP-Adresse sind dafür nicht nötig.'));
+    setupHint.appendChild(element('p', '',
+      'Nach dem Speichern und Aktivieren: „Verzeichnis scannen“, Film auswählen, ' +
+      'technische Prüfung abwarten und „Diesen Film importieren“ bestätigen. ' +
+      'Importieren ist nicht dasselbe wie Abspielen.'));
     root.appendChild(heading);
     root.appendChild(guidance);
     const reloadButton = element('button', 'media-import-reload', 'Verzeichnis scannen');
@@ -5663,6 +5677,7 @@
     const titleBlock = element('div', 'media-import-title-block');
     titleBlock.appendChild(heading);
     titleBlock.appendChild(guidance);
+    titleBlock.appendChild(setupHint);
     const header = element('header', 'media-import-header');
     header.appendChild(titleBlock);
     header.appendChild(reloadButton);

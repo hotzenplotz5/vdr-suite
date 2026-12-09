@@ -456,6 +456,13 @@ async function test() {
     e.textContent === '+ Importordner hinzufügen');
   const firstSave = first.elements.find(e => e.textContent === 'Speichern');
   assert(firstEditor && !firstEditor.hidden && firstList);
+  const setupHelp = first.elements.find(e =>
+    e.className === 'settings-media-import-setup-help');
+  assert(setupHelp && setupHelp.open === true, 'first-run guidance is expanded');
+  assert(setupHelp.children[1].children.some(e =>
+    e.textContent.includes('/data/mp4') && e.textContent.includes('/data/mkv')));
+  assert(setupHelp.children[1].children.some(e =>
+    e.textContent.includes('Hostname oder IP-Adresse sind nicht erforderlich')));
   assert.equal(firstList.children.length, 0);
   assert(firstAdd && !firstAdd.disabled);
   assert(firstSave && firstSave.disabled, 'empty source rows cannot be saved');
@@ -469,7 +476,11 @@ async function test() {
   await flush();
   assert.equal(firstStore.initialSetup, false);
   assert.deepEqual(firstStore.sources, [{path: '/data/import', name: 'Import'}]);
-  assert(first.elements.some(e => e.textContent.includes('Gespeichert.')));
+  assert(first.elements.some(e => e.textContent.includes('Gespeichert.') &&
+    e.textContent.includes('Verzeichnis scannen')));
+  first.elements.find(e => e.textContent === 'Status aktualisieren').handlers.click();
+  await flush();
+  assert.equal(setupHelp.open, false, 'configured sources keep guidance compact');
 
   // Absence of a trustworthy VDR video root must stay visible to admin.
   // Never silently substitute the Ubuntu default or a browser-defined root.
