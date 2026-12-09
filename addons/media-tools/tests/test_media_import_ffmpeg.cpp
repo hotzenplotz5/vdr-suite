@@ -171,14 +171,44 @@ int main(int argc, char** argv) {
             output.put(static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16)));
         assert(output.good());
     }
-    const auto dvd = fixture.root / "dvd.mkv";
-    const auto dvdCreated = runner.tools.run({
-        "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-y",
-        "-f", "lavfi", "-i", "color=size=720x576:rate=25:duration=3",
-        "-fix_sub_duration", "-i", sup.string(), "-map", "0:v", "-map", "1:s",
-        "-c:v", "mpeg2video", "-c:s", "dvdsub", dvd.string()
-    }, false);
-    assert(dvdCreated.exitCode == 0);
+    // Deterministic 741-byte subtitle-only Matroska fixture. Generated from
+    // the synthetic PGS rectangle above with FFmpeg 7.1.5 dvdsub, then
+    // stream-copied to Matroska. FFmpeg 8.0.1's PGS -> DVD encoder fixture
+    // can produce an empty stream; do not make an import test depend on it.
+    // Contains one DVD bitmap packet at 0 ms, duration 2000 ms.
+    const std::string dvdHex =
+        "1a45dfa3a34286810142f7810142f2810442f381084282886d6174726f736b61"
+        "42878104428581021853806701000000000002b1114d9b74c0bf84829c61104d"
+        "bb8b53ab841549a96653ac81a14dbb8b53ab841654ae6b53ac81ef4dbb8c53ab"
+        "841254c36753ac8201cc4dbb8c53ab841c53bb6b53ac820291ec010000000000"
+        "0053000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000000000000000000000001549a966c9bf844dbfe39b"
+        "2ad7b1830f42404d808c4c61766636312e372e31303357418c4c61766636312e"
+        "372e31303373a490db099fc105d01839a1fcf09bd5bdfc47448988409f400000"
+        "0000001654ae6b40d7bf842805318dae01000000000000c8d7810173c588ca4a"
+        "b3dcae03db089c810022b59c83756e648881008688535f564f42535542838111"
+        "55ee810063a2409873697a653a203139323078313038300a70616c657474653a"
+        "203030303030302c203030303066662c203030666630302c206666303030302c"
+        "206666666630302c206666303066662c203030666666662c206666666666662c"
+        "203830383030302c203830383066662c203830303038302c203830666638302c"
+        "203030383038302c206666383038302c203535353535352c206161616161610a"
+        "1254c3674081bf84a01eaa1d73739f63c08067c89945a387454e434f44455244"
+        "878c4c61766636312e372e3130337373d663c08b63c588ca4ab3dcae03db0867"
+        "c8a145a387454e434f4445524487944c61766336312e31392e31303120647664"
+        "73756267c8a145a3884455524154494f4e44879330303a30303a30322e303030"
+        "303030303030001f43b675b9bf84ac8207ede78100a0aea1a881000000002400"
+        "0690900000001e0300700400f0050640650c80c9060004000500ff00af001e02"
+        "ff9b8207d01c53bb6b9bbf84f1d009febb93b38100b78ef78101f1820253f081"
+        "09b28207d0";
+    const auto dvd = fixture.root / "dvd.mks";
+    {
+        std::ofstream output(dvd, std::ios::binary);
+        for (std::size_t i = 0; i < dvdHex.size(); i += 2)
+            output.put(static_cast<char>(std::stoi(dvdHex.substr(i, 2), nullptr, 16)));
+        assert(output.good());
+    }
+    assert(fs::file_size(dvd) == 741);
     const auto bitmapSource = fixture.input / "BitmapSample.mkv";
     const auto bitmapCreated = runner.tools.run({
         "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-y",
