@@ -1,5 +1,6 @@
 """Generate tiny synthetic bitmap subtitle fixtures without copyrighted media."""
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
