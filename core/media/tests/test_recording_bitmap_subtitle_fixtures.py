@@ -58,6 +58,29 @@ def main():
                                      capture_output=True)
             assert invalid.returncode != 0 and not (workspace / "bitmap-subtitle-2").exists()
             assert not list(workspace.glob(".bitmap-subtitle-*"))
+        # Match the production VDR workspace convention: two MPEG-TS
+        # segments with explicit durations on the indexed concat timeline.
+        segmented = root / "workspace-segmented"
+        segmented.mkdir()
+        shutil.copyfile(root / "fixture.sup", segmented / "fixture.sup")
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", "-y",
+            "-f", "lavfi", "-i", "color=size=720x576:rate=25:duration=3",
+            "-fix_sub_duration", "-i", "fixture.sup",
+            "-map", "0:v", "-map", "1:s", "-c:v", "mpeg2video",
+            "-c:s", "dvbsub", "-f", "mpegts", "source-000001.ts",
+        ], cwd=segmented, check=True)
+        shutil.copyfile(segmented / "source-000001.ts", segmented / "source-000002.ts")
+        (segmented / "input.ffconcat").write_text(
+            "ffconcat version 1.0\nfile 'source-000001.ts'\nduration 3.000000\n"
+            "file 'source-000002.ts'\nduration 3.000000\n"
+        )
+        subprocess.run([str(worker), "0"], cwd=segmented, check=True, capture_output=True)
+        events = [line.split() for line in
+                  (segmented / "bitmap-subtitle-1" / "index").read_text().splitlines()
+                  if line.startswith("E ")]
+        visible_starts = [int(event[1]) for event in events if int(event[5]) > 0]
+        assert visible_starts == [0, 3000], visible_starts
         # A published cache from a different track consumes the same session
         # budget. Sparse data exercises the boundary without a large fixture.
         limited = root / "workspace-limited"
