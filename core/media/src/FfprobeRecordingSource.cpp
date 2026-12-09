@@ -166,8 +166,16 @@ FfprobeRecordingPlan FfprobeRecordingSource::commandPlan() const
     return plan;
 }
 
+FfprobeRecordingPlan FfprobeRecordingSource::bitmapSidecarPlan(const std::string& path) const
+{
+    auto plan = commandPlan();
+    plan.argv.erase(plan.argv.begin() + 3, plan.argv.begin() + 9);
+    plan.argv.insert(plan.argv.begin() + 3, {"-f", "matroska", "-i", path});
+    return plan;
+}
+
 FfprobeRecordingResult FfprobeRecordingSource::parse(
-    const std::string& output) const
+    const std::string& output, bool subtitleOnly) const
 {
     FfprobeRecordingResult result;
     result.source.resourceKind = MediaResourceKind::Recording;
@@ -239,6 +247,13 @@ FfprobeRecordingResult FfprobeRecordingSource::parse(
             subtitle.hearingImpaired = flagValue(fields, "disposition:hearing_impaired");
             result.source.subtitleStreams.push_back(subtitle);
         }
+    }
+
+    if (subtitleOnly) {
+        result.valid = result.source.videoStreams.empty() && result.source.audioStreams.empty() &&
+            !result.source.subtitleStreams.empty();
+        if (!result.valid) result.reasonCode = "invalid_bitmap_subtitle_sidecar_inventory";
+        return result;
     }
 
     if (result.source.videoStreams.empty() && result.source.audioStreams.empty()) {
