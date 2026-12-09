@@ -24,6 +24,12 @@ BitmapSubtitleDecodeResult decodeRecordingBitmapSubtitles(
     int sourceSubtitleStreamIndex,
     const std::function<bool(BitmapSubtitleEvent&&)>& consume);
 
+// A subtitle-only Matroska sidecar contains recording-relative PTS values.
+// Unlike a concat input, its first subtitle timestamp is not the time origin.
+BitmapSubtitleDecodeResult decodeRecordingBitmapSubtitleSidecar(
+    const std::string& path, int sourceSubtitleStreamIndex,
+    const std::function<bool(BitmapSubtitleEvent&&)>& consume);
+
 // Encode a single rectangle as a transparent PNG, without touching video.
 bool encodeBitmapSubtitlePng(const BitmapSubtitleRect& rect, std::string& png);
 
