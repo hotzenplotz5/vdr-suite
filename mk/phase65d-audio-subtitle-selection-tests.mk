@@ -72,7 +72,7 @@ $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode: core/media/src/RecordingBitmapSub
 		core/media/src/RecordingBitmapSubtitleDecoder.cpp \
 		core/media/src/RecordingBitmapSubtitleWorker.cpp \
 		$(shell $(PKG_CONFIG) --libs libavcodec libavformat libavutil) \
-		-o $@
+		-o $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode
 
 test-phase65d-recording-bitmap-subtitle-decoder: bitmap-subtitle-worker
 	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
