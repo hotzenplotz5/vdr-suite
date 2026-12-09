@@ -197,8 +197,25 @@
     section.className = 'settings-media-import-source-editor';
     section.appendChild(node('h4', 'Media Tools – Importverzeichnisse'));
     section.appendChild(node('p',
-      'Importordner hinzufügen, benennen oder entfernen. ' +
-      'Der oberste Eintrag ist das Standardverzeichnis.'));
+      'Hier legst du fest, wo auf dem ausgewählten VDR-Backend deine vorhandenen ' +
+      'Filme liegen (z. B. MP4 oder MKV). Der oberste Eintrag ist das Standardverzeichnis. ' +
+      'Das VDR-Aufnahmeverzeichnis ist dagegen das Ziel für fertig importierte Aufnahmen.'));
+    const setupHelp = node('details');
+    setupHelp.className = 'settings-media-import-setup-help';
+    setupHelp.appendChild(node('summary', 'So richtest du den Medienimport ein'));
+    const steps = node('ol');
+    [
+      'VDR-Aufnahmeverzeichnis prüfen. Nur wenn es nicht automatisch erkannt wird, einmalig den tatsächlichen Aufnahmeordner des VDR eintragen.',
+      '„+ Importordner hinzufügen“ wählen. Beispielsweise Importverzeichnis /data/mp4 und Anzeigename MP4-Filme eintragen. Für /data/mkv bei Bedarf eine zweite Quelle hinzufügen.',
+      '„Speichern“ wählen und Media Tools bei Bedarf aktivieren. Bei den Pfaden handelt es sich um lokale Ordner auf dem VDR-Backend, nicht um Ordner auf dem PC. Hostname oder IP-Adresse sind nicht erforderlich.',
+      'Im Menü „Media Tools“ auf „Verzeichnis scannen“ klicken, einen Film auswählen, die technische Prüfung ansehen und den gewünschten Import ausdrücklich bestätigen.'
+    ].forEach(function (step) { steps.appendChild(node('li', step)); });
+    setupHelp.appendChild(steps);
+    setupHelp.appendChild(node('p',
+      'Wichtig: Import- und Aufnahmeverzeichnis müssen getrennt sein. ' +
+      'Die Beispielpfade sind keine Vorgabe für dein System. ' +
+      'Der Import erzeugt eine reguläre VDR-Aufnahme; zum Abspielen fertiger Aufnahmen verwendest du das Menü „Aufnahmen“.'));
+    section.appendChild(setupHelp);
     const destination = node('p', '');
     const destinationLabel = node('div', 'VDR-Aufnahmeverzeichnis');
     destinationLabel.className = 'settings-media-import-destination-label';
@@ -364,6 +381,7 @@
         firstRootLabel.hidden = !(value.initialSetup === true && !value.videoRoot);
         firstRootInput.value = '';
         section.hidden = false;
+        setupHelp.open = value.initialSetup === true;
         renderRows();
         status.textContent = value.initialSetup === true
           ? 'Noch keine Importverzeichnisse eingerichtet. ' +
@@ -426,7 +444,8 @@
         showDestination(result.videoRoot);
         renderRows();
         status.textContent = 'Gespeichert. Der Backend-Agent übernimmt die ' +
-          'Änderung beim nächsten Scan; kein Neustart erforderlich.';
+          'Änderung beim nächsten Scan; kein Neustart erforderlich. ' +
+          'Öffne anschließend „Media Tools“ und wähle „Verzeichnis scannen“.';
       }).catch(function (error) {
         status.textContent = 'Nicht gespeichert: ' + error.message;
       }).finally(function () {
@@ -444,8 +463,10 @@
     card.className = 'module-placeholder settings-card settings-addons-card';
     card.appendChild(node('h3', 'Media Tools'));
     card.appendChild(node('p',
-      'Media Tools werden separat installiert. Hier kannst du das Add-on aktivieren, ' +
-      'seine Betriebsbereitschaft prüfen und Importverzeichnisse konfigurieren.'));
+      'Media Tools übernehmen vorhandene Videodateien in das VDR-Aufnahmeformat. ' +
+      'Hier kannst du das separat installierte Add-on aktivieren, seine Betriebsbereitschaft ' +
+      'prüfen und die lokalen Importverzeichnisse konfigurieren. Für die Wiedergabe bereits ' +
+      'vorhandener VDR-Aufnahmen ist kein Import nötig.'));
     const status = node('p', 'Aktivierung wird geladen …');
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');

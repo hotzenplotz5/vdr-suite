@@ -4279,6 +4279,16 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(await context.refreshMediaImportVisibility('backend-a'), true);
   context.selectModule('media-import');
   await settle();
+  const setupHint = findClass(mount, 'media-import-setup-help');
+  assert(setupHint && setupHint.children.some(e =>
+    e.textContent.includes('Einstellungen → Add-ons → Media Tools') &&
+    e.textContent.includes('/data/mp4') && e.textContent.includes('/data/mkv')),
+    'empty inventory offers the actual source configuration location');
+  assert(setupHint.children.some(e =>
+    e.textContent.includes('Importieren ist nicht dasselbe wie Abspielen')));
+  assert(findClass(mount, 'media-import-scan-notice').textContent.includes(
+    'Importordner unter Einstellungen → Add-ons → Media Tools prüfen'),
+    'successful empty scan points back to existing settings');
   const snapshotHistory = findClass(mount, 'media-import-recent-results');
   const snapshotRow = findClass(snapshotHistory, 'media-import-recent-row');
   assert(snapshotRow.textContent.includes(
