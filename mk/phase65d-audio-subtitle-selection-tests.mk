@@ -54,6 +54,17 @@ test-phase65d-recording-bitmap-subtitle:
 		-o $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle
 	$(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle
 
+# Native decoder coverage is run by Recording R2 CI with Libav headers.
+.PHONY: test-phase65d-recording-bitmap-subtitle-decoder
+test-phase65d-recording-bitmap-subtitle-decoder:
+	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
+		$(shell $(PKG_CONFIG) --cflags libavcodec libavformat libavutil) \
+		core/media/src/RecordingBitmapSubtitleDecoder.cpp \
+		core/media/tests/test_recording_bitmap_subtitle_decoder.cpp \
+		$(shell $(PKG_CONFIG) --libs libavcodec libavformat libavutil) \
+		-o $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_decoder
+	python3 core/media/tests/test_recording_bitmap_subtitle_fixtures.py $(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_decoder
+
 test-phase65d-recording-subtitle-webvtt:
 	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
 		core/media/src/RecordingSubtitleWebVtt.cpp \
