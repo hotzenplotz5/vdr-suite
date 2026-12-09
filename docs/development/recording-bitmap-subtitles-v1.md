@@ -51,15 +51,18 @@ retains these events without converting them to text.
 ## Implementation and evidence
 
 1. Source inventory: DVD and PGS format recognition and regressions committed.
-2. Shared indexed-palette RGBA conversion, display set and clear/expiry
-   timeline model: committed with focused local C++ tests. Actual FFmpeg
-   demux/decode and PNG encoding are separate, still open.
-3. Reuse trusted workspace input.ffconcat; decode selected subtitle packets
-   through FFmpeg/libavcodec. Verify demuxer start-time normalization, segment
-   boundaries, decoder canvas size, multi-rectangle composition and real
-   forced/clear semantics for each codec. Preserve the existing process
-   lifecycle, timeout/cancellation and cache ownership. Resolve the required
-   development/runtime dependencies across supported packaging targets.
+2. Shared indexed-palette RGBA conversion, display set, clear/expiry and
+   absolute window carry-in model: source and focused C++ regression
+   verified locally against the exact committed blobs.
+3. Native FFmpeg/libavcodec selected-subtitle demux/decode and per-rectangle
+   PNG encoding: source committed. The real-codec regression builds from
+   synthetic SUP plus generated DVD/DVB fixtures in existing Recording R2 CI.
+   The fixture generation was exercised with FFmpeg locally; native decoder
+   compilation/runtime evidence is not yet available in the local environment
+   (Libav development headers absent). Verify segment boundaries,
+   demuxer start-time normalization and forced/clear semantics.
+   Production worker invocation, cache ownership, cancellation and
+   distribution packaging are not connected yet.
 4. Production API selection, manifest/window/asset delivery and reference
    client compatibility; session teardown/expiry and cross-owner tests.
 5. Existing browser track owner: positioned transparent overlay, native
