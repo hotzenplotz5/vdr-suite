@@ -28,6 +28,12 @@ jobs:
           node web/frontend/tests/test_phase65d_recording_subtitle_track_controls.js
           node clients/reference-js/tests/test_public_v1_f7_device_resume_flow.js
           python3 tools/check_public_v1_openapi.py
+      - name: Verify bitmap subtitle import and packet preservation
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          make test-addon-media-import
+          make test-addon-media-import-ffmpeg MEDIA_TOOLS_FFMPEG_TEST_ARGS=--bitmap-only
       - name: Run Recording Public API identity and permission tests
         run: |
           make -j2 --output-sync=target             test-public-recording-identity-repository             test-public-recording-collection-projection             test-public-recording-collection-api             test-public-recording-collection-security             test-recording-action-execution-controller             test-phase69-public-api-contract-root             test-security-device-authentication
