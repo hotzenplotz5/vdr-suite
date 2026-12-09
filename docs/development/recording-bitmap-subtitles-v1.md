@@ -60,9 +60,36 @@ Artifacts are `window-<absolute milliseconds>.json` and `cue-N-M.png`.
 Window events carry start/end milliseconds (null for open-ended), canvas
 width/height and positioned PNG rectangles with forced flags. Empty rectangle
 lists clear the preceding display. Existing text and OFF responses remain unchanged.
-The browser source now requests bitmap windows and overlays their rectangles
-on the existing video element; browser runtime/seek/fullscreen testing and
-formal OpenAPI/reference-client updates remain outstanding.
+The browser source requests bitmap windows and overlays their rectangles on
+the existing video element. OpenAPI and the reference client describe and
+negotiate this contract. The focused Recording R2 contract job passed on
+6222bde64ccb527250632aecf6dd139b1ffc8afa (run 48248808797), including the
+native three-codec worker, simulated browser, reference client and OpenAPI
+checks. Physical browser/TV and real-recording acceptance remain open.
+
+## Resource ownership and browser prefetch
+
+The bitmap worker cache has a 256 MiB budget for PNG files and indexes
+across tracks within one existing playback workspace. The index and each
+PNG also fit the existing 16 MiB media-artifact size ceiling. A session
+serializes bitmap extraction so concurrent track requests cannot overspend
+the budget; a failed extraction is not published. Interrupted worker scratch
+is removed after process completion, and the existing MediaSession workspace
+lifecycle owns final deletion. These are implementation defaults, not measured
+limits from long real recordings. The current worker still scans the selected
+recording stream once on first use; the existing extraction timeout applies.
+
+The browser retains current and next time windows. It prefetches the next
+window and at most twelve near-future image nodes within ten seconds of media
+time; seeking discards irrelevant windows, and track/session disposal releases
+the cache. No new status polling or player is introduced. An explicit
+Automatisch (erzwungen) choice selects a dedicated forced track matching the
+known current audio language, preferring its default flag. Off and manual
+selection remain distinct choices. Mixed tracks with only some forced
+rectangles do not imply automatic full-track selection.
+
+New budget, prefetch and automatic-selection regressions are committed;
+their latest integrated CI evidence is still outstanding.
 
 ## Implementation and evidence
 
