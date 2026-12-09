@@ -1216,13 +1216,13 @@ void stageEmbeddedBitmapSubtitles(ProcessRunner& runner, const fs::path& source,
     const auto actual = probeImportBitmapTracks(runner, output, true);
     require(actual.size() == tracks.size(), "bitmap subtitle track count mismatch");
     for (std::size_t i = 0; i < tracks.size(); ++i) {
-        require(actual[i].codec == tracks[i].codec &&
-                actual[i].language == tracks[i].language &&
-                actual[i].defaultTrack == tracks[i].defaultTrack &&
-                actual[i].forced == tracks[i].forced &&
-                actual[i].hearingImpaired == tracks[i].hearingImpaired &&
-                actual[i].hasPackets,
-                "bitmap subtitle stream-copy readback mismatch");
+        const auto track = std::to_string(i + 1);
+        require(actual[i].codec == tracks[i].codec, "bitmap subtitle codec mismatch on track " + track);
+        require(actual[i].language == tracks[i].language, "bitmap subtitle language mismatch on track " + track);
+        require(actual[i].defaultTrack == tracks[i].defaultTrack, "bitmap subtitle default disposition mismatch on track " + track);
+        require(actual[i].forced == tracks[i].forced, "bitmap subtitle forced disposition mismatch on track " + track);
+        require(actual[i].hearingImpaired == tracks[i].hearingImpaired, "bitmap subtitle hearing-impaired disposition mismatch on track " + track);
+        require(actual[i].hasPackets, "bitmap subtitle packet readback empty on track " + track);
     }
 }
 } // namespace
