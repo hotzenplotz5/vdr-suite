@@ -77,4 +77,25 @@ inline const BitmapSubtitleEvent* activeBitmapSubtitleAt(
     return nullptr;
 }
 
+// Select display events for a half-open absolute Recording time window.
+// Carry the already active display into a new window, but never resurrect
+// an expired/cleared display. Returned indexes refer to the original event
+// vector; no bitmap payload is duplicated.
+inline std::vector<std::size_t> bitmapSubtitleWindow(
+    const std::vector<BitmapSubtitleEvent>& events,
+    std::int64_t startMs, std::int64_t endMs)
+{
+    std::vector<std::size_t> indexes;
+    if (endMs <= startMs) return indexes;
+    const auto* active = activeBitmapSubtitleAt(events, startMs);
+    if (active && active->startMs < startMs)
+        indexes.push_back(static_cast<std::size_t>(active - events.data()));
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        if (events[i].startMs < startMs) continue;
+        if (events[i].startMs >= endMs) break;
+        indexes.push_back(i);
+    }
+    return indexes;
+}
+
 } // namespace vdrsuite::media
