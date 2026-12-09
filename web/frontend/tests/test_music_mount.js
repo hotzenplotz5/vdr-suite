@@ -334,6 +334,8 @@ async function run(){
   const shellHtml=fs.readFileSync('web/frontend/index.html','utf8');
   assert(shellHtml.includes('data-queue-open="true"][data-options-open="false"][data-now-playing="false"] .suite-music-queue-panel { position:fixed;'));
   assert(shellHtml.includes('data-now-playing="true"] .suite-music-browser-cover'));
+  assert(shellHtml.includes('data-now-playing="false"] .suite-music-browser > .suite-music-buffer-controls { grid-column:3; grid-row:1; }'));
+  assert(shellHtml.includes('data-now-playing="true"] .suite-music-browser > .suite-music-buffer-controls { grid-column:2; grid-row:4; }'));
   assert(shellHtml.includes('padding-right:calc(clamp(18rem,25vw,24rem) + 2rem)'));
   assert(shellHtml.includes('@media(min-width:1050px) and (min-height:520px)'));
   function extract(from,to){const a=app.indexOf(from),b=app.indexOf(to,a);assert(a>=0&&b>a);return app.slice(a,b);}
@@ -396,6 +398,13 @@ async function run(){
   nowToggle.emit('click');nowBack.emit('click');assert.equal(persistentHost.dataset.nowPlaying,'false');
   assert.equal(localCalls.length,beforeImmersive);assert.equal(calls.length,beforeImmersiveReads);
   assert.equal(audio.src,'/audio/'+created[0].id);assert.equal(audio.paused,false);
+  const placeholder=persistentHost.find(e=>e.className==='suite-music-now-playing-placeholder');
+  assert.equal(placeholder.hidden,false,'missing artwork retains compact cover slot');
+  placeholder.emit('click');assert.equal(persistentHost.dataset.nowPlaying,'true');
+  nowBack.emit('click');assert.equal(persistentHost.dataset.nowPlaying,'false');
+  assert.equal(localCalls.length,beforeImmersive);assert.equal(calls.length,beforeImmersiveReads);
+  assert.equal(audio['aria-label'],'Local audio playback');
+  assert.equal(persistentHost.find(e=>e.tagName==='h3').textContent,'Song');
   byText('Shuffle local').emit('click');assert.equal(byText('Shuffle local')['aria-pressed'],'true');
   assert.equal(localCalls[0][1],'9223372036854775807');
   assert.equal(localCalls[0][2]['X-CSRF-Token'],'fixture');
@@ -552,6 +561,9 @@ async function run(){
   const bufferedAudio=host.find(e=>e.tagName==='audio');assert.equal(bufferedAudio.hidden,true);
   const localSeek=host.find(e=>e['aria-label']==='Local playback position');
   const localVolume=host.find(e=>e['aria-label']==='Local volume');
+  assert.equal(localSeek.parentNode.className,'suite-music-controls suite-music-buffer-controls');
+  assert.equal(localSeek.parentNode['aria-label'],'Local gapless playback');
+  assert.equal(localSeek.parentNode.hidden,false);
   const bufferedPlay=localSeek.parentNode.children[0];
   bufferedPlay.emit('click');await flush();assert.equal(context.state,'suspended');
   context.currentTime=11;localSeek.value='2';localSeek.emit('change');
@@ -576,6 +588,7 @@ async function run(){
   byText('Shuffle local').emit('click');byText('Shuffle local').emit('click');
   byText('Stop local').emit('click');for(let i=0;i<5;i++)await flush();
   assert(scheduled.stopped);assert.equal(bufferedAudio.hidden,false);assert.equal(playingCover.hidden,true);
+  assert.equal(localSeek.parentNode.hidden,true);
   assert(bufferSessions.every(s=>bufferCalls.some(c=>c[0]==='stop'&&c[1]===s.id)));
   // A large source uses direct playback, without fetching/decoding it.
   encodedSize=String(49*1024*1024);

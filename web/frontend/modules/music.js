@@ -139,6 +139,7 @@
     const clock=ms=>Number.isFinite(ms)&&ms>=0?Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0'):'—';
     const label=item=>[item.title,item.artist||item.albumArtist,item.trackCount===undefined?'':item.trackCount+' '+word('Titel','tracks')].filter(Boolean).join(' · ');
     const browserPanel=node('section',undefined,'suite-music-browser');
+    browserPanel.setAttribute('aria-label',word('Musikplayer auf diesem Gerät','Music player on this device'));
     const browserEnabled=features.independentAudio===true&&typeof api.createMusicSession==='function'&&typeof api.stopMusicSession==='function'&&typeof api.musicAudioUrl==='function';
     const browserTitle=node('h3',word('Auf diesem Gerät','On this device'));
     const browserCover=node('img',undefined,'suite-music-cover suite-music-browser-cover');
@@ -177,7 +178,7 @@
     }
     const audio=browserEnabled?node('audio'):null;
     if(browserEnabled){
-      audio.controls=true;audio.preload='metadata';
+      audio.controls=true;audio.preload='metadata';audio.setAttribute('aria-label',word('Lokale Audiowiedergabe','Local audio playback'));
       browserStatus.setAttribute('role','status');
       browserPanel.append(browserTitle,browserInfo,browserCover,audio,browserStatus,queuePanel,nowPlayingLabel,nowPlayingPlaceholder,localLyricsNotice);
     }
@@ -191,7 +192,7 @@
       if(!hasTrack||disposed)nowPlayingOpen=false;
       host.dataset.nowPlaying=String(nowPlayingOpen);
       nowPlayingLabel.hidden=!nowPlayingOpen;
-      nowPlayingPlaceholder.hidden=!nowPlayingOpen||!browserCover.hidden;
+      nowPlayingPlaceholder.hidden=!hasTrack||!browserCover.hidden;
       localLyricsNotice.hidden=!nowPlayingOpen||features.lyrics!==true;
       if(nowPlayingToggle)nowPlayingToggle.setAttribute('aria-expanded',String(nowPlayingOpen));
       if(nowPlayingBack)nowPlayingBack.hidden=!nowPlayingOpen;
@@ -368,7 +369,7 @@
     }
     function paintBrowserTrack(item){
       hasTrack=!!item;
-      browserTitle.textContent=item?word('Auf diesem Gerät: ','On this device: ')+item.title:word('Auf diesem Gerät','On this device');
+      browserTitle.textContent=item?item.title:word('Auf diesem Gerät','On this device');
       browserInfo.textContent=item?[item.artist,item.album].filter(Boolean).join(' · '):'';
       browserTitle.title=browserTitle.textContent;browserInfo.title=browserInfo.textContent;
       browserCover.hidden=true;browserCover.removeAttribute('src');
@@ -550,6 +551,7 @@
     }
     if(browserEnabled){
       const transport=node('div',undefined,'suite-music-controls suite-music-browser-transport');
+      transport.setAttribute('role','group');transport.setAttribute('aria-label',word('Lokale Wiedergabesteuerung','Local playback controls'));
       function iconControl(parent,icon,label,action){const b=button(parent,icon,action);b.setAttribute('aria-label',label);b.title=label;return b;}
       iconControl(transport,'⏮',word('Lokal vorheriger Titel','Local previous'),()=>browserStep(-1));
       iconControl(transport,'■',word('Lokal stoppen','Stop local'),stopBrowser);
@@ -566,6 +568,8 @@
       if(options.persistent){
         nowPlayingToggle=iconControl(transport,'⤢',word('Jetzt läuft öffnen','Open now playing'),()=>setNowPlaying(!nowPlayingOpen));
         nowPlayingToggle.className='suite-music-now-playing-toggle';nowPlayingToggle.setAttribute('aria-expanded','false');
+        browserCover.addEventListener('click',()=>setNowPlaying(!nowPlayingOpen));
+        nowPlayingPlaceholder.addEventListener('click',()=>setNowPlaying(!nowPlayingOpen));
         nowPlayingBack=button(browserPanel,word('‹ Zum Miniplayer','‹ Miniplayer'),()=>setNowPlaying(false));
         nowPlayingBack.className='suite-music-now-playing-back';nowPlayingBack.hidden=true;
         browserPanel.addEventListener('keydown',event=>{if(nowPlayingOpen&&event.key==='Escape'){event.preventDefault();setNowPlaying(false);}});
@@ -601,7 +605,8 @@
           prepareBufferedNext();
         });
         gapless.className='suite-music-advanced';gapless.setAttribute('aria-pressed','false');
-        bufferControls=node('div',undefined,'suite-music-controls');bufferControls.hidden=true;
+        bufferControls=node('div',undefined,'suite-music-controls suite-music-buffer-controls');bufferControls.hidden=true;
+        bufferControls.setAttribute('role','group');bufferControls.setAttribute('aria-label',word('Lokale Gapless-Wiedergabe','Local gapless playback'));
         bufferPlay=button(bufferControls,'Pause',()=>{
           if(!bufferEngine)return;
           const action=audioContext.state==='running'?audioContext.suspend():audioContext.resume();
