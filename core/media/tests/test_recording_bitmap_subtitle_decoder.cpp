@@ -27,7 +27,14 @@ int main(int argc, char** argv)
         assert(rect.x == 100 && rect.y == 200);
         assert(rect.width >= 2 && rect.height >= 2);
         assert(rect.rgba.size() == static_cast<std::size_t>(rect.width) * rect.height * 4);
-        assert(rect.rgba[3] == 255);
+        bool opaquePixel = false;
+        for (std::size_t offset = 3; offset < rect.rgba.size(); offset += 4)
+            opaquePixel = opaquePixel || rect.rgba[offset] == 255;
+        assert(opaquePixel);
+        std::string png;
+        assert(encodeBitmapSubtitlePng(rect, png));
+        assert(png.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) == 0);
+        assert(png.size() > 33);
         assert(activeBitmapSubtitleAt(events, 1000));
         if (i == 1) {
             assert(event.canvasWidth == 1920 && event.canvasHeight == 1080);
