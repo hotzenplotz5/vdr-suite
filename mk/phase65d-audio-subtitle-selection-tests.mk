@@ -60,6 +60,10 @@ test-phase65d-recording-bitmap-subtitle:
 
 # Native decoder coverage is run by Recording R2 CI with Libav headers.
 .PHONY: bitmap-subtitle-worker test-phase65d-recording-bitmap-subtitle-decoder
+ifneq ($(shell $(PKG_CONFIG) --exists libavcodec libavformat libavutil 2>/dev/null && printf yes),)
+build-runtime-binaries: bitmap-subtitle-worker
+endif
+
 bitmap-subtitle-worker: $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode
 
 $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode: core/media/src/RecordingBitmapSubtitleDecoder.cpp core/media/src/RecordingBitmapSubtitleWorker.cpp core/media/include/RecordingBitmapSubtitleDecoder.h core/media/include/RecordingBitmapSubtitleCache.h core/media/include/RecordingBitmapSubtitle.h
