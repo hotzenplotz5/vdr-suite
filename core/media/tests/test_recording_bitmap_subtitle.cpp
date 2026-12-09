@@ -52,4 +52,17 @@ int main()
         (std::vector<std::size_t>{3, 4}));
     assert(bitmapSubtitleWindow(events, 7000, 8000).empty());
     assert(bitmapSubtitleWindow(events, 1500, 1500).empty());
+
+    // A long timeline with duplicate timestamps and explicit clears keeps
+    // the same carry-in semantics, including lookups near the end.
+    std::vector<BitmapSubtitleEvent> longTimeline;
+    for (int i = 0; i < 10000; ++i) {
+        const std::int64_t start = i * 3000LL;
+        longTimeline.push_back({start, std::nullopt, 720, 576, {rect}});
+        longTimeline.push_back({start + 2000, std::nullopt, 720, 576, {}});
+    }
+    assert(activeBitmapSubtitleAt(longTimeline, 29998000) == &longTimeline[19998]);
+    assert(!activeBitmapSubtitleAt(longTimeline, 29999000));
+    assert(bitmapSubtitleWindow(longTimeline, 29998000, 30000000) ==
+        (std::vector<std::size_t>{19998, 19999}));
 }
