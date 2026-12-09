@@ -9,8 +9,8 @@ using namespace vdrsuite::media;
 
 int main(int argc, char** argv)
 {
-    assert(argc == 4);
-    for (int i = 1; i < argc; ++i) {
+    assert(argc == 5);
+    for (int i = 1; i < 4; ++i) {
         std::vector<BitmapSubtitleEvent> events;
         const auto result = decodeRecordingBitmapSubtitles(argv[i], 0,
             [&](BitmapSubtitleEvent&& event) {
@@ -52,4 +52,12 @@ int main(int argc, char** argv)
             [](BitmapSubtitleEvent&&) { return true; });
         assert(!missing.complete && !missing.reasonCode.empty());
     }
+    std::vector<BitmapSubtitleEvent> sidecar;
+    const auto sidecarResult = decodeRecordingBitmapSubtitleSidecar(argv[4], 0,
+        [&](BitmapSubtitleEvent&& event) { sidecar.push_back(std::move(event)); return true; });
+    assert(sidecarResult.complete && !sidecar.empty());
+    assert(sidecar.front().startMs == 5000);
+    assert(!sidecar.front().rectangles.empty());
+    assert(!activeBitmapSubtitleAt(sidecar, 4999));
+    assert(activeBitmapSubtitleAt(sidecar, 5000));
 }
