@@ -7,6 +7,11 @@ using namespace vdrsuite::media;
 
 int main()
 {
+    std::size_t remaining = 100;
+    assert(consumeBitmapSubtitleBudget(remaining, 75) && remaining == 25);
+    assert(!consumeBitmapSubtitleBudget(remaining, 26) && remaining == 25);
+    assert(consumeBitmapSubtitleBudget(remaining, 25) && remaining == 0);
+    assert(!consumeBitmapSubtitleBudget(remaining, 1));
     const BitmapSubtitleAssetRect rect{100, 200, 320, 80, true, "cue-0-0.png"};
     const std::vector<BitmapSubtitleCue> original = {
         {1000, std::nullopt, 1920, 1080, {rect}},
