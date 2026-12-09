@@ -355,6 +355,28 @@ int main()
     assert(resolver.calls[""] == callsBeforeInvalid);
     assert(service.status().invalidRecordings >= 1);
 
+    // With only two queue slots, missing rows win over expired found rows.
+    const std::string missingA = "/srv/vdr/video/MissingA/2026-07-22.00.00.1-0.rec";
+    const std::string missingB = "/srv/vdr/video/MissingB/2026-07-22.00.00.1-0.rec";
+    const auto missingAKey = VdrRecordingNativeIdentity::keyForNativeId(missingA);
+    const auto missingBKey = VdrRecordingNativeIdentity::keyForNativeId(missingB);
+    resolver.replies[missingAKey].push_back(found(missingAKey, "Missing A"));
+    resolver.replies[missingBKey].push_back(found(missingBKey, "Missing B"));
+    const int oldCalls = resolver.calls[forrestKey];
+    const std::vector<VdrRecording> recoveryInventory = {
+        recording(forrestNative, "Forrest Gump"),
+        recording(missingA, "Missing A"),
+        recording(missingB, "Missing B")
+    };
+    service.clearQueue();
+    assert(service.reconcileInventory(recoveryInventory, 4100) == 2);
+    assert(service.processBatch(4100) == 2);
+    assert(resolver.calls[missingAKey] == 1 && resolver.calls[missingBKey] == 1);
+    assert(resolver.calls[forrestKey] == oldCalls);
+    assert(service.reconcileInventory(recoveryInventory, 4101) == 1);
+    assert(service.processBatch(4101) == 1);
+    assert(resolver.calls[forrestKey] == oldCalls + 1);
+
     std::remove(databasePath);
     std::cout << "test_vdr_recording_native_metadata_enrichment_service passed\n";
     return 0;

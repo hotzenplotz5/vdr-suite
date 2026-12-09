@@ -113,28 +113,32 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
         return queue_.size();
     }
 
-    for (const auto& entry : nativeIdByKey)
+    // A cold catalog needs missing metadata before refreshing existing
+    // positive/negative cache entries. Preserve already queued work and
+    // the same TTL, retry and batch bounds for every recording.
+    for (const bool missingFirst : {true, false})
     {
-        if (ambiguousKeys.find(entry.first) != ambiguousKeys.end())
+        for (const auto& entry : nativeIdByKey)
         {
-            continue;
-        }
+            if (ambiguousKeys.find(entry.first) != ambiguousKeys.end())
+                continue;
 
-        const auto found = states.find(entry.first);
-        if (found != states.end() && !shouldQueue(found->second, now))
-        {
-            continue;
-        }
+            const auto found = states.find(entry.first);
+            if ((found == states.end()) != missingFirst)
+                continue;
+            if (found != states.end() && !shouldQueue(found->second, now))
+                continue;
 
-        if (found != states.end() &&
-            found->second.retryCount >= config_.maximumRetryCount &&
-            found->second.nextRetryAt > now)
-        {
-            ++status_.exhaustedRecordings;
-            continue;
-        }
+            if (found != states.end() &&
+                found->second.retryCount >= config_.maximumRetryCount &&
+                found->second.nextRetryAt > now)
+            {
+                ++status_.exhaustedRecordings;
+                continue;
+            }
 
-        enqueueLocked({entry.second, entry.first});
+            enqueueLocked({entry.second, entry.first});
+        }
     }
 
     status_.queuedCount = queue_.size();
