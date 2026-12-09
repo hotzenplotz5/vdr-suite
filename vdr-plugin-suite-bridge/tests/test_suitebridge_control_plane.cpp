@@ -1093,6 +1093,78 @@ int main()
     direct.Stop();
   }
 
+  // Exact audio-source and gain lookups use the optional direct submit.
+  // A real socket transaction completes without any VDR MainThreadHook.
+  {
+    using namespace vdrsuite::agent::music;
+    SuiteBridgeControlPlane direct(path);
+    std::atomic<bool> supported{true}, hold{false};
+    std::atomic<unsigned> submitted{0}, canceled{0}, nativeKind{0};
+    std::atomic<uint64_t> nativeId{2000};
+    assert(direct.Start([](Operation,const std::string&) {
+      return SuiteBridgeCommandResult{false,0,{}};
+    },{},[&](const char *id,void *data) {
+      if(std::strcmp(id,"MP3-CatalogSourceReadSubmit-v1")==0) {
+        auto &q=*static_cast<MP3CatalogQueryV1*>(data);
+        assert((q.kind==6||q.kind==7)&&q.trackId==17&&q.limit==1);
+        if(!supported)return false;
+        nativeKind=q.kind;++submitted;q.status=0;q.requestId=++nativeId;return true;
+      }
+      if(std::strcmp(id,"MP3-CatalogReadTake-v1")==0) {
+        auto &read=*static_cast<MP3CatalogReadTakeV1*>(data);
+        assert(read.requestId==nativeId&&read.capacity==MaxRows);
+        if(hold){read.ready=0;return true;}
+        read.rows[0]={};read.rows[0].id=17;read.rows[0].flags=LocalSource;
+        std::strcpy(read.rows[0].source,"/srv/music");
+        std::strcpy(read.rows[0].path,"album/track.flac");
+        if(nativeKind==7){read.rows[0].flags|=TrackGain|TrackPeak;read.rows[0].disc=-6250;read.rows[0].durationMs=750000;}
+        read.result={};read.result.size=sizeof(read.result);read.result.kind=nativeKind;
+        read.result.requestId=read.requestId;read.result.count=1;read.result.flags=read.rows[0].flags;
+        read.result.rows=read.rows;read.ready=1;return true;
+      }
+      assert(std::strcmp(id,"MP3-CatalogReadCancel-v1")==0);
+      assert(static_cast<MP3CatalogReadCancelV1*>(data)->requestId==nativeId);
+      ++canceled;return true;
+    }));
+    Query q;q.kind=TrackSource;q.trackId=17;q.limit=1;
+    std::string payload;assert(encodeQuery(q,payload));
+    auto response=transact(path,Operation::MusicCatalogQuery,201,monotonicNowNanoseconds()+2000000000ULL,payload);
+    Page page;assert(response.result==Result::Success&&decodePage(response.payload,q,page));
+    assert(page.rows.size()==1&&page.rows[0].relativePath=="album/track.flac"&&page.rows[0].source=="/srv/music"&&submitted==1);
+    q.kind=TrackAudio;assert(encodeQuery(q,payload));
+    response=transact(path,Operation::MusicCatalogQuery,202,monotonicNowNanoseconds()+2000000000ULL,payload);
+    assert(response.result==Result::Success&&decodePage(response.payload,q,page));
+    assert(page.rows.size()==1&&page.rows[0].disc==-6250&&page.rows[0].durationMs==750000&&submitted==2);
+    hold=true;
+    response=transact(path,Operation::MusicCatalogQuery,203,monotonicNowNanoseconds()+800000000ULL,payload);
+    assert(response.result==Result::DeadlineExpired&&canceled==1&&submitted==3);
+    hold=false;
+    response=transact(path,Operation::MusicCatalogQuery,204,monotonicNowNanoseconds()+2000000000ULL,payload);
+    assert(response.result==Result::Success&&submitted==4);
+    // Old MP3 provider: unsupported direct service retains legacy dispatch.
+    supported=false;q.kind=TrackSource;assert(encodeQuery(q,payload));
+    auto pending=std::async(std::launch::async,[&]{
+      return transact(path,Operation::MusicCatalogQuery,205,monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    bool legacy=false;
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+    while(!legacy&&std::chrono::steady_clock::now()<until)
+      direct.DispatchMusicCatalog([&](const char *id,void *data){
+        assert(std::strcmp(id,"MP3-CatalogQuery-v1")==0);
+        auto &query=*static_cast<MP3CatalogQueryV1*>(data);
+        assert(query.kind==6&&query.trackId==17);query.status=0;query.requestId=9001;legacy=true;return true;
+      });
+    assert(legacy);
+    MP3CatalogRowV1 row{};row.id=17;row.flags=LocalSource;
+    std::strcpy(row.source,"/srv/music");std::strcpy(row.path,"album/track.flac");
+    MP3CatalogResultV1 result{};result.size=sizeof(result);result.kind=6;
+    result.requestId=9001;result.count=1;result.flags=LocalSource;result.rows=&row;
+    assert(direct.AcceptMusicCatalogResult(result));
+    response=pending.get();assert(response.result==Result::Success&&decodePage(response.payload,q,page));
+    assert(page.rows.size()==1&&page.rows[0].relativePath=="album/track.flac"&&submitted==4);
+    direct.Stop();
+  }
+
   // A real socket cover read completes without any VDR MainThreadHook.
   {
     using namespace vdrsuite::agent::music;

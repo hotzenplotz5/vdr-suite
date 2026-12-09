@@ -113,7 +113,7 @@ public:
         copy(n.albumArtist,q.albumArtist); copy(n.genre,q.genre); copy(n.search,q.search);
         std::lock_guard<std::mutex> guard(mutex_);
         if(job_) return Admission::Busy;
-        if(directReads && ((q.kind>=vdrsuite::agent::music::Tracks && q.kind<=vdrsuite::agent::music::Playlists) || q.kind==vdrsuite::agent::music::TrackHistory || q.kind==vdrsuite::agent::music::TrackHistoryBatch)) job->phase=Job::DirectQueued;
+        if(directReads && ((q.kind>=vdrsuite::agent::music::Tracks && q.kind<=vdrsuite::agent::music::Playlists) || vdrsuite::agent::music::isSourceTrack(q.kind) || q.kind==vdrsuite::agent::music::TrackHistory || q.kind==vdrsuite::agent::music::TrackHistoryBatch)) job->phase=Job::DirectQueued;
         job->serial=++serial_; job_=std::move(job); return Admission::Accepted;
     }
     // MainThreadHook only. Try-lock admission; no provider call while holding
@@ -201,7 +201,10 @@ public:
         }
         if(phase==Job::DirectQueued) {
             auto q=job->query;
-            if(q.kind==vdrsuite::agent::music::TrackHistory) q.kind=8;
+            const bool source=vdrsuite::agent::music::isSourceTrack(q.kind);
+            if(q.kind==vdrsuite::agent::music::TrackSource) q.kind=6;
+            else if(q.kind==vdrsuite::agent::music::TrackAudio) q.kind=7;
+            else if(q.kind==vdrsuite::agent::music::TrackHistory) q.kind=8;
             const bool batch=q.kind==vdrsuite::agent::music::TrackHistoryBatch;
             bool available=false;
             if(batch) {
@@ -209,7 +212,7 @@ public:
                 available=call("MP3-CatalogHistoryReadSubmit-v1",&history);
                 q.status=history.size==sizeof(history)&&history.count==job->history.count?history.status:5;
                 q.requestId=history.requestId;
-            } else available=call("MP3-CatalogReadSubmit-v1",&q);
+            } else available=call(source?"MP3-CatalogSourceReadSubmit-v1":"MP3-CatalogReadSubmit-v1",&q);
             std::lock_guard<std::mutex> guard(mutex_);
             if(batch&&!available) {
                 job->status=2;job->result=Result::NativeRejected;job->phase=Job::Done;return;

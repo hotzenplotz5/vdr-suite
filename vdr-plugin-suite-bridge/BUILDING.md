@@ -282,3 +282,7 @@ The existing streaming POST and history stores are unchanged. Core authorization
 backend ownership selection, activity/position writes and SuiteOSD publishing
 are not activated by this transport-only slice. The existing control-plane test
 exercises the actual socket, mismatches and one-shot behavior.
+
+### Music exact source reads (development)
+
+The existing socket worker opts into `MP3-CatalogSourceReadSubmit-v1` for private TrackSource/TrackAudio requests (native kinds 6/7). The MP3 provider owns the configured local-source snapshot, catalog and exact result; Take/Cancel and the existing deadline remain unchanged. A provider without the new service retains MainThreadHook dispatch. Public wire format, metadata-only reads and media admission are unchanged. Existing control-plane regression exercises both direct kinds, timeout/cancellation and legacy fallback; CI pending.

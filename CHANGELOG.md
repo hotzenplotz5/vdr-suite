@@ -1,5 +1,9 @@
 # VDR-Suite Changelog
 
+## 2026-12-09 — Music exact source lookup deadline (development)
+
+- Use optional MP3 direct exact source/ReplayGain submit over the existing local control plane; keep legacy fallback, source admission and deadline. Real yaVDR reproduced both exact reads timing out at one second despite normal catalog completing in 10.5 ms. Companion MP3 `fb81421f5b0bf5ea3309e0cc6c6725266034ab49`; existing socket regression extended, CI and physical playback pending.
+
 ## 2026-12-05 — avoid Music Home reads on playback-only events (development)
 
 - Propagate optional detailed MusicSubscribe hints through Core and the existing SSE feed. Home skips playback-only refreshes and metadata burst reuse remains valid; broad catalog changes and unknown reconnects revalidate. Legacy bridge fallback and legacy `music` domain preserved. Regression fixtures extended; CI pending.
