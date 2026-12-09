@@ -1,15 +1,47 @@
 #include "DaemonCacheRefreshExecutionGate.h"
 #include "RecordingCacheRefreshQueue.h"
+#include "RecordingInventoryCompleteness.h"
 #include "RecordingPresentationChangeQueue.h"
 
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
 #include <future>
 #include <stdexcept>
 #include <thread>
 
 namespace {
+void testPartialLocalInventoryRetainsExistingRecordings()
+{
+    namespace fs = std::filesystem;
+    char temp[] = "/tmp/vdr-suite-recording-inventory-XXXXXX";
+    assert(::mkdtemp(temp));
+    const fs::path directory(temp);
+    const auto root = directory / "video";
+    const auto a = root / "Series" / "A.rec";
+    const auto b = root / "Series" / "B.rec";
+    const auto outside = directory / "Other.rec";
+    fs::create_directories(a);
+    fs::create_directories(b);
+    fs::create_directories(outside);
+    const std::set<std::string> previous{a.string(), b.string()};
+    assert(recordingInventoryMissingExistingLocalPath(previous, {a.string()}, root));
+    assert(recordingInventoryMissingExistingLocalPath(previous, {}, root));
+    assert(!recordingInventoryMissingExistingLocalPath(previous, previous, root));
+    // Same-size inventory can still omit a recording, so counts are insufficient.
+    assert(recordingInventoryMissingExistingLocalPath(previous,
+        {a.string(), (root / "New.rec").string()}, root));
+    // No false positive for an actually removed/moved recording, or a foreign root.
+    fs::rename(b, root / "Series" / "B.del");
+    assert(!recordingInventoryMissingExistingLocalPath(previous, {a.string()}, root));
+    assert(!recordingInventoryMissingExistingLocalPath({outside.string()}, {}, root));
+    assert(!recordingInventoryMissingExistingLocalPath({"relative.rec"}, {}, {}));
+    assert(recordingInventoryMissingExistingLocalPath({a.string()}, {}, {}));
+    fs::remove_all(directory);
+}
+
 void testExternalReadDoesNotBlockAnotherCacheRefresh()
 {
     auto lease = DaemonCacheRefreshExecutionGate::acquire();
@@ -141,6 +173,7 @@ int main()
         std::chrono::seconds(10));
     static_assert(RecordingCacheRefreshQueue::metadataRefreshInterval(false) ==
         std::chrono::seconds(60));
+    testPartialLocalInventoryRetainsExistingRecordings();
     testExternalReadDoesNotBlockAnotherCacheRefresh();
     testImmediateSinglePassHints();
     testIdleWaitWakesForDeferredWorkWithoutAcceleratingReadback();

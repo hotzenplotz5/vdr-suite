@@ -60,6 +60,9 @@ std::unique_ptr<BackendRuntimeContext> DaemonRuntime::createBackendRuntimeContex
     auto context = std::make_unique<BackendRuntimeContext>();
 
     context->backendId = backend.backendId;
+    context->recordingInventoryLocal =
+        backendConfig.host == "127.0.0.1" || backendConfig.host == "::1" ||
+        backendConfig.host == "localhost";
     context->httpClient = std::make_unique<BasicHttpClient>(
         backendConfig.host,
         backendConfig.port,

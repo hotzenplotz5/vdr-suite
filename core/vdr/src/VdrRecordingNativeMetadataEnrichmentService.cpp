@@ -203,7 +203,8 @@ bool VdrRecordingNativeMetadataEnrichmentService::pop(QueueEntry& entry)
 int VdrRecordingNativeMetadataEnrichmentService::processBatch(
     std::int64_t now,
     int requestedLimit,
-    std::vector<std::string>* committedRecordingNativeIds)
+    std::vector<std::string>* committedRecordingNativeIds,
+    const ResolveRead& read)
 {
     const int limit = requestedLimit > 0
         ? std::min(requestedLimit, config_.maximumBatchSize)
@@ -213,7 +214,10 @@ int VdrRecordingNativeMetadataEnrichmentService::processBatch(
     QueueEntry entry;
     while (processed < limit && pop(entry))
     {
-        const VdrRecordingNativeMetadata metadata = resolver_.resolve(entry.recordingKey);
+        const auto resolve = [&] { return resolver_.resolve(entry.recordingKey); };
+        const VdrRecordingNativeMetadata metadata = read ? read(resolve) : resolve();
+        // The owner has reacquired any external coordination lease before
+        // this existing persistence boundary runs.
         const bool stored = persistResult(entry, metadata, now);
         if (stored && committedRecordingNativeIds &&
             (metadata.availability == VdrRecordingNativeMetadataAvailability::Found ||

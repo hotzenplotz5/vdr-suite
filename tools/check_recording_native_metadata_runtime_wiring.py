@@ -132,8 +132,9 @@ def main() -> int:
     )
     require(
         "processBatch(" in recording_runtime
-        and "now, 0, committedRecordingNativeIds" in recording_runtime,
-        "recording refresh must process only the bounded enrichment batch while returning committed IDs",
+        and "now, 0, committedRecordingNativeIds" in recording_runtime
+        and "refreshLease, resolve" in recording_runtime,
+        "recording refresh must process bounded batches, release the lease for provider reads and return committed IDs",
     )
     require(
         "findAllForBackend(" in recording_runtime

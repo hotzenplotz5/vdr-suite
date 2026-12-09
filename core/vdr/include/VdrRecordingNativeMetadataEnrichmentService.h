@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_set>
@@ -48,10 +49,15 @@ public:
         const std::vector<VdrRecording>& recordings,
         std::int64_t now);
 
+    // The daemon may release its shared cache lease around provider I/O.
+    // The service remains the sole owner of resolution and persistence.
+    using ResolveRead = std::function<VdrRecordingNativeMetadata(
+        const std::function<VdrRecordingNativeMetadata()>&)>;
     int processBatch(
         std::int64_t now,
         int requestedLimit = 0,
-        std::vector<std::string>* committedRecordingNativeIds = nullptr);
+        std::vector<std::string>* committedRecordingNativeIds = nullptr,
+        const ResolveRead& read = {});
 
     void clearQueue();
     VdrRecordingNativeMetadataEnrichmentStatus status() const;

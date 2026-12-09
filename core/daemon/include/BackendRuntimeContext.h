@@ -52,6 +52,11 @@ struct BackendRuntimeContext
     std::string backendId;
     // The same VDR root already selected for Recording actions.
     std::string nativeRecordingInfoRoot;
+    // Filesystem evidence is valid only for a provider on this host.
+    bool recordingInventoryLocal = false;
+    // Owned by the serial Recording cache worker; preserve the last committed
+    // snapshot while an observed partial inventory is being retried.
+    bool recordingInventoryDeferred = false;
     std::unique_ptr<vdrsuite::agent::SuiteBridgeRecordingCutTransport> embeddedCutTransport;
     std::unique_ptr<EmbeddedRecordingCutRuntime> embeddedCutRuntime;
     std::unique_ptr<vdrsuite::agent::SuiteBridgeRecordingMarksModifyTransport> embeddedMarksTransport;
