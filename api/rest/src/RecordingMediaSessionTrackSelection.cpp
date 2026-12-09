@@ -1,6 +1,8 @@
 #include "RecordingMediaSessionController.h"
 
 #include "LocalVdrRecordingSourceResolver.h"
+#include "FfprobeRecordingSource.h"
+#include "MediaProcessRunner.h"
 #include "MediaPresentationSelector.h"
 #include "MediaSessionRepository.h"
 #include "RecordingMediaSessionRequestParser.h"
@@ -12,6 +14,7 @@
 #include "VdrRecordingQueryService.h"
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -101,9 +104,29 @@ bool appendRecordingSubtitleSidecar(
         trustedResolver.resolve(stored.backendId, stored.resourceId);
     if (!resolved.resolved || resolved.source.growing) return false;
 
-    return RecordingSubtitleSidecar::appendTo(
-        source,
+    const bool textAvailable = RecordingSubtitleSidecar::appendTo(
+        source, resolved.source.recordingDirectory);
+    const auto bitmapPath = RecordingSubtitleSidecar::discoverBitmapContainer(
         resolved.source.recordingDirectory);
+    if (bitmapPath.empty()) return textAvailable;
+
+    FfprobeRecordingSource probe;
+    const auto process = MediaProcessRunner().runAndCapture(
+        probe.bitmapSidecarPlan(bitmapPath).argv,
+        resolved.source.recordingDirectory, std::chrono::seconds(10), 64U * 1024U);
+    if (!process.success) return textAvailable;
+    auto parsed = probe.parse(process.output, true);
+    if (!parsed.valid) return textAvailable;
+    bool bitmapAvailable = false;
+    for (std::size_t i = 0; i < parsed.source.subtitleStreams.size(); ++i) {
+        auto& track = parsed.source.subtitleStreams[i];
+        if (!RecordingMediaTrackContract::bitmapSubtitleFormat(track.format)) continue;
+        track.externalSourcePath = bitmapPath;
+        track.externalSourceStreamIndex = static_cast<int>(i);
+        source.subtitleStreams.push_back(std::move(track));
+        bitmapAvailable = true;
+    }
+    return textAvailable || bitmapAvailable;
 }
 
 ApiResponse trackResponse(
@@ -471,10 +494,11 @@ ApiResponse RecordingMediaSessionController::selectSubtitleTrack(
         source.subtitleStreams[static_cast<std::size_t>(sourceSubtitleStreamIndex)];
     if (request.bitmapDeliveryRequested) {
         if (!RecordingMediaTrackContract::bitmapSubtitleFormat(subtitleTrack.format) ||
-            !subtitleTrack.externalSourcePath.empty() || source.growing)
+            (!subtitleTrack.externalSourcePath.empty() && subtitleTrack.externalSourceStreamIndex < 0) || source.growing)
             return jsonError(409, "recording_bitmap_subtitle_delivery_not_supported");
         const auto bitmap = mediaSessionRuntime_->subtitleBitmapCache(
-            request.sessionId, sourceSubtitleStreamIndex);
+            request.sessionId, sourceSubtitleStreamIndex,
+            subtitleTrack.externalSourcePath, subtitleTrack.externalSourceStreamIndex);
         if (!bitmap.ready)
             return jsonError(503, bitmap.reasonCode.empty() ?
                 "recording_bitmap_subtitle_extract_failed" : bitmap.reasonCode);
