@@ -141,9 +141,10 @@ bool RecordingMediaSessionRuntime::bitmapSubtitleWorkerAvailable()
 }
 
 RecordingMediaSessionBitmapSubtitleResult RecordingMediaSessionRuntime::subtitleBitmapCache(
-    const std::string& sessionId, int sourceSubtitleStreamIndex)
+    const std::string& sessionId, int sourceSubtitleStreamIndex,
+    const std::string& externalSourcePath, int externalSourceStreamIndex)
 {
-    if (sourceSubtitleStreamIndex < 0)
+    if (sourceSubtitleStreamIndex < 0 || (!externalSourcePath.empty() && externalSourceStreamIndex < 0))
         return {false, "invalid_recording_subtitle_stream_index"};
 
     std::string workspace;
@@ -165,9 +166,13 @@ RecordingMediaSessionBitmapSubtitleResult RecordingMediaSessionRuntime::subtitle
     if (cancelled->load() || workspace.empty())
         return {false, "recording_subtitle_session_changed"};
     if (!bitmapCacheReady(workspace, sourceSubtitleStreamIndex)) {
+        std::vector<std::string> argv{BitmapSubtitleWorker, std::to_string(sourceSubtitleStreamIndex)};
+        if (!externalSourcePath.empty()) {
+            argv.push_back(externalSourcePath);
+            argv.push_back(std::to_string(externalSourceStreamIndex));
+        }
         const auto process = MediaProcessRunner().runAndCapture(
-            {BitmapSubtitleWorker, std::to_string(sourceSubtitleStreamIndex)},
-            workspace, SubtitleExtractionTimeout, MaximumSubtitleOutputBytes,
+            argv, workspace, SubtitleExtractionTimeout, MaximumSubtitleOutputBytes,
             {}, cancelled.get());
         // The process runner may kill a timed-out worker before its RAII
         // cleanup executes. Remove only unpublished scratch for this track.
