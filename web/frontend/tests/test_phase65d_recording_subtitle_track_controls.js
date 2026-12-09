@@ -277,6 +277,8 @@ function trackContract(audioTrackId, subtitleTrackId) {
               if (bitmapAvailable) {
                 tracks.subtitles.bitmapSelectionSupported = true;
                 tracks.subtitles.availableTracks[1].bitmapDeliveryFormat = 'bitmap-png';
+                tracks.subtitles.availableTracks[1].forced = true;
+                tracks.subtitles.availableTracks[1].language = 'eng';
               }
               return tracks;
             }())
@@ -517,11 +519,14 @@ function trackContract(audioTrackId, subtitleTrackId) {
   await runNextTimer();
   await flush(30);
   assert.ok(subtitleSelect.children.some(option => option.value === 'subtitle-2'));
-  subtitleSelect.value = 'subtitle-2';
+  assert.ok(subtitleSelect.children.some(option => option.value === 'auto'));
+  subtitleSelect.value = 'auto';
   subtitleSelect.dispatch('change');
   await flush(40);
   let overlay = find(hlsVideo.parentNode, item => item.className === 'recording-bitmap-subtitle-overlay');
-  assert.ok(overlay, 'bitmap selection must mount an overlay on the existing video');
+  assert.ok(overlay, 'automatic selection must mount the matching forced bitmap track');
+  assert.strictEqual(subtitleSelect.value, 'auto');
+  assert.strictEqual(subtitleRequests[subtitleRequests.length - 1].subtitleTrackId, 'subtitle-2');
   assert.strictEqual(find(hlsVideo, item => item.tagName === 'TRACK'), undefined);
   assert.strictEqual(overlay.children.length, 1);
   assert.strictEqual(hlsVideo.__vdrSuiteBitmapFullscreenTarget, hlsVideo.parentNode);
@@ -547,6 +552,19 @@ function trackContract(audioTrackId, subtitleTrackId) {
   hlsVideo.dispatch('seeked');
   await flush(30);
   assert.strictEqual(overlay.children.length, 1, 'backward seek restores active subtitle');
+  subtitleSelect.value = 'off';
+  subtitleSelect.dispatch('change');
+  await flush(30);
+  assert.strictEqual(overlay.parentNode, null, 'explicit off detaches the forced bitmap layer');
+  assert.strictEqual(subtitleSelect.value, 'off');
+  const offCount = subtitleRequests.length;
+  await runNextTimer();
+  assert.strictEqual(subtitleRequests.length, offCount, 'automatic mode must not override explicit off');
+  subtitleSelect.value = 'auto';
+  subtitleSelect.dispatch('change');
+  await flush(30);
+  overlay = find(hlsVideo.parentNode, item => item.className === 'recording-bitmap-subtitle-overlay');
+  assert.ok(overlay);
   subtitleSelect.value = 'subtitle-1';
   subtitleSelect.dispatch('change');
   await flush(30);
