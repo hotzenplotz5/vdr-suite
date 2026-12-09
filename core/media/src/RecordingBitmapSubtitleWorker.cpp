@@ -26,6 +26,27 @@ struct ScratchDirectory
     }
 };
 
+// Count only published bitmap caches in the current private workspace.
+bool remainingSessionBudget(std::size_t& remaining)
+{
+    remaining = BitmapSubtitleSessionCacheBytes;
+    std::error_code ec;
+    for (fs::directory_iterator dir(".", ec), end; !ec && dir != end; dir.increment(ec)) {
+        const auto name = dir->path().filename().string();
+        if (name.rfind("bitmap-subtitle-", 0) != 0 ||
+            !bitmapSubtitleDigits(name.substr(16))) continue;
+        if (!fs::is_directory(dir->symlink_status(ec)) || ec) return false;
+        for (fs::directory_iterator file(dir->path(), ec), last; !ec && file != last; file.increment(ec)) {
+            if (!fs::is_regular_file(file->symlink_status(ec)) || ec) return false;
+            const auto bytes = file->file_size(ec);
+            if (ec || bytes > remaining ||
+                !consumeBitmapSubtitleBudget(remaining, static_cast<std::size_t>(bytes))) return false;
+        }
+        if (ec) return false;
+    }
+    return !ec;
+}
+
 bool completeCache(const fs::path& directory)
 {
     std::ifstream index(directory / "index");
@@ -47,11 +68,15 @@ int createCache(int streamIndex)
         return 0;
     }
 
+    std::size_t remaining = 0;
+    if (!remainingSessionBudget(remaining)) return error("recording_bitmap_subtitle_cache_limit");
     std::string pattern = "." + destination.string() + "-XXXXXX";
     if (!::mkdtemp(pattern.data())) return error("bitmap_subtitle_workspace_failed");
     ScratchDirectory scratch{pattern};
     std::vector<BitmapSubtitleCue> cues;
     bool writeFailed = false;
+    bool budgetExceeded = false;
+    std::size_t indexEstimate = 64;
     const auto decoded = decodeRecordingBitmapSubtitles("input.ffconcat", streamIndex,
         [&](BitmapSubtitleEvent&& event) {
             BitmapSubtitleCue cue;
@@ -65,6 +90,11 @@ int createCache(int streamIndex)
                     writeFailed = true;
                     return false;
                 }
+                if (png.size() > BitmapSubtitleMaximumArtifactBytes ||
+                    !consumeBitmapSubtitleBudget(remaining, png.size())) {
+                    budgetExceeded = true;
+                    return false;
+                }
                 const auto asset = bitmapSubtitleAssetName(cues.size(), cue.rectangles.size());
                 std::ofstream output(scratch.path / asset, std::ios::binary);
                 output.write(png.data(), static_cast<std::streamsize>(png.size()));
@@ -75,9 +105,17 @@ int createCache(int streamIndex)
                 }
                 cue.rectangles.push_back({rect.x, rect.y, rect.width, rect.height, rect.forced, asset});
             }
+            // A conservative estimate bounds in-memory index construction too.
+            if (indexEstimate > BitmapSubtitleMaximumArtifactBytes - 128 ||
+                cue.rectangles.size() > (BitmapSubtitleMaximumArtifactBytes - indexEstimate - 128) / 128) {
+                budgetExceeded = true;
+                return false;
+            }
+            indexEstimate += 128 + cue.rectangles.size() * 128;
             cues.push_back(std::move(cue));
             return true;
         });
+    if (budgetExceeded) return error("recording_bitmap_subtitle_cache_limit");
     if (writeFailed) return error("bitmap_subtitle_png_write_failed");
     if (!decoded.complete) return error(decoded.reasonCode.empty() ?
         "bitmap_subtitle_decode_incomplete" : decoded.reasonCode.c_str());
@@ -90,6 +128,10 @@ int createCache(int streamIndex)
     if (!writeBitmapSubtitleIndex(index, cues)) return error("bitmap_subtitle_index_write_failed");
     index.close();
     if (!index) return error("bitmap_subtitle_index_write_failed");
+    std::error_code sizeError;
+    const auto indexBytes = fs::file_size(scratch.path / "index", sizeError);
+    if (sizeError || indexBytes > BitmapSubtitleMaximumArtifactBytes || indexBytes > remaining)
+        return error("recording_bitmap_subtitle_cache_limit");
 
     // Publish only the complete index and all its images. A concurrent
     // worker may have finished the same cache first; retain that result.
