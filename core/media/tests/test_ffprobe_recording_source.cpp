@@ -225,5 +225,18 @@ int main()
         assert(result.reasonCode == "no_media_streams_detected");
     }
 
+    {
+        const auto plan = probe.bitmapSidecarPlan("/recording/subtitles.bitmap.mks");
+        assert(plan.argv[3] == "-f" && plan.argv[4] == "matroska");
+        assert(plan.argv[5] == "-i" && plan.argv[6] == "/recording/subtitles.bitmap.mks");
+        const std::string report =
+            "codec_name=hdmv_pgs_subtitle|codec_type=subtitle|tag:language=deu|disposition:forced=1\n"
+            "codec_name=dvd_subtitle|codec_type=subtitle|tag:language=eng\n";
+        assert(!probe.parse(report).valid);
+        const auto bitmap = probe.parse(report, true);
+        assert(bitmap.valid && bitmap.source.subtitleStreams.size() == 2);
+        assert(bitmap.source.subtitleStreams.front().forced);
+        assert(!probe.parse(report + "codec_name=h264|codec_type=video\n", true).valid);
+    }
     return 0;
 }
