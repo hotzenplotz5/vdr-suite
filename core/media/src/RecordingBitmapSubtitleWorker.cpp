@@ -1,0 +1,115 @@
+#include "RecordingBitmapSubtitleCache.h"
+#include "RecordingBitmapSubtitleDecoder.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace
+{
+using namespace vdrsuite::media;
+namespace fs = std::filesystem;
+
+struct ScratchDirectory
+{
+    fs::path path;
+    ~ScratchDirectory()
+    {
+        if (path.empty()) return;
+        std::error_code error;
+        fs::remove_all(path, error);
+    }
+};
+
+bool completeCache(const fs::path& directory)
+{
+    std::ifstream index(directory / "index");
+    std::vector<BitmapSubtitleCue> cues;
+    return index && readBitmapSubtitleIndex(index, cues);
+}
+
+int error(const char* reason)
+{
+    std::cerr << reason << '\n';
+    return 1;
+}
+
+int createCache(int streamIndex)
+{
+    const fs::path destination = bitmapSubtitleCacheDirectory(streamIndex);
+    if (completeCache(destination)) {
+        std::cout << "BITMAP_SUBTITLE_READY\n";
+        return 0;
+    }
+
+    std::string pattern = "." + destination.string() + "-XXXXXX";
+    if (!::mkdtemp(pattern.data())) return error("bitmap_subtitle_workspace_failed");
+    ScratchDirectory scratch{pattern};
+    std::vector<BitmapSubtitleCue> cues;
+    bool writeFailed = false;
+    const auto decoded = decodeRecordingBitmapSubtitles("input.ffconcat", streamIndex,
+        [&](BitmapSubtitleEvent&& event) {
+            BitmapSubtitleCue cue;
+            cue.startMs = event.startMs;
+            cue.endMs = event.endMs;
+            cue.canvasWidth = event.canvasWidth;
+            cue.canvasHeight = event.canvasHeight;
+            for (const auto& rect : event.rectangles) {
+                std::string png;
+                if (!encodeBitmapSubtitlePng(rect, png)) {
+                    writeFailed = true;
+                    return false;
+                }
+                const auto asset = bitmapSubtitleAssetName(cues.size(), cue.rectangles.size());
+                std::ofstream output(scratch.path / asset, std::ios::binary);
+                output.write(png.data(), static_cast<std::streamsize>(png.size()));
+                output.close();
+                if (!output) {
+                    writeFailed = true;
+                    return false;
+                }
+                cue.rectangles.push_back({rect.x, rect.y, rect.width, rect.height, rect.forced, asset});
+            }
+            cues.push_back(std::move(cue));
+            return true;
+        });
+    if (writeFailed) return error("bitmap_subtitle_png_write_failed");
+    if (!decoded.complete) return error(decoded.reasonCode.empty() ?
+        "bitmap_subtitle_decode_incomplete" : decoded.reasonCode.c_str());
+
+    std::stable_sort(cues.begin(), cues.end(),
+        [](const BitmapSubtitleCue& a, const BitmapSubtitleCue& b) {
+            return a.startMs < b.startMs;
+        });
+    std::ofstream index(scratch.path / "index");
+    if (!writeBitmapSubtitleIndex(index, cues)) return error("bitmap_subtitle_index_write_failed");
+    index.close();
+    if (!index) return error("bitmap_subtitle_index_write_failed");
+
+    // Publish only the complete index and all its images. A concurrent
+    // worker may have finished the same cache first; retain that result.
+    std::error_code renameError;
+    fs::rename(scratch.path, destination, renameError);
+    if (renameError && !completeCache(destination))
+        return error("bitmap_subtitle_cache_publish_failed");
+    if (!renameError) scratch.path.clear();
+    std::cout << "BITMAP_SUBTITLE_READY\n";
+    return 0;
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc != 2) return error("bitmap_subtitle_stream_index_required");
+    int streamIndex = -1;
+    const std::string value(argv[1]);
+    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), streamIndex);
+    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || streamIndex < 0)
+        return error("bitmap_subtitle_stream_index_invalid");
+    return createCache(streamIndex);
+}
