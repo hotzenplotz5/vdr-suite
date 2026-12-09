@@ -38,6 +38,8 @@ int main()
     assert(RecordingSubtitleWebVtt::supports(MediaSubtitleFormat::Ass));
     assert(RecordingSubtitleWebVtt::supports(MediaSubtitleFormat::MovText));
     assert(!RecordingSubtitleWebVtt::supports(MediaSubtitleFormat::Dvb));
+    assert(!RecordingSubtitleWebVtt::supports(MediaSubtitleFormat::Dvd));
+    assert(!RecordingSubtitleWebVtt::supports(MediaSubtitleFormat::Pgs));
     assert(!RecordingSubtitleWebVtt::supports(MediaSubtitleFormat::Teletext));
     assert(!RecordingSubtitleWebVtt::supports(MediaSubtitleFormat::Unknown));
 
