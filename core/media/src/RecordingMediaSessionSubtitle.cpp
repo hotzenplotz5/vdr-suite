@@ -156,9 +156,7 @@ RecordingMediaSessionBitmapSubtitleResult RecordingMediaSessionRuntime::subtitle
             return {false, "recording_subtitle_session_not_available"};
         auto& work = found->second.bitmapSubtitleWork;
         if (!work) work = std::make_unique<BitmapSubtitleSessionWork>();
-        auto& entry = work->trackLocks[sourceSubtitleStreamIndex];
-        if (!entry) entry = std::make_shared<std::mutex>();
-        trackLock = entry;
+        trackLock = work->cacheLock;
         cancelled = work->cancelled;
         workspace = found->second.workspace->directory();
     }
@@ -171,6 +169,16 @@ RecordingMediaSessionBitmapSubtitleResult RecordingMediaSessionRuntime::subtitle
             {BitmapSubtitleWorker, std::to_string(sourceSubtitleStreamIndex)},
             workspace, SubtitleExtractionTimeout, MaximumSubtitleOutputBytes,
             {}, cancelled.get());
+        // The process runner may kill a timed-out worker before its RAII
+        // cleanup executes. Remove only unpublished scratch for this track.
+        const auto prefix = "." + vdrsuite::media::bitmapSubtitleCacheDirectory(sourceSubtitleStreamIndex) + "-";
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it(workspace, ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->path().filename().string().rfind(prefix, 0) == 0) {
+                std::error_code ignored;
+                std::filesystem::remove_all(it->path(), ignored);
+            }
+        }
         if (!process.success)
             return {false, processFailureReason(process)};
         if (process.output != "BITMAP_SUBTITLE_READY\n" ||
