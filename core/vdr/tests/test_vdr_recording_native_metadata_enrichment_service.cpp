@@ -370,7 +370,17 @@ int main()
     };
     service.clearQueue();
     assert(service.reconcileInventory(recoveryInventory, 4100) == 2);
-    assert(service.processBatch(4100) == 2);
+    int reads = 0;
+    assert(service.processBatch(4100, 0, nullptr, [&](const auto& resolve) {
+        ++reads;
+        const auto metadata = resolve();
+        // The caller's I/O scope must finish before this result is persisted.
+        assert(!repository.find("default", metadata.recordingKey).exists());
+        return metadata;
+    }) == 2);
+    assert(reads == 2);
+    assert(repository.find("default", missingAKey).exists());
+    assert(repository.find("default", missingBKey).exists());
     assert(resolver.calls[missingAKey] == 1 && resolver.calls[missingBKey] == 1);
     assert(resolver.calls[forrestKey] == oldCalls);
     assert(service.reconcileInventory(recoveryInventory, 4101) == 1);

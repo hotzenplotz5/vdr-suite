@@ -290,6 +290,7 @@ bool recordingMetadataCapabilityAvailable(
 
 bool runRecordingMetadataEnrichment(
     BackendRuntimeContext& context,
+    DaemonCacheRefreshExecutionGate::Lease& refreshLease,
     const std::vector<VdrRecording>& recordings,
     std::atomic<bool>& stopRequested,
     const std::string& reason,
@@ -331,7 +332,11 @@ bool runRecordingMetadataEnrichment(
 
     const int processed =
         context.recordingMetadataEnrichmentService->processBatch(
-            now, 0, committedRecordingNativeIds);
+            now, 0, committedRecordingNativeIds,
+            [&](const auto& resolve) {
+                return DaemonCacheRefreshExecutionGate::runOutsideLease(
+                    refreshLease, resolve);
+            });
 
     const VdrRecordingNativeMetadataEnrichmentStatus status =
         context.recordingMetadataEnrichmentService->status();
@@ -581,6 +586,7 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
                     std::vector<std::string> committedMetadataIds;
                     if (runRecordingMetadataEnrichment(
                             *backendRuntimeContext,
+                            refreshLease,
                             recordings,
                             recordingCacheWarmupStopRequested_,
                             "periodic", &committedMetadataIds)) {
@@ -1076,6 +1082,7 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
                 std::vector<std::string> committedMetadataIds;
                 if (runRecordingMetadataEnrichment(
                         *backendRuntimeContext,
+                        refreshLease,
                         recordings,
                         recordingCacheWarmupStopRequested_,
                         reason, &committedMetadataIds)) {
