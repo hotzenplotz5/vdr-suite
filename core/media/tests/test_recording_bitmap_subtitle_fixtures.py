@@ -101,7 +101,15 @@ def main():
         assert "recording_bitmap_subtitle_cache_limit" in rejected.stderr
         assert not (limited / "bitmap-subtitle-1").exists()
         assert not list(limited.glob(".bitmap-subtitle-*"))
-        subprocess.run([str(binary), *manifests], check=True)
+        # DVD bitmap stream-copy into a subtitle-only Matroska sidecar.
+        # The first cue is deliberately five seconds into the recording.
+        sidecar = root / "subtitles.bitmap.mks"
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", "-y",
+            "-itsoffset", "5", "-i", "sample-dvdsub.mkv",
+            "-map", "0:s:0", "-c:s", "copy", "-f", "matroska", str(sidecar)
+        ], cwd=root, check=True)
+        subprocess.run([str(binary), *manifests, str(sidecar)], check=True)
 
 
 if __name__ == "__main__":
