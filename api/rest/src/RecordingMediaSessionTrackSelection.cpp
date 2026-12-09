@@ -6,6 +6,7 @@
 #include "RecordingMediaSessionRequestParser.h"
 #include "RecordingMediaSessionRuntime.h"
 #include "RecordingMediaTrackContract.h"
+#include "RecordingBitmapSubtitleCache.h"
 #include "RecordingSubtitleSidecar.h"
 #include "VdrRecordingDuration.h"
 #include "VdrRecordingQueryService.h"
@@ -178,6 +179,22 @@ ApiResponse subtitleOffResponse(const StoredMediaSession& stored)
     return response;
 }
 
+ApiResponse subtitleBitmapResponse(const StoredMediaSession& stored, const std::string& trackId)
+{
+    ApiResponse response;
+    response.statusCode = 200;
+    response.contentType = "application/json";
+    response.headers["Cache-Control"] = "no-store";
+    response.headers["X-Content-Type-Options"] = "nosniff";
+    response.body = "{\"mediaSession\":{\"id\":\"" + jsonEscape(stored.sessionId) +
+        "\",\"state\":\"ready\",\"subtitleTrackId\":\"" + jsonEscape(trackId) +
+        "\"},\"deliveryFormat\":\"bitmap-png\",\"windowDurationMs\":" +
+        std::to_string(vdrsuite::media::BitmapSubtitleWindowDurationMs) +
+        ",\"basePath\":\"/api/v1/media/sessions/" + jsonEscape(stored.sessionId) +
+        "/recording/subtitles/" + jsonEscape(trackId) + "/\"}";
+    return response;
+}
+
 ApiResponse subtitleWebVttResponse(
     const RecordingMediaSessionSubtitleWebVttResult& subtitle)
 {
@@ -306,7 +323,8 @@ ApiResponse RecordingMediaSessionController::trackStatus(
         subtitleReason,
         adaptedProfile,
         adaptedProfile ? (selectedSubtitleStreamIndex < 0 ? 1 : 0) : -1,
-        selectedSubtitleStreamIndex);
+        selectedSubtitleStreamIndex,
+        adaptedProfile && !source.growing && RecordingMediaSessionRuntime::bitmapSubtitleWorkerAvailable());
     return trackResponse(*stored, source.growing, tracks, publicResponse);
 }
 
@@ -400,7 +418,8 @@ ApiResponse RecordingMediaSessionController::selectAudioTrack(
         subtitleSelectionReason(source, true),
         true,
         selectedSubtitleStreamIndex < 0 ? 1 : 0,
-        selectedSubtitleStreamIndex);
+        selectedSubtitleStreamIndex,
+        !source.growing && RecordingMediaSessionRuntime::bitmapSubtitleWorkerAvailable());
     return selectedResponse(*stored, selected, tracks, publicResponse,
         usesPublicBrowserTransport(request.sessionId));
 }
@@ -450,6 +469,21 @@ ApiResponse RecordingMediaSessionController::selectSubtitleTrack(
 
     const MediaSubtitleStreamDescriptor& subtitleTrack =
         source.subtitleStreams[static_cast<std::size_t>(sourceSubtitleStreamIndex)];
+    if (request.bitmapDeliveryRequested) {
+        if (!RecordingMediaTrackContract::bitmapSubtitleFormat(subtitleTrack.format) ||
+            !subtitleTrack.externalSourcePath.empty() || source.growing)
+            return jsonError(409, "recording_bitmap_subtitle_delivery_not_supported");
+        const auto bitmap = mediaSessionRuntime_->subtitleBitmapCache(
+            request.sessionId, sourceSubtitleStreamIndex);
+        if (!bitmap.ready)
+            return jsonError(503, bitmap.reasonCode.empty() ?
+                "recording_bitmap_subtitle_extract_failed" : bitmap.reasonCode);
+        {
+            std::lock_guard<std::mutex> lock(selectedSubtitleStreamMutex_);
+            selectedSubtitleStreamIndexes_[request.sessionId] = sourceSubtitleStreamIndex;
+        }
+        return subtitleBitmapResponse(*stored, request.subtitleTrackId);
+    }
     if (!RecordingMediaTrackContract::subtitleTrackSelectable(subtitleTrack.format))
         return jsonError(409, "recording_subtitle_track_not_browser_text");
 
