@@ -39,4 +39,17 @@ int main()
     assert(!activeBitmapSubtitleAt(events, 6000));
     assert(!activeBitmapSubtitleAt(events, 9000));
     assert(activeBitmapSubtitleAt(events, 1500) == &events[0]);
+
+    assert(bitmapSubtitleWindow(events, 1500, 3500) ==
+        (std::vector<std::size_t>{0, 1}));
+    assert(bitmapSubtitleWindow(events, 3000, 4000) ==
+        (std::vector<std::size_t>{1}));
+    assert(bitmapSubtitleWindow(events, 3500, 4000).empty());
+    assert(bitmapSubtitleWindow(events, 4500, 6000) ==
+        (std::vector<std::size_t>{2}));
+    assert(bitmapSubtitleWindow(events, 5000, 6000).empty());
+    assert(bitmapSubtitleWindow(events, 6000, 7000) ==
+        (std::vector<std::size_t>{3, 4}));
+    assert(bitmapSubtitleWindow(events, 7000, 8000).empty());
+    assert(bitmapSubtitleWindow(events, 1500, 1500).empty());
 }
