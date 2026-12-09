@@ -192,7 +192,7 @@ private:
     {
         std::shared_ptr<std::atomic<bool>> cancelled =
             std::make_shared<std::atomic<bool>>(false);
-        std::map<int, std::shared_ptr<std::mutex>> trackLocks;
+        std::shared_ptr<std::mutex> cacheLock = std::make_shared<std::mutex>();
         ~BitmapSubtitleSessionWork() { cancelled->store(true); }
     };
 
