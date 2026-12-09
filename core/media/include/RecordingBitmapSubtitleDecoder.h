@@ -24,4 +24,7 @@ BitmapSubtitleDecodeResult decodeRecordingBitmapSubtitles(
     int sourceSubtitleStreamIndex,
     const std::function<bool(BitmapSubtitleEvent&&)>& consume);
 
+// Encode a single rectangle as a transparent PNG, without touching video.
+bool encodeBitmapSubtitlePng(const BitmapSubtitleRect& rect, std::string& png);
+
 } // namespace vdrsuite::media
