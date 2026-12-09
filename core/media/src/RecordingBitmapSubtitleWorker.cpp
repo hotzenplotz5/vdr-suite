@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,49 @@ int error(const char* reason)
     return 1;
 }
 
+// Reuse recently encoded identical images across display events. Keep exact
+// pixel comparisons (no hash collision) and bound the extra working memory.
+// Never share an image node ID twice within one display set.
+class RecentBitmapImages
+{
+public:
+    std::string find(const BitmapSubtitleRect& rect, const BitmapSubtitleCue& cue) const
+    {
+        for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+            if (it->width != rect.width || it->height != rect.height || it->pixels != rect.rgba)
+                continue;
+            const bool used = std::any_of(cue.rectangles.begin(), cue.rectangles.end(),
+                [&](const BitmapSubtitleAssetRect& placed) { return placed.asset == it->asset; });
+            if (!used) return it->asset;
+        }
+        return {};
+    }
+
+    void remember(const BitmapSubtitleRect& rect, const std::string& asset)
+    {
+        if (rect.rgba.size() > MaximumBytes) return;
+        while (!entries_.empty() &&
+               (entries_.size() >= MaximumEntries || bytes_ > MaximumBytes - rect.rgba.size())) {
+            bytes_ -= entries_.front().pixels.size();
+            entries_.pop_front();
+        }
+        entries_.push_back({rect.width, rect.height, rect.rgba, asset});
+        bytes_ += rect.rgba.size();
+    }
+
+private:
+    static constexpr std::size_t MaximumBytes = 16U * 1024U * 1024U;
+    static constexpr std::size_t MaximumEntries = 16;
+    struct Entry {
+        int width;
+        int height;
+        std::vector<std::uint8_t> pixels;
+        std::string asset;
+    };
+    std::deque<Entry> entries_;
+    std::size_t bytes_ = 0;
+};
+
 int createCache(int streamIndex)
 {
     const fs::path destination = bitmapSubtitleCacheDirectory(streamIndex);
@@ -74,6 +118,7 @@ int createCache(int streamIndex)
     if (!::mkdtemp(pattern.data())) return error("bitmap_subtitle_workspace_failed");
     ScratchDirectory scratch{pattern};
     std::vector<BitmapSubtitleCue> cues;
+    RecentBitmapImages recentImages;
     bool writeFailed = false;
     bool budgetExceeded = false;
     std::size_t indexEstimate = 64;
@@ -85,6 +130,11 @@ int createCache(int streamIndex)
             cue.canvasWidth = event.canvasWidth;
             cue.canvasHeight = event.canvasHeight;
             for (const auto& rect : event.rectangles) {
+                const auto existing = recentImages.find(rect, cue);
+                if (!existing.empty()) {
+                    cue.rectangles.push_back({rect.x, rect.y, rect.width, rect.height, rect.forced, existing});
+                    continue;
+                }
                 std::string png;
                 if (!encodeBitmapSubtitlePng(rect, png)) {
                     writeFailed = true;
@@ -103,6 +153,7 @@ int createCache(int streamIndex)
                     writeFailed = true;
                     return false;
                 }
+                recentImages.remember(rect, asset);
                 cue.rectangles.push_back({rect.x, rect.y, rect.width, rect.height, rect.forced, asset});
             }
             // A conservative estimate bounds in-memory index construction too.
