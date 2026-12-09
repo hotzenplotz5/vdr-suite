@@ -50,8 +50,6 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
 {
     std::unordered_map<std::string, std::string> nativeIdByKey;
     std::unordered_set<std::string> ambiguousKeys;
-    std::vector<std::string> activeKeys;
-    activeKeys.reserve(recordings.size());
 
     for (const VdrRecording& recording : recordings)
     {
@@ -71,19 +69,11 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
         }
     }
 
-    for (const auto& entry : nativeIdByKey)
-    {
-        if (ambiguousKeys.find(entry.first) == ambiguousKeys.end())
-        {
-            activeKeys.push_back(entry.first);
-        }
-    }
-
-    if (!repository_.removeMissingRecordings(backendId_, activeKeys))
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        status_.lastError = "failed to remove metadata for missing recordings";
-    }
+    // VDR publishes its recording list incrementally during directory scans.
+    // A successful inventory read is not proof that absent recordings were
+    // deleted. Keep native evidence (including artwork and people) independent
+    // of inventory membership; only the current inventory drives queued work
+    // and public recording visibility. Do not prune on a partial or empty read.
 
     std::lock_guard<std::mutex> lock(mutex_);
 
@@ -123,28 +113,32 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
         return queue_.size();
     }
 
-    for (const auto& entry : nativeIdByKey)
+    // A cold catalog needs missing metadata before refreshing existing
+    // positive/negative cache entries. Preserve already queued work and
+    // the same TTL, retry and batch bounds for every recording.
+    for (const bool missingFirst : {true, false})
     {
-        if (ambiguousKeys.find(entry.first) != ambiguousKeys.end())
+        for (const auto& entry : nativeIdByKey)
         {
-            continue;
-        }
+            if (ambiguousKeys.find(entry.first) != ambiguousKeys.end())
+                continue;
 
-        const auto found = states.find(entry.first);
-        if (found != states.end() && !shouldQueue(found->second, now))
-        {
-            continue;
-        }
+            const auto found = states.find(entry.first);
+            if ((found == states.end()) != missingFirst)
+                continue;
+            if (found != states.end() && !shouldQueue(found->second, now))
+                continue;
 
-        if (found != states.end() &&
-            found->second.retryCount >= config_.maximumRetryCount &&
-            found->second.nextRetryAt > now)
-        {
-            ++status_.exhaustedRecordings;
-            continue;
-        }
+            if (found != states.end() &&
+                found->second.retryCount >= config_.maximumRetryCount &&
+                found->second.nextRetryAt > now)
+            {
+                ++status_.exhaustedRecordings;
+                continue;
+            }
 
-        enqueueLocked({entry.second, entry.first});
+            enqueueLocked({entry.second, entry.first});
+        }
     }
 
     status_.queuedCount = queue_.size();

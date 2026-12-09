@@ -311,9 +311,27 @@
 
   function seriesCoverPosterUrl(series, backendId) {
     const override = seriesCoverOverride(series, backendId);
+    if (override && override.posterUrl) return text(override.posterUrl);
 
-    return text(override && override.posterUrl) ||
-      text(series && series.posterUrl);
+    // The compact public Series response also carries the existing selected
+    // cover. It is not the episode's poster and never changes grouping.
+    const key = text(series && series.key);
+    let aliasUrl = '';
+    for (const member of (series && series.episodes || [])) {
+      const recording = member && member.recording;
+      const cover = text(recording && recording.seriesCoverArtworkId);
+      const group = text(recording && recording.seriesCoverGroupKey);
+      if (!hasPublicRecordingIdentity(recording) ||
+          recordingBackendId(recording) !== backendId ||
+          !/^sc1_[0-9a-f]{32}$/.test(cover) ||
+          !/^sg1_[0-9a-f]{32}$/.test(group)) continue;
+      const url = '/api/v1/recordings/' + recordingId(recording) +
+        '/artwork/' + cover + '?backendId=' + encodeURIComponent(backendId);
+      if (group === key) return url;
+      if (!aliasUrl && (recording.seriesCoverGroupKeys || []).includes(group))
+        aliasUrl = url;
+    }
+    return aliasUrl || text(series && series.posterUrl);
   }
 
   function seriesCoverCandidateImageUrl(
@@ -669,6 +687,20 @@
         id
       );
 
+      if (!selected) {
+        // The successful settings mutation is newer than the previously
+        // fetched member cards. Do not redisplay their now-cleared cover.
+        for (const entry of [series].concat(state.seriesProjection)) {
+          if (!entry || entry.key !== displayKey) continue;
+          for (const member of (entry.episodes || [])) {
+            const recording = member.recording;
+            if (recording && recordingBackendId(recording) === id) {
+              delete recording.seriesCoverArtworkId;
+              delete recording.seriesCoverGroupKey;
+            }
+          }
+        }
+      }
       rerenderSeriesCoverPresentation(id);
       // Only the episodes belonging to this Series need a Home tile update.
       const target = host();
@@ -1890,6 +1922,23 @@
     return '';
   }
 
+  function seriesDisplayFolderTitle(value) {
+    // Match the native Recordings display owner; only decode presentation
+    // labels, never an identity, grouping key or stored folder path.
+    const shared = global.VdrSuiteRecordings2Shared;
+    if (shared && typeof shared.decodeDisplayText === 'function')
+      return shared.decodeDisplayText(value);
+    let decoded = text(value);
+    for (let pass = 0; pass < 6; pass += 1) {
+      const next = decoded.replace(/#([0-9A-Fa-f]{2})/g, function (_, hex) {
+        return String.fromCharCode(parseInt(hex, 16));
+      });
+      if (next === decoded) break;
+      decoded = next;
+    }
+    return decoded.replace(/_/g, ' ').replace(/^%+/, '').trim();
+  }
+
   function seriesFolderTitle(recording) {
     const path = canonicalSeriesPath(recording);
     const parts = path.split('/').map(text).filter(Boolean);
@@ -1926,9 +1975,23 @@
       const episodeTitle = text(card.episodeName) || text(rich.episodeName) || episodeLeafTitle(recording) || 'Folge';
       const cardTitle = text(card.mediaType) === 'series' ? text(card.title) : '';
       const richSeriesTitle = text(rich.seriesTitle) || (rich.mediaType === 'series' ? text(rich.title) : '');
-      const seriesTitle = richSeriesTitle && richSeriesTitle.toLocaleLowerCase() !== episodeTitle.toLocaleLowerCase()
-        ? richSeriesTitle : cardTitle && cardTitle.toLocaleLowerCase() !== episodeTitle.toLocaleLowerCase()
-          ? cardTitle : text(grouping.folderTitle) || recordingTitle(recording);
+      const rawFolderTitle = text(grouping.folderTitle);
+      const folderTitle = seriesDisplayFolderTitle(rawFolderTitle);
+      const episodeNames = [episodeTitle, text(rich.episodeName), text(card.episodeName),
+        episodeLeafTitle(recording)].filter(Boolean).map(function (name) {
+          return name.toLocaleLowerCase();
+        });
+      const safeRich = richSeriesTitle && !episodeNames.includes(richSeriesTitle.toLocaleLowerCase())
+        ? richSeriesTitle : '';
+      const safeCard = cardTitle && !episodeNames.includes(cardTitle.toLocaleLowerCase())
+        ? cardTitle : '';
+      const cardLabel = seriesDisplayFolderTitle(safeCard);
+      const rawTitle = safeRich || safeCard || rawFolderTitle || recordingTitle(recording);
+      const seriesTitle = seriesDisplayFolderTitle(rawTitle);
+      const encodedFallback = rawTitle !== seriesTitle &&
+        seriesTitle === folderTitle;
+      const titleRank = safeRich && !encodedFallback ? 3 :
+        cardLabel && (cardLabel !== folderTitle || safeCard !== rawFolderTitle) ? 2 : 1;
       const scopedBackend = recordingBackendId(recording, backendId);
       const posterUrl = recordingPosterUrl(recording) || recordingMetadataPosterUrl(rich);
       return {
@@ -1936,6 +1999,8 @@
         backendId: scopedBackend,
         seriesKey: groupKey,
         seriesTitle: seriesTitle,
+        titleRank: titleRank,
+        needsTitleRepair: titleRank === 1 && encodedFallback,
         seriesPath: '',
         posterUrl: posterUrl,
         nativeMetadataAvailable: grouping.nativeMetadataAvailable === true ||
@@ -2825,6 +2890,8 @@
         series = {
           key: member.seriesKey,
           title: member.seriesTitle,
+          titleRank: member.titleRank || 0,
+          needsTitleRepair: Boolean(member.needsTitleRepair),
           path: member.seriesPath,
           posterUrl: member.posterUrl,
           nativeMetadataAvailable: Boolean(member.nativeMetadataAvailable),
@@ -2834,9 +2901,14 @@
         };
         groups.set(member.seriesKey, series);
       }
+      if (member.titleRank > series.titleRank && member.seriesTitle) {
+        series.title = member.seriesTitle;
+        series.titleRank = member.titleRank;
+        series.needsTitleRepair = Boolean(member.needsTitleRepair);
+      }
       if (member.nativeMetadataAvailable && !series.nativeMetadataAvailable) {
         series.nativeMetadataAvailable = true;
-        if (member.seriesTitle) series.title = member.seriesTitle;
+        if (!series.titleRank && member.seriesTitle) series.title = member.seriesTitle;
       }
       if (member.nativeArtworkAvailable && !series.nativeArtworkAvailable) {
         series.nativeArtworkAvailable = true;
@@ -5504,7 +5576,8 @@
         // Keep the immediate compact projection, then repair incomplete groups
         // through the existing bounded, authenticated metadata owner.
         const incomplete = state.seriesProjection.filter(function (series) {
-          return !seriesCoverPosterUrl(series, backendId) || !series.nativeMetadataAvailable;
+          return !seriesCoverPosterUrl(series, backendId) || !series.nativeMetadataAvailable ||
+            series.needsTitleRepair;
         });
         const representatives = incomplete.map(function (series) {
           const member = series.episodes.find(function (item) {

@@ -137,6 +137,10 @@ void testImmediateSinglePassHints()
 
 int main()
 {
+    static_assert(RecordingCacheRefreshQueue::metadataRefreshInterval(true) ==
+        std::chrono::seconds(10));
+    static_assert(RecordingCacheRefreshQueue::metadataRefreshInterval(false) ==
+        std::chrono::seconds(60));
     testExternalReadDoesNotBlockAnotherCacheRefresh();
     testImmediateSinglePassHints();
     testIdleWaitWakesForDeferredWorkWithoutAcceleratingReadback();

@@ -168,7 +168,7 @@ int main()
     assert(service.reconcileInventory(initial, 1001) == 1);
     assert(service.processBatch(1001) == 1);
     assert(repository.find("default", forrestKey).metadata.title == "Forrest Gump");
-    { auto x = repository.searchPeople("default", {"Tom Hanks", "", "", "actor", 20, 0}); assert(x.totalCount == 2); }
+    { auto x = repository.searchPeople("default", {"Tom Hanks", "", "", "actor", 20, 0, "", ""}); assert(x.totalCount == 2); }
 
     // Found and negative entries stay quiet until their separate TTL expires.
     // The fresh-inventory path reads only keys and lightweight refresh facts;
@@ -182,17 +182,31 @@ int main()
         }, &statements) == SQLITE_OK);
     assert(service.reconcileInventory(initial, 1010) == 0);
     assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
-    assert(statements.size() == 2);
+    assert(statements.size() == 1);
     for (const auto& sql : statements)
     {
         assert(sql.find("SELECT recording_key") == 0);
         assert(sql.find("vdr_recording_native_metadata") != std::string::npos);
     }
+    // A VDR startup scan can publish partial and empty inventories. Neither
+    // is deletion evidence; returning recordings reuse their existing metadata.
+    assert(service.reconcileInventory({recording(thirdNative, "Third")}, 1011) == 0);
+    assert(repository.find("default", forrestKey).metadata.title == "Forrest Gump");
+    assert(service.reconcileInventory({}, 1012) == 0);
+    assert(repository.find("default", forrestKey).exists());
+    assert(repository.find("default", unknownKey).contentState == "not_found");
+    assert(repository.find("default", thirdKey).exists());
+    assert(service.reconcileInventory(initial, 1013) == 0);
+    assert(resolver.calls[forrestKey] == 1);
+    assert(resolver.calls[unknownKey] == 1);
+    assert(resolver.calls[thirdKey] == 1);
+    { auto x = repository.searchPeople("default", {"Tom Hanks", "", "", "actor", 20, 0, "", ""}); assert(x.totalCount == 2); }
+
     assert(service.reconcileInventory(initial, 1021) == 1);
     service.clearQueue();
     assert(service.status().queuedCount == 0);
 
-    // A move removes the old key and schedules the new native identity.
+    // A move schedules the new native identity without deleting cached evidence.
     const std::string movedNative =
         "/srv/vdr/video/Movies/Forrest_Gump/2026-07-20.20.15.1-0.rec";
     const std::string movedKey =
@@ -204,7 +218,7 @@ int main()
         recording(thirdNative, "Third")
     };
     assert(service.reconcileInventory(movedInventory, 1030) >= 1);
-    assert(!repository.find("default", forrestKey).exists());
+    assert(repository.find("default", forrestKey).exists());
     service.clearQueue();
 
     // Reconciliation removes stale queued identities before they reach SuiteBridge.
@@ -340,6 +354,28 @@ int main()
     assert(service.reconcileInventory({recording("bad\npath", "Invalid")}, 4000) == 0);
     assert(resolver.calls[""] == callsBeforeInvalid);
     assert(service.status().invalidRecordings >= 1);
+
+    // With only two queue slots, missing rows win over expired found rows.
+    const std::string missingA = "/srv/vdr/video/MissingA/2026-07-22.00.00.1-0.rec";
+    const std::string missingB = "/srv/vdr/video/MissingB/2026-07-22.00.00.1-0.rec";
+    const auto missingAKey = VdrRecordingNativeIdentity::keyForNativeId(missingA);
+    const auto missingBKey = VdrRecordingNativeIdentity::keyForNativeId(missingB);
+    resolver.replies[missingAKey].push_back(found(missingAKey, "Missing A"));
+    resolver.replies[missingBKey].push_back(found(missingBKey, "Missing B"));
+    const int oldCalls = resolver.calls[forrestKey];
+    const std::vector<VdrRecording> recoveryInventory = {
+        recording(forrestNative, "Forrest Gump"),
+        recording(missingA, "Missing A"),
+        recording(missingB, "Missing B")
+    };
+    service.clearQueue();
+    assert(service.reconcileInventory(recoveryInventory, 4100) == 2);
+    assert(service.processBatch(4100) == 2);
+    assert(resolver.calls[missingAKey] == 1 && resolver.calls[missingBKey] == 1);
+    assert(resolver.calls[forrestKey] == oldCalls);
+    assert(service.reconcileInventory(recoveryInventory, 4101) == 1);
+    assert(service.processBatch(4101) == 1);
+    assert(resolver.calls[forrestKey] == oldCalls + 1);
 
     std::remove(databasePath);
     std::cout << "test_vdr_recording_native_metadata_enrichment_service passed\n";

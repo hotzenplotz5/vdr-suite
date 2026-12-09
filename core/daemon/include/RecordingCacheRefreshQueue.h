@@ -19,6 +19,13 @@ class RecordingCacheRefreshQueue
 public:
     using Clock = std::chrono::steady_clock;
 
+    // Keep eight-item batches bounded by the enrichment service; drain an
+    // actionable backlog more often without accelerating idle maintenance.
+    static constexpr std::chrono::seconds metadataRefreshInterval(bool backlog)
+    {
+        return std::chrono::seconds(backlog ? 10 : 60);
+    }
+
     explicit RecordingCacheRefreshQueue(std::function<void()> onCompleted = {})
         : onCompleted_(std::move(onCompleted)) {}
 

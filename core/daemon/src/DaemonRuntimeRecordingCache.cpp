@@ -413,7 +413,6 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
 {
     try {
         const int initialDelaySeconds = 1;
-        const int metadataRefreshSeconds = 60;
 
         std::cout
             << "Recording cache warmup worker scheduled after "
@@ -529,8 +528,17 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
             // one-second maintenance cadence, not to bypass that cadence.
             const bool idle = pendingArtwork.empty() &&
                 !recordingCacheRefreshQueue_.hasPending();
+            const bool metadataBacklog = std::any_of(
+                backendRuntimeContexts_.begin(), backendRuntimeContexts_.end(),
+                [](const auto& context) {
+                    return context && context->recordingMetadataEnrichmentService &&
+                        context->recordingMetadataEnrichmentService->status().queuedCount > 0 &&
+                        recordingMetadataCapabilityAvailable(*context);
+                });
+            const auto metadataInterval =
+                RecordingCacheRefreshQueue::metadataRefreshInterval(metadataBacklog);
             const auto deadline = idle
-                ? lastMetadataRefresh + std::chrono::seconds(metadataRefreshSeconds)
+                ? lastMetadataRefresh + metadataInterval
                 : nextMaintenance;
             recordingCacheRefreshQueue_.waitUntil(
                 deadline, recordingCacheWarmupStopRequested_, idle);
@@ -541,12 +549,10 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
             if (idle && !maintenanceDue)
                 nextMaintenance = metadataNow + std::chrono::seconds(1);
 
-            const auto secondsSinceMetadataRefresh =
-                std::chrono::duration_cast<std::chrono::seconds>(
-                    metadataNow - lastMetadataRefresh).count();
+            const bool metadataDue = maintenanceDue &&
+                metadataNow - lastMetadataRefresh >= metadataInterval;
 
-            if (maintenanceDue && secondsSinceMetadataRefresh >= metadataRefreshSeconds &&
-                vdrRecordingCacheRepository_) {
+            if (metadataDue && vdrRecordingCacheRepository_) {
                 auto refreshLease =
                     DaemonCacheRefreshExecutionGate::acquire();
                 if (recordingCacheWarmupStopRequested_.load()) {
@@ -595,9 +601,10 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
                 }
 
             }
-            // Advance the deadline even if the repository is unavailable.
-            if (maintenanceDue && secondsSinceMetadataRefresh >= metadataRefreshSeconds)
-                lastMetadataRefresh = metadataNow;
+            // Pace batches from completion, even when provider I/O was slow.
+            // Idle or unavailable providers keep the ordinary maintenance cadence.
+            if (metadataDue)
+                lastMetadataRefresh = std::chrono::steady_clock::now();
 
             for (const auto& backendId : recordingCacheRefreshQueue_.takePending(
                      std::chrono::steady_clock::now(), !maintenanceDue)) {
