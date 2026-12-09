@@ -12,6 +12,8 @@
 namespace vdrsuite::media
 {
 
+inline constexpr std::int64_t BitmapSubtitleWindowDurationMs = 60000;
+
 struct BitmapSubtitleAssetRect
 {
     int x = 0;
