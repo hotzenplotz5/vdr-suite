@@ -524,6 +524,7 @@ function trackContract(audioTrackId, subtitleTrackId) {
   assert.ok(overlay, 'bitmap selection must mount an overlay on the existing video');
   assert.strictEqual(find(hlsVideo, item => item.tagName === 'TRACK'), undefined);
   assert.strictEqual(overlay.children.length, 1);
+  assert.strictEqual(hlsVideo.__vdrSuiteBitmapFullscreenTarget, hlsVideo.parentNode);
   assert.ok(overlay.children[0].src.endsWith('/cue-0-0.png'));
   assert.strictEqual(overlay.style.width, '960px');
   assert.strictEqual(overlay.children[0].style.left, (100 * 100 / 1920) + '%');
@@ -543,6 +544,7 @@ function trackContract(audioTrackId, subtitleTrackId) {
   subtitleSelect.dispatch('change');
   await flush(30);
   assert.strictEqual(overlay.parentNode, null, 'switching back to text detaches bitmap layer');
+  assert.strictEqual(hlsVideo.__vdrSuiteBitmapFullscreenTarget, undefined);
   mountedTrack = find(hlsVideo, item => item.tagName === 'TRACK');
   assert.ok(mountedTrack);
   const finalUrl = mountedTrack.src;
