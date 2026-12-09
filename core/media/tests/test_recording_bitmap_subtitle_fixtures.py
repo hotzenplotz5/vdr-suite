@@ -37,6 +37,27 @@ def main():
             manifest = root / f"{codec}.ffconcat"
             manifest.write_text(f"ffconcat version 1.0\nfile '{source}'\n")
             manifests.append(str(manifest))
+            workspace = root / f"workspace-{codec}"
+            workspace.mkdir()
+            shutil.copyfile(root / source, workspace / source)
+            shutil.copyfile(manifest, workspace / "input.ffconcat")
+            invocation = [str(worker), "0"]
+            ready = subprocess.run(invocation, cwd=workspace, check=True,
+                                   capture_output=True, text=True)
+            assert ready.stdout == "BITMAP_SUBTITLE_READY\n"
+            cache = workspace / "bitmap-subtitle-1"
+            index = cache / "index"
+            assert index.read_text().startswith("VDRSUITE_BITMAP_SUBTITLE_INDEX_V1\nE ")
+            images = list(cache.glob("cue-*.png"))
+            assert images and all(image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+                                  for image in images)
+            before = index.stat().st_mtime_ns
+            subprocess.run(invocation, cwd=workspace, check=True, capture_output=True)
+            assert index.stat().st_mtime_ns == before
+            invalid = subprocess.run([str(worker), "1"], cwd=workspace,
+                                     capture_output=True)
+            assert invalid.returncode != 0 and not (workspace / "bitmap-subtitle-2").exists()
+            assert not list(workspace.glob(".bitmap-subtitle-*"))
         subprocess.run([str(binary), *manifests], check=True)
 
 
