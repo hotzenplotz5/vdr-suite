@@ -27,7 +27,7 @@ async function run(){
   let playback={mode:'playing',trackId:'9223372036854775807',title:'Current',artist:'Artist',positionAnchorMs:1000,durationMs:60000,selected:1,count:2,queueRevision:'1',libraryRevision:'1',scan:'idle'},fail=false;
   const api={
     getMusicPlayback:async o=>{calls.push(['state',o.backendId]);return {playback};},
-    getMusicCatalog:async(kind,o)=>{calls.push([kind,o.backendId,{...o.query}]);if(fail)throw Error('offline');return kind==='lyrics'?{state:'ready',lines:[{timeMs:1000,text:'Line'}]}:kind==='albums'?{items:[{title:'Album',albumArtist:'Artist',albumId:'opaque',artworkTrackId:'5',trackCount:2}],more:true}:kind==='playlists'?{items:[{title:'Mix',playlistId:'opaque-list',trackCount:1}],more:false}:kind==='queue'?{queueRevision:playback.queueRevision,selected:1,items:[{title:'Queued',position:1}],more:false}:{items:[{title:'Song',trackId:'9223372036854775807',favorite:false}],more:false};},
+    getMusicCatalog:async(kind,o)=>{calls.push([kind,o.backendId,{...o.query}]);if(fail)throw Error('offline');return kind==='lyrics'?{state:'ready',lines:[{timeMs:1000,text:'Line'}]}:kind==='albums'?{items:[{title:'Album',albumArtist:'Artist',albumId:'opaque',artworkTrackId:'5',trackCount:2}],more:true}:kind==='playlists'?{items:[{title:'Mix',playlistId:'opaque-list',trackCount:1}],more:false}:kind==='queue'?{queueRevision:playback.queueRevision,selected:1,items:[{title:'Queued',position:1}],more:false}:{items:[{title:'Song',trackId:'9223372036854775807',favorite:false,durationMs:183000}],more:false};},
     musicArtworkUrl:o=>'/art/'+o.query.trackId,
     playMusic:async(o,b)=>calls.push(['play',o.backendId,{...b},o.headers]),
     controlMusic:async(o,b)=>calls.push(['control',o.backendId,{...b},o.headers]),
@@ -57,9 +57,16 @@ async function run(){
   assert.equal(host.find(e=>e.className==='suite-music-album-header').hidden,false);
   albumCover.emit('load');assert.equal(albumCover.hidden,false);
   assert.equal(byText('Albums')['aria-current'],'page');assert.equal(byText('Tracks')['aria-current'],undefined);
+  const albumRows=host.find(e=>e.className==='suite-music-rows');
+  assert.equal(albumRows.dataset.layout,'album-tracks');
+  assert.equal(host.find(e=>e.className==='suite-music-album-track-heading').hidden,false);
+  const songRow=byText('Song').parentNode;
+  assert.equal(songRow.find(e=>e.className==='suite-music-track-position').textContent,'1');
+  assert.equal(songRow.find(e=>e.className==='suite-music-track-duration').textContent,'3:03');
   byText('Song').emit('click');await flush();assert(calls.some(c=>c[0]==='play'&&c[2].trackId==='9223372036854775807'&&c[3]['X-CSRF-Token']==='fixture'));
   const count=calls.length;handlers.update({data:JSON.stringify({backendId:'other',changedDomains:['music']})});await flush();assert.equal(calls.length,count);
   byText('Queue').emit('click');await flush();assert(byText('▶ 1. Queued'));
+  assert.equal(host.find(e=>e.className==='suite-music-album-track-heading').hidden,true);
   playback={...playback,queueRevision:'2'};handlers.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(calls.at(-1)[0],'queue');
   byText('Lyrics').emit('click');await flush();assert(host.find(e=>e.textContent==='0:01  Line'&&e['aria-current']==='true'));
   fail=true;handlers.resync({});await flush();assert(host.find(e=>e.textContent==='0:01  Line'),'retain successful lyrics on transient failure');
@@ -99,7 +106,7 @@ async function run(){
   const genreCalls=[];
   const genreApi={...api,getMusicCatalog:async(kind,o)=>{
     genreCalls.push([kind,{...o.query}]);
-    return {items:kind==='artists'?[{title:'Jazz Artist',trackCount:3}]:kind==='albums'?[{title:'Jazz Album',albumId:'opaque-jazz',albumArtist:'Jazz Artist',trackCount:4}]:[{title:'Jazz Song',trackId:'42'}],more:kind==='albums'&&!!o.query.artist&&o.query.offset===0};
+    return {items:kind==='artists'?[{title:'Jazz Artist',trackCount:3}]:kind==='albums'?[{title:'Jazz Album',albumId:'opaque-jazz',albumArtist:'Jazz Artist',trackCount:4}]:[{title:'Jazz Song',trackId:'42'}],more:(kind==='albums'&&!!o.query.artist||kind==='tracks'&&!!o.query.albumId)&&o.query.offset===0};
   }};
   const genreView=window.VdrSuiteMusic.mount(host,{api:genreApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,groupGenre:true,filteredAlbums:true,albumIdentity:true}});
   await flush();genreView.openHome('genres',{title:'Jazz'},'browse');await flush();
@@ -121,6 +128,11 @@ async function run(){
   byText('Jazz Album · Jazz Artist · 4 tracks').emit('click');await flush();
   assert.equal(genreCalls.at(-1)[1].albumId,'opaque-jazz');assert.equal(genreCalls.at(-1)[1].genre,undefined);
   assert.equal(artistHeader.hidden,true);
+  assert.equal(host.find(e=>e.className==='suite-music-track-position').textContent,'1');
+  byText('Next page').emit('click');await flush();
+  assert.equal(genreCalls.at(-1)[1].offset,12);assert.equal(genreCalls.at(-1)[1].albumId,'opaque-jazz');
+  assert.equal(host.find(e=>e.className==='suite-music-track-position').textContent,'13');
+  assert.equal(host.find(e=>e.className==='suite-music-track-duration').textContent,'—');
   byText('Back').emit('click');await flush();assert.equal(artistHeader.hidden,false);
   assert.equal(genreCalls.at(-1)[1].offset,12);assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');
   tabs.find(e=>e.textContent==='Tracks').emit('click');await flush();
