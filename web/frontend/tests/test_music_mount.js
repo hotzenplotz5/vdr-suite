@@ -312,6 +312,10 @@ async function run(){
   assert.equal(notifications[0].detail.backendId,'local');
   // Exercise the real shell functions, not a second composition implementation.
   const app=fs.readFileSync('web/frontend/app.js','utf8');
+  const shellHtml=fs.readFileSync('web/frontend/index.html','utf8');
+  assert(shellHtml.includes('data-queue-open="true"][data-options-open="false"] .suite-music-queue-panel { position:fixed;'));
+  assert(shellHtml.includes('padding-right:calc(clamp(18rem,25vw,24rem) + 2rem)'));
+  assert(shellHtml.includes('@media(min-width:1050px) and (min-height:520px)'));
   function extract(from,to){const a=app.indexOf(from),b=app.indexOf(to,a);assert(a>=0&&b>a);return app.slice(a,b);}
   const tab={hidden:true,disabled:true}, shellSource={closed:false,addEventListener(){},close(){this.closed=true;}};
   let capability=()=>Promise.resolve({enabled:true,providerFeatures:{scan:true,catalog:true,catalogEdit:true,nativeControl:true,artwork:true,catalogPlay:true,albumIdentity:true,albumPlay:true,filteredAlbums:true,queue:true,lyrics:true}});
@@ -361,7 +365,27 @@ async function run(){
   assert.equal(localCalls[0][1],'9223372036854775807');
   assert.equal(localCalls[0][2]['X-CSRF-Token'],'fixture');
   byText('Queue here').emit('click');await flush();
-  byText('Local next').emit('click');await flush();await flush();
+  const queuePanel=persistentHost.find(e=>e.className==='suite-music-queue-panel');
+  const queueToggle=byText('Local queue');
+  assert.equal(queuePanel.hidden,true);assert.equal(queueToggle['aria-expanded'],'false');
+  const beforeQueueView=localCalls.length;
+  queueToggle.emit('click');assert.equal(queuePanel.hidden,false);assert.equal(queueToggle['aria-expanded'],'true');
+  assert.equal(queueToggle['aria-controls'],queuePanel.id);
+  const localRows=queuePanel.find(e=>e.className==='suite-music-browser-queue');
+  assert.equal(localRows.children.length,2);
+  assert.equal(localRows.children[0]['aria-current'],'true');assert.equal(localRows.children[1]['aria-current'],'false');
+  assert.equal(localRows.children[0].find(e=>e.className==='suite-music-queue-duration').textContent,'3:03');
+  for(let i=0;i<11;i++){byText('Queue here').emit('click');await flush();}
+  assert.equal(localRows.children.length,12);
+  queuePanel.find(e=>e.tagName==='button'&&e.textContent==='Next').emit('click');
+  assert.equal(localRows.children.length,1);assert.equal(localRows.children[0].dataset.queueIndex,'12');
+  queuePanel.find(e=>e.tagName==='button'&&e.textContent==='Previous').emit('click');
+  assert.equal(localRows.children.length,12);assert.equal(localCalls.length,beforeQueueView,'queue browsing and enqueue do not change playback session');
+  queuePanel.find(e=>e['aria-label']==='Close queue').emit('click');assert.equal(queuePanel.hidden,true);
+  assert.equal(doc.activeElement,queueToggle);assert.equal(audio.src,'/audio/'+created[0].id);
+  queueToggle.emit('click');
+  localRows.children[1].emit('click');await flush();await flush();
+  assert.equal(localRows.children[1]['aria-current'],'true');
   assert(localCalls.some(c=>c[0]==='stop'&&c[1]===created[0].id));
   assert.equal(audio.src,'/audio/'+created[1].id);
   byText('Stop local').emit('click');await flush();await flush();
@@ -382,6 +406,10 @@ async function run(){
   byText('Open music').emit('click');await flush();assert.equal(ctx.selectedModule,'music');
   assert.equal(persistentHost.find(e=>e.tagName==='audio'),audio);assert.equal(created.length,3);
   assert.equal(persistentHost.dataset.musicExpanded,'true');
+  assert.equal(queuePanel.hidden,false,'same open queue persists across module navigation');
+  assert.equal(persistentHost.find(e=>e.className==='suite-music-queue-panel'),queuePanel);
+  queueToggle.emit('click');assert.equal(queuePanel.hidden,true);
+  assert.equal(audio.src,'/audio/'+created[2].id);
   // The actual owner registers the cancellation callback with the shared shell.
   // Claiming another playback must stop immediately, not just hide the UI.
   ctx.resetMusicVisibility();await flush();
