@@ -1,0 +1,91 @@
+# Bitmap subtitles on the Recording Public-v1 playback contract (draft)
+
+Status: implementation in progress on work/media-bitmap-subtitles. This is a
+design/acceptance proposal, not a claim that the routes or bitmap playback
+are already available. Text WebVTT and OFF are the existing production path.
+
+## Scope
+
+DVD/VobSub (dvd_subtitle), Blu-ray PGS (hdmv_pgs_subtitle) and DVB
+(dvb_subtitle) embedded in admitted Recording sources. Do not promise
+arbitrary MKV/DVD-image import, external IDX/SUB or SUP support until the
+corresponding source resolver and playback path are verified. No Live TV
+changes in this Recording slice. No OCR or video re-encoding for subtitles.
+
+Reuse the canonical RecordingMediaSessionController, the runtime session
+workspace and the persistent browser track owner. The FFmpeg bitmap decoder
+produces display events (canvas size, ordered rectangles, palette/alpha,
+timestamps and forced flags). PGS can end through a later empty display set
+rather than a finite duration. The shared RecordingBitmapSubtitle model
+retains these events without converting them to text.
+
+## API-v1 design
+
+- Browser: existing POST /api/v1/browser/recording-playback-sessions/control.
+- Device: existing POST /api/v1/recording-playback-sessions/{sessionId}/subtitles
+  and GET /api/v1/recording-playback-sessions/{sessionId}/tracks.
+- Keep existing select-subtitle-track request and canonical subtitle-N IDs.
+- Preserve the existing text/vtt result and OFF JSON exactly.
+- Add an explicitly typed bitmap delivery format, advertised only when a
+  usable decoder and delivery path are connected. Current DVD/PGS inventory
+  has selectable=false and deliveryFormat=null; do not flip those prematurely.
+- Bitmap selection should return a small typed JSON manifest with session
+  binding, selected track, canonical absolute timeline, and a session-owned
+  window/asset read contract. Final field names and routes must be documented
+  in OpenAPI when implemented. Do not embed an entire feature-length film's
+  image data in the selection response: Device currently has a 1 MiB
+  response limit. Use time-windowed cue metadata and independently fetched
+  transparent PNG rectangles with original canvas coordinates.
+- Maintain existing Browser CSRF, actor ownership, backend play grant,
+  Device credential/grant/ownership and active media session lifecycle.
+  Do not introduce a second authorization service, credential or player.
+  Return no native source paths or private media credentials.
+- Existing text-only clients must continue to work: use explicit client
+  delivery negotiation or conservative per-client projection; never deliver
+  bitmap JSON to a client expecting only WebVTT. Update the shared reference
+  client and OpenAPI together with the production path.
+- Reconcile absolute Recording position with the active transport base.
+  Window reads follow user actions and local media time, not new periodic
+  server status polling. Existing owner lifecycle/SSE remains authoritative.
+
+## Implementation and evidence
+
+1. Source inventory: DVD and PGS format recognition and regressions committed.
+2. Shared indexed-palette RGBA conversion, display set and clear/expiry
+   timeline model: committed with focused local C++ tests. Actual FFmpeg
+   demux/decode and PNG encoding are separate, still open.
+3. Reuse trusted workspace input.ffconcat; decode selected subtitle packets
+   through FFmpeg/libavcodec. Verify demuxer start-time normalization, segment
+   boundaries, decoder canvas size, multi-rectangle composition and real
+   forced/clear semantics for each codec. Preserve the existing process
+   lifecycle, timeout/cancellation and cache ownership. Resolve the required
+   development/runtime dependencies across supported packaging targets.
+4. Production API selection, manifest/window/asset delivery and reference
+   client compatibility; session teardown/expiry and cross-owner tests.
+5. Existing browser track owner: positioned transparent overlay, native
+   fullscreen/resize/letterboxing, pause, seek/replacement, OFF, rapid track
+   change, and removal on session teardown. No additional video element or
+   video restart for subtitle-only selection.
+6. Browser runtime acceptance; Device API parity and separate real TV
+   acceptance; packaging and documentation. No installation or merge is
+   implied by this draft.
+
+## Acceptance matrix
+
+| Input/action | Expected result |
+| --- | --- |
+| DVD, PGS, DVB with multiple rectangles and alpha | Original graphic placement and transparency, no additional video encoding |
+| PGS explicit clear or a newer expired display set | No stale subtitle, including after seek backwards/forwards |
+| SRT/WebVTT/ASS/MovText and OFF | Existing behavior and MIME unchanged |
+| Source without bitmap or missing decoder | Truthful per-track availability, independent playback remains available |
+| Track switch / progressive to HLS / seek / teardown | Correct session and canonical position, no stale overlay or asset |
+| Device vs Browser | Shared decoder and cue semantics; old text-only clients retain prior behavior |
+| Different actor/backend or ended session | Existing ownership/authorization behavior, no bitmap asset leak |
+
+Kodi documents VobSub and PGS support and preserves image subtitle styling
+rather than applying text styling to it:
+https://kodi.wiki/view/Subtitles and
+https://kodi.wiki/view/Settings/Player/Subtitles. This is a usability reference,
+not a new Kodi runtime test. FFmpeg AVSubtitle and PGS decoder documentation:
+https://ffmpeg.org/doxygen/8.0/structAVSubtitle.html and
+https://www.ffmpeg.org/doxygen/trunk/pgssubdec_8c_source.html.
