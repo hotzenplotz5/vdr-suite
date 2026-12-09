@@ -99,7 +99,7 @@ async function run(){
   const genreCalls=[];
   const genreApi={...api,getMusicCatalog:async(kind,o)=>{
     genreCalls.push([kind,{...o.query}]);
-    return {items:kind==='artists'?[{title:'Jazz Artist',trackCount:3}]:kind==='albums'?[{title:'Jazz Album',albumId:'opaque-jazz',albumArtist:'Jazz Artist',trackCount:4}]:[{title:'Jazz Song',trackId:'42'}]};
+    return {items:kind==='artists'?[{title:'Jazz Artist',trackCount:3}]:kind==='albums'?[{title:'Jazz Album',albumId:'opaque-jazz',albumArtist:'Jazz Artist',trackCount:4}]:[{title:'Jazz Song',trackId:'42'}],more:kind==='albums'&&!!o.query.artist&&o.query.offset===0};
   }};
   const genreView=window.VdrSuiteMusic.mount(host,{api:genreApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,groupGenre:true,filteredAlbums:true,albumIdentity:true}});
   await flush();genreView.openHome('genres',{title:'Jazz'},'browse');await flush();
@@ -107,12 +107,30 @@ async function run(){
   const tabs=host.find(e=>e.className==='suite-music-controls suite-music-genre-tabs');
   tabs.find(e=>e.textContent==='Artists').emit('click');await flush();
   assert.equal(genreCalls.at(-1)[0],'artists');assert.equal(genreCalls.at(-1)[1].genre,'Jazz');
-  byText('Jazz Artist · 3 tracks').emit('click');await flush();
+  const artistCard=byText('Jazz Artist · 3 tracks');assert.equal(artistCard.parentNode.className,'suite-music-artist-card');
+  assert.equal(artistCard.find(e=>e.className==='suite-music-artist-avatar').textContent,'JA');
+  artistCard.emit('click');await flush();
   assert.equal(genreCalls.at(-1)[0],'albums');assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');assert.equal(genreCalls.at(-1)[1].genre,'Jazz');
+  const artistHeader=host.find(e=>e.className==='suite-music-artist-header');
+  assert.equal(artistHeader.hidden,false);assert(artistHeader.find(e=>e.textContent==='Jazz Artist'));
+  assert(artistHeader.find(e=>e.textContent==='Jazz · 3 tracks'));
+  assert(host.find(e=>e.textContent==='Discography'));assert.equal(byText('Artists')['aria-current'],'page');
+  assert.equal(byText('Albums')['aria-current'],undefined);
+  byText('Next page').emit('click');await flush();
+  assert.equal(genreCalls.at(-1)[1].offset,12);assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');assert.equal(genreCalls.at(-1)[1].genre,'Jazz');assert.equal(artistHeader.hidden,false);
   byText('Jazz Album · Jazz Artist · 4 tracks').emit('click');await flush();
   assert.equal(genreCalls.at(-1)[1].albumId,'opaque-jazz');assert.equal(genreCalls.at(-1)[1].genre,undefined);
+  assert.equal(artistHeader.hidden,true);
+  byText('Back').emit('click');await flush();assert.equal(artistHeader.hidden,false);
+  assert.equal(genreCalls.at(-1)[1].offset,12);assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');
   tabs.find(e=>e.textContent==='Tracks').emit('click');await flush();
-  assert.equal(genreCalls.at(-1)[1].genre,'Jazz');genreView.dispose();
+  assert.equal(genreCalls.at(-1)[1].genre,'Jazz');assert.equal(artistHeader.hidden,true);
+  byText('Artists').emit('click');await flush();assert.equal(genreCalls.at(-1)[1].genre,undefined);
+  byText('Jazz Artist · 3 tracks').emit('click');await flush();
+  assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');assert.equal(genreCalls.at(-1)[1].genre,undefined);
+  assert.equal(artistHeader.hidden,false);assert(artistHeader.find(e=>e.textContent==='3 tracks'));
+  byText('Back').emit('click');await flush();assert.equal(artistHeader.hidden,true);
+  genreView.dispose();
   // Library artwork uses the existing serialized native lane without issuing
   // requests for unobserved albums; unchanged pages keep the card elements.
   const libraryObservers=[];
