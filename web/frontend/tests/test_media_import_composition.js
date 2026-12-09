@@ -2608,7 +2608,7 @@ function renderHevcHomeActivity() {}
     'changing search removes any earlier action selection');
   assert(findClass(mount, 'media-import-batch').disabled,
     'single search result cannot launch the previous 70-film batch');
-  assert(findClass(mount, 'media-import-visible-count').textContent.includes('1 unmarkierte'));
+  assert(findClass(mount, 'media-import-visible-count').textContent.includes('1 Quellen ohne Rectools-Markierung'));
   search.value = '';
   search.listeners.input();
   assert.strictEqual(allSourceSelect.children.length, 71);
@@ -2631,6 +2631,13 @@ function renderHevcHomeActivity() {}
   assert(selectedBatch.disabled);
   checkRows.children[1].children[0].checked = true;
   checkRows.children[1].children[0].listeners.change();
+  assert.strictEqual(selectedBatch.disabled, false, 'one selected film can be checked');
+  const singleCheckPosts = submits;
+  const singleCheckedId = checkRows.children[1].dataset.sourceId;
+  await selectedBatch.listeners.click();
+  await settle();
+  assert.strictEqual(findClass(mount, 'media-import-source').value, singleCheckedId);
+  assert.strictEqual(submits, singleCheckPosts, 'single checked film opens only its preview');
   checkRows.children[2].children[0].checked = true;
   checkRows.children[2].children[0].listeners.change();
   assert.strictEqual(selectedBatch.disabled, false);
@@ -2663,7 +2670,7 @@ function renderHevcHomeActivity() {}
   search.listeners.input();
   selectAllVisible.listeners.click();
   assert.strictEqual(findClass(mount, 'media-import-selection-count').textContent,
-    '70 von 70 noch nicht importierten Filmen für den Stapel gewählt. ' +
+    '70 von 70 noch nicht importierten Filmen zur Prüfung ausgewählt. ' +
     '0 von 0 Dubletten zur Löschung ausgewählt.');
   // The requested product boundary: exactly 100 films are offered.
   context.resetMediaImportVisibility(true);
@@ -2800,13 +2807,13 @@ function renderHevcHomeActivity() {}
     'recursive root overview includes films from all observed subfolders');
   assert.strictEqual(folderSelect.children[1].value, SOURCE);
   assert.strictEqual(folderSelect.children[2].value, SOURCE_B);
-  assert(findClass(mount, 'media-import-visible-count').textContent.includes('2 unmarkierte'));
+  assert(findClass(mount, 'media-import-visible-count').textContent.includes('2 Quellen ohne Rectools-Markierung'));
   assert.strictEqual(folderList.children.length, 2);
   const pendingRescan = findClass(mount, 'media-import-reload').listeners.click();
   assert(findClass(mount, 'media-import-scan-notice').textContent.includes(
     'Quellen werden aktualisiert'));
   assert(findClass(mount, 'media-import-visible-count').textContent.includes(
-    '2 unmarkierte'));
+    '2 Quellen ohne Rectools-Markierung'));
   assert(!folderSelect.disabled && folderSelect.children.length === 3,
     'a pending read-only rescan must preserve the already loaded library');
   await pendingRescan;
@@ -2818,7 +2825,7 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(folderSelect.children.length, 2,
     'selecting the series parent must show episodes below it');
   assert.strictEqual(folderSelect.children[1].value, SOURCE_B);
-  assert(findClass(mount, 'media-import-visible-count').textContent.includes('1 unmarkierte'));
+  assert(findClass(mount, 'media-import-visible-count').textContent.includes('1 Quellen ohne Rectools-Markierung'));
   folderList.children[0].listeners.click(); // Andor
   assert.strictEqual(folderSelect.children.length, 2);
   assert.strictEqual(folderSelect.children[1].value, SOURCE_B);
@@ -3148,6 +3155,8 @@ function renderHevcHomeActivity() {}
   assert(!findClass(mount, 'media-import-start').disabled);
   previewMode = 'defer-source';
   const staleBatch = findClass(mount, 'media-import-batch').listeners.click();
+  assert(findClass(mount, 'media-import-batch').textContent.includes('Technische Prüfung läuft'));
+  assert(findClass(mount, 'media-import-batch-summary').textContent.includes('0 von'));
   await settle();
   assert.strictEqual(typeof resolveDelayedPreview, 'function');
   await findClass(mount, 'media-import-start').listeners.click();
@@ -3334,7 +3343,7 @@ function renderHevcHomeActivity() {}
     return option.value === 's:1' && option.textContent === 'Staffel 1';
   }));
   assert(seasonPicker.children.some(function (option) { return option.value === 's:2'; }));
-  assert(findClass(mount, 'media-import-visible-count').textContent.includes('3 unmarkierte'));
+  assert(findClass(mount, 'media-import-visible-count').textContent.includes('3 Quellen ohne Rectools-Markierung'));
   seasonPicker.value = 's:2';
   seasonPicker.listeners.change();
   let seasonIds = findClass(mount, 'media-import-selection').children;
