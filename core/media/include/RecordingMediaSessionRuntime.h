@@ -4,6 +4,7 @@
 #include "MediaTranscodePolicy.h"
 #include "RecordingDirectSourceRegistry.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -56,6 +57,12 @@ struct RecordingMediaSessionSubtitleWebVttResult
     int sourceSubtitleStreamIndex = -1;
     int streamBasePositionSeconds = 0;
     std::string webVtt;
+};
+
+struct RecordingMediaSessionBitmapSubtitleResult
+{
+    bool ready = false;
+    std::string reasonCode;
 };
 
 struct RecordingMediaSessionTrackState
@@ -160,6 +167,10 @@ public:
         int streamBasePositionSeconds,
         const std::string& externalSourcePath = {});
 
+    static bool bitmapSubtitleWorkerAvailable();
+    RecordingMediaSessionBitmapSubtitleResult subtitleBitmapCache(
+        const std::string& sessionId, int sourceSubtitleStreamIndex);
+
     RecordingMediaSessionTrackState trackState(
         const std::string& sessionId) const;
 
@@ -177,6 +188,14 @@ public:
     void stopAll();
 
 private:
+    struct BitmapSubtitleSessionWork
+    {
+        std::shared_ptr<std::atomic<bool>> cancelled =
+            std::make_shared<std::atomic<bool>>(false);
+        std::map<int, std::shared_ptr<std::mutex>> trackLocks;
+        ~BitmapSubtitleSessionWork() { cancelled->store(true); }
+    };
+
     struct ActiveSession
     {
         pid_t pid = -1;
@@ -190,6 +209,7 @@ private:
         std::uint64_t streamGeneration = 0;
         MediaPresentationProfile streamProfile;
         std::map<std::string, std::string> subtitleWebVttCache;
+        std::unique_ptr<BitmapSubtitleSessionWork> bitmapSubtitleWork;
     };
 
     static bool defaultReady(
