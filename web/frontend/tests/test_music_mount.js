@@ -69,6 +69,8 @@ async function run(){
   assert.equal(host.find(e=>e.className==='suite-music-album-track-heading').hidden,true);
   playback={...playback,queueRevision:'2'};handlers.update({data:JSON.stringify({backendId:'local',changedDomains:['music']})});await flush();assert.equal(calls.at(-1)[0],'queue');
   byText('Lyrics').emit('click');await flush();assert(host.find(e=>e.textContent==='0:01  Line'&&e['aria-current']==='true'));
+  assert.equal(host.find(e=>e.className==='suite-music-lyrics-heading').textContent,'Lyrics · TV');
+  assert.equal(host.find(e=>e.className==='suite-music-lyric-line')['aria-current'],'true');
   fail=true;handlers.resync({});await flush();assert(host.find(e=>e.textContent==='0:01  Line'),'retain successful lyrics on transient failure');
   fail=false;byText('Stop').emit('click');await flush();assert(calls.some(c=>c[0]==='control'&&c[2].action==='stop'));assert(byText('Song'),'stop restores library context');
   byText('Player').emit('click');await flush();
@@ -313,7 +315,8 @@ async function run(){
   // Exercise the real shell functions, not a second composition implementation.
   const app=fs.readFileSync('web/frontend/app.js','utf8');
   const shellHtml=fs.readFileSync('web/frontend/index.html','utf8');
-  assert(shellHtml.includes('data-queue-open="true"][data-options-open="false"] .suite-music-queue-panel { position:fixed;'));
+  assert(shellHtml.includes('data-queue-open="true"][data-options-open="false"][data-now-playing="false"] .suite-music-queue-panel { position:fixed;'));
+  assert(shellHtml.includes('data-now-playing="true"] .suite-music-browser-cover'));
   assert(shellHtml.includes('padding-right:calc(clamp(18rem,25vw,24rem) + 2rem)'));
   assert(shellHtml.includes('@media(min-width:1050px) and (min-height:520px)'));
   function extract(from,to){const a=app.indexOf(from),b=app.indexOf(to,a);assert(a>=0&&b>a);return app.slice(a,b);}
@@ -360,7 +363,22 @@ async function run(){
   audio.emit('playing');await flush();assert.equal(localCalls.filter(c=>c[0]==='heard'&&c[1]===created[0].id).length,1);
   const localCover=persistentHost.find(e=>e.className==='suite-music-cover suite-music-browser-cover');
   assert.equal(localCover.src,'/art/9223372036854775807');assert.equal(localCover.hidden,false);
+  const nowToggle=byText('Open now playing');
+  const beforeImmersive=localCalls.length,beforeImmersiveReads=calls.length;
+  assert.equal(persistentHost.dataset.nowPlaying,'false');
+  nowToggle.emit('click');assert.equal(persistentHost.dataset.nowPlaying,'true');
+  assert.equal(nowToggle['aria-expanded'],'true');
+  const nowBack=byText('‹ Miniplayer');assert.equal(nowBack.hidden,false);assert.equal(doc.activeElement,nowBack);
+  assert.equal(persistentHost.find(e=>e.tagName==='audio'),audio);
+  assert.equal(persistentHost.find(e=>e.className==='suite-music-cover suite-music-browser-cover'),localCover);
   localCover.emit('error');assert.equal(localCover.hidden,true);
+  assert.equal(persistentHost.find(e=>e.className==='suite-music-now-playing-placeholder').hidden,false);
+  assert.equal(persistentHost.find(e=>e.className==='suite-music-local-lyrics-notice').hidden,false);
+  persistentHost.find(e=>e.className==='suite-music-browser').emit('keydown',{key:'Escape'});
+  assert.equal(persistentHost.dataset.nowPlaying,'false');assert.equal(doc.activeElement,nowToggle);
+  nowToggle.emit('click');nowBack.emit('click');assert.equal(persistentHost.dataset.nowPlaying,'false');
+  assert.equal(localCalls.length,beforeImmersive);assert.equal(calls.length,beforeImmersiveReads);
+  assert.equal(audio.src,'/audio/'+created[0].id);assert.equal(audio.paused,false);
   byText('Shuffle local').emit('click');assert.equal(byText('Shuffle local')['aria-pressed'],'true');
   assert.equal(localCalls[0][1],'9223372036854775807');
   assert.equal(localCalls[0][2]['X-CSRF-Token'],'fixture');
@@ -398,7 +416,8 @@ async function run(){
   capability=()=>Promise.reject(Object.assign(Error('offline'),{status:503}));
   ctx.refreshMusicVisibility('local');await flush();assert.equal(tab.hidden,false);
   assert(byText('Song'),'transient capability failure leaves the mounted view intact');
-  ctx.selectModule('overview');assert(shellSource.closed);assert.equal(host.children.length,0);await flush();
+  nowToggle.emit('click');assert.equal(persistentHost.dataset.nowPlaying,'true');
+  ctx.selectModule('overview');assert(shellSource.closed);assert.equal(persistentHost.dataset.nowPlaying,'false');assert.equal(host.children.length,0);await flush();
   assert.equal(persistentHost.hidden,false);assert.equal(persistentHost.dataset.musicExpanded,'false');
   assert.equal(persistentHost.find(e=>e.tagName==='audio'),audio);
   assert.equal(audio.src,'/audio/'+created[2].id);assert.equal(audio.paused,false);
