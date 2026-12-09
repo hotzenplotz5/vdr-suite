@@ -531,10 +531,17 @@ function trackContract(audioTrackId, subtitleTrackId) {
   hlsVideo.currentTime = 41;
   hlsVideo.dispatch('timeupdate');
   assert.strictEqual(overlay.children.length, 0, 'explicit clear removes PGS image');
+  hlsVideo.currentTime = 52;
+  hlsVideo.dispatch('timeupdate');
+  await flush(30);
+  assert.ok(bitmapWindowRequests.some(url => url.endsWith('window-360000.json')),
+    'next window is prefetched before its playback time');
+  const beforeBoundary = bitmapWindowRequests.length;
   hlsVideo.currentTime = 61;
   hlsVideo.dispatch('seeked');
   await flush(30);
-  assert.ok(bitmapWindowRequests.some(url => url.endsWith('window-360000.json')));
+  assert.strictEqual(bitmapWindowRequests.length, beforeBoundary,
+    'crossing a prepared window does not request its index again');
   assert.strictEqual(overlay.children.length, 1);
   hlsVideo.currentTime = 2;
   hlsVideo.dispatch('seeked');
