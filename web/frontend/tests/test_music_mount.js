@@ -189,6 +189,25 @@ async function run(){
   assert.equal(artistHeader.hidden,false);assert(artistHeader.find(e=>e.textContent==='3 tracks'));
   byText('Back').emit('click');await flush();assert.equal(artistHeader.hidden,true);
   genreView.dispose();
+  // A slow prior album result cannot overwrite the more recent pinned choice.
+  let finishOld,oldRequests=0;
+  const raceApi={...api,getMusicCatalog:async(kind,o)=>{
+    if(kind==='artists')return {items:[{title:'Race Artist',trackCount:2}],more:false};
+    if(kind==='albums')return {items:[{title:'Slow',albumId:'slow',trackCount:1},{title:'Fast',albumId:'fast',trackCount:1}],more:false};
+    if(kind==='tracks'&&o.query.albumId==='slow'){++oldRequests;return new Promise(resolve=>{finishOld=resolve;});}
+    return {items:[{title:'Fast result',trackId:'22'}],more:false};
+  }};
+  const raceView=window.VdrSuiteMusic.mount(host,{api:raceApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,filteredAlbums:true,albumIdentity:true}});
+  await flush();byText('Artists').emit('click');await flush();byText('Race Artist · 2 tracks').emit('click');await flush();
+  assert.equal(oldRequests,1);assert(finishOld);
+  const raceTable=host.find(e=>e.className==='suite-music-artist-track-table');
+  byText('Fast · 1 tracks').emit('click');assert.equal(raceTable.children.length,0);
+  finishOld({items:[{title:'Stale result',trackId:'11'}],more:false});await flush();
+  assert(raceTable.find(e=>e.textContent==='Fast result'));assert.equal(raceTable.find(e=>e.textContent==='Stale result'),null);
+  assert.equal(byText('Fast · 1 tracks')['aria-pressed'],'true');
+  assert(artistCss.includes('.suite-music[data-music-view=lyrics] .suite-music-rows'));
+  assert(artistCss.includes('.suite-music[data-artist-split=true] .suite-music-rows'));
+  raceView.dispose();
   // Library artwork uses the existing serialized native lane without issuing
   // requests for unobserved albums; unchanged pages keep the card elements.
   const libraryObservers=[];
