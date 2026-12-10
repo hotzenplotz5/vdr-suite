@@ -87,6 +87,7 @@ test-systemd-unit-contract:
 	python3 tools/check_systemd_unit_contract.py
 
 install-runtime:
+	@test -n "$(strip $(BUILD_DIR))" || { echo 'BUILD_DIR is empty; use the directory used for the build.' >&2; exit 1; }
 	test -x $(BUILD_DIR)/vdr-suite-daemon
 	test -x $(BUILD_DIR)/vdr-suite-backend-agent
 	test -x $(BUILD_DIR)/vdr-suite-backend-agent-enroll
@@ -96,7 +97,9 @@ install-runtime:
 	test -x $(BUILD_DIR)/vdr-suite-human-account-recover
 	$(INSTALL) -d $(DESTDIR)$(SBINDIR)
 	$(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-daemon $(DESTDIR)$(SBINDIR)/vdr-suite-daemon
-	if test -x "$(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode"; then $(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode $(DESTDIR)$(SBINDIR)/vdr-suite-bitmap-subtitle-decode; fi
+	if test -x "$(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode"; then \
+		$(INSTALL) -m 0755 "$(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode" "$(DESTDIR)$(SBINDIR)/vdr-suite-bitmap-subtitle-decode"; \
+	else printf '%s\n' 'Bitmap subtitle helper not staged (not built in BUILD_DIR). Full packages must build bitmap-subtitle-worker first.'; fi
 	$(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-backend-agent $(DESTDIR)$(SBINDIR)/vdr-suite-backend-agent
 	$(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-backend-agent-enroll $(DESTDIR)$(SBINDIR)/vdr-suite-backend-agent-enroll
 	$(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-backend-agent-admin $(DESTDIR)$(SBINDIR)/vdr-suite-backend-agent-admin
@@ -206,6 +209,7 @@ install-runtime:
 	node tools/build_pwa_shell.js "$(DESTDIR)$(DATADIR)/web/frontend"
 
 install-cli:
+	@test -n "$(strip $(BUILD_DIR))" || { echo 'BUILD_DIR is empty; use the directory used for the build.' >&2; exit 1; }
 	test -x $(BUILD_DIR)/vdr-suite-dashboard
 	$(INSTALL) -d $(DESTDIR)$(BINDIR)
 	$(INSTALL) -m 0755 $(BUILD_DIR)/vdr-suite-dashboard $(DESTDIR)$(BINDIR)/vdr-suite-dashboard

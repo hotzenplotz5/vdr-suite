@@ -59,20 +59,27 @@ test-phase65d-recording-bitmap-subtitle:
 	$(BUILD_DIR)/test_phase65d_recording_bitmap_subtitle_cache
 
 # Native decoder coverage is run by Recording R2 CI with Libav headers.
+# Minimal source builds may omit the helper; packages that ship it must request
+# bitmap-subtitle-worker explicitly and use the target sysroot's pkg-config.
 .PHONY: bitmap-subtitle-worker test-phase65d-recording-bitmap-subtitle-decoder
 ifneq ($(shell $(PKG_CONFIG) --exists libavcodec libavformat libavutil 2>/dev/null && printf yes),)
 build-runtime-binaries: bitmap-subtitle-worker
+else
+build-runtime-binaries:
+	@printf '%s\n' 'Bitmap subtitle helper omitted: target pkg-config cannot find libavcodec, libavformat and libavutil. Request bitmap-subtitle-worker for full packaging.'
 endif
 
 bitmap-subtitle-worker: $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode
 
 $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode: core/media/src/RecordingBitmapSubtitleDecoder.cpp core/media/src/RecordingBitmapSubtitleWorker.cpp core/media/include/RecordingBitmapSubtitleDecoder.h core/media/include/RecordingBitmapSubtitleCache.h core/media/include/RecordingBitmapSubtitle.h
+	@$(PKG_CONFIG) --exists libavcodec libavformat libavutil || { \
+		printf '%s\n' 'Bitmap subtitle worker requires target development files for libavcodec libavformat libavutil (pkg-config).' >&2; exit 1; }
 	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \
 		$(shell $(PKG_CONFIG) --cflags libavcodec libavformat libavutil) \
 		core/media/src/RecordingBitmapSubtitleDecoder.cpp \
 		core/media/src/RecordingBitmapSubtitleWorker.cpp \
 		$(shell $(PKG_CONFIG) --libs libavcodec libavformat libavutil) \
-		-o $(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode
+		$(LDFLAGS) -o "$(BUILD_DIR)/vdr-suite-bitmap-subtitle-decode"
 
 test-phase65d-recording-bitmap-subtitle-decoder: bitmap-subtitle-worker
 	$(BUILD_CXX) $(CXXFLAGS) -Icore/media/include \

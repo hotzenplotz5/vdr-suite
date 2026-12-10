@@ -13,6 +13,29 @@ an **MLD recipe integration contract**. The MLD BitBake recipe is **not stored
 in this repository**; it must explicitly adopt these source-level hooks.
 The MLD recipe remains an adapter to the [shared distribution first-run staging contract](../../docs/planning/distribution-first-run-setup.md). Debian/Ubuntu/yaVDR already include the common units and first-install package hooks. Their first-boot runtime behavior, like MLD's, still needs real system verification.
 
+## Build: Bitmap-Untertiteldecoder und Image Gallery
+
+Der Bitmap-Untertiteldecoder ist ein Core-Wiedergabehelper, nicht Teil der
+Image Gallery. Im Gegensatz zu den externen FFmpeg-Programmen der Media
+Tools benötigt er beim Kompilieren die Ziel-Sysroot-Entwicklungsdateien
+für libavcodec, libavformat und libavutil. In BitBake entsprechend
+`DEPENDS += "ffmpeg"` und das Cross-pkg-config (class pkgconfig) verwenden.
+Vor dem Build prüfen:
+
+```sh
+${PKG_CONFIG:-pkg-config} --exists libavcodec libavformat libavutil
+${PKG_CONFIG:-pkg-config} --modversion libavcodec libavformat libavutil
+```
+
+Vollständige Pakete fordern `bitmap-subtitle-worker` zusätzlich zu
+`build-installable` explizit an. `BUILD_DIR` muss bei Build und Install
+identisch sein (Default in mk/common.mk: `$(CURDIR)/.build`).
+Nach dem Build muss `vdr-suite-bitmap-subtitle-decode` dort ausführbar
+vorliegen; nach dem Staging unter `usr/sbin/` des Paketbaums.
+Das separate Gallery-Target `stage-image-gallery-runtime` benötigt
+diesen Helper nicht. Install-only-Targets kompilieren nicht; die
+CXX=/bin/false-Sicherung beim Runtime-Staging bleibt absichtlich erhalten.
+
 ## Media Tools: distributionsübergreifende Paketinstallation (ADDON-SIM)
 
 Die bisherigen MLD-Laufzeittests sind noch nicht abgenommen. Der neue
@@ -115,6 +138,14 @@ tatsächliche VDR-/Agent-Benutzer, Gruppe oder gezielte ACL und
 die dienstspezifische Sandbox separat prüfen. Bei `ProtectSystem=strict`
 muss das tatsächliche Aufnahmeziel in der effektiven `ReadWritePaths`-
 Konfiguration enthalten sein; der Eintrag ersetzt keine Unix-Dateirechte.
+Keine Mitgliedschaft des Agent-Kontos in der Gruppe root: Bei root:root
+0755 fehlen auch dieser Gruppe Schreibrechte. Stattdessen einen
+distributionsseitig definierten gemeinsamen Medien-/VDR-Gruppenzugriff
+oder gezielte ACL für die tatsächlichen Verzeichnisse vorsehen, inklusive
+Quell-Schreibrechten für die Rectools-Markierungen, soweit benötigt.
+Keine automatische Übernahme von Eigentümern oder rekursive Rechteänderung
+durch den Core. Die Pfade im systemd-Drop-in müssen zu den tatsächlich
+konfigurierten Medienwurzeln passen.
 Der Fehler `target_not_writable` verschwand laut skippy nach einem
 temporären Rechteversuch; ein erfolgreicher Import ist noch nicht belegt.
 

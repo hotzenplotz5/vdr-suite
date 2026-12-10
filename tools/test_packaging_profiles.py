@@ -31,6 +31,7 @@ class PackagingProfileTests(unittest.TestCase):
              "DEB_BUILD_PROFILES=", "MAKE=/bin/echo"],
             cwd=ROOT, text=True, capture_output=True, check=True)
         self.assertIn("build-installable", run.stdout)
+        self.assertIn("bitmap-subtitle-worker", run.stdout)
         self.assertIn("addon-image-heif", run.stdout)
         self.assertLess(run.stdout.index("addon-image-heif"),
                         run.stdout.index("build-installable"))
@@ -172,6 +173,27 @@ class PackagingProfileTests(unittest.TestCase):
                 cwd=ROOT, text=True, capture_output=True)
             self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertFalse((Path(temp) / "addons/vdr-suite-heif-preview").exists())
+
+    @unittest.skipUnless(shutil.which("make"), "GNU make unavailable")
+    def test_bitmap_subtitle_worker_missing_target_devel_files(self):
+        with TemporaryDirectory(prefix="bitmap-subtitle-build-") as temp:
+            run = subprocess.run(
+                ["make", "bitmap-subtitle-worker", "BUILD_DIR=" + temp,
+                 "PKG_CONFIG=/bin/false", "CXX=/bin/true"],
+                cwd=ROOT, text=True, capture_output=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("requires target development files", run.stderr)
+            self.assertFalse((Path(temp) / "vdr-suite-bitmap-subtitle-decode").exists())
+
+    @unittest.skipUnless(shutil.which("make"), "GNU make unavailable")
+    def test_bitmap_subtitle_worker_honors_linker_flags(self):
+        with TemporaryDirectory(prefix="bitmap-subtitle-build-") as temp:
+            run = subprocess.run(
+                ["make", "-n", "bitmap-subtitle-worker", "BUILD_DIR=" + temp,
+                 "PKG_CONFIG=/bin/true", "LDFLAGS=-Wl,--as-needed"],
+                cwd=ROOT, text=True, capture_output=True, check=True)
+            self.assertIn("-Wl,--as-needed", run.stdout)
+            self.assertIn("vdr-suite-bitmap-subtitle-decode", run.stdout)
 
     def test_image_gallery_stages_separately(self):
         control = (ROOT / "debian/control").read_text(encoding="utf-8")
