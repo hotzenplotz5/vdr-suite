@@ -120,6 +120,46 @@
       });
     });
   }
+  function loadPlaybackAccount(deviceId) {
+    return publicClient().getDevicePlaybackAccount({
+      deviceId: deviceId, credentials: 'same-origin', cache: 'no-store'
+    });
+  }
+  function setPlaybackAccount(deviceId, accountId, expectedRevision) {
+    return restore(function() {
+      return publicClient().setDevicePlaybackAccount({
+        deviceId: deviceId, accountId: accountId, expectedRevision: expectedRevision,
+        headers: sessionHeaders(), credentials: 'same-origin', cache: 'no-store'
+      });
+    });
+  }
+  // Existing secret-free, paginated Human Account collection; no second account store.
+  async function listPlaybackAccounts() {
+    const accounts = [], seen = new Set();
+    let cursor = '';
+    do {
+      const result = await publicClient().getAccounts({
+        query: Object.assign({limit: 100, sort: 'accountId', order: 'asc'},
+          cursor ? {cursor: cursor} : {}),
+        credentials: 'same-origin', cache: 'no-store'
+      });
+      if (!result || !Array.isArray(result.items) || !result.page ||
+          typeof result.page.hasMore !== 'boolean')
+        throw new Error('Invalid Account collection');
+      for (const account of result.items) {
+        if (!account || !/^[A-Za-z0-9._-]{1,128}$/.test(account.accountId || '') ||
+            typeof account.displayName !== 'string' || typeof account.active !== 'boolean')
+          throw new Error('Invalid Account item');
+        accounts.push(account);
+      }
+      cursor = result.page.hasMore ? result.page.nextCursor : '';
+      if (result.page.hasMore &&
+          (typeof cursor !== 'string' || !cursor || seen.has(cursor)))
+        throw new Error('Invalid Account cursor');
+      seen.add(cursor);
+    } while (cursor);
+    return accounts;
+  }
   function listBackends() {
     return publicClient().getBackends({
       query: {limit: 100, sort: 'backendId', order: 'asc'},
@@ -137,6 +177,9 @@
     loadLifecycle: loadLifecycle,
     revokeDevice: revokeDevice,
     listBackends: listBackends,
+    loadPlaybackAccount: loadPlaybackAccount,
+    setPlaybackAccount: setPlaybackAccount,
+    listPlaybackAccounts: listPlaybackAccounts,
     setGrant: setGrant,
     resetForTests: function() { client = null; }
   });
