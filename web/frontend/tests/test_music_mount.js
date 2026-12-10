@@ -206,6 +206,10 @@ async function run(){
   sort.value='countDesc';sort.emit('change');await flush();
   assert(grid.children[0].find(e=>e['aria-label']==='Album 28 · Alpha · 29 tracks'));
   assert(scrollCalls.every(c=>c[2]===12));
+  const firstSorted=grid.children[0],beforeViewSwitch=scrollCalls.length;
+  byText('List view').emit('click');assert.equal(grid.dataset.albumPresentation,'list');assert.equal(byText('List view')['aria-pressed'],'true');
+  byText('Grid view').emit('click');assert.equal(grid.dataset.albumPresentation,'grid');assert.equal(byText('Grid view')['aria-pressed'],'true');
+  assert.equal(firstSorted,grid.children[0]);assert.equal(scrollCalls.length,beforeViewSwitch);
   scrollView.dispose();assert(scrollObservers.every(o=>o.targets.length===0));delete window.IntersectionObserver;
   // Bounded optional Home rails and exact navigation identity, with
   // library revision invalidation rather than replaying every catalog read.
