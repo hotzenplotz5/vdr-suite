@@ -277,7 +277,10 @@ one-shot sample previously copied through the local native VDR Service
 The sample binds Device, backend, public and native Recording identities,
 operation, observed position/duration and both history/account revisions.
 The socket returns a fixed result only, not private paths or credentials.
-The same sample cannot be consumed twice. Stop clears pending evidence.
+The same sample cannot be consumed twice. Short-lived pending samples are
+retained independently (bounded to 32, expiring individually after 15 seconds)
+so a second native replay cannot erase the earlier asynchronous HTTP write's
+proof. Stop clears pending evidence.
 The existing streaming POST and history stores are unchanged. Core authorization,
 backend ownership selection, activity/position writes and SuiteOSD publishing
 are not activated by this transport-only slice. The existing control-plane test

@@ -29,6 +29,10 @@
 namespace vdrsuite::agent
 {
 
+// Fixed, data-free diagnostic classification for the private one-shot reply.
+// Never log a provider response body, recording identity or transport diagnostic.
+const char* nativeReplayEvidenceFailure(const SuiteBridgeCommandReply& reply);
+
 struct SuiteBridgeLocalControlTransportConfig
 {
     std::string socketPath = suiteBridgeControlSocketPathFromEnvironment();

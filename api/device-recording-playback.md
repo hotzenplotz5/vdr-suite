@@ -218,3 +218,30 @@ No new MediaSession or new persistent store. Remote Agent delivery and real
 VDR verification remain separate.
 
 Native evidence expires after 15 seconds of monotonic process time. The Core releases its shared SQLite lease during private socket I/O, then repeats the Recording admission and live Device/account resolution before persistence. Revocation, rebinding or identity changes during that wait cannot authorize a history write. Expired and consumed samples are not retried.
+
+
+### HISTORY.2 – Diagnose des privaten nativen Nachweises
+
+Der HTTP-Vertrag und die exakte Einmal-Nachweisprüfung bleiben unverändert.
+Der Core protokolliert bei abgelehntem lokalem Nachweis ausschließlich
+`native_replay_evidence_rejected reason=<fixed-code>`: Bridge deaktiviert,
+Backend falsch, Bridge nicht lokal, Embedded-Backend offline, Bridge-Kontext
+fehlt, Socket nicht erreichbar, Timeout, Protokoll-/Transportfehler, nicht
+passende Probe oder unerwartete Bridge-Antwort. Keine Payload, Pfade, Konto-,
+Geräte-ID oder Credential im Log. Der bestehende HTTP-409-Code bleibt
+kompatibel. Die Diagnose ist keine Behauptung über die Fehlerursache auf
+yaVDR; Socket-Regression und reales Readback separat prüfen.
+
+
+### Lokale Wiedergabe ist unabhängig von der optionalen Synchronisierung
+
+Die Geräte-Historie ist bei fehlender Kontobindung weiterhin der eigene
+Device-Actor. Eine Human-Account-Bindung ist keine Wiedergabevoraussetzung.
+Die bestehenden GET-Listen für Continue/Recent geben zusätzlich
+`historyScope: "device" | "account"` aus, basierend auf der bereits
+aufgelösten Bindung im selben SQL-Leseabschnitt. Keine Konto-ID, keine neue
+Berechtigung, kein neuer Schreibweg. Alte Clients dürfen das Feld ignorieren.
+SuiteOSD kann damit eine bestätigte gemeinsame Historie von der lokalen
+VDR-Resume-Projektion unterscheiden. Der native Player und seine Resume-Datei
+bleiben auch ohne Core oder Kopplung funktionsfähig. Native lokale Einträge
+werden nicht als bestätigte Account-Historie ausgegeben oder importiert.

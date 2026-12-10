@@ -660,6 +660,21 @@ SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::queryMusicCatalog(
     return reply;
 }
 
+const char* nativeReplayEvidenceFailure(const SuiteBridgeCommandReply& reply)
+{
+    switch(reply.transportStatus) {
+    case SuiteBridgeTransportStatus::Unavailable: return "socket_unavailable";
+    case SuiteBridgeTransportStatus::Timeout: return "socket_timeout";
+    case SuiteBridgeTransportStatus::Failed: return "socket_or_protocol_failed";
+    case SuiteBridgeTransportStatus::Success: break;
+    }
+    if(reply.replyCode==900 && reply.payload=="native_replay_evidence_matched")
+        return nullptr;
+    if(reply.replyCode==555 && reply.payload=="native_replay_evidence_unmatched")
+        return "sample_unmatched";
+    return "unexpected_bridge_reply";
+}
+
 SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::consumeNativeReplayEvidence(
     const native_replay::Observation& observation)
 {

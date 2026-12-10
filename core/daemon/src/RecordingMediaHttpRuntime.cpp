@@ -376,7 +376,7 @@ int runRecordingMediaHttpRuntime(
                                 admitted.recording.backendNativeId != nativeId)
                                 return std::nullopt;
                             return publicId;
-                        });
+                        }, actor.status == DevicePlaybackActorStatus::linked);
                 }
                 return ContinueWatchingApiRuntime::instance().publicContinueWatching(
                     actor.actorId, backendId,
@@ -388,7 +388,7 @@ int runRecordingMediaHttpRuntime(
                             admitted.recording.backendNativeId != nativeId)
                             return std::nullopt;
                         return publicId;
-                    });
+                    }, actor.status == DevicePlaybackActorStatus::linked);
             }
             const std::string progressPath = collection + "/progress";
             if (target == progressPath ||
