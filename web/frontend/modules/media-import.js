@@ -1430,6 +1430,8 @@
     view.duplicateReviewPending = false;
     view.batchReviewList.replaceChildren();
     view.batchSummary.textContent = '';
+    view.batchButton.textContent = 'Alle sichtbaren Filme prüfen';
+    view.selectedBatchButton.textContent = 'Ausgewählte Filme prüfen';
     view.batchConfirmButton.hidden = true;
     view.batchConfirmButton.disabled = true;
   }
@@ -1515,6 +1517,7 @@
       const line = element('p', 'media-import-batch-row',
         readableMediaTitle(row.title) + ' – ' +
         (labels[row.state] || 'Prüfung ausstehend') +
+        (row.state === 'unavailable' && row.failureLabel ? ' · ' + row.failureLabel : '') +
         (row.state === 'ready'
           ? row.frozenMetadata
             ? ' · TMDb-Metadaten vorbereitet'
@@ -1608,7 +1611,8 @@
         if (!validMediaImportPreview(data, view.backendId, sourceId))
           throw new Error('Ungültige Importdiagnose');
         if (data.status === 'duplicate') return {state: 'duplicate', title: data.title};
-        if (data.status === 'unavailable') return {state: 'unavailable', title: data.title};
+        if (data.status === 'unavailable') return {state: 'unavailable', title: data.title,
+          failureLabel: previewFailureLabel(data)};
         if (data.videoReencodeRequired)
           return {state: 'encode', title: data.title};
         if (data.status === 'insufficient')
@@ -1637,6 +1641,19 @@
     const ids = selectedOnly
       ? candidates.filter(function (id) { return view.checkedSourceIds.has(id); })
       : candidates;
+    if (selectedOnly && ids.length === 1) {
+      // Use the existing individual preview, never a one-film batch POST.
+      // Discard the previous unconfirmed batch review, as for a new batch.
+      resetBatchReview(view);
+      view.select.value = ids[0];
+      view.markedSelect.value = '';
+      view.releaseButton.disabled = true;
+      view.releaseButton.hidden = true;
+      view.sourceDetails.textContent = 'Auswahl-ID: ' + ids[0];
+      refreshSelectedPreview(view, true);
+      setMobilePane(view, 'details');
+      return Promise.resolve();
+    }
     if (ids.length < 2 || ids.length > MAX_IMPORT_FILMS) {
       if (ids.length > MAX_IMPORT_FILMS)
         report(view, 'Höchstens 100 Filme pro Importdurchlauf erlaubt.', true);
@@ -1651,8 +1668,10 @@
     view.selectedBatchButton.disabled = true;
     view.batchConfirmButton.hidden = true;
     view.seasonFilter.disabled = true;
-    view.batchSummary.textContent = 'Technische VDR-Importeignung wird lesend geprüft: 0 von ' +
-      ids.length + '. Noch kein Import gestartet.';
+    const reviewButton = selectedOnly ? view.selectedBatchButton : view.batchButton;
+    reviewButton.textContent = 'Technische Prüfung läuft (0 von ' + ids.length + ')';
+    view.batchSummary.textContent = 'Technische Prüfung läuft: 0 von ' +
+      ids.length + ' Filmen abgeschlossen. Noch kein Import gestartet.';
     const rows = [];
     const metadataCache = new Map();
     let chain = Promise.resolve();
@@ -1666,7 +1685,7 @@
           if (!isCurrent(view) || generation !== view.reviewGeneration) return;
           const row = {sourceId: sourceId,
             title: result.title || view.sourceTitles[sourceId] || 'Film',
-            state: result.state, frozenMetadata: ''};
+            state: result.state, frozenMetadata: '', failureLabel: result.failureLabel || ''};
           rows.push(row);
           const source = view.allOrdinary.find(function (item) {
             return item.sourceId === sourceId;
@@ -1676,9 +1695,11 @@
             : Promise.resolve('')).then(function (snapshot) {
               if (!isCurrent(view) || generation !== view.reviewGeneration) return;
               row.frozenMetadata = snapshot || '';
+              reviewButton.textContent = 'Technische Prüfung läuft (' +
+                rows.length + ' von ' + ids.length + ')';
               view.batchSummary.textContent =
-                'Technische VDR-Importeignung und optionale TMDb-Daten geprüft: ' +
-                rows.length + ' von ' + ids.length + '. Noch kein Import gestartet.';
+                'Technische Prüfung läuft: ' + rows.length + ' von ' + ids.length +
+                ' Filmen abgeschlossen (einschließlich optionaler TMDb-Daten). Noch kein Import gestartet.';
             });
         });
       });
@@ -1707,6 +1728,8 @@
     }).finally(function () {
       if (!isCurrent(view) || generation !== view.reviewGeneration) return;
       view.inspectingBatch = false;
+      view.batchButton.textContent = 'Alle sichtbaren Filme prüfen';
+      view.selectedBatchButton.textContent = 'Ausgewählte Filme prüfen';
       view.seasonFilter.disabled = Boolean(view.batch) || Boolean(view.attempt);
       view.batchButton.disabled = importableSourceIds(view).length < 2;
       updateSelectionCount(view);
@@ -3315,13 +3338,13 @@
       return view.checkedDuplicateIds.has(id);
     }).length;
     view.selectionCount.textContent = count + ' von ' +
-      eligible.length + ' noch nicht importierten Filmen für den Stapel gewählt. ' +
+      eligible.length + ' noch nicht importierten Filmen zur Prüfung ausgewählt. ' +
       deleteCount + ' von ' + duplicates.length +
       ' Dubletten zur Löschung ausgewählt.';
     view.selectedDeleteButton.disabled = deleteCount === 0 || Boolean(view.batch) ||
       Boolean(view.attempt && !terminalState(view.attempt.state)) ||
       view.submitting || view.inspectingBatch;
-    view.selectedBatchButton.disabled = count < 2 || Boolean(view.batch) ||
+    view.selectedBatchButton.disabled = count === 0 || Boolean(view.batch) ||
       Boolean(view.attempt) || view.submitting || view.inspectingBatch;
   }
 
@@ -4103,9 +4126,9 @@
     view.releaseButton.hidden = true;
     view.normalLabel.hidden = mode === 'marked';
     view.markedLabel.hidden = mode !== 'marked' || marked.length === 0;
-    view.visibleCount.textContent = normal.length + ' unmarkierte (' +
+    view.visibleCount.textContent = normal.length + ' Quellen ohne Rectools-Markierung (' +
       normal.filter(function (item) { return item.recordingPresent; }).length +
-      ' bereits importiert) und ' + marked.length + ' markierte Quellen in dieser Ansicht ' +
+      ' bereits importiert) und ' + marked.length + ' Quellen mit Rectools-Markierung in dieser Ansicht ' +
       '(aus maximal ' + MAX_IMPORT_FILMS + ' erfassten Quellen).';
   }
 
@@ -4367,11 +4390,11 @@
           : 'Scan abgeschlossen (konfigurierte Quellen): alle geeigneten ' +
             'Quellen wurden geprüft. Das bedeutet nicht, dass jeder andere ' +
             'Dateipfad dieser Importwurzel freigegeben ist.';
-        report(view, ordinary.length + ' unmarkierte Quellen (' +
+        report(view, ordinary.length + ' Quellen ohne Rectools-Markierung (' +
           ordinary.filter(function (item) {
             return item.recordingStatus === 'recording_present';
           }).length + ' bereits importiert), ' + marked.length +
-          ' bereits markiert.' +
+          ' mit Rectools-Markierung.' +
           (scanMessage ? ' ' + scanMessage : uncertainEmpty ? ' Scanstatus unklar.' : bounded ? ' Scan unvollständig.' : '') +
           (waitingForAgentInventory ? ' Löschung bestätigt; Agent-Katalog noch nicht aktualisiert.' : '') +
           (mayBrowseWithUnknownOutcome(view)
@@ -5094,7 +5117,9 @@
           ? 'Bestehende VDR-Aufnahme festgestellt. Zum Aufräumen explizit „Dublette aus Importquelle löschen“ wählen.'
         : needsEncode
           ? 'Nächster Schritt: Oben einen Bearbeitungsweg wählen. Lokale Umkodierung braucht eine gesonderte Bestätigung.'
-          : 'Dieser Film ist derzeit nicht importierbar. Einen anderen Film wählen.';
+          : plan.failureCode === 'target_not_writable'
+          ? 'Das Aufnahmeverzeichnis für den Backend-Agent beschreibbar machen lassen und erneut prüfen. Ein anderer Film behebt dieses Zielproblem nicht.'
+          : 'Dieser Film ist derzeit nicht importierbar. Fehlerursache beheben oder einen anderen Film wählen.';
     view.preview.textContent = 'Vorschau: ' + name +
       '. Quellordner: ' + sourceFolder + '. ' + description +
       ' ' + details + ' ' + nextStep +
@@ -5722,7 +5747,7 @@
     label.className = 'media-import-select-label';
     episodes.appendChild(label);
     episodes.appendChild(element('p', 'media-import-multi-select-hint',
-      'Mehrere Filme: Kästchen links neben mindestens zwei noch nicht importierten Filmen markieren. Anschließend die Auswahl prüfen und den Import getrennt bestätigen.'));
+      'Filme über die Kästchen links auswählen und „Ausgewählte Filme prüfen“ anklicken. Ein Film öffnet die Einzelprüfung, mehrere Filme öffnen die Stapelprüfung. Erst die separate Bestätigung startet den Import.'));
     episodes.appendChild(selectionRows);
     // Keep the existing batch controls next to their selection. On phones
     // the old footer below all panes was not visible while picking movies.

@@ -101,6 +101,30 @@ Agent-Leserechte, Ziel-Schreibrechte und systemd-Sandbox sowie die
 Stabilitätszeit frisch kopierter Filme prüfen. Ein Hash-Match allein beweist
 weder eine lebende Agent-Verbindung noch verfügbare Quellen.
 
+#### MLD-Rückmeldung 9. Dezember: Zielrechte und Quellenpfad
+
+Skippy bestätigt FFmpeg und FFprobe unter /usr/bin. Der Agent läuft als
+`vdr` mit `ProtectSystem=strict` und ausschließlich dem State-Verzeichnis
+in `ReadWritePaths`; das gemeldete Aufnahmeziel /data/tv gehört root:root
+mit 0755. Für regulären Import muss die MLD-Integration sowohl die
+Dateisystemrechte für das tatsächliche Agent-Konto als auch einen
+passenden systemd-Schreibpfad für das Aufnahmeziel berücksichtigen.
+Eine Änderung auf 0777 ist kein regulärer Installationsweg.
+Keine pauschalen rekursiven Rechteänderungen an vorhandenen Aufnahmen;
+tatsächliche VDR-/Agent-Benutzer, Gruppe oder gezielte ACL und
+die dienstspezifische Sandbox separat prüfen. Bei `ProtectSystem=strict`
+muss das tatsächliche Aufnahmeziel in der effektiven `ReadWritePaths`-
+Konfiguration enthalten sein; der Eintrag ersetzt keine Unix-Dateirechte.
+Der Fehler `target_not_writable` verschwand laut skippy nach einem
+temporären Rechteversuch; ein erfolgreicher Import ist noch nicht belegt.
+
+Helmut meldet HTTP 422 `invalid_sources` für /data/MP4.
+Der vorhandene Quelleneditor verlangt reale kanonische Verzeichnisse.
+Lesend `ls -ld /data /data/MP4` und `readlink -f /data/MP4` prüfen;
+ein abweichender realer Pfad kann im Editor eingetragen werden, sofern
+er ein separates Importverzeichnis ist. Ob tatsächlich ein Symlink
+vorliegt, ist noch offen. Keine automatische Änderung der Datenpfade.
+
 ### MLD-02 / IMG-01.3: Rückmeldung vom 8. Dezember 2026
 
 Pit berichtet über einen korrigierten x86-Nightly-Paketbau, weiterhin
