@@ -187,6 +187,26 @@ async function run(){
   covers[1].emit('load');await flush();
   assert.equal(covers[2].src,undefined,'navigation drops queued stale album cover');
   library.dispose();delete window.IntersectionObserver;
+  // Top-level albums append native pages without replacing prior cards.
+  const scrollObservers=[],scrollCalls=[];
+  window.IntersectionObserver=class {constructor(cb){this.cb=cb;this.targets=[];scrollObservers.push(this);}observe(e){this.targets.push(e);}unobserve(e){this.targets=this.targets.filter(t=>t!==e);}disconnect(){this.targets=[];}};
+  const allAlbums=Array.from({length:29},(_,i)=>({title:'Album '+String(i).padStart(2,'0'),albumId:'id'+i,albumArtist:i<12?'Zulu':'Alpha',trackCount:i+1}));
+  const scrollApi={...api,getMusicCatalog:async(kind,o)=>{scrollCalls.push([kind,o.query.offset,o.query.limit]);return {items:kind==='albums'?allAlbums.slice(o.query.offset,o.query.offset+12):[],more:kind==='albums'&&o.query.offset+12<allAlbums.length};}};
+  const scrollView=window.VdrSuiteMusic.mount(host,{api:scrollApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,albumIdentity:true}});
+  await flush();const grid=host.find(e=>e.className==='suite-music-rows'),sentinel=host.find(e=>e.className==='suite-music-catalog-more'),firstAlbum=grid.children[0];
+  assert.equal(grid.children.length,12);assert.equal(byText('Next page'),null);
+  const scrollNext=()=>scrollObservers.find(o=>o.targets.includes(sentinel)).cb([{target:sentinel,isIntersecting:true}]);
+  scrollNext();await flush();assert.equal(grid.children.length,24);assert.equal(grid.children[0],firstAlbum);
+  scrollNext();await flush();assert.equal(grid.children.length,29);
+  assert.deepEqual(scrollCalls.map(c=>c[1]),[0,12,24]);
+  const sort=host.find(e=>e['aria-label']==='Sort albums');
+  sort.value='artistAsc';sort.emit('change');await flush();
+  assert.equal(grid.children.length,29);assert(grid.children[0].find(e=>e['aria-label']==='Album 12 · Alpha · 13 tracks'));
+  assert(grid.children.at(-1).find(e=>e['aria-label']==='Album 11 · Zulu · 12 tracks'));
+  sort.value='countDesc';sort.emit('change');await flush();
+  assert(grid.children[0].find(e=>e['aria-label']==='Album 28 · Alpha · 29 tracks'));
+  assert(scrollCalls.every(c=>c[2]===12));
+  scrollView.dispose();assert(scrollObservers.every(o=>o.targets.length===0));delete window.IntersectionObserver;
   // Bounded optional Home rails and exact navigation identity, with
   // library revision invalidation rather than replaying every catalog read.
   const home=doc.createElement('section'),homeCalls=[],homeOpens=[],homeEvents={};
