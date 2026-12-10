@@ -612,18 +612,28 @@ int main()
         120,3600,1,2};
     auto unavailable = replayTransport.consumeNativeReplayEvidence(replay);
     assert(std::string(nativeReplayEvidenceFailure(unavailable))=="socket_unavailable");
+    std::string replayWire;
+    assert(native_replay::encode(replay,replayWire));
     {
         std::thread bridge([&] {
             serveOperation(replayPath, Operation::NativeReplayEvidence, 900,
-                "native_replay_evidence_matched");
+                "native_replay_evidence_matched",8,replayWire);
         });
         waitForSocket(replayPath);
         const auto matched = replayTransport.consumeNativeReplayEvidence(replay);
         assert(nativeReplayEvidenceFailure(matched)==nullptr);
         bridge.join();
     }
-    assert(std::string(nativeReplayEvidenceFailure(
-        {SuiteBridgeTransportStatus::Success,555,"native_replay_evidence_unmatched",{}}))=="sample_unmatched");
+    {
+        std::thread bridge([&] {
+            serveOperation(replayPath, Operation::NativeReplayEvidence, 555,
+                "native_replay_evidence_unmatched",8,replayWire);
+        });
+        waitForSocket(replayPath);
+        const auto rejected = replayTransport.consumeNativeReplayEvidence(replay);
+        assert(std::string(nativeReplayEvidenceFailure(rejected))=="sample_unmatched");
+        bridge.join();
+    }
     assert(std::string(nativeReplayEvidenceFailure(
         {SuiteBridgeTransportStatus::Timeout,0,{},"private diagnostic"}))=="socket_timeout");
     assert(std::string(nativeReplayEvidenceFailure(
