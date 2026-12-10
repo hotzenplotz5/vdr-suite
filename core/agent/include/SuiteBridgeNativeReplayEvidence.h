@@ -8,6 +8,8 @@
 #include <chrono>
 #include <utility>
 #include <mutex>
+#include <algorithm>
+#include <deque>
 #include <string>
 #include <string_view>
 
@@ -84,13 +86,15 @@ inline bool decode(std::string_view payload, Observation& out)
     return true;
 }
 
-// One local native player, one pending sample. The socket caller cannot
-// publish samples; it can only consume a previously published exact match.
+// One local native player can finish several replays before the asynchronous
+// HTTP writers reach the socket. Keep their short-lived proofs independently.
+// The socket caller cannot publish samples, only consume an exact match.
 // No persistent history, network I/O, or authorization decision here.
 class EvidenceStore final {
 public:
     using Clock = std::chrono::steady_clock;
     static constexpr auto Lifetime = std::chrono::seconds(15);
+    static constexpr std::size_t MaximumPending = 32;
     // Injected monotonic time only for deterministic tests; never client time.
     bool publish(const ServiceData& data, Clock::time_point now = Clock::now())
     {
@@ -101,8 +105,12 @@ public:
         std::string canonical;
         if (!encode(o,canonical)) return false;
         std::lock_guard<std::mutex> lock(mutex_);
-        pending_=std::move(canonical);
-        expiresAt_=now+Lifetime;
+        pruneExpired(now);
+        const auto existing=std::find_if(pending_.begin(),pending_.end(),
+            [&](const Pending& p){return p.payload==canonical;});
+        if(existing!=pending_.end()) pending_.erase(existing);
+        if(pending_.size()>=MaximumPending) pending_.pop_front();
+        pending_.push_back({std::move(canonical),now+Lifetime});
         return true;
     }
     bool consume(const std::string& payload, Clock::time_point now = Clock::now())
@@ -111,9 +119,11 @@ public:
         std::string canonical;
         if (!decode(payload,o)||!encode(o,canonical)||canonical!=payload) return false;
         std::lock_guard<std::mutex> lock(mutex_);
-        if (now>=expiresAt_) pending_.clear();
-        if (pending_.empty()||pending_!=canonical) return false;
-        pending_.clear();
+        pruneExpired(now);
+        const auto matched=std::find_if(pending_.begin(),pending_.end(),
+            [&](const Pending& p){return p.payload==canonical;});
+        if(matched==pending_.end()) return false;
+        pending_.erase(matched);
         return true;
     }
     void clear()
@@ -122,8 +132,16 @@ public:
         pending_.clear();
     }
 private:
+    struct Pending {
+        std::string payload;
+        Clock::time_point expiresAt;
+    };
+    void pruneExpired(Clock::time_point now)
+    {
+        pending_.erase(std::remove_if(pending_.begin(),pending_.end(),
+            [&](const Pending& p){return now>=p.expiresAt;}),pending_.end());
+    }
     std::mutex mutex_;
-    std::string pending_;
-    Clock::time_point expiresAt_{};
+    std::deque<Pending> pending_;
 };
 } // namespace vdrsuite::agent::native_replay
