@@ -64,6 +64,7 @@
     hbbtvMediaPresentationReady: false,
     hbbtvSurfaceStyle: null,
     hbbtvBroadcastPresentation: null,
+    hbbtvBroadcastWindowed: false,
     hbbtvSurfaceObserver: null,
     hbbtvMediaSwitchTail: Promise.resolve(),
     hbbtvInputTail: Promise.resolve(),
@@ -663,9 +664,10 @@
     observer.observe(video);
   }
 
-  // Broadcast is the canonical player underneath the transparent application
-  // canvas. Hide its pixels and mute its audio only while an application
-  // frame owns the view and no broadband medium has actually attached.
+  // Keep the canonical full-size broadcast behind a transparent launcher.
+  // If the provider requests a windowed broadcast plane (e.g. the mini-TV
+  // inside a media library), suppress that picture and sound instead.
+  // The existing media read reports geometry even without a broadband source.
   // Visibility (not display:none) preserves the measured video viewport.
   function restoreHbbtvBroadcastPresentation() {
     const saved = state.hbbtvBroadcastPresentation;
@@ -690,7 +692,8 @@
     const hasFrame = canvas && !canvas.hidden && canvas.dataset &&
       Number(canvas.dataset.hbbtvRevision) > 0;
     const suppress = state.active && hbbtvSessionCanPresent() &&
-      !state.hbbtvSessionBusy && !state.hbbtvMediaAttached && video &&
+      !state.hbbtvSessionBusy && !state.hbbtvMediaAttached &&
+      state.hbbtvBroadcastWindowed && video &&
       video.style && (hasFrame || state.hbbtvBroadcastPresentation);
     if (!suppress) {
       restoreHbbtvBroadcastPresentation();
@@ -834,6 +837,7 @@
     state.hbbtvMediaPresentationBaselineRevision = 0;
     state.hbbtvMediaPresentationReady = false;
     restoreHbbtvMediaVideoComposition();
+    state.hbbtvBroadcastWindowed = false;
     state.hbbtvInputTail = Promise.resolve();
     state.hbbtvInputSequence += 1;
     state.hbbtvInputDiagnostic = null;
@@ -1664,6 +1668,15 @@
           Number.isSafeInteger(revision) && revision > 0) {
         return startHbbtvMediaPlayback(media, sequence);
       }
+
+      // The provider exposes the last VideoSize/VideoFullscreen request
+      // even in the none/stopped state. Do not resize broadcast to that hole.
+      // A fullscreen launcher keeps the broadcast visible and audible; a
+      // windowed broadcast is hidden/muted until fullscreen is requested again.
+      const geometry = normalizedHbbtvMediaGeometry(media);
+      state.hbbtvBroadcastWindowed = media.fullscreen === false &&
+        geometry.width > 0 && geometry.height > 0;
+      syncHbbtvBroadcastPresentation();
 
       if (mediaState === 'failed') {
         state.hbbtvMediaError = 'HbbTV-Medienquelle ist fehlgeschlagen.';

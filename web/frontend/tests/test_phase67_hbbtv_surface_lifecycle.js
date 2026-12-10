@@ -20,6 +20,7 @@ let frameRevision = 1;
 let frameAvailable = true;
 let mediaActive = false;
 let mediaGeometry = null;
+let broadcastGeometry = null;
 let layoutReads = 0;
 let mediaReadCount = 0;
 let pendingMedia = null;
@@ -258,7 +259,8 @@ const client = {
     mediaReadCount++;
     const response = {sessionId: session.sessionId, backendId: 'default',
       available: mediaActive, state: mediaActive ? 'streaming' : 'none', mediaRevision: 1,
-      fullscreen: !mediaGeometry, geometry: mediaGeometry};
+      fullscreen: !(mediaActive ? mediaGeometry : broadcastGeometry),
+      geometry: mediaActive ? mediaGeometry : broadcastGeometry};
     return pendingMedia ? pendingMedia.then(() => response) : Promise.resolve(response);
   },
   mutateClientHbbtvMedia({payload}) {
@@ -330,9 +332,22 @@ async function run() {
   assert.strictEqual(canvas.style.width, '640px');
 
   assert.strictEqual(canvas.pixels[3], 255, 'pre-media application frame is deliberately opaque');
-  assert.strictEqual(video.style.getPropertyValue('visibility'), 'hidden', 'application navigation suppresses broadcast pixels even in transparent areas');
+  assert.strictEqual(video.style.getPropertyValue('visibility'), '', 'fullscreen launcher keeps the broadcast visible');
+  assert.strictEqual(video.muted, false, 'fullscreen launcher keeps broadcast audio');
+  assert.strictEqual(video.style.getPropertyValue('transform'), '', 'launcher never shrinks the broadcast');
+  broadcastGeometry = {x: 12, y: 1, width: 4, height: 3};
+  await tick();
+  assert.strictEqual(video.style.getPropertyValue('visibility'), 'hidden', 'windowed broadcast is suppressed in the media library');
   assert.strictEqual(video.muted, true, 'broadcast audio is muted while navigating the application');
   assert.strictEqual(video.volume, 0.37, 'suppression does not change volume');
+  broadcastGeometry = null;
+  await tick();
+  assert.strictEqual(video.style.getPropertyValue('visibility'), '', 'return to fullscreen launcher restores broadcast');
+  assert.strictEqual(video.muted, false);
+  assert.strictEqual(video.style.getPropertyValue('transform'), '');
+  broadcastGeometry = {x: 12, y: 1, width: 4, height: 3};
+  await tick();
+  assert.strictEqual(video.muted, true);
   assert.strictEqual(workerInstances.length, 1, 'QOI worker is created once for the active Live-TV view');
   assert(workerInstances[0].decodeCount > 0, 'first frame is decoded through the worker');
   mediaActive = true;
@@ -500,6 +515,14 @@ async function run() {
   await tick(); await flush();
   assert(video.src.includes('live_session_test'));
   assert.strictEqual(video.style.getPropertyValue('visibility'), 'hidden');
+  assert.strictEqual(video.muted, true);
+
+  broadcastGeometry = null;
+  await tick();
+  assert.strictEqual(video.style.getPropertyValue('visibility'), '', 'fullscreen launcher after broadband stop');
+  assert.strictEqual(video.muted, false);
+  broadcastGeometry = {x: 12, y: 1, width: 4, height: 3};
+  await tick();
   assert.strictEqual(video.muted, true);
 
   // Reopening the same mounted Live view must not start another STATUS
