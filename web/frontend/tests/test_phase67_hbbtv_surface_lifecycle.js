@@ -120,7 +120,11 @@ function node(tag) {
       }
     }; }
   };
-  if (tag === 'video') videos.push(value);
+  if (tag === 'video') {
+    value.muted = false;
+    value.volume = 1;
+    videos.push(value);
+  }
   return value;
 }
 function matches(value, selector) {
@@ -312,6 +316,9 @@ async function run() {
   const video = videos[0];
   const owner = video.parentNode;
   const originalRatio = video.style.getPropertyValue('aspect-ratio');
+  video.volume = 0.37;
+  assert.strictEqual(video.muted, false);
+  assert.strictEqual(video.style.getPropertyValue('visibility'), '');
   assert.strictEqual(videos.length, 1);
   assert.strictEqual(video.videoWidth, 0, 'launch before the first decoded Live frame');
   find('.vdr-suite-hbbtv-session-toggle').click();
@@ -323,6 +330,9 @@ async function run() {
   assert.strictEqual(canvas.style.width, '640px');
 
   assert.strictEqual(canvas.pixels[3], 255, 'pre-media application frame is deliberately opaque');
+  assert.strictEqual(video.style.getPropertyValue('visibility'), 'hidden', 'application navigation suppresses broadcast pixels even in transparent areas');
+  assert.strictEqual(video.muted, true, 'broadcast audio is muted while navigating the application');
+  assert.strictEqual(video.volume, 0.37, 'suppression does not change volume');
   assert.strictEqual(workerInstances.length, 1, 'QOI worker is created once for the active Live-TV view');
   assert(workerInstances[0].decodeCount > 0, 'first frame is decoded through the worker');
   mediaActive = true;
@@ -336,10 +346,15 @@ async function run() {
   assert.strictEqual(mediaReadCount, readsBeforeSlowMedia + 1,
     'slow media status remains single-flight despite active session status');
   assert(!video.src.includes('hbbtv_media_test'));
+  assert.strictEqual(video.muted, true, 'broadcast remains muted until external attachment succeeds');
+  assert.strictEqual(video.style.getPropertyValue('visibility'), 'hidden');
   pendingMedia = null;
   finishMedia();
   await flush();
   assert(video.src.includes('hbbtv_media_test'), 'actual canonical owner attached the external stream');
+  assert.strictEqual(video.style.getPropertyValue('visibility'), '', 'attached broadband media is visible');
+  assert.strictEqual(video.muted, false, 'broadband media restores original mute preference');
+  assert.strictEqual(video.volume, 0.37);
   assert.strictEqual(video.videoWidth, 0, 'external attach reset intrinsic metadata again');
   assert.strictEqual(canvas.style.height, '360px');
   assert.strictEqual(canvas.pixels[3], 0, 'media attach clears stale application pixels over the video rectangle');
@@ -480,6 +495,13 @@ async function run() {
   assert(presentationRequests.length > frameReadsBeforeRefresh,
     'recreated canvas performs one full frame readback');
 
+  // A finished broadband medium returns to navigation, not audible broadcast.
+  mediaActive = false;
+  await tick(); await flush();
+  assert(video.src.includes('live_session_test'));
+  assert.strictEqual(video.style.getPropertyValue('visibility'), 'hidden');
+  assert.strictEqual(video.muted, true);
+
   // Reopening the same mounted Live view must not start another STATUS
   // request while an old active-session response is still in flight.
   let finishStatus;
@@ -504,7 +526,13 @@ async function run() {
   assert.strictEqual(video.style.getPropertyValue('aspect-ratio'), originalRatio, 'close restores the broadcast layout');
   assert.strictEqual(video.style.getPropertyValue('z-index'), '');
   assert(video.src.includes('live_session_test'), 'close restores broadcast through the same owner');
+  assert.strictEqual(video.style.getPropertyValue('visibility'), '', 'close restores original visibility');
+  assert.strictEqual(video.muted, false, 'close restores broadcast audio');
+  assert.strictEqual(video.volume, 0.37);
   // Browsers without Worker must keep the same UI and revision semantics.
+  // Preserve a user-muted player and an existing inline visibility style.
+  video.muted = true;
+  video.style.setProperty('visibility', 'visible');
   window.Worker = undefined;
   frameRevision = 1; mediaActive = false; frameAvailable = false;
   find('.vdr-suite-hbbtv-session-toggle').click(); await flush(); await tick();
@@ -525,6 +553,8 @@ async function run() {
     'full-frame SSE recovery restores the painted revision');
   assert.strictEqual(find('video'), video);
   assert.strictEqual(canvas.style.height, '540px', 'SSE resync fetches a fresh full frame after reconnect');
+  assert.strictEqual(video.style.getPropertyValue('visibility'), 'hidden');
+  assert.strictEqual(video.muted, true);
   remote('ok').click(); await flush();
   assert.strictEqual(requests.filter(v => v.kind === 'input').at(-1).payload.sessionId, 'app_2');
 
@@ -550,6 +580,8 @@ async function run() {
   assert.strictEqual(requests.filter(v => v.kind === 'hbbtv-media' && v.payload.operation === 'start').length,
     startsBeforeTerminal, 'late active response cannot attach a terminal application stream');
   assert(video.src.includes('live_session_test'));
+  assert.strictEqual(video.style.getPropertyValue('visibility'), 'visible', 'terminal session restores prior inline visibility');
+  assert.strictEqual(video.muted, true, 'terminal session preserves the user mute preference');
   const framesBeforeTerminalReopen = presentationRequests.length;
   live.open(); await flush(); await tick();
   assert.strictEqual(mediaReadCount, readsBeforeTerminal + 1,
@@ -571,6 +603,8 @@ async function run() {
   assert.strictEqual(requests.filter(v => v.kind === 'input').length, inputCount, 'queued stale input never reaches another session');
   assert.strictEqual(video.style.getPropertyValue('aspect-ratio'), originalRatio);
   assert.strictEqual(video.style.getPropertyValue('z-index'), '');
+  assert.strictEqual(video.style.getPropertyValue('visibility'), 'visible', 'teardown restores prior visibility');
+  assert.strictEqual(video.muted, true, 'teardown preserves original mute preference');
   assert(observers.every(v => v.targets.length === 0), 'teardown releases layout observers');
   const oldWidth = canvas.style.width;
   width = 320; observer.fn();

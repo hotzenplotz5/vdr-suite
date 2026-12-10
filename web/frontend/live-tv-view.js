@@ -63,6 +63,7 @@
     hbbtvMediaPresentationBaselineRevision: 0,
     hbbtvMediaPresentationReady: false,
     hbbtvSurfaceStyle: null,
+    hbbtvBroadcastPresentation: null,
     hbbtvSurfaceObserver: null,
     hbbtvMediaSwitchTail: Promise.resolve(),
     hbbtvInputTail: Promise.resolve(),
@@ -662,7 +663,53 @@
     observer.observe(video);
   }
 
+  // Broadcast is the canonical player underneath the transparent application
+  // canvas. Hide its pixels and mute its audio only while an application
+  // frame owns the view and no broadband medium has actually attached.
+  // Visibility (not display:none) preserves the measured video viewport.
+  function restoreHbbtvBroadcastPresentation() {
+    const saved = state.hbbtvBroadcastPresentation;
+    if (!saved) return;
+    state.hbbtvBroadcastPresentation = null;
+    if (saved.visibility) {
+      saved.video.style.setProperty('visibility', saved.visibility, saved.priority);
+    } else {
+      saved.video.style.removeProperty('visibility');
+    }
+    saved.video.muted = saved.muted;
+  }
+
+  function syncHbbtvBroadcastPresentation() {
+    const video = hbbtvVideo();
+    const canvas = hbbtvCanvas();
+    const saved = state.hbbtvBroadcastPresentation;
+    if (saved && saved.video !== video) restoreHbbtvBroadcastPresentation();
+
+    // Keep an already suppressed player suppressed across canvas recreation,
+    // but do not suppress a new player before the first actual frame arrives.
+    const hasFrame = canvas && !canvas.hidden && canvas.dataset &&
+      Number(canvas.dataset.hbbtvRevision) > 0;
+    const suppress = state.active && hbbtvSessionCanPresent() &&
+      !state.hbbtvSessionBusy && !state.hbbtvMediaAttached && video &&
+      video.style && (hasFrame || state.hbbtvBroadcastPresentation);
+    if (!suppress) {
+      restoreHbbtvBroadcastPresentation();
+      return;
+    }
+    if (!state.hbbtvBroadcastPresentation) {
+      state.hbbtvBroadcastPresentation = {
+        video: video,
+        visibility: video.style.getPropertyValue('visibility'),
+        priority: video.style.getPropertyPriority('visibility'),
+        muted: video.muted
+      };
+    }
+    video.style.setProperty('visibility', 'hidden', 'important');
+    video.muted = true;
+  }
+
   function clearHbbtvOverlay() {
+    restoreHbbtvBroadcastPresentation();
     restoreHbbtvSurface();
     const canvas = hbbtvCanvas();
     if (!canvas) return;
@@ -749,6 +796,7 @@
   }
 
   function updateHbbtvSessionUi() {
+    syncHbbtvBroadcastPresentation();
     const mount = mountTarget();
     if (!mount || typeof mount.querySelector !== 'function') return;
 
@@ -1377,6 +1425,7 @@
     state.hbbtvMediaPresentationBaselineRevision = 0;
     state.hbbtvMediaPresentationReady = false;
     restoreHbbtvMediaVideoComposition();
+    syncHbbtvBroadcastPresentation();
   }
 
   function restoreBroadcastAfterHbbtv(sequence) {
