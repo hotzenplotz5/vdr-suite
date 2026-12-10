@@ -330,7 +330,10 @@
         ? t('settings.accountAdminSetupDevicesReady', 'Mindestens ein Browser/Gerät ist angemeldet.')
         : t('settings.accountAdminSetupDevicesPending', 'Noch kein Browser/Gerät angemeldet.'),
       activeSessions.length > 0);
-    parent.appendChild(guide);
+    const guideDetails = document.createElement('details');
+    guideDetails.appendChild(addText(document.createElement('summary'), 'Einrichtung auf einen Blick'));
+    guideDetails.appendChild(guide);
+    parent.appendChild(guideDetails);
 
     const identity = section(t('settings.accountAdminIdentity', 'Konto & Status'));
     identity.appendChild(addText(document.createElement('h3'),
@@ -935,9 +938,10 @@
     function playbackDevices(account) {
       const deviceApi = global.VdrSuiteDeviceAdminClientApi;
       if (!deviceApi || typeof deviceApi.listPlaybackDevices !== 'function') return null;
-      if (state.playbackPanel && state.playbackPanel.accountId === account.accountId)
+      if (state.playbackPanel && state.playbackPanel.accountId === account.accountId &&
+          state.playbackPanel.active === account.active)
         return state.playbackPanel.node;
-      const panel = {accountId: account.accountId, node: section('Wiedergabegeräte'), rows: [],
+      const panel = {accountId: account.accountId, active: account.active, node: section('Wiedergabegeräte'), rows: [],
         busy: false, message: ''};
       state.playbackPanel = panel;
       const current = () => state.playbackPanel === panel &&
@@ -993,7 +997,7 @@
           }
           if (!current()) return;
           panel.busy = false;
-          await refresh(failures ? 'Nicht alle Änderungen bestätigt. Aktueller Stand:' : 'Änderungen gespeichert. Aktueller Stand:');
+          await refresh(pending, failures);
         });
         panel.node.appendChild(save);
         const reload = addText(document.createElement('button'), 'Gerätezuordnung aktualisieren');
@@ -1002,7 +1006,7 @@
         reload.addEventListener('click', () => refresh());
         panel.node.appendChild(reload);
       }
-      async function refresh(message) {
+      async function refresh(pending, failures) {
         if (!current() || panel.busy) return;
         panel.busy = true;
         panel.message = 'Geräte werden geladen …';
@@ -1011,7 +1015,14 @@
           const rows = await deviceApi.listPlaybackDevices();
           if (!current()) return;
           panel.rows = rows;
-          panel.message = message || (rows.length ? '' : 'Keine aktiven gekoppelten Geräte.');
+          if (Array.isArray(pending)) {
+            const confirmed = pending.every(change => rows.some(row =>
+              row.device.deviceId === change.row.device.deviceId && row.binding &&
+              row.binding.accountId === (change.checked ? panel.accountId : null)));
+            panel.message = !failures && confirmed
+              ? 'Änderungen gespeichert und bestätigt.'
+              : 'Nicht alle Änderungen bestätigt. Angezeigt wird der aktuelle Serverstand.';
+          } else panel.message = rows.length ? '' : 'Keine aktiven gekoppelten Geräte.';
         } catch (error) {
           panel.rows = [];
           panel.message = 'Geräteliste konnte nicht geladen werden. Bitte aktualisieren.';

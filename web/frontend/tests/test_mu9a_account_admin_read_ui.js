@@ -146,10 +146,14 @@ vm.runInContext(adapterSource, context);
   adapter.resetForTests();
   vm.runInContext(uiSource, context);
   let binding = {deviceId:'device-a',accountId:null,revision:0};
+  let rejectBinding = false;
+  let bindingWrites = 0;
   context.VdrSuiteDeviceAdminClientApi = {
     listPlaybackDevices: async () => [{device:{deviceId:'device-a',displayName:'VDR Suite OSD'},binding:Object.assign({},binding)}],
     setPlaybackAccount: async (id,accountId,revision) => {
+      bindingWrites++;
       assert.strictEqual(id,'device-a'); assert.strictEqual(revision,binding.revision);
+      if (rejectBinding) throw {status:409};
       binding={deviceId:id,accountId:accountId||null,revision:revision+1};
       return binding;
     }
@@ -175,6 +179,12 @@ vm.runInContext(adapterSource, context);
   assert(!save().disabled);
   await save().listeners.click();
   assert.strictEqual(binding.accountId,'account-a'); assert(check().checked);
+  rejectBinding=true;
+  check().checked=false; check().listeners.change();
+  await save().listeners.click();
+  assert(check().checked); assert(allText(root).includes('Nicht alle Änderungen bestätigt'));
+  assert.strictEqual(bindingWrites,2);
+  rejectBinding=false;
   check().checked=false; check().listeners.change();
   await save().listeners.click();
   assert.strictEqual(binding.accountId,null); assert(!check().checked);
