@@ -149,6 +149,12 @@ async function run(){
   assert(host.find(e=>e.className==='suite-music-artist-sidebar').contains(artistCard));
   assert.equal(artistCard['aria-current'],'true');
   assert(byText('Jazz Album 2 · Jazz Artist · 4 tracks'));
+  assert.equal(artistHeader.find(e=>e.className==='suite-music-artist-album-count').textContent,'2 albums');
+  assert.equal(artistCard.find(e=>e.className==='suite-music-artist-count').textContent,'3');
+  assert.equal(byText('Jazz Album 2 · Jazz Artist · 4 tracks').find(e=>e.className==='suite-music-item-subtitle').textContent,'4 tracks');
+  const artistCss=doc.head.find(e=>e.id==='suite-music-style').textContent;
+  assert(artistCss.includes('minmax(min(100%,190px),1fr)'));
+  assert(artistCss.includes('repeat(10,minmax(0,1fr))'));
   byText('Jazz Album · Jazz Artist · 4 tracks').emit('click');await flush();
   assert.equal(genreCalls.at(-1)[1].albumId,'opaque-jazz');assert.equal(genreCalls.at(-1)[1].genre,undefined);
   assert.equal(artistHeader.hidden,true);
