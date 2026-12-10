@@ -393,8 +393,8 @@
       function draw() {
         if (!current()) return;
         const node = panel.node;
-        node.replaceChildren(text('h4', 'Wiedergabekonto'),
-          text('p', 'Dieses Gerät verwendet die persönliche Wiedergabehistorie des zugeordneten Benutzers. Kopplung und Berechtigungen bleiben unverändert.',
+        node.replaceChildren(text('h4', 'Gemeinsame Wiedergabehistorie (optional)'),
+          text('p', 'Optional: Historie mit einem Benutzer teilen. Ohne Zuordnung funktioniert die eigene Gerätehistorie weiterhin.',
             'settings-account-admin-meta'));
         const message = text('p', panel.message, 'settings-account-admin-status');
         message.setAttribute('role', 'status');
@@ -430,7 +430,7 @@
           const activeAccounts = panel.accounts.filter(a => a.active);
           node.appendChild(text('p', 'Benutzer auswählen – ' + activeAccounts.length +
             ' aktive Konten verfügbar.', 'settings-account-admin-meta'));
-          choice('', 'Eigene Gerätehistorie (nicht zugeordnet)');
+          choice('', 'Eigene Gerätehistorie – keine Synchronisierung mit Benutzern');
           for (const account of panel.accounts) {
             if (account.active || account.accountId === selected)
               choice(account.accountId, (account.displayName || account.accountId) +

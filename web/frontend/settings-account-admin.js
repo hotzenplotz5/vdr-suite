@@ -966,15 +966,15 @@
       if (state.playbackPanel && state.playbackPanel.accountId === account.accountId &&
           state.playbackPanel.active === account.active)
         return state.playbackPanel.node;
-      const panel = {accountId: account.accountId, active: account.active, node: section('Wiedergabegeräte'), rows: [],
+      const panel = {accountId: account.accountId, active: account.active, node: section('Gemeinsame Wiedergabehistorie'), rows: [],
         busy: false, message: ''};
       state.playbackPanel = panel;
       const current = () => state.playbackPanel === panel &&
         state.selectedAccountId === panel.accountId && card.isConnected !== false;
       function draw() {
         if (!current()) return;
-        panel.node.replaceChildren(addText(document.createElement('h4'), 'Wiedergabegeräte'));
-        appendHint(panel.node, 'Diese Geräte verwenden die persönliche Wiedergabehistorie dieses Benutzers.');
+        panel.node.replaceChildren(addText(document.createElement('h4'), 'Gemeinsame Wiedergabehistorie (optional)'));
+        appendHint(panel.node, 'Nur auswählen, wenn Geräte die Historie mit diesem Benutzer teilen sollen. Ohne Häkchen behalten sie ihre eigene Historie.');
         const list = document.createElement('div');
         list.className = 'settings-device-grant-grid';
         const changes = new Map();

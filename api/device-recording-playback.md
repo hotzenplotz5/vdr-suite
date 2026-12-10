@@ -231,3 +231,17 @@ passende Probe oder unerwartete Bridge-Antwort. Keine Payload, Pfade, Konto-,
 Geräte-ID oder Credential im Log. Der bestehende HTTP-409-Code bleibt
 kompatibel. Die Diagnose ist keine Behauptung über die Fehlerursache auf
 yaVDR; Socket-Regression und reales Readback separat prüfen.
+
+
+### Lokale Wiedergabe ist unabhängig von der optionalen Synchronisierung
+
+Die Geräte-Historie ist bei fehlender Kontobindung weiterhin der eigene
+Device-Actor. Eine Human-Account-Bindung ist keine Wiedergabevoraussetzung.
+Die bestehenden GET-Listen für Continue/Recent geben zusätzlich
+`historyScope: "device" | "account"` aus, basierend auf der bereits
+aufgelösten Bindung im selben SQL-Leseabschnitt. Keine Konto-ID, keine neue
+Berechtigung, kein neuer Schreibweg. Alte Clients dürfen das Feld ignorieren.
+SuiteOSD kann damit eine bestätigte gemeinsame Historie von der lokalen
+VDR-Resume-Projektion unterscheiden. Der native Player und seine Resume-Datei
+bleiben auch ohne Core oder Kopplung funktionsfähig. Native lokale Einträge
+werden nicht als bestätigte Account-Historie ausgegeben oder importiert.
