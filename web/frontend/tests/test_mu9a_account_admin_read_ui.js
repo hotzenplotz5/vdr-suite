@@ -172,6 +172,11 @@ vm.runInContext(adapterSource, context);
       'getAccountCredentials', 'getAccountSessions']);
 
   const flatten = node => [node].concat(node.children.flatMap(flatten));
+  const folders = flatten(root).filter(x=>x.tagName==='DETAILS');
+  for (const prefix of ['+ Benutzer hinzufügen','Kontoeinstellungen','Anmeldung & Passwort','Browser-Sitzungen','Einrichtungshilfe']) {
+    const fold = folders.find(x=>x.children[0] && x.children[0].textContent.startsWith(prefix));
+    assert(fold && !fold.open, prefix + ' is collapsed by default');
+  }
   const check = () => flatten(root).find(x => x.type==='checkbox' && x.value==='device-a');
   const save = () => flatten(root).find(x => x.textContent==='Gerätezuordnung speichern');
   assert(check() && !check().checked);

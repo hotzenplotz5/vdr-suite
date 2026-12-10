@@ -266,6 +266,20 @@
     }
   }
 
+  // Secondary administration is available without dominating everyday use.
+  function fold(parent, caption, content, actions, key) {
+    const details = document.createElement('details');
+    details.className = 'settings-account-admin-grant-group';
+    details.open = Boolean(actions && actions.openPanels && actions.openPanels[key]);
+    details.appendChild(addText(document.createElement('summary'), caption));
+    details.appendChild(content);
+    if (actions && actions.rememberPanel) details.addEventListener('toggle', function() {
+      actions.rememberPanel(key, details.open);
+    });
+    parent.appendChild(details);
+    return details;
+  }
+
   function renderDetail(parent, overview, actions) {
     parent.replaceChildren();
     if (!overview || !overview.account) {
@@ -330,17 +344,21 @@
         ? t('settings.accountAdminSetupDevicesReady', 'Mindestens ein Browser/Gerät ist angemeldet.')
         : t('settings.accountAdminSetupDevicesPending', 'Noch kein Browser/Gerät angemeldet.'),
       activeSessions.length > 0);
-    const guideDetails = document.createElement('details');
-    guideDetails.appendChild(addText(document.createElement('summary'), 'Einrichtung auf einen Blick'));
-    guideDetails.appendChild(guide);
-    parent.appendChild(guideDetails);
+    const header = document.createElement('div');
+    header.className = 'settings-account-admin-lifecycle';
+    header.setAttribute('style', 'align-items:center;justify-content:space-between;padding-top:0');
+    const name = addText(document.createElement('h3'), account.displayName || account.accountId);
+    name.setAttribute('style', 'margin:0');
+    header.appendChild(name);
+    const roles = activeGrants.filter(grant => grant && grant.permission && grant.permission.indexOf('role.') === 0);
+    const roleNames = Array.from(new Set(roles.map(grant => permissionLabel(grant.permission, permissionOptions))));
+    header.appendChild(addText(document.createElement('strong'),
+      [statusText(account), ...roleNames].join(' · ')));
+    parent.appendChild(header);
+
+    if (actions && actions.playbackPanel) parent.appendChild(actions.playbackPanel);
 
     const identity = section(t('settings.accountAdminIdentity', 'Konto & Status'));
-    identity.appendChild(addText(document.createElement('h3'),
-      account.displayName || account.accountId));
-    appendMeta(identity, t('settings.accountAdminStatus', 'Status'), statusText(account));
-    appendHint(identity, t('settings.accountAdminIdentityHint',
-      'Hier änderst du den Anzeigenamen und aktivierst oder deaktivierst die Anmeldung für dieses Konto.'));
     appendTechnicalDetails(identity, [
       ['Account-ID', account.accountId],
       ['Actor-ID', account.actorId]
@@ -390,9 +408,6 @@
 
       identity.appendChild(controls);
     }
-    parent.appendChild(identity);
-    if (actions && actions.playbackPanel) parent.appendChild(actions.playbackPanel);
-
     const grants = section(t('settings.accountAdminGrants', 'Zugriff & Rolle'));
     appendHint(grants, t('settings.accountAdminGrantServerPolicy',
       'Wähle aus, was dieser Benutzer darf und wo es gilt. Die verfügbaren Optionen kommen direkt vom Server.'));
@@ -588,6 +603,8 @@
     grants.appendChild(grantDetails);
     parent.appendChild(grants);
 
+    fold(parent, 'Kontoeinstellungen', identity, actions, 'identity');
+
     const credentials = section(t('settings.accountAdminCredentials', 'Anmeldung & Passwort'));
     appendHint(credentials, t('settings.accountAdminCredentialsHint',
       'Hier siehst du die aktiven Anmeldedaten. Ein Widerruf beendet auch damit ausgestellte Browser-Sitzungen.'));
@@ -623,9 +640,9 @@
         entry.appendChild(revoke);
       }
     });
-    parent.appendChild(credentials);
+    fold(parent, 'Anmeldung & Passwort (' + activeCredentials.length + ' aktiv)', credentials, actions, 'credentials');
 
-    const sessions = section(t('settings.accountAdminSessions', 'Angemeldete Geräte'));
+    const sessions = section('Browser-Sitzungen');
     appendHint(sessions, t('settings.accountAdminSessionsHint',
       'Hier erscheinen aktive Browser-Sitzungen. Du kannst einzelne Geräte abmelden, ohne das Konto zu deaktivieren.'));
 
@@ -658,7 +675,8 @@
       sessions.appendChild(history);
     }
 
-    parent.appendChild(sessions);
+    fold(parent, 'Browser-Sitzungen (' + activeSessions.length + ' aktiv)', sessions, actions, 'sessions');
+    fold(parent, 'Einrichtungshilfe', guide, actions, 'guide');
   }
 
   function render(parent) {
@@ -685,7 +703,7 @@
     intro.appendChild(addText(document.createElement('p'),
       t('settings.accountAdminHowTo',
         '1. Benutzer anlegen. 2. Benutzer auswählen. 3. Unter „Zugriff & Rolle“ festlegen, was er auf welchen Backends darf. 4. Danach kann sich der Benutzer anmelden.')));
-    card.appendChild(intro);
+    // Instructions belong to the creation form, not the normal account view.
 
     const status = document.createElement('p');
     status.className = 'settings-account-admin-status';
@@ -696,8 +714,7 @@
     const createPanel = document.createElement('section');
     createPanel.className = 'settings-account-admin-section settings-account-admin-create';
 
-    createPanel.appendChild(addText(document.createElement('h4'),
-      t('settings.accountAdminCreateTitle', 'Benutzer hinzufügen')));
+    createPanel.appendChild(intro);
 
     const createLoginLabel = addText(document.createElement('label'),
       t('settings.accountAdminCreateLoginName', 'Loginname'));
@@ -737,7 +754,11 @@
     createButton.type = 'button';
     createButton.className = 'settings-account-admin-create-submit';
     createPanel.appendChild(createButton);
-    card.appendChild(createPanel);
+    const createDetails = document.createElement('details');
+    createDetails.className = 'settings-account-admin-grant-group';
+    createDetails.appendChild(addText(document.createElement('summary'), '+ Benutzer hinzufügen'));
+    createDetails.appendChild(createPanel);
+    card.appendChild(createDetails);
 
     const layout = document.createElement('div');
     layout.className = 'settings-account-admin-layout';
@@ -759,6 +780,7 @@
       backends: [],
       grantScope: '',
       grantGroups: {role: true, permission: false, addon: false},
+      openPanels: {},
       mutating: false,
       creating: false
     };
@@ -806,6 +828,7 @@
 
           createLoginInput.value = '';
           createDisplayInput.value = '';
+          createDetails.open = false;
 
           if (createdAccountId) {
             state.selectedAccountId = createdAccountId;
@@ -852,6 +875,8 @@
         backends: state.backends,
         grantScope: state.grantScope,
         grantGroups: state.grantGroups,
+        openPanels: state.openPanels,
+        rememberPanel: function(key, open) { state.openPanels[key] = Boolean(open); },
         rememberGrantScope: function(scope) { state.grantScope = scope; },
         rememberGrantGroup: function(group, expanded) {
           state.grantGroups[group] = Boolean(expanded);
@@ -949,18 +974,16 @@
       function draw() {
         if (!current()) return;
         panel.node.replaceChildren(addText(document.createElement('h4'), 'Wiedergabegeräte'));
-        appendHint(panel.node, 'Häkchen setzen, um die persönliche Historie dieses Benutzers auf einem Gerät zu verwenden. Änderungen speichern. Kopplung und Zugriffsrechte bleiben unverändert.');
-        const message = appendHint(panel.node, panel.message);
-        message.setAttribute('role', 'status');
+        appendHint(panel.node, 'Diese Geräte verwenden die persönliche Wiedergabehistorie dieses Benutzers.');
         const list = document.createElement('div');
-        list.className = 'settings-account-admin-grant-option-list';
+        list.className = 'settings-device-grant-grid';
         const changes = new Map();
         const save = addText(document.createElement('button'), 'Gerätezuordnung speichern');
         save.type = 'button';
         save.disabled = true;
         for (const row of panel.rows) {
           const line = document.createElement('label');
-          line.className = 'settings-account-admin-grant-option';
+          line.className = 'settings-device-grant-row';
           const input = document.createElement('input');
           input.type = 'checkbox';
           input.value = row.device.deviceId;
@@ -970,8 +993,8 @@
           line.appendChild(input);
           line.appendChild(addText(document.createElement('span'),
             (row.device.displayName || row.device.deviceId) +
-            (!row.binding ? ' – Zuordnung nicht lesbar' : linked ? ' – zugeordnet' :
-              row.binding.accountId ? ' – anderes Benutzerkonto (Auswahl wechselt die Zuordnung)' : ' – nicht zugeordnet')));
+            (!row.binding ? ' – Zuordnung nicht lesbar' :
+              !linked && row.binding.accountId ? ' – anderes Konto (Zuordnung ändern)' : '')));
           input.addEventListener('change', function() {
             if (!current() || input.disabled) return;
             if (input.checked === linked) changes.delete(row.device.deviceId);
@@ -999,12 +1022,24 @@
           panel.busy = false;
           await refresh(pending, failures);
         });
-        panel.node.appendChild(save);
+        const controls = document.createElement('div');
+        controls.className = 'settings-account-admin-lifecycle';
+        controls.setAttribute('style', 'align-items:center');
+        save.className = 'settings-device-grant-save';
+        controls.appendChild(save);
         const reload = addText(document.createElement('button'), 'Gerätezuordnung aktualisieren');
         reload.type = 'button';
         reload.disabled = panel.busy;
         reload.addEventListener('click', () => refresh());
-        panel.node.appendChild(reload);
+        reload.className = 'settings-device-secondary';
+        controls.appendChild(reload);
+        if (panel.message) {
+          const message = addText(document.createElement('span'), panel.message);
+          message.className = 'settings-account-admin-meta';
+          message.setAttribute('role', 'status');
+          controls.appendChild(message);
+        }
+        panel.node.appendChild(controls);
       }
       async function refresh(pending, failures) {
         if (!current() || panel.busy) return;
@@ -1091,7 +1126,7 @@
     }
 
     function selectAccount(accountId) {
-      if (state.selectedAccountId !== accountId) { state.grantScope = ''; state.playbackPanel = null; }
+      if (state.selectedAccountId !== accountId) { state.grantScope = ''; state.playbackPanel = null; state.openPanels = {}; }
       state.selectedAccountId = accountId;
       state.selectedOverview = null;
       markSelected();
@@ -1129,7 +1164,7 @@
 
     function redrawList() {
       list.replaceChildren();
-      state.items.forEach(function(account) {
+      state.items.slice().sort((a,b) => Number(Boolean(b.active)) - Number(Boolean(a.active))).forEach(function(account) {
         list.appendChild(accountButton(account));
       });
       if (state.nextCursor) {
@@ -1164,7 +1199,7 @@
         }
         status.textContent = '';
         if (!state.selectedAccountId) {
-          return selectAccount(state.items[0].accountId);
+          return selectAccount((state.items.find(account => account.active) || state.items[0]).accountId);
         }
       }).catch(function(error) {
         list.replaceChildren();
