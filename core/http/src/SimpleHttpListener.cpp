@@ -1273,7 +1273,20 @@ int SimpleHttpListener::runUntilStopped()
                 }
             }
             auto raw = serializeResponse(response, false);
-            sendOrdinaryResponse(it->client->release(), raw);
+            const int clientSocket = it->client->release();
+            // Deferred HbbTV presentation is still an image response.
+            // Route the authorized QOI bytes through the existing bounded
+            // image writers just as for non-deferred images. Otherwise a
+            // full ordinary-writer queue falls back to blocking socket I/O
+            // on this single HTTP dispatcher, delaying interactive input.
+            if (isImageResponse(response)) {
+                if (!imageWriters.enqueue(clientSocket, std::move(raw))) {
+                    auto busy = imageQueueBusyResponse();
+                    sendOrdinaryResponse(clientSocket, busy);
+                }
+            } else {
+                sendOrdinaryResponse(clientSocket, raw);
+            }
             it = pendingProviderResponses.erase(it);
         }
 
