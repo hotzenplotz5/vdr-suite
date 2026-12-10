@@ -173,10 +173,12 @@ vm.runInContext(adapterSource, context);
 
   const flatten = node => [node].concat(node.children.flatMap(flatten));
   const folders = flatten(root).filter(x=>x.tagName==='DETAILS');
-  for (const prefix of ['+ Benutzer hinzufügen','Kontoeinstellungen','Anmeldung & Passwort','Browser-Sitzungen','Einrichtungshilfe']) {
+  for (const prefix of ['+ Benutzer hinzufügen','Kontoeinstellungen','Anmeldung & Passwort','Browser-Sitzungen','Einrichtungshilfe','Gemeinsame Wiedergabehistorie']) {
     const fold = folders.find(x=>x.children[0] && x.children[0].textContent.startsWith(prefix));
     assert(fold && !fold.open, prefix + ' is collapsed by default');
   }
+  const historyPanel = folders.find(x=>x.children[0] && x.children[0].textContent.startsWith('Gemeinsame Wiedergabehistorie'));
+  historyPanel.open = true;
   const check = () => flatten(root).find(x => x.type==='checkbox' && x.value==='device-a');
   const save = () => flatten(root).find(x => x.textContent==='Gerätezuordnung speichern');
   assert(check() && !check().checked);
@@ -184,6 +186,8 @@ vm.runInContext(adapterSource, context);
   assert(!save().disabled);
   await save().listeners.click();
   assert.strictEqual(binding.accountId,'account-a'); assert(check().checked);
+  assert(historyPanel.open, 'History selection stays open after save');
+  assert(historyPanel.children[0].textContent.includes('1 Geräte'));
   rejectBinding=true;
   check().checked=false; check().listeners.change();
   await save().listeners.click();

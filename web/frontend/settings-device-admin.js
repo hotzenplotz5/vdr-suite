@@ -70,9 +70,7 @@
     pendingSection.className = 'settings-device-pairing-pending';
     pendingSection.appendChild(text('h3', 'Wartende Geräte'));
     pendingSection.appendChild(text('p',
-      'Hier erscheinen offene Kopplungsanfragen. Prüfe Gerätetyp und Ablaufzeit am Fernseher. ' +
-      'Der TV-Kopplungscode wird aus Sicherheitsgründen nicht an die Administrator-Liste übertragen. ' +
-      'Offene Kopplungsanfragen und selbst genehmigte, noch nicht aktivierte Kopplungen werden in der sichtbaren Gerätekategorie alle 10 Sekunden geprüft.',
+      'Neue Kopplungen hier bestätigen. Prüfe Gerätename und Typ am Fernseher.',
       'settings-account-admin-meta'));
     const pendingRefresh = button('Anfragen aktualisieren', function() {
       loadPending(false);
@@ -375,8 +373,10 @@
     function playbackAccountPanel(item) {
       if (state.playback && state.playback.id === item.deviceId)
         return state.playback.node;
-      const panel = {id: item.deviceId, node: document.createElement('section'),
+      const panel = {id: item.deviceId, node: document.createElement('details'),
         binding: null, accounts: [], accountsError: false, busy: false, message: ''};
+      panel.node.className = 'settings-account-admin-grant-group';
+      panel.node.open = false;
       state.playback = panel;
       const current = () => !disposed && state.playback === panel &&
         state.selected === panel.id && state.selectedDevice &&
@@ -393,9 +393,12 @@
       function draw() {
         if (!current()) return;
         const node = panel.node;
-        node.replaceChildren(text('h4', 'Gemeinsame Wiedergabehistorie (optional)'),
-          text('p', 'Optional: Historie mit einem Benutzer teilen. Ohne Zuordnung funktioniert die eigene Gerätehistorie weiterhin.',
-            'settings-account-admin-meta'));
+        const linkedAccount = panel.binding && panel.accounts.find(a => a.accountId === panel.binding.accountId);
+        const scope = panel.busy ? 'lädt …' : !panel.binding ? 'nicht verfügbar' :
+          panel.binding.accountId ? 'Gemeinsam' + (linkedAccount && linkedAccount.displayName ? ' mit ' + linkedAccount.displayName : '') :
+          'Eigenständig';
+        node.replaceChildren(text('summary', 'Wiedergabehistorie · ' + scope),
+          text('p', 'Optional mit einem Benutzer synchronisieren.', 'settings-account-admin-meta'));
         const message = text('p', panel.message, 'settings-account-admin-status');
         message.setAttribute('role', 'status');
         node.appendChild(message);
@@ -427,17 +430,14 @@
             line.appendChild(text('span', label));
             choices.appendChild(line);
           }
-          const activeAccounts = panel.accounts.filter(a => a.active);
-          node.appendChild(text('p', 'Benutzer auswählen – ' + activeAccounts.length +
-            ' aktive Konten verfügbar.', 'settings-account-admin-meta'));
-          choice('', 'Eigene Gerätehistorie – keine Synchronisierung mit Benutzern');
+          choice('', 'Eigene Gerätehistorie');
           for (const account of panel.accounts) {
             if (account.active || account.accountId === selected)
               choice(account.accountId, (account.displayName || account.accountId) +
                 (account.active ? '' : ' (inaktiv)'));
           }
           if (selected && !panel.accounts.some(a => a.accountId === selected))
-            choice(selected, selected + ' (Name nicht verfügbar)');
+            choice(selected, 'Aktuell zugeordneter Benutzer (Name nicht verfügbar)');
           node.appendChild(choices);
           const save = button('Zuordnung speichern', async function() {
             if (!current() || panel.busy || target === selected) return;
@@ -531,10 +531,7 @@
         const retire = button('Gerät entfernen', retireDevice, 'settings-device-secondary');
         retire.setAttribute('aria-label', 'Gerät entfernen: ' + item.deviceId);
         detail.appendChild(retire);
-        detail.appendChild(text('p',
-          'Widerruft alle Zugänge dieses Geräts. Nicht mehr genutzte Geräte ' +
-          'werden ausgeblendet; die Server-Historie bleibt erhalten.',
-          'settings-account-admin-meta'));
+        retire.title = 'Widerruft den Gerätezugang; die gespeicherte Historie bleibt erhalten.';
       }
       if (item.active && !item.revoked) detail.appendChild(playbackAccountPanel(item));
       detail.appendChild(text('h4', 'Berechtigungen'));

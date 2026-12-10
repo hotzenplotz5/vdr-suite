@@ -313,6 +313,11 @@ async function run() {
   assert(save().disabled);
   // Real production settings composition: assign, change, conflict readback,
   // unlink, and separate grant/Device identity. No mutation on selection alone.
+  const historyPanel = descendants(page).find(el=>el.tagName==='DETAILS' &&
+    el.children[0] && el.children[0].textContent.startsWith('Wiedergabehistorie'));
+  assert(historyPanel && !historyPanel.open, 'History settings are optional and collapsed by default');
+  assert(historyPanel.children[0].textContent.includes('Eigenständig'));
+  historyPanel.open = true;
   const radios = () => descendants(page).filter(el => el.tagName === 'INPUT' && el.type === 'radio');
   const selectedRadio = () => radios().find(el => el.checked).value;
   const bindingSave = () => named(page,'button','Zuordnung speichern');
@@ -325,6 +330,7 @@ async function run() {
   };
   await assign('account_alice');
   assert.strictEqual(selectedRadio(),'account_alice');
+  assert(historyPanel.open && historyPanel.children[0].textContent.includes('Gemeinsam'));
   await assign('account_bob');
   assert.strictEqual(selectedRadio(),'account_bob');
   conflictBinding = true;

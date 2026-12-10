@@ -42,7 +42,7 @@
     const match = items.find(function(backend) {
       return backend && backend.backendId === backendId;
     });
-    if (match && match.name) return match.name + ' (' + backendId + ')';
+    if (match && match.name) return match.name;
     return backendId || '-';
   }
 
@@ -356,8 +356,6 @@
       [statusText(account), ...roleNames].join(' · ')));
     parent.appendChild(header);
 
-    if (actions && actions.playbackPanel) parent.appendChild(actions.playbackPanel);
-
     const identity = section(t('settings.accountAdminIdentity', 'Konto & Status'));
     appendTechnicalDetails(identity, [
       ['Account-ID', account.accountId],
@@ -446,7 +444,7 @@
             if (!backend || !backend.backendId) return;
             appendOption(backendInput, backend.backendId,
               backend.name
-                ? backend.name + ' (' + backend.backendId + ')'
+                ? backend.name
                 : backend.backendId, false);
             scopes.push(backend.backendId);
           });
@@ -602,6 +600,7 @@
     });
     grants.appendChild(grantDetails);
     parent.appendChild(grants);
+    if (actions && actions.playbackPanel) parent.appendChild(actions.playbackPanel);
 
     fold(parent, 'Kontoeinstellungen', identity, actions, 'identity');
 
@@ -694,7 +693,7 @@
       t('settings.accountAdminTitle', 'Benutzer & Zugriffe')));
     card.appendChild(addText(document.createElement('p'),
       t('settings.accountAdminDescription',
-        'Benutzer anlegen, Zugriff zuweisen und angemeldete Geräte verwalten.')));
+        'Benutzer, Rollen und Berechtigungen verwalten.')));
 
     const intro = document.createElement('div');
     intro.className = 'settings-account-admin-intro';
@@ -966,15 +965,21 @@
       if (state.playbackPanel && state.playbackPanel.accountId === account.accountId &&
           state.playbackPanel.active === account.active)
         return state.playbackPanel.node;
-      const panel = {accountId: account.accountId, active: account.active, node: section('Gemeinsame Wiedergabehistorie'), rows: [],
+      const panel = {accountId: account.accountId, active: account.active, node: document.createElement('details'), rows: [],
         busy: false, message: ''};
+      panel.node.className = 'settings-account-admin-grant-group';
+      panel.node.open = false;
       state.playbackPanel = panel;
       const current = () => state.playbackPanel === panel &&
         state.selectedAccountId === panel.accountId && card.isConnected !== false;
       function draw() {
         if (!current()) return;
-        panel.node.replaceChildren(addText(document.createElement('h4'), 'Gemeinsame Wiedergabehistorie (optional)'));
-        appendHint(panel.node, 'Nur auswählen, wenn Geräte die Historie mit diesem Benutzer teilen sollen. Ohne Häkchen behalten sie ihre eigene Historie.');
+        const linkedCount = panel.rows.filter(row => row.binding &&
+          row.binding.accountId === panel.accountId).length;
+        panel.node.replaceChildren(addText(document.createElement('summary'),
+          'Gemeinsame Wiedergabehistorie' + (panel.busy ? ' (lädt …)' :
+            ' · ' + linkedCount + ' Geräte')));
+        appendHint(panel.node, 'Optional: Geräte auswählen, die mit diesem Benutzer synchronisieren sollen. Ohne Auswahl bleibt ihre eigene Historie erhalten.');
         const list = document.createElement('div');
         list.className = 'settings-device-grant-grid';
         const changes = new Map();
