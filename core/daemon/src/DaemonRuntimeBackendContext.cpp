@@ -771,20 +771,27 @@ bool DaemonRuntime::consumeNativeReplayEvidence(
     // Same configured local SuiteBridge boundary as status events.
     // A remote SVDRP backend must never consult this host's socket.
     const auto& config = config_.suiteBridge();
-    if (!config.enabled || config.backendId != evidence.backendId ||
-        (config.host != "127.0.0.1" && config.host != "localhost" && config.host != "::1"))
+    const auto failed = [](const char* reason) {
+        std::cerr << "native_replay_evidence_rejected reason=" << reason << std::endl;
         return false;
+    };
+    if (!config.enabled) return failed("bridge_disabled");
+    if (config.backendId != evidence.backendId) return failed("backend_mismatch");
+    if (config.host != "127.0.0.1" && config.host != "localhost" && config.host != "::1")
+        return failed("bridge_not_local");
     const auto now = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
-    if (!embeddedBackendLifecycleService_->statusForBackend(evidence.backendId, now).online)
-        return false;
+    if (!embeddedBackendLifecycleService_ ||
+        !embeddedBackendLifecycleService_->statusForBackend(evidence.backendId, now).online)
+        return failed("embedded_backend_offline");
     for (const auto& context : backendRuntimeContexts_) {
         if (!context || context->backendId != evidence.backendId ||
             !context->suiteBridgeAgentRuntime || !context->hbbtvLocalControlTransport)
             continue;
         const auto reply = context->hbbtvLocalControlTransport->consumeNativeReplayEvidence(evidence);
-        return reply.transportSucceeded() && reply.replyCode == 900 &&
-            reply.payload == "native_replay_evidence_matched";
+        if (const char* reason = vdrsuite::agent::nativeReplayEvidenceFailure(reply))
+            return failed(reason);
+        return true;
     }
-    return false;
+    return failed("bridge_context_missing");
 }
