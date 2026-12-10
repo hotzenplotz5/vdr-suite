@@ -641,6 +641,7 @@ void SuiteBridgeControlPlane::acceptLoop()
       if(!directMusicCatalogCaller_) return false;
       const bool available=directMusicCatalogCaller_(id,data);
       if(available && (std::strcmp(id,"MP3-CatalogReadSubmit-v1")==0 ||
+                       std::strcmp(id,"MP3-CatalogSourceReadSubmit-v1")==0 ||
                        std::strcmp(id,"MP3-CatalogHistoryReadSubmit-v1")==0))
         ++executedByOperation_[operationIndex(Operation::MusicCatalogQuery)];
       return available;

@@ -46,9 +46,11 @@ dauerhafte Freigabe für neue verkettete Branches.
 
 ## Verbindlicher Abschluss eines PR
 
-1. Vor dem Merge: Dateidiff und Abhängigkeiten sowie nötige CI/Tests
-   auf dem **exakten Kandidaten** prüfen. Packaging- und Laufzeitrisiken
-   separat beachten.
+1. Vor dem Merge: Dateidiff, Abhängigkeiten und verfügbaren CI-/Teststatus
+   prüfen und offen ausweisen. Bei ausdrücklicher Maintainer-Freigabe nicht
+   pauschal auf die vollständige CI warten. GitHubs verbindliche
+   Branchschutzregeln und erforderliche Checks bleiben maßgeblich;
+   Packaging- und Laufzeitrisiken separat beachten.
 2. Nach dem Merge bestätigen: PR-Status **Merged / Closed**, tatsächlicher
    Merge-Commit und neuer `main`-HEAD; relevante Post-Merge-CI prüfen.
    Ein Merge schließt den PR automatisch.
