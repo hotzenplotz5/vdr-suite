@@ -313,28 +313,26 @@ async function run() {
   assert(save().disabled);
   // Real production settings composition: assign, change, conflict readback,
   // unlink, and separate grant/Device identity. No mutation on selection alone.
-  const playbackSelect = () => descendants(page).find(el =>
-    el.tagName === 'SELECT' && el.attributes['aria-label'] === 'Wiedergabekonto');
+  const radios = () => descendants(page).filter(el => el.tagName === 'INPUT' && el.type === 'radio');
+  const selectedRadio = () => radios().find(el => el.checked).value;
   const bindingSave = () => named(page,'button','Zuordnung speichern');
-  assert(playbackSelect());
-  assert.deepStrictEqual(playbackSelect().options.map(x=>x.value),
-    ['', 'account_alice', 'account_bob']);
+  assert.deepStrictEqual(radios().map(x=>x.value), ['', 'account_alice', 'account_bob']);
   assert(bindingSave().disabled);
   const assign = async (id) => {
-    const select = playbackSelect();
-    select.value = id; select.listeners.change();
+    const input = radios().find(el => el.value === id);
+    input.checked = true; input.listeners.change();
     bindingSave().click(); await settle();
   };
   await assign('account_alice');
-  assert.strictEqual(playbackSelect().value,'account_alice');
+  assert.strictEqual(selectedRadio(),'account_alice');
   await assign('account_bob');
-  assert.strictEqual(playbackSelect().value,'account_bob');
+  assert.strictEqual(selectedRadio(),'account_bob');
   conflictBinding = true;
   await assign('account_alice');
-  assert.strictEqual(playbackSelect().value,'account_bob');
+  assert.strictEqual(selectedRadio(),'account_bob');
   conflictBinding = false;
   await assign('');
-  assert.strictEqual(playbackSelect().value,'');
+  assert.strictEqual(selectedRadio(),'');
   const bindingWrites = calls.filter(x=>x.kind==='binding-write');
   assert.strictEqual(bindingWrites.length,4,'409 does not retry');
   assert.deepStrictEqual(bindingWrites.map(x=>x.options.expectedRevision),[0,1,2,2]);

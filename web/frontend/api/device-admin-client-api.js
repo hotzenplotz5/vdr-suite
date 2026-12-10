@@ -139,7 +139,7 @@
     let cursor = '';
     do {
       const result = await publicClient().getAccounts({
-        query: Object.assign({limit: 100, sort: 'accountId', order: 'asc'},
+        query: Object.assign({limit: 25, sort: 'accountId', order: 'asc'},
           cursor ? {cursor: cursor} : {}),
         credentials: 'same-origin', cache: 'no-store'
       });
@@ -159,6 +159,35 @@
       seen.add(cursor);
     } while (cursor);
     return accounts;
+  }
+  // Same authoritative binding endpoints for the reverse Account view.
+  async function listPlaybackDevices() {
+    const devices = [], seen = new Set();
+    let cursor = '';
+    do {
+      const result = await listDevices(cursor);
+      if (!result || !Array.isArray(result.items) || !result.page)
+        throw new Error('Invalid Device collection');
+      for (const device of result.items) {
+        if (device && device.active && !device.revoked) devices.push(device);
+      }
+      cursor = result.page.hasMore ? result.page.nextCursor : '';
+      if (result.page.hasMore && (typeof cursor !== 'string' || !cursor || seen.has(cursor)))
+        throw new Error('Invalid Device cursor');
+      seen.add(cursor);
+    } while (cursor);
+    return Promise.all(devices.map(async function(device) {
+      try {
+        const binding = await loadPlaybackAccount(device.deviceId);
+        if (!binding || binding.deviceId !== device.deviceId ||
+            !Number.isSafeInteger(binding.revision) || binding.revision < 0 ||
+            !(binding.accountId === null || typeof binding.accountId === 'string'))
+          throw new Error('Invalid playback binding');
+        return {device, binding};
+      } catch (error) {
+        return {device, binding: null};
+      }
+    }));
   }
   function listBackends() {
     return publicClient().getBackends({
@@ -180,6 +209,7 @@
     loadPlaybackAccount: loadPlaybackAccount,
     setPlaybackAccount: setPlaybackAccount,
     listPlaybackAccounts: listPlaybackAccounts,
+    listPlaybackDevices: listPlaybackDevices,
     setGrant: setGrant,
     resetForTests: function() { client = null; }
   });

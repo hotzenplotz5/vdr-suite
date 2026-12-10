@@ -401,25 +401,47 @@
         node.appendChild(message);
         if (panel.binding) {
           const selected = panel.binding.accountId || '';
-          const select = document.createElement('select');
-          select.setAttribute('aria-label', 'Wiedergabekonto');
-          select.className = 'settings-account-admin-display-name-input';
-          option(select, '', 'Nicht zugeordnet – eigene Gerätehistorie');
+          let target = selected;
+          const choices = document.createElement('div');
+          choices.setAttribute('role', 'radiogroup');
+          choices.setAttribute('aria-label', 'Wiedergabekonto');
+          choices.className = 'settings-device-grant-grid';
+          const radios = [];
+          function choice(id, label) {
+            const line = document.createElement('label');
+            line.className = 'settings-account-admin-grant-option';
+            const radio = document.createElement('input');
+            radio.type = 'radio';
+            radio.name = 'playback-account-' + panel.id;
+            radio.value = id;
+            radio.checked = id === selected;
+            radio.disabled = panel.busy;
+            radio.addEventListener('change', function() {
+              if (!radio.checked || !current() || panel.busy) return;
+              target = id;
+              radios.forEach(r => { r.checked = r.value === target; });
+              save.disabled = target === selected;
+            });
+            radios.push(radio);
+            line.appendChild(radio);
+            line.appendChild(text('span', label));
+            choices.appendChild(line);
+          }
+          const activeAccounts = panel.accounts.filter(a => a.active);
+          node.appendChild(text('p', 'Benutzer auswählen – ' + activeAccounts.length +
+            ' aktive Konten verfügbar.', 'settings-account-admin-meta'));
+          choice('', 'Eigene Gerätehistorie (nicht zugeordnet)');
           for (const account of panel.accounts) {
             if (account.active || account.accountId === selected)
-              option(select, account.accountId, (account.displayName || account.accountId) +
+              choice(account.accountId, (account.displayName || account.accountId) +
                 (account.active ? '' : ' (inaktiv)'));
           }
           if (selected && !panel.accounts.some(a => a.accountId === selected))
-            option(select, selected, selected + ' (Name nicht verfügbar)');
-          select.value = selected;
-          select.disabled = panel.busy;
-          const label = text('label', 'Benutzerkonto', 'settings-account-admin-field');
-          label.appendChild(select);
-          node.appendChild(label);
+            choice(selected, selected + ' (Name nicht verfügbar)');
+          node.appendChild(choices);
           const save = button('Zuordnung speichern', async function() {
-            if (!current() || panel.busy || select.value === selected) return;
-            const target = select.value, baseline = panel.binding.revision;
+            if (!current() || panel.busy || target === selected) return;
+            const baseline = panel.binding.revision;
             panel.busy = true;
             panel.message = 'Zuordnung wird gespeichert …';
             draw();
@@ -448,15 +470,14 @@
               draw();
             }
           }, 'settings-device-grant-save');
-          save.disabled = panel.busy || select.value === selected;
-          select.addEventListener('change', function() {
-            save.disabled = panel.busy || select.value === selected;
-          });
+          save.disabled = panel.busy || target === selected;
           node.appendChild(save);
         }
         if (panel.accountsError)
-          node.appendChild(text('p', 'Benutzerliste nicht verfügbar. Bestehende Zuordnung kann weiterhin gelesen oder aufgehoben werden.',
-            'settings-account-admin-meta'));
+          node.appendChild(text('p', 'Benutzerliste konnte nicht geladen werden. Bitte aktualisieren. Bestehende Zuordnung kann aufgehoben werden.',
+            'settings-account-admin-status'));
+        else if (!panel.busy && !panel.accounts.some(a => a.active))
+          node.appendChild(text('p', 'Der Server meldet keine aktiven Benutzerkonten.', 'settings-account-admin-status'));
         const reload = button('Wiedergabekonto aktualisieren', refresh, 'settings-device-secondary');
         reload.disabled = panel.busy;
         node.appendChild(reload);
