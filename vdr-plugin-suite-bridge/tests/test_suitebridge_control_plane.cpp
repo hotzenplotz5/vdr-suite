@@ -315,6 +315,39 @@ int main()
   assert(replayEvidence.publish(evidence, issued));
   assert(replayEvidence.consume(replayPayload, issued+EvidenceStore::Lifetime-std::chrono::milliseconds(1)));
 
+  // Finishing replay B before the delayed HTTP write of replay A must
+  // not erase A's evidence. Either arrival order is valid, and neither
+  // sample may be consumed twice. Expiry is independent for each sample.
+  auto secondObservation=observation;
+  secondObservation.operationId="operation-2";
+  secondObservation.positionSeconds=456;
+  std::string secondPayload;
+  assert(vdrsuite::agent::native_replay::encode(secondObservation,secondPayload));
+  vdrsuite::agent::native_replay::ServiceData secondEvidence;
+  secondEvidence.payload=secondPayload.data();
+  secondEvidence.payloadBytes=secondPayload.size();
+  for(bool reverse : {false,true}) {
+    assert(replayEvidence.publish(evidence));
+    assert(replayEvidence.publish(secondEvidence));
+    assert(checkReplay(reverse?secondPayload:replayPayload,1010).result==Result::Success);
+    assert(checkReplay(reverse?replayPayload:secondPayload,1011).result==Result::Success);
+    assert(checkReplay(replayPayload,1012).result==Result::StaleRejected);
+    assert(checkReplay(secondPayload,1013).result==Result::StaleRejected);
+  }
+  assert(replayEvidence.publish(evidence,issued));
+  assert(replayEvidence.publish(secondEvidence,issued+std::chrono::seconds(1)));
+  assert(!replayEvidence.consume(replayPayload,issued+EvidenceStore::Lifetime));
+  assert(replayEvidence.consume(secondPayload,issued+EvidenceStore::Lifetime));
+  assert(replayEvidence.publish(evidence,issued));
+  assert(replayEvidence.publish(evidence,issued));
+  assert(replayEvidence.consume(replayPayload,issued));
+  assert(!replayEvidence.consume(replayPayload,issued));
+  assert(replayEvidence.publish(evidence,issued));
+  assert(replayEvidence.publish(secondEvidence,issued));
+  replayEvidence.clear();
+  assert(!replayEvidence.consume(replayPayload,issued));
+  assert(!replayEvidence.consume(secondPayload,issued));
+
   const auto expired = transact(
       path,
       Operation::LiveCapability,

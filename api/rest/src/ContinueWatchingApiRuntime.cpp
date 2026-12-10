@@ -748,7 +748,8 @@ std::vector<ContinueWatchingItem> ContinueWatchingApiRuntime::publicCandidates(
 
 ApiResponse ContinueWatchingApiRuntime::publicContinueWatching(
     const std::string& actorId, const std::string& backendId,
-    const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId) const
+    const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId,
+    bool sharedAccount) const
 {
     if (actorId.empty() || backendId.empty() || !admittedPublicId)
         return errorResponse(503, "continue_watching_unavailable");
@@ -758,7 +759,8 @@ ApiResponse ContinueWatchingApiRuntime::publicContinueWatching(
     response.contentType = "application/json";
     response.headers["Cache-Control"] = "no-store";
     response.headers["X-Content-Type-Options"] = "nosniff";
-    response.body = "{\"backendId\":\"" + jsonEscape(backendId) + "\",\"items\":[";
+    response.body = "{\"backendId\":\"" + jsonEscape(backendId) +
+        "\",\"historyScope\":\"" + (sharedAccount ? "account" : "device") + "\",\"items\":[";
     std::size_t included = 0;
     for (const auto& item : items) {
         if (included >= 50) break;
@@ -782,7 +784,8 @@ ApiResponse ContinueWatchingApiRuntime::publicContinueWatching(
 
 ApiResponse ContinueWatchingApiRuntime::publicRecentlyWatched(
     const std::string& actorId, const std::string& backendId,
-    const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId) const
+    const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId,
+    bool sharedAccount) const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!recentlyWatchedService_ || actorId.empty() || backendId.empty() || !admittedPublicId)
@@ -793,7 +796,8 @@ ApiResponse ContinueWatchingApiRuntime::publicRecentlyWatched(
     response.contentType = "application/json";
     response.headers["Cache-Control"] = "no-store";
     response.headers["X-Content-Type-Options"] = "nosniff";
-    response.body = "{\"backendId\":\"" + jsonEscape(backendId) + "\",\"items\":[";
+    response.body = "{\"backendId\":\"" + jsonEscape(backendId) +
+        "\",\"historyScope\":\"" + (sharedAccount ? "account" : "device") + "\",\"items\":[";
     std::size_t included = 0;
     for (const auto& item : items)
     {

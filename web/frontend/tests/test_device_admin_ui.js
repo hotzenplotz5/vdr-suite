@@ -73,6 +73,8 @@ async function run() {
   const calls = [];
   let revision = 1;
   let rejectStale = false;
+  let binding = {deviceId:'device_a', accountId:null, revision:0};
+  let conflictBinding = false;
   let grantItems = [{permission:'channels.view', backendId:'default'}];
   let confirmations = 0;
   let restores = 0;
@@ -125,6 +127,28 @@ async function run() {
         {backendId: 'default', name: 'yaVDR'},
         {backendId: 'second', name: 'Zweitgerät'}
       ]});
+    },
+    getAccounts(options) {
+      calls.push({kind:'accounts', options});
+      const second = options.query.cursor === 'ac1_second';
+      return Promise.resolve({items: second
+        ? [{accountId:'account_bob',displayName:'Bob',active:true},
+           {accountId:'account_disabled',displayName:'Inaktiv',active:false}]
+        : [{accountId:'account_alice',displayName:'Alice',active:true}],
+        page:{hasMore:!second,nextCursor:second?null:'ac1_second'}});
+    },
+    getDevicePlaybackAccount(options) {
+      calls.push({kind:'binding-read', options});
+      return Promise.resolve(options.deviceId === binding.deviceId
+        ? Object.assign({}, binding) : {deviceId:options.deviceId,accountId:null,revision:0});
+    },
+    setDevicePlaybackAccount(options) {
+      calls.push({kind:'binding-write', options});
+      if (conflictBinding || options.expectedRevision !== binding.revision)
+        return Promise.reject({status:409});
+      binding = {deviceId: options.deviceId, accountId: options.accountId || null,
+        revision: binding.revision + 1};
+      return Promise.resolve(Object.assign({},binding));
     },
     getDeviceGrants(options) {
       calls.push({kind: 'grants', options});
@@ -269,13 +293,13 @@ async function run() {
   assert(save().disabled);
   // Scope changes keep the draft without granting rights to another backend.
   change('channels.view', false);
-  const backend = descendants(page).find(el => el.tagName === 'SELECT');
+  const backend = descendants(page).find(el => el.tagName === 'SELECT' && el.attributes['aria-label'] === 'VDR-Backend');
   backend.value = 'second';
   backend.listeners.change();
   assert(!check('channels.view').checked);
   change('channels.view', true);
   backend.value = 'default';
-  const currentBackend = descendants(page).find(el => el.tagName === 'SELECT');
+  const currentBackend = descendants(page).find(el => el.tagName === 'SELECT' && el.attributes['aria-label'] === 'VDR-Backend');
   currentBackend.value = 'default';
   currentBackend.listeners.change();
   assert(!check('channels.view').checked);
@@ -287,6 +311,41 @@ async function run() {
   assert(calls.filter(x => x.kind === 'grants').length >= 3);
   assert(check('channels.view').checked, 'Failed changes are read back');
   assert(save().disabled);
+  // Real production settings composition: assign, change, conflict readback,
+  // unlink, and separate grant/Device identity. No mutation on selection alone.
+  const historyPanel = descendants(page).find(el=>el.tagName==='DETAILS' &&
+    el.children[0] && el.children[0].textContent.startsWith('Wiedergabehistorie'));
+  assert(historyPanel && !historyPanel.open, 'History settings are optional and collapsed by default');
+  assert(historyPanel.children[0].textContent.includes('Eigenständig'));
+  historyPanel.open = true;
+  const radios = () => descendants(page).filter(el => el.tagName === 'INPUT' && el.type === 'radio');
+  const selectedRadio = () => radios().find(el => el.checked).value;
+  const bindingSave = () => named(page,'button','Zuordnung speichern');
+  assert.deepStrictEqual(radios().map(x=>x.value), ['', 'account_alice', 'account_bob']);
+  assert(bindingSave().disabled);
+  const assign = async (id) => {
+    const input = radios().find(el => el.value === id);
+    input.checked = true; input.listeners.change();
+    bindingSave().click(); await settle();
+  };
+  await assign('account_alice');
+  assert.strictEqual(selectedRadio(),'account_alice');
+  assert(historyPanel.open && historyPanel.children[0].textContent.includes('Gemeinsam'));
+  await assign('account_bob');
+  assert.strictEqual(selectedRadio(),'account_bob');
+  conflictBinding = true;
+  await assign('account_alice');
+  assert.strictEqual(selectedRadio(),'account_bob');
+  conflictBinding = false;
+  await assign('');
+  assert.strictEqual(selectedRadio(),'');
+  const bindingWrites = calls.filter(x=>x.kind==='binding-write');
+  assert.strictEqual(bindingWrites.length,4,'409 does not retry');
+  assert.deepStrictEqual(bindingWrites.map(x=>x.options.expectedRevision),[0,1,2,2]);
+  assert(bindingWrites.every(x=>x.options.deviceId==='device_a' &&
+    x.options.headers['X-CSRF-Token']==='test-browser-csrf' &&
+    x.options.credentials==='same-origin'));
+  assert.strictEqual(calls.filter(x=>x.kind==='mutation').length,3);
   // A revoke is never implicit: fresh lifecycle GET, explicit confirmation,
   // separate CSRF-fenced POST with the lifecycle (not grant) ETag.
   const retire = named(page, 'button', 'Gerät entfernen');

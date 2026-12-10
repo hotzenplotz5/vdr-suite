@@ -601,6 +601,46 @@ int main()
     assert(liveFallback.statusLiveSource(liveRequest).transportSucceeded());
     assert(compatibility.statusCalls.load() == 1);
 
+    // Production private transport, not just the EvidenceStore unit fixture.
+    const std::string replayPath =
+        "/tmp/vdr-suite-native-replay-" + std::to_string(getpid()) + ".sock";
+    SuiteBridgeLocalControlTransportConfig replayConfig = liveConfig;
+    replayConfig.socketPath = replayPath;
+    SuiteBridgeLocalControlTransport replayTransport(replayConfig);
+    native_replay::Observation replay{"device_test","default",
+        "rec_0123456789abcdef0123456789abcdef","/video/private.rec","native_op",
+        120,3600,1,2};
+    auto unavailable = replayTransport.consumeNativeReplayEvidence(replay);
+    assert(std::string(nativeReplayEvidenceFailure(unavailable))=="socket_unavailable");
+    std::string replayWire;
+    assert(native_replay::encode(replay,replayWire));
+    {
+        std::thread bridge([&] {
+            serveOperation(replayPath, Operation::NativeReplayEvidence, 900,
+                "native_replay_evidence_matched",8,replayWire);
+        });
+        waitForSocket(replayPath);
+        const auto matched = replayTransport.consumeNativeReplayEvidence(replay);
+        assert(nativeReplayEvidenceFailure(matched)==nullptr);
+        bridge.join();
+    }
+    {
+        std::thread bridge([&] {
+            serveOperation(replayPath, Operation::NativeReplayEvidence, 555,
+                "native_replay_evidence_unmatched",8,replayWire);
+        });
+        waitForSocket(replayPath);
+        const auto rejected = replayTransport.consumeNativeReplayEvidence(replay);
+        assert(std::string(nativeReplayEvidenceFailure(rejected))=="sample_unmatched");
+        bridge.join();
+    }
+    assert(std::string(nativeReplayEvidenceFailure(
+        {SuiteBridgeTransportStatus::Timeout,0,{},"private diagnostic"}))=="socket_timeout");
+    assert(std::string(nativeReplayEvidenceFailure(
+        {SuiteBridgeTransportStatus::Failed,0,{},"private diagnostic"}))=="socket_or_protocol_failed");
+    assert(std::string(nativeReplayEvidenceFailure(
+        {SuiteBridgeTransportStatus::Success,900,"private payload",{}}))=="unexpected_bridge_reply");
+
     const std::string musicPath =
         "/tmp/vdr-suite-music-control-" + std::to_string(getpid()) + ".sock";
     std::thread musicServer([&] {

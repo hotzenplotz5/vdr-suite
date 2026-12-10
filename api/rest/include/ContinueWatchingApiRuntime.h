@@ -59,10 +59,12 @@ public:
         const std::string& actorId, const std::string& backendId) const;
     ApiResponse publicContinueWatching(const std::string& actorId,
         const std::string& backendId,
-        const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId) const;
+        const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId,
+        bool sharedAccount = false) const;
     ApiResponse publicRecentlyWatched(const std::string& actorId,
         const std::string& backendId,
-        const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId) const;
+        const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId,
+        bool sharedAccount = false) const;
     ApiResponse publicProgressGet(
         const std::string& actorId,
         const VdrRecording& admittedRecording,

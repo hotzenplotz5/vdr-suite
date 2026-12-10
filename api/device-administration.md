@@ -209,3 +209,16 @@ ist Bestandteil des Kopplungsvorgangs.
 
 Status: Webfrontend-Kandidat implementiert; Deployment und realer Browser-/TV-Test
 sind separat zu bestätigen.
+
+
+## Persönliches Wiedergabekonto in der Geräteverwaltung (HISTORY.1)
+
+Der Geräteeditor liest und ändert die vorhandene explizite Kontobindung über
+`GET/POST /api/v1/devices/{deviceId}/playback-account` und verwendet die
+bestehende paginierte Human-Account-Liste. Die Auswahl leer (eigene
+Gerätehistorie) löst die Bindung mit derselben Revision und Browser-CSRF.
+Nach jeder Änderung folgt ein autoritativer GET, auch bei Konflikten; kein
+automatischer Schreib-Retry. Kopplung und Grants bleiben unabhängig.
+Inaktive Konten sind keine neuen Auswahlziele. Eine vorhandene Bindung
+bleibt bei fehlgeschlagener Namensauflösung identifizierbar. Webfrontend-
+Regression und reale Browser-/TV-Abnahme getrennt nachweisen.
