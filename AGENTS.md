@@ -530,8 +530,8 @@ alone proves that a capability works against the operator's real VDR.
 **Limit test/build overhead:**
 
 - Reuse accepted unchanged test evidence and verified build artifacts.
-  Run focused tests on changed code during implementation and full required CI
-  once at the final merge boundary under the existing CI rules.
+  Run focused tests on changed code during implementation. Full CI is not
+  an additional merge gate when the maintainer explicitly authorizes a merge.
 - Do not run packaging, full regression, entire daemon builds or hosted-CI
   waits per tiny slice unless that exact changed surface requires it. Do not
   keep producing new slices solely because earlier tests were green while the
@@ -875,12 +875,12 @@ unrelated CI, documentation or tests into extra installation blockers.
   belongs to the same workflow; establish that the failure is genuinely
   unrelated before continuing. Targeted tests for changed product code
   remain mandatory before the corresponding risky action.
-- The **complete repository-required CI graph for the exact final head**
-  is mandatory at Ready-for-review, merge into `main`, phase closeout or
-  another explicitly required full-stabilization gate. Before merging to
-  `main`, all required final-head checks must pass, together with any
-  distinct safety/hardware/branch-protection requirements. Do not merge red
-  or unverified code.
+- Report actual test and CI status, including pending, failed or unverified
+  checks. Do not impose a blanket full-CI completion gate on an explicitly
+  authorized merge into `main`. Follow the maintainer's explicit decision
+  and GitHub's enforced branch protection and required checks; never bypass
+  those protections. Separate explicitly required safety/hardware acceptance
+  remains applicable.
 - A successful **local build of the exact daemon candidate** counts as its
   compilation evidence. Do not require an additional hosted build solely
   to prove compilation a second time; this does not waive distinct
@@ -895,7 +895,7 @@ unrelated CI, documentation or tests into extra installation blockers.
   runtime/hardware acceptance, CI polling/waiting or a new commit merely
   to obtain a green check. Commit, inspect and report the actual docs
   change, then proceed with remaining authorized work. GitHub Actions may
-  run automatically; full CI is evaluated at its actual final-head gate.
+  run automatically; report its status without inventing a merge gate.
 - Reuse accepted CI, builds, runtime checks and immutable fingerprints
   until a *relevant input* changes. A new chat, unrelated commit or docs
   update alone is not a reason to repeat verification.
