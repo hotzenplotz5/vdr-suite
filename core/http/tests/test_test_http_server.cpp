@@ -266,6 +266,33 @@ int main()
                 ",\"expectedRevision\":"+std::to_string(rev)+",\"playbackAccountRevision\":"+
                 std::to_string(binding)+"}");
         };
+        // A newly paired device has binding revision zero and its own actor.
+        // No Human Account binding is needed for either durable history owner.
+        const std::string deviceOnlyActor = "device-only-history-actor";
+        const auto admitFixture = [&recording,&nativeId](const std::string& value)
+            -> std::optional<std::string> {
+            if(value == recording.backendNativeId) return nativeId;
+            return std::nullopt;
+        };
+        auto independent = nativeRequest(180,1800,0,0);
+        independent.operationId="device-only-native-progress";
+        assert(independent.valid);
+        assert(runtime.publicProgressUpdate(deviceOnlyActor,recording,nativeId,independent,true).statusCode==200);
+        const auto deviceContinue = runtime.publicContinueWatching(deviceOnlyActor,"default",admitFixture);
+        const auto deviceRecent = runtime.publicRecentlyWatched(deviceOnlyActor,"default",admitFixture);
+        assert(deviceContinue.statusCode==200 && deviceContinue.body.find("\"historyScope\":\"device\"")!=std::string::npos &&
+            deviceContinue.body.find("\"positionSeconds\":180")!=std::string::npos);
+        assert(deviceRecent.statusCode==200 && deviceRecent.body.find("\"historyScope\":\"device\"")!=std::string::npos &&
+            deviceRecent.body.find("\"positionSeconds\":180")!=std::string::npos);
+        const auto accountContinue = runtime.publicContinueWatching(actor,"default",admitFixture,true);
+        const auto accountRecent = runtime.publicRecentlyWatched(actor,"default",admitFixture,true);
+        assert(accountContinue.statusCode==200 && accountContinue.body.find("\"historyScope\":\"account\"")!=std::string::npos &&
+            accountContinue.body.find("\"positionSeconds\":240")!=std::string::npos &&
+            accountContinue.body.find("\"positionSeconds\":180")==std::string::npos);
+        assert(accountRecent.statusCode==200 && accountRecent.body.find("\"historyScope\":\"account\"")!=std::string::npos &&
+            accountRecent.body.find("\"positionSeconds\":240")!=std::string::npos &&
+            accountRecent.body.find("\"positionSeconds\":180")==std::string::npos);
+        assert(runtime.takePendingProgressBackends()==std::vector<std::string>{"default"});
         auto observed = nativeRequest(360,1800,0,3);
         assert(observed.valid && observed.nativeDurationSeconds==1800 && observed.playbackAccountRevision==3);
         assert(!nativeRequest(0,1800,0,3).valid && !nativeRequest(1801,1800,0,3).valid);

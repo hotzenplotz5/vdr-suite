@@ -18414,6 +18414,11 @@
                     "backendId": {
                       "type": "string"
                     },
+                    "historyScope": {
+                      "type": "string",
+                      "enum": ["device", "account"],
+                      "description": "Resolved playback owner; no account or actor identifier. A device scope does not require a Human Account."
+                    },
                     "limit": {
                       "type": "integer",
                       "const": 50
@@ -18527,6 +18532,11 @@
                   "properties": {
                     "backendId": {
                       "type": "string"
+                    },
+                    "historyScope": {
+                      "type": "string",
+                      "enum": ["device", "account"],
+                      "description": "Resolved playback owner; no account or actor identifier. A device scope does not require a Human Account."
                     },
                     "limit": {
                       "type": "integer",
