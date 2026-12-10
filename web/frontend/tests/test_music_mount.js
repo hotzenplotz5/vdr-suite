@@ -124,12 +124,12 @@ async function run(){
   const noCatalog=window.VdrSuiteMusic.mount(host,{api,backendId:'local',locale:'en',providerFeatures:{nativeControl:true}});const noCatalogBefore=calls.length;await flush();assert.equal(byText('Albums'),null);assert.equal(byText('Tracks'),null);assert(calls.slice(noCatalogBefore).every(c=>c[0]==='state'));noCatalog.dispose();
   // Grouped genre views route through the existing native catalog and
   // preserve exact album identity when expanding an entire release.
-  const genreCalls=[];
+  const genreCalls=[],artistPlaybackCalls=[];
   const genreApi={...api,getMusicCatalog:async(kind,o)=>{
     genreCalls.push([kind,{...o.query}]);
-    return {items:kind==='artists'?[{title:'Jazz Artist',trackCount:3}]:kind==='albums'?[{title:o.query.offset?'Jazz Album 2':'Jazz Album',albumId:o.query.offset?'opaque-jazz-2':'opaque-jazz',albumArtist:'Jazz Artist',trackCount:4}]:[{title:'Jazz Song',trackId:'42'}],more:(kind==='albums'&&!!o.query.artist||kind==='tracks'&&!!o.query.albumId)&&o.query.offset===0};
+    return {items:kind==='artists'?[{title:'Jazz Artist',trackCount:3}]:kind==='albums'?[{title:o.query.offset?'Jazz Album 2':'Jazz Album',albumId:o.query.offset?'opaque-jazz-2':'opaque-jazz',albumArtist:'Jazz Artist',trackCount:4}]:[{title:o.query.albumId==='opaque-jazz-2'?'Second album song':o.query.offset?'Jazz Song 2':'Jazz Song',trackId:o.query.albumId==='opaque-jazz-2'?(o.query.offset?'45':'44'):(o.query.offset?'43':'42')}],more:(kind==='albums'&&!!o.query.artist||kind==='tracks'&&!!o.query.albumId)&&o.query.offset===0};
   }};
-  const genreView=window.VdrSuiteMusic.mount(host,{api:genreApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,groupGenre:true,filteredAlbums:true,albumIdentity:true}});
+  const genreView=window.VdrSuiteMusic.mount(host,{api:genreApi,backendId:'local',locale:'en',providerFeatures:{catalog:true,groupGenre:true,filteredAlbums:true,albumIdentity:true,catalogPlay:true,albumPlay:true},browserOwner:{enabled:true,play:(...args)=>artistPlaybackCalls.push(args)}});
   await flush();genreView.openHome('genres',{title:'Jazz'},'browse');await flush();
   assert.equal(genreCalls.at(-1)[0],'albums');assert.equal(genreCalls.at(-1)[1].genre,'Jazz');
   const tabs=host.find(e=>e.className==='suite-music-controls suite-music-genre-tabs');
@@ -138,14 +138,14 @@ async function run(){
   const artistCard=byText('Jazz Artist · 3 tracks');assert.equal(artistCard.parentNode.className,'suite-music-artist-card');
   assert.equal(artistCard.find(e=>e.className==='suite-music-artist-avatar').textContent,'JA');
   artistCard.emit('click');await flush();
-  assert.equal(genreCalls.at(-1)[0],'albums');assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');assert.equal(genreCalls.at(-1)[1].genre,'Jazz');
+  assert(genreCalls.some(c=>c[0]==='albums'&&c[1].artist==='Jazz Artist'&&c[1].genre==='Jazz'));
   const artistHeader=host.find(e=>e.className==='suite-music-artist-header');
   assert.equal(artistHeader.hidden,false);assert(artistHeader.find(e=>e.textContent==='Jazz Artist'));
   assert(artistHeader.find(e=>e.textContent==='Jazz · 3 tracks'));
   assert(host.find(e=>e.textContent==='Discography'));assert.equal(byText('Artists')['aria-current'],'page');
   assert.equal(byText('Albums')['aria-current'],undefined);
   assert.equal(byText('Next page'),null);
-  assert.equal(genreCalls.at(-1)[1].offset,12);assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');assert.equal(genreCalls.at(-1)[1].genre,'Jazz');assert.equal(artistHeader.hidden,false);
+  assert(genreCalls.some(c=>c[0]==='albums'&&c[1].offset===12&&c[1].artist==='Jazz Artist'&&c[1].genre==='Jazz'));assert.equal(artistHeader.hidden,false);
   assert(host.find(e=>e.className==='suite-music-artist-sidebar').contains(artistCard));
   assert.equal(artistCard['aria-current'],'true');
   assert(byText('Jazz Album 2 · Jazz Artist · 4 tracks'));
@@ -155,9 +155,24 @@ async function run(){
   const artistCss=doc.head.find(e=>e.id==='suite-music-style').textContent;
   assert(artistCss.includes('minmax(min(100%,190px),1fr)'));
   assert(artistCss.includes('repeat(10,minmax(0,1fr))'));
-  byText('Jazz Album · Jazz Artist · 4 tracks').emit('click');await flush();
+  const artistTracks=host.find(e=>e.className==='suite-music-artist-tracks'),trackTable=artistTracks.find(e=>e.className==='suite-music-artist-track-table');
+  const firstPreview=byText('Jazz Album · Jazz Artist · 4 tracks'),secondPreview=byText('Jazz Album 2 · Jazz Artist · 4 tracks');
+  assert.equal(artistTracks.hidden,false);assert.equal(trackTable.children.length,2);
+  assert(trackTable.find(e=>e.textContent==='Jazz Song'));
+  assert(genreCalls.some(c=>c[0]==='tracks'&&c[1].albumId==='opaque-jazz'&&c[1].offset===12&&c[1].genre===undefined));
+  secondPreview.emit('mouseenter');await flush();assert(trackTable.find(e=>e.textContent==='Second album song'));
+  secondPreview.emit('click');await flush();assert.equal(secondPreview['aria-pressed'],'true');
+  const pinnedReadCount=genreCalls.length;
+  firstPreview.emit('mouseenter');await flush();assert.equal(genreCalls.length,pinnedReadCount);assert(trackTable.find(e=>e.textContent==='Second album song'));
+  byText('Play track: Second album song').emit('click');assert.equal(artistPlaybackCalls.at(-1)[0],'tracks');assert.equal(artistPlaybackCalls.at(-1)[1].trackId,'44');
+  byText('Play on TV: Second album song').emit('click');await flush();assert(calls.some(c=>c[0]==='play'&&c[2].trackId==='44'));
+  firstPreview.emit('click');await flush();assert.equal(firstPreview['aria-pressed'],'true');assert.equal(secondPreview['aria-pressed'],'false');assert(trackTable.find(e=>e.textContent==='Jazz Song'));
+  assert.equal(artistHeader.hidden,false);
+  byText('Unlock preview').emit('click');assert.equal(firstPreview['aria-pressed'],'false');
+  secondPreview.emit('mouseenter');await flush();assert(trackTable.find(e=>e.textContent==='Second album song'));
+  genreView.openHome('albums',{title:'Jazz Album',albumId:'opaque-jazz',albumArtist:'Jazz Artist',trackCount:4},'browse');await flush();
   assert.equal(genreCalls.at(-1)[1].albumId,'opaque-jazz');assert.equal(genreCalls.at(-1)[1].genre,undefined);
-  assert.equal(artistHeader.hidden,true);
+  assert.equal(artistHeader.hidden,true);assert.equal(artistTracks.hidden,true);
   assert.equal(host.find(e=>e.className==='suite-music-track-position').textContent,'1');
   byText('Next page').emit('click');await flush();
   assert.equal(genreCalls.at(-1)[1].offset,12);assert.equal(genreCalls.at(-1)[1].albumId,'opaque-jazz');
@@ -165,12 +180,12 @@ async function run(){
   assert.equal(host.find(e=>e.className==='suite-music-track-position').title,'List position');
   assert.equal(host.find(e=>e.className==='suite-music-track-duration').textContent,'—');
   byText('Back').emit('click');await flush();assert.equal(artistHeader.hidden,false);
-  assert.equal(genreCalls.at(-1)[1].offset,12);assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');
+  assert(genreCalls.some(c=>c[0]==='albums'&&c[1].offset===12&&c[1].artist==='Jazz Artist'));
   tabs.find(e=>e.textContent==='Tracks').emit('click');await flush();
   assert.equal(genreCalls.at(-1)[1].genre,'Jazz');assert.equal(artistHeader.hidden,true);
   byText('Artists').emit('click');await flush();assert.equal(genreCalls.at(-1)[1].genre,undefined);
   byText('Jazz Artist · 3 tracks').emit('click');await flush();
-  assert.equal(genreCalls.at(-1)[1].artist,'Jazz Artist');assert.equal(genreCalls.at(-1)[1].genre,undefined);
+  assert(genreCalls.some(c=>c[0]==='albums'&&c[1].artist==='Jazz Artist'&&c[1].genre===undefined));
   assert.equal(artistHeader.hidden,false);assert(artistHeader.find(e=>e.textContent==='3 tracks'));
   byText('Back').emit('click');await flush();assert.equal(artistHeader.hidden,true);
   genreView.dispose();
@@ -228,7 +243,7 @@ async function run(){
   assert.equal(artistList.children.length,26);assert.equal(byText('Next page'),null);
   const artistFilter=host.find(e=>e.className==='suite-music-artist-filter');
   artistFilter.value='Artist 25';artistFilter.emit('input');assert.equal(artistList.children[0].hidden,true);assert.equal(artistList.children[25].hidden,false);
-  byText('Artist 25 · 26 tracks').emit('click');await flush();assert.equal(artistList.children.length,26);assert(byText('Selected album · Artist 25 · 3 tracks'));
+  byText('Artist 25 · 26 tracks').emit('click');await flush();assert.equal(artistList.children.length,26);assert(byText('Selected album · Artist 25 · 3 tracks'));assert.equal(host.find(e=>e.className==='suite-music-artist-tracks').hidden,false);assert(host.find(e=>e.className==='suite-music-artist-track-table').find(e=>e.textContent==='Track'));
   byText('Genres').emit('click');await flush();
   const genreGrid=host.find(e=>e.className==='suite-music-rows');assert.equal(genreGrid.children.length,25);assert.equal(genreGrid.dataset.layout,'genres');assert.equal(byText('Next page'),null);
   const image0=genreGrid.children[0].find(e=>e.className==='suite-music-genre-image'),image1=genreGrid.children[1].find(e=>e.className==='suite-music-genre-image');
