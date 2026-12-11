@@ -215,6 +215,10 @@
       'Wichtig: Import- und Aufnahmeverzeichnis müssen getrennt sein. ' +
       'Die Beispielpfade sind keine Vorgabe für dein System. ' +
       'Der Import erzeugt eine reguläre VDR-Aufnahme; zum Abspielen fertiger Aufnahmen verwendest du das Menü „Aufnahmen“.'));
+    setupHelp.appendChild(node('p',
+      'Zugriffsrechte auf dem Backend: Der Import benötigt lesbare Quellen und ein beschreibbares VDR-Aufnahmeziel. ' +
+      'Die technische Prüfung erfolgt durch den Backend-Agent. Das Speichern der Ordner allein bestätigt keine Linux- oder systemd-Schreibrechte. ' +
+      'Falls der Zugriff verweigert wird, muss die Paket- bzw. Systemadministration die tatsächlichen Medienpfade bereitstellen; Suite-Benutzerrollen allein ändern keine Linux-Rechte.'));
     section.appendChild(setupHelp);
     const destination = node('p', '');
     const destinationLabel = node('div', 'VDR-Aufnahmeverzeichnis');
@@ -444,8 +448,8 @@
         showDestination(result.videoRoot);
         renderRows();
         status.textContent = 'Gespeichert. Der Backend-Agent übernimmt die ' +
-          'Änderung beim nächsten Scan; kein Neustart erforderlich. ' +
-          'Öffne anschließend „Media Tools“ und wähle „Verzeichnis scannen“.';
+          'Quellliste beim nächsten Scan. Linux-Rechte und systemd-Schreibpfade werden beim Speichern nicht geändert. ' +
+          'Öffne anschließend „Media Tools“ und wähle „Verzeichnis scannen“, um den tatsächlichen Zugriff zu prüfen.';
       }).catch(function (error) {
         status.textContent = 'Nicht gespeichert: ' + error.message;
       }).finally(function () {

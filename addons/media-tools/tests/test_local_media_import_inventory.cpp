@@ -235,6 +235,18 @@ int main()
         assert(diagnostic == "overlapping_roots");
         assert(labels.empty());
     }
+    for (const auto& missing : {
+            std::make_pair(scanRow(fixture.root / "missing-input", fixture.destination),
+                           "source_root_missing"),
+            std::make_pair(scanRow(fixture.source.parent_path(), fixture.root / "missing-video"),
+                           "target_root_missing")}) {
+        fixture.write(missing.first);
+        std::string diagnostic;
+        assert(!inventory.listTrustedSourceSnapshot("backend", labels, partial,
+            "", nullptr, &diagnostic));
+        assert(diagnostic == missing.second);
+        assert(labels.empty());
+    }
     fixture.write();
 
     // One root-owned directory directive discovers both direct and nested
@@ -477,5 +489,27 @@ int main()
     }
     int status = 0;
     assert(::waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    // A real unprivileged scan of an unreadable root reports a path-free
+    // reason, not a successful empty catalog. Only this fixture is changed.
+    fixture.write(scanRow(fixture.source.parent_path(), fixture.destination));
+    assert(::chmod(fixture.source.parent_path().c_str(), 0000) == 0);
+    const pid_t denied = ::fork();
+    assert(denied >= 0);
+    if (denied == 0) {
+        if (::setgroups(0, nullptr) || ::setgid(nobody->pw_gid) ||
+                ::setuid(nobody->pw_uid)) ::_exit(2);
+        RootOwnedMediaImportInventory nonroot(fixture.root);
+        std::vector<MediaImportSourceLabel> observedLabels;
+        bool incomplete = true;
+        std::string diagnostic;
+        const bool ok = nonroot.listTrustedSourceSnapshot("backend",
+            observedLabels, incomplete, "", nullptr, &diagnostic);
+        ::_exit(!ok && observedLabels.empty() &&
+            diagnostic == "source_access_denied" ? 0 : 4);
+    }
+    assert(::waitpid(denied, &status, 0) == denied);
+    assert(::chmod(fixture.source.parent_path().c_str(), 0755) == 0);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }

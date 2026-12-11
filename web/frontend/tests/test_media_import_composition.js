@@ -1862,6 +1862,18 @@ function renderHevcHomeActivity() {}
   await settle();
   assert(findClass(mount, 'media-import-scan-notice').textContent.includes(
     'Import- und VDR-Aufnahmeverzeichnis überschneiden sich'));
+  for (const [reason, message] of [
+    ['source_access_denied', 'nicht lesen bzw. durchlaufen'],
+    ['source_root_missing', 'Ein konfiguriertes Importverzeichnis ist nicht vorhanden'],
+    ['target_access_denied', 'VDR-Aufnahmeverzeichnis nicht erreichen'],
+    ['target_root_missing', 'Das konfigurierte VDR-Aufnahmeverzeichnis ist nicht vorhanden']
+  ]) {
+    sourceScanError = reason;
+    await findClass(mount, 'media-import-reload').listeners.click();
+    await settle();
+    assert(findClass(mount, 'media-import-scan-notice').textContent.includes(message));
+    assert.strictEqual(staleSelection.value, SOURCE);
+  }
   assert.strictEqual(staleSelection.value, SOURCE);
   sourceScanError = '';
   sourceStale = false;

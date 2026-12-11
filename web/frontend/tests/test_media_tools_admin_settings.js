@@ -375,7 +375,8 @@ async function test() {
     {path: '/srv/video/Filme', name: 'Filme'}
   ]);
   assert(managed.elements.some(e => e.textContent.includes(
-    'Gespeichert. Der Backend-Agent übernimmt')));
+    'Gespeichert. Der Backend-Agent übernimmt') &&
+    e.textContent.includes('Linux-Rechte und systemd-Schreibpfade werden beim Speichern nicht geändert')));
 
   // Remove one existing entry; save again without restarting the Agent.
   rows.children[1].children.find(e =>

@@ -237,17 +237,36 @@ std::string scannedId(const std::string& prefix, const LocalMediaImportSource& s
     return result.str();
 }
 
-bool validConfiguredRoot(const std::filesystem::path& root) {
+bool validConfiguredRoot(const std::filesystem::path& root,
+                         std::error_code* failure = nullptr) {
     namespace fs = std::filesystem;
+    if (failure) failure->clear();
     if (!root.is_absolute() || root.lexically_normal() != root) return false;
     fs::path part;
     for (const auto& item : root) {
         part /= item;
         std::error_code error;
-        if (fs::is_symlink(fs::symlink_status(part, error)) || error)
+        if (fs::is_symlink(fs::symlink_status(part, error)) || error) {
+            if (failure) *failure = error;
             return false;
+        }
     }
-    return fs::is_directory(root);
+    std::error_code error;
+    const bool directory = fs::is_directory(root, error);
+    if (failure) *failure = error;
+    return directory;
+}
+
+// Describe failures already encountered by the scanner. No new access gate
+// or privileged probe; paths and Linux account details stay backend-local.
+const char* rootAccessFailure(const std::error_code& error, bool target) {
+    if (error == std::errc::permission_denied ||
+            error == std::errc::operation_not_permitted)
+        return target ? "target_access_denied" : "source_access_denied";
+    if (error == std::errc::no_such_file_or_directory ||
+            error == std::errc::not_a_directory)
+        return target ? "target_root_missing" : "source_root_missing";
+    return "";
 }
 
 // Match the existing import policy before scanning a directory. Otherwise
@@ -328,12 +347,20 @@ bool inspectMarkedSource(const std::filesystem::path& sourceRoot,
 
 bool scanDirectory(const std::array<std::string, 6>& entry,
                    std::vector<IndexedSource>& found, bool& partial,
-                   bool isDefault)
+                   bool isDefault, std::string* diagnostic)
 {
     namespace fs = std::filesystem;
     const fs::path sourceRoot(entry[2]), videoRoot(entry[3]);
-    if (!validConfiguredRoot(sourceRoot) || !validConfiguredRoot(videoRoot) ||
-        !disjointConfiguredRoots(sourceRoot, videoRoot))
+    std::error_code error;
+    if (!validConfiguredRoot(sourceRoot, &error)) {
+        if (diagnostic) *diagnostic = rootAccessFailure(error, false);
+        return false;
+    }
+    if (!validConfiguredRoot(videoRoot, &error)) {
+        if (diagnostic) *diagnostic = rootAccessFailure(error, true);
+        return false;
+    }
+    if (!disjointConfiguredRoots(sourceRoot, videoRoot))
         return false;
     // Walk every nested directory, not just the first two levels. An
     // iterative queue avoids unbounded recursive call stacks; never follow
@@ -428,8 +455,15 @@ bool inventorySources(const std::filesystem::path& root, const std::string& back
                     if (diagnostic) *diagnostic = "overlapping_roots";
                     return false;
                 }
-                if (!scanDirectory(entry, sources, truncated, isDefault))
+                try {
+                    if (!scanDirectory(entry, sources, truncated, isDefault, diagnostic))
+                        return false;
+                } catch (const std::filesystem::filesystem_error& error) {
+                    // Directory iteration and source mtime lookup may fail
+                    // even when the configured root itself can be stat'ed.
+                    if (diagnostic) *diagnostic = rootAccessFailure(error.code(), false);
                     return false;
+                }
             } else {
                 try {
                     const auto plan = inspectImportPreview({

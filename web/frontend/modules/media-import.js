@@ -4251,6 +4251,10 @@
           import_lock_unavailable: 'Media Tools momentan nicht verfügbar: Die Import-Synchronisationsdatei konnte nicht verwendet werden. Paketinstallation, Zugriffsrechte oder laufende Wartung prüfen.',
           source_unavailable: 'Importquellen nicht verfügbar: Verzeichnis oder Quellenkonfiguration prüfen. ' +
             'Importordner unter Einstellungen → Add-ons → Media Tools einrichten oder überprüfen.',
+          source_access_denied: 'Der Backend-Agent kann ein Importverzeichnis oder dessen Unterordner nicht lesen bzw. durchlaufen. Linux-Zugriffsrechte auf dem betroffenen Backend prüfen.',
+          source_root_missing: 'Ein konfiguriertes Importverzeichnis ist nicht vorhanden oder kein Verzeichnis. Pfad oder Einhängung auf dem Backend prüfen.',
+          target_access_denied: 'Der Backend-Agent kann das VDR-Aufnahmeverzeichnis nicht erreichen. Linux-Zugriffsrechte und übergeordnete Ordner prüfen.',
+          target_root_missing: 'Das konfigurierte VDR-Aufnahmeverzeichnis ist nicht vorhanden oder kein Verzeichnis. Pfad oder Einhängung auf dem Backend prüfen.',
           overlapping_roots: 'Ungültiges Importverzeichnis: Import- und VDR-Aufnahmeverzeichnis überschneiden sich. Bitte unter Einstellungen → Add-ons → Media Tools einen separaten Importordner außerhalb des Aufnahmeverzeichnisses wählen.',
           invalid_source_snapshot: 'Der Backend-Agent hat eine ungültige Quellenliste geliefert.',
           agent_unavailable: 'Backend-Agent nicht erreichbar oder nicht bereit.'
