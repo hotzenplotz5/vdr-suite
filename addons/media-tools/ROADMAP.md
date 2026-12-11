@@ -4,6 +4,32 @@
 
 **Leseregel:** Die folgende Tabelle ist der aktuelle *konsolidierte* Media-Tools-Befund. Weiter unten bleiben datierte Entwicklungs-, Zwischen- und Testprotokolle erhalten. Historische Aussagen wie „noch nicht implementiert“, „kein Live-Test“ oder „nächster Slice“ sind **nicht** erneut maßgeblich, wenn spätere Implementierungen, Abnahmen oder die hier ausdrücklich dokumentierte Betreiberbestätigung sie überholt haben. Frühere PASS-Belege behalten ihren exakten damaligen Geltungsbereich.
 
+## PERM – distributionsübergreifende Medienrechte (11.12.2026)
+
+**Explizite Priorität des Maintainers:** MLD-01 / MT.UX2 weiterentwickeln, zuerst den tatsächlichen MP4-/MKV-Import unter MLD 6.6 ermöglichen. Kein paralleler Benutzer-/Rechte-Owner, kein neuer Branch. Dieses Arbeitspaket erweitert die bestehende Media-Tools-Roadmap und den [gemeinsamen Distributions-First-Run](../../docs/planning/distribution-first-run-setup.md); die [MLD-Rückmeldung](../../packaging/mld66/README-first-run.md#mld-rückmeldung-9-dezember-zielrechte-und-quellenpfad) bleibt der konkrete Hostbefund.
+
+**PERM.0 Quellbefund**, Basis `8fe958597b18b70c28af3c2527e2f4a37ccc5a6d` (Hostdaten aus Testerberichten, keine neue Hostabnahme):
+
+- `packaging/systemd/vdr-suite-backend-agent.service` verwendet vdr:vdr, ProtectSystem=strict und nur das private Agent-State-Verzeichnis als ReadWritePaths. Die MLD-Meldung root:root/0755 für /data/tv erklärt zusätzlich die fehlenden DAC-Schreibrechte des Agent-Kontos. Ein ReadWritePaths-Eintrag ersetzt keine Unix-Rechte; eine ACL ersetzt keinen beschreibbaren Mount-Namespace.
+- `LocalMediaImportSourceAdmin.h::save` verwaltet bereits die root-eigene Mehrquellen-TSV samt atomarem Austausch, Revision und bestehendem Import-Lock. Es aktualisiert ausdrücklich kein systemd-Drop-in. Das Aufnahmeziel kommt bevorzugt aus der bereits vorhandenen VDR-Erkennung; die einmalige manuelle Zielangabe ist keine unabhängige Bestätigung für privilegierte Systemänderungen.
+- `configure_media_tools_paths.sh` und der alte manuelle Installer erzeugen bereits 20-media-tools.conf für Quelle und Ziel; der Offline-Konfigurator akzeptiert bislang genau eine Quelle und verweigert das Überschreiben eines Mehrquelleninventars. Der normale Debian-Postinst initialisiert nur Config-Verzeichnisse und Lock. Das externe MLD-Rezept ist separat zu integrieren.
+- `inspectImportCapacity` prüft ST_RDONLY sowie access(W_OK | X_OK) im Agent-Kontext; `BackendAgentMediaImportRuntime.cpp` meldet das Ergebnis als target_not_writable. Diese Prüfung bleibt bestehen. Sie unterscheidet bislang nicht die konkrete Ursache; ein erfolgreiches Speichern oder ein lesbarer Scan beweist keine Schreibbarkeit.
+- `tools/vdr_suite_backend_agent_autostart.py` erwartet vdr:vdr und in mehreren First-Run-Pfaden keine Drop-ins. Vor der produktiven Nutzung eines Suite-generierten Pfad-Drop-ins muss dessen Zusammenspiel mit den bestehenden First-Run-Verträgen geprüft werden, ohne beliebige Administrator-Drop-ins als vertrauenswürdig umzudeuten.
+
+**Zielgrenzen:** Suite-Anwendungsrollen und native Linux-Dienstidentitäten bleiben getrennt. Bestehende Anwendungsautorisierung, Pfad-/Quellvalidierung, Import-Lock und Ausführungs-/Readback-Owner beibehalten. Die privilegierte Hostkonfiguration muss den tatsächlichen, unabhängig ermittelten VDR-Root sowie lokal administrativ autorisierte Medienpfade verwenden; eine beliebige Browser-Pfadangabe darf keine OS-Schreibrechte verleihen. Keine pauschale Änderung von Eigentümern/Modi, keine root-Gruppe, kein root-Agent, keine Abschaltung von ProtectSystem. Keine zusätzlichen blockierenden Prüfungen oder Freigabepflichten. Bestehende Administrator-Drop-ins und Daten erhalten; keine ungefragten Agent-Neustarts.
+
+| Slice | Ziel und Abnahme | Status |
+| --- | --- | --- |
+| PERM.0 | Dienst-/Owner-/Pfad- und Paketbestandsaufnahme, MLD-Befund, Account- und First-Run-Verträge abgleichen. | IN ARBEIT; Quellursache des Sandbox-Defizits belegt, effektiver MLD-Hostzustand nicht verifiziert. |
+| PERM.1 | Effektive Dienstidentität je Backend ermitteln; native Mediengruppe oder gezielte ACL über bestehende administrative/Distributionsintegration bewerten. | OFFEN |
+| PERM.2 | Vorhandene lesende Agent-Prüfung um verständliche Ursachen für Ziel, Quellen, Traversierung, DAC/ACL und Read-only-Mount erweitern; keine neue Admission. | OFFEN |
+| PERM.3 | Bestehende Pfadkonfiguration wiederverwenden, Mehrquellen-/Update-Fall und systemd-ReadWritePaths inkl. First-Run-Verträglichkeit; laufende Aufträge erhalten. | OFFEN |
+| PERM.4 | Vorhandene Media-Tools-Einstellungen mit Backend-/Pfadstatus und konkreter Abhilfe ergänzen; SSE vor Polling. | OFFEN |
+| PERM.5 | Bestehende Account-Administration als Anwendungs-Owner beibehalten; Debian/Ubuntu/yaVDR, MLD/Yocto und VDR-Suite-OS an gemeinsamen Hostvertrag anbinden. | OFFEN |
+| PERM.6 | Relevante Tests: mehrere Quellen/Änderungen, verschiedene Dienstidentitäten, fehlende DAC-Rechte, read-only Mount, Upgrade/Bestandserhalt; realer MP4-/MKV-Import und VDR-Wiedergabe auf yaVDR und MLD. | OFFEN |
+
+**Abnahme:** UNIT/CONTRACT, PRODUCTION-INTEGRATION, CI und REAL-VDR getrennt. Kein erfolgreicher Import auf MLD behauptet. Keine neue Runtime-Komponente oder zweite Benutzerverwaltung in diesem Slice. Beitrag #48 von clausmuus ist noch nicht verifiziert.
+
 ## Aktiver Paketierungs-Track – 14.11.2026 (Entscheidung des Betreibers)
 
 **Prioritätswechsel:** Die noch nicht real abgenommenen Bereiche MT.META7.3 (echte 22-Folgen-/Mehrstaffel-Matrix), MT.META7.4 (Offline-/404-/Mobil-Bildpfade), MT.UX6 (Kartenaktionen/Touch) und MT.REC5 (abschließende Gesamt-/Mockup-Abnahme) bleiben **OFFEN / ZURÜCKGESTELLT**. Frühere bestätigte Einzel-/Batchimporte, TMDb-/Artwork-Abnahmen und der Recordings2-Playback-Fix bleiben gültig. Kein erneuter Import, keine Metadaten-/Playback-Neuentwicklung allein aufgrund des Trackwechsels.
