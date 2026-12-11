@@ -190,6 +190,9 @@ void projectPublicRecordingCard(const std::string& backendId,
     entry.seriesCoverGroupKeys = std::move(card.seriesCoverGroupKeys);
     entry.card.cardTitle = std::move(card.cardTitle);
     entry.card.cardMediaType = std::move(card.cardMediaType);
+    // The compact summary already contains the authoritative display title.
+    // Publish it in the first Home response as well as cardMetadata.
+    if (!entry.card.cardTitle.empty()) entry.title = entry.card.cardTitle;
     entry.card.movieCollectionGroupKey = std::move(card.movieCollectionGroupKey);
     entry.card.movieCollectionName = std::move(card.movieCollectionName);
     entry.card.seriesGroupKey = std::move(card.seriesGroupKey);
