@@ -65,6 +65,26 @@ int scalar(sqlite3* database, const std::string& sql)
     return value;
 }
 
+struct IdentityQueryTrace
+{
+    int queries = 0;
+    int maxSteps = 0;
+};
+
+int traceIdentityQuery(unsigned kind, void* context, void* statement, void*)
+{
+    if (kind != SQLITE_TRACE_PROFILE || !context || !statement) return 0;
+    auto* stmt = static_cast<sqlite3_stmt*>(statement);
+    const char* sql = sqlite3_sql(stmt);
+    if (!sql || !std::strstr(sql, "FROM vdr_recording_cache") ||
+        !std::strstr(sql, "ORDER BY") || !std::strstr(sql, "LIMIT 1")) return 0;
+    auto& trace = *static_cast<IdentityQueryTrace*>(context);
+    ++trace.queries;
+    const int steps = sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_VM_STEP, 0);
+    if (steps > trace.maxSteps) trace.maxSteps = steps;
+    return 0;
+}
+
 struct SqlTraceState
 {
     int manualBatchReads = 0;
@@ -116,6 +136,8 @@ int main()
         "cache_key TEXT NOT NULL,"
         "backend_native_id TEXT NOT NULL,"
         "PRIMARY KEY(backend_id,cache_key));"
+        "CREATE INDEX idx_vdr_recording_cache_backend_native_id "
+        "ON vdr_recording_cache(backend_id,backend_native_id);"
         "INSERT INTO vdr_recording_cache(backend_id,cache_key,backend_native_id) "
         "VALUES('default','video/example.rec','/video/example.rec');"
         "INSERT INTO vdr_recording_cache(backend_id,cache_key,backend_native_id) "
@@ -360,6 +382,31 @@ int main()
         "other", "/video/other.rec").found);
     assert(sqlite3_total_changes(database.handle()) == changesBefore);
     assert(database.execute("PRAGMA query_only=OFF;"));
+
+    // Real production identity lookup on a backend-sized cache. An exact
+    // cache key must win over a different row's native alias; the backend
+    // predicate must exclude an identical alias in another backend.
+    assert(database.execute(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1125) "
+        "INSERT INTO vdr_recording_cache SELECT 'default','dummy-'||i,'native-'||i FROM n;"
+        "INSERT INTO vdr_recording_cache VALUES('default','/video/other.rec','collision-native');"
+        "INSERT INTO vdr_recording_cache VALUES('foreign','foreign-key','/video/other.rec');"));
+    IdentityQueryTrace identityTrace;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_PROFILE,
+        traceIdentityQuery, &identityTrace) == SQLITE_OK);
+    // Exact key has no assignment and must not silently resolve to the
+    // existing selected native-alias assignment for video/other.rec.
+    assert(!repository.getManualRecordingMetadataReadOnly(
+        "default", "/video/other.rec", false).found);
+    const auto exact = repository.getManualRecordingMetadataReadOnly(
+        "default", "video/other.rec", false);
+    assert(exact.found && exact.metadataAssignmentId == narrowWeb.metadataAssignmentId);
+    assert(!repository.getManualRecordingMetadataReadOnly(
+        "foreign", "/video/other.rec", false).found);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+    assert(identityTrace.queries == 3 && identityTrace.maxSteps < 200);
+    assert(database.execute(
+        "DELETE FROM vdr_recording_cache WHERE cache_key='/video/other.rec';"));
 
     Database recovered;
     assert(recovered.open(":memory:"));
