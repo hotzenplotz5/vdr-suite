@@ -1774,9 +1774,7 @@
       const card = existing.get(id) || doc.createElement('button');
       card.type = 'button';
       card.className = 'media-home-discovery-card genre';
-      card.style.backgroundImage = 'linear-gradient(180deg,transparent 0%,rgba(2,6,23,.9) 100%),url("'+genreArtworkUrl(id)+'")';
-      card.style.backgroundSize = 'cover';
-      card.style.backgroundPosition = 'center';
+      card.setAttribute('style','background-image:linear-gradient(180deg,transparent 0%,rgba(2,6,23,.9) 100%),url("'+genreArtworkUrl(id)+'");background-size:cover;background-position:center');
       card.dataset.genreId = id;
       card.__vdrSuiteGenreEntry = entry;
       card.__vdrSuiteGenreBackendId = backendId;
