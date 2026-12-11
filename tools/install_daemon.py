@@ -265,11 +265,17 @@ def build(root: Path, sha: str) -> None:
         return
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     require(not directory.is_symlink(), "UNSAFE_CANDIDATE_DIRECTORY")
+    # The candidate output is source-pinned, but compatible objects must
+    # survive source changes. Keep the existing checkout cache by default
+    # and honor an explicitly selected compatible cache.
+    object_cache = os.environ.get("OBJECT_CACHE_DIR") or str(root / ".build" / "obj")
     log = directory / "build.log"
     print(f"BUILD=START LOG={log}", flush=True)
+    print(f"BUILD_OBJECT_CACHE={object_cache}", flush=True)
     with log.open("ab") as stream:
         completed = subprocess.run(
             ["make", "-C", str(root), "daemon", f"BUILD_DIR={directory}",
+             f"OBJECT_CACHE_DIR={object_cache}",
              f"VDR_SUITE_SERVER_VERSION=git-{sha[:12]}"],
             stdout=stream, stderr=subprocess.STDOUT, check=False)
     require(completed.returncode == 0, f"BUILD_FAILED:see {log}")
