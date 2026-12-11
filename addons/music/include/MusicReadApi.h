@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "MusicRuntime.h"
+#include "MusicNativeMatch.h"
 #include "DashboardController.h"
 #include <functional>
 #include <algorithm>
@@ -17,6 +18,7 @@ struct ReadRequest {
     std::string backendId;
     native::Query query;
     std::int64_t artworkTrackId=0;
+    std::int64_t nativeMatchTrackId=0; // optional exact source read for a selected history item
 };
 inline bool validBackendId(const std::string &id)
 {
@@ -161,6 +163,11 @@ inline bool parseReadRequest(const std::string &uri,ReadRequest &out)
         if(take("limit",limit)) {
             if(!decimal(limit,native::MaxRows,n)||!n) return false;
             r.query.limit=static_cast<std::uint32_t>(n);
+        }
+        std::string match;
+        if(take("nativeMatchTrackId",match)){
+            if(!decimal(match,std::numeric_limits<std::int64_t>::max(),n)||!n)return false;
+            r.nativeMatchTrackId=static_cast<std::int64_t>(n);
         }
         if(!args.empty()) return false;
         out=std::move(r);return true;
@@ -459,6 +466,23 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
                 if(!native::validHistoryTrack(row))return error(503,"music_history_invalid");
                 auto album=row;album.title=row.album;albumId=albumIdentity(album);
             }
+            std::string proof;
+            if(request.nativeMatchTrackId==row.id){
+                // Only an actual item from the authenticated actor's current
+                // history may request this extra native source lookup.
+                native::Query sourceQuery;sourceQuery.kind=native::TrackSource;sourceQuery.trackId=row.id;sourceQuery.limit=1;
+                native::Page sourcePage;
+                const native::Row *source=nullptr;
+                if(q.kind==native::TrackSource)source=&row;
+                else{
+                    const auto reply=catalog(sourceQuery,sourcePage);
+                    if(reply.transportSucceeded()&&reply.replyCode==900&&!sourcePage.status&&
+                       sourcePage.kind==sourceQuery.kind&&sourcePage.rows.size()==1)
+                        source=&sourcePage.rows.front();
+                }
+                if(source&&source->id==row.id&&(source->flags&native::LocalSource)&&native::validTrackSource(*source))
+                    proof=MusicNativeMatch(source->id,source->source,source->relativePath,source->title,source->artist,source->album,source->albumArtist);
+            }
             if (!first) {
                 body += ',';
             }
@@ -466,7 +490,8 @@ inline ApiResponse readMusicApi(const ReadRequest &request,bool enabled,
             body+="{\"trackId\":"+quote((*ids)[i])+",\"title\":"+display(row.title)+
                 ",\"artist\":"+display(row.artist)+",\"album\":"+display(row.album)+
                 ",\"albumArtist\":"+display(row.albumArtist)+",\"albumId\":"+
-                (albumId.empty()?"null":quote(albumId))+"}";
+                (albumId.empty()?"null":quote(albumId))+
+                (proof.empty()?std::string{}:",\"nativeMatchProof\":"+quote(proof))+"}";
         }
         return json(200,body+"]}");
     }
