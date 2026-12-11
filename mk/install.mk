@@ -3,7 +3,6 @@ BINDIR ?= $(PREFIX)/bin
 SBINDIR ?= $(PREFIX)/sbin
 SYSCONFDIR ?= /etc
 DATADIR ?= $(PREFIX)/share/vdr-suite
-PUBLIC_ARTWORK_DIR ?= $(PREFIX)/share/vdr-suite-artwork
 DOCDIR ?= $(PREFIX)/share/doc/vdr-suite
 MANDIR ?= $(PREFIX)/share/man
 LOCALSTATEDIR ?= /var
@@ -99,12 +98,12 @@ test-install-runtime-deployment: test-install-public-artwork
 test-systemd-unit-contract:
 	python3 tools/check_systemd_unit_contract.py
 
-# Public, immutable SVGs for native clients. Do not traverse or modify the
-# private runtime/cache roots. The original Web assets remain authoritative.
+# Public, immutable SVGs in the existing package data tree. This explicit
+# target also repairs the three Suite-owned public directory modes.
 .PHONY: install-public-artwork test-install-public-artwork
 install-public-artwork:
-	$(INSTALL) -d -m 0755 "$(DESTDIR)$(PUBLIC_ARTWORK_DIR)" "$(DESTDIR)$(PUBLIC_ARTWORK_DIR)/vdr-suite-brand"
-	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-*.svg web/frontend/assets/music-genre-*.svg "$(DESTDIR)$(PUBLIC_ARTWORK_DIR)/vdr-suite-brand/"
+	$(INSTALL) -d -m 0755 "$(DESTDIR)$(DATADIR)" "$(DESTDIR)$(DATADIR)/channel-logos" "$(DESTDIR)$(DATADIR)/channel-logos/vdr-suite-brand"
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-*.svg web/frontend/assets/music-genre-*.svg "$(DESTDIR)$(DATADIR)/channel-logos/vdr-suite-brand/"
 
 test-install-public-artwork:
 	python3 tools/test_install_public_artwork.py
@@ -142,7 +141,7 @@ install-runtime: install-public-artwork
 	# Public metadata is not private state. Materialize its standard
 	# traversable mode under DESTDIR, independent of the build user's umask.
 	# No service account or host init system is assumed by staging, and
-	# existing live directories are never chmodded by the deploy helper.
+	# existing system ancestors and private directories retain their modes.
 	$(INSTALL) -d -m 0755 $(DESTDIR)$(DATADIR)
 	$(INSTALL) -d $(DESTDIR)$(DATADIR)/web/frontend
 	$(INSTALL) -d $(DESTDIR)$(DATADIR)/web/frontend/modules

@@ -30,7 +30,7 @@ USERADD_PARAM:${PN} = "--system --gid vdr --home-dir /var/lib/vdr-suite/backend-
 do_install:append() {
     # Install the same immutable public assets even if the distro recipe
     # does not use the complete upstream install-runtime target.
-    oe_runmake -C "${S}" install-public-artwork DESTDIR="${D}" PUBLIC_ARTWORK_DIR="${datadir}/vdr-suite-artwork"
+    oe_runmake -C "${S}" install-public-artwork DESTDIR="${D}" DATADIR="${datadir}/vdr-suite"
     if [ ! -f "${S}/tools/vdr_suite_backend_agent_autostart.py" ]; then
         echo "MLD_FIRST_RUN_HELPER=BLOCKED_SOURCE_MISSING (check S and SRCREV)" >&2
         exit 1
@@ -102,7 +102,7 @@ pkg_postinst:${PN}:prepend() {
 
 # Ensure the installed helper belongs to the main package, even when
 # the existing MLD recipe uses explicit FILES ownership for its binaries.
-FILES:${PN}:append = " ${datadir}/vdr-suite-artwork ${sbindir}/vdr-suite-backend-agent-autostart ${systemd_system_unitdir}/vdr-suite-backend-agent.service ${localstatedir}/lib/vdr-suite/backend-agent"
+FILES:${PN}:append = " ${datadir}/vdr-suite/channel-logos/vdr-suite-brand ${sbindir}/vdr-suite-backend-agent-autostart ${systemd_system_unitdir}/vdr-suite-backend-agent.service ${localstatedir}/lib/vdr-suite/backend-agent"
 
 # The owning recipe supplies MLD_MEDIA_WRITE_ROOTS / MLD_MEDIA_ACL_ROOTS.
 # The optional do_install step above reuses the shared package staging code.

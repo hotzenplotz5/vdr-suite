@@ -1,5 +1,4 @@
 """Verify the standalone public SVG install without building runtime binaries."""
-import os
 from pathlib import Path
 import stat
 import subprocess
@@ -13,8 +12,13 @@ class PublicArtworkInstallTest(unittest.TestCase):
     def test_public_assets_do_not_depend_on_private_roots(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp)
-            private = [stage / "usr/share/vdr-suite", stage / "var/cache/vdr-suite",
-                       stage / "var/lib/vdr-suite"]
+            private = [stage / "var/cache/vdr-suite", stage / "var/lib/vdr-suite"]
+            public = stage / "usr/share/vdr-suite"
+            logos = public / "channel-logos"
+            brand = logos / "vdr-suite-brand"
+            for path in (public, logos, brand):
+                path.mkdir(parents=True, exist_ok=True)
+                path.chmod(0o700)
             for path in private:
                 path.mkdir(parents=True)
                 path.chmod(0o700)
@@ -23,9 +27,7 @@ class PublicArtworkInstallTest(unittest.TestCase):
                  "PREFIX=/usr", f"DESTDIR={stage}"],
                 cwd=ROOT, check=True, umask=0o077,
             )
-            public = stage / "usr/share/vdr-suite-artwork"
-            brand = public / "vdr-suite-brand"
-            for path in (public, brand):
+            for path in (public, logos, brand):
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755)
             sources = sorted(
                 p for p in (ROOT / "web/frontend/assets").glob("*-genre-*.svg")

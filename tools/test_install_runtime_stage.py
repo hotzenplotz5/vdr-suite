@@ -72,6 +72,9 @@ def main() -> int:
         # Public metadata ancestor must be traversable in sealed stages,
         # even when the enclosing build uses umask 077.
         mkdir(stage / "usr/share/vdr-suite", 0o755)
+        mkdir(stage / "usr/share/vdr-suite/channel-logos", 0o755)
+        mkdir(stage / "usr/share/vdr-suite/channel-logos/vdr-suite-brand", 0o755)
+        write(stage / "usr/share/vdr-suite/channel-logos/vdr-suite-brand/recording-genre-action.svg", "<svg/>")
         mkdir(stage / "var/lib/vdr-suite/backend-agent", 0o700)
         mkdir(stage / "var/lib/vdr-suite/secrets/series-artwork", 0o700)
         mkdir(stage / "var/lib/vdr-suite/secrets", 0o700)
@@ -119,9 +122,11 @@ def main() -> int:
         write(live / music_rel, "installed-music\n")
         music_inode = (live / music_rel).stat().st_ino
         write(live / "usr/share/vdr-suite/web/frontend/modules/unknown-addon.js", "stale\n")
-        # Existing host-owned modes are never altered by deployment. An
-        # add-on installer must preflight agent access and refuse this case.
+        # Repair only the package-owned public path, never shared ancestors.
         mkdir(live / "usr/share/vdr-suite", 0o700)
+        mkdir(live / "usr/share/vdr-suite/channel-logos", 0o700)
+        mkdir(live / "usr/share/vdr-suite/channel-logos/vdr-suite-brand", 0o700)
+        mkdir(live / "var/cache/vdr-suite", 0o700)
         for rel in ("usr", "usr/bin", "usr/sbin", "usr/share",
                     "var", "var/lib", "var/cache", "var/lib/vdr-suite"):
             mkdir(live / rel, 0o755)
@@ -193,7 +198,10 @@ def main() -> int:
         assert not (live / "usr/share/vdr-suite/web/frontend/stale-empty-dir").exists()
         assert (live / "var/lib/vdr-suite/backend-agent").is_dir()
         assert mode(stage / "usr/share/vdr-suite") == 0o755
-        assert mode(live / "usr/share/vdr-suite") == 0o700
+        for rel in ("usr/share/vdr-suite", "usr/share/vdr-suite/channel-logos",
+                    "usr/share/vdr-suite/channel-logos/vdr-suite-brand"):
+            assert mode(live / rel) == 0o755
+        assert mode(live / "var/cache/vdr-suite") == 0o700
         assert mode(live / "var/lib/vdr-suite/backend-agent") == 0o700
         assert (live / "var/lib/vdr-suite/secrets/series-artwork").is_dir()
         assert mode(live / "var/lib/vdr-suite/secrets/series-artwork") == 0o700

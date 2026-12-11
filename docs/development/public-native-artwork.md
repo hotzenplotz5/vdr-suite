@@ -1,19 +1,21 @@
 # Public native artwork assets
 
-The Core owns the original Web film and music genre SVGs. The standalone
-`make install-public-artwork` target installs these unchanged into
-`/usr/share/vdr-suite-artwork/vdr-suite-brand` (directories 0755, files 0644).
-It is included in install-runtime and the daemon Debian payload; the MLD
-adapter stages the same target. No daemon build is needed for an assets-only
-installation. PREFIX, DESTDIR and PUBLIC_ARTWORK_DIR follow the install
-variables. Existing Web and channel-logo locations remain compatible;
-there is one source collection, with installed compatibility copies.
-No symlinks are placed in the sealed runtime stage (its contract rejects
-them). Private state, cache and existing directory permissions are untouched.
-The native client reads this public location before legacy default roots.
+Core owns the original Web film and music genre SVGs. The standalone
+`make install-public-artwork` target installs these unchanged into the
+existing package data path `/usr/share/vdr-suite/channel-logos/vdr-suite-brand`.
+It explicitly sets the three package-owned public directory modes to 0755
+and SVGs to 0644. The normal runtime and Debian payload already own this
+tree; the MLD adapter stages the same target. No daemon build is needed for
+an assets-only installation. The existing cache payload remains compatible.
+No new sibling artwork directory or symlink is required. Existing cache,
+state, configuration, secrets and host ancestor modes are unchanged.
 
-Regression: `make test-install-public-artwork` checks original bytes, modes
-under umask 077 and unchanged private directories. Real yaVDR evidence:
-both legacy parent directories were root:root 0700, all sample reads as vdr
-failed EACCES, while the actual 57 individual SVGs decoded successfully
-as root. Real native rendering after installation remains to be verified.
+Real yaVDR evidence: both legacy parents were root:root 0700, eight reads
+as vdr failed EACCES, while all 57 individual SVGs decoded as root. The
+temporary public sibling path and compatibility symlink yielded 7/7 film
+and 7/7 music artwork on the first stable frame, with unchanged VDR PID
+334264. The final canonical path repair must be verified separately.
+
+Regression: make test-install-public-artwork checks original bytes, repairs
+the three public modes under umask 077 and preserves private modes.
+Full staged deployment repairs the same three public directories only.
