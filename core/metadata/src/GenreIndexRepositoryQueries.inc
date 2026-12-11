@@ -29,9 +29,16 @@ GenreOverview GenreIndexRepository::overview(
               "AND ma.relationship_locked=1)) "
             : "";
 
+    // The recording totals drive this LEFT JOIN from active bindings. SQLite
+    // can otherwise choose the covering backend/type index and scan every
+    // assignment for each binding. Use the existing target index for the
+    // per-binding lookup; leave EPG window planning unchanged.
+    const std::string assignmentIndex = targetType == "recording"
+        ? "INDEXED BY idx_suite_metadata_genre_assignments_target " : "";
     const std::string totalsSql =
         "SELECT COUNT(DISTINCT b.metadata_target_id),COUNT(a.genre_id) "
-        "FROM suite_metadata_target_bindings b LEFT JOIN suite_metadata_genre_assignments a "
+        "FROM suite_metadata_target_bindings b LEFT JOIN suite_metadata_genre_assignments a " +
+        assignmentIndex +
         "ON a.metadata_target_id=b.metadata_target_id "
         "AND a.backend_id=b.backend_id AND a.target_type=b.target_type " +
         effectiveRecordingGenreJoin +
