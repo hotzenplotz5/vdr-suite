@@ -73,6 +73,20 @@ PERM.8 muss daher die vorhandenen ACL-Basis-/Maskenrechte berücksichtigen;
 nicht einfach jeden vorhandenen Access-Eintrag als Default-Regel wiederholen.
 Der Versuch ist kein Paket-, VDR- oder MLD-Test.
 
+Ein weiterer isolierter Versuch mit bereits vorhandener Default-ACL und
+Maskenwert r-x zeigt: `a+ ... d:u:nobody:rwx` allein lässt die effektive
+Schreibberechtigung auf neu erstellten Verzeichnissen weiterhin fehlen.
+Nur im geprüften Fixture, in dem alle bisherigen Gruppenklasseneinträge
+höchstens r-x besitzen, kann ein expliziter Maskenwert rwx hinzugefügt
+werden, ohne vorhandene effektive Rechte zu erweitern. Der neue Fall
+`test_native_default_acl_mask_and_explicit_creation_modes` in der
+bestehenden nativen First-Run-Pakettest-Suite überprüft tatsächliche
+Zugriffe unter zwei Nicht-root-Identitäten, umask 0077, explizite 0700/0600,
+neue Dateien/Verzeichnisse und Bestandserhalt. Lokaler Mechanismusversuch
+PASS; vollständige Repo-CI des neuen Tests separat zu prüfen.
+Keine automatische Maskenerweiterung im Produktcode.
+
+
 ## Priorität und Beleggrenzen
 
 Auf `bd41cd0153766b2c7a66d4b21c73b16290d8ac61` läuft der bestehende

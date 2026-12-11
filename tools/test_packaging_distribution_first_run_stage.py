@@ -239,6 +239,72 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             self.assertEqual(sentinel.stat().st_uid, previous_sentinel.st_uid)
             print("PERM_NATIVE_MP4_MKV_IMPORT=PASS REAL_VDR_INDEX=PASS LIVE_VDR_PLAYBACK=NOT_VERIFIED")
 
+    @unittest.skipUnless(os.environ.get("VDR_SUITE_PERM_NATIVE_FIXTURE") == "1",
+                         "explicit isolated native CI fixture only")
+    def test_native_default_acl_mask_and_explicit_creation_modes(self):
+        # PERM.8 mechanism evidence, not a production default-ACL policy.
+        # Use an isolated root-owned directory and two distinct native users.
+        self.assertEqual(os.geteuid(), 0)
+        with tempfile.TemporaryDirectory(prefix="suite-perm-inheritance-", dir="/run") as tmp:
+            root = Path(tmp)
+            root.chmod(0o755)
+            video = root / "video"
+            video.mkdir(mode=0o755)
+            existing = video / "existing"
+            existing.mkdir(mode=0o700)
+            previous = existing.stat()
+            policy = root / "fixture.conf"
+
+            def apply(entries):
+                policy.write_text("a+ " + str(video) + " - - - - " + entries + "\n")
+                subprocess.run(["systemd-tmpfiles", "--create", "--prefix=" + str(video),
+                                str(policy)], check=True, timeout=15)
+
+            def allowed(user, flag, path):
+                return subprocess.run(["runuser", "-u", user, "--", "test", flag, str(path)],
+                                      timeout=10).returncode == 0
+
+            # An administrator's existing default named entry has only r-x,
+            # and the group class mask initially also limits access to r-x.
+            apply("d:u::rwx,d:g::r-x,d:o::---,d:u:daemon:r-x,d:m::r-x")
+            apply("u:nobody:rwx")
+            apply("d:u:nobody:rwx")
+            masked = video / "masked"
+            masked.mkdir(mode=0o777)
+            self.assertTrue(allowed("nobody", "-x", masked))
+            self.assertFalse(allowed("nobody", "-w", masked))
+
+            # For this known fixture only, increasing the mask does not
+            # broaden the existing administrator's named r-x rights. Never
+            # infer this property for arbitrary existing host ACLs.
+            apply("d:u:nobody:rwx,d:m::rwx")
+            old_umask = os.umask(0o077)
+            try:
+                normal = video / "normal"
+                normal.mkdir(mode=0o777)
+                restrictive = video / "restrictive"
+                restrictive.mkdir(mode=0o700)
+                for name, mode in (("normal-file", 0o666), ("private-file", 0o600)):
+                    fd = os.open(video / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+                    os.close(fd)
+            finally:
+                os.umask(old_umask)
+
+            self.assertTrue(allowed("nobody", "-w", normal))
+            self.assertTrue(allowed("nobody", "-x", normal))
+            self.assertTrue(allowed("nobody", "-w", video / "normal-file"))
+            self.assertFalse(allowed("nobody", "-x", video / "normal-file"))
+            self.assertFalse(allowed("nobody", "-w", restrictive))
+            self.assertFalse(allowed("nobody", "-r", video / "private-file"))
+            self.assertTrue(allowed("daemon", "-r", normal))
+            self.assertFalse(allowed("daemon", "-w", normal))
+            self.assertFalse(allowed("nobody", "-w", existing))
+            self.assertEqual(existing.stat().st_mode, previous.st_mode)
+            self.assertEqual(existing.stat().st_uid, previous.st_uid)
+            self.assertEqual(existing.stat().st_ino, previous.st_ino)
+            self.assertEqual(normal.stat().st_uid, 0)
+            print("PERM_NATIVE_DEFAULT_ACL_MASK_AND_CREATION_MODE=PASS")
+
     def test_existing_custom_configuration_is_never_replaced(self):
         self.agent.write_text(self.agent.read_text().replace(
             "https://control-plane.example.invalid",
