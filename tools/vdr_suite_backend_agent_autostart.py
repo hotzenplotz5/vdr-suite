@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 UNIT = "vdr-suite-backend-agent.service"
 CONFIG = Path("/etc/vdr-suite/backend-agent.conf")
+NATIVE_MEDIA_POLICY = Path("/usr/lib/tmpfiles.d/vdr-suite-media-tools.conf")
 IDENTITY = "/var/lib/vdr-suite/backend-agent/identity"
 ENROLLMENT = "/var/lib/vdr-suite/backend-agent/enrollment"
 AGENT_BIN = "/usr/sbin/vdr-suite-backend-agent"
@@ -48,6 +49,22 @@ def command(argv):
                               timeout=15).stdout.strip()
     except (OSError, subprocess.SubprocessError) as exc:
         raise NotReady("required installed command failed") from exc
+
+
+def apply_native_media_policy():
+    """Replay the optional distribution ACL policy after VDR is available.
+
+    Boot tmpfiles can run before VDR creates its .update marker. This is
+    only the package-selected policy, never paths received from the UI.
+    No restart, enrollment change or additional admission gate.
+    """
+    if not NATIVE_MEDIA_POLICY.is_file():
+        return
+    try:
+        command(["systemd-tmpfiles", "--create", NATIVE_MEDIA_POLICY.name])
+    except (NotReady, OSError):
+        print("Optional native media ACL policy could not be reapplied",
+              file=sys.stderr)
 
 
 def properties():
@@ -528,6 +545,7 @@ def installer_onboard_local():
     if read_config() != "default":
         raise NotReady("automatic local setup requires the default Backend")
     channel_observation_source()
+    apply_native_media_policy()
 
     if state == "IDENTITY_PRESENT":
         # A power loss after enrollment can leave the protected identity on
@@ -734,6 +752,7 @@ def automatic_first_run():
         # Existing installations must not be started or re-enrolled during
         # a daemon reboot or an ordinary upgrade. Explicit installer-onboard
         # remains available for a deliberately resumed incomplete install.
+        apply_native_media_policy()
         return "ALREADY_CONFIGURED"
     if state == "CONFIGURATION_REQUIRED":
         # A fresh package can contain a placeholder origin and no selected

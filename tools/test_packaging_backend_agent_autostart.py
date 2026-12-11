@@ -19,6 +19,27 @@ spec.loader.exec_module(subject)
 
 
 class AutostartTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        policy = patch.object(subject, "NATIVE_MEDIA_POLICY",
+                              Path(tmp.name) / "vdr-suite-media-tools.conf")
+        policy.start()
+        self.addCleanup(policy.stop)
+
+    def test_native_media_policy_is_optional_and_failure_is_advisory(self):
+        with patch.object(subject, "command") as execute:
+            subject.apply_native_media_policy()
+            execute.assert_not_called()
+            subject.NATIVE_MEDIA_POLICY.touch()
+            subject.apply_native_media_policy()
+            execute.assert_called_once_with(["systemd-tmpfiles", "--create",
+                                             "vdr-suite-media-tools.conf"])
+            execute.side_effect = subject.NotReady("fixture failure")
+            with redirect_stderr(io.StringIO()) as output:
+                subject.apply_native_media_policy()
+            self.assertIn("could not be reapplied", output.getvalue())
+
     def test_check_does_not_enable_or_restart(self):
         with (
             patch.object(subject, "preflight", return_value=(
@@ -625,6 +646,7 @@ class AutostartTests(unittest.TestCase):
                          return_value="ENROLLMENT_REQUIRED"),
             patch.object(subject, "read_config", return_value="default"),
             patch.object(subject, "channel_observation_source") as channels,
+            patch.object(subject, "apply_native_media_policy") as apply,
             patch.object(subject, "prepare_local_enrollment") as prepare,
             patch.object(subject, "initialize_fresh_local_provider_ownership") as owners,
             patch.object(subject, "activate_local_agent",
@@ -635,6 +657,7 @@ class AutostartTests(unittest.TestCase):
             self.assertEqual(subject.main(), 0)
             self.assertIn("LOCAL_BACKEND_SETUP=READY", output.getvalue())
             channels.assert_called_once()
+            apply.assert_called_once_with()
             prepare.assert_called_once()
             owners.assert_called_once_with("default")
             activate.assert_called_once()
@@ -821,8 +844,10 @@ class AutostartTests(unittest.TestCase):
                          return_value="IDENTITY_PRESENT"),
             patch.object(subject, "configure_local_first_run") as config,
             patch.object(subject, "installer_onboard_local") as onboard,
+            patch.object(subject, "apply_native_media_policy") as apply,
         ):
             self.assertEqual(subject.automatic_first_run(), "ALREADY_CONFIGURED")
+            apply.assert_called_once_with()
             config.assert_not_called()
             onboard.assert_not_called()
 
