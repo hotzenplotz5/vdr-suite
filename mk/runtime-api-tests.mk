@@ -147,6 +147,7 @@ test-test-http-server: prepare-test-db
 		core/vdr/src/EpgCacheService.cpp \
 		api/rest/src/EpgCacheController.cpp \
 		core/vdr/src/VdrRecordingCacheRepository.cpp \
+		$(VDR_RECORDING_NATIVE_IDENTITY_SRC) \
 		core/vdr/src/VdrRecordingNativeMetadataRepositoryInternal.cpp \
 		core/vdr/src/VdrRecordingNativeMetadataRepositorySchema.cpp \
 		core/vdr/src/VdrRecordingNativeMetadataRepositoryStorage.cpp \

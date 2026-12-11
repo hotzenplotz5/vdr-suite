@@ -2,6 +2,7 @@
 #include "ContinueWatchingApiRuntime.h"
 #include "GenreBrowserApiRuntime.h"
 #include "VdrRecordingNativeMetadataRepository.h"
+#include "VdrRecordingNativeIdentity.h"
 #include "VdrRecordingCacheRepository.h"
 #include "ApiRouter.h"
 #include "BackendRegistry.h"
@@ -289,14 +290,18 @@ int main()
         VdrRecordingNativeMetadataRepository nativeMetadata(historyDb);
         assert(nativeMetadata.ensureSchema());
         VdrRecordingNativeMetadata nativeMovie;
-        nativeMovie.recordingKey=VdrRecordingCacheRepository::cacheKeyForRecording(recording);
+        nativeMovie.recordingKey=VdrRecordingNativeIdentity::keyForNativeId(recording.backendNativeId);
+        assert(VdrRecordingNativeIdentity::isValidKey(nativeMovie.recordingKey));
+        nativeMovie.schema=1;
+        nativeMovie.recordingIdentitySchema=1;
+        nativeMovie.reason="none";
         nativeMovie.availability=VdrRecordingNativeMetadataAvailability::Found;
         nativeMovie.found=true;
         nativeMovie.mediaType="movie";
         nativeMovie.provider="tvscraper";
         nativeMovie.providerId=42;
         nativeMovie.title="Canonical history movie";
-        assert(nativeMetadata.storeResolution("default",recording.backendNativeId,nativeMovie,1,100,100));
+        assert(nativeMetadata.storeResolution("default",recording.backendNativeId,nativeMovie,1,100,0));
         const auto deviceContinue = runtime.publicContinueWatching(deviceOnlyActor,"default",admitFixture);
         const auto deviceRecent = runtime.publicRecentlyWatched(deviceOnlyActor,"default",admitFixture);
         assert(deviceContinue.statusCode==200 && deviceContinue.body.find("\"historyScope\":\"device\"")!=std::string::npos &&
