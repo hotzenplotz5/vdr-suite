@@ -474,6 +474,16 @@ int main()
     assert(!card.seriesNativeMetadataAvailable); // manual selection, no native provider ID
     assert(card.cardTitle == "Manuelle Serie");
     assert(card.cardMediaType == "series");
+    GenreRecordingItem manualMovie=member;
+    manualMovie.seriesMetadataAvailable=false;
+    manualMovie.nativeCardMetadataAvailable=false;
+    manualMovie.seriesProvider="manual";
+    manualMovie.seriesTitle="Manueller Filmtitel";
+    manualMovie.genreIds={"action"};
+    PublicGenreRecordingItem manualMovieCard;
+    GenreBrowserApiRuntime::projectRecordingCard(manualMovie,manualMovieCard);
+    assert(manualMovieCard.cardTitle=="Manueller Filmtitel");
+    assert(manualMovieCard.cardMediaType=="movie");
     assert(card.seasonNumber == 2 && card.episodeNumber == 7);
     assert(card.seriesHierarchyOverrideAvailable);
     assert(card.seriesHierarchyGroupType == "special");

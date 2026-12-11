@@ -1,5 +1,7 @@
 #include "BrowserLiveEventSubscription.h"
 #include "ContinueWatchingApiRuntime.h"
+#include "GenreBrowserApiRuntime.h"
+#include "VdrRecordingNativeMetadataRepository.h"
 #include "VdrRecordingCacheRepository.h"
 #include "ApiRouter.h"
 #include "BackendRegistry.h"
@@ -278,12 +280,37 @@ int main()
         independent.operationId="device-only-native-progress";
         assert(independent.valid);
         assert(runtime.publicProgressUpdate(deviceOnlyActor,recording,nativeId,independent,true).statusCode==200);
+        // Persist a different canonical movie title after the history was
+        // created. The very first device list must show it, no detail call.
+        BackendRegistry historyRegistry;
+        BackendRegistryService historyRegistryService(historyRegistry);
+        auto& historyGenres=GenreBrowserApiRuntime::instance();
+        assert(historyGenres.configure(historyDb,historyRegistryService));
+        VdrRecordingNativeMetadataRepository nativeMetadata(historyDb);
+        assert(nativeMetadata.ensureSchema());
+        VdrRecordingNativeMetadata nativeMovie;
+        nativeMovie.recordingKey=VdrRecordingCacheRepository::cacheKeyForRecording(recording);
+        nativeMovie.availability=VdrRecordingNativeMetadataAvailability::Found;
+        nativeMovie.found=true;
+        nativeMovie.mediaType="movie";
+        nativeMovie.provider="tvscraper";
+        nativeMovie.providerId=42;
+        nativeMovie.title="Canonical history movie";
+        assert(nativeMetadata.storeResolution("default",recording.backendNativeId,nativeMovie,1,100,100));
         const auto deviceContinue = runtime.publicContinueWatching(deviceOnlyActor,"default",admitFixture);
         const auto deviceRecent = runtime.publicRecentlyWatched(deviceOnlyActor,"default",admitFixture);
         assert(deviceContinue.statusCode==200 && deviceContinue.body.find("\"historyScope\":\"device\"")!=std::string::npos &&
             deviceContinue.body.find("\"positionSeconds\":180")!=std::string::npos);
         assert(deviceRecent.statusCode==200 && deviceRecent.body.find("\"historyScope\":\"device\"")!=std::string::npos &&
             deviceRecent.body.find("\"positionSeconds\":180")!=std::string::npos);
+        for(const auto* response:{&deviceContinue,&deviceRecent}){
+            assert(response->body.find("\"title\":\"Canonical history movie\"")!=std::string::npos);
+            assert(response->body.find("\"title\":\"History fixture\"")==std::string::npos);
+        }
+        const auto deniedHistory=runtime.publicContinueWatching(deviceOnlyActor,"default",
+            [](const std::string&)->std::optional<std::string>{return std::nullopt;});
+        assert(deniedHistory.body.find("Canonical history movie")==std::string::npos);
+        historyGenres.reset();
         const auto accountContinue = runtime.publicContinueWatching(actor,"default",admitFixture,true);
         const auto accountRecent = runtime.publicRecentlyWatched(actor,"default",admitFixture,true);
         assert(accountContinue.statusCode==200 && accountContinue.body.find("\"historyScope\":\"account\"")!=std::string::npos &&
