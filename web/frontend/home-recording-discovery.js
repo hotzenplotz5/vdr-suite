@@ -1740,6 +1740,14 @@
     return true;
   }
 
+  function genreArtworkUrl(id) {
+    const assets = {"action":"action","adventure":"adventure","animation":"animation","comedy":"comedy","crime":"crime","documentary":"doku","drama":"drama","family":"family","fantasy":"fantasy","history":"history","horror":"horror","music":"musik","musical":"musical","mystery":"mystery","news":"news","romance":"romance","science-fiction":"scifi","series":"serien","sports":"sports","talk-show":"talk-show","reality":"reality","thriller":"thriller","war":"war","western":"western","disaster":"disaster","children":"children","movie":"movie","unclassified":"unclassified"};
+    const slug = Object.prototype.hasOwnProperty.call(assets,id)?assets[id]:'unclassified';
+    const path='/channel-logos/vdr-suite-brand/recording-genre-'+slug+'.svg';
+    const resolver=global.VdrSuitePublicUrl;
+    return resolver&&typeof resolver.resolvePath==='function'?resolver.resolvePath(path):path;
+  }
+
   function renderGenreRail(entries, backendId) {
     if (!entries.length) {
       clearRail('genres');
@@ -1766,6 +1774,9 @@
       const card = existing.get(id) || doc.createElement('button');
       card.type = 'button';
       card.className = 'media-home-discovery-card genre';
+      card.style.backgroundImage = 'linear-gradient(180deg,transparent 0%,rgba(2,6,23,.9) 100%),url("'+genreArtworkUrl(id)+'")';
+      card.style.backgroundSize = 'cover';
+      card.style.backgroundPosition = 'center';
       card.dataset.genreId = id;
       card.__vdrSuiteGenreEntry = entry;
       card.__vdrSuiteGenreBackendId = backendId;

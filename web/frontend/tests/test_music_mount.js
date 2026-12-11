@@ -266,7 +266,9 @@ async function run(){
   byText('Genres').emit('click');await flush();
   const genreGrid=host.find(e=>e.className==='suite-music-rows');assert.equal(genreGrid.children.length,25);assert.equal(genreGrid.dataset.layout,'genres');assert.equal(byText('Next page'),null);
   const image0=genreGrid.children[0].find(e=>e.className==='suite-music-genre-image'),image1=genreGrid.children[1].find(e=>e.className==='suite-music-genre-image');
-  assert(image0.src.startsWith('data:image/svg+xml,'));assert(image0.src!==image1.src);
+  assert.equal(image0.src,'/channel-logos/vdr-suite-brand/music-genre-rock.svg');
+  assert.equal(image1.src,'/channel-logos/vdr-suite-brand/music-genre-jazz.svg');
+  assert.equal(genreGrid.children[2].find(e=>e.className==='suite-music-genre-image').src,'/channel-logos/vdr-suite-brand/music-genre-generic.svg');
   byText('Rock · 1 tracks').emit('click');await flush();assert.equal(collectionCalls.at(-1)[0],'albums');
   byText('Tracks').emit('click');await flush();assert.equal(host.find(e=>e.className==='suite-music-track-columns').hidden,false);
   assert.equal(host.find(e=>e.dataset.col==='year').textContent,'1994');assert.equal(host.find(e=>e.dataset.col==='duration').textContent,'1:00');
@@ -285,7 +287,9 @@ async function run(){
     'progressive Home rail population must not detach previously mounted rails');
   assert(homeCalls.every(c=>c[1]==='local'&&c[2].limit===12));
   assert.equal(homeCalls[1][2].favorites,true);
-  const genre=home.find(e=>e.tagName==='span'&&e.textContent==='Jazz');genre.parentNode.emit('click');
+  const genre=home.find(e=>e.tagName==='span'&&e.textContent==='Jazz');
+  assert.equal(genre.parentNode.find(e=>e.tagName==='img').src,'/channel-logos/vdr-suite-brand/music-genre-jazz.svg');
+  genre.parentNode.emit('click');
   assert.equal(homeOpens[0][0],'genres');assert.equal(homeOpens[0][1].title,'Jazz');
   const actionHome=home.find(e=>e.textContent==='▶ Play');actionHome.emit('click');
   const targetHome=home.find(e=>e.textContent==='Here');assert(targetHome&&!targetHome.parentNode.hidden);

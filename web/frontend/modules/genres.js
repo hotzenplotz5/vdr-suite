@@ -122,22 +122,11 @@
   }
 
   function genreArtworkUrl(id) {
-    const assets = {
-      action:'action',
-      documentary:'doku',
-      drama:'drama',
-      music:'musik',
-      musical:'musical',
-      mystery:'mystery',
-      'science-fiction':'scifi',
-      series:'serien',
-      thriller:'thriller',
-      western:'western'
-    };
-    return assets[id]
-      ? '/channel-logos/vdr-suite-brand/recording-genre-' +
-          assets[id] + '.svg'
-      : '/channel-logos/vdr-suite-brand/recording-genre-sprite.svg';
+    const assets = {"action":"action","adventure":"adventure","animation":"animation","comedy":"comedy","crime":"crime","documentary":"doku","drama":"drama","family":"family","fantasy":"fantasy","history":"history","horror":"horror","music":"musik","musical":"musical","mystery":"mystery","news":"news","romance":"romance","science-fiction":"scifi","series":"serien","sports":"sports","talk-show":"talk-show","reality":"reality","thriller":"thriller","war":"war","western":"western","disaster":"disaster","children":"children","movie":"movie","unclassified":"unclassified"};
+    const slug = Object.prototype.hasOwnProperty.call(assets,id)?assets[id]:'unclassified';
+    const path='/channel-logos/vdr-suite-brand/recording-genre-'+slug+'.svg';
+    const resolver=global.VdrSuitePublicUrl;
+    return resolver&&typeof resolver.resolvePath==='function'?resolver.resolvePath(path):path;
   }
 
   function channelFor(event) {
