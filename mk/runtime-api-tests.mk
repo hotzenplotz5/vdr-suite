@@ -147,6 +147,12 @@ test-test-http-server: prepare-test-db
 		core/vdr/src/EpgCacheService.cpp \
 		api/rest/src/EpgCacheController.cpp \
 		core/vdr/src/VdrRecordingCacheRepository.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositoryInternal.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositorySchema.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositoryStorage.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositoryRead.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositorySearch.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositoryMaintenance.cpp \
 		$(RUNTIME_SRC) \
 		$(REST_ROUTER_SRC) \
 		api/rest/src/TeletextApiRuntime.cpp \
