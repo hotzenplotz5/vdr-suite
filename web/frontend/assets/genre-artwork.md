@@ -1,0 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# Shared genre illustrations
+
+Film assets use portrait 160 × 240, music assets square 160 × 160. Original vector line illustrations, dark gradients, subdued accents, no text or embedded raster images. Existing legacy film filenames and the six-cell sprite are retained for existing clients. The new individual film files use the canonical genre identifier except the existing filenames doku, musik, scifi and serien. Unknown film genres use unclassified; unknown music tags use generic. All files are installed alongside existing VDR-Suite brand assets under the established channel-logo root. No catalog or playback identity changes. The SVGs are source assets, not generated at runtime. Native rendering and frontend integration must be verified separately.

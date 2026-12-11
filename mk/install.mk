@@ -205,6 +205,53 @@ install-runtime:
 	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-doku.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-doku.svg
 	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-action.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-action.svg
 	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-musical.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-musical.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-adventure.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-adventure.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-animation.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-animation.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-comedy.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-comedy.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-crime.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-crime.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-family.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-family.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-fantasy.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-fantasy.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-history.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-history.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-horror.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-horror.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-news.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-news.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-romance.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-romance.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-sports.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-sports.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-talk-show.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-talk-show.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-reality.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-reality.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-war.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-war.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-disaster.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-disaster.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-children.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-children.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-movie.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-movie.svg
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-unclassified.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/recording-genre-unclassified.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-ska.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-ska.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-dancehall.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-dancehall.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-reggae.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-reggae.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-dub.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-dub.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-rock.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-rock.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-alternative.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-alternative.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-punk.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-punk.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-pop.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-pop.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-jazz.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-jazz.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-blues.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-blues.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-classical.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-classical.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-country.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-country.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-hip-hop.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-hip-hop.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-electronic.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-electronic.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-dance.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-dance.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-soul.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-soul.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-funk.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-funk.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-metal.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-metal.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-folk.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-folk.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-arbeiterlieder.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-arbeiterlieder.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-disco.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-disco.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-ambient.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-ambient.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-rnb.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-rnb.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-soundtrack.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-soundtrack.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-audiobook.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-audiobook.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-podcast.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-podcast.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-indie.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-indie.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-singer.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-singer.svg
+	$(INSTALL) -m 0644 web/frontend/assets/music-genre-generic.svg $(DESTDIR)$(CACHEDIR)/channel-logos/vdr-suite-brand/music-genre-generic.svg
 	# Version the actual staged public assets after all composition hooks.
 	node tools/build_pwa_shell.js "$(DESTDIR)$(DATADIR)/web/frontend"
 
