@@ -527,3 +527,23 @@ lifecycle; this overlay is not active merely because it exists in the Suite
 repository. A running Agent needs its normal next start to take new
 ReadWritePaths into its namespace. Actual MLD BitBake and mount ordering
 remain NOT_VERIFIED.
+
+PERM: Für das tatsächliche VDR-Ziel auch `MLD_MEDIA_RECORDING_ROOT` setzen.
+Beispiel für einen vom MLD-Rezept bestätigten Standardpfad:
+
+```bitbake
+MLD_MEDIA_WRITE_ROOTS = "/data/tv"
+MLD_MEDIA_ACL_ROOTS = "/data/tv"
+MLD_MEDIA_RECORDING_ROOT = "/data/tv"
+```
+
+Die optionale Regel für `/data/tv/.update` ergänzt die gezielte Verzeichnis-ACL:
+ein bereits root-eigener VDR-Refreshmarker kann vom unprivilegierten Agent
+aktualisiert werden, ohne dass seine Eigentümer oder der Inode geändert
+werden. Andere Quellen bleiben unverändert. Bestehende verschachtelte,
+nicht beschreibbare VDR-Titelordner benötigen weiterhin eine native gezielte
+Rechtezuordnung; keine rekursive Reparatur. Die neue isolierte CI-Fixture
+verwendet den echten Import-Worker, FFmpeg und VDR-Index mit root-eigenem
+Aufnahmeziel und unprivilegiertem Worker sowie (wenn vorhanden) dem realen
+systemd-Mount-Namespace. Ein tatsächlicher MLD-Import samt Wiedergabe bleibt
+ein separater Hostnachweis.

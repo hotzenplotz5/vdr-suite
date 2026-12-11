@@ -22,6 +22,7 @@ inherit python3native
 # path is guessed here. ACLs are optional on hosts with native group access.
 MLD_MEDIA_WRITE_ROOTS ?= ""
 MLD_MEDIA_ACL_ROOTS ?= ""
+MLD_MEDIA_RECORDING_ROOT ?= ""
 USERADD_PACKAGES = "${PN}"
 GROUPADD_PARAM:${PN} = "--system vdr"
 USERADD_PARAM:${PN} = "--system --gid vdr --home-dir /var/lib/vdr-suite/backend-agent --no-create-home --shell /bin/false vdr"
@@ -60,7 +61,8 @@ do_install:append() {
     # channels/Control Plane a second time when the recipe already did so.
     media_write_roots="${MLD_MEDIA_WRITE_ROOTS}"
     media_acl_roots="${MLD_MEDIA_ACL_ROOTS}"
-    if [ -n "$media_write_roots$media_acl_roots" ]; then
+    media_recording_root="${MLD_MEDIA_RECORDING_ROOT}"
+    if [ -n "$media_write_roots$media_acl_roots$media_recording_root" ]; then
         (
             set -f
             set -- --stage-root "${D}" --media-policy-only
@@ -70,6 +72,9 @@ do_install:append() {
             for media_root in $media_acl_roots; do
                 set -- "$@" --media-acl-root "$media_root"
             done
+            if [ -n "$media_recording_root" ]; then
+                set -- "$@" --media-recording-root "$media_recording_root"
+            fi
             python3 "${S}/tools/distribution_first_run_stage.py" "$@"
         ) || exit 1
     fi

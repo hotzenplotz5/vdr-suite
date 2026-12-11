@@ -295,3 +295,10 @@ bei einer späteren Pfadänderung werden nicht automatisch entfernt, da sie
 nicht von bereits vorhandenen Administratorrechten unterschieden werden
 können. Ein laufender Agent übernimmt neue Mount-Namespace-Regeln erst beim
 nächsten regulären Start. Eine reale yaVDR-/MLD-Abnahme bleibt separat offen.
+
+Wenn die Distribution den tatsächlichen VDR-Aufnahmeordner kennt, zusätzlich
+`DISTRIBUTION_MEDIA_RECORDING_ROOT` setzen. Liegt dieser Ordner in der expliziten
+ACL-Liste, erhält auch seine bereits vorhandene `.update`-Datei ausschließlich
+die für den bestehenden VDR-Refresh notwendige benannte Schreib-ACL. Die
+Datei wird nicht erzeugt, ersetzt oder umgeeignet. Das ist insbesondere bei
+root-eigenen Markern relevant. Nicht für allgemeine Importquellen anwenden.

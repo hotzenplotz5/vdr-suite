@@ -10,6 +10,7 @@ MEDIA_TOOLS_BASE := $(CURDIR)/debian/.media-tools-base-stage
 # Optional native distro policy. No guessed media roots in portable builds.
 DISTRIBUTION_MEDIA_WRITE_ROOTS ?=
 DISTRIBUTION_MEDIA_ACL_ROOTS ?=
+DISTRIBUTION_MEDIA_RECORDING_ROOT ?=
 
 %:
 	dh $@ --with vdrplugin
@@ -37,11 +38,12 @@ override_dh_install:
 	dh_install
 ifeq ($(PLUGIN_ONLY),)
 	# Generate optional policy directly in its existing binary-package owner.
-ifneq ($(strip $(DISTRIBUTION_MEDIA_WRITE_ROOTS) $(DISTRIBUTION_MEDIA_ACL_ROOTS)),)
+ifneq ($(strip $(DISTRIBUTION_MEDIA_WRITE_ROOTS) $(DISTRIBUTION_MEDIA_ACL_ROOTS) $(DISTRIBUTION_MEDIA_RECORDING_ROOT)),)
 	python3 tools/distribution_first_run_stage.py \
 		--stage-root "$(CURDIR)/debian/vdr-suite-backend-agent" --media-policy-only \
 		$(foreach path,$(DISTRIBUTION_MEDIA_WRITE_ROOTS),--media-write-root "$(path)") \
-		$(foreach path,$(DISTRIBUTION_MEDIA_ACL_ROOTS),--media-acl-root "$(path)")
+		$(foreach path,$(DISTRIBUTION_MEDIA_ACL_ROOTS),--media-acl-root "$(path)") \
+		$(if $(DISTRIBUTION_MEDIA_RECORDING_ROOT),--media-recording-root "$(DISTRIBUTION_MEDIA_RECORDING_ROOT)")
 endif
 	# Keep Media Tools outside debian/tmp: the daemon's existing usr/share/vdr-suite/
 	# manifest must not accidentally claim add-on metadata. Reuse the sealed stage.

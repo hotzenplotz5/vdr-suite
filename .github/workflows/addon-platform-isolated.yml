@@ -239,6 +239,11 @@ jobs:
           make test-addon-media-import-ffmpeg
           MEDIA_TOOLS_TEST_REAL_VDR=1 make test-addon-media-import-ffmpeg
           make addon-media-import
+          # Existing isolated native test job; reuse the compiled CLI worker.
+          # Root prepares only disposable /run fixture ACLs, never media.
+          sudo env TMPDIR=/root PYTHONDONTWRITEBYTECODE=1 VDR_SUITE_PERM_NATIVE_FIXTURE=1 \
+            python3 -B tools/test_packaging_distribution_first_run_stage.py \
+            DistributionFirstRunStageTests.test_native_mld_like_acl_import
           make test-addon-media-shrink
           make test-addon-media-shrink-local-review
           make test-addon-media-shrink-agent-executor

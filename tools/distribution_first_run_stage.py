@@ -150,7 +150,7 @@ def media_root(value):
     return value
 
 
-def stage_media_paths(root, write_roots, acl_roots):
+def stage_media_paths(root, write_roots, acl_roots, recording_root=None):
     """Stage native systemd policy for explicitly distribution-owned roots.
 
     No media directories are created, inspected or changed at package build
@@ -158,12 +158,16 @@ def stage_media_paths(root, write_roots, acl_roots):
     The existing local /etc drop-in can override the vendor drop-in.
     """
     root = checked_stage_root(root)
-    if not write_roots and not acl_roots:
+    if not write_roots and not acl_roots and not recording_root:
         return
     write_roots = list(dict.fromkeys(media_root(p) for p in write_roots))
     acl_roots = list(dict.fromkeys(media_root(p) for p in acl_roots))
     if not set(acl_roots).issubset(write_roots):
         raise NotReady("ACL roots must be included in the native write roots")
+    if recording_root:
+        recording_root = media_root(recording_root)
+        if recording_root not in write_roots:
+            raise NotReady("recording root must be included in the native write roots")
     unit_dir = next((p for p in (Path("usr/lib/systemd/system"),
                                 Path("lib/systemd/system"))
                      if (root / p / "vdr-suite-backend-agent.service").is_file()),
@@ -187,6 +191,13 @@ def stage_media_paths(root, write_roots, acl_roots):
         # operation, no owner/group replacement or new directories.
         outputs[acl_file] = "".join(
             "a+ " + p + " - - - - u:" + users[0] + ":rwx\n" for p in acl_roots)
+        # VDR may already own its .update file (root on MLD). The existing
+        # worker touches this exact marker after atomic recording publication.
+        # Do not touch markers in import source directories, replace the
+        # inode, create a missing marker or grant recursive access.
+        if recording_root in acl_roots:
+            outputs[acl_file] += ("a+ " + recording_root + "/.update - - - - u:"
+                                  + users[0] + ":rw-\n")
     elif (root / acl_file).exists() or (root / acl_file).is_symlink():
         raise NotReady("do not silently retain a different staged media ACL policy")
     for rel, text in outputs.items():
@@ -209,7 +220,7 @@ def stage_media_paths(root, write_roots, acl_roots):
 
 
 def stage(root, origin, channels, ca_certificate_path=None,
-          media_write_roots=(), media_acl_roots=()):
+          media_write_roots=(), media_acl_roots=(), media_recording_root=None):
     root = checked_stage_root(root)
     origin = validated_origin(origin)
     channels = validated_channels(channels)
@@ -273,7 +284,7 @@ def stage(root, origin, channels, ca_certificate_path=None,
         info = path.stat()
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022:
             raise NotReady("unsafe staged package config permissions")
-    stage_media_paths(root, media_write_roots, media_acl_roots)
+    stage_media_paths(root, media_write_roots, media_acl_roots, media_recording_root)
     update_atomically(config, next_config)
     update_atomically(daemon, next_daemon)
 
@@ -292,6 +303,8 @@ def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
                         help="native package-owned media root, repeatable")
     parser.add_argument("--media-acl-root", action="append", default=[],
                         help="optional native named Agent ACL on an exact write root")
+    parser.add_argument("--media-recording-root", default="",
+                        help="native VDR root; include existing .update in selected ACL policy")
     args = parser.parse_args()
     if not args.media_policy_only and args.channels_source is None:
         parser.error("--channels-source is required unless staging media policy only")
@@ -300,12 +313,14 @@ def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
         parser.error("media policy only does not accept onboarding configuration")
     try:
         if args.media_policy_only:
-            stage_media_paths(args.stage_root, args.media_write_root, args.media_acl_root)
+            stage_media_paths(args.stage_root, args.media_write_root, args.media_acl_root,
+                              args.media_recording_root)
         else:
             if package_preflight is not None:
                 package_preflight(args.stage_root)
             stage(args.stage_root, args.control_plane_url, args.channels_source,
-                  args.ca_certificate_path, args.media_write_root, args.media_acl_root)
+                  args.ca_certificate_path, args.media_write_root, args.media_acl_root,
+                  args.media_recording_root)
     except (NotReady, OSError, UnicodeError) as exc:
         print(status_prefix + "=BLOCKED: " + str(exc), file=sys.stderr)
         return 1
