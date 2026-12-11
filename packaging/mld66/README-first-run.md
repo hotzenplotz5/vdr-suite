@@ -464,3 +464,21 @@ package stages the current shared first-run unit and helper, with Python
 3 and FFmpeg/FFprobe support; do not benchmark in BitBake staging or
 duplicate the calibration implementation. No actual MLD installation
 evidence for this new behavior exists yet.
+
+### PERM: Native media rights and service write paths
+
+The existing `tools/addons/configure_media_tools_paths.sh` now has an optional
+`--reconcile VIDEO_ROOT SOURCE_ROOT [SOURCE_ROOT ...]` maintenance mode for a
+stopped Backend Agent. Supply the actual recording root and explicitly reviewed
+source roots in the existing inventory order. This updates only the Suite-owned
+`20-media-tools.conf` path list, preserves the source inventory and separate
+administrator drop-ins, and reloads the systemd configuration without restarting
+the agent. No Linux ownership, mode or ACL is changed. The host-account
+writability probe is advisory; the running agent's effective namespace is
+separately verified by the existing import preview. It is not a new activation
+step for ordinary users. The MLD recipe must provision the actual local media
+rights separately for the distribution-selected service identity (native media
+group or targeted ACL), without recursive changes, root-group membership, or
+world-writable directories. A Suite account/role or web-entered path alone is
+not a Linux privilege grant. Automatic package/first-run and source-editor
+integration and real MLD acceptance remain pending.
