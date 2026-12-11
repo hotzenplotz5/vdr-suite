@@ -189,21 +189,25 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                 print("PERM_SYSTEMD_NAMESPACE=NOT_VERIFIED")
 
             for source in (mp4, mkv):
-                with self.subTest(source=source.name):
-                    result = run_worker("import", source, namespace)
-                    self.assertIn("IMPORT_STATUS=COMMITTED", result.stdout)
-                    self.assertNotIn("VDR recording refresh notification failed", result.stderr)
-                    recording = Path(next(line.split("=", 1)[1]
-                        for line in result.stdout.splitlines() if line.startswith("RECORDING=")))
-                    self.assertTrue(recording.is_relative_to(video_root))
-                    self.assertEqual(recording.suffix, ".rec")
-                    for name in ("00001.ts", "index", "info"):
-                        self.assertGreater((recording / name).stat().st_size, 0)
-                    self.assertEqual(recording.stat().st_uid, account.pw_uid)
-                    subprocess.run(["/usr/bin/ffmpeg", "-nostdin", "-v", "error",
-                                    "-i", str(recording / "00001.ts"), "-f", "null", "-"],
-                                   check=True, timeout=30)
-                    self.assertEqual(source.read_bytes(), before[source])
+                result = run_worker("import", source, namespace)
+                self.assertIn("IMPORT_STATUS=COMMITTED", result.stdout)
+                self.assertNotIn("VDR recording refresh notification failed", result.stderr)
+                # std::filesystem::path insertion uses std::quoted; the
+                # fixture names are plain ASCII, but the quotes are data.
+                import shlex
+                values = shlex.split(next(line.split("=", 1)[1]
+                    for line in result.stdout.splitlines() if line.startswith("RECORDING=")))
+                self.assertEqual(len(values), 1)
+                recording = Path(values[0])
+                self.assertTrue(recording.is_relative_to(video_root))
+                self.assertEqual(recording.suffix, ".rec")
+                for name in ("00001.ts", "index", "info"):
+                    self.assertGreater((recording / name).stat().st_size, 0)
+                self.assertEqual(recording.stat().st_uid, account.pw_uid)
+                subprocess.run(["/usr/bin/ffmpeg", "-nostdin", "-v", "error",
+                                "-i", str(recording / "00001.ts"), "-f", "null", "-"],
+                               check=True, timeout=30)
+                self.assertEqual(source.read_bytes(), before[source])
             after_marker = marker.stat()
             self.assertEqual(after_marker.st_ino, previous_marker.st_ino)
             self.assertEqual(after_marker.st_uid, previous_marker.st_uid)
