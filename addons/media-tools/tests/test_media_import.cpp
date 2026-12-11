@@ -2,6 +2,7 @@
 #include "MediaImportScheduleWindow.h"
 
 #include <cassert>
+#include <cerrno>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -169,6 +170,28 @@ void mustFail(F&& f) {
 
 int main() {
     int checks = 0;
+    {
+        // PERM.2: classify only the evidence from the existing access check.
+        assert(std::string(importTargetAccessFailure(false, 0)).empty());
+        assert(std::string(importTargetAccessFailure(true, 0)) == "target_read_only");
+        assert(std::string(importTargetAccessFailure(false, EROFS)) == "target_read_only");
+        assert(std::string(importTargetAccessFailure(false, EACCES)) == "target_access_denied");
+        assert(std::string(importTargetAccessFailure(false, EPERM)) == "target_access_denied");
+        assert(std::string(importTargetAccessFailure(false, EIO)) == "target_not_writable");
+        Fixture f;
+        const auto plan = inspectImport(f.request());
+        const auto ready = inspectImportCapacity(plan);
+        assert(ready.writable && ready.failureCode.empty());
+        // Root may bypass DAC; do not pretend its access check represents vdr.
+        if (::getuid() != 0) {
+            assert(::chmod(f.video.c_str(), 0555) == 0);
+            const auto denied = inspectImportCapacity(plan);
+            assert(::chmod(f.video.c_str(), 0755) == 0);
+            assert(!denied.writable && denied.failureCode == "target_access_denied");
+        }
+        assert(!fs::exists(f.video / "Sample"));
+        ++checks;
+    }
     {
         const std::string sourceInventory =
             "codec_name=subrip|nb_read_packets=N/A|disposition:default=0|disposition:forced=0\n"

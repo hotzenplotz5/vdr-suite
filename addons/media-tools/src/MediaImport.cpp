@@ -1094,6 +1094,12 @@ ImportPreview inspectImportPreview(const ImportRequest& request,
             plan.duplicateTarget};
 }
 
+const char* importTargetAccessFailure(bool readOnlyMount, int accessError) noexcept {
+    if (readOnlyMount || accessError == EROFS) return "target_read_only";
+    if (accessError == EACCES || accessError == EPERM) return "target_access_denied";
+    return accessError == 0 ? "" : "target_not_writable";
+}
+
 ImportCapacityPreview inspectImportCapacity(const ImportPlan& plan) {
     // Free space and temporary working size are informational only. A full
     // filesystem is handled by real write errors and staging cleanup, not by
@@ -1110,9 +1116,12 @@ ImportCapacityPreview inspectImportCapacity(const ImportPlan& plan) {
             (static_cast<std::uint64_t>(INT64_MAX) - 64 * kMiB) / 3,
             "source too large for bounded preflight");
     const auto budget = static_cast<std::uint64_t>(plan.sourceBytes) * 3 + 64 * kMiB;
-    const bool writable = (!haveStats || (st.f_flag & ST_RDONLY) == 0) &&
-        ::access(plan.videoRoot.c_str(), W_OK | X_OK) == 0;
-    return {available, budget, 0, writable, true};
+    const bool readOnlyMount = haveStats && (st.f_flag & ST_RDONLY) != 0;
+    // Preserve the existing short-circuit and actual Agent credential check.
+    const int accessError = !readOnlyMount &&
+        ::access(plan.videoRoot.c_str(), W_OK | X_OK) != 0 ? errno : 0;
+    const char* failureCode = importTargetAccessFailure(readOnlyMount, accessError);
+    return {available, budget, 0, failureCode[0] == '\0', true, failureCode};
 }
 
 void requireProductionCapacity(const ImportPlan& plan) {

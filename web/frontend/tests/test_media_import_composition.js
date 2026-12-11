@@ -12,7 +12,7 @@ const view = fs.readFileSync(path.join(frontend, 'modules/media-import.js'), 'ut
 // client-side guess about source identity or permissions.
 for (const code of ['source_missing', 'source_unreadable',
   'format_unsupported', 'source_changed', 'ffprobe_failed',
-  'target_not_writable', 'inventory_missing']) {
+  'target_not_writable', 'target_read_only', 'target_access_denied', 'inventory_missing']) {
   assert(view.includes(code + ':'), code + ' must have a localized preview diagnosis');
 }
 const daemonRuntime = fs.readFileSync(path.join(frontend, '../../core/daemon/src/DaemonRuntimeInitialization.cpp'), 'utf8');
@@ -3038,6 +3038,19 @@ function renderHevcHomeActivity() {}
     'known failure must not be described as missing diagnostics');
   assert(findClass(mount, 'media-import-start').disabled,
     'diagnostic presentation does not enable import');
+  // The actual selected preview distinguishes a read-only mount from denied access.
+  for (const [failureCode, message] of [
+    ['target_read_only', 'schreibgeschützt eingehängt'],
+    ['target_access_denied', 'Schreib- oder Durchgangszugriff']
+  ]) {
+    batchProbeOverrides[SOURCE] = {status: 'unavailable', failureCode};
+    await retryUnavailable.listeners.click();
+    await settle();
+    assert(findClass(mount, 'media-import-preview').textContent.includes(message));
+    assert(findClass(mount, 'media-import-preview-card').children.some(child =>
+      (child.className || '').includes('media-import-preview-hint') && child.textContent.includes(message)));
+    assert(findClass(mount, 'media-import-start').disabled);
+  }
   delete batchProbeOverrides[SOURCE];
   previewInspectionStatus = 'ready';
   previewMode = 'forbidden';

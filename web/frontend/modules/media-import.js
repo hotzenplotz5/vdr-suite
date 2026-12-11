@@ -4687,7 +4687,9 @@
       target_collision: 'Der VDR-Zielordner ist belegt, aber keine vollständige passende Aufnahme nachgewiesen.',
       ffprobe_failed: 'FFprobe konnte den Videocodec nicht bestimmen (möglicherweise Zeitüberschreitung).',
       capacity_failed: 'Die Berechnung des freien Speicherplatzes ist fehlgeschlagen.',
-      target_not_writable: 'Der VDR-Zielordner ist nicht beschreibbar.',
+      target_not_writable: 'Der VDR-Zielordner ist nicht beschreibbar. Linux-Dateirechte und Dienst-Schreibpfade prüfen.',
+      target_read_only: 'Das Aufnahmeverzeichnis ist für den Backend-Agent schreibgeschützt eingehängt. systemd-Schreibpfade und Dateisystem-Mount prüfen.',
+      target_access_denied: 'Der Backend-Agent hat keinen Schreib- oder Durchgangszugriff auf das Aufnahmeverzeichnis. Linux-Benutzer, Gruppen, ACLs und weitere Zugriffsbeschränkungen prüfen.',
       inspection_failed: 'Die Backend-Vorschau ist ohne nähere Fehlerdiagnose fehlgeschlagen.'
     };
     if (!plan || plan.status !== 'unavailable') return '';
@@ -5109,10 +5111,10 @@
         ? 'Nächster Schritt: „Diesen Film importieren“ anklicken und bestätigen.'
         : plan.status === 'duplicate'
           ? 'Bestehende VDR-Aufnahme festgestellt. Zum Aufräumen explizit „Dublette aus Importquelle löschen“ wählen.'
+        : ['target_not_writable', 'target_read_only', 'target_access_denied'].includes(plan.failureCode)
+          ? 'Das Aufnahmeverzeichnis für den Backend-Agent beschreibbar machen lassen und erneut prüfen. Ein anderer Film behebt dieses Zielproblem nicht.'
         : needsEncode
           ? 'Nächster Schritt: Oben einen Bearbeitungsweg wählen. Lokale Umkodierung braucht eine gesonderte Bestätigung.'
-          : plan.failureCode === 'target_not_writable'
-          ? 'Das Aufnahmeverzeichnis für den Backend-Agent beschreibbar machen lassen und erneut prüfen. Ein anderer Film behebt dieses Zielproblem nicht.'
           : 'Dieser Film ist derzeit nicht importierbar. Fehlerursache beheben oder einen anderen Film wählen.';
     view.preview.textContent = 'Vorschau: ' + name +
       '. Quellordner: ' + sourceFolder + '. ' + description +

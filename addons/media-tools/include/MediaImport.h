@@ -389,7 +389,10 @@ struct ImportCapacityPreview {
     std::uint64_t reserveBytes = 0;
     bool writable = false;
     bool sufficient = false;
+    std::string failureCode; // diagnostic only; no additional admission check
 };
+// Classify the existing mount/access observations without filesystem writes.
+const char* importTargetAccessFailure(bool readOnlyMount, int accessError) noexcept;
 ImportCapacityPreview inspectImportCapacity(const ImportPlan& plan);
 
 void requireProductionCapacity(const ImportPlan& plan);

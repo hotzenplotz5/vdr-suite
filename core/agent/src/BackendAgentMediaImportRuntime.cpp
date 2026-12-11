@@ -332,7 +332,7 @@ bool BackendAgentMediaImportRuntime::inspectResolvedSource(
         out.videoReencodeRequired = importVideoNeedsReencode(codec);
         out.status = !capacity.writable ? "unavailable" :
             capacity.sufficient ? "ready" : "insufficient";
-        out.failureCode = capacity.writable ? "" : "target_not_writable";
+        out.failureCode = capacity.failureCode;
         return true;
     } catch (...) {
         // Preserve the existing stage-only result; no filesystem path is
