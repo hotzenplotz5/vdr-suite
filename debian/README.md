@@ -272,3 +272,26 @@ At exact code SHA `cd0bc82ca1ff183c3d7cc69a553a51cd479b9eca`, [GitHub Actions ru
 ### Launchpad recipe provenance (25.11.2026)
 
 For recipe-generated Ubuntu source packages with an unexpanded `$Format:%H$` marker, no Git checkout and a version ending in `+g<commit-prefix>~ubuntu<series>`, the regular debhelper build preserves the actual 7–39 hexadecimal commit prefix as `git-prefix:<prefix>` in the existing `prepared_source_sha` inventory field. This is explicitly **not** a complete Git SHA. The installed Debian payload check compares it with the installed package version. Git exports and manual stages continue to require the real 40-character SHA; the signed release source-export route, handler digest, seven file hashes, eight-file payload, and activation rules are unchanged. This addresses the daily recipe failure without a Git build dependency or fabricated commit identity. Actual Noble/Resolute recipe builds must still be verified.
+
+## PERM: optionale native Medienpfade (11.12.2026)
+
+Der reguläre Debian-Paketbau kann die distributionsseitig tatsächlich
+bereitgestellten Medienpfade mit den vorhandenen gemeinsamen Variablen
+`DISTRIBUTION_MEDIA_WRITE_ROOTS` und `DISTRIBUTION_MEDIA_ACL_ROOTS` übernehmen
+(Leerzeichen-getrennte kanonische Pfade ohne Leerzeichen im einzelnen Pfad).
+Die Vorgabe muss aus der Distribution bzw. dem lokalen Paketprofil stammen;
+die gewöhnlichen portablen Pakete lassen beide Variablen leer. Keine
+Rechteerweiterung aus einer Browser-Eingabe. `plugin-only` bleibt unverändert.
+
+Die optionale systemd- und tmpfiles-Konfiguration wird nach `dh_install`
+direkt in den bestehenden Agent-Paketbaum erzeugt. Der vorhandene P8-preinst
+prüft nur die tatsächlich im Paket vorhandenen optionalen Payload-Dateien
+mit derselben Kollisionsprüfung wie die übrigen Paketpfade. Das Agent-
+postinst wendet die vorhandene native tmpfiles-Regel vor dem First-Run an;
+kein Agent-/VDR-Neustart, keine rekursive Eigentümer-/Modusänderung.
+Bestehende Administrator-Overrides in /etc behalten systemd-Vorrang.
+Native ACLs werden auf den exakten vorhandenen Ordner angewandt; alte ACLs
+bei einer späteren Pfadänderung werden nicht automatisch entfernt, da sie
+nicht von bereits vorhandenen Administratorrechten unterschieden werden
+können. Ein laufender Agent übernimmt neue Mount-Namespace-Regeln erst beim
+nächsten regulären Start. Eine reale yaVDR-/MLD-Abnahme bleibt separat offen.

@@ -7,6 +7,9 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 PLUGIN_ONLY := $(filter plugin-only,$(DEB_BUILD_PROFILES))
 STAGE := $(CURDIR)/debian/tmp
 MEDIA_TOOLS_BASE := $(CURDIR)/debian/.media-tools-base-stage
+# Optional native distro policy. No guessed media roots in portable builds.
+DISTRIBUTION_MEDIA_WRITE_ROOTS ?=
+DISTRIBUTION_MEDIA_ACL_ROOTS ?=
 
 %:
 	dh $@ --with vdrplugin
@@ -33,6 +36,13 @@ endif
 override_dh_install:
 	dh_install
 ifeq ($(PLUGIN_ONLY),)
+	# Generate optional policy directly in its existing binary-package owner.
+ifneq ($(strip $(DISTRIBUTION_MEDIA_WRITE_ROOTS) $(DISTRIBUTION_MEDIA_ACL_ROOTS)),)
+	python3 tools/distribution_first_run_stage.py \
+		--stage-root "$(CURDIR)/debian/vdr-suite-backend-agent" --media-policy-only \
+		$(foreach path,$(DISTRIBUTION_MEDIA_WRITE_ROOTS),--media-write-root "$(path)") \
+		$(foreach path,$(DISTRIBUTION_MEDIA_ACL_ROOTS),--media-acl-root "$(path)")
+endif
 	# Keep Media Tools outside debian/tmp: the daemon's existing usr/share/vdr-suite/
 	# manifest must not accidentally claim add-on metadata. Reuse the sealed stage.
 	$(MAKE) stage-install-runtime RUNTIME_STAGE="$(MEDIA_TOOLS_BASE)" PREFIX=/usr

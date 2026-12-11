@@ -14,7 +14,7 @@ spec.loader.exec_module(mod)
 
 
 class PreinstTests(unittest.TestCase):
-    def fixture(self, package="vdr-suite-daemon"):
+    def fixture(self, package="vdr-suite-daemon", optional_payload=()):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -75,7 +75,7 @@ case "$1" in
 esac
 """, encoding="utf-8")
         mock.chmod(0o755)
-        script = mod.render(package, test_root=str(host))
+        script = mod.render(package, test_root=str(host), optional_payload=optional_payload)
         self.assertEqual(subprocess.run(["/bin/sh", "-n"], input=script,
                                         text=True, capture_output=True).returncode, 0)
         return host, bindir, script
@@ -124,6 +124,32 @@ esac
                 capture_output=True).returncode, 0)
             with self.assertRaisesRegex(ValueError, "already guarded"):
                 mod.stage_preinst(stage)
+
+    def test_optional_media_payload_uses_existing_collision_check(self):
+        package = "vdr-suite-backend-agent"
+        for path in mod.OPTIONAL_PAYLOAD[package]:
+            with self.subTest(path=path):
+                host, bindir, script = self.fixture(package, (path,))
+                target = self.put(host, path)
+                denied = self.run_gate(bindir, script, package=package)
+                self.assertEqual(denied.returncode, 1, denied.stderr)
+                self.assertIn("OWNERSHIP_UNKNOWN", denied.stderr)
+                self.assertEqual(target.read_text(), "operator sentinel")
+                allowed = self.run_gate(bindir, script, package=package,
+                                        owner=package, installed=True)
+                self.assertEqual(allowed.returncode, 0, allowed.stderr)
+                generic = mod.render(package, test_root=str(host))
+                self.assertEqual(self.run_gate(bindir, generic, package=package).returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            package_root = stage / package
+            (package_root / "DEBIAN").mkdir(parents=True)
+            selected = mod.OPTIONAL_PAYLOAD[package][0]
+            self.put(package_root, selected)
+            mod.stage_preinst(stage)
+            script = (package_root / "DEBIAN/preinst").read_text()
+            self.assertIn(selected, script)
+            self.assertNotIn(mod.OPTIONAL_PAYLOAD[package][1], script)
 
     def test_unmodified_debhelper_hook_still_runs_on_abort(self):
         with tempfile.TemporaryDirectory() as tmp:

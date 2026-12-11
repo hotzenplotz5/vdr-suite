@@ -130,7 +130,7 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             environment = dict(os.environ)
             environment["TRACE"] = str(trace)
             environment["PATH"] = str(root) + os.pathsep + environment.get("PATH", "")
-            for name in ("systemctl", "deb-systemd-helper", "deb-systemd-invoke"):
+            for name in ("systemctl", "deb-systemd-helper", "deb-systemd-invoke", "systemd-tmpfiles"):
                 stub = root / name
                 stub.write_text(
                     '#!/bin/sh\nprintf "%s %s\\n" "$(basename "$0")" "$*" >> "$TRACE"\n',
@@ -146,6 +146,8 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                     content = (ROOT / "debian" / filename).read_text(encoding="utf-8")
                     # Only the mocked test copy uses an alternative runtime root.
                     content = content.replace("/run/systemd/system", str(systemd))
+                    acl = root / "native-media-policy.conf"
+                    content = content.replace("/usr/lib/tmpfiles.d/vdr-suite-media-tools.conf", str(acl))
                     script = root / filename
                     script.write_text(content, encoding="utf-8")
 
@@ -163,6 +165,16 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                     self.assertIn("deb-systemd-invoke start " + service, fresh)
                     upgrade = run_postinst("0.14.0")
                     self.assertEqual(upgrade, ["systemctl --system daemon-reload"])
+                    if filename == "vdr-suite-backend-agent.postinst":
+                        acl.write_text("fixture only\n")
+                        fresh = run_postinst("")
+                        self.assertEqual(fresh[:2], [
+                            "systemd-tmpfiles --create vdr-suite-media-tools.conf",
+                            "systemctl --system daemon-reload"])
+                        self.assertIn("deb-systemd-invoke start " + service, fresh)
+                        self.assertEqual(run_postinst("0.14.0"), [
+                            "systemd-tmpfiles --create vdr-suite-media-tools.conf",
+                            "systemctl --system daemon-reload"])
 
     def test_mld_cli_refuses_missing_first_run_package_payload(self):
         # Reproduce the MLD target's missing first-run units entirely in a

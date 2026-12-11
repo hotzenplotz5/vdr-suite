@@ -48,6 +48,31 @@ class PackagingProfileTests(unittest.TestCase):
         self.assertNotIn("make install DESTDIR=", run.stdout)
         self.assertNotIn("build-installable", run.stdout)
 
+    @unittest.skipUnless(shutil.which("make"), "GNU make unavailable")
+    def test_optional_native_media_policy_only_in_agent_package(self):
+        for profile in ("", "plugin-only"):
+            with self.subTest(profile=profile):
+                run = subprocess.run(
+                    ["make", "-n", "-f", "debian/rules", "override_dh_install",
+                     "DEB_BUILD_PROFILES=" + profile, "MAKE=/bin/echo",
+                     "DISTRIBUTION_MEDIA_WRITE_ROOTS=/data/tv /data/import",
+                     "DISTRIBUTION_MEDIA_ACL_ROOTS=/data/tv"],
+                    cwd=ROOT, text=True, capture_output=True, check=True)
+                if profile:
+                    self.assertNotIn("--media-policy-only", run.stdout)
+                else:
+                    self.assertIn("debian/vdr-suite-backend-agent", run.stdout)
+                    self.assertIn("--media-policy-only", run.stdout)
+                    self.assertIn('--media-write-root "/data/tv"', run.stdout)
+                    self.assertIn('--media-write-root "/data/import"', run.stdout)
+                    self.assertIn('--media-acl-root "/data/tv"', run.stdout)
+        generic = subprocess.run(
+            ["make", "-n", "-f", "debian/rules", "override_dh_install",
+             "DEB_BUILD_PROFILES=", "MAKE=/bin/echo",
+             "DISTRIBUTION_MEDIA_WRITE_ROOTS=", "DISTRIBUTION_MEDIA_ACL_ROOTS="],
+            cwd=ROOT, text=True, capture_output=True, check=True)
+        self.assertNotIn("--media-policy-only", generic.stdout)
+
     def test_packaging_manifests_assign_all_staged_helpers(self):
         daemon = (ROOT / "debian/vdr-suite-daemon.install").read_text(encoding="utf-8").splitlines()
         plugin = (ROOT / "debian/vdr-plugin-suitebridge.install").read_text(encoding="utf-8").splitlines()
