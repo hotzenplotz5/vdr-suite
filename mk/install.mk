@@ -3,6 +3,7 @@ BINDIR ?= $(PREFIX)/bin
 SBINDIR ?= $(PREFIX)/sbin
 SYSCONFDIR ?= /etc
 DATADIR ?= $(PREFIX)/share/vdr-suite
+PUBLIC_ARTWORK_DIR ?= $(PREFIX)/share/vdr-suite-artwork
 DOCDIR ?= $(PREFIX)/share/doc/vdr-suite
 MANDIR ?= $(PREFIX)/share/man
 LOCALSTATEDIR ?= /var
@@ -98,7 +99,17 @@ test-install-runtime-deployment:
 test-systemd-unit-contract:
 	python3 tools/check_systemd_unit_contract.py
 
-install-runtime:
+# Public, immutable SVGs for native clients. Do not traverse or modify the
+# private runtime/cache roots. The original Web assets remain authoritative.
+.PHONY: install-public-artwork test-install-public-artwork
+install-public-artwork:
+	$(INSTALL) -d -m 0755 "$(DESTDIR)$(PUBLIC_ARTWORK_DIR)" "$(DESTDIR)$(PUBLIC_ARTWORK_DIR)/vdr-suite-brand"
+	$(INSTALL) -m 0644 web/frontend/assets/recording-genre-*.svg web/frontend/assets/music-genre-*.svg "$(DESTDIR)$(PUBLIC_ARTWORK_DIR)/vdr-suite-brand/"
+
+test-install-public-artwork:
+	python3 tools/test_install_public_artwork.py
+
+install-runtime: install-public-artwork
 	@test -n "$(strip $(BUILD_DIR))" || { echo 'BUILD_DIR is empty; use the directory used for the build.' >&2; exit 1; }
 	test -x $(BUILD_DIR)/vdr-suite-daemon
 	test -x $(BUILD_DIR)/vdr-suite-backend-agent
