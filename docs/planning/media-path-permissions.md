@@ -1,0 +1,87 @@
+# PERM — zentrale Medienpfad- und native Rechteverwaltung
+
+**Maintainer-Auftrag 11.12.2026, main.** Media Tools ist der erste Verbraucher,
+nicht der Rechte-Owner. Fortsetzung der bestehenden [PERM.0–6](../../addons/media-tools/ROADMAP.md#perm--distributionsübergreifende-medienrechte-11122026).
+Die reale MLD-Importabnahme bleibt prioritär und wartet nicht auf Music oder Image Gallery.
+Keine neue Benutzerverwaltung, kein zusätzlicher Freigabeprozess, keine
+pauschalen Schreibfreigaben, keine produktiven Hoständerungen durch Entwicklung/CI.
+
+## Architekturentscheidung
+
+- Suite-Accounts, Rollen und Backend-Zugriff bleiben in der bestehenden
+  [Account-Administration](../adr/ADR-0067-human-account-backend-access-administration.md)
+  und AuthorizationService. Keine Zuordnung eines Suite-Accounts zu einem
+  Linux-Benutzer voraussetzen. Die bestehende Einstellungen-Oberfläche
+  „Benutzer & Zugriffe“ ist der Einstieg; Medienpfade sind backendgebundene
+  Hostressourcen, keine Account-Grants.
+- Die technische Ausführung und bestätigte Beobachtung liegen beim jeweiligen
+  Backend. Die tatsächliche Dienstidentität, DAC/ACL einschließlich Traversierung,
+  Mount-Status und systemd-Namespace sind getrennte Tatsachen.
+  Ein lesbarer Scan oder gespeicherter Pfad belegt keine Schreibbarkeit.
+- Reuse zuerst: der lokale Media-Tools-Quellowner
+  `core/daemon/include/LocalMediaImportSourceAdmin.h` besitzt bereits das
+  atomar geschriebene root-eigene TSV-Inventar, Revision, Backend-ID und
+  Import-Lock. Agent-Observation und `mediaImportSources`-SSE existieren.
+  Das Speichern ist bisher lokal und aktualisiert kein systemd-Drop-in.
+  Image Gallery besitzt `ImageGallerySourceSettings` mit eigener vorhandener
+  Pfadpersistenz und erlaubt temporär nicht erreichbare Quellen.
+  Music- und Aufnahme-Owner bleiben vor ihrer konkreten Integration zu prüfen.
+  Keine Migration in einen zweiten Pfadbestand allein für eine gemeinsame Ansicht.
+- Paketadapter verwenden die bestehende
+  [First-Run-Integration](distribution-first-run-setup.md) und
+  `tools/distribution_first_run_stage.py`. Der native VDR-Aufnahme-Root ist
+  ein Schreibverbraucher; optionale ACL-Ziele und weitere explizite
+  Schreibverbraucher bleiben getrennte Eingaben. Lesequellen benötigen
+  Traversierung und Lesen, nicht automatisch ReadWritePaths.
+- Browserkonfiguration allein ist keine OS-Privilegienfreigabe. Die vorhandene
+  lokale administrative/distributionsseitige Hostautorität muss die tatsächlichen
+  freigabefähigen Medienressourcen bestimmen. Remote-Backend-Pfade niemals
+  auf dem Control-Plane-Dateisystem auflösen. Keine Root-Ausführung des Agenten,
+  kein generischer privilegierter HTTP-Pfad- oder Shell-Executor.
+- Bestehende native Rechte und Administrator-Drop-ins erhalten. Ein Entfernen
+  aus der Suite-Konfiguration ist keine pauschale ACL-Entfernung. Nur die
+  Suite-eigenen eindeutig zuordenbaren Einstellungen abgleichen. Keine
+  rekursive Veränderung von Aufnahmen, kein chmod 777, keine root-Gruppe,
+  kein Abschalten von ProtectSystem. Laufende Imports/Transcodes/Aufnahmen
+  dürfen nicht durch Routine-Neustarts unterbrochen werden.
+- Ereignisgesteuerte bestätigte Statusänderungen über vorhandene SSE;
+  ein initialer/reconnect Readback, kein neues Status-Polling.
+  Vor Änderungen an der laufenden Agent-Unit bestehende Auftrags-/
+  Wartungsmechanismen und die tatsächliche Neustartsemantik prüfen.
+
+## Fortsetzung und Abnahme
+
+| Slice | Konkreter Umfang | Status |
+| --- | --- | --- |
+| PERM.7 | Gemeinsamer Pfadvertrag: Backend, bestehende Quellen-ID, Name, Zweck, native Pfadangabe, Leser-/Traversierungs-/Schreibbedarf. Bestehende Owner projizieren; keine zweite Datenbank. Native Recording-Root als expliziter Schreibverbraucher ohne doppelte Paketangabe. | ERSTER PAKET-SLICE; gemeinsame produktive Runtime-Projektion offen. |
+| PERM.8 | Native Mediengruppe/Default-ACL für ausdrücklich ausgewählte Wurzeln; vorhandene ACLs, effektive Masken, nicht unterstützte ACLs, restriktive Umask/Modi, neue Unterordner; keine rekursive Bestandsreparatur. | OFFEN; isolierter systemd-tmpfiles-Mechanismusversuch siehe unten. |
+| PERM.9 | Medienpfade im bestehenden Admin-Lifecycle ändern/hinzufügen/entfernen, pro Backend. Mount-Wechsel und neue Datenträger, gezielte Rechte und Suite-eigene systemd-Pfade, koordinierter Agent-Neustart nur bei tatsächlichem Bedarf. Lesequellen bleiben read-only. | OFFEN. |
+| PERM.10 | Bestehende Einstellungen erweitern: Backend, Name/Zweck, Pfad, Read/Write/Traverse, Mount, effektive Identität, Namespace und konkrete Ursache. Autorisierte SSE-Statusänderungen und Resync. Keine zweite Administration. | OFFEN. |
+| PERM.11 | Gemeinsamer nativer Paket-/First-Run-Vertrag für Debian/Ubuntu/yaVDR, MLD, VDR-Suite-OS. MLD-BitBake-Overlay zuerst real integrierbar und testbar machen; VDR-Suite-OS konsumiert APT-Vertrag statt eigener Rechteverwaltung. | Bestehender MLD-Adapter und Debian-Integration SOURCE; externes Rezept, OS und Zielhost offen. |
+| PERM.12 | Neuinstallation/Upgrade, mehrere Pfade/Backends, dynamische Änderungen, neue Unterordner, Default-ACLs, restriktive Modi, root-eigene Pfade, Read-only/NAS/externe Mounts, Traversierung, Bestandserhalt, laufende Aufträge, Wiederanlauf, Web/SSE. Reale MP4- und MKV-Imports mit automatischer VDR-Sichtbarkeit und Wiedergabe auf yaVDR und MLD, anschließend neue Quelle und erneuter Import. | OFFEN; Nachweise je Ebene separat. |
+
+## Native ACL-Befund
+
+Der bisherige `a+`-Eintrag ist eine **Access-ACL**, keine Vererbung. Ein
+Default-ACL-Eintrag kann eine restriktive umask bei einem Erstellungsmodus
+0777 übersteuern, aber ein expliziter Modus 0700 maskiert die effektiven
+benannten Gruppenklassenrechte. Ein isolierter Versuch mit systemd 257 und
+einem root-eigenen 0755-Verzeichnis zeigte außerdem: bei einem kombinierten
+`a+ ... u:nobody:rwx,d:u:nobody:rwx` wurde die Default-ACL-Gruppenbasis rwx
+statt r-x. Das ist keine zulässige allgemeine Upgrade-Reparatur.
+PERM.8 muss daher die vorhandenen ACL-Basis-/Maskenrechte berücksichtigen;
+nicht einfach jeden vorhandenen Access-Eintrag als Default-Regel wiederholen.
+Der Versuch ist kein Paket-, VDR- oder MLD-Test.
+
+## Priorität und Beleggrenzen
+
+Auf `bd41cd0153766b2c7a66d4b21c73b16290d8ac61` läuft der bestehende
+MLD-Kandidat ohne die spätere dynamische Verwaltung. Die früheren
+[nativen Tests 48748342950](https://github.com/hotzenplotz5/vdr-suite/actions/runs/48748342950)
+und [48749173449](https://github.com/hotzenplotz5/vdr-suite/actions/runs/48749173449)
+sind isolierte Import-/Namespace-/Index-Nachweise, keine Hardwareabnahme.
+Sie sind nach relevanten Änderungen zu ergänzen, nicht als neue Ergebnisse auszugeben.
+Das externe MLD-Rezept war nicht lesbar; siehe die
+[MLD-Integration](../../packaging/mld66/README-first-run.md#perm-native-media-rights-and-service-write-paths).
+Quelltests, CI, Paketinstallation, echte Wiedergabe und Hostbestandsprüfung
+getrennt ausweisen. Keine Installation oder Hostmutation ohne Betreiberfreigabe.

@@ -547,3 +547,63 @@ verwendet den echten Import-Worker, FFmpeg und VDR-Index mit root-eigenem
 Aufnahmeziel und unprivilegiertem Worker sowie (wenn vorhanden) dem realen
 systemd-Mount-Namespace. Ein tatsächlicher MLD-Import samt Wiedergabe bleibt
 ein separater Hostnachweis.
+
+
+#### PERM.7: Integrationscheckliste für das externe MLD-Rezept
+
+Der gemeinsame [PERM.7–12-Vertrag](../../docs/planning/media-path-permissions.md)
+wird in der Suite weiterentwickelt. Das bisherige Drei-Variablen-Beispiel
+bleibt kompatibel. Ein ausdrücklich gesetztes `MLD_MEDIA_RECORDING_ROOT`
+wird nun selbst in die native Schreibpfadliste aufgenommen; eine
+Wiederholung in `MLD_MEDIA_WRITE_ROOTS` ist nicht mehr notwendig.
+`MLD_MEDIA_ACL_ROOTS` bleibt ein separater Opt-in. Eine gewöhnliche
+Importquelle nur zum Lesen gehört nicht in diese beiden Schreiblisten.
+
+Für Pit: Den vorhandenen
+[bbappend-Kandidaten](meta/recipes-vdr/vdr-suite/vdr-suite_%25.bbappend)
+in den tatsächlichen Layer übernehmen bzw. mit dessen bestehendem
+`do_install`, Benutzeranlage und Paket-Hook zusammenführen, nicht als
+zweiten unabhängigen Postinst betreiben. Der MLD-VDR bleibt root,
+der Backend-Agent bleibt vdr:vdr. Bei bestätigtem /data/tv genügt
+weiterhin die oben gezeigte explizite Konfiguration. Prüfen:
+
+- Paket enthält die bestehende Agent-Unit und
+  `vdr-suite-backend-agent.service.d/20-media-tools.conf` im nativen
+  systemd-Unit-Verzeichnis sowie
+  `/usr/lib/tmpfiles.d/vdr-suite-media-tools.conf`; First-Run-Helfer
+  `/usr/sbin/vdr-suite-backend-agent-autostart`, Python 3 (core/modules)
+  und die gemeinsamen First-Run-Units bleiben erforderlich.
+- Das Ziel-Image benötigt systemd-tmpfiles mit POSIX-ACL-Unterstützung
+  und ein ACL-fähiges, beschreibbares Zieldateisystem. Die tatsächliche
+  Yocto-Paketaufteilung und systemd-Buildoption im externen Layer prüfen;
+  kein unbestätigter MLD-Paketname wird vorausgesetzt.
+- Image-Bau: nur DESTDIR schreiben; bei Live-Paketinstallation führt der
+  vorhandene Hook die gezielte tmpfiles-Regel und daemon-reload aus.
+  Beim Boot normale tmpfiles-Anwendung; der gemeinsame First-Run-Helfer
+  kann sie nach erkanntem VDR-Start erneut anwenden, damit der vorhandene
+  .update-Marker berücksichtigt wird. Der laufende Agent übernimmt neue
+  ReadWritePaths erst beim nächsten regulären Start. Keine erzwungenen
+  Neustarts im Hook.
+- Wird ein Laufwerk erst später eingehängt, gilt eine vor dem Mount
+  angewandte ACL nicht automatisch für das neue Dateisystem. Mount und
+  effektive Dienstrechte prüfen; automatische Mount-/Laufzeit-Reconciliation
+  und Default-ACL-Vererbung sind PERM.8/9, noch nicht implementiert.
+  Eine Änderung der vorhandenen Web-Quellenliste allein gewährt keine
+  nativen Rechte. Nicht mit einem rekursiven setfacl kompensieren.
+- Upgrade: Benutzer, Backend-ID, Quelleninventar, Aufnahmen, bestehende
+  Administrator-Drop-ins und Dateieigentümer erhalten. Paket-Hook darf
+  keine laufenden Aufträge unterbrechen.
+- Zieltest nach regulärem Neustart des Agenten: Unit und effektive
+  ReadWritePaths prüfen; tatsächlichen Mount und ACLs des Aufnahme-Roots
+  und der bestehenden .update-Datei prüfen. Im Web eine MP4- und MKV-Datei
+  importieren, automatische Sichtbarkeit und Wiedergabe im echten VDR
+  sowie Erhalt der Quellen und vorhandener Aufnahmen bestätigen. Neue
+  Quelle mit bereits vorhandenen Leserechten hinzufügen und erneut testen;
+  noch fehlende native Rechte bei später hinzugefügten Wurzeln als
+  PERM.9-Restbefund separat erfassen.
+
+Externes MLD-Rezept, BitBake-Build, Zielinstallation und reale Wiedergabe
+bleiben unbestätigt. Kein neuer Paketbau ist für einen bereits installierten
+Agenten allein aufgrund dieser Dokumentationsänderung erforderlich; für die
+Nutzung der vereinfachten Build-Eingaben ist der entsprechende neue
+Quellstand beim nächsten regulären Paketbau zu verwenden.

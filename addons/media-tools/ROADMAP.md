@@ -28,6 +28,12 @@
 | PERM.5 | Bestehende Account-Administration als Anwendungs-Owner beibehalten; Debian/Ubuntu/yaVDR, MLD/Yocto und VDR-Suite-OS an gemeinsamen Hostvertrag anbinden. | TEILWEISE IMPLEMENTIERT – gemeinsamer opt-in nativer Paketvertrag, MLD-bbappend-Kandidat und regulärer Debian-Paketbau mit ausgewählten Medienpfaden; externes MLD-Rezept und VDR-Suite-OS nicht integriert/verifiziert. |
 | PERM.6 | Relevante Tests: mehrere Quellen/Änderungen, verschiedene Dienstidentitäten, fehlende DAC-Rechte, read-only Mount, Upgrade/Bestandserhalt; realer MP4-/MKV-Import und VDR-Wiedergabe auf yaVDR und MLD. | TEILWEISE – [Add-on-CI 48743837550](https://github.com/hotzenplotz5/vdr-suite/actions/runs/48743837550) vollständig PASS und Paket-/Frontend-Regressionsjobs von [CI 48743837459](https://github.com/hotzenplotz5/vdr-suite/actions/runs/48743837459) PASS für `de787640a4d6e61adaed165622258a234f615515`; Fast-CI scheitert an test-github-update-safety-handoff. Neuer Debian-Kandidat und REAL-VDR offen. |
 
+**Fortsetzung PERM.7–12 (Maintainer-Auftrag 11.12.2026):** Der
+[Suite-weite Medienpfadvertrag](../../docs/planning/media-path-permissions.md)
+ist die gemeinsame Fortsetzungsroadmap. PERM.0–6 und ihre historischen
+Nachweise bleiben erhalten; MLD-Import zuerst, keine Abhängigkeit von
+späterer Music-/Image-Gallery-Integration.
+
 **Abnahme:** UNIT/CONTRACT, PRODUCTION-INTEGRATION, CI und REAL-VDR getrennt. Kein erfolgreicher Import auf MLD behauptet. Keine neue Runtime-Komponente oder zweite Benutzerverwaltung in diesem Slice. Beitrag #48 von clausmuus ist noch nicht verifiziert.
 
 ## Aktiver Paketierungs-Track – 14.11.2026 (Entscheidung des Betreibers)

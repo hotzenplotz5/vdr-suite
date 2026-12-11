@@ -80,6 +80,27 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                       media_write_roots=roots, media_acl_roots=acls)
         self.assertEqual(previous, (dropin.read_bytes(), acl.read_bytes()))
 
+    def test_recording_destination_is_a_write_root_without_duplicate_recipe_input(self):
+        unit_dir = self.package / "usr/lib/systemd/system"
+        unit_dir.mkdir(parents=True)
+        unit = unit_dir / "vdr-suite-backend-agent.service"
+        unit.write_text("[Service]\nUser=mediaagent\nGroup=media\nProtectSystem=strict\n")
+        dropin = unit_dir / "vdr-suite-backend-agent.service.d/20-media-tools.conf"
+        acl = self.package / "usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
+        stage_media_paths(self.package, (), (), "/data/tv")
+        self.assertEqual(dropin.read_text(), "[Service]\nReadWritePaths=-/data/tv\n")
+        self.assertFalse(acl.exists())
+        stage_media_paths(self.package, (), ("/data/tv",), "/data/tv")
+        self.assertEqual(acl.read_text(), "a+ /data/tv - - - - u:mediaagent:rwx\n"
+                         "a+ /data/tv/.update - - - - u:mediaagent:rw-\n")
+        before = dropin.read_bytes(), acl.read_bytes()
+        stage_media_paths(self.package, ("/data/tv",), ("/data/tv",), "/data/tv")
+        self.assertEqual(before, (dropin.read_bytes(), acl.read_bytes()))
+        self.assertFalse((self.package / "data").exists())
+        with self.assertRaises(NotReady):
+            stage_media_paths(self.package, (), ("/data/unrelated",), "/data/tv")
+        self.assertEqual(before, (dropin.read_bytes(), acl.read_bytes()))
+
     @unittest.skipUnless(os.environ.get("VDR_SUITE_PERM_NATIVE_FIXTURE") == "1",
                          "explicit isolated native CI fixture only")
     def test_native_mld_like_acl_import(self):

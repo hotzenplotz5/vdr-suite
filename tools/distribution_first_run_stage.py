@@ -162,12 +162,15 @@ def stage_media_paths(root, write_roots, acl_roots, recording_root=None):
         return
     write_roots = list(dict.fromkeys(media_root(p) for p in write_roots))
     acl_roots = list(dict.fromkeys(media_root(p) for p in acl_roots))
-    if not set(acl_roots).issubset(write_roots):
-        raise NotReady("ACL roots must be included in the native write roots")
+    # The explicitly distribution-selected VDR recording destination is a
+    # write consumer in its own right. Do not require the recipe to repeat it
+    # in the generic write list; ACLs remain independently opt-in.
     if recording_root:
         recording_root = media_root(recording_root)
         if recording_root not in write_roots:
-            raise NotReady("recording root must be included in the native write roots")
+            write_roots.append(recording_root)
+    if not set(acl_roots).issubset(write_roots):
+        raise NotReady("ACL roots must be included in the native write roots")
     unit_dir = next((p for p in (Path("usr/lib/systemd/system"),
                                 Path("lib/systemd/system"))
                      if (root / p / "vdr-suite-backend-agent.service").is_file()),
@@ -304,7 +307,7 @@ def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
     parser.add_argument("--media-acl-root", action="append", default=[],
                         help="optional native named Agent ACL on an exact write root")
     parser.add_argument("--media-recording-root", default="",
-                        help="native VDR root; include existing .update in selected ACL policy")
+                        help="native VDR write root; include existing .update in selected ACL policy")
     args = parser.parse_args()
     if not args.media_policy_only and args.channels_source is None:
         parser.error("--channels-source is required unless staging media policy only")

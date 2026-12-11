@@ -1,5 +1,13 @@
 # VDR-Suite Strict Roadmap
 
+## PERM — common media paths and native rights (11.12.2026)
+
+The maintainer-authorized independent [PERM.7–12 continuation](media-path-permissions.md)
+extends the existing PERM.0–6 Media Tools workstream across distributions and
+add-ons. The real MLD import remains the first acceptance target; it does not
+wait for all later integrations. Existing account/Agent/First-Run owners remain
+authoritative; no second security authority and no change to numbered phase order.
+
 ## Music — optional add-on workstream
 
 The approved independent Music workstream follows [MUSIC.0–MUSIC.6](../../addons/music/ROADMAP.md). Native MP3 remains the library and VDR playback owner; no duplicate catalog or scanner. This does not change numbered phase order or reopen completed phases.
