@@ -1,5 +1,24 @@
 # VDR-Suite Current State
 
+## PERM – gemeinsame Medienpfade (11.12.2026)
+
+- **Aktiver, separat genehmigter Workstream:** [PERM.7–12](planning/media-path-permissions.md)
+  ergänzt die bestehenden [PERM.0–6](../addons/media-tools/ROADMAP.md);
+  reale MLD-Importabnahme zuerst. Keine neue Account-/Rechteautorität.
+- **Erster Paket-Slice SOURCE:** [8ee4d0077f48](https://github.com/hotzenplotz5/vdr-suite/commit/8ee4d0077f48dcb0d49df23432fe1f65274da742):
+  die explizit distributionsseitig angegebene VDR-Aufnahmewurzel ist ein
+  nativer Schreibpfad, ohne redundanten Eintrag in der allgemeinen Liste.
+  ACLs bleiben opt-in; bestehende Drei-Variablen-Konfiguration unverändert.
+  Fokussierter isolierter Funktionsversuch bestanden, Repo-CI des neuen
+  Kandidaten noch nicht nachgewiesen. Keine neue Hostinstallation.
+- Default-ACL-Vererbung, dynamische backendgebundene Pfade, koordinierte
+  Laufzeit-Reconciliation, gemeinsame Web/SSE-Integration, externe MLD- und
+  OS-Paketintegration sowie reale MP4-/MKV-Wiedergabe bleiben OFFEN.
+  Das externe MLD-Rezept war nicht lesbar; die vorhandene
+  [MLD-Integrationsanleitung](../packaging/mld66/README-first-run.md#perm-native-media-rights-and-service-write-paths)
+  ist ergänzt. Bereits vorhandene native Import-/Index-/Namespace-CI ist
+  keine Hardwareabnahme.
+
 ## API v1 – integrierter Abschlussstand (04.12.2026)
 
 - **SOURCE_INTEGRATED / Feature-Freeze:** [PR #563](https://github.com/hotzenplotz5/vdr-suite/pull/563)
