@@ -22,9 +22,9 @@
 | --- | --- | --- |
 | PERM.0 | Dienst-/Owner-/Pfad- und Paketbestandsaufnahme, MLD-Befund, Account- und First-Run-Verträge abgleichen. | IN ARBEIT; Quellursache des Sandbox-Defizits belegt, effektiver MLD-Hostzustand nicht verifiziert. |
 | PERM.1 | Effektive Dienstidentität je Backend ermitteln; native Mediengruppe oder gezielte ACL über bestehende administrative/Distributionsintegration bewerten. | OFFEN |
-| PERM.2 | Vorhandene lesende Agent-Prüfung um verständliche Ursachen für Ziel, Quellen, Traversierung, DAC/ACL und Read-only-Mount erweitern; keine neue Admission. | OFFEN |
-| PERM.3 | Bestehende Pfadkonfiguration wiederverwenden, Mehrquellen-/Update-Fall und systemd-ReadWritePaths inkl. First-Run-Verträglichkeit; laufende Aufträge erhalten. | OFFEN |
-| PERM.4 | Vorhandene Media-Tools-Einstellungen mit Backend-/Pfadstatus und konkreter Abhilfe ergänzen; SSE vor Polling. | OFFEN |
+| PERM.2 | Vorhandene lesende Agent-Prüfung um verständliche Ursachen für Ziel, Quellen, Traversierung, DAC/ACL und Read-only-Mount erweitern; keine neue Admission. | TEILWEISE IMPLEMENTIERT – Ziel-Fehlercodes und Frontend in `b9798a75b7ba018c9150613a8b3e5ac1c4d95329`; effektive Quellen-/Traversierungsdiagnose und Hostabnahme offen. |
+| PERM.3 | Bestehende Pfadkonfiguration wiederverwenden, Mehrquellen-/Update-Fall und systemd-ReadWritePaths inkl. First-Run-Verträglichkeit; laufende Aufträge erhalten. | TEILWEISE IMPLEMENTIERT – optionaler Offline-Reconcile-Modus in `35886a6f8a69467c638b81512f73a7ddf47a8a05`, ohne Inventaränderung oder Neustart; automatische Paket-/Editor-Integration und First-Run-Verträglichkeit offen. |
+| PERM.4 | Vorhandene Media-Tools-Einstellungen mit Backend-/Pfadstatus und konkreter Abhilfe ergänzen; SSE vor Polling. | TEILWEISE IMPLEMENTIERT – differenzierte Ziel-Fehlertexte in bestehender Importvorschau; Konfigurations-/Backend-Status offen. |
 | PERM.5 | Bestehende Account-Administration als Anwendungs-Owner beibehalten; Debian/Ubuntu/yaVDR, MLD/Yocto und VDR-Suite-OS an gemeinsamen Hostvertrag anbinden. | OFFEN |
 | PERM.6 | Relevante Tests: mehrere Quellen/Änderungen, verschiedene Dienstidentitäten, fehlende DAC-Rechte, read-only Mount, Upgrade/Bestandserhalt; realer MP4-/MKV-Import und VDR-Wiedergabe auf yaVDR und MLD. | OFFEN |
 
