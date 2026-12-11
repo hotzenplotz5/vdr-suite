@@ -7,6 +7,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <grp.h>
@@ -492,4 +493,42 @@ int main()
     assert(!validMediaImportResultRecordingEvidence(proof + "|extra"));
     assert(!validMediaImportResultRecordingEvidence(""));
     assert(receiptExecutor.takeRecordingEvidence().empty());
+
+    // Exercise the real pinned fd-exec and journal path: diagnostic code
+    // survives, raw worker stderr is suppressed, no false commit or retry.
+    Fixture diagnosticFixture(receiptBinary);
+    Inventory diagnosticInventory;
+    Grants diagnosticGrants;
+    PinnedMediaImportAgentExecutor diagnosticExecutor(
+        diagnosticFixture.root.string(), "backend", 19,
+        diagnosticInventory, diagnosticGrants);
+    auto diagnosticAssignment = command();
+    diagnosticAssignment.payload = mediaImportSelectionJson(
+        "inventory_17_opaque", MediaImportDecision::local);
+    diagnosticAssignment.payloadVersion = 2;
+    diagnosticAssignment.requestFingerprint =
+        backendAgentCommandFingerprint(diagnosticAssignment);
+    assert(diagnosticExecutor.authorize(diagnosticAssignment, "backend", 19));
+    FILE* journal = std::tmpfile();
+    assert(journal);
+    const int savedStderr = ::dup(STDERR_FILENO);
+    assert(savedStderr >= 0);
+    std::fflush(stderr);
+    assert(::dup2(::fileno(journal), STDERR_FILENO) >= 0);
+    const auto outcome = diagnosticExecutor.execute(diagnosticAssignment);
+    std::fflush(stderr);
+    assert(::dup2(savedStderr, STDERR_FILENO) >= 0);
+    ::close(savedStderr);
+    std::rewind(journal);
+    char journalBytes[4096];
+    const std::size_t count = std::fread(journalBytes, 1, sizeof journalBytes, journal);
+    std::fclose(journal);
+    const std::string journalText(journalBytes, count);
+    assert(outcome == MediaImportAgentOutcome::unknown);
+    assert(diagnosticExecutor.takeFailureCode() == "worker_failed");
+    assert(diagnosticExecutor.takeRecordingEvidence().empty());
+    assert(journalText.find("MEDIA_IMPORT_WORKER_DIAG operation=" +
+        diagnosticAssignment.operationId + " backend=backend exit=76 reason=index_missing_or_empty")
+        != std::string::npos);
+    assert(journalText.find("/private/fixture-source.mp4") == std::string::npos);
 }

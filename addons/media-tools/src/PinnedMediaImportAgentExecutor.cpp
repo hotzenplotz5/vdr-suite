@@ -101,7 +101,8 @@ MediaImportAgentOutcome runPinned(
     MediaToolsImportRunLock& runLock, std::string& recordingEvidence,
     bool approveVideoReencode, const std::string& frozenMetadata,
     const MediaToolExecutables& executables,
-    const std::function<void()>& keepAlive, std::string& failureCode)
+    const std::function<void()>& keepAlive, std::string& failureCode,
+    const BackendAgentCommandAssignment& assignment)
 {
     recordingEvidence.clear();
     failureCode.clear();
@@ -247,6 +248,14 @@ MediaImportAgentOutcome runPinned(
                         ? "vdr_incompatible_video_profile" :
                     WIFEXITED(status) && WEXITSTATUS(status) == 75
                         ? "invalid_media_encoding_settings" : "worker_failed";
+                const int exitStatus = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+                const char* diagnostic = importWorkerDiagnosticReason(exitStatus);
+                if (backendAgentCommandValidAssignment(assignment)) {
+                    std::fprintf(stderr,
+                        "MEDIA_IMPORT_WORKER_DIAG operation=%s backend=%s exit=%d reason=%s\n",
+                        assignment.operationId.c_str(), assignment.backendId.c_str(),
+                        exitStatus, diagnostic ? diagnostic : failureCode.c_str());
+                }
                 return MediaImportAgentOutcome::unknown;
             }
             if (!overflow)
@@ -523,7 +532,7 @@ MediaImportAgentOutcome PinnedMediaImportAgentExecutor::execute(
         *runLock, recordingEvidence_,
         requestedDecision == MediaImportDecision::local,
         mediaImportSelectionMetadata(assignment.payload),
-        executables_, keepAlive_, failureCode_);
+        executables_, keepAlive_, failureCode_, assignment);
     if (outcome == MediaImportAgentOutcome::submitted &&
         validRecordingPathEvidence(recordingEvidence_)) {
         const auto sourceProof = mediaImportSourceEvidence(

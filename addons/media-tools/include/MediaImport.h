@@ -9,6 +9,7 @@
 #include <functional>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -42,6 +43,55 @@ struct ProcessResult {
     std::string output;
     bool timedOut = false;
 };
+
+// Internal pinned-worker exit diagnostics. Existing public failure categories
+// and uncertain outcomes stay unchanged. Only fixed labels reach the journal;
+// exception text and source paths never cross the process boundary.
+struct ImportWorkerDiagnostic {
+    int status;
+    const char* message;
+    const char* reason;
+};
+inline constexpr ImportWorkerDiagnostic kImportWorkerDiagnostics[] = {
+    {76, "VDR index missing or empty", "index_missing_or_empty"},
+    {77, "source changed during media processing", "source_changed"},
+    {78, "cannot remove private source snapshot", "snapshot_remove_failed"},
+    {79, "cannot create VDR folder", "title_directory_create_failed"},
+    {80, "duplicate appeared before recording publication", "destination_duplicate"},
+    {81, "atomic non-overwriting recording promotion failed", "promotion_failed"},
+    {82, "recording promotion unsupported or invalid", "promotion_unsupported_or_invalid"},
+    {83, "recording promotion permission denied", "promotion_permission_denied"},
+    {84, "recording promotion destination exists", "promotion_destination_exists"},
+    {85, "recording promotion crosses filesystems", "promotion_cross_device"},
+    {86, "recording promotion read-only filesystem", "promotion_read_only"},
+    {87, "filesystem permission denied", "filesystem_permission_denied"},
+    {88, "filesystem read-only", "filesystem_read_only"},
+    {89, "filesystem operation failed", "filesystem_error"},
+    {90, "duplicate appeared before commit", "destination_duplicate"},
+    {91, "destination recording already exists", "destination_duplicate"},
+    {92, "source changed or is not a nonempty regular file", "source_changed"},
+    {93, "symlinked VDR folder is prohibited", "destination_symlink"},
+    {94, "VDR destination is not a directory", "destination_not_directory"},
+    {95, "recording promotion no space", "promotion_no_space"},
+    {96, "filesystem no space", "filesystem_no_space"}
+};
+inline int importWorkerDiagnosticExitCode(const std::string& message) {
+    for (const auto& entry : kImportWorkerDiagnostics)
+        if (message == entry.message) return entry.status;
+    return 1;
+}
+inline const char* importWorkerDiagnosticReason(int status) {
+    for (const auto& entry : kImportWorkerDiagnostics)
+        if (status == entry.status) return entry.reason;
+    return nullptr;
+}
+inline int importWorkerFilesystemExitCode(const std::error_code& error) {
+    if (error == std::errc::permission_denied ||
+        error == std::errc::operation_not_permitted) return 87;
+    if (error == std::errc::read_only_file_system) return 88;
+    if (error == std::errc::no_space_on_device) return 96;
+    return 89;
+}
 
 // MT.I3.2: backend-local executable profile, never actor/HTTP-controlled.
 enum class MediaTool { ffmpeg, ffprobe, vdr };

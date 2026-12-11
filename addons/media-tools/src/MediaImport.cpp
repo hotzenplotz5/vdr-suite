@@ -1451,7 +1451,26 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     const long rc = ::syscall(SYS_renameat2, AT_FDCWD,
                               stagedRecording.c_str(), AT_FDCWD,
                               destination.c_str(), RENAME_NOREPLACE);
-    require(rc == 0, "atomic non-overwriting recording promotion failed");
+    if (rc != 0) {
+        // Preserve the actual syscall cause before any cleanup changes errno.
+        // No fallback that could overwrite an existing VDR recording.
+        switch (errno) {
+        case ENOSYS: case EINVAL: case EOPNOTSUPP:
+            throw std::runtime_error("recording promotion unsupported or invalid");
+        case EACCES: case EPERM:
+            throw std::runtime_error("recording promotion permission denied");
+        case EEXIST: case ENOTEMPTY:
+            throw std::runtime_error("recording promotion destination exists");
+        case EXDEV:
+            throw std::runtime_error("recording promotion crosses filesystems");
+        case EROFS:
+            throw std::runtime_error("recording promotion read-only filesystem");
+        case ENOSPC:
+            throw std::runtime_error("recording promotion no space");
+        default:
+            throw std::runtime_error("atomic non-overwriting recording promotion failed");
+        }
+    }
     newDirectories.paths.clear(); // retain directories only after visible .rec exists
     notifyVdrRecordingsChanged(plan.videoRoot);
     return destination;

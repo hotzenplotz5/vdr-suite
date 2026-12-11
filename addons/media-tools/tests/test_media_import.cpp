@@ -49,6 +49,7 @@ struct FakeProcess : ProcessRunner {
     std::string outputDuration{"60.0\n"};
     bool failRemux = false;
     bool failIndex = false;
+    bool omitIndex = false;
     bool incompatibleProfile = false;
     std::string outputAudioCodec = "aac";
     std::string outputContainer = "mpegts";
@@ -154,7 +155,7 @@ struct FakeProcess : ProcessRunner {
             assert(recording.extension() == ".rec");
             assert(fs::exists(recording / "00001.ts") &&
                    fs::exists(recording / "info"));
-            std::ofstream(recording / "index") << "synthetic index";
+            if (!omitIndex) std::ofstream(recording / "index") << "synthetic index";
             return {0, ""};
         }
         throw std::runtime_error("unexpected native process");
@@ -337,6 +338,37 @@ int main() {
             correct = std::string(error.what()) == "vdr_index_failed";
         }
         assert(correct && fs::exists(f.source));
+        ++checks;
+    }
+    {
+        // The real VDR may exit successfully without creating a usable index.
+        // Preserve the source and never publish an incomplete recording.
+        Fixture f;
+        FakeProcess runner;
+        runner.omitIndex = true;
+        bool correct = false;
+        try {
+            (void)executeRemuxImport(inspectImport(f.request()), runner,
+                                     [](const ImportPlan&) {});
+        } catch (const std::runtime_error& error) {
+            const int status = importWorkerDiagnosticExitCode(error.what());
+            correct = status == 76 &&
+                std::string(importWorkerDiagnosticReason(status)) == "index_missing_or_empty";
+        }
+        assert(correct && fs::exists(f.source));
+        // The existing per-root lock file may remain after the failed import.
+        for (const auto& entry : fs::directory_iterator(f.video))
+            assert(!entry.is_directory());
+        for (const auto& entry : kImportWorkerDiagnostics) {
+            assert(importWorkerDiagnosticExitCode(entry.message) == entry.status);
+            assert(std::string(importWorkerDiagnosticReason(entry.status)) == entry.reason);
+        }
+        assert(importWorkerDiagnosticExitCode("/private/path") == 1);
+        assert(importWorkerDiagnosticReason(1) == nullptr);
+        assert(importWorkerFilesystemExitCode(
+            std::make_error_code(std::errc::permission_denied)) == 87);
+        assert(importWorkerFilesystemExitCode(
+            std::make_error_code(std::errc::read_only_file_system)) == 88);
         ++checks;
     }
     {
