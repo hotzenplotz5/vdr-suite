@@ -1,5 +1,6 @@
 #include "SimpleHttpListener.h"
 #include "HttpListenerWakeup.h"
+#include "CoreHomeReadTiming.h"
 
 #include "HttpServerRequest.h"
 #include "HttpServerResponse.h"
@@ -1418,6 +1419,7 @@ int SimpleHttpListener::runUntilStopped()
         if (!prepareClientResponse(
                 clientSocket,
                 useLocal,
+                completed->started,
                 std::move(completed->request),
                 rawResponse,
                 imageResponse,
@@ -1506,6 +1508,7 @@ int SimpleHttpListener::runUntilStopped()
                     std::move(deferredImageResponse))) {
                 continue;
             }
+            std::cerr << "CORE_HOME_PERF phase=image_writer_capacity status=503\n";
             writeClientResponse(imageQueueBusyResponse());
             close(clientSocket);
             continue;
@@ -1615,6 +1618,7 @@ int SimpleHttpListener::createListeningSocket() const
 bool SimpleHttpListener::prepareClientResponse(
     int clientSocket,
     bool localOsdPeer,
+    std::chrono::steady_clock::time_point acceptedAt,
     HttpServerRequest request,
     std::string& rawResponse,
     bool& imageResponse,
@@ -1651,6 +1655,20 @@ bool SimpleHttpListener::prepareClientResponse(
     request.deferCacheRefresh = request.deferLiveTimerRead;
     const auto handlerStarted = std::chrono::steady_clock::now();
     HttpServerResponse response = server_.handleRequest(request);
+    if (const auto* route = vdrsuite::http::homeReadRoute(request.method, request.path)) {
+        const auto finished = std::chrono::steady_clock::now();
+        const auto receiveUs = vdrsuite::http::homePerfUs(acceptedAt, handlerStarted);
+        const auto handlerUs = vdrsuite::http::homePerfUs(handlerStarted, finished);
+        // Pre-accept kernel backlog is NOT included in receiveUs. Deferred
+        // image work keeps its independent artwork-queue/preview timings.
+        vdrsuite::http::appendHomeTiming(response.headers, "core-receive", receiveUs);
+        vdrsuite::http::appendHomeTiming(response.headers, "core-handler", handlerUs);
+        if (receiveUs + handlerUs >= 250000 || response.statusCode == 503)
+            std::cerr << ("CORE_HOME_PERF route=" + std::string(route) +
+                " receive_us=" + std::to_string(receiveUs) +
+                " handler_us=" + std::to_string(handlerUs) +
+                " status=" + std::to_string(response.statusCode) + "\n");
+    }
     if (corePerfTrace()) reportCorePerf(coreHandlerPhase(request.path), handlerStarted);
     reportSlowListenerPhase(
         request.path.rfind("/api/agent/v1/", 0) == 0

@@ -15,6 +15,8 @@
 #include "PublicResourcePreconditions.h"
 #include "ArtworkCacheValidation.h"
 #include "HomeCacheScope.h"
+#include "CoreHomeReadTiming.h"
+#include <iostream>
 #include <openssl/sha.h>
 #include "SeriesArtworkSettingsSecurityRequest.h"
 
@@ -2039,9 +2041,18 @@ HttpServerResponse TestHttpServer::handleRequest(
         ContinueWatchingSecurityRequest::forAuthorization(
             SeriesArtworkSettingsSecurityRequest::forAuthorization(request));
     SecurityGateDecision gate;
+    const auto authStarted = vdrsuite::http::HomePerfClock::now();
     {
         const HttpServerRequest& request = securityRequest;
         gate = securityHttpGate_->evaluate(request);
+    }
+    if (const auto* route = vdrsuite::http::homeReadRoute(request.method, request.path)) {
+        const auto elapsed = vdrsuite::http::homePerfUs(
+            authStarted, vdrsuite::http::HomePerfClock::now());
+        if (elapsed >= 100000 || (!gate.allowed && gate.rejection.statusCode == 503))
+            std::cerr << ("CORE_HOME_AUTH route=" + std::string(route) +
+                " duration_us=" + std::to_string(elapsed) +
+                " allowed=" + (gate.allowed ? "1" : "0") + "\n");
     }
 
     if (!gate.allowed)

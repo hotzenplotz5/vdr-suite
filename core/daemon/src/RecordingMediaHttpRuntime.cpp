@@ -10,6 +10,7 @@
 #include "BackendAgentLiveProviderRuntime.h"
 #include "Database.h"
 #include "ContinueWatchingApiRuntime.h"
+#include "CoreHomeReadTiming.h"
 #include "DeviceMediaProfileRepository.h"
 #include "DeviceMediaProfileQuery.h"
 #include "DeviceLiveEventHub.h"
@@ -354,41 +355,74 @@ int runRecordingMediaHttpRuntime(
                 // Fence an in-flight Device/Account revocation or reassignment
                 // across owner resolution AND the final ContinueWatching read.
                 // SQLite lease is recursive for all existing domain repositories.
+                using vdrsuite::http::HomePerfClock;
+                using vdrsuite::http::homePerfUs;
+                const auto leaseStarted = HomePerfClock::now();
                 auto scopeLease = database.acquireTransactionLease();
-                if (recordingCache.statusForBackend(backendId).state != "ready")
-                    return error(503, "recording_backend_unavailable");
+                const auto leaseReady = HomePerfClock::now();
+                const auto cacheStatus = recordingCache.statusForBackend(backendId);
+                const auto cacheReady = HomePerfClock::now();
+                auto bindingReady = cacheReady;
+                auto projectionStarted = cacheReady;
+                long long admissionUs = 0;
+                unsigned admissionCount = 0;
+                const auto finish = [&](ApiResponse response, const char* reason) {
+                    const auto done = HomePerfClock::now();
+                    const auto leaseUs = homePerfUs(leaseStarted, leaseReady);
+                    const auto cacheUs = homePerfUs(leaseReady, cacheReady);
+                    const auto bindingUs = homePerfUs(cacheReady, bindingReady);
+                    const auto projectionUs = homePerfUs(projectionStarted, done);
+                    using vdrsuite::http::appendHomeTiming;
+                    appendHomeTiming(response.headers, "history-lease", leaseUs);
+                    appendHomeTiming(response.headers, "history-cache", cacheUs);
+                    appendHomeTiming(response.headers, "history-binding", bindingUs);
+                    appendHomeTiming(response.headers, "history-project", projectionUs);
+                    appendHomeTiming(response.headers, "history-admission", admissionUs);
+                    if (homePerfUs(leaseStarted, done) >= 250000 || response.statusCode == 503)
+                        std::cerr << ("CORE_HOME_HISTORY kind=" + std::string(history ? "recent" : "continue") +
+                            " status=" + std::to_string(response.statusCode) +
+                            " reason=" + reason +
+                            " lease_us=" + std::to_string(leaseUs) +
+                            " cache_us=" + std::to_string(cacheUs) +
+                            " binding_us=" + std::to_string(bindingUs) +
+                            " projection_us=" + std::to_string(projectionUs) +
+                            " admission_us=" + std::to_string(admissionUs) +
+                            " admissions=" + std::to_string(admissionCount) + "\n");
+                    return response;
+                };
+                if (cacheStatus.state != "ready")
+                    return finish(error(503, "recording_backend_unavailable"), "cache_not_ready");
                 const auto actor = playbackBinding.resolve(
                     verifiedDevice, backendId);
+                bindingReady = projectionStarted = HomePerfClock::now();
                 if (actor.status == DevicePlaybackActorStatus::forbidden)
-                    return error(403, "recording_progress_context_forbidden");
+                    return finish(error(403, "recording_progress_context_forbidden"), "binding_forbidden");
                 if (actor.status == DevicePlaybackActorStatus::unavailable)
-                    return error(503, "recording_progress_context_unavailable");
+                    return finish(error(503, "recording_progress_context_unavailable"), "binding_unavailable");
+                const auto admittedId = [&](const std::string& nativeId) -> std::optional<std::string> {
+                    const auto started = HomePerfClock::now();
+                    ++admissionCount;
+                    const auto publicId = recordingIdentities.find(backendId, nativeId);
+                    std::optional<std::string> result;
+                    if (publicId) {
+                        const auto admitted = admission.admit(verifiedDevice, backendId, *publicId);
+                        if (admitted.status == PublicRecordingDevicePlaybackAdmissionStatus::ready &&
+                            admitted.recording.backendNativeId == nativeId)
+                            result = publicId;
+                    }
+                    admissionUs += homePerfUs(started, HomePerfClock::now());
+                    return result;
+                };
                 if (history) {
                     // Same verified Device, actor binding, backend grant and
                     // current Recording admission as Continue Watching.
-                    return ContinueWatchingApiRuntime::instance().publicRecentlyWatched(
-                        actor.actorId, backendId,
-                        [&](const std::string& nativeId) -> std::optional<std::string> {
-                            const auto publicId = recordingIdentities.find(backendId, nativeId);
-                            if (!publicId) return std::nullopt;
-                            const auto admitted = admission.admit(verifiedDevice, backendId, *publicId);
-                            if (admitted.status != PublicRecordingDevicePlaybackAdmissionStatus::ready ||
-                                admitted.recording.backendNativeId != nativeId)
-                                return std::nullopt;
-                            return publicId;
-                        }, actor.status == DevicePlaybackActorStatus::linked);
+                    return finish(ContinueWatchingApiRuntime::instance().publicRecentlyWatched(
+                        actor.actorId, backendId, admittedId,
+                        actor.status == DevicePlaybackActorStatus::linked), "projection");
                 }
-                return ContinueWatchingApiRuntime::instance().publicContinueWatching(
-                    actor.actorId, backendId,
-                    [&](const std::string& nativeId) -> std::optional<std::string> {
-                        const auto publicId = recordingIdentities.find(backendId, nativeId);
-                        if (!publicId) return std::nullopt;
-                        const auto admitted = admission.admit(verifiedDevice, backendId, *publicId);
-                        if (admitted.status != PublicRecordingDevicePlaybackAdmissionStatus::ready ||
-                            admitted.recording.backendNativeId != nativeId)
-                            return std::nullopt;
-                        return publicId;
-                    }, actor.status == DevicePlaybackActorStatus::linked);
+                return finish(ContinueWatchingApiRuntime::instance().publicContinueWatching(
+                    actor.actorId, backendId, admittedId,
+                    actor.status == DevicePlaybackActorStatus::linked), "projection");
             }
             const std::string progressPath = collection + "/progress";
             if (target == progressPath ||

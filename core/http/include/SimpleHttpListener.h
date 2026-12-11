@@ -62,6 +62,7 @@ private:
     bool prepareClientResponse(
         int clientSocket,
         bool localOsdPeer,
+        std::chrono::steady_clock::time_point acceptedAt,
         HttpServerRequest request,
         std::string& rawResponse,
         bool& imageResponse,
