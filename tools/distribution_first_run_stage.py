@@ -133,6 +133,14 @@ def update_atomically(path, content):
     return True
 
 
+def checked_stage_root(root):
+    root = Path(root)
+    if (not root.is_absolute() or root.is_symlink() or
+            root.resolve() == Path("/") or not root.is_dir()):
+        raise NotReady("a separate absolute DESTDIR package staging root is required")
+    return root
+
+
 def media_root(value):
     """Native recipe inputs only, not web source configuration."""
     if (not re.fullmatch(r"/[A-Za-z0-9._/-]+", value) or
@@ -149,6 +157,7 @@ def stage_media_paths(root, write_roots, acl_roots):
     time. ACLs are optional; the distro may instead provision a media group.
     The existing local /etc drop-in can override the vendor drop-in.
     """
+    root = checked_stage_root(root)
     if not write_roots and not acl_roots:
         return
     write_roots = list(dict.fromkeys(media_root(p) for p in write_roots))
@@ -201,11 +210,7 @@ def stage_media_paths(root, write_roots, acl_roots):
 
 def stage(root, origin, channels, ca_certificate_path=None,
           media_write_roots=(), media_acl_roots=()):
-    root = Path(root)
-    # Never change a live installation by inadvertently accepting /.
-    if (not root.is_absolute() or root.is_symlink() or
-            root.resolve() == Path("/") or not root.is_dir()):
-        raise NotReady("a separate absolute DESTDIR package staging root is required")
+    root = checked_stage_root(root)
     origin = validated_origin(origin)
     channels = validated_channels(channels)
     if ca_certificate_path is not None and ca_certificate_path != "":
@@ -278,7 +283,9 @@ def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
     parser.add_argument("--stage-root", required=True)
     parser.add_argument("--control-plane-url", default="",
                         help="optional HTTPS origin; default: local VDR-Suite daemon")
-    parser.add_argument("--channels-source", required=True)
+    parser.add_argument("--channels-source")
+    parser.add_argument("--media-policy-only", action="store_true",
+                        help="stage the native media policy without changing onboarding config")
     parser.add_argument("--ca-certificate-path", default="",
                         help="optional existing trusted CA certificate for remote HTTPS")
     parser.add_argument("--media-write-root", action="append", default=[],
@@ -286,11 +293,19 @@ def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
     parser.add_argument("--media-acl-root", action="append", default=[],
                         help="optional native named Agent ACL on an exact write root")
     args = parser.parse_args()
+    if not args.media_policy_only and args.channels_source is None:
+        parser.error("--channels-source is required unless staging media policy only")
+    if args.media_policy_only and (args.channels_source is not None or
+            args.control_plane_url or args.ca_certificate_path):
+        parser.error("media policy only does not accept onboarding configuration")
     try:
-        if package_preflight is not None:
-            package_preflight(args.stage_root)
-        stage(args.stage_root, args.control_plane_url, args.channels_source,
-              args.ca_certificate_path, args.media_write_root, args.media_acl_root)
+        if args.media_policy_only:
+            stage_media_paths(args.stage_root, args.media_write_root, args.media_acl_root)
+        else:
+            if package_preflight is not None:
+                package_preflight(args.stage_root)
+            stage(args.stage_root, args.control_plane_url, args.channels_source,
+                  args.ca_certificate_path, args.media_write_root, args.media_acl_root)
     except (NotReady, OSError, UnicodeError) as exc:
         print(status_prefix + "=BLOCKED: " + str(exc), file=sys.stderr)
         return 1

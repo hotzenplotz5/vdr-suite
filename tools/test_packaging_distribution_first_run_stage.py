@@ -258,7 +258,9 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                     .replace("${sbindir}", "/usr/sbin")
                     .replace("${systemd_system_unitdir}",
                              "/usr/lib/systemd/system")
-                    .replace("${localstatedir}", "/var"))
+                    .replace("${localstatedir}", "/var")
+                    .replace("${MLD_MEDIA_WRITE_ROOTS}", "")
+                    .replace("${MLD_MEDIA_ACL_ROOTS}", ""))
             result = subprocess.run(["sh", "-c", script], check=False,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -269,6 +271,51 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(unit_target.stat().st_mode), 0o644)
             self.assertIn("User=vdr\nGroup=vdr\n", unit_target.read_text())
             self.assertEqual(stat.S_IMODE(state_target.stat().st_mode), 0o700)
+            self.assertEqual(daemon_unit.read_bytes(), unchanged)
+
+            # Native recipe variables drive the real shared staging tool.
+            shutil.copyfile(ROOT / "tools/distribution_first_run_stage.py",
+                            source_root / "tools/distribution_first_run_stage.py")
+            configured = script.replace('media_write_roots=""',
+                                        'media_write_roots="/data/tv /data/import"')
+            configured = configured.replace('media_acl_roots=""',
+                                            'media_acl_roots="/data/tv"')
+            result = subprocess.run(["sh", "-c", configured], check=False,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            dropin = unit_target.parent / (unit_target.name + ".d/20-media-tools.conf")
+            acl = destination / "usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
+            self.assertEqual(dropin.read_text(),
+                             "[Service]\nReadWritePaths=-/data/tv\nReadWritePaths=-/data/import\n")
+            self.assertEqual(acl.read_text(), "a+ /data/tv - - - - u:vdr:rwx\n")
+            self.assertFalse((destination / "data").exists())
+            self.assertEqual(daemon_unit.read_bytes(), unchanged)
+
+            # Exercise the actual target postinst body with only fake
+            # commands/paths. No package install, service or host ACL change.
+            hook = re.search(r"(?ms)^pkg_postinst:\$\{PN\}:prepend\(\) \{\n(.*?)^\}", overlay)
+            self.assertIsNotNone(hook)
+            trace = root / "native-commands.log"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for name in ("systemd-tmpfiles", "systemctl"):
+                command = bin_dir / name
+                command.write_text('#!/bin/sh\nprintf "%s %s\\n" "$(basename "$0")" "$*" >> "$TRACE"\n')
+                command.chmod(0o755)
+            running = root / "systemd-running"
+            running.mkdir()
+            body = (hook.group(1).replace("/usr/lib/tmpfiles.d/vdr-suite-media-tools.conf", str(acl))
+                    .replace("${systemd_system_unitdir}", str(unit_target.parent))
+                    .replace("/run/systemd/system", str(running)))
+            env = dict(os.environ, PATH=str(bin_dir) + ":" + os.environ["PATH"],
+                       TRACE=str(trace), D=str(destination))
+            subprocess.run(["sh", "-c", body], env=env, check=True)
+            self.assertFalse(trace.exists())
+            env["D"] = ""
+            subprocess.run(["sh", "-c", body], env=env, check=True)
+            self.assertEqual(trace.read_text().splitlines(), [
+                "systemd-tmpfiles --create vdr-suite-media-tools.conf",
+                "systemctl daemon-reload"])
             self.assertEqual(daemon_unit.read_bytes(), unchanged)
 
             # A stale SRCREV lacking either source must block package staging.

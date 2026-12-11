@@ -16,6 +16,12 @@
 # installation. If the owning MLD recipe already provisions accounts,
 # its useradd metadata must be merged rather than replaced.
 inherit useradd
+inherit python3native
+
+# Actual roots are supplied by the owning distribution recipe; no default
+# path is guessed here. ACLs are optional on hosts with native group access.
+MLD_MEDIA_WRITE_ROOTS ?= ""
+MLD_MEDIA_ACL_ROOTS ?= ""
 USERADD_PACKAGES = "${PN}"
 GROUPADD_PARAM:${PN} = "--system vdr"
 USERADD_PARAM:${PN} = "--system --gid vdr --home-dir /var/lib/vdr-suite/backend-agent --no-create-home --shell /bin/false vdr"
@@ -50,14 +56,48 @@ do_install:append() {
     # Agent's StateDirectory lifecycle has ever been entered. The helper
     # changes ownership from root to vdr only after checking its state.
     install -d -m 0700 "${D}${localstatedir}/lib/vdr-suite/backend-agent"
+    # Same shared staging owner as stage-mld-first-run-config. Do not edit
+    # channels/Control Plane a second time when the recipe already did so.
+    media_write_roots="${MLD_MEDIA_WRITE_ROOTS}"
+    media_acl_roots="${MLD_MEDIA_ACL_ROOTS}"
+    if [ -n "$media_write_roots$media_acl_roots" ]; then
+        (
+            set -f
+            set -- --stage-root "${D}" --media-policy-only
+            for media_root in $media_write_roots; do
+                set -- "$@" --media-write-root "$media_root"
+            done
+            for media_root in $media_acl_roots; do
+                set -- "$@" --media-acl-root "$media_root"
+            done
+            python3 "${S}/tools/distribution_first_run_stage.py" "$@"
+        ) || exit 1
+    fi
+}
+
+# On a live package install, apply the selected native tmpfiles policy and
+# reload the unit definitions before the existing package startup hooks.
+# On image construction ($D is set), normal systemd boot applies tmpfiles.
+# A live Agent is never stopped/restarted by this optional package hook.
+pkg_postinst:${PN}:prepend() {
+    if [ -z "$D" ]; then
+        if [ -f /usr/lib/tmpfiles.d/vdr-suite-media-tools.conf ] &&
+           command -v systemd-tmpfiles >/dev/null 2>&1; then
+            systemd-tmpfiles --create vdr-suite-media-tools.conf || true
+        fi
+        if [ -f "${systemd_system_unitdir}/vdr-suite-backend-agent.service.d/20-media-tools.conf" ] &&
+           [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload || true
+        fi
+    fi
 }
 
 # Ensure the installed helper belongs to the main package, even when
 # the existing MLD recipe uses explicit FILES ownership for its binaries.
 FILES:${PN}:append = " ${sbindir}/vdr-suite-backend-agent-autostart ${systemd_system_unitdir}/vdr-suite-backend-agent.service ${localstatedir}/lib/vdr-suite/backend-agent"
 
-# The owning recipe passes its actual media roots to the existing
-# stage-mld-first-run-config target (MLD_MEDIA_WRITE_ROOTS / MLD_MEDIA_ACL_ROOTS).
+# The owning recipe supplies MLD_MEDIA_WRITE_ROOTS / MLD_MEDIA_ACL_ROOTS.
+# The optional do_install step above reuses the shared package staging code.
 # Optional native policy is packaged alongside the existing Agent, not a
 # separate executable, service or first-run path.
 FILES:${PN}:append = " ${systemd_system_unitdir}/vdr-suite-backend-agent.service.d/20-media-tools.conf /usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"

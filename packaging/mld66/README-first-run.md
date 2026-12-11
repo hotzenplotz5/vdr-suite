@@ -514,3 +514,16 @@ Example recipe build inputs, not commands for Pit or ordinary users:
 the actual distribution-selected root. The optional package files must be
 included by the external recipe; the candidate bbappend lists their ownership.
 This source candidate is not yet a verified MLD package or real film import.
+
+The candidate MLD bbappend now directly consumes the optional recipe
+variables in its existing do_install step using the shared staging tool.
+It also includes a native package postinst prepend: when installed on a
+running target, invoke systemd-tmpfiles for the named package policy and
+reload unit definitions before the existing package startup hook. During
+image construction it performs neither live action; normal boot applies
+tmpfiles. No service is restarted. The owning external recipe must merge
+these hooks with its native account, actual mounted media roots and package
+lifecycle; this overlay is not active merely because it exists in the Suite
+repository. A running Agent needs its normal next start to take new
+ReadWritePaths into its namespace. Actual MLD BitBake and mount ordering
+remain NOT_VERIFIED.
