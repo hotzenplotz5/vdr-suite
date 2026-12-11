@@ -3619,14 +3619,28 @@
   function sourceTechnicalLabel(view, item) {
     if (item.recordingPresent)
       return '✓ Bereits importiert – VDR-Aufnahme vorhanden';
-    const checked = view.previewCache.get(item.sourceId);
-    if (checked)
+    const selected = view.select.value === item.sourceId &&
+      view.sources.includes(item.sourceId);
+    const plan = selected && view.previewResult &&
+      view.previewResult.sourceId === item.sourceId ? view.previewResult : null;
+    const checked = plan || view.previewCache.get(item.sourceId);
+    if (checked) {
+      if (checked.status === 'duplicate') return 'VDR-Aufnahme vorhanden';
+      if (checked.status === 'unavailable')
+        return previewFailureLabel(checked) || 'Prüfung nicht möglich';
       return '✓ Technisch geprüft · ' +
-        (checked.videoReencodeRequired ? 'Umkodierung nötig'
-          : checked.status === 'insufficient' ? 'Speicherplatz fehlt'
+        (checked.status === 'insufficient' ? 'Speicherplatz fehlt'
+          : checked.videoReencodeRequired ? 'Umkodierung nötig'
           : 'Direktimport möglich');
+    }
+    if (selected) {
+      if (view.previewFailed) return 'Vorschau fehlgeschlagen';
+      return view.previewStatus === 'Film wird geprüft …'
+        ? 'Technische Prüfung läuft'
+        : 'Prüfergebnis wird geladen';
+    }
     const status = view.backgroundStates.get(item.sourceId);
-    return status === 'running' ? 'Technische Prüfung läuft …'
+    return status === 'running' ? 'Hintergrundprüfung läuft …'
       : status === 'duplicate' ? 'VDR-Dublette erkannt – bei Auswahl prüfen'
       : status === 'unavailable' ? 'Prüfung derzeit nicht möglich – manuell erneut prüfen'
       : 'Noch nicht technisch geprüft';
@@ -3687,7 +3701,13 @@
   }
 
   function suspendBackgroundPreview(view) {
-    if (view.backgroundReadOwner) view.backgroundReadOwner.cancelled = true;
+    if (view.backgroundReadOwner) {
+      view.backgroundReadOwner.cancelled = true;
+      const id = view.backgroundReadOwner.sourceId;
+      if (view.backgroundStates.get(id) === 'running')
+        view.backgroundStates.delete(id);
+      updateBackgroundDisplay(view);
+    }
     cancelPreviewWait(view, 'backgroundPreviewWait');
     view.backgroundResumeNeeded = true;
   }
@@ -3736,7 +3756,7 @@
     }
     const id = next.sourceId;
     const selectedGeneration = view.previewGeneration;
-    const readOwner = {cancelled: false};
+    const readOwner = {cancelled: false, sourceId: id};
     const valid = function () {
       return isCurrent(view) && generation === view.backgroundGeneration &&
         selectedGeneration === view.previewGeneration &&
@@ -5019,35 +5039,9 @@
         const rowItem = view.allOrdinary.find(function (source) {
           return source.sourceId === rowId;
         });
-        const observed = rowSelected ? plan : view.previewCache.get(rowId);
-        const status = rowItem && rowItem.recordingPresent
-          ? '✓ Bereits importiert – VDR-Aufnahme vorhanden'
-          : !observed
-          ? rowSelected ? 'Technische Prüfung läuft' : 'Noch nicht geprüft'
-          : observed.status === 'ready' ? (observed.videoReencodeRequired
-            ? 'Umkodierung nötig' : 'Direktimport möglich')
-          : observed.status === 'duplicate' ? 'VDR-Aufnahme vorhanden'
-          : observed.status === 'insufficient' ? 'Speicherplatz fehlt'
-          : 'Prüfung nicht möglich';
-        const folder = rowItem && rowItem.folder
-          ? rowItem.folder.split('/').join(' › ') : 'Importwurzel';
-        const coords = rowItem ? episodeCoordinates(rowItem) : {season: null, episode: null};
-        const episodeLabel = coords.episode !== null
-          ? ' · S' + String(coords.season).padStart(2, '0') +
-            'E' + String(coords.episode).padStart(2, '0') : '';
-        // A cached technical result is not a confirmed VDR import.
-        const parked = parkedPcEncodeMatches(view, rowItem);
-        const pcHint = possiblePcReturn(view, rowItem)
-          ? ' · Möglicher PC-Encode-Rücklauf'
-          : parked.length ? ' · PC-Encode-Zuordnung mehrdeutig' : '';
-        const confirmed = confirmedImport(view, rowId);
-        row.children[2].textContent = folder + episodeLabel +
-          (!rowItem || !rowItem.recordingPresent ?
-            (view.previewCache.has(rowId) ? ' · ✓ Technisch geprüft' : '') : '') +
-          ' · ' + status +
-          (confirmed
-            ? ' · Frühere VDR-Operation bestätigt; aktueller Quellinhalt ungeprüft'
-            : '') + pcHint;
+        // Every repaint uses the same source-bound status, including
+        // asynchronous background results and the active manual preview.
+        if (rowItem) row.children[2].textContent = ordinarySourceMeta(view, rowItem);
       }
     });
     updateInlineDeleteAvailability(view);

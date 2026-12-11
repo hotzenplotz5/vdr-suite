@@ -2877,6 +2877,11 @@ function renderHevcHomeActivity() {}
     'Prüfergebnis wird geladen',
     'the frontend must not claim another technical probe while retrieving a saved result');
   assert.strictEqual(typeof resolveDelayedPreview, 'function');
+  const raceRows = findClass(mount, 'media-import-selection');
+  const raceMeta = id => findClass(raceRows.children.find(
+    row => row.dataset.sourceId === id), 'media-import-episode-meta').textContent;
+  assert(raceMeta(SOURCE).includes('Prüfergebnis wird geladen'));
+  assert(!raceMeta(SOURCE_B).includes('Prüfergebnis wird geladen'));
   raceSelect.value = SOURCE_B;
   raceSelect.listeners.change();
   await settle();
@@ -2892,6 +2897,11 @@ function renderHevcHomeActivity() {}
   await settle();
   assert(!findClass(mount, 'media-import-preview').textContent.includes(
     'Veralteter Film'), 'late source A must never replace source B preview');
+  assert(!raceMeta(SOURCE).includes('Technische Prüfung läuft') &&
+    !raceMeta(SOURCE).includes('Prüfergebnis wird geladen'),
+    'superseded manual check must not remain attached to the old film row');
+  assert(raceMeta(SOURCE_B).includes('Direktimport möglich'),
+    'the selected film row keeps the result for its own source ID');
 
   // HTTP 202 waits for a matching completion event, not a periodic GET.
   previewMode = 'pending-first';
@@ -2900,6 +2910,8 @@ function renderHevcHomeActivity() {}
   await settle();
   assert(findClass(mount, 'media-import-preview').textContent.includes(
     'Film wird geprüft'));
+  assert(raceMeta(SOURCE_B).includes('Technische Prüfung läuft'));
+  assert(!raceMeta(SOURCE).includes('Technische Prüfung läuft'));
   const selectedStream = sourceStreams[sourceStreams.length - 1];
   const pendingSelectedReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
   selectedStream.listeners.update({data: JSON.stringify({
