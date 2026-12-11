@@ -7,6 +7,7 @@ The package/first-boot adapter, not a browser request, owns privileged onboardin
 """
 import argparse
 import os
+import re
 from pathlib import Path
 import stat
 import sys
@@ -132,7 +133,74 @@ def update_atomically(path, content):
     return True
 
 
-def stage(root, origin, channels, ca_certificate_path=None):
+def media_root(value):
+    """Native recipe inputs only, not web source configuration."""
+    if (not re.fullmatch(r"/[A-Za-z0-9._/-]+", value) or
+            value == "/" or str(Path(value)) != value or
+            any(part in ("", ".", "..") for part in value[1:].split("/"))):
+        raise NotReady("media root must be a canonical absolute package path")
+    return value
+
+
+def stage_media_paths(root, write_roots, acl_roots):
+    """Stage native systemd policy for explicitly distribution-owned roots.
+
+    No media directories are created, inspected or changed at package build
+    time. ACLs are optional; the distro may instead provision a media group.
+    The existing local /etc drop-in can override the vendor drop-in.
+    """
+    if not write_roots and not acl_roots:
+        return
+    write_roots = list(dict.fromkeys(media_root(p) for p in write_roots))
+    acl_roots = list(dict.fromkeys(media_root(p) for p in acl_roots))
+    if not set(acl_roots).issubset(write_roots):
+        raise NotReady("ACL roots must be included in the native write roots")
+    unit_dir = next((p for p in (Path("usr/lib/systemd/system"),
+                                Path("lib/systemd/system"))
+                     if (root / p / "vdr-suite-backend-agent.service").is_file()),
+                    None)
+    if unit_dir is None:
+        raise NotReady("staged Backend Agent unit unavailable")
+    unit = checked_staging_file(root, unit_dir / "vdr-suite-backend-agent.service")
+    users = [line[5:] for line in unit.read_text(encoding="utf-8").splitlines()
+             if line.startswith("User=")]
+    if (len(users) != 1 or users[0] == "root" or
+            not re.fullmatch(r"[a-z_][a-z0-9_-]*", users[0])):
+        raise NotReady("staged Agent must have an explicit non-root service user")
+    outputs = {
+        unit_dir / "vdr-suite-backend-agent.service.d/20-media-tools.conf":
+            "[Service]\n" + "".join("ReadWritePaths=-" + p + "\n"
+                                     for p in write_roots),
+    }
+    acl_file = Path("usr/lib/tmpfiles.d/vdr-suite-media-tools.conf")
+    if acl_roots:
+        # Native tmpfiles a+ adds only named access entries; no recursive
+        # operation, no owner/group replacement or new directories.
+        outputs[acl_file] = "".join(
+            "a+ " + p + " - - - - u:" + users[0] + ":rwx\n" for p in acl_roots)
+    elif (root / acl_file).exists() or (root / acl_file).is_symlink():
+        raise NotReady("do not silently retain a different staged media ACL policy")
+    for rel, text in outputs.items():
+        current = root
+        for part in rel.parts[:-1]:
+            current /= part
+            if current.is_symlink() or (current.exists() and not current.is_dir()):
+                raise NotReady("unsafe media policy staging path")
+        target = root / rel
+        if target.is_symlink() or (target.exists() and
+                (not target.is_file() or target.read_text(encoding="utf-8") != text)):
+            raise NotReady("do not replace existing staged media policy")
+    for rel, text in outputs.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            with target.open("x", encoding="utf-8") as out:
+                out.write(text)
+            target.chmod(0o644)
+
+
+def stage(root, origin, channels, ca_certificate_path=None,
+          media_write_roots=(), media_acl_roots=()):
     root = Path(root)
     # Never change a live installation by inadvertently accepting /.
     if (not root.is_absolute() or root.is_symlink() or
@@ -200,6 +268,7 @@ def stage(root, origin, channels, ca_certificate_path=None):
         info = path.stat()
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022:
             raise NotReady("unsafe staged package config permissions")
+    stage_media_paths(root, media_write_roots, media_acl_roots)
     update_atomically(config, next_config)
     update_atomically(daemon, next_daemon)
 
@@ -212,12 +281,16 @@ def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
     parser.add_argument("--channels-source", required=True)
     parser.add_argument("--ca-certificate-path", default="",
                         help="optional existing trusted CA certificate for remote HTTPS")
+    parser.add_argument("--media-write-root", action="append", default=[],
+                        help="native package-owned media root, repeatable")
+    parser.add_argument("--media-acl-root", action="append", default=[],
+                        help="optional native named Agent ACL on an exact write root")
     args = parser.parse_args()
     try:
         if package_preflight is not None:
             package_preflight(args.stage_root)
         stage(args.stage_root, args.control_plane_url, args.channels_source,
-              args.ca_certificate_path)
+              args.ca_certificate_path, args.media_write_root, args.media_acl_root)
     except (NotReady, OSError, UnicodeError) as exc:
         print(status_prefix + "=BLOCKED: " + str(exc), file=sys.stderr)
         return 1

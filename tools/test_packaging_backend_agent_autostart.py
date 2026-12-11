@@ -163,6 +163,41 @@ class AutostartTests(unittest.TestCase):
                         subject.preflight()
 
 
+    def test_only_reviewed_media_path_override_is_compatible_with_first_run(self):
+        path = subject.MEDIA_DROPINS[0]
+        for valid in ("[Service]\nReadWritePaths=-/data/tv\n",
+                      "[Service]\nReadWritePaths=/data/tv\nReadWritePaths=/data/import\n",
+                      '[Service]\nReadWritePaths="/srv/Media Files"\n'):
+            with patch.object(subject, "read_root_owned_media_dropin", return_value=valid):
+                self.assertTrue(subject.reviewed_media_dropins({"DropInPaths": path}))
+        for invalid in ("[Service]\nReadWritePaths=/\n",
+                        "[Service]\nReadWritePaths=/data/../etc\n",
+                        "[Service]\nReadWritePaths=/data/tv\nUser=root\n",
+                        "[Service]\nReadWritePaths=/data/tv\nExecStart=/bin/sh\n",
+                        "[Service]\nReadWritePaths=\n",
+                        "[Service]\nReadWritePaths=/data/%n\n",
+                        "[Service]\nReadWritePaths=/data/tv /etc\n"):
+            with patch.object(subject, "read_root_owned_media_dropin", return_value=invalid):
+                self.assertFalse(subject.reviewed_media_dropins({"DropInPaths": path}))
+        self.assertFalse(subject.reviewed_media_dropins(
+            {"DropInPaths": path + " /etc/systemd/system/custom.conf"}))
+        with patch.object(subject, "read_root_owned_media_dropin",
+                          side_effect=subject.NotReady("unsafe owner")):
+            self.assertFalse(subject.reviewed_media_dropins({"DropInPaths": path}))
+        standard = {
+            "LoadState": "loaded", "UnitFileState": "disabled",
+            "ActiveState": "active", "SubState": "running",
+            "User": "vdr", "Group": "vdr", "DropInPaths": path,
+            "FragmentPath": "/usr/lib/systemd/system/" + subject.UNIT,
+            "ExecStart": subject.AGENT_BIN + " --config " + str(subject.CONFIG)}
+        with (patch.object(subject, "properties", return_value=standard),
+              patch.object(subject, "read_root_owned_media_dropin",
+                           return_value="[Service]\nReadWritePaths=-/data/tv\n"),
+              patch.object(subject, "read_config", return_value="default"),
+              patch.object(subject, "check_identity", return_value=("agt_existing", "default")),
+              patch.object(subject, "read_status", return_value="agt_existing")):
+            self.assertEqual(subject.preflight(), ("disabled", "agt_existing", "default"))
+
     def test_mld_first_run_status_without_enrollment_or_service_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "agent.conf"

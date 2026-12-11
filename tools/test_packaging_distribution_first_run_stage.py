@@ -51,6 +51,34 @@ class DistributionFirstRunStageTests(unittest.TestCase):
         self.assertEqual(config, self.agent.read_bytes())
         self.assertEqual(daemon, self.daemon.read_bytes())
 
+    def test_native_media_paths_and_optional_acl_stage_without_touching_media(self):
+        unit_dir = self.package / "usr/lib/systemd/system"
+        unit_dir.mkdir(parents=True)
+        unit = unit_dir / "vdr-suite-backend-agent.service"
+        unit.write_text("[Service]\nUser=mediaagent\nGroup=media\nProtectSystem=strict\n")
+        dropin = unit_dir / "vdr-suite-backend-agent.service.d/20-media-tools.conf"
+        acl = self.package / "usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
+        stage(self.package, "", "/etc/vdr/channels.conf",
+              media_write_roots=("/data/tv", "/data/import"),
+              media_acl_roots=("/data/tv",))
+        self.assertEqual(dropin.read_text(),
+                         "[Service]\nReadWritePaths=-/data/tv\nReadWritePaths=-/data/import\n")
+        self.assertEqual(acl.read_text(), "a+ /data/tv - - - - u:mediaagent:rwx\n")
+        self.assertFalse((self.package / "data").exists())
+        self.assertIn("ProtectSystem=strict", unit.read_text())
+        previous = dropin.read_bytes(), acl.read_bytes()
+        stage(self.package, "", "/etc/vdr/channels.conf",
+              media_write_roots=("/data/tv", "/data/import"),
+              media_acl_roots=("/data/tv",))
+        self.assertEqual(previous, (dropin.read_bytes(), acl.read_bytes()))
+        for roots, acls in [(("/",), ()), (("/data/../etc",), ()),
+                            (("/data/*",), ()), (("/data/tv",), ("/other",)),
+                            (("/data/other",), ())]:
+            with self.subTest(roots=roots, acls=acls), self.assertRaises(NotReady):
+                stage(self.package, "", "/etc/vdr/channels.conf",
+                      media_write_roots=roots, media_acl_roots=acls)
+        self.assertEqual(previous, (dropin.read_bytes(), acl.read_bytes()))
+
     def test_existing_custom_configuration_is_never_replaced(self):
         self.agent.write_text(self.agent.read_text().replace(
             "https://control-plane.example.invalid",

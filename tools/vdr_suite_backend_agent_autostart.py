@@ -33,6 +33,9 @@ ADMIN_BIN = "/usr/sbin/vdr-suite-backend-agent-admin"
 COMMAND_ADMIN_BIN = "/usr/sbin/vdr-suite-backend-agent-command-admin"
 LOCAL_CONTROL_PLANE = "http://127.0.0.1:18080"
 DEFAULT_CHANNEL_SOURCES = ("/var/lib/vdr/channels.conf", "/etc/vdr/channels.conf")
+MEDIA_DROPINS = tuple(str(Path(base) / (UNIT + ".d") / "20-media-tools.conf")
+                      for base in ("/etc/systemd/system", "/usr/lib/systemd/system",
+                                   "/lib/systemd/system"))
 
 
 class NotReady(Exception):
@@ -151,6 +154,69 @@ def read_status(backend):
     return status["agentId"]
 
 
+def media_paths_only(text):
+    """Recognize the existing path-only drop-in, not arbitrary unit options.
+
+    Both vendor package paths (-/path) and the existing offline helper's
+    quoted paths are accepted. No privilege, executable or other directive
+    may be supplied by this exception to the reviewed unit contract.
+    """
+    lines = text.splitlines()
+    if not lines or lines[0] != "[Service]" or len(lines) < 2:
+        return False
+    for line in lines[1:]:
+        if not line.startswith("ReadWritePaths="):
+            return False
+        path = line[len("ReadWritePaths="):]
+        if path.startswith('"'):
+            if not re.fullmatch(r'"(?:[^"\\\x00-\x1f\x7f]|\\["\\])*"', path):
+                return False
+            path = re.sub(r'\\(["\\])', r'\1', path[1:-1])
+        elif not re.fullmatch(r"-?/[A-Za-z0-9._/%-]+", path):
+            return False
+        if "%" in path.replace("%%", ""):
+            return False
+        path = path.replace("%%", "%")
+        if path.startswith("-"):
+            path = path[1:]
+        if (not path.startswith("/") or path == "/" or
+                str(Path(path)) != path or
+                any(part in ("", ".", "..") for part in path[1:].split("/"))):
+            return False
+    return True
+
+
+def read_root_owned_media_dropin(path):
+    if path.is_symlink() or path.parent.is_symlink():
+        raise NotReady("linked media path override")
+    # /lib may legitimately alias /usr/lib on usr-merged distributions.
+    # Check every resolved ancestor for root ownership and writable bits.
+    resolved = path.resolve(strict=True)
+    for parent in resolved.parents:
+        info = parent.stat()
+        if info.st_uid != 0 or info.st_mode & 0o022:
+            raise NotReady("untrusted media path override directory")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    with os.fdopen(fd, "r", encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or
+                info.st_nlink != 1 or info.st_mode & 0o022 or info.st_size > 32768):
+            raise NotReady("untrusted media path override")
+        return stream.read(32769)
+
+
+def reviewed_media_dropins(unit):
+    actual = unit["DropInPaths"]
+    if not actual:
+        return True
+    if actual not in MEDIA_DROPINS:
+        return False
+    try:
+        return media_paths_only(read_root_owned_media_dropin(Path(actual)))
+    except (NotReady, OSError, UnicodeError):
+        return False
+
+
 def preflight():
     unit = properties()
     if (unit["LoadState"] != "loaded" or
@@ -158,7 +224,7 @@ def preflight():
             unit["SubState"] != "running" or
             unit["UnitFileState"] not in ("disabled", "enabled") or
             unit["User"] != "vdr" or unit["Group"] != "vdr" or
-            unit["DropInPaths"] or
+            not reviewed_media_dropins(unit) or
             unit["FragmentPath"] not in (
                 "/usr/lib/systemd/system/" + UNIT,
                 "/lib/systemd/system/" + UNIT) or
@@ -240,7 +306,7 @@ def prepare_local_enrollment():
         ("unit-file-state", unit["UnitFileState"] in ("disabled", "enabled")),
         ("service-user", unit["User"] == "vdr"),
         ("service-group", unit["Group"] == "vdr"),
-        ("drop-ins", not unit["DropInPaths"]),
+        ("drop-ins", reviewed_media_dropins(unit)),
         ("agent-executable", AGENT_BIN in unit["ExecStart"]),
         ("agent-config-argument",
          "--config " + str(CONFIG) in unit["ExecStart"]),
@@ -365,7 +431,7 @@ def activate_local_agent():
             (unit["ActiveState"] == "active" and unit["SubState"] != "running") or
             unit["UnitFileState"] not in ("disabled", "enabled") or
             unit["User"] != "vdr" or unit["Group"] != "vdr" or
-            unit["DropInPaths"] or
+            not reviewed_media_dropins(unit) or
             unit["FragmentPath"] not in (
                 "/usr/lib/systemd/system/" + UNIT,
                 "/lib/systemd/system/" + UNIT) or
@@ -471,7 +537,7 @@ def installer_onboard_local():
         if (unit["LoadState"] != "loaded" or
                 unit["UnitFileState"] not in ("disabled", "enabled") or
                 unit["User"] != "vdr" or unit["Group"] != "vdr" or
-                unit["DropInPaths"] or
+                not reviewed_media_dropins(unit) or
                 unit["FragmentPath"] not in (
                     "/usr/lib/systemd/system/" + UNIT,
                     "/lib/systemd/system/" + UNIT) or

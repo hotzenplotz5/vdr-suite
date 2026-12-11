@@ -56,6 +56,12 @@ do_install:append() {
 # the existing MLD recipe uses explicit FILES ownership for its binaries.
 FILES:${PN}:append = " ${sbindir}/vdr-suite-backend-agent-autostart ${systemd_system_unitdir}/vdr-suite-backend-agent.service ${localstatedir}/lib/vdr-suite/backend-agent"
 
+# The owning recipe passes its actual media roots to the existing
+# stage-mld-first-run-config target (MLD_MEDIA_WRITE_ROOTS / MLD_MEDIA_ACL_ROOTS).
+# Optional native policy is packaged alongside the existing Agent, not a
+# separate executable, service or first-run path.
+FILES:${PN}:append = " ${systemd_system_unitdir}/vdr-suite-backend-agent.service.d/20-media-tools.conf /usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
+
 # The helper imports stdlib modules (json, subprocess, tempfile, urllib...).
 # Explicit Python runtime availability is required on minimal MLD images.
 RDEPENDS:${PN}:append = " python3-core python3-modules"

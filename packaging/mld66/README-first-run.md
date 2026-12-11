@@ -482,3 +482,35 @@ group or targeted ACL), without recursive changes, root-group membership, or
 world-writable directories. A Suite account/role or web-entered path alone is
 not a Linux privilege grant. Automatic package/first-run and source-editor
 integration and real MLD acceptance remain pending.
+
+#### PERM.1/3/5: Native package policy (source candidate)
+
+The shared, existing `stage-distribution-first-run-config` and MLD adapter
+`stage-mld-first-run-config` accept optional native recipe inputs
+`DISTRIBUTION_MEDIA_WRITE_ROOTS` / `MLD_MEDIA_WRITE_ROOTS` and
+`DISTRIBUTION_MEDIA_ACL_ROOTS` / `MLD_MEDIA_ACL_ROOTS` (space-separated
+canonical absolute paths without shell or tmpfiles glob syntax). The MLD
+recipe must obtain these roots from its actual VDR/media configuration;
+there are no guessed defaults in Core. For the reported /data/tv root, if
+confirmed by the package maintainer, both write and ACL root can be /data/tv.
+Include other exact distribution-owned media roots only if intended. Omit
+ACL roots when the native service account/group already has sufficient DAC
+rights. The staged Agent unit supplies its actual non-root User to the ACL.
+
+The vendor `20-media-tools.conf` contains only optional ReadWritePaths entries,
+so a missing mount does not by itself prevent Agent startup. Native tmpfiles
+`a+` applies a named access ACL to an existing explicitly selected directory,
+without recursion or creating media directories. It does not repair existing
+nested directories, existing ACL masks, read-only filesystems or missing
+ancestor traversal. Never grant a broad /data tree merely to cover unknown
+sources. The package's normal tmpfiles/daemon-reload lifecycle must apply
+these files before the next Agent start (on boot or native package install);
+no automatic service restart is introduced. Existing /etc overrides keep
+normal systemd precedence. First-run accepts only the root-owned, path-only
+known drop-in; other directives or drop-ins retain the existing checks.
+
+Example recipe build inputs, not commands for Pit or ordinary users:
+`MLD_MEDIA_WRITE_ROOTS=/data/tv MLD_MEDIA_ACL_ROOTS=/data/tv` if /data/tv is
+the actual distribution-selected root. The optional package files must be
+included by the external recipe; the candidate bbappend lists their ownership.
+This source candidate is not yet a verified MLD package or real film import.
