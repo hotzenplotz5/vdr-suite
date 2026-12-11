@@ -92,7 +92,7 @@ install-runtime-managed:
 	    exit 1; \
 	  fi
 
-test-install-runtime-deployment:
+test-install-runtime-deployment: test-install-public-artwork
 	python3 tools/test_install_runtime_stage.py
 	python3 tools/test_install_runtime_managed.py
 

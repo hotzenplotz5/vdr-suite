@@ -109,6 +109,7 @@ class PackagingProfileTests(unittest.TestCase):
             encoding="utf-8")
         self.assertIn("CACHEDIR=/usr/share/vdr-suite", rules)
         self.assertIn("usr/share/vdr-suite/", manifest)
+        self.assertIn("usr/share/vdr-suite-artwork/", manifest)
         self.assertFalse(any(p.startswith("var/cache/") for p in manifest))
         self.assertIn("CACHEDIR ?= $(LOCALSTATEDIR)/cache/vdr-suite", installer)
         cache = 'roots.emplace_back("/var/cache/vdr-suite/channel-logos");'
