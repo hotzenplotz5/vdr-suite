@@ -3,6 +3,11 @@
 #include "MutationOperationRepository.h"
 
 #include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <future>
+#include <unistd.h>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -189,10 +194,58 @@ void assertAtomicPayloadReservation()
     assert(repository.findPayloadByOperationId("op-no-payload").status ==
         MutationOperationRepositoryStatus::notFound);
 }
+void assertBatchDiscoveryDoesNotWaitForWriter()
+{
+    auto path = (std::filesystem::temp_directory_path() /
+        "suite-batch-discovery-XXXXXX").string();
+    const int fd = mkstemp(path.data());
+    assert(fd >= 0);
+    close(fd);
+    {
+        Database reader;
+        Database writer;
+        assert(reader.open(path));
+        assert(writer.open(path));
+        MutationOperationRepository repository(reader);
+        assert(repository.ensureSchema());
+        auto first = makeOperation("op-batch-first",
+            "mb1_0123456789abcdef0123456789abcdef_001", "sha256:first");
+        first.actionFamily = "media.import";
+        first.resourceType = "MediaImportSource";
+        first.resourceId = "source-first";
+        auto next = first;
+        next.operationId = "op-batch-next";
+        next.idempotencyKey = "mb1_0123456789abcdef0123456789abcdef_002";
+        next.resourceId = "source-next";
+        next.requestFingerprint = "sha256:next";
+        assert(repository.reserve(first).ok());
+        assert(repository.reserve(next).ok());
+        const std::vector<std::string> expected{first.operationId};
+        assert(repository.listReadyMediaImportBatchIds(1100) == expected);
+        auto lease = writer.acquireTransactionLease();
+        auto pending = std::async(std::launch::async, [&] {
+            return repository.listReadyMediaImportBatchIds(1100);
+        });
+        // Hold the real same-file lease until the reader returns. The timeout
+        // is only a deadlock escape in this test, not a production budget.
+        const auto status = pending.wait_for(std::chrono::seconds(2));
+        lease.unlock();
+        const auto deferred = pending.get();
+        assert(status == std::future_status::ready);
+        assert(deferred.empty());
+        assert(repository.listReadyMediaImportBatchIds(1100) == expected);
+        assert(repository.findById(first.operationId).operation.state ==
+            MutationOperationState::accepted);
+        assert(repository.findById(next.operationId).operation.state ==
+            MutationOperationState::accepted);
+    }
+    std::remove(path.c_str());
+}
 }
 
 int main()
 {
+    assertBatchDiscoveryDoesNotWaitForWriter();
     assertLegacySchemaMigration();
     assertAtomicPayloadReservation();
 

@@ -107,6 +107,8 @@ public:
 
     // Existing media.import batch ordering, with a durable predecessor
     // success fence and deadline. No second operation queue or dispatcher.
+    // Periodic discovery returns no candidates while a writer owns the lease;
+    // the next existing tick retries without changing any durable state.
     std::vector<std::string> listReadyMediaImportBatchIds(
         std::int64_t now) const;
 

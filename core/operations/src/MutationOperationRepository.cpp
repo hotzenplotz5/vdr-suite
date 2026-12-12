@@ -626,7 +626,11 @@ MutationOperationRepository::listReadyMediaImportBatchIds(
     std::int64_t seconds) const
 {
     if (seconds <= 0) return {};
-    auto lease = database_.acquireTransactionLease();
+    // This is a periodic discovery read on the serial HTTP lifecycle owner.
+    // A competing writer must not stall unrelated HTTP requests. The next
+    // existing batch tick re-reads durable state; no operation is consumed.
+    auto lease = database_.tryAcquireTransactionLease();
+    if (!lease.owns_lock()) return {};
     const std::string pattern = std::string("mb1_") +
         std::string(32U, '@') + "_[0-9][0-9][0-9]";
     std::string glob;

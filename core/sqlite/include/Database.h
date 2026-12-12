@@ -28,6 +28,8 @@ public:
     bool transactionActive() const;
 
     TransactionLease acquireTransactionLease();
+    // Same transaction mutex, without waiting on periodic maintenance reads.
+    TransactionLease tryAcquireTransactionLease();
 
     sqlite3* handle() const;
 

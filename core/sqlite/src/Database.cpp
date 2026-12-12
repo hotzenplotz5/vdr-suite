@@ -221,6 +221,13 @@ Database::TransactionLease Database::acquireTransactionLease()
     return acquire(transactionMutexForFilename(databaseFilename));
 }
 
+Database::TransactionLease Database::tryAcquireTransactionLease()
+{
+    const std::string databaseFilename = filename();
+    return TransactionLease(databaseFilename.empty() ? transactionMutex_ :
+        transactionMutexForFilename(databaseFilename), std::try_to_lock);
+}
+
 sqlite3* Database::handle() const
 {
     return db_;
