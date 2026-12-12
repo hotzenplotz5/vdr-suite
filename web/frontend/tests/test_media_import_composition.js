@@ -2055,6 +2055,19 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(submits, countBefore + 1,
     'uncertain first result never triggers a second POST');
   const beforeLateSuccess = submits;
+  // An uncertain durable batch must not freeze unrelated read-only film
+  // selection. Its Core operation and SSE owner remain attached.
+  const unknownBatchRow = findClass(mount, 'media-import-selection').children.find(
+    row => row.dataset.sourceId === SOURCE_B);
+  assert(unknownBatchRow);
+  findClass(unknownBatchRow, 'media-import-episode-open').listeners.click();
+  await settle();
+  assert.strictEqual(findClass(mount, 'media-import-source').value, SOURCE_B,
+    'another film can be selected without signing out');
+  assert.strictEqual(submits, beforeLateSuccess, 'browsing never submits');
+  assert(operationStream(BATCH_OP_A), 'unknown Core batch remains observed');
+  assert(findClass(mount, 'media-import-batch-summary').textContent.includes(
+    'Ergebnis ungewiss'), 'batch result remains visible');
   await emitOperation(BATCH_OP_A);
   assert.strictEqual(submits, beforeLateSuccess,
     'SSE of an unknown result never creates another request');

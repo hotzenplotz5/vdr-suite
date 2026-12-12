@@ -659,9 +659,12 @@
       ? labels[status] : '';
   }
 
-  // A running mutation never blocks read-only selection and preview of film B.
+  // A single mutation or an uncertain durable import batch does not own
+  // read-only film navigation. Keep the durable batch and its SSE owner intact.
   function mayBrowseDuringOperation(view) {
-    return Boolean(view && view.attempt && !view.batch);
+    return Boolean(view && view.attempt && (!view.batch ||
+      (view.batch.durable && view.batch.kind === 'import' &&
+        view.attempt.state === 'outcome_unknown' && !view.submitting)));
   }
 
   // An unknown Core outcome must not lock unrelated read-only source browsing.
@@ -985,7 +988,7 @@
 
   function pinUnknownOnSourceChange(view, selectedSourceId) {
     const attempt = view.attempt;
-    if (!attempt || !attempt.operationId ||
+    if (!attempt || !attempt.operationId || view.batch ||
         attempt.state !== 'outcome_unknown' ||
         attempt.sourceId === selectedSourceId) return;
     // Preserve the exact operation ID and idempotency identity for manual
@@ -3551,8 +3554,8 @@
     view.folderList.replaceChildren();
     view.seriesGroups.replaceChildren();
     const navigate = function (path) {
-      if (!isCurrent(view) || view.batch ||
-          (view.attempt && !mayBrowseDuringOperation(view)) || !known.has(path))
+      if (!isCurrent(view) || ((view.batch || view.attempt) &&
+          !mayBrowseDuringOperation(view)) || !known.has(path))
         return;
       view.folderPath = path;
       view.seasonKey = '';
@@ -3835,8 +3838,8 @@
   // UX3 step 1: search/filter only the already authenticated, bounded
   // Agent/Core snapshot. No path guesses, filesystem requests or new grants.
   function filterVisibleSources(view, preserveSelection) {
-    if (!isCurrent(view) || view.batch ||
-        (view.attempt && !mayBrowseDuringOperation(view))) return;
+    if (!isCurrent(view) || ((view.batch || view.attempt) &&
+        !mayBrowseDuringOperation(view))) return;
     // An SSE inventory invalidation is presentation-only. Retain the live
     // selected preview/metadata when the exact source ID is still present.
     // Deliberate folder/filter changes and manual rescans still clear it.
@@ -3853,7 +3856,8 @@
       view.previewStatus = '';
       view.previewFailed = false;
       view.previewRetryButton.hidden = true;
-      resetBatchReview(view);
+      // Filtering is navigation, not cancellation of a durable Core batch.
+      if (!view.batch) resetBatchReview(view);
     }
     const query = String(view.searchInput.value || '').trim().toLowerCase();
     const mode = view.statusFilter.value;
@@ -3947,8 +3951,8 @@
         readableMediaTitle(item.label));
       open.type = 'button';
       open.addEventListener('click', function () {
-        if (!isCurrent(view) || view.batch ||
-            (view.attempt && !mayBrowseDuringOperation(view))) return;
+        if (!isCurrent(view) || ((view.batch || view.attempt) &&
+            !mayBrowseDuringOperation(view))) return;
         view.select.value = item.sourceId;
         view.markedSelect.value = '';
         view.releaseButton.disabled = true;
@@ -5005,7 +5009,8 @@
       view.previewResult.sourceId === id ? view.previewResult : null;
     // Recheck is also available after success; switching back is instant.
     view.previewRetryButton.hidden = !selected || (!plan && !view.previewFailed);
-    view.previewRetryButton.disabled = Boolean(view.batch);
+    view.previewRetryButton.disabled = Boolean(view.batch &&
+      !mayBrowseDuringOperation(view));
     const ready = Boolean(plan && plan.status === 'ready');
     // A space shortage blocks local import, not a PC-only marker decision.
     const needsEncode = Boolean(plan && plan.videoReencodeRequired &&
@@ -5138,7 +5143,9 @@
       : optionalHevcEncode && view.localReencode.checked
         ? 'Auf VDR nach H.264 umkodieren'
       : ready ? 'Diesen Film importieren' : 'Import nicht möglich';
-    if (!view.submitting && !view.attempt && !view.batch) {
+    if (view.batch || view.attempt || view.submitting) {
+      view.startButton.disabled = true;
+    } else {
       view.startButton.disabled = sourceUnresolved(view, id) || (needsEncode
         ? !(decision === 'desktop' || decision === 'skip' ||
           (ready && decision === 'import' && view.localReencode.checked))
@@ -5931,8 +5938,8 @@
       setMobilePane(view, 'media');
     });
     seasonFilter.addEventListener('change', function () {
-      if (!isCurrent(view) || view.batch ||
-          (view.attempt && !mayBrowseDuringOperation(view))) return;
+      if (!isCurrent(view) || ((view.batch || view.attempt) &&
+          !mayBrowseDuringOperation(view))) return;
       view.seasonKey = seasonFilter.value;
       view.checkedDuplicateIds.clear();
       view.checkedSourceIds.clear();
@@ -5953,9 +5960,8 @@
       return startDeleteBatch(view);
     });
     previewRetryButton.addEventListener('click', function () {
-      if (!isCurrent(view) ||
-          (view.attempt && !mayBrowseDuringOperation(view)) ||
-          view.batch || view.submitting ||
+      if (!isCurrent(view) || ((view.batch || view.attempt) &&
+          !mayBrowseDuringOperation(view)) || view.submitting ||
           !view.sources.includes(view.select.value)) return;
       refreshSelectedPreview(view, true);
     });
