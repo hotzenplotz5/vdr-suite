@@ -154,7 +154,71 @@ assert.strictEqual(missing,0);
 errorHandler();
 assert.strictEqual(missing,1);
 
+
+async function verifySearchRecordingMount(searchSource) {
+  const appSource = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const ownerSource = fs.readFileSync(path.join(__dirname, '..', 'recordings2.js'), 'utf8');
+  const start = appSource.indexOf('function selectModule(moduleName)');
+  const end = appSource.indexOf('\nfunction markSelected(', start);
+  const searchStart = searchSource.indexOf('  function returnHome()');
+  const searchEnd = searchSource.indexOf('  function openEpg(', searchStart);
+  assert(start >= 0 && end > start && searchStart >= 0 && searchEnd > searchStart);
+  let visible = 'overview';
+  let detail = null;
+  let callbacks;
+  let reopened = 0;
+  let folderRequests = 0;
+  const tab = {dataset:{module:'recordings2'},classList:{contains:()=>false,toggle(){}},
+    addEventListener(){}};
+  const document = {querySelector:()=>tab,querySelectorAll:()=>[tab],
+    getElementById:()=>null,addEventListener(){}};
+  const window = {
+    setTimeout(){},scrollTo(){},
+    VdrSuiteRecordings2Shared:{
+      selectedBackendId:()=> 'default',
+      platform:()=>({getSelectedModule:()=>window.getSelectedModule()}),
+      mountTarget:()=>({classList:{remove(){}}})
+    },
+    VdrSuiteRecordings2BrowserView:{create(config){
+      callbacks=config;
+      return {renderDetail(){detail=config.getState().selectedRecording;visible='recordings2';},
+        destroy(){detail=null;}};
+    }},
+    VdrSuiteRecordings2FolderRefresh:{create:()=>({
+      stop(){},schedule(){},requestFolder(){folderRequests++;return Promise.resolve({});}
+    })},
+    VdrSuiteClientApi:{requestJson:()=>Promise.resolve({
+      recordingId:'rec_0123456789abcdef0123456789abcdef',backendId:'default',title:'Die Blechtrommel'
+    })}
+  };
+  const ctx={window,global:window,document,console,selectedModule:'overview',
+    placeMediaImportTab(){},placeImageGalleryTab(){},renderMediaToolsHomeShortcut(){},
+    closeHomeHevcStream(){},clearMusicHome(){},clearImageGalleryHome(){},currentSnapshot:{},
+    renderSelectedModule(){visible=window.getSelectedModule();},shouldPublishHomeResume(){return false;},
+    rememberScroll(){},closeDialog(){},openDialog(){reopened++;},
+    ensureDetailRuntimes:()=>Promise.resolve(),selectedBackendId:()=> 'default',
+    showNavigationError(error){throw error;}
+  };
+  vm.runInNewContext(appSource.slice(start,end)+'\nwindow.selectModule=selectModule;window.getSelectedModule=()=>selectedModule;\n'+
+    ownerSource+'\n'+searchSource.slice(searchStart,searchEnd)+'\nwindow.openSearchRecording=openRecording;',ctx);
+  const hit={recordingId:'rec_0123456789abcdef0123456789abcdef',backendId:'default',title:'Blechtrommel'};
+  await window.openSearchRecording(hit);
+  assert.strictEqual(window.getSelectedModule(),'recordings2');
+  assert.strictEqual(visible,'recordings2');
+  assert.strictEqual(detail.title,'Die Blechtrommel','real Recording owner must render the resolved search hit');
+  assert.strictEqual(folderRequests,0,'opening a hit must not fetch the recording folder');
+  callbacks.closeDetail();
+  assert.strictEqual(window.getSelectedModule(),'overview');
+  assert.strictEqual(reopened,1,'Back must reopen the retained search');
+  await window.openSearchRecording(hit);
+  assert.strictEqual(detail.title,'Die Blechtrommel');
+  callbacks.goHome();
+  assert.strictEqual(window.getSelectedModule(),'overview');
+  assert.strictEqual(reopened,1,'explicit Home must not reopen search');
+}
+
 (async function run() {
+  await verifySearchRecordingMount(source);
   const first = deferred();
   const second = deferred();
   let calls = 0;
