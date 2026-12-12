@@ -151,7 +151,7 @@ NativeTimerDeleteProductiveRuntimeSummary advanceNativeTimerDeleteRuntimeOnce(
                 {MutationOperationState::accepted,
                  MutationOperationState::dispatching,
                  MutationOperationState::executedUnverified,
-                 MutationOperationState::outcomeUnknown}, 64);
+                 MutationOperationState::outcomeUnknown}, 64, true);
         }
         MutationOperationRepositoryListResult selected;
         const auto found = operations.findById(readbackOperationId);

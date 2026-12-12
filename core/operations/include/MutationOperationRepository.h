@@ -115,10 +115,13 @@ public:
     // Bounded lifecycle discovery for productive runtime owners. This is a
     // read of the existing MutationOperation authority, not a scheduling or
     // retry queue. Callers select the exact action family and states they own.
+    // Periodic owners can explicitly defer discovery on local DB contention;
+    // maintenanceBlocked is not an authoritative empty result.
     MutationOperationRepositoryListResult listByActionFamilyAndStates(
         const std::string& actionFamily,
         const std::vector<MutationOperationState>& states,
-        std::size_t limit) const;
+        std::size_t limit,
+        bool deferOnContention = false) const;
 
     // Read-only actor/backend-scoped recovery from the existing operation journal.
     MutationOperationRepositoryListResult listRecentForActorBackendActionFamily(

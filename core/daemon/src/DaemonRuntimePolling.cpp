@@ -137,7 +137,13 @@ void DaemonRuntime::stopProviderPolling()
 std::string DaemonRuntime::providerPollGeneration(const std::string& backendId) const
 {
     if (!backendAgentRepository_) return {};
+    const auto started = std::chrono::steady_clock::now();
     const auto agent = backendAgentRepository_->findAgentForBackend(backendId);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - started).count();
+    if (elapsed >= 250000)
+        std::cerr << ("CORE_PROVIDER_GENERATION duration_us=" +
+            std::to_string(elapsed) + "\n");
     if (!agent) return {};
     return agent->agentId + "\n" + agent->agentInstanceId + "\n" +
         std::to_string(agent->backendGeneration) +

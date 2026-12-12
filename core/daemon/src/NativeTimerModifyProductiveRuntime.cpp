@@ -236,7 +236,7 @@ void advanceFamily(
                 {MutationOperationState::accepted,
                  MutationOperationState::dispatching,
                  MutationOperationState::executedUnverified,
-                 MutationOperationState::outcomeUnknown}, 256);
+                 MutationOperationState::outcomeUnknown}, 256, true);
         }
         MutationOperationRepositoryListResult selected;
         const auto found = operations.findById(readbackOperationId);

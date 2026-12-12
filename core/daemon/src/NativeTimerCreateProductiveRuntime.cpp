@@ -247,7 +247,7 @@ advanceNativeTimerCreateRuntimeOnce(
                         MutationOperationState::executedUnverified,
                         MutationOperationState::outcomeUnknown,
                     },
-                    kMaximumRuntimeCandidates);
+                    kMaximumRuntimeCandidates, true);
         }
         MutationOperationRepositoryListResult selected;
         const auto found = operationRepository.findById(readbackOperationId);

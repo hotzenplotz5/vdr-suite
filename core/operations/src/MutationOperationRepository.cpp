@@ -675,7 +675,8 @@ MutationOperationRepositoryListResult
 MutationOperationRepository::listByActionFamilyAndStates(
     const std::string& actionFamily,
     const std::vector<MutationOperationState>& states,
-    std::size_t limit) const
+    std::size_t limit,
+    bool deferOnContention) const
 {
     MutationOperationRepositoryListResult result;
     if (!safeIdentity(actionFamily) || states.empty() || states.size() > 8 ||
@@ -683,6 +684,18 @@ MutationOperationRepository::listByActionFamilyAndStates(
     {
         result.status = MutationOperationRepositoryStatus::invalid;
         return result;
+    }
+
+    if (deferOnContention)
+    {
+        auto lease = database_.tryAcquireTransactionLease();
+        if (!lease.owns_lock())
+        {
+            result.status = MutationOperationRepositoryStatus::maintenanceBlocked;
+            return result;
+        }
+        // Scope the existing lease to candidate discovery, not execution.
+        return listByActionFamilyAndStates(actionFamily, states, limit, false);
     }
 
     std::string sql = std::string("SELECT ") + kColumns +

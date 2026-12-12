@@ -2,6 +2,8 @@
 #include "MutationOperation.h"
 #include "MutationOperationRepository.h"
 
+#include <sqlite3.h>
+
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -222,6 +224,40 @@ void assertBatchDiscoveryDoesNotWaitForWriter()
         assert(repository.reserve(next).ok());
         const std::vector<std::string> expected{first.operationId};
         assert(repository.listReadyMediaImportBatchIds(1100) == expected);
+        const auto timer = makeOperation("op-timer-discovery", "idem-timer-discovery",
+            "sha256:timer-discovery");
+        assert(repository.reserve(timer).ok());
+        const auto discoverTimer = [&] {
+            return repository.listByActionFamilyAndStates(
+                "timer.delete", {MutationOperationState::accepted}, 64, true);
+        };
+        const auto checkDeferredTimer = [&](auto release) {
+            auto pendingTimer = std::async(std::launch::async, discoverTimer);
+            const auto ready = pendingTimer.wait_for(std::chrono::seconds(2));
+            release();
+            const auto deferred = pendingTimer.get();
+            assert(ready == std::future_status::ready);
+            assert(deferred.status == MutationOperationRepositoryStatus::maintenanceBlocked);
+            assert(deferred.operations.empty());
+            const auto retried = discoverTimer();
+            assert(retried.ok());
+            assert(retried.operations.size() == 1);
+            assert(retried.operations.front().operationId == timer.operationId);
+            assert(retried.operations.front().operationRevision == "1");
+            assert(retried.operations.front().state == MutationOperationState::accepted);
+        };
+        {
+            auto writerLease = writer.acquireTransactionLease();
+            checkDeferredTimer([&] { writerLease.unlock(); });
+        }
+        {
+            auto* connectionMutex = sqlite3_db_mutex(reader.handle());
+            assert(connectionMutex != nullptr);
+            sqlite3_mutex_enter(connectionMutex);
+            checkDeferredTimer([&] { sqlite3_mutex_leave(connectionMutex); });
+        }
+        std::cout << "TIMER_DISCOVERY_NONBLOCKING=PASS\n";
+
         auto lease = writer.acquireTransactionLease();
         auto pending = std::async(std::launch::async, [&] {
             return repository.listReadyMediaImportBatchIds(1100);
