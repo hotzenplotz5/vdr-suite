@@ -192,36 +192,7 @@ int DaemonRuntime::run()
                 publishChanges(mediaCheckRuntime_->takeCompletedBackends(), VdrChangeType::MediaCheckCompleted);
             reportPhase("media_check_change_publish");
             const auto now = std::chrono::steady_clock::now();
-            // Core owns continuation of already-confirmed, durably reserved
-            // per-source imports. No browser/SSE connection drives dispatch.
-            // This uses the existing daemon lifecycle tick, not a new worker.
-            if (now - lastDurableBatchProgress >= std::chrono::seconds(2)) {
-                lastDurableBatchProgress = now;
-                try { progressDurableMediaImportBatches(); }
-                catch (...) {
-                    std::cerr << "Durable Media Import batch progression failed"
-                              << std::endl;
-                }
-                reportPhase("media_import_batch_progress");
-                try { progressDurableMediaShrinkAutoPublish(); }
-                catch (...) {
-                    std::cerr << "Durable HEVC auto-publication progression failed"
-                              << std::endl;
-                }
-                reportPhase("hevc_auto_publish");
-            }
-            if (now - lastMediaImportPoll >= std::chrono::minutes(1)) {
-                lastMediaImportPoll = now;
-                try {
-                    pollScheduledMediaImport();
-                } catch (...) {
-                    // A failed optional automation can never terminate the
-                    // daemon's HTTP / recording service.
-                    std::cerr << "Media Import automation failed closed"
-                              << std::endl;
-                }
-                reportPhase("scheduled_media_import");
-            }
+            runMediaToolsMaintenance(now, lastDurableBatchProgress, lastMediaImportPoll, reportPhase);
             publishPendingHbbtvPresentationChanges();
             reportPhase("hbbtv_publish");
             publishPendingMusicChanges();

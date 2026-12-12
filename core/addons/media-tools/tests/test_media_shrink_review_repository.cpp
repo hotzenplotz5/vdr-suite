@@ -4,6 +4,8 @@
 #include "MutationOperationRepository.h"
 
 #include <cassert>
+#include <chrono>
+#include <future>
 #include <sqlite3.h>
 #include <filesystem>
 #include <vector>
@@ -262,6 +264,23 @@ int main()
         const auto persisted = reviews2.find("actor-a","backend-a",reviewId);
         assert(persisted.ok() && persisted.review.state == "staged" &&
                persisted.review.revision == 1);
+        const std::vector<std::string> ready{"op-restart-stage"};
+        assert(reviews2.listAutoPublishStageOperationIds(128) == ready);
+        Database competingWriter;
+        assert(competingWriter.open(cleanup.name));
+        auto lease = competingWriter.acquireTransactionLease();
+        auto discovery = std::async(std::launch::async, [&] {
+            return reviews2.listAutoPublishStageOperationIds(128);
+        });
+        const auto status = discovery.wait_for(std::chrono::seconds(2));
+        lease.unlock();
+        const auto deferred = discovery.get();
+        assert(status == std::future_status::ready && deferred.empty());
+        assert(reviews2.listAutoPublishStageOperationIds(128) == ready);
+        const auto unchanged = reviews2.find("actor-a", "backend-a", reviewId);
+        assert(unchanged.ok() && unchanged.review.state == "staged" &&
+               unchanged.review.revision == 1);
+        std::cout << "HEVC_AUTO_PUBLISH_NONBLOCKING_DISCOVERY=PASS\n";
         auto publish = operation("op-restart-publish","media.shrink.publish",
             "MediaShrinkReview",reviewId,"1",
             MutationOperationVerificationPolicy::reconciliationRequired);

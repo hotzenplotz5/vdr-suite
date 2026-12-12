@@ -183,6 +183,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <chrono>
 #include <functional>
 #include <thread>
 #include <memory>
@@ -221,6 +222,11 @@ private:
     void publishPendingSuiteBridgeRecordingHints();
     void publishMediaImportChanges();
     void pollScheduledMediaImport();
+    void runMediaToolsMaintenance(
+        std::chrono::steady_clock::time_point now,
+        std::chrono::steady_clock::time_point& lastDurableBatchProgress,
+        std::chrono::steady_clock::time_point& lastMediaImportPoll,
+        const std::function<void(const char*)>& reportPhase);
     void progressDurableMediaImportBatches();
     // Continue only Stage operations with explicit durable autoPublish=true.
     // Reuses the existing verified Publish operation; no second encoder job.
