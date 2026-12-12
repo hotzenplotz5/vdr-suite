@@ -28,6 +28,28 @@
 | PERM.5 | Bestehende Account-Administration als Anwendungs-Owner beibehalten; Debian/Ubuntu/yaVDR, MLD/Yocto und VDR-Suite-OS an gemeinsamen Hostvertrag anbinden. | TEILWEISE IMPLEMENTIERT – gemeinsamer opt-in nativer Paketvertrag, MLD-bbappend-Kandidat und regulärer Debian-Paketbau mit ausgewählten Medienpfaden; externes MLD-Rezept und VDR-Suite-OS nicht integriert/verifiziert. |
 | PERM.6 | Relevante Tests: mehrere Quellen/Änderungen, verschiedene Dienstidentitäten, fehlende DAC-Rechte, read-only Mount, Upgrade/Bestandserhalt; realer MP4-/MKV-Import und VDR-Wiedergabe auf yaVDR und MLD. | TEILWEISE – [Add-on-CI 48743837550](https://github.com/hotzenplotz5/vdr-suite/actions/runs/48743837550) vollständig PASS und Paket-/Frontend-Regressionsjobs von [CI 48743837459](https://github.com/hotzenplotz5/vdr-suite/actions/runs/48743837459) PASS für `de787640a4d6e61adaed165622258a234f615515`; Fast-CI scheitert an test-github-update-safety-handoff. Neuer Debian-Kandidat und REAL-VDR offen. |
 
+**MLD-Importbefund 12.12.2026 (Testerbericht, keine eigene Hostabnahme):**
+Zwei Worker-Aufträge meldeten Exit 82
+(`promotion_unsupported_or_invalid`), nachgewiesen am abschließenden
+`renameat2(RENAME_NOREPLACE)`. Die genaue native errno-Ursache und das
+MLD-Zieldateisystem wurden nicht einzeln bestätigt. Der normale Import
+behält den atomaren No-Replace-Pfad. Für ENOSYS, EINVAL und EOPNOTSUPP
+verwendet er unter dem vorhandenen Import-Flock eine exklusive
+`mkdir`-Reservierung des .rec-Ziels und POSIX-`rename` des bereits
+vollständig geprüften Verzeichnisses auf die eigene leere Reservierung.
+Existierende (auch leere) Ziele werden nicht als Reservierung verwendet;
+nichtleere Ziele kann POSIX rename nicht ersetzen. Auf normalen Fehlern
+wird nur die identifizierte leere Reservierung mit rmdir entfernt.
+Ein nicht kooperierender Schreiber mit Schreibrecht auf dem Elternordner
+kann eine leere Reservierung zwischen Identitätsprüfung und rename
+austauschen; POSIX bietet hier keinen allgemeinen atomaren
+No-Replace-Ersatz. Ein Prozessabbruch in diesem kurzen Fenster kann
+eine leere .rec-Reservierung hinterlassen, die nicht automatisch
+entfernt wird. Keine rekursive Bestandsreparatur, keine Lock-Löschung,
+kein erneuter Import ohne verifizierten Auftrag. Regressionen injizieren
+die drei nativen Fehler im isolierten Kindprozess, ohne Produktiv-Flag.
+CI und tatsächliche MLD-Wiedergabe sind separat nachzuweisen.
+
 **Fortsetzung PERM.7–12 (Maintainer-Auftrag 11.12.2026):** Der
 [Suite-weite Medienpfadvertrag](../../docs/planning/media-path-permissions.md)
 ist die gemeinsame Fortsetzungsroadmap. PERM.0–6 und ihre historischen

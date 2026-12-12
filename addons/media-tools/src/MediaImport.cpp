@@ -156,6 +156,69 @@ struct FdGuard {
     FdGuard& operator=(const FdGuard&) = delete;
 };
 
+[[noreturn]] void throwPromotionError(int error) {
+    switch (error) {
+    case ENOSYS: case EINVAL: case EOPNOTSUPP:
+        throw std::runtime_error("recording promotion unsupported or invalid");
+    case EACCES: case EPERM:
+        throw std::runtime_error("recording promotion permission denied");
+    case EEXIST: case ENOTEMPTY: case EISDIR: case ENOTDIR:
+        throw std::runtime_error("recording promotion destination exists");
+    case EXDEV:
+        throw std::runtime_error("recording promotion crosses filesystems");
+    case EROFS:
+        throw std::runtime_error("recording promotion read-only filesystem");
+    case ENOSPC:
+        throw std::runtime_error("recording promotion no space");
+    default:
+        throw std::runtime_error("atomic non-overwriting recording promotion failed");
+    }
+}
+
+// POSIX fallback: the existing per-video-root import flock excludes other
+// Suite imports. mkdir reserves the exact leaf without replacing anything,
+// including an empty pre-existing directory or symlink. POSIX rename can
+// then replace ONLY an empty directory, not an actual populated recording.
+// Never use exists()+unconditional rename onto an unreserved destination.
+// A non-cooperating writer with access to the parent can still replace an
+// empty reservation in the interval between the identity check and rename;
+// POSIX has no general conditional directory rename on these filesystems.
+void promoteImportRecording(const fs::path& staged, const fs::path& destination) {
+    if (::syscall(SYS_renameat2, AT_FDCWD, staged.c_str(), AT_FDCWD,
+                  destination.c_str(), RENAME_NOREPLACE) == 0) return;
+    const int nativeError = errno;
+    if (nativeError != ENOSYS && nativeError != EINVAL &&
+        nativeError != EOPNOTSUPP) throwPromotionError(nativeError);
+
+    // Check parent filesystem before creating a visible empty reservation.
+    struct stat sourceStat{}, parentStat{};
+    if (::lstat(staged.c_str(), &sourceStat) != 0) throwPromotionError(errno);
+    if (::stat(destination.parent_path().c_str(), &parentStat) != 0)
+        throwPromotionError(errno);
+    if (sourceStat.st_dev != parentStat.st_dev) throwPromotionError(EXDEV);
+    if (::mkdir(destination.c_str(), 0700) != 0) throwPromotionError(errno);
+
+    // Do not clean up arbitrary paths recursively. Keep the reservation FD
+    // open to prevent inode reuse during the identity check and cleanup.
+    FdGuard reserved(::open(destination.c_str(),
+                           O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (reserved.fd < 0) throwPromotionError(errno);
+    struct stat identity{};
+    if (::fstat(reserved.fd, &identity) != 0) throwPromotionError(errno);
+    const auto stillReserved = [&]() {
+        struct stat current{};
+        return ::lstat(destination.c_str(), &current) == 0 &&
+            S_ISDIR(current.st_mode) && current.st_dev == identity.st_dev &&
+            current.st_ino == identity.st_ino;
+    };
+    if (!stillReserved()) throwPromotionError(EEXIST);
+    if (::rename(staged.c_str(), destination.c_str()) == 0) return;
+    const int fallbackError = errno;
+    // rmdir cannot delete populated recordings; never remove a changed inode.
+    if (stillReserved()) (void)::rmdir(destination.c_str());
+    throwPromotionError(fallbackError);
+}
+
 // VDR reads <videoRoot>/.update with *whole-second* timestamps. Its
 // cRecordings::NeedsUpdate() compares lastUpdate < st_mtime, while a scanner
 // sets lastUpdate = time(NULL). Touching .update immediately after an external
@@ -1446,31 +1509,9 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
             "duplicate appeared before recording publication");
     const auto destination = plan.titleDirectory / leaf;
     require(!fs::exists(destination), "destination recording already exists");
-    // Atomic no-replace promotion of the canonical .rec only; the private
-    // parent and source snapshot never become part of a visible recording.
-    const long rc = ::syscall(SYS_renameat2, AT_FDCWD,
-                              stagedRecording.c_str(), AT_FDCWD,
-                              destination.c_str(), RENAME_NOREPLACE);
-    if (rc != 0) {
-        // Preserve the actual syscall cause before any cleanup changes errno.
-        // No fallback that could overwrite an existing VDR recording.
-        switch (errno) {
-        case ENOSYS: case EINVAL: case EOPNOTSUPP:
-            throw std::runtime_error("recording promotion unsupported or invalid");
-        case EACCES: case EPERM:
-            throw std::runtime_error("recording promotion permission denied");
-        case EEXIST: case ENOTEMPTY:
-            throw std::runtime_error("recording promotion destination exists");
-        case EXDEV:
-            throw std::runtime_error("recording promotion crosses filesystems");
-        case EROFS:
-            throw std::runtime_error("recording promotion read-only filesystem");
-        case ENOSPC:
-            throw std::runtime_error("recording promotion no space");
-        default:
-            throw std::runtime_error("atomic non-overwriting recording promotion failed");
-        }
-    }
+    // Prefer the kernel's atomic no-replace operation. Older kernels and
+    // some filesystems do not implement its flags.
+    promoteImportRecording(stagedRecording, destination);
     newDirectories.paths.clear(); // retain directories only after visible .rec exists
     notifyVdrRecordingsChanged(plan.videoRoot);
     return destination;

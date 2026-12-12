@@ -15,6 +15,11 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
 
 using namespace vdrsuite::mediatools;
 namespace fs = std::filesystem;
@@ -169,8 +174,51 @@ void mustFail(F&& f) {
     assert(threw);
 }
 
+// Test the real production import path on a disposable directory with only
+// renameat2 forced to fail. All other syscalls, including mkdir and rename,
+// run normally. No production config knob or second publication path.
+void exercisePromotionFallback(int nativeError) {
+    Fixture f;
+    const pid_t child = ::fork();
+    assert(child >= 0);
+    if (child == 0) {
+        struct sock_filter filter[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0), // seccomp_data.nr
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_renameat2, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO |
+                static_cast<unsigned int>(nativeError)),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+        };
+        struct sock_fprog program = {
+            static_cast<unsigned short>(sizeof(filter) / sizeof(filter[0])), filter};
+        assert(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0);
+        assert(::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0);
+        FakeProcess runner;
+        const auto plan = inspectImport(f.request());
+        const auto result = executeRemuxImport(plan, runner,
+                                              [](const ImportPlan&) {});
+        assert(fs::is_regular_file(result / "00001.ts"));
+        assert(fs::is_regular_file(result / "index"));
+        assert(fs::is_regular_file(result / "info"));
+        assert(fs::exists(f.source));
+        mustFail([&]() { (void)inspectImport(f.request()); });
+        assert(fs::is_regular_file(result / "00001.ts"));
+        ::_exit(0);
+    }
+    int status = 0;
+    assert(::waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(fs::exists(f.source));
+    for (const auto& entry : fs::directory_iterator(f.video))
+        assert(entry.path().filename().string().find(".vdr-suite-import-") != 0);
+}
+
 int main() {
     int checks = 0;
+    exercisePromotionFallback(ENOSYS);
+    exercisePromotionFallback(EINVAL);
+    exercisePromotionFallback(EOPNOTSUPP);
+    checks += 3;
     {
         // PERM.2: classify only the evidence from the existing access check.
         assert(std::string(importTargetAccessFailure(false, 0)).empty());
