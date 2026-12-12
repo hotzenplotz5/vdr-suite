@@ -63,6 +63,8 @@
     hbbtvMediaPresentationBaselineRevision: 0,
     hbbtvMediaPresentationReady: false,
     hbbtvSurfaceStyle: null,
+    hbbtvBroadcastPresentation: null,
+    hbbtvBroadcastWindowed: false,
     hbbtvSurfaceObserver: null,
     hbbtvMediaSwitchTail: Promise.resolve(),
     hbbtvInputTail: Promise.resolve(),
@@ -662,7 +664,55 @@
     observer.observe(video);
   }
 
+  // Keep the canonical full-size broadcast behind a transparent launcher.
+  // If the provider requests a windowed broadcast plane (e.g. the mini-TV
+  // inside a media library), suppress that picture and sound instead.
+  // The existing media read reports geometry even without a broadband source.
+  // Visibility (not display:none) preserves the measured video viewport.
+  function restoreHbbtvBroadcastPresentation() {
+    const saved = state.hbbtvBroadcastPresentation;
+    if (!saved) return;
+    state.hbbtvBroadcastPresentation = null;
+    if (saved.visibility) {
+      saved.video.style.setProperty('visibility', saved.visibility, saved.priority);
+    } else {
+      saved.video.style.removeProperty('visibility');
+    }
+    saved.video.muted = saved.muted;
+  }
+
+  function syncHbbtvBroadcastPresentation() {
+    const video = hbbtvVideo();
+    const canvas = hbbtvCanvas();
+    const saved = state.hbbtvBroadcastPresentation;
+    if (saved && saved.video !== video) restoreHbbtvBroadcastPresentation();
+
+    // Keep an already suppressed player suppressed across canvas recreation,
+    // but do not suppress a new player before the first actual frame arrives.
+    const hasFrame = canvas && !canvas.hidden && canvas.dataset &&
+      Number(canvas.dataset.hbbtvRevision) > 0;
+    const suppress = state.active && hbbtvSessionCanPresent() &&
+      !state.hbbtvSessionBusy && !state.hbbtvMediaAttached &&
+      state.hbbtvBroadcastWindowed && video &&
+      video.style && (hasFrame || state.hbbtvBroadcastPresentation);
+    if (!suppress) {
+      restoreHbbtvBroadcastPresentation();
+      return;
+    }
+    if (!state.hbbtvBroadcastPresentation) {
+      state.hbbtvBroadcastPresentation = {
+        video: video,
+        visibility: video.style.getPropertyValue('visibility'),
+        priority: video.style.getPropertyPriority('visibility'),
+        muted: video.muted
+      };
+    }
+    video.style.setProperty('visibility', 'hidden', 'important');
+    video.muted = true;
+  }
+
   function clearHbbtvOverlay() {
+    restoreHbbtvBroadcastPresentation();
     restoreHbbtvSurface();
     const canvas = hbbtvCanvas();
     if (!canvas) return;
@@ -749,6 +799,7 @@
   }
 
   function updateHbbtvSessionUi() {
+    syncHbbtvBroadcastPresentation();
     const mount = mountTarget();
     if (!mount || typeof mount.querySelector !== 'function') return;
 
@@ -786,6 +837,7 @@
     state.hbbtvMediaPresentationBaselineRevision = 0;
     state.hbbtvMediaPresentationReady = false;
     restoreHbbtvMediaVideoComposition();
+    state.hbbtvBroadcastWindowed = false;
     state.hbbtvInputTail = Promise.resolve();
     state.hbbtvInputSequence += 1;
     state.hbbtvInputDiagnostic = null;
@@ -1377,6 +1429,7 @@
     state.hbbtvMediaPresentationBaselineRevision = 0;
     state.hbbtvMediaPresentationReady = false;
     restoreHbbtvMediaVideoComposition();
+    syncHbbtvBroadcastPresentation();
   }
 
   function restoreBroadcastAfterHbbtv(sequence) {
@@ -1615,6 +1668,15 @@
           Number.isSafeInteger(revision) && revision > 0) {
         return startHbbtvMediaPlayback(media, sequence);
       }
+
+      // The provider exposes the last VideoSize/VideoFullscreen request
+      // even in the none/stopped state. Do not resize broadcast to that hole.
+      // A fullscreen launcher keeps the broadcast visible and audible; a
+      // windowed broadcast is hidden/muted until fullscreen is requested again.
+      const geometry = normalizedHbbtvMediaGeometry(media);
+      state.hbbtvBroadcastWindowed = media.fullscreen === false &&
+        geometry.width > 0 && geometry.height > 0;
+      syncHbbtvBroadcastPresentation();
 
       if (mediaState === 'failed') {
         state.hbbtvMediaError = 'HbbTV-Medienquelle ist fehlgeschlagen.';
