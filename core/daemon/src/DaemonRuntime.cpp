@@ -16,6 +16,7 @@
 #include <chrono>
 #include <exception>
 #include <iostream>
+#include <string>
 
 std::atomic<bool> DaemonRuntime::shutdownRequested_(false);
 
@@ -148,9 +149,24 @@ int DaemonRuntime::run()
         },
         [this, lastVdrPoll, lastMediaImportPoll,
          lastDurableBatchProgress]() mutable {
+            // The serial HTTP owner must identify slow completion work even
+            // when the optional verbose Core performance trace is disabled.
+            auto phaseStarted = std::chrono::steady_clock::now();
+            const auto reportPhase = [&phaseStarted](const char* phase) {
+                const auto finished = std::chrono::steady_clock::now();
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    finished - phaseStarted).count();
+                if (ms >= 250)
+                    std::cerr << ("CORE_TICK_STALL phase=" + std::string(phase) +
+                        " duration_ms=" + std::to_string(ms) + "\n");
+                phaseStarted = finished;
+            };
             publishCompletedRecordingRefreshes();
+            reportPhase("recording_refresh_publish");
             publishCompletedEpgMetadata();
+            reportPhase("epg_metadata_publish");
             publishRecordingPresentationChanges();
+            reportPhase("recording_presentation_publish");
             // The serial owner allocates all SnapshotChangeFeed sequences.
             const bool feedReady = snapshotChangeFeed_ && snapshotChangeFeedService_ &&
                 liveTransportService_ && snapshotCacheService_;
@@ -169,9 +185,12 @@ int DaemonRuntime::run()
             // Progress invalidates backend-scoped views; clients read their own actor state.
             publishChanges(ContinueWatchingApiRuntime::instance().takePendingProgressBackends(),
                 VdrChangeType::ContinueWatchingChanged);
+            reportPhase("metadata_history_change_publish");
             publishMediaImportChanges();
+            reportPhase("media_import_change_publish");
             if (mediaCheckRuntime_ && feedReady)
                 publishChanges(mediaCheckRuntime_->takeCompletedBackends(), VdrChangeType::MediaCheckCompleted);
+            reportPhase("media_check_change_publish");
             const auto now = std::chrono::steady_clock::now();
             // Core owns continuation of already-confirmed, durably reserved
             // per-source imports. No browser/SSE connection drives dispatch.
@@ -183,11 +202,13 @@ int DaemonRuntime::run()
                     std::cerr << "Durable Media Import batch progression failed"
                               << std::endl;
                 }
+                reportPhase("media_import_batch_progress");
                 try { progressDurableMediaShrinkAutoPublish(); }
                 catch (...) {
                     std::cerr << "Durable HEVC auto-publication progression failed"
                               << std::endl;
                 }
+                reportPhase("hevc_auto_publish");
             }
             if (now - lastMediaImportPoll >= std::chrono::minutes(1)) {
                 lastMediaImportPoll = now;
@@ -199,13 +220,18 @@ int DaemonRuntime::run()
                     std::cerr << "Media Import automation failed closed"
                               << std::endl;
                 }
+                reportPhase("scheduled_media_import");
             }
             publishPendingHbbtvPresentationChanges();
+            reportPhase("hbbtv_publish");
             publishPendingMusicChanges();
+            reportPhase("music_publish");
             publishPendingSuiteBridgeRecordingHints();
+            reportPhase("suitebridge_hint_publish");
             // Every completion wake drains on the serial owner, independently
             // of the five-second maintenance/provider scheduling cadence.
             publishCompletedVdrPolls();
+            reportPhase("provider_completion_publish");
             const bool externalHint = externalVdrChangeHint_.exchange(false);
 
             if (!externalHint &&
@@ -216,6 +242,7 @@ int DaemonRuntime::run()
 
             lastVdrPoll = now;
             pollVdrAndUpdateChangeFeed();
+            reportPhase("vdr_poll");
         }, recordingCompletionWakeup_,
         [this](const std::string& backendId) {
             if (!snapshotChangeFeed_ || !snapshotChangeFeedService_ ||

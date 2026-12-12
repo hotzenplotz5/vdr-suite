@@ -196,13 +196,13 @@ Database::TransactionLease Database::acquireTransactionLease()
         return value && value[0] == '1' && value[1] == '\0';
     }();
     const auto acquire = [&](std::recursive_mutex& mutex) {
-        if (!trace) return TransactionLease(mutex);
         const auto started = std::chrono::steady_clock::now();
         TransactionLease lease(mutex);
         const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - started).count();
-        std::cerr << ("CORE_PERF phase=sqlite.transaction_mutex_wait duration_us=" +
-                     std::to_string(elapsed) + "\n");
+        if (trace || elapsed >= 250000)
+            std::cerr << ("CORE_PERF phase=sqlite.transaction_mutex_wait duration_us=" +
+                         std::to_string(elapsed) + "\n");
         return lease;
     };
     if (databaseFilename.empty())

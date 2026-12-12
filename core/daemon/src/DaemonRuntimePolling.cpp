@@ -201,8 +201,8 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             now - stageStarted);
         if (elapsed >= std::chrono::seconds(2))
-            std::cerr << "VDR_POLL_STALL phase=" << stage
-                      << " duration_ms=" << elapsed.count() << std::endl;
+            std::cerr << ("VDR_POLL_STALL phase=" + std::string(stage) +
+                " duration_ms=" + std::to_string(elapsed.count()) + "\n");
         if (trace)
             std::cerr << ("CORE_PERF phase=lifecycle." + std::string(stage) +
                 " duration_us=" + std::to_string(std::chrono::duration_cast<
