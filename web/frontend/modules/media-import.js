@@ -1874,7 +1874,7 @@
           'in VDR importieren? ' + deferred + ' bleiben zurückgestellt oder ' +
           'werden wegen einer Dublette übersprungen. ' +
           'Jeder Auftrag wird separat geprüft. Keine Videoumkodierung freigegeben.')) return;
-    const batch = {remaining: ids.slice(), total: ids.length, completed: 0,
+    const batch = {kind: 'import', remaining: ids.slice(), total: ids.length, completed: 0,
       waiting: '', review: review, durable: true, id: makeBatchId(),
       operations: []};
     view.batch = batch;
