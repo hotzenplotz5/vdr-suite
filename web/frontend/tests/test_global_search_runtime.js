@@ -20,6 +20,64 @@ const source = fs.readFileSync(
   'utf8'
 );
 
+
+function verifySearchLauncherOwnership() {
+  const appSource = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const shellStart = appSource.indexOf("document.querySelectorAll('[data-brand-module]').forEach");
+  const shellEnd = appSource.indexOf('\nrefreshDetailButton.addEventListener', shellStart);
+  const searchStart = source.indexOf('  function installLauncher()');
+  const searchEnd = source.indexOf('\n  const api =', searchStart);
+  assert(shellStart >= 0 && shellEnd > shellStart);
+  assert(searchStart >= 0 && searchEnd > searchStart);
+
+  function launcher(moduleName) {
+    const listeners = {};
+    return {
+      dataset: {brandModule: moduleName},
+      addEventListener(type, callback) {
+        (listeners[type] ||= []).push(callback);
+      },
+      dispatch(type, key) {
+        const event = {type, key, preventDefault() {}};
+        for (const callback of listeners[type] || []) callback(event);
+      }
+    };
+  }
+  const searchButton = launcher('search');
+  const recordingsButton = launcher('recordings2');
+  const homeButton = launcher('overview');
+  const selected = [];
+  let dialogs = 0;
+  let scrolls = 0;
+  const context = {
+    document: {
+      querySelectorAll: () => [homeButton, recordingsButton, searchButton],
+      querySelector: () => searchButton
+    },
+    selectedModule: 'overview',
+    selectModule: name => selected.push(name),
+    detailDataElement: {scrollIntoView: () => { scrolls += 1; }},
+    window: {scrollTo() {}},
+    openDialog: () => { dialogs += 1; }
+  };
+  // Production registration order: shell first, dialog on DOMContentLoaded.
+  vm.runInNewContext(appSource.slice(shellStart, shellEnd), context);
+  vm.runInNewContext(source.slice(searchStart, searchEnd) + '\ninstallLauncher();', context);
+  searchButton.dispatch('click');
+  searchButton.dispatch('keydown', 'Enter');
+  searchButton.dispatch('keydown', ' ');
+  searchButton.dispatch('keydown', 'Escape');
+  assert.strictEqual(dialogs, 3);
+  assert.deepStrictEqual(selected, [], 'search must not select a shell module');
+  assert.strictEqual(scrolls, 0, 'search must not scroll the shell');
+  recordingsButton.dispatch('click');
+  recordingsButton.dispatch('keydown', 'Enter');
+  homeButton.dispatch('click');
+  assert.deepStrictEqual(selected, ['recordings2', 'recordings2']);
+  assert.strictEqual(scrolls, 2);
+}
+verifySearchLauncherOwnership();
+
 const document = {
   readyState: 'loading',
   addEventListener: function () {},
