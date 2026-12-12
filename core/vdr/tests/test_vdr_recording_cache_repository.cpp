@@ -2,6 +2,8 @@
 #include "VdrRecordingCacheRepository.h"
 
 #include <cassert>
+#include <chrono>
+#include <future>
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -573,8 +575,51 @@ static void test_exact_recording_lookup_preserves_catalog_order_and_scope()
     assert(refreshed.size() == 1 && refreshed.front().path == zeta.path);
 }
 
+static void test_cache_writers_do_not_hold_cache_mutex_while_waiting_for_lease()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    VdrRecordingCacheRepository repository(database);
+    const auto recording = makeRecording("lock-order", "/native/lock-order.rec",
+        "Lock order", "/Movies/Lock order.rec", "1782936900", 60, 32);
+    assert(repository.upsertRecordingsForBackend("home-vdr", {recording}));
+    assert(repository.markRefreshFinished("home-vdr", 1));
+
+    const auto check = [&](auto write) {
+        auto lease = database.acquireTransactionLease();
+        std::promise<void> entered;
+        auto started = entered.get_future();
+        auto writer = std::async(std::launch::async, [&] {
+            entered.set_value();
+            return write();
+        });
+        started.get();
+        // Writer cannot finish while the same-file lease is held. Give it
+        // a chance to enter its acquisition path before the independent read.
+        const auto writerStatus = writer.wait_for(std::chrono::milliseconds(100));
+        auto reader = std::async(std::launch::async, [&] {
+            return repository.statusForBackend("home-vdr");
+        });
+        const auto readerStatus = reader.wait_for(std::chrono::seconds(2));
+        // Release before joining, even when testing the former lock order.
+        lease.unlock();
+        const auto status = reader.get();
+        const bool written = writer.get();
+        assert(writerStatus == std::future_status::timeout);
+        assert(readerStatus == std::future_status::ready);
+        assert(status.state == "ready" && status.totalCount == 1);
+        assert(written);
+    };
+    check([&] { return repository.upsertRecordingsForBackend("home-vdr", {recording}); });
+    check([&] { return repository.replaceRecordingsForBackend("home-vdr", {recording}); });
+    check([&] { return repository.removeByBackendNativeId("home-vdr", recording.backendNativeId); });
+    assert(repository.countForBackend("home-vdr") == 0);
+    std::cout << "RECORDING_CACHE_WRITER_LOCK_ORDER=PASS\n";
+}
+
 int main()
 {
+    test_cache_writers_do_not_hold_cache_mutex_while_waiting_for_lease();
     test_exact_recording_lookup_preserves_catalog_order_and_scope();
     test_distribution_independent_recording_paths();
     test_flat_recordings_warmed_cache_not_startup_snapshot();

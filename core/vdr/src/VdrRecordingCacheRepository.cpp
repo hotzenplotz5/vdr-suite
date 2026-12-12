@@ -341,6 +341,9 @@ bool VdrRecordingCacheRepository::upsertRecordingsForBackend(
     const std::string& backendId,
     const std::vector<VdrRecording>& recordings)
 {
+    // History/admission reads already hold the same-file transaction lease
+    // before entering this repository. Writers must use that order too.
+    auto transactionLease = database_.acquireTransactionLease();
     std::lock_guard<std::recursive_mutex> lock(mutex_);
 
     if (!ensureSchema())
@@ -356,7 +359,6 @@ bool VdrRecordingCacheRepository::upsertRecordingsForBackend(
     const std::string normalizedBackendId =
         normalizeBackendId(backendId);
 
-    auto transactionLease = database_.acquireTransactionLease();
     if (!database_.execute("BEGIN IMMEDIATE TRANSACTION;"))
     {
         return false;
@@ -387,6 +389,11 @@ bool VdrRecordingCacheRepository::replaceRecordingsForBackend(
     const std::string& backendId,
     const std::vector<VdrRecording>& recordings)
 {
+    // History/admission reads already hold the same-file transaction lease
+    // before entering this repository. Writers must use that order too.
+    const auto waitStarted = std::chrono::steady_clock::now();
+    auto transactionLease = database_.acquireTransactionLease();
+    const auto leaseReady = std::chrono::steady_clock::now();
     std::lock_guard<std::recursive_mutex> lock(mutex_);
 
     if (!ensureSchema())
@@ -465,8 +472,6 @@ bool VdrRecordingCacheRepository::replaceRecordingsForBackend(
         recording.backendId = normalizedBackendId;
     }
 
-    const auto waitStarted = std::chrono::steady_clock::now();
-    auto transactionLease = database_.acquireTransactionLease();
     const auto transactionStarted = std::chrono::steady_clock::now();
     if (!database_.execute("BEGIN IMMEDIATE TRANSACTION;"))
     {
@@ -519,7 +524,7 @@ bool VdrRecordingCacheRepository::replaceRecordingsForBackend(
 
     const auto transactionFinished = std::chrono::steady_clock::now();
     const auto waitMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-        transactionStarted - waitStarted).count();
+        leaseReady - waitStarted).count();
     const auto transactionMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         transactionFinished - transactionStarted).count();
     if (waitMs >= 1000 || transactionMs >= 1000)
@@ -554,6 +559,9 @@ bool VdrRecordingCacheRepository::removeByBackendNativeId(
     const std::string& backendId,
     const std::string& backendNativeId)
 {
+    // History/admission reads already hold the same-file transaction lease
+    // before entering this repository. Writers must use that order too.
+    auto transactionLease = database_.acquireTransactionLease();
     std::lock_guard<std::recursive_mutex> lock(mutex_);
 
     if (backendNativeId.empty() || !ensureSchema())
@@ -564,7 +572,6 @@ bool VdrRecordingCacheRepository::removeByBackendNativeId(
     const std::string normalizedBackendId =
         normalizeBackendId(backendId);
 
-    auto transactionLease = database_.acquireTransactionLease();
     if (!database_.execute("BEGIN IMMEDIATE TRANSACTION;"))
     {
         return false;
@@ -1066,7 +1073,19 @@ bool VdrRecordingCacheRepository::markRefreshFailed(
 VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
     const std::string& backendId) const
 {
+    const auto started = std::chrono::steady_clock::now();
     std::lock_guard<std::recursive_mutex> lock(mutex_);
+    const auto locked = std::chrono::steady_clock::now();
+    const auto reportSlowStatus = [&] {
+        const auto finished = std::chrono::steady_clock::now();
+        const auto us = [](auto elapsed) {
+            return std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+        };
+        if (us(finished - started) >= 250000)
+            std::cerr << ("CORE_RECORDING_CACHE_STATUS mutex_wait_us=" +
+                std::to_string(us(locked - started)) +
+                " sqlite_read_us=" + std::to_string(us(finished - locked)) + "\n");
+    };
 
     VdrRecordingCacheStatus status;
     status.backendId = normalizeBackendId(backendId);
@@ -1087,6 +1106,7 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
     {
         status.totalCount = countForBackend(status.backendId);
         status.state = status.totalCount > 0 ? "ready" : "empty";
+        reportSlowStatus();
         return status;
     }
 
@@ -1110,6 +1130,7 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
     if (!hasStatus)
         status.state = status.totalCount > 0 ? "ready" : "empty";
 
+    reportSlowStatus();
     return status;
 }
 
