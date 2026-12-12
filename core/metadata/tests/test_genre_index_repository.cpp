@@ -48,40 +48,54 @@ int traceGenreStartup(
     return 0;
 }
 
-// Observe the actual totals statement executed by the production repository,
-// not a separately maintained optimized query or a wall-clock CI threshold.
-int captureRecordingTotals(unsigned int, void* context, void* statementPointer, void*)
+// Observe both actual statements executed by the production repository,
+// not separately maintained optimized queries or wall-clock CI thresholds.
+struct RecordingOverviewStatements
+{
+    std::string totals;
+    std::string grouping;
+};
+
+int captureRecordingOverview(unsigned int, void* context, void* statementPointer, void*)
 {
     const char* sql = sqlite3_sql(static_cast<sqlite3_stmt*>(statementPointer));
+    auto& statements = *static_cast<RecordingOverviewStatements*>(context);
     if (sql && std::strstr(sql, "SELECT COUNT(DISTINCT b.metadata_target_id),COUNT(a.genre_id)"))
-        *static_cast<std::string*>(context) = sql;
+        statements.totals = sql;
+    if (sql && std::strstr(sql, "SELECT g.genre_id,g.label_de,g.label_en,g.known,COUNT(DISTINCT b.metadata_target_id)"))
+        statements.grouping = sql;
     return 0;
 }
 
 void assertRecordingTotalsPlan(Database& database, GenreIndexRepository& repository,
     const std::string& backend)
 {
-    std::string totalsSql;
+    RecordingOverviewStatements statements;
     assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
-        captureRecordingTotals, &totalsSql) == SQLITE_OK);
+        captureRecordingOverview, &statements) == SQLITE_OK);
     const auto overview = repository.overview(backend, "recording", 0, 0);
     assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
-    assert(!totalsSql.empty());
+    assert(!statements.totals.empty());
+    assert(!statements.grouping.empty());
+    std::string totalsSql = statements.totals;
 
     sqlite3_stmt* statement = nullptr;
-    const std::string explain = "EXPLAIN QUERY PLAN " + totalsSql;
-    assert(sqlite3_prepare_v2(database.handle(), explain.c_str(), -1,
-        &statement, nullptr) == SQLITE_OK);
-    bool targetLookup = false;
-    while (sqlite3_step(statement) == SQLITE_ROW)
+    for (const auto* sql : {&statements.totals, &statements.grouping})
     {
-        const auto* detail = reinterpret_cast<const char*>(sqlite3_column_text(statement, 3));
-        if (detail && std::strstr(detail, "idx_suite_metadata_genre_assignments_target") &&
-            std::strstr(detail, "metadata_target_id=?"))
-            targetLookup = true;
+        const std::string explain = "EXPLAIN QUERY PLAN " + *sql;
+        assert(sqlite3_prepare_v2(database.handle(), explain.c_str(), -1,
+            &statement, nullptr) == SQLITE_OK);
+        bool targetLookup = false;
+        while (sqlite3_step(statement) == SQLITE_ROW)
+        {
+            const auto* detail = reinterpret_cast<const char*>(sqlite3_column_text(statement, 3));
+            if (detail && std::strstr(detail, "idx_suite_metadata_genre_assignments_target") &&
+                std::strstr(detail, "metadata_target_id=?"))
+                targetLookup = true;
+        }
+        sqlite3_finalize(statement);
+        assert(targetLookup);
     }
-    sqlite3_finalize(statement);
-    assert(targetLookup);
 
     // Check the previous unhinted statement returns the exact same totals.
     const std::string hint = "INDEXED BY idx_suite_metadata_genre_assignments_target ";

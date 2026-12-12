@@ -61,14 +61,23 @@ GenreOverview GenreIndexRepository::overview(
     }
     sqlite3_finalize(totals);
 
+    // On the real recording index, scanning assignments first also visits
+    // inactive bindings. Drive the grouping from active backend bindings,
+    // with the same existing per-target lookup as totals. Keep EPG planning.
+    const std::string groupingJoin = targetType == "recording"
+        ? "FROM suite_metadata_target_bindings b "
+          "CROSS JOIN suite_metadata_genre_assignments a "
+          "INDEXED BY idx_suite_metadata_genre_assignments_target "
+        : "FROM suite_metadata_genre_assignments a "
+          "JOIN suite_metadata_target_bindings b ";
     const std::string sql =
         "SELECT g.genre_id,g.label_de,g.label_en,g.known,COUNT(DISTINCT b.metadata_target_id),"
         "COUNT(DISTINCT CASE WHEN a.assignment_state IN('active','unknown','missing') THEN b.metadata_target_id END),"
         "COUNT(DISTINCT CASE WHEN a.assignment_state='stale' THEN b.metadata_target_id END),"
         "COUNT(DISTINCT CASE WHEN a.assignment_state='conflict' THEN b.metadata_target_id END),"
-        "GROUP_CONCAT(DISTINCT a.source_kind) "
-        "FROM suite_metadata_genre_assignments a "
-        "JOIN suite_metadata_target_bindings b ON b.metadata_target_id=a.metadata_target_id "
+        "GROUP_CONCAT(DISTINCT a.source_kind) " +
+        groupingJoin +
+        "ON b.metadata_target_id=a.metadata_target_id "
         "AND a.backend_id=b.backend_id AND a.target_type=b.target_type "
         "JOIN suite_metadata_genres g ON g.genre_id=a.genre_id "
         "WHERE b.backend_id=? AND b.target_type=? AND b.lifecycle_state='active'" +
