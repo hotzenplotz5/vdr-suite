@@ -2,10 +2,11 @@
 # MLD Media Tools: read-only runtime wiring check, no paths/secrets printed.
 LC_ALL=C
 export LC_ALL
-printf '%s\n' '=== VDR-SUITE MLD MEDIA-TOOLS RUNTIME DIAG V2 ==='
+printf '%s\n' '=== VDR-SUITE MLD MEDIA-TOOLS RUNTIME DIAG V3 ==='
 printf 'TIME: '; date '+%Y-%m-%d %H:%M:%S %z'
 if [ "$(id -u)" = 0 ]; then echo 'USER: ROOT'; else echo 'USER: NONROOT'; fi
 
+pid=''
 printf '\n%s\n' '=== AGENT SERVICE / LEGACY OPT-IN (OPTIONAL) ==='
 if command -v systemctl >/dev/null 2>&1; then
   state=$(systemctl is-active vdr-suite-backend-agent 2>/dev/null)
@@ -35,6 +36,49 @@ if command -v systemctl >/dev/null 2>&1; then
   fi
 else
   echo 'SYSTEMCTL: NOT_AVAILABLE'
+fi
+
+printf '\n%s\n' '=== INSTALLED / RUNNING IMPORT DIAGNOSTIC MARKERS ==='
+# Read binary contents only, not the environment, command line or credentials.
+# A matching string confirms presence of this diagnostic, not exact provenance.
+check_marker() {
+  if [ ! -r "$2" ]; then
+    printf '%s: UNREADABLE_OR_MISSING\n' "$1"
+    return
+  fi
+  grep -aFq -- "$3" "$2" 2>/dev/null
+  case $? in
+    0) printf '%s: FOUND\n' "$1" ;;
+    1) printf '%s: NOT_FOUND\n' "$1" ;;
+    *) printf '%s: READ_ERROR\n' "$1" ;;
+  esac
+}
+case "$pid" in
+  ''|0|*[!0-9]*) echo 'RUNNING_AGENT_DIAG: NO_RUNNING_PID' ;;
+  *) check_marker RUNNING_AGENT_DIAG "/proc/$pid/exe" 'MEDIA_IMPORT_WORKER_DIAG' ;;
+esac
+check_marker INSTALLED_AGENT_DIAG /usr/sbin/vdr-suite-backend-agent 'MEDIA_IMPORT_WORKER_DIAG'
+check_marker WORKER_DIAG /usr/libexec/vdr-suite/addons/rectools/vdr-suite-media-import 'recording promotion unsupported or invalid'
+
+printf '\n%s\n' '=== IMPORT WORKER DIAGNOSTICS (LAST 24 HOURS) ==='
+if command -v journalctl >/dev/null 2>&1; then
+  if logs=$(journalctl -u vdr-suite-backend-agent.service --since '24 hours ago' \
+      -n 4000 -o cat --no-pager 2>/dev/null); then
+    # Print only the fixed diagnostic format, not unrestricted journal lines.
+    printf '%s\n' "$logs" | awk '
+      /^MEDIA_IMPORT_WORKER_DIAG operation=[a-zA-Z0-9_.:-]+ backend=[a-zA-Z0-9_.:-]+ exit=-?[0-9]+ reason=[a-z_]+$/ {
+        recent[count % 20]=$0; count++
+      }
+      END {
+        printf "WORKER_DIAG_LINES: %d\n", count
+        start=(count>20 ? count-20 : 0)
+        for(i=start;i<count;i++) print recent[i%20]
+      }'
+  else
+    echo 'WORKER_DIAG_LINES: JOURNAL_UNAVAILABLE'
+  fi
+else
+  echo 'JOURNALCTL: NOT_AVAILABLE'
 fi
 
 printf '\n%s\n' '=== ADD-ON FILES / LEGACY APPROVAL PRESENCE ==='

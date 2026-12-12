@@ -84,6 +84,27 @@ Eigene Quell-/Videoverzeichnisse müssen wie bisher für das Agent-Konto
 und dessen systemd-Sandbox zugänglich sein. Die neue Paketierung und
 der tatsächliche Import müssen auf MLD noch getestet werden.
 
+## MLD: Laufenden Import-Worker und Agent prüfen (12. Dezember 2026)
+
+Wenn der Import nach der Indexerstellung fehlschlägt und keine
+`MEDIA_IMPORT_WORKER_DIAG`-Zeile erscheint, das vorhandene
+[read-only Laufzeit-Diagnoseskript](../../tools/addons/diagnose_mld_media_tools_runtime.sh)
+in Version 3 ausführen. Direkt herunterladbar aus den
+[GitHub-Sources](https://raw.githubusercontent.com/hotzenplotz5/vdr-suite/main/tools/addons/diagnose_mld_media_tools_runtime.sh).
+
+```sh
+sh diagnose_mld_media_tools_runtime.sh
+```
+
+Die Ausgabe enthält Diagnosemarker im tatsächlich laufenden Agent
+(`/proc/PID/exe`), im installierten Agent und im installierten Import-Worker,
+die jüngsten passenden Diagnosezeilen sowie die vorhandenen
+Accountability-/SQLite-Fehlerzähler. Die Marker sind keine vollständige
+Quellstands- oder Integritätsprüfung. Bei unlesbaren Prozessdateien kann
+die Abfrage in der vorhandenen administrativen Shell wiederholt werden.
+Kein neuer Import, keine Dienstneustarts, keine ACL- oder Lock-Änderungen.
+Die Lock-Datei im Aufnahmeverzeichnis nicht manuell löschen.
+
 ## MLD-Praxisabnahme – Rückmeldungen vom 6. Dezember 2026
 
 Ausgangsrevision: `ba32ffb59c6eb4cd75e093c9c70ea1e885a5e890`. Die
