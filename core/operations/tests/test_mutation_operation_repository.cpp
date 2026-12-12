@@ -2,8 +2,6 @@
 #include "MutationOperation.h"
 #include "MutationOperationRepository.h"
 
-#include <sqlite3.h>
-
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -250,12 +248,8 @@ void assertBatchDiscoveryDoesNotWaitForWriter()
             auto writerLease = writer.acquireTransactionLease();
             checkDeferredTimer([&] { writerLease.unlock(); });
         }
-        {
-            auto* connectionMutex = sqlite3_db_mutex(reader.handle());
-            assert(connectionMutex != nullptr);
-            sqlite3_mutex_enter(connectionMutex);
-            checkDeferredTimer([&] { sqlite3_mutex_leave(connectionMutex); });
-        }
+        // The raw SQLite connection mutex case is covered by the existing
+        // Database maintenance lease test in core/sqlite/tests/test_database.cpp.
         std::cout << "TIMER_DISCOVERY_NONBLOCKING=PASS\n";
 
         auto lease = writer.acquireTransactionLease();
