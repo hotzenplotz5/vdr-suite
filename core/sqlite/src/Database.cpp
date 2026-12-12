@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 namespace
 {
@@ -221,11 +222,30 @@ Database::TransactionLease Database::acquireTransactionLease()
     return acquire(transactionMutexForFilename(databaseFilename));
 }
 
-Database::TransactionLease Database::tryAcquireTransactionLease()
+Database::MaintenanceLease::MaintenanceLease(
+    TransactionLease transaction, sqlite3* database)
+    : transaction_(std::move(transaction))
+{
+    if (!transaction_.owns_lock() || !database) return;
+    auto* mutex = sqlite3_db_mutex(database);
+    if (mutex && sqlite3_mutex_try(mutex) != SQLITE_OK)
+    {
+        transaction_.unlock();
+        return;
+    }
+    connectionMutex_ = mutex;
+}
+
+Database::MaintenanceLease::~MaintenanceLease()
+{
+    if (connectionMutex_) sqlite3_mutex_leave(connectionMutex_);
+}
+
+Database::MaintenanceLease Database::tryAcquireTransactionLease()
 {
     const std::string databaseFilename = filename();
-    return TransactionLease(databaseFilename.empty() ? transactionMutex_ :
-        transactionMutexForFilename(databaseFilename), std::try_to_lock);
+    return MaintenanceLease(TransactionLease(databaseFilename.empty() ? transactionMutex_ :
+        transactionMutexForFilename(databaseFilename), std::try_to_lock), db_);
 }
 
 sqlite3* Database::handle() const
