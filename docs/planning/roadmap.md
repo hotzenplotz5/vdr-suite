@@ -13,7 +13,6 @@ Work on a proven gap in existing code and deliver the smallest coherent product 
 | Workstream | Binding next step / owner |
 | --- | --- |
 | PERM / Media Tools | Real MLD MP4/MKV import first, then common distribution/add-on media-path integration. [MT plan](../../addons/media-tools/ROADMAP.md) · [PERM.7–12](media-path-permissions.md). |
-| API v1 | Frozen F1–F7 source scope; only actual remaining F8 acceptance and release. [Coverage roadmap](public-v1-coverage-roadmap.md) · [F8 matrix](../development/public-v1-final-hardware-acceptance.md). |
 | PERF-E2E | Existing event-driven Core/Agent/SuiteBridge/browser owners; measure and close confirmed remaining stalls, then real end-to-end acceptance. |
 | Music | Existing native MP3 library and playback owners; independent [MUSIC.0–6 / PERF](../../addons/music/ROADMAP.md). |
 | HbbTV | Existing integration and upstream/package improvements; no separate extraction. [Plan](hbbtv-addon-extraction-roadmap.md). |
@@ -23,6 +22,10 @@ Work on a proven gap in existing code and deliver the smallest coherent product 
 ## PERF-E2E — Event-driven end-to-end latency (active, 29.11.2026)
 
 Maintain the approved sequence: Core publication/wakeup, Agent command path, SuiteBridge native observations, browser demand/SSE, bounded Core provider acquisition and measured final acceptance. Fix 6 generation lookup is the current recorded source candidate; [CURRENT](../CURRENT.md) owns its volatile status. No extra polling, global timer shortening, new queues, speculative handler parallelism or provider-authority changes. Remaining native Timer/Agent-handler/change-feed stalls and actual authenticated/hardware/browser latency require measured evidence, not a speculative rewrite. [Detailed PERF checkpoints and constraints](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/planning/roadmap.md#perf-e2e--event-driven-end-to-end-latency-active-29112026) · [Browser measurement protocol](../development/browser-performance-hardening-acceptance.md).
+
+## Completed Public API v1 development
+
+The agreed F1–F7 implementation is complete and merged into `main` since 2026-12-04. The [completed scope record](public-v1-coverage-roadmap.md) is not an active roadmap. Remaining F8 verification and release decision belong exclusively to the [acceptance matrix](../development/public-v1-final-hardware-acceptance.md); F8 is not a development phase. Ordinary defect fixes do not reopen F1–F7.
 
 ## Current phase position
 
@@ -558,7 +561,7 @@ This ordering intentionally places Teletext/HbbTV **before** Legacy OSD because 
 
 ## Next authorization boundary
 
-Phase 70 remains not started pending its own accepted ADR. F8, MLD, performance, optional add-ons and Multiuser remain independent authorized workstreams. [CURRENT](../CURRENT.md) determines the live task/evidence state. No new runtime phase, deployment or native mutation follows from documentation alone.
+Phase 70 remains not started pending its own accepted ADR. MLD, performance, optional add-ons and Multiuser remain independent authorized workstreams. Public API v1 development is completed; F8 is separate acceptance work. [CURRENT](../CURRENT.md) determines the live task/evidence state. No new runtime phase, deployment or native mutation follows from documentation alone.
 
 ## Federated MultiBackend sharing
 

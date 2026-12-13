@@ -6,7 +6,6 @@
 | --- | --- |
 | Core-Performance | PERF-FINAL.1 Fix 6 quellseitig: nicht blockierende Provider-Generation-Abfrage. Reale Messung und verbliebene Timer-/Agent-/Change-Feed-Wartezeiten offen. |
 | MLD / Medienrechte | **Priorität: funktionierender MP4-/MKV-Import auf MLD 6.6.** [Media Tools](../addons/media-tools/ROADMAP.md), [PERM.7–12](planning/media-path-permissions.md), [MLD-Integration](../packaging/mld66/README-first-run.md). |
-| Public API v1 | F1–F7 source-integriert ([#563](https://github.com/hotzenplotz5/vdr-suite/pull/563)); Feature-Freeze. Nur tatsächliche F8-Restabnahme, kein neues Feature-Gate. [Roadmap](planning/public-v1-coverage-roadmap.md) · [F8](development/public-v1-final-hardware-acceptance.md) · [API](../api/README.md). |
 | Recording / Home | Bestandserhalt nach VDR-Neustart REAL-YAVDR PASS (09.12., 1.125 Aufnahmen); keine vollständige Performance-/Remote-Abnahme. [Nachweis](development/recording-inventory-metadata-recovery-20261209.md). |
 | Media Tools / Image / Music | Optionale Add-ons; [Übersicht](../addons/README.md). Music initial source-integriert (#569), weitere lokale/TV-/Paket-Abnahme getrennt. |
 | IPTV | Eigenständige Entwicklung (#568); keine zusätzliche API-v1-Releasevoraussetzung. |
@@ -40,7 +39,7 @@ Paket-Slice [8ee4d0077f48](https://github.com/hotzenplotz5/vdr-suite/commit/8ee4
 
 ## API v1 – integrierter Abschlussstand (04.12.2026)
 
-F1–F7 integriert, 151 Methodenverträge / 127 Pfadvorlagen (OpenAPI partial, kein vollständiger Paritätsnachweis). Bereits akzeptierte Browser-/VDR-Fälle gelten weiter. F8: unbelegte F5-Spezialfälle, F6 Marks/Cut, F7 Device-Playback/Resume, Re-Login-Mediencache, gezielte Recovery-/Paket-/ABI-/Installationsnachweise. Keine Wiederholung akzeptierter Fälle, kein Redispatch historischer Unknowns, noch keine Releasefreigabe. [Einzige Abnahmematrix](development/public-v1-final-hardware-acceptance.md).
+**Entwicklung F1–F7 abgeschlossen**, seit 04.12.2026 auf `main` ([PR #563](https://github.com/hotzenplotz5/vdr-suite/pull/563)). Kein aktiver Entwicklungsworkstream. F8 ist ausschließlich die verbleibende Abnahme; eine endgültige Releasefreigabe ist noch nicht dokumentiert. [API-Entwicklerhandbuch](../api/README.md) · [Einzige Abnahmematrix F8](development/public-v1-final-hardware-acceptance.md).
 
 ## Multiuser
 

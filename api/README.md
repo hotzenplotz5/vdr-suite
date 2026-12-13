@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-The agreed F1–F7 feature scope is implemented in the integrated source on
+**Development of the agreed F1–F7 feature scope is complete.** It is integrated on
 `main` (PR [#563](https://github.com/hotzenplotz5/vdr-suite/pull/563),
 merge 2026-12-04). The feature freeze of 2026-11-30 still applies.
 This is **not a final API-v1 release or a claim that every route is hardware
@@ -13,8 +13,8 @@ Coverage remains **partial**: counts are not proof of complete method,
 schema, error, grant or SDK equivalence.
 
 - [CURRENT](../docs/CURRENT.md) — current operational status.
-- [Feature-freeze roadmap](../docs/planning/public-v1-coverage-roadmap.md)
-  — agreed scope and historical implementation work.
+- [Completed F1–F7 scope record](../docs/planning/public-v1-coverage-roadmap.md)
+  — completed development, not an active roadmap.
 - [Central F8 acceptance matrix](../docs/development/public-v1-final-hardware-acceptance.md)
   — sole operative hardware acceptance plan, including accepted results.
 - [ADR-0048](../docs/adr/ADR-0048-public-api-versioning-error-compatibility-contract.md)

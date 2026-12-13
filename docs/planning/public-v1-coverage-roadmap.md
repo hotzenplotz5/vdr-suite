@@ -1,29 +1,16 @@
-# Public API v1 coverage and client migration roadmap
+# Public API v1 – abgeschlossener Entwicklungsumfang
+
+**F1–F7: ABGESCHLOSSEN.** Am 04.12.2026 nach `main` integriert ([PR #563](https://github.com/hotzenplotz5/vdr-suite/pull/563), `e298a7059cc60dd53af0a04e78db0460ec9a8a28`). Dieses Dokument ist ein Abschlussnachweis, keine aktive Entwicklungsroadmap.
 
 ## Verbindlicher Abschlussumfang – Feature-Freeze (30.11.2026)
 
-Betreiberentscheidung: Die flächendeckende Legacy-/Webfrontend-Migration endet hier. API v1 wird als stabile externe Schnittstelle mit dem bereits vereinbarten F1–F7-Funktionsumfang fertiggestellt, nicht als Neuentwicklung des Webfrontends. Bestehende öffentliche Verträge, Funktionen, Autorisierung, Performance und SSE bleiben erhalten.
-
-- Keine neuen Endpunkte, Architekturumbauten oder Umbenennungen allein für eine einheitliche URL-Struktur. Interne Browser-/PWA-, Cache-, Artwork-, native Identitäts- und Kompatibilitätswege dürfen bestehen bleiben, sofern der öffentliche Vertrag funktioniert. Die historischen Restmigrationseinträge unten sind damit keine eigenständigen Release-Aufträge mehr.
-- **ERLEDIGT 04.12.2026:** [PR #563](https://github.com/hotzenplotz5/vdr-suite/pull/563) wurde mit den neun zusätzlichen main-Commits (ADDON-SIM, Media Tools, MLD) nach `main` integriert: `e298a7059cc60dd53af0a04e78db0460ec9a8a28`. Der ehemalige Finalisierungsbranch ist gelöscht. Kein Rebase/Force-Push und keine Produktivinstallation im Rahmen der Integration.
-- Danach die bestehende erforderliche CI auf dem integrierten Kandidaten stabilisieren. Nur konkret nachgewiesene Defekte oder fehlende zugesagte Public-v1-Funktionalität beheben. Keine zusätzlichen Gates, keine neuen Berechtigungen und kein Polling.
-- F8 als einmalige gemeinsame Abnahme gemäß [zentraler Hardware-Abnahmematrix](../development/public-v1-final-hardware-acceptance.md): vorhandene Nachweise wiederverwenden, nur geänderte oder bislang unbelegte Fälle prüfen, insbesondere F6 Marks/Cut und F7 Device-Playback/Resume. Bestehende reale Timer-/SearchTimer-/Recording-Abnahmen nicht pauschal wiederholen.
-- Nach Betreiberfreigabe bereits nach `main` integriert; verbleibende Korrekturen und die endgültige F8-Abnahme direkt auf `main` abschließen. Danach API v1 freigeben. Weitere Client-Features, IPTV, Music, HbbTV und Add-on-Erweiterungen sind keine neuen Voraussetzungen für diesen Release.
-
-Status 04.12.2026: Feature-Freeze vereinbart, Source-Integration abgeschlossen; finale CI, dokumentarischer Vertragsabgleich und F8 bleiben offen. Keine vorweggenommene Releasefreigabe. [CURRENT](../CURRENT.md) ist die volatile Statusquelle, die [API-Referenz](../../api/README.md) der Entwickler-Einstieg. Die älteren Einträge sind im [historischen Entwicklungsverlauf](../history/public-v1-development-timeline-20261018-20261130.md) vollständig erhalten; die bisherigen Abschnittsverweise unten führen dorthin.
-
-
+Die vereinbarte externe Schnittstelle ist implementiert. Keine flächendeckende Legacy-/Webfrontend-Migration, keine neuen Endpunkte oder Umbauten allein zur URL-Vereinheitlichung. Bestehende öffentliche Verträge, Funktionen, Autorisierung, Performance und SSE bleiben erhalten. Nur konkret nachgewiesene Defekte oder fehlende zugesagte Funktionen werden im regulären Produktbetrieb korrigiert.
 
 ## Operativer Abschlussumfang
 
-| Bereich | Verbindlicher Einstieg |
-| --- | --- |
-| F1–F7: vereinbarter Source-Umfang | [API-Entwicklerhandbuch](../../api/README.md) und dort verlinkte Fachverträge |
-| F8: gemeinsame reale Delta-Abnahme | [Zentrale Abnahmematrix](../development/public-v1-final-hardware-acceptance.md) |
-| Aktueller Integrations-/CI-/Installationsstatus | [CURRENT](../CURRENT.md) |
-| Historische Einzel-Slices, CI und frühere Arbeitsaufträge | [Vollständiger Entwicklungsverlauf](../history/public-v1-development-timeline-20261018-20261130.md) |
+F8 bleibt die separate, einmalige Restabnahme mit den vorhandenen Nachweisen. Nur geänderte oder bislang unbelegte Fälle prüfen; keine Wiederholung akzeptierter Fälle und keine neuen Gates. Eine endgültige Releasefreigabe ist nicht dokumentiert. Weitere Client-Features, IPTV, Music, HbbTV und Add-ons sind keine zusätzlichen Releasevoraussetzungen.
 
-Die folgenden Abschnittstitel dienen ausschließlich der Kompatibilität bestehender Verweise. Sie sind keine eigenständige aktuelle Aufgabenliste.
+[API-Entwicklerhandbuch](../../api/README.md) · [Einzige F8-Abnahmematrix](../development/public-v1-final-hardware-acceptance.md) · [CURRENT](../CURRENT.md) · [Historischer Entwicklungsverlauf](../history/public-v1-development-timeline-20261018-20261130.md) · [Vorheriger vollständiger Abschlussstand](https://github.com/hotzenplotz5/vdr-suite/blob/5e0ccb549f583f8b7dcd1792259987233510f84f/docs/planning/public-v1-coverage-roadmap.md).
 
 <details>
 <summary>Historische Abschnittsverweise (54 Nachweise)</summary>
