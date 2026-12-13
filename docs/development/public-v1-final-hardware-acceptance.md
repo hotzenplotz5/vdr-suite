@@ -55,3 +55,19 @@ Aktualisiert anhand der Betreiber-Nachweise bis 04.12.2026. Entwicklung F1–F7 
 **Releaseentscheidung:** `DOCUMENTATION_CLOSEOUT=SOURCE_RECONCILED`; `API_V1_RELEASE=BLOCKED` bis bestehende F8-Restabnahme und Betreiberentscheidung. Keine neue Entwicklungsphase, kein erneuter Durchlauf bereits bestandener Fälle, kein zusätzlicher PWA-Freigabeblocker, keine Freigabe für neue produktive Writes, Host-Neustarts, Deployment oder TV-Tests.
 
 [Unveränderte vollständige historische Abnahme mit allen datierten PASS, exakten SHAs, CI-Links, Abschnitten 0–5 und Originalmatrix](https://github.com/hotzenplotz5/vdr-suite/blob/739f5f5664ab06b3b956091c282f8371ccd7ce36/docs/development/public-v1-final-hardware-acceptance.md). Diese ist die historische Evidenz, keine zweite operative Abnahmeliste.
+
+## Historische Abschnittsverweise
+
+Die folgenden Anker erhalten ältere interne Links nach der Konsolidierung. Die Originalnachweise sind keine neuen Prüfaufträge.
+
+<a name="stv17--yavdr-web-praxisabnahme-17112026"></a>
+
+- [ST.V1.7 – yaVDR-Web-Praxisabnahme 17.11.2026](https://github.com/hotzenplotz5/vdr-suite/blob/739f5f5664ab06b3b956091c282f8371ccd7ce36/docs/development/public-v1-final-hardware-acceptance.md#stv17--yavdr-web-praxisabnahme-17112026).
+
+<a name="p1--resume-continue-watching-und-geräteübergreifender-wiedereinstieg-konkrete-restabnahme-25102026"></a>
+
+- [P1 – Resume, Continue Watching und geräteübergreifender Wiedereinstieg](https://github.com/hotzenplotz5/vdr-suite/blob/739f5f5664ab06b3b956091c282f8371ccd7ce36/docs/development/public-v1-final-hardware-acceptance.md#p1--resume-continue-watching-und-geräteübergreifender-wiedereinstieg-konkrete-restabnahme-25102026).
+
+<a name="abgleich-der-bereits-akzeptierten-yavdr-evidenz-24102026-noch-keine-gesamtfreigabe"></a>
+
+- [Abgleich der bereits akzeptierten yaVDR-Evidenz 24.10.2026](https://github.com/hotzenplotz5/vdr-suite/blob/739f5f5664ab06b3b956091c282f8371ccd7ce36/docs/development/public-v1-final-hardware-acceptance.md#abgleich-der-bereits-akzeptierten-yavdr-evidenz-24102026-noch-keine-gesamtfreigabe).

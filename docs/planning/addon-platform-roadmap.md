@@ -40,7 +40,7 @@ The source integration of the registry and Media Tools is complete in the merged
 | Milestone | Retained product boundary / next evidence |
 | --- | --- |
 | A1/A2 | Optional independent disabled manifests and read-only inventory; no manifest confers executable authority. |
-| A2M/A4 | One manual/package registration and provenance owner. Independent approval, exact handler identity/version, root-controlled installed metadata, revocation and maintenance fences. Package ledger is diagnostic, not cryptographic proof. |
+| A2M/A4 | One manual/package registration and provenance owner. Trusted local package provenance or independently sourced evidence for differing remote/manual builds, exact handler identity/version, root-controlled installed metadata, revocation and maintenance fences. Package ledger is diagnostic, not cryptographic proof. |
 | A5 | Backend-scoped exact grants, CAS/audit-bound admin intent, revocation and Agent identity/instance/backend generation binding. No enable authority from desired-state metadata alone. |
 | A6 | Existing fixed Agent handler and command/operation fences, bounded worker and durable once-only recovery. Maintain descriptor verification and child-lifetime maintenance locks. |
 | A7 | Public-v1 authorized discovery, source listing, operation admission/readback and canonical frontend. Preserve actor-owned status, backend scope, CSRF, source expiry and uncertain-state reconciliation. |
@@ -50,12 +50,24 @@ The source integration of the registry and Media Tools is complete in the merged
 | MT.LC | Independent optional installation, disable, upgrade/remove and recovery. No browser arbitrary package execution; distinguish actual installed/active from desired state. |
 | MT.HA | Preserve accepted hardware results and verify actual remaining delta. No new host action or test merely because this document changed. |
 
+## Current ADDON-SIM provenance model
+
+The [ADDON-SIM contract](../development/addon-installed-registry-contract.md#addon-sim-normal-distribution-packages) supersedes older blanket manual-approval requirements for normal distribution packages.
+
+| Installation path | Existing trust evidence |
+| --- | --- |
+| Normal trusted distribution package, matching local/Agent build | Package-generated digest of final worker bytes, independently read trusted local metadata and authenticated Agent comparison; no duplicate manual Core/Agent approval or hash rotation. |
+| Different remote build | Independently sourced backend-scoped version/origin/digest evidence; Agent self-report alone is insufficient. |
+| Legacy/manual installation | Existing separately reviewed provenance/approval path; positive legacy records remain compatible. |
+
+Revocation, explicit disable, existing actor/backend grants, handler identity, enrollment-bound intent and pinned execution checks remain. Installation is not activation; no new gates or runtime policy change.
+
 ## Actual install and packaging boundary
 
 - Manual/source deployment and Debian/Ubuntu packages share existing Core/Agent execution, approval and lifecycle ownership; the manually maintained yaVDR is not assumed to be dpkg-managed. `installed_registry.py --verify-dpkg` is optional diagnostics, not a manual-install prerequisite.
 - Media Tools workers stay outside the base payload. Do not equate source integration, package installation, activation intent or runtime capability. Inventory distinguishes not_installed, installed_disabled, active, unavailable_or_partial, migration_required and unknown; an unverified remote provider is unknown, not absent.
 - Existing lifecycle status, protected API and UI must not invent an install action where the backend only accepts activation intent. Actual install/update/remove uses the existing independently reviewed paths.
-- Keep established package/runtime provenance, signed/admin-approved fixed handlers, backend fencing, grant semantics and recovery; no new gates, no new Agent, no parallel DB or execution authority.
+- Keep established package/runtime provenance, fixed trusted handlers, backend fencing, grant semantics and recovery; no new gates, no new Agent, no parallel DB or execution authority.
 - Maintain existing [PPA and distribution acceptance](packaging-launchpad-ppa.md); historical four-package PPA evidence is not current five-package acceptance. Live manual-to-dpkg migration is deferred. External MLD recipe and hardware acceptance remain separate.
 
 ## Validation and technical references

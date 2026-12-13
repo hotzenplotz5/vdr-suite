@@ -2,9 +2,9 @@
 
 **Start with the task actually authorized by the maintainer.** Read [AGENTS.md](../AGENTS.md), [CURRENT](CURRENT.md), the [strict roadmap](planning/roadmap.md) and the applicable workstream. Older API/Multiuser checkpoints below preserve evidence; they do not choose the next task or require an old branch, hardware test or installation. Current root rules override superseded operational examples.
 
-## API-v1 – aktueller Arbeitsauftrag ab 04.12.2026
+## API-v1 – abgeschlossener Entwicklungsumfang / Restabnahme seit 04.12.2026
 
-Zuerst [CURRENT](CURRENT.md), den [Feature-Freeze](planning/public-v1-coverage-roadmap.md) und die [zentrale F8-Matrix](development/public-v1-final-hardware-acceptance.md) lesen. PR #563 ist integriert; der ehemalige Finalisierungsbranch wurde gelöscht. Nur noch auf `main` weiterarbeiten, keine neue Phase, keine flächendeckende Legacy-Migration. Marks/Cut ist als Public-v1-Source integriert; reguläres epgsearch ohne Patch-/native CAS-Pflicht ist der akzeptierte Vertrag (17.11.2026). Bestehende PASS nicht wiederholen. Keine neue Hardware-Mutation ohne separate Freigabe. Die [API-Referenz](../api/README.md) ist der aktuelle Entwickler-Einstieg. Die folgenden älteren Checkpoints sind historische Evidenz und keine neuen Aufträge.
+Bei API-v1-Arbeit zuerst [CURRENT](CURRENT.md), den [Feature-Freeze](planning/public-v1-coverage-roadmap.md) und die [zentrale F8-Matrix](development/public-v1-final-hardware-acceptance.md) lesen. PR #563 ist integriert; der ehemalige Finalisierungsbranch wurde gelöscht. Nur noch auf `main` weiterarbeiten, keine neue Phase, keine flächendeckende Legacy-Migration. Marks/Cut ist als Public-v1-Source integriert; reguläres epgsearch ohne Patch-/native CAS-Pflicht ist der akzeptierte Vertrag (17.11.2026). Bestehende PASS nicht wiederholen. Keine neue Hardware-Mutation ohne separate Freigabe. Die [API-Referenz](../api/README.md) ist der aktuelle Entwickler-Einstieg. Die folgenden älteren Checkpoints sind historische Evidenz und keine neuen Aufträge.
 
 ## Current implementation boundary
 
