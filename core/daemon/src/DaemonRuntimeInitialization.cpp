@@ -884,8 +884,10 @@ bool DaemonRuntime::initialize()
             *backendAgentAccountabilityRepository_,
             backendAgentHeartbeatRepository_.get(),
             backendAgentHeartbeatAccountabilityRepository_.get());
+    // Embedded maintenance runs on the listener tick as well. Reuse the
+    // existing heartbeat connection, not the cache/genre worker's handle.
     embeddedBackendLifecycleService_ =
-        std::make_unique<EmbeddedBackendLifecycleService>(database_);
+        std::make_unique<EmbeddedBackendLifecycleService>(backendAgentHeartbeatDatabase_);
     if (!embeddedBackendLifecycleService_->ensureSchema()) {
         std::cerr << "failed to initialize embedded backend lifecycle schema"
                   << std::endl;
