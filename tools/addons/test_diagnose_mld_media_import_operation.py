@@ -49,6 +49,9 @@ class DiagnosisTest(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA query_only").fetchone()[0], 1)
             with self.assertRaises(sqlite3.Error):
                 db.execute("DELETE FROM mutation_operations")
+            # Python opens an implicit transaction even when the write is
+            # rejected. End that test-only transaction before the read snapshot.
+            db.rollback()
             return diag.inspect(db, operation)
         finally:
             db.close()
