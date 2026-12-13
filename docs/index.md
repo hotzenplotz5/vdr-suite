@@ -121,6 +121,10 @@ These pages distinguish implemented code from historical plans and are not instr
 - [Platform Productization Roadmap](planning/platform-productization-roadmap.md)
 - [Repository Truth Refresh 2026-07 Archive](planning/history/repository-truth-refresh-2026-07/README.md) — historical pre-refresh snapshots retained for traceability only.
 
+## Documentation maintenance
+
+The existing path, index, reachability and phase checks retain their current CI behavior. For an optional read-only local fragment audit, run `python3 tools/check_docs.py --anchors` from the repository root. It reports likely missing Markdown anchors, including links from API, add-on and packaging guides, without blocking builds or commits. It understands common ATX headings, explicit anchors and duplicate heading suffixes; unusual Markdown, external URLs, historical archive links and reference-style links still require review. Prefer preserving old anchors or linking the immutable original section when condensing an active document.
+
 ## Status model
 
 - **CURRENT** — volatile operational truth.

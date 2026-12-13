@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 
-from phase_status_contract import ROOT, load_phase_status
+from phase_status_contract import ROOT, load_phase_status, roadmap_section
 
 PHASE63 = "Phase 63"
 PHASE62 = "Phase 62 - Identity, RBAC and Accountability Foundation"
@@ -48,15 +48,6 @@ def forbid(errors, rel, marker, description):
         return
     if marker in read(rel):
         errors.append(f"{rel} still contains {description}: {marker}")
-
-
-def roadmap_section(text, heading):
-    marker = "## " + heading
-    start = text.find(marker)
-    if start < 0:
-        return ""
-    next_heading = text.find("\n## ", start + len(marker))
-    return text[start:] if next_heading < 0 else text[start:next_heading]
 
 
 def main():
