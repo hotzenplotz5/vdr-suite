@@ -6,6 +6,10 @@
 
 MLD.1A inventory is retained; MLD.1B/C native package/lifecycle work is partly implemented, MLD.1D real end-to-end acceptance and MLD.1E official distribution publication remain distinct. Do not treat old October HTTP findings as current blockers without renewed evidence. No new branch or rights authority; no automatic host changes.
 
+## Parallel workstream: MLD.8 – independent Live-TV
+
+[Source evaluation and implementation/acceptance roadmap](mld-independent-live-tv.md). MLD.8.0 identifies the existing SuiteBridge local channel switch as the coupling point. Keep the existing MediaSession/Gateway and native VDR ownership; implementation MLD.8.1–8.6 is open. Independent of the pending real import and package acceptance; no distribution fork.
+
 ## Goal and authority
 
 Provide **MLD 6.6 as an alternative supported installation and update path** alongside Ubuntu/yaVDR, using the same VDR-Suite source and public API contract. MLD packaging must be a distribution integration, not a permanent feature fork, a new authentication authority, or a parallel HTTP API.
