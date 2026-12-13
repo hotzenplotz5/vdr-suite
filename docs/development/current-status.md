@@ -4,6 +4,19 @@
 
 Exact operational phase state is maintained only in [Current State](../CURRENT.md). This file provides stable narrative context and must not become a second copy of active PR tips or transient CI state.
 
+### Preferred edit path for new chats
+
+Prefer direct GitHub repository updates for existing files when the connector can perform the complete bounded edit safely. Read the complete file content required for the change, write a coherent commit on the intended branch and inspect the resulting diff before treating the update as correct.
+
+Use local edits first only when the change requires:
+
+- local build/test execution that cannot be represented by the connector;
+- multi-file transformations that are materially safer in a checked-out worktree;
+- binary/generated-file handling unavailable through the connector; or
+- a workaround because the GitHub connector blocks a file operation.
+
+GitHub-first does not weaken review safety: keep updates fast-forward-only, do not replace a complete file from a truncated fetch, and do not mark Draft PRs Ready or merge them without explicit approval.
+
 ## Platform position
 
 Latest completed numbered runtime phase: **Phase 69 - Public API and Client Compatibility Hardening**.
@@ -27,6 +40,11 @@ No active numbered runtime slice. Phase 70 requires its own accepted runtime ADR
 - Phase 69: Public API/client compatibility, operation reconciliation and stable reference-client contracts. [Closeout](phase-69-closeout.md).
 - Post-Phase-66 Home and Recording presentation: [Home rebuild](post-phase66-home-rebuild-closeout.md) · [Recording detail](post-phase66-recording-detail-closeout.md). Later measured regressions remain separate work.
 - Account, grants and security: MU.5 - Administration architecture contract - ADR-0067 [COMPLETED]; MU.7 - Grant-set read + desired-state grant mutation [COMPLETED - REAL YAVDR PASS / PR #413 MERGED]. MU.8A and later Device real-runtime acceptance remain distinct from source integration. [Multiuser workstream](post-phase69-multiuser-workstream.md).
+
+## Historical accepted closeouts
+
+- MU.6C public lifecycle and MU.6D Account CREATE/idempotency; MU.6B Account item/revision.
+- [Phase 69.C Closeout](phase-69c-closeout.md) · [Phase 69.D Closeout](phase-69d-closeout.md) · [Phase 69.E Closeout](phase-69e-closeout.md) · [Post-Phase-69 P2 Legacy Basic Retirement Closeout](post-phase69-p2-legacy-basic-retirement-closeout.md).
 
 ## Current implementation boundary
 
