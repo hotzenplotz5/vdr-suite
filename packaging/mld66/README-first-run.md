@@ -90,7 +90,7 @@ und dessen systemd-Sandbox zugänglich sein. Die genaue Paketrevision und der vo
 Wenn der Import nach der Indexerstellung fehlschlägt und keine
 `MEDIA_IMPORT_WORKER_DIAG`-Zeile erscheint, das vorhandene
 [read-only Laufzeit-Diagnoseskript](../../tools/addons/diagnose_mld_media_tools_runtime.sh)
-in Version 3 ausführen. Direkt herunterladbar aus den
+in Version 4 ausführen. Journalzugriffsfehler oder keine sichtbaren Einträge werden nicht als null Fehler ausgegeben. Direkt herunterladbar aus den
 [GitHub-Sources](https://raw.githubusercontent.com/hotzenplotz5/vdr-suite/main/tools/addons/diagnose_mld_media_tools_runtime.sh).
 
 ```sh
@@ -105,6 +105,35 @@ Quellstands- oder Integritätsprüfung. Bei unlesbaren Prozessdateien kann
 die Abfrage in der vorhandenen administrativen Shell wiederholt werden.
 Kein neuer Import, keine Dienstneustarts, keine ACL- oder Lock-Änderungen.
 Die Lock-Datei im Aufnahmeverzeichnis nicht manuell löschen.
+
+## MLD.3: Gezielte Diagnose eines bestehenden Importauftrags (13.12.2026)
+
+Bei bereits erfolgreicher nativer Wiedergabe und weiterhin `outcome_unknown` zuerst
+im Webfrontend beim vorhandenen Auftrag „Vorgang prüfen“ wählen. Falls der
+Status ungeklärt bleibt, die Operations-ID aus „Technische Angaben“ verwenden.
+Kein erneuter Import. Für Pit bzw. den Betreiber des Core-Hosts steht das
+[lesende Python-Skript](../../tools/addons/diagnose_mld_media_import_operation.py)
+zur Verfügung. Im vorhandenen Quellcheckout:
+
+```sh
+python3 tools/addons/diagnose_mld_media_import_operation.py --operation 'EXAKTE_OPERATIONS_ID'
+```
+
+Der laufende Daemon bestimmt die Hauptdatenbank über VDR_SUITE_DATABASE_PATH;
+alternativ ist ein tatsächlich bekannter absoluter Hauptdatenbankpfad per
+--database möglich. Keine Suche in beliebigen Datenbanken, kein Root-Wechsel,
+keine Rechteänderung. Bei Zugriffsmangel meldet das Skript einen konkreten
+Diagnoseblocker; dann nur den zuständigen Betreiber um dieselbe lesende Abfrage
+bitten. Python 3 mit sqlite3-Stdlib erforderlich.
+
+Ausgabe: Core-Zustand, ursprünglicher Command/Receipt/Result, Referenz- und
+Payload-Abgleich, Art des Aufnahmebelegs, Zeitpunkte von Abschluss und
+Cache-Refresh, Anzahl wörtlich passender nativer Aufnahmeidentitäten,
+Readback-Notice und deren Zustellstatus. Keine Pfade, Titel, Hashes, Payloads
+oder Zugangsdaten. Die kanonische Dateisystemauflösung durch Core wird nicht
+nachgebildet; null wörtliche Treffer sind kein endgültiger Beweis für
+fehlende native Identität. Die Diagnose ist kein Readback und löst keine
+Reconciliation, Bereinigung oder erneute Ausführung aus.
 
 ## MLD-Praxisabnahme – Rückmeldungen vom 6. Dezember 2026
 
