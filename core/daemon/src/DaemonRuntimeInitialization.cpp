@@ -883,7 +883,9 @@ bool DaemonRuntime::initialize()
             *backendAgentCredentialVerifierRepository_,
             *backendAgentAccountabilityRepository_,
             backendAgentHeartbeatRepository_.get(),
-            backendAgentHeartbeatAccountabilityRepository_.get());
+            backendAgentHeartbeatAccountabilityRepository_.get(),
+            BackendAgentLifecycleService::OsdAuthorityReaders{
+                *backendAgentAuthReadRepository_, *backendAgentAuthReadIdentityRepository_});
     // Embedded maintenance runs on the listener tick as well. Reuse the
     // existing heartbeat connection, not the cache/genre worker's handle.
     embeddedBackendLifecycleService_ =

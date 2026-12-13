@@ -1398,7 +1398,7 @@ void test_heartbeat_uses_independent_sqlite_connection()
     const auto connected = connectAgent(fixture, *agent);
 
     BackendAgentCapabilityFacts facts;
-    facts.observationDomains = {"backend-health"};
+    facts.observationDomains = {"backend-health", "osd"};
     assert(fixture.service.publishCapabilities(
         agentContext(*agent), "default", "instance-1", connected.backendGeneration,
         1, facts, Now + 3).accepted);
@@ -1420,6 +1420,11 @@ void test_heartbeat_uses_independent_sqlite_connection()
     assert(heartbeatDatabase.open(fixture.path));
     BackendAgentRepository heartbeatRepository(heartbeatDatabase);
     AccountabilityEventRepository heartbeatAudit(heartbeatDatabase);
+    Database authReadDatabase;
+    assert(authReadDatabase.open(fixture.path));
+    assert(authReadDatabase.execute("PRAGMA query_only=ON;"));
+    BackendAgentRepository authAgents(authReadDatabase);
+    SecurityIdentityRepository authIdentities(authReadDatabase);
     BackendAgentLifecycleService heartbeatService(
         fixture.database,
         fixture.agentRepository,
@@ -1429,7 +1434,8 @@ void test_heartbeat_uses_independent_sqlite_connection()
         fixture.verifierRepository,
         fixture.accountabilityRepository,
         &heartbeatRepository,
-        &heartbeatAudit);
+        &heartbeatAudit,
+        BackendAgentLifecycleService::OsdAuthorityReaders{authAgents, authIdentities});
 
     BackendAgentMediaImportCatalog catalog(heartbeatDatabase);
     media_import_preview_store::save(
@@ -1461,6 +1467,13 @@ void test_heartbeat_uses_independent_sqlite_connection()
         connected.backendGeneration, 1, Now + 5);
     const auto observed = heartbeatService.ingestObservation(
         agentContext(*agent), baseline, Now + 5);
+    BackendAgentOsdObservation osd;
+    osd.backendId = "default";
+    osd.agentInstanceId = "instance-1";
+    osd.backendGeneration = connected.backendGeneration;
+    osd.producerSequence = 1;
+    const auto osdResult = heartbeatService.ingestOsdObservation(
+        agentContext(*agent), osd, Now + 5);
     const auto live = heartbeatRepository.findAgent(enrollment.agentId);
     assert(live && catalog.publish(
         agentContext(*agent), *live, "default", "instance-1",
@@ -1478,6 +1491,7 @@ void test_heartbeat_uses_independent_sqlite_connection()
     assert(observed.accepted && !observed.replayed);
     assert(fixture.service.observationCursorForBackend(
         "default", "backend-health").producerSequence == 1);
+    assert(osdResult.accepted && !osdResult.replayed);
     assert(elapsed < 700);
     const auto persisted = fixture.agentRepository.findAgent(enrollment.agentId);
     assert(persisted.has_value() && persisted->heartbeatSequence == 1);
@@ -1498,7 +1512,14 @@ void test_heartbeat_uses_independent_sqlite_connection()
     assert(!blocked.accepted && blocked.reasonCode == "accountability_unavailable");
     assert(fixture.service.observationCursorForBackend(
         "default", "backend-health").producerSequence == 1);
+    // A committed revocation must still reject even an identical OSD replay.
+    assert(fixture.identityRepository.revokeCredential(agent->credentialId));
+    const auto revoked = heartbeatService.ingestOsdObservation(
+        agentContext(*agent), osd, Now + 9);
+    assert(!revoked.accepted && revoked.reasonCode == "osd_agent_authority_rejected");
+    authReadDatabase.close();
     heartbeatDatabase.close();
+    std::cout << "AGENT_OSD_SQLITE_CONNECTION_ISOLATION=PASS\n";
     std::cout << "AGENT_HEARTBEAT_SQLITE_CONNECTION_ISOLATION=PASS\n";
     std::cout << "AGENT_MEDIA_INVENTORY_SQLITE_CONNECTION_ISOLATION=PASS\n";
     std::cout << "AGENT_HEALTH_OBSERVATION_SQLITE_CONNECTION_ISOLATION=PASS\n";

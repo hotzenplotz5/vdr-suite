@@ -201,7 +201,8 @@ BackendAgentLifecycleService::BackendAgentLifecycleService(
     CredentialVerifierRepository& credentialVerifierRepository,
     AccountabilityEventRepository& accountabilityRepository,
     BackendAgentRepository* heartbeatRepository,
-    AccountabilityEventRepository* heartbeatAccountabilityRepository)
+    AccountabilityEventRepository* heartbeatAccountabilityRepository,
+    std::optional<OsdAuthorityReaders> osdReaders)
     : database_(database),
       repository_(repository),
       backendRegistryService_(backendRegistryService),
@@ -210,7 +211,8 @@ BackendAgentLifecycleService::BackendAgentLifecycleService(
       credentialVerifierRepository_(credentialVerifierRepository),
       accountabilityRepository_(accountabilityRepository),
       heartbeatRepository_(heartbeatRepository),
-      heartbeatAccountabilityRepository_(heartbeatAccountabilityRepository)
+      heartbeatAccountabilityRepository_(heartbeatAccountabilityRepository),
+      osdReaders_(osdReaders.value_or(OsdAuthorityReaders{repository, identityRepository}))
 {
 }
 
