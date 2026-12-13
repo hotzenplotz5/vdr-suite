@@ -280,6 +280,44 @@ void testDiscoverCommandAndSingleLineReply()
     assert(server.peerClosed());
 }
 
+void testLiveOpenModes()
+{
+    SuiteBridgeLiveSourceOpenRequest request{"lease-1", "channel-1", "epoch-1"};
+    {
+        ScriptedSvdrpServer server("220 ready\r\n", "250 legacy\r\n");
+        SuiteBridgeSvdrpTransport transport(configFor(server.port()));
+        assert(transport.openLiveSource(request).replyCode == 250);
+        server.wait();
+        assert(server.request() == "PLUG suitebridge NLIVE OPEN 1 lease-1 channel-1 epoch-1\r\n");
+    }
+    request.mode = SuiteBridgeLiveOpenMode::Independent;
+    {
+        ScriptedSvdrpServer server("220 ready\r\n", "501 unsupported\r\n");
+        SuiteBridgeSvdrpTransport transport(configFor(server.port()));
+        const auto reply = transport.openLiveSource(request);
+        assert(reply.transportSucceeded() && reply.replyCode == 501);
+        server.wait();
+        assert(server.request() == "PLUG suitebridge NLIVE OPEN 2 lease-1 channel-1 epoch-1 independent\r\n");
+        assert(server.peerClosed());
+    }
+
+    SuiteBridgeLiveOpenFields fields;
+    std::istringstream local("channel-1 epoch-1");
+    assert(parseSuiteBridgeLiveOpen("1", "lease-1", local, fields));
+    assert(fields.mode == SuiteBridgeLiveOpenMode::LocalView);
+    std::istringstream independent("channel-1 epoch-1 independent");
+    assert(parseSuiteBridgeLiveOpen("2", "lease-1", independent, fields));
+    assert(fields.mode == SuiteBridgeLiveOpenMode::Independent);
+    for (const auto& pair : std::vector<std::pair<std::string,std::string>>{
+         {"1","channel-1 epoch-1 independent"}, {"2","channel-1 epoch-1"},
+         {"2","channel-1 epoch-1 local"}, {"2","channel-1 epoch-1 independent extra"},
+         {"3","channel-1 epoch-1 independent"}}) {
+        std::istringstream malformed(pair.second);
+        assert(!parseSuiteBridgeLiveOpen(pair.first, "lease-1", malformed, fields));
+    }
+    assert(suiteBridgeLiveOpenOptions({"lease-1","channel-1","epoch-1","local"}).empty());
+}
+
 void testSnapshotCommandAndLfNormalization()
 {
     ScriptedSvdrpServer server(
@@ -666,6 +704,7 @@ void testStockEpgsearchRuleAndCommands()
 int main()
 {
     testDiscoverCommandAndSingleLineReply();
+    testLiveOpenModes();
     testSnapshotCommandAndLfNormalization();
     testOsdSnapshotCommand();
     testVideoDirectoryCommand();

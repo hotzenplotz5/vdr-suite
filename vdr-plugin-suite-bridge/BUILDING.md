@@ -238,6 +238,20 @@ MusicSubscribe still accepts an empty request and emits the same generic v1 hint
 
 The daemon now opts into detailed music hints, with empty-subscription fallback after an explicit legacy frame rejection. Existing `music` SSE domain remains; playback-only and broad catalog markers are carried separately. CI pending.
 
+## Independent Live-TV private request contract (MLD.8.1)
+
+Existing NLIVE OPEN schema 1 and the three-field local-control LiveOpen
+keep local-view semantics. Schema 2 adds an explicit independent request
+(`OPEN 2 <lease> <channel> <epoch> independent`); the existing local-control
+operation carries a fourth field, `independent`. Old plugins reject these
+shapes, and the current native receiver returns
+`live_source_independent_unsupported` before opening or tuning a device.
+There is no fallback to schema 1 for an independent request. The Agent
+requires matching independent-mode evidence in successful OPEN and STATUS
+replies. MLD.8.2 adds the actual background receiver; current browser and
+Device clients retain the accepted local behavior until that path exists.
+No additional service, public endpoint, or VDR restart.
+
 ## Live receiver orphan cleanup (LIVE-PERF.2 follow-up)
 
 Host logs on 2026-12-05 showed competing channel switches on the VDR main

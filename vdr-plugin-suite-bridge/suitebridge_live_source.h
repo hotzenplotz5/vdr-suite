@@ -2,6 +2,7 @@
 #define VDR_SUITE_BRIDGE_LIVE_SOURCE_H
 
 #include "suitebridge_command_result.h"
+#include "SuiteBridgeLiveOpenContract.h"
 #include "suitebridge_live_replay_buffer.h"
 #include "suitebridge_live_socket_writer.h"
 #include "suitebridge_live_transport_buffer.h"
@@ -564,21 +565,23 @@ public:
     std::string operation;
     std::string schema;
     std::string leaseId;
-    std::string channelId;
     std::string instanceEpoch;
     input >> operation >> schema >> leaseId;
-    if (schema != "1" || !SafeToken(leaseId, 64)) return Invalid(result);
+    if (!SafeToken(leaseId, 64)) return Invalid(result);
 
     if (operation == "OPEN") {
-      input >> channelId >> instanceEpoch;
-      std::string extra;
-      if (!SafeToken(channelId, 96) || !SafeToken(instanceEpoch, 128) ||
-          (input >> extra)) {
+      vdrsuite::agent::SuiteBridgeLiveOpenFields fields;
+      if (!vdrsuite::agent::parseSuiteBridgeLiveOpen(schema, leaseId, input, fields))
         return Invalid(result);
+      if (fields.pluginInstanceEpoch != pluginInstanceEpoch_) return Stale(result);
+      if (fields.mode == vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent) {
+        // MLD.8.2 supplies the native background receiver. Until then this
+        // typed request must not touch the existing local SwitchTo path.
+        return {true, 550, "live_source_independent_unsupported"};
       }
-      if (instanceEpoch != pluginInstanceEpoch_) return Stale(result);
-      return Open(result, leaseId, channelId);
+      return Open(result, fields.leaseId, fields.channelId);
     }
+    if (schema != "1") return Invalid(result);
     if (operation == "CLOSE" || operation == "STATUS") {
       input >> instanceEpoch;
       std::string extra;
@@ -615,7 +618,7 @@ private:
   static SuiteBridgeCommandResult Invalid(SuiteBridgeCommandResult result)
   {
     result.replyCode = 501;
-    result.payload = "Usage: NLIVE OPEN|CLOSE|STATUS 1 <lease-id> [channel-id] <plugin-instance-epoch>";
+    result.payload = "Usage: NLIVE OPEN|CLOSE|STATUS 1 <lease-id> [channel-id] <plugin-instance-epoch>; OPEN 2 <lease-id> <channel-id> <plugin-instance-epoch> independent";
     return result;
   }
 

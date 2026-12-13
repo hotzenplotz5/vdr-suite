@@ -109,6 +109,7 @@ bool liveOpenFailureReason(
     }
     static const std::vector<std::string> allowed = {
         "live_source_lease_conflict",
+        "live_source_independent_unsupported",
         "live_source_capacity_exhausted",
         "live_source_socket_unavailable",
         "live_source_receiver_unavailable",
@@ -189,9 +190,11 @@ bool BackendAgentLiveProviderRuntime::discoverFacts(
 
 BackendAgentLiveProviderPreparation BackendAgentLiveProviderRuntime::prepare(
     const std::string& backendId,
-    const std::string& channelId) const
+    const std::string& channelId,
+    SuiteBridgeLiveOpenMode mode) const
 {
     BackendAgentLiveProviderPreparation result;
+    result.mode = mode;
     const auto agent = agentRepository_.findAgentForBackend(backendId);
     if (!agent.has_value()) {
         result.reasonCode = "live_backend_authority_required";
@@ -285,9 +288,13 @@ BackendAgentLiveProviderOpenResult BackendAgentLiveProviderRuntime::open(
     request.channelId = preparation.pin.channelFence.channelId;
     request.pluginInstanceEpoch =
         preparation.pin.providerSelection.providerInstanceEpoch;
+    request.mode = preparation.mode;
     const auto reply = transport_.openLiveSource(request);
     if (!reply.transportSucceeded() || reply.replyCode != 250) {
-        if (!liveOpenFailureReason(reply, result.reasonCode)) {
+        if (request.mode == SuiteBridgeLiveOpenMode::Independent &&
+            reply.transportSucceeded() && (reply.replyCode == 501 || reply.replyCode == 504)) {
+            result.reasonCode = "live_source_independent_unsupported";
+        } else if (!liveOpenFailureReason(reply, result.reasonCode)) {
             result.reasonCode = "live_provider_open_failed";
         }
         return result;
@@ -297,6 +304,7 @@ BackendAgentLiveProviderOpenResult BackendAgentLiveProviderRuntime::open(
     std::string channel;
     std::string socket;
     std::string epoch;
+    std::string mode;
     bool receiverAttached = false;
     if (!keyValue(reply.payload, "state", state) || state != "active" ||
         !keyValue(reply.payload, "receiverAttached", receiver) ||
@@ -305,7 +313,9 @@ BackendAgentLiveProviderOpenResult BackendAgentLiveProviderRuntime::open(
         channel != request.channelId ||
         !keyValue(reply.payload, "socket", socket) || !safeSocketPath(socket) ||
         !keyValue(reply.payload, "pluginInstanceEpoch", epoch) ||
-        epoch != request.pluginInstanceEpoch) {
+        epoch != request.pluginInstanceEpoch ||
+        (request.mode == SuiteBridgeLiveOpenMode::Independent &&
+         (!keyValue(reply.payload, "mode", mode) || mode != "independent"))) {
         std::string ignored;
         close(preparation, leaseId, ignored);
         result.reasonCode = "live_provider_open_evidence_invalid";
@@ -341,12 +351,15 @@ BackendAgentLiveProviderStatus BackendAgentLiveProviderRuntime::status(
     }
     std::string receiver;
     std::string channel;
+    std::string mode;
     if (!keyValue(reply.payload, "state", result.state) ||
         !keyValue(reply.payload, "reason", result.reasonCode) ||
         !keyValue(reply.payload, "receiverAttached", receiver) ||
         !parseBooleanToken(receiver, result.receiverAttached) ||
         !keyValue(reply.payload, "channelId", channel) ||
-        channel != preparation.pin.channelFence.channelId) {
+        channel != preparation.pin.channelFence.channelId ||
+        (preparation.mode == SuiteBridgeLiveOpenMode::Independent &&
+         (!keyValue(reply.payload, "mode", mode) || mode != "independent"))) {
         result.liveness = BackendAgentLiveProviderLiveness::Terminal;
         result.reasonCode = "live_provider_status_invalid";
         return result;

@@ -30,6 +30,8 @@ class SlowCompatibilityTransport final :
 public:
     std::timed_mutex lane;
     std::atomic<int> statusCalls{0};
+    int openCalls = 0;
+    SuiteBridgeLiveOpenMode lastOpenMode = SuiteBridgeLiveOpenMode::LocalView;
 
     SuiteBridgeCommandReply discoverLiveSource() override
     {
@@ -37,8 +39,10 @@ public:
     }
 
     SuiteBridgeCommandReply openLiveSource(
-        const SuiteBridgeLiveSourceOpenRequest&) override
+        const SuiteBridgeLiveSourceOpenRequest& request) override
     {
+        ++openCalls;
+        lastOpenMode = request.mode;
         return {SuiteBridgeTransportStatus::Success, 250, "{}", {}};
     }
 
@@ -600,6 +604,33 @@ int main()
         compatibility);
     assert(liveFallback.statusLiveSource(liveRequest).transportSucceeded());
     assert(compatibility.statusCalls.load() == 1);
+
+    SuiteBridgeLiveSourceOpenRequest openRequest{"lease-1","channel-1","epoch-1"};
+    {
+        std::thread server([&] {
+            serveOperation(livePath, Operation::LiveOpen, 250, "legacy",
+                2, "lease-1\nchannel-1\nepoch-1");
+        });
+        waitForSocket(livePath);
+        assert(liveRouted.openLiveSource(openRequest).replyCode == 250);
+        server.join();
+    }
+    openRequest.mode = SuiteBridgeLiveOpenMode::Independent;
+    {
+        // Old local-control provider rejects the four-field request.
+        // A native rejection must not trigger compatibility fallback.
+        std::thread server([&] {
+            serveOperation(livePath, Operation::LiveOpen, 501,
+                "live_open_payload_invalid", 3, "lease-1\nchannel-1\nepoch-1\nindependent");
+        });
+        waitForSocket(livePath);
+        assert(liveRouted.openLiveSource(openRequest).replyCode == 501);
+        server.join();
+        assert(compatibility.openCalls == 0);
+    }
+    assert(liveFallback.openLiveSource(openRequest).replyCode == 250);
+    assert(compatibility.openCalls == 1);
+    assert(compatibility.lastOpenMode == SuiteBridgeLiveOpenMode::Independent);
 
     // Production private transport, not just the EvidenceStore unit fixture.
     const std::string replayPath =

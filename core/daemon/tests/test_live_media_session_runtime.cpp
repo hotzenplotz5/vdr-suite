@@ -34,6 +34,8 @@ class FakeLiveTransport final : public vdrsuite::agent::ISuiteBridgeLiveSourceTr
 public:
     std::string epoch = "pie_1";
     int openCount = 0;
+    vdrsuite::agent::SuiteBridgeLiveOpenMode lastOpenMode =
+        vdrsuite::agent::SuiteBridgeLiveOpenMode::LocalView;
     int closeCount = 0;
     int staleCloseCount = 0;
     int forcedOpenReplyCode = 250;
@@ -69,6 +71,7 @@ public:
         if (request.pluginInstanceEpoch != epoch || request.channelId != ChannelId)
             return success(555, "live_source_plugin_instance_epoch_stale");
         ++openCount;
+        lastOpenMode = request.mode;
         if (forcedOpenReplyCode != 250)
             return success(forcedOpenReplyCode, forcedOpenPayload);
         return success(
@@ -281,6 +284,30 @@ int main()
     auto preparation = providerRuntime.prepare(BackendId, ChannelId);
     assert(preparation.valid);
     assert(preparation.reasonCode == "live_provider_pinned");
+
+    const auto independent = providerRuntime.prepare(BackendId, ChannelId,
+        vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent);
+    assert(independent.valid);
+    transport.forcedOpenReplyCode = 501;
+    transport.forcedOpenPayload = "legacy invalid schema";
+    auto unavailable = providerRuntime.open(independent, "lease_independent_old");
+    assert(!unavailable.opened);
+    assert(unavailable.reasonCode == "live_source_independent_unsupported");
+    assert(transport.lastOpenMode == vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent);
+    assert(transport.openCount == 1);
+    transport.forcedOpenReplyCode = 550;
+    transport.forcedOpenPayload = "live_source_independent_unsupported";
+    unavailable = providerRuntime.open(independent, "lease_independent_not_implemented");
+    assert(!unavailable.opened && unavailable.reasonCode == "live_source_independent_unsupported");
+    assert(transport.openCount == 2);
+    // A legacy successful reply without mode evidence cannot satisfy an
+    // independent request, even with a matching channel/socket/epoch.
+    transport.forcedOpenReplyCode = 250;
+    unavailable = providerRuntime.open(independent, "lease_independent_bad_evidence");
+    assert(!unavailable.opened && unavailable.reasonCode == "live_provider_open_evidence_invalid");
+    assert(transport.openCount == 3 && transport.closeCount == 1);
+    transport.closeCount = 0;
+    transport.openCount = 0;
 
     // Preserve only the fixed SuiteBridge public OPEN reason vocabulary. This
     // makes real runtime failures actionable without surfacing arbitrary
