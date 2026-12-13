@@ -258,8 +258,9 @@ VdrRecording readRecording(
 }
 
 VdrRecordingCacheRepository::VdrRecordingCacheRepository(
-    Database& database)
-    : database_(database)
+    Database& database, Database* statusReadDatabase)
+    : database_(database),
+      statusReadDatabase_(statusReadDatabase ? *statusReadDatabase : database)
 {
 }
 
@@ -902,7 +903,12 @@ int VdrRecordingCacheRepository::countForBackend(
     const std::string& backendId) const
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
+    return countOn(database_, backendId);
+}
 
+int VdrRecordingCacheRepository::countOn(
+    Database& database, const std::string& backendId)
+{
     sqlite3_stmt* stmt = nullptr;
 
     const char* sql =
@@ -910,7 +916,7 @@ int VdrRecordingCacheRepository::countForBackend(
         "WHERE backend_id = ?;";
 
     if (sqlite3_prepare_v2(
-            database_.handle(),
+            database.handle(),
             sql,
             -1,
             &stmt,
@@ -1098,13 +1104,13 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
         "WHERE backend_id = ?;";
 
     if (sqlite3_prepare_v2(
-            database_.handle(),
+            statusReadDatabase_.handle(),
             sql,
             -1,
             &stmt,
             nullptr) != SQLITE_OK)
     {
-        status.totalCount = countForBackend(status.backendId);
+        status.totalCount = countOn(statusReadDatabase_, status.backendId);
         status.state = status.totalCount > 0 ? "ready" : "empty";
         reportSlowStatus();
         return status;
@@ -1126,7 +1132,7 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
     // A positive committed status already supplies the count. Only query
     // the catalog for missing/zero-count status rows, preserving fallback.
     if (!hasStatus || status.totalCount <= 0)
-        status.totalCount = countForBackend(status.backendId);
+        status.totalCount = countOn(statusReadDatabase_, status.backendId);
     if (!hasStatus)
         status.state = status.totalCount > 0 ? "ready" : "empty";
 

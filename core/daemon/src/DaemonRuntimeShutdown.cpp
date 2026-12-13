@@ -203,6 +203,7 @@ void DaemonRuntime::shutdown()
     vdrRecordingQueryResultJsonSerializer_.reset();
     vdrRecordingQueryService_.reset();
     vdrRecordingCacheRepository_.reset();
+    recordingCacheStatusReadDatabase_.close();
     vdrController_.reset();
     vdrOverviewJsonSerializer_.reset();
     vdrOverviewService_.reset();

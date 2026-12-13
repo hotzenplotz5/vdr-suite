@@ -68,8 +68,11 @@ struct VdrRecordingFolderPage
 class VdrRecordingCacheRepository
 {
 public:
+    // Optional same-file, SELECT-only connection for committed status reads.
+    // The owner retains both connections for the repository lifetime.
     explicit VdrRecordingCacheRepository(
-        Database& database);
+        Database& database,
+        Database* statusReadDatabase = nullptr);
 
     bool ensureSchema();
 
@@ -178,6 +181,8 @@ private:
         bool nativeIds = false) const;
 
     Database& database_;
+    Database& statusReadDatabase_;
+    static int countOn(Database& database, const std::string& backendId);
     mutable std::recursive_mutex mutex_;
     mutable std::map<std::string, BrowseBackendSnapshot> browseSnapshots_;
 

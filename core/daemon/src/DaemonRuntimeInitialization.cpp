@@ -1337,6 +1337,23 @@ bool DaemonRuntime::initialize()
         return false;
     }
 
+    // Status checks sit on the critical path of detail, history and artwork.
+    // Read committed status from the same state file without waiting for
+    // unrelated work on the primary SQLite handle. Keep all catalog writes,
+    // schema initialization and browse snapshots with the existing owner.
+    const std::string recordingCacheFilename = database_.filename();
+    if (!recordingCacheFilename.empty() &&
+        recordingCacheStatusReadDatabase_.open(recordingCacheFilename) &&
+        recordingCacheStatusReadDatabase_.execute("PRAGMA query_only=ON;")) {
+        vdrRecordingCacheRepository_ =
+            std::make_unique<VdrRecordingCacheRepository>(
+                database_, &recordingCacheStatusReadDatabase_);
+    } else {
+        recordingCacheStatusReadDatabase_.close();
+        std::cerr << "Recording cache status read isolation unavailable; using primary connection"
+                  << std::endl;
+    }
+
     epgCacheServiceRegistry_ = std::make_unique<EpgCacheServiceRegistry>();
 
     for (const BackendNode& runtimeBackend : runtimeBackends) {
