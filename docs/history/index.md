@@ -16,6 +16,10 @@ work can supersede a plan without invalidating what that plan recorded.
 
 ## Historical audit and navigation safety
 
+- [Media Tools — original roadmap evidence](../../addons/media-tools/ROADMAP-HISTORY-202610-202611.md): original October/November records, active product decisions remain in the add-on roadmap.
+- [PWA — implementation and performance evidence](pwa-local-first-development-timeline-20261119-20261121.md): preserved checkpoints; the freeze remains in the current PWA plan.
+- [Public-v1 F1–F7 source checkpoints](current-api-v1-f1-f7-20261121-20261124.md): archived CURRENT evidence before the December integration.
+
 - [Public-v1 development timeline — 18.10.–30.11.2026](public-v1-development-timeline-20261018-20261130.md): complete pre-integration evidence from the coverage roadmap; current scope and F8 remain in the canonical roadmap and acceptance matrix.
 
 - [Public-v1 / VIDAA Timer integration — 2026-10-19](current-api-v1-vidaa-timer-20261019.md): original development timeline and bounded real yaVDR CREATE evidence relocated from CURRENT; historical only.
