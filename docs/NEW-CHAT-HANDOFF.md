@@ -8,7 +8,7 @@ Zuerst [CURRENT](CURRENT.md), den [Feature-Freeze](planning/public-v1-coverage-r
 
 ## Current implementation boundary
 
-Treat Phase 69 - Public API and Client Compatibility Hardening as completed; none - Phase 70 - Recommendation and Content Knowledge Graph not started. Phase 70 - Recommendation and Content Knowledge Graph requires an accepted runtime ADR and explicit kickoff. [Phase 69 Closeout](development/phase-69-closeout.md) · [Phase 62 Closeout](development/phase-62-closeout.md) · [69.C](development/phase-69c-closeout.md) · [69.D](development/phase-69d-closeout.md) · [69.E](development/phase-69e-closeout.md). Repository evidence: docs/development/phase-69d-closeout.md.
+Treat Phase 69 - Public API and Client Compatibility Hardening as completed; none - Phase 70 - Recommendation and Content Knowledge Graph not started. Phase 70 - Recommendation and Content Knowledge Graph requires an accepted runtime ADR and explicit kickoff. [Phase 69 Closeout](development/phase-69-closeout.md) · [Phase 62 Closeout](development/phase-62-closeout.md) · [69.C](development/phase-69c-closeout.md) · [69.D](development/phase-69d-closeout.md) · [69.E](development/phase-69e-closeout.md). Repository evidence: docs/development/phase-69d-closeout.md and docs/development/phase-69e-closeout.md.
 
 MU.6C and MU.6D merged; MU.7 REAL YAVDR PASS / PR #413; MU.8 and subsequent Device boundaries: see [Multiuser](development/post-phase69-multiuser-workstream.md). Legacy Basic runtime compatibility is removed. [Post-Phase-69 P2 Legacy Basic Retirement Closeout](development/post-phase69-p2-legacy-basic-retirement-closeout.md).
 
