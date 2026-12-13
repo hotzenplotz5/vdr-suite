@@ -11,6 +11,10 @@ previously assembled test builds. The November consolidation did not establish h
 in this repository**; it must explicitly adopt these source-level hooks.
 The MLD recipe remains an adapter to the [shared distribution first-run staging contract](../../docs/planning/distribution-first-run-setup.md). Debian/Ubuntu/yaVDR already include the common units and first-install package hooks. Their first-boot runtime behavior, like MLD's, still needs real system verification.
 
+## Aktueller Einstieg
+
+Dieses Dokument ist der Rezept- und Betriebsvertrag, nicht das Entwicklungstagebuch. [CURRENT](../../docs/CURRENT.md) führt Projektstatus, [Media Tools](../../addons/media-tools/ROADMAP.md) den Importabschluss und [PERM](../../docs/planning/media-path-permissions.md) den gemeinsamen Medienpfadvertrag. [Unveränderte vollständige frühere Fassung](https://github.com/hotzenplotz5/vdr-suite/blob/0d91e08adb68e9cabaeb26f65919b22f73f97c66/packaging/mld66/README-first-run.md) enthält alle ursprünglichen Testerberichte und SHA-Nachweise.
+
 ## Build: Bitmap-Untertiteldecoder und Image Gallery
 
 Der Bitmap-Untertiteldecoder ist ein Core-Wiedergabehelper, nicht Teil der
@@ -79,8 +83,7 @@ Pfad-Dictionary und gibt keine Hashes, Pfade oder Zugangsdaten aus. Sie
 verändert keine Dateien und ist keine Ausführungsfreigabe. Lock- und
 Legacy-Status im entpackten Paketbaum sind keine Hostdiagnose.
 Eigene Quell-/Videoverzeichnisse müssen wie bisher für das Agent-Konto
-und dessen systemd-Sandbox zugänglich sein. Die neue Paketierung und
-der tatsächliche Import müssen auf MLD noch getestet werden.
+und dessen systemd-Sandbox zugänglich sein. Die genaue Paketrevision und der vollständige Auftragsabschluss müssen auf MLD noch bestätigt werden; gemeldete Teil-PASS siehe Media-Tools-Roadmap.
 
 ## MLD: Laufenden Import-Worker und Agent prüfen (12. Dezember 2026)
 
@@ -105,21 +108,9 @@ Die Lock-Datei im Aufnahmeverzeichnis nicht manuell löschen.
 
 ## MLD-Praxisabnahme – Rückmeldungen vom 6. Dezember 2026
 
-Ausgangsrevision: `ba32ffb59c6eb4cd75e093c9c70ea1e885a5e890`. Die
-Rückmeldungen zu den Paketprüfsummen, Aktivierung und Image Gallery stammen
-von den Testern; sie sind keine neue CI- oder Hardwareabnahme dieser Revision.
+**Aktueller Bezug:** Die MLD-01–07- und IMG-01-Arbeiten sind als damalige Teilbefunde archiviert. Maßgeblich für offene Media-Tools-Arbeit ist die [Media-Tools-Roadmap](../../addons/media-tools/ROADMAP.md); Image Gallery hat ihre [eigene Roadmap](../../addons/image-gallery/ROADMAP.md). Am 12.12. meldete skippy erfolgreiche Transcodierung, Veröffentlichung, native Wiedergabe und Sprungmarken; der Core-Auftrag blieb `outcome_unknown`. Exakte MLD-Rezept-/Paketrevision, korrekter Auftragsabschluss und vollständige Lebenszyklusabnahme sind offen. Keine Wiederholung eines bestätigten Imports allein wegen der Doku.
 
-| Arbeitspaket | Umsetzung / nächster Nachweis |
-| --- | --- |
-| MLD-01 – Media Tools | Der normale Agent registriert den Worker automatisch. Der Agent prüft das bestehende Import-Lock und die Paketbytes; der Core akzeptiert die Paket-Herkunft bei unabhängiger Übereinstimmung. Überlappende Quell-/Aufnahmewurzeln bei Verzeichnisscans melden jetzt einen Fehler statt einer leeren Bibliothek (`cb32db97729e09f2a6103204beb4893b902342ed`). Installation, Quellenkonfiguration, tatsächlich gefundene MP4, Vorschau, Import und HEVC-Shrink auf MLD noch nachweisen. |
-| MLD-02 – Betriebsbereitschaft | Bestehende Diagnosen um Lock-Metadaten erweitert (`f15a2b1cedcae0e17ca0252ccbd120d9e27fe124`); Anzeige unterscheidet fehlenden Vertrauensnachweis und nicht betriebsbereiten Agent (`cb447e65009422ef0d0d5ba3edd1c99071d84704`). Tatsächliche Fehlerursache und leerer/fehlgeschlagener Scan getrennt prüfen. |
-| MLD-03 – Navigation | Bei bekanntem explizit deaktiviertem Zustand verschwindet Media Tools aus Menü und Home, Einstellungen bleiben erreichbar. Aktivierung, erneute Deaktivierung und Deinstallation ohne F5, auch für Nicht-Administratoren, am installierten Build prüfen. |
-| MLD-04 – First Admin | MLD.F8 in [der First-Admin-Roadmap](../../docs/planning/mld-searchtimer-public-v1-roadmap.md) und `finishFirstAdminPresentation` im Browser bereits vorhanden: einmaliger Reload nach bestätigter Anmeldung, keine zweite Bootstrap-Implementierung. Tatsächliche installierte JS-Version, Anmeldung, Backend, Menü, SSE und Home ohne manuelles F5 prüfen. |
-| IMG-01.1 – Galerie | Kompakter Werkzeugbereich, flaches Raster, übereinstimmende responsive Tastaturnavigation (`744546fa9c783d5aa1e10f271fb93420c39c76da`); Browser/CEF/TV und kleine Viewports noch visuell abnehmen. |
-| IMG-01.2 – Screenshots | Der Dateiname `restfulapi.jpg` und ein Screenshot-Download-Owner sind in der untersuchten Suite-Galerie nicht vorhanden. Tatsächlichen Request, Content-Disposition und speichernden Owner bestimmen; Zeitstempel plus kollisionssicheren Suffix dort ergänzen, nicht in der lesenden Galerie. |
-| IMG-01.3 – HEIC/HEIF | Einzelbild und HEVC-Grid lokal verglichen: FFmpeg 7.1.5 liefert bei einem 128×64-Grid nur eine 64×64-Kachel; libheif 1.19.8 liefert das vollständige Bild, auch mit irot. Der isolierte Gallery-Helper erzeugt begrenzte JPEGs und erhält Originalbytes. MLD: beim Build libheif/libjpeg und HEVC-Decoder berücksichtigen; stage-image-gallery-runtime installiert den Helper zusammen mit der UI. Reale Apple-Fotos und MLD/CEF weiterhin abnehmen. |
-| MLD-05 – Live-Encoder | LIVE-PERF/Kalibrierung läuft auf main, keine zweite Encoderwahl. MLD-Rezept muss das vorhandene `vdr-suite-media-calibrate` mit der installierten Backend-Version ausliefern und das vorhandene Profil verwenden; tatsächliche MLD-Auslieferung nicht verifiziert. Helmut: Live und Aufnahme, SD/HD, Encoderentscheidung und Wiedergabe ohne manuelles x264 vergleichen. |
-| MLD-06 – Gesamtabnahme | Für Media Tools, Image Gallery, Musik und IPTV separat den unten genannten Lebenszyklus protokollieren. Kein CI-Erfolg ersetzt den echten Paket- oder Gerätetest. |
+[Vollständiger früherer Abschnitt](https://github.com/hotzenplotz5/vdr-suite/blob/0d91e08adb68e9cabaeb26f65919b22f73f97c66/packaging/mld66/README-first-run.md#mld-praxisabnahme--rückmeldungen-vom-6-dezember-2026) — historischer Nachweis, kein neuer Arbeitsauftrag.
 
 ### Paketadapter und konkrete Quellenkonfiguration
 
@@ -145,35 +136,9 @@ weder eine lebende Agent-Verbindung noch verfügbare Quellen.
 
 #### MLD-Rückmeldung 9. Dezember: Zielrechte und Quellenpfad
 
-Skippy bestätigt FFmpeg und FFprobe unter /usr/bin. Der Agent läuft als
-`vdr` mit `ProtectSystem=strict` und ausschließlich dem State-Verzeichnis
-in `ReadWritePaths`; das gemeldete Aufnahmeziel /data/tv gehört root:root
-mit 0755. Für regulären Import muss die MLD-Integration sowohl die
-Dateisystemrechte für das tatsächliche Agent-Konto als auch einen
-passenden systemd-Schreibpfad für das Aufnahmeziel berücksichtigen.
-Eine Änderung auf 0777 ist kein regulärer Installationsweg.
-Keine pauschalen rekursiven Rechteänderungen an vorhandenen Aufnahmen;
-tatsächliche VDR-/Agent-Benutzer, Gruppe oder gezielte ACL und
-die dienstspezifische Sandbox separat prüfen. Bei `ProtectSystem=strict`
-muss das tatsächliche Aufnahmeziel in der effektiven `ReadWritePaths`-
-Konfiguration enthalten sein; der Eintrag ersetzt keine Unix-Dateirechte.
-Keine Mitgliedschaft des Agent-Kontos in der Gruppe root: Bei root:root
-0755 fehlen auch dieser Gruppe Schreibrechte. Stattdessen einen
-distributionsseitig definierten gemeinsamen Medien-/VDR-Gruppenzugriff
-oder gezielte ACL für die tatsächlichen Verzeichnisse vorsehen, inklusive
-Quell-Schreibrechten für die Rectools-Markierungen, soweit benötigt.
-Keine automatische Übernahme von Eigentümern oder rekursive Rechteänderung
-durch den Core. Die Pfade im systemd-Drop-in müssen zu den tatsächlich
-konfigurierten Medienwurzeln passen.
-Der Fehler `target_not_writable` verschwand laut skippy nach einem
-temporären Rechteversuch; ein erfolgreicher Import ist noch nicht belegt.
+Historisch: Agent `vdr`, VDR-Aufnahmeziel `/data/tv` root:root 0755, fehlender Schreibpfad im systemd-Namespace; FFmpeg/FFprobe unter /usr/bin bestätigt. Native DAC-/ACL-Rechte und effektive systemd-ReadWritePaths getrennt prüfen; kein 0777, keine Gruppe root, keine rekursive Rechtekorrektur. Helmut meldete `invalid_sources` für /data/MP4; tatsächlichen kanonischen Pfad und getrennte Import-/Aufnahmewurzeln prüfen, keine automatische Verschiebung. Aktueller [PERM-Vertrag](../../docs/planning/media-path-permissions.md).
 
-Helmut meldet HTTP 422 `invalid_sources` für /data/MP4.
-Der vorhandene Quelleneditor verlangt reale kanonische Verzeichnisse.
-Lesend `ls -ld /data /data/MP4` und `readlink -f /data/MP4` prüfen;
-ein abweichender realer Pfad kann im Editor eingetragen werden, sofern
-er ein separates Importverzeichnis ist. Ob tatsächlich ein Symlink
-vorliegt, ist noch offen. Keine automatische Änderung der Datenpfade.
+[Vollständiger früherer Abschnitt](https://github.com/hotzenplotz5/vdr-suite/blob/0d91e08adb68e9cabaeb26f65919b22f73f97c66/packaging/mld66/README-first-run.md#mld-rückmeldung-9-dezember-zielrechte-und-quellenpfad) — historischer Nachweis, kein neuer Arbeitsauftrag.
 
 ### MLD-02 / IMG-01.3: Rückmeldung vom 8. Dezember 2026
 
@@ -388,9 +353,8 @@ reviewed `vdr-suite-backend-agent.service` unit.
    instead of re-enrolled.
 4. On a first-run failure, preserve the pending enrollment/identity,
    never reissue a token speculatively, and retry the same installer-owned
-   entrypoint only after the original precondition is corrected. Since
-   no real MLD package installation has been tested, reboot/interrupted
-   resume remains **unproven**. Do not print secrets or ask skippy to run
+   entrypoint only after the original precondition is corrected. The exact current MLD recipe/package and reboot/interrupted
+   resume remain **unproven**; older tester builds do not prove this revision. Do not print secrets or ask skippy to run
    root commands.
 5. After the first admin is created or signs in, the existing browser
    retrieves `/api/backends/default/health` and displays the
@@ -621,8 +585,7 @@ weiterhin die oben gezeigte explizite Konfiguration. Prüfen:
   noch fehlende native Rechte bei später hinzugefügten Wurzeln als
   PERM.9-Restbefund separat erfassen.
 
-Externes MLD-Rezept, BitBake-Build, Zielinstallation und reale Wiedergabe
-bleiben unbestätigt. Kein neuer Paketbau ist für einen bereits installierten
+Exakte externe MLD-Rezeptrevision, BitBake-Build und Zielinstallation dieses Kandidaten bleiben unbestätigt. Frühere reale Wiedergabe ist als Teilbefund in der Media-Tools-Roadmap dokumentiert; korrekter Abschluss offen. Kein neuer Paketbau ist für einen bereits installierten
 Agenten allein aufgrund dieser Dokumentationsänderung erforderlich; für die
 Nutzung der vereinfachten Build-Eingaben ist der entsprechende neue
 Quellstand beim nächsten regulären Paketbau zu verwenden.
