@@ -1,5 +1,7 @@
 # VDR-Suite New Chat Handoff
 
+**Start with the task actually authorized by the maintainer.** Read [AGENTS.md](../AGENTS.md), [CURRENT](CURRENT.md), the [strict roadmap](planning/roadmap.md) and the applicable workstream. Older API/Multiuser checkpoints below preserve evidence; they do not choose the next task or require an old branch, hardware test or installation. Current root rules override superseded operational examples.
+
 ## API-v1 – aktueller Arbeitsauftrag ab 04.12.2026
 
 Zuerst [CURRENT](CURRENT.md), den [Feature-Freeze](planning/public-v1-coverage-roadmap.md) und die [zentrale F8-Matrix](development/public-v1-final-hardware-acceptance.md) lesen. PR #563 ist integriert; der ehemalige Finalisierungsbranch wurde gelöscht. Nur noch auf `main` weiterarbeiten, keine neue Phase, keine flächendeckende Legacy-Migration. Marks/Cut ist als Public-v1-Source integriert; reguläres epgsearch ohne Patch-/native CAS-Pflicht ist der akzeptierte Vertrag (17.11.2026). Bestehende PASS nicht wiederholen. Keine neue Hardware-Mutation ohne separate Freigabe. Die [API-Referenz](../api/README.md) ist der aktuelle Entwickler-Einstieg. Die folgenden älteren Checkpoints sind historische Evidenz und keine neuen Aufträge.
@@ -18,11 +20,7 @@ This is the canonical operational entry point for every new VDR-Suite chat.
 
 **Do not use this file as a second copy of active PR tips or transient CI state.** Volatile operational truth belongs only in [Current State](CURRENT.md), and live GitHub state must still be re-read before any action.
 
-For the completed Public-v1 Recording R1/R2/R3 scope, read the
-[2026-10-21 real-yaVDR closeout](development/public-v1-recording-r2r3-hardware-acceptance-20261021.md).
-The ADR-0068 router checkpoint and R1–P1 source sequence are **already completed/merged**. P1 PR #524 was merged at `052350714f5b5904a969158925cb05d8f39aed78`; the Public API v1 Unified Acceptance Runner PR #526 was merged at `096a04ad0e6a4eb2555292929d1373df549780bc`. **Current next action: Public API v1 Integrationsabschluss** against actual runtime composition and the [one central hardware matrix](development/public-v1-final-hardware-acceptance.md), not a new slice or repeated Brisant fixture. A source-merged runner is not accepted real-VDR hardware evidence. The SearchTimer CREATE RESTfulAPI/non-native-CAS restriction and Browser↔Device/VIDAA playback remain open; historical `outcome_unknown` writes must not be repeated.
-Actual branch/PR and deployed state must still be checked live; other Device,
-Multiuser, MLD and Addon workstreams remain separate.
+For current API-v1 work use the [feature freeze](planning/public-v1-coverage-roadmap.md) and [central F8 acceptance matrix](development/public-v1-final-hardware-acceptance.md). The R1–P1 source sequence and router modularization are historical completed scope; see the [real-yaVDR R2/R3 closeout](development/public-v1-recording-r2r3-hardware-acceptance-20261021.md). PR #563 supersedes earlier source integration instructions. Current acceptance gaps are not a new feature mandate. Other Device, Multiuser, performance, MLD and add-on workstreams are independent; select only the requested one.
 
 Root-level `AGENTS.md` is binding. In particular, once the user has authorized a bounded workstream, continue it without voluntary handoff or artificial stopping until the requested end state is reached. Status reports are progress updates, not stopping points. Surface-scoped validation governs iterative documentation/frontend/runtime work; unrelated queued/running CI does not block already-approved progress. A genuinely external dependency is a blocked wait state, not project completion: exhaust all independent approved work and re-read relevant repository/CI state before reporting it. If a relevant CI result is required for the next already-authorized gate, re-read that run before ending the working response rather than returning a stale queued/in-progress snapshot.
 
@@ -114,7 +112,7 @@ Do not reopen Phase 64 merely to add a broad Timer UI, diagnostics or later medi
 
 Phases 65 through **Phase 69 are completed**. [Phase 69 Closeout](development/phase-69-closeout.md) records the accepted 69.A-F public/API client boundary. Phase 70 is the next strict numbered phase but is not started; its roadmap requires a dedicated accepted runtime ADR before implementation.
 
-The active cross-cutting productization line is **Multiuser**. [Post-Phase-69 Multiuser Productization Workstream](development/post-phase69-multiuser-workstream.md) owns the current sequence. MU.0-MU.7 are complete; MU.6D merged as PR #411 and MU.7 grant administration merged as PR #413 after REAL YAVDR acceptance. MU.8 implementation is complete through MU.8C; MU.8A retains its separately documented real-runtime acceptance debt. MU.9A through MU.9E are merged, with MU.9E in PR #429 and post-merge CI #9763 green; MU.9F Account CREATE UI is merged; MU.10A and MU.10B have later accepted pairing evidence. Re-read `CURRENT.md` for the active successor.
+The historical cross-cutting productization line documented here is **Multiuser**; current independent workstreams are selected using CURRENT and the maintainer's task. [Post-Phase-69 Multiuser Productization Workstream](development/post-phase69-multiuser-workstream.md) owns the current sequence. MU.0-MU.7 are complete; MU.6D merged as PR #411 and MU.7 grant administration merged as PR #413 after REAL YAVDR acceptance. MU.8 implementation is complete through MU.8C; MU.8A retains its separately documented real-runtime acceptance debt. MU.9A through MU.9E are merged, with MU.9E in PR #429 and post-merge CI #9763 green; MU.9F Account CREATE UI is merged; MU.10A and MU.10B have later accepted pairing evidence. Re-read `CURRENT.md` for the active successor.
 
 For current Multiuser work:
 
@@ -243,7 +241,7 @@ Durable current evidence: [Post-Phase-69 P2 Legacy Basic Retirement Closeout](de
 1. Read `CURRENT.md` first.
 2. Query live `main` and the relevant PR/branch before making repository-state claims. If a GitHub Actions run exists for the relevant head, report its exact status/link. Do not wait on unrelated jobs before continuing already-approved surface-scoped work. If a relevant run is required for the next already-authorized gate and is queued or in progress, continue independent work and re-read that run before ending the working response; never return the stale non-terminal snapshot as the final state.
 3. Treat Phase 69 - Public API and Client Compatibility Hardening as completed and read `docs/development/phase-69-closeout.md`; treat Phases 64 through 68 as completed for their accepted bounded scopes unless live repository state supersedes that evidence.
-4. Treat the cross-cutting Multiuser / Account and Backend Access Administration workstream as active and read `docs/development/post-phase69-multiuser-workstream.md`.
+4. For Multiuser work, consult `docs/development/post-phase69-multiuser-workstream.md`; for other work use its own roadmap and CURRENT. Do not select Multiuser solely because this historical handoff records its milestones.
 5. Treat ADR-0065, ADR-0066 and ADR-0067 as accepted architecture unless live repository state says otherwise.
 6. Treat MU.0-MU.5, MU.6A and MU.6B as completed and do not redo First Admin/bootstrap/recovery, Legacy Basic retirement, the MU.5 architecture audit, MU.6A lifecycle authority or MU.6B Account item/revision without a demonstrated regression.
 7. Treat MU.6 as completed through MU.6D / PR #411 and MU.7 grant administration as COMPLETED after REAL YAVDR acceptance and PR #413 merge; treat MU.8 implementation as complete through MU.8C, with MU.8A safe credential/session metadata merged in PR #415 but its separately documented real-runtime acceptance still pending, MU.8B Session Revoke merged in PR #416 after focused yaVDR acceptance and green hosted CI, and MU.8C Human-password Credential Revoke merged in PR #417 after focused yaVDR acceptance and green hosted CI; treat MU.9A through MU.9F as merged and read the later MU.10A/MU.10B acceptance in `CURRENT.md` before selecting a successor; do not fold MU.7 grant administration or MU.8 credential/session administration into MU.6.
@@ -270,65 +268,15 @@ Every shell command intended for the user to copy or execute must be presented i
 
 ## Binding daemon build and installation manifest
 
-Every installation answer must be generated for the exact requested branch or pull request. Generic installation instructions and commands copied from another PR are forbidden.
+The authoritative operational rules are [AGENTS.md](../AGENTS.md), particularly the current incremental-build, artifact-reuse, daemon-only replacement, targeted frontend update and shell-safety provisions. The [runtime deployment contract](development/install-runtime-deployment-reliability.md) owns full staged deployments. Do not copy obsolete clean-build or unconditional restart examples from historical records.
 
-Before producing the command block, the agent must:
+Before presenting an installation block, verify the actual requested repository/ref, exact code SHA, existing checkout/artifacts, changed surface, relevant Make/install scripts and host evidence. Separate documentation HEAD from the last product-code candidate. Reuse an already verified binary or sealed stage; do not compile merely because HEAD changed. Use the existing daemon installer for daemon-only changes, the approved direct file path for targeted frontend-only updates, and staged deployment for complete runtime updates. Pure documentation edits require neither rebuild nor installation.
 
-- resolve the exact requested PR and branch from GitHub;
-- resolve the exact current PR head SHA immediately before presenting the commands;
-- inspect the root `Makefile`, all included install/build makefiles such as `mk/install.mk`, relevant packaging and systemd files, and any component-specific Makefile changed or required by that exact head;
-- determine the exact build targets and whether `vdr-plugin-suite-bridge` must be rebuilt and installed;
-- never infer installation options, target names, plugin paths or service names from an older branch, older PR, README excerpt or previous chat.
-
-The answer must use the heading `## Lokaler Bau, Test und Installation`, followed by at most one short sentence and exactly one ordinary fenced Markdown `bash` block without IDs, attributes or metadata.
-
-For the established yaVDR checkout, the mandatory daemon flow has this shape:
-
-```bash
-cd /home/yavdr/vdr-suite
-
-git switch <exact-branch>
-git pull --ff-only origin <exact-branch>
-
-git rev-parse HEAD
-test "$(git rev-parse HEAD)" = "<exact-head-sha>" || exit 1
-
-make clean
-make -j2 --output-sync=target <exact-required-build-targets>
-
-systemctl stop vdr-suite-daemon
-make build-installable
-make install PREFIX=/usr
-systemctl daemon-reload
-systemctl restart vdr-suite-daemon
-
-systemctl is-active vdr-suite-daemon
-systemctl --no-pager --full status vdr-suite-daemon
-```
-
-The placeholders above define the required structure only. In a user-facing answer they must always be replaced with the exact branch, exact current head SHA and exact build targets for the requested branch or PR. Never leave placeholders in executable instructions.
-
-Additional binding rules:
-
-- `git pull --ff-only origin <exact-branch>` is mandatory for the established checkout.
-- The exact SHA guard is mandatory and must abort before build or installation when the checkout does not match the verified PR head.
-- Use `make clean` followed by `make -j2 --output-sync=target` with only the targets actually required by that branch or PR.
-- Do not add `sudo` merely as a style preference; preserve the established host execution context unless the user explicitly requests a non-root form.
-- Build installable binaries once with `make build-installable`, then stop the daemon before `make install PREFIX=/usr`. The install step must reuse those artifacts without invoking the compiler; then reload systemd, restart the daemon and show both `is-active` and the full service status.
-- Do not add package-manager commands, dependency bootstrapping, a second clone, backups, rollback scripts, HTTP checks, browser checks or unrelated diagnostics unless explicitly requested or proven necessary by an observed failure.
-- Keep the answer branch-/PR-specific and as short as the complete safe flow permits.
+Use the current root reporting headings and ordinary shell blocks with inherited fail-fast options disabled. Do not exit the interactive shell, run routine `make clean`, restart unaffected services, or add CI polling, new permission checks or installation gates. Preserve the already authorized host execution context and any separate approval required for real installation.
 
 ### Conditional SuiteBridge plugin installation
 
-The plugin must not be rebuilt merely because it exists in the repository.
-
-- First inspect the exact PR diff and component dependency contract.
-- When the PR does not change `vdr-plugin-suite-bridge` and the runtime change does not require a new plugin binary or contract, omit all plugin build and installation commands.
-- When the plugin is required, inspect the exact-head `vdr-plugin-suite-bridge/Makefile`, VDR `pkg-config` values and the established yaVDR service layout before writing commands.
-- Add the exact plugin clean/build/install and required VDR service stop/restart/status commands to the same branch-/PR-specific Bash block.
-- Never guess `VDRDIR`, `LIBDIR`, `APIVERSION`, destination paths or the VDR service unit name, and never reuse plugin commands from another PR without verifying them against the requested head.
-
-This manifest overrides any tendency to provide generic setup instructions, a fresh-system installation tutorial, commands from a previous PR, or prose instead of one directly copyable branch-/PR-specific shell block.
+Inspect the exact changes and contract before deciding whether a plugin rebuild is necessary. Do not rebuild it solely because it exists in the repository. When required, verify its current Makefile, VDR pkg-config values, installed paths and actual service context. Never guess VDR ABI, paths or service names. Reuse compatible verified artifacts and apply the smallest necessary installation path.
 
 ## Binding branch- and PR-specific installed-result acceptance manifest
 
@@ -341,13 +289,13 @@ Before writing the acceptance steps, the agent must inspect:
 - changed REST routes, persistence/schema behavior, frontend paths, services and plugin contracts;
 - the closest existing regression behavior that the PR could unintentionally break.
 
-The user-facing answer must use the heading `## Prüfung des installierten Ergebnisses`. Shell diagnostics must remain in ordinary fenced `bash` blocks. Browser, UI and functional actions may be a concise numbered checklist outside the shell block. Do not merge functional checks into the installation block when that would hide required user actions.
+Follow the current AGENTS.md reporting and Testblock/Diagnoseblock contract. Keep necessary browser/UI acceptance actions visible and use ordinary fenced bash for executable diagnostics.
 
 Every acceptance plan must cover the layers that are relevant to that exact PR:
 
 1. **Installed identity and startup:** verify the checked-out exact head, installed binary or asset identity where the repository provides a reliable method, service state and absence of new startup errors.
 2. **Positive feature path:** exercise the behavior introduced or changed by the PR using a real representative resource.
-3. **Readback and persistence:** reload the UI or API, restart the affected service, and confirm the result survives without repeating the mutation or requiring an external provider read.
+3. **Readback and persistence:** confirm the relevant result through authoritative readback. Restart only where persistence across restart is actually part of the changed contract and the runtime action is authorized; never repeat a mutation merely to establish readback.
 4. **Search and presentation:** verify every changed read model, detail view, search path or frontend rendering affected by the PR.
 5. **Replacement and withdrawal semantics:** when the feature supports reassignment, deletion, withdrawal, rollback or fallback, verify the old active result disappears and the documented fallback becomes effective.
 6. **Authorization and failure boundaries:** verify the relevant Read-only, wrong-scope, CSRF, provider-failure or invalid-input denial paths without exposing secrets.

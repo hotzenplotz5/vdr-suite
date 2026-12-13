@@ -27,7 +27,7 @@ Next strict numbered runtime phase: **Phase 70 - Recommendation and Content Know
 
 Current active numbered runtime slice: **none - Phase 70 - Recommendation and Content Knowledge Graph not started**.
 
-Current active cross-cutting productization workstream: **Multiuser / Account and Backend Access Administration**.
+Historical cross-cutting productization workstream documented below: **Multiuser / Account and Backend Access Administration**. For current independent workstreams and their acceptance boundaries see [CURRENT](../CURRENT.md).
 
 Current Multiuser architecture slice: **MU.5 - Administration architecture contract - ADR-0067 [COMPLETED]**.
 

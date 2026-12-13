@@ -1,5 +1,27 @@
 # VDR-Suite Current State
 
+## Einstieg – aktueller Arbeitsstand
+
+Die nachfolgenden aktuellen Befunde sind von historischen Entwicklungs- und
+Abnahmeprotokollen zu unterscheiden. Alte Branch-Namen, frühere offene
+Source-Slices und damalige CI-/Host-Angaben sind keine neuen Arbeitsaufträge.
+Die Reihenfolge der nummerierten Phasen bleibt in der
+[Roadmap](planning/roadmap.md); einzelne Workstreams haben eigene Fachpläne.
+
+| Bereich | Aktueller Einstieg |
+| --- | --- |
+| Performance / Core | PERF-FINAL.1: siehe nachfolgenden Befund. |
+| MLD / Medienrechte | [PERM.7–12](planning/media-path-permissions.md), [Media Tools](../addons/media-tools/ROADMAP.md), [MLD-Integration](../packaging/mld66/README-first-run.md). |
+| Public API v1 | [Feature-Freeze](planning/public-v1-coverage-roadmap.md), [F8-Abnahme](development/public-v1-final-hardware-acceptance.md), [API-Referenz](../api/README.md). |
+| Recording / Home | [Abnahmeprotokoll zum lokalen Bestandserhalt](development/recording-inventory-metadata-recovery-20261209.md). |
+| Add-ons | [Media Tools, Image Gallery, Music](../addons/README.md); Music source-integriert (PR #569), IPTV eigenständiger Entwicklungszweig (PR #568). |
+| Externe Clients und lokale Ausgabe | [Samsung](https://github.com/hotzenplotz5/vdr-suite-samsung), [VIDAA](https://github.com/hotzenplotz5/vdr-suite-vidaa), [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd), [Suite OS](https://github.com/hotzenplotz5/vdr-suite-os): deren eigene Dokumentation bestimmt den jeweiligen Stand. |
+| Nummerierte Phasen / Multiuser | [Roadmap](planning/roadmap.md), [Multiuser](development/post-phase69-multiuser-workstream.md). |
+
+Kein Tabellenstatus ersetzt die Prüfung des konkreten Git-Refs, der CI oder
+des tatsächlich installierten Systems. Keine neue Priorisierung durch diese
+Navigationsübersicht.
+
 ## PERF-FINAL.1 – Provider-Generation Fix 6 (13.12.2026)
 
 - SOURCE: periodic generation lookup uses the existing non-waiting SQLite
@@ -1162,6 +1184,8 @@ Source series `54199108` through `97245f5e` now includes a bounded C++ native VD
 - [ADR Index](adr/index.md)
 
 ## Current verified position
+
+**Historical numbered-phase and Multiuser checkpoint:** the entries below preserve their recorded acceptance scope; for the current independent workstreams use the entry section above. The old Home/Recording SHAs are not current main or installed-version assertions.
 
 ```text
 Repository: hotzenplotz5/vdr-suite
