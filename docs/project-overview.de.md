@@ -14,7 +14,7 @@ VDR-Suite – Moderne Plattform für den VDR
 
 Was ist VDR-Suite?
 
-VDR-Suite ist eine moderne Plattform rund um den Video Disk Recorder (VDR). Der Quellcode ist öffentlich einsehbar; eine projektweite Open-Source-Lizenz ist jedoch noch nicht hinterlegt. Siehe [Lizenz- und Veröffentlichungsstatus](publication-readiness.md).
+VDR-Suite ist eine moderne Plattform rund um den Video Disk Recorder (VDR). Der Quellcode ist öffentlich einsehbar. Für berechtigt lizenzierbaren Originalcode wurde GPL-3.0-or-later gewählt; der [GPLv3-Lizenztext](../LICENSE) liegt im Repository. Rechte an Drittkomponenten und Distributionsfragen bleiben separat zu prüfen. Siehe [Lizenz- und Veröffentlichungsstatus](publication-readiness.md).
 
 Das Projekt verfolgt nicht das Ziel, den VDR zu ersetzen. Stattdessen soll eine moderne, langfristig wartbare Plattform entstehen, die den VDR um zeitgemäße Schnittstellen, Dienste und Frontends ergänzt.
 
@@ -61,7 +61,7 @@ Moderne Frontends
 
 VDR-Suite trennt Backend und Frontend.
 
-Dadurch können unterschiedliche Clients entstehen:
+Das Webfrontend ist im Hauptrepository enthalten. [Samsung](https://github.com/hotzenplotz5/vdr-suite-samsung), [VIDAA](https://github.com/hotzenplotz5/vdr-suite-vidaa) und [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd) werden separat entwickelt; SuiteOSD bedient den lokalen VDR nativ. [VDR-Suite OS](https://github.com/hotzenplotz5/vdr-suite-os) ist das Ubuntu-basierte Appliance-Projekt. Weitere mögliche Client-Kategorien:
 
 - Windows-Anwendungen
 - Web-Frontends

@@ -2,7 +2,7 @@
 
 ## Scope and verified facts (2026-10-12)
 
-This is a **release/publication checklist**, not legal clearance or evidence of installation. It identifies which parts of the public presentation can be improved in source and which require maintainer action or real assets. PR #464 was merged to `main` as commit `d11732a17fea8698538526ddcc785e3676fd6771`, which includes the complete GPLv3 text in `LICENSE` and the scoped license inventory. Real Web/TV screenshots have not been supplied; the README now offers **clearly labeled text-only capture slots**, not screenshots. GitHub About settings must be checked live before their status is marked complete.
+This is a **release/publication checklist**, not legal clearance or evidence of installation. It identifies which parts of the public presentation can be improved in source and which require maintainer action or real assets. PR #464 was merged to `main` as commit `d11732a17fea8698538526ddcc785e3676fd6771`, which includes the complete GPLv3 text in `LICENSE` and the scoped license inventory. That original screenshot checkpoint was superseded on 2026-10-16: five operator-supplied Web captures are in the README; the VIDAA TV capture remains a placeholder. See the [screenshot checklist](screenshots.md) for precise evidence and limitations. GitHub About settings must be checked live before their status is marked complete.
 
 ## 1. License — merged; distribution-specific checks remain
 
@@ -19,13 +19,13 @@ Before publishing the selected license:
 
 The selected identifier is **`GPL-3.0-or-later`**; its application to all affected original files remains conditional on rights clearance. **The merged source includes the GPLv3 license text but does not relicense third-party materials or certify every future distributed binary package.**
 
-## 2. Screenshot capture slots — ready for contributor images
+## 2. Screenshot gallery — Web captures available
 
-[The screenshot capture checklist](screenshots.md) specifies a privacy-reviewed Web Home, Recording browser, optional playback screenshot and real VIDAA image. Source assets and TV launcher icons are not screenshots. The README contains **text-labeled capture slots** for Home, Recordings and VIDAA; none is presented as a real screenshot. Replace each slot only with an authentic, privacy-reviewed capture and record device/build evidence.
+[The screenshot capture checklist](screenshots.md) specifies a privacy-reviewed Web Home, Recording browser, optional playback screenshot and real VIDAA image. Source assets and TV launcher icons are not screenshots. The README contains five operator-supplied Web captures (Home, recording details, EPG, HbbTV and Teletext). The VIDAA placeholder is not a real screenshot. Exact build identity, independent redaction review and rights clearance are not inferred from the presence of files; record those separately where required.
 
 ## 3. GitHub About metadata — owner action
 
-Live GitHub repository metadata was checked on 2026-10-12: **description = null, homepage = null, topics = []**. The available connector does not provide a repository-About editing action. The following are proposed settings, **not** changes already made:
+Live GitHub repository metadata was rechecked on 2026-12-13: **description = null, homepage = null, topics = []**. The available connector does not provide a repository-About editing action. The following are proposed settings, **not** changes already made:
 
 - **Description:** `VDR companion platform for Web and TV: EPG, recordings, playback, timers, secure API and backend control.`
 - **Website:** `https://github.com/hotzenplotz5/vdr-suite/blob/main/docs/getting-started.md` (temporary documentation landing page, not a hosted product site).
@@ -42,7 +42,7 @@ Repository owner: open the repository's **About** section on GitHub, select the 
 ## Publication acceptance checklist
 
 - [x] GPLv3 license text, initial component notices and ABI origin findings merged via PR #464; future redistribution review remains separate.
-- [ ] At least two **actual, redacted** product screenshots merged and linked from README.
+- [x] Five actual operator-supplied Web screenshots merged and linked from README; independent redaction/rights/build review is not established by this check.
 - [ ] GitHub About description/website/topics saved by a repository owner.
 - [x] Fresh visitor can find first steps and an honest installation status from the README.
 - [x] New developer can identify a non-production local-build path.

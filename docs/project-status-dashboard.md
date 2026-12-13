@@ -49,6 +49,10 @@ The table below separates completed foundations from separately gated or future 
 
 The current merged Home surface includes responsive shell/navigation, Now/Next, newly recorded content, Movies/Genres, Series -> seasons -> episodes, canonical portrait artwork, manual Series hierarchy/artwork overrides and canonical folder-card native metadata/artwork. The later Home rebuild remains within Phase-66 ownership contracts and is documented in [Post-Phase-66 Home Rebuild Closeout](development/post-phase66-home-rebuild-closeout.md).
 
+## Optional add-ons and other product interfaces
+
+[Media Tools](../addons/media-tools/README.md) covers import, media checks and HEVC shrink; [Image Gallery](../addons/image-gallery/README.md) covers local photos and slideshow; [Music](../addons/music/README.md) integrates native MP3 and browser audio development. Availability and real-runtime acceptance vary by add-on. The [native SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd) provides local-VDR interaction, while [Suite OS](https://github.com/hotzenplotz5/vdr-suite-os) develops Ubuntu-based appliance profiles. These are separate from the remote TV clients.
+
 ## Product acceptance view
 
 - Live TV reaches real picture/sound through authorized MediaSession ownership and cleans old routes on replacement.
