@@ -219,6 +219,9 @@ public:
         const std::string& agentId) const;
     std::optional<BackendAgentRecord> findAgentForBackend(
         const std::string& backendId) const;
+    // False means authoritative lookup unavailable, not Agent absence.
+    bool tryFindAgentForBackend(const std::string& backendId,
+        std::optional<BackendAgentRecord>& result) const;
     BackendAgentCapabilityFacts capabilitiesForAgent(
         const std::string& agentId) const;
 

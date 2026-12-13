@@ -1,5 +1,17 @@
 # VDR-Suite Current State
 
+## PERF-FINAL.1 – Provider-Generation Fix 6 (13.12.2026)
+
+- SOURCE: periodic generation lookup uses the existing non-waiting SQLite
+  maintenance lease. Unavailable lookup defers scheduling and retains bounded
+  worker completions; confirmed Agent absence remains distinct.
+  Current generation/identity/revocation fencing stays in place.
+- Fix 5 live baseline (c0f1d22b7a2c): Provider Generation up to 4322 ms,
+  Core Tick up to 5514 ms after warmup. Regression fixtures cover held
+  connection/writer mutex and deferred completion, including changed generation.
+  Build/CI and real yaVDR measurements for Fix 6 are NOT_VERIFIED.
+  Other Timer/Agent-handler/change-feed waits remain open.
+
 ## PERM – gemeinsame Medienpfade (11.12.2026)
 
 - **Aktiver, separat genehmigter Workstream:** [PERM.7–12](planning/media-path-permissions.md)

@@ -134,17 +134,19 @@ void DaemonRuntime::stopProviderPolling()
     if (backendPollingCoordinator_) backendPollingCoordinator_->stop();
 }
 
-std::string DaemonRuntime::providerPollGeneration(const std::string& backendId) const
+std::optional<std::string> DaemonRuntime::providerPollGeneration(const std::string& backendId) const
 {
-    if (!backendAgentRepository_) return {};
+    if (!backendAgentRepository_) return std::string{};
     const auto started = std::chrono::steady_clock::now();
-    const auto agent = backendAgentRepository_->findAgentForBackend(backendId);
+    std::optional<BackendAgentRecord> agent;
+    const bool available = backendAgentRepository_->tryFindAgentForBackend(backendId, agent);
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - started).count();
     if (elapsed >= 250000)
         std::cerr << ("CORE_PROVIDER_GENERATION duration_us=" +
             std::to_string(elapsed) + "\n");
-    if (!agent) return {};
+    if (!available) return std::nullopt;
+    if (!agent) return std::string{};
     return agent->agentId + "\n" + agent->agentInstanceId + "\n" +
         std::to_string(agent->backendGeneration) +
         (agent->revoked ? ":revoked" : ":active") +
@@ -345,9 +347,11 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
                         };
 
                         if (providerPollingAsync_) {
-                            readbackCandidates.push_back({
-                                backendId, ReadbackLane::passiveFreshness, "passive",
-                                providerPollGeneration(backendId), std::move(acquire)});
+                            const auto stamp = providerPollGeneration(backendId);
+                            if (stamp)
+                                readbackCandidates.push_back({
+                                    backendId, ReadbackLane::passiveFreshness, "passive",
+                                    *stamp, std::move(acquire)});
                         } else {
                             // Preserve the established synchronous startup path
                             // and its non-fatal passive readback failure behavior.
@@ -395,6 +399,7 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
             return;
 
         const auto stamp = providerPollGeneration(backendId);
+        if (!stamp) return; // Durable verification remains pending.
         const auto continuation =
             [this, backendId, backendGeneration, expectation, advance,
              revision = operation.operation.operationRevision](const Evidence& evidence)
@@ -429,7 +434,7 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
                 group = std::make_shared<std::vector<CreateContinuation>>();
                 readbackCandidates.push_back({
                     backendId, ReadbackLane::mutationVerification,
-                    "create:" + std::to_string(backendGeneration), stamp,
+                    "create:" + std::to_string(backendGeneration), *stamp,
                     [acquire, group]() -> BackendPollingCoordinator::ReadbackPublication {
                         auto evidence = acquire();
                         if (!evidence) return {};
@@ -442,7 +447,7 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
         } else {
             readbackCandidates.push_back({
                 backendId, ReadbackLane::mutationVerification,
-                "operation:" + expectation.operationId, stamp,
+                "operation:" + expectation.operationId, *stamp,
                 [acquire, continuation]() -> BackendPollingCoordinator::ReadbackPublication {
                     auto evidence = acquire();
                     if (!evidence) return {};
@@ -834,9 +839,11 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
                 };
 
                 if (providerPollingAsync_) {
+                    const auto stamp = providerPollGeneration(backendId);
+                    if (!stamp) continue;
                     readbackCandidates.push_back({
                         backendId, ReadbackLane::explicitSnapshot, "snapshot",
-                        providerPollGeneration(backendId),
+                        *stamp,
                         [this, acquire, publish, backendId]()
                             -> BackendPollingCoordinator::ReadbackPublication {
                             auto result = acquire();

@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdio>
 #include <iostream>
+#include <future>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -1311,6 +1312,42 @@ void test_http_protocol_and_redaction()
 }
 
 
+void test_periodic_backend_agent_lookup_defers_busy_authority()
+{
+    Fixture fixture;
+    const auto enrollment = createAndConsumeEnrollment(fixture);
+    std::optional<BackendAgentRecord> found;
+    assert(fixture.agentRepository.tryFindAgentForBackend("ferienhaus", found));
+    assert(!found);
+    assert(fixture.agentRepository.tryFindAgentForBackend("default", found));
+    assert(found && found->agentId == enrollment.agentId);
+    const auto probe = [&] {
+        std::optional<BackendAgentRecord> result;
+        return fixture.agentRepository.tryFindAgentForBackend("default", result);
+    };
+    {
+        auto lease = fixture.database.acquireTransactionLease();
+        auto lookup = std::async(std::launch::async, probe);
+        const auto status = lookup.wait_for(std::chrono::milliseconds(500));
+        lease.unlock();
+        const bool available = lookup.get();
+        assert(status == std::future_status::ready && !available);
+    }
+    {
+        auto* mutex = sqlite3_db_mutex(fixture.database.handle());
+        assert(mutex);
+        sqlite3_mutex_enter(mutex);
+        auto lookup = std::async(std::launch::async, probe);
+        const auto status = lookup.wait_for(std::chrono::milliseconds(500));
+        sqlite3_mutex_leave(mutex);
+        const bool available = lookup.get();
+        assert(status == std::future_status::ready && !available);
+    }
+    assert(fixture.agentRepository.tryFindAgentForBackend("default", found));
+    assert(found && found->agentId == enrollment.agentId);
+    std::cout << "PROVIDER_AGENT_LOOKUP_NONBLOCKING=PASS" << std::endl;
+}
+
 void test_find_agent_slow_lookup_attributes_main_connection_mutex_wait()
 {
     Fixture fixture;
@@ -1546,6 +1583,7 @@ int main()
     test_http_protocol_and_redaction();
     test_http_authentication_read_does_not_wait_for_main_connection();
     test_heartbeat_uses_independent_sqlite_connection();
+    test_periodic_backend_agent_lookup_defers_busy_authority();
     test_find_agent_slow_lookup_attributes_main_connection_mutex_wait();
     test_accountability_failure_is_fail_closed();
     test_enrollment_transaction_rolls_back_partial_identity();

@@ -433,8 +433,71 @@ static void test_foreground_reads_share_backend_worker()
     std::cout << "POLL_FOREGROUND_SAME_WORKER_FAIRNESS=PASS" << std::endl;
 }
 
+static void test_generation_unavailable_defers_without_losing_completion()
+{
+    CountingVdrAdapter adapter;
+    VdrService service(adapter);
+    VdrSnapshotBuilder builder(service);
+    SnapshotCache cache;
+    SnapshotCacheService snapshots(cache);
+    PollingService polling(builder, service, snapshots, "backend");
+    BackendPollingCoordinator coordinator;
+    coordinator.addPollingService("backend", polling);
+    std::mutex mutex;
+    std::condition_variable changed;
+    int wakes = 0;
+    const auto wake = [&] {
+        std::lock_guard<std::mutex> lock(mutex);
+        ++wakes;
+        changed.notify_all();
+    };
+    const auto waitWakes = [&](int expected) {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(changed.wait_for(lock, std::chrono::seconds(5),
+            [&] { return wakes >= expected; }));
+    };
+    std::optional<std::string> stamp;
+    const auto generation = [&](const std::string&) { return stamp; };
+    coordinator.requestAll(generation, wake);
+    stamp = "g1";
+    coordinator.requestAll(generation, wake);
+    waitWakes(1);
+    stamp.reset();
+    assert(coordinator.publishCompleted(generation).empty());
+    assert(!cache.hasSnapshotForBackend("backend"));
+    coordinator.requestAll(generation, wake);
+    stamp = "g1";
+    assert(coordinator.publishCompleted(generation).size() == 1);
+    assert(cache.hasSnapshotForBackend("backend"));
+    assert(adapter.statusReadCount == 1);
+    int publications = 0;
+    const auto acquire = [&] {
+        return BackendPollingCoordinator::ReadbackPublication([&] { ++publications; });
+    };
+    assert(coordinator.requestReadback("backend", "g1", acquire, wake));
+    waitWakes(2);
+    stamp.reset();
+    coordinator.publishCompletedReadbacks(generation);
+    assert(publications == 0);
+    assert(!coordinator.requestReadback("backend", "g1", acquire, wake));
+    stamp = "g1";
+    coordinator.publishCompletedReadbacks(generation);
+    coordinator.publishCompletedReadbacks(generation);
+    assert(publications == 1);
+    assert(coordinator.requestReadback("backend", "g1", acquire, wake));
+    waitWakes(3);
+    stamp.reset();
+    coordinator.publishCompletedReadbacks(generation);
+    stamp = "g2";
+    coordinator.publishCompletedReadbacks(generation);
+    assert(publications == 1);
+    coordinator.stop();
+    std::cout << "PROVIDER_GENERATION_DEFERRED_COMPLETION=PASS" << std::endl;
+}
+
 int main()
 {
+    test_generation_unavailable_defers_without_losing_completion();
     test_foreground_reads_share_backend_worker();
     test_readback_candidates_rotate_lanes_and_operation_keys();
     test_readback_slot_is_bounded_generation_fenced_and_owner_only();
