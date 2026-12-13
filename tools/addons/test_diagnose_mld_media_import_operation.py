@@ -36,7 +36,7 @@ class DiagnosisTest(unittest.TestCase):
         db.close()
 
     def write(self, sql, params=()):
-        with sqlite3.connect(self.path) as db:
+        with contextlib.closing(sqlite3.connect(self.path)) as db, db:
             db.execute(sql, params)
 
     def result(self, evidence):
