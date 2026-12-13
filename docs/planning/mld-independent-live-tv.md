@@ -92,11 +92,11 @@ Both production local control and SVDRP compatibility transport preserve
 it: three fields / NLIVE OPEN 1 are historical local-view semantics;
 four fields with independent / NLIVE OPEN 2 ... independent cannot
 be downgraded to OPEN 1. Old native handlers reject the new shape; the
-current handler returns the bounded unsupported result before any socket
+MLD.8.1 handler returned the bounded unsupported result before any socket
 or receiver action. Successful independent OPEN and STATUS require mode
 evidence as well as existing channel/epoch/receiver checks. No independent
 capability is advertised yet. Web and Device session creation explicitly
-retain existing local-view semantics pending MLD.8.2/8.3. No new public
+retain existing local-view semantics pending client activation. No new public
 endpoint or permission. Regression tests cover both wire paths, fallback
 and bounded rejection; CI and native hardware acceptance are separate.
 
@@ -123,6 +123,9 @@ and bounded rejection; CI and native hardware acceptance are separate.
 | Local zap/replay and HbbTV | Explicit native control still works; independent stream unaffected except actual native resource preemption; HbbTV does not resize local video unintentionally. |
 
 Status: MLD.8.0 source analysis PASS for the enumerated existing chain.
-MLD.8.1 PRIVATE_CONTRACT_IMPLEMENTED (CI pending). MLD.8.2–8.6 NOT_IMPLEMENTED. Streamdev installation, HbbTV provider
+MLD.8.1 PRIVATE_CONTRACT_IMPLEMENTED. MLD.8.2 implemented for clear
+channels without CAM assignment. See [native selection and limitations](../../vdr-plugin-suite-bridge/BUILDING.md#background-receiver-mld82).
+Real concurrent tuning, preemption and media acceptance remain open.
+MLD.8.3–8.6 NOT_IMPLEMENTED. Streamdev installation, HbbTV provider
 implementation and ARM/MLD hardware NOT_VERIFIED. No product code,
 authorization, service, package or installed VDR changes in this slice.

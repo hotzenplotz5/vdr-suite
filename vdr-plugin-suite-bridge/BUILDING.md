@@ -244,13 +244,25 @@ Existing NLIVE OPEN schema 1 and the three-field local-control LiveOpen
 keep local-view semantics. Schema 2 adds an explicit independent request
 (`OPEN 2 <lease> <channel> <epoch> independent`); the existing local-control
 operation carries a fourth field, `independent`. Old plugins reject these
-shapes, and the current native receiver returns
-`live_source_independent_unsupported` before opening or tuning a device.
-There is no fallback to schema 1 for an independent request. The Agent
-requires matching independent-mode evidence in successful OPEN and STATUS
-replies. MLD.8.2 adds the actual background receiver; current browser and
-Device clients retain the accepted local behavior until that path exists.
-No additional service, public endpoint, or VDR restart.
+shapes. There is no downgrade to schema 1.
+
+## Background receiver (MLD.8.2)
+
+Independent OPEN and STATUS report `mode=independent`. The same lease
+cannot change modes. The receiver runs at TRANSFERPRIORITY minus one.
+First share a compatible tuned multiplex without switching. Only then try
+an idle non-primary, non-actual device with VDR's MaySwitchTransponder
+permission, no replay, receiver, occupation or detach requirement.
+This implementation covers clear channels without assigned CAMs.
+Unavailable requests use the existing receiver-unavailable response.
+The writer releases its receiver on terminal exit. CLOSE joins the writer
+and cleans up the socket. Failed startup also releases any attachment.
+
+Run `make test-phase65-live-ts-transport-buffer` from the repository root.
+The fake devices cover selection and attachment failures. VDR exposes no
+atomic reservation between the last check and background tuning. Verify
+concurrent local zaps, recording starts and actual TS output on hardware.
+Web and Device clients still use local mode pending their activation steps.
 
 ## Live receiver orphan cleanup (LIVE-PERF.2 follow-up)
 

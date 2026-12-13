@@ -305,6 +305,10 @@ test-install-staging: test-phase65-live-socket-runtime-install
 .PHONY: test-phase65-live-ts-transport-buffer
 
 test-phase65-live-ts-transport-buffer:
+	$(BUILD_CXX) $(CXXFLAGS) -Ivdr-plugin-suite-bridge \
+		vdr-plugin-suite-bridge/tests/test_suitebridge_background_receiver.cpp \
+		-o $(BUILD_DIR)/test_suitebridge_background_receiver
+	$(BUILD_DIR)/test_suitebridge_background_receiver
 	$(BUILD_CXX) $(CXXFLAGS) -pthread -Ivdr-plugin-suite-bridge \
 		vdr-plugin-suite-bridge/tests/test_suitebridge_live_transport_buffer.cpp \
 		-o $(BUILD_DIR)/test_phase65_live_ts_transport_buffer
