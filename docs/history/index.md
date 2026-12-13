@@ -16,6 +16,7 @@ work can supersede a plan without invalidating what that plan recorded.
 
 ## Historical audit and navigation safety
 
+- [Public-v1 / VIDAA Timer integration — 2026-10-19](current-api-v1-vidaa-timer-20261019.md): original development timeline and bounded real yaVDR CREATE evidence relocated from CURRENT; historical only.
 - [Public-v1 EPG Timer Slice-2 timeline — 2026-10-18](current-api-v1-epg-timer-slice2-20261018.md): original standalone-branch development evidence relocated from CURRENT; historical only.
 - [Historical evidence and navigation audit — 2026-10-12](audit-2026-10-12.md):
   bounded content review of designated historic directories, Phase-0
