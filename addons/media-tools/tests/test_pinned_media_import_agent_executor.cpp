@@ -148,6 +148,7 @@ struct Inventory final : ILocalMediaImportInventory {
     bool swapped = false;
     bool swappedTarget = false;
     bool swappedIdentity = false;
+    bool sourceProofUnavailable = false;
     int resolutions = 0;
     bool resolve(const std::string& backend, const std::string& sourceId,
                  LocalMediaImportSource& out) override
@@ -159,7 +160,7 @@ struct Inventory final : ILocalMediaImportInventory {
                !valid ? "/ci-only/media-in/../private" :
                swapped ? "/ci-only/media-in/another.ts" :
                "/ci-only/media-in/recording.ts"};
-        out.sourceDevice = 10;
+        out.sourceDevice = sourceProofUnavailable ? 0 : 10;
         out.sourceInode = swappedIdentity ? 99 : 11;
         out.sourceBytes = 1024;
         out.sourceMtimeNanoseconds = 42;
@@ -492,6 +493,22 @@ int main()
     assert(validMediaImportResultRecordingEvidence(committedRecording));
     assert(!validMediaImportResultRecordingEvidence(proof + "|extra"));
     assert(!validMediaImportResultRecordingEvidence(""));
+    assert(receiptExecutor.takeRecordingEvidence().empty());
+
+    // A worker can publish an independently verifiable recording even
+    // when the source snapshot cannot authorize cleanup. Do not lose the
+    // recording proof or invent a source proof in this case.
+    receiptInventory.sourceProofUnavailable = true;
+    assert(receiptExecutor.authorize(receiptAssignment, "backend", 19));
+    assert(receiptExecutor.execute(receiptAssignment) ==
+        MediaImportAgentOutcome::submitted);
+    const auto recordingOnly = receiptExecutor.takeRecordingEvidence();
+    std::string recordingOnlyPath, absentSourceProof;
+    assert(parseMediaImportResultEvidence(
+        recordingOnly, recordingOnlyPath, absentSourceProof));
+    assert(recordingOnlyPath == committedRecording);
+    assert(absentSourceProof.empty());
+    assert(validMediaImportResultRecordingEvidence(recordingOnly));
     assert(receiptExecutor.takeRecordingEvidence().empty());
 
     // Exercise the real pinned fd-exec and journal path: diagnostic code

@@ -539,8 +539,12 @@ MediaImportAgentOutcome PinnedMediaImportAgentExecutor::execute(
             local.sourceFile, local.sourceDevice, local.sourceInode,
             local.sourceBytes, local.sourceMtimeSeconds,
             local.sourceMtimeNanoseconds);
-        recordingEvidence_ = mediaImportResultEvidence(
-            recordingEvidence_, sourceProof);
+        // A missing source snapshot prevents cleanup, not independent
+        // native VDR readback. Preserve the already validated recording
+        // proof in the existing recording-only result format.
+        if (validMediaImportSourceEvidence(sourceProof))
+            recordingEvidence_ = mediaImportResultEvidence(
+                recordingEvidence_, sourceProof);
     }
     return outcome;
 }
