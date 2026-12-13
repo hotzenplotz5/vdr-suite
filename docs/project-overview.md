@@ -64,7 +64,7 @@ Completed product flows include:
 - use canonical TVScraper/native artwork and manual Series hierarchy/artwork overrides where explicitly configured;
 - edit Recording marks/cuts through VDR-native authority under Suite safety boundaries.
 
-Phase 67 Broadcast Companion Services and Phase 68 Legacy OSD Compatibility Bridge are completed. Phase 68 now provides bounded semantic OSD observation, authorized view sessions/viewers, exclusive controller leasing and fenced allowlisted native input. Phase 69 public API/client compatibility hardening is completed for its accepted 69.A–F scope. The subsequent Public-v1 Recording R2/Device playback implementation is now in `main` but remains separately gated for external compatibility, installed-daemon identity and real Hisense playback acceptance. Phase 70 has not started.
+Phase 67 Broadcast Companion Services and Phase 68 Legacy OSD Compatibility Bridge are completed. Phase 68 now provides bounded semantic OSD observation, authorized view sessions/viewers, exclusive controller leasing and fenced allowlisted native input. Phase 69 public API/client compatibility hardening is completed for its accepted 69.A–F scope. The agreed Public-v1 F1–F7 scope is source-integrated in `main`; the [API guide](../api/README.md) and [central F8 acceptance matrix](development/public-v1-final-hardware-acceptance.md) distinguish integrated source, accepted real-VDR flows and remaining installed/client acceptance. No new release prerequisite follows from the independent Music or IPTV workstreams. Phase 70 has not started.
 
 ## Product components
 

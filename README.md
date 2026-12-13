@@ -40,7 +40,7 @@ The browser frontend lives in this repository under `web/frontend/`. The separat
 
 ### Native VDR output and appliance development
 
-- [VDR Suite OSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd) — native local-VDR television interface; distinct from the remote Samsung and VIDAA clients. See its repository for hardware acceptance and supported scope.
+- [VDR Suite OSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd) — native local-VDR television interface; distinct from the remote Samsung and VIDAA clients. Original code is [GPL-3.0-or-later](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/blob/main/LICENSE); see its repository for hardware acceptance and supported scope.
 - [VDR-Suite OS](https://github.com/hotzenplotz5/vdr-suite-os) — Ubuntu-based appliance development with HTPC and server profiles. See its repository for installer and package status.
 
 ### Screenshots — VDR-Suite Web frontend

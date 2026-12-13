@@ -72,7 +72,7 @@ Navigationsübersicht.
   [einzige Abnahmematrix](development/public-v1-final-hardware-acceptance.md).
   Kein Redispatch historischer Unknowns und keine pauschale Wiederholung.
 - **Dokumentation:** [API-Entwicklerhandbuch](../api/README.md),
-  [OpenAPI](../api/openapi.json) (150 Methoden / 126 Pfadvorlagen, partial)
+  [OpenAPI](../api/openapi.json) (151 Methoden / 127 Pfadvorlagen, partial)
   und [JS-Referenzclient](../clients/reference-js/README.md).
   Keine vorgetäuschte vollständige OpenAPI-/Runtime-/SDK-Parität.
 - **Release:** nicht freigegeben. Der Merge ist kein neuer

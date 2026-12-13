@@ -6,8 +6,8 @@ The agreed F1–F7 feature scope is implemented in the integrated source on
 `main` (PR [#563](https://github.com/hotzenplotz5/vdr-suite/pull/563),
 merge 2026-12-04). The feature freeze of 2026-11-30 still applies.
 This is **not a final API-v1 release or a claim that every route is hardware
-accepted**. The [OpenAPI 3.1 reference](openapi.json) documents **150 HTTP
-method/resource contracts across 126 path templates** at this documentation
+accepted**. The [OpenAPI 3.1 reference](openapi.json) documents **151 HTTP
+method/resource contracts across 127 path templates** at this documentation
 checkpoint, including explicitly first-party-private versioned routes.
 Coverage remains **partial**: counts are not proof of complete method,
 schema, error, grant or SDK equivalence.
@@ -107,6 +107,7 @@ inferred from DTOs alone.
 | Live TV and media | [Device Live TV](device-live-tv-playback.md), [Recording playback, tracks, subtitles, trickplay, progress and shared resume](device-recording-playback.md) |
 | Events | [Device SSE](device-live-events.md), [Operation status/events](operation-status.md); browser event routes are first-party |
 | Optional add-ons | [Media Tools](../addons/media-tools/README.md), [Image Gallery](../addons/image-gallery/README.md), and the matching OpenAPI operations; availability and grants remain runtime-specific |
+| Music (independent development scope) | [Music development API](../addons/music/API-v1.md) — not part of the frozen F1–F7 contract or the audited OpenAPI count |
 
 ## Common client semantics
 
@@ -170,8 +171,7 @@ to legacy endpoints. Browser-only helpers are not external Device contracts.
 See the client guide for concrete call signatures and the
 [implementation](../clients/reference-js/public-v1-client.js).
 
-Samsung Tizen, Hisense VIDAA, Kodi and future clients use the same public
-server contract but supply their own credential storage, player and lifecycle.
+Samsung Tizen and Hisense VIDAA use the public server contract and supply their own credential storage, player and lifecycle. Kodi and other prospective external clients can use the same supported contracts; this does not assert an implemented Kodi add-on. [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd) is a native local-VDR interface: it uses the public API for Suite-owned functions, not as a replacement for native VDR playback, timers or plugin services.
 Historical Samsung channel-read evidence does not prove current TV playback
 or update persistence. Browser playback, seek, track change, resume and SRT
 were separately accepted on real yaVDR on 2026-12-03. Device-specific playback

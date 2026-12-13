@@ -54,7 +54,17 @@ Private adapters/providers
   -> RESTfulAPI, SVDRP, Streamdev, TVScraper, SuiteBridge and future adapters
 ```
 
-Frontend modules do not call private backend protocols directly and do not own authentication, authorization, provider selection or retry safety decisions.
+Web and remote client modules do not call private backend protocols directly and do not own authentication, authorization, provider selection or retry safety decisions. Native VDR plugins are a different integration boundary: their in-process VDR/plugin service calls remain native and do not create an external HTTP compatibility contract.
+
+## Product topology and optional add-ons
+
+- Web frontend: bundled first-party browser client of Suite Core.
+- [Samsung](https://github.com/hotzenplotz5/vdr-suite-samsung) and [VIDAA](https://github.com/hotzenplotz5/vdr-suite-vidaa): separate remote Device clients using Suite contracts and platform playback.
+- [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd): native local VDR menu/skin; native VDR and existing output plugin retain playback and local actions. Suite-owned search, metadata and history use the existing Suite API and Device pairing where needed. It is not the Phase-68 remote Legacy OSD bridge.
+- [VDR-Suite OS](https://github.com/hotzenplotz5/vdr-suite-os): separate Ubuntu-based appliance/packaging project; not a new domain or runtime owner.
+- [Media Tools](../../addons/media-tools/README.md): Core operations and existing Agent execute bounded import/check/shrink workers. [Image Gallery](../../addons/image-gallery/README.md): optional local image browsing. [Music](../../addons/music/README.md): native MP3 owns catalog and native playback; browser audio uses existing MediaSessions/Gateway. Add-on packaging and runtime acceptance are independent of API v1 release scope.
+
+The respective component documents own availability and installation evidence.
 
 ## Persistence and read architecture
 
@@ -97,7 +107,7 @@ The implemented Agent architecture includes bounded support for:
 - explicit local provider ownership and selection;
 - protected-write safety contracts that prevent silent provider fallback and stale-generation completion.
 
-This Phase-63 capability is a reusable platform foundation for completed Timer orchestration, completed media execution foundations and later bounded native operations.
+This Phase-63 capability is a reusable platform foundation for completed Timer orchestration, completed media execution foundations and later bounded native operations. The later [BAS.1–BAS.10 consolidation](bas-backend-agent-simplification.md) simplifies existing Agent read/dispatch paths without introducing a second Agent, trust model or execution owner. Its accepted scope and separate residual findings remain in the BAS record.
 
 ## Protected-write safety model
 
@@ -146,7 +156,7 @@ The accepted runtime boundary includes:
 
 Exact final acceptance evidence belongs in [Phase 64 Closeout](phase-64-closeout.md).
 
-A broad polished Timer UI remains outside the completed Phase-64 engine boundary and is separately gated on account/backend access management.
+The Phase-64 engine closeout did not certify a complete Timer UI. Subsequent public/native Timer editing, account/grant administration and device acceptance are tracked by the [API guide](../../api/README.md) and [F8 matrix](public-v1-final-hardware-acceptance.md), not by reopening Phase 64.
 
 ## Media architecture state — completed Phase 65 foundation
 
