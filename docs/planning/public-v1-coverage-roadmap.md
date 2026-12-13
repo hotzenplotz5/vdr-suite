@@ -25,6 +25,9 @@ Status 04.12.2026: Feature-Freeze vereinbart, Source-Integration abgeschlossen; 
 
 Die folgenden Abschnittstitel dienen ausschließlich der Kompatibilität bestehender Verweise. Sie sind keine eigenständige aktuelle Aufgabenliste.
 
+<details>
+<summary>Historische Abschnittsverweise (54 Nachweise)</summary>
+
 ## Browser-Migration – historischer EPG-Client-Owner (30.11.2026)
 
 [Historischer Nachweis](../history/public-v1-development-timeline-20261018-20261130.md#browser-migration--historischer-epg-client-owner-30112026).
@@ -240,3 +243,5 @@ Die folgenden Abschnittstitel dienen ausschließlich der Kompatibilität bestehe
 ### Slice 2 – backend-native one-shot projection safety (2026-10-18)
 
 [Historischer Nachweis](../history/public-v1-development-timeline-20261018-20261130.md#slice-2--backend-native-one-shot-projection-safety-2026-10-18).
+
+</details>

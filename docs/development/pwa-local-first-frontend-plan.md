@@ -201,6 +201,9 @@ no unnecessary daemon rebuild or runtime restart for frontend-only code.
 
 [Complete original implementation timeline](../history/pwa-local-first-development-timeline-20261119-20261121.md). Former section anchors remain below; dated source candidates are not a new task list.
 
+<details>
+<summary>Historical section links</summary>
+
 ## PWA.1 — implementation checkpoint (2026-11-19)
 
 [Historischer Nachweis](../history/pwa-local-first-development-timeline-20261119-20261121.md#pwa1--implementation-checkpoint-2026-11-19).
@@ -420,3 +423,5 @@ no unnecessary daemon rebuild or runtime restart for frontend-only code.
 ## PWA.15.23 kompatibel — optionale SW-/Proof-Lebenszyklusdiagnose (2026-11-21)
 
 [Historischer Nachweis](../history/pwa-local-first-development-timeline-20261119-20261121.md#pwa1523-kompatibel--optionale-sw-proof-lebenszyklusdiagnose-2026-11-21).
+
+</details>
