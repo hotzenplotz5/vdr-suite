@@ -4957,6 +4957,61 @@ function renderHevcHomeActivity() {}
   submitMode = 'accepted';
   recentImports = [];
 
+  // MLD: a recovered uncertain import excludes only its own source from
+  // review and mutation; independent films remain selectable after reload.
+  context.VdrSuiteMediaImport.clearSession();
+  const thirdSource = 'source_334455667788990';
+  batchSources = [SOURCE, SOURCE_B, thirdSource];
+  markedSources = [];
+  delete recordingStatuses[SOURCE];
+  delete recordingStatuses[SOURCE_B];
+  delete recordingStatuses[thirdSource];
+  previewMode = 'ready';
+  previewInspectionStatus = 'ready';
+  previewVideoCodec = 'h264';
+  state = 'outcome_unknown';
+  cleanupState = '';
+  recentImports = [{operationId: OP, backendId: 'backend-a',
+    sourceId: SOURCE, state: 'outcome_unknown', videoDecision: '',
+    requestedAt: Math.floor(Date.now() / 1000)}];
+  const beforeMldPosts = submits;
+  await context.VdrSuiteMediaImport.activate('backend-a', mount);
+  await settle();
+  const mldRow = id => findClass(mount, 'media-import-selection').children.find(
+    row => row.dataset.sourceId === id);
+  const mldCheck = id => findClass(mldRow(id), 'media-import-episode-check');
+  assert(mldCheck(SOURCE).disabled, 'uncertain A excluded from batch');
+  assert(!mldCheck(SOURCE_B).disabled && !mldCheck(thirdSource).disabled,
+    'independent B/C selectable');
+  for (const id of [SOURCE_B, thirdSource]) {
+    mldCheck(id).checked = true;
+    mldCheck(id).listeners.change();
+  }
+  assert(!findClass(mount, 'media-import-batch-selected').disabled,
+    'independent batch review available');
+  const mldSelect = findClass(mount, 'media-import-source');
+  for (const id of [SOURCE_B, thirdSource]) {
+    mldSelect.value = id;
+    mldSelect.listeners.change();
+    await settle();
+    assert(!findClass(mount, 'media-import-start').disabled,
+      'independent source retains technical preview and import action');
+  }
+  mldSelect.value = SOURCE;
+  mldSelect.listeners.change();
+  await settle();
+  assert(findClass(mount, 'media-import-start').disabled,
+    'same source cannot import twice');
+  assert(findClass(mount, 'media-import-skip').disabled,
+    'same source cannot be marked while result is unknown');
+  state = 'succeeded';
+  await findClass(mount, 'media-import-unresolved-check').listeners.click();
+  await settle();
+  assert(findClass(mount, 'media-import-recent-summary').textContent.includes('1 bestätigt'),
+    'late GET readback updates original import history');
+  assert.strictEqual(submits, beforeMldPosts, 'all reviews and readbacks are non-mutating');
+  context.VdrSuiteMediaImport.clearSession();
+
   console.log('A7.5 real web composition and media import lifecycle: PASS');
 }()).catch(function (error) {
   console.error(error);

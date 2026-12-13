@@ -668,7 +668,7 @@
   }
 
   // An unknown Core outcome must not lock unrelated read-only source browsing.
-  // The pinned operation still blocks every new import or source mutation.
+  // The pinned operation blocks its own source, not an independent review.
   function mayBrowseWithUnknownOutcome(view) {
     return Boolean(view && view.attempt && view.attempt.operationId &&
       view.attempt.state === 'outcome_unknown' && !view.batch && !view.submitting);
@@ -676,7 +676,7 @@
 
   function enableOperationBrowsing(view) {
     if (!mayBrowseDuringOperation(view)) return;
-    // Only GET/navigation is enabled. The original operation stays pinned.
+    // The original operation stays pinned until a different source is chosen.
     view.operationBrowsingEnabled = true;
     view.select.disabled = view.sources.length === 0;
     view.reloadButton.disabled = false;
@@ -684,9 +684,7 @@
     view.statusFilter.disabled = false;
     view.seasonFilter.disabled = false;
     view.startButton.disabled = true;
-    view.batchButton.disabled = true;
-    view.selectedBatchButton.disabled = true;
-    view.selectAllVisibleButton.disabled = true;
+    refreshSelectionAvailability(view);
     if (!view.sources.length && !view.allMarked.length)
       void loadSources(view);
   }
@@ -925,6 +923,7 @@
               typeof operation.state !== 'string')
             throw new Error('Ungültige Operationsantwort');
           attempt.state = operation.state;
+          rememberRecentImportResult(view, attempt, operation);
           attempt.lastStatusRead = new Date().toLocaleTimeString('de-DE');
           attempt.lastStatusError = '';
           attempt.sourceCleanup = typeof operation.sourceCleanup === 'string'
@@ -982,6 +981,7 @@
       view.unresolvedList.appendChild(row);
     });
     view.unresolvedList.hidden = view.unresolvedList.children.length === 0;
+    refreshSelectionAvailability(view);
     updateInlineDeleteAvailability(view);
     updateOperationDiagnostics(view);
   }
@@ -1631,15 +1631,14 @@
 
   function importableSourceIds(view) {
     return view.sources.filter(function (id) {
-      return !view.allOrdinary.some(function (item) {
+      return !sourceUnresolved(view, id) && !view.allOrdinary.some(function (item) {
         return item.sourceId === id && item.recordingPresent;
       });
     });
   }
 
   function startBatch(view, selectedOnly) {
-    if (!isCurrent(view) || view.batch || view.attempt ||
-        view.submitting || view.inspectingBatch) return Promise.resolve();
+    if (!isCurrent(view) || batchSelectionBlocked(view)) return Promise.resolve();
     const candidates = importableSourceIds(view);
     const ids = selectedOnly
       ? candidates.filter(function (id) { return view.checkedSourceIds.has(id); })
@@ -1662,6 +1661,7 @@
         report(view, 'Höchstens 100 Filme pro Importdurchlauf erlaubt.', true);
       return Promise.resolve();
     }
+    pinUnknownOnSourceChange(view, ids[0]);
     resetBatchReview(view);
     const generation = view.reviewGeneration;
     const sourceGeneration = view.sourcesGeneration;
@@ -1865,7 +1865,8 @@
         view.batchReview.sourceGeneration !== view.sourcesGeneration) return;
     const review = view.batchReview;
     const ids = review.rows.filter(function (row) {
-      return row.state === 'ready' && view.sources.includes(row.sourceId);
+      return row.state === 'ready' && view.sources.includes(row.sourceId) &&
+        !sourceUnresolved(view, row.sourceId);
     }).map(function (row) { return row.sourceId; });
     if (!ids.length) return;
     const deferred = review.rows.length - ids.length;
@@ -2217,9 +2218,15 @@
       // attempt identity; otherwise subsequent imports never get polled.
       view.reading = false;
       // If film B was selected while A finished, unblock B automatically.
-      if (isCurrent(view) && view.attempt === checkedAttempt &&
-          releaseCompletedAttemptForNextSource(view, view.select.value))
-        updatePreview(view);
+      if (isCurrent(view) && view.attempt === checkedAttempt) {
+        if (releaseCompletedAttemptForNextSource(view, view.select.value)) {
+          updatePreview(view);
+        } else if (mayBrowseWithUnknownOutcome(view) &&
+            view.select.value && view.select.value !== checkedAttempt.sourceId) {
+          pinUnknownOnSourceChange(view, view.select.value);
+          updatePreview(view);
+        }
+      }
       // Refresh existing source-specific buttons on every status-read
       // completion. Never leave an outdated disabled state in the DOM.
       if (isCurrent(view)) updateInlineDeleteAvailability(view);
@@ -3331,12 +3338,44 @@
     return page('', 0);
   }
 
+  function batchSelectionBlocked(view) {
+    return Boolean(view.batch || view.submitting || view.inspectingBatch ||
+      (view.attempt && !mayBrowseWithUnknownOutcome(view)));
+  }
+
+  function sourceSelectionBlocked(view, id) {
+    return Boolean(view.batch || sourceUnresolved(view, id) ||
+      (view.attempt && !terminalState(view.attempt.state) &&
+        !mayBrowseWithUnknownOutcome(view)));
+  }
+
+  function refreshSelectionAvailability(view) {
+    const eligible = importableSourceIds(view).length;
+    const blocked = batchSelectionBlocked(view);
+    view.batchButton.disabled = blocked || eligible < 2 || eligible > MAX_IMPORT_FILMS;
+    view.selectAllVisibleButton.disabled = blocked || eligible === 0;
+    Array.from(view.selectionRows.children).forEach(function (row) {
+      const id = row.dataset.sourceId;
+      const checkbox = row.querySelector('.media-import-episode-check');
+      if (!checkbox) return;
+      checkbox.disabled = sourceSelectionBlocked(view, id);
+      if (sourceUnresolved(view, id)) {
+        view.checkedSourceIds.delete(id);
+        view.checkedDuplicateIds.delete(id);
+        checkbox.checked = false;
+      }
+    });
+    updateSelectionCount(view);
+  }
+
   function updateSelectionCount(view) {
     const eligible = importableSourceIds(view);
     const count = eligible.filter(function (id) {
       return view.checkedSourceIds.has(id);
     }).length;
-    const duplicates = visibleDuplicateIds(view);
+    const duplicates = visibleDuplicateIds(view).filter(function (id) {
+      return !sourceUnresolved(view, id);
+    });
     const deleteCount = duplicates.filter(function (id) {
       return view.checkedDuplicateIds.has(id);
     }).length;
@@ -3345,10 +3384,9 @@
       deleteCount + ' von ' + duplicates.length +
       ' Dubletten zur Löschung ausgewählt.';
     view.selectedDeleteButton.disabled = deleteCount === 0 || Boolean(view.batch) ||
-      Boolean(view.attempt && !terminalState(view.attempt.state)) ||
-      view.submitting || view.inspectingBatch;
-    view.selectedBatchButton.disabled = count === 0 || Boolean(view.batch) ||
-      Boolean(view.attempt) || view.submitting || view.inspectingBatch;
+      Boolean(view.attempt && !terminalState(view.attempt.state) &&
+        !mayBrowseWithUnknownOutcome(view)) || view.submitting || view.inspectingBatch;
+    view.selectedBatchButton.disabled = count === 0 || batchSelectionBlocked(view);
   }
 
   // MT.META1: presentation-only phone navigation. The same Core/Agent
@@ -3698,7 +3736,8 @@
 
   function backgroundBlocked(view) {
     return Boolean(view.batch || view.submitting || view.inspectingBatch ||
-      (view.attempt && !terminalState(view.attempt.state)) ||
+      (view.attempt && !terminalState(view.attempt.state) &&
+        !mayBrowseWithUnknownOutcome(view)) ||
       view.selectedPreviewPending || view.metadataPreviewOwner ||
       (view.select.value && !view.previewResult && !view.previewFailed));
   }
@@ -3918,11 +3957,6 @@
       view.skipButton.disabled = true;
       view.startButton.textContent = 'Import starten';
     }
-    const eligibleCount = normal.filter(function (item) {
-      return !item.recordingPresent;
-    }).length;
-    view.batchButton.disabled = Boolean(view.attempt) || eligibleCount < 2 ||
-      eligibleCount > MAX_IMPORT_FILMS;
     view.selectionRows.replaceChildren();
     normal.forEach(function (item) {
       const row = element('div', 'media-import-select-item' +
@@ -3934,13 +3968,11 @@
       checkbox.checked = item.recordingPresent
         ? view.checkedDuplicateIds.has(item.sourceId)
         : view.checkedSourceIds.has(item.sourceId);
-      checkbox.disabled = Boolean(view.batch) ||
-        (item.recordingPresent && sourceUnresolved(view, item.sourceId));
+      checkbox.disabled = sourceSelectionBlocked(view, item.sourceId);
       checkbox.setAttribute('aria-label', (item.recordingPresent
         ? 'Dublette zur Löschung auswählen: ' : 'Für Stapel auswählen: ') + item.label);
       checkbox.addEventListener('change', function () {
-        if (!isCurrent(view) || view.batch ||
-            (view.attempt && !terminalState(view.attempt.state))) return;
+        if (!isCurrent(view) || sourceSelectionBlocked(view, item.sourceId)) return;
         const selection = item.recordingPresent
           ? view.checkedDuplicateIds : view.checkedSourceIds;
         if (checkbox.checked) selection.add(item.sourceId);
@@ -4069,10 +4101,9 @@
         checkbox.type = 'checkbox';
         checkbox.setAttribute('aria-label', 'Dublette zur Löschung auswählen: ' + item.label);
         checkbox.checked = view.checkedDuplicateIds.has(item.sourceId);
-        checkbox.disabled = Boolean(view.batch) || sourceUnresolved(view, item.sourceId);
+        checkbox.disabled = sourceSelectionBlocked(view, item.sourceId);
         checkbox.addEventListener('change', function () {
-          if (!isCurrent(view) || view.batch ||
-              (view.attempt && !terminalState(view.attempt.state))) return;
+          if (!isCurrent(view) || sourceSelectionBlocked(view, item.sourceId)) return;
           if (checkbox.checked) view.checkedDuplicateIds.add(item.sourceId);
           else view.checkedDuplicateIds.delete(item.sourceId);
           updateSelectionCount(view);
@@ -4130,9 +4161,7 @@
       }
       view.selectionRows.appendChild(row);
     });
-    view.selectAllVisibleButton.disabled = Boolean(view.attempt) ||
-      eligibleCount === 0;
-    updateSelectionCount(view);
+    refreshSelectionAvailability(view);
 
     view.markedSelect.replaceChildren();
     const markedBlank = element('option', '', 'Markierte Datei auswählen');
@@ -5023,18 +5052,18 @@
     if (!needsEncode && !optionalHevcEncode) view.localReencode.checked = false;
     view.choiceLabel.hidden = !needsEncode;
     view.decision.disabled = !needsEncode || view.submitting ||
-      Boolean(view.attempt) || Boolean(view.batch);
+      Boolean(view.attempt) || Boolean(view.batch) || sourceUnresolved(view, id);
     view.encodeLabel.hidden = !needsEncode && !optionalHevcEncode;
     view.encodeCaption.textContent = optionalHevcEncode
       ? 'Optional: HEVC auf dem VDR in H.264 umkodieren (Original bleibt erhalten)'
       : 'Lokale H.264-Umkodierung nur nach ausdrücklicher Zustimmung';
     view.localReencode.disabled = !(needsEncode || optionalHevcEncode) ||
       view.submitting || Boolean(view.attempt) || Boolean(view.batch) ||
-      (needsEncode && view.decision.value !== 'import');
+      sourceUnresolved(view, id) || (needsEncode && view.decision.value !== 'import');
     // Skip is a separate Rectools action, not an encoding technique.
     view.skipButton.hidden = !plan || !['ready', 'insufficient'].includes(plan.status);
     view.skipButton.disabled = view.submitting || Boolean(view.attempt) ||
-      Boolean(view.batch);
+      Boolean(view.batch) || sourceUnresolved(view, id);
     Array.from(view.selectionRows.children).forEach(function (row) {
       const rowId = row.dataset.sourceId;
       const rowSelected = selected && rowId === id;
@@ -5947,7 +5976,7 @@
       setMobilePane(view, 'media');
     });
     selectAllVisibleButton.addEventListener('click', function () {
-      if (!isCurrent(view) || view.batch || view.attempt) return;
+      if (!isCurrent(view) || batchSelectionBlocked(view)) return;
       importableSourceIds(view).forEach(function (id) {
         view.checkedSourceIds.add(id);
       });
