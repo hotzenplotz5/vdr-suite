@@ -95,10 +95,29 @@ be downgraded to OPEN 1. Old native handlers reject the new shape; the
 MLD.8.1 handler returned the bounded unsupported result before any socket
 or receiver action. Successful independent OPEN and STATUS require mode
 evidence as well as existing channel/epoch/receiver checks. No independent
-capability is advertised yet. Web and Device session creation explicitly
-retain existing local-view semantics pending client activation. No new public
+capability is advertised yet. MLD.8.1 preserved local-view behavior until client activation. No new public
 endpoint or permission. Regression tests cover both wire paths, fallback
 and bounded rejection; CI and native hardware acceptance are separate.
+
+## MLD.8.3 – browser activation
+
+Browser Live CREATE and replacement now select Independent in
+LiveMediaSessionController. The Device entry point retains LocalView.
+The mode comes from the existing server entry point, never a request field.
+The browser still uses its playback shell and its own previous session ID.
+An explicit remote command still controls the physical VDR. HbbTV output
+is separate and remains unverified.
+
+Deploy a matching Agent and SuiteBridge with MLD.8.2 support before
+enabling the new Core. A legacy rejection or unavailable receiver fails
+the browser request without a local tuning retry. As before, a replacement
+may already have stopped the requesting browser's previous session when
+the new receiver fails. Other leases are not replacement targets.
+
+Run `make test-phase65-live-media-session-runtime` for controller routing,
+legacy rejection, device compatibility, independent OPEN/STATUS and cleanup.
+On hardware verify local ARD plus browser ZDF, a second browser, an active
+recording, receiver exhaustion and explicit Remote commands separately.
 
 ## MLD.8.1–8.6 — implementation order
 
@@ -126,6 +145,6 @@ Status: MLD.8.0 source analysis PASS for the enumerated existing chain.
 MLD.8.1 PRIVATE_CONTRACT_IMPLEMENTED. MLD.8.2 implemented for clear
 channels without CAM assignment. See [native selection and limitations](../../vdr-plugin-suite-bridge/BUILDING.md#background-receiver-mld82).
 Real concurrent tuning, preemption and media acceptance remain open.
-MLD.8.3–8.6 NOT_IMPLEMENTED. Streamdev installation, HbbTV provider
+MLD.8.3 browser activation implemented. MLD.8.4–8.6 NOT_IMPLEMENTED. Streamdev installation, HbbTV provider
 implementation and ARM/MLD hardware NOT_VERIFIED. No product code,
 authorization, service, package or installed VDR changes in this slice.
