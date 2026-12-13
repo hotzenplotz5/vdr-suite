@@ -5004,11 +5004,20 @@ function renderHevcHomeActivity() {}
     'same source cannot import twice');
   assert(findClass(mount, 'media-import-skip').disabled,
     'same source cannot be marked while result is unknown');
-  state = 'succeeded';
-  await findClass(mount, 'media-import-unresolved-check').listeners.click();
+  const mldStream = sourceStreams[sourceStreams.length - 1];
+  const beforeMldReads = operationReads;
+  mldStream.listeners.update({data: JSON.stringify({backendId: 'other-backend',
+    changedDomains: ['recordings']})});
   await settle();
+  assert.strictEqual(operationReads, beforeMldReads, 'foreign backend ignored');
+  state = 'succeeded';
+  mldStream.listeners.update({data: JSON.stringify({backendId: 'backend-a',
+    changedDomains: ['recordings']})});
+  await settle();
+  assert.strictEqual(operationReads, beforeMldReads + 1,
+    'recording reconciliation event reads the original operation once');
   assert(findClass(mount, 'media-import-recent-summary').textContent.includes('1 bestätigt'),
-    'late GET readback updates original import history');
+    'late SSE readback updates original import history without manual click');
   assert.strictEqual(submits, beforeMldPosts, 'all reviews and readbacks are non-mutating');
   context.VdrSuiteMediaImport.clearSession();
 

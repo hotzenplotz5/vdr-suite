@@ -256,7 +256,10 @@
     view.sourceEventSource = source;
     source.onopen = function () {
       if (!isCurrent(view) || view.sourceEventSource !== source) return;
-      if (view.sourceEventsOpened) queueSourceRefresh(view);
+      if (view.sourceEventsOpened) {
+        queueSourceRefresh(view);
+        refreshUnresolvedImports(view);
+      }
       view.sourceEventsOpened = true;
       signalPreviewChange(view);
     };
@@ -270,11 +273,16 @@
         queueSourceRefresh(view);
       if (data.changedDomains.includes('mediaImportPreview'))
         signalPreviewChange(view);
+      // Cache completion publishes recordings only after native reconciliation.
+      // Reuse this existing backend-scoped SSE, not a second poller or job.
+      if (data.changedDomains.includes('recordings'))
+        refreshUnresolvedImports(view);
     });
     source.addEventListener('resync', function () {
       if (isCurrent(view) && view.sourceEventSource === source) {
         queueSourceRefresh(view);
         signalPreviewChange(view);
+        refreshUnresolvedImports(view);
       }
     });
   }
@@ -882,12 +890,93 @@
     });
   }
 
+  function isRecordingImport(attempt) {
+    return attempt.videoDecision === '' || attempt.videoDecision === 'local';
+  }
+
+  function refreshUnresolvedImports(view) {
+    if (!isCurrent(view)) return;
+    Object.keys(unresolvedAttempts).forEach(function (key) {
+      const attempt = unresolvedAttempts[key];
+      if (key.startsWith(view.backendId + '|') && isRecordingImport(attempt))
+        void readUnresolvedAttempt(view, key, attempt, false);
+    });
+  }
+
+  // Explicit status checks and recording-change events share the same exact
+  // actor/backend-scoped GET. A late event never resubmits the import.
+  function readUnresolvedAttempt(view, key, attempt, manual) {
+    if (!isCurrent(view) || unresolvedAttempts[key] !== attempt)
+      return Promise.resolve();
+    if (view.unresolvedReading[key]) {
+      if (!manual) view.unresolvedReadQueued[key] = true;
+      return Promise.resolve();
+    }
+    view.unresolvedReading[key] = true;
+    return publicClient().getOperation({
+      operationId: attempt.operationId,
+      credentials: 'same-origin', cache: 'no-store'
+    }).then(function (response) {
+      if (!isCurrent(view) || unresolvedAttempts[key] !== attempt) return;
+      const operation = response && response.data;
+      if (!operation || operation.operationId !== attempt.operationId ||
+          operation.backendId !== view.backendId ||
+          typeof operation.state !== 'string')
+        throw new Error('Ungültige Operationsantwort');
+      attempt.state = operation.state;
+      rememberRecentImportResult(view, attempt, operation);
+      attempt.lastStatusRead = new Date().toLocaleTimeString('de-DE');
+      attempt.lastStatusError = '';
+      attempt.sourceCleanup = typeof operation.sourceCleanup === 'string'
+        ? operation.sourceCleanup : '';
+      attempt.failureCode = typeof operation.failureCode === 'string'
+        ? operation.failureCode : '';
+      if (terminalState(operation.state)) {
+        delete unresolvedAttempts[key];
+        const text = 'Früherer Auftrag ' +
+          (knownRecoveryTitle(view, attempt)
+            ? '„' + knownRecoveryTitle(view, attempt) + '“' : 'für diese Quelldatei') +
+          ': ' + operationLabel(operation.state, attempt.videoDecision) +
+          '. Aktuelle Quelldateien werden getrennt neu gelesen.';
+        completedOperations[view.backendId] = text;
+        view.completedNotice.textContent = text;
+        view.completedNotice.hidden = false;
+        if (manual || (!view.attempt && !view.batch && !view.submitting))
+          report(view, text);
+        if (!view.attempt && !view.batch && !view.submitting && !view.inspectingBatch)
+          return loadSources(view, !manual || isRecordingImport(attempt));
+      } else if (manual) {
+        report(view, 'Früherer Auftrag weiterhin ' +
+          operationLabel(operation.state, attempt.videoDecision) +
+          '. Kein erneuter Auftrag für diese Quelle.');
+      }
+    }).catch(function (error) {
+      if (isCurrent(view) && unresolvedAttempts[key] === attempt) {
+        attempt.lastStatusError = operationError(error) +
+          (error && Number.isInteger(error.status)
+            ? ' (HTTP ' + error.status + ')' : '');
+        if (manual) report(view, attempt.lastStatusError, true);
+      }
+    }).finally(function () {
+      delete view.unresolvedReading[key];
+      const queued = view.unresolvedReadQueued[key];
+      delete view.unresolvedReadQueued[key];
+      if (isCurrent(view)) {
+        renderUnresolvedAttempts(view);
+        updatePreview(view);
+        if (queued && unresolvedAttempts[key] === attempt)
+          return readUnresolvedAttempt(view, key, attempt, false);
+      }
+    });
+  }
+
   function renderUnresolvedAttempts(view) {
     if (!isCurrent(view)) return;
     view.unresolvedList.replaceChildren();
     Object.keys(unresolvedAttempts).filter(function (key) {
       return key.startsWith(view.backendId + '|') &&
-        unresolvedInCurrentCatalog(view, unresolvedAttempts[key]);
+        (isRecordingImport(unresolvedAttempts[key]) ||
+          unresolvedInCurrentCatalog(view, unresolvedAttempts[key]));
     }).forEach(function (key) {
       const attempt = unresolvedAttempts[key];
       const row = element('div', 'media-import-unresolved-item');
@@ -908,60 +997,8 @@
       check.type = 'button';
       check.disabled = Boolean(view.unresolvedReading[key]);
       check.addEventListener('click', function () {
-        if (!isCurrent(view) || unresolvedAttempts[key] !== attempt ||
-            view.unresolvedReading[key]) return Promise.resolve();
-        view.unresolvedReading[key] = true;
         check.disabled = true;
-        return publicClient().getOperation({
-          operationId: attempt.operationId,
-          credentials: 'same-origin', cache: 'no-store'
-        }).then(function (response) {
-          if (!isCurrent(view) || unresolvedAttempts[key] !== attempt) return;
-          const operation = response && response.data;
-          if (!operation || operation.operationId !== attempt.operationId ||
-              operation.backendId !== view.backendId ||
-              typeof operation.state !== 'string')
-            throw new Error('Ungültige Operationsantwort');
-          attempt.state = operation.state;
-          rememberRecentImportResult(view, attempt, operation);
-          attempt.lastStatusRead = new Date().toLocaleTimeString('de-DE');
-          attempt.lastStatusError = '';
-          attempt.sourceCleanup = typeof operation.sourceCleanup === 'string'
-            ? operation.sourceCleanup : '';
-          attempt.failureCode = typeof operation.failureCode === 'string'
-            ? operation.failureCode : '';
-          if (terminalState(operation.state)) {
-            delete unresolvedAttempts[key];
-            const text = 'Früherer Auftrag ' +
-              (knownRecoveryTitle(view, attempt)
-                ? '„' + knownRecoveryTitle(view, attempt) + '“' : 'für diese Quelldatei') +
-              ': ' + operationLabel(operation.state, attempt.videoDecision) +
-              '. Aktuelle Quelldateien werden getrennt neu gelesen.';
-            completedOperations[view.backendId] = text;
-            view.completedNotice.textContent = text;
-            view.completedNotice.hidden = false;
-            report(view, text);
-            if (!view.attempt && !view.batch && !view.submitting)
-              return loadSources(view);
-          } else {
-            report(view, 'Früherer Auftrag weiterhin ' +
-              operationLabel(operation.state, attempt.videoDecision) +
-              '. Kein erneuter Auftrag für diese Quelle.');
-          }
-        }).catch(function (error) {
-          if (isCurrent(view) && unresolvedAttempts[key] === attempt) {
-            attempt.lastStatusError = operationError(error) +
-              (error && Number.isInteger(error.status)
-                ? ' (HTTP ' + error.status + ')' : '');
-            report(view, attempt.lastStatusError, true);
-          }
-        }).finally(function () {
-          delete view.unresolvedReading[key];
-          if (isCurrent(view)) {
-            renderUnresolvedAttempts(view);
-            updatePreview(view);
-          }
-        });
+        return readUnresolvedAttempt(view, key, attempt, true);
       });
       row.appendChild(check);
       const diag = element('p', 'media-import-unresolved-diagnostic',
@@ -1007,6 +1044,9 @@
     view.operationDetail.textContent = '';
     renderImportFeedback(view);
     renderUnresolvedAttempts(view);
+    // Cover a completion racing with the transition away from operation SSE.
+    if (isRecordingImport(attempt))
+      void readUnresolvedAttempt(view, unresolvedKey(view, attempt.sourceId), attempt, false);
   }
 
   function terminalState(state) {
@@ -1097,7 +1137,8 @@
     if (!isCurrent(view) || !view.operationDiagnostics) return;
     const attempts = Object.keys(unresolvedAttempts).filter(function (key) {
       return key.startsWith(view.backendId + '|') &&
-        unresolvedInCurrentCatalog(view, unresolvedAttempts[key]);
+        (isRecordingImport(unresolvedAttempts[key]) ||
+          unresolvedInCurrentCatalog(view, unresolvedAttempts[key]));
     }).map(function (key) { return unresolvedAttempts[key]; });
     const active = view.attempt || (attempts.length === 1 ? attempts[0] : null);
     view.operationDiagnostics.textContent = active
@@ -5885,6 +5926,7 @@
       completedNotice: completedNotice,
       recentResults: recentResults, recentImportRecords: [],
       unresolvedList: unresolvedList, unresolvedReading: Object.create(null),
+      unresolvedReadQueued: Object.create(null),
       sourceDetails: sourceDetails,
       preview: preview, previewCard: previewCard,
       previewRetryButton: previewRetryButton,
@@ -5923,6 +5965,7 @@
           return;
         if (view.sourceRefreshPending) queueSourceRefresh(view);
         signalPreviewChange(view);
+        refreshUnresolvedImports(view);
         if (!view.attempt || !view.attempt.operationId ||
             view.submitting || view.reading) return;
         void readOperation(view);
