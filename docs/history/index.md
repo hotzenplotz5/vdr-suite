@@ -16,6 +16,9 @@ work can supersede a plan without invalidating what that plan recorded.
 
 ## Historical audit and navigation safety
 
+- [Completed roadmap implementation verticals](../planning/completed-roadmap-implementation-verticals.md): preserved Phase-65 and BAS implementation detail; strict roadmap retains phase order and gates.
+- [Public-v1 historical hardware evidence](../development/public-v1-hardware-evidence-20261023-20261024.md): dated original evidence, central F8 matrix remains the sole active acceptance plan.
+
 - [Media Tools — original roadmap evidence](../../addons/media-tools/ROADMAP-HISTORY-202610-202611.md): original October/November records, active product decisions remain in the add-on roadmap.
 - [PWA — implementation and performance evidence](pwa-local-first-development-timeline-20261119-20261121.md): preserved checkpoints; the freeze remains in the current PWA plan.
 - [Public-v1 F1–F7 source checkpoints](current-api-v1-f1-f7-20261121-20261124.md): archived CURRENT evidence before the December integration.
