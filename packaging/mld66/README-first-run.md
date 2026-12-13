@@ -7,9 +7,7 @@ and Basic-auth fixes, repeat-safe first-run, shared staging, and direct LAN
 HTTP media-cookie fix are now on `main`. Skippy reported working Live-TV
 (direct and MLD-embedded) and recording playback, while Pit confirmed
 Agent synchronization and functioning timer creation/deletion on their
-previously assembled test builds. An MLD package built from the new
-consolidated `main` has **not** yet been hardware-tested. This remains
-an **MLD recipe integration contract**. The MLD BitBake recipe is **not stored
+previously assembled test builds. The November consolidation did not establish hardware acceptance of its exact package revision. Later December tester reports document partial real-host behavior and unresolved Media Tools import failures; see the dated sections below. The exact deployed recipe/package revision and complete end-to-end acceptance remain unverified. This remains an **MLD recipe integration contract**. The MLD BitBake recipe is **not stored
 in this repository**; it must explicitly adopt these source-level hooks.
 The MLD recipe remains an adapter to the [shared distribution first-run staging contract](../../docs/planning/distribution-first-run-setup.md). Debian/Ubuntu/yaVDR already include the common units and first-install package hooks. Their first-boot runtime behavior, like MLD's, still needs real system verification.
 

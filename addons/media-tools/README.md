@@ -77,6 +77,8 @@ Die [distributionsbezogene Installations-README](README.install.md) führt zu be
 
 ## Entwicklungsstand – 11. November 2026
 
+Die folgenden Abnahmen dokumentieren den damaligen Stand. Für die aktuelle Weiterentwicklung gilt die [Roadmap](ROADMAP.md), insbesondere PERM und die MLD-Importbefunde vom 11./12. Dezember 2026. Der reguläre Debian-Paketbau enthält mittlerweile Media Tools; die isolierte Noble-/Resolute-APT-Abnahme ist dokumentiert. Ein erfolgreicher MP4-/MKV-Import auf dem betroffenen MLD-System ist weiterhin nicht nachgewiesen. Frühere yaVDR-Abnahmen behalten ihren konkreten Geltungsbereich.
+
 Die [Media-Tools-Roadmap](ROADMAP.md) hält die Einzelheiten und Nachweisgrenzen fest. Die wichtigsten Punkte:
 
 | Bereich | Stand |
