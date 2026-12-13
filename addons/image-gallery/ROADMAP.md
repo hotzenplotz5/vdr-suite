@@ -3,12 +3,13 @@
 Seit PR #567 ist Image Gallery in `main` integriert. Die Implementierung befindet sich unter `addons/image-gallery/`; Paketmetadaten bleiben in `modules/image/`.
 
 Historischer Ausgangsstand: 2026-11-27. Arbeitsbranch `work/image-gallery-addon`, Basis `266eb85691fee5140197be0b7c45d136e5a8dbe7`.
-**Status: lokale Laufzeit implementiert; vollständige CI, Paket- und Geräteabnahme noch ausstehend.** Kein Merge ohne Maintainer-Freigabe.
+**Lokale Implementierung seit 27.11.2026 integriert;** separates Debian-Paket im Quellmanifest und frühere Paket-/Frontend-Testbelege vorhanden. Restabnahme: tatsächliche lokale Browser-/CEF-/Geräte-/Last- und Paketfälle. Remote-Agent-Byte-Transport bleibt spätere Entwicklung, keine Voraussetzung für die lokale Galerie.
 
-## Verifizierte Ausgangslage
+<a name="verifizierte-ausgangslage"></a>
+## Verifizierte Ausgangslage (historisch, vor PR #567)
 
-- [Images-Metadaten](../../modules/image/addon.json), [Images-README](README.md) und [Core-Katalog](../../core/addons/include/AddonCatalog.h) führen bereits die ID `image` und das Paket `vdr-suite-addon-image`. Das vorhandene Modul ist ein inaktives Scaffold. Architekturvorschlag: Produktname **Image Gallery**, bestehende technische Identitäten beibehalten, kein zweites Images-Modul.
-- [ADR-0068](../../docs/adr/ADR-0068-optional-addons-and-source-packaging.md) und [Registry-Vertrag](../../docs/development/addon-installed-registry-contract.md) trennen Paketmetadaten, Aktivierung und tatsächliche Laufzeit. Keine neue Aktivierungs- oder Berechtigungsarchitektur einführen; bestehende Schutzvorgaben und die neuere Maintainer-Vorgabe gegen zusätzliche Sperren beachten.
+- [Images-Metadaten](../../modules/image/addon.json), [Images-README](README.md) und [Core-Katalog](../../core/addons/include/AddonCatalog.h) führen bereits die ID `image` und das Paket `vdr-suite-addon-image`. Das Modul war zu Beginn ein inaktives Scaffold; die lokale Implementierung ist inzwischen integriert. Architekturvorschlag: Produktname **Image Gallery**, bestehende technische Identitäten beibehalten, kein zweites Images-Modul.
+- [ADR-0069](../../docs/adr/ADR-0069-optional-addons-and-source-packaging.md) und [Registry-Vertrag](../../docs/development/addon-installed-registry-contract.md) trennen Paketmetadaten, Aktivierung und tatsächliche Laufzeit. Keine neue Aktivierungs- oder Berechtigungsarchitektur einführen; bestehende Schutzvorgaben und die neuere Maintainer-Vorgabe gegen zusätzliche Sperren beachten.
 - [Media Tools](../../addons/media-tools/README.md) dokumentiert Core-/Agent-/Worker-Verteilung. Konkrete bestehende Anknüpfungspunkte: [Settings](../../web/frontend/settings-addons.js) mit `/api/v1/addons/rectools/activation` und `/api/v1/addons/rectools/sources`, [lokale Quellenverwaltung](../../core/daemon/include/LocalMediaImportSourceAdmin.h), [Agent-Runtime](../../core/agent/include/BackendAgentMediaImportRuntime.h) und [Agent-Katalog](../../core/agent/include/BackendAgentMediaImportCatalog.h). Dies sind Media-Tools-spezifische Owner, keine bereits verfügbaren Images-Endpunkte. Lesende Fotooperationen nicht als Import-/Transcode-Mutation modellieren.
 - [API-Übersicht](../../api/README.md) und [REST-Owner](../../api/rest/README.md): tatsächliche Public-v1-Routen, Router, Security und Produktionstests prüfen; keine parallele private API. Laufenden API-v1-Arbeitsbranch unverändert lassen.
 - [SuiteOSD-Referenz](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/blob/023a179948f45e122b33848213048980dd768850/docs/image-next-integration.md) auf `023a179948f45e122b33848213048980dd768850` und [Image Next Service ABI](https://github.com/hotzenplotz5/vdr-plugin-image-nex/blob/96cdf0b82351db290562fb30f8706593d9a6308d/image-next-service-v1.h) auf `96cdf0b82351db290562fb30f8706593d9a6308d` bestätigen native VDR-in-process-Aufrufe: Browse liefert Quellindex und relative Pfade, Thumbnail liefert ARGB-Pixel und asynchrones ready, Play startet die native Wiedergabe. Diese ABI ist kein HTTP-Protokoll. Browser-Vollbild darf nicht die TV-Wiedergabe starten.
@@ -72,7 +73,7 @@ IG5–IG8: Fotos stehen im Mittelpunkt, kein permanentes Metadatenfeld oder gro�
 - [SuiteOSD CI #258](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/actions/runs/45957554750), Referenz-SHA oben: completed/success.
 - [Image Next CI #99](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/45956632175), Referenz-SHA oben: completed/success.
 
-Die Baseline oben ist historisch. Die Branch-Implementierung enthält lokale Provider-, API-, Frontend- und Paketierungstests. Der vollständige aktuelle Branch-CI-Nachweis und reale Installation/CEF-/TV-Abnahme stehen noch aus. Remote-Agent-Transport ist absichtlich nicht Bestandteil der lokalen Abnahme.
+Die Baseline oben ist historisch. Die Branch-Implementierung enthält lokale Provider-, API-, Frontend- und Paketierungstests. Die früheren Branch-CI-Angaben sind historisch; noch unbelegte tatsächliche Installations-/CEF-/TV-Fälle verbleiben in der Abnahme. Remote-Agent-Transport ist absichtlich nicht Bestandteil der lokalen Abnahme.
 
 ## IG11 — Home discovery (maintainer request 27.11.2026)
 

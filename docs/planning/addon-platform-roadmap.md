@@ -16,15 +16,13 @@ Verify actual `main` and docs/CURRENT.md before a new source/host release.
 
 ## Independent Music workstream (2026-12-01)
 
-[Music roadmap](../../addons/music/ROADMAP.md) owns the approved separate native MP3-backed workstream. Its metadata remains inert until actual runtime integration. The following Media Tools-specific historical milestones remain unchanged; Image Gallery is already separately integrated under `addons/image-gallery/`.
+[Music roadmap](../../addons/music/ROADMAP.md) owns the approved separate native MP3-backed workstream. Its initial native runtime and browser integration was merged in PR #569 on 06.12.2026. Package metadata alone still confers no activation. The following Media Tools-specific historical milestones remain unchanged; Image Gallery is already separately integrated under `addons/image-gallery/`.
 
 ## Product boundary
 
 The platform recognizes independent optional identities for **Media Tools (Rectools)**,
 **Images** and **Music**, but **this roadmap's productive implementation and
-acceptance scope is Media Tools only**. Images and Music are separate future
-add-on workstreams, not milestones or prerequisites of Media Tools. Their
-currently inert manifests remain independent package-contract fixtures.
+acceptance scope is Media Tools only**. Images and Music are separate implemented-source workstreams, not milestones or prerequisites of Media Tools. Their package and runtime acceptance are independent; metadata alone remains inert.
 TVScraper is **not an add-on**: its VDR plugin remains a native metadata
 provider integrated through SuiteBridge and the Suite Core under
 [ADR-0036](../adr/ADR-0036-tvscraper-recording-metadata-integration.md).
@@ -35,6 +33,8 @@ package install scripts or executable capability merely by dropping a manifest.
 
 
 ## MT.HA — manuelle Hardwareabnahme bis zur Launchpad-Freigabe (26.10.2026)
+
+Historical baseline: later Media Tools, BAS and PPA integration supersede earlier unimplemented/blocked states. Current tasks and remaining acceptance belong to the [Media Tools roadmap](../../addons/media-tools/ROADMAP.md). The detailed original milestones retain their architectural and evidence scope; they are not a second active queue.
 
 **Verbindliche Reihenfolge:** Erst rein lesende Inventur; dann überprüfte
 manuelle Installation/Übernahme, echte Hardware- und Funktionsabnahme,

@@ -5,10 +5,12 @@
 | Bereich | Stand / nächster tatsächlicher Schritt |
 | --- | --- |
 | Core-Performance | PERF-FINAL.1 Fix 6 quellseitig: nicht blockierende Provider-Generation-Abfrage. Reale Messung und verbliebene Timer-/Agent-/Change-Feed-Wartezeiten offen. |
-| MLD / Medienrechte | **Priorität: funktionierender MP4-/MKV-Import auf MLD 6.6.** [Media Tools](../addons/media-tools/ROADMAP.md), [PERM.7–12](planning/media-path-permissions.md), [MLD-Integration](../packaging/mld66/README-first-run.md). |
+| MLD / Medienrechte | **Priorität: MLD-Import vollständig abschließen.** Tester meldet erfolgreiche Transcodierung, Veröffentlichung, native Wiedergabe und Sprungmarken; `outcome_unknown` und Abschlussabnahme offen. [Media Tools](../addons/media-tools/ROADMAP.md), [PERM.7–12](planning/media-path-permissions.md), [MLD-Integration](../packaging/mld66/README-first-run.md). |
 | Recording / Home | Bestandserhalt nach VDR-Neustart REAL-YAVDR PASS (09.12., 1.125 Aufnahmen); keine vollständige Performance-/Remote-Abnahme. [Nachweis](development/recording-inventory-metadata-recovery-20261209.md). |
-| Media Tools / Image / Music | Optionale Add-ons; [Übersicht](../addons/README.md). Music initial source-integriert (#569), weitere lokale/TV-/Paket-Abnahme getrennt. |
-| IPTV | Eigenständige Entwicklung (#568); keine zusätzliche API-v1-Releasevoraussetzung. |
+| Music | Initiale Quellintegration abgeschlossen (#569); weitere UI-/Playback-/Performance-Arbeiten und Paketierung in der [Music-Roadmap](../addons/music/ROADMAP.md). |
+| Image Gallery | Lokale Implementierung integriert (#567); Restabnahme statt erneuter Grundentwicklung. [Roadmap](../addons/image-gallery/ROADMAP.md). |
+| Paketierung | Fünf Binärpakete im Quellmanifest; vier historisch im PPA nachgewiesen. Aktueller Veröffentlichungsstand separat zu prüfen. [PPA](planning/packaging-launchpad-ppa.md). |
+| IPTV | Eigenständige IPTV.0-Evaluation, [Draft PR #568](https://github.com/hotzenplotz5/vdr-suite/pull/568); native VDR-Abnahme und IPTV-only Integration offen. |
 | Externe Clients / lokales OSD / OS | [Samsung](https://github.com/hotzenplotz5/vdr-suite-samsung), [VIDAA](https://github.com/hotzenplotz5/vdr-suite-vidaa), [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd), [Suite OS](https://github.com/hotzenplotz5/vdr-suite-os): jeweilige eigene Roadmap und Abnahme maßgeblich. |
 | BAS | BAS.1–10 source-integriert (#564); Agent-Kernabnahme PASS, Live-OSD-Readback und getrennte Restbefunde offen. [Nachweis](development/bas-backend-agent-simplification.md). |
 | PWA | Performance-Experimente pausiert (21.11.); funktionale Fehlerkorrektur möglich. [Plan und Freeze](development/pwa-local-first-frontend-plan.md). |

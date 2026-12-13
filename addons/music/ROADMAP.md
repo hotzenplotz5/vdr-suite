@@ -1,15 +1,24 @@
 # Music — optional Add-on Roadmap
 
-Started 2026-12-01 on `main`; from 2026-12-02 continue on `work/music-addon`.
-Synchronize current main before each development slice; no merge back without
-maintainer approval. No runtime activation or host installation.
-Product owner: native [VDR MP3 plugin](https://github.com/hotzenplotz5/vdr-plugin-mp3)
-on `master`. Manifest: [modules/music](../../modules/music/README.md).
-Package: `vdr-suite-addon-music`. This non-numbered workstream does not reopen
-completed Suite phases or authorize Phase 70. Existing API/performance work
-continues independently.
+**Initial development integrated into main on 06.12.2026** ([PR #569](https://github.com/hotzenplotz5/vdr-suite/pull/569), `de275b5739e4c0281b59b853955dadf220180642`). Existing `work/music-addon` continues independent follow-up work; no automatic merge or installation. Native [VDR MP3](https://github.com/hotzenplotz5/vdr-plugin-mp3) remains catalog/native playback owner.
+
+| Scope | Status / remaining work |
+| --- | --- |
+| MUSIC.0 | Initial inventory and integration architecture completed. |
+| MUSIC.1–3 | Initial native integration, API and web UI source-merged; further UI/behavior improvements on existing branch. |
+| MUSIC.4 | Independent browser playback implemented; real local source lookup and observed browser playback confirmed 09.12.; physical gapless/codec/seek/concurrent playback acceptance remains separate. |
+| MUSIC.5 | Further native clients/remote integration later; no duplicate MP3 ABI. |
+| MUSIC.6 | Complete optional Debian Music package and real distribution acceptance outstanding. |
+| MUSIC.H / MUSIC-PERF | Existing Home/global player, library presentation and measured performance follow-up; no new player or scanner. Retain the approved outstanding MUSIC-PERF.10–12 scope. |
+
+[Implementation](README.md) · [Music API](API-v1.md) · [Previous full roadmap](https://github.com/hotzenplotz5/vdr-suite/blob/09250e3060737d0ddbb3ef319ac505b25761a5fa/addons/music/ROADMAP.md). Initial completion does not assert that every later branch candidate is merged, all playback cases pass or the package is published. No new release prerequisite for core API v1.
+
+<details>
+<summary>Original implementation contracts and dated development evidence</summary>
 
 ## MUSIC.0 — verified inventory and integration design (in progress)
+
+Historical kickoff heading; initial inventory/design completed by subsequent source integration. Dated text is evidence, not a live branch-status register.
 
 Source evidence: Suite `63af08773c2007dd85fa193d2088e311a8cce7e1`;
 MP3 `49603d937933598ff697e9c6db5b8ce408c02598`.
@@ -593,3 +602,5 @@ Product candidate: `b13341f37bd1bd8b70eb9e497b016cc46e1b4ed5`. This is a checkli
 - Approved artist-discography three-pane refinement: existing artist list, album covers in a dedicated scrollable column, complete selected album track list beside it. First album is previewed automatically; hover/focus previews with a short debounce, click pins until another click or explicit unlock. Exact opaque album identity, native bounded 12-row reads on the existing serialized catalog lane, stale-selection token and bounded view-local eight-album cache. Track playback reuses the existing local/native owner and actions; no extra audio element, API, polling, or external image request. Narrow layouts stack album and track panes. Genre and top-level album views unchanged. Actual browser layout and playback require acceptance; production mount fixture covers selection/pin/unlock, full native pages and action dispatch.
 
 - Follow-up verification: wrapper-aware artist/lyrics CSS selectors, hover over the album card, and delayed-result regression ensure a previous album read cannot replace the currently pinned album. Existing production mount fixture passed in V8 with Node/DOM shims; native Node, CI and browser layout unverified.
+
+</details>

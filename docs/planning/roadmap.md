@@ -10,14 +10,39 @@ Work on a proven gap in existing code and deliver the smallest coherent product 
 
 ## Active independent workstreams
 
-| Workstream | Binding next step / owner |
+| Workstream | Next actual development task / owner |
 | --- | --- |
-| PERM / Media Tools | Real MLD MP4/MKV import first, then common distribution/add-on media-path integration. [MT plan](../../addons/media-tools/ROADMAP.md) · [PERM.7–12](media-path-permissions.md). |
-| PERF-E2E | Existing event-driven Core/Agent/SuiteBridge/browser owners; measure and close confirmed remaining stalls, then real end-to-end acceptance. |
-| Music | Existing native MP3 library and playback owners; independent [MUSIC.0–6 / PERF](../../addons/music/ROADMAP.md). |
-| HbbTV | Existing integration and upstream/package improvements; no separate extraction. [Plan](hbbtv-addon-extraction-roadmap.md). |
-| PWA | Performance experiments paused; preserve working basis. [Plan](../development/pwa-local-first-frontend-plan.md). |
-| Multiuser | Remaining real Device and MU.8A acceptance; no new parallel trust owner. [Workstream](../development/post-phase69-multiuser-workstream.md). |
+| Core performance | Measure and fix confirmed remaining stalls in existing Core/Agent/SuiteBridge/browser owners. [CURRENT](../CURRENT.md). |
+| MLD / media rights / Media Tools | **MLD import first:** tester reports successful publication, playback and jump marks; resolve remaining `outcome_unknown` and verify completion. Then shared media paths. [Media Tools](../../addons/media-tools/ROADMAP.md) · [PERM](media-path-permissions.md) · [MLD](mld-6.6-integration.md). |
+| Music | Follow-up playback/UI/performance and optional packaging after initial merge #569. [Music roadmap](../../addons/music/ROADMAP.md). |
+| IPTV | IPTV.0 evaluation on existing branch; native VDR tune/EPG/recording proof and IPTV-only integration review remain. [Draft PR #568](https://github.com/hotzenplotz5/vdr-suite/pull/568) · [IPTV roadmap](https://github.com/hotzenplotz5/vdr-suite/blob/work/iptv-addon/addons/iptv/ROADMAP.md). |
+| HbbTV | Correct existing integration, upstream alignment and packaging; no separate extraction. [Decision](hbbtv-addon-extraction-roadmap.md). |
+| Packaging / Launchpad | Maintain existing five-binary Debian source package; publication, installation/update and remaining distribution gaps. [Packaging](../../packaging/README.md) · [PPA](packaging-launchpad-ppa.md). |
+
+## Remaining acceptance
+
+| Implemented scope | Remaining verification owner |
+| --- | --- |
+| Public API v1 | [F8 delta acceptance](../development/public-v1-final-hardware-acceptance.md), not a development phase. |
+| Multiuser / Device | MU.8A and MU.10C1–E3 actual runtime verification. [Workstream](../development/post-phase69-multiuser-workstream.md). |
+| Image Gallery | Local source merged; remaining browser/CEF/device and package acceptance. [Gallery](../../addons/image-gallery/ROADMAP.md). |
+| Media Tools | Only changed or unverified import, metadata, UI, encoding and distribution cases. [MT plan](../../addons/media-tools/ROADMAP.md). |
+
+## Completed development
+
+Phases 1–69 in their accepted scopes; Public API v1 F1–F7; BAS.1–10 source integration; initial Music and Image Gallery source integration; platform and Account foundations. Separate incomplete acceptance is listed above, not a reopened implementation phase.
+
+## Paused / deferred
+
+PWA performance experiments ([freeze](../development/pwa-local-first-frontend-plan.md)); HbbTV discovery/add-on extraction ([decision](hbbtv-addon-extraction-roadmap.md)); live manual-to-dpkg migration and deferred Media Tools visual acceptance remain subject to existing decisions.
+
+## Future development
+
+Phase 70 (recommendation/content knowledge graph; not started), autonomous Suite-to-Suite federation, MU.11 profiles/personalization and later client/remote add-on extensions. Existing [cross-cutting product contracts](platform-productization-roadmap.md) apply. No new kickoff or ordering of unrelated workstreams.
+
+## Product family
+
+[Samsung TV](https://github.com/hotzenplotz5/vdr-suite-samsung), [Hisense VIDAA](https://github.com/hotzenplotz5/vdr-suite-vidaa), [native SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd) and [Suite OS](https://github.com/hotzenplotz5/vdr-suite-os) own their respective plans, versions and acceptance. No duplicate task lists.
 
 ## PERF-E2E — Event-driven end-to-end latency (active, 29.11.2026)
 
@@ -353,14 +378,14 @@ This milestone remains cross-cutting and independent of numbered Phase 70. Compl
 
 ## Milestone B — Broad Timer Product UI
 
-Status: **Planned; Phase-64 engine complete, UI still gated on access administration.**
+Status: **Existing Timer/EPG UI implemented in the accepted API-v1 scope; broader intent/assignment/failover presentation remains a separate future extension.** The former general access-administration prerequisite is implemented in its accepted scope; actual Device acceptance remains separate. Do not reopen F1–F7.
 
 Prerequisites:
 
 ```text
 Phase 62 identity/RBAC foundation [DONE]
 + Phase 64 Timer engine [DONE]
-+ required account/backend access administration [OPEN]
++ required account/backend access administration [IMPLEMENTED IN ACCEPTED SCOPE]
 ```
 
 The broad Timer UI must be intent-first, not a return to native VDR Timer ownership.
@@ -453,7 +478,7 @@ Status: **Progressive.**
 - Android/Android TV should use a mature platform engine such as Media3/ExoPlayer behind the Suite playback abstraction.
 - Kodi integration should obtain authorized Suite resources and delegate playback to Kodi's own player; Kodi VideoPlayer is not vendored as the Suite player core.
 - Desktop/Apple/native clients select mature platform-appropriate engines.
-- Independent/third-party client compatibility becomes a formal Phase-69 contract.
+- Independent/third-party client compatibility is an accepted Phase-69 contract.
 
 ---
 

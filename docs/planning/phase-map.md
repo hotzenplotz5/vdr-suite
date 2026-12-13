@@ -35,8 +35,8 @@ none - Phase 70 - Recommendation and Content Knowledge Graph not started
 Next strict numbered runtime phase:
 Phase 70 - Recommendation and Content Knowledge Graph
 
-Current active cross-cutting productization workstream:
-Multiuser / Account and Backend Access Administration
+Historical cross-cutting productization checkpoint:
+Multiuser / Account and Backend Access Administration (source integrated; remaining acceptance)
 
 Current Multiuser architecture slice:
 MU.5 - Administration architecture contract - ADR-0067 [COMPLETED]
@@ -114,8 +114,8 @@ Phase 67 is completed. Teletext merged through PR #293 and the HbbTV discovery/s
 
 ## Cross-cutting non-numbered milestones
 
-- Multiuser / Account and Backend Access Administration **[ACTIVE — MU.10C1-E3 SOURCE MERGED; LATER REAL ACCEPTANCE SEPARATE]**;
-- Broad Timer Product UI **[PLANNED — gated on Multiuser administration]**;
+- Multiuser / Account and Backend Access Administration **[SOURCE MERGED THROUGH MU.10C1-E3; REMAINING REAL ACCEPTANCE]**;
+- Broad Timer Product UI: agreed API-v1 scope implemented; additional intent/assignment/failover presentation is a future extension;
 - Audit/Security/Operations surfaces;
 - Legacy Basic retirement migration **[COMPLETED]**;
 - first-party client family rollout;
@@ -128,7 +128,7 @@ Multiuser sequence:
 
 MU.8 implementation history: `MU.8A Safe credential/session metadata [PR #415 / RUNTIME ACCEPTANCE PENDING] -> MU.8B Session Revoke [PR #416 / FOCUSED YAVDR PASS / HOSTED CI GREEN] -> MU.8C Human-password Credential Revoke [PR #417 / FOCUSED YAVDR PASS / HOSTED CI GREEN]`.
 
-Durable retirement evidence: [Post-Phase-69 P2 Legacy Basic Retirement Closeout](../development/post-phase69-p2-legacy-basic-retirement-closeout.md). This active cross-cutting workstream does not start Phase 70.
+Durable retirement evidence: [Post-Phase-69 P2 Legacy Basic Retirement Closeout](../development/post-phase69-p2-legacy-basic-retirement-closeout.md). The remaining Multiuser acceptance does not start Phase 70.
 
 ## Product acceptance
 

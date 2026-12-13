@@ -2,7 +2,7 @@
 
 ## Status
 
-**Active cross-cutting productization workstream.**
+**Implemented source scope through MU.10C1–E3; remaining real acceptance.** MU.8A and actual Device acceptance remain open; MU.11 is future development, not an active implementation assignment.
 
 This workstream is deliberately not a numbered runtime phase. Phase 70 remains
 separate and not started.
@@ -31,8 +31,7 @@ The administration boundary is accepted as
 [ADR-0067: Human Account and Backend Access Administration](../adr/ADR-0067-human-account-backend-access-administration.md).
 Durable acceptance evidence is in
 [MU.5 Administration Architecture Acceptance](post-phase69-mu5-administration-architecture-acceptance.md).
-ADR-0067 authorizes bounded successor implementation but does not itself claim
-that MU.6 runtime has started or completed.
+ADR-0067 is the accepted architecture; subsequent MU.6–9 implementation is completed in its recorded scope. MU.10A/B real acceptance and MU.10C1–E3 source integration remain distinct.
 
 ## Completed Multiuser slices
 

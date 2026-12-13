@@ -1,41 +1,10 @@
 # MLD 6.6 integration — separate distribution target
 
-**Subsequent Pit evidence (2026-10-23, 22:14 CEST):** A single-item HTML recording request returned 200 twice in 0.012861s and 0.001116s, while an *unlimited* JSON recording request previously timed out after 30 seconds. The formats have **not** yet been compared with the same limit. One read-only, bounded `recordings.json?start=0&limit=1` request is the next controlled check. Pit clarifies VDR restarts occur **only with VDR-Suite installed**; his present SuiteBridge-only configuration is the stable comparison state. Determine whether the failing trigger is package scripts, service startup or later runtime before changing sources, rebuilding packages or touching Pit's host. [Evidence and next step](../development/mld66-pit-vpath-http-crash-evidence-20261023.md).
+## Current priority — 13.12.2026
 
-**Pit's EPG root confirmation (2026-10-23, late):** VDR logs report `eimgs:` **empty** at RESTfulAPI startup, while `/var/cache/vdr/epgimages` does **not** exist. Only `/var/cache/vdr/plugins/tvscraper` exists for the scraper's separate cache. The empty-root precondition for the source-confirmed `cleanImagePath` / `StringExtension::replace` infinite loop is now **confirmed on the MLD host**; reaching that call and target-side fix success remain unverified. The patch candidate has now passed a no-fuzz application to pinned source excerpts and four compiled standalone C++17 runtime assertions (`-Wall -Wextra -Werror`); this is *not* a full RESTfulAPI/MLD build. See [evidence](../development/mld66-pit-vpath-http-crash-evidence-20261023.md).
+**Complete the actual MLD MP4/MKV import first.** Tester skippy reported successful transcode, publication, native playback and jump marks on 12.12.; Core operation remains `outcome_unknown`. The current Agent fix retains validated recording proof even if source cleanup evidence is missing. Real closure of the operation and full host acceptance remain open. The common path/ACL contract, native package adapter and bounded rename fallback are partly implemented. [Current Media Tools plan](../../addons/media-tools/ROADMAP.md) · [PERM](media-path-permissions.md) · [MLD first-run](../../packaging/mld66/README-first-run.md).
 
-**Latest RESTfulAPI blocker (2026-10-23):** Pit's **single-item** `/recordings.json?start=0&limit=1` times out with 0 bytes after 10 seconds, while the matching HTML request returns in 1–13 ms. Source analysis at the pinned RESTfulAPI revision identified a **conditional infinite loop** when the effective EPG image root is empty: `SetEpgImageDirectory()` requires a path that exists, but `cleanImagePath()` calls `StringExtension::replace()` on the possibly empty root, and `replace()` never advances for an empty substring. We have **not** established Pit's effective `eimgs:` value or demonstrated this is his live cause. An isolated-source, unapplied [MLD vendor patch candidate](../../packaging/mld66/patches/0001-restfulapi-guard-empty-epg-image-root.patch) is staged and [read-only follow-up](../development/mld66-pit-vpath-http-crash-evidence-20261023.md) documented. Treat the ~4-minute VDR restart after full Suite install as unproven but potentially related to daemon-triggered recording reads; get evidence before touching Pit's stable SuiteBridge-only host.
-
-**Latest Pit update (2026-10-23):** On his MLD VDR 2.8.3, `PLUG suitebridge VPATH 1` returned `900 /data/tv` (read-only command PASS). `GET /recordings.json` still exceeded five seconds without a response; he separately reports VDR restarting roughly every four minutes and a Linux kernel dump during package-rebuild work. Do not conflate the provider timeout and crashes. Do not run additional recording stress probes while VDR is unstable. See [separate evidence and single-shot diagnostics](../development/mld66-pit-vpath-http-crash-evidence-20261023.md). MLD package/daemon integration remains unaccepted.
-
-**Status:** MLD.1A source/read-only inventory, [Oct 19 initial HTTP observations](../development/mld66-pit-runtime-evidence-20261019.md), and [Oct 23 successful SuiteBridge `CAPS 1` plus host/network findings](../development/mld66-pit-readonly-inventory-20261023.md) are documented as maintainer-reported evidence. RESTfulAPI `/recordings.json` still times out after 30 seconds while `/info.json` returns 200 in 0.001798 seconds; `/change-state.json` is untested after plugin update; the private listener binds every IPv4 interface and network isolation must be verified. MLD RESTfulAPI recipe `SRC_URI` and `SRCREV=79f9bd26370a08d6c5186c19cefa300c569045ea` are maintainer-reported, but other MLD recipe inspection, installed binary provenance, native Suite build/package acceptance and end-to-end acceptance remain open. The source-contract matrix is in [MLD.1A compatibility inventory](../development/mld66-compatibility-inventory.md).
-
-**Distributionspfade / Ubuntu-compatibility:** The [opt-in path contract](../development/mld66-distribution-path-contract-20261023.md) now preserves every existing Ubuntu/yaVDR default **without requiring any new configuration**. MLD may override backend recording roots, private SuiteBridge Unix sockets and local EPG artwork allowlists explicitly. Source work and tests are in this topic branch; real MLD build/runtime verification is pending. Pit's earlier pinned `SRCREV` does not include these new source changes.
-
-**Pit's latest host layout (2026-10-23):** `/etc/vdr/` with
-`channels.conf` as a symlink to a selected channel list, and `/data/tv`
-as the currently selected recording mount/share. The mount may be local or
-NAS-backed and is user-configurable, **not a general MLD default**.
-Pit showed a `.rec` directory containing VDR data as well as
-`tvscraper.json`, `poster.jpg` and `fanart.jpg`. The optional Agent
-direct-file channel reader now accepts symlink targets resolving to a regular
-file. Plugin cache/resource directory attachment has not been inspected.
-[Read maintainer-reported filesystem evidence](../development/mld66-pit-filesystem-evidence-20261023.md).
-For the ultimate distribution-independent implementation prefer read-only
-SuiteBridge now has candidate read-only `VPATH 1` discovery for VDR's
-`cVideoDirectory::Name()`, wired to the matching daemon backend with explicit
-root override precedence. It is **not yet verified on a real MLD VDR build**;
-VDR-owned recording mutations remain future work.
-
-**Source status (2026-11-03):** The earlier MLD implementation branch,
-originally based on `main` at `01b74e30ec1a09ee68986059f508284564ef67e1`,
-has **no commits absent from `main`** after the VDR-Suite integration.
-The historical branch name is no longer an active source or CI dependency;
-its removal requires the normal explicit branch-cleanup decision.
-**Acceptance remains open:** This ancestry result does not mean that
-MLD packages, native VDR runtime or host-specific behavior were verified.
-Keep the MLD workstream and its independent package/hardware gates; follow
-[branch lifecycle](../development/branch-pull-request-lifecycle.md).
+MLD.1A inventory is retained; MLD.1B/C native package/lifecycle work is partly implemented, MLD.1D real end-to-end acceptance and MLD.1E official distribution publication remain distinct. Do not treat old October HTTP findings as current blockers without renewed evidence. No new branch or rights authority; no automatic host changes.
 
 ## Goal and authority
 
@@ -82,7 +51,7 @@ Publish a documented MLD-supported installation/update flow only after clean ins
 
 ## Non-goals and safety
 
-No migration/reinstallation of the existing yaVDR host, no root-level modifications to a live VDR, no unapproved direct `main` writes, no unrelated codec/timer/API-v1/VIDAA changes, no new universal VDR plugin ABI, and no deployment or publication from this planning document. Any later branch-to-main integration requires explicit approval, exact-commit tests and dependency checks.
+No migration/reinstallation of the existing yaVDR host, no root-level modifications to a live VDR, documentation and approved integration on `main` are authorized; no unapproved deployment, no unrelated codec/timer/API-v1/VIDAA changes, no new universal VDR plugin ABI, and no deployment or publication from this planning document. Any later branch-to-main integration requires explicit approval, exact-commit tests and dependency checks.
 
 ## Source pointers
 
@@ -95,3 +64,46 @@ No migration/reinstallation of the existing yaVDR host, no root-level modificati
 - [Packaging status](../../packaging/README.md)
 - [RESTfulAPI adapter](../architecture/restfulapi-integration.md)
 - [Branch/PR lifecycle](../development/branch-pull-request-lifecycle.md)
+
+<details>
+<summary>Historical October/November compatibility evidence</summary>
+
+**Subsequent Pit evidence (2026-10-23, 22:14 CEST):** A single-item HTML recording request returned 200 twice in 0.012861s and 0.001116s, while an *unlimited* JSON recording request previously timed out after 30 seconds. The formats have **not** yet been compared with the same limit. One read-only, bounded `recordings.json?start=0&limit=1` request is the next controlled check. Pit clarifies VDR restarts occur **only with VDR-Suite installed**; his present SuiteBridge-only configuration is the stable comparison state. Determine whether the failing trigger is package scripts, service startup or later runtime before changing sources, rebuilding packages or touching Pit's host. [Evidence and next step](../development/mld66-pit-vpath-http-crash-evidence-20261023.md).
+
+**Pit's EPG root confirmation (2026-10-23, late):** VDR logs report `eimgs:` **empty** at RESTfulAPI startup, while `/var/cache/vdr/epgimages` does **not** exist. Only `/var/cache/vdr/plugins/tvscraper` exists for the scraper's separate cache. The empty-root precondition for the source-confirmed `cleanImagePath` / `StringExtension::replace` infinite loop is now **confirmed on the MLD host**; reaching that call and target-side fix success remain unverified. The patch candidate has now passed a no-fuzz application to pinned source excerpts and four compiled standalone C++17 runtime assertions (`-Wall -Wextra -Werror`); this is *not* a full RESTfulAPI/MLD build. See [evidence](../development/mld66-pit-vpath-http-crash-evidence-20261023.md).
+
+**Latest RESTfulAPI blocker (2026-10-23):** Pit's **single-item** `/recordings.json?start=0&limit=1` times out with 0 bytes after 10 seconds, while the matching HTML request returns in 1–13 ms. Source analysis at the pinned RESTfulAPI revision identified a **conditional infinite loop** when the effective EPG image root is empty: `SetEpgImageDirectory()` requires a path that exists, but `cleanImagePath()` calls `StringExtension::replace()` on the possibly empty root, and `replace()` never advances for an empty substring. We have **not** established Pit's effective `eimgs:` value or demonstrated this is his live cause. An isolated-source, unapplied [MLD vendor patch candidate](../../packaging/mld66/patches/0001-restfulapi-guard-empty-epg-image-root.patch) is staged and [read-only follow-up](../development/mld66-pit-vpath-http-crash-evidence-20261023.md) documented. Treat the ~4-minute VDR restart after full Suite install as unproven but potentially related to daemon-triggered recording reads; get evidence before touching Pit's stable SuiteBridge-only host.
+
+**Latest Pit update (2026-10-23):** On his MLD VDR 2.8.3, `PLUG suitebridge VPATH 1` returned `900 /data/tv` (read-only command PASS). `GET /recordings.json` still exceeded five seconds without a response; he separately reports VDR restarting roughly every four minutes and a Linux kernel dump during package-rebuild work. Do not conflate the provider timeout and crashes. Do not run additional recording stress probes while VDR is unstable. See [separate evidence and single-shot diagnostics](../development/mld66-pit-vpath-http-crash-evidence-20261023.md). MLD package/daemon integration remains unaccepted.
+
+**Status:** MLD.1A source/read-only inventory, [Oct 19 initial HTTP observations](../development/mld66-pit-runtime-evidence-20261019.md), and [Oct 23 successful SuiteBridge `CAPS 1` plus host/network findings](../development/mld66-pit-readonly-inventory-20261023.md) are documented as maintainer-reported evidence. RESTfulAPI `/recordings.json` still times out after 30 seconds while `/info.json` returns 200 in 0.001798 seconds; `/change-state.json` is untested after plugin update; the private listener binds every IPv4 interface and network isolation must be verified. MLD RESTfulAPI recipe `SRC_URI` and `SRCREV=79f9bd26370a08d6c5186c19cefa300c569045ea` are maintainer-reported, but other MLD recipe inspection, installed binary provenance, native Suite build/package acceptance and end-to-end acceptance remain open. The source-contract matrix is in [MLD.1A compatibility inventory](../development/mld66-compatibility-inventory.md).
+
+**Distributionspfade / Ubuntu-compatibility:** The [opt-in path contract](../development/mld66-distribution-path-contract-20261023.md) now preserves every existing Ubuntu/yaVDR default **without requiring any new configuration**. MLD may override backend recording roots, private SuiteBridge Unix sockets and local EPG artwork allowlists explicitly. Source work and tests are in this topic branch; real MLD build/runtime verification is pending. Pit's earlier pinned `SRCREV` does not include these new source changes.
+
+**Pit's latest host layout (2026-10-23):** `/etc/vdr/` with
+`channels.conf` as a symlink to a selected channel list, and `/data/tv`
+as the currently selected recording mount/share. The mount may be local or
+NAS-backed and is user-configurable, **not a general MLD default**.
+Pit showed a `.rec` directory containing VDR data as well as
+`tvscraper.json`, `poster.jpg` and `fanart.jpg`. The optional Agent
+direct-file channel reader now accepts symlink targets resolving to a regular
+file. Plugin cache/resource directory attachment has not been inspected.
+[Read maintainer-reported filesystem evidence](../development/mld66-pit-filesystem-evidence-20261023.md).
+For the ultimate distribution-independent implementation prefer read-only
+SuiteBridge now has candidate read-only `VPATH 1` discovery for VDR's
+`cVideoDirectory::Name()`, wired to the matching daemon backend with explicit
+root override precedence. It is **not yet verified on a real MLD VDR build**;
+VDR-owned recording mutations remain future work.
+
+**Source status (2026-11-03):** The earlier MLD implementation branch,
+originally based on `main` at `01b74e30ec1a09ee68986059f508284564ef67e1`,
+has **no commits absent from `main`** after the VDR-Suite integration.
+The historical branch name is no longer an active source or CI dependency;
+its removal requires the normal explicit branch-cleanup decision.
+**Acceptance remains open:** This ancestry result does not mean that
+MLD packages, native VDR runtime or host-specific behavior were verified.
+Keep the MLD workstream and its independent package/hardware gates; follow
+[branch lifecycle](../development/branch-pull-request-lifecycle.md).
+
+
+</details>
