@@ -987,7 +987,10 @@ bool DaemonRuntime::initialize()
         });
     // Agent receipts remain unverified until a separate candidate readback
     // or a successfully committed native Recording cache reconciliation.
-    mediaImportCatalog_ = std::make_unique<BackendAgentMediaImportCatalog>(database_);
+    // A complete inventory prunes persisted previews during the heartbeat.
+    // Avoid waiting on the main connection while holding the catalog mutex.
+    mediaImportCatalog_ = std::make_unique<BackendAgentMediaImportCatalog>(
+        backendAgentHeartbeatDatabase_);
     PublicApiRuntime::instance().registerMediaImportSourceLookup(
         [this](const std::string& actorId, const std::string& backendId)
         {

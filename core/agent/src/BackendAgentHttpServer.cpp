@@ -933,12 +933,22 @@ HttpServerResponse BackendAgentHttpServer::handleRequest(
     if (request.path == "/api/agent/v1/heartbeat") return handleHeartbeat(request, context);
     if (request.path == "/api/agent/v1/capabilities") return handleCapabilities(request, context);
     if (request.path == "/api/agent/v1/observations/backend-health")
-        return handleBackendHealthObservation(request, context);
+    {
+        const auto started = std::chrono::steady_clock::now();
+        auto response = handleBackendHealthObservation(request, context);
+        reportSlowBackendAgentPhase("health_observation", started);
+        return response;
+    }
     if (request.path == "/api/agent/v1/observations/channels")
         return handleChannelObservation(request, context);
     if (osdObservation) return handleOsdObservation(request, context);
     if (request.path == "/api/agent/v1/observations/media-import-sources")
-        return handleMediaImportSourceObservation(request, context);
+    {
+        const auto started = std::chrono::steady_clock::now();
+        auto response = handleMediaImportSourceObservation(request, context);
+        reportSlowBackendAgentPhase("media_inventory", started);
+        return response;
+    }
     if (request.path == "/api/agent/v1/commands/events") {
         BackendAgentCommandPollRequest scope;
         std::string reason;

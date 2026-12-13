@@ -927,6 +927,12 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
         result.reasonCode = "agent_authentication_required";
         return result;
     }
+    // Health follows lease renewal on every heartbeat. Keep both audit
+    // events and ingestion on the same connection, including denial paths.
+    const bool useHeartbeat = request.observationDomain == "backend-health" &&
+        heartbeatRepository_ && heartbeatAccountabilityRepository_;
+    auto& observations = useHeartbeat ? *heartbeatRepository_ : repository_;
+    auto* audit = useHeartbeat ? heartbeatAccountabilityRepository_ : nullptr;
     const bool validEnvelope =
         supportedProtocol(request.protocolVersion) &&
         safeIdentifier(request.backendId) &&
@@ -945,7 +951,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
         result.reasonCode = "invalid_observation_envelope";
         appendEvent(context, "agent.observation.result", request.backendId,
                     "backend.agent.observation.ingest", "deny", result.reasonCode,
-                    "denied", now);
+                    "denied", now, audit);
         return result;
     }
 
@@ -959,7 +965,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
             result.reasonCode = "invalid_backend_health_observation";
             appendEvent(context, "agent.observation.result", request.backendId,
                         "backend.agent.observation.ingest", "deny", result.reasonCode,
-                        "denied", now);
+                        "denied", now, audit);
             return result;
         }
         canonicalPayload =
@@ -1018,7 +1024,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
             if (result.reasonCode.empty()) result.reasonCode = "invalid_channel_observation";
             appendEvent(context, "agent.observation.result", request.backendId,
                         "backend.agent.observation.ingest", "deny", result.reasonCode,
-                        "denied", now);
+                        "denied", now, audit);
             return result;
         }
         canonicalPayload = backendAgentCanonicalChannelPayload(
@@ -1028,7 +1034,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
             result.reasonCode = "invalid_channel_observation_size";
             appendEvent(context, "agent.observation.result", request.backendId,
                         "backend.agent.observation.ingest", "deny", result.reasonCode,
-                        "denied", now);
+                        "denied", now, audit);
             return result;
         }
         payloadIdentity = backendAgentChannelPayloadIdentity(canonicalPayload);
@@ -1036,12 +1042,12 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
 
     if (!appendEvent(context, "agent.observation.requested", request.backendId,
                      "backend.agent.observation.ingest", "allow",
-                     "observation_ingestion_requested", "pending", now))
+                     "observation_ingestion_requested", "pending", now, audit))
     {
         result.reasonCode = "accountability_unavailable";
         return result;
     }
-    if (!repository_.ingestObservation(
+    if (!observations.ingestObservation(
             context.actor.actorId, request, payloadIdentity, canonicalPayload, now, result))
     {
         result.accepted = false;
@@ -1050,7 +1056,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
         result.reasonCode = "observation_persistence_failed";
         appendEvent(context, "agent.observation.result", request.backendId,
                     "backend.agent.observation.ingest", "deny", result.reasonCode,
-                    "failed", now);
+                    "failed", now, audit);
         return result;
     }
     appendEvent(context, "agent.observation.result", request.backendId,
@@ -1058,7 +1064,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
                 result.accepted ? "allow" : "deny", result.reasonCode,
                 result.accepted ? (result.replayed ? "replayed" : "succeeded") :
                     result.resyncRequired ? "resync-required" : "denied",
-                now);
+                now, audit);
     return result;
 }
 
