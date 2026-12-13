@@ -10,7 +10,7 @@ PR #556 subsequently integrated Media Tools at
 deployment, add-on activation, MLD approval or PPA publication.
 Verify actual `main` and docs/CURRENT.md before a new source/host release.
 
-**Binding architecture:** [ADR-0068](../adr/ADR-0068-optional-addons-and-source-packaging.md),
+**Binding architecture:** [ADR-0069](../adr/ADR-0069-optional-addons-and-source-packaging.md),
 [ADR-0037](../adr/ADR-0037-packaging-install-api-boundary.md) and the
 [existing API/backend security owners](../development/current-architecture-state.md).
 
