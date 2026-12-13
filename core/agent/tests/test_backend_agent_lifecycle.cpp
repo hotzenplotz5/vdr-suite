@@ -1423,7 +1423,14 @@ void test_heartbeat_uses_independent_sqlite_connection()
     });
     while (!mainHandleHeld.load()) std::this_thread::yield();
 
+    BackendAgentConnectRequest resume;
+    resume.backendId = "default";
+    resume.agentInstanceId = "instance-1";
+    resume.protocolVersion = "vdr-suite-agent/1";
+    resume.softwareVersion = "vdr-suite-agent-test/1";
+    resume.claimedBackendGeneration = connected.backendGeneration;
     const auto started = std::chrono::steady_clock::now();
+    const auto resumed = heartbeatService.connect(agentContext(*agent), resume, Now + 4);
     const auto renewed = heartbeatService.heartbeat(
         agentContext(*agent), "default", "instance-1",
         connected.backendGeneration, 1, Now + 5);
@@ -1431,6 +1438,8 @@ void test_heartbeat_uses_independent_sqlite_connection()
         std::chrono::steady_clock::now() - started).count();
     busyCacheWorker.join();
 
+    assert(resumed.accepted && resumed.disposition == "resume");
+    assert(resumed.backendGeneration == connected.backendGeneration);
     assert(renewed.accepted);
     assert(!renewed.duplicate);
     assert(elapsed < 700);
@@ -1446,6 +1455,7 @@ void test_heartbeat_uses_independent_sqlite_connection()
     assert(!rejected.accepted && rejected.reasonCode == "heartbeat_sequence_gap");
     heartbeatDatabase.close();
     std::cout << "AGENT_HEARTBEAT_SQLITE_CONNECTION_ISOLATION=PASS\n";
+    std::cout << "AGENT_CONNECT_SQLITE_CONNECTION_ISOLATION=PASS\n";
 }
 
 void test_http_authentication_read_does_not_wait_for_main_connection()
