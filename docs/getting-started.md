@@ -6,7 +6,7 @@ This page is for someone who has just found VDR-Suite and wants to understand wh
 
 - **I already have VDR-Suite deployed:** follow the read-only checks below, then open the Web frontend.
 - **I want to compile or contribute:** follow the [isolated developer quickstart](development/quickstart.md).
-- **I want to install VDR-Suite via an Ubuntu test PPA or have just installed it:** start with [Erste Schritte nach der Installation (Deutsch)](erste-schritte-nach-installation.md), then check the [packaging status](../packaging/README.md) and [deployment contract](development/install-runtime-deployment-reliability.md). The PPA is experimental and not a generally supported in-place migration for an existing VDR/yaVDR. Do not copy individual frontend files into a running system.
+- **I want to install VDR-Suite via an Ubuntu test PPA or have just installed it:** start with [Erste Schritte nach der Installation (Deutsch)](erste-schritte-nach-installation.md), then check the [packaging status](../packaging/README.md) and [deployment contract](development/install-runtime-deployment-reliability.md). The PPA is experimental and not a generally supported in-place migration for an existing VDR/yaVDR. Do not copy unverified frontend files into a running system; approved targeted file updates and full staged deployments have separate rules in AGENTS.md.
 
 ## What VDR-Suite adds
 
@@ -45,7 +45,7 @@ At present there are two different paths:
 | Connect an external application | [Public-v1 API introduction](../api/README.md), [partial OpenAPI 3.1](../api/openapi.json) |
 | Develop on Hisense VIDAA | [Dedicated VIDAA repository](https://github.com/hotzenplotz5/vdr-suite-vidaa) |
 
-The staging deployment path intentionally requires an inspected checkout, sufficient space, backups, runtime configuration/permissions and an explicit install acceptance process. It is **not** a casual first-run demo. Do not interpret a successful GitHub build as proof that the binary on your VDR has been updated.
+The full staging deployment path requires verified source/artifacts and the existing deployment contract. Do not treat arbitrary free-space reserves, routine backups or full rebuilds as universal requirements for small updates. It is **not** a casual first-run demo. Do not interpret a successful GitHub build as proof that the binary on your VDR has been updated.
 
 ## What is the current state?
 

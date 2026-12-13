@@ -11,6 +11,35 @@
 - [Debian-Verzeichnisstatus](debian/README.md)
 - [Backend-Agent: Paketinhalt, Single-Host/Multi-Backend, Enrollment und Sicherheit](../debian/README.md#backend-agent-package-roles-and-deployment)
 
+## Aktueller Paketumfang im Quellbaum
+
+Die verbindliche Paketliste steht in [debian/control](../debian/control);
+[debian/rules](../debian/rules) verbindet sie mit den vorhandenen
+Build-/Staging-Ownern. Der normale Quellpaketbau definiert fünf Binärpakete:
+
+| Paket | Zweck |
+| --- | --- |
+| `vdr-suite-daemon` | Core und Webfrontend |
+| `vdr-suite-backend-agent` | VDR-Backend-Anbindung |
+| `vdr-plugin-suitebridge` | ABI-gebundenes natives VDR-Plugin |
+| `vdr-suite-addon-media-tools` | Optionaler Import-, Check- und Shrink-Payload |
+| `vdr-suite-addon-image` | Optionale Bildergalerie inklusive HEIF-Helper |
+
+`plugin-only` baut nur SuiteBridge. Music besitzt eigene
+[Entwicklungs-/Paketierungsdokumentation](../addons/music/README.md), ist
+aber noch kein in debian/control definiertes Binärpaket.
+Die alte Drei-/Vier-Pakete-Evidenz weiter unten bleibt historisch gültig,
+belegt jedoch weder aktuelle PPA-Verfügbarkeit aller fünf Pakete noch
+deren gemeinsame reale Hostabnahme.
+
+Bei einer echten Debian-Erstinstallation versucht der
+[Daemon-Postinst](../debian/vdr-suite-daemon.postinst), den Daemon zu
+aktivieren und zu starten. Der
+[Agent-Postinst](../debian/vdr-suite-backend-agent.postinst)
+stößt gegebenenfalls den gemeinsamen First-Run an; ein unenrollter Agent
+wird nicht direkt gestartet. Updates sollen den vorhandenen Dienstzustand
+erhalten. Siehe [gemeinsame Ersteinrichtung](../docs/planning/distribution-first-run-setup.md).
+
 ## Was im Quellbaum vorhanden ist
 
 - [`nginx/vdr-suite.conf`](nginx/vdr-suite.conf): Beispiel für eine Public-Origin-Reverse-Proxy-Einbindung. **Die Datei aktiviert sich nicht durch bloßes Vorhandensein.**
@@ -46,17 +75,11 @@ eine **einzige** Versionskennung mit direkt angehängtem Git-Commit vorgesehen:
   behalten. Die künftige Laufzeit-/Plugin-Anzeige ist separat davon zu
   betrachten.
 
-**Status (25.10.2026):** Das ist die dokumentierte **Vorgabe für die
-Implementierung**, noch **keine Behauptung über bereits erzeugte Binärdateien**.
-Der aktuelle Quellstand meldet weiterhin die statische Basisversion
-`0.14.1` für VDR-Suite und SuiteBridge. Die automatische Git-Suffix-
-Übernahme in beide Binärdateien ist gesondert umzusetzen und in den
-Build-/Pakettests nachzuweisen. Bis dahin helfen die Git-Commit-ID und der
-Paketversionsstring separat bei der Identifizierung von Testständen.
+**Quellstand 13.12.2026:** [VERSION](../VERSION) und die SuiteBridge-Identität enthalten weiterhin die Basisversion `0.14.1`. [mk/common.mk](../mk/common.mk) akzeptiert eine explizite Daemon-Buildversion; der [Daemon-Installer](../tools/install_daemon.py) verwendet für seinen versiegelten Kandidaten `git-` plus zwölf Zeichen des Quell-SHA. Der native [SuiteBridge-Build](../vdr-plugin-suite-bridge/Makefile) liest die statische Plugin-Version. Das gemeinsame Zielformat oben ist daher nicht als universell umgesetzte Anzeige zu interpretieren. Die tatsächliche Paketversion, der Daemon-Quellmarker und die Plugin-Version sind getrennt zu prüfen.
 
 ## Sichere Deployment-Grenze
 
-Für repositorybasierte Runtime-Deployments ist der **versiegelte Staging-Baum** maßgeblich: [verbindlicher Deployment-Vertrag](../docs/development/install-runtime-deployment-reliability.md). Direktes Kopieren einzelner Dateien aus `web/frontend` oder `packaging` in ein laufendes System kann einen Versionsmix erzeugen. Ein Quellcode- oder CI-Erfolg beweist außerdem **nicht**, dass genau diese Version bereits auf yaVDR installiert ist.
+Für repositorybasierte Runtime-Deployments ist der **versiegelte Staging-Baum** maßgeblich: [verbindlicher Deployment-Vertrag](../docs/development/install-runtime-deployment-reliability.md). Unkontrolliertes Kopieren aus `web/frontend` oder `packaging` kann einen Versionsmix erzeugen. Die in [AGENTS.md](../AGENTS.md) ausdrücklich geregelten gezielten Frontend-Einzeldateiupdates sind davon zu unterscheiden. Ein Quellcode- oder CI-Erfolg beweist außerdem **nicht**, dass genau diese Version bereits auf yaVDR installiert ist.
 
 Dieses README ist nur Navigation. Es führt **keine Installation, Migration, Rechtekorrektur oder Service-Neustarts** aus. Eine Änderung am laufenden System braucht eine getrennte Deployment-Freigabe mit Provenienz und Vorprüfung.
 
@@ -124,8 +147,8 @@ wurden **ausgeführt, nicht übersprungen**. Die Logs melden
 [Verfügbarkeitslauf #39039206371](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39039206371)
 ist nur noch ein historischer Vor-Publikationsnachweis.
 
-**Daily-Build-Grenze:** Das bestehende Rezept steht nach den bestätigten
-manuellen Builds weiterhin auf *Built on request*. Die aktuelle
+**Historische Daily-Build-Grenze (Oktober 2026):** Das damalige Rezept stand nach den bestätigten
+manuellen Builds auf *Built on request*. Die damalige
 Versionserzeugung `0.14.1-1~exp2~ppa2+{revtime}` erzeugt für einen neueren
 Revision-Zeitstempel eine höhere Paketversion. Eine automatische
 Launchpad-Daily-Veröffentlichung wartet jedoch **nicht** auf erfolgreiche

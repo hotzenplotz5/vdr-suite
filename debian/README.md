@@ -25,6 +25,8 @@ automatic Daily publication. Launchpad's *Built daily* option has no
 built-in dependency on GitHub CI success; retain manual builds pending an
 explicit publishing policy. [Current PPA acceptance](../packaging/README.md).
 
+**Current source entry (13 December 2026):** [debian/control](control) defines five packages and [debian/rules](rules) stages the two add-ons separately; see the [package inventory and first-run summary](../packaging/README.md#aktueller-paketumfang-im-quellbaum). The dated three-/four-package evidence below remains historical. Current publication and installed-host status must be verified separately.
+
 This root `debian/` directory is the canonical source-package location for `dpkg-buildpackage`. The historical `packaging/debian/` directory is documentation, not an alternative `debian/` source tree.
 
 ## MT.I4.1: optionales viertes Binärpaket (Quellintegration, 15.11.2026)
@@ -136,6 +138,8 @@ The Debian package stages systemd units under `/usr/lib/systemd/system` rather t
 The packaged systemd unit runs under `vdr:vdr` with `NoNewPrivileges`, `UMask=0077`, system protection and a private `StateDirectory=vdr-suite/backend-agent` (mode `0700`), located under `/var/lib/vdr-suite/backend-agent`. The experimental `debian/rules` deliberately calls `dh_installsystemd --no-enable --no-start`: **package installation must neither auto-enable nor start the Agent**. Runtime state and credentials are **not** included in the `.deb`.
 
 ### After-enrollment boot activation (operator opt-in, not package auto-start)
+
+**Historical manual path (October 2026):** The subsequently integrated shared local first-run now uses `--auto-first-run`; see the [distribution first-run contract](../docs/planning/distribution-first-run-setup.md), [Daemon postinst](vdr-suite-daemon.postinst) and [Agent postinst](vdr-suite-backend-agent.postinst). The old manual `--check`/`--enable` evidence remains valid for that bounded path; it is not the normal mandatory first-run sequence. Neither the old nor the new package directly starts an unenrolled Agent.
 
 **2026-10-19 yaVDR incident:** Public-v1 EPG TimerIntent CREATE initially returned
 `503 service_unavailable` while the Backend Agent was `inactive/dead`,
