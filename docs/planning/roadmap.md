@@ -72,6 +72,8 @@ Status: **Completed.** Secure Agent identity, fenced native execution and provid
 
 Status: **Completed.** [Phase 64 Closeout](../development/phase-64-closeout.md).
 
+Historical slice boundary (not a current restriction): TimerIntentType, TimerIntentState and TimerIntentSpec; No TimerAssignment persistence; no NativeTimerBinding; no scheduler or failover execution. Account/backend access management is a hard prerequisite before broad Timer UI wiring (accepted historical ordering).
+
 ## Phase 65 — Streaming Gateway and Media Sessions
 
 Status: **Completed.** [Phase 65 Closeout](../development/phase-65-closeout.md).
@@ -115,6 +117,10 @@ Status: **Completed.** Durable evidence: [Phase 69.E Closeout](../development/ph
 #### 69.F — First-party and third-party client hardening
 
 Status: **Completed.** Durable evidence: [Phase 69 Closeout](../development/phase-69-closeout.md).
+
+[Phase 69.E Compatibility Policy Foundation](../development/phase-69e-compatibility-policy-foundation.md) · [Phase 69.E Retained Legacy Route Classification](../development/phase-69e-legacy-route-classification.md).
+
+The client wrappers consume stable v1 contracts; browser, TV, mobile, desktop and Kodi integrations receive a documented stable boundary for supported domains.
 
 **Gate status: satisfied.** The accepted 69.A–F scope remains closed.
 

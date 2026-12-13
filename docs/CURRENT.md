@@ -67,3 +67,27 @@ MU.0–9 und MU.10A/B in ihren dokumentierten Grenzen abgeschlossen; MU.8A (PR #
 - 69.C=COMPLETED
 - [MU.6D Atomic Account CREATE + Durable Idempotency](development/post-phase69-mu6d-account-create-idempotency.md) · [MU.6C Public Account Lifecycle Mutation](development/post-phase69-mu6c-public-account-lifecycle-mutation.md) · [MU.6B Public Account Item + Revision/ETag](development/post-phase69-mu6b-public-account-item.md).
 - [Phase 69.C Closeout](development/phase-69c-closeout.md) · [Phase 69.D Closeout](development/phase-69d-closeout.md) · [Phase 69.E Closeout](development/phase-69e-closeout.md) · [Post-Phase-69 P2 Legacy Basic Retirement Closeout](development/post-phase69-p2-legacy-basic-retirement-closeout.md).
+
+- MU.10B Administrator Pairing Approval [ACCEPTED - PR #437 / REAL YAVDR PASS / HOSTED CI #9801 GREEN]
+MU.10A Device Pairing Bootstrap passed real yaVDR runtime and real VIDAA first-consumer acceptance (PR #436, post-merge main CI #9779). Die früheren Nachweise sind keine neuen Aufgaben.
+Completed MU.6C evidence: [MU.6C Public Account Lifecycle Mutation](development/post-phase69-mu6c-public-account-lifecycle-mutation.md). Completed MU.6D evidence: [MU.6D Atomic Account CREATE + Durable Idempotency](development/post-phase69-mu6d-account-create-idempotency.md). Completed MU.7 evidence: [MU.7 Backend Access / Permission Grant Administration](development/post-phase69-mu7-account-grant-administration.md). MU.8A implementation evidence: [MU.8A Safe Credential / Session Metadata](development/post-phase69-mu8a-credential-session-metadata.md). MU.8B merged evidence: [MU.8B Session Revoke](development/post-phase69-mu8b-session-revoke.md). MU.8C merged evidence: [MU.8C Human-password Credential Revoke](development/post-phase69-mu8c-credential-revoke.md). MU.9A merged evidence: [MU.9A Account Administration Read UI](development/post-phase69-mu9a-account-admin-read-ui.md). MU.9B merged evidence: [MU.9B Account Lifecycle Mutation UI](development/post-phase69-mu9b-account-lifecycle-ui.md). MU.9C merged evidence: [MU.9C Session Revoke UI](development/post-phase69-mu9c-session-revoke-ui.md). MU.9D selected evidence: [MU.9D Human-password Credential Revoke UI](development/post-phase69-mu9d-credential-revoke-ui.md).
+- [Phase 69.B Closeout](development/phase-69b-closeout.md)
+- [Phase 69.D Closeout](development/phase-69d-closeout.md)
+- [Phase 69.E Closeout](development/phase-69e-closeout.md)
+- [Phase 69.F Client Error and Mutation-Fallback Safety](development/phase-69f-client-error-mutation-fallback.md)
+- [Phase 69.F SearchTimer Client Fallback Removal](development/phase-69f-searchtimer-fallback-removal.md)
+- [Phase 69.F Same-Handler Read Alias Fallback Removal](development/phase-69f-read-alias-fallback-removal.md)
+- [Phase 69.F Client Contract Matrix](development/phase-69f-client-contract-matrix.md)
+- [Phase 69.F Public Backend Collection](development/phase-69f-public-backend-collection.md)
+- [Phase 69.F Home EPG Single-Route Hardening](development/phase-69f-home-epg-fallback-removal.md)
+- [Phase 69.F Timer Live Single-Route Hardening](development/phase-69f-timer-live-fallback-removal.md)
+- [Phase 69.F Public-v1 Discovery Reference Client](development/phase-69f-public-v1-discovery-reference-client.md)
+- [Phase 69.F Public-v1 Channel Reference Client](development/phase-69f-public-v1-channel-reference-client.md)
+- [Phase 69.F Public-v1 TimerAssignment Collection Reference Client](development/phase-69f-public-v1-timer-assignment-collection-reference-client.md)
+- [Phase 69.F Public-v1 TimerAssignment Item Reference Client](development/phase-69f-public-v1-timer-assignment-item-reference-client.md)
+- [Phase 69.F Public-v1 Timer CREATE Admission Reference Client](development/phase-69f-public-v1-timer-create-reference-client.md)
+- [Phase 69.F Public-v1 Operation Reference Client](development/phase-69f-public-v1-operation-reference-client.md)
+- [Phase 69.E Compatibility Policy Foundation](development/phase-69e-compatibility-policy-foundation.md)
+- [Phase 69.E Retained Legacy Route Classification](development/phase-69e-legacy-route-classification.md)
+- [Phase 69.D first public collection](development/phase-69d-timer-assignment-collection.md)
+- [Phase 69.D federated Channel collection](development/phase-69d-public-channel-federation.md)
