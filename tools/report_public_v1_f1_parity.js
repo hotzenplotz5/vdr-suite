@@ -134,6 +134,8 @@ function report() {
   return {
     schemaVersion: 1, workPackage: policy.workPackage,
     auditBaselineCommit: policy.baselineCommit,
+    classificationSourceRef: policy.classificationSourceRef || policy.baselineCommit,
+    classificationUpdatedAt: policy.classificationUpdatedAt || policy.auditedAt,
     releaseStatus: policy.releaseStatus, changePolicy: policy.changePolicy,
     provenance: {
       openapiSha256: hash(specText),
@@ -144,7 +146,9 @@ function report() {
     publicOpenApi: {
       pathTemplates: Object.keys(spec.paths || {}).length,
       methods: documented.length,
-      undocumentedByF1Domain: documented.filter((op) => op.domain === null)
+      undocumentedByF1Domain: documented.filter((op) => op.domain === null),
+      explicitlyFirstPartyPrivate: documented.filter((op) =>
+        spec.paths[op.path][op.method.toLowerCase()]['x-vdr-suite-contract-visibility'] === 'first-party-private').length
     },
     browser: {
       inspectedSources: policy.sources.browserFiles,
@@ -173,7 +177,7 @@ if (process.argv.includes('--json')) {
     ' path templates, ' + result.publicOpenApi.methods + ' method/path pairs\n');
   process.stdout.write('Browser wrappers: ' + result.browser.discoveredNamedOperations +
     ' discovered, ' + result.browser.historicallyClassifiedOperations +
-    ' historically classified\n');
+    ' historically classified (historical comparison, not a current SDK inventory)\n');
   for (const item of result.domains) {
     process.stdout.write(item.id + ': ' + item.documentedPublicOperations.length +
       ' documented method/path pairs; ' + item.parity +
@@ -186,5 +190,5 @@ if (process.argv.includes('--json')) {
     result.browser.unmappedHistoricalGroups.length +
     result.browser.multiplyMappedGroups.length;
   process.stdout.write('Classification drift observations: ' + drift +
-    ' (report only; no new CI or runtime gate)\n');
+    ' (historical wrapper differences and current domain classification; report only, no new CI or runtime gate)\n');
 }

@@ -27,6 +27,14 @@ cache/identity/EPG/operations and legacy provider adapters may remain; migrating
 them solely to change their URLs is not part of this release. Optional add-ons,
 platform packaging and TV applications have their own acceptance states.
 
+## Contract coverage and compatibility
+
+At the 13.12.2026 source checkpoint the OpenAPI document contains 151 method/path pairs across 127 templates. Seven operations explicitly carry `x-vdr-suite-contract-visibility: first-party-private`; the other 144 do not thereby establish unrestricted external compatibility. Device pairing POST is explicitly marked as a partial path. The [updated F1 inventory](../docs/development/api-v1-f1-parity-report.md) classifies all documented pairs and explains its historical browser wrapper limits. The existing [source guard](../tools/check_public_v1_openapi.py) checks audited handler and authorization anchors, headers and response descriptions; it is not full schema validation or runtime acceptance.
+
+Optional [Music development API](../addons/music/API-v1.md) is source-integrated and has reference-client helpers but intentionally does not yet appear in the audited partial OpenAPI. Its native provider, actor and browser-media boundaries remain as documented. Do not treat this as a missing F1–F7 release requirement or automatically promote it. Image Gallery/Media Tools and media transport are represented only in their documented audited scope.
+
+Use the [JavaScript reference client](../clients/reference-js/README.md) for supported method families, not as proof of one-to-one SDK coverage. A full future method/schema/error/grant/SDK comparison needs production route and security evidence per operation; no new API, mandatory release gate or compatibility claim follows from this inventory.
+
 ## Getting started
 
 Use the origin and reverse-proxy base path of your own VDR-Suite installation.
