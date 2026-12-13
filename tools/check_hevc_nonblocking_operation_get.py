@@ -151,7 +151,16 @@ for production in (
     assert '"Recordings_on_yavdr(nfs)"' not in production
 assert 'selection.autoPublish' in worker
 assert 'MediaShrinkPublishAdmission request;' in worker
-assert 'progressDurableMediaShrinkAutoPublish();' in lifecycle
+# Maintenance moved to the existing Media Tools lifecycle owner. Verify
+# both the actual tick wiring and the bounded progression call, not merely
+# the presence of the function definition in its new translation unit.
+assert 'runMediaToolsMaintenance(now, lastDurableBatchProgress, lastMediaImportPoll, reportPhase);' in lifecycle
+maintenance_start = worker.index("void DaemonRuntime::runMediaToolsMaintenance(")
+maintenance_end = worker.index("void DaemonRuntime::progressDurableMediaShrinkAutoPublish()", maintenance_start)
+maintenance = worker[maintenance_start:maintenance_end]
+assert 'if (now - lastDurableBatchProgress >= std::chrono::seconds(2))' in maintenance
+assert 'progressDurableMediaShrinkAutoPublish();' in maintenance
+assert 'reportPhase("hevc_auto_publish");' in maintenance
 assert 'deviceLiveEventHub_->publishOperation(stage.operationId)' in worker
 assert 'review.review.stageOperationId' in reconciliation
 assert 'autoPublish: true' in hero

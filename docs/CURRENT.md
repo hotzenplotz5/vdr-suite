@@ -57,6 +57,8 @@ MU.0–9 und MU.10A/B in ihren dokumentierten Grenzen abgeschlossen; MU.8A (PR #
 
 ## Historical accepted boundaries (not current tasks)
 
+- MU.9A merged evidence: [MU.9A Account Administration Read UI](development/post-phase69-mu9a-account-admin-read-ui.md) — PR #418, exact merged-main yaVDR PASS and hosted CI green at that historical checkpoint.
+
 - MU.5 - Administration architecture contract - ADR-0067 [COMPLETED]
 - Post-MU.9 Administration Usability [MERGED - PR #433 / REAL YAVDR PASS / HOSTED CI GREEN]
 - MU.9E - Backend Grant Mutation UI [IMPLEMENTATION MERGED - PR #429 / FOCUSED YAVDR PASS / POST-MERGE CI #9763 GREEN]

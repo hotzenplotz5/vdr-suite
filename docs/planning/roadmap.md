@@ -124,10 +124,10 @@ Status: **Next; not started.** Separate accepted runtime ADR and explicit kickof
 
 ## Cross-cutting milestones
 
-- Milestone A: accepted Account/Backend administration. MU.5 Administration architecture contract / ADR-0067            [DONE]; MU.6C public lifecycle, MU.6D Account CREATE, MU.7 REAL YAVDR PASS / PR #413, MU.8A–C and MU.9. [Multiuser](../development/post-phase69-multiuser-workstream.md).
+- Milestone A: accepted Account/Backend administration. MU.5 Administration architecture contract / ADR-0067            [DONE]; MU.6B Public Account item and revision/ETag, MU.6C public lifecycle, MU.6D Account CREATE, MU.7 REAL YAVDR PASS / PR #413, MU.8A–C and MU.9. [Multiuser](../development/post-phase69-multiuser-workstream.md).
 - Milestone B: existing Timer/EPG UI accepted in its API-v1 scope; broader Timer intent/assignment/failover UI later.
 - Milestone C: Audit, Security and Operations product surfaces deferred.
-- Milestone D: Legacy Basic retirement [COMPLETED]. Real-deployment migration gate accepted; supported real yaVDR deployment completed; transitional Legacy Basic runtime implementation removed; no Legacy Basic deployment mode or authenticator remains. Historical evidence is not a current rollback procedure. [Closeout](../development/post-phase69-p2-legacy-basic-retirement-closeout.md).
+- Milestone D: Legacy Basic retirement [COMPLETED]. Real-deployment migration gate accepted; supported real yaVDR deployment completed; transitional Legacy Basic runtime implementation removed; no Legacy Basic deployment mode or authenticator remains. Existing stale `VDR_SUITE_SECURITY_MODE` and other retired package settings are inert. Historical evidence is not a current rollback procedure. [Closeout](../development/post-phase69-p2-legacy-basic-retirement-closeout.md).
 - Milestone E: progressive client family rollout.
 
 [Completed implementation verticals](completed-roadmap-implementation-verticals.md) · [Complete immutable roadmap](https://github.com/hotzenplotz5/vdr-suite/blob/739f5f5664ab06b3b956091c282f8371ccd7ce36/docs/planning/roadmap.md) (all earlier detailed dependencies, acceptance contracts and historical implementation slices retain their original scope; not new tasks).
