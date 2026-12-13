@@ -1,472 +1,76 @@
 # VDR-Suite Current State
 
-## Einstieg – aktueller Arbeitsstand
+## Aktueller Arbeitsstand – 13.12.2026
 
-Die nachfolgenden aktuellen Befunde sind von historischen Entwicklungs- und
-Abnahmeprotokollen zu unterscheiden. Alte Branch-Namen, frühere offene
-Source-Slices und damalige CI-/Host-Angaben sind keine neuen Arbeitsaufträge.
-Die Reihenfolge der nummerierten Phasen bleibt in der
-[Roadmap](planning/roadmap.md); einzelne Workstreams haben eigene Fachpläne.
-
-| Bereich | Aktueller Einstieg |
+| Bereich | Stand / nächster tatsächlicher Schritt |
 | --- | --- |
-| Performance / Core | PERF-FINAL.1: siehe nachfolgenden Befund. |
-| MLD / Medienrechte | [PERM.7–12](planning/media-path-permissions.md), [Media Tools](../addons/media-tools/ROADMAP.md), [MLD-Integration](../packaging/mld66/README-first-run.md). |
-| Public API v1 | [Feature-Freeze](planning/public-v1-coverage-roadmap.md), [F8-Abnahme](development/public-v1-final-hardware-acceptance.md), [API-Referenz](../api/README.md). |
-| Recording / Home | [Abnahmeprotokoll zum lokalen Bestandserhalt](development/recording-inventory-metadata-recovery-20261209.md). |
-| Add-ons | [Media Tools, Image Gallery, Music](../addons/README.md); Music source-integriert (PR #569), IPTV eigenständiger Entwicklungszweig (PR #568). |
-| Externe Clients und lokale Ausgabe | [Samsung](https://github.com/hotzenplotz5/vdr-suite-samsung), [VIDAA](https://github.com/hotzenplotz5/vdr-suite-vidaa), [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd), [Suite OS](https://github.com/hotzenplotz5/vdr-suite-os): deren eigene Dokumentation bestimmt den jeweiligen Stand. |
-| Nummerierte Phasen / Multiuser | [Roadmap](planning/roadmap.md), [Multiuser](development/post-phase69-multiuser-workstream.md). |
-
-Kein Tabellenstatus ersetzt die Prüfung des konkreten Git-Refs, der CI oder
-des tatsächlich installierten Systems. Keine neue Priorisierung durch diese
-Navigationsübersicht.
-
-## PERF-FINAL.1 – Provider-Generation Fix 6 (13.12.2026)
-
-- SOURCE: periodic generation lookup uses the existing non-waiting SQLite
-  maintenance lease. Unavailable lookup defers scheduling and retains bounded
-  worker completions; confirmed Agent absence remains distinct.
-  Current generation/identity/revocation fencing stays in place.
-- Fix 5 live baseline (c0f1d22b7a2c): Provider Generation up to 4322 ms,
-  Core Tick up to 5514 ms after warmup. Regression fixtures cover held
-  connection/writer mutex and deferred completion, including changed generation.
-  Build/CI and real yaVDR measurements for Fix 6 are NOT_VERIFIED.
-  Other Timer/Agent-handler/change-feed waits remain open.
-
-## PERM – gemeinsame Medienpfade (11.12.2026)
-
-- **Aktiver, separat genehmigter Workstream:** [PERM.7–12](planning/media-path-permissions.md)
-  ergänzt die bestehenden [PERM.0–6](../addons/media-tools/ROADMAP.md);
-  reale MLD-Importabnahme zuerst. Keine neue Account-/Rechteautorität.
-- **Erster Paket-Slice SOURCE:** [8ee4d0077f48](https://github.com/hotzenplotz5/vdr-suite/commit/8ee4d0077f48dcb0d49df23432fe1f65274da742):
-  die explizit distributionsseitig angegebene VDR-Aufnahmewurzel ist ein
-  nativer Schreibpfad, ohne redundanten Eintrag in der allgemeinen Liste.
-  ACLs bleiben opt-in; bestehende Drei-Variablen-Konfiguration unverändert.
-  Fokussierter isolierter Funktionsversuch bestanden, Repo-CI des neuen
-  Kandidaten noch nicht nachgewiesen. Keine neue Hostinstallation.
-- Default-ACL-Vererbung, dynamische backendgebundene Pfade, koordinierte
-  Laufzeit-Reconciliation, gemeinsame Web/SSE-Integration, externe MLD- und
-  OS-Paketintegration sowie reale MP4-/MKV-Wiedergabe bleiben OFFEN.
-  Das externe MLD-Rezept war nicht lesbar; die vorhandene
-  [MLD-Integrationsanleitung](../packaging/mld66/README-first-run.md#perm-native-media-rights-and-service-write-paths)
-  ist ergänzt. Bereits vorhandene native Import-/Index-/Namespace-CI ist
-  keine Hardwareabnahme.
-
-## API v1 – integrierter Abschlussstand (04.12.2026)
-
-- **SOURCE_INTEGRATED / Feature-Freeze:** [PR #563](https://github.com/hotzenplotz5/vdr-suite/pull/563)
-  am 04.12.2026 nach `main` gemergt (Produktcode
-  [e298a7059cc6](https://github.com/hotzenplotz5/vdr-suite/commit/e298a7059cc60dd53af0a04e78db0460ec9a8a28)).
-  Die neun zusätzlichen main-Commits (ADDON-SIM/Media Tools/MLD) sind
-  erhalten. Der Finalisierungsbranch wurde entfernt. Allgemeine Korrekturen
-  ausschließlich auf main; IPTV und Music bleiben unabhängige Workstreams.
-- **F1–F7:** vereinbarte Funktionen im Quellstand integriert; keine neue
-  Featurephase und keine flächendeckende Legacy-URL-Migration. Das ist
-  keine Aussage vollständiger Schema-/SDK-Parität oder Hardwarefreigabe.
-- **F8:** einmalige gemeinsame Abnahme läuft. Bereits akzeptierte
-  Browser-/VDR-Fälle (einschließlich Home, Playback/Resume/SRT, Navigation,
-  EPG-Timer, Login) bleiben gültig. Noch unbelegte Spezialfälle F5,
-  Marks/Cut F6, Device-Playback/Resume F7, Home-Mediencache nach Re-Login,
-  gezielte Recovery-/Paket-/ABI-/Installationsnachweise siehe
-  [einzige Abnahmematrix](development/public-v1-final-hardware-acceptance.md).
-  Kein Redispatch historischer Unknowns und keine pauschale Wiederholung.
-- **Dokumentation:** [API-Entwicklerhandbuch](../api/README.md),
-  [OpenAPI](../api/openapi.json) (151 Methoden / 127 Pfadvorlagen, partial)
-  und [JS-Referenzclient](../clients/reference-js/README.md).
-  Keine vorgetäuschte vollständige OpenAPI-/Runtime-/SDK-Parität.
-- **Release:** nicht freigegeben. Der Merge ist kein neuer
-  Installationsnachweis; aktuelle CI und Host-/TV-Evidenz getrennt prüfen.
-  Keine Installation, kein Neustart und keine Mutation durch Doku-Arbeiten.
-
-Die folgenden datierten Abschnitte sind erhaltene Entwicklungs- und
-Evidenzhistorie. Früher offene Source-Slices, Draft-/Branch-Angaben und
-alte ABI-Annahmen sind nicht als neue Arbeitsaufträge zu lesen.
-Der [Feature-Freeze](planning/public-v1-coverage-roadmap.md)
-und die aktuelle Abnahmematrix bestimmen den verbleibenden Umfang.
-
-## Recording / Home Series – lokaler Bestandserhalt (09.12.2026)
-
-**REAL-YAVDR PASS (Bestandserhalt)** für den Produktcode
-[85602969e28f](https://github.com/hotzenplotz5/vdr-suite/commit/85602969e28fe6eabbdca9a1b4dc9aa13fd4015a)
-auf main. Beim VDR-Neustart wurden Teilinventare mit 272 und 552
-Aufnahmen erkannt und nicht übernommen; alle 1.125 Recording- und
-Native-Metadaten-Identitäten blieben in den Messungen erhalten.
-Vollständiger Readback mit 1.125 Aufnahmen und Genre-Index erfolgreich;
-alle vier CI-Läufe grün. Webfrontend/PWA aktualisiert; zehn sichtbare
-Serienkarten mit Cover und lesbaren Titeln bestätigt. Keine vollständige
-Remote-Backend-, Staffel- oder Performanceabnahme behauptet.
-[Abnahmeprotokoll](development/recording-inventory-metadata-recovery-20261209.md).
-
-## BAS – Backend-Agent Simplification (MERGED / abgeschlossen im belegten Umfang)
-
-**BAS.1–BAS.10 sind in `main` integriert.** [PR #564](https://github.com/hotzenplotz5/vdr-suite/pull/564) wurde am 23.11.2026 gemergt (`79e9f5503a82c6ff7b7d359de941cee0e5809580`); der frühere Arbeitsbranch `work/bas-simplification` ist nicht mehr vorhanden (Branchliste geprüft am 29.11.2026). Die vereinbarte BAS-Quellarbeit ist abgeschlossen; kein weiterer BAS-Integrationsbranch erforderlich. [Final-head CI 45129579206](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45129579206) auf `fa57d594071e15aba91c02370ba289ddfd9348ce` sowie [Merge-CI 45131510847](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510847) und [Addon-CI 45131510678](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510678) auf dem Merge-Commit: **PASS**.
-
-**Reales yaVDR, 23.11.2026:** Agent-Kandidat `da29777ab4074ba05ccb4bb0644c68f364ca3050`: Build, binär identische Agent-Installation, Synchronisierung, Lease, Health-/Channel-Readback (343 Kanalfakten), fokussierte Web-/Agent-Integration und native Aufnahme-Metadaten bestätigt. Live-OSD-Frame-Readback bleibt separat **OPEN**; native Timer-/Marks-/Cut-Hardwaremutationen wurden bewusst nicht ausgeführt. Kein Nachweis der Installation des späteren Merge-Commits. Der separate [Experimental SuiteBridge package 45131510661](https://github.com/hotzenplotz5/vdr-suite/actions/runs/45131510661) meldete einen Fehler im Noble-Installationsjob; kein pauschales Paket-PASS. Die offenen Media-Tools-Restarbeiten, API-v1-Finalisierung und Phase 70 bleiben eigenständig.
-
-[Technischer BAS-Nachweis und Abnahmematrix](development/bas-backend-agent-simplification.md).
-
-
-## Historische F1–F7-Quellnachweise (21.–24.11.2026)
-
-[Originale Entwicklungsnachweise](history/current-api-v1-f1-f7-20261121-20261124.md). Der integrierte F1–F7-Stand und die zentrale F8-Matrix oben sind maßgeblich. Die früheren Abschnittsverweise bleiben erhalten.
-
-## API.V1.F5 – Restabgleich (24.11.2026; SOURCE)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f5--restabgleich-24112026-source).
-
-## API.V1.F5.6.6 – Native Timereditor-Parität (SOURCE, Abnahme offen)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f566--native-timereditor-parität-source-abnahme-offen).
-
-## API.V1.F5.6.5 – AUX beim manuellen/Weekly-CREATE (Source, Abnahme offen)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f565--aux-beim-manuellenweekly-create-source-abnahme-offen).
-
-## API.V1.F5.6.4 – Laufende native Timer-Aufnahme stoppen (24.11.2026; SOURCE)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f564--laufende-native-timer-aufnahme-stoppen-24112026-source).
-
-## API.V1.F5.6.3 – Externe und ungebundene VDR-Timer (23.11.2026; SOURCE)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f563--externe-und-ungebundene-vdr-timer-23112026-source).
-
-## API.V1.F5.6.2 – Gezielte VDR-AUX-Mutation (23.11.2026; SOURCE)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f562--gezielte-vdr-aux-mutation-23112026-source).
-
-## API.V1.F5.6 – VDR-native wiederkehrende Timer (23.11.2026; SOURCE)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f56--vdr-native-wiederkehrende-timer-23112026-source).
-
-## API.V1.F5.6 – Rechteparität und natives Aux-Read (23.11.2026; SOURCE)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f56--rechteparität-und-natives-aux-read-23112026-source).
-
-## API.V1.F5.4 – Native-Timer-Feldparität (22.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f54--native-timer-feldparität-22112026).
-
-## API.V1.F5.3 – Browser-Client Native-Timer-Lesepfade (22.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f53--browser-client-native-timer-lesepfade-22112026).
-
-## API.V1.F5.2 – Native-Timer-Mutationen im Referenzclient (22.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f52--native-timer-mutationen-im-referenzclient-22112026).
-
-## API.V1.F5.1 – Public-v1 Native-Timer-Reads (22.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f51--public-v1-native-timer-reads-22112026).
-
-## API.V1.F7.3 – Kombinierter Device-Resume-Vertrag (22.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f73--kombinierter-device-resume-vertrag-22112026).
-
-## API.V1.F7.2 – Device-Player-Profilstatus (22.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f72--device-player-profilstatus-22112026).
-
-## API.V1.F7.1 – Device Recording Session: nativer Player und Tonspuren (22.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f71--device-recording-session-nativer-player-und-tonspuren-22112026).
-
-## API.V1.F6 – öffentliche Marks/Cut-Anbindung als Quellkandidat (22.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f6--öffentliche-markscut-anbindung-als-quellkandidat-22112026).
-
-## API.V1.F5 – Timer-/Suchtimer-Interop verschoben (21.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f5--timer-suchtimer-interop-verschoben-21112026).
-
-## API.V1.F4 – Recording-/Metadata-/Artwork-Client-Parität (21.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f4--recording-metadata-artwork-client-parität-21112026).
-
-## API.V1.F3 – Public-v1-Reads für Discovery, Sender, EPG und Suche (21.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f3--public-v1-reads-für-discovery-sender-epg-und-suche-21112026).
-
-## API.V1.F2 – dokumentierte Authentifizierungsparität (21.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f2--dokumentierte-authentifizierungsparität-21112026).
-
-## API.V1.F1 – Quellinventur und Paritätsklassifikation (21.11.2026)
-
-[Historischer Nachweis](history/current-api-v1-f1-f7-20261121-20261124.md#apiv1f1--quellinventur-und-paritätsklassifikation-21112026).
-
-## PWA / Home performance — PAUSIERT (Maintainerentscheidung 2026-11-21)
-
-**Performance-Optimierung vorlaeufig eingefroren; kein Rollback und keine
-Freigabe als fertig optimiert.** Die auf echtem yaVDR als schneller
-bestaetigte PWA.15.17-Basis bleibt mit den separat kompatibel
-uebernommenen Diagnosen/Teilverbesserungen und dem visuellen
-PWA.15.25-No-Artwork-Fallback erhalten. PWA.15.18 und PWA.15.22
-wurden wegen schlechter Browser-Performance nicht weitergefuehrt;
-PWA.15.24 wurde nach fehlgeschlagener subjektiver yaVDR-Abnahme
-revertiert (`8be6119bba7d9935b29e260f26d141742ef92123`).
-Eine durchgaengige aktuelle Cold-/Warm-/Return-Performanceabnahme
-ist **nicht** belegt. Keine weiteren experimentellen PWA.15.x-
-Performance-Slices bis zur erneuten ausdruecklichen Priorisierung.
-Funktionale Fehlerkorrekturen (einschliesslich ursachenbezogener
-Artwork-404-Korrekturen) und andere freigegebene VDR-Suite-Arbeiten
-sind davon nicht blockiert. Wiederaufnahme und Messplan:
-[PWA-Entwicklungsplan](development/pwa-local-first-frontend-plan.md).
-
-**Historischer Zwischenstand vom 19.11.2026 (keine aktuelle Priorisierung):**
-
-**PWA.13.7 = source candidate; combined Home folder card pagination and scoped bounded lookahead for automatic folder expansion. PWA.13.6 operator-installed PASS at `b3925f80`; bounded idle movie prefetch, viewport-ahead EPG/movie paging trigger, progressive folder categories. PWA.13.5 installation PASS at `6ca56e8b`; release-date ordered movie pagination with twelve initial cards and scroll-driven loading. PWA.13.4 operator-installed PASS; snapshot dispatch precedes Home resume, authenticated module navigation no longer waits for snapshot, pending metrics update independently; snapshot Resource Timing breakdown. PWA.13.2/.13.3 operator-installed PASS at `26149a168`; warm image caching works, startup remains above target. PWA.14 real cold/warm browser/PWA acceptance remains OPEN.**
-The maintainer prioritizes local client caching and optional PWA installation
-for the existing Webfrontend, including ordinary browser use. See
-[PWA plan](development/pwa-local-first-frontend-plan.md) and the strict roadmap.
-HOME.P7.1 installation and focused test passed; real Home artwork latency
-acceptance remains **FAILED / OPEN** (visible posters missing after minutes,
-three metadata-image HTTP 404 observations in the later capture).
-PWA.1 adds the public offline shell, manifest, worker registration and static route/install wiring on the existing Home branch. See the PWA plan for remaining evidence. No merge, new branch, or Phase 70 kickoff.
-Other existing workstream acceptance states remain unchanged.
-
-**Architekturentscheidung 17.11.2026 (Betreiber):** Reguläres epgsearch ist die produktive Basis. Keine epgsearch-Patches oder gepatchte ABI als Installations- oder Freigabevoraussetzung. CREATE/LIST über RESTfulAPI; VERSION/UPDATE/ACTIVATE/DEACTIVATE/DELETE verwenden die vorhandenen Standard-SVDRP-Befehle intern. SQLite-Operationsreservierung, Idempotenz, ETag, Autorisierung und Readback bleiben; native epgsearch-lock-atomare CAS oder persistierte native Generationen werden nicht versprochen. Externe konkurrierende Änderungen zwischen Lesen und Schreiben sowie identische Löschung/Neuanlage zwischen Beobachtungen sind nicht vollständig erkennbar. Historische native-CAS-Abnahmeforderungen sind damit aufgehoben. Ursprünglicher Source-Kandidat `eaa8ab6e122fbb8723456df091b6a57a12311653`; aktueller installierter und im yaVDR-Webfrontend getesteter Code-Kandidat `b5ae3cc27cb25f6950e641781060a1b5a68f510d` (17.11.2026).
-
-## Public API v1 – SearchTimer yaVDR-Web-Praxisabnahme (17.11.2026)
-
-**Aktueller yaVDR-Web-Nachweis (17.11.2026):** Code `b5ae3cc27cb25f6950e641781060a1b5a68f510d` installiert und laufend; C++-Build, Installation, Frontend-Dateivergleich und [VDR-Suite CI #12790](https://github.com/hotzenplotz5/vdr-suite/actions/runs/44098825862) PASS. CREATE (inaktiv), LIST, UPDATE (Suchbegriff), ACTIVATE, DEACTIVATE und DELETE sind im Browser vom Betreiber bestätigt. Der vorhandene Test-Suchtimer wurde aktiviert, deaktiviert und gelöscht; die Liste zeigt anschließend 0 SearchTimer. Der HTTP-503-Blocker der getesteten Verwaltung ist beseitigt. Keine Wiederholung dieser bestätigten Aktionen. Aktiver CREATE, vollständiges Feld-UPDATE, separat erfasste neue Operations-/Provider-Evidenz, Preview-503-Abnahme und MLD-/TV-Device-End-to-End bleiben im jeweils unbelegten Umfang offen.
-[Zentrale Abnahmematrix und Installationsnachweis](development/public-v1-final-hardware-acceptance.md#stv17--yavdr-web-praxisabnahme-17112026). Die API-v1-Gesamtfreigabe bleibt davon getrennt.
-
-## Public API v1 – Dokumentations-Closeout und tatsächliche Freigabegrenzen (24.10.2026)
-
-**DOKUMENTATION: Evidenzabgleich abgeschlossen; API-V1-RELEASE: BLOCKED.** Ausgehend vom am 24.10. verifizierten `main` `56c5eb021a37ee8ddaab2dc00306a2545e1d56e2` sind [Runner-Fix PR #537](https://github.com/hotzenplotz5/vdr-suite/pull/537) und [Matrix-PR #536](https://github.com/hotzenplotz5/vdr-suite/pull/536) **MERGED/CLOSED**. Die nachfolgenden älteren 19.–23.10.-Abschnitte bleiben historische Source-/Integrations-Checkpoints; sie überschreiben den neueren Status nicht. Die [einzige zentrale Hardware-Abnahmematrix](development/public-v1-final-hardware-acceptance.md#eine-zentrale-ergebnis-matrix--kumulativer-stand-24102026-keine-endfreigabe) trennt jetzt Implementation, UNIT/CONTRACT/CI, realen yaVDR-Test, Originalbeleg und **konkret** verbleibende Schritte. Der [Dokumentations-Closeout](development/public-api-v1-documentation-closeout-20261024.md) enthält Release-Entscheidung, unverändert zu übernehmende PASS-Nachweise und GitHub-CI-Provenienz.
-
-**Verbindlich abgeschlossen / nicht wiederholen:** Public-v1 Native Timer CREATE/UPDATE/TOGGLE OFF/TOGGLE ON/DELETE am echten VDR 2.8.3 (21.10.); Public-v1 EPG-TimerIntent → nativer CREATE mit Device-Auth/`succeeded`/Readback (19.10.); Phase-69.C idempotentes CREATE/409/412/Restart ohne Redispatch als historische VDR-2.7.9-Evidenz; Recording RENAME/MOVE/DELETE samt Dry-run und Readback auf bereits gelöschter *Brisant*-Fixture (21.10.); direkter realer RESTfulAPI-SearchTimer-Provider-CREATE/UPDATE/DELETE samt Readback; bestehende Discovery/EPG/Genre/Search/Recording-/Artwork-/Auth-/ETag-GETs, 12 Human-/Device-Lifecycle- und 11 Playback-Account-GET-PASS. Die 1.895 historischen Hisense-Device-Gate-Erfolge bleiben gültig, sind aber **kein** vollständiger Live-TV-/Media-E2E-Beweis. Die ursprünglichen 19/19 Vertragsfälle und sieben teils überlappende Blöcke mit 59 PASS nicht unbesehen addieren; `30 PASS / 7 SKIP / 17 BLOCKED` war nur eine frühere Stichprobe.
-
-**Konkrete restliche Release-Gates:** ein exakt identifizierter und installierter gemeinsamer Source-/Daemon-/Agent-/SuiteBridge-/regulärer-epgsearch-/Frontend-/JS-/Paket-Kandidat einschließlich ABI, `RUNTIME_DEPLOYMENT_MATCH=YES` und Backup-/Rollback-Plan; die noch unbelegten SearchTimer-Restnachweise (yaVDR-Browser-Verwaltung PASS am 17.11.; reguläres epgsearch ohne native atomare CAS; älterer Provider-CRUD bleibt gültig), Recording Marks/Cut im v1-Releaseumfang, partielle OpenAPI-/JS-/SDK-Parität; ausschließlich noch nicht belegte Candidate-Crash-/Recovery-/Agent-Autostart-/Boot-Risiken. Vier **andere** `outcome_unknown` (2 SearchTimer CREATE, 1 TimerAssignment CREATE, 1 NativeTimerBinding TOGGLE) bleiben isoliert. Die TOGGLE-Operation hat keine zulässige typisierte No-Effect-Evidenz; kein Redispatch oder SQLite-Fix.
-
-**TV derzeit nicht verfügbar:** VIDAA-/Hisense-/Device-Media-/Browser↔Device-Account-/Resume-Hardware-Endlauf **BLOCKED: TV_ACCESS_UNAVAILABLE** bis Betreiberzugang ausdrücklich wiederhergestellt ist. Kein TV-Test, kein neues Pairing, keine Credential-/Grant-Mutation und kein Browser-Admin als Device-Ersatz. Diese Dokumentation autorisiert weder Build/Installation noch VDR-/Suite-Dienstneustart oder produktiven Schreibtest. Phase 70 bleibt **NOT STARTED**. Neue Hardwareaktionen bleiben getrennt freigabepflichtig.
-
-
-## Historical Public API v1 integration checkpoint (23.10.2026; superseded by 24.10. closeout)
-
-**Source sequence R1 → R2 → R3 → ADR-0068 router → E1 → E2 → M1 → M2 → S1 → P1 is integrated on `main`**, including [P1 PR #524](https://github.com/hotzenplotz5/vdr-suite/pull/524) at `052350714f5b5904a969158925cb05d8f39aed78` and the [Unified Acceptance Runner PR #526](https://github.com/hotzenplotz5/vdr-suite/pull/526) merged at **`096a04ad0e6a4eb2555292929d1373df549780bc`**. The runner is an integrated, bounded, fail-closed *tool*, not a successful final hardware acceptance: read-only Public-v1 probes/offline contract checks and SQL evidence inspection are available; the hardware mutation profile remains blocked. PR #526's reported source CI belongs to its exact tested head, not automatically to later documentation or deployed daemons. **Next: Public API v1 Integrationsabschluss** — audit the actual production composition, route/auth/grants, native Agent/SuiteBridge readback, P1 Browser/Device linkage, OpenAPI and JS client against the [single central acceptance matrix](development/public-v1-final-hardware-acceptance.md); correct only demonstrated gaps. SearchTimer inactive CREATE still uses one-shot RESTfulAPI, **not** native epgsearch-lock-atomic CAS; generation checks/readback do not erase that race and release scope must explicitly resolve it. The existing four `outcome_unknown` operations are never redispatched or directly repaired. Real yaVDR final candidate acceptance, Browser↔Device and VIDAA playback, and Agent reboot/recovery remain **OPEN**. Phase 70 remains **NOT STARTED**; PR #525 stays separate and draft.
-
-
-> **P1 source MERGED (23.10.2026):** [PR #524](https://github.com/hotzenplotz5/vdr-suite/pull/524) was merged into `main` at [`052350714f5b5904a969158925cb05d8f39aed78`](https://github.com/hotzenplotz5/vdr-suite/commit/052350714f5b5904a969158925cb05d8f39aed78). Integrated source adds actor/backend/Recording-scoped Continue Watching SQLite CAS, replay/conflict and reset tombstone; Device-private Recording progress GET/POST and bounded Continue Watching GET; explicit administrator Browser Session + CSRF + revision/CAS Device↔active-Human-Account assignment with audit (pairing does not imply binding); current Device **and** Human exact-backend playback-grant intersection; Browser CAS checkpoint opt-in; Recording MOVE binding migration; and OpenAPI/reference-JS support. Legacy unversioned consumers remain outside race-free CAS guarantees. This is source integration, **not** accepted Browser→Device, Device→Device, VIDAA or current installed yaVDR playback. See `api/device-recording-playback.md`.
-
-> **Public API v1 final acceptance:** Implementation comes first; real-yaVDR
-> verification happens **once, at the end**, against one exact integration
-> commit. The central [Public-v1 real-VDR acceptance checklist](development/public-v1-final-hardware-acceptance.md)
-> covers every Public-v1 domain and its security/rollback cases. Prior
-> domain-specific test records remain historical evidence, **not** permission
-> to repeat destructive hardware scenarios or claim the new combined build
-> accepted. Do not create parallel S1/test-slice checklists.
-
-
-## Public-v1 Recording R2/R3 — REAL yaVDR acceptance CLOSED (2026-10-21)
-
-**Exact source and installed daemon:** `13e63d277deb5c9e0230f757a8c5733f6e7b0cbb`. Installed/running SHA-256 matched `aca41b516e59375cca0cfb8d3e0c63043d1cb71d90df0282cf4b73d3b48a82f5`, service active. At this exact source SHA all four GitHub workflow runs passed (R2 Recording + Genre #165, Recording R2 Candidate #124, VDR-Suite CI #10597, VIDAA Device tracks/index/SRT #146).
-
-**Public Recording collection fixed:** ADR-0035's lightweight VDR startup snapshot intentionally omits Recordings. The flat Public-v1 route mistakenly read this snapshot and returned HTTP 200 with zero items. Commit `13e63d2` switched the flat lookup to the existing backend-scoped `VdrRecordingCacheRepository`, gated on cache state `ready`, without a new loader, index, schema, identity source, or legacy API change. On the real host, the authenticated Public-v1 collection returned **1,037** items *before* the action test and uniquely resolved the approved Brisant source.
-
-**R2/R3 hardware verification PASS:** The user explicitly approved Brisant (`/Brisant/2026-10-21.17.15.1-0.rec`, backend `default`, public ID `rec_f30ec344800ac3135114c7770e823343`, 57 MB) for RENAME → MOVE to the existing `Action` folder → DELETE. Human Account/CSRF and all three Validate/Dry-run pairs passed. Each actual RENAME, MOVE and DELETE succeeded with provider and public-identity readbacks. An initial DELETE-stage HTTP timeout occurred before a real DELETE request; read-only RESTfulAPI inventory confirmed the moved recording was still present; a subsequent expressly authorized DELETE-only invocation performed one real write and verified native absence and public-ID retirement. Final output: `API_V1_RECORDING_HW_ACCEPTANCE=PASS`, `AUTOMATIC_RETRY=DISABLED`. **The fixture is deleted. Never reuse its ID or rerun its destructive acceptance.** See [R2/R3 Real-Hardware Closeout](development/public-v1-recording-r2r3-hardware-acceptance-20261021.md).
-
-**Safety boundary:** This closes only the bounded real-host R2/R3 actions, not crash-durable idempotency, arbitrary productive Recording deletion, or another client's runtime acceptance. Unknown outcomes after real mutation calls remain fail-closed: no blind retries.
-
-## Post-R3 Public-v1 execution checkpoint — ADR-0068 router modularization CLOSED (2026-10-22)
-
-The binding [ADR-0068](adr/ADR-0068-public-api-router-modularization-checkpoint.md) / [Strict Roadmap](planning/roadmap.md) sequence remains R1 → R2 → R3 → **behavior-preserving `ApiRouter` / `PublicApiRuntime` modularization** → E1 → E2 → M1 → M2 → S1 → P1. The bounded R2/R3 hardware proof is complete and is **not** to be repeated for this source refactor.
-
-The ADR-0068 source implementation is assembled through **one branch / [PR #517](https://github.com/hotzenplotz5/vdr-suite/pull/517)**: GET domain dispatch, ordered POST domain dispatch, callback lifecycle separation, source-guard adaptation and a [Public-v1/Legacy method contract reconciliation](development/adr-0068-public-legacy-contract-reconciliation.md). The original route bodies, callback slots, security gates, headers, permissions, identity, persistence, executor and legacy routes have no intended functional change. See the [single-branch implementation record](development/adr-0068-single-branch-read-dispatch-progress.md) for exact provenance and outstanding gates.
-
-**Checkpoint accepted:** PR #517 is merged as `6c05493ad53c82e19fef4a2bc70e09bc1603e0c8`; four CI tracks passed at both the final PR head and merge head. See the exact run links and scope limits below. The separate E1 task follows this documentation closeout; it does **not** reopen Phase 69 or start Phase 70. Device/Multiuser, MLD and Addon workstreams remain independent.
-
-## ADR-0068 closeout — merged and source-CI accepted (2026-10-22)
-
-- Exactly one source branch `work/adr0068-router-modularization-20261022` and [PR #517](https://github.com/hotzenplotz5/vdr-suite/pull/517); final PR head [`867f43b67e88f6b9c904db5b98e99ce1b79ff784`](https://github.com/hotzenplotz5/vdr-suite/commit/867f43b67e88f6b9c904db5b98e99ce1b79ff784) merged at 2026-10-22 06:28 UTC as [`6c05493ad53c82e19fef4a2bc70e09bc1603e0c8`](https://github.com/hotzenplotz5/vdr-suite/commit/6c05493ad53c82e19fef4a2bc70e09bc1603e0c8) on `main`.
-- **Exact PR-head CI: all four SUCCESS.** [VDR-Suite CI #39732810337](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39732810337), [Recording R2 Candidate #39732810313](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39732810313), [R2 Public-v1 Recording + Genre #39732810379](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39732810379), [VIDAA Device tracks/index/SRT #39732810321](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39732810321).
-- **Exact merge-head CI: all four SUCCESS.** [VDR-Suite CI #39734109317](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39734109317), [Recording R2 Candidate #39734109278](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39734109278), [R2 Public-v1 Recording + Genre #39734109337](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39734109337), [VIDAA Device tracks/index/SRT #39734109258](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39734109258).
-- Domain GET dispatch, ordered six-domain POST dispatch, separated callback/admission lifecycle, OpenAPI/source guard updates and [Public-v1/legacy route-contract reconciliation](development/adr-0068-public-legacy-contract-reconciliation.md) are **source-merged without intended behavior change**. Existing security gates, identity owners, response contracts and legacy route ownership remain authoritative.
-- **Limits:** the route reconciliation documents **60 previously audited OpenAPI method/path entries**, not a proof of complete Public-v1 route or schema coverage. Source equivalence plus CI are **not** a claim of installed yaVDR daemon, runtime deployment, full contract conformance, new hardware acceptance, or blanket client acceptance. The historical R2/R3 acceptance is distinct and must not be repeated automatically.
-- **Next:** independently authorized E1 extends existing EPG-cache-window retrieval via bounded deterministic continuation on the single new branch `work/public-v1-e1-epg-window-20261022`. E1 is not part of the ADR-0068 refactor and does not start Phase 70; E2/M1/M2/S1/P1 remain outside E1.
-
-## Public API v1 E1 — source merged, post-merge CI passed (2026-10-22)
-
-- **Only E1 branch / PR:** `work/public-v1-e1-epg-window-20261022`, [PR #519](https://github.com/hotzenplotz5/vdr-suite/pull/519), based directly on `main` at [`6c05493ad53c82e19fef4a2bc70e09bc1603e0c8`](https://github.com/hotzenplotz5/vdr-suite/commit/6c05493ad53c82e19fef4a2bc70e09bc1603e0c8). **Source candidate:** [`508448f8b2e89c980987b1d14ab788f655e0757a`](https://github.com/hotzenplotz5/vdr-suite/commit/508448f8b2e89c980987b1d14ab788f655e0757a).
-- **All four exact-product-head GitHub workflows succeeded:** [VDR-Suite CI #39740219807](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39740219807), [Recording R2 Candidate #39740219731](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39740219731), [R2 Public-v1 Recording + Genre #39740219724](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39740219724), [VIDAA Device tracks/index/SRT #39740219759](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39740219759). Ten individual check runs were successful. A subsequent documentation-only commit may preserve this product evidence without requiring another daemon build.
-- **Scope delivered in source:** `GET /api/v1/epg/window` retains a maximum of 192 events per response but can traverse a larger requested interval through deterministic `ew1_` cache-keyset continuation. It uses the existing EPG repository only, preserves actual native-EventID provenance, rejects invalid/stale cross-scope cursors, and retains single-backend authorization. Focused HTTP, SQLite repository and SecurityHttpGate tests plus [the client contract guide](../api/public-epg-window-pagination.md) cover old 12-hour callers, multi-day pages, equal starts, legacy cache-only identities and error paths.
-- **Non-goals and remaining gates:** No timer writes, provider switch/fallback, new EPG backend cache, installation, MLD/VIDAA deployment or production yaVDR hardware/TV acceptance. E1 was **merged** in [PR #519](https://github.com/hotzenplotz5/vdr-suite/pull/519) at [`ea7acfec7dd1b1f20aa49a479e3ca4a48bab0418`](https://github.com/hotzenplotz5/vdr-suite/commit/ea7acfec7dd1b1f20aa49a479e3ca4a48bab0418). All four post-merge workflows passed: [VDR-Suite CI #39746706005](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39746706005), [Recording R2 Candidate #39746705850](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39746705850), [R2 Public-v1 Recording + Genre #39746705884](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39746705884), [VIDAA Device tracks/index/SRT #39746705799](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39746705799). Deployment remains separately gated. E2/M1/M2/S1/P1 and Phase 70 are not opened by this source candidate.
-
-## Public API v1 E2 — source closeout, bounded native CREATE hardware PASS (2026-10-22)
-
-- **Source FERTIG:** The native one-shot EPG → TimerIntent path from PR #500 is on `main`. Confirmed `registerEpgTimerIntentSubmit` runtime composition, exact event identity/ETag, backend-scoped actor/write authorization, VDR-local native CLOCK plus read-only NTPREVIEW, atomic Intent/Assignment/Operation and scoped durable replay, Agent CREATE and native readback. Public HTTP and security tests, atomic transaction regressions, productive-runtime guards and existing CI cover these paths; no new E2 product implementation is required.
-- **Contract corrected:** `SecurityHttpGate` already allows either an explicitly authorized paired Device with exact `timers.create@backendId`, or an authenticated Browser administrator with `role.admin` on the selected backend (or `*`) and CSRF; ordinary Human `timers.create` alone is insufficient. The OpenAPI/EPG contract previously said Device-only despite the tested administrator branch. E2 documentation now reflects the implemented policy; no privileges were added.
-- **Real hardware FERTIG for one bounded case:** On 2026-10-19 the installed `git-f7e341ad6b97` daemon created precisely one *Tagesschau* timer for 2026-10-20 via Public-v1 Device CREATE and observed `succeeded` plus native readback. No repeat test or second timer required.
-- **Additional real/operational acceptance OPEN:** Backend Agent autostart was disabled; reboot availability, resulting recording/playback, browser-admin live flow, unresolved native `outcome_unknown` recovery and varied devices/tuners/backends remain unverified. Never conflate these with a proven source defect or allow blind retries.
-- **Outside E2:** Hisense app/remote UI acceptance, SearchTimer, MODIFY/DELETE, general multi-backend planner, recurring/encrypted overlap scenarios. E2 source closeout does not approve installation, service restart or timer mutation. Full evidence: [API EPG TimerIntent contract](../api/epg-timer-intents.md).
+| Core-Performance | PERF-FINAL.1 Fix 6 quellseitig: nicht blockierende Provider-Generation-Abfrage. Reale Messung und verbliebene Timer-/Agent-/Change-Feed-Wartezeiten offen. |
+| MLD / Medienrechte | **Priorität: funktionierender MP4-/MKV-Import auf MLD 6.6.** [Media Tools](../addons/media-tools/ROADMAP.md), [PERM.7–12](planning/media-path-permissions.md), [MLD-Integration](../packaging/mld66/README-first-run.md). |
+| Public API v1 | F1–F7 source-integriert ([#563](https://github.com/hotzenplotz5/vdr-suite/pull/563)); Feature-Freeze. Nur tatsächliche F8-Restabnahme, kein neues Feature-Gate. [Roadmap](planning/public-v1-coverage-roadmap.md) · [F8](development/public-v1-final-hardware-acceptance.md) · [API](../api/README.md). |
+| Recording / Home | Bestandserhalt nach VDR-Neustart REAL-YAVDR PASS (09.12., 1.125 Aufnahmen); keine vollständige Performance-/Remote-Abnahme. [Nachweis](development/recording-inventory-metadata-recovery-20261209.md). |
+| Media Tools / Image / Music | Optionale Add-ons; [Übersicht](../addons/README.md). Music initial source-integriert (#569), weitere lokale/TV-/Paket-Abnahme getrennt. |
+| IPTV | Eigenständige Entwicklung (#568); keine zusätzliche API-v1-Releasevoraussetzung. |
+| Externe Clients / lokales OSD / OS | [Samsung](https://github.com/hotzenplotz5/vdr-suite-samsung), [VIDAA](https://github.com/hotzenplotz5/vdr-suite-vidaa), [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd), [Suite OS](https://github.com/hotzenplotz5/vdr-suite-os): jeweilige eigene Roadmap und Abnahme maßgeblich. |
+| BAS | BAS.1–10 source-integriert (#564); Agent-Kernabnahme PASS, Live-OSD-Readback und getrennte Restbefunde offen. [Nachweis](development/bas-backend-agent-simplification.md). |
+| PWA | Performance-Experimente pausiert (21.11.); funktionale Fehlerkorrektur möglich. [Plan und Freeze](development/pwa-local-first-frontend-plan.md). |
+| HbbTV | Bestehende Integration und Upstream/Paketierung; Discovery-/Add-on-Extraktion zurückgestellt. [Plan](planning/hbbtv-addon-extraction-roadmap.md). |
 
 ## Operational status authority
 
-**This file is the sole repository authority for volatile operational phase status.**
+```text
+Latest completed numbered runtime phase:
+Phase 69 - Public API and Client Compatibility Hardening
 
-Stable architecture, historical evidence and workflow rules live in their respective ADRs, roadmap and closeout documents. Exact live GitHub state must still be re-read before implementation, review-state or merge actions.
+Current active numbered runtime phase:
+none - Phase 70 - Recommendation and Content Knowledge Graph not started
 
-## Consolidated API v1 / VIDAA Timer work (2026-10-19, hardware CREATE accepted for one bounded case)
+Next strict numbered runtime phase:
+Phase 70 - Recommendation and Content Knowledge Graph
+```
 
-The original development timeline is preserved in the [historical record](history/current-api-v1-vidaa-timer-20261019.md). The single real Public-v1 EPG TimerIntent CREATE case from 19 October 2026 remains accepted; this is not a new test request or current installed-build claim. Use the [central F8 matrix](development/public-v1-final-hardware-acceptance.md) and [current feature freeze](planning/public-v1-coverage-roadmap.md) for subsequent acceptance. Original reference links: [exact bounded evidence and prerequisites](../api/epg-timer-intents.md) · [packaging boot opt-in](../debian/README.md#after-enrollment-boot-activation-operator-opt-in-not-package-auto-start) · [Public Native Timer DELETE preflight](development/public-v1-native-timer-delete-preflight.md) · [helper](../tools/vdr_suite_backend_agent_autostart.py) · [package integration](../debian/vdr-suite-backend-agent.install) · [regression test](../tools/test_packaging_backend_agent_autostart.py) · [operator guide](../debian/README.md#after-enrollment-boot-activation-operator-opt-in-not-package-auto-start). The original section anchors below remain for existing links.
+[Phase 69 Closeout](development/phase-69-closeout.md). Phase 70 benötigt eine eigene akzeptierte Runtime-ADR. Die [Strict Roadmap](planning/roadmap.md) bestimmt die Reihenfolge; unabhängige Workstreams bleiben eigenständig.
 
-### Public/native Timer specification boundary preserved (2026-10-19)
+## PERF-FINAL.1 – Provider-Generation Fix 6 (13.12.2026)
 
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#publicnative-timer-specification-boundary-preserved-2026-10-19).
+Fix 5: real bis 4322 ms Provider-Generation und 5514 ms Core-Tick. Fix 6 verwendet den bestehenden nicht wartenden SQLite-Maintenance-Lease, behält Completion und Generation-Fences und unterscheidet nicht verfügbare Beobachtung von bestätigter Agent-Abwesenheit. Build/CI und reale Messung für Fix 6 nicht bestätigt. Keine neuen Worker oder Polling-Schleifen.
 
-### Native Timer MODIFY contract, OpenAPI and focused test (2026-10-19)
+## PERM – gemeinsame Medienpfade (11.12.2026)
 
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-timer-modify-contract-openapi-and-focused-test-2026-10-19).
+Paket-Slice [8ee4d0077f48](https://github.com/hotzenplotz5/vdr-suite/commit/8ee4d0077f48dcb0d49df23432fe1f65274da742): expliziter nativer VDR-Aufnahmepfad ohne redundante Konfiguration, ACL opt-in, isolierter Test bestanden. Default-ACL-Vererbung, dynamische Pfade, Laufzeit-Reconciliation, Web/SSE, MLD-/OS-Pakete und reale MLD-Wiedergabe offen. Die MLD-Rechte-/Rename-Ursachen und der begrenzte POSIX-Fallback stehen in der [Media-Tools-Roadmap](../addons/media-tools/ROADMAP.md). Kein Root-Agent, keine pauschalen Rechteänderungen.
 
-### Public native Timer modification HTTP request contract (2026-10-19)
+## API v1 – integrierter Abschlussstand (04.12.2026)
 
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#public-native-timer-modification-http-request-contract-2026-10-19).
+F1–F7 integriert, 151 Methodenverträge / 127 Pfadvorlagen (OpenAPI partial, kein vollständiger Paritätsnachweis). Bereits akzeptierte Browser-/VDR-Fälle gelten weiter. F8: unbelegte F5-Spezialfälle, F6 Marks/Cut, F7 Device-Playback/Resume, Re-Login-Mediencache, gezielte Recovery-/Paket-/ABI-/Installationsnachweise. Keine Wiederholung akzeptierter Fälle, kein Redispatch historischer Unknowns, noch keine Releasefreigabe. [Einzige Abnahmematrix](development/public-v1-final-hardware-acceptance.md).
 
-### Explicit Device grants for timer MODIFY/DELETE (2026-10-19)
+## Multiuser
 
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#explicit-device-grants-for-timer-modifydelete-2026-10-19).
-
-### Native MODIFY joined the productive Daemon polling loop (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-modify-joined-the-productive-daemon-polling-loop-2026-10-19).
-
-### Native UPDATE/TOGGLE productive runner (2026-10-19, source)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-updatetoggle-productive-runner-2026-10-19-source).
-
-### Direct native MODIFY readback reader (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#direct-native-modify-readback-reader-2026-10-19).
-
-### MODIFY durable Control-Plane operation outcomes (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#modify-durable-control-plane-operation-outcomes-2026-10-19).
-
-### MODIFY Agent typed result wired to durable StateStore (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#modify-agent-typed-result-wired-to-durable-statestore-2026-10-19).
-
-### Timer MODIFY native result evidence (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#timer-modify-native-result-evidence-2026-10-19).
-
-### Public Timer MODIFY – Agent capability lifecycle (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#public-timer-modify--agent-capability-lifecycle-2026-10-19).
-
-### Native Timer DELETE expiry regression (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-timer-delete-expiry-regression-2026-10-19).
-
-### Agent DELETE result replay persistence corrected (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#agent-delete-result-replay-persistence-corrected-2026-10-19).
-
-### Phase-64 Agent DELETE contract check recognizes bounded daemon consumer (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#phase-64-agent-delete-contract-check-recognizes-bounded-daemon-consumer-2026-10-19).
-
-### DELETE successor architecture-check fix (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#delete-successor-architecture-check-fix-2026-10-19).
-
-### Real public-v1 one-shot Timer CREATE acceptance (2026-10-19; current evidence)
-
-**Historical REAL-yaVDR PASS:** installed daemon `git-f7e341ad6b97`, VDR 2.8.3, native readback exactly one new Timer via the real Device POST, durable Operation succeeded. No repeat of this accepted fixture; see the central F8 matrix for remaining acceptance. [Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#real-public-v1-one-shot-timer-create-acceptance-2026-10-19-current-evidence).
-
-### Native DELETE absence verification now covered by successor guards (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-delete-absence-verification-now-covered-by-successor-guards-2026-10-19).
-
-### Typed DELETE executor guard follows its extracted helper (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#typed-delete-executor-guard-follows-its-extracted-helper-2026-10-19).
-
-### Native DELETE capability lifecycle fixed (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-delete-capability-lifecycle-fixed-2026-10-19).
-
-### Native DELETE repository successor boundary (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-delete-repository-successor-boundary-2026-10-19).
-
-### HTTP DELETE fallback compatibility correction (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#http-delete-fallback-compatibility-correction-2026-10-19).
-
-### Native DELETE successor architecture guards updated (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-delete-successor-architecture-guards-updated-2026-10-19).
-
-### Native Timer DELETE API-v1 admission integrated (2026-10-19; source)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-timer-delete-api-v1-admission-integrated-2026-10-19-source).
-
-### Native DELETE productive daemon pipeline linked (2026-10-19; source)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-delete-productive-daemon-pipeline-linked-2026-10-19-source).
-
-### Native DELETE durable Control-Plane outcome application (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-delete-durable-control-plane-outcome-application-2026-10-19).
-
-### Native DELETE Agent typed outcome persistence (2026-10-19; source)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-delete-agent-typed-outcome-persistence-2026-10-19-source).
-
-### Integration CI guard correction (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#integration-ci-guard-correction-2026-10-19).
-
-### Public-v1 native Timer detail GET wired (2026-10-19, CI pending)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#public-v1-native-timer-detail-get-wired-2026-10-19-ci-pending).
-
-### Native Timer single-resource revision evidence (2026-10-19; source-only)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#native-timer-single-resource-revision-evidence-2026-10-19-source-only).
-
-### Public-v1 native Timer DELETE source preflight (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#public-v1-native-timer-delete-source-preflight-2026-10-19).
-
-### Agent autostart packaging handoff and next Timer v1 gates (2026-10-19)
-
-[Original dated evidence](history/current-api-v1-vidaa-timer-20261019.md#agent-autostart-packaging-handoff-and-next-timer-v1-gates-2026-10-19).
-
-## Historical 2026-10-18 standalone Slice-2 timeline (superseded as current branch status)
-
-The superseded standalone branch timeline is preserved in the [historical record](history/current-api-v1-epg-timer-slice2-20261018.md). The current Public-v1 contract is integrated on main; see the [feature freeze](planning/public-v1-coverage-roadmap.md) and [F8 acceptance](development/public-v1-final-hardware-acceptance.md). The following original section anchors remain for existing links.
-
-### Native capability and VDR-local clock findings (2026-10-18)
-
-[Original dated evidence](history/current-api-v1-epg-timer-slice2-20261018.md#native-capability-and-vdr-local-clock-findings-2026-10-18).
-
-### Slice-2 backend CLOCK assembly and conflict-interface audit (2026-10-18)
-
-[Original dated evidence](history/current-api-v1-epg-timer-slice2-20261018.md#slice-2-backend-clock-assembly-and-conflict-interface-audit-2026-10-18).
-
-### Local installed CLOCK rejection and source hardening (2026-10-18)
-
-[Original dated evidence](history/current-api-v1-epg-timer-slice2-20261018.md#local-installed-clock-rejection-and-source-hardening-2026-10-18).
-
-### Slice-2 native prospective conflict decision kernel (2026-10-18)
-
-[Original dated evidence](history/current-api-v1-epg-timer-slice2-20261018.md#slice-2-native-prospective-conflict-decision-kernel-2026-10-18).
-
-### Slice-2 native read-only prospective candidate producer (2026-10-18)
-
-[Original dated evidence](history/current-api-v1-epg-timer-slice2-20261018.md#slice-2-native-read-only-prospective-candidate-producer-2026-10-18).
+MU.0–9 und MU.10A/B in ihren dokumentierten Grenzen abgeschlossen; MU.8A (PR #415) real noch offen. MU.10C1–E3 source-merged, tatsächliche Device-Akzeptanz getrennt. MU.11 Profile/Personalisierung später. [Einzige Fachroadmap](development/post-phase69-multiuser-workstream.md).
 
 ## Navigation
 
-- [New Chat Handoff](NEW-CHAT-HANDOFF.md)
-- [Strict Roadmap](planning/roadmap.md)
+[New Chat Handoff](NEW-CHAT-HANDOFF.md) · [Phase Map](planning/phase-map.md) · [Golden User Journeys](planning/golden-user-journeys.md) · [ADR index](adr/index.md) · [Current Project Status](development/current-status.md) · [Dokumentationsindex](index.md).
+
+**Pflege:** Nur aktuelle Zustände, offene Aufgaben und direkte Belege hier aktualisieren. Source, CI, installierte Version und reale Abnahme unterscheiden. Keine neuen historischen Tagesprotokolle hier anhängen. Der [vollständige vorherige Stand](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md) bleibt im Git-Verlauf unveränderlich erreichbar; frühere Originalnachweise sind außerdem über [History](history/index.md) auffindbar.
+
+<details>
+<summary>Abgeschlossene Phasen und Multiuser-Nachweise (historische Referenzen)</summary>
+
+- MU.5 - Administration architecture contract - ADR-0067 [COMPLETED]
+- MU.10B Administrator Pairing Approval [ACCEPTED - PR #437 / REAL YAVDR PASS / HOSTED CI #9801 GREEN]
+- Post-MU.9 Administration Usability [MERGED - PR #433 / REAL YAVDR PASS / HOSTED CI GREEN]
+- MU.9E - Backend Grant Mutation UI [IMPLEMENTATION MERGED - PR #429 / FOCUSED YAVDR PASS / POST-MERGE CI #9763 GREEN]
+- MU.9F - Account CREATE UI [IMPLEMENTATION MERGED - PR #430 / FOCUSED YAVDR PASS / HOSTED CI GREEN]
+- MU.7 - Grant-set read + desired-state grant mutation [COMPLETED - REAL YAVDR PASS / PR #413 MERGED]
+- 69.C=COMPLETED
+
+MU.10A Device Pairing Bootstrap passed real yaVDR runtime and real VIDAA first-consumer acceptance (PR #436, post-merge main CI #9779). Die früheren Nachweise sind keine neuen Aufgaben.
+
+Completed MU.6C evidence: [MU.6C Public Account Lifecycle Mutation](development/post-phase69-mu6c-public-account-lifecycle-mutation.md). Completed MU.6D evidence: [MU.6D Atomic Account CREATE + Durable Idempotency](development/post-phase69-mu6d-account-create-idempotency.md). Completed MU.7 evidence: [MU.7 Backend Access / Permission Grant Administration](development/post-phase69-mu7-account-grant-administration.md). MU.8A implementation evidence: [MU.8A Safe Credential / Session Metadata](development/post-phase69-mu8a-credential-session-metadata.md). MU.8B merged evidence: [MU.8B Session Revoke](development/post-phase69-mu8b-session-revoke.md). MU.8C merged evidence: [MU.8C Human-password Credential Revoke](development/post-phase69-mu8c-credential-revoke.md). MU.9A merged evidence: [MU.9A Account Administration Read UI](development/post-phase69-mu9a-account-admin-read-ui.md). MU.9B merged evidence: [MU.9B Account Lifecycle Mutation UI](development/post-phase69-mu9b-account-lifecycle-ui.md). MU.9C merged evidence: [MU.9C Session Revoke UI](development/post-phase69-mu9c-session-revoke-ui.md). MU.9D selected evidence: [MU.9D Human-password Credential Revoke UI](development/post-phase69-mu9d-credential-revoke-ui.md).
+
+- [Multiuser](development/post-phase69-multiuser-workstream.md)
 - [Phase 69 Kickoff](development/phase-69-public-api-kickoff.md)
 - [Phase 69 Closeout](development/phase-69-closeout.md)
 - [Post-Phase-69 Multiuser Productization Workstream](development/post-phase69-multiuser-workstream.md)
-- [ADR-0067 Human Account and Backend Access Administration](adr/ADR-0067-human-account-backend-access-administration.md)
 - [MU.5 Administration Architecture Acceptance](development/post-phase69-mu5-administration-architecture-acceptance.md)
 - [MU.6A Human Account Lifecycle Authority Foundation](development/post-phase69-mu6-account-lifecycle-foundation.md)
 - [MU.6B Public Account Item + Revision/ETag](development/post-phase69-mu6b-public-account-item.md)
@@ -515,455 +119,98 @@ The superseded standalone branch timeline is preserved in the [historical record
 - [Native Timer CREATE Outcome Application](development/phase-69c-native-timer-create-outcome-application.md)
 - [Native Timer CREATE Readback Reconciliation](development/phase-69c-native-timer-create-readback-reconciliation.md)
 - [Native Timer CREATE Productive Runtime](development/phase-69c-native-timer-create-productive-runtime.md)
-- [Phase Map](planning/phase-map.md)
-- [Golden User Journeys](planning/golden-user-journeys.md)
-- [Current Project Status](development/current-status.md)
-- [Phase 68 Closeout](development/phase-68-closeout.md)
-- [Phase 68 Kickoff](development/phase-68-legacy-osd-kickoff.md)
-- [Phase 68.D View-Session Closeout](development/phase-68d-view-session-authorization-closeout.md)
-- [Phase 68.E Viewer-Binding Closeout](development/phase-68e-viewer-bindings-closeout.md)
-- [Phase 67 Closeout](development/phase-67-closeout.md)
-- [Phase 67 Teletext Closeout](development/phase-67-teletext-closeout.md)
-- [Phase 66 Closeout](development/phase-66-closeout.md)
-- [Post-Phase-66 Home Rebuild Closeout](development/post-phase66-home-rebuild-closeout.md)
-- [Post-Phase-66 Recording Detail Closeout](development/post-phase66-recording-detail-closeout.md)
-- [Post-Phase-66 Home Performance Hardening](development/post-phase-66-home-performance-hardening.md)
-- [Post-Phase-66 Native Recording Editing Closeout](development/post-phase66-recording-editing-closeout.md)
-- [Phase 65.D.1 Persistent Browser Playback Shell Closeout](development/phase-65d1-persistent-browser-playback-shell-closeout.md)
-- [ADR-0054 Broadcast Companion Services](adr/ADR-0054-broadcast-companion-teletext-hbbtv.md)
-- [ADR-0058 Media Home](adr/ADR-0058-media-home-responsive-browse-preview.md)
-- [ADR-0063 Mutation Complexity Proportionality and Reuse](adr/ADR-0063-mutation-complexity-proportionality-reuse.md)
-- [ADR Index](adr/index.md)
-
-## Current verified position
-
-**Historical numbered-phase and Multiuser checkpoint:** the entries below preserve their recorded acceptance scope; for the current independent workstreams use the entry section above. The old Home/Recording SHAs are not current main or installed-version assertions.
-
-```text
-Repository: hotzenplotz5/vdr-suite
-Branch authority: main
-Accepted Home rebuild merge checkpoint:
-ea5967b983aee9ccc3f855b685db01abbfb2326a
-
-Latest accepted post-phase runtime merge checkpoint:
-2b0d0990974244eac90e9be711843678c77e301d
-
-Latest completed numbered runtime phase:
-Phase 69 - Public API and Client Compatibility Hardening
-
-Current active numbered runtime phase:
-none - Phase 70 - Recommendation and Content Knowledge Graph not started
-
-Next strict numbered runtime phase:
-Phase 70 - Recommendation and Content Knowledge Graph
-
-Completed Phase-67 verticals:
-Teletext read path / browser-TV view / page navigation
-HbbTV discovery / authorized application session / presentation-media runtime
-
-Accepted Phase-68 verticals:
-68.A - Read-only semantic OSD observation
-68.B - Agent-local buffering and resynchronization
-68.C - Authenticated read-only Agent OSD transport
-68.D - Authorized bounded Legacy OSD view sessions
-68.E - Bounded viewer bindings and multi-viewer delivery
-68.F - Exclusive controller lease and osd.control fencing
-68.G - Allowlisted native OSD input
-
-Current active numbered runtime slice:
-none - Phase 70 - Recommendation and Content Knowledge Graph not started
-
-Current active cross-cutting productization workstream:
-Multiuser / Account and Backend Access Administration
-
-Current Multiuser architecture slice:
-MU.5 - Administration architecture contract - ADR-0067 [COMPLETED]
-
-Latest source-merged Multiuser Device scope:
-MU.10C1, MU.10D1 and MU.10E1-E3 [MERGED — PR #440-#444; latest MU.10E3 PR #444]. Repository integration is not real yaVDR/VIDAA acceptance.
-
-Latest separately demonstrated real yaVDR Multiuser acceptance:
-MU.10B Administrator Pairing Approval [ACCEPTED - PR #437 / REAL YAVDR PASS / HOSTED CI #9801 GREEN]
-
-Historical completed Post-MU.9 acceptance marker (retained for the established static UX guard, not a current successor):
-Post-MU.9 Administration Usability [MERGED - PR #433 / REAL YAVDR PASS / HOSTED CI GREEN]
-
-Historical completed MU.9 UI slice markers:
-MU.9E - Backend Grant Mutation UI [IMPLEMENTATION MERGED - PR #429 / FOCUSED YAVDR PASS / POST-MERGE CI #9763 GREEN]
-MU.9F - Account CREATE UI [IMPLEMENTATION MERGED - PR #430 / FOCUSED YAVDR PASS / HOSTED CI GREEN]
-
-Completed MU.7 sub-slice:
-MU.7 - Grant-set read + desired-state grant mutation [COMPLETED - REAL YAVDR PASS / PR #413 MERGED]
-
-Current cross-cutting acceptance boundary:
-MU.10C1-E3 are source-merged; their real yaVDR/VIDAA installation and end-to-end acceptance remain separate from MU.10B's proven server acceptance. Recheck the live host before claiming deployment.
-
-Post-Phase-69 Multiuser productization status:
-MU.0 through MU.7 are completed. MU.6D Atomic Account CREATE + durable idempotency passed real yaVDR acceptance and merged as PR #411.
-ADR-0067 remains the accepted architecture. MU.7 completed the bounded grant-administration boundary: secret-free grant-set read with deterministic ETag, global accounts.grants.view/modify authority, desired-state ensure/revoke, explicit server-owned permission/scope allowlist, browser CSRF and final-usable-administrator protection. REAL YAVDR acceptance passed; PR #413 merged. MU.8 implementation is complete through MU.8C. MU.8A merged as PR #415 but its separately documented real-runtime acceptance remains pending. MU.8B passed focused yaVDR acceptance and merged as PR #416. MU.8C passed focused yaVDR acceptance, merged as PR #417, and both its PR CI and post-merge main CI are green. MU.9A read-only Account administration UI merged as PR #418 after exact merged-main yaVDR acceptance; PR and post-merge hosted CI are green. MU.9B Account Lifecycle Mutation UI merged as PR #420 after real yaVDR acceptance; PR and post-merge hosted CI are green. MU.9C Session Revoke UI merged as PR #426 after focused yaVDR acceptance and green hosted PR CI. MU.9D Human-password Credential Revoke UI merged as PR #428 after focused yaVDR acceptance; PR and post-merge hosted CI are green. MU.9E Backend Grant Mutation UI merged as PR #429 after focused real-yaVDR acceptance. GitHub-hosted runner degradation interrupted queued jobs without executing them; post-merge main CI run #9763 ultimately completed successfully with all six jobs green. MU.9F Account CREATE UI passed focused real-yaVDR acceptance, merged as PR #430, and both PR CI #9764 and post-merge main CI #9765 completed with all six jobs green. MU.9A-F and the MU.9 closeout are complete; no MU.9G is selected. Post-MU.9 Administration Usability is complete. MU.10A Device Pairing Bootstrap passed real yaVDR runtime and real VIDAA first-consumer acceptance, merged as PR #436, and post-merge main CI #9779 completed successfully with all six jobs green. MU.10B Administrator Pairing Approval passed the exact real-yaVDR server acceptance gate. Pending-list/item reads, strong ETag/If-Match, browser CSRF, approve/reject, stale/already-decided/expired conflicts, token-scoped post-decision polling, SQLite lifecycle, verifier hashing and accountability all passed; Actor/Device/Credential/Session/Grant counts remained unchanged. PR #437 hosted CI #9801 completed successfully with all six jobs green.
-Subsequent verified source merges: [MU.10C1 PR #440](https://github.com/hotzenplotz5/vdr-suite/pull/440) (credential issuance), [MU.10D1 PR #441](https://github.com/hotzenplotz5/vdr-suite/pull/441) (Device authentication), [MU.10E1 PR #442](https://github.com/hotzenplotz5/vdr-suite/pull/442) (scoped grants), [MU.10E2 PR #443](https://github.com/hotzenplotz5/vdr-suite/pull/443) (revocation) and [MU.10E3 PR #444](https://github.com/hotzenplotz5/vdr-suite/pull/444) (rotation). Each exact PR head has successful hosted CI (#9839, #9850, #9876, #9879 and #9904 respectively); these tests do not substitute for real yaVDR or VIDAA acceptance. The corresponding original MU.10C-E documents retain their time-bound development checkpoints.
-Durable workstream status: [Post-Phase-69 Multiuser Productization Workstream](development/post-phase69-multiuser-workstream.md).
-Durable MU.5 evidence: [MU.5 Administration Architecture Acceptance](development/post-phase69-mu5-administration-architecture-acceptance.md).
-Durable MU.6A evidence: [MU.6A Human Account Lifecycle Authority Foundation](development/post-phase69-mu6-account-lifecycle-foundation.md).
-Durable MU.6B evidence: [MU.6B Public Account Item + Revision/ETag](development/post-phase69-mu6b-public-account-item.md).
-Completed MU.6C evidence: [MU.6C Public Account Lifecycle Mutation](development/post-phase69-mu6c-public-account-lifecycle-mutation.md). Completed MU.6D evidence: [MU.6D Atomic Account CREATE + Durable Idempotency](development/post-phase69-mu6d-account-create-idempotency.md). Completed MU.7 evidence: [MU.7 Backend Access / Permission Grant Administration](development/post-phase69-mu7-account-grant-administration.md). MU.8A implementation evidence: [MU.8A Safe Credential / Session Metadata](development/post-phase69-mu8a-credential-session-metadata.md). MU.8B merged evidence: [MU.8B Session Revoke](development/post-phase69-mu8b-session-revoke.md). MU.8C merged evidence: [MU.8C Human-password Credential Revoke](development/post-phase69-mu8c-credential-revoke.md). MU.9A merged evidence: [MU.9A Account Administration Read UI](development/post-phase69-mu9a-account-admin-read-ui.md). MU.9B merged evidence: [MU.9B Account Lifecycle Mutation UI](development/post-phase69-mu9b-account-lifecycle-ui.md). MU.9C merged evidence: [MU.9C Session Revoke UI](development/post-phase69-mu9c-session-revoke-ui.md). MU.9D selected evidence: [MU.9D Human-password Credential Revoke UI](development/post-phase69-mu9d-credential-revoke-ui.md).
-
-69.D is completed. [Phase 69.D Closeout](development/phase-69d-closeout.md)
-records the accepted collection boundary:
-PR #363 established the standard single-source collection envelope, stable
-ordering, bounded keyset pagination and explicit source failure; PR #364 added
-the genuine federated Channel read with independently authorized backend
-sources, explicit partial-source metadata and 503 when all requested sources
-fail. The accepted contracts remain documented in
-[Phase 69.D first public collection](development/phase-69d-timer-assignment-collection.md)
-and [Phase 69.D federated Channel collection](development/phase-69d-public-channel-federation.md).
-
-69.E is completed. [Phase 69.E Closeout](development/phase-69e-closeout.md)
-records the accepted compatibility/deprecation boundary: PR #366 publishes the
-machine-readable compatibility policy and deprecation-metadata capability; PR
-#367 classifies all 118 retained unversioned route literals into 27 proven
-same-handler alias groups / 54 alias members and 64 standalone transition
-literals, with 0 deprecated aliases because no classified alias has a stabilized
-public-v1 successor.
-
-69.F is completed. It owns the accepted first-/third-party client hardening boundary: common client error
-representation, removal of fallback probing after arbitrary errors, wrapper
-migration to genuine stabilized v1 contracts and a documented stable boundary
-for browser, TV, mobile, desktop and Kodi integrations. The
-[Phase 69.F Client Error and Mutation-Fallback Safety](development/phase-69f-client-error-mutation-fallback.md)
-candidate is the first bounded 69.F slice: it preserves structured HTTP error
-evidence in the browser client and removes alternate-path retries from the four
-proven state-changing SearchTimer mutations. The
-[Phase 69.F SearchTimer Client Fallback Removal](development/phase-69f-searchtimer-fallback-removal.md)
-candidate is the second bounded 69.F slice: the bundled browser now uses one
-existing SearchTimer route per operation, removes the speculative
-`/api/vdr/searchtimers/live` probe and no longer retries through
-`/api/searchtimers...` aliases. The
-[Phase 69.F Same-Handler Read Alias Fallback Removal](development/phase-69f-read-alias-fallback-removal.md)
-candidate is the third bounded 69.F slice: Overview, Persons and
-RecordingPersons now use one existing primary route because their alternate
-spellings are proven same-handler aliases. The
-[Phase 69.F Client Contract Matrix](development/phase-69f-client-contract-matrix.md)
-candidate is the fourth bounded 69.F slice: all current browser Client API
-operations are classified against the deliberately smaller stable public-v1
-surface and browser-private helpers are excluded from external compatibility.
-The [Phase 69.F Public Backend Collection](development/phase-69f-public-backend-collection.md)
-is the accepted fifth bounded 69.F slice via PR #373: it stabilizes actor-
-filtered `GET /api/v1/backends` with a minimal public representation,
-authorization-scope-bound keyset pagination and no new Backend-specific
-permission model. The richer first-party `/api/backends` route remains pre-v1
-and is not deprecated or silently substituted in the browser.
-
-The [Phase 69.F Home EPG Single-Route Hardening](development/phase-69f-home-epg-fallback-removal.md)
-is the accepted sixth bounded 69.F slice via PR #374. It retires the manual
-Home EPG arbitrary-error fallback from `/api/epg/now-next?from=-1` to the
-semantically distinct `/api/vdr/events` route while preserving fail-soft
-empty-event behavior and without rebuilding Home/LiveTV lifecycle.
-
-The [Phase 69.F Timer Live Single-Route Hardening](development/phase-69f-timer-live-fallback-removal.md)
-is the accepted seventh bounded 69.F slice via PR #375. It removes the final
-catch-all browser route fallback while preserving the server-owned explicit
-live-service-unavailable Timer snapshot decision.
-
-The [Phase 69.F Public-v1 Discovery Reference Client](development/phase-69f-public-v1-discovery-reference-client.md)
-is the accepted eighth bounded 69.F slice via PR #376. It establishes the
-browser-independent JavaScript reference seam for `GET /api/v1`,
-`GET /api/v1/capabilities` and `GET /api/v1/backends` without migrating the
-richer bundled browser.
-
-The [Phase 69.F Public-v1 Channel Reference Client](development/phase-69f-public-v1-channel-reference-client.md)
-is the accepted ninth bounded 69.F slice via PR #377. It extends the independent
-reference seam with the stable federated Channel collection while preserving
-explicit source selection and partial-result semantics.
-
-The [Phase 69.F Public-v1 TimerAssignment Collection Reference Client](development/phase-69f-public-v1-timer-assignment-collection-reference-client.md)
-is the accepted tenth bounded 69.F slice via PR #378. It extends the independent
-reference seam with the stable single-backend TimerAssignment keyset collection
-without native Timer fallback or collection ETag.
-
-The [Phase 69.F Public-v1 TimerAssignment Item Reference Client](development/phase-69f-public-v1-timer-assignment-item-reference-client.md)
-is the accepted eleventh bounded 69.F slice via PR #379. It adds the accepted
-revisioned TimerAssignment item GET with opaque ETag exposure and
-`If-None-Match -> 304`.
-
-The [Phase 69.F Public-v1 Timer CREATE Admission Reference Client](development/phase-69f-public-v1-timer-create-reference-client.md)
-is the accepted twelfth bounded 69.F slice via PR #380. It adds caller-keyed
-Timer CREATE admission and returns the durable `operationId`/Location without
-automatic retry or polling.
-
-The [Phase 69.F Public-v1 Operation Reference Client](development/phase-69f-public-v1-operation-reference-client.md)
-is the accepted thirteenth bounded 69.F slice via PR #381. It adds the final
-stable public-v1 contract to the independent reference seam: one actor-owned,
-revisioned durable Operation GET with opaque ETag and `If-None-Match -> 304`.
-
-[Phase 69 Closeout](development/phase-69-closeout.md) records the completed
-69.A-F acceptance boundary. All eight stable public-v1 method/resource contracts
-are exactly covered by accepted reference-client methods, every explicit browser
-route fallback inventoried by 69.F is retired, and no additional Phase-69
-runtime gap is justified. Phase 70 remains not started and requires its own
-accepted runtime ADR before implementation.
-
-69.C is completed. Its closeout records the accepted public revision/ETag,
-strong If-Match, durable Idempotency-Key and no-blind-fallback contracts, plus
-the exact-head real yaVDR Timer CREATE acceptance from PR #361.
-
-Architecture guard:
-ADR-0063 now makes mutation complexity proportional to the concrete authority
-and failure model. The Timer CREATE orchestration chain is a high-complexity
-reference case, not a mandatory template for simpler mutations such as native
-Recording marks. Reuse common mutation guarantees; add Timer-like lifecycle
-layers only when their distinct failure/authority responsibility is proven.
-
-ADR-0064 internal control-plane status:
-Critical Live/native-probe, Legacy OSD, HbbTV/Teletext and
-RMETA/META/ARTW/ETYPES have completed the local prioritized transport migration.
-The latency-isolation objective is closed. Timer CREATE/DELETE/MODIFY remain on
-typed SVDRP by design; RMARKS/RCUT remain serialized with NMARKS/NCUT on SVDRP
-because splitting Recording editing across transports would introduce
-unproven marks-file/cut-state concurrency. MCOMPARE remains diagnostic-only.
-A future mutation migration requires a new operation-specific architecture
-slice; it is not unfinished Phase 69 or unfinished ADR-0064 foundation.
-
-Accepted Phase-69.C checkpoints:
-PR #321 -> beb98f6edab39d962bd6415db7be21cf145e05cb
-PR #321 hosted CI run 35873370127 / #9091: SUCCESS (6/6)
-PR #322 -> 377f59e7b2d8e5ec3c7cbf22522c3c1789fd9849
-PR #322 hosted CI run 35876551406 / #9094: SUCCESS (6/6)
-PR #323 -> 50c51ea0fab08cbae8149ad33136dec869c6c3b0
-PR #324 -> b971b074725351004d676c001ee976f574587390
-PR #325 -> 92c127fbe40d8d20ac2294e1b4b28fd3ea3a6560
-PR #326 -> 61f933d1ae23aaa26d0ff3715e68e9686450ee7f
-PR #326 hosted CI run 35895657815 / #9103: SUCCESS (6/6)
-PR #327 -> b80003de33127827fc121d7d92d7f11c6f4451e6
-PR #327 hosted CI run 35899013477 / #9105: SUCCESS (6/6)
-PR #328 -> 6d822db653093ab5f513b8106929cfcf02fa85af
-PR #328 hosted CI run 35902606474 / #9108: SUCCESS (6/6)
-PR #329 -> b5ef507a94e4c36a2472d1697c4c973efefe01f0
-PR #329 hosted CI run 35907951511 / #9119: SUCCESS (6/6)
-PR #330 -> 27d040ec362264bdd3de01b1b8b65c8301269748
-PR #330 hosted CI run 35940968821 / #9124: SUCCESS (6/6)
-PR #331 -> ac7807c0fce364ab5c918dfa5d1f28427e928db3
-PR #331 hosted CI run 35943072158 / #9126: SUCCESS (6/6)
-PR #332 -> 1f19726a0b387a7b1de3f078dbf836a51254e724
-PR #332 accepted head c1d156408fd3895a33499635ec5475340d6d049b
-PR #332 hosted CI run 35960066328 / #9130: SUCCESS (6/6)
-PR #333 -> f3363f0ec88db2cbeef6dea24ab4349738094ade
-PR #333 accepted head 2f74fb86aaaf6b969eea5822fb807f7f0002585a
-PR #333 hosted CI run 35964190859 / #9134: SUCCESS (6/6)
-PR #334 -> 94dcffa8fc77b9087472ec09056853819515308a
-PR #334 accepted head c4b0be094f69d74e68787f3487d678af4c783550
-PR #334 hosted CI run 35967848509 / #9143: SUCCESS (6/6)
-PR #341 -> 54ee022361bd796529578de46edb3d5a9a8bec4a
-PR #341 accepted head ed1cc9739351045e0824530273a93a55700f5e5d
-PR #341 hosted CI run 36094237108 / #9205: SUCCESS (6/6)
-PR #342 -> d1e543b977da45f732c768f4efdf8877910dd90e
-PR #342 accepted head 78880a00e0cc330b7375ee24086162a89e6cd5ac
-PR #342 hosted CI run 36132407130 / #9210: SUCCESS (6/6)
-PR #361 -> a38e2363929c2a1f1b60984f6176aa88446a9054
-PR #361 accepted head 9316fb48a49f3e61ff89d3c01a225915003fa8e8
-PR #361 hosted CI run 36275800779 / #9285: SUCCESS (6/6)
-PR #361 real yaVDR acceptance: PR361_REAL_YAVDR_ACCEPTANCE=PASS
-69.C=COMPLETED
-
-Phase-69.B closeout checkpoint:
-PR #320 -> c4b9fc66d0f1286e72e82406ffd1f49acf4b331a
-PR #320 hosted CI run 35864935626 / #9089: SUCCESS (6/6)
-
-Accepted Phase-69.A checkpoints:
-PR #314 -> d34058220653496a35fb7e1c073cc6981f4c72db
-PR #315 -> bca8ff3bfd1216bda39f29105911f64853bd263c
-PR #315 hosted CI run 35818928861 / #9074: SUCCESS (6/6)
-
-Accepted Phase-69.B checkpoints:
-PR #316 -> 72a637cc6f18fc1c1c1a77859abb3ab1f15e2b03
-PR #316 hosted CI run 35843808669 / #9081: SUCCESS (6/6)
-PR #317 -> 5ff36d635072c63e1c46ccb377c830ec99988108
-PR #317 hosted CI run 35846333459 / #9083: SUCCESS (6/6)
-PR #318 -> e9d59b87349d7e1be9356efc5cd656f41e11ea12
-PR #318 hosted CI run 35861961215 / #9085: SUCCESS (6/6)
-PR #319 -> 0248db3d63626a87d391f7649a984adc97b45232
-PR #319 hosted CI run 35863518112 / #9087: SUCCESS (6/6)
-69.B=COMPLETED
-
-Latest accepted Phase-68 transport merge checkpoint:
-PR #309 -> ed2f451d824e43c4264dee6caf8ae49dbeb71a88
-
-Phase-68.D accepted candidate:
-PR #310 -> 8807d587536daa6c27ae72a3f88d40b0c7de3480
-Hosted CI run 35594914471: SUCCESS
-real yaVDR acceptance: PASS
-
-Phase-68.E accepted runtime candidate:
-PR #311 -> 2b74b26ed33ce1a555a9cc037d44ad6768480eb2
-Hosted CI run 35601863603: SUCCESS (6/6)
-real yaVDR acceptance: RESULT=PHASE68E_REAL_ACCEPTANCE_PASS
-
-Phase-68.F merge checkpoint:
-PR #312 -> e3f9215f5f80dd230e1e855e3ce09f2ac70231ef
-Hosted CI run 35610473828: SUCCESS
-
-Phase-68.G accepted real-runtime candidate:
-PR #313 runtime candidate -> 7ae51d090cbe06570b8a70e787137232df83f124
-real yaVDR acceptance: RESULT=PHASE68G_REAL_NATIVE_OSD_INPUT_PASS
-
-Latest Phase-67 Teletext merge checkpoint:
-PR #293 -> d92e7907637122368908ce4c7564a0332db9c487
-
-Phase-67 HbbTV / numbered closeout merge checkpoint:
-PR #300 -> 5fe2b73abaeb85f2b5c2cecf7c0c86753aef3d30
-```
-
-The accepted post-Phase-66 Home rebuild branch `work/home-rebuild` ended at `0cce4d1c9e58abe4d529132e92340ae4cbb7a99c` and was merged to `main` as `ea5967b983aee9ccc3f855b685db01abbfb2326a`. The merge tree is identical to the accepted branch tree. This SHA is a durable Home-rebuild checkpoint, not a substitute for reading the live `main` head.
-
-The later accepted post-phase runtime chain includes the Recordings 2 cinematic detail/presentation work, the related-Genre portrait correction, the Live-TV `ended` lifecycle stabilization, and the subsequent Recording-detail hardening through clickable cast/person search, corrected metadata navigation, strict paused prewarm and inline YouTube trailers. The current live `main` head must still be queried before repository-state actions; the runtime checkpoint above is historical evidence, not a permanent branch tip.
-
-## Post-Phase-69 Recording R2 and VIDAA Device status — `main` as of 2026-10-11
-
-The verified `main` source head for this documentation comparison is `8d8dcfbf26d0b6760ad81dc4b2af4fbbd15d55b0`, the merged R2 Recording Device audio/index/SRT/WebVTT integration. This is **repository source identity only**: it does not establish the running yaVDR daemon binary, selected TV build, a completed hardware smoke test or deployment approval.
-
-- The R2 Recording successor now has merged `main` code for canonical backend-scoped Recording collections, bounded folder/genre browse, `durationKnown` and public EPG now/next. The Phase-69.F accepted public-contract baseline remains closed; later additions must be validated independently and must **not** be silently relabelled as accepted Phase 69.F references.
-- Device-owned `POST /api/v1/recording-playback-sessions`, owned `GET` status and STOP use Device proof, backend-scoped `media.recording.play` authorization, canonical MediaSession/Gateway ownership and reauthorization of protected media artifacts. Browser credentials or `recordings.view` alone do not grant Device playback control.
-- The merged Device status projection reports only verified index-backed duration and bounded index-preparing state. The VDR index updater refuses existing `index`, `index.vdr` and symlink paths rather than invoking the potentially destructive VDR 2.7.9 generator over them.
-- Device-owned tracks and subtitle routes reuse the canonical Recording track/WebVTT implementation. Track inventory and successful WebVTT responses are bounded; a Device-owned subtitle mutation must not return native paths, private cookies or Browser-session capabilities. Audio changes reuse MediaSession replacement instead of a new unrestricted control route.
-- **Unverified at this source-only checkpoint:** exact installed daemon versus this `main` SHA, registered routes on the running server, real Hisense audio/SRT/WebVTT selection and the complete physical playback/cleanup acceptance. These remain explicit runtime/deployment gates, not completed facts.
-
-Evidence: [Device Recording playback](development/public-v1-device-recording-playback.md), [Device tracks/index/SRT integration](development/vidaa-device-tracks-index-srt-integration-20261011.md), [Index-status draft history](development/vidaa-index-status-public-v1-20261011.md).
-## Phase 66 and post-phase completion state
-
-**Phase 66 is completed.** Slices 66.1 through 66.8 remain the numbered Phase-66 completion boundary. The later work below is deliberately non-numbered hardening/correctness work and does not reopen Phase 66 or start Phase 67.
-
-Merged post-Phase-66 work includes, among other bounded follow-ups:
-
-- PR #265 Home performance hardening;
-- PR #266 Recording Discovery performance hardening;
-- PR #267 Series metadata/artwork completion;
-- PR #268/#269 native Recording marks/cutting and documentation closeout;
-- PR #270 retained Series UI/revalidation hardening;
-- PR #272 browser diagnostics route recovery;
-- PR #273 removal of legacy EPG overview contamination from Media Home;
-- PR #274 bounded persistent Home artwork previews;
-- PR #277 bounded random-Genre metadata work;
-- PR #278 EPG cache worker timeout recovery;
-- PR #279 in-place Recent Movies expansion;
-- PR #280 representative Series metadata scheduling;
-- PR #281 Home artwork preview diagnostics;
-- PR #282 artwork-preview cache-hit fast path;
-- PR #283 deferred Series metadata hierarchy completion;
-- the subsequent Home-rebuild commit series ending at `0cce4d1c...`, merged as `ea5967b9...`;
-- PR #285 restoration of the EPG artwork/metadata cache routes dropped during the Home H2/H2.1 rewrite;
-- PR #287 cinematic Recordings 2 detail/hero presentation and canonical-owner playback prewarm;
-- PR #288 canonical portrait poster selection for related-Genre Recording cards;
-- PR #289 Live-TV `ended` lifecycle stabilization so a transient media-element EOF does not destroy the canonical Live MediaSession;
-- PR #291 documentation of the accepted Live-TV lifecycle stabilization;
-- PR #294 restoration of Recording actions plus paused Hero prewarm;
-- PR #295 Recording detail metadata-cache fallback and technical playback/marks layout repair;
-- PR #296 clickable Hero cast with canonical local person search and neutral related-card styling;
-- PR #297 bottom Metadata navigation plus end-to-end preservation of `autoPlay:false` through fallback/restart-seek decorators;
-- PR #298 explicit server-side TMDB Trailer lookup with privacy-enhanced inline YouTube playback below related Recording cards.
-
-Open or draft branches/PRs are not accepted current-state truth until they are merged and separately documented where required.
-
-## Current accepted Home boundary
-
-The first-party Home state now includes the completed original Phase-66 experience plus the merged rebuild/hardening work:
-
-- canonical Home shell and navigation ownership;
-- `Was läuft jetzt` / `Was läuft danach` with compact EPG critical-path loading and bounded artwork enrichment;
-- newly recorded content and Recording discovery;
-- Movies / recent movies and Genre browsing;
-- Series projection with Series -> seasons -> episodes;
-- progressive/scoped metadata completion without restoring the old global per-Recording metadata fan-out;
-- TVScraper/canonical portrait artwork priority for Home cards;
-- manual Series hierarchy overrides, pilot/miniseries and TV-film/special handling;
-- persistent Series artwork overrides and reset-to-automatic hierarchy behavior;
-- retained Series/folder/detail identity and navigation ownership;
-- canonical native Recording artwork embedded into folder projections so folder cards do not need per-Recording metadata HTTP reads;
-- real-system acceptance of the folder-poster regression using `The Exorcist`, where the canonical red TVScraper portrait again wins over a weak Recording still.
-
-The earlier Phase-66-closeout note that visible Series metadata/artwork could remain unresolved is historical evidence of the state at that closeout. It is no longer an open current-state item: subsequent merged work established the root causes and completed the bounded Series metadata/artwork/hierarchy corrections.
-
-## Current accepted Recording detail boundary
-
-The merged Recordings 2 detail surface now includes the accepted post-Phase-66 presentation work documented in [Post-Phase-66 Recording Detail Closeout](development/post-phase66-recording-detail-closeout.md):
-
-- cinematic/full-page Hero detail composition;
-- compact Recording facts and retained canonical title/subtitle/description metadata;
-- prominent playback entry into the existing canonical Recording playback owner;
-- restored Recording actions through the existing action workflow;
-- Recording-cache metadata/artwork fallback for the selected detail without restoring Home-wide metadata fan-out;
-- clickable cast/person presentation backed by the existing local person-search owner;
-- related Recording rails that reuse canonical Recording navigation;
-- metadata, marks and playback submodes retained inside the same Recordings 2 detail owner;
-- Metadata-mode bottom navigation for `Aufnahme | Scraper | Schauspieler | Bilder`, including usable mobile 2 x 2 layout;
-- canonical-owner playback prewarm that buffers/prepares only and preserves `autoPlay:false` through compatibility decorators;
-- related-Genre cards using canonical `kind=poster` selection so locked manual posters remain authoritative and native portrait metadata wins before weaker preferred artwork fallback;
-- conditional explicit Trailer lookup through the server-side TMDB provider and canonical Web Client API owner;
-- validated `youtube-nocookie.com` embedding with autoplay disabled and an inline Trailer section below related Recording cards;
-- real yaVDR/browser/mobile acceptance for the Hero, playback/prewarm, metadata navigation, cast search and inline Trailer behavior.
-
-This presentation work does not create a new Recording identity, metadata authority or playback lifecycle. TMDB credentials remain server-side, YouTube Trailer playback is not a Recording MediaSession, and normal detail rendering does not perform an external Trailer lookup. Native Recording marks/cutting remains separately governed by the accepted native Recording editing architecture and closeout.
-
-## Live-TV lifecycle stabilization
-
-The accepted Phase-65 persistent playback architecture remains authoritative. A later real-system regression was traced to the browser shell treating `HTMLMediaElement.ended` as a terminal Live-TV stop even though continuous Live/MSE playback is intentionally open-ended.
-
-PR #289 removed that false stop boundary. The accepted behavior is now:
-
-- a transient Live `ended` signal does not destroy the active canonical MediaSession;
-- explicit Live stop, backend change, browser-session loss and replacement handoff remain real lifecycle boundaries;
-- fatal player `error` remains terminal;
-- the real yaVDR/browser regression test passed and Live-TV continued beyond the prior failure window;
-- the durable evidence is recorded in [Phase 65.D.1 Persistent Browser Playback Shell Closeout](development/phase-65d1-persistent-browser-playback-shell-closeout.md).
-
-This is post-closeout stabilization of completed Phase-65 playback behavior and does not reopen Phase 65 or Phase 66.
-
-## Performance boundary retained
-
-Home performance work must preserve the accepted reduction of Recording metadata fan-out. In particular:
-
-- do not restore hundreds of browser `/recordings/metadata` reads;
-- keep Series completion scoped/progressive rather than global;
-- keep folder cards on the embedded folder read model when native metadata is already persisted;
-- preserve generation/backend/Home-active fencing and authoritative owner boundaries;
-- use preview/cache variants without changing original artwork ownership.
-
-Recording-detail enrichment and playback prewarm must remain scoped to the selected/opened Recording and must not become a global Home metadata or MediaSession fan-out.
-
-## Completed platform foundations retained
-
-- **Phase 62 - Identity, RBAC and Accountability Foundation** remains authoritative for actor identity, backend-scoped authorization, browser session/CSRF and accountability.
-- **Phase 63 - Backend Agent and Secure Multi-Site Runtime** remains authoritative for Agent identity, generation/lease fencing, provider ownership and durable command/result handling.
-- **Phase 64 - Timer Intent and Multi-Backend Orchestration** remains authoritative for `TimerIntent -> TimerAssignment -> NativeTimerBinding`, managed fulfillment and controlled reassignment/failover.
-- **Phase 65 - Streaming Gateway and Media Sessions** remains authoritative for Recording/Live MediaSession, least-transformation delivery and normalized playback ownership.
-- **Phase 66 - Media Home and Browse Experience** remains the completed numbered Home/browse phase; later Home/Recording/Live work is non-numbered hardening.
-
-## Completed Phase-67 boundary
-
-**Phase 67 is completed.** Teletext merged through PR #293 and the HbbTV discovery/session/presentation-media vertical merged through PR #300 / `5fe2b73abaeb85f2b5c2cecf7c0c86753aef3d30`.
-
-Accepted Broadcast Companion capability includes:
-
-- normalized Teletext service/page/subpage contracts and first-party 25 x 40 rendering;
-- private SuiteBridge/provider transport through the existing Phase-63 Agent path;
-- backend-generation, channel/application-context and session fencing;
-- normalized HbbTV application discovery with backend/service/application provenance;
-- authorized Suite-owned HbbTV application sessions with normalized bounded input;
-- session-owned presentation/media integration without exposing raw browser/plugin commands;
-- preservation of Phase-65 MediaSession ownership whenever Suite-owned media is involved;
-- real yaVDR/browser acceptance for Teletext Journey 8 and HbbTV Journey 9 on the supported deployment profile;
-- full PR #300 CI, including architecture, frontend, packaging/install-staging and fast regression.
-
-Durable evidence is in [Phase 67 Closeout](development/phase-67-closeout.md) and the earlier [Phase 67 Teletext Closeout](development/phase-67-teletext-closeout.md).
-
-Phase 68 Legacy OSD Compatibility Bridge is **completed for the accepted 68.A-G scope**. The final 68.G real yaVDR acceptance proved fenced allowlisted native OSD input through the authenticated Control Plane -> Agent -> SuiteBridge -> VDR path, including native DOWN/UP effect, idempotent replay and stale-authority rejection. Durable evidence is in [Phase 68 Closeout](development/phase-68-closeout.md) and [Phase 68 Kickoff](development/phase-68-legacy-osd-kickoff.md). Phase 69 public API/client compatibility hardening is completed for the accepted 69.A-F scope. The post-Phase-69 Multiuser workstream is active: MU.0-MU.7 are complete; MU.6D merged as PR #411 and MU.7 grant administration merged as PR #413 after REAL YAVDR acceptance. MU.8 implementation is complete through MU.8C; MU.8A retains its separately documented real-runtime acceptance debt. MU.9 is completed through MU.9F / PR #430: MU.9A merged as PR #418 after exact merged-main yaVDR acceptance, with PR and post-merge hosted CI green; MU.9B Account Lifecycle Mutation UI merged as PR #420 after real yaVDR acceptance; PR and post-merge hosted CI are green. MU.9C Session Revoke UI merged as PR #426 after focused yaVDR acceptance and green hosted PR CI. MU.9D Human-password Credential Revoke UI merged as PR #428 after focused yaVDR acceptance; PR and post-merge hosted CI are green. MU.9E Backend Grant Mutation UI merged as PR #429 after focused real-yaVDR acceptance. GitHub-hosted runner degradation interrupted queued jobs without executing them; post-merge main CI run #9763 ultimately completed successfully with all six jobs green. MU.9F Account CREATE UI passed focused real-yaVDR acceptance, merged as PR #430, and both PR CI #9764 and post-merge main CI #9765 completed with all six jobs green. MU.9A-F are complete; no MU.9G is selected. MU.8A merged as PR #415. MU.8B passed focused yaVDR acceptance, merged as PR #416, and both PR and post-merge hosted CI are green; live daemon installation/restart was not required for that bounded slice. Phase 70 remains not started and still requires its dedicated accepted runtime ADR.
-
-## Historical evidence rule
-
-Exact old candidate SHAs, CI runs and once-open follow-up notes remain valid in their closeouts as historical evidence. They are not current execution authority. Use this file for volatile status and query GitHub for the live head before acting.
-
-
-MU.10 live authority/gap audit and bounded implementation candidate:
-[MU.10 Device/App Pairing Architecture and Gap Audit](development/post-phase69-mu10-device-app-pairing-audit.md) and
-[MU.10A Device Pairing Bootstrap](development/post-phase69-mu10a-device-pairing-bootstrap.md).
-
-> **P1 Browser CAS merged source, not hardware acceptance:** The bundled Web frontend opts in to actor/Recording-scoped revision reads and the existing Continue Watching SQLite CAS fence for playback checkpoints. Conflicting updates are rejected; old nonversioned third-party clients remain compatibility consumers without a race-free guarantee. PR #524 is merged, but real Web→Device and Device→Web playback still requires separate authorized yaVDR/VIDAA verification.
+- [MU.6D Atomic Account CREATE + Durable Idempotency](development/post-phase69-mu6d-account-create-idempotency.md)
+- [MU.7 Backend Access / Permission Grant Administration](development/post-phase69-mu7-account-grant-administration.md)
+- [Phase 69.D federated Channel collection](development/phase-69d-public-channel-federation.md)
+- [MU.10 Device/App Pairing Architecture and Gap Audit](development/post-phase69-mu10-device-app-pairing-audit.md)
+- [MU.10A Device Pairing Bootstrap](development/post-phase69-mu10a-device-pairing-bootstrap.md)
+
+</details>
+
+<details>
+<summary>Historical section references (82)</summary>
+
+<a name="einstieg--aktueller-arbeitsstand"></a>[Einstieg – aktueller Arbeitsstand](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#einstieg--aktueller-arbeitsstand) ·
+<a name="recording--home-series--lokaler-bestandserhalt-09122026"></a>[Recording / Home Series – lokaler Bestandserhalt (09.12.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#recording--home-series--lokaler-bestandserhalt-09122026) ·
+<a name="bas--backend-agent-simplification-merged--abgeschlossen-im-belegten-umfang"></a>[BAS – Backend-Agent Simplification (MERGED / abgeschlossen im belegten Umfang)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#bas--backend-agent-simplification-merged--abgeschlossen-im-belegten-umfang) ·
+<a name="historische-f1f7-quellnachweise-2124112026"></a>[Historische F1–F7-Quellnachweise (21.–24.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#historische-f1f7-quellnachweise-2124112026) ·
+<a name="apiv1f5--restabgleich-24112026-source"></a>[API.V1.F5 – Restabgleich (24.11.2026; SOURCE)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f5--restabgleich-24112026-source) ·
+<a name="apiv1f566--native-timereditor-parität-source-abnahme-offen"></a>[API.V1.F5.6.6 – Native Timereditor-Parität (SOURCE, Abnahme offen)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f566--native-timereditor-parität-source-abnahme-offen) ·
+<a name="apiv1f565--aux-beim-manuellenweekly-create-source-abnahme-offen"></a>[API.V1.F5.6.5 – AUX beim manuellen/Weekly-CREATE (Source, Abnahme offen)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f565--aux-beim-manuellenweekly-create-source-abnahme-offen) ·
+<a name="apiv1f564--laufende-native-timer-aufnahme-stoppen-24112026-source"></a>[API.V1.F5.6.4 – Laufende native Timer-Aufnahme stoppen (24.11.2026; SOURCE)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f564--laufende-native-timer-aufnahme-stoppen-24112026-source) ·
+<a name="apiv1f563--externe-und-ungebundene-vdr-timer-23112026-source"></a>[API.V1.F5.6.3 – Externe und ungebundene VDR-Timer (23.11.2026; SOURCE)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f563--externe-und-ungebundene-vdr-timer-23112026-source) ·
+<a name="apiv1f562--gezielte-vdr-aux-mutation-23112026-source"></a>[API.V1.F5.6.2 – Gezielte VDR-AUX-Mutation (23.11.2026; SOURCE)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f562--gezielte-vdr-aux-mutation-23112026-source) ·
+<a name="apiv1f56--vdr-native-wiederkehrende-timer-23112026-source"></a>[API.V1.F5.6 – VDR-native wiederkehrende Timer (23.11.2026; SOURCE)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f56--vdr-native-wiederkehrende-timer-23112026-source) ·
+<a name="apiv1f56--rechteparität-und-natives-aux-read-23112026-source"></a>[API.V1.F5.6 – Rechteparität und natives Aux-Read (23.11.2026; SOURCE)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f56--rechteparität-und-natives-aux-read-23112026-source) ·
+<a name="apiv1f54--native-timer-feldparität-22112026"></a>[API.V1.F5.4 – Native-Timer-Feldparität (22.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f54--native-timer-feldparität-22112026) ·
+<a name="apiv1f53--browser-client-native-timer-lesepfade-22112026"></a>[API.V1.F5.3 – Browser-Client Native-Timer-Lesepfade (22.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f53--browser-client-native-timer-lesepfade-22112026) ·
+<a name="apiv1f52--native-timer-mutationen-im-referenzclient-22112026"></a>[API.V1.F5.2 – Native-Timer-Mutationen im Referenzclient (22.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f52--native-timer-mutationen-im-referenzclient-22112026) ·
+<a name="apiv1f51--public-v1-native-timer-reads-22112026"></a>[API.V1.F5.1 – Public-v1 Native-Timer-Reads (22.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f51--public-v1-native-timer-reads-22112026) ·
+<a name="apiv1f73--kombinierter-device-resume-vertrag-22112026"></a>[API.V1.F7.3 – Kombinierter Device-Resume-Vertrag (22.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f73--kombinierter-device-resume-vertrag-22112026) ·
+<a name="apiv1f72--device-player-profilstatus-22112026"></a>[API.V1.F7.2 – Device-Player-Profilstatus (22.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f72--device-player-profilstatus-22112026) ·
+<a name="apiv1f71--device-recording-session-nativer-player-und-tonspuren-22112026"></a>[API.V1.F7.1 – Device Recording Session: nativer Player und Tonspuren (22.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f71--device-recording-session-nativer-player-und-tonspuren-22112026) ·
+<a name="apiv1f6--öffentliche-markscut-anbindung-als-quellkandidat-22112026"></a>[API.V1.F6 – öffentliche Marks/Cut-Anbindung als Quellkandidat (22.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f6--öffentliche-markscut-anbindung-als-quellkandidat-22112026) ·
+<a name="apiv1f5--timer-suchtimer-interop-verschoben-21112026"></a>[API.V1.F5 – Timer-/Suchtimer-Interop verschoben (21.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f5--timer-suchtimer-interop-verschoben-21112026) ·
+<a name="apiv1f4--recording-metadata-artwork-client-parität-21112026"></a>[API.V1.F4 – Recording-/Metadata-/Artwork-Client-Parität (21.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f4--recording-metadata-artwork-client-parität-21112026) ·
+<a name="apiv1f3--public-v1-reads-für-discovery-sender-epg-und-suche-21112026"></a>[API.V1.F3 – Public-v1-Reads für Discovery, Sender, EPG und Suche (21.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f3--public-v1-reads-für-discovery-sender-epg-und-suche-21112026) ·
+<a name="apiv1f2--dokumentierte-authentifizierungsparität-21112026"></a>[API.V1.F2 – dokumentierte Authentifizierungsparität (21.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f2--dokumentierte-authentifizierungsparität-21112026) ·
+<a name="apiv1f1--quellinventur-und-paritätsklassifikation-21112026"></a>[API.V1.F1 – Quellinventur und Paritätsklassifikation (21.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#apiv1f1--quellinventur-und-paritätsklassifikation-21112026) ·
+<a name="pwa--home-performance--pausiert-maintainerentscheidung-2026-11-21"></a>[PWA / Home performance — PAUSIERT (Maintainerentscheidung 2026-11-21)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#pwa--home-performance--pausiert-maintainerentscheidung-2026-11-21) ·
+<a name="public-api-v1--searchtimer-yavdr-web-praxisabnahme-17112026"></a>[Public API v1 – SearchTimer yaVDR-Web-Praxisabnahme (17.11.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#public-api-v1--searchtimer-yavdr-web-praxisabnahme-17112026) ·
+<a name="public-api-v1--dokumentations-closeout-und-tatsächliche-freigabegrenzen-24102026"></a>[Public API v1 – Dokumentations-Closeout und tatsächliche Freigabegrenzen (24.10.2026)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#public-api-v1--dokumentations-closeout-und-tatsächliche-freigabegrenzen-24102026) ·
+<a name="historical-public-api-v1-integration-checkpoint-23102026-superseded-by-2410-closeout"></a>[Historical Public API v1 integration checkpoint (23.10.2026; superseded by 24.10. closeout)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#historical-public-api-v1-integration-checkpoint-23102026-superseded-by-2410-closeout) ·
+<a name="public-v1-recording-r2r3--real-yavdr-acceptance-closed-2026-10-21"></a>[Public-v1 Recording R2/R3 — REAL yaVDR acceptance CLOSED (2026-10-21)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#public-v1-recording-r2r3--real-yavdr-acceptance-closed-2026-10-21) ·
+<a name="post-r3-public-v1-execution-checkpoint--adr-0068-router-modularization-closed-2026-10-22"></a>[Post-R3 Public-v1 execution checkpoint — ADR-0068 router modularization CLOSED (2026-10-22)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#post-r3-public-v1-execution-checkpoint--adr-0068-router-modularization-closed-2026-10-22) ·
+<a name="adr-0068-closeout--merged-and-source-ci-accepted-2026-10-22"></a>[ADR-0068 closeout — merged and source-CI accepted (2026-10-22)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#adr-0068-closeout--merged-and-source-ci-accepted-2026-10-22) ·
+<a name="public-api-v1-e1--source-merged-post-merge-ci-passed-2026-10-22"></a>[Public API v1 E1 — source merged, post-merge CI passed (2026-10-22)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#public-api-v1-e1--source-merged-post-merge-ci-passed-2026-10-22) ·
+<a name="public-api-v1-e2--source-closeout-bounded-native-create-hardware-pass-2026-10-22"></a>[Public API v1 E2 — source closeout, bounded native CREATE hardware PASS (2026-10-22)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#public-api-v1-e2--source-closeout-bounded-native-create-hardware-pass-2026-10-22) ·
+<a name="consolidated-api-v1--vidaa-timer-work-2026-10-19-hardware-create-accepted-for-one-bounded-case"></a>[Consolidated API v1 / VIDAA Timer work (2026-10-19, hardware CREATE accepted for one bounded case)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#consolidated-api-v1--vidaa-timer-work-2026-10-19-hardware-create-accepted-for-one-bounded-case) ·
+<a name="publicnative-timer-specification-boundary-preserved-2026-10-19"></a>[Public/native Timer specification boundary preserved (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#publicnative-timer-specification-boundary-preserved-2026-10-19) ·
+<a name="native-timer-modify-contract-openapi-and-focused-test-2026-10-19"></a>[Native Timer MODIFY contract, OpenAPI and focused test (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-timer-modify-contract-openapi-and-focused-test-2026-10-19) ·
+<a name="public-native-timer-modification-http-request-contract-2026-10-19"></a>[Public native Timer modification HTTP request contract (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#public-native-timer-modification-http-request-contract-2026-10-19) ·
+<a name="explicit-device-grants-for-timer-modifydelete-2026-10-19"></a>[Explicit Device grants for timer MODIFY/DELETE (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#explicit-device-grants-for-timer-modifydelete-2026-10-19) ·
+<a name="native-modify-joined-the-productive-daemon-polling-loop-2026-10-19"></a>[Native MODIFY joined the productive Daemon polling loop (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-modify-joined-the-productive-daemon-polling-loop-2026-10-19) ·
+<a name="native-updatetoggle-productive-runner-2026-10-19-source"></a>[Native UPDATE/TOGGLE productive runner (2026-10-19, source)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-updatetoggle-productive-runner-2026-10-19-source) ·
+<a name="direct-native-modify-readback-reader-2026-10-19"></a>[Direct native MODIFY readback reader (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#direct-native-modify-readback-reader-2026-10-19) ·
+<a name="modify-durable-control-plane-operation-outcomes-2026-10-19"></a>[MODIFY durable Control-Plane operation outcomes (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#modify-durable-control-plane-operation-outcomes-2026-10-19) ·
+<a name="modify-agent-typed-result-wired-to-durable-statestore-2026-10-19"></a>[MODIFY Agent typed result wired to durable StateStore (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#modify-agent-typed-result-wired-to-durable-statestore-2026-10-19) ·
+<a name="timer-modify-native-result-evidence-2026-10-19"></a>[Timer MODIFY native result evidence (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#timer-modify-native-result-evidence-2026-10-19) ·
+<a name="public-timer-modify--agent-capability-lifecycle-2026-10-19"></a>[Public Timer MODIFY – Agent capability lifecycle (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#public-timer-modify--agent-capability-lifecycle-2026-10-19) ·
+<a name="native-timer-delete-expiry-regression-2026-10-19"></a>[Native Timer DELETE expiry regression (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-timer-delete-expiry-regression-2026-10-19) ·
+<a name="agent-delete-result-replay-persistence-corrected-2026-10-19"></a>[Agent DELETE result replay persistence corrected (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#agent-delete-result-replay-persistence-corrected-2026-10-19) ·
+<a name="phase-64-agent-delete-contract-check-recognizes-bounded-daemon-consumer-2026-10-19"></a>[Phase-64 Agent DELETE contract check recognizes bounded daemon consumer (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#phase-64-agent-delete-contract-check-recognizes-bounded-daemon-consumer-2026-10-19) ·
+<a name="delete-successor-architecture-check-fix-2026-10-19"></a>[DELETE successor architecture-check fix (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#delete-successor-architecture-check-fix-2026-10-19) ·
+<a name="real-public-v1-one-shot-timer-create-acceptance-2026-10-19-current-evidence"></a>[Real public-v1 one-shot Timer CREATE acceptance (2026-10-19; current evidence)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#real-public-v1-one-shot-timer-create-acceptance-2026-10-19-current-evidence) ·
+<a name="native-delete-absence-verification-now-covered-by-successor-guards-2026-10-19"></a>[Native DELETE absence verification now covered by successor guards (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-delete-absence-verification-now-covered-by-successor-guards-2026-10-19) ·
+<a name="typed-delete-executor-guard-follows-its-extracted-helper-2026-10-19"></a>[Typed DELETE executor guard follows its extracted helper (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#typed-delete-executor-guard-follows-its-extracted-helper-2026-10-19) ·
+<a name="native-delete-capability-lifecycle-fixed-2026-10-19"></a>[Native DELETE capability lifecycle fixed (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-delete-capability-lifecycle-fixed-2026-10-19) ·
+<a name="native-delete-repository-successor-boundary-2026-10-19"></a>[Native DELETE repository successor boundary (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-delete-repository-successor-boundary-2026-10-19) ·
+<a name="http-delete-fallback-compatibility-correction-2026-10-19"></a>[HTTP DELETE fallback compatibility correction (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#http-delete-fallback-compatibility-correction-2026-10-19) ·
+<a name="native-delete-successor-architecture-guards-updated-2026-10-19"></a>[Native DELETE successor architecture guards updated (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-delete-successor-architecture-guards-updated-2026-10-19) ·
+<a name="native-timer-delete-api-v1-admission-integrated-2026-10-19-source"></a>[Native Timer DELETE API-v1 admission integrated (2026-10-19; source)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-timer-delete-api-v1-admission-integrated-2026-10-19-source) ·
+<a name="native-delete-productive-daemon-pipeline-linked-2026-10-19-source"></a>[Native DELETE productive daemon pipeline linked (2026-10-19; source)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-delete-productive-daemon-pipeline-linked-2026-10-19-source) ·
+<a name="native-delete-durable-control-plane-outcome-application-2026-10-19"></a>[Native DELETE durable Control-Plane outcome application (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-delete-durable-control-plane-outcome-application-2026-10-19) ·
+<a name="native-delete-agent-typed-outcome-persistence-2026-10-19-source"></a>[Native DELETE Agent typed outcome persistence (2026-10-19; source)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-delete-agent-typed-outcome-persistence-2026-10-19-source) ·
+<a name="integration-ci-guard-correction-2026-10-19"></a>[Integration CI guard correction (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#integration-ci-guard-correction-2026-10-19) ·
+<a name="public-v1-native-timer-detail-get-wired-2026-10-19-ci-pending"></a>[Public-v1 native Timer detail GET wired (2026-10-19, CI pending)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#public-v1-native-timer-detail-get-wired-2026-10-19-ci-pending) ·
+<a name="native-timer-single-resource-revision-evidence-2026-10-19-source-only"></a>[Native Timer single-resource revision evidence (2026-10-19; source-only)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-timer-single-resource-revision-evidence-2026-10-19-source-only) ·
+<a name="public-v1-native-timer-delete-source-preflight-2026-10-19"></a>[Public-v1 native Timer DELETE source preflight (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#public-v1-native-timer-delete-source-preflight-2026-10-19) ·
+<a name="agent-autostart-packaging-handoff-and-next-timer-v1-gates-2026-10-19"></a>[Agent autostart packaging handoff and next Timer v1 gates (2026-10-19)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#agent-autostart-packaging-handoff-and-next-timer-v1-gates-2026-10-19) ·
+<a name="historical-2026-10-18-standalone-slice-2-timeline-superseded-as-current-branch-status"></a>[Historical 2026-10-18 standalone Slice-2 timeline (superseded as current branch status)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#historical-2026-10-18-standalone-slice-2-timeline-superseded-as-current-branch-status) ·
+<a name="native-capability-and-vdr-local-clock-findings-2026-10-18"></a>[Native capability and VDR-local clock findings (2026-10-18)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#native-capability-and-vdr-local-clock-findings-2026-10-18) ·
+<a name="slice-2-backend-clock-assembly-and-conflict-interface-audit-2026-10-18"></a>[Slice-2 backend CLOCK assembly and conflict-interface audit (2026-10-18)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#slice-2-backend-clock-assembly-and-conflict-interface-audit-2026-10-18) ·
+<a name="local-installed-clock-rejection-and-source-hardening-2026-10-18"></a>[Local installed CLOCK rejection and source hardening (2026-10-18)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#local-installed-clock-rejection-and-source-hardening-2026-10-18) ·
+<a name="slice-2-native-prospective-conflict-decision-kernel-2026-10-18"></a>[Slice-2 native prospective conflict decision kernel (2026-10-18)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#slice-2-native-prospective-conflict-decision-kernel-2026-10-18) ·
+<a name="slice-2-native-read-only-prospective-candidate-producer-2026-10-18"></a>[Slice-2 native read-only prospective candidate producer (2026-10-18)](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#slice-2-native-read-only-prospective-candidate-producer-2026-10-18) ·
+<a name="current-verified-position"></a>[Current verified position](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#current-verified-position) ·
+<a name="post-phase-69-recording-r2-and-vidaa-device-status--main-as-of-2026-10-11"></a>[Post-Phase-69 Recording R2 and VIDAA Device status — `main` as of 2026-10-11](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#post-phase-69-recording-r2-and-vidaa-device-status--main-as-of-2026-10-11) ·
+<a name="phase-66-and-post-phase-completion-state"></a>[Phase 66 and post-phase completion state](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#phase-66-and-post-phase-completion-state) ·
+<a name="current-accepted-home-boundary"></a>[Current accepted Home boundary](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#current-accepted-home-boundary) ·
+<a name="current-accepted-recording-detail-boundary"></a>[Current accepted Recording detail boundary](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#current-accepted-recording-detail-boundary) ·
+<a name="live-tv-lifecycle-stabilization"></a>[Live-TV lifecycle stabilization](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#live-tv-lifecycle-stabilization) ·
+<a name="performance-boundary-retained"></a>[Performance boundary retained](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#performance-boundary-retained) ·
+<a name="completed-platform-foundations-retained"></a>[Completed platform foundations retained](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#completed-platform-foundations-retained) ·
+<a name="completed-phase-67-boundary"></a>[Completed Phase-67 boundary](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#completed-phase-67-boundary) ·
+<a name="historical-evidence-rule"></a>[Historical evidence rule](https://github.com/hotzenplotz5/vdr-suite/blob/f373c40a3568ae9c5945a0e3118656cab9269a4a/docs/CURRENT.md#historical-evidence-rule)
+
+</details>
