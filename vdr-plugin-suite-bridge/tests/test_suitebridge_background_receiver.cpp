@@ -56,6 +56,28 @@ Device Device::devices[4];
 
 int main()
 {
+  suitebridge::BackgroundHbbtv binding;
+  int calls = 0;
+  auto provider = [&](const VdrWebHbbtvReceiverV1 &request) {
+    assert(request.size == sizeof(request) && request.lease == &binding);
+    ++calls;
+    if (calls <= 2) {
+      assert(request.deviceIndex == 2 && std::string(request.channelId) == "C-1-2-3");
+      return calls == 2; // first attempt has no compatible provider
+    }
+    assert(request.deviceIndex == -1 && !request.channelId[0]);
+    return true;
+  };
+  binding.Update(true, 2, std::string(64, 'x'), provider);
+  binding.Update(true, 2, "C-1-2-3", provider);
+  binding.Update(false, -1, "", provider);
+  assert(calls == 1);
+  binding.Update(true, 2, "C-1-2-3", provider);
+  binding.Update(true, 2, "C-1-2-3", provider);
+  binding.Update(false, -1, "", provider);
+  binding.Update(false, -1, "", provider);
+  assert(calls == 3);
+
   Channel channel;
   Receiver receiver;
   auto open = [&] { return suitebridge::AttachBackground<Device>(&channel, &receiver, -2); };

@@ -315,3 +315,18 @@ exercises the actual socket, mismatches and one-shot behavior.
 ### Music exact source reads (development)
 
 The existing socket worker opts into `MP3-CatalogSourceReadSubmit-v1` for private TrackSource/TrackAudio requests (native kinds 6/7). The MP3 provider owns the configured local-source snapshot, catalog and exact result; Take/Cancel and the existing deadline remain unchanged. A provider without the new service retains MainThreadHook dispatch. Public wire format, metadata-only reads and media admission are unchanged. Existing control-plane regression exercises both direct kinds, timeout/cancellation and legacy fallback; CI pending.
+
+## Background HbbTV (MLD.8.4.1–4)
+
+The optional in-process VDR service `VdrWeb::HbbtvReceiver-v1` binds a
+background filter to the actual receiver device after attachment. Use the
+matching integrated vdr-plugin-web (vdrsuite8 or later). The mirrored
+vdrsuite_hbbtv_receiver.h contains an opaque identity valid only for the
+lifetime of the binding in this VDR process. No network protocol carries
+that address. The writer releases the binding before detaching its receiver.
+Stop joins first and covers failed thread creation. Missing web support
+leaves ordinary Live TV available.
+
+Run `make test-phase65-live-ts-transport-buffer` for the optional service,
+device index, channel, duplicate release and missing-provider cases. Compare
+the header with service/vdrsuite_hbbtv_receiver.h in the web checkout.

@@ -10,6 +10,7 @@
 
 #include <vdr/channels.h>
 #include <vdr/device.h>
+#include <vdr/plugin.h>
 #include <vdr/receiver.h>
 #include <vdr/remux.h>
 #include <vdr/tools.h>
@@ -214,6 +215,18 @@ private:
       return true;
     }
 
+    suitebridge::BackgroundHbbtv hbbtv;
+
+    void BindHbbtv(bool attach)
+    {
+      if (!independent) return;
+      hbbtv.Update(attach, attach ? device->DeviceNumber() : -1, channelId,
+          [](VdrWebHbbtvReceiverV1 &binding) {
+            return cPluginManager::CallFirstService(
+                VDRWEB_HBBTV_RECEIVER_V1, &binding) != nullptr;
+          });
+    }
+
     bool StartWriter()
     {
       if (listenFd < 0 || receiver == nullptr || !receiver->IsAttached() ||
@@ -221,6 +234,7 @@ private:
         return false;
       }
       try {
+        BindHbbtv(true);
         writer = std::thread([this]() { WriterLoop(); });
       } catch (...) {
         return false;
@@ -241,6 +255,7 @@ private:
       }
       if (listenFd >= 0) ::shutdown(listenFd, SHUT_RDWR);
       if (writer.joinable()) writer.join();
+      BindHbbtv(false);
       if (independent && Attached() && device) device->Detach(receiver.get());
       receiver.reset();
       frameDetector.reset();
@@ -549,6 +564,7 @@ private:
           });
         }
       }
+      BindHbbtv(false);
       if (independent && Attached()) device->Detach(receiver.get());
       if (client >= 0) DisconnectClient(client);
       state->clientConnected.store(false, std::memory_order_release);

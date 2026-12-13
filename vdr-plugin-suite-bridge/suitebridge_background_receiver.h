@@ -1,7 +1,36 @@
 #pragma once
 #include <initializer_list>
+#include <cstring>
+#include <string>
+#include "vdrsuite_hbbtv_receiver.h"
 
 namespace suitebridge {
+// The writer owns the binding after startup. Stop() only touches it after
+// joining, including the case where thread creation failed.
+class BackgroundHbbtv final {
+  bool bound = false;
+public:
+  BackgroundHbbtv() = default;
+  BackgroundHbbtv(const BackgroundHbbtv &) = delete;
+  BackgroundHbbtv &operator=(const BackgroundHbbtv &) = delete;
+
+  template<class Provider>
+  void Update(bool attach, int index, const std::string &channelId, Provider call)
+  {
+    if (attach == bound) return;
+    VdrWebHbbtvReceiverV1 binding{};
+    binding.size = sizeof(binding);
+    binding.lease = this;
+    binding.deviceIndex = attach ? index : -1;
+    if (attach) {
+      if (index < 0 || channelId.empty() || channelId.size() >= sizeof(binding.channelId)) return;
+      std::memcpy(binding.channelId, channelId.data(), channelId.size());
+    }
+    // Discovery is optional. A missing provider never fails Live OPEN.
+    bound = call(binding) && attach;
+  }
+};
+
 // Keep the selection and native attach in one operation. VDR offers no
 // atomic tune-and-attach reservation across plugins.
 template<class Device, class Channel, class Receiver>

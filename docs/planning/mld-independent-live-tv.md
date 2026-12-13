@@ -119,6 +119,28 @@ legacy rejection, device compatibility, independent OPEN/STATUS and cleanup.
 On hardware verify local ARD plus browser ZDF, a second browser, an active
 recording, receiver exhaustion and explicit Remote commands separately.
 
+## MLD.8.4.1–4 – independent station with one HbbTV browser
+
+1. The web integration already routes remote geometry away from the native
+   output (vdrsuite7). CEF a3b896f InsertChannel stops video on a station
+   change. Remotetranscode e129daa indexes handlers by callback endpoint
+   and retains currentStreamId. Neither implies concurrent applications.
+2. SuiteBridge registers the attached device and station with the optional
+   web service. The web filter reads PAT/PMT/AIT on that multiplex.
+   Discovery revisions and reference counts are per station. The last
+   receiver release drops the application list.
+3. [Web integration](https://github.com/hotzenplotz5/vdr-plugin-web/tree/work/hbbtv-upstream-sync-20261210)
+   vdrsuite8 validates the queued session and application against discovery
+   before launching the requested channel. A native application takes
+   precedence. A second owner gets busy.
+4. During remote ownership a physical zap cannot publish a replacement
+   channel into CEF. The existing remote TS and presentation stores keep
+   ownership through close. Native launch restores the local station.
+   No browser API, CEF protocol or transcoder deployment change.
+
+See [package and hardware checks](../hbbtv-installation.md). Concurrent
+HbbTV applications (8.4.5–6) remain out of scope.
+
 ## MLD.8.1–8.6 — implementation order
 
 | Slice | Target and acceptance |
@@ -145,6 +167,6 @@ Status: MLD.8.0 source analysis PASS for the enumerated existing chain.
 MLD.8.1 PRIVATE_CONTRACT_IMPLEMENTED. MLD.8.2 implemented for clear
 channels without CAM assignment. See [native selection and limitations](../../vdr-plugin-suite-bridge/BUILDING.md#background-receiver-mld82).
 Real concurrent tuning, preemption and media acceptance remain open.
-MLD.8.3 browser activation implemented. MLD.8.4–8.6 NOT_IMPLEMENTED. Streamdev installation, HbbTV provider
-implementation and ARM/MLD hardware NOT_VERIFIED. No product code,
-authorization, service, package or installed VDR changes in this slice.
+MLD.8.3 browser activation and MLD.8.4.1–4 implemented in source.
+Installed versions, real RF, media, geometry and MLD acceptance remain
+unverified. MLD.8.5–8.6 remain open.
