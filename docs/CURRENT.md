@@ -4,7 +4,7 @@
 
 | Bereich | Stand / nächster tatsächlicher Schritt |
 | --- | --- |
-| Core-Performance | PERF-FINAL.1 Fix 6 quellseitig: nicht blockierende Provider-Generation-Abfrage. Reale Messung und verbliebene Timer-/Agent-/Change-Feed-Wartezeiten offen. |
+| Core-Performance | PERF-FINAL.1 Fix 6 real gemessen (30 min); verbleibender Native-Binding-Stall im Futex-Wartezustand belegt. Fix 7 quellseitig: nicht wartende passive Timer-Auswahl und Agent-Abfrage; Build/CI und reale Abnahme offen. |
 | MLD / Medienrechte | **Priorität: MLD-Import vollständig abschließen.** Tester meldet erfolgreiche Transcodierung, Veröffentlichung, native Wiedergabe und Sprungmarken; `outcome_unknown` und Abschlussabnahme offen. [Media Tools](../addons/media-tools/ROADMAP.md), [PERM.7–12](planning/media-path-permissions.md), [MLD-Integration](../packaging/mld66/README-first-run.md). |
 | Recording / Home | Bestandserhalt nach VDR-Neustart REAL-YAVDR PASS (09.12., 1.125 Aufnahmen); keine vollständige Performance-/Remote-Abnahme. [Nachweis](development/recording-inventory-metadata-recovery-20261209.md). |
 | Music | Initiale Quellintegration abgeschlossen (#569); weitere UI-/Playback-/Performance-Arbeiten und Paketierung in der [Music-Roadmap](../addons/music/ROADMAP.md). |
@@ -31,9 +31,11 @@ Phase 70 - Recommendation and Content Knowledge Graph
 
 [Phase 69 Closeout](development/phase-69-closeout.md). Phase 70 benötigt eine eigene akzeptierte Runtime-ADR. Die [Strict Roadmap](planning/roadmap.md) bestimmt die Reihenfolge; unabhängige Workstreams bleiben eigenständig.
 
-## PERF-FINAL.1 – Provider-Generation Fix 6 (13.12.2026)
+## PERF-FINAL.1 – Fix 6 reale Messung / Fix 7 passive Timer-Auswahl (13.12.2026)
 
-Fix 5: real bis 4322 ms Provider-Generation und 5514 ms Core-Tick. Fix 6 verwendet den bestehenden nicht wartenden SQLite-Maintenance-Lease, behält Completion und Generation-Fences und unterscheidet nicht verfügbare Beobachtung von bestätigter Agent-Abwesenheit. Build/CI und reale Messung für Fix 6 nicht bestätigt. Keine neuen Worker oder Polling-Schleifen.
+Fix 5: real bis 4322 ms Provider-Generation und 5514 ms Core-Tick (66 min). Fix 6 `e235c85d39b97` wurde auf yaVDR gebaut, installiert und nach Warmup 30 min gemessen; VDR-PID blieb gleich. 61 protokollierte Core-Tick-Stalls, 31 über 1000 ms, Maximum 3878 ms. Keine protokollierten Provider-Generation-, Backend-Poll- oder Provider-Completion-Stalls im regulären Fenster; kein Beleg für vollständige Latenzfreiheit. Native-Binding-Refresh bis 2891 ms, Timer-CREATE bis 3849 ms und Agent-Handler bis 4004 ms bleiben offen. Trace war aus; unterschiedliche Messdauer und Last verhindern einen gleichwertigen Benchmark.
+
+Ereignisaufnahme 11:13:19: Native-Binding-Refresh 2482 ms / Core-Tick 2484 ms, 49/49 Hauptthread-Stichproben `futex_do_wait`, keine gemessene CPU-/Runqueue-Zeit. Sperrwartezeit belegt; konkrete Mutex-Identität und Halter nicht bewiesen. Fix 7 verwendet die bestehende nicht wartende SQLite-Maintenance-Lease für die periodische Binding-Selektion und den vorhandenen nicht wartenden Agent-Lookup. Bei Konkurrenz bleibt der Cursor am noch nicht bearbeiteten Binding; vorhandener Tick wiederholt, kein neuer Worker, keine neue Poll-Schleife oder Autorisierung. Synchroner Start und Readback-/CAS-Fences unverändert. Tests für beide vorhandenen Mutex-Arten und erfolgreichen Retry ergänzt; Build/CI/REAL-YAVDR für Fix 7 noch nicht nachgewiesen. Agent-Handler, CREATE und Completion separat weiter untersuchen.
 
 ## PERM – gemeinsame Medienpfade (11.12.2026)
 

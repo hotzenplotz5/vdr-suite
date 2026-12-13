@@ -241,10 +241,18 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
             std::chrono::system_clock::now().time_since_epoch()).count();
         if (now > 210)
         {
-            const auto candidates =
-                nativeTimerBindingRepository_->listManagedForFreshness(
+            vdrsuite::timers::NativeTimerBindingRepositoryListResult candidates;
+            bool available = true;
+            if (providerPollingAsync_) {
+                available = nativeTimerBindingRepository_->tryListManagedForFreshness(
+                    nativeTimerRefreshCursor_, now - 180, 4, candidates);
+            } else {
+                candidates = nativeTimerBindingRepository_->listManagedForFreshness(
                     nativeTimerRefreshCursor_, now - 180, 4);
-            if (candidates.ok())
+            }
+            // Contention is not an empty page: preserve the cursor and retry
+            // on the existing tick, without waiting on the listener thread.
+            if (available && candidates.ok())
             {
                 if (candidates.bindings.empty())
                     nativeTimerRefreshCursor_.clear();
@@ -261,9 +269,15 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
                 std::map<std::string, std::vector<PassiveRequest>> batches;
                 for (const auto& binding : candidates.bindings)
                 {
+                    std::optional<BackendAgentRecord> agent;
+                    if (providerPollingAsync_) {
+                        if (!backendAgentRepository_->tryFindAgentForBackend(
+                                binding.backendId, agent))
+                            break; // Retry this binding, not the next cursor.
+                    } else {
+                        agent = backendAgentRepository_->findAgentForBackend(binding.backendId);
+                    }
                     nativeTimerRefreshCursor_ = binding.nativeTimerBindingId;
-                    const auto agent = backendAgentRepository_
-                        ->findAgentForBackend(binding.backendId);
                     if (!agent || agent->revoked || agent->incompatible ||
                         agent->leaseExpiresAt < now ||
                         agent->backendGeneration < binding.backendGeneration)

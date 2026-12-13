@@ -4,8 +4,11 @@
 #include "NativeTimerObservation.h"
 
 #include <cassert>
+#include <chrono>
+#include <future>
 #include <iostream>
 #include <string>
+#include <sqlite3.h>
 
 using namespace vdrsuite::timers;
 
@@ -86,6 +89,42 @@ int main()
     const auto initialTail = repo.listManagedForFreshness("binding:a", 1400, 2);
     assert(initialTail.ok() && initialTail.bindings.size() == 1);
     assert(initialTail.bindings[0].nativeTimerBindingId == "binding:b");
+
+    // A listener tick must not wait for either existing SQLite lease. A
+    // deferred page must not be reported as a successful empty page or
+    // return stale output from the previous call. Release before get() so
+    // a regression fails the assertion rather than hanging the test.
+    const auto probe = [&] {
+        auto result = initialTail;
+        const bool available = repo.tryListManagedForFreshness(
+            "binding:a", 1400, 2, result);
+        return !available && !result.ok() && result.bindings.empty();
+    };
+    {
+        auto writer = db.acquireTransactionLease();
+        auto selection = std::async(std::launch::async, probe);
+        const auto status = selection.wait_for(std::chrono::milliseconds(500));
+        writer.unlock();
+        const bool deferred = selection.get();
+        assert(status == std::future_status::ready && deferred);
+    }
+    {
+        auto* mutex = sqlite3_db_mutex(db.handle());
+        assert(mutex);
+        sqlite3_mutex_enter(mutex);
+        auto selection = std::async(std::launch::async, probe);
+        const auto status = selection.wait_for(std::chrono::milliseconds(500));
+        sqlite3_mutex_leave(mutex);
+        const bool deferred = selection.get();
+        assert(status == std::future_status::ready && deferred);
+    }
+    NativeTimerBindingRepositoryListResult retried;
+    assert(repo.tryListManagedForFreshness("binding:a", 1400, 2, retried));
+    assert(retried.ok() && retried.bindings.size() == 1);
+    assert(retried.bindings[0].nativeTimerBindingId == "binding:b");
+    assert(repo.tryListManagedForFreshness("binding:b", 1400, 2, retried));
+    assert(retried.ok() && retried.bindings.empty());
+    std::cout << "NATIVE_TIMER_FRESHNESS_SELECTION_NONBLOCKING=PASS\n";
 
     // 300+ seconds after CREATE the passive strict-live observation may make
     // the binding eligible again without changing the authoritative fields.
