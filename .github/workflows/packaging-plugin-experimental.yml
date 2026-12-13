@@ -1556,6 +1556,8 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           set -euo pipefail
+          # dpkg --unpack deliberately bypasses APT dependency resolution.
+          apt-get install -y --no-install-recommends libavcodec60 libavformat60 libavutil58
           dpkg --unpack ./new-packages/vdr-suite-daemon_*.deb ./new-packages/vdr-suite-backend-agent_*.deb ./new-packages/vdr-plugin-suitebridge_*.deb
           for package in vdr-suite-daemon vdr-suite-backend-agent vdr-plugin-suitebridge; do
             test "$(dpkg-query -W -f='${Version}' "$package")" = '0.14.1-1~exp2'
