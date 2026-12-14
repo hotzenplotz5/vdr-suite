@@ -97,7 +97,7 @@ class ManualHandlerEvidenceTests(unittest.TestCase):
                                  "--root", str(self.root),
                                  "--manual-sha256", self.digest],
                                 check=True, capture_output=True, text=True)
-        self.assertEqual(len(json.loads(result.stdout)["modules"]), 3)
+        self.assertEqual(len(json.loads(result.stdout)["modules"]), 4)
         self.assertEqual(before, self.handler.read_bytes())
 
     @unittest.skipUnless(os.geteuid() == 0, "root ownership fixture only")
