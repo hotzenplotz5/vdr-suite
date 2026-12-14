@@ -1235,8 +1235,18 @@ bool DaemonRuntime::initialize()
             if (applied &&
                 vdrsuite::mediatools::validMediaImportResultRecordingEvidence(
                     result.resultEvidence) &&
-                result.dispatchState == "accepted_by_executor")
-                recordingCacheRefreshQueue_.request(assignment.backendId, 2);
+                result.dispatchState == "accepted_by_executor" &&
+                reason == "media_import_result_applied") {
+                recordingCacheRefreshQueue_.requestImportReadback(
+                    assignment.backendId, assignment.operationId);
+                // A concurrent inventory may have verified the operation
+                // between applyResult and registration. Close that race.
+                const auto current = mutationOperationRepository_->findById(assignment.operationId);
+                if (current.ok() && current.operation.state ==
+                        vdrsuite::operations::MutationOperationState::succeeded)
+                    recordingCacheRefreshQueue_.cancelImportReadback(
+                        assignment.backendId, assignment.operationId);
+            }
             return applied;
         });
     backendAgentCommandDeliveryService_->setMediaImportCleanupPublished(
@@ -2196,8 +2206,11 @@ bool DaemonRuntime::initialize()
     liveTransportController_ = std::make_unique<LiveTransportController>(*liveTransport_);
     if (mediaImportOperationFence_) {
         mediaImportOperationFence_->setOperationChanged(
-            [this](const std::string& /* backendId */,
+            [this](const std::string& backendId,
                    const std::string& operationId) {
+                // Initial result notification runs before registration. The
+                // later verified transition retires just this operation.
+                recordingCacheRefreshQueue_.cancelImportReadback(backendId, operationId);
                 if (deviceLiveEventHub_)
                     deviceLiveEventHub_->publishOperation(operationId);
             });
