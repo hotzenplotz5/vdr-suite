@@ -32,7 +32,10 @@ function refreshWeatherVisibility(backendId){
   const epoch=++weatherEpoch;
   const api=factory.createClient({baseUrl:window.location.origin+(window.VdrSuitePublicUrl?window.VdrSuitePublicUrl.basePath:''),credentials:'same-origin'});
   const current=()=>epoch===weatherEpoch&&backendId===selectedBackendId&&browserSessionFrontendActive;
-  api.getWeatherForecast({backendId,cache:'no-store'}).then(async data=>{
+  api.getWeatherForecast({backendId,cache:'no-store'}).catch(error=>{
+    if(error.status===503)return {backendId,enabled:true,providerAvailable:false};
+    throw error;
+  }).then(async data=>{
     if(!current()||!data||data.backendId!==backendId||data.enabled!==true)return;
     if(!window.VdrSuiteWeather)await window.VdrSuiteDeferredFrontendRuntimes.loadWeather();
     if(!current()||!window.VdrSuiteWeather)return;
@@ -49,7 +52,7 @@ function refreshWeatherVisibility(backendId){
         if(!enabled&&selectedModule==='weather')selectModule('overview');
       }
     });
-    weatherTab.disabled=false;
+    weatherTab.disabled=data.providerAvailable!==true;
     renderWeather();
   }).catch(()=>{});
 }

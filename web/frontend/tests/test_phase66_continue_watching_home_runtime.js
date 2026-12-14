@@ -343,6 +343,7 @@ const item = {
       resetMediaImportVisibility() {}, markSelected(id) {ctx.selectedBackendId = id;},
       resetImageGalleryVisibility() {galleryEvents.push('reset');},
       refreshImageGalleryVisibility(id) {galleryEvents.push(id);},
+      weatherOwner:null,resetWeatherVisibility() {},refreshWeatherVisibility() {},
       resetMusicVisibility() {musicEvents.push('reset');},
       refreshMusicVisibility(id) {musicEvents.push(id);},
       selectModule(name) {ctx.selectedModule = name; events.push(['home', snapshots.length]);}, refreshMediaImportVisibility() {},

@@ -191,7 +191,7 @@ async function verifySearchRecordingMount(searchSource) {
       recordingId:'rec_0123456789abcdef0123456789abcdef',backendId:'default',title:'Die Blechtrommel'
     })}
   };
-  const ctx={window,global:window,document,console,selectedModule:'overview',
+  const ctx={window,global:window,document,console,weatherOwner:null,selectedModule:'overview',
     placeMediaImportTab(){},placeImageGalleryTab(){},renderMediaToolsHomeShortcut(){},
     closeHomeHevcStream(){},clearMusicHome(){},clearImageGalleryHome(){},currentSnapshot:{},
     renderSelectedModule(){visible=window.getSelectedModule();},shouldPublishHomeResume(){return false;},

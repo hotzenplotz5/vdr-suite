@@ -31,12 +31,26 @@
       '.suite-weather-detail{grid-column:1/-1;color:#e5edf7;padding:1rem;background:#111e2e;border-radius:.8rem}.suite-weather-detail h3{margin:.2rem 0 .7rem}.suite-weather-current{display:flex;align-items:center;gap:1rem;margin-bottom:1rem}.suite-weather-current .suite-weather-icon{font-size:3rem}.suite-weather-current strong{font-size:2rem}.suite-weather-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.6rem;margin-bottom:1rem}.suite-weather-metric{background:#1b2b3d;padding:.65rem;border-radius:.5rem}.suite-weather-hourly{display:flex;gap:.45rem;overflow:auto;padding:.35rem 0 1rem}.suite-weather-hourly>div{min-width:4rem;text-align:center;padding:.5rem;background:#1b2b3d;border-radius:.4rem}.suite-weather-form{display:grid;gap:.65rem;margin-top:.7rem}.suite-weather-form label{display:grid;gap:.25rem}.suite-weather-form input{width:100%;box-sizing:border-box}.suite-weather-form[hidden]{display:none!important}@media(max-width:40rem){.suite-weather-grid{gap:.25rem;padding:0 .45rem .75rem}.suite-weather-card{font-size:.76rem}.suite-weather-card strong{font-size:1rem}.suite-weather-header small{max-width:5rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.suite-weather-header{padding:.35rem}.suite-weather-icon{font-size:1.3rem}}';
     doc.head.appendChild(s);
   }
+  // Match Image Gallery's established browser-local presentation preference
+  // pattern. No weather data, key, location, or other credentials persisted.
+  function preferences(backendId){
+    try{
+      const p=JSON.parse(global.localStorage.getItem('vdr-suite.weather.display.'+backendId)||'{}');
+      return {header:p.header!==false,rail:p.rail!==false};
+    }catch(_){return {header:true,rail:true};}
+  }
+  function savePreferences(backendId,p){
+    try{global.localStorage.setItem('vdr-suite.weather.display.'+backendId,JSON.stringify({header:p.header===true,rail:p.rail===true}));}catch(_){}
+    if(global.dispatchEvent&&global.CustomEvent)global.dispatchEvent(new global.CustomEvent('vdr-suite:weather-display-changed',{detail:{backendId}}));
+  }
   function mount(opts){
     const doc=(opts.header||opts.rail).ownerDocument,locale=opts.locale||'de';
     const en=locale.startsWith('en'),word=(de,enText)=>en?enText:de;
     styles(doc);
     let data=opts.initial,stale=false,home=false,detail=null,disposed=false,busy=false,pending=false,source=null,connected=false;
     const options={backendId:opts.backendId,cache:'no-store'};
+    const displayChanged=e=>{if(e.detail&&e.detail.backendId===opts.backendId)paint();};
+    if(global.addEventListener)global.addEventListener('vdr-suite:weather-display-changed',displayChanged);
     function valid(v){return v&&v.backendId===opts.backendId&&typeof v.enabled==='boolean'&&(!v.enabled||v.providerAvailable===true);}
     function currentText(p){return p&&p.summary?String(p.summary):word('Wetter','Weather');}
     function paintDays(host,days,interactive=true){
@@ -53,12 +67,12 @@
     }
     function paint(){
       if(disposed)return;
-      const enabled=valid(data)&&data.enabled, p=enabled?data.current:null;
+      const enabled=valid(data)&&data.enabled, p=enabled?data.current:null,display=preferences(opts.backendId);
       const days=enabled&&Array.isArray(data.daily)?data.daily:[];
       const staleText=stale?word('Letzter verfügbarer Stand','Last available data'):data&&data.refreshPending?word('Aktualisierung ausstehend','Refresh pending'):'';
       if(opts.header){
-        opts.header.replaceChildren();opts.header.hidden=!enabled||!p;
-        if(enabled&&p){
+        opts.header.replaceChildren();opts.header.hidden=!enabled||!p||!display.header;
+        if(!opts.header.hidden){
           const b=button(doc,'',opts.open,'suite-weather-header');
           b.setAttribute('aria-label',word('Wetterdetails öffnen','Open weather details'));
           b.appendChild(el(doc,'span',icon(p),'suite-weather-icon'));
@@ -69,7 +83,7 @@
         }
       }
       if(opts.rail){
-        opts.rail.replaceChildren();opts.rail.hidden=!enabled||!home||!days.length;
+        opts.rail.replaceChildren();opts.rail.hidden=!enabled||!home||!days.length||!display.rail;
         if(!opts.rail.hidden){
           const title=el(doc,'div',undefined,'suite-weather-title');
           title.appendChild(el(doc,'h3',word('Wettervorhersage','Weather forecast')));
@@ -134,7 +148,7 @@
     }
     paint();
     return {backendId:opts.backendId,refresh,setView(showHome,host){home=showHome;detail=host;paint();},
-      dispose(){disposed=true;if(source)source.close();for(const host of [opts.header,opts.rail])if(host){host.hidden=true;host.replaceChildren();}detail=null;}};
+      dispose(){disposed=true;if(global.removeEventListener)global.removeEventListener('vdr-suite:weather-display-changed',displayChanged);if(source)source.close();for(const host of [opts.header,opts.rail])if(host){host.hidden=true;host.replaceChildren();}detail=null;}};
   }
   function renderSettings(card,opts){
     const doc=card.ownerDocument,en=String(opts.locale||'').startsWith('en'),word=(de,english)=>en?english:de;
@@ -155,12 +169,22 @@
     const interval=input(word('Aktualisierungsintervall (Minuten)','Update interval (minutes)'),'number');interval.min=10;interval.max=1440;interval.step=1;
     const save=button(doc,word('Speichern','Save'),saveSettings);form.appendChild(info);form.appendChild(save);
     card.appendChild(el(doc,'h3',word('Wetter','Weather')));card.appendChild(status);card.appendChild(toggle);card.appendChild(form);
+    const display=el(doc,'div');display.appendChild(el(doc,'h4',word('Darstellung in diesem Browser','Display in this browser')));
+    const pref=preferences(opts.backendId);
+    function check(name,value){
+      const label=el(doc,'label',name),field=el(doc,'input');field.type='checkbox';field.checked=value;label.appendChild(field);display.appendChild(label);return field;
+    }
+    const showHeader=check(word('Aktuelles Wetter im Kopfbereich','Current weather in header'),pref.header);
+    const showRail=check(word('Wettervorhersage auf Media Home','Weather forecast on Media Home'),pref.rail);
+    function updateDisplay(){savePreferences(opts.backendId,{header:showHeader.checked,rail:showRail.checked});}
+    showHeader.addEventListener('change',updateDisplay);showRail.addEventListener('change',updateDisplay);
+    card.appendChild(display);
     const options={backendId:opts.backendId,cache:'no-store'};
     function notify(){if(global.dispatchEvent&&global.CustomEvent)global.dispatchEvent(new global.CustomEvent('vdr-suite:weather-activation-changed',{detail:{backendId:opts.backendId}}));}
     function controls(){
       toggle.disabled=busy||!activation||activation.installationState==='absent';
       toggle.textContent=activation.desiredEnabled?word('Deaktivieren','Disable'):word('Aktivieren','Enable');
-      form.hidden=!activation.desiredEnabled;
+      form.hidden=!activation.desiredEnabled;display.hidden=!activation.desiredEnabled;
       for(const field of [key,city,lat,lon,interval,save])field.disabled=busy||!config;
     }
     function apply(c){

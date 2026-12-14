@@ -93,6 +93,7 @@ const context = {
   resetImageGalleryVisibility() {
     resetImageGalleryCalls += 1;
   },
+  resetWeatherVisibility() {},
   resetMusicVisibility() {
     resetMusicCalls += 1;
   },
