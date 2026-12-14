@@ -911,6 +911,13 @@
   }
 
   // Music uses backend-scoped provider identities. Keep 64-bit IDs opaque.
+  function weatherPath(options,resource) {
+    if(!options||typeof options.backendId!=='string'||
+       !/^[A-Za-z0-9._-]{1,128}$/.test(options.backendId)||
+       ['.','..'].includes(options.backendId)||!['forecast','settings'].includes(resource))
+      throw new Error('Invalid weather backend or resource');
+    return '/api/v1/addons/weather/'+resource+'?backendId='+encodeURIComponent(options.backendId);
+  }
   function musicPath(options, resource) {
     if (!options || typeof options.backendId !== 'string' ||
         !/^[A-Za-z0-9._-]{1,128}$/.test(options.backendId))
@@ -3275,6 +3282,15 @@
           throw new Error('Media Check requires opaque checkId');
         }
         return request(mediaImportPath(value, 'media-checks/' + value.checkId), value);
+      },
+      getWeatherForecast(options) {
+        return request(weatherPath(options,'forecast'),options);
+      },
+      getWeatherSettings(options) {
+        return request(weatherPath(options,'settings'),options);
+      },
+      saveWeatherSettings(options,body) {
+        return requestPublicJsonPost(weatherPath(options,'settings'),options,body).then(result=>result.data);
       },
       getMusicCapabilities(options) {
         return request(musicPath(options, 'capabilities'), options);

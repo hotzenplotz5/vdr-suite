@@ -896,3 +896,12 @@ test-addon-image-heif: addon-image-heif
 	python3 addons/image-gallery/tests/test_heif_preview.py "$(BUILD_DIR)/addons/vdr-suite-heif-preview" "$(BUILD_DIR)/addons/test_heif_preview"
 
 test-ci-fast: test-addon-image-heif
+
+.PHONY: test-addon-weather-frontend
+test-addon-weather-frontend:
+	node --check web/frontend/modules/weather.js
+	node web/frontend/tests/test_weather_mount.js
+	node web/frontend/tests/test_weather_public_v1_client.js
+
+test-ci-frontend: test-addon-weather-frontend
+test-frontend-contracts: test-addon-weather-frontend

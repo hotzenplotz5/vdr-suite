@@ -8,7 +8,7 @@
     const i=String(p&&p.icon||'').toLowerCase();
     if(/thunder|^11/.test(i))return '⛈';
     if(/snow|sleet|^13/.test(i))return '❄';
-    if(/rain|drizzle|^0[39]|^10/.test(i))return '🌧';
+    if(/rain|drizzle|^09|^10/.test(i))return '🌧';
     if(/fog|mist|^50/.test(i))return '🌫';
     if(/partly|^02/.test(i))return '⛅';
     if(/cloud|^0[34]/.test(i))return '☁';
@@ -39,10 +39,10 @@
     const options={backendId:opts.backendId,cache:'no-store'};
     function valid(v){return v&&v.backendId===opts.backendId&&typeof v.enabled==='boolean'&&(!v.enabled||v.providerAvailable===true);}
     function currentText(p){return p&&p.summary?String(p.summary):word('Wetter','Weather');}
-    function paintDays(host,days){
+    function paintDays(host,days,interactive=true){
       const grid=el(doc,'div',undefined,'suite-weather-grid');
       days.slice(0,5).forEach(p=>{
-        const day=button(doc,'',()=>opts.open(),'suite-weather-card');
+        const day=interactive?button(doc,'',()=>opts.open(),'suite-weather-card'):el(doc,'div',undefined,'suite-weather-card');
         day.appendChild(el(doc,'span',date(p.timeStamp,locale,{weekday:'short',day:'numeric'})));
         day.appendChild(el(doc,'span',icon(p),'suite-weather-icon'));
         day.appendChild(el(doc,'strong',degree(p.maxTemperature)));
@@ -89,7 +89,7 @@
           copy.appendChild(el(doc,'small',date(p.timeStamp,locale,{dateStyle:'short',timeStyle:'short'})+(data.currentIsForecast?' · '+word('Vorhersage','Forecast'):''),'suite-weather-muted'));
           current.appendChild(copy);panel.appendChild(current);
           const metrics=el(doc,'div',undefined,'suite-weather-metrics');
-          [[word('Wind','Wind'),metric(p.windSpeed,'km/h',3.6)],[word('Luftfeuchte','Humidity'),metric(p.humidity,'%',100)],[word('Luftdruck','Pressure'),metric(p.pressure,'hPa')],[word('Sichtweite','Visibility'),metric(p.visibility,'km',0.001)],[word('Sonnenaufgang','Sunrise'),date(p.sunrise,locale,{hour:'2-digit',minute:'2-digit'})],[word('Sonnenuntergang','Sunset'),date(p.sunset,locale,{hour:'2-digit',minute:'2-digit'})]].forEach(([name,value])=>{
+          [[word('Wind','Wind'),metric(p.windSpeed,'km/h')],[word('Luftfeuchte','Humidity'),metric(p.humidity,'%',100)],[word('Luftdruck','Pressure'),metric(p.pressure,'hPa')],[word('Sichtweite','Visibility'),metric(p.visibility,'km')],[word('Sonnenaufgang','Sunrise'),date(p.sunrise,locale,{hour:'2-digit',minute:'2-digit'})],[word('Sonnenuntergang','Sunset'),date(p.sunset,locale,{hour:'2-digit',minute:'2-digit'})]].forEach(([name,value])=>{
             const item=el(doc,'div',undefined,'suite-weather-metric');item.appendChild(el(doc,'small',name,'suite-weather-muted'));item.appendChild(el(doc,'strong',value));metrics.appendChild(item);
           });panel.appendChild(metrics);
         }
@@ -101,7 +101,7 @@
           if(finite(p.precipitationProbability))item.appendChild(el(doc,'small','💧 '+metric(p.precipitationProbability,'%',100)));hours.appendChild(item);
         });panel.appendChild(hours);
         panel.appendChild(el(doc,'h3',word('5-Tage-Vorhersage','5-day forecast')));
-        paintDays(panel,days);
+        paintDays(panel,days,false);
         detail.replaceChildren(panel);
       }
     }
