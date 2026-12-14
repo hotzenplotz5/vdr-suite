@@ -33,6 +33,7 @@ std::int64_t epgGenreEpochSeconds()
 
 bool processEpgTypeSnapshotPages(
     BackendRuntimeContext& context,
+    DaemonCacheRefreshExecutionGate::Lease& refreshLease,
     int maximumPages)
 {
     if (!context.epgTypeSnapshotTransport ||
@@ -46,12 +47,15 @@ bool processEpgTypeSnapshotPages(
 
     for (int pageIndex = 0; pageIndex < maximumPages; ++pageIndex)
     {
-        const SuiteBridgeEpgTypeSnapshotTransportPage page =
-            context.epgTypeSnapshotTransport->requestEpgTypeSnapshot(
+        // Only this EPG worker advances the cursor. Let recording refresh
+        // commit while waiting for VDR, then validate and persist under lease.
+        const auto page = DaemonCacheRefreshExecutionGate::runOutsideLease(refreshLease, [&] {
+            return context.epgTypeSnapshotTransport->requestEpgTypeSnapshot(
                 context.epgTypeSnapshotFrom,
                 context.epgTypeSnapshotUntil,
                 context.epgTypeSnapshotOffset,
                 EpgTypeSnapshotPageSize);
+        });
 
         if (!page.transportSucceeded)
         {
@@ -387,7 +391,7 @@ void DaemonRuntime::runEpgCacheWarmupWorker()
                                 ->epgTypeSnapshotComplete;
 
                         processEpgTypeSnapshotPages(
-                            *backendRuntimeContext,
+                            *backendRuntimeContext, refreshLease,
                             PeriodicEpgTypeSnapshotPages);
 
                         if (!snapshotWasComplete &&
@@ -620,7 +624,7 @@ void DaemonRuntime::refreshEpgCacheForAllBackends(const std::string& reason)
                 }
 
                 processEpgTypeSnapshotPages(
-                    *backendRuntimeContext,
+                    *backendRuntimeContext, refreshLease,
                     InitialEpgTypeSnapshotPages);
             }
         }

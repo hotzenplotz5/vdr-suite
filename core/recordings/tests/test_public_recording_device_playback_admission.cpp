@@ -139,6 +139,23 @@ int main() {
         Status::unavailable);
     online = true;
 
+    const PublicRecordingDevicePlaybackAdmission historyAdmission(resolver,
+        [&](const std::string& backend) {
+            return cache.statusForBackend(backend).hasReadableInventory();
+        });
+    const PublicRecordingDevicePlaybackAdmission playbackAdmission(resolver,
+        [&](const std::string& backend) {
+            return cache.statusForBackend(backend).state == "ready";
+        });
+    assert(cache.markRefreshFinished("backend-a", 1));
+    assert(cache.markRefreshStarted("backend-a"));
+    expect(historyAdmission.admit(valid, "backend-a", *publicId), Status::ready);
+    expect(historyAdmission.admit(revoked, "backend-a", *publicId), Status::unauthenticated);
+    expect(historyAdmission.admit(foreignGrant, "backend-a", *publicId), Status::forbidden);
+    expect(playbackAdmission.admit(valid, "backend-a", *publicId), Status::unavailable);
+    assert(cache.markRefreshFailed("backend-a", "refresh failed"));
+    expect(historyAdmission.admit(valid, "backend-a", *publicId), Status::unavailable);
+
     assert(cache.replaceRecordingsForBackend("backend-a", {}));
     expect(admission.admit(valid, "backend-a", *publicId),
         Status::notFound);

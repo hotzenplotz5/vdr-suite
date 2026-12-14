@@ -390,7 +390,7 @@ int runRecordingMediaHttpRuntime(
                             " admissions=" + std::to_string(admissionCount) + "\n");
                     return response;
                 };
-                if (cacheStatus.state != "ready")
+                if (!cacheStatus.hasReadableInventory())
                     return finish(error(503, "recording_backend_unavailable"), "cache_not_ready");
                 const auto actor = playbackBinding.resolve(
                     verifiedDevice, backendId);
@@ -399,13 +399,20 @@ int runRecordingMediaHttpRuntime(
                     return finish(error(403, "recording_progress_context_forbidden"), "binding_forbidden");
                 if (actor.status == DevicePlaybackActorStatus::unavailable)
                     return finish(error(503, "recording_progress_context_unavailable"), "binding_unavailable");
+                // Only the two read-only history projections may use committed
+                // inventory during refresh. Playback and progress retain the
+                // ready-only admission above. Recheck each scoped identity.
+                const PublicRecordingDevicePlaybackAdmission historyAdmission(
+                    targetResolver, [&recordingCache](const std::string& backend) {
+                        return recordingCache.statusForBackend(backend).hasReadableInventory();
+                    });
                 const auto admittedId = [&](const std::string& nativeId) -> std::optional<std::string> {
                     const auto started = HomePerfClock::now();
                     ++admissionCount;
                     const auto publicId = recordingIdentities.find(backendId, nativeId);
                     std::optional<std::string> result;
                     if (publicId) {
-                        const auto admitted = admission.admit(verifiedDevice, backendId, *publicId);
+                        const auto admitted = historyAdmission.admit(verifiedDevice, backendId, *publicId);
                         if (admitted.status == PublicRecordingDevicePlaybackAdmissionStatus::ready &&
                             admitted.recording.backendNativeId == nativeId)
                             result = publicId;

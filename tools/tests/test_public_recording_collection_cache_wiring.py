@@ -7,6 +7,26 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class RecordingCacheWiringTest(unittest.TestCase):
+    def test_history_only_can_use_committed_inventory_during_refresh(self):
+        source = (ROOT / "core/daemon/src/RecordingMediaHttpRuntime.cpp").read_text()
+        history = source.split("if (history || target.rfind(continuePath", 1)[1].split(
+            "const std::string progressPath", 1)[0]
+        self.assertIn("!cacheStatus.hasReadableInventory()", history)
+        self.assertIn("historyAdmission.admit(verifiedDevice, backendId, *publicId)", history)
+        self.assertIn("recordingCache.statusForBackend(backend).hasReadableInventory()", history)
+        self.assertIn("admitted.recording.backendNativeId == nativeId", history)
+        self.assertIn('recordingCache.statusForBackend(backend).state == "ready"', source)
+        self.assertNotIn("historyAdmission", source.replace(history, ""))
+
+    def test_epg_page_transport_releases_shared_refresh_gate(self):
+        source = (ROOT / "core/daemon/src/DaemonRuntimeEpgCache.cpp").read_text()
+        page = source.split("bool processEpgTypeSnapshotPages(", 1)[1].split(
+            "context.epgTypeSnapshotOffset = page.nextOffset", 1)[0]
+        transport = page.split("runOutsideLease(refreshLease,", 1)[1].split("});", 1)[0]
+        self.assertIn("requestEpgTypeSnapshot(", transport)
+        self.assertNotIn("applyEpgTypeSnapshot(", transport)
+        self.assertIn("applyEpgTypeSnapshot(", page)
+
     def test_flat_collection_reads_warmed_backend_cache(self):
         source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
         section = source.split("registerRecordingCollectionLookup(", 1)[1].split(

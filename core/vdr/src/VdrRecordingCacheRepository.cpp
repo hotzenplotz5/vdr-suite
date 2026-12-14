@@ -1082,6 +1082,9 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
     const auto started = std::chrono::steady_clock::now();
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     const auto locked = std::chrono::steady_clock::now();
+    auto prepared = locked, stepped = locked, finalized = locked;
+    int stepRc = -1;
+    bool counted = false;
     const auto reportSlowStatus = [&] {
         const auto finished = std::chrono::steady_clock::now();
         const auto us = [](auto elapsed) {
@@ -1090,7 +1093,12 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
         if (us(finished - started) >= 250000)
             std::cerr << ("CORE_RECORDING_CACHE_STATUS mutex_wait_us=" +
                 std::to_string(us(locked - started)) +
-                " sqlite_read_us=" + std::to_string(us(finished - locked)) + "\n");
+                " sqlite_read_us=" + std::to_string(us(finished - locked)) +
+                " prepare_us=" + std::to_string(us(prepared - locked)) +
+                " step_us=" + std::to_string(us(stepped - prepared)) +
+                " finalize_us=" + std::to_string(us(finalized - stepped)) +
+                " count_us=" + std::to_string(counted ? us(finished - finalized) : 0) +
+                " step_rc=" + std::to_string(stepRc) + "\n");
     };
 
     VdrRecordingCacheStatus status;
@@ -1103,13 +1111,13 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
         "FROM vdr_recording_cache_status "
         "WHERE backend_id = ?;";
 
-    if (sqlite3_prepare_v2(
-            statusReadDatabase_.handle(),
-            sql,
-            -1,
-            &stmt,
-            nullptr) != SQLITE_OK)
+    const int prepareRc = sqlite3_prepare_v2(
+        statusReadDatabase_.handle(), sql, -1, &stmt, nullptr);
+    prepared = std::chrono::steady_clock::now();
+    if (prepareRc != SQLITE_OK)
     {
+        stepped = finalized = prepared;
+        counted = true;
         status.totalCount = countOn(statusReadDatabase_, status.backendId);
         status.state = status.totalCount > 0 ? "ready" : "empty";
         reportSlowStatus();
@@ -1117,8 +1125,9 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
     }
 
     bindText(stmt, 1, status.backendId);
-
-    const bool hasStatus = sqlite3_step(stmt) == SQLITE_ROW;
+    stepRc = sqlite3_step(stmt);
+    stepped = std::chrono::steady_clock::now();
+    const bool hasStatus = stepRc == SQLITE_ROW;
     if (hasStatus)
     {
         status.state = columnText(stmt, 0);
@@ -1128,10 +1137,12 @@ VdrRecordingCacheStatus VdrRecordingCacheRepository::statusForBackend(
         status.lastError = columnText(stmt, 4);
     }
     sqlite3_finalize(stmt);
+    finalized = std::chrono::steady_clock::now();
 
     // A positive committed status already supplies the count. Only query
     // the catalog for missing/zero-count status rows, preserving fallback.
-    if (!hasStatus || status.totalCount <= 0)
+    counted = !hasStatus || status.totalCount <= 0;
+    if (counted)
         status.totalCount = countOn(statusReadDatabase_, status.backendId);
     if (!hasStatus)
         status.state = status.totalCount > 0 ? "ready" : "empty";
