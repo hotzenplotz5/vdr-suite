@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <locale>
 #include <sstream>
+#include <string_view>
 
 namespace vdrsuite::weatheraddon {
 enum class Endpoint { Forecast, Settings };

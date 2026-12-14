@@ -1079,6 +1079,67 @@ int main()
         assert(pictureReads == before + 1);
     }
 
+    // Weather uses existing backend read authorization and administrator
+    // browser settings/activation admission, not a separate grant.
+    unsigned weatherReads=0,weatherWrites=0,weatherActivations=0;
+    bool weatherComplete=false;
+    server.setWeatherApi(
+        [&](const RequestSecurityContext& actor,const std::string& path,DeferredProviderRead* pending)->ApiResponse {
+            assert(actor.authenticated()&&path=="/api/v1/addons/weather/forecast?backendId=default");
+            ++weatherReads;
+            if(pending) {
+                *pending=[&](bool cancelled)->std::optional<ApiResponse> {
+                    if(cancelled)return ApiResponse{503,"application/json","{}",{}};
+                    if(!weatherComplete)return std::nullopt;
+                    return ApiResponse{200,"application/json",R"({"enabled":true})",{{"Cache-Control","no-store"}}};
+                };
+                return {};
+            }
+            return ApiResponse{200,"application/json",R"({"enabled":true})",{{"Cache-Control","no-store"}}};
+        },
+        [&](const RequestSecurityContext&,const std::string&,const std::string&,const std::string&) {
+            ++weatherWrites;return ApiResponse{200,"application/json","{}",{}};
+        });
+    server.setWeatherActivation(
+        [&](const RequestSecurityContext&,const std::string&) {
+            ++weatherActivations;return ApiResponse{200,"application/json","{}",{}};
+        },
+        [&](const RequestSecurityContext&,const std::string&) {
+            ++weatherActivations;return ApiResponse{200,"application/json","{}",{}};
+        });
+    HttpServerRequest weather;
+    weather.method="GET";weather.path="/api/v1/addons/weather/forecast?backendId=default";
+    assert(server.handleRequest(weather).statusCode==401&&weatherReads==0);
+    authorize(weather);
+    const auto weatherResponse=server.handleRequest(weather);
+    assert(weatherResponse.statusCode==200&&weatherReads==1);
+    assert(weatherResponse.headers.at("Cache-Control")=="no-store");
+    weather.path+="&backendId=secondary";
+    assert(server.handleRequest(weather).statusCode==400&&weatherReads==1);
+    weather.path="/api/v1/addons/weather/forecast?backendId=default";
+    weather.deferLiveTimerRead=true;
+    auto pendingWeather=server.handleRequest(weather);
+    assert(pendingWeather.deferredProviderRead&&weatherReads==2);
+    auto completeWeather=std::move(pendingWeather.deferredProviderRead);
+    assert(!completeWeather(pendingWeather,false));
+    weatherComplete=true;
+    assert(completeWeather(pendingWeather,false)&&pendingWeather.statusCode==200);
+    assert(pendingWeather.headers.at("Cache-Control")=="no-store");
+
+    // Basic credentials, even when valid, do not authorize browser-only
+    // administrator settings. Never invoke a provider callback on rejection.
+    for(const std::string endpoint:{"settings","activation"}) {
+        HttpServerRequest adminWeather;
+        adminWeather.method="GET";adminWeather.path="/api/v1/addons/weather/"+endpoint+"?backendId=default";
+        assert(server.handleRequest(adminWeather).statusCode==401);
+        authorize(adminWeather);
+        assert(server.handleRequest(adminWeather).statusCode==403);
+        adminWeather.method="POST";
+        adminWeather.body=R"({"location":null,"updateInterval":null,"apiKey":"fixtureKey123"})";
+        assert(server.handleRequest(adminWeather).statusCode==403);
+        assert(weatherReads==2&&weatherWrites==0&&weatherActivations==0);
+    }
+
     unsigned musicReads=0;
     server.setMusicReadApi([&](const RequestSecurityContext& actor,const std::string& path) {
         assert(actor.authenticated());
