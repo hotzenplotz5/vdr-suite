@@ -14,15 +14,25 @@ enum class MediaImportMarkerOutcome {
     outcomeUnknown // Rename may have happened: reconcile, do not retry.
 };
 
+// Local journal only. Capture errno before descriptor cleanup can change it.
+// Steps are fixed literals and never contain filenames or source identities.
+struct MediaImportCleanupDiagnostic {
+    const char* step = "validation";
+    int error = 0;
+    bool unlinked = false;
+};
+
 // Uses the confirmed import source identity, not a pathname from the API.
 MediaImportCleanupOutcome cleanupMediaImportSource(
     const LocalMediaImportSource& trustedSource,
-    const std::string& sourceEvidence);
+    const std::string& sourceEvidence,
+    MediaImportCleanupDiagnostic* diagnostic = nullptr);
 // Only call after the Agent has independently confirmed a complete matching
 // VDR recording for this exact marked source at execution time.
 MediaImportCleanupOutcome cleanupConfirmedDuplicateSource(
     const LocalMediaImportSource& trustedSource,
-    const std::string& sourceEvidence);
+    const std::string& sourceEvidence,
+    MediaImportCleanupDiagnostic* diagnostic = nullptr);
 
 MediaImportMarkerOutcome markMediaImportSource(
     const LocalMediaImportSource& trustedSource,

@@ -61,15 +61,23 @@ bool insideRoot(const std::filesystem::path& root,
     return true;
 }
 
-Fd openDirectoryWithoutSymlinks(const std::filesystem::path& absolute)
+Fd openDirectoryWithoutSymlinks(const std::filesystem::path& absolute,
+                                MediaImportCleanupDiagnostic* diagnostic = nullptr)
 {
     Fd current(::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
-    if (current.get() < 0 || !safeAbsolute(absolute)) return Fd{};
+    if (current.get() < 0) {
+        if (diagnostic) *diagnostic = {"open_root", errno};
+        return Fd{};
+    }
+    if (!safeAbsolute(absolute)) return Fd{};
     for (const auto& part : absolute.relative_path()) {
         if (part.empty()) continue;
         Fd next(::openat(current.get(), part.c_str(),
                          O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
-        if (next.get() < 0) return Fd{};
+        if (next.get() < 0) {
+            if (diagnostic) *diagnostic = {"open_directory", errno};
+            return Fd{};
+        }
         current = std::move(next);
     }
     return current;
@@ -108,8 +116,18 @@ bool markedBefore(const std::string& stem)
 
 MediaImportCleanupOutcome cleanupMediaImportSourceImpl(
     const LocalMediaImportSource& source, const std::string& sourceEvidence,
-    bool markedDuplicate)
+    bool markedDuplicate, MediaImportCleanupDiagnostic* diagnostic)
 {
+    if (diagnostic) *diagnostic = {};
+    using Outcome = MediaImportCleanupOutcome;
+    const auto report = [diagnostic](const char* step, int error, Outcome outcome,
+                                     bool unlinked = false) {
+        if (diagnostic) *diagnostic = {step, error, unlinked};
+        return outcome;
+    };
+    const auto failed = [&](const char* step, int error) {
+        return report(step, error, error == ENOENT ? Outcome::alreadyAbsent : Outcome::failed);
+    };
     if (!validMediaImportSourceEvidence(sourceEvidence) ||
         !insideRoot(source.sourceRoot, source.sourceFile) ||
         !safeAbsolute(source.videoRoot) ||
@@ -138,48 +156,45 @@ MediaImportCleanupOutcome cleanupMediaImportSourceImpl(
         return MediaImportCleanupOutcome::notPerformed;
 
     Fd directory = openDirectoryWithoutSymlinks(
-        source.sourceFile.parent_path());
+        source.sourceFile.parent_path(), diagnostic);
     if (directory.get() < 0) return MediaImportCleanupOutcome::notPerformed;
     Fd input(::openat(directory.get(), name.c_str(),
         O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
-    if (input.get() < 0)
-        return errno == ENOENT
-            ? MediaImportCleanupOutcome::alreadyAbsent
-            : MediaImportCleanupOutcome::failed;
+    if (input.get() < 0) return failed("open_source", errno);
 
     struct stat opened{}, atName{};
-    if (::fstat(input.get(), &opened) != 0 ||
-        !sameIdentity(opened, source) ||
-        ::flock(input.get(), LOCK_EX | LOCK_NB) != 0)
-        return MediaImportCleanupOutcome::notPerformed;
+    if (::fstat(input.get(), &opened) != 0)
+        return report("fstat", errno, Outcome::notPerformed);
+    if (!sameIdentity(opened, source))
+        return report("opened_identity", 0, Outcome::notPerformed);
+    if (::flock(input.get(), LOCK_EX | LOCK_NB) != 0)
+        return report("flock", errno, Outcome::notPerformed);
     // Same inode, device, bytes and nanosecond mtime at both the opened fd
     // and pathname. A replaced basename or configured source ID is not a
     // deletion permit.
     if (::fstatat(directory.get(), name.c_str(), &atName,
                   AT_SYMLINK_NOFOLLOW) != 0)
-        return errno == ENOENT
-            ? MediaImportCleanupOutcome::alreadyAbsent
-            : MediaImportCleanupOutcome::failed;
+        return failed("fstatat", errno);
     if (!sameIdentity(atName, source))
-        return MediaImportCleanupOutcome::notPerformed;
+        return report("path_identity", 0, Outcome::notPerformed);
     if (::unlinkat(directory.get(), name.c_str(), 0) != 0)
-        return errno == ENOENT
-            ? MediaImportCleanupOutcome::alreadyAbsent
-            : MediaImportCleanupOutcome::failed;
-    return ::fsync(directory.get()) == 0
-        ? MediaImportCleanupOutcome::removed
-        : MediaImportCleanupOutcome::failed;
+        return failed("unlinkat", errno);
+    if (::fsync(directory.get()) != 0)
+        return report("directory_fsync", errno, Outcome::failed, true);
+    return report("complete", 0, Outcome::removed, true);
 }
 
 MediaImportCleanupOutcome cleanupMediaImportSource(
-    const LocalMediaImportSource& source, const std::string& evidence)
+    const LocalMediaImportSource& source, const std::string& evidence,
+    MediaImportCleanupDiagnostic* diagnostic)
 {
-    return cleanupMediaImportSourceImpl(source, evidence, false);
+    return cleanupMediaImportSourceImpl(source, evidence, false, diagnostic);
 }
 MediaImportCleanupOutcome cleanupConfirmedDuplicateSource(
-    const LocalMediaImportSource& source, const std::string& evidence)
+    const LocalMediaImportSource& source, const std::string& evidence,
+    MediaImportCleanupDiagnostic* diagnostic)
 {
-    return cleanupMediaImportSourceImpl(source, evidence, true);
+    return cleanupMediaImportSourceImpl(source, evidence, true, diagnostic);
 }
 
 MediaImportMarkerOutcome markMediaImportSource(
