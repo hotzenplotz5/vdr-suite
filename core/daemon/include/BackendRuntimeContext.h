@@ -33,6 +33,7 @@
 #include "SuiteBridgeHbbtvRuntimeResolver.h"
 #include "SuiteBridgeLocalControlTransport.h"
 #include "../../../addons/music/include/MusicRuntime.h"
+#include "../../../addons/weather/include/WeatherRuntime.h"
 #include "SuiteBridgeRecordingCutStateResolver.h"
 #include "SuiteBridgeRecordingMarksResolver.h"
 #include "SuiteBridgeRecordingMetadataResolver.h"
@@ -90,6 +91,7 @@ struct BackendRuntimeContext
     std::unique_ptr<vdrsuite::agent::SuiteBridgeLocalControlTransport>
         providerLocalControlTransport;
     std::unique_ptr<vdrsuite::musicaddon::MusicRuntime> musicRuntime;
+    std::unique_ptr<vdrsuite::weatheraddon::WeatherRuntime> weatherRuntime;
     // Serial Core owner only; provider callback increments the runtime hint.
     bool musicEventsStarted = false;
     std::uint64_t musicPublishedHint = 0;

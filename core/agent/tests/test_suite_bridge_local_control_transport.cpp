@@ -1,5 +1,6 @@
 #include "SuiteBridgeLocalControlTransport.h"
 #include "../../../addons/music/include/MusicMutationApi.h"
+#include "../../../addons/weather/include/WeatherRuntime.h"
 
 #include <algorithm>
 #include <atomic>
@@ -671,6 +672,39 @@ int main()
         {SuiteBridgeTransportStatus::Failed,0,{},"private diagnostic"}))=="socket_or_protocol_failed");
     assert(std::string(nativeReplayEvidenceFailure(
         {SuiteBridgeTransportStatus::Success,900,"private payload",{}}))=="unexpected_bridge_reply");
+
+    {
+        namespace addon=vdrsuite::weatheraddon;
+        const std::string config=R"({"city":"Hamburg","latitude":53.5694,"longitude":10.0372,"updateInterval":30,"apiKeyConfigured":true,"refreshPending":false})";
+        const std::string point=R"({"timeStamp":123,"temperature":-2.5,"apparentTemperature":-3e0,"minTemperature":-4,"maxTemperature":1,"summary":"Wolken","icon":"cloudy","precipitationAmount":0,"precipitationProbability":0.1,"precipitationType":"","humidity":0.8,"windSpeed":12,"windBearing":270,"visibility":null,"cloudCover":0.5,"pressure":1024,"sunrise":100,"sunset":200})";
+        const std::string snapshot="{\"schema\":1,\"config\":"+config+
+            ",\"currentIsForecast\":false,\"current\":"+point+",\"hourly\":[],\"daily\":[]}";
+        addon::Snapshot parsed;
+        assert(addon::decodeSnapshot(snapshot,parsed)&&parsed.config&&parsed.current);
+        assert(parsed.current->temperature==-2.5 && !parsed.current->visibility);
+        assert(parsed.config->apiKeyConfigured && parsed.config->city=="Hamburg");
+        assert(!addon::decodeSnapshot(snapshot+"{}",parsed));
+        assert(!addon::decodeSnapshot(R"({"schema":1,"config":null,"currentIsForecast":true,"current":null,"hourly":[],"daily":[]})",parsed));
+        assert(!addon::decodeSnapshot(R"({"schema":1,"config":{"apiKey":"secret"},"currentIsForecast":false,"current":null,"hourly":[],"daily":[]})",parsed));
+        const std::string legacy=R"({"schema":1,"config":null,"currentIsForecast":false,"current":null,"hourly":[],"daily":[]})";
+        assert(addon::decodeSnapshot(legacy,parsed)&&!parsed.config&&!parsed.current);
+        addon::ConfigReply update;
+        assert(addon::decodeConfigReply("{\"schema\":1,\"result\":1,\"config\":"+config+"}",update));
+        assert(update.result==addon::ConfigResult::Applied && update.config.apiKeyConfigured);
+        assert(!addon::decodeConfigReply("{\"schema\":1,\"result\":1,\"config\":"+config+",\"apiKey\":\"secret\"}",update));
+        const std::string weatherPath="/tmp/vdr-suite-weather-control-"+std::to_string(getpid())+".sock";
+        SuiteBridgeLocalControlTransportConfig weatherConfig;weatherConfig.socketPath=weatherPath;
+        SuiteBridgeLocalControlTransport transport(weatherConfig);
+        addon::WeatherRuntime runtime("backend-weather",transport);
+        assert(runtime.backendId()=="backend-weather");
+        assert(runtime.snapshot().status==addon::ReadStatus::Unavailable);
+        std::thread provider([&] {serveOperation(weatherPath,Operation::WeatherSnapshot,900,snapshot);});
+        waitForSocket(weatherPath);
+        const auto read=runtime.snapshot();
+        assert(read.status==addon::ReadStatus::Ready&&read.snapshot&&read.snapshot->current&&
+               read.snapshot->current->temperature==-2.5);
+        provider.join();
+    }
 
     const std::string musicPath =
         "/tmp/vdr-suite-music-control-" + std::to_string(getpid()) + ".sock";
