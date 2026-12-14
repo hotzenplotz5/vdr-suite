@@ -1,6 +1,6 @@
 # Weather — optional VDR-Suite add-on
 
-**Development kickoff, 2026-12-14.** The maintainer approved the weather workstream, placement in both Home views, and central configuration of the native provider from Suite settings. No Suite runtime implementation or activation is claimed yet. See [ROADMAP](ROADMAP.md).
+**Development kickoff, 2026-12-14.** The maintainer approved the weather workstream, placement in both Home views, and central configuration of the native provider from Suite settings. Suite runtime and Web/SuiteOSD source candidates now exist; full runtime, package and TV acceptance remain pending. See [ROADMAP](ROADMAP.md).
 
 ## Native provider
 
