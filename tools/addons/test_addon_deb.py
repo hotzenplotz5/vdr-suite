@@ -35,6 +35,7 @@ class DebianAddonTests(unittest.TestCase):
             "rectools": "vdr-suite-addon-media-tools",
             "image": "vdr-suite-addon-image",
             "music": "vdr-suite-addon-music",
+            "weather": "vdr-suite-addon-weather",
         }
         for module, package_name in expected.items():
             with self.subTest(module=module):

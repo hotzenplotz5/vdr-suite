@@ -169,7 +169,7 @@ def examine(root: Path, module: str, package: str, manifest_version: str) -> dic
             raise LedgerError("unsafe-root")
         if not re.fullmatch(r"[a-z][a-z0-9-]{1,100}", package):
             raise LedgerError("unsafe-package")
-        if module not in ("rectools", "image", "music"):
+        if module not in ("rectools", "image", "music", "weather"):
             raise LedgerError("unregistered-module")
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", manifest_version):
             raise LedgerError("invalid-version")
