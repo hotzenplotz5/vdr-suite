@@ -13,13 +13,13 @@ let mediaImportKnownBackendId = '';
 let mediaToolsHomeAllowedBackendId = '';
 const mediaImportTab = document.querySelector('.module-tab[data-module="media-import"]');
 const imageGalleryTab = document.querySelector('.module-tab[data-module="image-gallery"]');
-const weatherTab=document.querySelector('.module-tab[data-module="weather"]');
-let weatherOwner=null,weatherEpoch=0;
+// Weather details are opened from the header and Home rail, not a navigation tab.
+let weatherOwner=null,weatherEpoch=0,weatherEnabled=false;
 function resetWeatherVisibility(){
   ++weatherEpoch;
   if(weatherOwner)weatherOwner.dispose();
   weatherOwner=null;
-  if(weatherTab){weatherTab.hidden=true;weatherTab.disabled=true;}
+  weatherEnabled=false;
 }
 function renderWeather(){
   if(!weatherOwner)return;
@@ -27,7 +27,7 @@ function renderWeather(){
 }
 function refreshWeatherVisibility(backendId){
   const factory=window.VdrSuitePublicV1Client;
-  if(!weatherTab||!factory||!browserSessionFrontendActive||!backendId)return;
+  if(!factory||!browserSessionFrontendActive||!backendId)return;
   if(weatherOwner&&weatherOwner.backendId===backendId){weatherOwner.refresh();return;}
   const epoch=++weatherEpoch;
   const api=factory.createClient({baseUrl:window.location.origin+(window.VdrSuitePublicUrl?window.VdrSuitePublicUrl.basePath:''),credentials:'same-origin'});
@@ -46,13 +46,11 @@ function refreshWeatherVisibility(backendId){
       createSource:musicChangeSource,open:()=>selectModule('weather'),
       onEnabled:enabled=>{
         if(!current())return;
-        weatherTab.disabled=!enabled;
-        // The compact header and forecast cards are the entry points.
-        weatherTab.hidden=true;
+        weatherEnabled=enabled;
         if(!enabled&&selectedModule==='weather')selectModule('overview');
       }
     });
-    weatherTab.disabled=data.providerAvailable!==true;
+    weatherEnabled=data.providerAvailable===true;
     renderWeather();
   }).catch(()=>{});
 }
@@ -4677,7 +4675,7 @@ function selectModule(moduleName) {
       (!mediaImportTab || mediaImportTab.hidden || mediaImportTab.disabled)) return;
   if (moduleName === 'image-gallery' && (!imageGalleryTab || imageGalleryTab.hidden || imageGalleryTab.disabled)) return;
   if(moduleName==='music'&&(!musicTab||musicTab.hidden||musicTab.disabled)) return;
-  if(moduleName==='weather'&&(!weatherOwner||!weatherTab||weatherTab.disabled))return;
+  if(moduleName==='weather'&&(!weatherOwner||!weatherEnabled))return;
   const previousModule = selectedModule;
   // Home's capture-phase navigation and programmatic returns do not reach
   // the old Recording tab click listeners. Release the shared mount here,
