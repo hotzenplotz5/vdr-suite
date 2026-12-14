@@ -484,6 +484,9 @@ if (typeof window !== 'undefined') {
     loadImageGallery: () => loadVdrSuiteDeferredRuntime(
       'vdr-suite-image-gallery-runtime', '/frontend/modules/image-gallery.js',
       () => Boolean(window.VdrSuiteImageGallery)),
+    loadWeather: () => loadVdrSuiteDeferredRuntime(
+      'vdr-suite-weather-runtime', '/frontend/modules/weather.js',
+      () => Boolean(window.VdrSuiteWeather)),
     loadMusic: () => loadVdrSuiteDeferredRuntime(
       'vdr-suite-music-runtime', '/frontend/modules/music.js',
       () => Boolean(window.VdrSuiteMusic))

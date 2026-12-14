@@ -47,6 +47,12 @@ stage-music-runtime:
 	$(MAKE) stage-addon MODULE=music DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
 	$(INSTALL) -D -m 0644 web/frontend/modules/music.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/music.js"
 
+# Explicit optional Weather UI, no provider installation or activation.
+.PHONY: stage-weather-runtime
+stage-weather-runtime:
+	$(MAKE) stage-addon MODULE=weather DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
+	$(INSTALL) -D -m 0644 web/frontend/modules/weather.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/weather.js"
+
 # Build a standalone, explicitly nonfunctional Debian metadata scaffold package.
 # No install, dependency changes or daemon access; caller owns output directory.
 build-addon-deb:

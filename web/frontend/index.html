@@ -796,6 +796,7 @@
             <h1>vdr-suite</h1>
             <p>Media Home</p>
           </div>
+          <div data-weather-header hidden></div>
         </header>
         <div id="vdr-suite-pwa-install" class="pwa-install-row" hidden>
           <button id="vdr-suite-pwa-install-button" class="pwa-install-button" type="button" data-i18n="shell.installApp">VDR-Suite installieren</button>
@@ -904,6 +905,7 @@
           <button type="button" class="module-tab" data-module="channelsort" data-i18n="module.channelSort">Kanäle sortieren</button>
           <button type="button" class="module-tab" data-module="timers" data-i18n="module.timers">Timer</button>
           <button type="button" class="module-tab" data-module="searchtimers" data-i18n="module.searchTimers">Suchtimer</button>
+          <button type="button" class="module-tab" data-module="weather" hidden disabled>Wetter</button>
           <button type="button" class="module-tab" data-module="music" data-i18n="module.music" hidden disabled>Musik</button>
           <button type="button" class="module-tab" data-module="image-gallery" data-i18n="module.imageGallery" hidden disabled>Bilder</button>
         </nav>
@@ -922,6 +924,7 @@
         <section class="media-home-only media-home-additional-sections" data-home-zone="additional-sections" aria-label="Weitere Media-Home-Bereiche"></section>
         <section class="media-home-only media-home-discovery" data-home-zone="music" hidden></section>
         <section class="media-home-only media-home-discovery" data-home-zone="image-gallery" hidden></section>
+        <section class="media-home-only media-home-discovery" data-home-zone="weather" hidden></section>
       </section>
     </section>
   </main>

@@ -13,6 +13,49 @@ let mediaImportKnownBackendId = '';
 let mediaToolsHomeAllowedBackendId = '';
 const mediaImportTab = document.querySelector('.module-tab[data-module="media-import"]');
 const imageGalleryTab = document.querySelector('.module-tab[data-module="image-gallery"]');
+const weatherTab=document.querySelector('.module-tab[data-module="weather"]');
+let weatherOwner=null,weatherEpoch=0;
+function resetWeatherVisibility(){
+  ++weatherEpoch;
+  if(weatherOwner)weatherOwner.dispose();
+  weatherOwner=null;
+  if(weatherTab){weatherTab.hidden=true;weatherTab.disabled=true;}
+}
+function renderWeather(){
+  if(!weatherOwner)return;
+  weatherOwner.setView(selectedModule==='overview',selectedModule==='weather'?detailDataElement:null);
+}
+function refreshWeatherVisibility(backendId){
+  const factory=window.VdrSuitePublicV1Client;
+  if(!weatherTab||!factory||!browserSessionFrontendActive||!backendId)return;
+  if(weatherOwner&&weatherOwner.backendId===backendId){weatherOwner.refresh();return;}
+  const epoch=++weatherEpoch;
+  const api=factory.createClient({baseUrl:window.location.origin+(window.VdrSuitePublicUrl?window.VdrSuitePublicUrl.basePath:''),credentials:'same-origin'});
+  const current=()=>epoch===weatherEpoch&&backendId===selectedBackendId&&browserSessionFrontendActive;
+  api.getWeatherForecast({backendId,cache:'no-store'}).then(async data=>{
+    if(!current()||!data||data.backendId!==backendId||data.enabled!==true)return;
+    if(!window.VdrSuiteWeather)await window.VdrSuiteDeferredFrontendRuntimes.loadWeather();
+    if(!current()||!window.VdrSuiteWeather)return;
+    weatherOwner=window.VdrSuiteWeather.mount({
+      api,backendId,initial:data,locale:document.documentElement.lang,
+      header:document.querySelector('[data-weather-header]'),
+      rail:document.querySelector('[data-home-zone="weather"]'),
+      createSource:musicChangeSource,open:()=>selectModule('weather'),
+      onEnabled:enabled=>{
+        if(!current())return;
+        weatherTab.disabled=!enabled;
+        // The compact header and forecast cards are the entry points.
+        weatherTab.hidden=true;
+        if(!enabled&&selectedModule==='weather')selectModule('overview');
+      }
+    });
+    weatherTab.disabled=false;
+    renderWeather();
+  }).catch(()=>{});
+}
+if(typeof window.addEventListener==='function')window.addEventListener('vdr-suite:weather-activation-changed',event=>{
+  if(event.detail&&event.detail.backendId===selectedBackendId)refreshWeatherVisibility(selectedBackendId);
+});
 const musicTab = document.querySelector('.module-tab[data-module="music"]');
 let musicMount=null,musicEpoch=0,musicBackend='',musicClient=null,musicFeatures=null,musicHome=null,musicBrowserOwner=null,musicHomeSample={items:null,revision:null};
 function clearMusicHome(){
@@ -4174,6 +4217,7 @@ function renderSettingsView(data) {
       addonsSettings.render(panel, selectedBackendId);
       if (typeof addonsSettings.renderImageGallery === 'function') addonsSettings.renderImageGallery(panel, selectedBackendId);
       if (typeof addonsSettings.renderMusic === 'function') addonsSettings.renderMusic(panel, selectedBackendId);
+      if (typeof addonsSettings.renderWeather === 'function') addonsSettings.renderWeather(panel, selectedBackendId);
     });
   }
 
@@ -4476,6 +4520,7 @@ document.addEventListener('vdr-suite:hevc-activity-changed', function () {
 });
 
 function renderSelectedModule(data) {
+  if(selectedModule==='weather') {renderWeather();return;}
   if(selectedModule==='music') {
     if(!musicMount&&musicBackend===selectedBackendId&&window.VdrSuiteMusic&&musicClient) {
       const options=musicViewOptions();
@@ -4502,6 +4547,7 @@ function renderSelectedModule(data) {
     renderMediaToolsHomeShortcut();
     renderMusicHome();
     renderImageGalleryHome();
+    renderWeather();
     return;
   }
 
@@ -4628,6 +4674,7 @@ function selectModule(moduleName) {
       (!mediaImportTab || mediaImportTab.hidden || mediaImportTab.disabled)) return;
   if (moduleName === 'image-gallery' && (!imageGalleryTab || imageGalleryTab.hidden || imageGalleryTab.disabled)) return;
   if(moduleName==='music'&&(!musicTab||musicTab.hidden||musicTab.disabled)) return;
+  if(moduleName==='weather'&&(!weatherOwner||!weatherTab||weatherTab.disabled))return;
   const previousModule = selectedModule;
   // Home's capture-phase navigation and programmatic returns do not reach
   // the old Recording tab click listeners. Release the shared mount here,
@@ -4659,6 +4706,7 @@ function selectModule(moduleName) {
   }
 
   selectedModule = moduleName;
+  if(weatherOwner)weatherOwner.setView(false,null);
   if (moduleName !== 'overview') { closeHomeHevcStream(); clearMusicHome(); clearImageGalleryHome(); }
   renderMediaToolsHomeShortcut();
 
@@ -4726,6 +4774,7 @@ function loadBackendDetails(backend) {
   resetMediaImportVisibility(false);
   resetImageGalleryVisibility();
   resetMusicVisibility();
+  resetWeatherVisibility();
   selectedBackend = backend;
   const selector = backend.frontendSelector || backend;
   const backendId = selector.id || backend.backendId || 'default';
@@ -4743,6 +4792,7 @@ function loadBackendDetails(backend) {
     refreshMediaImportVisibility(backendId);
     refreshImageGalleryVisibility(backendId);
     refreshMusicVisibility(backendId);
+    refreshWeatherVisibility(backendId);
   }
 
   if (!clientApi || typeof clientApi.fetchClientBackendSnapshot !== 'function') {
@@ -5017,6 +5067,7 @@ function renderAuthenticationRequiredFrontend() {
   resetMediaImportVisibility(true);
   resetImageGalleryVisibility();
   resetMusicVisibility();
+  resetWeatherVisibility();
   selectedBackendId = '';
   selectedBackend = null;
   currentSnapshot = null;
