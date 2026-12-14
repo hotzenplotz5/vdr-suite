@@ -10,7 +10,7 @@ function harness(reply, restored, initialSources, sourceReadFailure) {
   const elements = [];
   function element(tag) {
     const obj = {
-      tag, textContent: '', disabled: false, children: [], handlers: {},
+      tag, isConnected: true, textContent: '', disabled: false, children: [], handlers: {},
       appendChild(child) { this.children.push(child); return child; },
       replaceChildren(...children) { this.children = children; },
       setAttribute() {},
@@ -105,6 +105,10 @@ async function test() {
       revision, providerVerified: true, agentReady: true,
       activationBoundToProvider: desired});
   }, restored);
+  h.sourceStore.sources[0].access = {uid: 123, gid: 124, available: true,
+    read: true, traverse: true, write: false, mount: 'ro'};
+  h.sourceStore.targetAccess = {uid: 123, gid: 124, available: true,
+    read: true, traverse: true, write: true, mount: 'rw'};
   const activationEvents = [];
   h.window.CustomEvent = class {
     constructor(type, options) { this.type = type; this.detail = options.detail; }
@@ -114,6 +118,10 @@ async function test() {
   await flush();
   assert.ok(h.elements.some(e =>
     e.textContent === 'Media Tools deaktiviert'));
+  assert(h.elements.some(e => e.textContent.includes('Mount im Agenten schreibgeschützt') &&
+    e.textContent.includes('Löschen hier nicht möglich') && e.textContent.includes('UID 123')));
+  assert(h.elements.some(e => e.textContent.includes('Mount im Agenten beschreibbar') &&
+    e.textContent.includes('Schreiben ✓')));
   const toggle = h.elements.find(e => e.textContent === 'Aktivieren');
   assert.ok(toggle && !toggle.disabled, 'enabled admin activation control');
   assert.equal(h.parent.children[0].hidden, false, 'authorized admin card visible');
@@ -341,6 +349,11 @@ async function test() {
     backendId: 'default', desiredEnabled: false, revision: 0,
     providerVerified: true, agentReady: true
   }), {count: 0});
+  const handlers = {};
+  managed.window.MutationObserver = class { observe() {} };
+  managed.window.VdrSuiteClientApi = {createClientLiveUpdateSource: () => ({
+    addEventListener(name, fn) { handlers[name] = fn; }
+  })};
   managed.window.VdrSuiteAddonSettings.render(managed.parent, 'default');
   await flush();
   const editor = managed.elements.find(e =>
@@ -354,6 +367,21 @@ async function test() {
   assert.equal(rows.children.length, 1);
   assert.equal(rows.children[0].children[0].children[0].value,
     '/srv/video/Filme');
+  const draft = rows.children[0].children[0].children[0];
+  draft.value = '/srv/unsaved';
+  const count = managed.requests.length;
+  const signal = backendId => handlers.update({data: JSON.stringify({
+    backendId, changedDomains: ['mediaImportSources']
+  })});
+  signal('other');
+  assert.equal(managed.requests.length, count);
+  managed.sourceStore.targetAccess = {uid: 456, gid: 11, available: true,
+    read: true, traverse: true, write: false, mount: 'ro'};
+  signal('default');
+  await flush();
+  assert(managed.elements.some(e => e.textContent.includes('UID 456')));
+  assert.equal(rows.children[0].children[0].children[0].value, '/srv/unsaved');
+  draft.value = '/srv/video/Filme';
   add.handlers.click();
   assert.equal(rows.children.length, 2);
   rows.children[1].children[0].children[0].value = '/srv/video/Serien';
@@ -376,7 +404,7 @@ async function test() {
   ]);
   assert(managed.elements.some(e => e.textContent.includes(
     'Gespeichert. Der Backend-Agent übernimmt') &&
-    e.textContent.includes('Linux-Rechte und systemd-Schreibpfade werden beim Speichern nicht geändert')));
+    e.textContent.includes('Die lokale Systemkonfiguration bestimmt die Schreibfreigaben')));
 
   // Remove one existing entry; save again without restarting the Agent.
   rows.children[1].children.find(e =>

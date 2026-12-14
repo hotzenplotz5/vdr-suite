@@ -993,6 +993,17 @@ bool DaemonRuntime::initialize()
     // Avoid waiting on the main connection while holding the catalog mutex.
     mediaImportCatalog_ = std::make_unique<BackendAgentMediaImportCatalog>(
         backendAgentHeartbeatDatabase_);
+    mediaImportCatalog_->localAccessKey = [](const std::string& backend) -> std::string {
+        namespace paths = vdrsuite::mediatools::paths;
+        std::string local;
+        if (!vdrsuite::mediatools::local_source_admin::localBackend(local) ||
+            backend != local) return {};
+        const int dir = paths::stateDirectory(paths::State);
+        if (dir < 0) return {};
+        const auto report = paths::readReport(dir);
+        ::close(dir);
+        return report.empty() ? std::string{} : paths::revision(report);
+    };
     PublicApiRuntime::instance().registerMediaImportSourceLookup(
         [this](const std::string& actorId, const std::string& backendId)
         {

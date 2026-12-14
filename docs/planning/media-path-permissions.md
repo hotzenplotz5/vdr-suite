@@ -22,7 +22,7 @@ pauschalen Schreibfreigaben, keine produktiven Hoständerungen durch Entwicklung
   `core/daemon/include/LocalMediaImportSourceAdmin.h` besitzt bereits das
   atomar geschriebene root-eigene TSV-Inventar, Revision, Backend-ID und
   Import-Lock. Agent-Observation und `mediaImportSources`-SSE existieren.
-  Das Speichern ist bisher lokal und aktualisiert kein systemd-Drop-in.
+  Für lokale Quellen gleicht der First-Run-Dienst das Inventar mit der Hostkonfiguration ab.
   Image Gallery besitzt `ImageGallerySourceSettings` mit eigener vorhandener
   Pfadpersistenz und erlaubt temporär nicht erreichbare Quellen.
   Music- und Aufnahme-Owner bleiben vor ihrer konkreten Integration zu prüfen.
@@ -53,10 +53,10 @@ pauschalen Schreibfreigaben, keine produktiven Hoständerungen durch Entwicklung
 
 | Slice | Konkreter Umfang | Status |
 | --- | --- | --- |
-| PERM.7 | Gemeinsamer Pfadvertrag: Backend, bestehende Quellen-ID, Name, Zweck, native Pfadangabe, Leser-/Traversierungs-/Schreibbedarf. Bestehende Owner projizieren; keine zweite Datenbank. Native Recording-Root als expliziter Schreibverbraucher ohne doppelte Paketangabe. | ERSTER PAKET-SLICE; gemeinsame produktive Runtime-Projektion offen. |
-| PERM.8 | Native Mediengruppe/Default-ACL für ausdrücklich ausgewählte Wurzeln; vorhandene ACLs, effektive Masken, nicht unterstützte ACLs, restriktive Umask/Modi, neue Unterordner; keine rekursive Bestandsreparatur. | OFFEN; isolierter systemd-tmpfiles-Mechanismusversuch siehe unten. |
-| PERM.9 | Medienpfade im bestehenden Admin-Lifecycle ändern/hinzufügen/entfernen, pro Backend. Mount-Wechsel und neue Datenträger, gezielte Rechte und Suite-eigene systemd-Pfade, koordinierter Agent-Neustart nur bei tatsächlichem Bedarf. Lesequellen bleiben read-only. | OFFEN. |
-| PERM.10 | Bestehende Einstellungen erweitern: Backend, Name/Zweck, Pfad, Read/Write/Traverse, Mount, effektive Identität, Namespace und konkrete Ursache. Autorisierte SSE-Statusänderungen und Resync. Keine zweite Administration. | OFFEN. |
+| PERM.7 | Gemeinsamer Pfadvertrag: Backend, bestehende Quellen-ID, Name, Zweck, native Pfadangabe, Leser-/Traversierungs-/Schreibbedarf. Bestehende Owner projizieren; keine zweite Datenbank. Native Recording-Root als expliziter Schreibverbraucher ohne doppelte Paketangabe. | Media Tools lokal integriert. Weitere Verbraucher offen. |
+| PERM.8 | Native Mediengruppe/Default-ACL für ausdrücklich ausgewählte Wurzeln; vorhandene ACLs, effektive Masken, nicht unterstützte ACLs, restriktive Umask/Modi, neue Unterordner; keine rekursive Bestandsreparatur. | Lokale POSIX-ACL und optionale Vererbung implementiert. Zielhosttest offen. |
+| PERM.9 | Medienpfade im bestehenden Admin-Lifecycle ändern/hinzufügen/entfernen, pro Backend. Mount-Wechsel und neue Datenträger, gezielte Rechte und Suite-eigene systemd-Pfade, koordinierter Agent-Neustart nur bei tatsächlichem Bedarf. Lesequellen bleiben read-only. | Lokales Speichern und Boot integriert. Automatischer Mount-Wechsel und Remote-Administration offen. |
+| PERM.10 | Bestehende Einstellungen erweitern: Backend, Name/Zweck, Pfad, Read/Write/Traverse, Mount, effektive Identität, Namespace und konkrete Ursache. Autorisierte SSE-Statusänderungen und Resync. Keine zweite Administration. | Lokale Agentensicht und SSE integriert. Exakte Zuordnung eines ro-Mounts zu Host oder Sandbox offen. |
 | PERM.11 | Gemeinsamer nativer Paket-/First-Run-Vertrag für Debian/Ubuntu/yaVDR, MLD, VDR-Suite-OS. MLD-BitBake-Overlay zuerst real integrierbar und testbar machen; VDR-Suite-OS konsumiert APT-Vertrag statt eigener Rechteverwaltung. | Bestehender MLD-Adapter und Debian-Integration SOURCE; externes Rezept, OS und Zielhost offen. |
 | PERM.12 | Neuinstallation/Upgrade, mehrere Pfade/Backends, dynamische Änderungen, neue Unterordner, Default-ACLs, restriktive Modi, root-eigene Pfade, Read-only/NAS/externe Mounts, Traversierung, Bestandserhalt, laufende Aufträge, Wiederanlauf, Web/SSE. Reale MP4- und MKV-Imports mit automatischer VDR-Sichtbarkeit und Wiedergabe auf yaVDR und MLD, anschließend neue Quelle und erneuter Import. | OFFEN; Nachweise je Ebene separat. |
 

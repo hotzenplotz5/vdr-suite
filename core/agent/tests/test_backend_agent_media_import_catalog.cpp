@@ -8,6 +8,23 @@
 int main()
 {
     BackendAgentMediaImportCatalog catalog;
+    std::string observedAccess;
+    catalog.localAccessKey = [&](const std::string& backend) {
+        return backend == "backend" ? observedAccess : std::string{};
+    };
+    catalog.observeLocalAccess("remote");
+    assert(catalog.takeChangedSourceBackends().empty());
+    observedAccess = "read-only";
+    catalog.observeLocalAccess("backend");
+    assert(catalog.takeChangedSourceBackends() == std::vector<std::string>{"backend"});
+    catalog.observeLocalAccess("backend");
+    assert(catalog.takeChangedSourceBackends().empty());
+    observedAccess = "writable";
+    catalog.observeLocalAccess("backend");
+    assert(catalog.takeChangedSourceBackends() == std::vector<std::string>{"backend"});
+    observedAccess.clear();
+    catalog.observeLocalAccess("backend");
+    assert(catalog.takeChangedSourceBackends() == std::vector<std::string>{"backend"});
     RequestSecurityContext actor;
     actor.authenticationState = AuthenticationState::Authenticated;
     actor.actor = {"actor-agent", ActorType::Agent, "Agent", true};

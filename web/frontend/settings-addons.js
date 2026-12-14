@@ -191,6 +191,28 @@
     });
   }
 
+  function mediaPathStatus(access, target) {
+    if (!access || !Number.isInteger(access.uid) || access.uid <= 0 ||
+        !Number.isInteger(access.gid) ||
+        !['available', 'read', 'write', 'traverse'].every(key => typeof access[key] === 'boolean'))
+      return 'Zugriff noch nicht vom Agenten gemeldet. Nach dem Scan Status aktualisieren.';
+    const identity = 'Agent UID ' + access.uid + ' / GID ' + access.gid;
+    if (!access.available)
+      return identity + ' · Ordner nicht erreichbar. Einbindung und Pfadzugriff prüfen.';
+    const rights = [access.read ? 'Lesen ✓' : 'Lesen fehlt',
+      access.traverse ? 'Betreten ✓' : 'Betreten fehlt',
+      access.write ? 'Schreiben ✓' : 'Schreiben fehlt'];
+    const mount = access.mount === 'ro' ? 'Mount im Agenten schreibgeschützt' :
+      access.mount === 'rw' ? 'Mount im Agenten beschreibbar' : 'Mount unbekannt';
+    const reason = !access.traverse || !access.read ? 'Ordnerzugriff prüfen.' :
+      !access.write ? (target ? 'Aufnahmeziel nicht beschreibbar. ' :
+        'Quelle lesbar. Markieren und Löschen hier nicht möglich. ') +
+        (access.mount === 'ro' ? 'Einbindung und systemd-Schreibpfade prüfen.' :
+          'Verzeichnisrechte und ACL prüfen.') :
+        'Zugriff auf diesen Ordner bestätigt. Unterordner können abweichen.';
+    return [reason, identity, mount, ...rights].join(' · ');
+  }
+
   function appendSourceEditor(card, backendId) {
     const section = node('section');
     section.hidden = true;
@@ -242,6 +264,9 @@
     save.type = 'button';
     section.appendChild(destinationLabel);
     section.appendChild(destination);
+    const targetStatus = node('p');
+    targetStatus.className = 'settings-media-path-status';
+    section.appendChild(targetStatus);
     section.appendChild(firstRootLabel);
     section.appendChild(rowsContainer);
     section.appendChild(add);
@@ -255,6 +280,15 @@
     let busy = false;
     let rowFields = [];
 
+    function describePaths() {
+      if (!state) return;
+      targetStatus.hidden = !state.videoRoot;
+      targetStatus.textContent = mediaPathStatus(state.targetAccess, true);
+      rowFields.forEach(function (field, index) {
+        const saved = state.sources.find(item => item.path === rows[index].path);
+        field.access.textContent = saved ? mediaPathStatus(saved.access, false) : '';
+      });
+    }
     function showDestination(root) {
       destination.hidden = false;
       destinationLabel.hidden = !root;
@@ -319,6 +353,7 @@
         labelName.appendChild(inputName);
         inputPath.addEventListener('input', function () {
           entry.path = inputPath.value;
+          describePaths();
           status.textContent = 'Noch nicht gespeichert.';
           refreshControls();
         });
@@ -343,7 +378,10 @@
         details.appendChild(period);
         warning.appendChild(heading);
         warning.appendChild(details);
-        rowFields.push({input: inputPath, warning, reason, hint, example, period});
+        const access = node('p');
+        access.className = 'settings-media-path-status';
+        labelPath.appendChild(access);
+        rowFields.push({input: inputPath, warning, reason, hint, example, period, access});
         labelPath.appendChild(warning);
         row.appendChild(labelPath);
         row.appendChild(labelName);
@@ -371,7 +409,62 @@
         }
         rowsContainer.appendChild(row);
       });
+      describePaths();
       refreshControls();
+    }
+    // A hint only refreshes observations for the same inventory revision.
+    // Never overwrite drafts with a late read or retain a detached subscription.
+    let events = null;
+    let readingAccess = false;
+    let readAgain = false;
+    let updateAfterSave = null;
+    function observeChanges() {
+      const api = global.VdrSuiteClientApi;
+      if (events || !api || !api.createClientLiveUpdateSource ||
+          !global.MutationObserver || !section.isConnected) return;
+      events = api.createClientLiveUpdateSource();
+      if (!events) return;
+      const observer = new global.MutationObserver(function () {
+        if (!section.isConnected) {
+          observer.disconnect();
+          events.close();
+          events = null;
+        }
+      });
+      observer.observe(global.document.body, {subtree: true, childList: true});
+      function updateAccess() {
+        if (!events || !state || section.hidden) return;
+        if (readingAccess || busy) { readAgain = true; return; }
+        readingAccess = true;
+        const previous = state;
+        sourceRequest(backendId).then(function (value) {
+          if (state !== previous || !events || section.hidden) return;
+          if (value.revision !== state.revision) {
+            status.textContent = 'Importordner wurden geändert. Bitte Status aktualisieren.';
+            return;
+          }
+          state = value;
+          describePaths();
+        }).catch(function (error) {
+          if (error.status === 401 || error.status === 403) {
+            section.hidden = true;
+            state = null;
+          }
+        }).finally(function () {
+          readingAccess = false;
+          if (readAgain) { readAgain = false; updateAccess(); }
+        });
+      }
+      updateAfterSave = updateAccess;
+      events.addEventListener('update', function (event) {
+        let data;
+        try { data = JSON.parse(event.data); } catch (_) { return; }
+        if (data && data.backendId === backendId && Array.isArray(data.changedDomains) &&
+            data.changedDomains.includes('mediaImportSources')) updateAccess();
+      });
+      events.addEventListener('resync', updateAccess);
+      let opened = false;
+      events.onopen = function () { if (opened) updateAccess(); opened = true; };
     }
     function load() {
       busy = true;
@@ -386,6 +479,7 @@
         firstRootInput.value = '';
         section.hidden = false;
         setupHelp.open = value.initialSetup === true;
+        observeChanges();
         renderRows();
         status.textContent = value.initialSetup === true
           ? 'Noch keine Importverzeichnisse eingerichtet. ' +
@@ -410,6 +504,7 @@
       }).finally(function () {
         busy = false;
         refreshControls();
+        if (readAgain && updateAfterSave) { readAgain = false; updateAfterSave(); }
       });
     }
 
@@ -448,13 +543,14 @@
         showDestination(result.videoRoot);
         renderRows();
         status.textContent = 'Gespeichert. Der Backend-Agent übernimmt die ' +
-          'Quellliste beim nächsten Scan. Linux-Rechte und systemd-Schreibpfade werden beim Speichern nicht geändert. ' +
+          'Quellliste beim nächsten Scan. Die lokale Systemkonfiguration bestimmt die Schreibfreigaben. ' +
           'Öffne anschließend „Media Tools“ und wähle „Verzeichnis scannen“, um den tatsächlichen Zugriff zu prüfen.';
       }).catch(function (error) {
         status.textContent = 'Nicht gespeichert: ' + error.message;
       }).finally(function () {
         busy = false;
         refreshControls();
+        if (readAgain && updateAfterSave) { readAgain = false; updateAfterSave(); }
       });
     });
     return {section: section, load: load};

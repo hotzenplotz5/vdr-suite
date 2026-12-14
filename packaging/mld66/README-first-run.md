@@ -618,3 +618,42 @@ Exakte externe MLD-Rezeptrevision, BitBake-Build und Zielinstallation dieses Kan
 Agenten allein aufgrund dieser Dokumentationsänderung erforderlich; für die
 Nutzung der vereinfachten Build-Eingaben ist der entsprechende neue
 Quellstand beim nächsten regulären Paketbau zu verwenden.
+
+### PERM.7–10 – Lokale Pfade zur Laufzeit
+
+Die MLD_MEDIA_* Angaben konfigurieren das Paket beim Bau. Für spätere
+Änderungen kann die Hostadministration in /etc/default/vdr-suite-daemon
+zusätzlich konkrete Verzeichnisse benennen. Beispiel für eine Importquelle
+mit gewünschter Quellbereinigung, ohne Vererbung auf neue Unterverzeichnisse
+
+```sh
+VDR_SUITE_MEDIA_WRITE_ROOTS="/data/video/Filme"
+VDR_SUITE_MEDIA_ACL_ROOTS="/data/video/Filme"
+VDR_SUITE_MEDIA_INHERIT_ROOTS=""
+```
+
+Alle drei Listen sind standardmäßig leer. Leerzeichen trennen absolute
+Pfade ohne Leerzeichen oder Platzhalter. INHERIT muss eine Teilmenge von ACL
+sein und ACL eine Teilmenge von WRITE. Das Aufnahmeziel kann ebenfalls
+eingetragen werden. Bereits vom Paket gewährte Rechte bleiben bestehen.
+
+Beim Start des eingerichteten lokalen Systems und beim Speichern der
+Importordner prüft vdr-suite-first-run.service die exakte Schnittmenge
+von Hostliste und lokalem Inventar. Nach Änderungen der Hostliste den
+First-Run-Dienst erneut starten oder die Quellen erneut speichern.
+Voraussetzung ist die aktive vdr-suite-first-run.path für Änderungen
+im Betrieb. Fehlende Mounts nach dem Einhängen erneut abgleichen.
+Verlinkte Pfade oder für Dritte beschreibbare Elternordner werden abgelehnt.
+
+Der Dienst verwaltet nur sein eigenes 30-vdr-suite-media.conf unter /run.
+Ändert es sich, übernimmt ein kompatibler Agent den neuen Namespace durch
+einen eigenen Neustart an der Befehlsgrenze. VDR bleibt aktiv. Bei Entfall
+einer Quelle entfällt deren dynamischer Eintrag. Bestehende ACLs bleiben
+erhalten. Keine rekursive Reparatur. Eine restriktive ACL-Maske, explizite
+Modi oder Dateisysteme ohne POSIX-ACL können Rechte weiterhin begrenzen.
+
+Die Einstellungen zeigen die letzte lokale Agentensicht für die passende
+Inventarrevision. Die Meldung ist maximal 120 Sekunden alt. Ein ro-Mount
+kann vom Host oder vom Dienst-Namespace stammen. Schreibzugriff auf die
+Wurzel garantiert keine Löschrechte in Unterordnern. Ungeklärte
+Löschaufträge werden durch den Abgleich nie wiederholt.

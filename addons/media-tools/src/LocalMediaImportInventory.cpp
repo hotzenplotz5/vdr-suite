@@ -1,6 +1,7 @@
 #include "LocalMediaImportInventory.h"
 
 #include "MediaImport.h"
+#include "MediaPathObservation.h"
 
 #include <array>
 #include <algorithm>
@@ -420,9 +421,28 @@ bool scanDirectory(const std::array<std::string, 6>& entry,
     return true;
 }
 
+// Observe the configured directories even for empty/failed source scans.
+// Only the existing Agent snapshot path publishes, never a capability probe.
+void observeRoots(const std::string& content, const std::string& backend)
+{
+    std::istringstream input(content);
+    std::string line;
+    std::vector<std::string> roots;
+    while (std::getline(input, line)) {
+        std::array<std::string, 6> entry{};
+        if (!fields(line, entry) || entry[0] != backend || entry[4] != "*" ||
+            roots.size() >= 18) return;
+        if (roots.empty()) roots.push_back(entry[3]);
+        if (roots.front() != entry[3]) return;
+        roots.push_back(entry[2]);
+    }
+    if (!roots.empty())
+        paths::publish(paths::encode(paths::revision(content), backend, roots));
+}
+
 bool inventorySources(const std::filesystem::path& root, const std::string& backendId,
                       std::vector<IndexedSource>& sources, bool* partial = nullptr,
-                      std::string* diagnostic = nullptr)
+                      std::string* diagnostic = nullptr, bool observe = false)
 {
     sources.clear();
     bool truncated = false;
@@ -430,6 +450,10 @@ bool inventorySources(const std::filesystem::path& root, const std::string& back
     if (diagnostic) diagnostic->clear();
     std::string content;
     if (!readInventory(root, content)) return false;
+    if (observe && root == "/" && ::geteuid() != 0) {
+        try { observeRoots(content, backendId); }
+        catch (const std::exception&) { /* Optional, never block an import. */ }
+    }
     std::istringstream input(content);
     std::set<std::pair<std::string, std::string>> seenRows;
     std::string line;
@@ -553,7 +577,7 @@ bool RootOwnedMediaImportInventory::listTrustedSourceSnapshot(
     if (selectedSource) *selectedSource = {};
     if (!inventoryIdentifier(backendId, 1)) return false;
     std::vector<IndexedSource> sources;
-    if (!inventorySources(installRoot_, backendId, sources, &partial, diagnostic)) {
+    if (!inventorySources(installRoot_, backendId, sources, &partial, diagnostic, true)) {
         partial = true;
         return false;
     }

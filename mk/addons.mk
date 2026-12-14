@@ -77,7 +77,7 @@ test-addon-media-import:
 test-addon-media-import-source-bootstrap:
 	mkdir -p "$(BUILD_DIR)/addons"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror \
-		-I core/daemon/include -I api/rest/include \
+		-I core/daemon/include -I api/rest/include -I addons/media-tools/include \
 		core/daemon/tests/test_local_media_import_source_bootstrap.cpp \
 		-o "$(BUILD_DIR)/addons/test_media_import_source_bootstrap"
 	"$(BUILD_DIR)/addons/test_media_import_source_bootstrap"
