@@ -158,3 +158,12 @@ def replace_current_status_values(
     updated = "\n".join(lines) + ("\n" if text.endswith("\n") else "")
     parse_phase_status(updated)
     return updated
+
+
+def roadmap_section(text, heading):
+    marker = "## " + heading
+    start = text.find(marker)
+    if start < 0:
+        return ""
+    next_heading = text.find("\n## ", start + len(marker))
+    return text[start:] if next_heading < 0 else text[start:next_heading]

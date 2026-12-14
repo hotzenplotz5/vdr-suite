@@ -25,6 +25,12 @@ REQUIRED_STAGE_FILES = (
 )
 # Staging may run with umask 077. Parent directory modes in its
 # manifest must never be copied onto existing system directories.
+# Repair only these explicitly owned public package directories.
+PUBLIC_ARTWORK_DIRS = {
+    Path("usr/share/vdr-suite"),
+    Path("usr/share/vdr-suite/channel-logos"),
+    Path("usr/share/vdr-suite/channel-logos/vdr-suite-brand"),
+}
 # Only these VDR-Suite-owned directories require a strict private mode.
 PRIVATE_RUNTIME_DIRS = {
     Path("var/lib/vdr-suite/backend-agent"),
@@ -224,14 +230,17 @@ def remove_path(path: Path) -> None:
         shutil.rmtree(path)
 
 
-def ensure_directory(destination: Path, mode: int, private: bool) -> None:
+def ensure_directory(destination: Path, mode: int, private: bool,
+                     public_artwork: bool = False) -> None:
     if destination.exists() or destination.is_symlink():
         if not destination.is_dir() or destination.is_symlink():
             fail(f"live path is not a directory: {destination}")
         if private and path_mode(destination) != mode:
             fail(f"private runtime directory needs explicit repair: {destination}")
-        # NEVER chmod existing directories. Staging umask is not the
-        # live system's directory permission policy.
+        # Only the explicitly owned public package directories are repaired.
+        # Do not propagate staging modes or modify host/shared/private paths.
+        if public_artwork and path_mode(destination) != 0o755:
+            os.chmod(destination, 0o755)
         return
     destination.mkdir(parents=True, exist_ok=False)
     # Newly created shared ancestors must be traversable. Only
@@ -326,7 +335,9 @@ def deployment_differences(
             continue
         # Shared ancestor and existing config modes are host-owned,
         # not install-runtime manifest-owned.
-        if (is_frontend(rel) or rel in PRIVATE_RUNTIME_DIRS) and (
+        if rel in PUBLIC_ARTWORK_DIRS and path_mode(live_dir) != 0o755:
+            differences.append(f"dir-mode:{rel.as_posix()}")
+        elif (is_frontend(rel) or rel in PRIVATE_RUNTIME_DIRS) and (
             path_mode(live_dir) != expected_mode
         ):
             differences.append(f"dir-mode:{rel.as_posix()}")
@@ -454,7 +465,8 @@ def deploy(stage_root: Path, live_root: Path) -> None:
         if is_frontend(rel):
             continue
         ensure_directory(live_root / rel, expected_mode,
-                         private=rel in PRIVATE_RUNTIME_DIRS)
+                         private=rel in PRIVATE_RUNTIME_DIRS,
+                         public_artwork=rel in PUBLIC_ARTWORK_DIRS)
 
     for rel_raw, expected in recorded_files.items():
         rel = safe_relative(rel_raw)

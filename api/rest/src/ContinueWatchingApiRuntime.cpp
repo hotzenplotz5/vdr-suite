@@ -1,6 +1,7 @@
 #include "ContinueWatchingApiRuntime.h"
 
 #include "ContinueWatching.h"
+#include "GenreBrowserApiRuntime.h"
 #include "ManualRecordingMetadataApiRuntime.h"
 #include "Database.h"
 #include "RecentlyWatched.h"
@@ -306,6 +307,48 @@ std::string serializeRecording(const VdrRecording& recording,
         << ",\"metadata\":" << VdrRecordingMetadataJsonSerializer::serialize(recording)
         << "}";
     return out.str();
+}
+
+// The same compact persisted metadata projection used by the Home and Genre
+// collections. Resolve only the admitted history page, never one detail read
+// per card or a second catalog/metadata scan.
+template<typename Item>
+struct AdmittedHistoryCard {
+    const Item* item;
+    std::string publicId;
+    std::string title;
+};
+template<typename Item>
+std::vector<AdmittedHistoryCard<Item>> admittedHistoryCards(
+    const std::vector<Item>& items,const std::string& backendId,
+    const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId,
+    std::size_t limit)
+{
+    std::vector<AdmittedHistoryCard<Item>> result;
+    std::vector<std::string> nativeIds;
+    for(const auto& item:items)
+    {
+        if(result.size()>=limit)break;
+        if(item.recording.backendId!=backendId)continue;
+        const auto id=admittedPublicId(item.recording.backendNativeId);
+        if(!id)continue;
+        result.push_back({&item,*id,item.recording.title});
+        nativeIds.push_back(item.recording.backendNativeId);
+    }
+    GenreRecordingPage page;
+    if(!nativeIds.empty()&&GenreBrowserApiRuntime::instance().recordingCards(backendId,nativeIds,page))
+    {
+        std::map<std::string,std::string> titles;
+        for(const auto& row:page.recordings)
+            if(!row.seriesTitle.empty()&&(row.nativeCardMetadataAvailable||row.seriesProvider=="manual"))
+                titles.emplace(row.backendNativeId,row.seriesTitle);
+        for(auto& card:result)
+        {
+            const auto title=titles.find(card.item->recording.backendNativeId);
+            if(title!=titles.end())card.title=title->second;
+        }
+    }
+    return result;
 }
 
 bool canonicalHistoryId(const std::string& value, std::size_t prefixLength)
@@ -762,14 +805,11 @@ ApiResponse ContinueWatchingApiRuntime::publicContinueWatching(
     response.body = "{\"backendId\":\"" + jsonEscape(backendId) +
         "\",\"historyScope\":\"" + (sharedAccount ? "account" : "device") + "\",\"items\":[";
     std::size_t included = 0;
-    for (const auto& item : items) {
-        if (included >= 50) break;
-        if (item.recording.backendId != backendId) continue;
-        const auto id = admittedPublicId(item.recording.backendNativeId);
-        if (!id) continue;
+    for (const auto& card : admittedHistoryCards(items,backendId,admittedPublicId,50)) {
+        const auto& item=*card.item;
         if (included++ != 0) response.body += ",";
-        response.body += "{\"recordingId\":\"" + jsonEscape(*id) +
-            "\",\"title\":\"" + jsonEscape(item.recording.title) +
+        response.body += "{\"recordingId\":\"" + jsonEscape(card.publicId) +
+            "\",\"title\":\"" + jsonEscape(card.title) +
             "\",\"subtitle\":\"" + jsonEscape(item.recording.subtitle) +
             "\",\"positionSeconds\":" + std::to_string(item.resumePositionSeconds) +
             ",\"durationSeconds\":";
@@ -799,15 +839,13 @@ ApiResponse ContinueWatchingApiRuntime::publicRecentlyWatched(
     response.body = "{\"backendId\":\"" + jsonEscape(backendId) +
         "\",\"historyScope\":\"" + (sharedAccount ? "account" : "device") + "\",\"items\":[";
     std::size_t included = 0;
-    for (const auto& item : items)
+    for (const auto& card : admittedHistoryCards(items,backendId,admittedPublicId,
+             RecentlyWatchedRepository::MaxItemsPerActorBackend))
     {
-        if (included >= RecentlyWatchedRepository::MaxItemsPerActorBackend) break;
-        if (item.recording.backendId != backendId) continue;
-        const auto id = admittedPublicId(item.recording.backendNativeId);
-        if (!id) continue;
+        const auto& item=*card.item;
         if (included++ != 0) response.body += ",";
-        response.body += "{\"recordingId\":\"" + jsonEscape(*id) +
-            "\",\"title\":\"" + jsonEscape(item.recording.title) +
+        response.body += "{\"recordingId\":\"" + jsonEscape(card.publicId) +
+            "\",\"title\":\"" + jsonEscape(card.title) +
             "\",\"subtitle\":\"" + jsonEscape(item.recording.subtitle) +
             "\",\"positionKnown\":" + (item.positionKnown ? "true" : "false") +
             ",\"positionSeconds\":" + (item.positionKnown ? std::to_string(item.positionSeconds) : "null") +

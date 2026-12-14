@@ -6,6 +6,16 @@ mit dem F1-Commit fortgeschrieben. Die geltende Root-`AGENTS.md` wurde am
 Ausgangsstand als Blob `661a61491014416dfde169340ad716180c31b599`
 gelesen; keine untergeordneten AGENTS für die betroffenen Pfade gefunden.
 
+## Aktualisierter Klassifikationsabgleich – 13.12.2026
+
+Geprüfter Quellstand: `9eb7554c0bd75708d1df9f4c00710bd891fdcfde`. OpenAPI: **127 Pfadvorlagen, 151 HTTP-Methoden-/Pfadpaare**; 7 ausdrücklich first-party-private markierte Operationen; 144 ohne dieses ausdrückliche Kennzeichen sind nicht automatisch externe Garantien. POST Device-Pairing trägt einen expliziten Partial-Path-Marker.
+
+Die alte F1-Präfixklassifikation ließ 22 Pfadvorlagen (26 Methodenpaare) ohne Domäne: Image/Media-Tools-Administration, MediaSession-Transport, Device-SSE, Manual-Timer, Browser-Playback und kombinierte Suche. Die bestehende [F1-Klassifikation](api-v1-f1-parity-matrix.json) ist um diese Domänen/Präfixe sowie genauere Marks/Cut-/Media-Tools-Zuordnungen ergänzt. Der Abgleich nach der vorhandenen Longest-Prefix-Semantik ergibt **0 unklassifizierte dokumentierte Methodenpaare**. Das ist eine Inventur, kein vollständiger Vergleich aller produktiven Routen.
+
+Die drei historischen Browser-Dateien enthalten nach der vorhandenen Namensregex 46 gefundene Wrapper; die historische Matrix enthält 62 eindeutige Namen. 16 historische Namen werden durch diese Regex heute nicht gefunden, 0 neu gefundene Namen fehlen in der historischen Klassifikation. Das beweist weder Entfernung noch fehlende Client-Funktion; delegierte/dynamische Pfade und weitere Module bleiben außerhalb dieses Zählers. Ältere F1-Folgeslice-Bezeichnungen unten bleiben historische Planung.
+
+**Bewusste Vertragslücke:** Im aktuellen OpenAPI gibt es keine Music-Pfade. Der produktive HTTP-Dispatcher und die vorhandenen Music-Read-/Mutation-Owner enthalten die versionierten Development-Routen (u. a. capabilities, playback, catalog, artwork, activation, queue, lyrics, history, control, play, edit, scan, session). Auch der Referenzclient enthält Music-Helper. [Music-Entwicklungsvertrag](../../addons/music/API-v1.md) ist maßgeblich; keine unbelegte Übernahme in die stabile OpenAPI. Der vorhandene [OpenAPI-Guard](../../tools/check_public_v1_openapi.py) prüft den auditierten Teilumfang, nicht die Vollständigkeit sämtlicher dynamischen Handler, Fehlerfälle, Grants oder SDK-Methoden. F8 ist weiterhin die einzige operative Release-Restabnahme, keine neue F1–F7-Entwicklung.
+
 ## Maschinenlesbare Quelle und Reproduktion
 
 - [F1-Klassifikation](api-v1-f1-parity-matrix.json) ordnet die fachlichen Domänen,

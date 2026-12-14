@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdio>
 #include <iostream>
+#include <future>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -1311,6 +1312,42 @@ void test_http_protocol_and_redaction()
 }
 
 
+void test_periodic_backend_agent_lookup_defers_busy_authority()
+{
+    Fixture fixture;
+    const auto enrollment = createAndConsumeEnrollment(fixture);
+    std::optional<BackendAgentRecord> found;
+    assert(fixture.agentRepository.tryFindAgentForBackend("ferienhaus", found));
+    assert(!found);
+    assert(fixture.agentRepository.tryFindAgentForBackend("default", found));
+    assert(found && found->agentId == enrollment.agentId);
+    const auto probe = [&] {
+        std::optional<BackendAgentRecord> result;
+        return fixture.agentRepository.tryFindAgentForBackend("default", result);
+    };
+    {
+        auto lease = fixture.database.acquireTransactionLease();
+        auto lookup = std::async(std::launch::async, probe);
+        const auto status = lookup.wait_for(std::chrono::milliseconds(500));
+        lease.unlock();
+        const bool available = lookup.get();
+        assert(status == std::future_status::ready && !available);
+    }
+    {
+        auto* mutex = sqlite3_db_mutex(fixture.database.handle());
+        assert(mutex);
+        sqlite3_mutex_enter(mutex);
+        auto lookup = std::async(std::launch::async, probe);
+        const auto status = lookup.wait_for(std::chrono::milliseconds(500));
+        sqlite3_mutex_leave(mutex);
+        const bool available = lookup.get();
+        assert(status == std::future_status::ready && !available);
+    }
+    assert(fixture.agentRepository.tryFindAgentForBackend("default", found));
+    assert(found && found->agentId == enrollment.agentId);
+    std::cout << "PROVIDER_AGENT_LOOKUP_NONBLOCKING=PASS" << std::endl;
+}
+
 void test_find_agent_slow_lookup_attributes_main_connection_mutex_wait()
 {
     Fixture fixture;
@@ -1360,10 +1397,34 @@ void test_heartbeat_uses_independent_sqlite_connection()
     assert(agent.has_value());
     const auto connected = connectAgent(fixture, *agent);
 
+    BackendAgentCapabilityFacts facts;
+    facts.observationDomains = {"backend-health", "osd"};
+    assert(fixture.service.publishCapabilities(
+        agentContext(*agent), "default", "instance-1", connected.backendGeneration,
+        1, facts, Now + 3).accepted);
+    BackendAgentObservationRequest baseline;
+    baseline.protocolVersion = "vdr-suite-agent/1";
+    baseline.backendId = "default";
+    baseline.agentInstanceId = "instance-1";
+    baseline.backendGeneration = connected.backendGeneration;
+    baseline.observationDomain = "backend-health";
+    baseline.snapshotGeneration = 1;
+    baseline.producerSequence = 1;
+    baseline.kind = "completeSnapshot";
+    baseline.capturedAt = Now + 5;
+    baseline.resourceRevision = "heartbeat-1";
+    baseline.agentState = "online";
+    baseline.observedHeartbeatSequence = 1;
+
     Database heartbeatDatabase;
     assert(heartbeatDatabase.open(fixture.path));
     BackendAgentRepository heartbeatRepository(heartbeatDatabase);
     AccountabilityEventRepository heartbeatAudit(heartbeatDatabase);
+    Database authReadDatabase;
+    assert(authReadDatabase.open(fixture.path));
+    assert(authReadDatabase.execute("PRAGMA query_only=ON;"));
+    BackendAgentRepository authAgents(authReadDatabase);
+    SecurityIdentityRepository authIdentities(authReadDatabase);
     BackendAgentLifecycleService heartbeatService(
         fixture.database,
         fixture.agentRepository,
@@ -1373,8 +1434,15 @@ void test_heartbeat_uses_independent_sqlite_connection()
         fixture.verifierRepository,
         fixture.accountabilityRepository,
         &heartbeatRepository,
-        &heartbeatAudit);
+        &heartbeatAudit,
+        BackendAgentLifecycleService::OsdAuthorityReaders{authAgents, authIdentities});
 
+    BackendAgentMediaImportCatalog catalog(heartbeatDatabase);
+    media_import_preview_store::save(
+        heartbeatDatabase, "default", "source_00000000001", "retired");
+    std::string payload;
+    assert(media_import_preview_store::load(
+        fixture.database, "default", "source_00000000001", payload));
     sqlite3_mutex* mainMutex = sqlite3_db_mutex(fixture.database.handle());
     assert(mainMutex != nullptr);
     std::atomic<bool> mainHandleHeld{false};
@@ -1386,16 +1454,44 @@ void test_heartbeat_uses_independent_sqlite_connection()
     });
     while (!mainHandleHeld.load()) std::this_thread::yield();
 
+    BackendAgentConnectRequest resume;
+    resume.backendId = "default";
+    resume.agentInstanceId = "instance-1";
+    resume.protocolVersion = "vdr-suite-agent/1";
+    resume.softwareVersion = "vdr-suite-agent-test/1";
+    resume.claimedBackendGeneration = connected.backendGeneration;
     const auto started = std::chrono::steady_clock::now();
+    const auto resumed = heartbeatService.connect(agentContext(*agent), resume, Now + 4);
     const auto renewed = heartbeatService.heartbeat(
         agentContext(*agent), "default", "instance-1",
         connected.backendGeneration, 1, Now + 5);
+    const auto observed = heartbeatService.ingestObservation(
+        agentContext(*agent), baseline, Now + 5);
+    BackendAgentOsdObservation osd;
+    osd.backendId = "default";
+    osd.agentInstanceId = "instance-1";
+    osd.backendGeneration = connected.backendGeneration;
+    osd.producerSequence = 1;
+    const auto osdResult = heartbeatService.ingestOsdObservation(
+        agentContext(*agent), osd, Now + 5);
+    const auto live = heartbeatRepository.findAgent(enrollment.agentId);
+    assert(live && catalog.publish(
+        agentContext(*agent), *live, "default", "instance-1",
+        connected.backendGeneration, {}, Now + 5, {}, {}, {}, {}, false));
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - started).count();
     busyCacheWorker.join();
 
+    assert(resumed.accepted && resumed.disposition == "resume");
+    assert(resumed.backendGeneration == connected.backendGeneration);
     assert(renewed.accepted);
     assert(!renewed.duplicate);
+    assert(!media_import_preview_store::load(
+        fixture.database, "default", "source_00000000001", payload));
+    assert(observed.accepted && !observed.replayed);
+    assert(fixture.service.observationCursorForBackend(
+        "default", "backend-health").producerSequence == 1);
+    assert(osdResult.accepted && !osdResult.replayed);
     assert(elapsed < 700);
     const auto persisted = fixture.agentRepository.findAgent(enrollment.agentId);
     assert(persisted.has_value() && persisted->heartbeatSequence == 1);
@@ -1407,8 +1503,27 @@ void test_heartbeat_uses_independent_sqlite_connection()
         agentContext(*agent), "default", "instance-1",
         connected.backendGeneration, 3, Now + 7);
     assert(!rejected.accepted && rejected.reasonCode == "heartbeat_sequence_gap");
+    // A failed pending audit must never fall back to the writable main handle.
+    assert(heartbeatDatabase.execute("PRAGMA query_only=ON;"));
+    baseline.producerSequence = 2;
+    baseline.kind = "changeBatch";
+    const auto blocked = heartbeatService.ingestObservation(
+        agentContext(*agent), baseline, Now + 8);
+    assert(!blocked.accepted && blocked.reasonCode == "accountability_unavailable");
+    assert(fixture.service.observationCursorForBackend(
+        "default", "backend-health").producerSequence == 1);
+    // A committed revocation must still reject even an identical OSD replay.
+    assert(fixture.identityRepository.revokeCredential(agent->credentialId));
+    const auto revoked = heartbeatService.ingestOsdObservation(
+        agentContext(*agent), osd, Now + 9);
+    assert(!revoked.accepted && revoked.reasonCode == "osd_agent_authority_rejected");
+    authReadDatabase.close();
     heartbeatDatabase.close();
+    std::cout << "AGENT_OSD_SQLITE_CONNECTION_ISOLATION=PASS\n";
     std::cout << "AGENT_HEARTBEAT_SQLITE_CONNECTION_ISOLATION=PASS\n";
+    std::cout << "AGENT_MEDIA_INVENTORY_SQLITE_CONNECTION_ISOLATION=PASS\n";
+    std::cout << "AGENT_HEALTH_OBSERVATION_SQLITE_CONNECTION_ISOLATION=PASS\n";
+    std::cout << "AGENT_CONNECT_SQLITE_CONNECTION_ISOLATION=PASS\n";
 }
 
 void test_http_authentication_read_does_not_wait_for_main_connection()
@@ -1546,6 +1661,7 @@ int main()
     test_http_protocol_and_redaction();
     test_http_authentication_read_does_not_wait_for_main_connection();
     test_heartbeat_uses_independent_sqlite_connection();
+    test_periodic_backend_agent_lookup_defers_busy_authority();
     test_find_agent_slow_lookup_attributes_main_connection_mutex_wait();
     test_accountability_failure_is_fail_closed();
     test_enrollment_transaction_rolls_back_partial_identity();

@@ -60,6 +60,7 @@ public:
 
     // Bounded, read-only recovery candidates from the existing stage/review
     // join. The caller still checks the full immutable Stage payload.
+    // A competing transaction defers only this discovery to the next tick.
     std::vector<std::string> listAutoPublishStageOperationIds(
         std::size_t limit) const;
 

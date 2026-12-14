@@ -1,6 +1,8 @@
-# Add-on inventory and activation boundary — read-only slice
+# Add-on inventory and activation boundary — current contract and historical slices
 
-## Background and scope
+**Reading order:** The [ADDON-SIM section](#addon-sim-normal-distribution-packages) is the current normal distribution-package contract. Earlier read-only/scaffold and manual approval slices below are historical implementation evidence in their own scope; they do not impose duplicate manual approvals on trusted distribution packages. See [current platform roadmap](../planning/addon-platform-roadmap.md).
+
+## Background and scope (historical read-only slice)
 
 ADR-0068 established inert, separately packageable modules with per-module
 `AGENTS.md`. C++ Media Tools source/package preview is **not** a live enabled

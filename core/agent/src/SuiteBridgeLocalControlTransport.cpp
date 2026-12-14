@@ -729,7 +729,17 @@ SuiteBridgeRecordingMetadataCommandReply SuiteBridgeLocalControlTransport::reque
      executeOperation(control::Operation::RecordingMetadata,recordingKey));
 }
 SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::discoverLiveSource(){return executeOperation(control::Operation::LiveCapability,{});}
-SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::openLiveSource(const SuiteBridgeLiveSourceOpenRequest&r){if(!safeToken(r.leaseId)||!safeToken(r.channelId)||!safeToken(r.pluginInstanceEpoch))return fail(SuiteBridgeTransportStatus::Failed,"invalid typed live source open request");return executeOperation(control::Operation::LiveOpen,r.leaseId+"\n"+r.channelId+"\n"+r.pluginInstanceEpoch);}
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::openLiveSource(
+    const SuiteBridgeLiveSourceOpenRequest& r)
+{
+ if(!safeToken(r.leaseId)||!safeToken(r.channelId)||!safeToken(r.pluginInstanceEpoch))
+     return fail(SuiteBridgeTransportStatus::Failed,"invalid typed live source open request");
+ std::string payload=r.leaseId+"\n"+r.channelId+"\n"+r.pluginInstanceEpoch;
+ if(r.mode==SuiteBridgeLiveOpenMode::Independent) payload+="\nindependent";
+ else if(r.mode!=SuiteBridgeLiveOpenMode::LocalView)
+     return fail(SuiteBridgeTransportStatus::Failed,"invalid typed live source mode");
+ return executeOperation(control::Operation::LiveOpen,payload);
+}
 SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::closeLiveSource(const SuiteBridgeLiveSourceLeaseRequest&r){if(!safeToken(r.leaseId)||!safeToken(r.pluginInstanceEpoch))return fail(SuiteBridgeTransportStatus::Failed,"invalid typed live source close request");return executeOperation(control::Operation::LiveClose,r.leaseId+"\n"+r.pluginInstanceEpoch);}
 SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::statusLiveSource(const SuiteBridgeLiveSourceLeaseRequest&r){if(!safeToken(r.leaseId)||!safeToken(r.pluginInstanceEpoch))return fail(SuiteBridgeTransportStatus::Failed,"invalid typed live source status request");return executeOperation(control::Operation::LiveStatus,r.leaseId+"\n"+r.pluginInstanceEpoch);}
 SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::execute(

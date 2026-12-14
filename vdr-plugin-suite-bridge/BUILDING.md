@@ -238,6 +238,32 @@ MusicSubscribe still accepts an empty request and emits the same generic v1 hint
 
 The daemon now opts into detailed music hints, with empty-subscription fallback after an explicit legacy frame rejection. Existing `music` SSE domain remains; playback-only and broad catalog markers are carried separately. CI pending.
 
+## Independent Live-TV private request contract (MLD.8.1)
+
+Existing NLIVE OPEN schema 1 and the three-field local-control LiveOpen
+keep local-view semantics. Schema 2 adds an explicit independent request
+(`OPEN 2 <lease> <channel> <epoch> independent`); the existing local-control
+operation carries a fourth field, `independent`. Old plugins reject these
+shapes. There is no downgrade to schema 1.
+
+## Background receiver (MLD.8.2)
+
+Independent OPEN and STATUS report `mode=independent`. The same lease
+cannot change modes. The receiver runs at TRANSFERPRIORITY minus one.
+First share a compatible tuned multiplex without switching. Only then try
+an idle non-primary, non-actual device with VDR's MaySwitchTransponder
+permission, no replay, receiver, occupation or detach requirement.
+This implementation covers clear channels without assigned CAMs.
+Unavailable requests use the existing receiver-unavailable response.
+The writer releases its receiver on terminal exit. CLOSE joins the writer
+and cleans up the socket. Failed startup also releases any attachment.
+
+Run `make test-phase65-live-ts-transport-buffer` from the repository root.
+The fake devices cover selection and attachment failures. VDR exposes no
+atomic reservation between the last check and background tuning. Verify
+concurrent local zaps, recording starts and actual TS output on hardware.
+Web and Device clients still use local mode pending their activation steps.
+
 ## Live receiver orphan cleanup (LIVE-PERF.2 follow-up)
 
 Host logs on 2026-12-05 showed competing channel switches on the VDR main
@@ -289,3 +315,18 @@ exercises the actual socket, mismatches and one-shot behavior.
 ### Music exact source reads (development)
 
 The existing socket worker opts into `MP3-CatalogSourceReadSubmit-v1` for private TrackSource/TrackAudio requests (native kinds 6/7). The MP3 provider owns the configured local-source snapshot, catalog and exact result; Take/Cancel and the existing deadline remain unchanged. A provider without the new service retains MainThreadHook dispatch. Public wire format, metadata-only reads and media admission are unchanged. Existing control-plane regression exercises both direct kinds, timeout/cancellation and legacy fallback; CI pending.
+
+## Background HbbTV (MLD.8.4.1–4)
+
+The optional in-process VDR service `VdrWeb::HbbtvReceiver-v1` binds a
+background filter to the actual receiver device after attachment. Use the
+matching integrated vdr-plugin-web (vdrsuite8 or later). The mirrored
+vdrsuite_hbbtv_receiver.h contains an opaque identity valid only for the
+lifetime of the binding in this VDR process. No network protocol carries
+that address. The writer releases the binding before detaching its receiver.
+Stop joins first and covers failed thread creation. Missing web support
+leaves ordinary Live TV available.
+
+Run `make test-phase65-live-ts-transport-buffer` for the optional service,
+device index, channel, duplicate release and missing-provider cases. Compare
+the header with service/vdrsuite_hbbtv_receiver.h in the web checkout.

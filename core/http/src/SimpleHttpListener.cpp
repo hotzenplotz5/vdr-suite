@@ -1,5 +1,6 @@
 #include "SimpleHttpListener.h"
 #include "HttpListenerWakeup.h"
+#include "CoreHomeReadTiming.h"
 
 #include "HttpServerRequest.h"
 #include "HttpServerResponse.h"
@@ -44,13 +45,15 @@ constexpr auto SLOW_LISTENER_PHASE = std::chrono::seconds(2);
 
 void reportSlowListenerPhase(
     const char* phase,
-    std::chrono::steady_clock::time_point started)
+    std::chrono::steady_clock::time_point started,
+    const char* route = nullptr)
 {
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - started);
     if (elapsed >= SLOW_LISTENER_PHASE)
         std::cerr << "HTTP_LISTENER_STALL phase=" << phase
-                  << " duration_ms=" << elapsed.count() << std::endl;
+                  << " duration_ms=" << elapsed.count()
+                  << (route ? " route=" : "") << (route ? route : "") << std::endl;
 }
 
 // Trace only fixed phase labels and local monotonic durations. The ordinary
@@ -83,6 +86,9 @@ const char* coreHandlerPhase(const std::string& path)
     if (path == "/api/agent/v1/commands/poll") return "handler.agent_command_poll";
     if (path == "/api/agent/v1/heartbeat") return "handler.agent_heartbeat";
     if (path.rfind("/api/agent/v1/", 0) == 0) return "handler.agent_other";
+    if (path.find("recording-playback-sessions") != std::string::npos) return "handler.recording_playback";
+    if (path.find("artwork") != std::string::npos) return "handler.artwork";
+    if (path.find("genres") != std::string::npos) return "handler.genres";
     if (path.find("recordings") != std::string::npos) return "handler.recordings";
     if (path.find("epg") != std::string::npos) return "handler.epg";
     if (path.find("timers") != std::string::npos) return "handler.timers";
@@ -1431,6 +1437,7 @@ int SimpleHttpListener::runUntilStopped()
         if (!prepareClientResponse(
                 clientSocket,
                 useLocal,
+                completed->started,
                 std::move(completed->request),
                 rawResponse,
                 imageResponse,
@@ -1519,6 +1526,7 @@ int SimpleHttpListener::runUntilStopped()
                     std::move(deferredImageResponse))) {
                 continue;
             }
+            std::cerr << "CORE_HOME_PERF phase=image_writer_capacity status=503\n";
             writeClientResponse(imageQueueBusyResponse());
             close(clientSocket);
             continue;
@@ -1628,6 +1636,7 @@ int SimpleHttpListener::createListeningSocket() const
 bool SimpleHttpListener::prepareClientResponse(
     int clientSocket,
     bool localOsdPeer,
+    std::chrono::steady_clock::time_point acceptedAt,
     HttpServerRequest request,
     std::string& rawResponse,
     bool& imageResponse,
@@ -1664,11 +1673,25 @@ bool SimpleHttpListener::prepareClientResponse(
     request.deferCacheRefresh = request.deferLiveTimerRead;
     const auto handlerStarted = std::chrono::steady_clock::now();
     HttpServerResponse response = server_.handleRequest(request);
+    if (const auto* route = vdrsuite::http::homeReadRoute(request.method, request.path)) {
+        const auto finished = std::chrono::steady_clock::now();
+        const auto receiveUs = vdrsuite::http::homePerfUs(acceptedAt, handlerStarted);
+        const auto handlerUs = vdrsuite::http::homePerfUs(handlerStarted, finished);
+        // Pre-accept kernel backlog is NOT included in receiveUs. Deferred
+        // image work keeps its independent artwork-queue/preview timings.
+        vdrsuite::http::appendHomeTiming(response.headers, "core-receive", receiveUs);
+        vdrsuite::http::appendHomeTiming(response.headers, "core-handler", handlerUs);
+        if (receiveUs + handlerUs >= 250000 || response.statusCode == 503)
+            std::cerr << ("CORE_HOME_PERF route=" + std::string(route) +
+                " receive_us=" + std::to_string(receiveUs) +
+                " handler_us=" + std::to_string(handlerUs) +
+                " status=" + std::to_string(response.statusCode) + "\n");
+    }
     if (corePerfTrace()) reportCorePerf(coreHandlerPhase(request.path), handlerStarted);
     reportSlowListenerPhase(
         request.path.rfind("/api/agent/v1/", 0) == 0
             ? "agent-handler" : "http-handler",
-        handlerStarted);
+        handlerStarted, coreHandlerPhase(request.path));
     if (response.deferredLiveTimerBody.valid() || response.deferredCacheRefresh ||
         response.deferredProviderRead) {
         deferredProviderResponse = std::move(response);

@@ -9,8 +9,8 @@ INDEX = ADR_DIR / "index.md"
 ACTIVE_START = "## Active Canonical ADRs"
 PROPOSED_START = "## Proposed Canonical ADRs"
 ACTIVE_END = "---"
-EXPECTED_LATEST = "ADR-0067"
-EXPECTED_NEXT = "ADR-0068"
+EXPECTED_LATEST = "ADR-0069"
+EXPECTED_NEXT = "ADR-0070"
 REMOVED_CONFLICT = "ADR-0037-suite-metadata-database-and-external-scraper-strategy.md"
 EXPECTED_ACTIVE_FILES = {
     "0037": "ADR-0037-packaging-install-api-boundary.md",
@@ -44,6 +44,8 @@ EXPECTED_ACTIVE_FILES = {
     "0065": "ADR-0065-human-account-profile-device-identity-boundary.md",
     "0066": "ADR-0066-unclaimed-server-first-admin-bootstrap-recovery.md",
     "0067": "ADR-0067-human-account-backend-access-administration.md",
+    "0068": "ADR-0068-public-api-router-modularization-checkpoint.md",
+    "0069": "ADR-0069-optional-addons-and-source-packaging.md",
 }
 
 ADR_LINK = re.compile(r"\((ADR-\d{4}[^)]+\.md)\)")
@@ -78,7 +80,7 @@ def main():
     if EXPECTED_NEXT not in text:
         errors.append("ADR index misses next canonical ADR marker " + EXPECTED_NEXT)
     if "None." not in proposed:
-        errors.append("ADR index must have no proposed canonical ADR after ADR-0067 acceptance")
+        errors.append("ADR index must have no proposed canonical ADR after ADR-0069 acceptance")
     if "Numbering Cleanup" not in text:
         errors.append("ADR index misses numbering cleanup section")
     if REMOVED_CONFLICT in active:

@@ -164,7 +164,11 @@ ApiResponse LiveMediaSessionController::createSession(
 
     // Validate B completely through authority/fences before touching A. This
     // does not tune or attach a receiver.
-    const auto preparation = providerRuntime_.prepare(request.backendId, request.channelId);
+    // Only the Device entry point supplies an output session ID. Browser
+    // playback must never switch the physical VDR, even on legacy bridges.
+    using Mode = vdrsuite::agent::SuiteBridgeLiveOpenMode;
+    const auto preparation = providerRuntime_.prepare(request.backendId, request.channelId,
+        deviceSessionId ? Mode::LocalView : Mode::Independent);
     if (!preparation.valid) return jsonError(503, preparation.reasonCode.empty()
         ? "live_provider_authority_unavailable" : preparation.reasonCode);
 

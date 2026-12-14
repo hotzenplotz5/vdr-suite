@@ -2,12 +2,15 @@
 #define VDR_SUITE_BRIDGE_LIVE_SOURCE_H
 
 #include "suitebridge_command_result.h"
+#include "suitebridge_background_receiver.h"
+#include "SuiteBridgeLiveOpenContract.h"
 #include "suitebridge_live_replay_buffer.h"
 #include "suitebridge_live_socket_writer.h"
 #include "suitebridge_live_transport_buffer.h"
 
 #include <vdr/channels.h>
 #include <vdr/device.h>
+#include <vdr/plugin.h>
 #include <vdr/receiver.h>
 #include <vdr/remux.h>
 #include <vdr/tools.h>
@@ -79,8 +82,8 @@ private:
 
   class LiveReceiver final : public cReceiver {
   public:
-    LiveReceiver(const cChannel *channel, std::shared_ptr<SharedState> state)
-        : cReceiver(channel, LIVEPRIORITY), state_(std::move(state)) {}
+    LiveReceiver(const cChannel *channel, std::shared_ptr<SharedState> state, int priority)
+        : cReceiver(channel, priority), state_(std::move(state)) {}
 
   protected:
     void Receive(const uchar *data, int length) override
@@ -127,6 +130,7 @@ private:
     SuiteBridgeTsReplayBuffer replay{SharedState::BufferPackets};
     std::unique_ptr<cFrameDetector> frameDetector;
     std::vector<std::uint8_t> analysisBytes;
+    bool independent = false;
     cDevice *device = nullptr;
     std::unique_ptr<LiveReceiver> receiver;
     int listenFd = -1;
@@ -183,6 +187,13 @@ private:
       if (!PrepareStartupPackets(channel)) return rejected("startup-packets");
       if (!PrepareFrameDetector(channel)) return rejected("frame-detector");
 
+      if (independent) {
+        constexpr int priority = TRANSFERPRIORITY - 1;
+        receiver = std::make_unique<LiveReceiver>(channel, state, priority);
+        device = suitebridge::AttachBackground<cDevice>(channel, receiver.get(), priority);
+        return device != nullptr || rejected("background-receiver");
+      }
+
       // Match VDR's normal live-channel control path exactly. Both SVDRP CHAN
       // and RESTfulAPI's /remote/switch end up in cChannels::SwitchTo(), which
       // delegates to PrimaryDevice()->SwitchChannel(channel, true) and lets VDR
@@ -195,13 +206,25 @@ private:
         device = nullptr;
         return rejected("actual-device-not-tuned");
       }
-      receiver = std::make_unique<LiveReceiver>(channel, state);
+      receiver = std::make_unique<LiveReceiver>(channel, state, LIVEPRIORITY);
       if (!device->AttachReceiver(receiver.get())) {
         receiver.reset();
         device = nullptr;
         return rejected("attach-receiver");
       }
       return true;
+    }
+
+    suitebridge::BackgroundHbbtv hbbtv;
+
+    void BindHbbtv(bool attach)
+    {
+      if (!independent) return;
+      hbbtv.Update(attach, attach ? device->DeviceNumber() : -1, channelId,
+          [](VdrWebHbbtvReceiverV1 &binding) {
+            return cPluginManager::CallFirstService(
+                VDRWEB_HBBTV_RECEIVER_V1, &binding) != nullptr;
+          });
     }
 
     bool StartWriter()
@@ -211,6 +234,7 @@ private:
         return false;
       }
       try {
+        BindHbbtv(true);
         writer = std::thread([this]() { WriterLoop(); });
       } catch (...) {
         return false;
@@ -226,11 +250,13 @@ private:
         if (state->clientFd >= 0) ::shutdown(state->clientFd, SHUT_RDWR);
       }
       state->wake.notify_all();
-      if (receiver != nullptr && receiver->IsAttached() && device != nullptr) {
+      if (!independent && receiver != nullptr && receiver->IsAttached() && device != nullptr) {
         device->Detach(receiver.get());
       }
       if (listenFd >= 0) ::shutdown(listenFd, SHUT_RDWR);
       if (writer.joinable()) writer.join();
+      BindHbbtv(false);
+      if (independent && Attached() && device) device->Detach(receiver.get());
       receiver.reset();
       frameDetector.reset();
       device = nullptr;
@@ -538,6 +564,8 @@ private:
           });
         }
       }
+      BindHbbtv(false);
+      if (independent && Attached()) device->Detach(receiver.get());
       if (client >= 0) DisconnectClient(client);
       state->clientConnected.store(false, std::memory_order_release);
       {
@@ -564,21 +592,19 @@ public:
     std::string operation;
     std::string schema;
     std::string leaseId;
-    std::string channelId;
     std::string instanceEpoch;
     input >> operation >> schema >> leaseId;
-    if (schema != "1" || !SafeToken(leaseId, 64)) return Invalid(result);
+    if (!SafeToken(leaseId, 64)) return Invalid(result);
 
     if (operation == "OPEN") {
-      input >> channelId >> instanceEpoch;
-      std::string extra;
-      if (!SafeToken(channelId, 96) || !SafeToken(instanceEpoch, 128) ||
-          (input >> extra)) {
+      vdrsuite::agent::SuiteBridgeLiveOpenFields fields;
+      if (!vdrsuite::agent::parseSuiteBridgeLiveOpen(schema, leaseId, input, fields))
         return Invalid(result);
-      }
-      if (instanceEpoch != pluginInstanceEpoch_) return Stale(result);
-      return Open(result, leaseId, channelId);
+      if (fields.pluginInstanceEpoch != pluginInstanceEpoch_) return Stale(result);
+      return Open(result, fields.leaseId, fields.channelId,
+                  fields.mode == vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent);
     }
+    if (schema != "1") return Invalid(result);
     if (operation == "CLOSE" || operation == "STATUS") {
       input >> instanceEpoch;
       std::string extra;
@@ -615,7 +641,7 @@ private:
   static SuiteBridgeCommandResult Invalid(SuiteBridgeCommandResult result)
   {
     result.replyCode = 501;
-    result.payload = "Usage: NLIVE OPEN|CLOSE|STATUS 1 <lease-id> [channel-id] <plugin-instance-epoch>";
+    result.payload = "Usage: NLIVE OPEN|CLOSE|STATUS 1 <lease-id> [channel-id] <plugin-instance-epoch>; OPEN 2 <lease-id> <channel-id> <plugin-instance-epoch> independent";
     return result;
   }
 
@@ -637,7 +663,7 @@ private:
   SuiteBridgeCommandResult Open(
       SuiteBridgeCommandResult result,
       const std::string &leaseId,
-      const std::string &channelId)
+      const std::string &channelId, bool independent)
   {
     std::shared_ptr<Session> session;
     {
@@ -658,7 +684,8 @@ private:
       }
       auto existing = sessions_.find(leaseId);
       if (existing != sessions_.end()) {
-        if (existing->second->channelId == channelId && existing->second->Attached()) {
+        if (existing->second->independent == independent &&
+            existing->second->channelId == channelId && existing->second->Attached()) {
           return Active(result, *existing->second);
         }
         result.replyCode = 550;
@@ -671,6 +698,7 @@ private:
         return result;
       }
       session = std::make_shared<Session>();
+      session->independent = independent;
       session->leaseId = leaseId;
       session->channelId = channelId;
       if (!session->PrepareSocket(SocketRoot())) {
@@ -726,23 +754,21 @@ private:
       SuiteBridgeCommandResult result,
       const std::string &leaseId)
   {
-    std::shared_ptr<Session> session;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      auto found = sessions_.find(leaseId);
-      if (found == sessions_.end()) {
-        result.replyCode = 550;
-        result.payload = "live_source_lease_unknown";
-        return result;
-      }
-      session = found->second;
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = sessions_.find(leaseId);
+    if (found == sessions_.end()) {
+      result.replyCode = 550;
+      result.payload = "live_source_lease_unknown";
+      return result;
     }
+    const auto &session = found->second;
     result.replyCode = 250;
     std::ostringstream output;
     output << "vdr-suite-live/1 state=" << session->StateName()
            << " reason=" << session->Reason()
            << " receiverAttached=" << (session->Attached() ? "true" : "false")
            << " channelId=" << session->channelId;
+    if (session->independent) output << " mode=independent";
     result.payload = output.str();
     return result;
   }
@@ -756,6 +782,7 @@ private:
     output << "vdr-suite-live/1 state=active receiverAttached=true channelId="
            << session.channelId << " socket=" << session.socketPath
            << " pluginInstanceEpoch=" << pluginInstanceEpoch_;
+    if (session.independent) output << " mode=independent";
     result.payload = output.str();
     return result;
   }

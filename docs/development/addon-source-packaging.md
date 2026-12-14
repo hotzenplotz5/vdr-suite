@@ -1,6 +1,6 @@
 # Optional Add-ons: source packaging and module rules
 
-[ADR-0068](../adr/ADR-0068-optional-addons-and-source-packaging.md) · [Module inventory](../../modules/README.md) · [Add-on execution roadmap](../planning/addon-platform-roadmap.md)
+[ADR-0069](../adr/ADR-0069-optional-addons-and-source-packaging.md) · [Module inventory](../../modules/README.md) · [Add-on execution roadmap](../planning/addon-platform-roadmap.md)
 
 ## Current implementation
 

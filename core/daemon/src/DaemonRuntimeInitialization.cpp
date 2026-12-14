@@ -190,6 +190,9 @@ void projectPublicRecordingCard(const std::string& backendId,
     entry.seriesCoverGroupKeys = std::move(card.seriesCoverGroupKeys);
     entry.card.cardTitle = std::move(card.cardTitle);
     entry.card.cardMediaType = std::move(card.cardMediaType);
+    // The compact summary already contains the authoritative display title.
+    // Publish it in the first Home response as well as cardMetadata.
+    if (!entry.card.cardTitle.empty()) entry.title = entry.card.cardTitle;
     entry.card.movieCollectionGroupKey = std::move(card.movieCollectionGroupKey);
     entry.card.movieCollectionName = std::move(card.movieCollectionName);
     entry.card.seriesGroupKey = std::move(card.seriesGroupKey);
@@ -880,9 +883,13 @@ bool DaemonRuntime::initialize()
             *backendAgentCredentialVerifierRepository_,
             *backendAgentAccountabilityRepository_,
             backendAgentHeartbeatRepository_.get(),
-            backendAgentHeartbeatAccountabilityRepository_.get());
+            backendAgentHeartbeatAccountabilityRepository_.get(),
+            BackendAgentLifecycleService::OsdAuthorityReaders{
+                *backendAgentAuthReadRepository_, *backendAgentAuthReadIdentityRepository_});
+    // Embedded maintenance runs on the listener tick as well. Reuse the
+    // existing heartbeat connection, not the cache/genre worker's handle.
     embeddedBackendLifecycleService_ =
-        std::make_unique<EmbeddedBackendLifecycleService>(database_);
+        std::make_unique<EmbeddedBackendLifecycleService>(backendAgentHeartbeatDatabase_);
     if (!embeddedBackendLifecycleService_->ensureSchema()) {
         std::cerr << "failed to initialize embedded backend lifecycle schema"
                   << std::endl;
@@ -982,7 +989,10 @@ bool DaemonRuntime::initialize()
         });
     // Agent receipts remain unverified until a separate candidate readback
     // or a successfully committed native Recording cache reconciliation.
-    mediaImportCatalog_ = std::make_unique<BackendAgentMediaImportCatalog>(database_);
+    // A complete inventory prunes persisted previews during the heartbeat.
+    // Avoid waiting on the main connection while holding the catalog mutex.
+    mediaImportCatalog_ = std::make_unique<BackendAgentMediaImportCatalog>(
+        backendAgentHeartbeatDatabase_);
     PublicApiRuntime::instance().registerMediaImportSourceLookup(
         [this](const std::string& actorId, const std::string& backendId)
         {
@@ -1330,6 +1340,23 @@ bool DaemonRuntime::initialize()
     if (!vdrRecordingCacheRepository_->ensureSchema()) {
         std::cerr << "failed to initialize VDR recording cache repository schema" << std::endl;
         return false;
+    }
+
+    // Status checks sit on the critical path of detail, history and artwork.
+    // Read committed status from the same state file without waiting for
+    // unrelated work on the primary SQLite handle. Keep all catalog writes,
+    // schema initialization and browse snapshots with the existing owner.
+    const std::string recordingCacheFilename = database_.filename();
+    if (!recordingCacheFilename.empty() &&
+        recordingCacheStatusReadDatabase_.open(recordingCacheFilename) &&
+        recordingCacheStatusReadDatabase_.execute("PRAGMA query_only=ON;")) {
+        vdrRecordingCacheRepository_ =
+            std::make_unique<VdrRecordingCacheRepository>(
+                database_, &recordingCacheStatusReadDatabase_);
+    } else {
+        recordingCacheStatusReadDatabase_.close();
+        std::cerr << "Recording cache status read isolation unavailable; using primary connection"
+                  << std::endl;
     }
 
     epgCacheServiceRegistry_ = std::make_unique<EpgCacheServiceRegistry>();

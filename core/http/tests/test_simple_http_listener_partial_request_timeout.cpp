@@ -1162,12 +1162,41 @@ void testFixedLengthMediaWriter()
     assert(response.substr(end+4)==std::string(131077,'z'));
     std::cout << "HTTP_FIXED_LENGTH_MEDIA=PASS" << std::endl;
 }
+void testHomeReadTimingsAreAddedWithoutReplacingExistingMetrics()
+{
+    class TimingServer : public IHttpServer {
+    public:
+        HttpServerResponse handleRequest(const HttpServerRequest&) const override {
+            HttpServerResponse response;
+            response.statusCode = 503;
+            response.headers["Server-Timing"] = "artwork-read;dur=2.000";
+            response.body = "unavailable";
+            return response;
+        }
+    } server;
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stopped(false);
+    SimpleHttpListener listener("127.0.0.1", port, server, [&]{return stopped.load();});
+    std::thread worker([&]{assert(listener.runUntilStopped()==0);});
+    const int fd = connectWithRetry(port);
+    sendAll(fd, "GET /api/v1/recordings/rec_fixture/artwork/a?backendId=secret-fixture HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    const auto response = receiveAll(fd);
+    close(fd);
+    stopped.store(true);
+    worker.join();
+    assert(response.find("HTTP/1.1 503") == 0);
+    assert(response.find("artwork-read;dur=2.000, core-receive;dur=") != std::string::npos);
+    assert(response.find("core-handler;dur=") != std::string::npos);
+    assert(response.find("secret-fixture") == std::string::npos);
+    assert(response.find("\r\n\r\nunavailable") != std::string::npos);
+}
 } // namespace
 
 int main()
 {
     ::signal(SIGPIPE, SIG_IGN);
     testNativeOsdPeerTransport();
+    testHomeReadTimingsAreAddedWithoutReplacingExistingMetrics();
     testPartialRequestTimeout();
     testIncompleteRequestsDoNotBlockDispatch();
     testFragmentedRequestBodyPreservesBytes();

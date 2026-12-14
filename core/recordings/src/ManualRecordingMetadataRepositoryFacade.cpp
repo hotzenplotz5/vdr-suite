@@ -89,6 +89,17 @@ std::string environmentOrEmpty(const char* name)
     return value == nullptr ? std::string{} : std::string(value);
 }
 
+// Keep exact cache-key precedence while letting SQLite use both existing
+// (backend, key) indexes. A single OR across different columns can scan the
+// complete backend for every artwork/metadata request.
+constexpr const char* RecordingResourceIdentitySql =
+    "SELECT cache_key,backend_native_id FROM ("
+    "SELECT cache_key,backend_native_id,0 AS priority FROM vdr_recording_cache "
+    "WHERE backend_id=?1 AND cache_key=?2 "
+    "UNION ALL SELECT cache_key,backend_native_id,1 FROM vdr_recording_cache "
+    "WHERE backend_id=?1 AND backend_native_id=?2"
+    ") ORDER BY priority LIMIT 1;";
+
 std::string resolveResourceKey(
     Database& database,
     const std::string& backendId,
@@ -98,10 +109,7 @@ std::string resolveResourceKey(
         return suppliedKey;
 
     sqlite3_stmt* statement = nullptr;
-    const char* sql =
-        "SELECT cache_key FROM vdr_recording_cache "
-        "WHERE backend_id=? AND (cache_key=? OR backend_native_id=?) "
-        "ORDER BY CASE WHEN cache_key=? THEN 0 ELSE 1 END LIMIT 1;";
+    const char* sql = RecordingResourceIdentitySql;
     if (sqlite3_prepare_v2(
             database.handle(), sql, -1, &statement, nullptr) != SQLITE_OK)
         return suppliedKey;
@@ -109,8 +117,6 @@ std::string resolveResourceKey(
     const std::string backend = normalizedBackendId(backendId);
     sqlite3_bind_text(statement, 1, backend.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(statement, 2, suppliedKey.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(statement, 3, suppliedKey.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(statement, 4, suppliedKey.c_str(), -1, SQLITE_TRANSIENT);
 
     std::string resolved = suppliedKey;
     if (sqlite3_step(statement) == SQLITE_ROW)
@@ -142,10 +148,7 @@ RecordingGenreIdentity resolveRecordingGenreIdentity(
     }
 
     sqlite3_stmt* statement = nullptr;
-    const char* sql =
-        "SELECT cache_key,backend_native_id FROM vdr_recording_cache "
-        "WHERE backend_id=? AND (cache_key=? OR backend_native_id=?) "
-        "ORDER BY CASE WHEN cache_key=? THEN 0 ELSE 1 END LIMIT 1;";
+    const char* sql = RecordingResourceIdentitySql;
     if (sqlite3_prepare_v2(
             database.handle(),
             sql,
@@ -159,8 +162,6 @@ RecordingGenreIdentity resolveRecordingGenreIdentity(
     const std::string backend = normalizedBackendId(backendId);
     sqlite3_bind_text(statement, 1, backend.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(statement, 2, suppliedKey.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(statement, 3, suppliedKey.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(statement, 4, suppliedKey.c_str(), -1, SQLITE_TRANSIENT);
 
     if (sqlite3_step(statement) == SQLITE_ROW)
     {

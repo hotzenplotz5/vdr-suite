@@ -13,16 +13,18 @@
   const LEAF_CONCURRENCY = 4;
   const REPRESENTATIVE_DEPTH = 4;
   const GENRES = Object.freeze({
-    horror: {slug: 'horror', sprite: '0% 0%'}, grusel: {slug: 'horror', sprite: '0% 0%'},
-    katastrophe: {slug: 'katastrophenfilm', sprite: '50% 0%'}, katastrophenfilm: {slug: 'katastrophenfilm', sprite: '50% 0%'},
-    fantasy: {slug: 'fantasy', sprite: '100% 0%'}, historie: {slug: 'historienfilm', sprite: '0% 100%'},
-    historienfilm: {slug: 'historienfilm', sprite: '0% 100%'}, comedy: {slug: 'komoedie', sprite: '50% 100%'},
-    komodie: {slug: 'komoedie', sprite: '50% 100%'}, krieg: {slug: 'krieg', sprite: '100% 100%'},
-    kriegsfilm: {slug: 'krieg', sprite: '100% 100%'}, thriller: {slug: 'thriller'}, musik: {slug: 'musik'},
-    music: {slug: 'musik'}, drama: {slug: 'drama'}, mystery: {slug: 'mystery'}, mysterium: {slug: 'mystery'},
-    scifi: {slug: 'scifi'}, sciencefiction: {slug: 'scifi'}, serie: {slug: 'serien'}, serien: {slug: 'serien'},
-    series: {slug: 'serien'}, western: {slug: 'western'}, doku: {slug: 'doku'}, dokumentation: {slug: 'doku'},
-    documentary: {slug: 'doku'}, action: {slug: 'action'}, musical: {slug: 'musical'}
+    action: {slug: 'action'}, actionfilm:{slug:'action'}, abenteuer:{slug:'adventure'}, adventure:{slug:'adventure'}, abenteuerfilm:{slug:'adventure'},
+    animation:{slug:'animation'}, zeichentrick:{slug:'animation'}, anime:{slug:'animation'},
+    horror:{slug:'horror'}, grusel:{slug:'horror'}, horrorfilm:{slug:'horror'}, disaster:{slug:'disaster'}, katastrophe:{slug:'disaster'}, katastrophenfilm:{slug:'disaster'},
+    fantasy:{slug:'fantasy'}, history:{slug:'history'}, historie:{slug:'history'}, historienfilm:{slug:'history'},
+    comedy:{slug:'comedy'}, komodie:{slug:'comedy'}, komoedie:{slug:'comedy'}, krieg:{slug:'war'}, kriegsfilm:{slug:'war'}, war:{slug:'war'},
+    thriller:{slug:'thriller'}, musik:{slug:'musik'}, music:{slug:'musik'}, drama:{slug:'drama'}, mystery:{slug:'mystery'}, mysterium:{slug:'mystery'},
+    scifi:{slug:'scifi'}, sciencefiction:{slug:'scifi'}, serie:{slug:'serien'}, serien:{slug:'serien'}, series:{slug:'serien'},
+    western:{slug:'western'}, doku:{slug:'doku'}, dokumentation:{slug:'doku'}, dokumentarfilm:{slug:'doku'}, documentary:{slug:'doku'}, musical:{slug:'musical'},
+    crime:{slug:'crime'}, krimi:{slug:'crime'}, kriminalfilm:{slug:'crime'}, family:{slug:'family'}, familie:{slug:'family'}, familienfilm:{slug:'family'},
+    romance:{slug:'romance'}, romantik:{slug:'romance'}, liebesfilm:{slug:'romance'}, news:{slug:'news'}, nachrichten:{slug:'news'},
+    sport:{slug:'sports'}, sports:{slug:'sports'}, talkshow:{slug:'talk-show'}, reality:{slug:'reality'}, kinder:{slug:'children'}, kinderfilm:{slug:'children'},
+    children:{slug:'children'}, movie:{slug:'movie'}, spielfilm:{slug:'movie'}, unclassified:{slug:'unclassified'}, nichtklassifiziert:{slug:'unclassified'}
   });
 
   function normalizeName(value) {

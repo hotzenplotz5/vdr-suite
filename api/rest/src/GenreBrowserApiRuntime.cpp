@@ -701,6 +701,13 @@ std::string GenreBrowserApiRuntime::projectRecordingCard(
         target.seasonNumber = source.seasonNumber;
         target.episodeNumber = source.episodeNumber;
     }
+    else if (source.seriesProvider == "manual" && !source.seriesTitle.empty())
+    {
+        // Locked manual movie metadata has no native/series flag, but it
+        // still owns the canonical title of the recording card.
+        target.cardTitle = source.seriesTitle;
+        target.cardMediaType = "movie";
+    }
     else if (source.nativeCardMetadataAvailable)
     {
         target.cardTitle = source.seriesTitle;

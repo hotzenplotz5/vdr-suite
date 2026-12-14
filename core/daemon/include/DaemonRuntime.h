@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "ApiRouter.h"
 #include "DaemonMediaCheckRuntime.h"
 #include "DaemonMediaShrinkPlanRuntime.h"
@@ -183,6 +185,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <chrono>
 #include <functional>
 #include <thread>
 #include <memory>
@@ -209,7 +212,7 @@ public:
 private:
     static void handleSignal(int signalNumber);
     void pollVdrAndUpdateChangeFeed();
-    std::string providerPollGeneration(const std::string& backendId) const;
+    std::optional<std::string> providerPollGeneration(const std::string& backendId) const;
     bool consumeNativeReplayEvidence(const vdrsuite::agent::native_replay::Observation& evidence);
     void publishCompletedVdrPolls();
     void stopProviderPolling();
@@ -221,6 +224,11 @@ private:
     void publishPendingSuiteBridgeRecordingHints();
     void publishMediaImportChanges();
     void pollScheduledMediaImport();
+    void runMediaToolsMaintenance(
+        std::chrono::steady_clock::time_point now,
+        std::chrono::steady_clock::time_point& lastDurableBatchProgress,
+        std::chrono::steady_clock::time_point& lastMediaImportPoll,
+        const std::function<void(const char*)>& reportPhase);
     void progressDurableMediaImportBatches();
     // Continue only Stage operations with explicit durable autoPublish=true.
     // Reuses the existing verified Publish operation; no second encoder job.
@@ -296,6 +304,7 @@ private:
     Database database_;
     // EPG cache persistence owns a separate handle to the same state file.
     Database epgEventDatabase_;
+    Database recordingCacheStatusReadDatabase_;
     // Authentication reads use their own SQLite handle: the main runtime
     // connection is also used by background cache / metadata writers.
     Database backendAgentAuthReadDatabase_;

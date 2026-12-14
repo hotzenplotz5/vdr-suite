@@ -25,6 +25,8 @@ automatic Daily publication. Launchpad's *Built daily* option has no
 built-in dependency on GitHub CI success; retain manual builds pending an
 explicit publishing policy. [Current PPA acceptance](../packaging/README.md).
 
+**Current source entry (13 December 2026):** [debian/control](control) defines five packages and [debian/rules](rules) stages the two add-ons separately; see the [package inventory and first-run summary](../packaging/README.md#aktueller-paketumfang-im-quellbaum). The dated three-/four-package evidence below remains historical. Current publication and installed-host status must be verified separately.
+
 This root `debian/` directory is the canonical source-package location for `dpkg-buildpackage`. The historical `packaging/debian/` directory is documentation, not an alternative `debian/` source tree.
 
 ## MT.I4.1: optionales viertes Binärpaket (Quellintegration, 15.11.2026)
@@ -137,6 +139,8 @@ The packaged systemd unit runs under `vdr:vdr` with `NoNewPrivileges`, `UMask=00
 
 ### After-enrollment boot activation (operator opt-in, not package auto-start)
 
+**Historical manual path (October 2026):** The subsequently integrated shared local first-run now uses `--auto-first-run`; see the [distribution first-run contract](../docs/planning/distribution-first-run-setup.md), [Daemon postinst](vdr-suite-daemon.postinst) and [Agent postinst](vdr-suite-backend-agent.postinst). The old manual `--check`/`--enable` evidence remains valid for that bounded path; it is not the normal mandatory first-run sequence. Neither the old nor the new package directly starts an unenrolled Agent.
+
 **2026-10-19 yaVDR incident:** Public-v1 EPG TimerIntent CREATE initially returned
 `503 service_unavailable` while the Backend Agent was `inactive/dead`,
 `disabled`, and its lease/provider evidence stale. A controlled manual
@@ -247,20 +251,21 @@ The standalone SuiteBridge binary package **has now been built successfully** on
 
 In the experimental packages, automatic systemd enable/start is explicitly disabled. No maintainer script performs database migration.
 
+## Historische Paket-CI-Nachweise
+
+Die drei folgenden historischen Checkpoints bleiben im Original erhalten. Der aktuelle Paketumfang und die tatsächlich veröffentlichte Version sind getrennt zu prüfen.
+
 ## Full default-profile build on Ubuntu 26.04 Resolute (2026-10-16)
 
-On exact code SHA `a2bd136074cfcc84b981af5abf010c9e4ccd1426`, the [CI #123](https://github.com/hotzenplotz5/vdr-suite/actions/runs/38949619320) `full-default-packages-resolute` job built all three `0.14.1-1~exp2` amd64 binary packages as a non-root user with exact Seahawk `vdr`/`vdr-dev` `2.8.3-0yavdr0~resolute`, VDR API 14 and ABI `vdr-abi-2.8.3-0yavdr`. CI verified package names, versions, Depends, manifests, SuiteBridge `.so.14` and the generated native P8 `preinst` refusal guards. `nodejs <!plugin-only>` is a build-time dependency for generating a browser diagnostics page in the full daemon installation stage; the independent SuiteBridge-only profile does not need it. The CI artifacts are **unsigned experimental binaries, not a PPA publication**. No live or isolated Resolute package installation is implied by this binary-build milestone.
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/debian/README.md#L254-L257).
 
 ## Verified CI full-build staging ownership (2026-10-14)
 
-The first full Ubuntu 24.04 + Seahawk VDR 2.8.3 compilation reached `dh_missing --fail-missing` but failed because three staged assets had no package owner. The daemon now declares ownership for `/usr/bin/vdr-suite-media-calibrate` (a Python 3 command) and the inactive Nginx snippet `/etc/nginx/snippets/vdr-suite.conf`. The independent SuiteBridge binary package owns `/usr/lib/tmpfiles.d/vdr-suite-live.conf` because VDR runs as user `vdr` and requires private `/run/vdr` transport roots. The plugin-only profile explicitly stages that file without invoking the daemon build. No Nginx site is activated or VDR service started by this change.
-
-The old `dh_missing` failure was recorded in [GitHub Actions run #26](https://github.com/hotzenplotz5/vdr-suite/actions/runs/38584786074). A successful replacement full build occurred in [GitHub Actions #27](https://github.com/hotzenplotz5/vdr-suite/actions/runs/38586364547) and was repeated with 50 passing Packaging tests in [#29](https://github.com/hotzenplotz5/vdr-suite/actions/runs/38588255607). This validates the experimental noble binary-build gate but does not complete P5 legal/source-release acceptance. Whether manual existing Nginx snippets collide with dpkg conffiles, and install-time tmpfiles execution under target VDR, remain P6 gates. Neither a package install nor an upgrade is authorized on production yaVDR.
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/debian/README.md#L258-L263).
 
 ## Experimental P7 versioned upgrade job
 
-The branch now builds `0.14.1-1~exp2` separately from pinned earlier commit `bc4623374a4df4c08118c424ea19aaf552a4964c` (`0.14.1-1~exp1`). GitHub Actions constructs both **unsigned** package sets in disposable runners, tests a real dpkg upgrade and later an explicit binary downgrade after restoring synthetic offline test data. This is not an on-host install procedure or evidence of supported runtime migration. See [`P7 upgrade/recovery`](../docs/planning/packaging-p7-upgrade-recovery.md).
-
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/debian/README.md#L264-L268).
 ## Debian copyright and project artwork license (2026-10-17)
 
 The DEP-5 [`debian/copyright`](copyright) records the intended `GPL-3.0-or-later` licensing for authorized original code and for the VDR-Suite graphics generated by ChatGPT from the maintainer's ideas. The maintainer explicitly selected the same open-source license for project branding, icon and genre artwork on 2026-10-17. The former pending-license markers for these VDR-Suite graphics have been removed. This does not create exclusive copyright in unprotectable AI output, certify trademark clearance, or extend to downloaded broadcaster logos, TV/movie posters, or the separately maintained VIDAA repository.
@@ -272,3 +277,33 @@ At exact code SHA `cd0bc82ca1ff183c3d7cc69a553a51cd479b9eca`, [GitHub Actions ru
 ### Launchpad recipe provenance (25.11.2026)
 
 For recipe-generated Ubuntu source packages with an unexpanded `$Format:%H$` marker, no Git checkout and a version ending in `+g<commit-prefix>~ubuntu<series>`, the regular debhelper build preserves the actual 7–39 hexadecimal commit prefix as `git-prefix:<prefix>` in the existing `prepared_source_sha` inventory field. This is explicitly **not** a complete Git SHA. The installed Debian payload check compares it with the installed package version. Git exports and manual stages continue to require the real 40-character SHA; the signed release source-export route, handler digest, seven file hashes, eight-file payload, and activation rules are unchanged. This addresses the daily recipe failure without a Git build dependency or fabricated commit identity. Actual Noble/Resolute recipe builds must still be verified.
+
+## PERM: optionale native Medienpfade (11.12.2026)
+
+Der reguläre Debian-Paketbau kann die distributionsseitig tatsächlich
+bereitgestellten Medienpfade mit den vorhandenen gemeinsamen Variablen
+`DISTRIBUTION_MEDIA_WRITE_ROOTS` und `DISTRIBUTION_MEDIA_ACL_ROOTS` übernehmen
+(Leerzeichen-getrennte kanonische Pfade ohne Leerzeichen im einzelnen Pfad).
+Die Vorgabe muss aus der Distribution bzw. dem lokalen Paketprofil stammen;
+die gewöhnlichen portablen Pakete lassen beide Variablen leer. Keine
+Rechteerweiterung aus einer Browser-Eingabe. `plugin-only` bleibt unverändert.
+
+Die optionale systemd- und tmpfiles-Konfiguration wird nach `dh_install`
+direkt in den bestehenden Agent-Paketbaum erzeugt. Der vorhandene P8-preinst
+prüft nur die tatsächlich im Paket vorhandenen optionalen Payload-Dateien
+mit derselben Kollisionsprüfung wie die übrigen Paketpfade. Das Agent-
+postinst wendet die vorhandene native tmpfiles-Regel vor dem First-Run an;
+kein Agent-/VDR-Neustart, keine rekursive Eigentümer-/Modusänderung.
+Bestehende Administrator-Overrides in /etc behalten systemd-Vorrang.
+Native ACLs werden auf den exakten vorhandenen Ordner angewandt; alte ACLs
+bei einer späteren Pfadänderung werden nicht automatisch entfernt, da sie
+nicht von bereits vorhandenen Administratorrechten unterschieden werden
+können. Ein laufender Agent übernimmt neue Mount-Namespace-Regeln erst beim
+nächsten regulären Start. Eine reale yaVDR-/MLD-Abnahme bleibt separat offen.
+
+Wenn die Distribution den tatsächlichen VDR-Aufnahmeordner kennt, zusätzlich
+`DISTRIBUTION_MEDIA_RECORDING_ROOT` setzen. Liegt dieser Ordner in der expliziten
+ACL-Liste, erhält auch seine bereits vorhandene `.update`-Datei ausschließlich
+die für den bestehenden VDR-Refresh notwendige benannte Schreib-ACL. Die
+Datei wird nicht erzeugt, ersetzt oder umgeeignet. Das ist insbesondere bei
+root-eigenen Markern relevant. Nicht für allgemeine Importquellen anwenden.

@@ -179,7 +179,11 @@ assert.strictEqual(
     {name: 'Das Erste HD', encrypted: false},
     'fallback'
   ),
-  'live_source_receiver_unavailable'
+  'Für diesen Sender ist derzeit kein geeigneter Tuner verfügbar.'
+);
+assert.match(
+  liveTest.liveErrorForChannel(new Error('live_source_independent_unsupported'), {}, 'fallback'),
+  /SuiteBridge.*aktualisiert/
 );
 assert.strictEqual(
   liveTest.liveErrorForChannel(

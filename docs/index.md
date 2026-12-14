@@ -26,10 +26,13 @@ Architecture, ADRs, phase plans and original acceptance evidence are **optional 
 | What is VDR-Suite meant to do? | [Project Overview](project-overview.md) | [Project Principles](project-principles.md) |
 | What works, and what is *actually* accepted? | [Project Status Dashboard](project-status-dashboard.md) | [CURRENT — verified project status](CURRENT.md) |
 | How do the server, VDR, Agent and clients fit together? | [Current Architecture State](development/current-architecture-state.md) | [Target Architecture](architecture/target-platform-architecture.md), [ADR Index](adr/index.md) |
-| Where is the API and how do I write a client? | [API Developer Guide](../api/README.md) | [Feature-freeze and scope](planning/public-v1-coverage-roadmap.md), [OpenAPI 3.1 (partial)](../api/openapi.json), [JS reference client](../clients/reference-js/README.md), [F8 acceptance](development/public-v1-final-hardware-acceptance.md) |
+| Where is the API and how do I write a client? | [API Developer Guide](../api/README.md) | [Completed F1–F7 scope](planning/public-v1-coverage-roadmap.md), [OpenAPI 3.1 (partial)](../api/openapi.json), [JS reference client](../clients/reference-js/README.md), [F8 acceptance](development/public-v1-final-hardware-acceptance.md) |
 | How do Account permissions and TV/device pairing work? | [Multiuser Workstream](development/post-phase69-multiuser-workstream.md) | [Pairing API](../api/device-pairing.md), [Device Lifecycle](../api/device-lifecycle.md) |
 | Where do Recording playback and subtitles fit? | [Device Recording playback contract](development/public-v1-device-recording-playback.md) | [Playback integration](development/frontend-playback-integration-contract.md), [Device tracks integration history](development/vidaa-device-tracks-index-srt-integration-20261011.md) |
 | How do I contribute, build or test? | [Clean-checkout Developer Quickstart](development/quickstart.md) | [CONTRIBUTING](../CONTRIBUTING.md), [Developer Onboarding](development/developer-onboarding.md) |
+| How do I use or develop optional add-ons? | [Add-on overview](../addons/README.md) | [Media Tools](../addons/media-tools/README.md), [Image Gallery](../addons/image-gallery/README.md), [Music](../addons/music/README.md) |
+| Where are the TV clients and native VDR interface? | [Web and TV clients](../README.md#web-and-tv-clients) | [Samsung](https://github.com/hotzenplotz5/vdr-suite-samsung), [VIDAA](https://github.com/hotzenplotz5/vdr-suite-vidaa), [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd) |
+| Where is the Ubuntu appliance project? | [VDR-Suite OS](https://github.com/hotzenplotz5/vdr-suite-os) | Its own repository documentation and roadmap |
 | How is installation or packaging organized? | [Packaging and staging guide](../packaging/README.md) | [Install-runtime contract](development/install-runtime-deployment-reliability.md), [Build Requirements](build-requirements.md) |
 | What comes next, and what is still missing? | [Phase Map](planning/phase-map.md) | [Strict Roadmap](planning/roadmap.md), [Gap Matrix](planning/architecture-audit-gap-matrix.md) |
 | Why was something designed this way? | [ADR Index](adr/index.md) | [Architecture Index](architecture/index.md) |
@@ -117,6 +120,10 @@ These pages distinguish implemented code from historical plans and are not instr
 - [Parity Audit and Frontend Gap Roadmap](planning/parity-audit-and-frontend-gap-roadmap.md)
 - [Platform Productization Roadmap](planning/platform-productization-roadmap.md)
 - [Repository Truth Refresh 2026-07 Archive](planning/history/repository-truth-refresh-2026-07/README.md) — historical pre-refresh snapshots retained for traceability only.
+
+## Documentation maintenance
+
+The existing path, index, reachability and phase checks retain their current CI behavior. For an optional read-only local fragment audit, run `python3 tools/check_docs.py --anchors` from the repository root. It reports likely missing Markdown anchors, including links from API, add-on and packaging guides, without blocking builds or commits. It understands common ATX headings, explicit anchors and duplicate heading suffixes; unusual Markdown, external URLs, historical archive links and reference-style links still require review. Prefer preserving old anchors or linking the immutable original section when condensing an active document.
 
 ## Status model
 

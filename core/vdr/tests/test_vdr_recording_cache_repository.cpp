@@ -1,7 +1,11 @@
 #include "Database.h"
 #include "VdrRecordingCacheRepository.h"
 
+#include <sqlite3.h>
+#include <unistd.h>
 #include <cassert>
+#include <chrono>
+#include <future>
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -573,8 +577,112 @@ static void test_exact_recording_lookup_preserves_catalog_order_and_scope()
     assert(refreshed.size() == 1 && refreshed.front().path == zeta.path);
 }
 
+static void test_cache_writers_do_not_hold_cache_mutex_while_waiting_for_lease()
+{
+    Database database;
+    assert(database.open(":memory:"));
+    VdrRecordingCacheRepository repository(database);
+    const auto recording = makeRecording("lock-order", "/native/lock-order.rec",
+        "Lock order", "/Movies/Lock order.rec", "1782936900", 60, 32);
+    assert(repository.upsertRecordingsForBackend("home-vdr", {recording}));
+    assert(repository.markRefreshFinished("home-vdr", 1));
+
+    const auto check = [&](auto write) {
+        auto lease = database.acquireTransactionLease();
+        std::promise<void> entered;
+        auto started = entered.get_future();
+        auto writer = std::async(std::launch::async, [&] {
+            entered.set_value();
+            return write();
+        });
+        started.get();
+        // Writer cannot finish while the same-file lease is held. Give it
+        // a chance to enter its acquisition path before the independent read.
+        const auto writerStatus = writer.wait_for(std::chrono::milliseconds(100));
+        auto reader = std::async(std::launch::async, [&] {
+            return repository.statusForBackend("home-vdr");
+        });
+        const auto readerStatus = reader.wait_for(std::chrono::seconds(2));
+        // Release before joining, even when testing the former lock order.
+        lease.unlock();
+        const auto status = reader.get();
+        const bool written = writer.get();
+        assert(writerStatus == std::future_status::timeout);
+        assert(readerStatus == std::future_status::ready);
+        assert(status.state == "ready" && status.totalCount == 1);
+        assert(written);
+    };
+    check([&] { return repository.upsertRecordingsForBackend("home-vdr", {recording}); });
+    check([&] { return repository.replaceRecordingsForBackend("home-vdr", {recording}); });
+    check([&] { return repository.removeByBackendNativeId("home-vdr", recording.backendNativeId); });
+    assert(repository.countForBackend("home-vdr") == 0);
+    std::cout << "RECORDING_CACHE_WRITER_LOCK_ORDER=PASS\n";
+}
+
+static void test_committed_status_read_isolated_from_primary_connection()
+{
+    char path[] = "/tmp/vdr-recording-status-XXXXXX";
+    const int fd = mkstemp(path);
+    assert(fd >= 0);
+    close(fd);
+    {
+        Database primary;
+        Database reader;
+        assert(primary.open(path));
+        assert(primary.execute("PRAGMA journal_mode=WAL;"));
+        VdrRecordingCacheRepository setup(primary);
+        assert(setup.ensureSchema());
+        assert(reader.open(path));
+        assert(reader.execute("PRAGMA query_only=ON;"));
+        VdrRecordingCacheRepository repository(primary, &reader);
+        const auto recording = makeRecording("isolated", "/native/isolated.rec",
+            "Isolated", "/Movies/Isolated.rec", "1782936900", 60, 32);
+        assert(repository.upsertRecordingsForBackend("home-vdr", {recording}));
+        assert(repository.markRefreshFinished("home-vdr", 1));
+        assert(repository.upsertRecordingsForBackend("fallback-vdr", {recording}));
+        assert(primary.execute(
+            "DELETE FROM vdr_recording_cache_status WHERE backend_id='fallback-vdr';"));
+        // Uncommitted status mutations on the primary must not be visible.
+        auto lease = primary.acquireTransactionLease();
+        assert(primary.execute("BEGIN IMMEDIATE;"));
+        assert(primary.execute(
+            "UPDATE vdr_recording_cache_status SET state='empty', total_count=0 "
+            "WHERE backend_id='home-vdr';"));
+        auto* mutex = sqlite3_db_mutex(primary.handle());
+        assert(mutex != nullptr);
+        sqlite3_mutex_enter(mutex);
+        auto future = std::async(std::launch::async, [&] {
+            return std::vector<VdrRecordingCacheStatus>{
+                repository.statusForBackend("home-vdr"),
+                repository.statusForBackend("fallback-vdr"),
+                repository.statusForBackend("unknown-vdr")};
+        });
+        const auto wait = future.wait_for(std::chrono::seconds(2));
+        sqlite3_mutex_leave(mutex);
+        assert(primary.execute("ROLLBACK;"));
+        lease.unlock();
+        const auto statuses = future.get();
+        assert(wait == std::future_status::ready);
+        assert(statuses[0].state == "ready" && statuses[0].totalCount == 1);
+        assert(statuses[1].state == "ready" && statuses[1].totalCount == 1);
+        assert(statuses[2].state == "empty" && statuses[2].totalCount == 0);
+        // No in-memory memoization: a later committed refresh is visible.
+        assert(repository.markRefreshStarted("home-vdr"));
+        const auto warming = repository.statusForBackend("home-vdr");
+        assert(warming.state == "warming" && warming.hasReadableInventory());
+        assert(repository.markRefreshFailed("home-vdr", "fixture failure"));
+        const auto stale = repository.statusForBackend("home-vdr");
+        assert(stale.state == "stale" && !stale.hasReadableInventory());
+        assert(stale.hasReadableArtworkInventory() && stale.totalCount == 1);
+    }
+    std::remove(path);
+    std::cout << "RECORDING_CACHE_STATUS_CONNECTION_ISOLATION=PASS\n";
+}
+
 int main()
 {
+    test_committed_status_read_isolated_from_primary_connection();
+    test_cache_writers_do_not_hold_cache_mutex_while_waiting_for_lease();
     test_exact_recording_lookup_preserves_catalog_order_and_scope();
     test_distribution_independent_recording_paths();
     test_flat_recordings_warmed_cache_not_startup_snapshot();

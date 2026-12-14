@@ -12,7 +12,7 @@ const view = fs.readFileSync(path.join(frontend, 'modules/media-import.js'), 'ut
 // client-side guess about source identity or permissions.
 for (const code of ['source_missing', 'source_unreadable',
   'format_unsupported', 'source_changed', 'ffprobe_failed',
-  'target_not_writable', 'inventory_missing']) {
+  'target_not_writable', 'target_read_only', 'target_access_denied', 'inventory_missing']) {
   assert(view.includes(code + ':'), code + ' must have a localized preview diagnosis');
 }
 const daemonRuntime = fs.readFileSync(path.join(frontend, '../../core/daemon/src/DaemonRuntimeInitialization.cpp'), 'utf8');
@@ -1862,6 +1862,18 @@ function renderHevcHomeActivity() {}
   await settle();
   assert(findClass(mount, 'media-import-scan-notice').textContent.includes(
     'Import- und VDR-Aufnahmeverzeichnis überschneiden sich'));
+  for (const [reason, message] of [
+    ['source_access_denied', 'nicht lesen bzw. durchlaufen'],
+    ['source_root_missing', 'Ein konfiguriertes Importverzeichnis ist nicht vorhanden'],
+    ['target_access_denied', 'VDR-Aufnahmeverzeichnis nicht erreichen'],
+    ['target_root_missing', 'Das konfigurierte VDR-Aufnahmeverzeichnis ist nicht vorhanden']
+  ]) {
+    sourceScanError = reason;
+    await findClass(mount, 'media-import-reload').listeners.click();
+    await settle();
+    assert(findClass(mount, 'media-import-scan-notice').textContent.includes(message));
+    assert.strictEqual(staleSelection.value, SOURCE);
+  }
   assert.strictEqual(staleSelection.value, SOURCE);
   sourceScanError = '';
   sourceStale = false;
@@ -2043,6 +2055,19 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(submits, countBefore + 1,
     'uncertain first result never triggers a second POST');
   const beforeLateSuccess = submits;
+  // An uncertain durable batch must not freeze unrelated read-only film
+  // selection. Its Core operation and SSE owner remain attached.
+  const unknownBatchRow = findClass(mount, 'media-import-selection').children.find(
+    row => row.dataset.sourceId === SOURCE_B);
+  assert(unknownBatchRow);
+  findClass(unknownBatchRow, 'media-import-episode-open').listeners.click();
+  await settle();
+  assert.strictEqual(findClass(mount, 'media-import-source').value, SOURCE_B,
+    'another film can be selected without signing out');
+  assert.strictEqual(submits, beforeLateSuccess, 'browsing never submits');
+  assert(operationStream(BATCH_OP_A), 'unknown Core batch remains observed');
+  assert(findClass(mount, 'media-import-batch-summary').textContent.includes(
+    'Ergebnis ungewiss'), 'batch result remains visible');
   await emitOperation(BATCH_OP_A);
   assert.strictEqual(submits, beforeLateSuccess,
     'SSE of an unknown result never creates another request');
@@ -2877,6 +2902,11 @@ function renderHevcHomeActivity() {}
     'Prüfergebnis wird geladen',
     'the frontend must not claim another technical probe while retrieving a saved result');
   assert.strictEqual(typeof resolveDelayedPreview, 'function');
+  const raceRows = findClass(mount, 'media-import-selection');
+  const raceMeta = id => findClass(raceRows.children.find(
+    row => row.dataset.sourceId === id), 'media-import-episode-meta').textContent;
+  assert(raceMeta(SOURCE).includes('Prüfergebnis wird geladen'));
+  assert(!raceMeta(SOURCE_B).includes('Prüfergebnis wird geladen'));
   raceSelect.value = SOURCE_B;
   raceSelect.listeners.change();
   await settle();
@@ -2892,6 +2922,11 @@ function renderHevcHomeActivity() {}
   await settle();
   assert(!findClass(mount, 'media-import-preview').textContent.includes(
     'Veralteter Film'), 'late source A must never replace source B preview');
+  assert(!raceMeta(SOURCE).includes('Technische Prüfung läuft') &&
+    !raceMeta(SOURCE).includes('Prüfergebnis wird geladen'),
+    'superseded manual check must not remain attached to the old film row');
+  assert(raceMeta(SOURCE_B).includes('Direktimport möglich'),
+    'the selected film row keeps the result for its own source ID');
 
   // HTTP 202 waits for a matching completion event, not a periodic GET.
   previewMode = 'pending-first';
@@ -2900,6 +2935,8 @@ function renderHevcHomeActivity() {}
   await settle();
   assert(findClass(mount, 'media-import-preview').textContent.includes(
     'Film wird geprüft'));
+  assert(raceMeta(SOURCE_B).includes('Technische Prüfung läuft'));
+  assert(!raceMeta(SOURCE).includes('Technische Prüfung läuft'));
   const selectedStream = sourceStreams[sourceStreams.length - 1];
   const pendingSelectedReads = requests.filter(r => r.path.includes('/' + SOURCE_B + '/preview')).length;
   selectedStream.listeners.update({data: JSON.stringify({
@@ -3026,6 +3063,19 @@ function renderHevcHomeActivity() {}
     'known failure must not be described as missing diagnostics');
   assert(findClass(mount, 'media-import-start').disabled,
     'diagnostic presentation does not enable import');
+  // The actual selected preview distinguishes a read-only mount from denied access.
+  for (const [failureCode, message] of [
+    ['target_read_only', 'schreibgeschützt eingehängt'],
+    ['target_access_denied', 'Schreib- oder Durchgangszugriff']
+  ]) {
+    batchProbeOverrides[SOURCE] = {status: 'unavailable', failureCode};
+    await retryUnavailable.listeners.click();
+    await settle();
+    assert(findClass(mount, 'media-import-preview').textContent.includes(message));
+    assert(findClass(mount, 'media-import-preview-card').children.some(child =>
+      (child.className || '').includes('media-import-preview-hint') && child.textContent.includes(message)));
+    assert(findClass(mount, 'media-import-start').disabled);
+  }
   delete batchProbeOverrides[SOURCE];
   previewInspectionStatus = 'ready';
   previewMode = 'forbidden';
@@ -4906,6 +4956,70 @@ function renderHevcHomeActivity() {}
     'completed delete batch has no remaining global batch lock');
   submitMode = 'accepted';
   recentImports = [];
+
+  // MLD: a recovered uncertain import excludes only its own source from
+  // review and mutation; independent films remain selectable after reload.
+  context.VdrSuiteMediaImport.clearSession();
+  const thirdSource = 'source_334455667788990';
+  batchSources = [SOURCE, SOURCE_B, thirdSource];
+  markedSources = [];
+  delete recordingStatuses[SOURCE];
+  delete recordingStatuses[SOURCE_B];
+  delete recordingStatuses[thirdSource];
+  previewMode = 'ready';
+  previewInspectionStatus = 'ready';
+  previewVideoCodec = 'h264';
+  state = 'outcome_unknown';
+  cleanupState = '';
+  recentImports = [{operationId: OP, backendId: 'backend-a',
+    sourceId: SOURCE, state: 'outcome_unknown', videoDecision: '',
+    requestedAt: Math.floor(Date.now() / 1000)}];
+  const beforeMldPosts = submits;
+  await context.VdrSuiteMediaImport.activate('backend-a', mount);
+  await settle();
+  const mldRow = id => findClass(mount, 'media-import-selection').children.find(
+    row => row.dataset.sourceId === id);
+  const mldCheck = id => findClass(mldRow(id), 'media-import-episode-check');
+  assert(mldCheck(SOURCE).disabled, 'uncertain A excluded from batch');
+  assert(!mldCheck(SOURCE_B).disabled && !mldCheck(thirdSource).disabled,
+    'independent B/C selectable');
+  for (const id of [SOURCE_B, thirdSource]) {
+    mldCheck(id).checked = true;
+    mldCheck(id).listeners.change();
+  }
+  assert(!findClass(mount, 'media-import-batch-selected').disabled,
+    'independent batch review available');
+  const mldSelect = findClass(mount, 'media-import-source');
+  for (const id of [SOURCE_B, thirdSource]) {
+    mldSelect.value = id;
+    mldSelect.listeners.change();
+    await settle();
+    assert(!findClass(mount, 'media-import-start').disabled,
+      'independent source retains technical preview and import action');
+  }
+  mldSelect.value = SOURCE;
+  mldSelect.listeners.change();
+  await settle();
+  assert(findClass(mount, 'media-import-start').disabled,
+    'same source cannot import twice');
+  assert(findClass(mount, 'media-import-skip').disabled,
+    'same source cannot be marked while result is unknown');
+  const mldStream = sourceStreams[sourceStreams.length - 1];
+  const beforeMldReads = operationReads;
+  mldStream.listeners.update({data: JSON.stringify({backendId: 'other-backend',
+    changedDomains: ['recordings']})});
+  await settle();
+  assert.strictEqual(operationReads, beforeMldReads, 'foreign backend ignored');
+  state = 'succeeded';
+  mldStream.listeners.update({data: JSON.stringify({backendId: 'backend-a',
+    changedDomains: ['recordings']})});
+  await settle();
+  assert.strictEqual(operationReads, beforeMldReads + 1,
+    'recording reconciliation event reads the original operation once');
+  assert(findClass(mount, 'media-import-recent-summary').textContent.includes('1 bestätigt'),
+    'late SSE readback updates original import history without manual click');
+  assert.strictEqual(submits, beforeMldPosts, 'all reviews and readbacks are non-mutating');
+  context.VdrSuiteMediaImport.clearSession();
 
   console.log('A7.5 real web composition and media import lifecycle: PASS');
 }()).catch(function (error) {

@@ -440,28 +440,48 @@ std::optional<BackendAgentRecord> BackendAgentRepository::findAgent(
     return result;
 }
 
-std::optional<BackendAgentRecord> BackendAgentRepository::findAgentForBackend(
-    const std::string& backendId) const
+namespace
 {
+bool readAgentForBackend(Database& database, const std::string& backendId,
+    std::optional<BackendAgentRecord>& result)
+{
+    result.reset();
     sqlite3_stmt* statement = nullptr;
     const std::string sql =
         std::string("SELECT ") + AgentColumns +
         " FROM backend_agents WHERE backend_id = ? "
         "ORDER BY (revoked_at = 0) DESC, updated_at DESC LIMIT 1;";
-    if (sqlite3_prepare_v2(database_.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK ||
+    if (sqlite3_prepare_v2(database.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK ||
         !bindText(statement, 1, backendId))
     {
         if (statement != nullptr) sqlite3_finalize(statement);
-        return std::nullopt;
+        return false;
     }
-    std::optional<BackendAgentRecord> result;
-    if (sqlite3_step(statement) == SQLITE_ROW &&
-        validAgentNumericColumns(statement))
-    {
+    const int stepped = sqlite3_step(statement);
+    if (stepped == SQLITE_ROW && validAgentNumericColumns(statement))
         result = readAgent(statement);
-    }
     sqlite3_finalize(statement);
+    return stepped == SQLITE_DONE || result.has_value();
+}
+}
+
+std::optional<BackendAgentRecord> BackendAgentRepository::findAgentForBackend(
+    const std::string& backendId) const
+{
+    std::optional<BackendAgentRecord> result;
+    readAgentForBackend(database_, backendId, result);
     return result;
+}
+
+bool BackendAgentRepository::tryFindAgentForBackend(
+    const std::string& backendId, std::optional<BackendAgentRecord>& result) const
+{
+    result.reset();
+    if (!database_.isOpen()) return false;
+    // Use the existing non-waiting writer and connection mutex lease.
+    auto lease = database_.tryAcquireTransactionLease();
+    if (!lease.owns_lock()) return false;
+    return readAgentForBackend(database_, backendId, result);
 }
 
 BackendAgentCapabilityFacts BackendAgentRepository::capabilitiesForAgent(

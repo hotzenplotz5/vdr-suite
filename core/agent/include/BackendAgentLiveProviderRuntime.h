@@ -17,6 +17,7 @@ struct BackendAgentLiveProviderPreparation
     std::string reasonCode;
     BackendAgentLiveProviderPin pin;
     BackendAgentLocalProviderFacts providerFacts;
+    SuiteBridgeLiveOpenMode mode = SuiteBridgeLiveOpenMode::LocalView;
 };
 
 struct BackendAgentLiveProviderOpenResult
@@ -52,7 +53,8 @@ public:
 
     BackendAgentLiveProviderPreparation prepare(
         const std::string& backendId,
-        const std::string& channelId) const;
+        const std::string& channelId,
+        SuiteBridgeLiveOpenMode mode = SuiteBridgeLiveOpenMode::LocalView) const;
 
     bool current(
         const BackendAgentLiveProviderPreparation& preparation,

@@ -17,6 +17,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -892,9 +893,20 @@ HttpServerResponse BackendAgentHttpServer::handleOsdObservation(
 {
     BackendAgentOsdObservation observation;
     if (!parseBackendAgentOsdObservation(request.body, observation))
+    {
+        std::cerr << "BACKEND_AGENT_OSD_REJECT phase=parse\n";
         return errorResponse(400, "invalid_osd_observation");
+    }
     const auto result = lifecycleService_.ingestOsdObservation(context, observation, unixNow());
-    if (!result.accepted) return errorResponse(409, result.reasonCode);
+    if (!result.accepted)
+    {
+        // Only fixed classifications, never request data or OSD contents.
+        const char* phase = result.reasonCode == "osd_agent_authority_rejected" ? "authority" :
+            result.reasonCode == "osd_producer_sequence_conflict" ? "sequence" :
+            result.reasonCode == "osd_receiver_capacity_reached" ? "capacity" : "validation";
+        std::cerr << (std::string("BACKEND_AGENT_OSD_REJECT phase=") + phase + "\n");
+        return errorResponse(409, result.reasonCode);
+    }
     return jsonResponse(200, "{\"producerSequence\":" +
         std::to_string(result.producerSequence) + "}");
 }
@@ -933,12 +945,28 @@ HttpServerResponse BackendAgentHttpServer::handleRequest(
     if (request.path == "/api/agent/v1/heartbeat") return handleHeartbeat(request, context);
     if (request.path == "/api/agent/v1/capabilities") return handleCapabilities(request, context);
     if (request.path == "/api/agent/v1/observations/backend-health")
-        return handleBackendHealthObservation(request, context);
+    {
+        const auto started = std::chrono::steady_clock::now();
+        auto response = handleBackendHealthObservation(request, context);
+        reportSlowBackendAgentPhase("health_observation", started);
+        return response;
+    }
     if (request.path == "/api/agent/v1/observations/channels")
         return handleChannelObservation(request, context);
-    if (osdObservation) return handleOsdObservation(request, context);
+    if (osdObservation)
+    {
+        const auto started = std::chrono::steady_clock::now();
+        auto response = handleOsdObservation(request, context);
+        reportSlowBackendAgentPhase("osd_observation", started);
+        return response;
+    }
     if (request.path == "/api/agent/v1/observations/media-import-sources")
-        return handleMediaImportSourceObservation(request, context);
+    {
+        const auto started = std::chrono::steady_clock::now();
+        auto response = handleMediaImportSourceObservation(request, context);
+        reportSlowBackendAgentPhase("media_inventory", started);
+        return response;
+    }
     if (request.path == "/api/agent/v1/commands/events") {
         BackendAgentCommandPollRequest scope;
         std::string reason;

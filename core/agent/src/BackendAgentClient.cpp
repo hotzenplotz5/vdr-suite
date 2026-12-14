@@ -2377,8 +2377,12 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
             ? (installed.diagnostic == "addon_not_installed" ?
                "addon_not_installed" : installed.diagnostic == "import_lock_unavailable"
                 ? "import_lock_unavailable" : "handler_unavailable")
-            : (installed.diagnostic == "overlapping_roots"
-                ? "overlapping_roots" : "source_unavailable");
+            : ((installed.diagnostic == "overlapping_roots" ||
+                installed.diagnostic == "source_access_denied" ||
+                installed.diagnostic == "source_root_missing" ||
+                installed.diagnostic == "target_access_denied" ||
+                installed.diagnostic == "target_root_missing")
+                ? installed.diagnostic : "source_unavailable");
         ids.clear();
         described.clear();
         partial = true;

@@ -205,17 +205,17 @@ Binding architecture: [ADR-0062](../adr/ADR-0062-first-party-living-room-output-
 
 ## 4. Debian/Ubuntu release packaging
 
-ADR-0037 already established staged install layout and the rule that internal C++ modules are not a promised public ABI. The remaining work is real distribution packaging.
+ADR-0037 establishes the install layout and private C++ ABI. Debian/Ubuntu packaging is implemented in the existing source tree; publication, concrete distribution gaps and real installation/upgrade acceptance remain separate.
 
 ### Gate
 
-Phase 69 Public API and Client Compatibility Hardening is completed. Its sequencing prerequisite is satisfied; release-grade Debian/Ubuntu package implementation and clean-install/upgrade acceptance remain a distinct, uncompleted product milestone.
+Phase 69 Public API and Client Compatibility Hardening is completed. Its sequencing prerequisite is satisfied; release-grade Debian/Ubuntu publication and remaining clean-install/upgrade acceptance are distinct from the implemented source package.
 
 Package builds must use explicitly supported service/client/install contracts, not transient internal APIs. Existing staged installation and package-preparation work is not proof that the release-grade package acceptance below has passed.
 
 ### Required package work
 
-The packaging milestone must add and validate:
+The following existing package requirements remain binding. Validate actual gaps rather than reimplementing already present packaging:
 
 - canonical `debian/` packaging metadata;
 - `dpkg-buildpackage`/equivalent reproducible package build;
@@ -239,18 +239,7 @@ The packaging milestone must add and validate:
 
 ### Package-boundary principles
 
-Exact binary package names remain a packaging decision until the manifest is implemented, but the conceptual split is:
-
-```text
-server/runtime
-web assets
-CLI/admin tooling
-Backend Agent
-VDR-local SuiteBridge integration
-optional first-party living-room/output integration
-documentation
-optional test/debug tooling (not installed by default)
-```
+The current [debian/control](../../debian/control) defines five binary packages: `vdr-suite-daemon`, `vdr-suite-backend-agent`, `vdr-plugin-suitebridge`, `vdr-suite-addon-media-tools`, and `vdr-suite-addon-image`. Music is not yet a regular Debian binary package. The existing four-package experimental PPA acceptance is historical evidence, not proof of current five-package publication. See [PPA](packaging-launchpad-ppa.md) and [packaging guide](../../packaging/README.md).
 
 No `-dev` package or public C++ ABI is implied unless a future ADR explicitly creates one.
 
@@ -271,9 +260,11 @@ Binding install boundary: [ADR-0037](../adr/ADR-0037-packaging-install-api-bound
 
 ---
 
-## 5. MLD 6.6 — native distribution integration (planned)
+## 5. MLD 6.6 — native distribution integration (active)
 
-**Status (2026-11-03):** MLD.1A source-based [compatibility inventory](../development/mld66-compatibility-inventory.md) and cross-build preparation are in `main` by Git ancestry. The former MLD branch was based on `01b74e30ec1a09ee68986059f508284564ef67e1` and adds no unique commits. Native MLD package build, runtime verification and functional acceptance are **not completed**.
+**Current priority (2026-12-13):** MLD import completion after successful tester-reported native playback; final Core operation outcome and actual remaining host acceptance are open. See [MLD](mld-6.6-integration.md) and [PERM](media-path-permissions.md).
+
+**Historical source status (2026-11-03):** MLD.1A source-based [compatibility inventory](../development/mld66-compatibility-inventory.md) and cross-build preparation are in `main` by Git ancestry. The former MLD branch was based on `01b74e30ec1a09ee68986059f508284564ef67e1` and adds no unique commits. Native MLD package build, runtime verification and functional acceptance are **not completed**.
 
 MLD.1 targets a first-class **alternative installation and update method** for VDR-Suite under MLD 6.6. This is not a new numbered runtime phase and does not start Phase 70. The MLD team reports VDR running as root and `restfulapi` 0.2.6.6; their suitability and exact semantics remain verification tasks.
 

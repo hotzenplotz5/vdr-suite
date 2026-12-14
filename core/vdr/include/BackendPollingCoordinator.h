@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,7 +14,8 @@
 class BackendPollingCoordinator
 {
 public:
-    using GenerationStamp = std::function<std::string(const std::string&)>;
+    // nullopt: unavailable; empty string: confirmed absence of Agent.
+    using GenerationStamp = std::function<std::optional<std::string>(const std::string&)>;
     // Acquisition may only read the provider and construct an owned result.
     // The returned publication action is invoked exclusively by the Core.
     using ReadbackPublication = std::function<void()>;

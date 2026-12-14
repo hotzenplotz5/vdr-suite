@@ -4884,6 +4884,8 @@ document.querySelectorAll('.module-tab').forEach(button => {
 });
 
 document.querySelectorAll('[data-brand-module]').forEach(button => {
+  // The global search dialog owns this launcher; it is not a shell module.
+  if (button.dataset.brandModule === 'search') return;
   const openModule = () => {
     const moduleName = button.dataset.brandModule;
     if (!moduleName) {

@@ -554,6 +554,15 @@ int main()
         assert(failed.listLastObserved("backend", items, labels, nullptr,
             nullptr, nullptr, &scanError));
         assert(scanError == "overlapping_roots");
+        for (const char* reason : {"source_access_denied", "source_root_missing",
+                                   "target_access_denied", "target_root_missing"}) {
+            assert(failed.publish(actor, live, "backend", "instance", 7,
+                {}, 101, "manual", "0.1.0", approvedSha, {}, true, {}, {}, reason));
+            assert(failed.listLastObserved("backend", items, labels, nullptr,
+                nullptr, nullptr, &scanError));
+            assert(scanError == reason && items.size() == 1);
+            assert(failed.observedInstallation(live, "backend", 101, origin, version, sha256));
+        }
         assert(!failed.list(live, "backend", 101, items));
         assert(failed.requestPreview(live, "backend", 101, exact100.front(), observed)
             == BackendAgentMediaImportCatalog::PreviewState::denied);

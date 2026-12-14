@@ -204,11 +204,15 @@ public:
             return {SuiteBridgeTransportStatus::Failed, 0, {},
                 "invalid typed live source open request"};
         }
-        std::ostringstream wire;
-        wire << "PLUG suitebridge NLIVE OPEN 1 "
-             << request.leaseId << ' ' << request.channelId << ' '
-             << request.pluginInstanceEpoch << "\r\n";
-        return executeRequest(wire.str());
+        std::vector<std::string> fields{
+            request.leaseId, request.channelId, request.pluginInstanceEpoch};
+        if (request.mode == SuiteBridgeLiveOpenMode::Independent)
+            fields.emplace_back("independent");
+        else if (request.mode != SuiteBridgeLiveOpenMode::LocalView)
+            return {SuiteBridgeTransportStatus::Failed, 0, {},
+                "invalid typed live source mode"};
+        return executeRequest("PLUG suitebridge NLIVE " +
+            suiteBridgeLiveOpenOptions(fields) + "\r\n");
     }
 
     SuiteBridgeCommandReply closeLiveSource(

@@ -1,5 +1,14 @@
 (function(global){
   'use strict';
+  // Artwork aliases only; native catalog titles remain untouched.
+  const GENRE_ARTWORK_ALIASES=[["dancehall","dancehall"],["reggae","reggae"],["ska","ska"],["dub","dub"],["arbeiter","arbeiterlieder"],["alternative","alternative"],["grunge","alternative"],["indie","indie"],["punk","punk"],["metal","metal"],["blues","blues"],["rock","rock"],["hiphop","hip-hop"],["rap","hip-hop"],["funk","funk"],["jazz","jazz"],["soul","soul"],["rnb","rnb"],["rhythmandblues","rnb"],["klassik","classical"],["classic","classical"],["orches","classical"],["country","country"],["folk","folk"],["singer","singer"],["liedermacher","singer"],["soundtrack","soundtrack"],["filmmusik","soundtrack"],["podcast","podcast"],["hrspiel","audiobook"],["hoerspiel","audiobook"],["hrbuch","audiobook"],["hoerbuch","audiobook"],["audio","audiobook"],["ambient","ambient"],["chill","ambient"],["newage","ambient"],["disco","disco"],["electro","electronic"],["electronic","electronic"],["techno","electronic"],["house","dance"],["trance","dance"],["dance","dance"],["pop","pop"]];
+  function genrePicture(name){
+    const key=String(name||'').toLowerCase().replace(/[^a-z]/g,'');
+    const match=GENRE_ARTWORK_ALIASES.find(([alias])=>key.includes(alias));
+    const path='/channel-logos/vdr-suite-brand/music-genre-'+(match?match[1]:'generic')+'.svg';
+    const resolver=global.VdrSuitePublicUrl;
+    return resolver&&typeof resolver.resolvePath==='function'?resolver.resolvePath(path):path;
+  }
   // Same track/album semantics as native MP3. Never interpret missing tags
   // as zero dB; no boost without a trustworthy matching peak.
   function replayMultiplier(tags,mode){
@@ -821,25 +830,6 @@
     const trackColumns=node('div',undefined,'suite-music-track-columns'),trackColumnNames=node('div');
     for(const text of ['#',word('Titel','Title'),word('Interpret','Artist'),word('Album','Album'),word('Jahr','Year'),word('Dauer','Duration')])trackColumnNames.appendChild(node('span',text));
     trackColumns.append(trackColumnNames,node('span',word('Aktionen','Actions')));trackColumns.hidden=true;
-    function genrePicture(name){
-      const key=String(name||'').toLowerCase().replace(/[^a-zäöü]/g,'');
-      const themes=[
-        [/alternative|indie/,'#263f68','#aa6375','<path d="M0 85L58 29l40 38 38-42 64 60V112H0" fill="#192943"/><circle cx="142" cy="33" r="20" fill="#e2aa91"/>'],
-        [/arbeiter|folk|country|singer/,'#583b29','#c69b58','<path d="M0 82Q60 57 112 78T200 70V112H0" fill="#584936"/><g transform="rotate(-32 104 56)"><ellipse cx="92" cy="70" rx="28" ry="33" fill="#d2a261"/><circle cx="92" cy="64" r="9" fill="#362d29"/><rect x="88" y="12" width="8" height="51" rx="3" fill="#e5c28a"/><path d="M90 13V90M94 13V90" stroke="#67472f"/></g>'],
-        [/dancehall|reggae|dub|ska/,'#243b33','#aa8a46','<path d="M0 28H200V49H0M0 74H200V95H0" stroke="#87523b" stroke-width="20"/><circle cx="100" cy="56" r="36" fill="#172b2a" stroke="#bca365" stroke-width="4"/><circle cx="100" cy="56" r="25" fill="#304845" stroke="#748472"/><circle cx="100" cy="56" r="10" fill="#d0aa61"/>'],
-        [/dance|disco|house|trance|techno/,'#342958','#805b9c','<path d="M0 112L76 45M200 112L124 45M28 112L88 45M172 112L112 45" stroke="#a78bba" opacity=".6"/><circle cx="100" cy="36" r="26" fill="#b9a2c9"/><path d="M74 36H126M80 20H120M80 52H120M100 10V62M87 13Q75 36 87 59M113 13Q125 36 113 59" stroke="#5b5479" fill="none"/>'],
-        [/electro|ambient|chill|newage/,'#163749','#508ea0','<path d="M0 56Q12 10 24 56T48 56T72 56T96 56T120 56T144 56T168 56T192 56" stroke="#93d0ce" stroke-width="3" fill="none"/><path d="M0 86H200M0 24H200" stroke="#91bfc3" opacity=".3"/>'],
-        [/grunge|punk|metal|rock|blues/,'#303844','#875c54','<g transform="rotate(32 100 56)"><path d="M92 43Q57 19 68 58Q48 92 84 98Q119 114 124 78Q145 43 112 47L108 7H96Z" fill="#a9a6a2" stroke="#141a20" stroke-width="4"/><rect x="97" y="9" width="9" height="70" fill="#39404a"/><path d="M100 10V86M104 10V86" stroke="#d4c6a9"/><rect x="85" y="68" width="27" height="9" rx="2" fill="#202830"/></g>'],
-        [/hiphop|rap|funk/,'#343647','#91664a','<rect x="31" y="35" width="138" height="61" rx="7" fill="#262b34" stroke="#8b8b8a" stroke-width="3"/><rect x="69" y="21" width="62" height="13" rx="5" fill="none" stroke="#a5a1a0" stroke-width="4"/><circle cx="59" cy="68" r="22" fill="#161c27" stroke="#9e9286"/><circle cx="141" cy="68" r="22" fill="#161c27" stroke="#9e9286"/><rect x="83" y="53" width="34" height="28" rx="3" fill="#ac8d60"/>'],
-        [/hörspiel|hoerspiel|audio|podcast/,'#293b55','#5e829e','<path d="M60 67V49a40 40 0 0180 0v18" fill="none" stroke="#cad6e4" stroke-width="9"/><rect x="51" y="56" width="22" height="35" rx="8" fill="#9cb1c6"/><rect x="127" y="56" width="22" height="35" rx="8" fill="#9cb1c6"/><path d="M140 90Q140 104 105 104" stroke="#cad6e4" stroke-width="4" fill="none"/>'],
-        [/jazz|soul|rnb|pop|vocal/,'#4e3546','#ba8054','<g transform="rotate(18 100 56)"><rect x="80" y="13" width="40" height="62" rx="20" fill="#d4b28b"/><path d="M85 24H115M82 34H118M82 44H118M85 54H115" stroke="#4d4140" stroke-width="4"/><path d="M73 53V60a27 27 0 0054 0v-7M100 87v17M82 104h36" fill="none" stroke="#d0b59c" stroke-width="5"/></g>'],
-        [/klassik|classic|orches/,'#493843','#a58162','<path d="M25 94V25H175V94M48 94V25M74 94V25M100 94V25M126 94V25M152 94V25" stroke="#d0a97b" stroke-width="7" fill="none"/><path d="M15 22H185M15 98H185" stroke="#e0be90" stroke-width="6"/>'],
-        [/soundtrack|film/,'#29323d','#7a8998','<rect x="49" y="40" width="102" height="59" rx="5" fill="#1e2630" stroke="#b0bfce" stroke-width="3"/><path d="M49 40L42 18l102-13 7 22Z" fill="#a5b1bd"/><path d="M55 16L70 37M84 12L99 33M113 8L128 29" stroke="#26303c" stroke-width="10"/><path d="M65 62H135M65 78H113" stroke="#7d8c9c" stroke-width="3"/>']
-      ];
-      const chosen=themes.find(t=>t[0].test(key))||[null,'#273b50','#61798a','<circle cx="100" cy="56" r="39" fill="#142331" stroke="#859aab" stroke-width="3"/><circle cx="100" cy="56" r="27" fill="none" stroke="#5d778b"/><circle cx="100" cy="56" r="15" fill="#778b9c"/><circle cx="100" cy="56" r="4" fill="#172632"/>'];
-      const svg='<svg xmlns="http://www.w3.org/2000/svg" width="200" height="112" viewBox="0 0 200 112"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="'+chosen[1]+'"/><stop offset="1" stop-color="'+chosen[2]+'"/></linearGradient></defs><rect width="200" height="112" fill="url(#g)"/>'+chosen[3]+'</svg>';
-      return 'data:image/svg+xml,'+encodeURIComponent(svg);
-    }
     function clearMore(){
       if(moreObserver)moreObserver.disconnect();moreObserver=null;catalogMore.hidden=true;
       browseMore=false;browseCount=0;sortResult=null;
@@ -1715,9 +1705,9 @@
         const id=itemKind==='favorites'||itemKind==='tracks'?item.trackId:item.artworkTrackId;
         if(kind==='genres'){
           b.className+=' suite-music-genre-card';
-          const hue=Array.from(item.title).reduce((n,c)=>(n*31+c.codePointAt(0))%360,0);
-          b.style.background='linear-gradient(145deg,hsl('+hue+' 36% 30%),hsl('+hue+' 30% 16%))';
-          const symbol=node('span','♫','suite-music-home-icon');symbol.setAttribute('aria-hidden','true');b.appendChild(symbol);
+          const img=node('img');img.alt='';img.loading='lazy';img.decoding='async';
+          img.style.aspectRatio='1';img.style.objectFit='cover';img.src=genrePicture(item.title);
+          b.appendChild(img);
         }else if(!id||features.artwork!==true){
           const symbol=node('span','♫','suite-music-home-icon');symbol.setAttribute('aria-hidden','true');b.appendChild(symbol);
         }

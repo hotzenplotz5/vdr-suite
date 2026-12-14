@@ -118,10 +118,24 @@ def main() -> int:
         "Make must expose the explicit opt-in live target",
     )
 
-    # SuiteBridge live OPEN must use the same VDR-owned channel-switch path as
+    # Schema 1 local-view OPEN must use the same VDR-owned channel-switch path as
     # SVDRP CHAN and RESTfulAPI /remote/switch. It must not independently tune a
     # non-live-view device, which can consume a second tuner and diverge from
     # VDR's normal receiver-detach/Transfer-Mode lifecycle.
+    background = LIVE_SOURCE.with_name("suitebridge_background_receiver.h").read_text()
+    require("SwitchTo(" not in background and "DetachAllReceivers" not in background,
+            "background selection must preserve local viewing and receivers")
+    require("SwitchChannel(channel, false)" in background and
+            "MaySwitchTransponder(channel)" in background,
+            "background tuning needs native switch permission")
+    start = live_source.index("if (independent) {")
+    end = live_source.index("Channels->SwitchTo(channel->Number())")
+    require("AttachBackground<cDevice>" in live_source[start:end] and
+            "return device != nullptr" in live_source[start:end],
+            "independent OPEN must finish before the local switch")
+    require(live_source.count('output << " mode=independent"') == 2,
+            "OPEN and STATUS need independent-mode evidence")
+
     required_live_source_tokens = (
         "Channels->SwitchTo(channel->Number())",
         "device = cDevice::ActualDevice()",

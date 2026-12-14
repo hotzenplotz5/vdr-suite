@@ -376,12 +376,13 @@ bool cPluginSuiteBridge::Start(void)
             }
             std::ostringstream option;
             if (operation == Operation::LiveOpen) {
-              if (fields.size() != 3) {
+              const auto liveOptions =
+                  vdrsuite::agent::suiteBridgeLiveOpenOptions(fields);
+              if (liveOptions.empty()) {
                 return SuiteBridgeCommandResult{
                     true, 501, "live_open_payload_invalid"};
               }
-              option << "OPEN 1 " << fields[0] << ' ' << fields[1]
-                     << ' ' << fields[2];
+              option << liveOptions;
             } else if (
                 operation == Operation::LiveStatus ||
                 operation == Operation::LiveClose) {

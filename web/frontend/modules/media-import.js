@@ -256,7 +256,10 @@
     view.sourceEventSource = source;
     source.onopen = function () {
       if (!isCurrent(view) || view.sourceEventSource !== source) return;
-      if (view.sourceEventsOpened) queueSourceRefresh(view);
+      if (view.sourceEventsOpened) {
+        queueSourceRefresh(view);
+        refreshUnresolvedImports(view);
+      }
       view.sourceEventsOpened = true;
       signalPreviewChange(view);
     };
@@ -270,11 +273,16 @@
         queueSourceRefresh(view);
       if (data.changedDomains.includes('mediaImportPreview'))
         signalPreviewChange(view);
+      // Cache completion publishes recordings only after native reconciliation.
+      // Reuse this existing backend-scoped SSE, not a second poller or job.
+      if (data.changedDomains.includes('recordings'))
+        refreshUnresolvedImports(view);
     });
     source.addEventListener('resync', function () {
       if (isCurrent(view) && view.sourceEventSource === source) {
         queueSourceRefresh(view);
         signalPreviewChange(view);
+        refreshUnresolvedImports(view);
       }
     });
   }
@@ -659,13 +667,16 @@
       ? labels[status] : '';
   }
 
-  // A running mutation never blocks read-only selection and preview of film B.
+  // A single mutation or an uncertain durable import batch does not own
+  // read-only film navigation. Keep the durable batch and its SSE owner intact.
   function mayBrowseDuringOperation(view) {
-    return Boolean(view && view.attempt && !view.batch);
+    return Boolean(view && view.attempt && (!view.batch ||
+      (view.batch.durable && view.batch.kind === 'import' &&
+        view.attempt.state === 'outcome_unknown' && !view.submitting)));
   }
 
   // An unknown Core outcome must not lock unrelated read-only source browsing.
-  // The pinned operation still blocks every new import or source mutation.
+  // The pinned operation blocks its own source, not an independent review.
   function mayBrowseWithUnknownOutcome(view) {
     return Boolean(view && view.attempt && view.attempt.operationId &&
       view.attempt.state === 'outcome_unknown' && !view.batch && !view.submitting);
@@ -673,7 +684,7 @@
 
   function enableOperationBrowsing(view) {
     if (!mayBrowseDuringOperation(view)) return;
-    // Only GET/navigation is enabled. The original operation stays pinned.
+    // The original operation stays pinned until a different source is chosen.
     view.operationBrowsingEnabled = true;
     view.select.disabled = view.sources.length === 0;
     view.reloadButton.disabled = false;
@@ -681,9 +692,7 @@
     view.statusFilter.disabled = false;
     view.seasonFilter.disabled = false;
     view.startButton.disabled = true;
-    view.batchButton.disabled = true;
-    view.selectedBatchButton.disabled = true;
-    view.selectAllVisibleButton.disabled = true;
+    refreshSelectionAvailability(view);
     if (!view.sources.length && !view.allMarked.length)
       void loadSources(view);
   }
@@ -881,12 +890,93 @@
     });
   }
 
+  function isRecordingImport(attempt) {
+    return attempt.videoDecision === '' || attempt.videoDecision === 'local';
+  }
+
+  function refreshUnresolvedImports(view) {
+    if (!isCurrent(view)) return;
+    Object.keys(unresolvedAttempts).forEach(function (key) {
+      const attempt = unresolvedAttempts[key];
+      if (key.startsWith(view.backendId + '|') && isRecordingImport(attempt))
+        void readUnresolvedAttempt(view, key, attempt, false);
+    });
+  }
+
+  // Explicit status checks and recording-change events share the same exact
+  // actor/backend-scoped GET. A late event never resubmits the import.
+  function readUnresolvedAttempt(view, key, attempt, manual) {
+    if (!isCurrent(view) || unresolvedAttempts[key] !== attempt)
+      return Promise.resolve();
+    if (view.unresolvedReading[key]) {
+      if (!manual) view.unresolvedReadQueued[key] = true;
+      return Promise.resolve();
+    }
+    view.unresolvedReading[key] = true;
+    return publicClient().getOperation({
+      operationId: attempt.operationId,
+      credentials: 'same-origin', cache: 'no-store'
+    }).then(function (response) {
+      if (!isCurrent(view) || unresolvedAttempts[key] !== attempt) return;
+      const operation = response && response.data;
+      if (!operation || operation.operationId !== attempt.operationId ||
+          operation.backendId !== view.backendId ||
+          typeof operation.state !== 'string')
+        throw new Error('Ungültige Operationsantwort');
+      attempt.state = operation.state;
+      rememberRecentImportResult(view, attempt, operation);
+      attempt.lastStatusRead = new Date().toLocaleTimeString('de-DE');
+      attempt.lastStatusError = '';
+      attempt.sourceCleanup = typeof operation.sourceCleanup === 'string'
+        ? operation.sourceCleanup : '';
+      attempt.failureCode = typeof operation.failureCode === 'string'
+        ? operation.failureCode : '';
+      if (terminalState(operation.state)) {
+        delete unresolvedAttempts[key];
+        const text = 'Früherer Auftrag ' +
+          (knownRecoveryTitle(view, attempt)
+            ? '„' + knownRecoveryTitle(view, attempt) + '“' : 'für diese Quelldatei') +
+          ': ' + operationLabel(operation.state, attempt.videoDecision) +
+          '. Aktuelle Quelldateien werden getrennt neu gelesen.';
+        completedOperations[view.backendId] = text;
+        view.completedNotice.textContent = text;
+        view.completedNotice.hidden = false;
+        if (manual || (!view.attempt && !view.batch && !view.submitting))
+          report(view, text);
+        if (!view.attempt && !view.batch && !view.submitting && !view.inspectingBatch)
+          return loadSources(view, !manual || isRecordingImport(attempt));
+      } else if (manual) {
+        report(view, 'Früherer Auftrag weiterhin ' +
+          operationLabel(operation.state, attempt.videoDecision) +
+          '. Kein erneuter Auftrag für diese Quelle.');
+      }
+    }).catch(function (error) {
+      if (isCurrent(view) && unresolvedAttempts[key] === attempt) {
+        attempt.lastStatusError = operationError(error) +
+          (error && Number.isInteger(error.status)
+            ? ' (HTTP ' + error.status + ')' : '');
+        if (manual) report(view, attempt.lastStatusError, true);
+      }
+    }).finally(function () {
+      delete view.unresolvedReading[key];
+      const queued = view.unresolvedReadQueued[key];
+      delete view.unresolvedReadQueued[key];
+      if (isCurrent(view)) {
+        renderUnresolvedAttempts(view);
+        updatePreview(view);
+        if (queued && unresolvedAttempts[key] === attempt)
+          return readUnresolvedAttempt(view, key, attempt, false);
+      }
+    });
+  }
+
   function renderUnresolvedAttempts(view) {
     if (!isCurrent(view)) return;
     view.unresolvedList.replaceChildren();
     Object.keys(unresolvedAttempts).filter(function (key) {
       return key.startsWith(view.backendId + '|') &&
-        unresolvedInCurrentCatalog(view, unresolvedAttempts[key]);
+        (isRecordingImport(unresolvedAttempts[key]) ||
+          unresolvedInCurrentCatalog(view, unresolvedAttempts[key]));
     }).forEach(function (key) {
       const attempt = unresolvedAttempts[key];
       const row = element('div', 'media-import-unresolved-item');
@@ -907,59 +997,8 @@
       check.type = 'button';
       check.disabled = Boolean(view.unresolvedReading[key]);
       check.addEventListener('click', function () {
-        if (!isCurrent(view) || unresolvedAttempts[key] !== attempt ||
-            view.unresolvedReading[key]) return Promise.resolve();
-        view.unresolvedReading[key] = true;
         check.disabled = true;
-        return publicClient().getOperation({
-          operationId: attempt.operationId,
-          credentials: 'same-origin', cache: 'no-store'
-        }).then(function (response) {
-          if (!isCurrent(view) || unresolvedAttempts[key] !== attempt) return;
-          const operation = response && response.data;
-          if (!operation || operation.operationId !== attempt.operationId ||
-              operation.backendId !== view.backendId ||
-              typeof operation.state !== 'string')
-            throw new Error('Ungültige Operationsantwort');
-          attempt.state = operation.state;
-          attempt.lastStatusRead = new Date().toLocaleTimeString('de-DE');
-          attempt.lastStatusError = '';
-          attempt.sourceCleanup = typeof operation.sourceCleanup === 'string'
-            ? operation.sourceCleanup : '';
-          attempt.failureCode = typeof operation.failureCode === 'string'
-            ? operation.failureCode : '';
-          if (terminalState(operation.state)) {
-            delete unresolvedAttempts[key];
-            const text = 'Früherer Auftrag ' +
-              (knownRecoveryTitle(view, attempt)
-                ? '„' + knownRecoveryTitle(view, attempt) + '“' : 'für diese Quelldatei') +
-              ': ' + operationLabel(operation.state, attempt.videoDecision) +
-              '. Aktuelle Quelldateien werden getrennt neu gelesen.';
-            completedOperations[view.backendId] = text;
-            view.completedNotice.textContent = text;
-            view.completedNotice.hidden = false;
-            report(view, text);
-            if (!view.attempt && !view.batch && !view.submitting)
-              return loadSources(view);
-          } else {
-            report(view, 'Früherer Auftrag weiterhin ' +
-              operationLabel(operation.state, attempt.videoDecision) +
-              '. Kein erneuter Auftrag für diese Quelle.');
-          }
-        }).catch(function (error) {
-          if (isCurrent(view) && unresolvedAttempts[key] === attempt) {
-            attempt.lastStatusError = operationError(error) +
-              (error && Number.isInteger(error.status)
-                ? ' (HTTP ' + error.status + ')' : '');
-            report(view, attempt.lastStatusError, true);
-          }
-        }).finally(function () {
-          delete view.unresolvedReading[key];
-          if (isCurrent(view)) {
-            renderUnresolvedAttempts(view);
-            updatePreview(view);
-          }
-        });
+        return readUnresolvedAttempt(view, key, attempt, true);
       });
       row.appendChild(check);
       const diag = element('p', 'media-import-unresolved-diagnostic',
@@ -979,13 +1018,14 @@
       view.unresolvedList.appendChild(row);
     });
     view.unresolvedList.hidden = view.unresolvedList.children.length === 0;
+    refreshSelectionAvailability(view);
     updateInlineDeleteAvailability(view);
     updateOperationDiagnostics(view);
   }
 
   function pinUnknownOnSourceChange(view, selectedSourceId) {
     const attempt = view.attempt;
-    if (!attempt || !attempt.operationId ||
+    if (!attempt || !attempt.operationId || view.batch ||
         attempt.state !== 'outcome_unknown' ||
         attempt.sourceId === selectedSourceId) return;
     // Preserve the exact operation ID and idempotency identity for manual
@@ -1004,6 +1044,9 @@
     view.operationDetail.textContent = '';
     renderImportFeedback(view);
     renderUnresolvedAttempts(view);
+    // Cover a completion racing with the transition away from operation SSE.
+    if (isRecordingImport(attempt))
+      void readUnresolvedAttempt(view, unresolvedKey(view, attempt.sourceId), attempt, false);
   }
 
   function terminalState(state) {
@@ -1094,7 +1137,8 @@
     if (!isCurrent(view) || !view.operationDiagnostics) return;
     const attempts = Object.keys(unresolvedAttempts).filter(function (key) {
       return key.startsWith(view.backendId + '|') &&
-        unresolvedInCurrentCatalog(view, unresolvedAttempts[key]);
+        (isRecordingImport(unresolvedAttempts[key]) ||
+          unresolvedInCurrentCatalog(view, unresolvedAttempts[key]));
     }).map(function (key) { return unresolvedAttempts[key]; });
     const active = view.attempt || (attempts.length === 1 ? attempts[0] : null);
     view.operationDiagnostics.textContent = active
@@ -1628,15 +1672,14 @@
 
   function importableSourceIds(view) {
     return view.sources.filter(function (id) {
-      return !view.allOrdinary.some(function (item) {
+      return !sourceUnresolved(view, id) && !view.allOrdinary.some(function (item) {
         return item.sourceId === id && item.recordingPresent;
       });
     });
   }
 
   function startBatch(view, selectedOnly) {
-    if (!isCurrent(view) || view.batch || view.attempt ||
-        view.submitting || view.inspectingBatch) return Promise.resolve();
+    if (!isCurrent(view) || batchSelectionBlocked(view)) return Promise.resolve();
     const candidates = importableSourceIds(view);
     const ids = selectedOnly
       ? candidates.filter(function (id) { return view.checkedSourceIds.has(id); })
@@ -1659,6 +1702,7 @@
         report(view, 'Höchstens 100 Filme pro Importdurchlauf erlaubt.', true);
       return Promise.resolve();
     }
+    pinUnknownOnSourceChange(view, ids[0]);
     resetBatchReview(view);
     const generation = view.reviewGeneration;
     const sourceGeneration = view.sourcesGeneration;
@@ -1862,7 +1906,8 @@
         view.batchReview.sourceGeneration !== view.sourcesGeneration) return;
     const review = view.batchReview;
     const ids = review.rows.filter(function (row) {
-      return row.state === 'ready' && view.sources.includes(row.sourceId);
+      return row.state === 'ready' && view.sources.includes(row.sourceId) &&
+        !sourceUnresolved(view, row.sourceId);
     }).map(function (row) { return row.sourceId; });
     if (!ids.length) return;
     const deferred = review.rows.length - ids.length;
@@ -1871,7 +1916,7 @@
           'in VDR importieren? ' + deferred + ' bleiben zurückgestellt oder ' +
           'werden wegen einer Dublette übersprungen. ' +
           'Jeder Auftrag wird separat geprüft. Keine Videoumkodierung freigegeben.')) return;
-    const batch = {remaining: ids.slice(), total: ids.length, completed: 0,
+    const batch = {kind: 'import', remaining: ids.slice(), total: ids.length, completed: 0,
       waiting: '', review: review, durable: true, id: makeBatchId(),
       operations: []};
     view.batch = batch;
@@ -2214,9 +2259,15 @@
       // attempt identity; otherwise subsequent imports never get polled.
       view.reading = false;
       // If film B was selected while A finished, unblock B automatically.
-      if (isCurrent(view) && view.attempt === checkedAttempt &&
-          releaseCompletedAttemptForNextSource(view, view.select.value))
-        updatePreview(view);
+      if (isCurrent(view) && view.attempt === checkedAttempt) {
+        if (releaseCompletedAttemptForNextSource(view, view.select.value)) {
+          updatePreview(view);
+        } else if (mayBrowseWithUnknownOutcome(view) &&
+            view.select.value && view.select.value !== checkedAttempt.sourceId) {
+          pinUnknownOnSourceChange(view, view.select.value);
+          updatePreview(view);
+        }
+      }
       // Refresh existing source-specific buttons on every status-read
       // completion. Never leave an outdated disabled state in the DOM.
       if (isCurrent(view)) updateInlineDeleteAvailability(view);
@@ -3328,12 +3379,44 @@
     return page('', 0);
   }
 
+  function batchSelectionBlocked(view) {
+    return Boolean(view.batch || view.submitting || view.inspectingBatch ||
+      (view.attempt && !mayBrowseWithUnknownOutcome(view)));
+  }
+
+  function sourceSelectionBlocked(view, id) {
+    return Boolean(view.batch || sourceUnresolved(view, id) ||
+      (view.attempt && !terminalState(view.attempt.state) &&
+        !mayBrowseWithUnknownOutcome(view)));
+  }
+
+  function refreshSelectionAvailability(view) {
+    const eligible = importableSourceIds(view).length;
+    const blocked = batchSelectionBlocked(view);
+    view.batchButton.disabled = blocked || eligible < 2 || eligible > MAX_IMPORT_FILMS;
+    view.selectAllVisibleButton.disabled = blocked || eligible === 0;
+    Array.from(view.selectionRows.children).forEach(function (row) {
+      const id = row.dataset.sourceId;
+      const checkbox = row.querySelector('.media-import-episode-check');
+      if (!checkbox) return;
+      checkbox.disabled = sourceSelectionBlocked(view, id);
+      if (sourceUnresolved(view, id)) {
+        view.checkedSourceIds.delete(id);
+        view.checkedDuplicateIds.delete(id);
+        checkbox.checked = false;
+      }
+    });
+    updateSelectionCount(view);
+  }
+
   function updateSelectionCount(view) {
     const eligible = importableSourceIds(view);
     const count = eligible.filter(function (id) {
       return view.checkedSourceIds.has(id);
     }).length;
-    const duplicates = visibleDuplicateIds(view);
+    const duplicates = visibleDuplicateIds(view).filter(function (id) {
+      return !sourceUnresolved(view, id);
+    });
     const deleteCount = duplicates.filter(function (id) {
       return view.checkedDuplicateIds.has(id);
     }).length;
@@ -3342,10 +3425,9 @@
       deleteCount + ' von ' + duplicates.length +
       ' Dubletten zur Löschung ausgewählt.';
     view.selectedDeleteButton.disabled = deleteCount === 0 || Boolean(view.batch) ||
-      Boolean(view.attempt && !terminalState(view.attempt.state)) ||
-      view.submitting || view.inspectingBatch;
-    view.selectedBatchButton.disabled = count === 0 || Boolean(view.batch) ||
-      Boolean(view.attempt) || view.submitting || view.inspectingBatch;
+      Boolean(view.attempt && !terminalState(view.attempt.state) &&
+        !mayBrowseWithUnknownOutcome(view)) || view.submitting || view.inspectingBatch;
+    view.selectedBatchButton.disabled = count === 0 || batchSelectionBlocked(view);
   }
 
   // MT.META1: presentation-only phone navigation. The same Core/Agent
@@ -3551,8 +3633,8 @@
     view.folderList.replaceChildren();
     view.seriesGroups.replaceChildren();
     const navigate = function (path) {
-      if (!isCurrent(view) || view.batch ||
-          (view.attempt && !mayBrowseDuringOperation(view)) || !known.has(path))
+      if (!isCurrent(view) || ((view.batch || view.attempt) &&
+          !mayBrowseDuringOperation(view)) || !known.has(path))
         return;
       view.folderPath = path;
       view.seasonKey = '';
@@ -3619,14 +3701,28 @@
   function sourceTechnicalLabel(view, item) {
     if (item.recordingPresent)
       return '✓ Bereits importiert – VDR-Aufnahme vorhanden';
-    const checked = view.previewCache.get(item.sourceId);
-    if (checked)
+    const selected = view.select.value === item.sourceId &&
+      view.sources.includes(item.sourceId);
+    const plan = selected && view.previewResult &&
+      view.previewResult.sourceId === item.sourceId ? view.previewResult : null;
+    const checked = plan || view.previewCache.get(item.sourceId);
+    if (checked) {
+      if (checked.status === 'duplicate') return 'VDR-Aufnahme vorhanden';
+      if (checked.status === 'unavailable')
+        return previewFailureLabel(checked) || 'Prüfung nicht möglich';
       return '✓ Technisch geprüft · ' +
-        (checked.videoReencodeRequired ? 'Umkodierung nötig'
-          : checked.status === 'insufficient' ? 'Speicherplatz fehlt'
+        (checked.status === 'insufficient' ? 'Speicherplatz fehlt'
+          : checked.videoReencodeRequired ? 'Umkodierung nötig'
           : 'Direktimport möglich');
+    }
+    if (selected) {
+      if (view.previewFailed) return 'Vorschau fehlgeschlagen';
+      return view.previewStatus === 'Film wird geprüft …'
+        ? 'Technische Prüfung läuft'
+        : 'Prüfergebnis wird geladen';
+    }
     const status = view.backgroundStates.get(item.sourceId);
-    return status === 'running' ? 'Technische Prüfung läuft …'
+    return status === 'running' ? 'Hintergrundprüfung läuft …'
       : status === 'duplicate' ? 'VDR-Dublette erkannt – bei Auswahl prüfen'
       : status === 'unavailable' ? 'Prüfung derzeit nicht möglich – manuell erneut prüfen'
       : 'Noch nicht technisch geprüft';
@@ -3681,13 +3777,20 @@
 
   function backgroundBlocked(view) {
     return Boolean(view.batch || view.submitting || view.inspectingBatch ||
-      (view.attempt && !terminalState(view.attempt.state)) ||
+      (view.attempt && !terminalState(view.attempt.state) &&
+        !mayBrowseWithUnknownOutcome(view)) ||
       view.selectedPreviewPending || view.metadataPreviewOwner ||
       (view.select.value && !view.previewResult && !view.previewFailed));
   }
 
   function suspendBackgroundPreview(view) {
-    if (view.backgroundReadOwner) view.backgroundReadOwner.cancelled = true;
+    if (view.backgroundReadOwner) {
+      view.backgroundReadOwner.cancelled = true;
+      const id = view.backgroundReadOwner.sourceId;
+      if (view.backgroundStates.get(id) === 'running')
+        view.backgroundStates.delete(id);
+      updateBackgroundDisplay(view);
+    }
     cancelPreviewWait(view, 'backgroundPreviewWait');
     view.backgroundResumeNeeded = true;
   }
@@ -3736,7 +3839,7 @@
     }
     const id = next.sourceId;
     const selectedGeneration = view.previewGeneration;
-    const readOwner = {cancelled: false};
+    const readOwner = {cancelled: false, sourceId: id};
     const valid = function () {
       return isCurrent(view) && generation === view.backgroundGeneration &&
         selectedGeneration === view.previewGeneration &&
@@ -3815,8 +3918,8 @@
   // UX3 step 1: search/filter only the already authenticated, bounded
   // Agent/Core snapshot. No path guesses, filesystem requests or new grants.
   function filterVisibleSources(view, preserveSelection) {
-    if (!isCurrent(view) || view.batch ||
-        (view.attempt && !mayBrowseDuringOperation(view))) return;
+    if (!isCurrent(view) || ((view.batch || view.attempt) &&
+        !mayBrowseDuringOperation(view))) return;
     // An SSE inventory invalidation is presentation-only. Retain the live
     // selected preview/metadata when the exact source ID is still present.
     // Deliberate folder/filter changes and manual rescans still clear it.
@@ -3833,7 +3936,8 @@
       view.previewStatus = '';
       view.previewFailed = false;
       view.previewRetryButton.hidden = true;
-      resetBatchReview(view);
+      // Filtering is navigation, not cancellation of a durable Core batch.
+      if (!view.batch) resetBatchReview(view);
     }
     const query = String(view.searchInput.value || '').trim().toLowerCase();
     const mode = view.statusFilter.value;
@@ -3894,11 +3998,6 @@
       view.skipButton.disabled = true;
       view.startButton.textContent = 'Import starten';
     }
-    const eligibleCount = normal.filter(function (item) {
-      return !item.recordingPresent;
-    }).length;
-    view.batchButton.disabled = Boolean(view.attempt) || eligibleCount < 2 ||
-      eligibleCount > MAX_IMPORT_FILMS;
     view.selectionRows.replaceChildren();
     normal.forEach(function (item) {
       const row = element('div', 'media-import-select-item' +
@@ -3910,13 +4009,11 @@
       checkbox.checked = item.recordingPresent
         ? view.checkedDuplicateIds.has(item.sourceId)
         : view.checkedSourceIds.has(item.sourceId);
-      checkbox.disabled = Boolean(view.batch) ||
-        (item.recordingPresent && sourceUnresolved(view, item.sourceId));
+      checkbox.disabled = sourceSelectionBlocked(view, item.sourceId);
       checkbox.setAttribute('aria-label', (item.recordingPresent
         ? 'Dublette zur Löschung auswählen: ' : 'Für Stapel auswählen: ') + item.label);
       checkbox.addEventListener('change', function () {
-        if (!isCurrent(view) || view.batch ||
-            (view.attempt && !terminalState(view.attempt.state))) return;
+        if (!isCurrent(view) || sourceSelectionBlocked(view, item.sourceId)) return;
         const selection = item.recordingPresent
           ? view.checkedDuplicateIds : view.checkedSourceIds;
         if (checkbox.checked) selection.add(item.sourceId);
@@ -3927,8 +4024,8 @@
         readableMediaTitle(item.label));
       open.type = 'button';
       open.addEventListener('click', function () {
-        if (!isCurrent(view) || view.batch ||
-            (view.attempt && !mayBrowseDuringOperation(view))) return;
+        if (!isCurrent(view) || ((view.batch || view.attempt) &&
+            !mayBrowseDuringOperation(view))) return;
         view.select.value = item.sourceId;
         view.markedSelect.value = '';
         view.releaseButton.disabled = true;
@@ -4045,10 +4142,9 @@
         checkbox.type = 'checkbox';
         checkbox.setAttribute('aria-label', 'Dublette zur Löschung auswählen: ' + item.label);
         checkbox.checked = view.checkedDuplicateIds.has(item.sourceId);
-        checkbox.disabled = Boolean(view.batch) || sourceUnresolved(view, item.sourceId);
+        checkbox.disabled = sourceSelectionBlocked(view, item.sourceId);
         checkbox.addEventListener('change', function () {
-          if (!isCurrent(view) || view.batch ||
-              (view.attempt && !terminalState(view.attempt.state))) return;
+          if (!isCurrent(view) || sourceSelectionBlocked(view, item.sourceId)) return;
           if (checkbox.checked) view.checkedDuplicateIds.add(item.sourceId);
           else view.checkedDuplicateIds.delete(item.sourceId);
           updateSelectionCount(view);
@@ -4106,9 +4202,7 @@
       }
       view.selectionRows.appendChild(row);
     });
-    view.selectAllVisibleButton.disabled = Boolean(view.attempt) ||
-      eligibleCount === 0;
-    updateSelectionCount(view);
+    refreshSelectionAvailability(view);
 
     view.markedSelect.replaceChildren();
     const markedBlank = element('option', '', 'Markierte Datei auswählen');
@@ -4231,6 +4325,10 @@
           import_lock_unavailable: 'Media Tools momentan nicht verfügbar: Die Import-Synchronisationsdatei konnte nicht verwendet werden. Paketinstallation, Zugriffsrechte oder laufende Wartung prüfen.',
           source_unavailable: 'Importquellen nicht verfügbar: Verzeichnis oder Quellenkonfiguration prüfen. ' +
             'Importordner unter Einstellungen → Add-ons → Media Tools einrichten oder überprüfen.',
+          source_access_denied: 'Der Backend-Agent kann ein Importverzeichnis oder dessen Unterordner nicht lesen bzw. durchlaufen. Linux-Zugriffsrechte auf dem betroffenen Backend prüfen.',
+          source_root_missing: 'Ein konfiguriertes Importverzeichnis ist nicht vorhanden oder kein Verzeichnis. Pfad oder Einhängung auf dem Backend prüfen.',
+          target_access_denied: 'Der Backend-Agent kann das VDR-Aufnahmeverzeichnis nicht erreichen. Linux-Zugriffsrechte und übergeordnete Ordner prüfen.',
+          target_root_missing: 'Das konfigurierte VDR-Aufnahmeverzeichnis ist nicht vorhanden oder kein Verzeichnis. Pfad oder Einhängung auf dem Backend prüfen.',
           overlapping_roots: 'Ungültiges Importverzeichnis: Import- und VDR-Aufnahmeverzeichnis überschneiden sich. Bitte unter Einstellungen → Add-ons → Media Tools einen separaten Importordner außerhalb des Aufnahmeverzeichnisses wählen.',
           invalid_source_snapshot: 'Der Backend-Agent hat eine ungültige Quellenliste geliefert.',
           agent_unavailable: 'Backend-Agent nicht erreichbar oder nicht bereit.'
@@ -4667,7 +4765,9 @@
       target_collision: 'Der VDR-Zielordner ist belegt, aber keine vollständige passende Aufnahme nachgewiesen.',
       ffprobe_failed: 'FFprobe konnte den Videocodec nicht bestimmen (möglicherweise Zeitüberschreitung).',
       capacity_failed: 'Die Berechnung des freien Speicherplatzes ist fehlgeschlagen.',
-      target_not_writable: 'Der VDR-Zielordner ist nicht beschreibbar.',
+      target_not_writable: 'Der VDR-Zielordner ist nicht beschreibbar. Linux-Dateirechte und Dienst-Schreibpfade prüfen.',
+      target_read_only: 'Das Aufnahmeverzeichnis ist für den Backend-Agent schreibgeschützt eingehängt. systemd-Schreibpfade und Dateisystem-Mount prüfen.',
+      target_access_denied: 'Der Backend-Agent hat keinen Schreib- oder Durchgangszugriff auf das Aufnahmeverzeichnis. Linux-Benutzer, Gruppen, ACLs und weitere Zugriffsbeschränkungen prüfen.',
       inspection_failed: 'Die Backend-Vorschau ist ohne nähere Fehlerdiagnose fehlgeschlagen.'
     };
     if (!plan || plan.status !== 'unavailable') return '';
@@ -4979,7 +5079,8 @@
       view.previewResult.sourceId === id ? view.previewResult : null;
     // Recheck is also available after success; switching back is instant.
     view.previewRetryButton.hidden = !selected || (!plan && !view.previewFailed);
-    view.previewRetryButton.disabled = Boolean(view.batch);
+    view.previewRetryButton.disabled = Boolean(view.batch &&
+      !mayBrowseDuringOperation(view));
     const ready = Boolean(plan && plan.status === 'ready');
     // A space shortage blocks local import, not a PC-only marker decision.
     const needsEncode = Boolean(plan && plan.videoReencodeRequired &&
@@ -4992,18 +5093,18 @@
     if (!needsEncode && !optionalHevcEncode) view.localReencode.checked = false;
     view.choiceLabel.hidden = !needsEncode;
     view.decision.disabled = !needsEncode || view.submitting ||
-      Boolean(view.attempt) || Boolean(view.batch);
+      Boolean(view.attempt) || Boolean(view.batch) || sourceUnresolved(view, id);
     view.encodeLabel.hidden = !needsEncode && !optionalHevcEncode;
     view.encodeCaption.textContent = optionalHevcEncode
       ? 'Optional: HEVC auf dem VDR in H.264 umkodieren (Original bleibt erhalten)'
       : 'Lokale H.264-Umkodierung nur nach ausdrücklicher Zustimmung';
     view.localReencode.disabled = !(needsEncode || optionalHevcEncode) ||
       view.submitting || Boolean(view.attempt) || Boolean(view.batch) ||
-      (needsEncode && view.decision.value !== 'import');
+      sourceUnresolved(view, id) || (needsEncode && view.decision.value !== 'import');
     // Skip is a separate Rectools action, not an encoding technique.
     view.skipButton.hidden = !plan || !['ready', 'insufficient'].includes(plan.status);
     view.skipButton.disabled = view.submitting || Boolean(view.attempt) ||
-      Boolean(view.batch);
+      Boolean(view.batch) || sourceUnresolved(view, id);
     Array.from(view.selectionRows.children).forEach(function (row) {
       const rowId = row.dataset.sourceId;
       const rowSelected = selected && rowId === id;
@@ -5019,35 +5120,9 @@
         const rowItem = view.allOrdinary.find(function (source) {
           return source.sourceId === rowId;
         });
-        const observed = rowSelected ? plan : view.previewCache.get(rowId);
-        const status = rowItem && rowItem.recordingPresent
-          ? '✓ Bereits importiert – VDR-Aufnahme vorhanden'
-          : !observed
-          ? rowSelected ? 'Technische Prüfung läuft' : 'Noch nicht geprüft'
-          : observed.status === 'ready' ? (observed.videoReencodeRequired
-            ? 'Umkodierung nötig' : 'Direktimport möglich')
-          : observed.status === 'duplicate' ? 'VDR-Aufnahme vorhanden'
-          : observed.status === 'insufficient' ? 'Speicherplatz fehlt'
-          : 'Prüfung nicht möglich';
-        const folder = rowItem && rowItem.folder
-          ? rowItem.folder.split('/').join(' › ') : 'Importwurzel';
-        const coords = rowItem ? episodeCoordinates(rowItem) : {season: null, episode: null};
-        const episodeLabel = coords.episode !== null
-          ? ' · S' + String(coords.season).padStart(2, '0') +
-            'E' + String(coords.episode).padStart(2, '0') : '';
-        // A cached technical result is not a confirmed VDR import.
-        const parked = parkedPcEncodeMatches(view, rowItem);
-        const pcHint = possiblePcReturn(view, rowItem)
-          ? ' · Möglicher PC-Encode-Rücklauf'
-          : parked.length ? ' · PC-Encode-Zuordnung mehrdeutig' : '';
-        const confirmed = confirmedImport(view, rowId);
-        row.children[2].textContent = folder + episodeLabel +
-          (!rowItem || !rowItem.recordingPresent ?
-            (view.previewCache.has(rowId) ? ' · ✓ Technisch geprüft' : '') : '') +
-          ' · ' + status +
-          (confirmed
-            ? ' · Frühere VDR-Operation bestätigt; aktueller Quellinhalt ungeprüft'
-            : '') + pcHint;
+        // Every repaint uses the same source-bound status, including
+        // asynchronous background results and the active manual preview.
+        if (rowItem) row.children[2].textContent = ordinarySourceMeta(view, rowItem);
       }
     });
     updateInlineDeleteAvailability(view);
@@ -5115,10 +5190,10 @@
         ? 'Nächster Schritt: „Diesen Film importieren“ anklicken und bestätigen.'
         : plan.status === 'duplicate'
           ? 'Bestehende VDR-Aufnahme festgestellt. Zum Aufräumen explizit „Dublette aus Importquelle löschen“ wählen.'
+        : ['target_not_writable', 'target_read_only', 'target_access_denied'].includes(plan.failureCode)
+          ? 'Das Aufnahmeverzeichnis für den Backend-Agent beschreibbar machen lassen und erneut prüfen. Ein anderer Film behebt dieses Zielproblem nicht.'
         : needsEncode
           ? 'Nächster Schritt: Oben einen Bearbeitungsweg wählen. Lokale Umkodierung braucht eine gesonderte Bestätigung.'
-          : plan.failureCode === 'target_not_writable'
-          ? 'Das Aufnahmeverzeichnis für den Backend-Agent beschreibbar machen lassen und erneut prüfen. Ein anderer Film behebt dieses Zielproblem nicht.'
           : 'Dieser Film ist derzeit nicht importierbar. Fehlerursache beheben oder einen anderen Film wählen.';
     view.preview.textContent = 'Vorschau: ' + name +
       '. Quellordner: ' + sourceFolder + '. ' + description +
@@ -5138,7 +5213,9 @@
       : optionalHevcEncode && view.localReencode.checked
         ? 'Auf VDR nach H.264 umkodieren'
       : ready ? 'Diesen Film importieren' : 'Import nicht möglich';
-    if (!view.submitting && !view.attempt && !view.batch) {
+    if (view.batch || view.attempt || view.submitting) {
+      view.startButton.disabled = true;
+    } else {
       view.startButton.disabled = sourceUnresolved(view, id) || (needsEncode
         ? !(decision === 'desktop' || decision === 'skip' ||
           (ready && decision === 'import' && view.localReencode.checked))
@@ -5849,6 +5926,7 @@
       completedNotice: completedNotice,
       recentResults: recentResults, recentImportRecords: [],
       unresolvedList: unresolvedList, unresolvedReading: Object.create(null),
+      unresolvedReadQueued: Object.create(null),
       sourceDetails: sourceDetails,
       preview: preview, previewCard: previewCard,
       previewRetryButton: previewRetryButton,
@@ -5887,6 +5965,7 @@
           return;
         if (view.sourceRefreshPending) queueSourceRefresh(view);
         signalPreviewChange(view);
+        refreshUnresolvedImports(view);
         if (!view.attempt || !view.attempt.operationId ||
             view.submitting || view.reading) return;
         void readOperation(view);
@@ -5931,8 +6010,8 @@
       setMobilePane(view, 'media');
     });
     seasonFilter.addEventListener('change', function () {
-      if (!isCurrent(view) || view.batch ||
-          (view.attempt && !mayBrowseDuringOperation(view))) return;
+      if (!isCurrent(view) || ((view.batch || view.attempt) &&
+          !mayBrowseDuringOperation(view))) return;
       view.seasonKey = seasonFilter.value;
       view.checkedDuplicateIds.clear();
       view.checkedSourceIds.clear();
@@ -5940,7 +6019,7 @@
       setMobilePane(view, 'media');
     });
     selectAllVisibleButton.addEventListener('click', function () {
-      if (!isCurrent(view) || view.batch || view.attempt) return;
+      if (!isCurrent(view) || batchSelectionBlocked(view)) return;
       importableSourceIds(view).forEach(function (id) {
         view.checkedSourceIds.add(id);
       });
@@ -5953,9 +6032,8 @@
       return startDeleteBatch(view);
     });
     previewRetryButton.addEventListener('click', function () {
-      if (!isCurrent(view) ||
-          (view.attempt && !mayBrowseDuringOperation(view)) ||
-          view.batch || view.submitting ||
+      if (!isCurrent(view) || ((view.batch || view.attempt) &&
+          !mayBrowseDuringOperation(view)) || view.submitting ||
           !view.sources.includes(view.select.value)) return;
       refreshSelectedPreview(view, true);
     });

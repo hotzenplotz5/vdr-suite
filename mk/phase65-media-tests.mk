@@ -256,8 +256,12 @@ test-phase65-live-media-session-runtime:
 		core/media/src/MediaProcessRunner.cpp \
 		core/media/src/MediaSessionWorkspace.cpp \
 		core/media/src/MediaSessionRepository.cpp \
+		core/media/src/MediaSessionRepositoryLive.cpp \
 		core/media/src/MediaSessionIssuanceService.cpp \
 		core/daemon/src/LiveMediaSessionRuntime.cpp \
+		api/rest/src/LiveMediaSessionController.cpp \
+		api/rest/src/LiveMediaSessionRequestParser.cpp \
+		api/rest/src/RecordingMediaSessionRequestParser.cpp \
 		core/daemon/tests/test_live_media_session_runtime.cpp \
 		$(LDFLAGS) -lsqlite3 -lcrypt \
 		-o $(BUILD_DIR)/test_phase65_live_media_session_runtime
@@ -305,6 +309,10 @@ test-install-staging: test-phase65-live-socket-runtime-install
 .PHONY: test-phase65-live-ts-transport-buffer
 
 test-phase65-live-ts-transport-buffer:
+	$(BUILD_CXX) $(CXXFLAGS) -Ivdr-plugin-suite-bridge \
+		vdr-plugin-suite-bridge/tests/test_suitebridge_background_receiver.cpp \
+		-o $(BUILD_DIR)/test_suitebridge_background_receiver
+	$(BUILD_DIR)/test_suitebridge_background_receiver
 	$(BUILD_CXX) $(CXXFLAGS) -pthread -Ivdr-plugin-suite-bridge \
 		vdr-plugin-suite-bridge/tests/test_suitebridge_live_transport_buffer.cpp \
 		-o $(BUILD_DIR)/test_phase65_live_ts_transport_buffer

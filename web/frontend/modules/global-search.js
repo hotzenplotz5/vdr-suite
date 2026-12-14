@@ -201,14 +201,22 @@
         throw new Error('Recordings 2 Detail-Owner ist nicht verfügbar.');
       }
       const backendId = recording.backendId || selectedBackendId();
-      const open = value => owner.openRecording(value, {
-        backendId: backendId,
-        backLabel: '← Zurück zur Suche',
-        homeLabel: '⌂ Home',
-        focusNavigation: true,
-        onClose: openDialog,
-        onHome: returnHome
-      });
+      const open = value => {
+        // Recordings 2 only paints while its shell module owns the mount.
+        // Transfer ownership after identity resolution, before opening detail.
+        global.selectModule('recordings2');
+        return owner.openRecording(value, {
+          backendId: backendId,
+          backLabel: '← Zurück zur Suche',
+          homeLabel: '⌂ Home',
+          focusNavigation: true,
+          onClose: function () {
+            returnHome();
+            openDialog();
+          },
+          onHome: returnHome
+        });
+      };
       // Re-read the current public identity without reconstructing a native
       // path. The established Recording owner handles detail and playback.
       if (/^rec_[0-9a-f]{32}$/.test(String(recording.recordingId || ''))) {

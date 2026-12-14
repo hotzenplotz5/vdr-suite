@@ -159,7 +159,10 @@ std::vector<std::string>
 MediaShrinkReviewRepository::listAutoPublishStageOperationIds(
     std::size_t limit) const {
     if (limit == 0 || limit > 128) return {};
-    auto lease = database_.acquireTransactionLease();
+    // Periodic discovery on the HTTP owner must not wait for a writer.
+    // The existing next tick re-reads the durable review and Stage rows.
+    auto lease = database_.tryAcquireTransactionLease();
+    if (!lease.owns_lock()) return {};
     Statement statement(database_.handle(),
         "SELECT m.operation_id FROM mutation_operations m "
         "JOIN addon_media_shrink_reviews r "

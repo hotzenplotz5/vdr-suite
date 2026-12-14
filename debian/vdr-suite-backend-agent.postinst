@@ -1,6 +1,15 @@
 #!/bin/sh
 set -e
 
+# Optional distribution-owned ACL policy, before the existing first-run.
+# Do not create media directories, change owners or restart a running Agent.
+# Normal portable packages do not ship this file.
+if [ "$1" = configure ] && [ -d /run/systemd/system ] && \
+   [ -f /usr/lib/tmpfiles.d/vdr-suite-media-tools.conf ] && \
+   command -v systemd-tmpfiles >/dev/null 2>&1; then
+    systemd-tmpfiles --create vdr-suite-media-tools.conf || true
+fi
+
 # dh_installsystemd --no-start can omit its postinst daemon-reload.
 # Reload package units before any explicit first-install service start.
 # Upgrades reload unit definitions without changing existing service state.

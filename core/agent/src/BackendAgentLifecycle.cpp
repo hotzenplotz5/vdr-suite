@@ -201,7 +201,8 @@ BackendAgentLifecycleService::BackendAgentLifecycleService(
     CredentialVerifierRepository& credentialVerifierRepository,
     AccountabilityEventRepository& accountabilityRepository,
     BackendAgentRepository* heartbeatRepository,
-    AccountabilityEventRepository* heartbeatAccountabilityRepository)
+    AccountabilityEventRepository* heartbeatAccountabilityRepository,
+    std::optional<OsdAuthorityReaders> osdReaders)
     : database_(database),
       repository_(repository),
       backendRegistryService_(backendRegistryService),
@@ -210,7 +211,8 @@ BackendAgentLifecycleService::BackendAgentLifecycleService(
       credentialVerifierRepository_(credentialVerifierRepository),
       accountabilityRepository_(accountabilityRepository),
       heartbeatRepository_(heartbeatRepository),
-      heartbeatAccountabilityRepository_(heartbeatAccountabilityRepository)
+      heartbeatAccountabilityRepository_(heartbeatAccountabilityRepository),
+      osdReaders_(osdReaders.value_or(OsdAuthorityReaders{repository, identityRepository}))
 {
 }
 
@@ -713,12 +715,18 @@ BackendAgentConnectResult BackendAgentLifecycleService::connect(
         result.reasonCode = "agent_authentication_required";
         return result;
     }
-    const auto agent = repository_.findAgent(context.actor.actorId);
+    // Connect/resume is part of the same low-latency lifecycle as heartbeat.
+    // Use the existing lifecycle handle for both durable mutations and audit;
+    // the shared per-file writer lease and all generation checks remain intact.
+    BackendAgentRepository& lifecycleRepository =
+        heartbeatRepository_ == nullptr ? repository_ : *heartbeatRepository_;
+    const auto agent = lifecycleRepository.findAgent(context.actor.actorId);
     if (!agent.has_value() || agent->revoked)
     {
         result.reasonCode = "agent_revoked_or_unknown";
         appendEvent(context, "agent.connection.denied", request.backendId,
-                    "backend.agent.connect", "deny", result.reasonCode, "denied", now);
+                    "backend.agent.connect", "deny", result.reasonCode, "denied", now,
+                    heartbeatAccountabilityRepository_);
         return result;
     }
     if (agent->backendId != request.backendId ||
@@ -727,7 +735,8 @@ BackendAgentConnectResult BackendAgentLifecycleService::connect(
     {
         result.reasonCode = "agent_binding_mismatch";
         appendEvent(context, "agent.connection.denied", request.backendId,
-                    "backend.agent.connect", "deny", result.reasonCode, "denied", now);
+                    "backend.agent.connect", "deny", result.reasonCode, "denied", now,
+                    heartbeatAccountabilityRepository_);
         return result;
     }
     if (!supportedProtocol(request.protocolVersion))
@@ -735,46 +744,53 @@ BackendAgentConnectResult BackendAgentLifecycleService::connect(
         result.reasonCode = "protocol_incompatible";
         if (!appendEvent(context, "agent.connection.denied", request.backendId,
                          "backend.agent.connect", "deny", result.reasonCode,
-                         "pending", now))
+                         "pending", now,
+                         heartbeatAccountabilityRepository_))
         {
             result.reasonCode = "accountability_unavailable";
             return result;
         }
-        if (!repository_.markIncompatible(
+        if (!lifecycleRepository.markIncompatible(
                 agent->agentId, request.protocolVersion, request.softwareVersion, now))
         {
             result.reasonCode = "connection_persistence_failed";
             appendEvent(context, "agent.connection.result", request.backendId,
-                        "backend.agent.connect", "deny", result.reasonCode, "failed", now);
+                        "backend.agent.connect", "deny", result.reasonCode, "failed", now,
+                    heartbeatAccountabilityRepository_);
             return result;
         }
         appendEvent(context, "agent.connection.result", request.backendId,
-                    "backend.agent.connect", "deny", "protocol_incompatible", "denied", now);
+                    "backend.agent.connect", "deny", "protocol_incompatible", "denied", now,
+                    heartbeatAccountabilityRepository_);
         return result;
     }
     if (!appendEvent(context, "agent.connection.accepted", request.backendId,
-                     "backend.agent.connect", "allow", "agent_verified", "pending", now))
+                     "backend.agent.connect", "allow", "agent_verified", "pending", now,
+                         heartbeatAccountabilityRepository_))
     {
         result.reasonCode = "accountability_unavailable";
         return result;
     }
-    if (!repository_.acceptConnection(agent->agentId, request, now, result))
+    if (!lifecycleRepository.acceptConnection(agent->agentId, request, now, result))
     {
         result.accepted = false;
         result.reasonCode = "connection_persistence_failed";
         appendEvent(context, "agent.connection.result", request.backendId,
-                    "backend.agent.connect", "deny", result.reasonCode, "failed", now);
+                    "backend.agent.connect", "deny", result.reasonCode, "failed", now,
+                    heartbeatAccountabilityRepository_);
         return result;
     }
     result.reasonCode = result.disposition;
     if (result.disposition == "replace" && agent->backendGeneration > 0)
     {
         appendEvent(context, "agent.generation.replaced", request.backendId,
-                    "backend.agent.connect", "allow", "new_agent_instance", "succeeded", now);
+                    "backend.agent.connect", "allow", "new_agent_instance", "succeeded", now,
+                    heartbeatAccountabilityRepository_);
     }
     appendEvent(context, "agent.connection.result", request.backendId,
                 "backend.agent.connect", result.accepted ? "allow" : "deny",
-                result.reasonCode, result.accepted ? "succeeded" : "denied", now);
+                result.reasonCode, result.accepted ? "succeeded" : "denied", now,
+                    heartbeatAccountabilityRepository_);
     return result;
 }
 
@@ -913,6 +929,12 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
         result.reasonCode = "agent_authentication_required";
         return result;
     }
+    // Health follows lease renewal on every heartbeat. Keep both audit
+    // events and ingestion on the same connection, including denial paths.
+    const bool useHeartbeat = request.observationDomain == "backend-health" &&
+        heartbeatRepository_ && heartbeatAccountabilityRepository_;
+    auto& observations = useHeartbeat ? *heartbeatRepository_ : repository_;
+    auto* audit = useHeartbeat ? heartbeatAccountabilityRepository_ : nullptr;
     const bool validEnvelope =
         supportedProtocol(request.protocolVersion) &&
         safeIdentifier(request.backendId) &&
@@ -931,7 +953,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
         result.reasonCode = "invalid_observation_envelope";
         appendEvent(context, "agent.observation.result", request.backendId,
                     "backend.agent.observation.ingest", "deny", result.reasonCode,
-                    "denied", now);
+                    "denied", now, audit);
         return result;
     }
 
@@ -945,7 +967,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
             result.reasonCode = "invalid_backend_health_observation";
             appendEvent(context, "agent.observation.result", request.backendId,
                         "backend.agent.observation.ingest", "deny", result.reasonCode,
-                        "denied", now);
+                        "denied", now, audit);
             return result;
         }
         canonicalPayload =
@@ -1004,7 +1026,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
             if (result.reasonCode.empty()) result.reasonCode = "invalid_channel_observation";
             appendEvent(context, "agent.observation.result", request.backendId,
                         "backend.agent.observation.ingest", "deny", result.reasonCode,
-                        "denied", now);
+                        "denied", now, audit);
             return result;
         }
         canonicalPayload = backendAgentCanonicalChannelPayload(
@@ -1014,7 +1036,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
             result.reasonCode = "invalid_channel_observation_size";
             appendEvent(context, "agent.observation.result", request.backendId,
                         "backend.agent.observation.ingest", "deny", result.reasonCode,
-                        "denied", now);
+                        "denied", now, audit);
             return result;
         }
         payloadIdentity = backendAgentChannelPayloadIdentity(canonicalPayload);
@@ -1022,12 +1044,12 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
 
     if (!appendEvent(context, "agent.observation.requested", request.backendId,
                      "backend.agent.observation.ingest", "allow",
-                     "observation_ingestion_requested", "pending", now))
+                     "observation_ingestion_requested", "pending", now, audit))
     {
         result.reasonCode = "accountability_unavailable";
         return result;
     }
-    if (!repository_.ingestObservation(
+    if (!observations.ingestObservation(
             context.actor.actorId, request, payloadIdentity, canonicalPayload, now, result))
     {
         result.accepted = false;
@@ -1036,7 +1058,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
         result.reasonCode = "observation_persistence_failed";
         appendEvent(context, "agent.observation.result", request.backendId,
                     "backend.agent.observation.ingest", "deny", result.reasonCode,
-                    "failed", now);
+                    "failed", now, audit);
         return result;
     }
     appendEvent(context, "agent.observation.result", request.backendId,
@@ -1044,7 +1066,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestObservation(
                 result.accepted ? "allow" : "deny", result.reasonCode,
                 result.accepted ? (result.replayed ? "replayed" : "succeeded") :
                     result.resyncRequired ? "resync-required" : "denied",
-                now);
+                now, audit);
     return result;
 }
 

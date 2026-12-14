@@ -1,6 +1,6 @@
 # Browser performance hardening acceptance
 
-Current status: cumulative PERF-FINAL.2 implementation and hosted validation in progress; actual installed end-to-end comparison remains open. The original Series DOM/revalidation slice was accepted by the user on real yaVDR at `1b90f52066b717f82bf787599ae03bba17055a71`; the older PR #270 and Phase 67 statements below belong to that historical slice.
+**Current status:** [CURRENT](../CURRENT.md) owns live PERF status; [strict roadmap](../planning/roadmap.md) owns sequence. This document contains the measurement procedure and dated historical evidence. Actual installed end-to-end comparison remains open. The original Series DOM/revalidation slice was accepted on real yaVDR at `1b90f52066b717f82bf787599ae03bba17055a71`; older PR #270 and Phase 67 statements belong to that historical slice.
 
 ## Baseline and reproduced failures
 
@@ -28,7 +28,7 @@ production composition, pagination, native metadata, navigation, Home retention,
 warm reuse, interrupted work and backend/generation fencing. New assertions cover
 retention while revalidating and stable season/episode rails during metadata updates.
 Check syntax and diff whitespace. Hosted `frontend-regression-test` is required
-before a targeted frontend installation; full CI is required before Ready/merge.
+before a targeted frontend installation; follow current root AGENTS.md for the authorized merge and applicable required checks; no blanket additional full-CI merge gate.
 
 ## Real-browser acceptance procedure
 
@@ -61,10 +61,12 @@ as successful installed-runtime acceptance.
 
 ## Current environment gate
 
+**Historical environment observation (08.09.2026), not a present host-access blocker.**
+
 On 2026-09-08 the existing Edge tab at `https://yavdr/vdr-suite/frontend/`
 showed `Nicht angemeldet`, backend loading `Failed to fetch` and no selected
 backend. A read-only SSH connection to the known host `192.168.178.38` timed out.
-No runtime installation was attempted. The next real-system gate requires an
+No runtime installation was attempted. That historical real-system test required an
 accessible yaVDR host and authenticated working browser session, followed by
 verified candidate installation and the observations above.
 

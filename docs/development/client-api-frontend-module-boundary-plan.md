@@ -1,5 +1,7 @@
 # Client API and Frontend Module Boundary Plan
 
+**Scope:** Accepted architecture direction and historical extraction checkpoints, not the current implementation queue. [Current frontend architecture](frontend-architecture.md), [public API guide](../../api/README.md), [client API contract snapshot](web-client-api-contract-snapshot.md) and [CURRENT](../CURRENT.md) take precedence over dated implementation status, candidate endpoint names and legacy path examples below. The established smoke-check section is retained as historical regression reference; use current production composition and applicable checks.
+
 ## Navigation
 
 - Development Index: index.md
@@ -611,1176 +613,191 @@ Phase 58.97 is complete when:
 
 ---
 
+
+## Historical implementation checkpoints
+
+All older Phase 58/59 implementation records are preserved in the [original document](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md). The original headings remain as navigation aliases; these are not new development tasks.
+
 ## Phase 58.98 Implementation Status
 
-Phase 58.98 introduces the first web Client API wrapper.
-
-Implemented file:
-
-- web/frontend/api/client-api.js
-
-The wrapper is intentionally DOM-free.
-
-It currently wraps existing /api/vdr routes.
-
-No production UI module has been moved out of app.js yet.
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L614-L629).
 
 ## Phase 58.99 Implementation Status
 
-Phase 58.99 moves Timer loading HTTP access behind the web
-Client API wrapper.
-
-Implemented behavior:
-
-- loadTimers() still lives in web/frontend/app.js
-- Timer rendering still lives in web/frontend/app.js
-- fetchClientTimers() owns the Timer list HTTP access
-- fetchClientTimers() uses the live route as its single browser owner; Phase 69.F retired the arbitrary-error snapshot fallback
-- loadTimers() no longer fetches /api/vdr/timers directly
-
-No Timer UI module has been extracted yet.
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L630-L646).
 
 ## Phase 59.00 Implementation Status
 
-Phase 59.00 moves Timer conflict HTTP access behind the web
-Client API wrapper.
-
-Implemented behavior:
-
-- loadTimerConflictPanel() still lives in web/frontend/app.js
-- Timer conflict rendering still lives in web/frontend/app.js
-- fetchClientTimerConflicts() owns the Timer conflict HTTP access
-- loadTimerConflictPanel() no longer fetches the conflict route directly
-
-No Timer UI module has been extracted yet.
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L647-L662).
 
 ## Phase 59.01 Implementation Status
 
-Phase 59.01 moves Channel list HTTP access behind the web
-Client API wrapper.
-
-Implemented behavior:
-
-- loadChannels() still lives in web/frontend/app.js
-- Channel rendering still lives in web/frontend/app.js
-- fetchClientChannels() owns the Channel list HTTP access
-- backend selection stays based on selectedEpgBackendId()
-- cache-busting stays based on the _ query parameter
-- no-store and same-origin request options are preserved
-- loadChannels() no longer fetches the Channel route directly
-
-No Channel UI module has been extracted yet.
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L663-L681).
 
 ## Phase 59.02a Implementation Status
 
-Phase 59.02a moves the Channel loading part of the EPG
-Timeline behind the web Client API wrapper.
-
-Implemented behavior:
-
-- loadEpgTimeline() still lives in web/frontend/app.js
-- EPG rendering still lives in web/frontend/app.js
-- fetchClientChannels() owns the Channel list HTTP access
-  used by loadEpgTimeline()
-- fetchCachedOrLiveEpgWindow(channelData) remains unchanged
-- EPG cache status loading remains unchanged
-- EPG cache window loading remains unchanged
-- loadEpgTimeline() no longer fetches /api/vdr/channels directly
-
-No EPG UI module has been extracted yet.
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L682-L701).
 
 ## Phase 59.02b Implementation Status
 
-Phase 59.02b moves EPG cache status HTTP access behind the
-web Client API wrapper.
-
-Implemented behavior:
-
-- fetchEpgCacheStatusForBackend() still lives in web/frontend/app.js
-- EPG cache status formatting still lives in web/frontend/app.js
-- fetchClientEpgCacheStatus() owns /api/epg/cache/status access
-- backend selection stays passed through the backend query parameter
-- cache-busting stays based on the _ query parameter
-- no-store loading is preserved
-- __statusError fallback behavior is preserved
-- /api/epg/cache/window remains unchanged
-
-No EPG UI module has been extracted yet.
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L702-L719).
 
 ## Phase 59.03 Implementation Status
 
-Phase 59.03 batches EPG cache window loading for the visible channel set.
-
-Implemented behavior:
-
-- /api/epg/cache/window accepts channelIds as a comma-separated query parameter
-- channelIds are decoded by RestQueryParameters before routing
-- EPG cache reads use SQLite channel_id IN (...) filtering for visible channels
-- legacy channelId behavior remains supported
-- unfiltered cache-window behavior remains supported
-- the frontend sends one cache-window request for the visible channel page
-- per-channel Promise.all EPG cache loading was removed
-- EPG cache status remains routed through fetchClientEpgCacheStatus()
-- EPG cache window loading is routed through fetchClientEpgCacheWindow()
-- the EPG data path remains SQLite-based
-- no EPG UI module has been extracted yet.
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L720-L739).
 
 ## Back
 
-- [Back to Development Index](index.md)
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L740-L745).
 
 ## Phase 59.07a Web Client API Parity Refresh
 
-Phase 59.07a promotes the Web Client API wrapper from a migration detail to an explicit parity tracking dimension.
-
-Current implemented wrapper file:
-
-- `web/frontend/api/client-api.js`
-
-Current wrapper functions:
-
-- `fetchClientTimers`
-- `fetchClientTimerConflicts`
-- `fetchClientTimerCreateAction`
-- `fetchClientTimerUpdateAction`
-- `fetchClientTimerDeleteAction`
-- `fetchClientChannels`
-- `fetchClientChannelMoveAction`
-- `fetchClientCapabilities`
-- `fetchClientVdrOverview`
-- `fetchClientVdrStatus`
-- `fetchClientVdrHealth`
-- `fetchClientVdrSnapshotSummary`
-- `fetchClientVdrSnapshots`
-- `fetchClientBackends`
-- `fetchClientDefaultBackend`
-- `fetchClientBackendSnapshot`
-- `fetchClientEpgWindow`
-- `fetchClientEpgSearch`
-- `fetchClientEpgCacheStatus`
-- `fetchClientEpgCacheWindow`
-- `fetchClientEpgNowNext`
-- `fetchClientEpgTimeWindow`
-- `fetchClientEpgChannelWindow`
-- `fetchClientMetadata`
-- `fetchClientPersons`
-- `fetchClientRecordingPersons`
-- `fetchClientRecordings`
-- `fetchClientRecordingActionValidation`
-- `fetchClientRecordingActionExecution`
-- `fetchClientSearchTimers`
-- `fetchClientSearchTimerDiscovery`
-- `fetchClientSearchTimerPreview`
-- `fetchClientSearchTimerPlan`
-- `fetchClientSearchTimerValidate`
-- `fetchClientSearchTimerExecute`
-- `fetchClientSearchTimerRealTest`
-- `fetchClientSearchTimerCreateAction`
-- `fetchClientSearchTimerUpdateAction`
-- `fetchClientSearchTimerDeleteAction`
-
-Current status:
-
-- The wrapper is DOM-free.
-- The wrapper still calls existing `/api/vdr` and `/api/epg` routes.
-- The wrapper is the required seam before extracting more UI modules from `web/frontend/app.js`.
-- The final stable `/api/client` route layer remains planned, not implemented.
-
-New parity rule:
-
-- Every Live, RESTfulAPI or epgsearch capability must be tracked across backend/domain status, Web Client API status and UI status.
-- A backend feature is not considered frontend-ready until the Web Client API status is explicit.
-- New browser frontend data loading must not add direct fetch calls in `web/frontend/app.js`.
-- New Web Client API wrapper functions must stay backend-neutral and DOM-free.
-
-High-value missing wrapper areas:
-
-- permission report route once backend exposes one
-- event detail and media/artwork route gaps once backend exposes dedicated contracts
-- recording marks, resume, cut and playback helpers
-
-Next recommended frontend/API slices:
-
-- audit event detail and media/artwork backend route gaps before adding wrappers
-- add wrapper functions for recording marks, resume, cut and playback helpers
-- add a permission report route once the backend exposes one
-- only then expand the corresponding UI modules
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L746-L824).
 
 ## Phase 59.08a Implementation Status
 
-Phase 59.08a moves SearchTimer discovery catalog HTTP access behind the Web Client API wrapper.
-
-Implemented behavior:
-
-- `fetchClientSearchTimerDiscovery()` is exposed by `web/frontend/api/client-api.js`
-- the wrapper uses `/api/vdr/searchtimers/discovery`
-- Phase 69.F removed client-side fallback probing through `/api/searchtimers/discovery`; the server alias remains retained pre-v1 compatibility
-- the wrapper remains DOM-free
-- no SearchTimer discovery UI is added yet
-
-The covered catalog payload includes:
-
-- extended EPG info
-- channel groups
-- blacklists
-- recording directories
-
-Next open Web Client API areas:
-
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L825-L849).
 
 ## Phase 59.11b Implementation Status
 
-Phase 59.11b improves the Channel browser selected-channel programme list usability.
-
-Implemented behavior:
-
-- `.channel-agenda-scroll` now gets the same drag-scroll helper used by the Kanalliste
-- `renderAll()` attaches `enableChannelMouseDragScroll(...)` to the selected-channel programme scroll area
-- the old explicit exclusion comment for programme drag-scroll is removed
-- the programme scroll area exposes a title hint for dragging
-- row click suppression still uses `channelDragRecentlyEnded(...)`
-- the Channel browser still does not call `fetch()` directly
-- `/api/epg/cache/refresh` remains owned by `web/frontend/api/client-api.js`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- keep Channel browser UI interactions small and smoke-tested
-- reduce remaining Channel browser dependencies on app.js helpers in later slices
-- keep mobile touch behavior under observation after drag-scroll changes
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L850-L872).
 
 ## Phase 59.11a1 Implementation Status
 
-Phase 59.11a1 fixes the Channel browser selected-channel programme view after the EPG cache refresh Client API boundary change.
-
-Implemented behavior:
-
-- `channel-browser.js` owns `epgEventsForChannel(channel, sourceEvents, nowSeconds)`
-- `channelEntries(channel)` can resolve current and upcoming entries again
-- the helper filters events by `frontendEventChannelId(event)`
-- the helper parses event start and end using the existing EPG helper functions
-- stale/ended entries are ignored before rendering the selected-channel programme pane
-- the Channel browser still does not call `fetch()` directly
-- `/api/epg/cache/refresh` remains owned by `web/frontend/api/client-api.js`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- keep Channel browser helper ownership explicit
-- reduce remaining Channel browser dependencies on app.js helpers in later small slices
-- keep browser smoke tests focused on Kanäle, selected-channel details and EPG refresh fallback
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L873-L895).
 
 ## Phase 59.11a Implementation Status
 
-Phase 59.11a starts the Channel browser HTTP boundary cleanup.
-
-Implemented behavior:
-
-- `fetchClientEpgCacheRefresh(options)` is added to `web/frontend/api/client-api.js`
-- the wrapper owns POST access to `/api/epg/cache/refresh`
-- `fetchClientEpgCacheRefresh` is exported through `window.VdrSuiteClientApi`
-- the Web Client API contract snapshot lists the new wrapper
-- `channel-browser.js` no longer builds the EPG cache refresh route literal
-- `channel-browser.js` no longer calls `fetch()` directly for EPG cache refresh
-- `channel-browser.js` requests refresh through `window.VdrSuiteClientApi.fetchClientEpgCacheRefresh(...)`
-- the existing fallback behavior remains: refresh failure falls back to the existing event data
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- reduce remaining Channel browser dependencies on app.js helpers
-- keep `client-api.js` DOM-free
-- keep Channel browser UI and refresh behavior stable before larger extraction
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L896-L919).
 
 ## Phase 59.10r Implementation Status
 
-Phase 59.10r removes migrated Recording helper code from `app.js`.
-
-Implemented behavior:
-
-- `normalizePathText(value)` is removed from `app.js`
-- `recordingDisplayParts(recording, index)` is removed from `app.js`
-- `groupRecordings(recordings)` is removed from `app.js`
-- `recording-browser.js` remains the owner of Recording path normalization
-- `recording-browser.js` remains the owner of Recording display-part derivation
-- `app.js` remains the HTTP/loading bridge for recordings
-- `app.js` still calls `recordingBrowser.configureMountTarget(detailDataElement)`
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- consider splitting additional large frontend modules only after Recording browser remains stable
-- keep cleanup slices small and verified against the real UI
-- keep `recording-browser.js` UI-only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L920-L945).
 
 ## Phase 59.10q Implementation Status
 
-Phase 59.10q replaces the last Recording browser context dependency with an explicit mount target.
-
-Implemented behavior:
-
-- `recordingBrowserMountTarget` is now the internal DOM target holder
-- `configureRecordingBrowserMountTarget(element)` validates the mount target
-- invalid mount targets fail with `Recording browser mount target is invalid`
-- missing mount targets fail with `Recording browser mount target is not configured`
-- `app.js` now calls `recordingBrowser.configureMountTarget(detailDataElement)`
-- `app.js` no longer passes a context object for Recording rendering
-- `contextDependencies` is no longer exported
-- `configureContext(...)` remains as a compatibility wrapper over the mount-target API
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- consider later cleanup of legacy unused Recording helper functions in `app.js`
-- keep `app.js` as HTTP/loading bridge only
-- keep `recording-browser.js` UI-only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L946-L972).
 
 ## Phase 59.10p Implementation Status
 
-Phase 59.10p moves Recording display-part derivation into the Recording browser.
-
-Implemented behavior:
-
-- `recordingBrowserNormalizePathText(value)` is now implemented locally
-- `recordingBrowserDisplayParts(recording, index)` is now implemented locally
-- title-derived folders are resolved locally
-- path-derived folders are resolved locally
-- VDR title/path marker cleanup still runs through `decodeRecordingText(...)`
-- `recordingDisplayParts` is removed from `RECORDING_BROWSER_CONTEXT_DEPENDENCIES`
-- `app.js` no longer passes `recordingDisplayParts` to `recordingBrowser.configureContext(...)`
-- only the shared detail target remains in the configured Recording browser context
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- narrow the remaining DOM mount dependency
-- keep `app.js` as HTTP/loading bridge only
-- consider later cleanup of legacy unused Recording helpers in `app.js`
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L973-L999).
 
 ## Phase 59.10o Implementation Status
 
-Phase 59.10o moves the small DOM text helper into the Recording browser.
-
-Implemented behavior:
-
-- `recordingBrowserAddText(element, text)` is now implemented locally
-- `recordingBrowserAddText(...)` sets `element.textContent`
-- `recordingBrowserAddText(...)` returns the element
-- `addText` is removed from `RECORDING_BROWSER_CONTEXT_DEPENDENCIES`
-- `app.js` no longer passes `addText` to `recordingBrowser.configureContext(...)`
-- only the shared detail target and display-part helper remain in the configured Recording browser context
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- reduce or replace the remaining `recordingDisplayParts` context dependency
-- keep `detailDataElement` as the explicit DOM mount target
-- keep `app.js` as HTTP/loading bridge only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1000-L1024).
 
 ## Phase 59.10n Implementation Status
 
-Phase 59.10n moves Recording-specific formatting helpers into the Recording browser.
-
-Implemented behavior:
-
-- `recordingBrowserFormatDurationSeconds(value)` is now implemented locally
-- `recordingBrowserFormatSizeMb(value)` is now implemented locally
-- `recordingBrowserFormatRecordingStart(value)` is now implemented locally
-- `formatDurationSeconds` is removed from `RECORDING_BROWSER_CONTEXT_DEPENDENCIES`
-- `formatSizeMb` is removed from `RECORDING_BROWSER_CONTEXT_DEPENDENCIES`
-- `formatRecordingStart` is removed from `RECORDING_BROWSER_CONTEXT_DEPENDENCIES`
-- `app.js` no longer passes the three formatting helpers to `recordingBrowser.configureContext(...)`
-- DOM and display-part helpers still come from the configured context
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- move the small DOM text helper into `recording-browser.js`
-- reduce the remaining context dependency list
-- keep `app.js` as HTTP/loading bridge only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1025-L1051).
 
 ## Phase 59.10m Implementation Status
 
-Phase 59.10m moves simple response helpers into the Recording browser.
-
-Implemented behavior:
-
-- `recordingBrowserFirstValue(object, keys, fallback)` is now implemented locally
-- `recordingBrowserListFromResponse(data, key)` is now implemented locally
-- `firstValue` is removed from `RECORDING_BROWSER_CONTEXT_DEPENDENCIES`
-- `listFromResponse` is removed from `RECORDING_BROWSER_CONTEXT_DEPENDENCIES`
-- `app.js` no longer passes `firstValue` to `recordingBrowser.configureContext(...)`
-- `app.js` no longer passes `listFromResponse` to `recordingBrowser.configureContext(...)`
-- formatting and DOM helpers still come from the configured context
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- move Recording-specific formatting helpers into `recording-browser.js`
-- reduce the remaining context dependency list
-- keep `app.js` as HTTP/loading bridge only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1052-L1077).
 
 ## Phase 59.10l Implementation Status
 
-Phase 59.10l removes the temporary global helper fallback from the Recording browser.
-
-Implemented behavior:
-
-- `recordingBrowserContextValue(name)` now requires `recordingBrowserContext`
-- missing context fails with `Recording browser context is not configured`
-- missing context members still fail with `Recording browser context value missing: <name>`
-- `recording-browser.js` no longer defines `recordingBrowserFallbackContextValue(name)`
-- `recording-browser.js` no longer checks global helper symbols with `typeof ...`
-- shared helper access is only routed through the configured context
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- reduce the context dependency list by moving helper implementations into `recording-browser.js`
-- keep `app.js` as HTTP/loading bridge only
-- keep `recording-browser.js` UI-only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1078-L1102).
 
 ## Phase 59.10k Implementation Status
 
-Phase 59.10k routes shared Recording browser helper calls through context accessors.
-
-Implemented behavior:
-
-- `recording-browser.js` defines `recordingBrowserContextValue(name)`
-- `recording-browser.js` defines local wrappers for:
-  - `detailDataElement`
-  - `addText`
-  - `firstValue`
-  - `listFromResponse`
-  - `formatDurationSeconds`
-  - `formatSizeMb`
-  - `formatRecordingStart`
-  - `recordingDisplayParts`
-- Recording rendering calls the local wrappers instead of direct shared globals
-- `recordingBrowserDisplayParts(...)` gets its source helper through `recordingBrowserContextValue('recordingDisplayParts')`
-- the configured context remains the preferred source
-- a guarded fallback keeps the module compatible while the script order still exposes shared app helpers
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- remove the temporary fallback to global helper symbols
-- reduce the context dependency list as helpers move fully into `recording-browser.js`
-- keep `recording-browser.js` UI-only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1103-L1135).
 
 ## Phase 59.10j Implementation Status
 
-Phase 59.10j removes the global Recording display-parts mutation.
-
-Implemented behavior:
-
-- `recording-browser.js` defines `recordingBrowserDisplayParts(recording, index)`
-- the helper reads `recordingDisplayParts` from `recordingBrowserContext` when configured
-- the helper keeps the VDR display cleanup:
-  - `#xx` decoding
-  - underscore-to-space conversion
-  - leading `%` marker cleanup
-- `recording-browser.js` no longer reassigns `recordingDisplayParts`
-- Recording folder/tree/list rendering uses `recordingBrowserDisplayParts(...)`
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- switch remaining Recording browser calls from globals to `recordingBrowserContext`
-- remove the temporary global helper fallback
-- keep `recording-browser.js` UI-only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1136-L1162).
 
 ## Phase 59.10i Implementation Status
 
-Phase 59.10i adds the Recording browser context API handshake.
-
-Implemented behavior:
-
-- `recording-browser.js` defines `configureRecordingBrowserContext(context)`
-- `recording-browser.js` stores the provided context in `recordingBrowserContext`
-- `window.VdrSuiteRecordingBrowser` exposes:
-  - `contextDependencies`
-  - `configureContext`
-  - `renderList`
-  - the existing UI helpers
-- `app.js` calls `recordingBrowser.configureContext(...)` before `renderList(data)`
-- the context passed by `app.js` includes:
-  - `detailDataElement`
-  - `addText`
-  - `firstValue`
-  - `listFromResponse`
-  - `formatDurationSeconds`
-  - `formatSizeMb`
-  - `formatRecordingStart`
-  - `recordingDisplayParts`
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- switch internal Recording browser calls from globals to `recordingBrowserContext`
-- remove the temporary global Recording helper dependency bridge
-- keep `recording-browser.js` UI-only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1163-L1198).
 
 ## Phase 59.10h Implementation Status
 
-Phase 59.10h prepares the Recording browser context boundary.
-
-Implemented behavior:
-
-- `recording-browser.js` defines `RECORDING_BROWSER_CONTEXT_DEPENDENCIES`
-- the dependency list documents the temporary shared context from `app.js`
-- the listed shared dependencies are:
-  - `detailDataElement`
-  - `addText`
-  - `firstValue`
-  - `listFromResponse`
-  - `formatDurationSeconds`
-  - `formatSizeMb`
-  - `formatRecordingStart`
-  - `recordingDisplayParts`
-- the frontend ownership guard verifies every listed dependency is still provided by `app.js`
-- the guard prevents `recording-browser.js` from adding `window.VdrSuiteClientApi`
-- the guard prevents `recording-browser.js` from adding literal `/api/` routes
-- no runtime HTTP behavior and no backend route is changed
-
-Next open frontend extraction areas:
-
-- replace the shared global dependencies with an injected Recording browser context
-- move remaining Recording-specific helper dependencies out of `app.js`
-- keep `recording-browser.js` UI-only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1199-L1228).
 
 ## Phase 59.10g Implementation Status
 
-Phase 59.10g cleans VDR encoded Recording display titles in `recording-browser.js`.
-
-Implemented behavior:
-
-- `decodeRecordingText(value)` strips leading VDR `%` markers
-- the cleanup is applied through the existing Recording display hook
-- folder titles, Recording list titles and Recording detail titles share the cleanup
-- HTTP loading remains in `app.js`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Observed real-data symptom fixed:
-
-- `%Schwarzer Donnerstag` renders as `Schwarzer Donnerstag`
-- `%Kampf gegen die Krise` renders as `Kampf gegen die Krise`
-
-Next open frontend extraction areas:
-
-- replace shared global dependencies with a narrow Recording browser context
-- move remaining Recording-specific helper dependencies out of `app.js`
-- keep `recording-browser.js` UI-only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1229-L1255).
 
 ## Phase 59.10f Implementation Status
 
-Phase 59.10f migrates the rich Recording renderer into `recording-browser.js`.
-
-Implemented behavior:
-
-- `recording-browser.js` owns `renderRecordingList(data)`
-- `recording-browser.js` owns the rich Recording folder tree renderer
-- `recording-browser.js` owns the Recording detail view
-- `recording-browser.js` owns 20-item Recording paging
-- `recording-browser.js` exposes `renderList: renderRecordingList`
-- `app.js` no longer owns `renderRecordingList(data)`
-- `app.js` routes loaded Recording data through `window.VdrSuiteRecordingBrowser.renderList(data)`
-- HTTP loading remains in `app.js` through `window.VdrSuiteClientApi.fetchClientRecordings()`
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- replace shared global dependencies with a narrow Recording browser context
-- move remaining Recording-specific helper dependencies out of `app.js`
-- keep `recording-browser.js` UI-only
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1256-L1281).
 
 ## Phase 59.10e Implementation Status
 
-Phase 59.10e prepares the rich Recording renderer migration.
-
-Implemented behavior:
-
-- the frontend ownership guard verifies `app.js` still owns the rich `renderRecordingList(data)` renderer
-- the guard verifies the rich renderer still contains:
-  - folder tree building
-  - Recording detail view
-  - Recording list item creation
-  - folder node rendering
-  - 20-item Recording paging
-  - previous and next paging controls
-  - single-recording leaf folder promotion
-- the guard prevents `app.js` from switching to `window.VdrSuiteRecordingBrowser` before the rich renderer is moved
-- the guard verifies `recording-browser.js` still contains only the lightweight renderer baseline
-- the guard prevents a partial rich renderer migration into `recording-browser.js`
-- no runtime behavior and no backend route is changed
-
-Next open frontend extraction areas:
-
-- move the rich `renderRecordingList(data)` block from `app.js` into `recording-browser.js`
-- then migrate `loadRecordings()` to call `window.VdrSuiteRecordingBrowser`
-- preserve detail view, folder batching and 20-item paging during the move
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1282-L1309).
 
 ## Phase 59.10d Implementation Status
 
-Phase 59.10d exposes a UI-only Recording browser module API surface.
-
-Implemented behavior:
-
-- `recording-browser.js` documents the module API surface phase
-- `window.VdrSuiteRecordingBrowser` is exposed by `recording-browser.js`
-- the module API currently exposes:
-  - `decodeRecordingText`
-  - `setRecords`
-  - `renderRoot`
-  - `renderNode`
-- `setRecords` owns the local `currentRecordingRecords` state update
-- `recording-browser.js` still does not call `fetch()`
-- `recording-browser.js` still does not use `window.VdrSuiteClientApi`
-- no backend route and no runtime HTTP behavior is changed
-- `app.js` is not migrated to the module API yet
-
-Next open frontend extraction areas:
-
-- migrate `app.js` Recording rendering to call `window.VdrSuiteRecordingBrowser`
-- replace the global dependency bridge with a narrow Recording browser context
-- move additional Recording UI helpers out of `app.js`
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1310-L1336).
 
 ## Phase 59.10c Implementation Status
 
-Phase 59.10c guards the temporary dependency boundary of the extracted Recording browser runtime.
-
-Implemented behavior:
-
-- `recording-browser.js` documents the dependency-boundary phase
-- `recording-browser.js` remains an explicit DOM-rendering module
-- `recording-browser.js` must not use `fetch()`
-- `recording-browser.js` must not use `window.VdrSuiteClientApi`
-- `recording-browser.js` must not own `/api/`, `XMLHttpRequest`, `EventSource` or `WebSocket`
-- the frontend ownership guard verifies the shared app.js dependencies used during migration:
-  - `detailDataElement`
-  - `addText`
-  - `firstValue`
-  - `recordingDisplayParts`
-- no backend route and no runtime behavior is changed
-
-Next open frontend extraction areas:
-
-- replace the global dependency bridge with a narrow Recording browser context
-- move additional Recording UI helpers out of `app.js`
-- keep HTTP ownership in `window.VdrSuiteClientApi`
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1337-L1362).
 
 ## Phase 59.10b Implementation Status
 
-Phase 59.10b extracts the Recording browser runtime from `web/frontend/index.html` into `web/frontend/recording-browser.js`.
-
-Implemented behavior:
-
-- `index.html` loads `recording-browser.js` after `channel-browser.js`
-- the old inline Recording browser script is removed from `index.html`
-- `recording-browser.js` owns `renderRecordingNode(node)`
-- `recording-browser.js` keeps the Recording display text normalization hook
-- `recording-browser.js` renders into the shared detail data element during this migration slice
-- `recording-browser.js` does not call `fetch()` directly
-- HTTP ownership remains in `window.VdrSuiteClientApi` through `app.js`
-- no backend route is changed
-
-Next open frontend extraction areas:
-
-- move more Recording UI helpers out of `app.js`
-- define a narrower shared frontend context instead of relying on globals
-- keep `recording-browser.js` free of direct backend fetches
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1363-L1385).
 
 ## Phase 59.10a Implementation Status
 
-Phase 59.10a prepares the Recording browser frontend module as a static asset before extracting runtime logic from `index.html`.
-
-Implemented behavior:
-
-- `web/frontend/recording-browser.js` exists as a static asset placeholder
-- `TestHttpServer` allows `/frontend/recording-browser.js`
-- `TestHttpServer` maps `/frontend/recording-browser.js` to `recording-browser.js`
-- `install-runtime` installs `web/frontend/recording-browser.js`
-- `test-install-staging` verifies the installed Recording browser asset
-- the frontend ownership guard verifies the static serving and install contracts
-- `index.html` does not load `recording-browser.js` yet
-- no runtime behavior and no backend route is changed
-
-Next open frontend extraction areas:
-
-- move the inline Recording browser script from `index.html` into `web/frontend/recording-browser.js`
-- load `recording-browser.js` after `channel-browser.js`
-- keep HTTP ownership in `window.VdrSuiteClientApi`
-- keep `recording-browser.js` free of direct `fetch()` calls
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1386-L1409).
 
 ## Phase 59.09f Implementation Status
 
-Phase 59.09f adds a checked Web Client API contract snapshot.
-
-Implemented behavior:
-
-- `docs/development/web-client-api-contract-snapshot.md` documents every exported `fetchClient*` helper
-- the frontend ownership guard verifies the snapshot contains every defined and exported Web Client API helper
-- the snapshot documents that `web/frontend/app.js` has no remaining direct `fetch()` calls
-- the snapshot documents the missing backend route gaps that must not be faked
-- the development documentation index links the snapshot as a current project-state document
-- no runtime behavior and no backend route is changed
-
-Next open Web Client API areas:
-
-- UI module extraction using `window.VdrSuiteClientApi` as the only HTTP boundary
-- event detail and media/artwork routes once backend exposes dedicated contracts
-- recording marks, resume, cut and playback helpers once backend exposes dedicated contracts
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1410-L1431).
 
 ## Phase 59.09e Implementation Status
 
-Phase 59.09e migrates channel sorter API access in `web/frontend/app.js` to the Web Client API wrapper.
-
-Implemented behavior:
-
-- channel sorter list loading now uses `window.VdrSuiteClientApi.fetchClientChannels()`
-- channel move actions now use `window.VdrSuiteClientApi.fetchClientChannelMoveAction()`
-- `fetchClientChannelMoveAction(options)` owns `/api/vdr/channels/move`
-- the direct-fetch legacy inventory is now empty
-- `web/frontend/app.js` must not call `fetch()` directly
-- no backend route and no UI expansion is added
-
-Remaining known direct API fetch inventory:
-
-- none in `web/frontend/app.js`
-
-Next open Web Client API areas:
-
-- client API contract snapshot
-- preparation for UI module extraction
-- event detail and media/artwork routes once backend exposes dedicated contracts
-- recording marks, resume, cut and playback helpers once backend exposes dedicated contracts
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1432-L1458).
 
 ## Phase 59.09d Implementation Status
 
-Phase 59.09d migrates backend selection API access in `web/frontend/app.js` to the Web Client API wrapper.
-
-Implemented behavior:
-
-- backend list loading now uses `window.VdrSuiteClientApi.fetchClientBackends()`
-- backend snapshot loading now uses `window.VdrSuiteClientApi.fetchClientBackendSnapshot()`
-- `fetchClientBackendSnapshot(backendId, options)` owns `/api/backends/<id>/snapshot`
-- `/api/backends` is removed from the direct-fetch legacy inventory
-- `/api/backends/` is removed from the direct-fetch legacy inventory
-- the remaining literal direct-fetch legacy inventory is reduced to channel move
-- no backend route and no UI expansion is added
-
-Remaining known literal direct API fetch inventory:
-
-- none
-
-Next open Web Client API areas:
-
-- add or verify channel move wrapper before migrating channel move UI
-- reduce variable-based channel sorter loading after channel move ownership is explicit
-- preparation for UI module extraction
-- event detail and media/artwork routes once backend exposes dedicated contracts
-- recording marks, resume, cut and playback helpers once backend exposes dedicated contracts
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1459-L1487).
 
 ## Phase 59.09c Implementation Status
 
-Phase 59.09c migrates EPG timer direct API access in `web/frontend/app.js` to the Web Client API wrapper.
-
-Implemented behavior:
-
-- EPG timer live-sync now uses `window.VdrSuiteClientApi.fetchClientTimers()`
-- EPG timer creation now uses `window.VdrSuiteClientApi.fetchClientTimerCreateAction()`
-- `/api/vdr/timers/live` is removed from the direct-fetch legacy inventory
-- `/api/vdr/timers/actions/create` is removed from the direct-fetch legacy inventory
-- the remaining direct-fetch legacy inventory is reduced to backend selection and channel move routes
-- no backend route and no UI expansion is added
-
-Remaining known legacy direct API fetch inventory:
-
-- `/api/vdr/channels/move`
-
-Next open Web Client API areas:
-
-- migrate backend selection direct fetches to `window.VdrSuiteClientApi`
-- add or verify channel move wrapper before migrating channel move UI
-- preparation for UI module extraction
-- event detail and media/artwork routes once backend exposes dedicated contracts
-- recording marks, resume, cut and playback helpers once backend exposes dedicated contracts
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1488-L1515).
 
 ## Phase 59.09b Implementation Status
 
-Phase 59.09b hardens browser API ownership in `web/frontend/app.js` by turning the remaining direct API fetches into an explicit legacy inventory.
-
-Implemented behavior:
-
-- the frontend ownership guard scans `web/frontend/app.js` for direct literal `fetch('/api...')`, `fetch("/api...")` and `fetch(`/api...`)` calls
-- known legacy direct API fetches are explicitly allowlisted
-- new direct browser API access in `app.js` is rejected
-- frontend API access must move through `window.VdrSuiteClientApi`
-- `web/frontend/api/client-api.js` remains the only current web API wrapper
-- no backend route and no UI expansion is added
-
-Known legacy direct API fetch inventory:
-
-- `/api/backends`
-- `/api/backends/`
-- `/api/vdr/channels/move`
-
-Next open Web Client API areas:
-
-- migrate the remaining legacy direct API fetches to `window.VdrSuiteClientApi`
-- preparation for UI module extraction
-- event detail and media/artwork routes once backend exposes dedicated contracts
-- recording marks, resume, cut and playback helpers once backend exposes dedicated contracts
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1516-L1544).
 
 ## Phase 59.09a Implementation Status
 
-Phase 59.09a hardens the Web Client API export registry.
-
-Implemented behavior:
-
-- the frontend ownership guard extracts all defined `fetchClient...` functions from `web/frontend/api/client-api.js`
-- the guard extracts all exported `fetchClient...` entries from `window.VdrSuiteClientApi`
-- every defined `fetchClient...` function must be exported
-- every exported `fetchClient...` entry must refer to a defined function
-- the existing explicit route ownership checks remain in place
-- the wrapper remains DOM-free
-- no new backend route and no UI expansion is added
-
-Next open Web Client API areas:
-
-- direct browser fetch guard hardening for `web/frontend/app.js`
-- event detail and media/artwork routes once backend exposes dedicated contracts
-- recording marks, resume, cut and playback helpers once backend exposes dedicated contracts
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1545-L1567).
 
 ## Phase 59.08j Implementation Status
 
-Phase 59.08j guards the Web Client API against fake wrappers for backend route gaps.
-
-Guarded backend route gaps:
-
-- permission report routes
-- dedicated event detail routes
-- dedicated event media/artwork routes
-- recording marks routes
-- recording resume routes
-- recording cut routes
-- recording playback routes
-
-Implemented behavior:
-
-- the frontend ownership guard rejects fake Client API wrappers for the route gaps above
-- the guard is intentionally negative until backend contracts exist
-- future backend work must add real routes first, then update the guard and only then add wrappers
-- the wrapper remains DOM-free
-- no UI expansion is added
-
-Next open Web Client API areas:
-
-- event detail and media/artwork routes once backend exposes dedicated contracts
-- recording marks, resume, cut and playback helpers once backend exposes dedicated contracts
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1568-L1597).
 
 ## Phase 59.08i Implementation Status
 
-Phase 59.08i moves VDR runtime state HTTP access behind the Web Client API wrapper.
-
-Implemented behavior:
-
-- `fetchClientVdrOverview()` dispatches once to `/api/vdr/overview`; Phase 69.F removed client-side fallback through the retained same-handler `/api/vdr` alias
-- `fetchClientVdrStatus()` owns `/api/vdr/status`
-- `fetchClientVdrHealth()` owns `/api/vdr/health`
-- `fetchClientVdrSnapshotSummary()` owns `/api/vdr/snapshot`
-- `fetchClientVdrSnapshots()` owns `/api/vdr/snapshots`
-- the wrapper remains DOM-free
-- no VDR runtime state UI expansion is added yet
-
-Next open Web Client API areas:
-
-- event detail and media/artwork routes once backend exposes dedicated contracts
-- recording marks, resume, cut and playback helpers
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1598-L1619).
 
 ## Phase 59.08h Implementation Status
 
-Phase 59.08h moves metadata, person and auxiliary EPG read HTTP access behind the Web Client API wrapper.
-
-Implemented behavior:
-
-- `fetchClientMetadata()` owns `/api/metadata`
-- `fetchClientPersons()` dispatches once to `/api/vdr/persons`; Phase 69.F removed client-side fallback through the retained same-handler `/api/persons` alias
-- `fetchClientRecordingPersons()` dispatches once to `/api/vdr/recordings/persons/search`; Phase 69.F removed client-side fallback through the retained same-handler `/api/recordings/persons/search` alias
-- `fetchClientEpgNowNext()` owns `/api/epg/now-next`
-- `fetchClientEpgTimeWindow()` owns `/api/epg/time-window`
-- `fetchClientEpgChannelWindow()` owns `/api/epg/channel-window`
-- backend-scoped recording-person queries are normalized through `backendQueryOptions()`
-- the wrapper remains DOM-free
-- no metadata, person or auxiliary EPG UI expansion is added yet
-- dedicated event detail and media/artwork route contracts remain backend gaps
-
-Next open Web Client API areas:
-
-- event detail and media/artwork routes once backend exposes dedicated contracts
-- recording marks, resume, cut and playback helpers
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1620-L1644).
 
 ## Phase 59.08g Implementation Status
 
-Phase 59.08g moved SearchTimer workflow and mutation HTTP access behind the Web Client API wrapper. Phase 69.F now makes that entire first-party SearchTimer boundary one-shot while retaining the server aliases.
-
-Current behavior:
-
-- `fetchClientSearchTimerPlan()` dispatches once to `/api/vdr/searchtimers/plan`
-- `fetchClientSearchTimerValidate()` dispatches once to `/api/vdr/searchtimers/validate`
-- `fetchClientSearchTimerExecute()` dispatches once to `/api/vdr/searchtimers/execute`
-- `fetchClientSearchTimerRealTest()` dispatches once to `/api/vdr/searchtimers/real-test`
-- `fetchClientSearchTimerCreateAction()` dispatches once to `/api/vdr/searchtimers`
-- `fetchClientSearchTimerUpdateAction()` dispatches once to `/api/vdr/searchtimers/update`
-- `fetchClientSearchTimerDeleteAction()` dispatches once to `/api/vdr/searchtimers/delete`
-- no SearchTimer wrapper retries through an alternate `/api/searchtimers...` spelling after an HTTP, authorization, parser, backend or server failure
-- `fetchClientSearchTimerPreviewCacheRefresh()` is likewise one-shot on `/api/vdr/searchtimers/preview/cache/refresh`
-- the corresponding server aliases remain classified retained pre-v1 aliases; none is declared deprecated or promoted to public v1 by this client change
-- JSON request bodies remain normalized through `jsonPostOptions()`
-- the wrapper remains DOM-free
-
-Phase 69.F does not infer that an arbitrary `404 not_found` proves an unsupported route. SearchTimer avoids that ambiguity by using one route that the bundled server already owns instead of error-driven alias probing.
-
-Next open Web Client API areas:
-
-- evaluate the four remaining non-SearchTimer wrapper fallbacks independently
-- keep the Home-sensitive manual EPG fallback out of generic cleanup until its lifecycle semantics are proven
-- migrate wrappers only when a genuine stabilized public-v1 successor exists
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1645-L1674).
 
 ## Phase 59.08f Implementation Status
 
-Phase 59.08f moves Timer create, update and delete action HTTP access behind the Web Client API wrapper.
-
-Implemented behavior:
-
-- `fetchClientTimerCreateAction()` is exposed by `web/frontend/api/client-api.js`
-- `fetchClientTimerCreateAction()` owns `/api/vdr/timers/actions/create`
-- `fetchClientTimerUpdateAction()` is exposed by `web/frontend/api/client-api.js`
-- `fetchClientTimerUpdateAction()` owns `/api/vdr/timers/actions/update`
-- `fetchClientTimerDeleteAction()` is exposed by `web/frontend/api/client-api.js`
-- `fetchClientTimerDeleteAction()` owns `/api/vdr/timers/actions/delete`
-- JSON request bodies are normalized through `jsonPostOptions()`
-- the wrapper remains DOM-free
-- no Timer action UI is added yet
-
-Next open Web Client API areas:
-
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1675-L1696).
 
 ## Phase 59.08e Implementation Status
 
-Phase 59.08e moves capability and backend state HTTP access behind the Web Client API wrapper.
-
-Implemented behavior:
-
-- `fetchClientCapabilities()` is exposed by `web/frontend/api/client-api.js`
-- `fetchClientCapabilities()` owns `/api/vdr/capabilities`
-- `fetchClientBackends()` is exposed by `web/frontend/api/client-api.js`
-- `fetchClientBackends()` owns `/api/backends`
-- `fetchClientDefaultBackend()` is exposed by `web/frontend/api/client-api.js`
-- `fetchClientDefaultBackend()` owns `/api/backends/default`
-- generic permission reporting is not faked in the frontend and remains a backend route gap
-- the wrapper remains DOM-free
-- no capability or permission UI is added yet
-
-Next open Web Client API areas:
-
-- permission report route once backend exposes one
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1697-L1718).
 
 ## Phase 59.08d Implementation Status
 
-Phase 59.08d routes SearchTimer list loading through the Web Client API wrapper.
-
-Implemented behavior:
-
-- `fetchClientSearchTimers()` now uses the existing `/api/vdr/searchtimers` route directly
-- Phase 69.F removed the speculative non-server `/api/vdr/searchtimers/live` probe
-- Phase 69.F removed client-side alias fallback through `/api/searchtimers`; that server alias remains retained pre-v1 compatibility
-- `loadSearchTimers()` uses `window.VdrSuiteClientApi.fetchClientSearchTimers()`
-- `loadSearchTimers()` no longer calls `fetch()` directly
-- the wrapper remains DOM-free
-- no SearchTimer UI expansion is added yet
-
-Next open Web Client API areas:
-
-- capability and permission report
-- timer mutation workflows
-- SearchTimer mutation workflows
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1719-L1740).
 
 ## Phase 59.08c Implementation Status
 
-Phase 59.08c moves Recording action validation and execution HTTP access behind the Web Client API wrapper.
-
-Implemented behavior:
-
-- `fetchClientRecordingActionValidation()` is exposed by `web/frontend/api/client-api.js`
-- `fetchClientRecordingActionValidation()` uses `/api/vdr/recordings/actions/validate`
-- `fetchClientRecordingActionValidation()` keeps `/api/recordings/actions/validate` as a compatibility fallback
-- `fetchClientRecordingActionExecution()` is exposed by `web/frontend/api/client-api.js`
-- `fetchClientRecordingActionExecution()` uses `/api/vdr/recordings/actions/execute`
-- `fetchClientRecordingActionExecution()` keeps `/api/recordings/actions/execute` as a compatibility fallback
-- JSON request bodies are normalized through `jsonPostOptions()`
-- the wrapper remains DOM-free
-- no Recording action UI is added yet
-
-Next open Web Client API areas:
-
-- capability and permission report
-- timer mutation workflows
-- SearchTimer mutation workflows
-
----
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1741-L1764).
 
 ## Phase 59.08b Implementation Status
 
-Phase 59.08b moves EPGSearch query and SearchTimer preview HTTP access behind the Web Client API wrapper.
-
-Implemented behavior:
-
-- `fetchClientEpgSearch()` is exposed by `web/frontend/api/client-api.js`
-- `fetchClientEpgSearch()` owns `/api/epg/search`
-- `fetchClientSearchTimerPreview()` is exposed by `web/frontend/api/client-api.js`
-- `fetchClientSearchTimerPreview()` uses `/api/vdr/searchtimers/preview`
-- Phase 69.F removed client-side fallback probing through `/api/searchtimers/preview`; the server alias remains retained pre-v1 compatibility
-- backend-aware callers may pass `backendId`; the wrapper maps it to the existing backend query parameter for these backend routes
-- the wrapper remains DOM-free
-- no EPGSearch or SearchTimer preview UI is added yet
-
-Next open Web Client API areas:
-
-- recording action validation and execution
-- capability and permission report
-- timer mutation workflows
-- SearchTimer mutation workflows
-
+[Original evidence](https://github.com/hotzenplotz5/vdr-suite/blob/1d5f9ecae82ade42c85e3267ebd35dc911225f7a/docs/development/client-api-frontend-module-boundary-plan.md#L1765-L1787).

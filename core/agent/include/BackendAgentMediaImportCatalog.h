@@ -317,6 +317,10 @@ public:
               scanError != "addon_not_installed" &&
               scanError != "source_unavailable" &&
               scanError != "overlapping_roots" &&
+              scanError != "source_access_denied" &&
+              scanError != "source_root_missing" &&
+              scanError != "target_access_denied" &&
+              scanError != "target_root_missing" &&
               scanError != "import_lock_unavailable" &&
               scanError != "invalid_source_snapshot") || !ids.empty()))
             return false;

@@ -10,19 +10,19 @@ bool BackendAgentLifecycleService::osdAuthorityCurrent(
     std::uint64_t generation, std::int64_t now) const
 {
     const auto backend = backendRegistryService_.getBackend(backendId);
-    const auto agent = repository_.findAgentForBackend(backendId);
+    const auto agent = osdReaders_.agents.findAgentForBackend(backendId);
     if (now < 0 || !backend || !backend->enabled || !agent || agent->revoked ||
         agent->incompatible || generation == 0 || agent->backendGeneration != generation ||
         agent->agentInstanceId != instanceId || agent->leaseExpiresAt <= now ||
         agent->capabilityRevision == 0) return false;
-    const auto actor = identityRepository_.findActor(agent->actorId);
-    const auto device = identityRepository_.findDevice(agent->deviceId);
-    const auto credential = identityRepository_.findCredential(agent->credentialId);
+    const auto actor = osdReaders_.identities.findActor(agent->actorId);
+    const auto device = osdReaders_.identities.findDevice(agent->deviceId);
+    const auto credential = osdReaders_.identities.findCredential(agent->credentialId);
     if (!actor || !actor->active || actor->revoked || actor->type != ActorType::Agent ||
         !device || !device->active || device->revoked || device->actorId != agent->actorId ||
         !credential || !credential->active || credential->revoked || credential->expired ||
         credential->actorId != agent->actorId) return false;
-    const auto facts = repository_.capabilitiesForAgent(agent->agentId);
+    const auto facts = osdReaders_.agents.capabilitiesForAgent(agent->agentId);
     return std::find(facts.observationDomains.begin(), facts.observationDomains.end(),
                      "osd") != facts.observationDomains.end();
 }
@@ -36,7 +36,7 @@ BackendAgentObservationResult BackendAgentLifecycleService::ingestOsdObservation
     if (!context.authenticated() || context.actor.type != ActorType::Agent) return result;
     result.reasonCode = "invalid_osd_observation";
     if (!validBackendAgentOsdObservation(observation)) return result;
-    const auto agent = repository_.findAgentForBackend(observation.backendId);
+    const auto agent = osdReaders_.agents.findAgentForBackend(observation.backendId);
     result.reasonCode = "osd_agent_authority_rejected";
     if (!agent || context.actor.actorId != agent->actorId || !context.credential ||
         context.credential->credentialId != agent->credentialId || !context.device ||

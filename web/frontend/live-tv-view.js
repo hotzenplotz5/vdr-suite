@@ -156,6 +156,12 @@
       return (channelName(channel) ? channelName(channel) + ': ' : '') +
         'Dieser Sender ist verschlüsselt. VDR konnte aktuell keinen Live-Empfang dafür bereitstellen.';
     }
+    if (message.includes('live_source_independent_unsupported')) {
+      return 'Für unabhängiges Live-TV muss SuiteBridge auf dem VDR aktualisiert werden.';
+    }
+    if (message.includes('live_source_receiver_unavailable')) {
+      return 'Für diesen Sender ist derzeit kein geeigneter Tuner verfügbar.';
+    }
     return message || fallback || 'Live-TV konnte nicht gestartet werden.';
   }
 

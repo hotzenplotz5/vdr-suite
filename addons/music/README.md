@@ -25,7 +25,7 @@ socket server or public identifiers. A separate instance of the existing
 transport isolates the optional Music subscription from status/HbbTV
 subscriptions. Shutdown stops the subscription before owner teardown.
 
-See [ROADMAP](ROADMAP.md) and [ADR-0068](../../docs/adr/ADR-0068-optional-addons-and-source-packaging.md).
+See [ROADMAP](ROADMAP.md) and [ADR-0069](../../docs/adr/ADR-0069-optional-addons-and-source-packaging.md).
 The existing SuiteBridge control-plane Agent test covers the actual local
 socket facade, snapshot validation, absent provider and reconnect hints.
 

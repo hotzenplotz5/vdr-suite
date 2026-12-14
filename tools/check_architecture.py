@@ -96,6 +96,13 @@ SQLITE_ALLOWED_CONTRACT_TESTS = {
     "core/agent/tests/test_backend_agent_recording_marks_modify_reconciliation.cpp",
     "core/metadata/tests/test_packaging_p7_runtime_schema.cpp",
     "core/timers/tests/test_timer_assignment_reassignment_service.cpp",
+    # In-memory fixture explicitly holds SQLite's connection mutex to
+    # reproduce contention without touching a production database.
+    "core/timers/tests/test_native_timer_binding_passive_refresh.cpp",
+    # Disposable same-file, two-connection embedded heartbeat contention fixture.
+    "core/daemon/tests/test_embedded_backend_lifecycle.cpp",
+    # Exact same-file committed-status read vs occupied primary connection.
+    "core/vdr/tests/test_vdr_recording_cache_repository.cpp",
     "core/agent/tests/test_backend_agent_lifecycle.cpp",
     "core/agent/tests/test_backend_agent_native_probe_delivery.cpp",
     "core/daemon/tests/test_daemon_sqlite_shutdown_cancellation.cpp",
@@ -256,6 +263,7 @@ def check_sqlite_boundary_contract() -> list[str]:
         "core/agent/tests/test_backend_agent_recording_marks_modify_reconciliation.cpp",
         "core/metadata/tests/test_packaging_p7_runtime_schema.cpp",
         "core/timers/tests/test_timer_assignment_reassignment_service.cpp",
+        "core/timers/tests/test_native_timer_binding_passive_refresh.cpp",
         "core/agent/tests/test_backend_agent_native_probe_delivery.cpp",
         "core/daemon/tests/test_series_artwork_backend_settings_service.cpp",
         "core/daemon/tests/test_embedded_recording_cut_runtime.cpp",
@@ -279,6 +287,7 @@ def check_sqlite_boundary_contract() -> list[str]:
         "core/agent/src/BackendAgentNativeTimerDeleteAssignmentHelper.cpp",
         "core/timers/src/TimerIntentPersistence.cpp",
         "core/timers/src/RepositoryHelper.cpp",
+        "core/timers/tests/test_native_timer_binding_passive_refresh_helper.cpp",
         "core/operations/src/MutationOperationPersistence.cpp",
         "core/operations/src/RepositoryHelper.cpp",
         "core/media/src/MediaSessionPersistence.cpp",

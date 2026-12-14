@@ -1,3 +1,4 @@
+#include "LiveMediaSessionController.h"
 #include "BackendAgentCommandDelivery.h"
 #include "BackendAgentLifecycle.h"
 #include "BackendAgentLiveProviderRuntime.h"
@@ -33,7 +34,10 @@ class FakeLiveTransport final : public vdrsuite::agent::ISuiteBridgeLiveSourceTr
 {
 public:
     std::string epoch = "pie_1";
+    bool reportIndependent = false;
     int openCount = 0;
+    vdrsuite::agent::SuiteBridgeLiveOpenMode lastOpenMode =
+        vdrsuite::agent::SuiteBridgeLiveOpenMode::LocalView;
     int closeCount = 0;
     int staleCloseCount = 0;
     int forcedOpenReplyCode = 250;
@@ -69,13 +73,15 @@ public:
         if (request.pluginInstanceEpoch != epoch || request.channelId != ChannelId)
             return success(555, "live_source_plugin_instance_epoch_stale");
         ++openCount;
+        lastOpenMode = request.mode;
         if (forcedOpenReplyCode != 250)
             return success(forcedOpenReplyCode, forcedOpenPayload);
         return success(
             250,
             std::string("vdr-suite-live/1 state=active receiverAttached=true channelId=") +
             request.channelId +
-            " socket=" + socketPath + " pluginInstanceEpoch=" + epoch);
+            " socket=" + socketPath + " pluginInstanceEpoch=" + epoch +
+            (reportIndependent ? " mode=independent" : ""));
     }
 
     vdrsuite::agent::SuiteBridgeCommandReply closeLiveSource(
@@ -105,7 +111,7 @@ public:
         return success(
             250,
             std::string("vdr-suite-live/1 state=active reason=none receiverAttached=true channelId=") +
-            ChannelId);
+            ChannelId + (reportIndependent ? " mode=independent" : ""));
     }
 
 private:
@@ -282,6 +288,30 @@ int main()
     assert(preparation.valid);
     assert(preparation.reasonCode == "live_provider_pinned");
 
+    const auto independent = providerRuntime.prepare(BackendId, ChannelId,
+        vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent);
+    assert(independent.valid);
+    transport.forcedOpenReplyCode = 501;
+    transport.forcedOpenPayload = "legacy invalid schema";
+    auto unavailable = providerRuntime.open(independent, "lease_independent_old");
+    assert(!unavailable.opened);
+    assert(unavailable.reasonCode == "live_source_independent_unsupported");
+    assert(transport.lastOpenMode == vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent);
+    assert(transport.openCount == 1);
+    transport.forcedOpenReplyCode = 550;
+    transport.forcedOpenPayload = "live_source_independent_unsupported";
+    unavailable = providerRuntime.open(independent, "lease_independent_not_implemented");
+    assert(!unavailable.opened && unavailable.reasonCode == "live_source_independent_unsupported");
+    assert(transport.openCount == 2);
+    // A legacy successful reply without mode evidence cannot satisfy an
+    // independent request, even with a matching channel/socket/epoch.
+    transport.forcedOpenReplyCode = 250;
+    unavailable = providerRuntime.open(independent, "lease_independent_bad_evidence");
+    assert(!unavailable.opened && unavailable.reasonCode == "live_provider_open_evidence_invalid");
+    assert(transport.openCount == 3 && transport.closeCount == 1);
+    transport.closeCount = 0;
+    transport.openCount = 0;
+
     // Preserve only the fixed SuiteBridge public OPEN reason vocabulary. This
     // makes real runtime failures actionable without surfacing arbitrary
     // provider payload text through the public MediaSession reason code.
@@ -313,6 +343,34 @@ int main()
     std::vector<std::string> lastWorkerArgv;
     const std::string workspaceRoot = temporaryRoot();
     transport.socketPath = workspaceRoot + "/missing.sock";
+    {
+        LiveMediaSessionController controller(sessions, issuance, providerRuntime, workspaceRoot);
+        const std::string body = R"({"resourceKind":"live-channel","backendId":"default",
+            "channelId":"S19.2E-1-1019-10301","capabilities":{"protocols":["progressive"],
+            "containers":["fmp4"],"videoCodecs":["h264"],"audioCodecs":["aac"],
+            "supportsByteRanges":false,"maxVideoWidth":1920,"maxVideoHeight":1080,
+            "maxAudioChannels":2}})";
+        using Mode = vdrsuite::agent::SuiteBridgeLiveOpenMode;
+        transport.forcedOpenReplyCode = 501;
+        const auto legacy = controller.handleRequest(body, "actor_live_runtime");
+        assert(legacy.statusCode == 503);
+        assert(legacy.body.find("live_source_independent_unsupported") != std::string::npos);
+        assert(transport.openCount == 1 && transport.lastOpenMode == Mode::Independent);
+        transport.forcedOpenReplyCode = 550;
+        transport.forcedOpenPayload = "live_source_receiver_unavailable";
+        const auto busy = controller.handleRequest(body, "actor_live_runtime");
+        assert(busy.statusCode == 503);
+        assert(busy.body.find("live_source_receiver_unavailable") != std::string::npos);
+        assert(transport.openCount == 2 && transport.lastOpenMode == Mode::Independent);
+        std::string issued;
+        const auto device = controller.createDeviceSession(body, "actor_live_runtime", issued);
+        assert(device.statusCode == 503 && issued.empty());
+        assert(transport.openCount == 3 && transport.lastOpenMode == Mode::LocalView);
+        assert(transport.closeCount == 0);
+        transport.openCount = 0;
+        transport.forcedOpenReplyCode = 250;
+        transport.forcedOpenPayload.clear();
+    }
     LiveMediaSessionRuntime runtime(
         sessions,
         providerRuntime,
@@ -342,6 +400,7 @@ int main()
 
     // Provider epoch replacement must reap the old receiver/worker/session
     // fail-closed. CLOSE on the old epoch is accepted as terminal evidence.
+    transport.reportIndependent = true;
     auto first = issueLive(issuance);
     assert(first.issued);
     auto firstProvision = runtime.provisionHls(
@@ -349,9 +408,12 @@ int main()
         first.session.workspaceId,
         first.session.leaseId,
         first.session.grantId,
-        preparation,
+        independent,
         browserCapabilities());
     assert(firstProvision.ready);
+    assert(providerRuntime.status(independent, first.session.leaseId).liveness ==
+        vdrsuite::agent::BackendAgentLiveProviderLiveness::Current);
+    assert(transport.lastOpenMode == vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent);
     assert(sessions.activateBundle(first.session.sessionId));
     assert(probeCalls == 0);
     assert(firstProvision.presentation.profileId == "live-progressive-fmp4");
@@ -408,6 +470,7 @@ int main()
         std::filesystem::path(workspaceRoot) / first.session.workspaceId));
 
     // A revoked MediaAccessGrant is an independent runtime cleanup trigger.
+    transport.reportIndependent = false;
     preparation = providerRuntime.prepare(BackendId, ChannelId);
     assert(preparation.valid);
     auto second = issueLive(issuance);

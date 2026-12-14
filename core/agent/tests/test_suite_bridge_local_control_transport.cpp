@@ -30,6 +30,8 @@ class SlowCompatibilityTransport final :
 public:
     std::timed_mutex lane;
     std::atomic<int> statusCalls{0};
+    int openCalls = 0;
+    SuiteBridgeLiveOpenMode lastOpenMode = SuiteBridgeLiveOpenMode::LocalView;
 
     SuiteBridgeCommandReply discoverLiveSource() override
     {
@@ -37,8 +39,10 @@ public:
     }
 
     SuiteBridgeCommandReply openLiveSource(
-        const SuiteBridgeLiveSourceOpenRequest&) override
+        const SuiteBridgeLiveSourceOpenRequest& request) override
     {
+        ++openCalls;
+        lastOpenMode = request.mode;
         return {SuiteBridgeTransportStatus::Success, 250, "{}", {}};
     }
 
@@ -601,6 +605,33 @@ int main()
     assert(liveFallback.statusLiveSource(liveRequest).transportSucceeded());
     assert(compatibility.statusCalls.load() == 1);
 
+    SuiteBridgeLiveSourceOpenRequest openRequest{"lease-1","channel-1","epoch-1"};
+    {
+        std::thread server([&] {
+            serveOperation(livePath, Operation::LiveOpen, 250, "legacy",
+                2, "lease-1\nchannel-1\nepoch-1");
+        });
+        waitForSocket(livePath);
+        assert(liveRouted.openLiveSource(openRequest).replyCode == 250);
+        server.join();
+    }
+    openRequest.mode = SuiteBridgeLiveOpenMode::Independent;
+    {
+        // Old local-control provider rejects the four-field request.
+        // A native rejection must not trigger compatibility fallback.
+        std::thread server([&] {
+            serveOperation(livePath, Operation::LiveOpen, 501,
+                "live_open_payload_invalid", 3, "lease-1\nchannel-1\nepoch-1\nindependent");
+        });
+        waitForSocket(livePath);
+        assert(liveRouted.openLiveSource(openRequest).replyCode == 501);
+        server.join();
+        assert(compatibility.openCalls == 0);
+    }
+    assert(liveFallback.openLiveSource(openRequest).replyCode == 250);
+    assert(compatibility.openCalls == 1);
+    assert(compatibility.lastOpenMode == SuiteBridgeLiveOpenMode::Independent);
+
     // Production private transport, not just the EvidenceStore unit fixture.
     const std::string replayPath =
         "/tmp/vdr-suite-native-replay-" + std::to_string(getpid()) + ".sock";
@@ -834,6 +865,30 @@ int main()
                historyResponse.body.find("Heard title")!=std::string::npos &&
                historyResponse.body.find("\"playbackMode\":\"local\"")!=std::string::npos);
         historyProvider.join();
+        assert(historyResponse.body.find("nativeMatchProof")==std::string::npos);
+        assert(!addon::parseReadRequest(base+"history?backendId=backend-music&nativeMatchTrackId=0",request));
+        assert(addon::parseReadRequest(base+"history?backendId=backend-music&limit=1&nativeMatchTrackId=71",request));
+        unsigned sourceReads=0;
+        auto nativeSource=historyRow;
+        nativeSource.flags=native::LocalSource;nativeSource.source="/private/music";nativeSource.relativePath="album/song.flac";
+        auto matchCatalog=[&](const native::Query &q,native::Page &out){
+            if(q.kind==native::TrackHistory){out=historyPage;}
+            else {assert(q.kind==native::TrackSource&&q.trackId==71);++sourceReads;
+                out={};out.kind=q.kind;out.status=0;out.rows={nativeSource};}
+            return vdrsuite::agent::SuiteBridgeCommandReply{vdrsuite::agent::SuiteBridgeTransportStatus::Success,900,{},{}};
+        };
+        const auto proof=addon::MusicNativeMatch(71,nativeSource.source,nativeSource.relativePath,
+            nativeSource.title,nativeSource.artist,nativeSource.album,nativeSource.albumArtist);
+        assert(proof.size()==32&&proof!=addon::MusicNativeMatch(72,nativeSource.source,nativeSource.relativePath,
+            nativeSource.title,nativeSource.artist,nativeSource.album,nativeSource.albumArtist));
+        assert(proof!=addon::MusicNativeMatch(71,nativeSource.source,"other/song.flac",
+            nativeSource.title,nativeSource.artist,nativeSource.album,nativeSource.albumArtist));
+        auto matched=addon::readMusicApi(request,true,getDiscovery,matchCatalog,{},historyIds);
+        assert(matched.statusCode==200&&sourceReads==1&&matched.body.find(proof)!=std::string::npos&&
+               matched.body.find("/private/music")==std::string::npos&&matched.body.find("album/song.flac")==std::string::npos);
+        request.nativeMatchTrackId=72;
+        auto other=addon::readMusicApi(request,true,getDiscovery,matchCatalog,{},historyIds);
+        assert(other.statusCode==200&&sourceReads==1&&other.body.find("nativeMatchProof")==std::string::npos);
         addon::MutationRequest heard;
         assert(addon::parseMutationRequest(base+"session?backendId=backend-music",
                R"({"action":"heard","sessionId":"ms_0123456789abcdef0123456789abcdef"})",heard));

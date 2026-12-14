@@ -37,6 +37,8 @@ clients
 
 VDR remains authoritative for VDR-native runtime state and execution. VDR-Suite owns external identity, authorization, policy, orchestration, reconciliation and client-facing semantics. Private adapters/providers remain behind Suite boundaries.
 
+The diagram describes Suite-mediated access, not every native VDR interaction. SuiteOSD is an in-process local VDR plugin that uses native VDR/plugin services for local operations and Suite contracts for Suite-owned functions. It is neither the remote Legacy OSD compatibility bridge nor an output plugin. See the [product topology and add-on ownership](../development/current-architecture-state.md#product-topology-and-optional-add-ons).
+
 ## Earlier designs and historical context
 
 The following material is retained for traceability, **not** as an alternative

@@ -275,6 +275,14 @@ bool EmbeddedBackendLifecycleService::maintainBackend(
         return heartbeatBackend(backendId, false, now);
     }
 
+    // Periodic maintenance must not wait on a competing Core writer or
+    // heartbeat connection user. The existing tick retries; an unchanged
+    // durable lease remains authoritative until its original expiry.
+    // Keep both locks over generation read, renewal and any recovery so
+    // a same-file Core writer cannot interleave a generation change.
+    auto maintenance = database_.tryAcquireTransactionLease();
+    if (!maintenance.owns_lock()) return false;
+
     if (heartbeatBackend(backendId, true, now))
     {
         return true;

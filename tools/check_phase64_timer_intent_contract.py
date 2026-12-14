@@ -258,18 +258,38 @@ for token in [
 if "include mk/phase64-timer-intent-tests.mk" not in makefile:
     raise SystemExit("Phase-64 Timer test fragment is not included by Makefile")
 
+# The current roadmap owns completed phase order; the immutable slice
+# documents own the historical contract boundaries. Do not require a
+# completed phase to advertise an obsolete active-slice status.
+roadmap_headings = roadmap.replace(" — ", " - ")
 for token in [
     "Phase 63 - Backend Agent and Secure Multi-Site Runtime",
     "Phase 64 - Timer Intent and Multi-Backend Orchestration",
-    "Phase 64 Slice 1 — TimerIntent Domain Contract",
-    "Phase 64 Slice 2 — TimerIntent Persistence and Repository Semantics",
-    "Phase 64 Slice 3 — TimerAssignment Domain Contract",
-    "Status: **Active; Slice 3 is the TimerAssignment domain contract.**",
     "No TimerAssignment persistence; no NativeTimerBinding; no scheduler or failover execution",
     "Account/backend access management is a hard prerequisite before broad Timer UI wiring",
 ]:
-    if token not in roadmap:
+    if token not in roadmap_headings:
         raise SystemExit(f"missing Phase-64 roadmap boundary: {token}")
+
+for document, tokens in [
+    (contract_doc, ("Phase 64 Slice 1 — TimerIntent Domain Contract",)),
+    (repository_doc, ("Phase 64 Slice 2 — TimerIntent Persistence and Repository Semantics",)),
+    (assignment_doc, (
+        "Phase 64 Slice 3 — TimerAssignment Domain Contract",
+        "This slice is contract-only.",
+        "It does not add TimerAssignment persistence, scheduler selection, failover execution, NativeTimerBinding persistence",
+    )),
+]:
+    for token in tokens:
+        if token not in document:
+            raise SystemExit(f"missing historical Phase-64 slice boundary: {token}")
+
+closeout = (ROOT / "docs/development/phase-64-closeout.md").read_text(encoding="utf-8")
+if "**Phase 64 is completed.**" not in closeout or (
+    "## Phase 64 - Timer Intent and Multi-Backend Orchestration\n\nStatus: **Completed.**"
+    not in roadmap_headings
+):
+    raise SystemExit("Phase-64 accepted closeout/roadmap boundary missing")
 
 # Slice 3 originally prohibited every TimerIntent/TimerAssignment runtime token
 # outside core/timers. Later Phase-64 slices are reviewed independently and may

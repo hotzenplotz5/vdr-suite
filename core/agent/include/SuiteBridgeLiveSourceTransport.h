@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ISuiteBridgeLocalTransport.h"
+#include "SuiteBridgeLiveOpenContract.h"
 
 #include <string>
 
@@ -12,6 +13,7 @@ struct SuiteBridgeLiveSourceOpenRequest
     std::string leaseId;
     std::string channelId;
     std::string pluginInstanceEpoch;
+    SuiteBridgeLiveOpenMode mode = SuiteBridgeLiveOpenMode::LocalView;
 };
 
 struct SuiteBridgeLiveSourceLeaseRequest
