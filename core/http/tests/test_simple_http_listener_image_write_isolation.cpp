@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 
@@ -33,6 +34,19 @@ public:
             return response;
         }
 
+        if (request.path == "/deferred-qoi") {
+            response.deferredProviderRead =
+                [this](HttpServerResponse& ready, bool cancelled) {
+                    if (cancelled) return true;
+                    ready.statusCode = 200;
+                    ready.headers["Content-Type"] = "image/qoi";
+                    ready.body.assign(16U * 1024U * 1024U, 'q');
+                    completedQoi_.fetch_add(1);
+                    return true;
+                };
+            return response;
+        }
+
         apiRequests_.fetch_add(1);
         response.statusCode = 200;
         response.headers["Content-Type"] = "application/json";
@@ -43,11 +57,13 @@ public:
     int handledRequests() const { return handledRequests_.load(); }
     int imageRequests() const { return imageRequests_.load(); }
     int apiRequests() const { return apiRequests_.load(); }
+    int completedQoi() const { return completedQoi_.load(); }
 
 private:
     mutable std::atomic<int> handledRequests_{0};
     mutable std::atomic<int> imageRequests_{0};
     mutable std::atomic<int> apiRequests_{0};
+    mutable std::atomic<int> completedQoi_{0};
 };
 
 int reserveAvailablePort()
@@ -267,6 +283,39 @@ int main()
 
     close(apiClient);
     close(slowClient);
+
+    // One ordinary writer and four queued responses were enough to make
+    // the sixth deferred image block the HTTP owner. Keep every receiver
+    // deliberately stalled and prove a new HbbTV input can still be served.
+    std::vector<int> qoiClients;
+    for (int i = 0; i < 6; ++i) {
+        const int fd = connectWithRetry(port);
+        assert(setsockopt(fd, SOL_SOCKET, SO_RCVBUF,
+            &receiveBufferBytes, sizeof(receiveBufferBytes)) == 0);
+        qoiClients.push_back(fd);
+        sendAll(fd, "GET /deferred-qoi HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    }
+    const auto completionDeadline = std::chrono::steady_clock::now() +
+        std::chrono::seconds(3);
+    while (server.completedQoi() < 6 &&
+           std::chrono::steady_clock::now() < completionDeadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(server.completedQoi() == 6);
+
+    const auto inputStarted = std::chrono::steady_clock::now();
+    const int inputClient = connectWithRetry(port);
+    sendAll(inputClient, "POST /api/vdr/broadcast/hbbtv/sessions/input HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    const auto inputResponse = receiveAllWithTimeout(inputClient,
+        std::chrono::milliseconds(1200));
+    assert(inputResponse.find("HTTP/1.1 200 OK") != std::string::npos);
+    assert(std::chrono::steady_clock::now() - inputStarted <
+        std::chrono::milliseconds(1200));
+    assert(server.apiRequests() == 2);
+    close(inputClient);
+    for (int fd : qoiClients) close(fd);
 
     stopRequested.store(true);
     listenerThread.join();
