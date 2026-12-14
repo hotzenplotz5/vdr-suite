@@ -3,6 +3,8 @@
 #include "SuiteBridgeLocalControlTransport.h"
 #include "OsdJsonCursor.h"
 #include <optional>
+#include <chrono>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -120,18 +122,47 @@ public:
     WeatherRuntime(std::string backendId,agent::SuiteBridgeLocalControlTransport &transport)
         :backendId_(std::move(backendId)),transport_(transport){}
     const std::string &backendId()const{return backendId_;}
+    // The local provider owns the real cache. A five-second in-memory burst
+    // reuse coalesces header, rail and settings reads on the backend worker.
+    // No mutex is held across the local socket call or a native mutation.
     SnapshotRead snapshot() {
-        const auto reply=transport_.readWeatherSnapshot();
-        if(!reply.transportSucceeded()) {
-            return {unavailable(reply)?ReadStatus::Unavailable:ReadStatus::Failed,std::nullopt};
+        std::uint64_t revision=0;
+        {
+            std::lock_guard<std::mutex> guard(cacheMutex_);
+            if(updating_)return {};
+            if(cache_&&std::chrono::steady_clock::now()-cachedAt_<std::chrono::seconds(5))
+                return *cache_;
+            revision=revision_;
         }
+        const auto reply=transport_.readWeatherSnapshot();
+        if(!reply.transportSucceeded())
+            return {unavailable(reply)?ReadStatus::Unavailable:ReadStatus::Failed,std::nullopt};
         Snapshot decoded;
         if(reply.replyCode!=900||!decodeSnapshot(reply.payload,decoded))return {};
-        return {ReadStatus::Ready,std::move(decoded)};
+        SnapshotRead read{ReadStatus::Ready,std::move(decoded)};
+        std::lock_guard<std::mutex> guard(cacheMutex_);
+        if(updating_||revision!=revision_)return {};
+        cache_=read;cachedAt_=std::chrono::steady_clock::now();
+        return read;
+    }
+    void invalidateCache() {
+        std::lock_guard<std::mutex> guard(cacheMutex_);
+        ++revision_;cache_.reset();
     }
     UpdateRead update(const native::ConfigUpdate &request) {
         if(!native::validUpdate(request))return {};
-        const auto reply=transport_.updateWeatherConfig(request);
+        {
+            std::lock_guard<std::mutex> guard(cacheMutex_);
+            if(updating_)return {};
+            updating_=true;++revision_;cache_.reset();
+        }
+        agent::SuiteBridgeCommandReply reply;
+        try {reply=transport_.updateWeatherConfig(request);}
+        catch (...) {
+            endMutation();
+            return {ReadStatus::Failed,true,std::nullopt};
+        }
+        endMutation();
         if(!reply.transportSucceeded()) {
             // A disconnected or expired mutation may already have reached
             // native Setup.Save. Report uncertainty; never retry implicitly.
@@ -147,6 +178,15 @@ public:
         return {ReadStatus::Ready,false,std::move(decoded)};
     }
 private:
+    void endMutation() {
+        std::lock_guard<std::mutex> guard(cacheMutex_);
+        updating_=false;++revision_;cache_.reset();
+    }
+    std::mutex cacheMutex_;
+    std::optional<SnapshotRead> cache_;
+    std::chrono::steady_clock::time_point cachedAt_{};
+    std::uint64_t revision_=0;
+    bool updating_=false;
     static bool unavailable(const agent::SuiteBridgeCommandReply &reply) {
         return reply.transportStatus==agent::SuiteBridgeTransportStatus::Unavailable||
             reply.diagnostic=="provider_unavailable";

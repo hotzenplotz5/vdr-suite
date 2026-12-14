@@ -247,6 +247,7 @@ DAEMON_SRC := \
         core/daemon/src/DaemonRuntimeBackendContext.cpp \
         core/daemon/src/DaemonRuntimeHbbtvEvents.cpp \
         core/daemon/src/DaemonRuntimeMusicEvents.cpp \
+        core/daemon/src/DaemonRuntimeWeatherEvents.cpp \
         core/daemon/src/DaemonRuntimeInitialization.cpp \
         core/daemon/src/DaemonRuntimePolling.cpp \
         core/daemon/src/DaemonRuntimeEpgCache.cpp \

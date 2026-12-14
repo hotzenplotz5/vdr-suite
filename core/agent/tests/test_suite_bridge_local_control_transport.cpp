@@ -704,6 +704,9 @@ int main()
         assert(read.status==addon::ReadStatus::Ready&&read.snapshot&&read.snapshot->current&&
                read.snapshot->current->temperature==-2.5);
         provider.join();
+        assert(runtime.snapshot().status==addon::ReadStatus::Ready); // burst reuse, no socket
+        runtime.invalidateCache();
+        assert(runtime.snapshot().status==addon::ReadStatus::Unavailable);
         addon::Request q;
         assert(addon::parseRequest("/api/v1/addons/weather/forecast?backendId=backend-weather",q));
         assert(!addon::parseRequest("/api/v1/addons/weather/forecast?backendId=backend-weather&backendId=other",q));

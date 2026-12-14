@@ -511,6 +511,8 @@ int main()
         assertDomains(catalog,{"music","musicCatalog"});
         const auto combined=service.createEntry(3,2,{VdrChangeEvent(VdrChangeType::MusicPlaybackChanged),VdrChangeEvent(VdrChangeType::MusicChanged)},"backend-music");
         assertDomains(combined,{"music","musicPlayback","musicCatalog"});
+        const auto weather=service.createEntry(4,2,{VdrChangeEvent(VdrChangeType::WeatherChanged)},"backend-weather");
+        assertDomains(weather,{"weather"});
     }
     test_epg_metadata_completion_uses_narrow_domain();
     test_feed_retention_limits_and_monotonic_cursor();

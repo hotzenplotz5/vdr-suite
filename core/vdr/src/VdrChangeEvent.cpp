@@ -47,6 +47,8 @@ std::string VdrChangeEvent::typeName() const
         return "MusicChanged";
     case VdrChangeType::MusicPlaybackChanged:
         return "MusicPlaybackChanged";
+    case VdrChangeType::WeatherChanged:
+        return "WeatherChanged";
     case VdrChangeType::HbbtvPresentationChanged:
         return "HbbtvPresentationChanged";
     }

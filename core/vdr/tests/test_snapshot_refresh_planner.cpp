@@ -184,7 +184,7 @@ static void test_music_event_does_not_refresh_snapshot_domains()
 int main()
 {
     test_music_event_does_not_refresh_snapshot_domains();
-    for (const auto type : {VdrChangeType::MusicPlaybackChanged,
+    for (const auto type : {VdrChangeType::WeatherChanged, VdrChangeType::MusicPlaybackChanged,
                             VdrChangeType::HbbtvPresentationChanged}) {
         SnapshotRefreshPlanner planner;
         const auto narrow = planner.createPlan({VdrChangeEvent(type)});
