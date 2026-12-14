@@ -1,6 +1,6 @@
 #include "SuiteBridgeLocalControlTransport.h"
 #include "../../../addons/music/include/MusicMutationApi.h"
-#include "../../../addons/weather/include/WeatherRuntime.h"
+#include "../../../addons/weather/include/WeatherApi.h"
 
 #include <algorithm>
 #include <atomic>
@@ -704,6 +704,29 @@ int main()
         assert(read.status==addon::ReadStatus::Ready&&read.snapshot&&read.snapshot->current&&
                read.snapshot->current->temperature==-2.5);
         provider.join();
+        addon::Request q;
+        assert(addon::parseRequest("/api/v1/addons/weather/forecast?backendId=backend-weather",q));
+        assert(!addon::parseRequest("/api/v1/addons/weather/forecast?backendId=backend-weather&backendId=other",q));
+        unsigned reads=0;
+        auto get=[&]{++reads;return read;};
+        assert(addon::readApi(q,false,get).statusCode==200&&reads==0);
+        const auto forecast=addon::readApi(q,true,get);
+        assert(forecast.statusCode==200&&reads==1&&forecast.body.find("apiKeyConfigured")==std::string::npos);
+        assert(addon::parseRequest("/api/v1/addons/weather/settings?backendId=backend-weather",q));
+        assert(addon::readApi(q,true,get).body.find("\"apiKeyConfigured\":true")!=std::string::npos);
+        vdrsuite::agent::weather::ConfigUpdate change;
+        assert(addon::parseUpdate(R"({"location":null,"updateInterval":30,"apiKey":""})",change));
+        assert(!change.replaceApiKey&&change.setInterval);
+        assert(!addon::parseUpdate(R"({"location":null,"updateInterval":30,"apiKey":"bad&secret"})",change));
+        assert(addon::parseUpdate(R"({"location":{"city":"Hamburg","latitude":53.5694,"longitude":10.0372},"updateInterval":null,"apiKey":"fixtureKey123"})",change));
+        unsigned writes=0;
+        auto apply=[&](const auto &u) {
+            ++writes;assert(u.replaceApiKey&&u.apiKey=="fixtureKey123");
+            return addon::UpdateRead{addon::ReadStatus::Ready,false,update};
+        };
+        assert(addon::updateApi(q,false,change,apply).statusCode==404&&writes==0);
+        const auto applied=addon::updateApi(q,true,change,apply);
+        assert(applied.statusCode==200&&writes==1&&applied.body.find("fixtureKey123")==std::string::npos);
     }
 
     const std::string musicPath =

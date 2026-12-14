@@ -28,6 +28,7 @@
 #include "LocalMediaImportSourceAdmin.h"
 #include "../../../addons/image-gallery/include/ImageGalleryApi.h"
 #include "../../../addons/music/include/MusicMutationApi.h"
+#include "../../../addons/weather/include/WeatherApi.h"
 #include "MusicMediaSessionRuntime.h"
 #include "MediaAccessCredentialHttp.h"
 #include <fstream>
@@ -7467,7 +7468,20 @@ bool DaemonRuntime::initialize()
         }
         return false;
     };
-    auto addonActivationMutation = [this, imagePayloadAvailable](
+    // Same optional UI payload observation as the existing local add-ons.
+    const auto weatherPayloadAvailable = []() {
+        std::vector<std::filesystem::path> roots{
+            "web/frontend", "/usr/share/vdr-suite/web/frontend",
+            "/usr/local/share/vdr-suite/web/frontend"};
+        if (const char* root=std::getenv("VDR_SUITE_FRONTEND_ROOT"))
+            roots.emplace_back(root);
+        for (const auto& root:roots) {
+            std::error_code error;
+            if(std::filesystem::is_regular_file(root/"modules/weather.js",error)) return true;
+        }
+        return false;
+    };
+    auto addonActivationMutation = [this, imagePayloadAvailable, weatherPayloadAvailable](
         const RequestSecurityContext& actor, const std::string& body,
         const std::string& moduleId)
         -> ApiResponse
@@ -7497,12 +7511,19 @@ bool DaemonRuntime::initialize()
             [this](const std::string& moduleId, const std::string& backendId)
               -> std::optional<AddonAdministrationService::TrustedActivationSnapshot>
             {
-                if (moduleId != "rectools" && moduleId != "image" && moduleId != "music") return std::nullopt;
+                if (moduleId != "rectools" && moduleId != "image" && moduleId != "music" && moduleId != "weather") return std::nullopt;
                 const auto access = backendAccessPolicy_->canWriteToBackend(
                     *backendRegistryService_, backendId);
                 if (!access.backendFound || !access.allowed || access.readOnly)
                     return std::nullopt;
                 RuntimeEvidence evidence;
+                if (moduleId == "weather") {
+                    for (const auto& context:backendRuntimeContexts_) {
+                        if(context&&context->backendId==backendId&&context->weatherRuntime)
+                            return AddonAdministrationService::TrustedActivationSnapshot{access,evidence};
+                    }
+                    return std::nullopt;
+                }
                 if (moduleId == "music") {
                     for (const auto& context : backendRuntimeContexts_) {
                         if (context && context->backendId == backendId && context->musicRuntime)
@@ -7588,11 +7609,11 @@ bool DaemonRuntime::initialize()
             parsed.backendId + "\",\"desiredEnabled\":" +
             (result.intent.desiredEnabled ? "true" : "false") +
             ",\"revision\":" + std::to_string(result.intent.revision) +
-            (moduleId == "image" || moduleId == "music" ? std::string(",\"installationState\":\"") +
-                ((moduleId == "music" ? musicPayloadAvailable() : imagePayloadAvailable()) ? "present" : "absent") + "\"" : "") + "}";
+            (moduleId == "image" || moduleId == "music" || moduleId == "weather" ? std::string(",\"installationState\":\"") +
+                ((moduleId == "weather" ? weatherPayloadAvailable() : moduleId == "music" ? musicPayloadAvailable() : imagePayloadAvailable()) ? "present" : "absent") + "\"" : "") + "}";
         return response;
     };
-    auto addonActivationLookup = [this, imagePayloadAvailable](
+    auto addonActivationLookup = [this, imagePayloadAvailable, weatherPayloadAvailable](
         const RequestSecurityContext& actor, const std::string& requestPath,
         const std::string& moduleId)
         -> ApiResponse
@@ -7624,11 +7645,11 @@ bool DaemonRuntime::initialize()
             return response;
         }
         response.statusCode = 200;
-        if (moduleId == "image" || moduleId == "music") {
+        if (moduleId == "image" || moduleId == "music" || moduleId == "weather") {
             response.body = std::string("{\"moduleId\":\"") + moduleId + "\",\"backendId\":\"" + backendId +
                 "\",\"desiredEnabled\":" + (current.intent.desiredEnabled ? "true" : "false") +
                 ",\"revision\":" + std::to_string(current.intent.revision) +
-                ",\"installationState\":\"" + ((moduleId == "music" ? musicPayloadAvailable() : imagePayloadAvailable()) ? "present" : "absent") + "\"}";
+                ",\"installationState\":\"" + ((moduleId == "weather" ? weatherPayloadAvailable() : moduleId == "music" ? musicPayloadAvailable() : imagePayloadAvailable()) ? "present" : "absent") + "\"}";
             return response;
         }
         // Explicit administrative installation plus independent Core approval
@@ -7783,6 +7804,73 @@ bool DaemonRuntime::initialize()
             if (intent.status != vdrsuite::addons::IntentStatus::ok)
                 return ApiResponse{503, "application/json", "{\"error\":\"activation_unavailable\"}", {}};
             return imageApi->get(uri, intent.intent.desiredEnabled && imagePayloadAvailable());
+        });
+    browserHttpServer->setWeatherActivation(
+        [addonActivationMutation](const RequestSecurityContext& actor,const std::string& body) {
+            return addonActivationMutation(actor,body,"weather");
+        },
+        [addonActivationLookup](const RequestSecurityContext& actor,const std::string& uri) {
+            return addonActivationLookup(actor,uri,"weather");
+        });
+    auto weatherAdmission=[this,weatherPayloadAvailable](const std::string& backendId,
+        vdrsuite::weatheraddon::WeatherRuntime*& runtime,bool& enabled)->std::optional<ApiResponse> {
+        using namespace vdrsuite::weatheraddon;
+        if(!backendRegistryService_||!mediaImportActivationIntents_)
+            return api_detail::error(503,"activation_unavailable");
+        const auto backend=backendRegistryService_->getBackend(backendId);
+        if(!backend||!backend->enabled) return api_detail::error(404,"weather_backend_unavailable");
+        const auto intent=mediaImportActivationIntents_->readForAdmission("weather",backendId);
+        if(intent.status!=vdrsuite::addons::IntentStatus::ok)
+            return api_detail::error(503,"activation_unavailable");
+        runtime=nullptr;
+        for(const auto& context:backendRuntimeContexts_)
+            if(context&&context->backendId==backendId) {runtime=context->weatherRuntime.get();break;}
+        enabled=intent.intent.desiredEnabled&&weatherPayloadAvailable()&&runtime;
+        return std::nullopt;
+    };
+    browserHttpServer->setWeatherApi(
+        [this,weatherAdmission](const RequestSecurityContext&,const std::string& uri,
+                                  DeferredProviderRead* deferred)->ApiResponse {
+            using namespace vdrsuite::weatheraddon;
+            Request q;
+            if(!parseRequest(uri,q))return api_detail::error(400,"invalid_weather_query");
+            WeatherRuntime* runtime=nullptr;bool enabled=false;
+            if(auto failure=weatherAdmission(q.backendId,runtime,enabled))return *failure;
+            if(!enabled)return readApi(q,false,{});
+            const auto acquire=[q,runtime]{return readApi(q,true,[runtime]{return runtime->snapshot();});};
+            if(deferred&&providerPollingAsync_) {
+                const CacheRefreshScheduler schedule=[this](const std::string& backendId,std::function<void()> read) {
+                    return backendPollingCoordinator_->requestForegroundRead(
+                        backendId,std::move(read),[this]{recordingCompletionWakeup_.notify();});
+                };
+                if(tryDeferProviderRead<ApiResponse>(schedule,q.backendId,acquire,
+                    [weatherAdmission,q,runtime](ApiResponse result) {
+                        WeatherRuntime* current=nullptr;bool stillEnabled=false;
+                        if(auto failure=weatherAdmission(q.backendId,current,stillEnabled))return *failure;
+                        if(!stillEnabled)return readApi(q,false,{});
+                        if(current!=runtime)return api_detail::error(503,"weather_provider_unavailable");
+                        return result;
+                    },*deferred))return {};
+                return api_detail::error(503,"weather_provider_busy");
+            }
+            return acquire();
+        },
+        [this,weatherAdmission](const RequestSecurityContext&,const std::string& uri,
+                                  const std::string& body,const std::string&)->ApiResponse {
+            using namespace vdrsuite::weatheraddon;
+            Request q;native::ConfigUpdate update;
+            if(!parseRequest(uri,q)||q.endpoint!=Endpoint::Settings||!parseUpdate(body,update))
+                return api_detail::error(422,"invalid_weather_settings");
+            if(!backendAccessPolicy_||!backendRegistryService_)
+                return api_detail::error(503,"weather_backend_unavailable");
+            const auto access=backendAccessPolicy_->canWriteToBackend(*backendRegistryService_,q.backendId);
+            if(!access.backendFound||!access.allowed||access.readOnly)
+                return api_detail::error(403,"weather_backend_read_only");
+            WeatherRuntime* runtime=nullptr;bool enabled=false;
+            if(auto failure=weatherAdmission(q.backendId,runtime,enabled))return *failure;
+            return updateApi(q,enabled,update,[runtime](const native::ConfigUpdate& value) {
+                return runtime->update(value);
+            });
         });
     auto musicAdmission=[this](const std::string& backendId,
         vdrsuite::musicaddon::MusicRuntime*& runtime,bool& enabled) -> std::optional<ApiResponse> {

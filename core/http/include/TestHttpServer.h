@@ -116,6 +116,14 @@ public:
         const std::string&,const std::string&,const std::string&)>;
     void setMusicMutationApi(MusicMutationLookup lookup) { musicMutationLookup_=std::move(lookup); }
 
+    void setWeatherActivation(AddonActivationMutation mutation,AddonActivationLookup lookup) {
+        weatherActivationMutation_=std::move(mutation);
+        weatherActivationLookup_=std::move(lookup);
+    }
+    void setWeatherApi(MusicReadLookup lookup, MusicMutationLookup mutation) {
+        weatherReadLookup_=std::move(lookup); weatherMutationLookup_=std::move(mutation);
+    }
+
     HttpServerResponse handleRequest(
         const HttpServerRequest& request) const override;
 
@@ -156,6 +164,10 @@ private:
     AddonActivationLookup musicActivationLookup_;
     MusicReadLookup musicReadLookup_;
     MusicMutationLookup musicMutationLookup_;
+    AddonActivationMutation weatherActivationMutation_;
+    AddonActivationLookup weatherActivationLookup_;
+    MusicReadLookup weatherReadLookup_;
+    MusicMutationLookup weatherMutationLookup_;
     std::unique_ptr<Database> securityDatabase_;
     std::unique_ptr<AccountabilityEventRepository>
         accountabilityEventRepository_;
