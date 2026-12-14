@@ -342,3 +342,10 @@ through a shared helper. No extra socket, provider polling or network call.
 The existing test-control-plane target includes adapter and real socket fixture
 coverage. Core/Public v1, settings writes, native event forwarding and real
 VDR acceptance remain open. No runtime deployment.
+
+Private operation 36 dispatches explicit configuration updates through the
+existing socket admission/completion loop and a nonwaiting native main-thread
+handoff, following the Music control pattern. VDR owns Setup.Save; no key is
+returned or logged by the bridge. No automatic replay on timeout. Existing
+control-plane tests cover typed encoding, unchanged-key omission and actual
+socket/main-thread fixture dispatch. Full plugin/Core/UI verification pending.

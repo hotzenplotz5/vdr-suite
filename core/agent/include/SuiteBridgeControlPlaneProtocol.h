@@ -65,6 +65,7 @@ enum class Operation : std::uint16_t
     MusicCatalogScan = 33,
     NativeReplayEvidence = 34,
     WeatherSnapshot = 35,
+    WeatherConfigUpdate = 36,
 };
 
 enum class ServiceClass : std::uint16_t
@@ -147,6 +148,7 @@ inline const char* operationName(Operation operation)
         case Operation::MusicCatalogScan: return "music-catalog-scan";
         case Operation::NativeReplayEvidence: return "native-replay-evidence";
         case Operation::WeatherSnapshot: return "weather-snapshot";
+        case Operation::WeatherConfigUpdate: return "weather-config-update";
     }
     return "unknown";
 }
@@ -154,7 +156,7 @@ inline const char* operationName(Operation operation)
 inline bool knownOperation(Operation operation)
 {
     const auto value = static_cast<std::uint16_t>(operation);
-    return value >= 1 && value <= 35;
+    return value >= 1 && value <= 36;
 }
 
 inline ServiceClass serviceClass(Operation operation)
@@ -199,6 +201,7 @@ inline std::size_t requestPayloadLimit(Operation operation)
         operation == Operation::MusicSnapshot ||
         operation == Operation::WeatherSnapshot)
         return 0;
+    if (operation == Operation::WeatherConfigUpdate) return 222;
     if (operation == Operation::MusicSubscribe) return 1;
     if (operation == Operation::MusicCatalogScan) return 8;
     if (operation == Operation::NativeReplayEvidence) return 8192;

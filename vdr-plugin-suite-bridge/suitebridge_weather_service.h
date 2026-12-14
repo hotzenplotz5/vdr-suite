@@ -49,4 +49,24 @@ struct cServiceWeatherConfigV1 {
     bool refreshPending = false;
 };
 
+enum class eWeatherConfigResultV1 {
+    notApplied, applied, invalidInput, saveFailed, wrongThread
+};
+
+// Service ID: "Weatherforecast-SetConfig-v1.0"
+// Call on VDR's main thread (SetupStore / Setup.Save ownership).
+// Only explicitly selected fields are modified. The response never echoes the key.
+struct cServiceWeatherConfigUpdateV1 {
+    bool setLocation = false;
+    std::string city;
+    float latitude = 0;
+    float longitude = 0;
+    bool setInterval = false;
+    int updateInterval = 30;
+    bool replaceApiKey = false;
+    std::string apiKey; // input only; a blank field without replaceApiKey preserves the key
+    eWeatherConfigResultV1 result = eWeatherConfigResultV1::notApplied;
+    cServiceWeatherConfigV1 config;
+};
+
 #endif

@@ -5,6 +5,7 @@
 #include "suitebridge_command_result.h"
 #include "suitebridge_music_catalog.h"
 #include "suitebridge_music_control.h"
+#include "suitebridge_weather_config.h"
 #include "suitebridge_music_play.h"
 #include "suitebridge_music_artwork.h"
 #include "suitebridge_music_edit.h"
@@ -30,7 +31,7 @@ public:
       Operation, const std::string &)>;
   using Logger = std::function<void(const std::string &)>;
 
-  static constexpr std::size_t OperationCount = 35;
+  static constexpr std::size_t OperationCount = 36;
   static constexpr std::size_t ServiceClassCount = 4;
 
   struct Metrics final {
@@ -67,6 +68,7 @@ public:
   // Main-thread handoff: no wait, serialization or socket I/O.
   bool TryPublishStatusChanged();
   bool TryPublishMusicChanged(bool catalogMayHaveChanged=true);
+  void DispatchWeatherConfig(const SuiteBridgeWeatherConfig::Caller &call);
   void DispatchMusicControl(const SuiteBridgeMusicControl::Caller &call);
   void DispatchMusicPlay(const SuiteBridgeMusicPlay::Caller &call);
   bool AcceptMusicPlayResult(const MP3CatalogPlayResultV1 &result);
@@ -100,6 +102,7 @@ private:
   void acceptLoop();
   void finishMusicCatalog(bool stopping = false);
   void finishMusicControl(bool stopping = false);
+  void finishWeatherConfig(bool stopping = false);
   void finishMusicPlay(bool stopping = false);
   void finishMusicArtwork(bool stopping = false);
   void finishMusicEdit(bool stopping = false);
@@ -133,6 +136,7 @@ private:
   SuiteBridgeMusicCatalog::Caller directMusicCatalogCaller_;
   SuiteBridgeMusicCatalog musicCatalog_;
   SuiteBridgeMusicControl musicControl_;
+  SuiteBridgeWeatherConfig weatherConfig_;
   SuiteBridgeMusicPlay musicPlay_;
   SuiteBridgeMusicArtwork musicArtwork_;
   SuiteBridgeMusicEdit musicEdit_;

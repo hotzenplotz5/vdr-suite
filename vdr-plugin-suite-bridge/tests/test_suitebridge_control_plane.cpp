@@ -268,6 +268,50 @@ int main()
     bridge.Stop();
   }
 
+  // A configuration mutation uses main-thread dispatch and never returns its key.
+  {
+    using namespace vdrsuite::agent::weather;
+    ConfigUpdate update;
+    update.setLocation=true; update.city="Hamburg";
+    update.latitude=53.5694f; update.longitude=10.0372f;
+    update.setInterval=true; update.updateInterval=30;
+    update.replaceApiKey=true; update.apiKey="testSecret123";
+    std::string payload; assert(encodeUpdate(update,payload));
+    ConfigUpdate decoded;
+    assert(decodeUpdate(payload,decoded) && decoded.apiKey==update.apiKey &&
+           decoded.latitude==update.latitude && decoded.city==update.city);
+    auto invalid=update; invalid.apiKey="bad&key"; assert(!encodeUpdate(invalid,payload));
+    invalid=update; invalid.replaceApiKey=false;
+    assert(encodeUpdate(invalid,payload) && payload.find(update.apiKey)==std::string::npos);
+    assert(encodeUpdate(update,payload));
+    SuiteBridgeControlPlane bridge(path);
+    assert(bridge.Start([](Operation,const std::string&) {
+      assert(false); return SuiteBridgeCommandResult{};
+    }));
+    auto pending=std::async(std::launch::async,[&] {
+      return transact(path,Operation::WeatherConfigUpdate,10,
+          monotonicNowNanoseconds()+2000000000ULL,payload);
+    });
+    bool applied=false;
+    for(int i=0;i<100 && !applied;++i) {
+      bridge.DispatchWeatherConfig([&](const char *id,void *data) {
+        assert(std::strcmp(id,"Weatherforecast-SetConfig-v1.0")==0);
+        auto &u=*static_cast<cServiceWeatherConfigUpdateV1 *>(data);
+        assert(u.apiKey==update.apiKey && u.city==update.city && u.setLocation);
+        u.config.city=u.city; u.config.apiKeyConfigured=true; u.config.refreshPending=true;
+        u.result=eWeatherConfigResultV1::applied; applied=true; return true;
+      });
+      if(!applied) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    assert(applied);
+    auto response=pending.get();
+    assert(response.result==Result::Success && response.replyCode==900);
+    assert(response.payload.find("\"apiKeyConfigured\":true")!=std::string::npos);
+    assert(response.payload.find(update.apiKey)==std::string::npos);
+    assert(bridge.SnapshotMetrics().executedByOperation[35]==1);
+    bridge.Stop();
+  }
+
   std::mutex mutex;
   std::condition_variable changed;
 

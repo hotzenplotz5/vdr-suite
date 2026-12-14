@@ -564,6 +564,31 @@ void SuiteBridgeControlPlane::finishMusicPlay(bool stopping)
   close(job->fd);
 }
 
+void SuiteBridgeControlPlane::DispatchWeatherConfig(const SuiteBridgeWeatherConfig::Caller &call)
+{
+  if (!Running()) return;
+  weatherConfig_.Dispatch([&](const char *id, void *data) {
+    ++executedByOperation_[operationIndex(Operation::WeatherConfigUpdate)];
+    return call(id, data);
+  });
+}
+
+void SuiteBridgeControlPlane::finishWeatherConfig(bool stopping)
+{
+  auto job = weatherConfig_.Take(stopping);
+  if (!job) return;
+  const auto result = job->result;
+  if (result != Result::Success) ++rejected_;
+  if (result == Result::DeadlineExpired && job->phase == SuiteBridgeWeatherConfig::Job::Queued)
+    ++deadlineExpiredBeforeExecution_;
+  const bool native = result == Result::Success || result == Result::NativeRejected;
+  sendResult(job->fd, job->request, result,
+      result == Result::Success ? 900 : result == Result::NativeRejected ? 451 : 0,
+      native ? SuiteBridgeWeatherConfig::Reply(*job) : std::string(),
+      "weather_config_completion");
+  close(job->fd);
+}
+
 void SuiteBridgeControlPlane::DispatchMusicControl(const SuiteBridgeMusicControl::Caller &call)
 {
   if (!Running()) return;
@@ -634,6 +659,7 @@ void SuiteBridgeControlPlane::acceptLoop()
     // Reuse existing socket readiness loop; no additional poller or
     // shared service-lane wait for the asynchronous native query.
     finishMusicControl();
+    finishWeatherConfig();
     finishMusicEdit();
     finishMusicScan();
     finishMusicPlay();
@@ -788,6 +814,21 @@ void SuiteBridgeControlPlane::acceptLoop()
       continue;
     }
 
+    if (request.operation == Operation::WeatherConfigUpdate) {
+      const auto admitted = weatherConfig_.Admit(client,request);
+      if (admitted == SuiteBridgeWeatherConfig::Admission::Accepted) {
+        ++admittedByOperation_[operationIndex(request.operation)];
+      } else {
+        const bool busy = admitted == SuiteBridgeWeatherConfig::Admission::Busy;
+        ++rejected_;
+        if (busy) ++overloaded_;
+        sendResult(client,request,busy?Result::Overloaded:Result::NativeRejected,
+            busy?0:501,{},busy?"weather_config_busy":"weather_config_invalid");
+        close(client);
+      }
+      continue;
+    }
+
     if (request.operation == Operation::MusicPlaybackControl) {
       const auto admitted = musicControl_.Admit(client, request);
       if (admitted == SuiteBridgeMusicControl::Admission::Accepted) {
@@ -906,6 +947,7 @@ void SuiteBridgeControlPlane::acceptLoop()
     queueChanged_[lane].notify_one();
   }
   finishMusicControl(true);
+  finishWeatherConfig(true);
   finishMusicEdit(true);
   finishMusicScan(true);
   finishMusicPlay(true);

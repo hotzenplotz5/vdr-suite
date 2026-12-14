@@ -7,7 +7,7 @@ Kickoff: 2026-12-14. Branch: `work/weather-addon`, based directly on main `0314d
 | WEATHER.0 | Native provider evaluation and upstream forecast service | Upstream merged; service ABI consumption/runtime readback not yet tested |
 | WEATHER.1 | Weatherforecast Debian package and installed cache | yaVDR maintainer build/install/cache confirmed for 0.3.2+suite1; no PPA/MLD claim |
 | WEATHER.2 | Native configuration contract; city, key, coordinates, interval; existing persistence and live refresh; upstream PR | Candidate pushed; focused C++ validation PASS; upstream PR creation HTTP 403, full build and runtime pending |
-| WEATHER.3 | Existing optional-addon registry/package metadata and Suitebridge/Core/Public v1 integration, backend-scoped data and configuration, focused route/transport/authorization tests | In progress — private read operation and transport source implemented; Core, writes, SSE, and runtime acceptance open |
+| WEATHER.3 | Existing optional-addon registry/package metadata and Suitebridge/Core/Public v1 integration, backend-scoped data and configuration, focused route/transport/authorization tests | In progress — private read/write operations and transport source implemented; Core, SSE, and runtime acceptance open |
 | WEATHER.4 | Web settings (key entry/replacement, status, location, interval, display preferences), header, bottom five-day rail, detail view | Open |
 | WEATHER.5 | Native SuiteOSD sidebar, bottom five-day rail, detail view, remote navigation and optional settings | Open; companion repository owns implementation |
 | WEATHER.6 | Optional package staging/install/update/remove, yaVDR and MLD contracts; no forced install of optional provider | Open |

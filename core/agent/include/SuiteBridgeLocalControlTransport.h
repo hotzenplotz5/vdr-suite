@@ -10,6 +10,7 @@
 #include "ISuiteBridgeRecordingMetadataTransport.h"
 #include "ISuiteBridgeLocalTransport.h"
 #include "SuiteBridgeControlPlaneProtocol.h"
+#include "SuiteBridgeWeatherConfigProtocol.h"
 #include "SuiteBridgeNativeReplayEvidence.h"
 #include "SuiteBridgeMusicCatalogProtocol.h"
 #include "SuiteBridgeMusicControlProtocol.h"
@@ -81,6 +82,7 @@ public:
     // Private read-only native provider snapshot, not an activation grant.
     SuiteBridgeCommandReply readMusicSnapshot();
     SuiteBridgeCommandReply readWeatherSnapshot();
+    SuiteBridgeCommandReply updateWeatherConfig(const weather::ConfigUpdate &request);
     // Private exact one-shot native sample check; not a history write.
     SuiteBridgeCommandReply consumeNativeReplayEvidence(const native_replay::Observation& observation);
     SuiteBridgeCommandReply editMusicCatalog(const music::Edit &request,music::CatalogStatus &status);

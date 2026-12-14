@@ -500,6 +500,10 @@ void cPluginSuiteBridge::Stop(void)
 
 void cPluginSuiteBridge::MainThreadHook(void)
 {
+  controlPlane_.DispatchWeatherConfig([](const char *id, void *data) {
+    auto *provider = cPluginManager::GetPlugin("weatherforecast");
+    return provider && provider->Service(id, data);
+  });
   controlPlane_.DispatchMusicControl([](const char *id, void *data) {
     auto *provider = cPluginManager::GetPlugin("mp3");
     return provider && provider->Service(id, data);
