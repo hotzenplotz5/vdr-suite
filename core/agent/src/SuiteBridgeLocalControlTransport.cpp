@@ -687,6 +687,9 @@ SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::consumeNativeReplayEvi
 SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::readMusicSnapshot(){
  return executeOperation(control::Operation::MusicSnapshot,{});
 }
+SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::readWeatherSnapshot(){
+ return executeOperation(control::Operation::WeatherSnapshot,{});
+}
 SuiteBridgeTeletextCommandReply SuiteBridgeLocalControlTransport::discoverTeletext(){
  return teletextReply(executeOperation(control::Operation::TeletextCapability,"1"));
 }

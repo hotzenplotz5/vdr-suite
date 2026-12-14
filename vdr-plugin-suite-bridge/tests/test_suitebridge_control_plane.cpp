@@ -1,5 +1,6 @@
 #include "../suitebridge_control_plane.h"
 #include "../suitebridge_music_snapshot.h"
+#include "../suitebridge_weather_snapshot.h"
 #include "SuiteBridgeNativeReplayEvidence.h"
 #include <cstring>
 
@@ -212,6 +213,60 @@ int main()
   const std::string path =
       "/tmp/vdr-suite-control-plane-" +
       std::to_string(getpid()) + ".sock";
+
+  // Exercise the real read adapter and private socket with the optional native provider.
+  {
+    bool present = true, configSupported = true, changeConfig = false;
+    int calls = 0, configReads = 0;
+    auto weather = [&](const char *id, void *data) {
+      ++calls;
+      if (!present) return false;
+      if (std::strcmp(id, "Weatherforecast-GetConfig-v1.0") == 0) {
+        if (!configSupported) return false;
+        auto &c = *static_cast<cServiceWeatherConfigV1 *>(data);
+        c.city = changeConfig && ++configReads > 1 ? "Berlin" : "Hamburg";
+        c.apiKeyConfigured = true;
+        return true;
+      }
+      assert(std::strcmp(id, "Weatherforecast-GetForecast-v1.0") == 0);
+      auto &f = *static_cast<cServiceWeatherForecastV1 *>(data);
+      f.hasCurrent = true;
+      f.current.temperature = 7.5f;
+      f.current.summary = "Wolken \"Test\"";
+      f.current.visibility = std::numeric_limits<float>::quiet_NaN();
+      f.hourly.resize(17);
+      f.daily.resize(5);
+      return true;
+    };
+    assert(ReadSuiteBridgeWeatherSnapshot("bad", weather).replyCode == 501 && calls == 0);
+    present = false;
+    assert(!ReadSuiteBridgeWeatherSnapshot("", weather).handled);
+    present = true;
+    configSupported = false;
+    auto legacy = ReadSuiteBridgeWeatherSnapshot("", weather);
+    assert(legacy.replyCode == 900 && legacy.payload.find("\"config\":null") != std::string::npos);
+    configSupported = true;
+    changeConfig = true;
+    assert(ReadSuiteBridgeWeatherSnapshot("", weather).replyCode == 451);
+    changeConfig = false;
+    SuiteBridgeControlPlane bridge(path);
+    assert(bridge.Start([&](Operation op, const std::string &payload) {
+      assert(op == Operation::WeatherSnapshot);
+      return ReadSuiteBridgeWeatherSnapshot(payload, weather);
+    }));
+    assert(requestPayloadLimit(Operation::WeatherSnapshot) == 0);
+    assert(serviceClass(Operation::WeatherSnapshot) == ServiceClass::BackgroundProvider);
+    const auto response = transact(path, Operation::WeatherSnapshot, 1,
+        monotonicNowNanoseconds() + 2000000000ULL);
+    assert(response.result == Result::Success);
+    assert(response.payload.find("\"city\":\"Hamburg\"") != std::string::npos);
+    assert(response.payload.find("\"apiKeyConfigured\":true") != std::string::npos);
+    assert(response.payload.find("\"temperature\":7.5") != std::string::npos);
+    assert(response.payload.find("\"visibility\":null") != std::string::npos);
+    assert(response.payload.find("Wolken \\\"Test\\\"") != std::string::npos);
+    assert(response.payload.find("\"apiKey\":") == std::string::npos);
+    bridge.Stop();
+  }
 
   std::mutex mutex;
   std::condition_variable changed;

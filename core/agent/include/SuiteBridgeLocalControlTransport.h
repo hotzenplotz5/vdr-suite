@@ -80,6 +80,7 @@ public:
 
     // Private read-only native provider snapshot, not an activation grant.
     SuiteBridgeCommandReply readMusicSnapshot();
+    SuiteBridgeCommandReply readWeatherSnapshot();
     // Private exact one-shot native sample check; not a history write.
     SuiteBridgeCommandReply consumeNativeReplayEvidence(const native_replay::Observation& observation);
     SuiteBridgeCommandReply editMusicCatalog(const music::Edit &request,music::CatalogStatus &status);

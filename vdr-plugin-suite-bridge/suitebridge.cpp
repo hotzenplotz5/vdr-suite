@@ -7,6 +7,7 @@
 #include "suitebridge_osd_snapshot_contract.h"
 #include "suitebridge_plugin_identity.h"
 #include "suitebridge_music_snapshot.h"
+#include "suitebridge_weather_snapshot.h"
 #include "SuiteBridgeControlSocketPath.h"
 
 #include <vdr/tools.h>
@@ -276,6 +277,14 @@ bool cPluginSuiteBridge::Start(void)
                   payload.c_str());
             }
 
+            if (operation == Operation::WeatherSnapshot) {
+              return ReadSuiteBridgeWeatherSnapshot(
+                  payload,
+                  [](const char *id, void *data) {
+                    auto *provider = cPluginManager::GetPlugin("weatherforecast");
+                    return provider && provider->Service(id, data);
+                  });
+            }
             if (operation == Operation::MusicSnapshot) {
               return ReadSuiteBridgeMusicSnapshot(
                   payload,
