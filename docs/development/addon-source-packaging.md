@@ -4,7 +4,7 @@
 
 ## Current implementation
 
-The following are **implemented now**: versioned declarative manifest validation, per-module developer rules, offline package staging, optional nonfunctional Debian scaffold-package building, and focused regression tests. Everything staged today is inert metadata: no daemon load, no systemd unit, no browser menu, no API route, no database migration and no media worker.
+The following are **implemented now**: versioned declarative manifest validation, per-module developer rules, offline package staging, optional nonfunctional Debian scaffold-package building, and focused regression tests. The generic scaffold target stages only inert metadata: no daemon load, no systemd unit, no browser menu, no API route, no database migration and no media worker.
 
 Source modules: `rectools`, `image`, `music`, `weather`. The `rectools` source module's future package is called `vdr-suite-addon-media-tools`, reflecting its bounded functionality.
 
@@ -36,6 +36,10 @@ The tool refuses common system-root output targets, symlinked stage roots, inval
 An external Debian source-package build can likewise own a fresh `debian/<package>/` staging root and invoke the same stage target; full `debian/` source package metadata, runtime Depends, maintainer scripts, upgrades and service installation remain future per-module work. Each optional add-on must have its own package/runtime dependency list and be installable/removable without modifying Suite core packaging. Installing a metadata-only scaffold must not be presented to users as enabling functionality.
 
 The source validator rejects malformed IDs, unknown keys, missing/invalid module-specific `AGENTS.md`, symlinks and runtime capability declarations while `state=scaffold`. Read these rules before changing a module; the repository root `AGENTS.md` remains authoritative.
+
+## Weather runtime package
+
+The full Debian source build stages `vdr-suite-addon-weather` separately from the daemon via `make stage-weather-runtime DESTDIR=/isolated/root PREFIX=/usr`. It owns the three weather metadata files and the optional web module `usr/share/vdr-suite/web/frontend/modules/weather.js`. The `plugin-only` profile excludes it. It depends on the matching Suite daemon version or later and only suggests the independently installed native Weatherforecast provider. Installing the UI package grants no rights, does not enable Weather and never touches the provider configuration. Existing shared-tree ownership checks recognize this package. The generic scaffold builder remains metadata-only. Full package and install/upgrade/removal acceptance are tracked in the Weather roadmap.
 
 ## Installed module inventory
 

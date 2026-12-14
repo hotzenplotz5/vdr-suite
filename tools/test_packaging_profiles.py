@@ -142,7 +142,7 @@ class PackagingProfileTests(unittest.TestCase):
 
     def test_control_declares_profile_and_abi_dependency(self):
         data = (ROOT / "debian/control").read_text(encoding="utf-8")
-        self.assertEqual(data.count("Build-Profiles: <!plugin-only>"), 4)
+        self.assertEqual(data.count("Build-Profiles: <!plugin-only>"), 5)
         self.assertIn("libsqlite3-dev <!plugin-only>", data)
         for name in ("libcurl4-openssl-dev", "libssl-dev", "libcrypt-dev"):
             with self.subTest(dependency=name):
@@ -184,6 +184,16 @@ class PackagingProfileTests(unittest.TestCase):
                 self.assertNotIn("addon-media-import", done.stdout)
                 self.assertNotIn("stage-install-runtime", done.stdout)
                 self.assertNotIn("stage-image-gallery-runtime", done.stdout)
+                self.assertNotIn("stage-weather-runtime", done.stdout)
+
+    def test_weather_runtime_package_is_optional(self):
+        control = (ROOT / "debian/control").read_text(encoding="utf-8")
+        stanza = next(p for p in control.split("\n\n") if p.startswith("Package: vdr-suite-addon-weather\n"))
+        self.assertIn("Build-Profiles: <!plugin-only>", stanza)
+        self.assertIn("Depends: vdr-suite-daemon (>= ${source:Version}), ${misc:Depends}", stanza)
+        self.assertIn("Suggests: vdr-plugin-weatherforecast", stanza)
+        rules = (ROOT / "debian/rules").read_text(encoding="utf-8")
+        self.assertIn('stage-weather-runtime DESTDIR="$(CURDIR)/debian/vdr-suite-addon-weather"', rules)
 
     def test_image_gallery_heif_build_dependencies(self):
         control = (ROOT / "debian/control").read_text(encoding="utf-8")

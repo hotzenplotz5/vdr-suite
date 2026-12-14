@@ -654,6 +654,25 @@ jobs:
           test ! -e "$daemon_extract/usr/share/vdr-suite/web/frontend/modules/image-gallery.js"
           mkdir -p image-gallery-artifacts-resolute
           cp -- "$image_deb" image-gallery-artifacts-resolute/
+          weather_debs=("$RESOLUTE_FULL_BUILD_ROOT"/vdr-suite-addon-weather_*_amd64.deb)
+          test "${#weather_debs[@]}" -eq 1
+          weather_deb="${weather_debs[0]}"
+          test "$(dpkg-deb --field "$weather_deb" Package)" = vdr-suite-addon-weather
+          test "$(dpkg-deb --field "$weather_deb" Version)" = "$(dpkg-parsechangelog -l debian/changelog -S Version)"
+          dpkg-deb --field "$weather_deb" Depends | grep -Fw vdr-suite-daemon
+          test "$(dpkg-deb --field "$weather_deb" Suggests)" = vdr-plugin-weatherforecast
+          weather_extract="$(mktemp -d)"
+          dpkg-deb --extract "$weather_deb" "$weather_extract"
+          cmp web/frontend/modules/weather.js "$weather_extract/usr/share/vdr-suite/web/frontend/modules/weather.js"
+          for name in addon.json README.md AGENTS.md; do
+            cmp "modules/weather/$name" "$weather_extract/usr/share/vdr-suite/addons/weather/$name"
+          done
+          test ! -e "$daemon_extract/usr/share/vdr-suite/web/frontend/modules/weather.js"
+          test ! -e "$daemon_extract/usr/share/vdr-suite/addons/weather"
+          mkdir -p weather-artifacts-resolute
+          cp -- "$weather_deb" weather-artifacts-resolute/
+          rm -rf -- "$weather_extract"
+          echo "WEATHER_RUNTIME_PACKAGE_CONTENTS=PASS"
           rm -rf -- "$image_extract" "$daemon_extract"
           echo 'IMAGE_GALLERY_BINARY_PAYLOAD=PASS'
       - name: Record advisory Lintian baseline for all three Resolute packages
@@ -730,6 +749,13 @@ jobs:
         with:
           name: vdr-suite-image-gallery-resolute-experimental
           path: image-gallery-artifacts-resolute/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload separate resolute Weather binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: vdr-suite-weather-resolute-experimental
+          path: weather-artifacts-resolute/
           if-no-files-found: error
           retention-days: 7
 
@@ -860,6 +886,25 @@ jobs:
           test ! -e "$daemon_extract/usr/share/vdr-suite/web/frontend/modules/image-gallery.js"
           mkdir -p image-gallery-artifacts-noble
           cp -- "$image_deb" image-gallery-artifacts-noble/
+          weather_debs=(../vdr-suite-addon-weather_*_amd64.deb)
+          test "${#weather_debs[@]}" -eq 1
+          weather_deb="${weather_debs[0]}"
+          test "$(dpkg-deb --field "$weather_deb" Package)" = vdr-suite-addon-weather
+          test "$(dpkg-deb --field "$weather_deb" Version)" = "$(dpkg-parsechangelog -l debian/changelog -S Version)"
+          dpkg-deb --field "$weather_deb" Depends | grep -Fw vdr-suite-daemon
+          test "$(dpkg-deb --field "$weather_deb" Suggests)" = vdr-plugin-weatherforecast
+          weather_extract="$(mktemp -d)"
+          dpkg-deb --extract "$weather_deb" "$weather_extract"
+          cmp web/frontend/modules/weather.js "$weather_extract/usr/share/vdr-suite/web/frontend/modules/weather.js"
+          for name in addon.json README.md AGENTS.md; do
+            cmp "modules/weather/$name" "$weather_extract/usr/share/vdr-suite/addons/weather/$name"
+          done
+          test ! -e "$daemon_extract/usr/share/vdr-suite/web/frontend/modules/weather.js"
+          test ! -e "$daemon_extract/usr/share/vdr-suite/addons/weather"
+          mkdir -p weather-artifacts-noble
+          cp -- "$weather_deb" weather-artifacts-noble/
+          rm -rf -- "$weather_extract"
+          echo "WEATHER_RUNTIME_PACKAGE_CONTENTS=PASS"
           rm -rf -- "$image_extract" "$daemon_extract"
           echo 'IMAGE_GALLERY_BINARY_PAYLOAD=PASS'
           echo "P8_PACKAGE_PREINST_CONTROL=PASS"
@@ -897,6 +942,13 @@ jobs:
         with:
           name: vdr-suite-image-gallery-noble-experimental
           path: image-gallery-artifacts-noble/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload separate noble Weather binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: vdr-suite-weather-noble-experimental
+          path: weather-artifacts-noble/
           if-no-files-found: error
           retention-days: 7
       - name: Collect build log on failure

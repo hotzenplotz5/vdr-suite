@@ -268,6 +268,22 @@ esac
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(addon.read_text(), "operator sentinel")
 
+    def test_weather_coowner_allows_clean_daemon_upgrade(self):
+        for owners in ("vdr-suite-addon-weather",
+                       "vdr-suite-addon-weather, vdr-suite-daemon",
+                       "vdr-suite-addon-weather, vdr-suite-daemon, vdr-suite-addon-media-tools",
+                       "vdr-suite-addon-weather, vdr-suite-daemon, vdr-suite-addon-media-tools, vdr-suite-addon-image"):
+            with self.subTest(owners=owners):
+                host, bindir, script = self.fixture()
+                self.put(host, "usr/sbin/vdr-suite-daemon")
+                addon = self.put(host, "usr/share/vdr-suite/web/frontend/modules/weather.js")
+                result = self.run_gate(
+                    bindir, script, owner="vdr-suite-daemon", action="upgrade",
+                    shared_root_owner=owners,
+                    shared_child_owner="vdr-suite-addon-weather")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(addon.read_text(), "operator sentinel")
+
     def test_shared_root_rejects_foreign_coowner(self):
         host, bindir, script = self.fixture()
         self.put(host, "usr/share/vdr-suite/addons/rectools/addon.json")

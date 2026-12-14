@@ -61,3 +61,12 @@ Recommends: ffmpeg, libheif-plugin-libde265
 Description: Optional VDR-Suite Image Gallery
  Browse local picture sources in grid and cover-flow views with slideshow.
  The package is not activated automatically and requires no Backend Agent.
+
+Package: vdr-suite-addon-weather
+Architecture: any
+Build-Profiles: <!plugin-only>
+Depends: vdr-suite-daemon (>= ${source:Version}), ${misc:Depends}
+Suggests: vdr-plugin-weatherforecast
+Description: Optional VDR-Suite Weather interface
+ Provides current weather, forecast and provider configuration in the web UI.
+ The native provider is optional; package installation does not activate it.

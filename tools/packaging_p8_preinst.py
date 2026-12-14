@@ -96,7 +96,7 @@ def render(package, repo=ROOT, test_root="", optional_payload=()):
     # dpkg may list the shared directory owners in any order. Only the
     # already supported Suite packages participate, not arbitrary co-owners.
     suite_packages = ("vdr-suite-daemon", "vdr-suite-addon-media-tools",
-                      "vdr-suite-addon-image")
+                      "vdr-suite-addon-image", "vdr-suite-addon-weather")
     def shared_cases(variable, exclude_daemon_only=False):
         owners = (", ".join(group)
                   for size in range(1, len(suite_packages) + 1)

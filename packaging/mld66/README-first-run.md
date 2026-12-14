@@ -38,6 +38,10 @@ Das separate Gallery-Target `stage-image-gallery-runtime` benötigt
 diesen Helper nicht. Install-only-Targets kompilieren nicht; die
 CXX=/bin/false-Sicherung beim Runtime-Staging bleibt absichtlich erhalten.
 
+## Optionales Wetter-Add-on
+
+Ein separates MLD-Rezept kann `make stage-weather-runtime DESTDIR=<isolierter-Paketbaum> PREFIX=/usr` verwenden. Das Target liefert nur Wetter-Metadaten und das optionale Webmodul, ohne Build, Zugangsdaten, Provider-Konfiguration oder automatische Aktivierung. Weatherforecast bleibt ein eigenständiges, optionales natives VDR-Plugin. Externes MLD-Rezept und echte Installation sind noch nicht abgenommen.
+
 ## Media Tools: distributionsübergreifende Paketinstallation (ADDON-SIM)
 
 Die bisherigen MLD-Laufzeittests sind noch nicht abgenommen. Der neue
