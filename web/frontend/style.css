@@ -5213,6 +5213,15 @@ body.channel-sorter-dragging * {
   color: #86efac;
   font-weight: 750;
 }
+.media-import-completed-notice.is-failed {
+  border-color: #f87171;
+  background: rgba(153, 27, 27, .15);
+  color: #fecaca;
+}
+.media-import-recent-results { flex: 1 1 100%; min-width: 0; }
+.media-import-recent-row { padding-block: .4rem; overflow-wrap: anywhere; }
+.media-import-receipt-check { margin: .25rem .5rem; }
+.media-import-receipt-details { white-space: pre-wrap; overflow-wrap: anywhere; }
 .media-import-completed-notice[hidden] { display: none !important; }
 .media-import-import-feedback.is-success {
   border-color: #16a34a;

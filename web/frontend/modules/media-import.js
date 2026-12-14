@@ -364,7 +364,8 @@
       if (!isCurrent(view) || view.attempt) return;
       const extra = typeof sourceCleanup === 'string'
         ? cleanupLabel(sourceCleanup) : '';
-      const message = 'Letzter Media-Import: ' +
+      const message = (isRecordingImport(item) ? 'Letzter Media-Import: ' :
+        item.videoDecision === 'duplicate' ? 'Dubletten-Markierung: ' : 'Letzte Dateiaktion: ') +
         operationLabel(item.state, item.videoDecision) +
         (extra ? ' ' + extra : '');
       completedOperations[view.backendId] = message;
@@ -374,6 +375,10 @@
       technical.appendChild(element('span', 'media-import-completed-operation-id',
         item.operationId));
       view.completedNotice.appendChild(technical);
+      view.completedNotice.classList.toggle('is-failed', item.state !== 'succeeded');
+      if (!isRecordingImport(item))
+        appendReceiptCheck(view, view.completedNotice, item,
+          readableImportLabel(item.title) || item.sourceId);
       view.completedNotice.hidden = false;
     }
 
@@ -827,6 +832,9 @@
     const previous = records.find(function (item) {
       return item.operationId === operation.operationId;
     });
+    const receipt = view.receiptChecks.get(operation.operationId);
+    if (receipt && !receipt.pending && previous && previous.state !== operation.state)
+      view.receiptChecks.delete(operation.operationId);
     const item = Object.assign({}, previous || {}, {
       operationId: operation.operationId,
       backendId: view.backendId,
@@ -840,6 +848,74 @@
       return entry.operationId !== item.operationId;
     }));
     renderRecentImportResults(view);
+  }
+
+  // Read a receipt by its own ID, independently of film selection. Never
+  // reattach it as an active attempt or invoke the preview/submit paths.
+  function appendReceiptCheck(view, parent, item, label) {
+    const button = element('button', 'media-import-receipt-check', 'Vorgang prüfen');
+    button.type = 'button';
+    button.setAttribute('aria-label', 'Vorgang prüfen: ' + label + ' · ' + item.operationId);
+    const details = element('pre', 'media-import-receipt-details');
+    details.setAttribute('role', 'status');
+    function render() {
+      const check = view.receiptChecks.get(item.operationId);
+      details.hidden = !check;
+      details.textContent = check ? check.text : '';
+      button.disabled = !!(check && check.pending);
+    }
+    button.addEventListener('click', async function () {
+      if (!isCurrent(view) || button.disabled) return;
+      const check = {pending: true, text: 'Status wird abgefragt …'};
+      view.receiptChecks.set(item.operationId, check);
+      render();
+      const key = unresolvedKey(view, item.sourceId);
+      const pinned = unresolvedAttempts[key];
+      try {
+        if (pinned && pinned.operationId === item.operationId && !view.unresolvedReading[key]) {
+          // Reuse reconciliation so a confirmed result also releases its source.
+          await readUnresolvedAttempt(view, key, pinned, true);
+          if (!isCurrent(view)) return;
+          check.text = operationDiagnosticText(view, pinned);
+        } else {
+          const response = await publicClient().getOperation({
+            operationId: item.operationId, credentials: 'same-origin', cache: 'no-store'
+          });
+          if (!isCurrent(view)) return;
+          const op = response && response.data;
+          if (!op || op.operationId !== item.operationId ||
+              op.backendId !== view.backendId || typeof op.state !== 'string' || !op.state)
+            throw new Error('Ungültige Operationsantwort');
+          const latest = view.recentImportRecords.find(function (record) {
+            return record.operationId === item.operationId;
+          });
+          if (isRecordingImport(item) && latest !== item && latest && latest.state !== op.state) {
+            check.text = 'Status inzwischen geändert. Bitte erneut prüfen.';
+            return;
+          }
+          check.text = operationDiagnosticText(view, {
+            operationId: item.operationId, videoDecision: item.videoDecision,
+            sourceId: item.sourceId, sourceLabel: label, state: op.state,
+            lastStatusRead: new Date().toLocaleTimeString('de-DE'),
+            failureCode: op.failureCode, sourceCleanup: op.sourceCleanup
+          });
+          // A newer SSE read may already have replaced this exact snapshot.
+          if (view.recentImportRecords.includes(item) && item.state !== op.state)
+            rememberRecentImportResult(view, item, op);
+        }
+      } catch (error) {
+        check.text = item.operationId + ' · ' + operationError(error);
+      } finally {
+        check.pending = false;
+        if (isCurrent(view)) {
+          render();
+          if (isRecordingImport(item)) renderRecentImportResults(view);
+        }
+      }
+    });
+    render();
+    parent.appendChild(button);
+    parent.appendChild(details);
   }
 
   function renderRecentImportResults(view) {
@@ -885,8 +961,10 @@
       const date = Number.isFinite(item.requestedAt) && item.requestedAt > 0
         ? new Date(item.requestedAt * 1000).toLocaleString('de-DE') + ' · '
         : '';
-      view.recentResults.appendChild(element('p', 'media-import-recent-row',
-        date + display + ' – ' + outcome));
+      const row = element('div', 'media-import-recent-row',
+        date + display + ' – ' + outcome);
+      appendReceiptCheck(view, row, item, display);
+      view.recentResults.appendChild(row);
     });
   }
 
@@ -940,7 +1018,11 @@
           '. Aktuelle Quelldateien werden getrennt neu gelesen.';
         completedOperations[view.backendId] = text;
         view.completedNotice.textContent = text;
+        view.completedNotice.classList.toggle('is-failed', operation.state !== 'succeeded');
         view.completedNotice.hidden = false;
+        if (!isRecordingImport(attempt))
+          appendReceiptCheck(view, view.completedNotice, attempt,
+            attempt.sourceLabel || attempt.sourceId);
         if (manual || (!view.attempt && !view.batch && !view.submitting))
           report(view, text);
         if (!view.attempt && !view.batch && !view.submitting && !view.inspectingBatch)
@@ -1147,7 +1229,7 @@
         ? attempts.map(function (attempt) {
           return operationDiagnosticText(view, attempt);
         }).join('\n\n')
-        : 'Kein offener Auftrag. Für eine konkrete Diagnose einen Vorgang auswählen.';
+        : 'Frühere Aufträge lassen sich direkt beim Ergebnis oder im Importprotokoll prüfen.';
   }
 
   function operationError(error) {
@@ -2081,6 +2163,7 @@
               operationLabel(operation.state, markerAction);
         completedOperations[view.backendId] = confirmedText;
         view.completedNotice.textContent = confirmedText;
+        view.completedNotice.classList.toggle('is-failed', false);
         view.completedNotice.hidden = false;
       }
       if (recordingConfirmed) {
@@ -2117,6 +2200,10 @@
           'Filmauswahl und Quellenaktionen sind wieder freigegeben.';
         completedOperations[view.backendId] = failureText;
         view.completedNotice.textContent = failureText;
+        view.completedNotice.classList.toggle('is-failed', true);
+        appendReceiptCheck(view, view.completedNotice, view.attempt,
+          view.attempt.sourceLabel || view.attempt.sourceId);
+        view.operationDetail.textContent = '';
         view.completedNotice.hidden = false;
         delete activeAttempts[view.backendId];
         view.attempt = null;
@@ -3742,7 +3829,7 @@
       episodeLabel + ' · ' + sourceTechnicalLabel(view, item) +
       (confirmed
         ? ' · Frühere VDR-Operation bestätigt; aktueller Quellinhalt ungeprüft'
-        : '') + pcHint;
+        : '') + pcHint + (item.recordingPresent ? ' · Haken zur Löschauswahl' : '');
   }
 
   function updateBackgroundDisplay(view) {
@@ -4005,7 +4092,6 @@
       row.dataset.sourceId = item.sourceId;
       const checkbox = element('input', 'media-import-episode-check');
       checkbox.type = 'checkbox';
-      checkbox.setAttribute('aria-label', 'Für Stapel auswählen: ' + item.label);
       checkbox.checked = item.recordingPresent
         ? view.checkedDuplicateIds.has(item.sourceId)
         : view.checkedSourceIds.has(item.sourceId);
@@ -5824,7 +5910,7 @@
     label.className = 'media-import-select-label';
     episodes.appendChild(label);
     episodes.appendChild(element('p', 'media-import-multi-select-hint',
-      'Filme über die Kästchen links auswählen und „Ausgewählte Filme prüfen“ anklicken. Ein Film öffnet die Einzelprüfung, mehrere Filme öffnen die Stapelprüfung. Erst die separate Bestätigung startet den Import.'));
+      'Filmtitel anklicken für die Einzelprüfung. Für „Ausgewählte Filme prüfen“ einen oder mehrere Filme anhaken. Bei bereits importierten Filmen wählt der Haken die Quelldatei zum Löschen aus. Import und Löschen erfordern jeweils eine separate Bestätigung.'));
     episodes.appendChild(selectionRows);
     // Keep the existing batch controls next to their selection. On phones
     // the old footer below all panes was not visible while picking movies.
@@ -5924,7 +6010,7 @@
       operationProgressText: operationProgressText,
       scanNotice: scanNotice, backgroundNotice: backgroundNotice,
       completedNotice: completedNotice,
-      recentResults: recentResults, recentImportRecords: [],
+      recentResults: recentResults, recentImportRecords: [], receiptChecks: new Map(),
       unresolvedList: unresolvedList, unresolvedReading: Object.create(null),
       unresolvedReadQueued: Object.create(null),
       sourceDetails: sourceDetails,
