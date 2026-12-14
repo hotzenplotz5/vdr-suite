@@ -657,3 +657,28 @@ Inventarrevision. Die Meldung ist maximal 120 Sekunden alt. Ein ro-Mount
 kann vom Host oder vom Dienst-Namespace stammen. Schreibzugriff auf die
 Wurzel garantiert keine Löschrechte in Unterordnern. Ungeklärte
 Löschaufträge werden durch den Abgleich nie wiederholt.
+
+### PERM.11 – BitBake und spätere lokale Änderungen
+
+Für eine vom Standort gewünschte, erst bei Auswahl wirksame Freigabe
+unterstützt das mitgelieferte bbappend beispielsweise
+
+```bitbake
+MLD_MEDIA_MANAGED_ROOTS = "acl=/data/video/Filme"
+```
+
+Der Wert ist standardmäßig leer. Diesen Pfad aus den statischen WRITE-
+und ACL-Listen heraushalten. Die bestehende Freigabe für das native
+VDR-Ziel bleibt unabhängig davon. Das bbappend übernimmt auch die
+First-Run-Service- und Path-Units. Im externen Layer auf eindeutigen
+Paketbesitz und die Wants-Abhängigkeiten des Daemons achten.
+
+Bei installiertem PERM.11-Stand kann der Betreiber dasselbe Beispiel
+als einzelne Zeile `acl=/data/video/Filme` in der root-eigenen Datei
+`/etc/vdr-suite/media-paths.conf` verwenden. Dafür ist kein weiterer
+Paketbau nötig. Die Datei enthält die vollständige lokale Auswahl.
+Vorher die [Rangfolge und Pfadregeln](../../docs/planning/media-path-permissions.md#perm11--gemeinsamer-paketvertrag)
+beachten. Nach einem Upgrade die aktualisierte Path-Unit beim nächsten
+regulären Start laden oder den bestehenden First-Run-Dienst gezielt
+aufrufen. Den effektiven Zugriff in den Einstellungen kontrollieren.
+Ein offener Löschauftrag bleibt ein eigener Vorgang.

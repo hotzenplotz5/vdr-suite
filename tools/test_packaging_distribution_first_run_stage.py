@@ -51,6 +51,63 @@ class DistributionFirstRunStageTests(unittest.TestCase):
         self.assertEqual(config, self.agent.read_bytes())
         self.assertEqual(daemon, self.daemon.read_bytes())
 
+    def test_managed_policy_staging_never_pregrants_access(self):
+        units = self.package / "usr/lib/systemd/system"
+        units.mkdir(parents=True)
+        shutil.copy(ROOT / "packaging/systemd/vdr-suite-backend-agent.service", units)
+        vendor = self.package / "usr/lib/vdr-suite/media-paths.conf"
+        local = self.package / "etc/vdr-suite/media-paths.conf"
+        local.write_text("write=/local/only\n")
+        for invalid in (["acl=/srv/a", "write=/srv/a"], ["acl=/"],
+                        ["inherit=/srv/../etc"], ["all=/srv/x"], ["acl=/mnt/x y"]):
+            with self.assertRaises(NotReady):
+                stage_media_paths(self.package, (), (), managed=invalid)
+            self.assertFalse(vendor.exists())
+        with self.assertRaises(NotReady):
+            stage_media_paths(self.package, ("/srv/a",), (), managed=["acl=/srv/a"])
+        with self.assertRaises(NotReady):
+            stage_media_paths(self.package, ("/srv",), (), managed=["acl=/srv/a"])
+        for _ in range(2):
+            stage_media_paths(self.package, (), (), managed=["inherit=/srv/b", "acl=/srv/a"])
+        self.assertEqual(vendor.read_text(), "acl=/srv/a\ninherit=/srv/b\n")
+        self.assertEqual(stat.S_IMODE(vendor.stat().st_mode), 0o644)
+        self.assertEqual(local.read_text(), "write=/local/only\n")
+        self.assertFalse((units / "vdr-suite-backend-agent.service.d").exists())
+        self.assertFalse((self.package / "usr/lib/tmpfiles.d").exists())
+        with self.assertRaises(NotReady):
+            stage_media_paths(self.package, (), (), managed=["write=/srv/b"])
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb unavailable")
+    def test_managed_agent_payload_roundtrip_preserves_host_policy(self):
+        # Unpack only. Never invoke maintainer scripts or a running service.
+        base = Path(self.temp.name)
+        host = base / "isolated"
+        local = host / "etc/vdr-suite/media-paths.conf"
+        local.parent.mkdir(parents=True)
+        local.write_text("acl=/mnt/local\n")
+        for version in ("1", "2"):
+            pkg = base / ("agent-" + version)
+            units = pkg / "usr/lib/systemd/system"
+            units.mkdir(parents=True)
+            shutil.copy(ROOT / "packaging/systemd/vdr-suite-backend-agent.service", units)
+            control = pkg / "DEBIAN/control"
+            control.parent.mkdir()
+            control.write_text("Package: vdr-suite-backend-agent\nVersion: " + version +
+                               "\nArchitecture: all\nMaintainer: Test <test@example.invalid>"
+                               "\nDescription: isolated media policy fixture\n")
+            entry = "acl=/mnt/vendor" + version
+            subprocess.run(["python3", str(ROOT / "tools/distribution_first_run_stage.py"),
+                            "--stage-root", str(pkg), "--media-policy-only",
+                            "--media-managed-root", entry], check=True, capture_output=True)
+            archive = base / ("agent-" + version + ".deb")
+            subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(pkg), str(archive)],
+                           check=True, capture_output=True)
+            subprocess.run(["dpkg-deb", "--extract", str(archive), str(host)], check=True)
+            self.assertEqual(local.read_text(), "acl=/mnt/local\n")
+            self.assertEqual((host / "usr/lib/vdr-suite/media-paths.conf").read_text(),
+                             entry + "\n")
+            self.assertFalse((host / "mnt").exists())
+
     def test_native_media_paths_and_optional_acl_stage_without_touching_media(self):
         unit_dir = self.package / "usr/lib/systemd/system"
         unit_dir.mkdir(parents=True)
@@ -485,6 +542,9 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             shutil.copyfile(ROOT / "packaging/systemd/vdr-suite-backend-agent.service",
                             unit_source)
 
+            for name in ("vdr-suite-first-run.path", "vdr-suite-first-run.service"):
+                shutil.copy(ROOT / "packaging/systemd" / name, unit_source.parent)
+
             # Never change the VDR unit: MLD may continue to run it as root.
             daemon_unit = destination / "usr/lib/systemd/system/vdr.service"
             daemon_unit.parent.mkdir(parents=True, exist_ok=True)
@@ -497,6 +557,7 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                     .replace("${systemd_system_unitdir}",
                              "/usr/lib/systemd/system")
                     .replace("${localstatedir}", "/var")
+                    .replace("${MLD_MEDIA_MANAGED_ROOTS}", "")
                     .replace("${MLD_MEDIA_WRITE_ROOTS}", "")
                     .replace("${MLD_MEDIA_ACL_ROOTS}", "")
                     .replace("${MLD_MEDIA_RECORDING_ROOT}", ""))
@@ -512,6 +573,9 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(state_target.stat().st_mode), 0o700)
             self.assertEqual(daemon_unit.read_bytes(), unchanged)
 
+            for name in ("vdr-suite-first-run.path", "vdr-suite-first-run.service"):
+                self.assertEqual((unit_target.parent / name).read_bytes(),
+                                 (unit_source.parent / name).read_bytes())
             # Native recipe variables drive the real shared staging tool.
             shutil.copyfile(ROOT / "tools/distribution_first_run_stage.py",
                             source_root / "tools/distribution_first_run_stage.py")
@@ -521,9 +585,13 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                                             'media_acl_roots="/data/tv"')
             configured = configured.replace('media_recording_root=""',
                                             'media_recording_root="/data/tv"')
+            configured = configured.replace('media_managed_roots=""',
+                                             'media_managed_roots="acl=/mnt/films write=/mnt/music"')
             result = subprocess.run(["sh", "-c", configured], check=False,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((destination / "usr/lib/vdr-suite/media-paths.conf").read_text(),
+                             "acl=/mnt/films\nwrite=/mnt/music\n")
             dropin = unit_target.parent / (unit_target.name + ".d/20-media-tools.conf")
             acl = destination / "usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
             self.assertEqual(dropin.read_text(),

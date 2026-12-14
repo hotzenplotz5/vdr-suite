@@ -5,4 +5,5 @@ Description=VDR-Suite first-run recheck after local Agent configuration changes
 [Path]
 PathChanged=/etc/vdr-suite/backend-agent.conf
 PathChanged=/etc/vdr-suite/addon-sources/media-import.tsv
+PathChanged=/etc/vdr-suite/media-paths.conf
 Unit=vdr-suite-first-run.service

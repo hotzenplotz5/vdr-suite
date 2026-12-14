@@ -57,7 +57,7 @@ pauschalen Schreibfreigaben, keine produktiven Hoständerungen durch Entwicklung
 | PERM.8 | Native Mediengruppe/Default-ACL für ausdrücklich ausgewählte Wurzeln; vorhandene ACLs, effektive Masken, nicht unterstützte ACLs, restriktive Umask/Modi, neue Unterordner; keine rekursive Bestandsreparatur. | Lokale POSIX-ACL und optionale Vererbung implementiert. Zielhosttest offen. |
 | PERM.9 | Medienpfade im bestehenden Admin-Lifecycle ändern/hinzufügen/entfernen, pro Backend. Mount-Wechsel und neue Datenträger, gezielte Rechte und Suite-eigene systemd-Pfade, koordinierter Agent-Neustart nur bei tatsächlichem Bedarf. Lesequellen bleiben read-only. | Lokales Speichern und Boot integriert. Automatischer Mount-Wechsel und Remote-Administration offen. |
 | PERM.10 | Bestehende Einstellungen erweitern: Backend, Name/Zweck, Pfad, Read/Write/Traverse, Mount, effektive Identität, Namespace und konkrete Ursache. Autorisierte SSE-Statusänderungen und Resync. Keine zweite Administration. | Lokale Agentensicht und SSE integriert. Exakte Zuordnung eines ro-Mounts zu Host oder Sandbox offen. |
-| PERM.11 | Gemeinsamer nativer Paket-/First-Run-Vertrag für Debian/Ubuntu/yaVDR, MLD, VDR-Suite-OS. MLD-BitBake-Overlay zuerst real integrierbar und testbar machen; VDR-Suite-OS konsumiert APT-Vertrag statt eigener Rechteverwaltung. | Bestehender MLD-Adapter und Debian-Integration SOURCE; externes Rezept, OS und Zielhost offen. |
+| PERM.11 | Gemeinsamer nativer Paket-/First-Run-Vertrag für Debian/Ubuntu/yaVDR, MLD, VDR-Suite-OS. MLD-BitBake-Overlay zuerst real integrierbar und testbar machen; VDR-Suite-OS konsumiert APT-Vertrag statt eigener Rechteverwaltung. | Gemeinsame Paketierung und MLD-Overlay implementiert. OS-APT-Abhängigkeiten geprüft. Externes Rezept und Zielhostabnahme offen. |
 | PERM.12 | Neuinstallation/Upgrade, mehrere Pfade/Backends, dynamische Änderungen, neue Unterordner, Default-ACLs, restriktive Modi, root-eigene Pfade, Read-only/NAS/externe Mounts, Traversierung, Bestandserhalt, laufende Aufträge, Wiederanlauf, Web/SSE. Reale MP4- und MKV-Imports mit automatischer VDR-Sichtbarkeit und Wiedergabe auf yaVDR und MLD, anschließend neue Quelle und erneuter Import. | OFFEN; Nachweise je Ebene separat. |
 
 ## Native ACL-Befund
@@ -99,3 +99,44 @@ Das externe MLD-Rezept war nicht lesbar; siehe die
 [MLD-Integration](../../packaging/mld66/README-first-run.md#perm-native-media-rights-and-service-write-paths).
 Quelltests, CI, Paketinstallation, echte Wiedergabe und Hostbestandsprüfung
 getrennt ausweisen. Keine Installation oder Hostmutation ohne Betreiberfreigabe.
+
+## PERM.11 – Gemeinsamer Paketvertrag
+
+Der Agent liest beim lokalen First-Run und beim erneuten Abgleich genau
+eine dynamische Richtlinie. Die erste vorhandene Quelle gewinnt vollständig.
+
+1. Bestehende VDR_SUITE_MEDIA_WRITE_ROOTS, VDR_SUITE_MEDIA_ACL_ROOTS oder
+   VDR_SUITE_MEDIA_INHERIT_ROOTS aus dem Dienst-Environment. Bereits eine
+   gesetzte Variable wählt diese Quelle, auch bei leerem Wert.
+2. Die optionale lokale Datei `/etc/vdr-suite/media-paths.conf`.
+3. Die optionale Paketdatei `/usr/lib/vdr-suite/media-paths.conf`.
+
+Die Dateien enthalten pro Zeile einen Eintrag. Kommentare beginnen mit
+`#`. Eine leere lokale Datei deaktiviert dynamische Paketvorgaben. Ein
+ungültiger Eintrag verschiebt den Abgleich und fällt auf keine andere
+Quelle zurück. Der letzte gültige Laufzeitstand kann dabei bestehen bleiben.
+Lokale Dateien und ihre Verzeichnisse müssen root gehören und für Gruppe
+und andere schreibgeschützt sein. Das Paket schreibt keine lokale Datei.
+
+| Modus | Wirkung bei exakter Übereinstimmung mit dem lokalen Inventar |
+|---|---|
+| `write=/mnt/archiv` | systemd-Schreibpfad bei bereits passenden Linux-Rechten |
+| `acl=/mnt/filme` | zusätzlich benannter Verzeichniszugriff für den Agenten |
+| `inherit=/mnt/import` | zusätzlich Default-ACL für neu angelegte Einträge |
+
+Diese Beispiele sind Alternativen für konkrete absolute Verzeichnisse.
+Ein Pfad darf nur einmal vorkommen. Die dynamischen Paketpfade dürfen sich
+nicht mit statischen Paketfreigaben überschneiden. Der Adapter akzeptiert
+ASCII-Buchstaben, Ziffern, Punkt, Unterstrich, Bindestrich und Schrägstrich,
+mindestens zwei Komponenten, maximal 512 Zeichen pro Pfad. Keine Globs.
+Das Entfernen einer dynamischen Freigabe widerruft keine bereits gesetzten
+ACLs oder unabhängigen systemd-Freigaben. Die bisherigen statischen
+Paketoptionen für das VDR-Ziel und die .update-Datei gelten separat.
+
+Beide VDR-Suite-OS-Profile beziehen laut [OS-Paketmanifest](https://github.com/hotzenplotz5/vdr-suite-os/blob/0e3ad1cbb0c8c8457d26138f52d00d1f11356ae8/debian/control)
+Daemon, Agent und Media Tools über vdr-suite-os-common. Der [bestehende
+First-Run-Aufruf](https://github.com/hotzenplotz5/vdr-suite-os/blob/0e3ad1cbb0c8c8457d26138f52d00d1f11356ae8/docs/suite-integration.md)
+verwendet den gemeinsamen Dienst. Die OS-Profile benötigen dafür keine
+eigene ACL-Logik. Ein installiertes Paket mit diesem Stand ist Voraussetzung.
+Die Paketveröffentlichung, der externe BitBake-Lauf und die OS-VM-Abnahme
+sind gesondert nachzuweisen.

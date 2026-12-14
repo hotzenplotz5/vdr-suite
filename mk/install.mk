@@ -25,6 +25,7 @@ DISTRIBUTION_FIRST_RUN_CHANNELS_CONF_PATH ?= /var/lib/vdr/channels.conf
 DISTRIBUTION_FIRST_RUN_CA_CERTIFICATE_PATH ?=
 DISTRIBUTION_MEDIA_WRITE_ROOTS ?=
 DISTRIBUTION_MEDIA_ACL_ROOTS ?=
+DISTRIBUTION_MEDIA_MANAGED_ROOTS ?=
 DISTRIBUTION_MEDIA_RECORDING_ROOT ?=
 
 .PHONY: stage-distribution-first-run-config
@@ -36,6 +37,7 @@ stage-distribution-first-run-config:
 		--ca-certificate-path "$(DISTRIBUTION_FIRST_RUN_CA_CERTIFICATE_PATH)" \
 		$(foreach path,$(DISTRIBUTION_MEDIA_WRITE_ROOTS),--media-write-root "$(path)") \
 		$(foreach path,$(DISTRIBUTION_MEDIA_ACL_ROOTS),--media-acl-root "$(path)") \
+		$(foreach path,$(DISTRIBUTION_MEDIA_MANAGED_ROOTS),--media-managed-root "$(path)") \
 		$(if $(DISTRIBUTION_MEDIA_RECORDING_ROOT),--media-recording-root "$(DISTRIBUTION_MEDIA_RECORDING_ROOT)")
 
 # Backwards-compatible MLD adapter: the implementation is shared.
@@ -44,6 +46,7 @@ MLD_FIRST_RUN_CHANNELS_CONF_PATH ?= /etc/vdr/channels.conf
 MLD_FIRST_RUN_CA_CERTIFICATE_PATH ?=
 MLD_MEDIA_WRITE_ROOTS ?=
 MLD_MEDIA_ACL_ROOTS ?=
+MLD_MEDIA_MANAGED_ROOTS ?=
 MLD_MEDIA_RECORDING_ROOT ?=
 
 .PHONY: stage-mld-first-run-config
@@ -55,6 +58,7 @@ stage-mld-first-run-config:
 		--ca-certificate-path "$(MLD_FIRST_RUN_CA_CERTIFICATE_PATH)" \
 		$(foreach path,$(MLD_MEDIA_WRITE_ROOTS),--media-write-root "$(path)") \
 		$(foreach path,$(MLD_MEDIA_ACL_ROOTS),--media-acl-root "$(path)") \
+		$(foreach path,$(MLD_MEDIA_MANAGED_ROOTS),--media-managed-root "$(path)") \
 		$(if $(MLD_MEDIA_RECORDING_ROOT),--media-recording-root "$(MLD_MEDIA_RECORDING_ROOT)")
 
 

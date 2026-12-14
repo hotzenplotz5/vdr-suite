@@ -27,6 +27,29 @@ class AutostartTests(unittest.TestCase):
         policy.start()
         self.addCleanup(policy.stop)
 
+    def test_managed_policy_host_precedence_on_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            vendor, local = Path(tmp) / "vendor", Path(tmp) / "local"
+            with patch.object(subject, "MEDIA_VENDOR", vendor), \
+                    patch.object(subject, "MEDIA_LOCAL", local), \
+                    patch.object(subject, "read_root_owned_media_dropin",
+                                 side_effect=lambda p: p.read_text()):
+                empty = (set(), set(), set())
+                self.assertEqual(subject.media_policy(), empty)
+                vendor.write_text("inherit=/mnt/media\nwrite=/mnt/films\n")
+                self.assertEqual(subject.media_policy(), ({"/mnt/media", "/mnt/films"},
+                                                          {"/mnt/media"}, {"/mnt/media"}))
+                local.write_text("acl=/data/local\n")
+                vendor.write_text("inherit=/mnt/new\n")
+                self.assertEqual(subject.media_policy(), ({"/data/local"}, {"/data/local"}, set()))
+                local.write_text("")
+                self.assertEqual(subject.media_policy(), empty)
+                local.write_text("write=/\n")
+                with self.assertRaises(subject.NotReady):
+                    subject.media_policy()
+                os.environ["VDR_SUITE_MEDIA_WRITE_ROOTS"] = "/srv/old"
+                self.assertEqual(subject.media_policy(), ({"/srv/old"}, set(), set()))
+
     def test_exact_native_scope_and_backend(self):
         roots = subject.media_roots("/mnt/New/Film /media/usb")
         rows = ("local\tlocal-media-import\t/mnt/New/Film\t/srv/tv\t*\tFilm\n"
