@@ -137,6 +137,11 @@ command = module.live_vaapi_command("ffmpeg", pathlib.Path("source.ts"),
 assert module.LIVE_DEINTERLACE_FILTER in command
 assert "h264_vaapi" in command and "libx264" not in command
 assert "+nobuffer" not in command and "aac" in command
+field_command = module.live_vaapi_command("ffmpeg", pathlib.Path("source.ts"),
+    pathlib.Path("out.mp4"), 20, 15, device, field_rate=True)
+assert module.LIVE_FIELD_DEINTERLACE_FILTER in field_command
+assert [i for i,(a,b) in enumerate(zip(command,field_command)) if a!=b] == [command.index(module.LIVE_DEINTERLACE_FILTER)]
+assert len(command)==len(field_command)
 assert module.live_output_supported({"streams": [
     dict(video, field_order="progressive"), dict(audio, codec_name="aac", channels=2)
 ], "format": {"duration": "20.01"}}, 20)
@@ -443,3 +448,20 @@ with tempfile.TemporaryDirectory(prefix="vdr-suite-first-run-test-") as temp:
     assert concurrent.read_text() == "operator-owned profile\n"
     assert not list(root.rglob(".media-first-run-*"))
 print("first-run calibration: PASS")
+
+
+# Verify actual packet timestamps rather than trusting a nominal FPS tag.
+def cadence_probe(fps, missing=False):
+    v = [dict(stream_index=0, pts_time=str(i/fps), duration_time=str(1/fps))
+         for i in range(fps*15) if not (missing and i==fps)]
+    a = [dict(stream_index=1, pts_time=str(.02+i*.02), duration_time=".02")
+         for i in range(750)]
+    return dict(streams=[dict(index=0,codec_type="video",r_frame_rate="50/1",level=42),
+                         dict(index=1,codec_type="audio")],packets=v+a)
+for fps in (25,50):
+    m = module.live_cadence_metrics(cadence_probe(fps), fps, 15)
+    assert m["cadence_matches"] and m["video_packets"] == fps*15
+    assert m["measured_fps"] == fps and m["audio_minus_video_start_ms"] == 20
+    assert not module.live_cadence_metrics(cadence_probe(fps,True),fps,15)["cadence_matches"]
+assert not module.live_cadence_metrics(cadence_probe(25),50,15)["cadence_matches"]
+print("live cadence packet metrics: PASS")

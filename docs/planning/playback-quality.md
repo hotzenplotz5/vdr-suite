@@ -563,6 +563,28 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
   test framework or mandatory release gate. Exact CI results pending.
   Browser/CEF/TV visual and latency/resource evidence remain open.
 
+### VAAPI.4 — cadence comparison before production change
+
+- Previous exact paired package builds now PASS (vaapivideo 3/3,
+  Image Next 4/4); Web gallery [CI 49561673499](https://github.com/hotzenplotz5/vdr-suite/actions/runs/49561673499) PASS.
+- Current production live hardware filter and v4 calibration both use
+  rate=frame (25i to 25p); the accepted existing calibration values
+  do not measure doubled output cadence. Do not silently substitute
+  rate=field under the same evidence key.
+- Existing calibrator gains an explicit read-only `--live-cadence-source`
+  comparison against the same supported 25i source segment. Frame and
+  field modes use the same hardware decode/encode, QP, geometry, audio
+  and fMP4 arguments, changing only the filter cadence. Reports measured
+  packet presentation intervals, picture count proxy, irregular gaps,
+  audio/video start/end PTS difference, codec level, bitrate, throughput
+  and elapsed time. It does not measure optical display latency or
+  subjective quality, and does not change any profile or live session.
+  No runtime setting or automatic activation. Real GPU run and client
+  decoding evidence remain necessary to choose the production path.
+- Existing tests cover command parity, measured cadence vs nominal rate,
+  missing fields and A/V timestamp offsets. Full regression and
+  hardware measurements remain open.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
@@ -571,7 +593,7 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
 | VAAPI.1 | Concrete reuse/owner decisions and comparison/acceptance matrix; identify necessary external interface changes and license implications. | Open |
 | VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Native provider and consumer exact-head CI PASS; paired ABI 2.8.4 raw/template package preparation and Image Next package PASS; local paired install/TV, ICC/JXL open |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | HEIF display derivative and API/UI wired; targeted CI and visual/performance acceptance open |
-| VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Open |
+| VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Read-only 25p/50p comparison implemented; CI and GPU evidence open |
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Open |
