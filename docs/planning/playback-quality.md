@@ -719,6 +719,34 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
   audit above does not establish that the fork has the same implementation.
   No product-code or installation change in this slice.
 
+### VAAPI.5 — optional provider and SuiteBridge source integration
+
+- Existing fork [hotzenplotz5/vdr-plugin-zapcache](https://github.com/hotzenplotz5/vdr-plugin-zapcache/tree/work/playback-quality)
+  now available. Branch starts at unchanged upstream 0.4.0 `d0cc5c4`.
+  [d39f925](https://github.com/hotzenplotz5/vdr-plugin-zapcache/commit/d39f925c81ce035a3e3ff088c4fa893123b493c6)
+  and [fed290a](https://github.com/hotzenplotz5/vdr-plugin-zapcache/commit/fed290a511172c7538f86e5e4077758520ec1b2d)
+  add the optional non-consuming snapshot and three buffer regressions,
+  matching exact channel ID, device and PID set. Provider copies the newest
+  independent PES window plus pending detector tail without native Take,
+  tuning, splice-arm or statistics changes. Fork CI has not yet run.
+- SuiteBridge vendors the exact MIT service header. Existing independent
+  live writer attempts a snapshot once at its already-required initial
+  frame-analysis threshold, not in the receive callback. Unique overlap
+  of at least eight whole TS packets and the full available common range,
+  TS header/continuity validation and existing capacity bound precede use.
+  Only the cached prefix strictly before the live input is prepended.
+  Trial reuses the writer/replay path; when no clean start is found or
+  analysis fails, the untouched detector/input are restored before the
+  ordinary path. No new tuner, worker, native control or public API.
+  Existing transport tests cover hit, miss, ambiguity, discontinuity,
+  mismatch and replay reset. Eight packets is a conservative optional
+  cache heuristic, not a new stream-admission requirement.
+- Focused branch CI extends the existing transport check and includes an
+  isolated paired VDR 2.8.4 provider/SuiteBridge build and provider unit
+  tests. CI and real VDR multi-client, tuner/preemption, A/V continuity,
+  startup latency and actual device transport tests are not yet verified.
+  Existing native local playback and Streamdev routes are not changed.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |

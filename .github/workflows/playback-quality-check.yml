@@ -4,6 +4,7 @@ on:
     branches: [work/playback-quality]
     paths:
       - 'addons/image-gallery/**'
+      - 'vdr-plugin-suite-bridge/**'
       - 'core/media/**'
       - 'core/daemon/include/HbbtvMediaSocketProbe.h'
       - 'core/daemon/src/LiveMediaSessionRuntime.cpp'
@@ -50,3 +51,30 @@ jobs:
         run: make test-http-listener-partial-request-timeout
       - name: Existing browser Live-TV playback regression
         run: node web/frontend/tests/test_live_tv_playback.js
+      - name: Existing SuiteBridge TS transport regression
+        run: make test-phase65-live-ts-transport-buffer
+  network-zapcache:
+    name: Optional ZapCache and SuiteBridge VDR 2.8.4 paired build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: hotzenplotz5/vdr-plugin-zapcache
+          ref: fed290a511172c7538f86e5e4077758520ec1b2d
+          path: zapcache-ci
+          persist-credentials: false
+      - name: Existing VDR source-build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential git gettext pkg-config libfreetype-dev libfontconfig-dev catch2
+          git clone --quiet --depth 1 --branch 2.8.4 https://github.com/vdr-projects/vdr.git "$RUNNER_TEMP/vdr"
+          make -C "$RUNNER_TEMP/vdr" include-dir vdr.pc
+      - name: Build exact provider and consumer against the same VDR ABI
+        run: |
+          cmp zapcache-ci/zapcache_service.h vdr-plugin-suite-bridge/zapcache_service.h
+          make -C zapcache-ci -j2 VDRDIR="$RUNNER_TEMP/vdr" INCLUDES="-isystem $RUNNER_TEMP/vdr/include" libvdr-zapcache.so
+          make -C zapcache-ci/tests -j2 VDRINCDIR="$RUNNER_TEMP/vdr/include" test
+          make -C vdr-plugin-suite-bridge -j2 VDRDIR="$RUNNER_TEMP/vdr" INCLUDES="-I../core/agent/include -isystem $RUNNER_TEMP/vdr/include" check-build

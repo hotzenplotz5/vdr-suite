@@ -349,3 +349,17 @@ handoff, following the Music control pattern. VDR owns Setup.Save; no key is
 returned or logged by the bridge. No automatic replay on timeout. Existing
 control-plane tests cover typed encoding, unchanged-key omission and actual
 socket/main-thread fixture dispatch. Full plugin/Core/UI verification pending.
+
+### VAAPI.5 optional independent live snapshot
+
+The existing writer may attempt `ZapCache-Snapshot-v1.0` once before its first
+frame analysis, only for an already attached independent receiver. The MIT
+header is copied from the provider at `fed290a511172c7538f86e5e4077758520ec1b2d`.
+The provider compares the exact channel, device and PID view. SuiteBridge
+requires unique ordered packet overlap, rejects TS discontinuities, and feeds
+only the preceding cached bytes into its existing detector/replay pipeline.
+A trial without a valid clean start restores the untouched live detector and
+input. Missing provider, cache miss or mismatch keeps ordinary startup. Native
+LocalView, VDR tuner selection, PAT/PMT, permissions and transport remain unchanged.
+The existing transport test target includes packet overlap and trial reset cases.
+This is source integration; paired build and real VDR/client evidence are separate.

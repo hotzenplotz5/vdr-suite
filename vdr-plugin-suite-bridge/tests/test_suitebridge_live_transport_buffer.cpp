@@ -330,6 +330,69 @@ void TestBatchedSocketPrefixBeforeConsumerReads()
   ::close(sockets[1]);
 }
 
+std::vector<std::uint8_t> SnapshotPackets(unsigned first, unsigned end)
+{
+  std::vector<std::uint8_t> result;
+  for (unsigned seq = first; seq < end; ++seq) {
+    auto packet = MakePacket(seq);
+    packet[1] = 0x01; // PID 0x100
+    packet[2] = 0x00;
+    packet[3] = 0x10 | (seq & 15);
+    result.insert(result.end(), packet.begin(), packet.end());
+  }
+  return result;
+}
+
+void TestSnapshotPrefix()
+{
+  constexpr auto bytes = SuiteBridgeTsPacketBuffer::PacketSize;
+  const auto cached = SnapshotPackets(0, 24);
+  const auto live = SnapshotPackets(8, 32);
+  assert(SuiteBridgeSnapshotPrefix(cached.data(), cached.size(),
+                                  live.data(), live.size()) == 8 * bytes);
+  const auto shortLive = SnapshotPackets(8, 16);
+  assert(SuiteBridgeSnapshotPrefix(cached.data(), cached.size(),
+                                  shortLive.data(), shortLive.size()) == 8 * bytes);
+  assert(SuiteBridgeSnapshotPrefix(cached.data(), cached.size(),
+                                  live.data(), 7 * bytes) == 0);
+  const auto unrelated = SnapshotPackets(40, 56);
+  assert(SuiteBridgeSnapshotPrefix(cached.data(), cached.size(),
+                                  unrelated.data(), unrelated.size()) == 0);
+  auto repeated = cached;
+  repeated.insert(repeated.end(), cached.begin(), cached.end());
+  assert(SuiteBridgeSnapshotPrefix(repeated.data(), repeated.size(),
+                                  live.data(), live.size()) == 0);
+  auto changed = cached;
+  changed[20 * bytes + 17] ^= 1; // mismatch after the first eight packets
+  assert(SuiteBridgeSnapshotPrefix(changed.data(), changed.size(),
+                                  live.data(), live.size()) == 0);
+  changed = cached;
+  changed[3 * bytes + 3] ^= 1; // continuity mismatch in cached prefix
+  assert(SuiteBridgeSnapshotPrefix(changed.data(), changed.size(),
+                                  live.data(), live.size()) == 0);
+  changed = cached;
+  changed[3 * bytes + 3] |= 0x20;
+  changed[3 * bytes + 4] = 1;
+  changed[3 * bytes + 5] = 0x80; // discontinuity indicator
+  assert(SuiteBridgeSnapshotPrefix(changed.data(), changed.size(),
+                                  live.data(), live.size()) == 0);
+}
+
+void TestReplayTrialReset()
+{
+  SuiteBridgeTsReplayBuffer replay(4);
+  assert(replay.Push(MakePacket(1), true) == SuiteBridgeTsReplayBuffer::PushResult::Accepted);
+  replay.Reset();
+  SuiteBridgeTsReplayBuffer::Sequence cursor = 0;
+  assert(!replay.StartCursor(cursor));
+  assert(replay.NextSequence() == 0);
+  assert(replay.Push(MakePacket(2), true) == SuiteBridgeTsReplayBuffer::PushResult::Accepted);
+  assert(replay.StartCursor(cursor) && cursor == 0);
+  SuiteBridgeTsReplayBuffer::Packet packet{};
+  assert(replay.Read(cursor, packet) == SuiteBridgeTsReplayBuffer::ReadResult::Available);
+  assert(packet == MakePacket(2));
+}
+
 void TestReplayStartUnavailableUntilCleanBoundary()
 {
   SuiteBridgeTsReplayBuffer buffer(4);
@@ -487,6 +550,8 @@ int main()
   TestAbandonedConsumerWindow();
   TestReplayBatchPreservesOrderAndWrap();
   TestBatchedSocketPrefixBeforeConsumerReads();
+  TestSnapshotPrefix();
+  TestReplayTrialReset();
   TestReplayStartUnavailableUntilCleanBoundary();
   TestReplayReconnectStartsAtLatestCleanBoundary();
   TestReplayPreStartHistoryMayBeDiscarded();

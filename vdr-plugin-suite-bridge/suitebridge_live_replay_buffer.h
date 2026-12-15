@@ -3,6 +3,8 @@
 
 #include "suitebridge_live_transport_buffer.h"
 
+#include <array>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -102,6 +104,14 @@ public:
     return ReadResult::Available;
   }
 
+  // Only used by the writer before publishing its first cursor.
+  void Reset() noexcept
+  {
+    oldestSequence_ = nextSequence_ = startSequence_ = 0;
+    size_ = 0;
+    haveStart_ = false;
+  }
+
   std::size_t CapacityPackets() const noexcept { return slots_.size(); }
   std::size_t Size() const noexcept { return size_; }
   Sequence OldestSequence() const noexcept { return oldestSequence_; }
@@ -115,5 +125,52 @@ private:
   std::size_t size_ = 0;
   bool haveStart_ = false;
 };
+
+// Return only bytes strictly before an unambiguous exact overlap with the
+// beginning of this receiver's live stream. The caller has already matched
+// the channel/device and PID view. A miss does not change either stream.
+inline std::size_t SuiteBridgeSnapshotPrefix(
+    const std::uint8_t *cached, std::size_t cachedSize,
+    const std::uint8_t *live, std::size_t liveSize) noexcept
+{
+  constexpr std::size_t packetSize = SuiteBridgeTsPacketBuffer::PacketSize;
+  constexpr std::size_t evidence = 8 * packetSize;
+  if (!cached || !live || cachedSize % packetSize || liveSize % packetSize ||
+      cachedSize < evidence || liveSize < evidence) return 0;
+
+  std::size_t match = cachedSize;
+  for (std::size_t pos = 0; pos <= cachedSize - evidence; pos += packetSize) {
+    if (std::memcmp(cached + pos, live, evidence) != 0) continue;
+    if (match != cachedSize) return 0; // ambiguous
+    match = pos;
+  }
+  if (match == cachedSize || match == 0) return 0;
+  const std::size_t overlap = std::min(cachedSize - match, liveSize);
+  if (std::memcmp(cached + match, live, overlap) != 0) return 0;
+
+  // Reject discontinuities, corrupt/scrambled packets and unexpected CC
+  // changes in the candidate prefix and its matched continuation. A valid
+  // duplicate or unusual adaptation sequence can conservatively miss.
+  std::array<int, 8192> last;
+  last.fill(-1);
+  for (std::size_t pos = 0; pos < match + overlap; pos += packetSize) {
+    const auto *p = cached + pos;
+    if (p[0] != SuiteBridgeTsPacketBuffer::SyncByte ||
+        (p[1] & 0x80) || (p[3] & 0xC0)) return 0;
+    const unsigned pid = ((p[1] & 0x1F) << 8) | p[2];
+    const unsigned control = (p[3] >> 4) & 3;
+    const int cc = p[3] & 15;
+    if (!control || pid == 0x1FFF) return 0;
+    if (control & 2) {
+      if ((control == 2 && p[4] != 183) ||
+          (control == 3 && p[4] > 182) ||
+          (p[4] && (p[5] & 0x80))) return 0;
+    }
+    if (last[pid] >= 0 &&
+        cc != ((last[pid] + ((control & 1) ? 1 : 0)) & 15)) return 0;
+    last[pid] = cc;
+  }
+  return match;
+}
 
 #endif
