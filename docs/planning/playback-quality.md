@@ -602,6 +602,25 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
   for both actual codec conversion and existing policy, not another decoder
   or a new runtime gate. No claim of live source or client acceptance.
 
+### VAAPI.4 — Live startup timing
+
+- Exact codec/cadence regression [49579798171](https://github.com/hotzenplotz5/vdr-suite/actions/runs/49579798171) passed.
+- Extend existing non-consuming socket-prefix evidence: time to first
+  188 bytes (not necessarily a valid packet), first probe launch and
+  cumulative prefix-probe work. Retain the same 2100 ms aggregate budget,
+  same socket and actual ffprobe decisions; no extra receiver or probe.
+- Existing runtime emits one correlated live_startup summary per
+  successful provision: workspace, provider open, preparation, socket
+  connect, codec probe, policy/plan, worker start and total provision
+  durations. Existing HTTP FIFO writer reports queue/header/FIFO wait and
+  first successful write of live.fmp4 bytes, correlated by workspace.
+  No new network/API fields or credentials; first HTTP bytes may be
+  only the initialization segment, not a video frame or sound.
+- Existing real TS runtime fixture verifies diagnostic correlation and
+  unchanged byte-for-byte handoff, one socket, fallback and delayed source.
+  No added startup waiting or client changes. CI pending. Actual
+  first video/audio, browser and device decoder timing still open.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |

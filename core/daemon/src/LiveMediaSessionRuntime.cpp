@@ -187,6 +187,11 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         }
     }
 
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
+    const auto ms = [](auto from, auto to) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count();
+    };
     auto workspace = std::make_unique<MediaSessionWorkspace>(workspaceRoot_);
     const auto workspaceResult = workspace->prepareLive(workspaceId);
     if (!workspaceResult.ready) {
@@ -196,7 +201,9 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         return result;
     }
 
+    const auto workspaceReady = Clock::now();
     const auto opened = providerRuntime_.open(preparation, leaseId);
+    const auto providerOpened = Clock::now();
     if (!opened.opened) {
         result.reasonCode = opened.reasonCode.empty()
             ? "live_provider_open_failed" : opened.reasonCode;
@@ -240,9 +247,12 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
     // One provider connection: ffprobe only reads a bounded MSG_PEEK copy.
     // Whether copy is selected or not, the worker inherits this same socket.
     // A failed connection attempt leaves the original unix:// path available.
+    const auto connectStarted = Clock::now();
     hbbtv_media::SocketProbe source(opened.unixSocketPath,
                                     hbbtv_media::SocketMode::BoundedLive);
+    const auto connected = Clock::now();
     const auto evidence = source.videoEvidence(workspace->directory(), clientCapabilities);
+    const auto probed = Clock::now();
     if (evidence.copy) {
         presentation.videoAction = MediaTrackAction::Copy;
         presentation.deinterlaceVideo = false;
@@ -254,7 +264,11 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
     // Keep source evidence separate from the calibrated encoder decision.
     // These bounded numeric diagnostics do not expose private socket paths.
     std::cerr << "live_codec_probe session_id=" << sessionId
+              << " workspace=" << workspaceId
               << " attempts=" << evidence.attempts
+              << " first_packet_bytes_ms=" << evidence.firstPacketBytesMs
+              << " first_probe_ms=" << evidence.firstProbeMs
+              << " probe_work_ms=" << evidence.probeWorkMs
               << " sample_bytes=" << evidence.sampleBytes
               << " elapsed_ms=" << evidence.elapsedMs
               << " evidence=" << evidence.reason
@@ -305,6 +319,7 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         return result;
     }
 
+    const auto spawnStarted = Clock::now();
     const pid_t pid = workerSpawner_(
         command.argv, workspace->directory(), workspace->logPath(), source.fd());
     if (pid <= 0) {
@@ -351,6 +366,21 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
     result.ready = true;
     result.workerPid = pid;
     result.reasonCode = "live_stream_worker_active";
+    const auto ready = Clock::now();
+    std::cerr << "live_startup session_id=" << sessionId
+              << " workspace=" << workspaceId
+              << " workspace_ms=" << ms(started, workspaceReady)
+              << " provider_open_ms=" << ms(workspaceReady, providerOpened)
+              << " prepare_ms=" << ms(providerOpened, connectStarted)
+              << " socket_connect_ms=" << ms(connectStarted, connected)
+              << " codec_probe_ms=" << ms(connected, probed)
+              << " policy_plan_ms=" << ms(probed, spawnStarted)
+              << " worker_start_ms=" << ms(spawnStarted, ready)
+              << " total_provision_ms=" << ms(started, ready)
+              << " video=" << (result.presentation.videoAction == MediaTrackAction::Copy ? "copy" :
+                  result.presentation.videoEncoderBackend == MediaVideoEncoderBackend::Vaapi ? "vaapi" : "x264")
+              << " inherited_socket=" << (source.fd() >= 0 ? 1 : 0)
+              << std::endl;
     return result;
 }
 

@@ -108,6 +108,9 @@ struct VideoEvidence
     unsigned attempts = 0;
     std::size_t sampleBytes = 0;
     long long elapsedMs = 0;
+    long long firstPacketBytesMs = -1; // first 188 bytes, not a decoded picture
+    long long firstProbeMs = -1;
+    long long probeWorkMs = 0;
     const char* reason = "no_connection";
 };
 
@@ -221,6 +224,9 @@ private:
         VideoEvidence evidence;
         evidence.reason = "no_sample";
         unsigned attempts = 0;
+        long long firstPacketBytesMs = -1;
+        long long firstProbeMs = -1;
+        long long probeWorkMs = 0;
 
         for (;;) {
             const auto n = ::recv(fd_, prefix.data(), prefix.size(),
@@ -234,6 +240,8 @@ private:
             if (n > 0) {
                 // A short trailing packet is not useful to the TS demuxer.
                 const auto aligned = static_cast<std::size_t>(n) / 188 * 188;
+                if (aligned >= 188 && firstPacketBytesMs < 0)
+                    firstPacketBytesMs = duration_cast<milliseconds>(now - started).count();
                 if (aligned > count) {
                     count = aligned;
                     lastGrowth = now;
@@ -257,7 +265,11 @@ private:
                 // Retain the previous per-process allowance when the
                 // aggregate budget permits it, including on a loaded host.
                 const auto timeout = std::min(remaining, milliseconds(1500));
+                const auto probeStarted = steady_clock::now();
+                if (firstProbeMs < 0)
+                    firstProbeMs = duration_cast<milliseconds>(probeStarted - started).count();
                 evidence = probePrefix(directory, client, prefix, count, timeout);
+                probeWorkMs += duration_cast<milliseconds>(steady_clock::now() - probeStarted).count();
                 lastProbeBytes = count;
                 ++attempts;
                 if (evidence.copy || (evidence.nativeCandidate && !evidence.format.nativeCalibrationKey().empty()) ||
@@ -273,6 +285,9 @@ private:
             std::this_thread::sleep_for(milliseconds(20));
         }
         evidence.attempts = attempts;
+        evidence.firstPacketBytesMs = firstPacketBytesMs;
+        evidence.firstProbeMs = firstProbeMs;
+        evidence.probeWorkMs = probeWorkMs;
         evidence.sampleBytes = lastProbeBytes;
         evidence.elapsedMs = duration_cast<milliseconds>(
             steady_clock::now() - started).count();

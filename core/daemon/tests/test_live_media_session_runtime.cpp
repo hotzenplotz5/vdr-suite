@@ -19,6 +19,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <iostream>
+#include <sstream>
 #include <thread>
 #include <string>
 #include <sys/wait.h>
@@ -830,11 +832,23 @@ int main()
         assert(issued.issued);
         auto client = browserCapabilities();
         if (sourceCase.limitWidth) client.maxVideoWidth = 640;
+        std::ostringstream startupLog;
+        auto* oldLog = std::cerr.rdbuf(startupLog.rdbuf());
         const auto provision = copyRuntime.provisionHls(
             issued.session.sessionId, issued.session.workspaceId,
             issued.session.leaseId, issued.session.grantId,
             preparation, client);
+        std::cerr.rdbuf(oldLog);
         assert(provision.ready);
+        const auto log = startupLog.str();
+        assert(log.find("live_startup session_id=" + issued.session.sessionId) != std::string::npos);
+        assert(log.find("workspace=" + issued.session.workspaceId) != std::string::npos);
+        assert(log.find("first_packet_bytes_ms=-1") == std::string::npos);
+        assert(log.find("first_probe_ms=-1") == std::string::npos);
+        assert(log.find("probe_work_ms=") != std::string::npos);
+        assert(log.find("total_provision_ms=") != std::string::npos);
+        assert(log.find("inherited_socket=1") != std::string::npos);
+        assert(log.find(transport.socketPath) == std::string::npos);
         producer.join();
         // A second socket connection would remain queued in this listener.
         const int flags = ::fcntl(listener, F_GETFL);

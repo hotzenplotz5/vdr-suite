@@ -5,6 +5,10 @@ on:
     paths:
       - 'addons/image-gallery/**'
       - 'core/media/**'
+      - 'core/daemon/include/HbbtvMediaSocketProbe.h'
+      - 'core/daemon/src/LiveMediaSessionRuntime.cpp'
+      - 'core/daemon/tests/test_live_media_session_runtime.cpp'
+      - 'core/http/src/SimpleHttpListener.cpp'
       - 'core/daemon/src/DaemonRuntimeInitialization.cpp'
       - 'core/http/tests/test_test_http_server.cpp'
       - 'clients/reference-js/public-v1-client.js'
@@ -28,7 +32,7 @@ jobs:
       - name: Existing gallery test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential make pkg-config libssl-dev libheif-dev libheif-plugin-libde265 libjpeg-dev ffmpeg nodejs
+          sudo apt-get install -y --no-install-recommends build-essential make pkg-config libssl-dev libheif-dev libheif-plugin-libde265 libjpeg-dev libsqlite3-dev libcrypt-dev ffmpeg nodejs
       - name: Existing image gallery and artwork tests
         run: |
           make test-addon-image-heif test-addon-image-api test-addon-image-gallery-frontend test-artwork-preview-cache
@@ -37,3 +41,5 @@ jobs:
         run: |
           python3 tools/tests/test_vdr_suite_media_calibrate.py
           make test-phase65-media-transcode-policy test-phase65-live-media-adaptation
+      - name: Existing live session runtime regression
+        run: make test-phase65-live-media-session-runtime
