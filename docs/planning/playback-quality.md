@@ -187,13 +187,54 @@ Source HDR evidence is explicitly not client HDR capability evidence.
   version/release change. Native TV test must include a configured WebP
   source, thumbnail, selected full-picture output, slideshow and Back.
 
+### VAAPI.2 — native WebP and HEIF SDR candidate (2026-12-15)
+
+- WebP admission [a6f1804](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/a6f1804ea956350cd6940d45addbac4a48942178):
+  [CI 49537945228](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49537945228)
+  **4/4 jobs PASS**, including the exact Resolute VDR 2.8.4 ABI package.
+  Physical TV acceptance remains NOT_VERIFIED.
+- Native HEIF SDR: [ed058d0](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/ed058d05aa112a42148d4f4974af54209ed91231)
+  independently implements the primary-image adapter using libheif's public
+  APIs. Both the existing thumbnail worker and full-picture worker consume
+  its RGB24 AVFrame; no second player, OSD, cache, database or API. libheif
+  applies grid and container transforms; do not apply EXIF again to HEIF
+  slideshow data. Default and package/example filename filters admit HEIC/HEIF,
+  explicit operator source filters are retained. The new decoder uses per-decode
+  contexts, one shared library lifetime and a 64 MP/16384-side image budget,
+  not a new limit on existing FFmpeg formats. Source read-only behavior and
+  existing authorization/source boundaries stay unchanged.
+- Follow-up [5e90f42](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/5e90f42d470d8463c9a8d51c20884e586c617fc4)
+  is the current native candidate. Debian adds libheif-dev >=1.15 and recommends
+  the separate libde265 decoder plugin. Non-Debian source builds without the
+  optional libheif library retain existing formats and do not advertise HEIF
+  through default scanning or SuiteOSD services. No mandatory MLD dependency
+  or package recipe change without verifying the actual target. MLD runtime
+  and packaging remain NOT_VERIFIED.
+- Test `python3 tests/heif-fixtures.py` compiles the production adapter and
+  uses generated HEVC primary-item images (single, two-colour grid, irot,
+  mixed-case extensions and corrupt file); checks dimensions and distinct
+  pixel samples, not merely a successful decode. The current candidate also
+  compiles and exercises the no-libheif adapter. On intermediate
+  [CI 49545215979](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49545215979)
+  HEIF fixture step and both VDR 2.8.4/Skindesigner compile jobs passed;
+  full final-head build evidence belongs to
+  [CI 49545445816](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49545445816).
+  This is offline adapter evidence plus source/compile checks, not full
+  VDR menu/OSD/TV acceptance.
+- High-bit-depth/HDR/ICC/PQ/HLG colour conversion and output are deliberately
+  unresolved: this candidate converts to RGB24 for the existing SDR renderer.
+  It does not claim HDR fidelity, AVIF or JPEG XL support. Full-size memory
+  use, cancellation during a large HEIF decode, native carousel/zoom, slideshow
+  and Back, existing JPEG/WebP regression and real TV output require further
+  tests. No installation, version release, main merge or upstream PR mutation.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
 | --- | --- | --- |
 | VAAPI.0 | Complete current source inventory, actual dependencies, existing test and calibration inventory, actual output paths and known hardware evidence; identify proven gaps without duplicating working features. | Initial inventory above; detailed decoder, cache, Streamdev/ZapCache and client composition audit open |
 | VAAPI.1 | Concrete reuse/owner decisions and comparison/acceptance matrix; identify necessary external interface changes and license implications. | Open |
-| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | First bounded WebP source slice committed; CI and native acceptance open; HEIF/HDR outstanding |
+| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | WebP 4/4 CI PASS; HEIF SDR source integrated and initial fixture PASS, final CI and native acceptance open; HDR outstanding |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | Open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Open |
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Open |
@@ -202,8 +243,8 @@ Source HDR evidence is explicitly not client HDR capability evidence.
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
-Next executable investigation: complete actual native HEIF fixture/decoder and
-package compatibility audit, decide shared decode boundary and high-depth output;
+Next executable investigation: complete native high-depth/color path assessment,
+verify the exact HEIF candidate's build evidence and memory/OSD lifecycle;
 then the Web fullscreen display-quality variant and network receiver contract.
 Reuse existing profiles, owners and test commands. VAAPI.0/1 broader evaluation
 remains open; WebP admission is a bounded independent parity fix.
