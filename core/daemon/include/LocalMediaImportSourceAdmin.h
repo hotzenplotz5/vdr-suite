@@ -34,7 +34,6 @@ constexpr const char* Lock = "/etc/vdr-suite/addon-approvals/rectools.import-run
 struct Source {
     std::string path;
     std::string name;
-    bool cleanupRequested = false;
 };
 struct Snapshot {
     std::string backend;
@@ -208,8 +207,9 @@ inline bool readLedger(Snapshot& out) {
             if (end == std::string::npos) break;
             off = end + 1;
         }
-        const bool cleanup = col.size() == 7U && col[6] == "cleanup";
-        if (cleanup) col.pop_back();
+        // Accept the retired PERM.13 flag on disk. Subsequent saves
+        // normalize it away without changing names or source IDs.
+        if (col.size() == 7U && col[6] == "cleanup") col.pop_back();
         if (col.size() < 5U || col.size() > 6U ||
             col[0] != local || col[4] != "*" || !rootSyntax(col[2]) ||
             !rootSyntax(col[3]) || !sourceName(
@@ -227,7 +227,7 @@ inline bool readLedger(Snapshot& out) {
         if (index == 0U) out.videoRoot = col[3];
         else if (col[3] != out.videoRoot) return false;
         out.sources.push_back({col[2], col.size() == 6U ? col[5] :
-            std::filesystem::path(col[2]).filename().string(), cleanup});
+            std::filesystem::path(col[2]).filename().string()});
         if (++index > 17U) return false;
     }
     if (out.sources.empty()) return false;
@@ -259,8 +259,7 @@ inline ApiResponse render(const Snapshot& snapshot, bool initialSetup = false) {
         if (i) result.body += ",";
         result.body += "{\"path\":\"" + escape(snapshot.sources[i].path) +
             "\",\"name\":\"" + escape(snapshot.sources[i].name) + "\",\"access\":" +
-            accessJson(report, i + 1) + ",\"cleanupRequested\":" +
-            (snapshot.sources[i].cleanupRequested ? "true" : "false") + "}";
+            accessJson(report, i + 1) + "}";
     }
     result.body += "],\"targetAccess\":" + accessJson(report, 0) + ",\"initialSetup\":";
     result.body += initialSetup ? "true}" : "false}";
@@ -350,15 +349,10 @@ inline bool parseBody(const std::string& body, std::string& backend,
     std::string line;
     sources.clear();
     while (std::getline(input, line)) {
-        constexpr char flag[] = "\tcleanup";
-        const bool cleanup = line.find('\t') != line.rfind('\t') &&
-            line.size() >= sizeof(flag)-1 &&
-            line.compare(line.size()-sizeof(flag)+1, sizeof(flag)-1, flag) == 0;
-        if (cleanup) line.resize(line.size()-sizeof(flag)+1);
         const auto tab = line.find('\t');
         if (tab == std::string::npos || line.find('\t', tab+1) != std::string::npos)
             return false;
-        const Source source{line.substr(0,tab),line.substr(tab+1),cleanup};
+        const Source source{line.substr(0,tab),line.substr(tab+1)};
         if (!safeRoot(source.path) || !sourceName(source.name)) return false;
         sources.push_back(source);
         if (sources.size() > 17U) return false;
@@ -454,7 +448,7 @@ inline ApiResponse save(const std::string& body,
                     << std::setfill('0') << i;
             output += backend + "\t" + id.str() + "\t" +
                 proposed[i].path + "\t" + current.videoRoot +
-                "\t*\t" + proposed[i].name + (proposed[i].cleanupRequested ? "\tcleanup\n" : "\n");
+                "\t*\t" + proposed[i].name + "\n";
         }
         if (output == "") { result = error(422, "empty_sources"); break; }
         // First-run packages may omit the empty source directory.

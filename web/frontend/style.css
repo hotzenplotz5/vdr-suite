@@ -4702,19 +4702,6 @@ body.channel-sorter-dragging * {
   padding: .85rem;
   border-radius: .65rem;
 }
-.settings-media-import-source-row label.settings-media-cleanup {
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: .65rem;
-  min-height: 2.75rem;
-  cursor: pointer;
-}
-.settings-media-import-source-editor .settings-media-cleanup input[type="checkbox"] {
-  width: 1.2rem;
-  height: 1.2rem;
-  padding: 0;
-  margin: 0;
-}
 .settings-media-import-source-editor input.settings-media-import-invalid {
   border: 1px solid #ef4444;
   outline-color: #ef4444;

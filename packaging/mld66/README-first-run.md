@@ -687,17 +687,17 @@ regulären Start laden oder den bestehenden First-Run-Dienst gezielt
 aufrufen. Den effektiven Zugriff in den Einstellungen kontrollieren.
 Ein offener Löschauftrag bleibt ein eigener Vorgang.
 
-### PERM.13 – Auswahl einzelner Unterordner im Webfrontend
+### PERM.14 – Automatische Rechte für Importverzeichnisse
 
 Falls MLD für einen Standort einen eigenen Medienordner bereitstellt,
 kann das Rezept mit `MLD_MEDIA_MANAGED_ROOTS = "children=/mnt/import"`
-dessen direkte Unterordner zur Auswahl zulassen. Der Pfad ist ein Beispiel.
+die automatische Freigabe seiner als Quellen gespeicherten direkten Unterordner aktivieren. Der Pfad ist ein Beispiel.
 Ohne bekannten Medienordner bleibt die Vorgabe leer. Keine persönlichen
 Ordner ins allgemeine Rezept eintragen. Das gleiche Format ist in der
 lokalen Datei aus PERM.11 möglich. Die Rangfolge aus PERM.11 gilt weiter.
 
-Der Benutzer wählt eine bereits vorhandene Quelle in den Einstellungen,
-fordert dort bei Bedarf Schreibzugriff an und speichert. Danach den
-tatsächlichen Agentenstatus prüfen. Für reinen Import bleibt die Option
-ausgeschaltet. Einzelheiten und Grenzen im
-[PERM-Vertrag](../../docs/planning/media-path-permissions.md#perm13--einzelne-importquellen-im-webeditor-freigeben).
+Der Benutzer speichert Pfad und Anzeigenamen. Die Suite gleicht die Rechte
+automatisch ab, auch für schon vorhandene Quellen. Bei gemischten Beständen
+mit reinen Lesequellen nur einzelne Schreibpfade freigeben. Das Löschen von
+Quelldateien benötigt weiterhin eine ausdrückliche Bestätigung. Einzelheiten und Grenzen im
+[PERM-Vertrag](../../docs/planning/media-path-permissions.md#perm14--automatischer-zugriff-auf-importquellen).

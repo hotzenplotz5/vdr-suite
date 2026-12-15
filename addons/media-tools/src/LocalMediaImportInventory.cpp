@@ -112,8 +112,8 @@ bool fields(const std::string& line, std::array<std::string, 6>& columns)
         if (i == 4U) {
             if (end != std::string::npos) {
                 columns[5] = line.substr(end + 1);
-                // Only the local host reconciler consumes the optional
-                // cleanup request. It cannot change source identity or label.
+                // Ignore the obsolete PERM.13 field in existing inventories.
+                // Access now follows the host policy automatically.
                 const auto flag = columns[5].find('\t');
                 if (columns[4] == "*" && flag != std::string::npos &&
                     columns[5].substr(flag) == "\tcleanup")

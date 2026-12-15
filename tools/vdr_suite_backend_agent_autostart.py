@@ -296,12 +296,14 @@ def selected_media_roots(text, backend, allowed, children=()):
     for index, row in enumerate(rows):
         cols = row.split("\t")
         ident = "local-media-import" if not index else f"local-media-root-{index:04d}"
-        requested = len(cols) == 7 and cols[6] == "cleanup"
-        if ((len(cols) not in (5, 6) and not requested) or
+        # Legacy PERM.13 rows are equivalent to normal saved sources.
+        if len(cols) == 7 and cols[6] == "cleanup":
+            cols.pop()
+        if (len(cols) not in (5, 6) or
                 cols[:2] != [backend, ident] or cols[4] != "*" or cols[3:4] != target):
             raise NotReady("unexpected local media inventory")
         selected.update(allowed.intersection(cols[2:4]))
-        if requested and str(Path(cols[2]).parent) in children:
+        if str(Path(cols[2]).parent) in children:
             source, video = Path(cols[2]), Path(cols[3])
             # A syntactically valid read source can still be ineligible for
             # cleanup. Do not retain an old grant when switching to one.

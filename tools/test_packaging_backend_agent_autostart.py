@@ -50,12 +50,17 @@ class AutostartTests(unittest.TestCase):
                 os.environ["VDR_SUITE_MEDIA_WRITE_ROOTS"] = "/srv/old"
                 self.assertEqual(subject.media_policy(), ({"/srv/old"}, set(), set()))
 
-    def test_children_require_explicit_local_request(self):
-        def selected(source, flag="\tcleanup", target="/srv/tv"):
+    def test_saved_children_automatically_follow_host_policy(self):
+        def selected(source, flag="", target="/srv/tv"):
             line = f"local\tlocal-media-import\t{source}\t{target}\t*\tFilm{flag}\n"
             return subject.selected_media_roots(line, "local", set(), {"/mnt/media"})
         self.assertEqual(selected("/mnt/media/films"), {"/mnt/media/films"})
-        self.assertFalse(selected("/mnt/media/films", ""))
+        self.assertEqual(selected("/mnt/media/films", "\tcleanup"), {"/mnt/media/films"})
+        self.assertFalse(selected("/mnt/other/films", "\tcleanup"))
+        plain = "local\tlocal-media-import\t/mnt/media/films\t/srv/tv\t*\n"
+        self.assertEqual(subject.selected_media_roots(plain, "local", set(), {"/mnt/media"}),
+                         {"/mnt/media/films"})
+        self.assertFalse(subject.selected_media_roots(plain, "local", set()))
         for path in ("/mnt/media", "/mnt/media/films/extra", "/mnt/media2/films",
                      "/mnt/media/.admin", "/mnt/media/..", "/mnt/media//unsafe",
                      "/mnt/media/dir%p", "/etc/systemd"):

@@ -49,8 +49,7 @@ function harness(reply, restored, initialSources, sourceReadFailure) {
           }
           sourceStore.sources = decodeURIComponent(body.entries)
             .split('\n').map(function (line) {
-              const [path, name, request] = line.split('\t');
-              if (request === 'cleanup') return {path, name, cleanupRequested: true};
+              const [path, name] = line.split('\t');
               return {path, name};
             });
           sourceStore.revision = '1234567890abcdf0';
@@ -403,9 +402,14 @@ async function test() {
     {path: '/srv/video/Serien', name: 'Serien'},
     {path: '/srv/video/Filme', name: 'Filme'}
   ]);
-  assert(managed.elements.some(e => e.textContent.includes(
-    'Gespeichert. Der Backend-Agent übernimmt') &&
-    e.textContent.includes('Die lokale Systemkonfiguration bestimmt die Schreibfreigaben')));
+  assert(managed.elements.some(e =>
+    e.textContent.includes('Gespeichert. Die Suite prüft den Zugriff automatisch.')));
+  assert(!managed.elements.some(e => e.type === 'checkbox' &&
+    rows.children.some(row => row.children.some(label => label.children.includes(e)))));
+  const sent = managed.requests.find(r => r.url === '/api/v1/addons/rectools/sources' &&
+    r.options.method === 'POST');
+  assert.equal(decodeURIComponent(JSON.parse(sent.options.body).entries),
+    '/srv/video/Serien\tSerien\n/srv/video/Filme\tFilme');
 
   // Remove one existing entry; save again without restarting the Agent.
   rows.children[1].children.find(e =>
@@ -415,22 +419,9 @@ async function test() {
   assert.equal(managed.sourceStore.sources.length, 1);
   assert.equal(managed.sourceStore.sources[0].path, '/srv/video/Serien');
 
-  const cleanup = rows.children[0].children[2].children[0];
-  assert.equal(cleanup.checked, false);
-  cleanup.checked = true;
-  cleanup.handlers.change();
-  save.handlers.click();
-  await flush();
-  assert.equal(managed.sourceStore.sources[0].cleanupRequested, true);
-  assert.equal(rows.children[0].children[2].children[0].checked, true);
-  assert(managed.elements.some(e => e.textContent.includes('Schreibzugriff angefordert')));
-  const edited = rows.children[0].children[0].children[0];
-  edited.value = '/srv/video/Andere';
-  edited.handlers.input();
-  assert.equal(rows.children[0].children[2].children[0].checked, false);
   // Invalid paths never produce a mutation, even with a valid admin session.
   add.handlers.click();
-  rows.children[1].children[0].children[0].value = '/srv/video/Andere/sub';
+  rows.children[1].children[0].children[0].value = '/srv/video/Serien/sub';
   rows.children[1].children[0].children[0].handlers.input();
   rows.children[1].children[1].children[0].value = 'Unsicher';
   rows.children[1].children[1].children[0].handlers.input();

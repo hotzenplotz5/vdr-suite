@@ -500,14 +500,11 @@ print("allowed" if allowed else "denied")
                 agent.reconcile_media_paths()
                 self.assertFalse(overlay.exists())
                 self.assertFalse(writable(ro))
-                # A distribution supplies only the media container. The
-                # authenticated editor requests exactly one direct child.
+                # The already saved source becomes eligible automatically
+                # when the host designates its parent as a media container.
                 unit["DropInPaths"] = ""
                 policy.write_text(f"children={root}\n")
-                agent.reconcile_media_paths()
-                self.assertFalse(overlay.exists())
-                select(ro)
-                ledger.write_text(ledger.read_text().rstrip("\n") + "\tcleanup\n")
+                unchanged = ledger.read_bytes()
                 with patch.object(agent, "mount_id", side_effect=[1, 2]):
                     agent.reconcile_media_paths()
                 self.assertFalse(overlay.exists())
@@ -517,11 +514,16 @@ print("allowed" if allowed else "denied")
                 self.assertTrue(writable(ro))
                 self.assertFalse(writable(root))
                 self.assertFalse(writable(target))
-                select(ro)
+                self.assertEqual(ledger.read_bytes(), unchanged)
+                # Replacing the source with an out-of-scope directory
+                # withdraws the dynamic namespace grant.
+                nested = ro / "nested"
+                nested.mkdir()
+                ledger.write_text(f"default\tlocal-media-import\t{nested}\t{target}\t*\tNested\n")
                 agent.reconcile_media_paths()
                 self.assertFalse(overlay.exists())
                 self.assertTrue(writable(ro))  # No destructive ACL rollback.
-                print("PERM_CHILD_OPT_IN_AND_WITHDRAWAL=PASS")
+                print("PERM_CHILD_AUTOMATIC_ACCESS_AND_WITHDRAWAL=PASS")
                 self.assertEqual(original.read_bytes(), b"keep")
                 self.assertEqual(original.stat().st_ino, before.st_ino)
                 self.assertEqual(original.stat().st_mode, before.st_mode)
