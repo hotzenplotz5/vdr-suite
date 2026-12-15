@@ -17,6 +17,9 @@ on:
       - 'web/frontend/modules/image-gallery.js'
       - 'web/frontend/api/session-frontend-sync.js'
       - 'web/frontend/tests/test_live_tv_playback.js'
+      - 'web/frontend/tests/test_live_tv_continuous_mse_backpressure.js'
+      - 'web/frontend/tests/test_phase65d_continuous_fmp4_mse_backpressure.js'
+      - 'web/frontend/tests/test_live_tv_eof_recovery.js'
       - 'web/frontend/tests/test_image_gallery*'
       - 'api/openapi.json'
       - 'tools/vdr_suite_media_calibrate.py'
@@ -50,7 +53,9 @@ jobs:
       - name: Existing HTTP listener and media FIFO regression
         run: make test-http-listener-partial-request-timeout
       - name: Existing browser Live-TV playback regression
-        run: node web/frontend/tests/test_live_tv_playback.js
+        run: |
+          node web/frontend/tests/test_live_tv_playback.js
+          make test-phase65d-continuous-fmp4-mse-backpressure
       - name: Existing SuiteBridge TS transport regression
         run: make test-phase65-live-ts-transport-buffer
   network-zapcache:

@@ -396,7 +396,7 @@
     return (videoCodec ? 'video/mp4' : 'audio/mp4') + '; codecs="' + codecs.join(',') + '"';
   }
 
-  function waitForSourceOpen(mediaSource) {
+  function waitForSourceOpen(mediaSource, setCancel) {
     if (mediaSource.readyState === 'open') return Promise.resolve();
     return new Promise(function (resolve, reject) {
       function opened() {
@@ -410,13 +410,15 @@
       function cleanup() {
         mediaSource.removeEventListener('sourceopen', opened);
         mediaSource.removeEventListener('sourceclose', closed);
+        setCancel(null);
       }
+      setCancel(closed);
       mediaSource.addEventListener('sourceopen', opened);
       mediaSource.addEventListener('sourceclose', closed);
     });
   }
 
-  function sourceBufferOperation(sourceBuffer, action) {
+  function sourceBufferOperation(sourceBuffer, action, setCancel) {
     return new Promise(function (resolve, reject) {
       function done() {
         cleanup();
@@ -429,7 +431,9 @@
       function cleanup() {
         sourceBuffer.removeEventListener('updateend', done);
         sourceBuffer.removeEventListener('error', failed);
+        setCancel(null);
       }
+      setCancel(done);
       sourceBuffer.addEventListener('updateend', done);
       sourceBuffer.addEventListener('error', failed);
       try {
@@ -441,15 +445,15 @@
     });
   }
 
-  function appendBytes(sourceBuffer, value) {
+  function appendBytes(sourceBuffer, value, setCancel) {
     const bytes = bytesView(value);
     if (!bytes || bytes.byteLength === 0) return Promise.resolve();
     return sourceBufferOperation(sourceBuffer, function () {
       sourceBuffer.appendBuffer(bytes);
-    });
+    }, setCancel);
   }
 
-  function trimContinuousHistory(sourceBuffer, video) {
+  function trimContinuousHistory(sourceBuffer, video, setCancel) {
     const currentTime = Math.max(0, Number(video && video.currentTime) || 0);
     const removeUntil = currentTime - CONTINUOUS_BUFFER_HISTORY_SECONDS;
     if (removeUntil <= 0 || !sourceBuffer.buffered || sourceBuffer.buffered.length === 0) {
@@ -462,7 +466,7 @@
     }
     return sourceBufferOperation(sourceBuffer, function () {
       sourceBuffer.remove(start, end);
-    });
+    }, setCancel);
   }
 
   function continuousBufferedAheadSeconds(sourceBuffer, video) {
@@ -514,6 +518,20 @@
     let destroyed = false;
     let initAppended = false;
     let bufferRoomWait = null;
+    let cancelSourceOpen = null;
+    let cancelSourceOperation = null;
+    const setOpenCancel = function (cancel) { cancelSourceOpen = cancel; };
+    const setOperationCancel = function (cancel) { cancelSourceOperation = cancel; };
+
+    function cancelReader(value) {
+      if (!value || typeof value.cancel !== 'function') return;
+      try {
+        const cancellation = value.cancel();
+        if (cancellation && typeof cancellation.catch === 'function') {
+          cancellation.catch(function () {});
+        }
+      } catch (error) {}
+    }
 
     function releaseBufferRoomWait() {
       const wait = bufferRoomWait;
@@ -560,15 +578,13 @@
       if (destroyed) return;
       destroyed = true;
       releaseBufferRoomWait();
+      if (cancelSourceOpen) cancelSourceOpen();
+      if (cancelSourceOperation) cancelSourceOperation();
       try { abortController.abort(); } catch (error) {}
-      if (reader && typeof reader.cancel === 'function') {
-        try {
-          const cancellation = reader.cancel();
-          if (cancellation && typeof cancellation.catch === 'function') {
-            cancellation.catch(function () {});
-          }
-        } catch (error) {}
-      }
+      const closingReader = reader;
+      reader = null;
+      cancelReader(closingReader);
+      pending = new Uint8Array(0);
       try { global.URL.revokeObjectURL(objectUrl); } catch (error) {}
     }
 
@@ -578,11 +594,14 @@
       // transport can also abort unexpectedly and must report lost Live TV.
       if (error && error.name === 'AbortError' &&
           abortController.signal && abortController.signal.aborted) return;
+      // Settle local resources even if the caller only reports the error
+      // (e.g. HbbTV). The existing owner still chooses recovery/STOP.
+      destroy();
       if (typeof onFailure === 'function') onFailure(error);
     }
 
     function appendAvailableMedia() {
-      if (!sourceBuffer || pending.byteLength === 0) return Promise.resolve();
+      if (destroyed || !sourceBuffer || pending.byteLength === 0) return Promise.resolve();
       const prefixLength = completeMediaPrefix(pending);
       if (prefixLength <= 0) {
         if (pending.byteLength > CONTINUOUS_PENDING_LIMIT_BYTES) {
@@ -592,13 +611,14 @@
       }
       const ready = pending.slice(0, prefixLength);
       pending = pending.slice(prefixLength);
-      return trimContinuousHistory(sourceBuffer, video).then(function () {
-        return appendBytes(sourceBuffer, ready);
+      return trimContinuousHistory(sourceBuffer, video, setOperationCancel).then(function () {
+        if (destroyed) return;
+        return appendBytes(sourceBuffer, ready, setOperationCancel);
       });
     }
 
     function initializeSourceBuffer() {
-      if (initAppended) return Promise.resolve();
+      if (destroyed || initAppended) return Promise.resolve();
       const initEnd = findCompleteInitEnd(pending);
       if (initEnd <= 0) {
         if (pending.byteLength > CONTINUOUS_INIT_LIMIT_BYTES) {
@@ -619,7 +639,8 @@
       sourceBuffer = mediaSource.addSourceBuffer(mimeType);
       sourceBuffer.mode = 'segments';
       pending = pending.slice(initEnd);
-      return appendBytes(sourceBuffer, initBytes).then(function () {
+      return appendBytes(sourceBuffer, initBytes, setOperationCancel).then(function () {
+        if (destroyed) return;
         initAppended = true;
         return appendAvailableMedia();
       });
@@ -641,7 +662,7 @@
             return;
           }
           return appendAvailableMedia().then(function () {
-            if (mediaSource.readyState === 'open' && sourceBuffer && !sourceBuffer.updating) {
+            if (!destroyed && mediaSource.readyState === 'open' && sourceBuffer && !sourceBuffer.updating) {
               try { mediaSource.endOfStream(); } catch (error) {}
             }
           });
@@ -663,7 +684,7 @@
     const playRequest = shouldAutoPlay ? video.play() : null;
 
     Promise.all([
-      waitForSourceOpen(mediaSource),
+      waitForSourceOpen(mediaSource, setOpenCancel),
       global.fetch(mediaPath, {
         method: 'GET',
         credentials: 'same-origin',
@@ -681,11 +702,18 @@
         if (!response.body || typeof response.body.getReader !== 'function') {
           throw new Error('Browser stellt für den kontinuierlichen fMP4-Stream keinen Streaming-Reader bereit.');
         }
-        return response.body.getReader();
+        // A fetch can resolve before sourceopen, or after teardown.
+        // Own its reader immediately so it cannot outlive this transport.
+        const incoming = response.body.getReader();
+        if (destroyed) {
+          cancelReader(incoming);
+          return null;
+        }
+        reader = incoming;
+        return incoming;
       })
     ]).then(function (results) {
-      if (destroyed) return;
-      reader = results[1];
+      if (destroyed || !results[1]) return;
       return pump();
     }).catch(fail);
 
