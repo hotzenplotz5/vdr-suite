@@ -13,6 +13,8 @@ on:
       - 'core/http/tests/test_test_http_server.cpp'
       - 'clients/reference-js/public-v1-client.js'
       - 'web/frontend/modules/image-gallery.js'
+      - 'web/frontend/api/session-frontend-sync.js'
+      - 'web/frontend/tests/test_live_tv_playback.js'
       - 'web/frontend/tests/test_image_gallery*'
       - 'api/openapi.json'
       - 'tools/vdr_suite_media_calibrate.py'
@@ -43,3 +45,5 @@ jobs:
           make test-phase65-media-transcode-policy test-phase65-live-media-adaptation
       - name: Existing live session runtime regression
         run: make test-phase65-live-media-session-runtime
+      - name: Existing browser Live-TV playback regression
+        run: node web/frontend/tests/test_live_tv_playback.js

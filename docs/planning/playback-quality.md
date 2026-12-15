@@ -619,7 +619,15 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
 - Existing real TS runtime fixture verifies diagnostic correlation and
   unchanged byte-for-byte handoff, one socket, fallback and delayed source.
   No added startup waiting or client changes. CI pending. Actual
-  first video/audio, browser and device decoder timing still open.
+  first video/audio and device decoder timing still open.
+- Browser existing Live-TV owner reports one `live playback first-media`
+  event per accepted broadcast transport on its first playing event.
+  Separates session request from media startup; resets on release,
+  recovery or replacement, and excludes HbbTV external streams.
+  Uses the existing monotonic browser clock and session correlation,
+  no new public API or client-side probing. A playing event is not
+  physical display/audio acceptance. Existing browser regression
+  verifies exactly one event even after repeated playing notifications.
 
 ## Ordered workstream
 

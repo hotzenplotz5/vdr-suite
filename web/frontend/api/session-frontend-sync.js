@@ -924,6 +924,7 @@
     let sessionCreationPromise = Promise.resolve('');
     let sourceSwitchPromise = Promise.resolve(true);
     let sourceMode = 'broadcast';
+    let liveStartup = null;
     const stoppedSessions = Object.create(null);
     let transportGeneration = 0;
     let recoveryEpoch = 0;
@@ -1070,6 +1071,7 @@
 
     function releaseVideo() {
       transportGeneration += 1;
+      liveStartup = null;
       clearStallTimer();
       if (continuousTransport) {
         continuousTransport.destroy();
@@ -1097,9 +1099,11 @@
       label,
       autoPlay,
       onFailure,
-      forwardBufferBackpressure
+      forwardBufferBackpressure,
+      startup = null
     ) {
       releaseVideo();
+      liveStartup = startup;
       const shouldAutoPlay = autoPlay !== false;
       const generation = transportGeneration;
       const guardedFailure = function (error) {
@@ -1199,6 +1203,7 @@
       sourceMode = 'broadcast';
       playbackFailed = false;
       setStatus('Live-Receiver wird geöffnet …', false);
+      const requestStarted = nowMilliseconds();
 
       const promise = createLiveSession(
         backendId,
@@ -1236,7 +1241,8 @@
           'Direktstream',
           true,
           function (error) { failPlayback(error); },
-          false
+          false,
+          {sessionId: id, requestStarted, sessionReady: nowMilliseconds()}
         );
         lastPosition = Math.max(0, Number(video.currentTime) || 0);
         lastProgressAt = Date.now();
@@ -1457,6 +1463,20 @@
     video.addEventListener('playing', function () {
       if (destroyed || playbackFailed || recovering) return;
       if (sourceMode === 'broadcast') {
+        if (liveStartup && liveStartup.sessionId === activeSessionId) {
+          const timing = liveStartup;
+          liveStartup = null;
+          const playingAt = nowMilliseconds();
+          if (global.console && typeof global.console.info === 'function') {
+            global.console.info('live playback first-media', {
+              sessionId: timing.sessionId,
+              transport: continuousTransport ? 'mse' : 'native',
+              sessionMs: Math.round(Math.max(0, timing.sessionReady - timing.requestStarted)),
+              mediaMs: Math.round(Math.max(0, playingAt - timing.sessionReady)),
+              startupMs: Math.round(Math.max(0, playingAt - timing.requestStarted))
+            });
+          }
+        }
         // A deliberate pause may last longer than the stall threshold.
         // Restart the observation window when playback resumes.
         if (Date.now() - lastProgressAt >= LIVE_STALL_THRESHOLD_MS) {

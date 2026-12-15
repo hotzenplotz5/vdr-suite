@@ -382,6 +382,19 @@ assert.strictEqual(
   assert.strictEqual(videos[0].autoplay, true);
   assert.strictEqual(videos[0].played, 1);
 
+  const timingLogs = [];
+  const previousConsole = window.console;
+  window.console = {info(label, fields) { timingLogs.push({label, fields}); }};
+  videos[0].dispatch('playing');
+  videos[0].dispatch('playing');
+  window.console = previousConsole;
+  assert.strictEqual(timingLogs.length, 1, 'first-media logged once per live transport');
+  assert.strictEqual(timingLogs[0].label, 'live playback first-media');
+  assert.strictEqual(timingLogs[0].fields.sessionId, sessionId);
+  assert.strictEqual(timingLogs[0].fields.transport, 'native');
+  assert.ok(timingLogs[0].fields.startupMs >= 0);
+  assert.strictEqual(timingLogs[0].fields.sessionMs + timingLogs[0].fields.mediaMs,
+                     timingLogs[0].fields.startupMs);
   const relinquished = await playback.relinquishForReplacement();
   assert.strictEqual(relinquished, 'live_session_test');
   assert.strictEqual(requests.length, 1, 'replacement handoff must not STOP A in the browser');
