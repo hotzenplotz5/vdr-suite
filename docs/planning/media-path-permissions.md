@@ -58,7 +58,7 @@ pauschalen Schreibfreigaben, keine produktiven Hoständerungen durch Entwicklung
 | PERM.9 | Medienpfade im bestehenden Admin-Lifecycle ändern/hinzufügen/entfernen, pro Backend. Mount-Wechsel und neue Datenträger, gezielte Rechte und Suite-eigene systemd-Pfade, koordinierter Agent-Neustart nur bei tatsächlichem Bedarf. Lesequellen bleiben read-only. | Lokales Speichern und Boot integriert. Automatischer Mount-Wechsel und Remote-Administration offen. |
 | PERM.10 | Bestehende Einstellungen erweitern: Backend, Name/Zweck, Pfad, Read/Write/Traverse, Mount, effektive Identität, Namespace und konkrete Ursache. Autorisierte SSE-Statusänderungen und Resync. Keine zweite Administration. | Lokale Agentensicht und SSE integriert. Exakte Zuordnung eines ro-Mounts zu Host oder Sandbox offen. |
 | PERM.11 | Gemeinsamer nativer Paket-/First-Run-Vertrag für Debian/Ubuntu/yaVDR, MLD, VDR-Suite-OS. MLD-BitBake-Overlay zuerst real integrierbar und testbar machen; VDR-Suite-OS konsumiert APT-Vertrag statt eigener Rechteverwaltung. | Gemeinsame Paketierung und MLD-Overlay implementiert. OS-APT-Abhängigkeiten geprüft. Externes Rezept und Zielhostabnahme offen. |
-| PERM.12 | Neuinstallation/Upgrade, mehrere Pfade/Backends, dynamische Änderungen, neue Unterordner, Default-ACLs, restriktive Modi, root-eigene Pfade, Read-only/NAS/externe Mounts, Traversierung, Bestandserhalt, laufende Aufträge, Wiederanlauf, Web/SSE. Reale MP4- und MKV-Imports mit automatischer VDR-Sichtbarkeit und Wiedergabe auf yaVDR und MLD, anschließend neue Quelle und erneuter Import. | OFFEN; Nachweise je Ebene separat. |
+| PERM.12 | Neuinstallation/Upgrade, mehrere Pfade/Backends, dynamische Änderungen, neue Unterordner, Default-ACLs, restriktive Modi, root-eigene Pfade, Read-only/NAS/externe Mounts, Traversierung, Bestandserhalt, laufende Aufträge, Wiederanlauf, Web/SSE. Reale MP4- und MKV-Imports mit automatischer VDR-Sichtbarkeit und Wiedergabe auf yaVDR und MLD, anschließend neue Quelle und erneuter Import. | Isolierte Tests ergänzt. Zielsysteme und NAS offen. |
 
 ## Native ACL-Befund
 
@@ -140,3 +140,44 @@ verwendet den gemeinsamen Dienst. Die OS-Profile benötigen dafür keine
 eigene ACL-Logik. Ein installiertes Paket mit diesem Stand ist Voraussetzung.
 Die Paketveröffentlichung, der externe BitBake-Lauf und die OS-VM-Abnahme
 sind gesondert nachzuweisen.
+
+## PERM.12 – Abnahme des lokalen Pfadwechsels
+
+Der isolierte Add-on-Job führt die drei nativen Tests in
+`tools/test_packaging_distribution_first_run_stage.py` aus. Die Tests
+verwenden eigene temporäre Pfade unter /run. Der Pakettest ohne explizites
+Fixture überspringt diese drei Fälle.
+
+- MP4 und MKV aus zwei Verzeichnissen importieren. Beide VDR-Indizes müssen
+  erhalten bleiben. FFmpeg dekodiert die Aufnahmen. Quellen und vorhandene
+  Testaufnahme bleiben unverändert.
+- Zwei unprivilegierte Konten prüfen Default-ACL, effektive Maske, umask
+  und restriktive Erstellungsmodi.
+- Den produktiven Abgleich mit lokalem Inventar, Dateisperre und echten
+  Verzeichnisrechten prüfen. Die Dienststeuerung wird simuliert. Ein
+  transienter Prozess prüft die erzeugte Schreibfreigabe nach dem Wechsel
+  von A auf B, sofern systemd läuft. A hat weiterhin eine native ACL,
+  ist im neuen Namespace aber schreibgeschützt. Bei fehlendem Manager
+  wird die Namespace-Prüfung gesondert als NOT_VERIFIED ausgewiesen.
+
+### Auf MLD und yaVDR getrennt protokollieren
+
+Je System Paketstand, Agent-Version, Dienstzustand und vorhandene
+Testfreigaben festhalten. Nur entbehrliche Testkopien verwenden. Vorhandene
+Aufträge und Originalquellen unverändert lassen.
+
+1. Im lokalen Editor den Agentenstatus für Aufnahmeziel und Quelle A
+   prüfen. MP4 einmal importieren. Zeitpunkt der automatischen Bestätigung
+   festhalten und die Aufnahme in VDR abspielen.
+2. Quelle B hinzufügen. Eine noch ungespeicherte Eingabe beim Statuswechsel
+   überprüfen. MKV aus B einmal importieren. Beide Aufnahmen in VDR und der
+   Suite öffnen, Wiedergabe und Sprung prüfen.
+3. Nur den Testeintrag A aus dem Editor entfernen. Zugriff auf B und
+   Bestand nach regulärem Neustart prüfen. Bei ungewissem Auftrag nur
+   den vorhandenen Vorgang beobachten. Kein Wiederholen oder Löschen.
+4. NAS, Mountwechsel, fehlende Traversierung und Schreibschutz jeweils
+   separat dokumentieren. Eine nicht vorhandene Testumgebung bleibt offen.
+
+Die CI erbringt keinen Nachweis für das externe MLD-Rezept, Wiedergabe
+auf Zielhardware, die Dauer des VDR-Abgleichs oder einen laufenden
+Agentenwechsel während einer realen Aufnahme.

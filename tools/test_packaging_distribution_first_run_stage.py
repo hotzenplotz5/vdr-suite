@@ -201,7 +201,10 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             previous_sentinel = sentinel.stat()
 
             mp4 = source_root / "SampleMP4.mp4"
-            mkv = source_root / "SampleMKV.mkv"
+            second_root = root / "next-input"
+            second_root.mkdir()
+            second_root.chmod(0o755)
+            mkv = second_root / "SampleMKV.mkv"
             subprocess.run([
                 "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
                 "-i", "testsrc2=size=160x90:rate=25", "-f", "lavfi", "-i",
@@ -216,7 +219,7 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             before = {p: p.read_bytes() for p in (mp4, mkv)}
 
             def run_worker(action, source, namespace=None):
-                args = [str(executable), action, str(source_root),
+                args = [str(executable), action, str(source.parent),
                         str(video_root), str(source)]
                 if action == "import":
                     args.append("--confirm-writes")
@@ -266,7 +269,9 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             else:
                 print("PERM_SYSTEMD_NAMESPACE=NOT_VERIFIED")
 
+            recordings = set()
             for source in (mp4, mkv):
+                self.assertIn("TARGET_WRITABLE=YES", run_worker("plan", source, namespace).stdout)
                 result = run_worker("import", source, namespace)
                 self.assertIn("IMPORT_STATUS=COMMITTED", result.stdout)
                 self.assertNotIn("VDR recording refresh notification failed", result.stderr)
@@ -279,6 +284,8 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                 recording = Path(values[0])
                 self.assertTrue(recording.is_relative_to(video_root))
                 self.assertEqual(recording.suffix, ".rec")
+                self.assertNotIn(recording, recordings)
+                recordings.add(recording)
                 for name in ("00001.ts", "index", "info"):
                     self.assertGreater((recording / name).stat().st_size, 0)
                 self.assertEqual(recording.stat().st_uid, account.pw_uid)
@@ -286,6 +293,9 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                                 "-i", str(recording / "00001.ts"), "-f", "null", "-"],
                                check=True, timeout=30)
                 self.assertEqual(source.read_bytes(), before[source])
+            self.assertEqual(len({mp4.parent, mkv.parent}), 2)
+            for path in recordings:
+                self.assertTrue((path / "index").is_file())
             after_marker = marker.stat()
             self.assertEqual(after_marker.st_ino, previous_marker.st_ino)
             self.assertEqual(after_marker.st_uid, previous_marker.st_uid)
@@ -361,6 +371,116 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             self.assertEqual(existing.stat().st_ino, previous.st_ino)
             self.assertEqual(normal.stat().st_uid, 0)
             print("PERM_NATIVE_DEFAULT_ACL_MASK_AND_CREATION_MODE=PASS")
+
+    @unittest.skipUnless(os.environ.get("VDR_SUITE_PERM_NATIVE_FIXTURE") == "1",
+                         "explicit isolated native CI fixture only")
+    def test_native_managed_source_lifecycle(self):
+        import fcntl
+        import pwd
+        from unittest.mock import patch
+        import vdr_suite_backend_agent_autostart as agent
+
+        self.assertEqual(os.geteuid(), 0)
+        self.assertEqual(os.environ.get("TMPDIR"), "/root")
+        account = pwd.getpwnam("nobody")
+        self.assertNotEqual(account.pw_uid, 0)
+        # Real ledger, locks, ACLs and generated drop-in. Never address a
+        # host service, switch the runner's accounts or reload its manager.
+        with tempfile.TemporaryDirectory(prefix="suite-perm-managed-", dir="/run") as tmp:
+            root = Path(tmp)
+            root.chmod(0o755)
+            a, b, ro, target = (root / name for name in ("first", "next", "read", "video"))
+            for path in (a, b, ro, target):
+                path.mkdir()
+                path.chmod(0o755)
+            original = a / "original"
+            original.write_bytes(b"keep")
+            before = original.stat()
+            ledger, lock = root / "inventory", root / "lock"
+            lock.touch()
+            overlay, notice = root / "unit.d/30-vdr-suite-media.conf", root / "notice"
+            policy = root / "media-paths.conf"
+            policy.write_text(f"inherit={a}\nacl={b}\n")
+            unit = dict(User="vdr", Group="vdr", DropInPaths="",
+                        FragmentPath="/usr/lib/systemd/system/" + agent.UNIT,
+                        ExecStart=agent.AGENT_BIN + " --config " + str(agent.CONFIG))
+
+            def select(source, backend="default"):
+                row = f"{backend}\tlocal-media-import\t{source}\t{target}\t*\tFilm\n"
+                if source != ro:
+                    row += f"{backend}\tlocal-media-root-0001\t{ro}\t{target}\t*\tRead\n"
+                ledger.write_text(row)
+
+            def writable(path):
+                return subprocess.run(["runuser", "-u", "nobody", "--", "test", "-w",
+                                       str(path)], timeout=10).returncode == 0
+
+            def manager(args):
+                if args == ["systemctl", "daemon-reload"]:
+                    return ""
+                self.assertEqual(args, ["systemctl", "show", agent.UNIT, "-p",
+                                        "InvocationID", "--value"])
+                return "b" * 32
+
+            with patch.multiple(agent, MEDIA_VENDOR=root / "absent", MEDIA_LOCAL=policy,
+                                MEDIA_LEDGER=ledger, MEDIA_LOCK=lock, MEDIA_RUNTIME=overlay,
+                                MEDIA_RELOAD=notice), patch.dict(os.environ, {"PATH": os.environ["PATH"]},
+                                                                clear=True), \
+                    patch.object(agent, "properties", return_value=unit), \
+                    patch.object(agent, "read_config", return_value="default"), \
+                    patch.object(agent.pwd, "getpwnam", return_value=account), \
+                    patch.object(agent, "command", side_effect=manager) as commands:
+                self.assertFalse(writable(a))
+                select(a, "remote")
+                with self.assertRaises(NotReady):
+                    agent.reconcile_media_paths()
+                self.assertFalse(overlay.exists())
+                select(a)
+                agent.reconcile_media_paths()
+                self.assertEqual(overlay.read_text(), agent.MEDIA_HEADER + f"[Service]\nReadWritePaths=-{a}\n")
+                self.assertEqual(notice.read_text(), "b" * 32 + "\n")
+                self.assertTrue(writable(a))
+                self.assertFalse(writable(b))
+                self.assertFalse(writable(ro))
+                child = a / "child"
+                child.mkdir(mode=0o777)
+                self.assertTrue(writable(child))
+                commands.reset_mock()
+                unit["DropInPaths"] = str(overlay)
+                agent.reconcile_media_paths()
+                select(b)
+                with lock.open("rb") as running:
+                    fcntl.flock(running, fcntl.LOCK_EX)
+                    with self.assertRaises(BlockingIOError):
+                        agent.reconcile_media_paths()
+                commands.assert_not_called()
+                self.assertFalse(writable(b))
+                agent.reconcile_media_paths()
+                self.assertEqual(overlay.read_text(), agent.MEDIA_HEADER + f"[Service]\nReadWritePaths=-{b}\n")
+                self.assertTrue(writable(b))
+                self.assertNotIn("system.posix_acl_default", os.listxattr(b))
+                self.assertTrue(writable(a))  # Existing native grants are retained.
+                if Path("/run/systemd/system").is_dir():
+                    # Only the disposable transient process sees this mount policy.
+                    rw = next(line for line in overlay.read_text().splitlines()
+                              if line.startswith("ReadWritePaths="))
+                    subprocess.run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect",
+                                    "-p", "User=nobody", "-p", "ProtectSystem=strict",
+                                    "-p", "NoNewPrivileges=true", "-p", "CapabilityBoundingSet=",
+                                    "-p", rw, "/bin/sh", "-c",
+                                    'test ! -w "$1" && test -w "$2" && test ! -w "$3"',
+                                    "probe", str(a), str(b), str(ro)], check=True, timeout=30)
+                    print("PERM_MANAGED_NAMESPACE_SWITCH=PASS")
+                else:
+                    print("PERM_MANAGED_NAMESPACE_SWITCH=NOT_VERIFIED")
+                select(ro)
+                agent.reconcile_media_paths()
+                self.assertFalse(overlay.exists())
+                self.assertFalse(writable(ro))
+                self.assertEqual(original.read_bytes(), b"keep")
+                self.assertEqual(original.stat().st_ino, before.st_ino)
+                self.assertEqual(original.stat().st_mode, before.st_mode)
+            print("PERM_MANAGED_SOURCE_SWITCH_AND_LOCK=PASS")
 
     def test_existing_custom_configuration_is_never_replaced(self):
         self.agent.write_text(self.agent.read_text().replace(

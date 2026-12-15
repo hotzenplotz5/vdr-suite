@@ -53,6 +53,7 @@ on:
       - 'tools/check_hevc_nonblocking_operation_get.py'
       - 'core/daemon/src/DaemonRuntimeMediaTools.cpp'
       - 'core/daemon/src/DaemonRuntime.cpp'
+      - 'tools/vdr_suite_backend_agent_autostart.py'
       - 'tools/distribution_first_run_stage.py'
       - 'tools/test_packaging_distribution_first_run_stage.py'
       - 'mk/addons.mk'
@@ -248,7 +249,9 @@ jobs:
           # Root prepares only disposable /run fixture ACLs, never media.
           sudo env TMPDIR=/root PYTHONDONTWRITEBYTECODE=1 VDR_SUITE_PERM_NATIVE_FIXTURE=1 \
             python3 -B tools/test_packaging_distribution_first_run_stage.py \
-            DistributionFirstRunStageTests.test_native_mld_like_acl_import
+            DistributionFirstRunStageTests.test_native_mld_like_acl_import \
+            DistributionFirstRunStageTests.test_native_default_acl_mask_and_explicit_creation_modes \
+            DistributionFirstRunStageTests.test_native_managed_source_lifecycle
           make test-addon-media-shrink
           make test-addon-media-shrink-local-review
           make test-addon-media-shrink-agent-executor
