@@ -261,13 +261,55 @@ SDR colour correctness and HDR transfer are separate from mere 10-bit
 decoding. Preserve the existing OSD/MPEG-2 paths on other output plugins.
 No copied AGPL implementation.
 
+### VAAPI.2 — high-depth native still geometry (2026-12-15)
+
+- The previous exact HEIC/HEIF/AVIF SDR candidate `47989e5` passed
+  [CI 49545999275](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49545999275)
+  **4/4 jobs**, including exact VDR 2.8.4 Resolute ABI package, native decoder
+  fixture, and Skindesigner compile. No actual TV acceptance.
+- [5a20af9](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/5a20af9d453a105d4ab3aec547ec4dfa255c49b8)
+  now uses libheif high-depth interleaved RGB for >8-bit HEIF/AVIF.
+  The original sample range is normalized to RGB48LE without truncating to
+  eight bits; available NCLX primaries/transfer are recorded on the source
+  AVFrame. Native rotation, mirror, crop and scale use the matching packed
+  pixel width, then reduce to the existing RGB24 display canvas. Thumbnails
+  keep the existing BGRA cache and scale the decoded frame directly.
+- [aef5a88](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/aef5a88088955665ab723e1f0c488ef138e96a15)
+  avoids a redundant full-size RGB allocation, bounds crop origins and
+  checks complete scaler output. Its real AVIF 10-bit fixture checks >256
+  distinct component levels and sample placement in single, tiled and
+  rotated primary images; [CI 49547659636](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49547659636)
+  confirmed the fixtures, native Debian and VDR/Skindesigner compile
+  checks. The final ABI job was still in progress at inspection.
+- Current native head [7c14255](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/7c14255470a9403e1ffc03af152229a5807404b7)
+  restricts zero-copy reuse to owned writable, correctly packed HEIF
+  adapter frames; other decoders retain their previous conversion.
+  [Exact-head CI 49548053985](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49548053985) has been assigned.
+  Do not attribute earlier build passes to this head until confirmed.
+  No version/release change or installation.
+- Colour/HDR separation: RGB48 retains precision but does not itself
+  perform NCLX gamut/transfer conversion or HDR rendering. The current
+  display buffer is RGB24 SDR. The adapter tests exercise 10-bit AVIF,
+  not every HEIF high-depth codec, actual native OSD geometry or HDMI
+  output. Independent FFmpeg 7.1.5 CLI experiment on generated PQ/HLG
+  ramps confirmed that explicit RGB matrix/primaries/transfer through
+  zscale, linear RGB and mobius tonemap can produce SDR output. Missing
+  explicit matrix parameters failed in the initial experiment; the
+  corrected chain used `min=0:m=0`. The fixed-peak experiment clipped
+  brighter PQ samples and is NOT accepted as production tone mapping.
+  Next: bounded target-size color transform with measured/source peak,
+  HDR/SDR numerical fixtures and accurate ICC/NCLX handling; avoid large
+  full-resolution float buffers. Preserve existing fallback if filter
+  support is missing. Native HDR video-plane service and output policy
+  remain separate work; do not copy private vaapivideo code.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
 | --- | --- | --- |
 | VAAPI.0 | Complete current source inventory, actual dependencies, existing test and calibration inventory, actual output paths and known hardware evidence; identify proven gaps without duplicating working features. | Initial inventory above; detailed decoder, cache, Streamdev/ZapCache and client composition audit open |
 | VAAPI.1 | Concrete reuse/owner decisions and comparison/acceptance matrix; identify necessary external interface changes and license implications. | Open |
-| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | WebP 4/4 CI PASS; HEIF intermediate CI 4/4 PASS; AVIF added to same SDR path, exact final CI and TV acceptance open; HDR outstanding |
+| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | WebP/HEIF/AVIF SDR 4/4 CI PASS; 10-bit AVIF adapter and geometry source extended, high-depth fixture PASS on aef5a88; exact-head CI and TV acceptance open; color/HDR outstanding |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | Open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Open |
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Open |
@@ -276,9 +318,9 @@ No copied AGPL implementation.
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
-Next executable investigation: complete native high-depth/color path assessment,
-verify the exact HEIF candidate's build evidence and memory/OSD lifecycle;
-then the Web fullscreen display-quality variant and network receiver contract.
+Next executable investigation: bounded SDR color management and tone mapping,
+then optional native HDR output collaboration; continue Web fullscreen
+quality and network receiver contract in the common workstream.
 Reuse existing profiles, owners and test commands. VAAPI.0/1 broader evaluation
 remains open; WebP admission is a bounded independent parity fix.
 No product change, rebuild, deployment, new runtime restriction or CI wait
