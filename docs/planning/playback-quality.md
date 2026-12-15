@@ -747,6 +747,8 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
   startup latency and actual device transport tests are not yet verified.
   Existing native local playback and Streamdev routes are not changed.
 
+- CI [49620589420](https://github.com/hotzenplotz5/vdr-suite/actions/runs/49620589420): gallery/runtime/browser/TS transport PASS, exact provider compiled against VDR 2.8.4. One new radio test failed because it expected the native Take policy (which intentionally retains older audio) to equal the newest-PES snapshot. [Provider 007500b](https://github.com/hotzenplotz5/vdr-plugin-zapcache/commit/007500b2326782576e9aac6f392ca5a2ab3d1bee) corrects that test to assert both distinct policies and native buffer preservation; product code and service header unchanged. Paired consumer build and corrected provider test pending.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |

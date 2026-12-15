@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: hotzenplotz5/vdr-plugin-zapcache
-          ref: fed290a511172c7538f86e5e4077758520ec1b2d
+          ref: 007500b2326782576e9aac6f392ca5a2ab3d1bee
           path: zapcache-ci
           persist-credentials: false
       - name: Existing VDR source-build dependencies
