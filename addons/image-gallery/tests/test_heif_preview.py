@@ -30,13 +30,13 @@ def get_box(path, name):
     return data[i + 4:i - 4 + length]
 
 
-def make_fixture(root, grid, rotate=False):
+def make_fixture(root, grid, rotate=False, width=64, height=64):
     items = [(1, "hvc1", get_box(root / "red.mp4", "mdat"))]
     if grid:
         items += [(2, "hvc1", get_box(root / "blue.mp4", "mdat")),
                   (3, "grid", bytes([0, 0, 0, 1]) + u16(128) + u16(64))]
     props = [box("hvcC", get_box(root / "red.mp4", "hvcC")),
-             full("ispe", 0, 0, u32(64) + u32(64)),
+             full("ispe", 0, 0, u32(width) + u32(height)),
              full("pixi", 0, 0, bytes([3, 8, 8, 8]))]
     if grid:
         props += [full("ispe", 0, 0, u32(128) + u32(64))]
@@ -83,6 +83,14 @@ def run():
         for name, grid, rotate in (("single", False, False), ("grid", True, False),
                                    ("rotated", True, True)):
             (root / (name + ".heic")).write_bytes(make_fixture(root, grid, rotate))
+        large = root / "large"
+        large.mkdir()
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=size=1920x1080", "-frames:v", "1", "-c:v", "libx265",
+                        "-x265-params", "pools=1:frame-threads=1:log-level=error",
+                        "-tag:v", "hvc1", str(large / "red.mp4")],
+                       check=True, timeout=45)
+        (root / "big.heic").write_bytes(make_fixture(large, False, width=1920, height=1080))
         invalid = root / "invalid.heic"
         invalid.write_bytes(b"not a HEIF file")
         failure = subprocess.run([helper, str(invalid)], capture_output=True, timeout=10)
@@ -99,7 +107,7 @@ def run():
         installed = stage / "usr/libexec/vdr-suite/addons/image/vdr-suite-heif-preview"
         assert installed.read_bytes() == Path(helper).read_bytes()
         assert (stage / "usr/share/vdr-suite/web/frontend/modules/image-gallery.js").is_file()
-        subprocess.run([test, str(installed), directory], check=True, timeout=30)
+        subprocess.run([test, str(installed), directory], check=True, timeout=60)
         for name, width, height in (("single", 64, 64), ("grid", 128, 64),
                                     ("rotated", 64, 128)):
             path = str(root / (name + ".jpg"))
@@ -124,7 +132,13 @@ def run():
                 assert blue(pixel(30, 20)) and red(pixel(30, 100))
             else:
                 assert red(pixel(30, 30))
+        for name, size in (("big-thumb.jpg", "896,504"), ("big-full.jpg", "1920,1080")):
+            actual = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                                              "stream=width,height", "-of", "csv=p=0",
+                                              str(root / name)], timeout=10).decode().strip()
+            assert actual == size, (name, actual)
         print("IMAGE_GALLERY_HEIF_SINGLE_GRID_ROTATION=PASS")
+        print("IMAGE_GALLERY_HEIF_FULLSCREEN=PASS")
 
 
 if __name__ == "__main__":
