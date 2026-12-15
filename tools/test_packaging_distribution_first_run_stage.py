@@ -158,6 +158,32 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             stage_media_paths(self.package, (), ("/data/unrelated",), "/data/tv")
         self.assertEqual(before, (dropin.read_bytes(), acl.read_bytes()))
 
+    def native_access(self, user, flag, path):
+        # Exercise the kernel ACL checks under the target account. A test(1)
+        # implementation that only inspects mode bits can miss named users.
+        probe = """
+import os, sys
+flag, path = sys.argv[1:]
+assert os.geteuid() != 0
+allowed = os.access(path, {"-r": os.R_OK, "-w": os.W_OK, "-x": os.X_OK}[flag])
+if flag == "-w" and os.path.isdir(path):
+    try:
+        fd = os.open(path + "/.write-check", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except PermissionError:
+        assert not allowed
+    else:
+        os.close(fd)
+        os.unlink(path + "/.write-check")
+        assert allowed
+print("allowed" if allowed else "denied")
+"""
+        result = subprocess.run(["runuser", "-u", user, "--", "/usr/bin/python3",
+                                 "-I", "-B", "-c", probe, flag, str(path)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(result.stdout.strip(), ("allowed", "denied"))
+        return result.stdout.strip() == "allowed"
+
     @unittest.skipUnless(os.environ.get("VDR_SUITE_PERM_NATIVE_FIXTURE") == "1",
                          "explicit isolated native CI fixture only")
     def test_native_mld_like_acl_import(self):
@@ -248,8 +274,7 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             self.assertEqual(video_root.stat().st_uid, 0)
             self.assertEqual(marker.stat().st_uid, previous_marker.st_uid)
             self.assertEqual(marker.stat().st_ino, previous_marker.st_ino)
-            self.assertNotEqual(subprocess.run(["runuser", "-u", "nobody", "--",
-                                                "test", "-w", str(source_root)]).returncode, 0)
+            self.assertFalse(self.native_access("nobody", "-w", source_root))
 
             # Reuse the generated ReadWritePaths in a transient CI-only unit.
             # If a runner has no system manager, report the namespace portion
@@ -327,9 +352,7 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                 subprocess.run(["systemd-tmpfiles", "--create", "--prefix=" + str(video),
                                 str(policy)], check=True, timeout=15)
 
-            def allowed(user, flag, path):
-                return subprocess.run(["runuser", "-u", user, "--", "test", flag, str(path)],
-                                      timeout=10).returncode == 0
+            allowed = self.native_access
 
             # An administrator's existing default named entry has only r-x,
             # and the group class mask initially also limits access to r-x.
@@ -412,8 +435,7 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                 ledger.write_text(row)
 
             def writable(path):
-                return subprocess.run(["runuser", "-u", "nobody", "--", "test", "-w",
-                                       str(path)], timeout=10).returncode == 0
+                return self.native_access("nobody", "-w", path)
 
             def manager(args):
                 if args == ["systemctl", "daemon-reload"]:
@@ -467,9 +489,10 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                     subprocess.run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect",
                                     "-p", "User=nobody", "-p", "ProtectSystem=strict",
                                     "-p", "NoNewPrivileges=true", "-p", "CapabilityBoundingSet=",
-                                    "-p", rw, "/bin/sh", "-c",
-                                    'test ! -w "$1" && test -w "$2" && test ! -w "$3"',
-                                    "probe", str(a), str(b), str(ro)], check=True, timeout=30)
+                                    "-p", rw, "/usr/bin/python3", "-I", "-B", "-c",
+                                    "import os,sys; assert [os.access(p,os.W_OK) for p in "
+                                    "sys.argv[1:]] == [False,True,False]",
+                                    str(a), str(b), str(ro)], check=True, timeout=30)
                     print("PERM_MANAGED_NAMESPACE_SWITCH=PASS")
                 else:
                     print("PERM_MANAGED_NAMESPACE_SWITCH=NOT_VERIFIED")
