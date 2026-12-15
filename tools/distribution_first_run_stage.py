@@ -324,7 +324,7 @@ def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
     parser.add_argument("--media-recording-root", default="",
                         help="native VDR write root; include existing .update in selected ACL policy")
     parser.add_argument("--media-managed-root", action="append", default=[],
-                        help="inventory-dependent write=/path, acl=/path or inherit=/path")
+                        help="inventory-dependent write=/path, acl=/path, inherit=/path or children=/path")
     args = parser.parse_args()
     if not args.media_policy_only and args.channels_source is None:
         parser.error("--channels-source is required unless staging media policy only")

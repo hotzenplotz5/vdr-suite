@@ -61,6 +61,16 @@ int main() {
     assert(backend == "default");
     assert(expected == revision(""));
     assert(sources.size() == 1 && sources[0].name == "Test");
+    assert(!sources[0].cleanupRequested);
+    assert(parseBody(
+        R"({"backendId":"default","revision":"cbf29ce484222325","entries":"%2Ftmp%09Test%09cleanup"})",
+        backend, expected, sources));
+    assert(sources[0].cleanupRequested && sources[0].name == "Test");
+    existing.sources = sources;
+    assert(render(existing).body.find("\"cleanupRequested\":true") != std::string::npos);
+    assert(!parseBody(
+        R"({"backendId":"default","revision":"cbf29ce484222325","entries":"%2Ftmp%09Test%09unknown"})",
+        backend, expected, sources));
     assert(!parseBody(
         R"({"backendId":"default","revision":"cbf29ce484222325","entries":"%2Froot%09No"})",
         backend, expected, sources));

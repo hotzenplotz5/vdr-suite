@@ -133,7 +133,7 @@
         const payload = {
           backendId, revision,
           entries: encodeURIComponent(sources.map(function (item) {
-            return item.path + '\t' + item.name;
+            return item.path + '\t' + item.name + (item.cleanupRequested ? '\tcleanup' : '');
           }).join('\n'))
         };
         // Only an initially missing, not VDR-discovered recording root is
@@ -241,6 +241,10 @@
       'Zugriffsrechte auf dem Backend: Der Import benötigt lesbare Quellen und ein beschreibbares VDR-Aufnahmeziel. ' +
       'Die technische Prüfung erfolgt durch den Backend-Agent. Das Speichern der Ordner allein bestätigt keine Linux- oder systemd-Schreibrechte. ' +
       'Falls der Zugriff verweigert wird, muss die Paket- bzw. Systemadministration die tatsächlichen Medienpfade bereitstellen; Suite-Benutzerrollen allein ändern keine Linux-Rechte.'));
+    setupHelp.appendChild(node('p',
+      'Für den Import reicht Lesezugriff auf die Quelle. Die zusätzliche Schreibfreigabe gilt nur ' +
+      'in dafür vorgesehenen Medienordnern. Löschen erfordert immer eine eigene Bestätigung. ' +
+      'Abwählen beendet die Anforderung. Bestehende Linux-Rechte bleiben erhalten.'));
     section.appendChild(setupHelp);
     const destination = node('p', '');
     const destinationLabel = node('div', 'VDR-Aufnahmeverzeichnis');
@@ -286,7 +290,11 @@
       targetStatus.textContent = mediaPathStatus(state.targetAccess, true);
       rowFields.forEach(function (field, index) {
         const saved = state.sources.find(item => item.path === rows[index].path);
-        field.access.textContent = saved ? mediaPathStatus(saved.access, false) : '';
+        const pending = saved && saved.cleanupRequested && (!saved.access ||
+          !saved.access.write || !saved.access.traverse);
+        field.access.textContent = saved ? (pending
+          ? 'Schreibzugriff angefordert. Noch nicht bestätigt. Nach dem Scan die Freigabe des übergeordneten Medienordners prüfen. '
+          : '') + mediaPathStatus(saved.access, false) : '';
       });
     }
     function showDestination(root) {
@@ -309,6 +317,7 @@
       let conflict = false;
       rowFields.forEach(function (field, index) {
         const reason = state ? rootConflict(rows, index, target) : '';
+        field.cleanup.disabled = busy || !state;
         field.input.setAttribute('aria-invalid', reason ? 'true' : 'false');
         field.input.className = reason ? 'settings-media-import-invalid' : '';
         field.warning.hidden = !reason;
@@ -352,6 +361,7 @@
         inputName.value = entry.name;
         labelName.appendChild(inputName);
         inputPath.addEventListener('input', function () {
+          if (inputPath.value !== entry.path) cleanup.checked = entry.cleanupRequested = false;
           entry.path = inputPath.value;
           describePaths();
           status.textContent = 'Noch nicht gespeichert.';
@@ -381,10 +391,22 @@
         const access = node('p');
         access.className = 'settings-media-path-status';
         labelPath.appendChild(access);
-        rowFields.push({input: inputPath, warning, reason, hint, example, period, access});
+        const permission = node('label');
+        permission.className = 'settings-media-cleanup';
+        const cleanup = node('input');
+        cleanup.type = 'checkbox';
+        cleanup.checked = entry.cleanupRequested === true;
+        cleanup.addEventListener('change', function () {
+          entry.cleanupRequested = cleanup.checked;
+          status.textContent = 'Noch nicht gespeichert.';
+        });
+        permission.appendChild(cleanup);
+        permission.appendChild(node('span', 'Schreibzugriff zum Löschen von Quelldateien anfordern'));
+        rowFields.push({input: inputPath, cleanup, warning, reason, hint, example, period, access});
         labelPath.appendChild(warning);
         row.appendChild(labelPath);
         row.appendChild(labelName);
+        row.appendChild(permission);
         if (index === 0) row.appendChild(node('strong', 'Standard'));
         else {
           const makeDefault = node('button', 'Als Standard festlegen');
@@ -472,7 +494,7 @@
       return sourceRequest(backendId).then(function (value) {
         state = value;
         rows = value.sources.map(function (item) {
-          return {path: item.path, name: item.name};
+          return {path: item.path, name: item.name, cleanupRequested: item.cleanupRequested === true};
         });
         showDestination(value.videoRoot);
         firstRootLabel.hidden = !(value.initialSetup === true && !value.videoRoot);
@@ -536,7 +558,7 @@
         state.videoRoot ? '' : videoRoot).then(function (result) {
         state = result;
         rows = result.sources.map(function (item) {
-          return {path: item.path, name: item.name};
+          return {path: item.path, name: item.name, cleanupRequested: item.cleanupRequested === true};
         });
         firstRootLabel.hidden = true;
         firstRootInput.value = '';

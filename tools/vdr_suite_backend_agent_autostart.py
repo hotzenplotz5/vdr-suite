@@ -248,16 +248,19 @@ def managed_media_entries(entries):
     result = {}
     for entry in entries:
         mode, sep, name = entry.partition("=")
-        if (not sep or mode not in ("write", "acl", "inherit") or
+        if (not sep or mode not in ("write", "acl", "inherit", "children") or
                 media_roots(name) != {name} or name in result):
             raise NotReady("invalid or duplicate managed media root")
         result[name] = mode
+    for path, mode in result.items():
+        if mode == "children" and any(Path(path) in Path(other).parents for other in result):
+            raise NotReady("ambiguous managed media scope")
     if sum(len(k) + len(v) + 2 for k, v in result.items()) > 32768:
         raise NotReady("oversized managed media policy")
     return result
 
 
-def media_policy():
+def media_policy(children=None):
     # A host always replaces the complete vendor policy. Never merge an
     # administrator's narrower choices with new package defaults.
     keys = ("VDR_SUITE_MEDIA_WRITE_ROOTS", "VDR_SUITE_MEDIA_ACL_ROOTS",
@@ -275,12 +278,16 @@ def media_policy():
         data = read_root_owned_media_dropin(path)
         entries = managed_media_entries(line for line in data.splitlines()
                                         if line and not line.startswith("#"))
-        return (set(entries), {p for p, m in entries.items() if m != "write"},
+        # A media container is never a write grant in its own right.
+        containers = {p for p, m in entries.items() if m == "children"}
+        if children is not None:
+            children.update(containers)
+        return (set(entries) - containers, {p for p, m in entries.items() if m in ("acl", "inherit")},
                 {p for p, m in entries.items() if m == "inherit"})
     return set(), set(), set()
 
 
-def selected_media_roots(text, backend, allowed):
+def selected_media_roots(text, backend, allowed, children=()):
     selected = set()
     rows = text.splitlines()
     if not 1 <= len(rows) <= 17:
@@ -289,9 +296,20 @@ def selected_media_roots(text, backend, allowed):
     for index, row in enumerate(rows):
         cols = row.split("\t")
         ident = "local-media-import" if not index else f"local-media-root-{index:04d}"
-        if len(cols) not in (5, 6) or cols[:2] != [backend, ident] or cols[4] != "*" or cols[3:4] != target:
+        requested = len(cols) == 7 and cols[6] == "cleanup"
+        if ((len(cols) not in (5, 6) and not requested) or
+                cols[:2] != [backend, ident] or cols[4] != "*" or cols[3:4] != target):
             raise NotReady("unexpected local media inventory")
         selected.update(allowed.intersection(cols[2:4]))
+        if requested and str(Path(cols[2]).parent) in children:
+            source, video = Path(cols[2]), Path(cols[3])
+            # A syntactically valid read source can still be ineligible for
+            # cleanup. Do not retain an old grant when switching to one.
+            if (str(source) != cols[2] or len(cols[2]) > 512 or
+                    not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", source.name) or
+                    source == video or video in source.parents or source in video.parents):
+                continue
+            selected.add(cols[2])
     return selected
 
 
@@ -356,17 +374,32 @@ def install_directory_entries(fd, mode, uid, inherit):
         os.setxattr(fd, key, new, os.XATTR_CREATE if old is None else os.XATTR_REPLACE)
 
 
-def media_directory(path):
+def mount_id(fd):
+    for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
+        if line.startswith("mnt_id:"):
+            return int(line.split()[1])
+    raise NotReady("media mount identity unavailable")
+
+
+def media_directory(path, *, same_mount=False):
     # A writable ancestor could swap a directory after checking it. Reject
     # symlinks, mutable ancestors and unexpected owners before any ACL write.
     flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_RDONLY
     fd = os.open("/", flags)
     try:
-        for component in Path(path).parts[1:]:
+        components = Path(path).parts[1:]
+        for index, component in enumerate(components):
             info = os.fstat(fd)
             if info.st_uid or info.st_mode & 0o022:
                 raise NotReady("untrusted media parent")
             child = os.open(component, flags, dir_fd=fd)
+            if same_mount and index == len(components) - 1:
+                try:
+                    if mount_id(fd) != mount_id(child):
+                        raise NotReady("mounted child needs its own host policy")
+                except BaseException:
+                    os.close(child)
+                    raise
             os.close(fd)
             fd = child
         return fd
@@ -422,8 +455,9 @@ def sync_media_namespace(selected):
 
 def reconcile_media_paths():
     import fcntl
-    allowed, acl, inherit = media_policy()
-    if not allowed and not MEDIA_RUNTIME.exists():
+    children = set()
+    allowed, acl, inherit = media_policy(children)
+    if not allowed and not children and not MEDIA_RUNTIME.exists():
         return
     backend = read_config()
     unit = properties()
@@ -453,13 +487,14 @@ def reconcile_media_paths():
                     raise
                 time.sleep(0.05)
         selected = selected_media_roots(read_root_owned_media_dropin(MEDIA_LEDGER),
-                                        backend, allowed)
+                                        backend, allowed, children)
         ready = set()
         for path in sorted(selected):
             try:
-                fd = media_directory(path)
+                child = path not in allowed
+                fd = media_directory(path, same_mount=True) if child else media_directory(path)
                 try:
-                    if path in acl:
+                    if child or path in acl:
                         apply_directory_acl(fd, uid, path in inherit)
                     ready.add(path)
                 finally:

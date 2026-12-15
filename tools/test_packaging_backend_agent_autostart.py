@@ -50,6 +50,22 @@ class AutostartTests(unittest.TestCase):
                 os.environ["VDR_SUITE_MEDIA_WRITE_ROOTS"] = "/srv/old"
                 self.assertEqual(subject.media_policy(), ({"/srv/old"}, set(), set()))
 
+    def test_children_require_explicit_local_request(self):
+        def selected(source, flag="\tcleanup", target="/srv/tv"):
+            line = f"local\tlocal-media-import\t{source}\t{target}\t*\tFilm{flag}\n"
+            return subject.selected_media_roots(line, "local", set(), {"/mnt/media"})
+        self.assertEqual(selected("/mnt/media/films"), {"/mnt/media/films"})
+        self.assertFalse(selected("/mnt/media/films", ""))
+        for path in ("/mnt/media", "/mnt/media/films/extra", "/mnt/media2/films",
+                     "/mnt/media/.admin", "/mnt/media/..", "/mnt/media//unsafe",
+                     "/mnt/media/dir%p", "/etc/systemd"):
+            self.assertFalse(selected(path), path)
+        self.assertFalse(selected("/mnt/media/films", target="/mnt/media/films/tv"))
+        with self.assertRaises(subject.NotReady):
+            selected("/mnt/media/films", "\tother")
+        with self.assertRaises(subject.NotReady):
+            subject.managed_media_entries(["children=/mnt/media", "acl=/mnt/media/films"])
+
     def test_exact_native_scope_and_backend(self):
         roots = subject.media_roots("/mnt/New/Film /media/usb")
         rows = ("local\tlocal-media-import\t/mnt/New/Film\t/srv/tv\t*\tFilm\n"

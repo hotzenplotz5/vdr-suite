@@ -181,3 +181,35 @@ Aufträge und Originalquellen unverändert lassen.
 Die CI erbringt keinen Nachweis für das externe MLD-Rezept, Wiedergabe
 auf Zielhardware, die Dauer des VDR-Abgleichs oder einen laufenden
 Agentenwechsel während einer realen Aufnahme.
+
+## PERM.13 – Einzelne Importquellen im Webeditor freigeben
+
+Eine Distribution oder eine lokale Hostkonfiguration kann mit
+`children=/mnt/import` einen vorhandenen, ausschließlich für Medien
+vorgesehenen Ordner benennen. Für seine direkten Unterordner lässt sich
+„Schreibzugriff zum Löschen von Quelldateien anfordern“ in den
+Importverzeichnissen einzeln einschalten. Der Sammelordner selbst erhält
+keine Freigabe. Ohne passende Hostvorgabe bleibt der Wunsch ohne Wirkung.
+Die bisherigen exakten Freigaben gelten weiterhin unabhängig vom Häkchen.
+Keine System-, Benutzer- oder gemischten Datenverzeichnisse auswählen.
+
+Der Editor speichert den Wunsch über den bestehenden autorisierten lokalen
+Speichervorgang mit Revision und Importsperre. Nur bei gesetztem Häkchen
+enthält der Eintrag eine siebte TSV-Spalte mit dem Wert `cleanup`. Die
+Inventarliste akzeptiert dafür ausschließlich Verzeichniseinträge mit
+`*`. Bestehende fünf- und sechsspaltige Zeilen behalten ihre Bedeutung.
+Vor Nutzung der Option müssen Agent und Daemon den erweiterten Eintrag
+verstehen. Bei einem Wechsel des Pfads wird das Häkchen zurückgesetzt.
+
+Nur direkte Unterordner mit einfachem Namen (ASCII-Buchstaben, Ziffern,
+Unterstrich, Bindestrich, Punkte außer am Anfang) sind geeignet. Die
+Elternverzeichnisse müssen root gehören und dürfen für Gruppe und andere
+nicht beschreibbar sein. Symlinks, separate Mounts unterhalb des
+Sammelordners und Überschneidungen mit dem Aufnahmeziel sind ausgeschlossen.
+Der Agent erhält eine Verzeichnis-ACL ohne Vererbung. Es gelten weiterhin
+die Regeln für restriktive ACLs. Maßgeblich ist die bestätigte Agentensicht.
+
+Beim Abwählen entfällt beim nächsten erfolgreichen Abgleich die zugehörige
+dynamische systemd-Freigabe. Eine vorhandene ACL bleibt bestehen.
+Die Option ist keine Löschbestätigung und startet keinen Auftrag.
+Reale Tests mit den von der Distribution ausgewählten Ordnern bleiben offen.

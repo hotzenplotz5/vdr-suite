@@ -500,6 +500,28 @@ print("allowed" if allowed else "denied")
                 agent.reconcile_media_paths()
                 self.assertFalse(overlay.exists())
                 self.assertFalse(writable(ro))
+                # A distribution supplies only the media container. The
+                # authenticated editor requests exactly one direct child.
+                unit["DropInPaths"] = ""
+                policy.write_text(f"children={root}\n")
+                agent.reconcile_media_paths()
+                self.assertFalse(overlay.exists())
+                select(ro)
+                ledger.write_text(ledger.read_text().rstrip("\n") + "\tcleanup\n")
+                with patch.object(agent, "mount_id", side_effect=[1, 2]):
+                    agent.reconcile_media_paths()
+                self.assertFalse(overlay.exists())
+                self.assertFalse(writable(ro))
+                agent.reconcile_media_paths()
+                self.assertEqual(overlay.read_text(), agent.MEDIA_HEADER + f"[Service]\nReadWritePaths=-{ro}\n")
+                self.assertTrue(writable(ro))
+                self.assertFalse(writable(root))
+                self.assertFalse(writable(target))
+                select(ro)
+                agent.reconcile_media_paths()
+                self.assertFalse(overlay.exists())
+                self.assertTrue(writable(ro))  # No destructive ACL rollback.
+                print("PERM_CHILD_OPT_IN_AND_WITHDRAWAL=PASS")
                 self.assertEqual(original.read_bytes(), b"keep")
                 self.assertEqual(original.stat().st_ino, before.st_ino)
                 self.assertEqual(original.stat().st_mode, before.st_mode)
@@ -729,12 +751,12 @@ print("allowed" if allowed else "denied")
             configured = configured.replace('media_recording_root=""',
                                             'media_recording_root="/data/tv"')
             configured = configured.replace('media_managed_roots=""',
-                                             'media_managed_roots="acl=/mnt/films write=/mnt/music"')
+                                             'media_managed_roots="acl=/mnt/films write=/mnt/music children=/srv/import"')
             result = subprocess.run(["sh", "-c", configured], check=False,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((destination / "usr/lib/vdr-suite/media-paths.conf").read_text(),
-                             "acl=/mnt/films\nwrite=/mnt/music\n")
+                             "acl=/mnt/films\nwrite=/mnt/music\nchildren=/srv/import\n")
             dropin = unit_target.parent / (unit_target.name + ".d/20-media-tools.conf")
             acl = destination / "usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
             self.assertEqual(dropin.read_text(),

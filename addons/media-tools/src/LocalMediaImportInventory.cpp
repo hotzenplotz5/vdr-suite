@@ -112,6 +112,12 @@ bool fields(const std::string& line, std::array<std::string, 6>& columns)
         if (i == 4U) {
             if (end != std::string::npos) {
                 columns[5] = line.substr(end + 1);
+                // Only the local host reconciler consumes the optional
+                // cleanup request. It cannot change source identity or label.
+                const auto flag = columns[5].find('\t');
+                if (columns[4] == "*" && flag != std::string::npos &&
+                    columns[5].substr(flag) == "\tcleanup")
+                    columns[5].resize(flag);
                 if (columns[5].empty() ||
                     columns[5].size() > 64U ||
                     columns[5].find('\t') != std::string::npos ||

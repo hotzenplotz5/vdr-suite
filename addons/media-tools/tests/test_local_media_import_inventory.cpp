@@ -312,6 +312,12 @@ int main()
         }
     }
     assert(sawNestedFolder && sawRootFolder);
+    fixture.write(wildcardRow + "\tFilme\tcleanup\n");
+    std::vector<std::string> requestedIds;
+    assert(inventory.listTrustedSourceIds("backend", requestedIds));
+    assert(requestedIds == ids);
+    fixture.write(wildcardRow + "\tFilme\tinvalid\n");
+    assert(!inventory.listTrustedSourceIds("backend", requestedIds));
     fixture.write(wildcardRow + "\n");
     bool sawSeries = false;
     bool sawDeep = false;
