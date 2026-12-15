@@ -12,6 +12,7 @@ Work on a proven gap in existing code and deliver the smallest coherent product 
 
 | Workstream | Next actual development task / owner |
 | --- | --- |
+| Playback quality | VAAPI.0 initial source inventory and repo-wide evaluation on the shared `work/playback-quality` workstream; preserve current player ownership. [Playback quality roadmap](playback-quality.md). |
 | Core performance | Measure and fix confirmed remaining stalls in existing Core/Agent/SuiteBridge/browser owners. [CURRENT](../CURRENT.md). |
 | MLD / media rights / Media Tools | **MLD import first:** tester reports successful publication, playback and jump marks; resolve remaining `outcome_unknown` and verify completion. Then shared media paths. [Media Tools](../../addons/media-tools/ROADMAP.md) · [PERM](media-path-permissions.md) · [MLD](mld-6.6-integration.md). |
 | Music | Follow-up playback/UI/performance and optional packaging after initial merge #569. [Music roadmap](../../addons/music/ROADMAP.md). |
