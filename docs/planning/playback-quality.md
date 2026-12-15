@@ -228,13 +228,46 @@ Source HDR evidence is explicitly not client HDR capability evidence.
   and Back, existing JPEG/WebP regression and real TV output require further
   tests. No installation, version release, main merge or upstream PR mutation.
 
+### VAAPI.2 — AVIF and native HDR ownership follow-up
+
+[Image Next 47989e5](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/47989e5a77f3fb7f98f6875dfe5a517bdb40538a)
+extends the same optional libheif primary-image adapter to AVIF stills, not
+another decoder or player. Source filter/default, Browse/Thumbnail/Play and
+native container transforms use the same path. Debian recommends an AV1
+decoder plugin (dav1d or aomdec) alongside libde265; Ubuntu Noble/Resolute
+package availability checked. Explicit installed source patterns remain
+operator-owned. Generated AV1 still, two-tile grid and rotated grid fixtures
+join the HEVC fixtures and verify actual pixel positions using the same
+production adapter. [Final CI 49545999275](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49545999275)
+is assigned. Earlier full HEIF build at ed058d0 passed 4/4; the optional
+library variant at 5e90f42 passed the HEIF fixture step and both upstream
+VDR 2.8.4/Skindesigner compile jobs as of the check. These earlier results
+do not establish AVIF or final-candidate package/TV acceptance.
+
+**HDR output comparison:** installed vaapivideo source
+[`src/image.h`](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/blob/504957a2d6007788743b40e7687e93aa9b32f2cd/src/image.h)
+holds a high-depth BT.2020 still master with PQ/HLG and static metadata;
+[`src/image.cpp`](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/blob/504957a2d6007788743b40e7687e93aa9b32f2cd/src/image.cpp)
+has source-colour resolution, zscale gamut conversion and measured peak.
+[`src/device.h`](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/blob/504957a2d6007788743b40e7687e93aa9b32f2cd/src/device.h)
+has internal PresentStill and SubmitSoftwareFrame, with HDR sink policy.
+The built-in media player invokes PresentStill. The existing public plugin
+Service has the local frame-state hook; no still-master contract was found
+in the inspected service implementation. Do not expose private C++ objects
+or start its standalone player from Image Next. A native optional output
+collaboration must keep Image Next's control/zoom/slideshow owner and
+vaapivideo's sink/DRM/HDR policy, and is a design task, not implemented.
+SDR colour correctness and HDR transfer are separate from mere 10-bit
+decoding. Preserve the existing OSD/MPEG-2 paths on other output plugins.
+No copied AGPL implementation.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
 | --- | --- | --- |
 | VAAPI.0 | Complete current source inventory, actual dependencies, existing test and calibration inventory, actual output paths and known hardware evidence; identify proven gaps without duplicating working features. | Initial inventory above; detailed decoder, cache, Streamdev/ZapCache and client composition audit open |
 | VAAPI.1 | Concrete reuse/owner decisions and comparison/acceptance matrix; identify necessary external interface changes and license implications. | Open |
-| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | WebP 4/4 CI PASS; HEIF SDR source integrated and initial fixture PASS, final CI and native acceptance open; HDR outstanding |
+| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | WebP 4/4 CI PASS; HEIF intermediate CI 4/4 PASS; AVIF added to same SDR path, exact final CI and TV acceptance open; HDR outstanding |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | Open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Open |
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Open |
