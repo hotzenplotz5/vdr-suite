@@ -6,6 +6,7 @@
 #include "Database.h"
 #include "MediaImportCheckedPreviewStore.h"
 #include <array>
+#include <functional>
 #include <limits>
 
 #include <algorithm>
@@ -463,6 +464,21 @@ public:
         return true;
     }
 
+    // Installed once before the Agent HTTP listener starts. The local
+    // observer returns only a change key, never path data for the feed.
+    std::function<std::string(const std::string&)> localAccessKey;
+    void observeLocalAccess(const std::string& backendId)
+    {
+        if (!localAccessKey) return;
+        const auto key = localAccessKey(backendId);
+        std::lock_guard<std::mutex> guard(mutex_);
+        if (key.empty() && !accessKeys_.count(backendId)) return;
+        if (accessKeys_[backendId] == key) return;
+        if (key.empty()) accessKeys_.erase(backendId);
+        else accessKeys_[backendId] = key;
+        changedSourceBackends_.insert(backendId);
+    }
+
     // One-shot invalidations consumed by the existing daemon/SSE tick.
     // Entries are backend identifiers only, never filenames or source IDs.
     std::vector<std::string> takeChangedSourceBackends()
@@ -842,6 +858,7 @@ private:
     bool persistent_ = false;
     mutable std::mutex mutex_;
     std::map<std::string, Snapshot> snapshots_;
+    std::map<std::string, std::string> accessKeys_;
     std::set<std::string> changedSourceBackends_;
     std::set<std::string> changedPreviewBackends_;
     std::map<std::string, PreviewSlot> previews_;

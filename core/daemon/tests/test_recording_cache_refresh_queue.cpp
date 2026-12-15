@@ -13,6 +13,52 @@
 #include <thread>
 
 namespace {
+void testDelayedImportReadback()
+{
+    using namespace std::chrono;
+    const auto start = RecordingCacheRefreshQueue::Clock::now();
+    RecordingCacheRefreshQueue queue;
+    const std::vector<std::string> a{"A"};
+    queue.requestImportReadback("A", "film", start);
+    assert(queue.hasPending());
+    assert(queue.takePending(start, true).empty());
+    for (int offset : {1, 2, 5, 10, 20, 40}) {
+        const auto due = start + seconds(offset);
+        assert(queue.takePending(due - milliseconds(1)).empty());
+        assert(queue.takePending(due, true).empty());
+        assert(queue.takePending(due) == a);
+        queue.completed("A"); // Good inventory, still missing this film.
+        assert(queue.takePending(due).empty());
+    }
+    assert(!queue.hasPending());
+    assert(queue.takePending(start + hours(1)).empty());
+
+    queue.requestImportReadback("A", "first", start);
+    queue.requestImportReadback("A", "second", start);
+    queue.requestImportReadback("A", "second", start + seconds(9));
+    assert(queue.takePending(start + seconds(1)) == a);
+    queue.cancelImportReadback("A", "first");
+    queue.completed("A");
+    assert(queue.takePending(start + seconds(2)) == a);
+    queue.request("A"); // An independent recording hint must survive.
+    queue.cancelImportReadback("A", "second");
+    assert(queue.takePending(start + seconds(2), true) == a);
+    assert(!queue.hasPending());
+
+    queue.requestImportReadback("A", "film", start);
+    queue.requestImportReadback("B", "film", start);
+    queue.cancelImportReadback("B", "film");
+    assert(queue.takePending(start + seconds(1)) == a);
+    queue.failed("A", start + seconds(1));
+    assert(queue.takePending(start + seconds(5)).empty());
+    assert(queue.takePending(start + seconds(6)) == a);
+    queue.completed("A");
+    assert(queue.takePending(start + seconds(30)) == a);
+    assert(queue.takePending(start + seconds(31)).empty());
+    queue.cancelImportReadback("A", "film");
+    assert(queue.takePending(start + seconds(40)).empty());
+}
+
 void testPartialLocalInventoryRetainsExistingRecordings()
 {
     namespace fs = std::filesystem;
@@ -173,6 +219,7 @@ int main()
         std::chrono::seconds(10));
     static_assert(RecordingCacheRefreshQueue::metadataRefreshInterval(false) ==
         std::chrono::seconds(60));
+    testDelayedImportReadback();
     testPartialLocalInventoryRetainsExistingRecordings();
     testExternalReadDoesNotBlockAnotherCacheRefresh();
     testImmediateSinglePassHints();

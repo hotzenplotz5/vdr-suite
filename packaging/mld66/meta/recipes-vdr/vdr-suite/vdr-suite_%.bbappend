@@ -20,6 +20,7 @@ inherit python3native
 
 # Actual roots are supplied by the owning distribution recipe; no default
 # path is guessed here. ACLs are optional on hosts with native group access.
+MLD_MEDIA_MANAGED_ROOTS ?= ""
 MLD_MEDIA_WRITE_ROOTS ?= ""
 MLD_MEDIA_ACL_ROOTS ?= ""
 MLD_MEDIA_RECORDING_ROOT ?= ""
@@ -56,19 +57,26 @@ do_install:append() {
     install -d "${D}${systemd_system_unitdir}"
     install -m 0644 "${S}/packaging/systemd/vdr-suite-backend-agent.service" \
         "${D}${systemd_system_unitdir}/vdr-suite-backend-agent.service"
+    for unit in vdr-suite-first-run.path vdr-suite-first-run.service; do
+        install -m 0644 "${S}/packaging/systemd/$unit" "${D}${systemd_system_unitdir}/$unit" || exit 1
+    done
     # First-run enrollment needs this clean private directory before the
     # Agent's StateDirectory lifecycle has ever been entered. The helper
     # changes ownership from root to vdr only after checking its state.
     install -d -m 0700 "${D}${localstatedir}/lib/vdr-suite/backend-agent"
     # Same shared staging owner as stage-mld-first-run-config. Do not edit
     # channels/Control Plane a second time when the recipe already did so.
+    media_managed_roots="${MLD_MEDIA_MANAGED_ROOTS}"
     media_write_roots="${MLD_MEDIA_WRITE_ROOTS}"
     media_acl_roots="${MLD_MEDIA_ACL_ROOTS}"
     media_recording_root="${MLD_MEDIA_RECORDING_ROOT}"
-    if [ -n "$media_write_roots$media_acl_roots$media_recording_root" ]; then
+    if [ -n "$media_managed_roots$media_write_roots$media_acl_roots$media_recording_root" ]; then
         (
             set -f
             set -- --stage-root "${D}" --media-policy-only
+            for media_root in $media_managed_roots; do
+                set -- "$@" --media-managed-root "$media_root"
+            done
             for media_root in $media_write_roots; do
                 set -- "$@" --media-write-root "$media_root"
             done
@@ -108,7 +116,7 @@ FILES:${PN}:append = " ${datadir}/vdr-suite/channel-logos/vdr-suite-brand ${sbin
 # The optional do_install step above reuses the shared package staging code.
 # Optional native policy is packaged alongside the existing Agent, not a
 # separate executable, service or first-run path.
-FILES:${PN}:append = " ${systemd_system_unitdir}/vdr-suite-backend-agent.service.d/20-media-tools.conf /usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
+FILES:${PN}:append = " /usr/lib/vdr-suite/media-paths.conf ${systemd_system_unitdir}/vdr-suite-first-run.service ${systemd_system_unitdir}/vdr-suite-first-run.path ${systemd_system_unitdir}/vdr-suite-backend-agent.service.d/20-media-tools.conf /usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
 
 # The helper imports stdlib modules (json, subprocess, tempfile, urllib...).
 # Explicit Python runtime availability is required on minimal MLD images.

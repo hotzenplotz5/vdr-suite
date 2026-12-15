@@ -14,7 +14,7 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
-from vdr_suite_backend_agent_autostart import NotReady, read_config
+from vdr_suite_backend_agent_autostart import NotReady, read_config, managed_media_entries, MEDIA_VENDOR
 
 PLACEHOLDER = "https://control-plane.example.invalid"
 LOCAL_ORIGIN = "http://127.0.0.1:18080"
@@ -150,7 +150,7 @@ def media_root(value):
     return value
 
 
-def stage_media_paths(root, write_roots, acl_roots, recording_root=None):
+def stage_media_paths(root, write_roots, acl_roots, recording_root=None, managed=()):
     """Stage native systemd policy for explicitly distribution-owned roots.
 
     No media directories are created, inspected or changed at package build
@@ -158,7 +158,11 @@ def stage_media_paths(root, write_roots, acl_roots, recording_root=None):
     The existing local /etc drop-in can override the vendor drop-in.
     """
     root = checked_stage_root(root)
-    if not write_roots and not acl_roots and not recording_root:
+    entries = managed_media_entries(managed)
+    policy = MEDIA_VENDOR.relative_to("/")
+    if not entries and ((root / policy).exists() or (root / policy).is_symlink()):
+        raise NotReady("stale managed media policy in staging tree")
+    if not write_roots and not acl_roots and not recording_root and not entries:
         return
     write_roots = list(dict.fromkeys(media_root(p) for p in write_roots))
     acl_roots = list(dict.fromkeys(media_root(p) for p in acl_roots))
@@ -183,11 +187,21 @@ def stage_media_paths(root, write_roots, acl_roots, recording_root=None):
     if (len(users) != 1 or users[0] == "root" or
             not re.fullmatch(r"[a-z_][a-z0-9_-]*", users[0])):
         raise NotReady("staged Agent must have an explicit non-root service user")
+    if entries and users != ["vdr"]:
+        raise NotReady("managed media roots require the reviewed vdr Agent")
+    if any(static == name or static in Path(name).parents or name in Path(static).parents
+           for static in map(Path, write_roots) for name in map(Path, entries)):
+        raise NotReady("managed media root overlaps static grant")
+    static_file = unit_dir / "vdr-suite-backend-agent.service.d/20-media-tools.conf"
+    if not write_roots and ((root / static_file).exists() or (root / static_file).is_symlink()):
+        raise NotReady("stale static media policy in staging tree")
     outputs = {
-        unit_dir / "vdr-suite-backend-agent.service.d/20-media-tools.conf":
+        static_file:
             "[Service]\n" + "".join("ReadWritePaths=-" + p + "\n"
                                      for p in write_roots),
-    }
+    } if write_roots else {}
+    if entries:
+        outputs[policy] = "".join(entries[name] + "=" + name + "\n" for name in sorted(entries))
     acl_file = Path("usr/lib/tmpfiles.d/vdr-suite-media-tools.conf")
     if acl_roots:
         # Native tmpfiles a+ adds only named access entries; no recursive
@@ -223,7 +237,7 @@ def stage_media_paths(root, write_roots, acl_roots, recording_root=None):
 
 
 def stage(root, origin, channels, ca_certificate_path=None,
-          media_write_roots=(), media_acl_roots=(), media_recording_root=None):
+          media_write_roots=(), media_acl_roots=(), media_recording_root=None, media_managed_roots=()):
     root = checked_stage_root(root)
     origin = validated_origin(origin)
     channels = validated_channels(channels)
@@ -287,7 +301,8 @@ def stage(root, origin, channels, ca_certificate_path=None,
         info = path.stat()
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022:
             raise NotReady("unsafe staged package config permissions")
-    stage_media_paths(root, media_write_roots, media_acl_roots, media_recording_root)
+    stage_media_paths(root, media_write_roots, media_acl_roots, media_recording_root,
+                      media_managed_roots)
     update_atomically(config, next_config)
     update_atomically(daemon, next_daemon)
 
@@ -308,6 +323,8 @@ def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
                         help="optional native named Agent ACL on an exact write root")
     parser.add_argument("--media-recording-root", default="",
                         help="native VDR write root; include existing .update in selected ACL policy")
+    parser.add_argument("--media-managed-root", action="append", default=[],
+                        help="inventory-dependent write=/path, acl=/path or inherit=/path")
     args = parser.parse_args()
     if not args.media_policy_only and args.channels_source is None:
         parser.error("--channels-source is required unless staging media policy only")
@@ -317,13 +334,13 @@ def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
     try:
         if args.media_policy_only:
             stage_media_paths(args.stage_root, args.media_write_root, args.media_acl_root,
-                              args.media_recording_root)
+                              args.media_recording_root, args.media_managed_root)
         else:
             if package_preflight is not None:
                 package_preflight(args.stage_root)
             stage(args.stage_root, args.control_plane_url, args.channels_source,
                   args.ca_certificate_path, args.media_write_root, args.media_acl_root,
-                  args.media_recording_root)
+                  args.media_recording_root, args.media_managed_root)
     except (NotReady, OSError, UnicodeError) as exc:
         print(status_prefix + "=BLOCKED: " + str(exc), file=sys.stderr)
         return 1

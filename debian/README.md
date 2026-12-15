@@ -307,3 +307,19 @@ ACL-Liste, erhält auch seine bereits vorhandene `.update`-Datei ausschließlich
 die für den bestehenden VDR-Refresh notwendige benannte Schreib-ACL. Die
 Datei wird nicht erzeugt, ersetzt oder umgeeignet. Das ist insbesondere bei
 root-eigenen Markern relevant. Nicht für allgemeine Importquellen anwenden.
+
+### PERM.11 – Inventory-dependent media paths
+
+The default build grants no additional media paths. A site-specific build
+can set `DISTRIBUTION_MEDIA_MANAGED_ROOTS="acl=/mnt/films write=/mnt/music"`.
+The shared staging helper writes only the Agent package's optional
+`/usr/lib/vdr-suite/media-paths.conf`. The plugin-only profile skips it.
+Debian, Ubuntu, yaVDR and VDR-Suite OS use the same packages and first-run
+units. The existing static recording-root and tmpfiles options are separate.
+
+A site can configure the portable package after installation using
+`/etc/vdr-suite/media-paths.conf`. The package never installs or overwrites
+this file. See [policy precedence and modes](../docs/planning/media-path-permissions.md#perm11--gemeinsamer-paketvertrag).
+A normal upgrade leaves running services alone. Updated units and binaries
+take effect on their next regular start. Check effective Agent access after
+the first-run reconciliation before testing cleanup with a disposable source.

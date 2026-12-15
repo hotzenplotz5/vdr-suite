@@ -31,6 +31,8 @@
 #include <chrono>
 #include <filesystem>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <sys/inotify.h>
 #include <unistd.h>
 #include <iostream>
 #include <memory>
@@ -40,6 +42,24 @@
 namespace
 {
 std::atomic<bool> StopRequested(false);
+
+// A root-owned, invocation-specific notification is consumed only between
+// synchronous command cycles. A new systemd instance cannot replay it.
+bool namespaceRefreshRequested(const std::string& invocation)
+{
+    if (invocation.size() != 32) return false;
+    const int fd = ::open("/run/vdr-suite-media-reload",
+                          O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return false;
+    struct stat status{};
+    char bytes[33];
+    const bool match = ::fstat(fd, &status) == 0 && S_ISREG(status.st_mode) &&
+        status.st_uid == 0 && !(status.st_mode & 0022) && status.st_nlink == 1 &&
+        status.st_size == 33 && ::read(fd, bytes, sizeof(bytes)) == 33 &&
+        bytes[32] == '\n' && invocation.compare(0, 32, bytes, 32) == 0;
+    ::close(fd);
+    return match;
+}
 
 void handleSignal(int signal)
 {
@@ -548,5 +568,23 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);
-    return runtime.run([] { return StopRequested.load(); });
+    const char* id = std::getenv("INVOCATION_ID");
+    const std::string invocation = id ? id : "";
+    const int notify = invocation.empty() ? -1 : ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (notify >= 0 && ::inotify_add_watch(notify, "/run", IN_MOVED_TO) < 0)
+        std::cerr << "Cannot monitor Agent namespace updates" << std::endl;
+    bool refresh = namespaceRefreshRequested(invocation);
+    const int result = runtime.run([&] {
+        if (StopRequested.load() || refresh) return true;
+        alignas(inotify_event) char events[4096];
+        if (notify >= 0 && ::read(notify, events, sizeof(events)) > 0)
+            refresh = namespaceRefreshRequested(invocation);
+        return refresh;
+    });
+    if (notify >= 0) ::close(notify);
+    if (refresh && !StopRequested.load()) {
+        std::cout << "Media write paths changed, refreshing Agent namespace" << std::endl;
+        return 75;
+    }
+    return result;
 }

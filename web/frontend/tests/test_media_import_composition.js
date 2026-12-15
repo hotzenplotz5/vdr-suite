@@ -3325,6 +3325,19 @@ function renderHevcHomeActivity() {}
     'terminal marker failure must unlock filtering');
   assert(findClass(mount, 'media-import-completed-notice').textContent.includes(
     'Dubletten-Markierung fehlgeschlagen'));
+  const failedNotice = findClass(mount, 'media-import-completed-notice');
+  const beforeMarkerCheck = operationReads;
+  await findClass(failedNotice, 'media-import-receipt-check').listeners.click();
+  const markerDetails = findClass(failedNotice, 'media-import-receipt-details').textContent;
+  assert(markerDetails.includes('Aktion: Als Dublette markieren') &&
+    markerDetails.includes(OP) && markerDetails.includes('failed_verified'));
+  assert.strictEqual(operationReads, beforeMarkerCheck + 1);
+  assert.strictEqual(findClass(mount, 'media-import-operation').textContent, '');
+  assert(!findClass(mount, 'media-import-operation-diagnostics').textContent.includes(
+    'Kein offener Auftrag'));
+  assert.strictEqual(submits, failedDuplicatePosts + 1);
+  assert(findClass(mount, 'media-import-multi-select-hint').textContent.includes(
+    'Quelldatei zum Löschen'));
   const afterFailedMarker = findClass(mount, 'media-import-source');
   afterFailedMarker.value = SOURCE;
   afterFailedMarker.listeners.change();
@@ -4355,6 +4368,17 @@ function renderHevcHomeActivity() {}
     'durable Core title remains visible after source removal');
   assert(!snapshotRow.textContent.includes(SCAN_ID),
     'opaque source ID is not a film title');
+  const snapshotReads = operationReads;
+  failFirstBatchStatusRead = true;
+  await findClass(snapshotRow, 'media-import-receipt-check').listeners.click();
+  assert(findClass(snapshotHistory, 'media-import-receipt-details').textContent.includes(
+    'nicht abrufbar'));
+  batchStates[BATCH_OP_A] = 'succeeded';
+  await findClass(snapshotHistory, 'media-import-receipt-check').listeners.click();
+  const snapshotDetails = findClass(snapshotHistory, 'media-import-receipt-details').textContent;
+  assert(snapshotDetails.includes('Aktion: VDR-Import') &&
+    snapshotDetails.includes(BATCH_OP_A) && snapshotDetails.includes('succeeded'));
+  assert.strictEqual(operationReads, snapshotReads + 2);
   assert.strictEqual(submits, beforeSnapshotHistory,
     'reopening a display-only history never starts a new import');
   recentImports = [];

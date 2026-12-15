@@ -83,7 +83,7 @@ test-addon-media-import:
 test-addon-media-import-source-bootstrap:
 	mkdir -p "$(BUILD_DIR)/addons"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror \
-		-I core/daemon/include -I api/rest/include \
+		-I core/daemon/include -I api/rest/include -I addons/media-tools/include \
 		core/daemon/tests/test_local_media_import_source_bootstrap.cpp \
 		-o "$(BUILD_DIR)/addons/test_media_import_source_bootstrap"
 	"$(BUILD_DIR)/addons/test_media_import_source_bootstrap"
@@ -352,7 +352,7 @@ test-addon-media-import-decision-markers:
 		-I core/addons/include -I core/security/include -I core/vdr/include \
 		addons/media-tools/src/MediaImportDecisionMarker.cpp \
 		addons/media-tools/tests/test_media_import_decision_marker.cpp \
-		-lcrypto -o "$(BUILD_DIR)/addons/test_media_import_decision_marker"
+		-Wl,--wrap=unlinkat,--wrap=fsync -lcrypto -o "$(BUILD_DIR)/addons/test_media_import_decision_marker"
 	"$(BUILD_DIR)/addons/test_media_import_decision_marker"
 
 test-ci-fast: test-addon-media-import-decision-markers

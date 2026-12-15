@@ -994,6 +994,17 @@ bool DaemonRuntime::initialize()
     // Avoid waiting on the main connection while holding the catalog mutex.
     mediaImportCatalog_ = std::make_unique<BackendAgentMediaImportCatalog>(
         backendAgentHeartbeatDatabase_);
+    mediaImportCatalog_->localAccessKey = [](const std::string& backend) -> std::string {
+        namespace paths = vdrsuite::mediatools::paths;
+        std::string local;
+        if (!vdrsuite::mediatools::local_source_admin::localBackend(local) ||
+            backend != local) return {};
+        const int dir = paths::stateDirectory(paths::State);
+        if (dir < 0) return {};
+        const auto report = paths::readReport(dir);
+        ::close(dir);
+        return report.empty() ? std::string{} : paths::revision(report);
+    };
     PublicApiRuntime::instance().registerMediaImportSourceLookup(
         [this](const std::string& actorId, const std::string& backendId)
         {
@@ -1236,8 +1247,18 @@ bool DaemonRuntime::initialize()
             if (applied &&
                 vdrsuite::mediatools::validMediaImportResultRecordingEvidence(
                     result.resultEvidence) &&
-                result.dispatchState == "accepted_by_executor")
-                recordingCacheRefreshQueue_.request(assignment.backendId, 2);
+                result.dispatchState == "accepted_by_executor" &&
+                reason == "media_import_result_applied") {
+                recordingCacheRefreshQueue_.requestImportReadback(
+                    assignment.backendId, assignment.operationId);
+                // A concurrent inventory may have verified the operation
+                // between applyResult and registration. Close that race.
+                const auto current = mutationOperationRepository_->findById(assignment.operationId);
+                if (current.ok() && current.operation.state ==
+                        vdrsuite::operations::MutationOperationState::succeeded)
+                    recordingCacheRefreshQueue_.cancelImportReadback(
+                        assignment.backendId, assignment.operationId);
+            }
             return applied;
         });
     backendAgentCommandDeliveryService_->setMediaImportCleanupPublished(
@@ -2197,8 +2218,11 @@ bool DaemonRuntime::initialize()
     liveTransportController_ = std::make_unique<LiveTransportController>(*liveTransport_);
     if (mediaImportOperationFence_) {
         mediaImportOperationFence_->setOperationChanged(
-            [this](const std::string& /* backendId */,
+            [this](const std::string& backendId,
                    const std::string& operationId) {
+                // Initial result notification runs before registration. The
+                // later verified transition retires just this operation.
+                recordingCacheRefreshQueue_.cancelImportReadback(backendId, operationId);
                 if (deviceLiveEventHub_)
                     deviceLiveEventHub_->publishOperation(operationId);
             });

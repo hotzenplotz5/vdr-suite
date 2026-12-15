@@ -51,6 +51,63 @@ class DistributionFirstRunStageTests(unittest.TestCase):
         self.assertEqual(config, self.agent.read_bytes())
         self.assertEqual(daemon, self.daemon.read_bytes())
 
+    def test_managed_policy_staging_never_pregrants_access(self):
+        units = self.package / "usr/lib/systemd/system"
+        units.mkdir(parents=True)
+        shutil.copy(ROOT / "packaging/systemd/vdr-suite-backend-agent.service", units)
+        vendor = self.package / "usr/lib/vdr-suite/media-paths.conf"
+        local = self.package / "etc/vdr-suite/media-paths.conf"
+        local.write_text("write=/local/only\n")
+        for invalid in (["acl=/srv/a", "write=/srv/a"], ["acl=/"],
+                        ["inherit=/srv/../etc"], ["all=/srv/x"], ["acl=/mnt/x y"]):
+            with self.assertRaises(NotReady):
+                stage_media_paths(self.package, (), (), managed=invalid)
+            self.assertFalse(vendor.exists())
+        with self.assertRaises(NotReady):
+            stage_media_paths(self.package, ("/srv/a",), (), managed=["acl=/srv/a"])
+        with self.assertRaises(NotReady):
+            stage_media_paths(self.package, ("/srv",), (), managed=["acl=/srv/a"])
+        for _ in range(2):
+            stage_media_paths(self.package, (), (), managed=["inherit=/srv/b", "acl=/srv/a"])
+        self.assertEqual(vendor.read_text(), "acl=/srv/a\ninherit=/srv/b\n")
+        self.assertEqual(stat.S_IMODE(vendor.stat().st_mode), 0o644)
+        self.assertEqual(local.read_text(), "write=/local/only\n")
+        self.assertFalse((units / "vdr-suite-backend-agent.service.d").exists())
+        self.assertFalse((self.package / "usr/lib/tmpfiles.d").exists())
+        with self.assertRaises(NotReady):
+            stage_media_paths(self.package, (), (), managed=["write=/srv/b"])
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb unavailable")
+    def test_managed_agent_payload_roundtrip_preserves_host_policy(self):
+        # Unpack only. Never invoke maintainer scripts or a running service.
+        base = Path(self.temp.name)
+        host = base / "isolated"
+        local = host / "etc/vdr-suite/media-paths.conf"
+        local.parent.mkdir(parents=True)
+        local.write_text("acl=/mnt/local\n")
+        for version in ("1", "2"):
+            pkg = base / ("agent-" + version)
+            units = pkg / "usr/lib/systemd/system"
+            units.mkdir(parents=True)
+            shutil.copy(ROOT / "packaging/systemd/vdr-suite-backend-agent.service", units)
+            control = pkg / "DEBIAN/control"
+            control.parent.mkdir()
+            control.write_text("Package: vdr-suite-backend-agent\nVersion: " + version +
+                               "\nArchitecture: all\nMaintainer: Test <test@example.invalid>"
+                               "\nDescription: isolated media policy fixture\n")
+            entry = "acl=/mnt/vendor" + version
+            subprocess.run(["python3", str(ROOT / "tools/distribution_first_run_stage.py"),
+                            "--stage-root", str(pkg), "--media-policy-only",
+                            "--media-managed-root", entry], check=True, capture_output=True)
+            archive = base / ("agent-" + version + ".deb")
+            subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(pkg), str(archive)],
+                           check=True, capture_output=True)
+            subprocess.run(["dpkg-deb", "--extract", str(archive), str(host)], check=True)
+            self.assertEqual(local.read_text(), "acl=/mnt/local\n")
+            self.assertEqual((host / "usr/lib/vdr-suite/media-paths.conf").read_text(),
+                             entry + "\n")
+            self.assertFalse((host / "mnt").exists())
+
     def test_native_media_paths_and_optional_acl_stage_without_touching_media(self):
         unit_dir = self.package / "usr/lib/systemd/system"
         unit_dir.mkdir(parents=True)
@@ -101,6 +158,32 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             stage_media_paths(self.package, (), ("/data/unrelated",), "/data/tv")
         self.assertEqual(before, (dropin.read_bytes(), acl.read_bytes()))
 
+    def native_access(self, user, flag, path):
+        # Exercise the kernel ACL checks under the target account. A test(1)
+        # implementation that only inspects mode bits can miss named users.
+        probe = """
+import os, sys
+flag, path = sys.argv[1:]
+assert os.geteuid() != 0
+allowed = os.access(path, {"-r": os.R_OK, "-w": os.W_OK, "-x": os.X_OK}[flag])
+if flag == "-w" and os.path.isdir(path):
+    try:
+        fd = os.open(path + "/.write-check", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except PermissionError:
+        assert not allowed
+    else:
+        os.close(fd)
+        os.unlink(path + "/.write-check")
+        assert allowed
+print("allowed" if allowed else "denied")
+"""
+        result = subprocess.run(["runuser", "-u", user, "--", "/usr/bin/python3",
+                                 "-I", "-B", "-c", probe, flag, str(path)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(result.stdout.strip(), ("allowed", "denied"))
+        return result.stdout.strip() == "allowed"
+
     @unittest.skipUnless(os.environ.get("VDR_SUITE_PERM_NATIVE_FIXTURE") == "1",
                          "explicit isolated native CI fixture only")
     def test_native_mld_like_acl_import(self):
@@ -144,7 +227,10 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             previous_sentinel = sentinel.stat()
 
             mp4 = source_root / "SampleMP4.mp4"
-            mkv = source_root / "SampleMKV.mkv"
+            second_root = root / "next-input"
+            second_root.mkdir()
+            second_root.chmod(0o755)
+            mkv = second_root / "SampleMKV.mkv"
             subprocess.run([
                 "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
                 "-i", "testsrc2=size=160x90:rate=25", "-f", "lavfi", "-i",
@@ -159,7 +245,7 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             before = {p: p.read_bytes() for p in (mp4, mkv)}
 
             def run_worker(action, source, namespace=None):
-                args = [str(executable), action, str(source_root),
+                args = [str(executable), action, str(source.parent),
                         str(video_root), str(source)]
                 if action == "import":
                     args.append("--confirm-writes")
@@ -188,8 +274,7 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             self.assertEqual(video_root.stat().st_uid, 0)
             self.assertEqual(marker.stat().st_uid, previous_marker.st_uid)
             self.assertEqual(marker.stat().st_ino, previous_marker.st_ino)
-            self.assertNotEqual(subprocess.run(["runuser", "-u", "nobody", "--",
-                                                "test", "-w", str(source_root)]).returncode, 0)
+            self.assertFalse(self.native_access("nobody", "-w", source_root))
 
             # Reuse the generated ReadWritePaths in a transient CI-only unit.
             # If a runner has no system manager, report the namespace portion
@@ -209,7 +294,9 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             else:
                 print("PERM_SYSTEMD_NAMESPACE=NOT_VERIFIED")
 
+            recordings = set()
             for source in (mp4, mkv):
+                self.assertIn("TARGET_WRITABLE=YES", run_worker("plan", source, namespace).stdout)
                 result = run_worker("import", source, namespace)
                 self.assertIn("IMPORT_STATUS=COMMITTED", result.stdout)
                 self.assertNotIn("VDR recording refresh notification failed", result.stderr)
@@ -222,6 +309,8 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                 recording = Path(values[0])
                 self.assertTrue(recording.is_relative_to(video_root))
                 self.assertEqual(recording.suffix, ".rec")
+                self.assertNotIn(recording, recordings)
+                recordings.add(recording)
                 for name in ("00001.ts", "index", "info"):
                     self.assertGreater((recording / name).stat().st_size, 0)
                 self.assertEqual(recording.stat().st_uid, account.pw_uid)
@@ -229,6 +318,9 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                                 "-i", str(recording / "00001.ts"), "-f", "null", "-"],
                                check=True, timeout=30)
                 self.assertEqual(source.read_bytes(), before[source])
+            self.assertEqual(len({mp4.parent, mkv.parent}), 2)
+            for path in recordings:
+                self.assertTrue((path / "index").is_file())
             after_marker = marker.stat()
             self.assertEqual(after_marker.st_ino, previous_marker.st_ino)
             self.assertEqual(after_marker.st_uid, previous_marker.st_uid)
@@ -260,9 +352,7 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                 subprocess.run(["systemd-tmpfiles", "--create", "--prefix=" + str(video),
                                 str(policy)], check=True, timeout=15)
 
-            def allowed(user, flag, path):
-                return subprocess.run(["runuser", "-u", user, "--", "test", flag, str(path)],
-                                      timeout=10).returncode == 0
+            allowed = self.native_access
 
             # An administrator's existing default named entry has only r-x,
             # and the group class mask initially also limits access to r-x.
@@ -304,6 +394,116 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             self.assertEqual(existing.stat().st_ino, previous.st_ino)
             self.assertEqual(normal.stat().st_uid, 0)
             print("PERM_NATIVE_DEFAULT_ACL_MASK_AND_CREATION_MODE=PASS")
+
+    @unittest.skipUnless(os.environ.get("VDR_SUITE_PERM_NATIVE_FIXTURE") == "1",
+                         "explicit isolated native CI fixture only")
+    def test_native_managed_source_lifecycle(self):
+        import fcntl
+        import pwd
+        from unittest.mock import patch
+        import vdr_suite_backend_agent_autostart as agent
+
+        self.assertEqual(os.geteuid(), 0)
+        self.assertEqual(os.environ.get("TMPDIR"), "/root")
+        account = pwd.getpwnam("nobody")
+        self.assertNotEqual(account.pw_uid, 0)
+        # Real ledger, locks, ACLs and generated drop-in. Never address a
+        # host service, switch the runner's accounts or reload its manager.
+        with tempfile.TemporaryDirectory(prefix="suite-perm-managed-", dir="/run") as tmp:
+            root = Path(tmp)
+            root.chmod(0o755)
+            a, b, ro, target = (root / name for name in ("first", "next", "read", "video"))
+            for path in (a, b, ro, target):
+                path.mkdir()
+                path.chmod(0o755)
+            original = a / "original"
+            original.write_bytes(b"keep")
+            before = original.stat()
+            ledger, lock = root / "inventory", root / "lock"
+            lock.touch()
+            overlay, notice = root / "unit.d/30-vdr-suite-media.conf", root / "notice"
+            policy = root / "media-paths.conf"
+            policy.write_text(f"inherit={a}\nacl={b}\n")
+            unit = dict(User="vdr", Group="vdr", DropInPaths="",
+                        FragmentPath="/usr/lib/systemd/system/" + agent.UNIT,
+                        ExecStart=agent.AGENT_BIN + " --config " + str(agent.CONFIG))
+
+            def select(source, backend="default"):
+                row = f"{backend}\tlocal-media-import\t{source}\t{target}\t*\tFilm\n"
+                if source != ro:
+                    row += f"{backend}\tlocal-media-root-0001\t{ro}\t{target}\t*\tRead\n"
+                ledger.write_text(row)
+
+            def writable(path):
+                return self.native_access("nobody", "-w", path)
+
+            def manager(args):
+                if args == ["systemctl", "daemon-reload"]:
+                    return ""
+                self.assertEqual(args, ["systemctl", "show", agent.UNIT, "-p",
+                                        "InvocationID", "--value"])
+                return "b" * 32
+
+            with patch.multiple(agent, MEDIA_VENDOR=root / "absent", MEDIA_LOCAL=policy,
+                                MEDIA_LEDGER=ledger, MEDIA_LOCK=lock, MEDIA_RUNTIME=overlay,
+                                MEDIA_RELOAD=notice), patch.dict(os.environ, {"PATH": os.environ["PATH"]},
+                                                                clear=True), \
+                    patch.object(agent, "properties", return_value=unit), \
+                    patch.object(agent, "read_config", return_value="default"), \
+                    patch.object(agent.pwd, "getpwnam", return_value=account), \
+                    patch.object(agent, "command", side_effect=manager) as commands:
+                self.assertFalse(writable(a))
+                select(a, "remote")
+                with self.assertRaises(NotReady):
+                    agent.reconcile_media_paths()
+                self.assertFalse(overlay.exists())
+                select(a)
+                agent.reconcile_media_paths()
+                self.assertEqual(overlay.read_text(), agent.MEDIA_HEADER + f"[Service]\nReadWritePaths=-{a}\n")
+                self.assertEqual(notice.read_text(), "b" * 32 + "\n")
+                self.assertTrue(writable(a))
+                self.assertFalse(writable(b))
+                self.assertFalse(writable(ro))
+                child = a / "child"
+                child.mkdir(mode=0o777)
+                self.assertTrue(writable(child))
+                commands.reset_mock()
+                unit["DropInPaths"] = str(overlay)
+                agent.reconcile_media_paths()
+                select(b)
+                with lock.open("rb") as running:
+                    fcntl.flock(running, fcntl.LOCK_EX)
+                    with self.assertRaises(BlockingIOError):
+                        agent.reconcile_media_paths()
+                commands.assert_not_called()
+                self.assertFalse(writable(b))
+                agent.reconcile_media_paths()
+                self.assertEqual(overlay.read_text(), agent.MEDIA_HEADER + f"[Service]\nReadWritePaths=-{b}\n")
+                self.assertTrue(writable(b))
+                self.assertNotIn("system.posix_acl_default", os.listxattr(b))
+                self.assertTrue(writable(a))  # Existing native grants are retained.
+                if Path("/run/systemd/system").is_dir():
+                    # Only the disposable transient process sees this mount policy.
+                    rw = next(line for line in overlay.read_text().splitlines()
+                              if line.startswith("ReadWritePaths="))
+                    subprocess.run(["systemd-run", "--quiet", "--wait", "--pipe", "--collect",
+                                    "-p", "User=nobody", "-p", "ProtectSystem=strict",
+                                    "-p", "NoNewPrivileges=true", "-p", "CapabilityBoundingSet=",
+                                    "-p", rw, "/usr/bin/python3", "-I", "-B", "-c",
+                                    "import os,sys; assert [os.access(p,os.W_OK) for p in "
+                                    "sys.argv[1:]] == [False,True,False]",
+                                    str(a), str(b), str(ro)], check=True, timeout=30)
+                    print("PERM_MANAGED_NAMESPACE_SWITCH=PASS")
+                else:
+                    print("PERM_MANAGED_NAMESPACE_SWITCH=NOT_VERIFIED")
+                select(ro)
+                agent.reconcile_media_paths()
+                self.assertFalse(overlay.exists())
+                self.assertFalse(writable(ro))
+                self.assertEqual(original.read_bytes(), b"keep")
+                self.assertEqual(original.stat().st_ino, before.st_ino)
+                self.assertEqual(original.stat().st_mode, before.st_mode)
+            print("PERM_MANAGED_SOURCE_SWITCH_AND_LOCK=PASS")
 
     def test_existing_custom_configuration_is_never_replaced(self):
         self.agent.write_text(self.agent.read_text().replace(
@@ -485,6 +685,9 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             shutil.copyfile(ROOT / "packaging/systemd/vdr-suite-backend-agent.service",
                             unit_source)
 
+            for name in ("vdr-suite-first-run.path", "vdr-suite-first-run.service"):
+                shutil.copy(ROOT / "packaging/systemd" / name, unit_source.parent)
+
             # Never change the VDR unit: MLD may continue to run it as root.
             daemon_unit = destination / "usr/lib/systemd/system/vdr.service"
             daemon_unit.parent.mkdir(parents=True, exist_ok=True)
@@ -497,6 +700,7 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                     .replace("${systemd_system_unitdir}",
                              "/usr/lib/systemd/system")
                     .replace("${localstatedir}", "/var")
+                    .replace("${MLD_MEDIA_MANAGED_ROOTS}", "")
                     .replace("${MLD_MEDIA_WRITE_ROOTS}", "")
                     .replace("${MLD_MEDIA_ACL_ROOTS}", "")
                     .replace("${MLD_MEDIA_RECORDING_ROOT}", ""))
@@ -512,6 +716,9 @@ class DistributionFirstRunStageTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(state_target.stat().st_mode), 0o700)
             self.assertEqual(daemon_unit.read_bytes(), unchanged)
 
+            for name in ("vdr-suite-first-run.path", "vdr-suite-first-run.service"):
+                self.assertEqual((unit_target.parent / name).read_bytes(),
+                                 (unit_source.parent / name).read_bytes())
             # Native recipe variables drive the real shared staging tool.
             shutil.copyfile(ROOT / "tools/distribution_first_run_stage.py",
                             source_root / "tools/distribution_first_run_stage.py")
@@ -521,9 +728,13 @@ class DistributionFirstRunStageTests(unittest.TestCase):
                                             'media_acl_roots="/data/tv"')
             configured = configured.replace('media_recording_root=""',
                                             'media_recording_root="/data/tv"')
+            configured = configured.replace('media_managed_roots=""',
+                                             'media_managed_roots="acl=/mnt/films write=/mnt/music"')
             result = subprocess.run(["sh", "-c", configured], check=False,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((destination / "usr/lib/vdr-suite/media-paths.conf").read_text(),
+                             "acl=/mnt/films\nwrite=/mnt/music\n")
             dropin = unit_target.parent / (unit_target.name + ".d/20-media-tools.conf")
             acl = destination / "usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
             self.assertEqual(dropin.read_text(),

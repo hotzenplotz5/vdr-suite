@@ -57,6 +57,7 @@ class PackagingProfileTests(unittest.TestCase):
                      "DEB_BUILD_PROFILES=" + profile, "MAKE=/bin/echo",
                      "DISTRIBUTION_MEDIA_WRITE_ROOTS=/data/tv /data/import",
                      "DISTRIBUTION_MEDIA_ACL_ROOTS=/data/tv",
+                     "DISTRIBUTION_MEDIA_MANAGED_ROOTS=acl=/mnt/films",
                      "DISTRIBUTION_MEDIA_RECORDING_ROOT=/data/tv"],
                     cwd=ROOT, text=True, capture_output=True, check=True)
                 if profile:
@@ -66,6 +67,7 @@ class PackagingProfileTests(unittest.TestCase):
                     self.assertIn("--media-policy-only", run.stdout)
                     self.assertIn('--media-write-root "/data/tv"', run.stdout)
                     self.assertIn('--media-write-root "/data/import"', run.stdout)
+                    self.assertIn('--media-managed-root "acl=/mnt/films"', run.stdout)
                     self.assertIn('--media-acl-root "/data/tv"', run.stdout)
                     self.assertIn('--media-recording-root "/data/tv"', run.stdout)
         generic = subprocess.run(

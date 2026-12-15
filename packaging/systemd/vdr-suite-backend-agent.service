@@ -11,6 +11,9 @@ User=vdr
 Group=vdr
 ExecStart=/usr/sbin/vdr-suite-backend-agent --config /etc/vdr-suite/backend-agent.conf
 Restart=on-failure
+# Controlled mount namespace refresh at a completed Agent command boundary.
+SuccessExitStatus=75
+RestartForceExitStatus=75
 RestartSec=3
 KillSignal=SIGTERM
 TimeoutStopSec=15

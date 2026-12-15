@@ -31,17 +31,39 @@ std::int64_t unixNow()
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+const char* cleanupErrorName(int error)
+{
+    switch (error) {
+    case 0: return "none";
+    case EACCES: return "EACCES";
+    case EPERM: return "EPERM";
+    case EROFS: return "EROFS";
+    case EIO: return "EIO";
+    case ENOENT: return "ENOENT";
+    case EAGAIN: return "EAGAIN";
+    case EBUSY: return "EBUSY";
+    case ENOSPC: return "ENOSPC";
+    case EINVAL: return "EINVAL";
+    case ELOOP: return "ELOOP";
+    case ENOTDIR: return "ENOTDIR";
+    default: return "other";
+    }
+}
+
 // One-line, bounded, path-free diagnostics in the EXISTING backend-agent
 // journal. No new authority, gate, retry, persistence or network request.
 // Every reason is a fixed literal; never print file paths or HTTP secrets.
 void logDuplicateDelete(const BackendAgentCommandAssignment& assignment,
-                        const char* stage, const char* reason)
+                        const char* stage, const char* reason,
+                        const MediaImportCleanupDiagnostic& detail = {"not_started", 0, false})
 {
     if (!backendAgentCommandValidAssignment(assignment)) return;
     std::fprintf(stderr,
-        "MEDIA_IMPORT_DELETE_DIAG operation=%s backend=%s stage=%s result=%s\n",
+        "MEDIA_IMPORT_DELETE_DIAG operation=%s backend=%s stage=%s result=%s"
+        " step=%s error=%s errno=%d unlinked=%s\n",
         assignment.operationId.c_str(), assignment.backendId.c_str(),
-        stage, reason);
+        stage, reason, detail.step, cleanupErrorName(detail.error), detail.error,
+        detail.unlinked ? "yes" : "no");
 }
 
 bool safePath(const std::filesystem::path& path)
@@ -466,24 +488,24 @@ MediaImportAgentOutcome PinnedMediaImportAgentExecutor::execute(
             local.sourceFile, local.sourceDevice, local.sourceInode,
             local.sourceBytes, local.sourceMtimeSeconds,
             local.sourceMtimeNanoseconds);
+        MediaImportCleanupDiagnostic detail;
         const auto removed = marked
-            ? cleanupConfirmedDuplicateSource(local, evidence)
-            : cleanupMediaImportSource(local, evidence);
+            ? cleanupConfirmedDuplicateSource(local, evidence, &detail)
+            : cleanupMediaImportSource(local, evidence, &detail);
         if (removed == MediaImportCleanupOutcome::removed) {
-            logDuplicateDelete(assignment, "cleanup", "source_removed");
+            logDuplicateDelete(assignment, "cleanup", "source_removed", detail);
             markerEvidence_ = mediaImportMarkerEvidence(
                 sourceId, MediaImportDecision::deleteDuplicate);
             return MediaImportAgentOutcome::marked;
         }
-        // The cleanup result does not carry errno today; do not invent a
-        // more specific filesystem cause. In particular, a failed fsync may
-        // follow an effective unlink, so preserve the unknown result.
+        // A failed directory sync can follow an effective unlink.
+        // Journal evidence never authorizes a retry or changes the outcome.
         logDuplicateDelete(assignment, "cleanup",
             removed == MediaImportCleanupOutcome::failed
                 ? "filesystem_operation_unconfirmed"
                 : removed == MediaImportCleanupOutcome::alreadyAbsent
                     ? "source_already_absent"
-                    : "cleanup_not_performed");
+                    : "cleanup_not_performed", detail);
         return removed == MediaImportCleanupOutcome::failed
             ? MediaImportAgentOutcome::unknown
             : MediaImportAgentOutcome::rejected;
