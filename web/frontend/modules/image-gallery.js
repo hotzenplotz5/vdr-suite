@@ -126,7 +126,7 @@
     try { preferences = JSON.parse(global.localStorage.getItem('vdr-suite.image-gallery.slideshow') || '{}') || {}; } catch (_) {}
     const interval = Math.max(1000, Math.min(60000, Number(settings.intervalMs || preferences.intervalMs) || 5000));
     const repeat = settings.repeat === undefined ? preferences.repeat === true : settings.repeat === true;
-    let bar, gallery, message, pages, previousPage, nextPage, pageInfo, fullImage, fullInfo, fullError, slideButton, fullPath, preload;
+    let bar, gallery, message, pages, previousPage, nextPage, pageInfo, fullImage, fullInfo, fullError, slideButton, fullPath, fullFallbackUrl, preload;
     let renderedEntries, renderedMode, renderedStatus, renderedDirectory, renderedSource;
     const gridPageSize = 80; // divisible by both TV (4) and mobile (2) columns
     const tiles = new Map();
@@ -261,7 +261,7 @@
     }
     function closeOverlay() {
       if (overlay) overlay.remove();
-      overlay = null; fullPath = null; fullImage = null; fullError = null; preload = null;
+      overlay = null; fullPath = null; fullFallbackUrl = null; fullImage = null; fullError = null; preload = null;
     }
     function renderFull(focus) {
       if (!s.full || !source) { closeOverlay(); return; }
@@ -278,6 +278,12 @@
         fullError.hidden = true;
         fullImage.addEventListener('error', () => {
           if (!fullError || !s.full) return;
+          if (fullFallbackUrl) {
+            const fallback = fullFallbackUrl;
+            fullFallbackUrl = null;
+            fullImage.src = fallback;
+            return;
+          }
           fullError.textContent = settings.locale === 'en'
             ? 'Image cannot be displayed. Check the image or decoder.'
             : 'Bild kann nicht angezeigt werden. Bitte Bilddatei oder Decoder prüfen.';
@@ -304,14 +310,20 @@
         swipe(fullImage, delta => step(delta,false));
         doc.body.appendChild(overlay);
       }
-      // Browser/CEF HEIF support is not portable. The same bounded JPEG
-      // derivative serves the viewer and grid; the original API is unchanged.
-      const displayUrl = item => /\.hei[cf]$/i.test(item.relativePath)
-        ? adapter.previewUrl(source.id,item.relativePath)
+      // Browser/CEF HEIF support is not portable. Request a display-size
+      // JPEG only for the selected photo; the grid and next-photo preload
+      // keep the existing thumbnail profile. Older helpers fall back once.
+      const isHeif = item => /\.hei[cf]$/i.test(item.relativePath);
+      const displayUrl = item => isHeif(item)
+        ? (adapter.fullscreenUrl ? adapter.fullscreenUrl(source.id,item.relativePath)
+                                 : adapter.previewUrl(source.id,item.relativePath))
         : adapter.originalUrl(source.id,item.relativePath);
       const url = displayUrl(entry);
       if (url !== fullPath) {
         fullPath = url;
+        fullFallbackUrl = isHeif(entry) && adapter.fullscreenUrl
+          ? adapter.previewUrl(source.id,entry.relativePath) : null;
+        if (fullFallbackUrl === url) fullFallbackUrl = null;
         fullError.hidden = true;
         fullImage.alt = entry.name;
         fullImage.src = url;
@@ -320,7 +332,7 @@
         preload = null;
         if (next && next !== entry) {
           preload = node('img');
-          preload.src = displayUrl(next);
+          preload.src = isHeif(next) ? adapter.previewUrl(source.id,next.relativePath) : displayUrl(next);
         }
       }
       const turned = s.rotation % 180 !== 0;
@@ -545,6 +557,7 @@
       sample:() => api.getImageGalleryLibrary({backendId,cache:'no-store',sample:true}).then(data=>data.sample || []),
       browse:(sourceId,path) => api.getImageGalleryFolder(options(sourceId,path)).then(data => data.entries),
       previewUrl:(sourceId,path) => api.imageGalleryPreviewUrl(options(sourceId,path)),
+      fullscreenUrl:(sourceId,path) => api.imageGalleryPreviewUrl({...options(sourceId,path),variant:'fullscreen'}),
       originalUrl:(sourceId,path) => api.imageGalleryPhotoUrl(options(sourceId,path))
     };
   }

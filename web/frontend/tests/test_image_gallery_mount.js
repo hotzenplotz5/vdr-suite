@@ -168,16 +168,20 @@ async function run(){
     listSources:async()=>[{id:'pictures',title:'Pictures'}],
     browse:async()=>heifPhotos,
     previewUrl:(id,path)=>'/preview/'+id+'/'+path,
+    fullscreenUrl:(id,path)=>'/full/'+id+'/'+path,
     originalUrl:(id,path)=>'/photo/'+id+'/'+path
   },{locale:'en',initialPhoto:{...heifPhotos[0],sourceId:'pictures'}});
   await flush();
   const appleOverlay=byClass(doc.body,'image-gallery-full');
   const appleImage=appleOverlay.querySelector('img');
+  assert.equal(appleImage.src,'/full/pictures/Apple.HEIC');
+  appleImage.emit('error');
   assert.equal(appleImage.src,'/preview/pictures/Apple.HEIC');
+  assert(byClass(appleOverlay,'image-gallery-full-error').hidden);
   appleImage.emit('error');
   assert(!byClass(appleOverlay,'image-gallery-full-error').hidden);
   key('ArrowRight');
-  assert.equal(appleImage.src,'/preview/pictures/Next.heif');
+  assert.equal(appleImage.src,'/full/pictures/Next.heif');
   assert(byClass(appleOverlay,'image-gallery-full-error').hidden);
   apple.dispose();
   let resolveSample;

@@ -120,8 +120,9 @@ bool parseSources(const std::string& body, std::string& backend,
 }
 } // namespace
 
-ImageGalleryApi::ImageGalleryApi(std::string localBackend, ImageGallerySourceSettings settings, Preview preview)
-    : localBackend_(std::move(localBackend)), settings_(std::move(settings)), preview_(std::move(preview)) {}
+ImageGalleryApi::ImageGalleryApi(std::string localBackend, ImageGallerySourceSettings settings, Preview preview, Preview fullscreenPreview)
+    : localBackend_(std::move(localBackend)), settings_(std::move(settings)),
+      preview_(std::move(preview)), fullscreenPreview_(std::move(fullscreenPreview)) {}
 
 ApiResponse ImageGalleryApi::get(const std::string& target, bool enabled) const
 {
@@ -157,7 +158,9 @@ ApiResponse ImageGalleryApi::get(const std::string& target, bool enabled) const
         }
         return response(200,body + '}');
     }
-    if (args.size() != 3 || !args.count("sourceId") || !args.count("path"))
+    const bool fullscreen = path == "/api/v1/addons/image/preview" &&
+        args.size() == 4 && args.count("variant") && args.at("variant") == "fullscreen";
+    if ((args.size() != 3 && !fullscreen) || !args.count("sourceId") || !args.count("path"))
         return problem(400,"invalid_query");
     const auto source = std::find_if(snapshot.sources.begin(), snapshot.sources.end(),
         [&](const Source& value) { return value.id == args.at("sourceId"); });
@@ -173,7 +176,8 @@ ApiResponse ImageGalleryApi::get(const std::string& target, bool enabled) const
         if (photo.status == PhotoReadStatus::unsupported) return problem(415,"unsupported_photo");
         if (photo.status != PhotoReadStatus::ready) return problem(404,"photo_unavailable");
         if (path == "/api/v1/addons/image/preview") {
-            auto jpeg = preview_ ? preview_(photo.contentType,photo.bytes) : std::string{};
+            const auto& render = fullscreen ? fullscreenPreview_ : preview_;
+            auto jpeg = render ? render(photo.contentType,photo.bytes) : std::string{};
             if (jpeg.empty()) return problem(503,"preview_unavailable");
             return response(200,std::move(jpeg),"image/jpeg");
         }

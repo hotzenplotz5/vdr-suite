@@ -868,7 +868,7 @@
         ],
         "operationId": "getPublicImageGalleryPreview",
         "summary": "Read JPEG image preview",
-        "description": "Existing source-confined provider; original input bounded to 64 MiB, no-store response.",
+        "description": "Existing source-confined provider; original input bounded to 64 MiB, no-store response. Default preview is at most 896px/256 KiB; optional fullscreen JPEG is at most 3840px/2 MiB. No original-byte substitution.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
           "authorization": "Authenticated actor with recordings.view on the requested backend; existing credential and backend scope checks apply."
@@ -901,6 +901,16 @@
               "type": "string"
             },
             "description": "Source-relative path; empty selects the browse root. No absolute host path."
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["fullscreen"]
+            },
+            "description": "Omit for the existing thumbnail. Select only on full-picture demand."
           }
         ],
         "responses": {

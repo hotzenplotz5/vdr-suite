@@ -7805,6 +7805,9 @@ bool DaemonRuntime::initialize()
             std::move(imageDefaults)),
         [imagePreviews](const std::string& type, const std::string& bytes) {
             return imagePreviews->gallery(type, bytes);
+        },
+        [imagePreviews](const std::string& type, const std::string& bytes) {
+            return imagePreviews->galleryFullscreen(type, bytes);
         });
     browserHttpServer->setImageGalleryApi(
         [imageApi](const RequestSecurityContext&, const std::string& body) {
