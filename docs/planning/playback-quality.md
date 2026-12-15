@@ -139,13 +139,61 @@ capability paths is incorrect. Reuse these contracts and inspect the existing
 probe/negotiation coverage before adding fields or new detection logic.
 Source HDR evidence is explicitly not client HDR capability evidence.
 
+### 2026-12-15 — further source audit and first bounded native slice
+
+- `FfprobeRecordingSource.cpp` already probes profile, level, raw sample
+  depth, pixel format, field order and color transfer/space/primaries;
+  it distinguishes PQ/HLG and does not infer unknown HDR. Live probe reuses
+  the recording parser. `DeviceMediaCapabilityProfile.cpp` already checks
+  HEVC profile/depth and observed HDR output/transfer. Do not duplicate these
+  fields or treat the source as device capability. Focus further analysis
+  on the actual decoder/encoder combination, e.g. MPEG-2 4:2:2, and the
+  supported presentation combinations. The HLS builder currently rejects
+  VAAPI deinterlacing; the live progressive builder has its own existing
+  hardware deinterlace path. A change to one is not evidence for the other.
+- Image Next master `920af81` contains the older fix branch `ab2af71`
+  (three additional commits). Use master as the native baseline; no
+  stacking or modification of upstream PR branches.
+- Native source audit: `player-image.c::DecodeNative` decodes the first
+  video frame through FFmpeg, converts to RGB24, applies rotation, mirror,
+  crop and scaling, then publishes to existing OSD/MPEG-2 output.
+  `menu-image.c` separately decodes thumbnails into BGRA with existing
+  bounded async cache and JPEG EXIF fast path. Selecting a HEIF file based
+  on the first video stream is not proof of correct primary-item/tiled
+  decode. Native HEIF requires actual primary image support in *both*
+  decode paths, respecting orientation once and preserving existing workers,
+  crop, zoom, source filtering and OSD ownership. Evaluate libheif primary
+  image decode using the proven Core helper's approach without coupling
+  Image Next to Core installation or adding a second player. Preserve
+  high depth until the final SDR/HDR conversion; the current RGB24 buffer
+  cannot represent HDR. No AGPL source copied. Need real tiled, rotated,
+  10-bit and invalid file fixtures; memory/latency tests and package
+  dependencies on both target distributions.
+- Confirmed smaller gap: FFmpeg supports still WebP but native default
+  scanner and SuiteOSD Browse/Thumbnail/Play extension admission excluded
+  it. Kodi already lists WebP as supported ([official picture wiki](https://kodi.wiki/view/Pictures)),
+  and Core Web Gallery already lists WebP. This is format parity, not a new
+  decoder. The first independent VAAPI.2 source slice is
+  [Image Next a6f1804](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/a6f1804ea956350cd6940d45addbac4a48942178)
+  on the identical branch name `work/playback-quality` from master.
+  Existing explicit source filename filters remain unchanged; supplied
+  default and example patterns include WebP. All three native service
+  actions use the existing extension predicate. Existing thumbnail and
+  playback decode paths remain unchanged. No promise of animated WebP,
+  HDR, AVIF/JXL or HEIF acceptance. Test: source contract for scanner and
+  service agreement plus existing native/Skindesigner/ABI builds.
+  [CI run 49537945228](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49537945228)
+  is assigned; build/runtime outcomes are separate. No installation or
+  version/release change. Native TV test must include a configured WebP
+  source, thumbnail, selected full-picture output, slideshow and Back.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
 | --- | --- | --- |
 | VAAPI.0 | Complete current source inventory, actual dependencies, existing test and calibration inventory, actual output paths and known hardware evidence; identify proven gaps without duplicating working features. | Initial inventory above; detailed decoder, cache, Streamdev/ZapCache and client composition audit open |
 | VAAPI.1 | Concrete reuse/owner decisions and comparison/acceptance matrix; identify necessary external interface changes and license implications. | Open |
-| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Open |
+| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | First bounded WebP source slice committed; CI and native acceptance open; HEIF/HDR outstanding |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | Open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Open |
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Open |
@@ -154,9 +202,10 @@ Source HDR evidence is explicitly not client HDR capability evidence.
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
-Next executable investigation: finish native decoder/installed branch and media
-profile/capability audit; compare exact existing tests and measurements; work out
-the display-quality variant and network receiver contract without introducing
-parallel owners. Record actual test commands before code changes.
+Next executable investigation: complete actual native HEIF fixture/decoder and
+package compatibility audit, decide shared decode boundary and high-depth output;
+then the Web fullscreen display-quality variant and network receiver contract.
+Reuse existing profiles, owners and test commands. VAAPI.0/1 broader evaluation
+remains open; WebP admission is a bounded independent parity fix.
 No product change, rebuild, deployment, new runtime restriction or CI wait
 is needed for this documentation-only kickoff.
