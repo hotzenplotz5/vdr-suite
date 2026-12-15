@@ -47,6 +47,12 @@ stage-music-runtime:
 	$(MAKE) stage-addon MODULE=music DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
 	$(INSTALL) -D -m 0644 web/frontend/modules/music.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/music.js"
 
+# Explicit optional Weather UI, no provider installation or activation.
+.PHONY: stage-weather-runtime
+stage-weather-runtime:
+	$(MAKE) stage-addon MODULE=weather DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
+	$(INSTALL) -D -m 0644 web/frontend/modules/weather.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/weather.js"
+
 # Build a standalone, explicitly nonfunctional Debian metadata scaffold package.
 # No install, dependency changes or daemon access; caller owns output directory.
 build-addon-deb:
@@ -890,3 +896,12 @@ test-addon-image-heif: addon-image-heif
 	python3 addons/image-gallery/tests/test_heif_preview.py "$(BUILD_DIR)/addons/vdr-suite-heif-preview" "$(BUILD_DIR)/addons/test_heif_preview"
 
 test-ci-fast: test-addon-image-heif
+
+.PHONY: test-addon-weather-frontend
+test-addon-weather-frontend:
+	node --check web/frontend/modules/weather.js
+	node web/frontend/tests/test_weather_mount.js
+	node web/frontend/tests/test_weather_public_v1_client.js
+
+test-ci-frontend: test-addon-weather-frontend
+test-frontend-contracts: test-addon-weather-frontend

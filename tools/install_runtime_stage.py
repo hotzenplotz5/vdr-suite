@@ -18,7 +18,7 @@ SCHEMA_VERSION = 2
 FRONTEND_ROOT = Path("usr/share/vdr-suite/web/frontend")
 # Separate package/manual payloads from explicit optional stage targets.
 # Never derive executable frontend paths from installed add-on metadata.
-OPTIONAL_FRONTEND_FILES = (Path("modules/image-gallery.js"), Path("modules/music.js"))
+OPTIONAL_FRONTEND_FILES = (Path("modules/image-gallery.js"), Path("modules/music.js"), Path("modules/weather.js"))
 REQUIRED_STAGE_FILES = (
     Path("usr/sbin/vdr-suite-daemon"),
     FRONTEND_ROOT / "index.html",

@@ -450,7 +450,7 @@ async function run(){
     VdrSuiteClientApi:{createClientLiveUpdateSource:()=>shellSource}};
   const persistentHost=doc.createElement('section');extraHost=persistentHost;
   const ctx={window:shellWindow,document:{documentElement:{lang:'en'},querySelector:s=>s.includes('data-home-zone')?null:s.includes('data-music-playback-host')?persistentHost:tab,querySelectorAll:()=>[]},
-    selectedBackendId:'local',selectedModule:'overview',selectedBackend:{id:'local'},currentSnapshot:{},
+    weatherOwner:null,selectedBackendId:'local',selectedModule:'overview',selectedBackend:{id:'local'},currentSnapshot:{},
     browserSessionFrontendActive:true,detailDataElement:host,
     placeMediaImportTab(){},placeImageGalleryTab(){},closeHomeHevcStream(){},clearImageGalleryHome(){},
     renderMediaToolsHomeShortcut(){},shouldPublishHomeResume(){return false;},disposeImageGallery(){},mediaImportModule(){return null;}};

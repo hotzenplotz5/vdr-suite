@@ -5,7 +5,7 @@
 This directory owns disabled manifest and packaging **metadata** for optional product extensions.
 The Media Tools implementation lives in `addons/media-tools/`, its Suite Core
 integration in `core/addons/media-tools/`, and general platform services in
-`core/addons/`. The Image Gallery implementation lives in [`addons/image-gallery/`](../addons/image-gallery/README.md). Music remains a future add-on. This is not a runtime plugin loader. The existing browser `VdrSuitePlatform.registerModule()` registers web UI modules only; it does **not** grant backend permissions, register endpoints, or load external executables.
+`core/addons/`. The Image Gallery implementation lives in [`addons/image-gallery/`](../addons/image-gallery/README.md). Music and [Weather](../addons/weather/README.md) have separate development workstreams. This is not a runtime plugin loader. The existing browser `VdrSuitePlatform.registerModule()` registers web UI modules only; it does **not** grant backend permissions, register endpoints, or load external executables.
 
 Every subdirectory currently in scope must contain:
 - `addon.json`: versioned metadata, package name, scaffold status and declared capabilities;
@@ -24,6 +24,7 @@ Current inert module manifest identities:
 | [rectools](rectools/README.md) | Media import, read-only checking, optionally guarded shrink | disabled scaffold manifest; source-level Agent/Core integration is separate and has not been runtime-accepted |
 | [image](image/README.md) | [Image Gallery](../addons/image-gallery/README.md) | inert metadata; optional runtime implemented separately |
 | [music](music/README.md) | Audio library/playlists | scaffold |
+| [weather](weather/README.md) | Native weather and forecast display | inert metadata; runtime integration in development |
 The VDR `tvscraper` plugin is **not a Suite add-on**. Native recording/EPG
 metadata flows through the existing SuiteBridge adapter and Suite Core
 provider/evidence model (ADR-0036); it must not be independently staged or
@@ -51,7 +52,7 @@ A standalone Suite-Core policy under `core/addons/` now checks authenticated act
 The [SQLite activation-intent proof](../docs/development/addon-installed-registry-contract.md)
 models administrator preference separately from installed and effective
 capabilities. It is **not connected to the daemon** and does not activate
-any of these three packages. No automatic add-on enable or client discovery
+any of these packages. No automatic add-on enable or client discovery
 is permitted from persisted preference alone.
 
 ## Non-executing admission preview

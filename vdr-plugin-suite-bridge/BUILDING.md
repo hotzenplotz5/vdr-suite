@@ -330,3 +330,22 @@ leaves ordinary Live TV available.
 Run `make test-phase65-live-ts-transport-buffer` for the optional service,
 device index, channel, duplicate release and missing-provider cases. Compare
 the header with service/vdrsuite_hbbtv_receiver.h in the web checkout.
+
+### WEATHER.3 — native weather snapshot (development)
+
+Private control operation 35 uses the existing background provider lane for
+one bounded in-memory forecast copy. It works with merged weatherforecast
+0.3.2 even without the optional GetConfig service. When available, read
+configuration before/after forecast and reject a detected concurrent change;
+never return a key value. Existing music JSON text serialization is reused
+through a shared helper. No extra socket, provider polling or network call.
+The existing test-control-plane target includes adapter and real socket fixture
+coverage. Core/Public v1, settings writes, native event forwarding and real
+VDR acceptance remain open. No runtime deployment.
+
+Private operation 36 dispatches explicit configuration updates through the
+existing socket admission/completion loop and a nonwaiting native main-thread
+handoff, following the Music control pattern. VDR owns Setup.Save; no key is
+returned or logged by the bridge. No automatic replay on timeout. Existing
+control-plane tests cover typed encoding, unchanged-key omission and actual
+socket/main-thread fixture dispatch. Full plugin/Core/UI verification pending.

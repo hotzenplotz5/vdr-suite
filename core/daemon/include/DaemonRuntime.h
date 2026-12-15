@@ -275,6 +275,11 @@ private:
     void publishPendingHbbtvPresentationChanges();
     void publishPendingMusicChanges();
     static bool musicPayloadAvailable();
+    static bool weatherPayloadAvailable();
+    void appendWeatherReadbackCandidates(
+        std::vector<BackendPollingCoordinator::ReadbackCandidate>& candidates);
+    void notifyWeatherChanged(const std::string& backendId);
+    void publishWeatherChange(const std::string& backendId);
     std::unique_ptr<BackendRuntimeContext> createBackendRuntimeContext(
         const BackendNode& backend);
 

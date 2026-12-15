@@ -44,9 +44,11 @@ inline bool parseActivationHttpBackendQuery(
         R"ACT(^/api/v1/addons/image/activation\?backendId=([a-zA-Z0-9_.:-]{1,128})$)ACT");
     static const std::regex music(
         R"ACT(^/api/v1/addons/music/activation\?backendId=([a-zA-Z0-9_.:-]{1,128})$)ACT");
-    if (moduleId != "rectools" && moduleId != "image" && moduleId != "music") return false;
+    static const std::regex weather(
+        R"ACT(^/api/v1/addons/weather/activation\?backendId=([a-zA-Z0-9_.:-]{1,128})$)ACT");
+    if (moduleId != "rectools" && moduleId != "image" && moduleId != "music" && moduleId != "weather") return false;
     std::smatch match;
-    if (!std::regex_match(path, match, moduleId == "music" ? music : moduleId == "image" ? image : canonical)) return false;
+    if (!std::regex_match(path, match, moduleId == "weather" ? weather : moduleId == "music" ? music : moduleId == "image" ? image : canonical)) return false;
     backendId = match[1].str();
     return backendId != "." && backendId != "..";
 }

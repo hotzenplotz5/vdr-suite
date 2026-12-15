@@ -144,7 +144,7 @@ class PackagingProfileTests(unittest.TestCase):
 
     def test_control_declares_profile_and_abi_dependency(self):
         data = (ROOT / "debian/control").read_text(encoding="utf-8")
-        self.assertEqual(data.count("Build-Profiles: <!plugin-only>"), 4)
+        self.assertEqual(data.count("Build-Profiles: <!plugin-only>"), 5)
         self.assertIn("libsqlite3-dev <!plugin-only>", data)
         for name in ("libcurl4-openssl-dev", "libssl-dev", "libcrypt-dev"):
             with self.subTest(dependency=name):
@@ -186,6 +186,16 @@ class PackagingProfileTests(unittest.TestCase):
                 self.assertNotIn("addon-media-import", done.stdout)
                 self.assertNotIn("stage-install-runtime", done.stdout)
                 self.assertNotIn("stage-image-gallery-runtime", done.stdout)
+                self.assertNotIn("stage-weather-runtime", done.stdout)
+
+    def test_weather_runtime_package_is_optional(self):
+        control = (ROOT / "debian/control").read_text(encoding="utf-8")
+        stanza = next(p for p in control.split("\n\n") if p.startswith("Package: vdr-suite-addon-weather\n"))
+        self.assertIn("Build-Profiles: <!plugin-only>", stanza)
+        self.assertIn("Depends: vdr-suite-daemon (>= ${source:Version}), ${misc:Depends}", stanza)
+        self.assertIn("Suggests: vdr-plugin-weatherforecast", stanza)
+        rules = (ROOT / "debian/rules").read_text(encoding="utf-8")
+        self.assertIn('stage-weather-runtime DESTDIR="$(CURDIR)/debian/vdr-suite-addon-weather"', rules)
 
     def test_image_gallery_heif_build_dependencies(self):
         control = (ROOT / "debian/control").read_text(encoding="utf-8")
@@ -270,6 +280,28 @@ class PackagingProfileTests(unittest.TestCase):
             }
             expected["usr/share/vdr-suite/web/frontend/modules/music.js"] = (
                 ROOT / "web/frontend/modules/music.js")
+            self.assertEqual(set(files), set(expected))
+            for rel, source in expected.items():
+                self.assertEqual(files[rel].read_bytes(), source.read_bytes(), rel)
+
+    @unittest.skipUnless(shutil.which("make") and shutil.which("install"), "stage tools unavailable")
+    def test_weather_runtime_stage_contains_exact_files(self):
+        install = (ROOT / "mk/install.mk").read_text(encoding="utf-8")
+        self.assertNotIn("modules/weather.js", install)
+        index = (ROOT / "web/frontend/index.html").read_text(encoding="utf-8")
+        self.assertNotIn('src="../frontend/modules/weather.js"', index)
+        with TemporaryDirectory(prefix="weather-stage-") as temp:
+            root = Path(temp)
+            subprocess.run(["make", "stage-weather-runtime",
+                            "DESTDIR=" + str(root), "PREFIX=/usr"],
+                           cwd=ROOT, check=True, capture_output=True, text=True)
+            files = {str(p.relative_to(root)): p for p in root.rglob("*") if p.is_file()}
+            expected = {
+                "usr/share/vdr-suite/addons/weather/" + name: ROOT / "modules/weather" / name
+                for name in ("addon.json", "README.md", "AGENTS.md")
+            }
+            expected["usr/share/vdr-suite/web/frontend/modules/weather.js"] = (
+                ROOT / "web/frontend/modules/weather.js")
             self.assertEqual(set(files), set(expected))
             for rel, source in expected.items():
                 self.assertEqual(files[rel].read_bytes(), source.read_bytes(), rel)

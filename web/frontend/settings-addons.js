@@ -29,7 +29,7 @@
     return restore.then(function () {
       const csrf = session && typeof session.csrfHeaders === 'function'
         ? session.csrfHeaders() : {};
-      const endpoint = moduleId === 'music' ? '/api/v1/addons/music/activation' : moduleId === 'image' ? '/api/v1/addons/image/activation' : path;
+      const endpoint = moduleId === 'weather' ? '/api/v1/addons/weather/activation' : moduleId === 'music' ? '/api/v1/addons/music/activation' : moduleId === 'image' ? '/api/v1/addons/image/activation' : path;
       const url = mutation ? endpoint : endpoint + '?backendId=' + encodeURIComponent(backendId);
       const options = {
         credentials: 'same-origin', cache: 'no-store',
@@ -887,6 +887,28 @@
     return card;
   }
 
+  function renderWeather(parent,backendId) {
+    const en=String(global.document.documentElement.lang||'').startsWith('en');
+    const card=node('article');card.className='module-placeholder settings-card settings-addons-card';card.hidden=true;
+    parent.appendChild(card);
+    request(backendId,false,undefined,undefined,'weather').then(async activation=>{
+      if(activation.installationState==='absent') {
+        card.appendChild(node('h3',en?'Weather':'Wetter'));
+        card.appendChild(node('p',en?'Add-on not installed':'Addon nicht installiert'));card.hidden=false;return;
+      }
+      if(!global.VdrSuiteWeather)await global.VdrSuiteDeferredFrontendRuntimes.loadWeather();
+      if(!global.VdrSuiteWeather)return;
+      const api=global.VdrSuitePublicV1Client.createClient({baseUrl:global.location.origin+(global.VdrSuitePublicUrl?global.VdrSuitePublicUrl.basePath:''),credentials:'same-origin'});
+      global.VdrSuiteWeather.renderSettings(card,{api,backendId,locale:global.document.documentElement.lang,activation,
+        readActivation:()=>request(backendId,false,undefined,undefined,'weather'),
+        setActivation:(revision,enabled)=>request(backendId,true,revision,enabled,'weather')});
+      card.hidden=false;
+    }).catch(error=>{
+      if([401,403,404].includes(error.httpStatus))return;
+      card.appendChild(node('p',en?'Weather settings unavailable':'Wettereinstellungen nicht verfügbar'));card.hidden=false;
+    });
+    return card;
+  }
   // Read-only observation for the shared Home/nav owner. The server keeps
   // this admin-scoped; callers without the grant must handle its denial.
   function readActivationState(backendId) {
@@ -896,6 +918,7 @@
     render: render,
     renderImageGallery: renderImageGallery,
     renderMusic: renderMusic,
+    renderWeather: renderWeather,
     readActivationState: readActivationState
   });
 })(window);

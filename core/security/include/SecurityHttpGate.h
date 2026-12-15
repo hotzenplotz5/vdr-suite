@@ -151,24 +151,30 @@ public:
         const bool isAddonActivationMutation =
             isPost && (path == "/api/v1/addons/rectools/activation" ||
                        path == "/api/v1/addons/image/activation" ||
-                        path == "/api/v1/addons/music/activation");
+                        path == "/api/v1/addons/music/activation" ||
+                        path == "/api/v1/addons/weather/activation");
         const bool isAddonActivationRead =
             request.method == "GET" &&
             (path == "/api/v1/addons/rectools/activation" ||
              path == "/api/v1/addons/image/activation" ||
-                        path == "/api/v1/addons/music/activation");
+                        path == "/api/v1/addons/music/activation" ||
+                        path == "/api/v1/addons/weather/activation");
         const bool isAddonSourceMutation =
             isPost && (path == "/api/v1/addons/rectools/sources" ||
-                       path == "/api/v1/addons/image/sources");
+                       path == "/api/v1/addons/image/sources" ||
+                       path == "/api/v1/addons/weather/settings");
         const bool isAddonSourceRead =
             request.method == "GET" &&
             (path == "/api/v1/addons/rectools/sources" ||
-             path == "/api/v1/addons/image/sources");
+             path == "/api/v1/addons/image/sources" ||
+                       path == "/api/v1/addons/weather/settings");
         const bool isImageGalleryRead = request.method == "GET" &&
             (path == "/api/v1/addons/image/library" ||
              path == "/api/v1/addons/image/browse" ||
              path == "/api/v1/addons/image/photo" ||
              path == "/api/v1/addons/image/preview");
+        const bool isWeatherRead = request.method == "GET" &&
+            path == "/api/v1/addons/weather/forecast";
         const bool isMusicRead = request.method == "GET" &&
             (path == "/api/v1/addons/music/capabilities" ||
              path == "/api/v1/addons/music/playback" ||
@@ -2054,7 +2060,7 @@ public:
             return gate;
         }
 
-        if (isPublicRecordingRead || isImageGalleryRead || isMusicRead)
+        if (isPublicRecordingRead || isImageGalleryRead || isMusicRead || isWeatherRead)
         {
             if (!gate.context.authenticated())
                 return rejectAuthentication(gate);
@@ -3678,7 +3684,7 @@ public:
             }
         }
 
-        const std::string operationId = isMusicMutation ? std::string{} : jsonStringValue(request.body, "operationId");
+        const std::string operationId = (isMusicMutation || path == "/api/v1/addons/weather/settings") ? std::string{} : jsonStringValue(request.body, "operationId");
 
         if (gate.browserAuthenticated &&
             (browserSessionAuthenticator_ == nullptr ||

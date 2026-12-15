@@ -229,6 +229,7 @@ void DaemonRuntime::pollVdrAndUpdateChangeFeed()
 
     using ReadbackLane = BackendPollingCoordinator::ReadbackLane;
     std::vector<BackendPollingCoordinator::ReadbackCandidate> readbackCandidates;
+    if (providerPollingAsync_) appendWeatherReadbackCandidates(readbackCandidates);
 
     // Refresh unchanged, verified managed bindings well before the existing
     // five-minute public API mutation gate expires. Never use cached

@@ -4,9 +4,9 @@
 
 ## Current implementation
 
-The following are **implemented now**: versioned declarative manifest validation, per-module developer rules, offline package staging, optional nonfunctional Debian scaffold-package building, and focused regression tests. Everything staged today is inert metadata: no daemon load, no systemd unit, no browser menu, no API route, no database migration and no media worker.
+The following are **implemented now**: versioned declarative manifest validation, per-module developer rules, offline package staging, optional nonfunctional Debian scaffold-package building, and focused regression tests. The generic scaffold target stages only inert metadata: no daemon load, no systemd unit, no browser menu, no API route, no database migration and no media worker.
 
-Source modules: `rectools`, `image`, `music`. The `rectools` source module's future package is called `vdr-suite-addon-media-tools`, reflecting its bounded functionality.
+Source modules: `rectools`, `image`, `music`, `weather`. The `rectools` source module's future package is called `vdr-suite-addon-media-tools`, reflecting its bounded functionality.
 
 ## Commands (repository checkout only)
 
@@ -37,6 +37,10 @@ An external Debian source-package build can likewise own a fresh `debian/<packag
 
 The source validator rejects malformed IDs, unknown keys, missing/invalid module-specific `AGENTS.md`, symlinks and runtime capability declarations while `state=scaffold`. Read these rules before changing a module; the repository root `AGENTS.md` remains authoritative.
 
+## Weather runtime package
+
+The full Debian source build stages `vdr-suite-addon-weather` separately from the daemon via `make stage-weather-runtime DESTDIR=/isolated/root PREFIX=/usr`. It owns the three weather metadata files and the optional web module `usr/share/vdr-suite/web/frontend/modules/weather.js`. The `plugin-only` profile excludes it. It depends on the matching Suite daemon version or later and only suggests the independently installed native Weatherforecast provider. Installing the UI package grants no rights, does not enable Weather and never touches the provider configuration. Existing shared-tree ownership checks recognize this package. The generic scaffold builder remains metadata-only. Full package and install/upgrade/removal acceptance are tracked in the Weather roadmap.
+
 ## Installed module inventory
 
 The [installed registry specification](addon-installed-registry-contract.md) documents the first read-only catalog and its strict no-activation policy. The registry reuses the exact manifest validator used for source packaging; only explicitly core-listed packages are recognized. Nothing in installed metadata permits itself to launch a handler, register a route or acquire a right.
@@ -45,7 +49,7 @@ The [installed registry specification](addon-installed-registry-contract.md) doc
 
 - `make check-addon-contract`: validates all manifests and tests non-destructive metadata staging without invoking `dpkg-deb`.
 - `make check-addon-registry`: tests isolated installed catalog discovery and denied activation previews without touching live paths.
-- `make check-addon-deb`: builds and inspects three inert packages in temporary directories (requires `dpkg-deb`, capacity preflight, never installs them).
+- `make check-addon-deb`: builds and inspects four inert packages in temporary directories (requires `dpkg-deb`, capacity preflight, never installs them).
 - The existing `test-docs` and `test-install-staging` targets pick up the corresponding focused checks without executing a full build merely for metadata edits.
 
 ## Next bounded implementation slices

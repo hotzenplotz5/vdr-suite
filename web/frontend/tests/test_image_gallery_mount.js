@@ -209,7 +209,7 @@ async function run(){
   const ctx={
     window:appWindow,document:{documentElement:{lang:'en'},querySelector:()=>home,
       getElementById:()=>nav,querySelectorAll:()=>[]},
-    musicTab:music,imageGalleryTab:tab,imageGalleryHome:null,imageGalleryInitialPhoto:null,imageGalleryBackend:'default',
+    weatherOwner:null,musicTab:music,imageGalleryTab:tab,imageGalleryHome:null,imageGalleryInitialPhoto:null,imageGalleryBackend:'default',
     selectedModule:'overview',selectedBackendId:'default',browserSessionFrontendActive:true,
     selectedBackend:{id:'default'},currentSnapshot:{},placeMediaImportTab(){},
     closeHomeHevcStream(){},clearMusicHome(){},renderMediaToolsHomeShortcut(){},shouldPublishHomeResume(){return false;},

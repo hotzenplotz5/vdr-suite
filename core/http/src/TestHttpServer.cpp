@@ -2341,6 +2341,19 @@ HttpServerResponse TestHttpServer::handleRequest(
                 : ApiResponse{503, "application/json",
                       "{\"error\":\"addon_activation_unavailable\"}", {}};
         }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/weather/activation")
+        {
+            apiResponse=weatherActivationLookup_
+                ? weatherActivationLookup_(gate.context,request.path)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/weather/forecast" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/weather/settings")
+        {
+            apiResponse=weatherReadLookup_
+                ? weatherReadLookup_(gate.context,request.path,request.deferLiveTimerRead?&deferredProviderRead:nullptr)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"weather_runtime_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/music/capabilities" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/music/playback" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/music/tracks" ||
@@ -2443,6 +2456,18 @@ HttpServerResponse TestHttpServer::handleRequest(
                 ? musicActivationMutation_(gate.context, request.body)
                 : ApiResponse{503, "application/json",
                       "{\"error\":\"addon_activation_unavailable\"}", {}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/weather/activation")
+        {
+            apiResponse=weatherActivationMutation_
+                ? weatherActivationMutation_(gate.context,request.body)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/weather/settings")
+        {
+            apiResponse=weatherMutationLookup_
+                ? weatherMutationLookup_(gate.context,request.path,request.body,gate.authorizationDecision.backendId)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"weather_runtime_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/image/sources")
         {

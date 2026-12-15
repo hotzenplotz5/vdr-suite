@@ -687,6 +687,8 @@ std::unique_ptr<BackendRuntimeContext> DaemonRuntime::createBackendRuntimeContex
             context->musicRuntime=std::make_unique<vdrsuite::musicaddon::MusicRuntime>(
                 context->backendId,std::move(musicConfig));
             auto* local = context->providerLocalControlTransport.get();
+            context->weatherRuntime=std::make_unique<vdrsuite::weatheraddon::WeatherRuntime>(
+                context->backendId,*local);
             embeddedConfig.startStatusEvents = [local](std::function<void()> hint) {
                 return local->startStatusEvents(std::move(hint));
             };

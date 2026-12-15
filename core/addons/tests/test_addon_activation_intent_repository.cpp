@@ -391,7 +391,7 @@ int main()
     // evidence cannot bind either local module.
     b = backend();
     evidence = trustedEvidence();
-    for (auto module : {"image", "music"}) {
+    for (auto module : {"image", "music", "weather"}) {
         assert(store.update(actor, {module, "backend-a", true, 0}, b, evidence).status ==
                IntentStatus::ineligible);
     }
@@ -407,6 +407,9 @@ int main()
            IntentStatus::revisionConflict);
     assert(store.update(actor, {"image", "backend-a", false, 1}, {}, {}).status ==
            IntentStatus::ok);
+    const auto weather = store.update(actor, {"weather", "backend-a", true, 0}, b, {});
+    assert(weather.status == IntentStatus::ok && weather.intent.desiredEnabled && weather.intent.agentId.empty());
+    assert(!store.read(actor, "weather", "backend-b").intent.desiredEnabled);
     const auto music = store.update(actor, {"music", "backend-a", true, 0}, b, {});
     assert(music.status == IntentStatus::ok && music.intent.desiredEnabled);
     assert(music.intent.revision == 1 && music.intent.agentId.empty());

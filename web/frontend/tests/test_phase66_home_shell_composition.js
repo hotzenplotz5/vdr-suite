@@ -169,6 +169,9 @@ const galleryZone = indexSource.indexOf('<section class="media-home-only media-h
 const musicZone = indexSource.indexOf('<section class="media-home-only media-home-discovery" data-home-zone="music"');
 assert(additionalZone >= 0 && musicZone > additionalZone && galleryZone > musicZone,
   'Music and gallery rails follow the existing additional Home sections in that order');
+assert(!moduleTabs.some(node=>node.dataset.module==='weather'),'Weather details use header/rail, not a tab');
+assert(indexSource.indexOf('data-home-zone="weather" hidden')>galleryZone,'Weather follows gallery');
+assert(/\[data-home-zone="weather"\]\s*\{\s*order:\s*130/.test(indexSource),'Weather follows all Home sections including metrics');
 // Optional Image Gallery injects its own CSS after the shell has loaded.
 // Compare the actual runtime order, not just the static sibling positions.
 const gallerySource = fs.readFileSync(path.join(frontendRoot, 'modules/image-gallery.js'), 'utf8');
@@ -237,6 +240,7 @@ const context = {
   selectedBackendId: 'default',
   selectedModule: 'overview',
   homeResumeBackendId: '',
+  weatherOwner: null,
   renderSelectedModule() { renderSelectedModuleCalls += 1; },
   closeHomeHevcStream() { homeHevcCloseCalls += 1; },
   // Media Import tab placement is covered by its own real-DOM composition

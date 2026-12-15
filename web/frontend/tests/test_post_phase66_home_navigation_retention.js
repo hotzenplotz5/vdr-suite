@@ -204,7 +204,7 @@ console.log('post-Phase-66 canonical Home navigation retention contract ok');
        applyFolderData(){}, resolveLeaves(){return Promise.resolve();}
      })}
    };
-   const context = vm.createContext({window,document,console, selectedModule:'recordings2',
+   const context = vm.createContext({window,document,console,weatherOwner:null, selectedModule:'recordings2',
      placeMediaImportTab(){}, placeImageGalleryTab(){}, renderMediaToolsHomeShortcut(){},
      closeHomeHevcStream(){}, clearImageGalleryHome(){}, currentSnapshot:{},
      renderSelectedModule(){selected=context.selectedModule; mountOwner=selected;},

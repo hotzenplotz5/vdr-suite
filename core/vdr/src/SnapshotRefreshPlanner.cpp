@@ -74,6 +74,9 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
                 plan.markSelectiveEventRefresh(query);
             }
             break;
+        case VdrChangeType::WeatherChanged:
+            // Optional weather snapshot only, never VDR media/EPG refresh.
+            break;
         case VdrChangeType::MusicChanged:
         case VdrChangeType::MusicPlaybackChanged:
             // Native Music hints invalidate the optional Music read model only.
