@@ -508,14 +508,69 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
   PR refs unchanged. ICC, JPEG XL, Web fullscreen quality, streaming,
   network ZapCache, MP3 and client integration phases remain open.
 
+### VAAPI.2 — paired yaVDR candidate packaging
+
+- Exact native provider `253f464` [CI 49555851166](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/actions/runs/49555851166)
+  **3/3 PASS** and Image Next `d0ae808`
+  [CI 49555907030](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49555907030)
+  **4/4 PASS**, including exact VDR 2.8.4 ABI package. These are build,
+  fixture and contract results, not joint hardware acceptance.
+- [vaapivideo 09dd017](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/commit/09dd017219dde53ce44773abf51f80d1b6b2f4d4)
+  extends the existing branch CI to produce uniquely identified raw Debian
+  candidates, checksum and source/ABI manifest. It includes the unchanged
+  previously validated `tests/yavdr-ab-package.py` from `2bfb694`.
+  [CI 49559693070](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/actions/runs/49559693070):
+  raw 2.8.4 package and contract PASS at inspection, 2.8.3 still running.
+  The raw package is NOT a directly installable replacement for yaVDR's
+  package. Preserve exact original template
+  `1.10.1+git20261207-10-0cfec47-0yavdr0~resolute`, scripts,
+  conffiles, permissions and dependency union. The operator previously
+  confirmed a successful fakeroot repack from this original template.
+  Current repack remains a local test-only library replacement, not a
+  distributable production package. Prior installed candidate and original
+  .deb must remain available for rollback. No host files touched.
+- [Image Next cd4e56e](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/cd4e56e58287363ac9cb08fa053be8f0a0bdc063)
+  adds a branch-only Debian package suffix (not a release/version change)
+  and exact source/ABI/checksum identity. [CI 49559779223](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49559779223)
+  **4/4 PASS** with package artifact. Real paired install and HDR/SDR
+  transitions are not yet tested.
+
+### VAAPI.3 — high-resolution Web HEIF preview
+
+- [164d9bb](https://github.com/hotzenplotz5/vdr-suite/commit/164d9bb5caf0889e0f2a400eb9fda3c82ede3ed0)
+  adds an optional 3840px-longest-side/2 MiB display derivative to the existing
+  ArtworkPreviewCache and libheif/libjpeg helper. Default gallery remains
+  896px/256 KiB; Home 400x600 profile and previous cache identities remain
+  unchanged. Separate content keys, same gallery cache owner and total
+  64 MiB disk budget. No upscaling or original byte substitution.
+  Existing input pixel/byte and address-space budgets remain; only the
+  on-demand fullscreen converter gets a larger output/time allowance.
+  Higher-resolution SDR JPEG is not Web HDR color management.
+- [d6d8f0b](https://github.com/hotzenplotz5/vdr-suite/commit/d6d8f0bbcc850f2c1702b836c5d3f120c9231f3f)
+  wires optional `variant=fullscreen` on the existing authenticated
+  Public-v1 preview route, OpenAPI and reference client. The daemon keeps
+  one existing local gallery/source/cache owner. Web HEIF fullscreen
+  requests the new derivative only for the selected image; on error it
+  retries the old thumbnail once. Home/grid and HEIF next-photo preload
+  retain existing small previews; other browser-supported full images
+  retain their original route. Existing grants/source confinement,
+  activation, original endpoint and source files unchanged.
+- Tests extend existing HEIF fixture generation with a real 1920x1080
+  image and expected 896x504 and 1920x1080 results, independent cache
+  hits, unchanged original and invalid input. Existing API/HTTP/client
+  and mount checks cover optional variant, same grants and fallback.
+  The branch-only focused CI runs the existing Make targets, not a new
+  test framework or mandatory release gate. Exact CI results pending.
+  Browser/CEF/TV visual and latency/resource evidence remain open.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
 | --- | --- | --- |
 | VAAPI.0 | Complete current source inventory, actual dependencies, existing test and calibration inventory, actual output paths and known hardware evidence; identify proven gaps without duplicating working features. | Initial inventory above; detailed decoder, cache, Streamdev/ZapCache and client composition audit open |
 | VAAPI.1 | Concrete reuse/owner decisions and comparison/acceptance matrix; identify necessary external interface changes and license implications. | Open |
-| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Image Next formats/HDR-SDR 4/4 PASS; native master and service contract 3/3 PASS on provider c4f96b7; provider/consumer connected, exact-head CI and paired package/physical TV acceptance, ICC/JXL open |
-| VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | Open |
+| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Native provider and consumer exact-head CI PASS; paired ABI 2.8.4 raw/template package preparation and Image Next package PASS; local paired install/TV, ICC/JXL open |
+| VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | HEIF display derivative and API/UI wired; targeted CI and visual/performance acceptance open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Open |
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Open |
@@ -523,9 +578,9 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
-Next executable investigation: verify exact paired candidates, prepare safe
-yaVDR packages and actual HDR/SDR/Live-TV acceptance; continue ICC/format,
-Web fullscreen quality and network receiver contract.
+Next executable investigation: verify focused Web preview CI and actual
+browser/CEF behavior; prepare local paired yaVDR test with original scripts;
+continue remaining image formats/ICC and streaming/network receiver work.
 Reuse existing profiles, owners and test commands. VAAPI.0/1 broader evaluation
 remains open; WebP admission is a bounded independent parity fix.
 No product change, rebuild, deployment, new runtime restriction or CI wait

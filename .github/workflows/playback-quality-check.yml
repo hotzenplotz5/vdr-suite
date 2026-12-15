@@ -1,0 +1,32 @@
+name: Playback quality focused gallery checks
+on:
+  push:
+    branches: [work/playback-quality]
+    paths:
+      - 'addons/image-gallery/**'
+      - 'core/media/**'
+      - 'core/daemon/src/DaemonRuntimeInitialization.cpp'
+      - 'core/http/tests/test_test_http_server.cpp'
+      - 'clients/reference-js/public-v1-client.js'
+      - 'web/frontend/modules/image-gallery.js'
+      - 'web/frontend/tests/test_image_gallery*'
+      - 'api/openapi.json'
+      - '.github/workflows/playback-quality-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gallery:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Existing gallery test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential make pkg-config libssl-dev libheif-dev libheif-plugin-libde265 libjpeg-dev ffmpeg nodejs
+      - name: Existing image gallery and artwork tests
+        run: |
+          make test-addon-image-heif test-addon-image-api test-addon-image-gallery-frontend test-artwork-preview-cache
+          python3 tools/check_public_v1_openapi.py
