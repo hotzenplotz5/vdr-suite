@@ -118,6 +118,27 @@ documents the real Hisense 43A6K/VIDAA 9 shell and remote acceptance, but not
 accepted general video/audio decoding. Do not equate any source branch with the
 currently installed TV app without version evidence.
 
+**Native image and audio source checks:** at the pinned Image Next fix branch,
+`player-image.c::DecodeNative` opens/decodes the source through libavcodec,
+handles original-dimension crop/zoom and publishes worker results; the
+legacy `liboutput/encode.c` encodes MPEG-2 YUV420P after RGB conversion.
+Do not replace either established display fallback or native player lifecycle.
+On the pinned MP3 master, `decoder.c::FindDecoder` uses cached decoder IDs
+and existing MP3/stream, sndfile and Vorbis/stream implementations, with
+validity probing. A new FFmpeg decoder must preserve decoder identity/cache
+semantics and current gapless prefetch, not simply reorder old probes.
+`player-mp3.c::cOutputDvb::SampleRate` already selects 96/48/44.1/32 kHz
+where supported; do not describe 96 kHz as universally absent. Actual
+end-to-end precision remains unverified.
+
+**Existing media metadata:** `core/media/include/MediaCapabilities.h`
+already has source HDR/interlace flags, color primaries/transfer/space,
+pixel format, codec profile, bit depth and codec level. `DeviceMediaCapabilityProfile.h`
+already has a device-specific selector and documents why combining unrelated
+capability paths is incorrect. Reuse these contracts and inspect the existing
+probe/negotiation coverage before adding fields or new detection logic.
+Source HDR evidence is explicitly not client HDR capability evidence.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
