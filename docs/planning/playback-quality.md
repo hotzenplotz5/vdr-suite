@@ -633,7 +633,7 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
   passed [CI 49590511457](https://github.com/hotzenplotz5/vdr-suite/actions/runs/49590511457).
   The previous focused CI did not compile the HTTP listener. Add the
   existing listener regression target and a real FIFO transfer case
-  checking unchanged bytes and one first-write log; new CI pending.
+  checking unchanged bytes and one first-write log; CI 49591345872 PASS.
 
 ### VAAPI.5 — initial existing network receiver / ZapCache audit
 
@@ -662,6 +662,62 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
   No upstream API addition, network cache or speedup implemented yet.
   Audit of upstream buffer overlap and lifetime must precede code
   changes; no new VDR core dependency or duplicate tuner owner.
+
+
+### VAAPI.5 — snapshot and receiver overlap findings
+
+- Exact Core candidate [b44a2b8](https://github.com/hotzenplotz5/vdr-suite/commit/b44a2b8ba34ad246031a7a429bee72686d73226b)
+  passed [CI 49591345872](https://github.com/hotzenplotz5/vdr-suite/actions/runs/49591345872),
+  including the existing HTTP listener/media FIFO, live runtime, calibration
+  and browser playback regression steps. Real first-picture/audio timing
+  remains unverified.
+- Upstream d0cc5c4 `zapcache.cpp` confirms that `cZapReceiver::Take`
+  sets `m_taken`, drains the frame-detector pending packets into the buffer
+  and clears the pending queue. `cZapBuffer::Take` chooses an independent
+  PES start, optionally removes one matching final TS packet, then resets
+  the buffer. This last-packet comparison relies on the native transfer
+  receiver and cache receiver callbacks running on the same device thread.
+  It is not a general overlap algorithm for independently queued consumers.
+- A candidate non-consuming snapshot must include the already analyzed
+  window and relevant pending tail without modifying the receiver's frame
+  detector, queue, native splice arm, statistics or buffer. The existing
+  cache/receiver mutex hierarchy protects lookup and copying; never retain
+  a borrowed receiver pointer beyond its protected lifetime or call VDR
+  detach while holding the cache lock. Do not copy AGPL implementation
+  into SuiteBridge; keep an independently implemented consumer and evaluate
+  a separately licensed native service header.
+- Existing cache receiver identity is the channel number and device; it
+  registers video, PCR, audio, Dolby and subtitle PIDs. SuiteBridge uses
+  `cReceiver(channel, priority)`, resolves the native channel ID and
+  attaches via its existing independent receiver path. It generates its
+  own PAT/PMT and analyzes the queued TS in the existing writer thread.
+  Therefore channel identity, actual attached device, current PID/program
+  mapping and receiver lifetime must agree before any cached prefix is
+  considered. A channel number or continuity counter alone is insufficient.
+- Candidate integration point: before the existing writer exposes a replay
+  start, establish an unambiguous exact ordered packet overlap between the
+  immutable cached window and the already queued live packets. Establish
+  equivalence of the packet/PID view rather than assuming it. Feed only the
+  proven prefix plus the live continuation into the existing frame detector
+  and replay owner, with one existing PAT/PMT prefix. Missing/ambiguous
+  overlap, unavailable cache, incompatible PID view, changed device/channel,
+  scrambled data or insufficient capacity simply use the unchanged live
+  path, without extra tune/receiver, cache waiting or session denial.
+  The native synchronous single-packet comparison is not sufficient here.
+- Acceptance cases: two independent readers of the same cache, local native
+  splice still available, simultaneous different-channel sessions, recording
+  preemption and receiver detachment, channel/PID change, cache absence,
+  duplicate or ambiguous packet overlap, discontinuity, pending-tail overlap,
+  radio and video, and normal fallback. Verify byte order/no duplication,
+  PAT/PMT and decoder startup, PCR/PTS continuity, cache-hit rate, first
+  picture/audio and added live offset separately. Client-specific native
+  AVPlay/Streamdev/VIDAA paths must be traced before claiming a benefit.
+- The maintainer reports an existing ZapCache fork; its exact ref is still
+  unverified. Direct connector lookup of `hotzenplotz5/vdr-plugin-zapcache`
+  returns HTTP 404. No duplicate fork or branch created. The provider-side
+  implementation needs the actual existing fork/ref; the upstream source
+  audit above does not establish that the fork has the same implementation.
+  No product-code or installation change in this slice.
 
 ## Ordered workstream
 
