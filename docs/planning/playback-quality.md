@@ -629,6 +629,40 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
   physical display/audio acceptance. Existing browser regression
   verifies exactly one event even after repeated playing notifications.
 
+- Exact source/runtime/browser candidate [55effe8](https://github.com/hotzenplotz5/vdr-suite/commit/55effe853fe1d842b21f5ec864263a20c75fbea9)
+  passed [CI 49590511457](https://github.com/hotzenplotz5/vdr-suite/actions/runs/49590511457).
+  The previous focused CI did not compile the HTTP listener. Add the
+  existing listener regression target and a real FIFO transfer case
+  checking unchanged bytes and one first-write log; new CI pending.
+
+### VAAPI.5 — initial existing network receiver / ZapCache audit
+
+- SuiteBridge already owns a bounded TS replay buffer per live source
+  (`suitebridge_live_replay_buffer.h`); its source uses VDR's
+  cFrameDetector IndependentFrame to locate a clean start, emits PAT/PMT
+  from cPatPmtGenerator and preserves exact subsequent TS order.
+  Independent browser receiver attachment differs from physical
+  LocalView channel switching. This is not a shared pre-tuned channel
+  cache and must not be duplicated.
+- SuiteOSD vendors the original MIT ZapCache 0.4.0 service header at
+  [upstream d0cc5c4](https://github.com/rellla/vdr-plugin-zapcache/tree/d0cc5c49cb0e8da105b639601e062788ca3f54c7).
+  `ZapCache-Select-v1.0` is global selection, not per network client.
+  `ZapCache-v1.0` Splice has no channel or receiver session argument:
+  upstream zapcache.cpp uses cDevice::CurrentChannel(), checks
+  cTransferControl::ReceiverDevice(), clears global m_spliceArmed and
+  calls receiver->Take. It is an output-transfer operation, not a
+  non-consuming snapshot. Calling it from independent SuiteBridge
+  receivers would risk interfering with the native output switch.
+- Do not call existing Splice from network receivers, or global Select
+  on every remote navigation. Reuse SuiteBridge's existing replay
+  boundary and evaluate an optional channel/device-scoped read-only
+  prebuffer snapshot with exact packet-overlap validation, continuous
+  PCR/PTS, tuner/recording priority and multi-client isolation. The
+  existing native vaapivideo integration remains untouched.
+  No upstream API addition, network cache or speedup implemented yet.
+  Audit of upstream buffer overlap and lifetime must precede code
+  changes; no new VDR core dependency or duplicate tuner owner.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |

@@ -9,6 +9,7 @@ on:
       - 'core/daemon/src/LiveMediaSessionRuntime.cpp'
       - 'core/daemon/tests/test_live_media_session_runtime.cpp'
       - 'core/http/src/SimpleHttpListener.cpp'
+      - 'core/http/tests/test_simple_http_listener_partial_request_timeout.cpp'
       - 'core/daemon/src/DaemonRuntimeInitialization.cpp'
       - 'core/http/tests/test_test_http_server.cpp'
       - 'clients/reference-js/public-v1-client.js'
@@ -45,5 +46,7 @@ jobs:
           make test-phase65-media-transcode-policy test-phase65-live-media-adaptation
       - name: Existing live session runtime regression
         run: make test-phase65-live-media-session-runtime
+      - name: Existing HTTP listener and media FIFO regression
+        run: make test-http-listener-partial-request-timeout
       - name: Existing browser Live-TV playback regression
         run: node web/frontend/tests/test_live_tv_playback.js
