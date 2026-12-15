@@ -60,6 +60,64 @@ compare relevant user-facing playback and quality behavior before implementing
 a client-facing change. Do not claim a quality or speed improvement from source
 inspection alone.
 
+### VAAPI.0 — verified first implementation paths
+
+**Web photo rendering:** `web/frontend/modules/image-gallery.js` lines 307–311
+selects the same `previewUrl` for HEIC/HEIF in fullscreen that the gallery
+uses for thumbnails. `clients/reference-js/public-v1-client.js` constructs
+the existing preview/photo URLs; `addons/image-gallery/src/ImageGalleryApi.cpp`
+lines 170–180 reads the original once per request and invokes the existing
+preview callback for the preview route. The original response stays unchanged.
+`core/media/src/ArtworkPreviewCache.cpp` uses the 896px profile in cache key,
+cache validation, FFmpeg scale and result validation; `HeifPreviewMain.cpp`
+has a fixed 896px side and RGB/JPEG output. Enlarging only the frontend or
+only the helper is therefore insufficient. Evaluate one additional bounded
+display-quality variant of the existing preview path, with distinct cache
+identity and demand on fullscreen only; avoid changing the small thumbnail
+contract or blocking Home/other artwork. Existing API/route grants stay
+unchanged. Exact query/profile contract and size/byte budgets still to be
+designed within existing owners; no new endpoint proposed as a prerequisite.
+Existing Makefile targets in `mk/addons.mk`:
+`test-addon-image-heif`, `test-addon-image-api`, `test-addon-image-gallery-frontend`,
+`test-addon-image-local-browse`. Real generated HEIF fixtures already exercise
+single image, grid, rotation, invalid input and staged decoder identity.
+Extend with a >896px source and distinct thumbnail/fullscreen results;
+actual frontend fullscreen and return to gallery must be exercised, not just
+a helper test. No test executed for this docs-only inventory.
+
+**Network ZapCache:** upstream [ZapCache d0cc5c4](https://github.com/rellla/vdr-plugin-zapcache/tree/d0cc5c49cb0e8da105b639601e062788ca3f54c7)
+`zapcache_service.h` exposes global SpliceArmed/Splice for the live transfer,
+a global selected-channel hint and global output availability. In
+[`zapcache.cpp`](https://github.com/rellla/vdr-plugin-zapcache/blob/d0cc5c49cb0e8da105b639601e062788ca3f54c7/zapcache.cpp#L1158)
+Splice compares the cached receiver's device with
+`cTransferControl::ReceiverDevice()`; its state and completion belong to the
+local channel switch. It is not a per-network-session cache API. In
+[Streamdev f1e0353](https://github.com/vdr-projects/vdr-plugin-streamdev/tree/f1e0353267fa519a13a148b895b8612194b0b020),
+`server/livestreamer.c` forwards `cStreamdevLiveReceiver::Receive` to its
+streamer, uses its own receive buffer/PID handling/receiver lifecycle, and
+`server/streamer.c` drains received blocks to its remuxer. Thus calling
+the current global splice or selected-channel callback directly for every
+network client would not provide safe independent cache hits and may interfere
+with native TV. A candidate network-aware cache/receiver contract requires
+an explicit design and upstream coordination; first check existing provider
+startup, available tuners and actual Streamdev build used on yaVDR. A separate
+fork or second TS-cache implementation is not assumed. Preserve direct playback
+and tuner/recording priority. No new service is authorized by this inventory.
+
+**Additional existing source branches (not merged or replaced):** Image Next
+`fix/skindesigner-grid-20261125` at
+[ab2af71](https://github.com/hotzenplotz5/vdr-plugin-image-nex/tree/ab2af716995fdbd862769403c7b239aecef136e4)
+has the same README blob as the default-branch snapshot; code differences and
+installed source still require inspection. Samsung `work/s6-tv-api-v1` at
+[b74b753](https://github.com/hotzenplotz5/vdr-suite-samsung/tree/b74b75362677423685e9bc7489cce84212275707)
+documents audible HLS-TS/AAC recording on Tizen 5.5, not a general native AVPlay
+or Live-TV PASS. Other existing Samsung fixes must be compared before choosing
+an integration baseline. VIDAA `work/vidaa-hardware-acceptance-v6-after-logos-20261017` at
+[99ee4f8](https://github.com/hotzenplotz5/vdr-suite-vidaa/tree/99ee4f8ad716f2e71d80fed0552fea45962e887c)
+documents the real Hisense 43A6K/VIDAA 9 shell and remote acceptance, but not
+accepted general video/audio decoding. Do not equate any source branch with the
+currently installed TV app without version evidence.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
@@ -75,9 +133,9 @@ inspection alone.
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
-Next executable investigation: locate existing fullscreen HEIF response and
-helper output limit, production cache/profile routing and tests; then compare
-the existing native decoder and current Streamdev/ZapCache interfaces with
-immutable upstream sources. Record actual test commands before code changes.
+Next executable investigation: finish native decoder/installed branch and media
+profile/capability audit; compare exact existing tests and measurements; work out
+the display-quality variant and network receiver contract without introducing
+parallel owners. Record actual test commands before code changes.
 No product change, rebuild, deployment, new runtime restriction or CI wait
 is needed for this documentation-only kickoff.
