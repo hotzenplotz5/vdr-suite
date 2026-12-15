@@ -430,13 +430,91 @@ channel zap after Back, recording replay, HbbTV, resolution change,
 no stuck image or audio, source and peak memory/latency. These are
 acceptance tasks, not newly introduced runtime permissions or user setup.
 
+### VAAPI.2 — native HDR provider/consumer connection
+
+- The CPU master candidate `046fce1` passed
+  [CI 49553411681](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/actions/runs/49553411681)
+  **3/3 jobs**, including production RGB48-to-YUV444P10 PQ/HLG master
+  tests under both VDR 2.8.3 and 2.8.4 headers and the ZapCache contract.
+- Provider [229aa84](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/commit/229aa8421b1fcb67d1a6ed83ee53ea6fd6fb7c72)
+  implements the optional in-process `VaapiVideo-Still-v1.0` service.
+  The independent MIT header exposes borrowed RGB48LE bytes, CICP
+  primaries/transfer, dimensions, stride, session token, request sequence
+  and operation result, not a private StillImage or FFmpeg object.
+  Acquire is limited to the main thread's current cControl in video-only,
+  primary, ready, non-transfer playback. This uses VDR's public Control
+  accessor, not a fabricated public player getter. This is trusted
+  native plugin coordination, not a permission/security layer.
+  The current attached Image Next control is the consumer.
+  Begin advances a strictly increasing request sequence; Present checks
+  both the token and sequence before CPU preparation and again under
+  stillMutex before display submission. SetPlayMode, demotion and hardware
+  detach retire the external lease/held picture before the old pipeline is
+  destroyed or replaced. No VDR core patch. The ordinary built-in media
+  player's held still is not removed by external-only retirement.
+- [Provider c4f96b7](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/commit/c4f96b78ec67fbb22bfc243aa015026aca989e0e)
+  adds sequence-bound Fallback for mixed HDR/SDR slides. Fallback retires
+  the external held still and requests SDR black when a native frame
+  may remain on scanout; stale fallback cannot remove a newer request.
+  Release retires the session; successful submit means queued, not
+  DRM commit or optical output. Failure does not retain an external
+  retry candidate. The same source methods are exercised with fake
+  VDR/display in tests/still-device-contract.py (wrong control/thread,
+  transfer, stale prepare and fallback, failed paint/black, mode and
+  release, native player isolation). The actual master converter is
+  tested separately, not replaced by a fake algorithm.
+  [CI 49554978480](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/actions/runs/49554978480)
+  **3/3 PASS** including both strict builds. Current provider
+  [253f464](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/commit/253f4647e533b4a6f98b5bb0041f8f3946690911)
+  additionally rejects acquisition if neither PQ nor HLG is allowed
+  by the existing output HDR policy, avoiding the extra high-depth
+  canvas on SDR-only setups. [CI 49555851166](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/actions/runs/49555851166):
+  contract PASS; two strict jobs running at inspection.
+- [Image Next 33dcf25](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/33dcf251bf4615a28ef923badfb82f53203a9f65)
+  consumes the identical MIT header without linking to vaapivideo.
+  Existing Automatic output can acquire the service after the foreground
+  OSD is opened and the existing player is attached. Explicit TrueColor
+  and MPEG-2 choices, Live Audio, SDR sources, unsupported HDR profiles,
+  non-square-pixel geometry and jump grids retain existing output paths.
+  The existing decode, rotation/mirror/crop/zoom and border geometry
+  produce an optional bounded RGB48 raster directly from source samples,
+  without a second file decode. The existing SDR canvas is also retained
+  for fallback. The provider owns actual HDR/SDR policy, P010/NV12
+  submission and display-mode repaint. Foreground OSD draws a transparent
+  background only when a matching native result was queued; its
+  existing replay banner is retained. Worker result publication and
+  fallback are bound to the current picture group; jump grid tiles
+  share a generation. The player releases after stopping its existing
+  worker or closing the OSD. No SuiteOSD API/ownership changes or
+  extra player. Current
+  [Image Next d0ae808](https://github.com/hotzenplotz5/vdr-plugin-image-nex/commit/d0ae808a6a55c9454b3d580175885cbf5fa6846b)
+  also prevents a superseded OSD conversion failure from disabling
+  newer output or releasing the newer lease.
+  [Intermediate CI 49555521548](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49555521548)
+  confirmed the two VDR/Skindesigner builds; the current exact-head
+  [CI 49555907030](https://github.com/hotzenplotz5/vdr-plugin-image-nex/actions/runs/49555907030)
+  is running. Consumer source contract and existing decoder tests
+  are included; not an actual paired runtime acceptance.
+- Outstanding: exact-head builds, paired yaVDR package preparation
+  (provider raw builds must not replace yaVDR maintainer scripts),
+  real native HDR/SDR picture and overlay/alpha verification on
+  output hardware, mixed slides, zoom, jump grid, command menu,
+  quick Back during decode, mode change, channel zap, HbbTV and
+  recording replay. A queued SDR black frame is not proof of actual
+  HDMI HDR-state restoration. The current native raster + retained SDR
+  canvas adds conversion/memory work; measure first picture latency,
+  frame allocations and 4K memory before optimizing the copy path.
+  No installation or release; installed ZapCache branch and upstream
+  PR refs unchanged. ICC, JPEG XL, Web fullscreen quality, streaming,
+  network ZapCache, MP3 and client integration phases remain open.
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
 | --- | --- | --- |
 | VAAPI.0 | Complete current source inventory, actual dependencies, existing test and calibration inventory, actual output paths and known hardware evidence; identify proven gaps without duplicating working features. | Initial inventory above; detailed decoder, cache, Streamdev/ZapCache and client composition audit open |
 | VAAPI.1 | Concrete reuse/owner decisions and comparison/acceptance matrix; identify necessary external interface changes and license implications. | Open |
-| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Image Next 6bf6c91 4/4 CI PASS incl. encoded PQ/HLG; native RGB48 master preparation added in vaapivideo; exact provider CI, service/lifecycle, ICC and TV acceptance open |
+| VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Image Next formats/HDR-SDR 4/4 PASS; native master and service contract 3/3 PASS on provider c4f96b7; provider/consumer connected, exact-head CI and paired package/physical TV acceptance, ICC/JXL open |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | Open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Open |
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Open |
@@ -445,9 +523,9 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
-Next executable investigation: verify provider CPU master conversion on both
-ABIs, implement the owner-bound native still presentation and release protocol;
-continue ICC/format, Web fullscreen quality and network receiver contract.
+Next executable investigation: verify exact paired candidates, prepare safe
+yaVDR packages and actual HDR/SDR/Live-TV acceptance; continue ICC/format,
+Web fullscreen quality and network receiver contract.
 Reuse existing profiles, owners and test commands. VAAPI.0/1 broader evaluation
 remains open; WebP admission is a bounded independent parity fix.
 No product change, rebuild, deployment, new runtime restriction or CI wait
