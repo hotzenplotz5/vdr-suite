@@ -14,7 +14,7 @@
 | Externe Clients / lokales OSD / OS | [Samsung](https://github.com/hotzenplotz5/vdr-suite-samsung), [VIDAA](https://github.com/hotzenplotz5/vdr-suite-vidaa), [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd), [Suite OS](https://github.com/hotzenplotz5/vdr-suite-os): jeweilige eigene Roadmap und Abnahme maßgeblich. |
 | BAS | BAS.1–10 source-integriert (#564); Agent-Kernabnahme PASS, Live-OSD-Readback und getrennte Restbefunde offen. [Nachweis](development/bas-backend-agent-simplification.md). |
 | PWA | Performance-Experimente pausiert (21.11.); funktionale Fehlerkorrektur möglich. [Plan und Freeze](development/pwa-local-first-frontend-plan.md). |
-| Weather | Native provider package/cache confirmed on yaVDR; configuration-service candidate pushed and focused validation PASS; upstream PR #2 open; native bridge, optional add-on catalog, development Public v1 and browser change-feed source integrated; UI, package/runtime acceptance and current CI pending. [Weather roadmap](../addons/weather/ROADMAP.md). |
+| Weather | Core/Web 1c76ced and SuiteOSD 0.9.70~dev real install and weather display confirmed; exact product CI PASS. Provider suite2 installed, upstream config PR #2 open. Core draft #575 conflicts with current main; weather-specific runtime/performance and dpkg lifecycle acceptance remain open. [Weather roadmap / evidence](../addons/weather/ROADMAP.md). |
 | HbbTV | Bestehende Integration und Upstream/Paketierung; Discovery-/Add-on-Extraktion zurückgestellt. [Plan](planning/hbbtv-addon-extraction-roadmap.md). |
 
 ## Operational status authority
