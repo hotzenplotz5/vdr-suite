@@ -529,21 +529,26 @@ def live_cadence_metrics(probe: dict, expected_fps: int, seconds: int) -> dict:
     v, a = timeline(video), timeline(audio)
     gaps = [right[0] - left[0] for left, right in zip(v, v[1:])]
     duration = max(t + d for t, d in v) - v[0][0]
-    fps = (len(v)-1) / (v[-1][0] - v[0][0]) if v[-1][0] > v[0][0] else 0
-    # ffprobe timestamps are rounded to microseconds. Require a real cadence,
-    # including no duplicate PTS or periodic doubled/missing field intervals.
+    # The empty-moov fMP4 muxer can offset the first video interval when
+    # accommodating AAC priming. Report it separately, not as steady-state
+    # loss. Still require the expected picture count over the whole sample.
+    steady = gaps[1:]
+    fps = len(steady) / sum(steady) if steady and sum(steady) > 0 else 0
     expected_gap = 1 / expected_fps
-    irregular = sum(abs(g - expected_gap) > .001 for g in gaps)
+    irregular = sum(abs(g - expected_gap) > .001 for g in steady)
     return {
         "video_packets": len(v), "measured_fps": round(fps, 3),
         "nominal_fps": video.get("r_frame_rate"), "h264_level": video.get("level"),
         "duration_seconds": round(duration, 3),
         "irregular_video_intervals": irregular,
+        "first_video_gap_ms": round(gaps[0] * 1000, 3),
         "max_video_gap_ms": round(max(gaps) * 1000, 3),
+        "max_steady_video_gap_ms": round(max(steady, default=0) * 1000, 3),
         "audio_minus_video_start_ms": round((a[0][0] - v[0][0]) * 1000, 3),
         "audio_minus_video_end_ms": round((max(t+d for t,d in a) -
                                           max(t+d for t,d in v)) * 1000, 3),
         "cadence_matches": (abs(fps-expected_fps) <= .1 and irregular == 0
+                            and gaps[0] > 0 and abs(len(v)-expected_fps*seconds) <= 2
                             and abs(duration-seconds) <= .5),
     }
 

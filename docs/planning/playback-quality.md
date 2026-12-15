@@ -582,8 +582,18 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
   No runtime setting or automatic activation. Real GPU run and client
   decoding evidence remain necessary to choose the production path.
 - Existing tests cover command parity, measured cadence vs nominal rate,
-  missing fields and A/V timestamp offsets. Full regression and
-  hardware measurements remain open.
+  missing fields and A/V timestamp offsets. A local FFmpeg 7.1.5
+  software-only 720x576i fixture produced 100 and 200 packets over four
+  seconds respectively. The fMP4/AAC start interval was 61.406 ms in
+  both cases; steady intervals were 40 and 20 ms. Separate first-gap
+  reporting from steady cadence and check total packet count. The
+  same real software fixture is added to the existing test. This is
+  not VAAPI or physical TV evidence.
+- Current ClientMediaCapabilities advertises width/height and codecs,
+  not verified decode frame rate or H.264 level. 1080p50 may require
+  higher codec level than 1080p25. Do not infer universal compatibility
+  from resolution alone. Existing direct/copy, HbbTV and TV client paths
+  remain unchanged pending actual evidence.
 
 ## Ordered workstream
 

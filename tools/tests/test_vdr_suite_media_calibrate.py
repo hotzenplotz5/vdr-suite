@@ -464,4 +464,44 @@ for fps in (25,50):
     assert m["measured_fps"] == fps and m["audio_minus_video_start_ms"] == 20
     assert not module.live_cadence_metrics(cadence_probe(fps,True),fps,15)["cadence_matches"]
 assert not module.live_cadence_metrics(cadence_probe(25),50,15)["cadence_matches"]
+# Real fMP4 AAC priming can alter the first video interval. Interior
+# timing and total count remain independent of that start offset.
+primed = cadence_probe(50)
+for packet in primed["packets"]:
+    if packet["stream_index"] == 0 and float(packet["pts_time"]) > 0:
+        packet["pts_time"] = str(float(packet["pts_time"]) + .041406)
+p = module.live_cadence_metrics(primed,50,15)
+assert p["cadence_matches"] and p["first_video_gap_ms"] == 61.406
+assert p["max_steady_video_gap_ms"] == 20
 print("live cadence packet metrics: PASS")
+
+# Exercise the exact packet probe and metrics on real muxed DVB-style
+# material without requiring a VAAPI device in hosted CI. This is a
+# software reference only, not hardware throughput evidence.
+if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+    with tempfile.TemporaryDirectory(prefix="vdr-suite-cadence-test-") as temp:
+        root = pathlib.Path(temp)
+        source = root / "input.ts"
+        module.run_checked(["ffmpeg","-v","error","-f","lavfi","-i",
+            "testsrc2=size=720x576:rate=50","-f","lavfi","-i",
+            "sine=frequency=440:sample_rate=48000","-t","4","-vf",
+            "tinterlace=mode=interleave_top,setfield=tff","-c:v","mpeg2video",
+            "-flags","+ilme+ildct","-top","1","-c:a","mp2","-f","mpegts",str(source)],
+            60,"cadence source fixture")
+        for mode, fps in (("send_frame",25),("send_field",50)):
+            output = root / (mode + ".mp4")
+            module.run_checked(["ffmpeg","-v","error","-i",str(source),
+                "-map","0:v:0","-map","0:a:0","-vf",
+                "bwdif=mode="+mode+":parity=auto:deint=interlaced",
+                "-c:v","libx264","-preset","superfast","-tune","zerolatency",
+                "-crf","20","-c:a","aac","-b:a","192k","-ac","2",
+                "-f","mp4","-movflags","+empty_moov+default_base_moof+frag_keyframe+omit_tfhd_offset",
+                "-frag_duration","250000","-min_frag_duration","100000",
+                "-flush_packets","1",str(output)],60,"cadence software fixture")
+            probe = module.subprocess.check_output(["ffprobe","-v","error","-show_packets",
+                "-show_entries","stream=index,codec_type,codec_name,width,height,field_order,pix_fmt,channels,level,r_frame_rate,sample_aspect_ratio,display_aspect_ratio:format=duration:packet=stream_index,pts_time,duration_time",
+                "-of","json",str(output)],text=True,timeout=30)
+            metrics = module.live_cadence_metrics(module.json.loads(probe),fps,4)
+            assert metrics["cadence_matches"], metrics
+            assert metrics["video_packets"] == fps*4
+        print("live cadence real software fMP4: PASS")
