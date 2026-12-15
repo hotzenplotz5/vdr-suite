@@ -508,3 +508,28 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
             assert abs(metrics["video_packets"] - fps*4) <= 2, metrics
             print(f"software {mode}: {metrics}", flush=True)
         print("live cadence real software fMP4: PASS")
+        source422 = root / "422.ts"
+        module.run_checked(["ffmpeg","-v","error","-f","lavfi","-i",
+            "testsrc2=size=720x576:rate=50","-t","2","-vf",
+            "format=yuv422p,tinterlace=mode=interleave_top,setfield=tff",
+            "-c:v","mpeg2video","-pix_fmt","yuv422p","-profile:v","0",
+            "-flags","+ilme+ildct","-top","1","-f","mpegts",str(source422)],
+            60,"MPEG-2 4:2:2 source")
+        output420 = root / "420.mp4"
+        module.run_checked(["ffmpeg","-v","error","-i",str(source422),
+            "-vf","bwdif=mode=send_frame:parity=auto:deint=interlaced",
+            "-c:v","libx264","-preset","superfast","-tune","zerolatency",
+            "-crf","20","-pix_fmt","yuv420p","-f","mp4",str(output420)],
+            60,"existing software 4:2:2 fallback")
+        probe422 = module.probe_live_reference("ffprobe",source422)
+        v422 = next(s for s in probe422["streams"] if s["codec_type"]=="video")
+        assert v422["codec_name"]=="mpeg2video" and v422["pix_fmt"]=="yuv422p"
+        assert not module.live_native_calibration_key(v422)
+        checked = module.subprocess.check_output(["ffprobe","-v","error",
+            "-select_streams","v:0","-show_entries",
+            "stream=codec_name,pix_fmt,field_order,r_frame_rate","-of","json",
+            str(output420)],text=True,timeout=30)
+        v420 = module.json.loads(checked)["streams"][0]
+        assert v420 == dict(codec_name="h264",pix_fmt="yuv420p",
+                            field_order="progressive",r_frame_rate="25/1"), v420
+        print("live MPEG-2 4:2:2 software fallback: PASS")

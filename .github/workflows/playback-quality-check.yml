@@ -13,6 +13,7 @@ on:
       - 'api/openapi.json'
       - 'tools/vdr_suite_media_calibrate.py'
       - 'tools/tests/test_vdr_suite_media_calibrate.py'
+      - 'core/media/tests/test_media_transcode_policy.cpp'
       - '.github/workflows/playback-quality-check.yml'
   workflow_dispatch:
 permissions:
@@ -33,4 +34,6 @@ jobs:
           make test-addon-image-heif test-addon-image-api test-addon-image-gallery-frontend test-artwork-preview-cache
           python3 tools/check_public_v1_openapi.py
       - name: Existing transcode calibration regression
-        run: python3 tools/tests/test_vdr_suite_media_calibrate.py
+        run: |
+          python3 tools/tests/test_vdr_suite_media_calibrate.py
+          make test-phase65-media-transcode-policy test-phase65-live-media-adaptation

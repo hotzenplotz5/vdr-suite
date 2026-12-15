@@ -594,6 +594,13 @@ acceptance tasks, not newly introduced runtime permissions or user setup.
   higher codec level than 1080p25. Do not infer universal compatibility
   from resolution alone. Existing direct/copy, HbbTV and TV client paths
   remain unchanged pending actual evidence.
+- Codec fallback audit: MediaLiveVideoFormat and MediaTranscodePolicy already
+  exclude unsupported 4:2:2/10-bit input from native VAAPI and select the
+  existing calibrated x264 software path in Auto. Local FFmpeg 7.1.5
+  confirmed a real interlaced MPEG-2 4:2:2 fixture converts with the existing
+  bwdif/x264 filter to progressive 25p H.264 yuv420p. Add regression coverage
+  for both actual codec conversion and existing policy, not another decoder
+  or a new runtime gate. No claim of live source or client acceptance.
 
 ## Ordered workstream
 
