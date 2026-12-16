@@ -1147,6 +1147,49 @@ messages observed; causal relationship with this update not established.
   No new product change/build/deployment authorized by this evidence.
 
 
+### VAAPI.5 / VAAPI.8 — real independent browser and cache arbitration (2026-12-16)
+
+- 13:23:11 local switch to channel 4 NDR FS HH HD; 13:23:13 native
+  ZapCache started channel 3 arte HD on device 2; 13:23:17 STAT
+  reported 132 ready frames. The pre-tune follows actual zap direction
+  (5 to 4, then 3), not always increasing channel number.
+- 13:24:01 browser ZDFinfo HD C-1-1079-11170 rejected at
+  SuiteBridge attach-failed step=background-receiver; screenshot
+  shows live_source_receiver_unavailable. 13:24:02 ZapCache released
+  devices after 50 s. 13:25:25 browser arte HD C-61441-10014-10302
+  successfully opened lease pl_d29178d3a086942a39b600469e8e9a38;
+  screenshot shows real picture, local CHAN remains 4 at 13:26:09.
+  Independent browser picture/local channel preservation PASS for this
+  pair; audible sound and STOP/lease release not yet observed.
+  This was a cold-cache start, not a network snapshot hit.
+- Installed baseline 91d794d: first TS 281 ms, first probe 503 ms,
+  work 222 ms, sample 193452 bytes, one attempt, 725 ms codec probe,
+  744 ms provision, 449 ms HTTP writer (28 initial bytes), phase sum
+  1193 ms versus mean 1906 ms of prior seven Copy sessions (~37% lower).
+  Not first-picture timing or proof of the uninstalled 07266cf fix.
+- Source mechanism: SuiteBridge AttachBackground rejects detach=true,
+  Receiving() and !MaySwitchTransponder() on retune path. VDR 2.8.4
+  device.c Receiving includes every receiver (even MINPRIORITY);
+  MaySwitchTransponder requires no receivers. dvbdevice.c ProvidesChannel
+  reports needsDetach for an occupied different mux. ZapCache 007500b
+  attaches its own free-to-air receiver at MINPRIORITY. Thus a pre-tune
+  can exclude an otherwise available tuner from independent selection,
+  consistent with the observed failure just before cache release.
+  Confirm the same requested ZDFinfo HD after stopping the arte session,
+  with STAT empty and local NDR unchanged, before labeling the hardware
+  cause proven. Do not equate the different-channel success with A/B.
+- Design follow-up if confirmed: narrowly scoped optional provider-owned
+  yield of its own speculative receiver(s) only, preserving matching-mux
+  reuse first, existing protected-receiver and native tune checks,
+  no generic DetachAllReceivers, no change to priority rules, no global
+  disable or longer timeout, no new tuner owner. ZapCache prepares and
+  destroys receiver objects on its main thread; audit lifecycle, lock
+  ordering, bounded handoff and concurrent re-prepare before introducing
+  such a service. Missing provider must retain existing safe behavior.
+  Real warmed snapshot hit remains open; use exact channel from STAT
+  within the existing activity window.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
