@@ -1116,6 +1116,37 @@ messages observed; causal relationship with this update not established.
   independent cache hit remain REAL-VDR NOT_VERIFIED.
 
 
+### VAAPI.5 / VAAPI.8 — historical media-session correlation (2026-12-16)
+
+- Read-only SQLite correlation by exact provider lease IDs returned ten
+  ended live sessions in the selected window: eight service actors
+  with device-app credentials (seven with the correlated codec logs,
+  one earlier OPEN at 05:49:45 without a matching probe in this window),
+  two user actors without device-app credentials. Combined with the
+  actual controller mode routing, this strongly identifies the first
+  group as Device/LocalView and the last two as browser/Independent.
+  All leases are ended; the lookup exposed no credential contents.
+- Both browser starts occurred after documented native cache release:
+  C-1-1051-10301 at 05:53:55, 37 s after 05:53:18 release;
+  C-61441-10018-10378 at 06:33:07, 12 min 2 s after 06:21:05 release.
+  No intervening pre-tune is present in the supplied journal. The three
+  native buffered starts and both x264 fallback measurements belong
+  to the Device actor period. The current STAT has no listed receivers.
+  No successful independent cache hit, or eligible warmed-cache miss,
+  can be inferred from these measurements.
+- Next acceptance is a real controlled browser independent request for
+  the explicitly ready pre-tuned channel while preserving local view:
+  record STAT and local channel before opening the browser stream,
+  obtain the existing zapcache-prefix event if accepted, compare
+  first packet/probe/HTTP timings, stop browser playback and verify
+  lease release plus unchanged local channel. Match the actual channel
+  and DVB device; a failed overlap remains a safe cache bypass.
+  Do not disable 50 s release, add pre-tune owners, or change Device
+  routing based on these logs. If a local remote action is necessary
+  to warm the cache, do it only with operator-controlled viewing.
+  No new product change/build/deployment authorized by this evidence.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
