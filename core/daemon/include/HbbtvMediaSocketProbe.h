@@ -108,6 +108,9 @@ struct VideoEvidence
     unsigned attempts = 0;
     std::size_t sampleBytes = 0;
     long long elapsedMs = 0;
+    long long firstPacketBytesMs = -1; // first 188 bytes, not a decoded picture
+    long long firstProbeMs = -1;
+    long long probeWorkMs = 0;
     const char* reason = "no_connection";
 };
 
@@ -213,6 +216,10 @@ private:
         // short ffprobe runs, without adding another source connection.
         const auto deadline = started + milliseconds(2100);
         const auto collectUntil = started + milliseconds(1400);
+        // A late clean-start source can deliver its first bytes after the
+        // normal collection window. Reserve 300 ms of the unchanged total
+        // budget for one real probe instead of immediately choosing fallback.
+        const auto lateCollectUntil = started + milliseconds(1800);
         const auto firstWait = started + milliseconds(600);
         std::vector<char> prefix(256 * 1024);
         std::size_t count = 0;
@@ -221,6 +228,9 @@ private:
         VideoEvidence evidence;
         evidence.reason = "no_sample";
         unsigned attempts = 0;
+        long long firstPacketBytesMs = -1;
+        long long firstProbeMs = -1;
+        long long probeWorkMs = 0;
 
         for (;;) {
             const auto n = ::recv(fd_, prefix.data(), prefix.size(),
@@ -234,6 +244,8 @@ private:
             if (n > 0) {
                 // A short trailing packet is not useful to the TS demuxer.
                 const auto aligned = static_cast<std::size_t>(n) / 188 * 188;
+                if (aligned >= 188 && firstPacketBytesMs < 0)
+                    firstPacketBytesMs = duration_cast<milliseconds>(now - started).count();
                 if (aligned > count) {
                     count = aligned;
                     lastGrowth = now;
@@ -244,12 +256,13 @@ private:
                 (::poll(&descriptor, 1, 0) > 0 &&
                  (descriptor.revents & (POLLHUP | POLLERR | POLLNVAL)));
             const bool settled = now - lastGrowth >= milliseconds(80);
-            // The producer sends individual 188-byte packets; Unix socket
-            // bookkeeping may fill its send queue far below 192 KiB.
+            // Small writes and Unix socket bookkeeping may fill the
+            // send queue far below 192 KiB.
             // A settled smaller prefix may already carry all codec evidence.
             const bool ready = peerClosed || count >= 192 * 1024 ||
                 (settled && (count >= 16 * 1024 || now >= firstWait)) ||
-                now >= collectUntil;
+                (now >= collectUntil && (attempts != 0 || count >= 16 * 1024)) ||
+                now >= lateCollectUntil;
             if (count >= 188 && count > lastProbeBytes && ready && now < deadline) {
                 const auto remaining = duration_cast<milliseconds>(
                     deadline - steady_clock::now());
@@ -257,7 +270,11 @@ private:
                 // Retain the previous per-process allowance when the
                 // aggregate budget permits it, including on a loaded host.
                 const auto timeout = std::min(remaining, milliseconds(1500));
+                const auto probeStarted = steady_clock::now();
+                if (firstProbeMs < 0)
+                    firstProbeMs = duration_cast<milliseconds>(probeStarted - started).count();
                 evidence = probePrefix(directory, client, prefix, count, timeout);
+                probeWorkMs += duration_cast<milliseconds>(steady_clock::now() - probeStarted).count();
                 lastProbeBytes = count;
                 ++attempts;
                 if (evidence.copy || (evidence.nativeCandidate && !evidence.format.nativeCalibrationKey().empty()) ||
@@ -269,10 +286,14 @@ private:
                 // during ffprobe even if the collection deadline just passed.
                 continue;
             }
-            if (peerClosed || steady_clock::now() >= collectUntil) break;
+            const auto collectionDeadline = attempts == 0 ? lateCollectUntil : collectUntil;
+            if (peerClosed || steady_clock::now() >= collectionDeadline) break;
             std::this_thread::sleep_for(milliseconds(20));
         }
         evidence.attempts = attempts;
+        evidence.firstPacketBytesMs = firstPacketBytesMs;
+        evidence.firstProbeMs = firstProbeMs;
+        evidence.probeWorkMs = probeWorkMs;
         evidence.sampleBytes = lastProbeBytes;
         evidence.elapsedMs = duration_cast<milliseconds>(
             steady_clock::now() - started).count();

@@ -702,7 +702,8 @@ public:
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopping_ || jobs_.size() >= maximumPending_) return false;
-        jobs_.push_back(Job{socketFd, std::move(headers), std::move(streamPath), std::move(streamRead)});
+        jobs_.push_back(Job{socketFd, std::move(headers), std::move(streamPath), std::move(streamRead),
+                            std::chrono::steady_clock::now()});
         condition_.notify_one();
         return true;
     }
@@ -733,6 +734,7 @@ private:
         std::string headers;
         std::string streamPath;
         std::function<std::string()> streamRead;
+        std::chrono::steady_clock::time_point enqueued;
     };
 
     bool stopping() const
@@ -785,6 +787,7 @@ private:
 
     void stream(Job& job)
     {
+        const auto started = std::chrono::steady_clock::now();
         if (!writeAll(job.socketFd, job.headers)) return;
         if (job.streamRead) {
             try {
@@ -804,11 +807,15 @@ private:
             job.streamPath.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (input < 0) return;
 
-        const auto firstDataDeadline =
-            std::chrono::steady_clock::now() + STREAM_FIRST_DATA_TIMEOUT;
+        const auto fifoOpened = std::chrono::steady_clock::now();
+        const auto firstDataDeadline = fifoOpened + STREAM_FIRST_DATA_TIMEOUT;
         bool sawData = false;
         const std::string correlation =
             std::filesystem::path(job.streamPath).parent_path().filename().string();
+        const bool live = std::filesystem::path(job.streamPath).filename() == "live.fmp4";
+        const auto ms = [](auto from, auto to) {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count();
+        };
         char buffer[64 * 1024];
 
         while (!stopping()) {
@@ -827,13 +834,25 @@ private:
             if (ready > 0 && (descriptor.revents & POLLIN) != 0) {
                 const ssize_t received = ::read(input, buffer, sizeof(buffer));
                 if (received > 0) {
+                    const bool first = !sawData;
                     sawData = true;
+                    const auto readAt = first && live ? std::chrono::steady_clock::now() : fifoOpened;
                     if (!writeStreamAll(
                             job.socketFd,
                             buffer,
                             static_cast<std::size_t>(received),
                             correlation)) {
                         break;
+                    }
+                    if (first && live) {
+                        const auto sent = std::chrono::steady_clock::now();
+                        std::cerr << "live_first_http_bytes workspace=" << correlation
+                                  << " queue_ms=" << ms(job.enqueued, started)
+                                  << " headers_fifo_ms=" << ms(started, fifoOpened)
+                                  << " fifo_wait_ms=" << ms(fifoOpened, readAt)
+                                  << " first_write_ms=" << ms(readAt, sent)
+                                  << " total_writer_ms=" << ms(job.enqueued, sent)
+                                  << " bytes=" << received << std::endl;
                     }
                     continue;
                 }
@@ -855,6 +874,10 @@ private:
                 break;
         }
 
+        if (live && !sawData)
+            std::cerr << "live_first_http_bytes_missing workspace=" << correlation
+                      << " elapsed_ms=" << ms(job.enqueued, std::chrono::steady_clock::now())
+                      << std::endl;
         ::close(input);
     }
 

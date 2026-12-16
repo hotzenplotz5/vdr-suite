@@ -43,6 +43,17 @@ struct BackendAgentLiveProviderStatus
     std::string reasonCode;
 };
 
+// Optional, request-local diagnostics; -1 means the phase was not reached.
+struct BackendAgentLiveProviderTimings
+{
+    long long agentLookupMs = -1;
+    long long cursorMs = -1;
+    long long channelsMs = -1;
+    long long discoveryMs = -1;
+    long long ownershipMs = -1;
+    long long authorityMs = -1;
+};
+
 class BackendAgentLiveProviderRuntime
 {
 public:
@@ -58,7 +69,8 @@ public:
 
     bool current(
         const BackendAgentLiveProviderPreparation& preparation,
-        std::string& reasonCode) const;
+        std::string& reasonCode,
+        BackendAgentLiveProviderTimings* timings = nullptr) const;
 
     BackendAgentLiveProviderOpenResult open(
         const BackendAgentLiveProviderPreparation& preparation,
@@ -81,7 +93,8 @@ private:
 
     BackendAgentLiveProviderLiveness currentLiveness(
         const BackendAgentLiveProviderPreparation& preparation,
-        std::string& reasonCode) const;
+        std::string& reasonCode,
+        BackendAgentLiveProviderTimings* timings = nullptr) const;
 
     BackendAgentRepository& agentRepository_;
     BackendAgentCommandRepository& commandRepository_;

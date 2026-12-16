@@ -27,9 +27,12 @@ public:
     // never a request to deliver an oversized original as a thumbnail.
     std::string gallery(const std::string& contentType, const std::string& source) const;
 
+    // On-demand display derivative (up to 3840px, separate cache identity).
+    std::string galleryFullscreen(const std::string& contentType, const std::string& source) const;
+
 private:
     std::string renderHome(const std::string& identity, const std::string& contentType,
-                           const std::string& source, bool background, bool gallery = false) const;
+                           const std::string& source, bool background, unsigned gallerySide = 0) const;
     std::string directory_;
     std::string executable_;
     std::string heifExecutable_;

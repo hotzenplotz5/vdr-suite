@@ -4,6 +4,7 @@
 
 | Bereich | Stand / nächster tatsächlicher Schritt |
 | --- | --- |
+| Playback quality | VAAPI.0 started on `work/playback-quality`; initial pinned inventory, further detailed source audit open. No runtime change. [Roadmap](planning/playback-quality.md). |
 | Core-Performance | PERF-FINAL.1 Fix 6 real gemessen (30 min); verbleibender Native-Binding-Stall im Futex-Wartezustand belegt. Fix 7 installiert und 30 min real gemessen (62 Stalls, 42 >1 s, max. 5365 ms); Gesamtperformance nicht akzeptiert. Fix 8 gebaut/installiert, Lifecycle-Konkurrenztest PASS; warme Home-Rails vollständig bei normalem Scrollen, schnelle Navigation und Agent-Handler weiter offen. Fix 9 quellseitig: Connect/Resume verwendet dieselbe vorhandene Heartbeat-Verbindung. |
 | MLD / Medienrechte | **Priorität: MLD-Import vollständig abschließen.** Tester meldet erfolgreiche Transcodierung, Veröffentlichung, native Wiedergabe und Sprungmarken; `outcome_unknown` und Abschlussabnahme offen. [Media Tools](../addons/media-tools/ROADMAP.md), [PERM.7–12](planning/media-path-permissions.md), [MLD-Integration](../packaging/mld66/README-first-run.md). |
 | Recording / Home | Bestandserhalt nach VDR-Neustart REAL-YAVDR PASS (09.12., 1.125 Aufnahmen); keine vollständige Performance-/Remote-Abnahme. [Nachweis](development/recording-inventory-metadata-recovery-20261209.md). |

@@ -13,6 +13,8 @@ constexpr int MaxSide = 16384;
 constexpr std::int64_t MaxPixels = 64000000;
 constexpr int PreviewSide = 896;
 constexpr unsigned long MaxOutput = 256 * 1024;
+constexpr int FullscreenSide = 3840;
+constexpr unsigned long FullscreenOutput = 2 * 1024 * 1024;
 
 bool validSize(int width, int height) {
     return width > 0 && height > 0 && width <= MaxSide && height <= MaxSide &&
@@ -28,7 +30,10 @@ bool ok(const char* operation, heif_error error) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 2) return 1;
+    const bool fullscreen = argc == 3 && std::strcmp(argv[2], "--fullscreen") == 0;
+    if (argc != 2 && !fullscreen) return 1;
+    const int side = fullscreen ? FullscreenSide : PreviewSide;
+    const unsigned long outputBudget = fullscreen ? FullscreenOutput : MaxOutput;
     // Explicitly initialize the library so dynamically packaged decoder
     // plugins are loaded as well as built-in codecs.
     if (!ok("init", heif_init(nullptr))) return 1;
@@ -62,9 +67,9 @@ int main(int argc, char** argv) {
     int height = heif_image_get_height(image.get(), heif_channel_interleaved);
     if (!validSize(width, height)) return 1;
     const int longest = std::max(width, height);
-    if (longest > PreviewSide) {
-        width = std::max(1, width * PreviewSide / longest);
-        height = std::max(1, height * PreviewSide / longest);
+    if (longest > side) {
+        width = std::max(1, width * side / longest);
+        height = std::max(1, height * side / longest);
         heif_image* scaled = nullptr;
         if (!ok("scale", heif_image_scale_image(image.get(), &scaled, width, height, nullptr))) return 1;
         image.reset(scaled);
@@ -74,7 +79,8 @@ int main(int argc, char** argv) {
     if (!pixels || stride < width * 3) return 1;
     // The helper runs in a separate process with CPU, memory, wall-clock
     // and output limits. Emit exactly one bounded JPEG, without metadata.
-    for (int quality : {80, 65, 50, 35}) {
+    for (int quality : {90, 80, 65, 50, 35}) {
+        if (!fullscreen && quality == 90) continue;
         jpeg_compress_struct jpeg{};
         jpeg_error_mgr errors{};
         jpeg.err = jpeg_std_error(&errors);
@@ -97,7 +103,7 @@ int main(int argc, char** argv) {
         jpeg_finish_compress(&jpeg);
         jpeg_destroy_compress(&jpeg);
         std::unique_ptr<unsigned char, decltype(&std::free)> buffer(output, std::free);
-        if (bytes > 0 && bytes <= MaxOutput)
+        if (bytes > 0 && bytes <= outputBudget)
             return std::fwrite(buffer.get(), 1, bytes, stdout) == bytes &&
                 std::fflush(stdout) == 0 ? 0 : 1;
     }

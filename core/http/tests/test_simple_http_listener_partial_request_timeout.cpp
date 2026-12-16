@@ -1190,6 +1190,47 @@ void testHomeReadTimingsAreAddedWithoutReplacingExistingMetrics()
     assert(response.find("secret-fixture") == std::string::npos);
     assert(response.find("\r\n\r\nunavailable") != std::string::npos);
 }
+void testLiveFirstHttpBytes()
+{
+    char directory[]="/tmp/vdr-live-writer-XXXXXX";
+    assert(::mkdtemp(directory));
+    const std::string path=std::string(directory)+"/live.fmp4";
+    assert(::mkfifo(path.c_str(),0600)==0);
+    StreamingResponseServer server(path);
+    const int port=reserveAvailablePort();
+    std::atomic<bool> stopped(false);
+    HttpListenerWakeup wakeup;
+    std::ostringstream diagnostics;
+    auto* originalStderr=std::cerr.rdbuf(diagnostics.rdbuf());
+    SimpleHttpListener listener("127.0.0.1",port,server,[&]{return stopped.load();});
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&]{assert(listener.runUntilStopped()==0);});
+    const int client=connectWithRetry(port);
+    sendAll(client,"GET /live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    std::thread producer([&]{assert(writeStreamPayload(path,131077));});
+    const auto response=receiveAll(client);
+    close(client);
+    producer.join();
+    stopped.store(true);
+    wakeup.notify();
+    worker.join();
+    std::cerr.rdbuf(originalStderr);
+    const auto end=response.find("\r\n\r\n");
+    assert(response.find("HTTP/1.1 200")==0 && end!=std::string::npos);
+    assert(response.substr(end+4)==std::string(131077,'x'));
+    const auto log=diagnostics.str();
+    const auto first=log.find("live_first_http_bytes workspace=");
+    assert(first!=std::string::npos);
+    assert(log.find("live_first_http_bytes workspace=",first+1)==std::string::npos);
+    for(const auto* field:{"queue_ms=","headers_fifo_ms=","fifo_wait_ms=",
+                           "first_write_ms=","total_writer_ms=","bytes="})
+        assert(log.find(field,first)!=std::string::npos);
+    assert(log.find(path)==std::string::npos);
+    assert(log.find("live_first_http_bytes_missing")==std::string::npos);
+    assert(::unlink(path.c_str())==0);
+    assert(::rmdir(directory)==0);
+    std::cout << "LIVE_FIRST_HTTP_BYTES=PASS" << std::endl;
+}
 } // namespace
 
 int main()
@@ -1207,6 +1248,7 @@ int main()
     testWorkerWakeDuringOrdinaryResponseBackpressure();
     testStreamingBackpressureSurvivesSocketSendTimeout();
     testFixedLengthMediaWriter();
+    testLiveFirstHttpBytes();
     testDeferredMediaShrinkReviewDoesNotBlockControlPlane();
     testDeferredLiveTimerReadDoesNotBlockControlPlane();
     testDeferredCacheRefreshCompletesOnListenerOwnerInOrder();

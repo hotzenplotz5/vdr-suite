@@ -154,6 +154,27 @@ int main()
         mpeg2.profile = "Main"; mpeg2.level = 8;
         auto h264sd = mpeg2;
         h264sd.codec = MediaCodec::H264; h264sd.level = 30;
+        // An existing 4:2:0 VAAPI calibration is not a measurement of
+        // MPEG-2 4:2:2, H.264 High 4:2:2 or 10-bit decode. Auto retains
+        // the existing calibrated software path for these sources.
+        auto formats422 = config;
+        formats422.liveMpeg2SdVaapiSpeed = 13.2;
+        auto mpeg422 = mpeg2;
+        mpeg422.profile = "4:2:2";
+        mpeg422.pixelFormat = "yuv422p";
+        auto avc422 = hd;
+        avc422.profile = "High 4:2:2";
+        avc422.pixelFormat = "yuv422p";
+        auto avc10 = hd;
+        avc10.profile = "High 10";
+        avc10.pixelFormat = "yuv420p10le";
+        const MediaTranscodePolicy fallbackPolicy(formats422, software, hardware);
+        for (const auto& source : {mpeg422, avc422, avc10}) {
+            assert(!source.nativeDeinterlaceSupported());
+            const auto fallback = fallbackPolicy.applyLive(profile, source);
+            assert(fallback.available);
+            assert(fallback.videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
+        }
         const auto key = h264sd.nativeCalibrationKey();
         assert(key == "live-native.h264.720x576.main.30.25-1.vaapi");
         MediaTranscodePolicy policy(config, software, hardware);

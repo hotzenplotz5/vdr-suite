@@ -28,5 +28,18 @@ int main(int argc, char** argv) {
         assert(read(sourcePath) == source);
         std::ofstream(root / (name + ".jpg"), std::ios::binary) << jpeg;
     }
+    const auto big = read(root / "big.heic");
+    assert(!big.empty());
+    const auto thumbnail = cache.gallery("image/heic", big);
+    const auto fullscreen = cache.galleryFullscreen("image/heic", big);
+    assert(!thumbnail.empty() && thumbnail.size() <= 256 * 1024);
+    assert(!fullscreen.empty() && fullscreen.size() <= 2 * 1024 * 1024 && fullscreen != thumbnail);
+    assert(cached.gallery("image/heic", big) == thumbnail);
+    assert(cached.galleryFullscreen("image/heic", big) == fullscreen);
+    assert(unavailable.galleryFullscreen("image/heic", big).empty());
+    assert(read(root / "big.heic") == big);
+    std::ofstream(root / "big-thumb.jpg", std::ios::binary) << thumbnail;
+    std::ofstream(root / "big-full.jpg", std::ios::binary) << fullscreen;
     assert(cache.gallery("image/heic", "malformed").empty());
+    assert(cache.galleryFullscreen("image/heic", "malformed").empty());
 }

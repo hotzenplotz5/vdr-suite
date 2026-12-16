@@ -907,6 +907,7 @@
       path += '&sourceId=' + encodeURIComponent(options.sourceId) +
         '&path=' + encodeURIComponent(options.path);
     }
+    if (resource === 'preview' && options.variant === 'fullscreen') path += '&variant=fullscreen';
     return path;
   }
 

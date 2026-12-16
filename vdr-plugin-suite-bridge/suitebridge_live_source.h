@@ -7,6 +7,7 @@
 #include "suitebridge_live_replay_buffer.h"
 #include "suitebridge_live_socket_writer.h"
 #include "suitebridge_live_transport_buffer.h"
+#include "zapcache_service.h"
 
 #include <vdr/channels.h>
 #include <vdr/device.h>
@@ -130,6 +131,11 @@ private:
     SuiteBridgeTsReplayBuffer replay{SharedState::BufferPackets};
     std::unique_ptr<cFrameDetector> frameDetector;
     std::vector<std::uint8_t> analysisBytes;
+    int analysisPid = 0;
+    int analysisType = 0;
+    std::array<int, MAXRECEIVEPIDS> snapshotPids{};
+    std::size_t snapshotPidCount = 0;
+    bool snapshotAttempted = false;
     bool independent = false;
     cDevice *device = nullptr;
     std::unique_ptr<LiveReceiver> receiver;
@@ -174,6 +180,28 @@ private:
 
     bool Attach()
     {
+      int yieldDevice = -1;
+      if (AttachOnce(independent ? &yieldDevice : nullptr)) return true;
+      if (yieldDevice < 0) return false;
+
+      // AttachOnce has released LOCK_CHANNELS_READ. The optional provider
+      // dispatches its own neighbour release on the VDR main thread.
+      ZapCacheYield_v1_0 request{yieldDevice, false};
+      if (!cPluginManager::CallFirstService(ZAPCACHE_YIELD_V1_0, &request) ||
+          !request.released) {
+        esyslog("suitebridge: live-source event=attach-failed lease=%s channel=%s step=background-receiver",
+                leaseId.c_str(), channelId.c_str());
+        return false;
+      }
+      isyslog("suitebridge: live-source event=zapcache-yield lease=%s device=%d",
+              leaseId.c_str(), yieldDevice + 1);
+      // A release is not a reservation. Resolve the channel and recheck
+      // the actual native device/receiver state. Never retry a second yield.
+      return AttachOnce(nullptr);
+    }
+
+    bool AttachOnce(int *yieldDevice)
+    {
       const auto rejected = [this](const char *step) {
         esyslog("suitebridge: live-source event=attach-failed lease=%s channel=%s step=%s",
                 leaseId.c_str(), channelId.c_str(), step);
@@ -188,9 +216,19 @@ private:
       if (!PrepareFrameDetector(channel)) return rejected("frame-detector");
 
       if (independent) {
+        PrepareSnapshotPids(channel);
         constexpr int priority = TRANSFERPRIORITY - 1;
         receiver = std::make_unique<LiveReceiver>(channel, state, priority);
-        device = suitebridge::AttachBackground<cDevice>(channel, receiver.get(), priority);
+        bool attachAttempted = false;
+        device = suitebridge::AttachBackground<cDevice>(
+            channel, receiver.get(), priority, &attachAttempted);
+        // Never retry a receiver that may already have received packets
+        // or been preempted on another device. Yield only on admission.
+        if (!device && yieldDevice && !attachAttempted) {
+          *yieldDevice = suitebridge::FindSpeculativeYieldDevice<cDevice>(
+              channel, priority, MINPRIORITY);
+          if (*yieldDevice >= 0) return false;
+        }
         return device != nullptr || rejected("background-receiver");
       }
 
@@ -312,6 +350,23 @@ private:
       return havePmt;
     }
 
+    void PrepareSnapshotPids(const cChannel *channel)
+    {
+      snapshotPidCount = 0;
+      const auto add = [this](int pid) {
+        if (!pid) return true;
+        const auto end = snapshotPids.begin() + snapshotPidCount;
+        if (std::find(snapshotPids.begin(), end, pid) != end) return true;
+        if (snapshotPidCount == snapshotPids.size()) return false;
+        snapshotPids[snapshotPidCount++] = pid;
+        return true;
+      };
+      bool valid = add(channel->Vpid()) && add(channel->Ppid());
+      for (const int *list : {channel->Apids(), channel->Dpids(), channel->Spids()})
+        for (const int *p = list; valid && *p; ++p) valid = add(*p);
+      if (!valid) snapshotPidCount = 0;
+    }
+
     bool PrepareFrameDetector(const cChannel *channel)
     {
       int pid = channel->Vpid();
@@ -325,6 +380,8 @@ private:
         type = 0x06;
       }
       if (pid <= 0) return false;
+      analysisPid = pid;
+      analysisType = type;
 
       try {
         frameDetector = std::make_unique<cFrameDetector>(pid, type);
@@ -354,11 +411,79 @@ private:
         return false;
       }
       analysisBytes.insert(analysisBytes.end(), packet.begin(), packet.end());
+      if (!snapshotAttempted && analysisBytes.size() >= AnalysisMinimumBytes) {
+        snapshotAttempted = true;
+        if (TrySnapshotPrefix()) return true;
+      }
       return ProcessDetectedFrames();
     }
 
-    bool ProcessDetectedFrames()
+    bool TrySnapshotPrefix()
     {
+      // Only before the existing frame detector sees any live bytes. This is
+      // optional acceleration, never admission, tuning or an extra wait.
+      if (!independent || !device || !receiver || !receiver->IsAttached() ||
+          !snapshotPidCount ||
+          receiver->NumPids() != static_cast<int>(snapshotPidCount) ||
+          !cPluginManager::CallFirstService(ZAPCACHE_SNAPSHOT_V1_0, nullptr))
+        return false;
+
+      std::vector<std::uint8_t> candidate;
+      std::unique_ptr<cFrameDetector> candidateDetector;
+      std::size_t prefix = 0;
+      try {
+        candidate.resize(AnalysisMaximumBytes);
+        const cString nativeId = receiver->ChannelID().ToString();
+        ZapCacheSnapshot_v1_0 request{};
+        request.channelId = *nativeId;
+        request.deviceNumber = device->DeviceNumber();
+        request.pids = snapshotPids.data();
+        request.pidCount = snapshotPidCount;
+        request.data = candidate.data();
+        request.capacity = candidate.size();
+        if (!cPluginManager::CallFirstService(ZAPCACHE_SNAPSHOT_V1_0, &request) ||
+            !request.size || request.size > candidate.size() ||
+            !receiver->IsAttached()) return false;
+        prefix = SuiteBridgeSnapshotPrefix(candidate.data(), request.size,
+                                           analysisBytes.data(), analysisBytes.size());
+        if (!prefix || prefix > AnalysisMaximumBytes - analysisBytes.size()) return false;
+        candidate.resize(prefix + analysisBytes.size());
+        std::memcpy(candidate.data() + prefix, analysisBytes.data(), analysisBytes.size());
+        candidateDetector = std::make_unique<cFrameDetector>(analysisPid, analysisType);
+      } catch (...) {
+        return false;
+      }
+
+      // Trial the optional prefix in the same writer/replay path. Keep the
+      // untouched live input and detector until the existing clean boundary
+      // has actually been found. Nothing is visible to the socket yet.
+      candidate.swap(analysisBytes);
+      candidateDetector.swap(frameDetector);
+      bool accepted = false;
+      try {
+        ReplaySequence start = 0;
+        accepted = ProcessDetectedFrames(true) && replay.StartCursor(start) &&
+                   receiver->IsAttached();
+      } catch (...) {
+        accepted = false;
+      }
+      if (!accepted) {
+        replay.Reset();
+        candidate.swap(analysisBytes);
+        candidateDetector.swap(frameDetector);
+        return false;
+      }
+      isyslog("suitebridge: live-source event=zapcache-prefix lease=%s bytes=%zu",
+              leaseId.c_str(), prefix);
+      return true;
+    }
+
+    bool ProcessDetectedFrames(bool trial = false)
+    {
+      const auto fail = [this, trial](TerminalReason reason) {
+        if (!trial) state->MarkTerminal(reason);
+        return false;
+      };
       while (analysisBytes.size() >= AnalysisMinimumBytes) {
         const int available = static_cast<int>(analysisBytes.size());
         const int count = frameDetector->Analyze(
@@ -366,8 +491,7 @@ private:
         if (count == 0) return true;
         if (count < 0 || count > available ||
             (count % static_cast<int>(SuiteBridgeTsPacketBuffer::PacketSize)) != 0) {
-          state->MarkTerminal(TerminalReason::TsPacketContractViolation);
-          return false;
+          return fail(TerminalReason::TsPacketContractViolation);
         }
 
         // Live-TV follows the VNSI start principle: publish as soon as VDR has
@@ -382,12 +506,10 @@ private:
               SuiteBridgeTsPacketBuffer::PacketSize,
               cleanStart && offset == 0);
           if (result == SuiteBridgeTsReplayBuffer::PushResult::InvalidPacket) {
-            state->MarkTerminal(TerminalReason::TsPacketContractViolation);
-            return false;
+            return fail(TerminalReason::TsPacketContractViolation);
           }
           if (result == SuiteBridgeTsReplayBuffer::PushResult::StartWindowExhausted) {
-            state->MarkTerminal(TerminalReason::ReplayWindowExhausted);
-            return false;
+            return fail(TerminalReason::ReplayWindowExhausted);
           }
         }
         analysisBytes.erase(analysisBytes.begin(), analysisBytes.begin() + count);

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from fractions import Fraction
 from typing import Dict, Optional
 
@@ -365,6 +366,7 @@ def write_profile_lines(path: pathlib.Path, lines: list[str]) -> None:
 LIVE_DEINTERLACE_FILTER = (
     "deinterlace_vaapi=mode=default:rate=frame:auto=1,scale_vaapi=format=nv12"
 )
+LIVE_FIELD_DEINTERLACE_FILTER = LIVE_DEINTERLACE_FILTER.replace("rate=frame", "rate=field")
 
 
 def probe_live_reference(ffprobe: str, source: pathlib.Path) -> dict:
@@ -439,7 +441,7 @@ def live_reference_supported(probe: dict, mpeg2_sd: bool = False, native: bool =
 
 def live_vaapi_command(
     ffmpeg: str, source: pathlib.Path, output: pathlib.Path, seconds: int,
-    start_seconds: int, device: pathlib.Path,
+    start_seconds: int, device: pathlib.Path, *, field_rate: bool = False,
 ) -> list[str]:
     command = [
         ffmpeg, "-nostdin", "-hide_banner", "-y", "-stats", "-stats_period", "0.5",
@@ -454,7 +456,7 @@ def live_vaapi_command(
         "-f", "mpegts", "-i", str(source), "-t", str(seconds),
         "-map", "0:v:0?", "-map", "0:a:0?", "-sn",
         "-c:v", "h264_vaapi", "-qp", "22", "-bf", "0",
-        "-vf", LIVE_DEINTERLACE_FILTER,
+        "-vf", LIVE_FIELD_DEINTERLACE_FILTER if field_rate else LIVE_DEINTERLACE_FILTER,
         "-c:a", "aac", "-b:a", "192k", "-ac", "2",
         "-f", "mp4", "-movflags", "+empty_moov+default_base_moof+frag_keyframe+omit_tfhd_offset",
         "-frag_duration", "250000", "-min_frag_duration", "100000",
@@ -508,6 +510,91 @@ def live_output_supported(probe: dict, seconds: int, reference: dict | None = No
         and audio.get("codec_name") == "aac" and audio.get("channels") == 2
         and math.isfinite(duration) and duration >= seconds - 0.5
     )
+
+
+
+def live_cadence_metrics(probe: dict, expected_fps: int, seconds: int) -> dict:
+    """Measure packet presentation cadence, not merely the nominal rate tag."""
+    streams = probe.get("streams", [])
+    video = next(s for s in streams if s.get("codec_type") == "video")
+    audio = next(s for s in streams if s.get("codec_type") == "audio")
+    def timeline(stream):
+        packets = [p for p in probe.get("packets", [])
+                   if p.get("stream_index") == stream["index"]]
+        values = sorted((float(p["pts_time"]), float(p["duration_time"])) for p in packets)
+        if len(values) < 2 or not all(math.isfinite(t) and math.isfinite(d) and d > 0
+                                      for t, d in values):
+            raise RuntimeError("invalid or missing packet timestamps")
+        return values
+    v, a = timeline(video), timeline(audio)
+    gaps = [right[0] - left[0] for left, right in zip(v, v[1:])]
+    duration = max(t + d for t, d in v) - v[0][0]
+    # The empty-moov fMP4 muxer can offset the first video interval when
+    # accommodating AAC priming. Report it separately, not as steady-state
+    # loss. Still require the expected picture count over the whole sample.
+    steady = gaps[1:]
+    fps = len(steady) / sum(steady) if steady and sum(steady) > 0 else 0
+    expected_gap = 1 / expected_fps
+    irregular = sum(abs(g - expected_gap) > .001 for g in steady)
+    return {
+        "video_packets": len(v), "measured_fps": round(fps, 3),
+        "nominal_fps": video.get("r_frame_rate"), "h264_level": video.get("level"),
+        "duration_seconds": round(duration, 3),
+        "irregular_video_intervals": irregular,
+        "first_video_gap_ms": round(gaps[0] * 1000, 3),
+        "max_video_gap_ms": round(max(gaps) * 1000, 3),
+        "max_steady_video_gap_ms": round(max(steady, default=0) * 1000, 3),
+        "audio_minus_video_start_ms": round((a[0][0] - v[0][0]) * 1000, 3),
+        "audio_minus_video_end_ms": round((max(t+d for t,d in a) -
+                                          max(t+d for t,d in v)) * 1000, 3),
+        "cadence_matches": (abs(fps-expected_fps) <= .1 and irregular == 0
+                            and gaps[0] > 0 and abs(len(v)-expected_fps*seconds) <= 2
+                            and abs(duration-seconds) <= .5),
+    }
+
+
+def compare_live_cadence(ffmpeg: str, ffprobe: str, source: pathlib.Path,
+                         seconds: int, start_seconds: int, device: pathlib.Path) -> dict:
+    """Offline A/B only: no performance profile read, write or activation."""
+    reference = probe_live_reference(ffprobe, source)
+    video = next((s for s in reference.get("streams", []) if s.get("codec_type") == "video"), {})
+    if not live_reference_supported(reference, native=True) or positive_frame_rate(
+            video.get("avg_frame_rate")) != Fraction(25):
+        raise RuntimeError("cadence comparison needs a supported 25i SDR reference with audio")
+    results = {}
+    with tempfile.TemporaryDirectory(prefix="vdr-suite-live-cadence-") as temp:
+        for mode, fps in (("frame", 25), ("field", 50)):
+            output = pathlib.Path(temp) / (mode + ".mp4")
+            start = time.monotonic()
+            completed = subprocess.run(
+                live_vaapi_command(ffmpeg, source, output, seconds, start_seconds, device,
+                                   field_rate=(mode == "field")),
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                timeout=max(60, seconds * 20), check=False)
+            elapsed = time.monotonic() - start
+            if completed.returncode != 0:
+                raise RuntimeError(f"{mode} benchmark failed:\n" +
+                                   "\n".join(completed.stderr.splitlines()[-12:]))
+            checked = subprocess.run(
+                [ffprobe, "-v", "error", "-show_packets", "-show_entries",
+                 "stream=index,codec_type,codec_name,width,height,field_order,pix_fmt,channels,level,r_frame_rate,sample_aspect_ratio,display_aspect_ratio:format=duration:packet=stream_index,pts_time,duration_time",
+                 "-of", "json", str(output)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                timeout=60, check=False)
+            if checked.returncode != 0:
+                raise RuntimeError(f"{mode} output probe failed: {checked.stderr}")
+            probe = json.loads(checked.stdout)
+            metrics = live_cadence_metrics(probe, fps, seconds)
+            metrics["format_matches"] = live_output_supported(probe, seconds, video)
+            metrics["speed_x"] = speed_from_completed(completed, "live-cadence/" + mode)
+            metrics["elapsed_seconds"] = round(elapsed, 3)
+            metrics["output_bytes"] = output.stat().st_size
+            metrics["average_kbit_s"] = round(output.stat().st_size * 8 /
+                                              (1000 * metrics["duration_seconds"]), 1)
+            results[mode] = metrics
+    return {"source_format": live_native_calibration_key(video), "seconds": seconds,
+            "start_seconds": start_seconds, "device": str(device), "modes": results,
+            "profile_updated": False}
 
 
 def merge_live_vaapi_sample(
@@ -813,6 +900,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="benchmark a detected native interlaced H.264/MPEG-2 format and preserve all other samples",
     )
     parser.add_argument(
+        "--live-cadence-source",
+        help="compare 25p and 50p VAAPI from the same real 25i TS or .rec without writing a profile",
+    )
+    parser.add_argument(
         "--live-fixture", choices=tuple(LIVE_FIXTURES), action="append",
         help="benchmark a generated native VAAPI reference; repeat for multiple formats; use --real-seconds for duration",
     )
@@ -848,6 +939,27 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.real_start < 0 or args.real_start > 3600:
         parser.error("--real-start must be between 0 and 3600")
 
+    if args.live_cadence_source:
+        if any((args.first_run, args.wizard_preview, args.profile_source, args.output,
+                args.standard_source, args.deinterlace_source, args.uhd_source,
+                args.live_deinterlace_source, args.live_mpeg2_sd_source, args.live_native_source,
+                args.live_fixture, args.live_fixtures, args.no_vaapi)):
+            parser.error("--live-cadence-source is an independent read-only comparison")
+        ffmpeg, ffprobe = shutil.which("ffmpeg"), shutil.which("ffprobe")
+        device = pathlib.Path(args.vaapi_device or DEFAULT_VAAPI_DEVICE)
+        if not ffmpeg or not ffprobe or not device.exists():
+            print("live cadence: ffmpeg, ffprobe or render device unavailable", file=sys.stderr)
+            return 2
+        try:
+            source = resolve_reference(args.live_cadence_source)
+            assert source is not None
+            report = compare_live_cadence(ffmpeg, ffprobe, source,
+                                          args.real_seconds, args.real_start, device)
+        except (RuntimeError, OSError, ValueError, TypeError, KeyError, StopIteration, subprocess.TimeoutExpired) as error:
+            print(f"live cadence: {error}", file=sys.stderr)
+            return 3
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0
     if args.first_run:
         if any((args.wizard_preview, args.profile_source, args.standard_source,
                 args.deinterlace_source, args.uhd_source, args.live_deinterlace_source,

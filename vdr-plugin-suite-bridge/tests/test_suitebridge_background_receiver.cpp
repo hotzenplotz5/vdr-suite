@@ -80,7 +80,11 @@ int main()
 
   Channel channel;
   Receiver receiver;
-  auto open = [&] { return suitebridge::AttachBackground<Device>(&channel, &receiver, -2); };
+  bool attachAttempted = false;
+  auto open = [&] {
+    return suitebridge::AttachBackground<Device>(&channel, &receiver, -2,
+                                                 &attachAttempted);
+  };
   auto &free = Device::devices[2];
   auto &recording = Device::devices[3];
   recording.receiving = recording.tuned = true;
@@ -118,5 +122,41 @@ int main()
   assert(!open() && !receiver.attached && free.releases == 1);
   free = {};
   free.preempted = true;
-  assert(!open() && !receiver.attached && !free.releases);
+  assert(!open() && !receiver.attached && !free.releases && attachAttempted);
+
+  // A speculative receiver on a different mux blocks ordinary selection.
+  // Nomination itself must not tune, attach or release any receiver.
+  auto nominate = [&] {
+    return suitebridge::FindSpeculativeYieldDevice<Device>(&channel, -2, -99);
+  };
+  free = {};
+  free.receiving = free.detach = true;
+  free.priority = -99;
+  assert(!open() && !attachAttempted && nominate() == 2 && free.switches == 0);
+  for (auto flag : {&Device::occupied, &Device::replay, &Device::cam,
+                    &Device::tuned}) {
+    free.*flag = true;
+    assert(nominate() == -1);
+    free.*flag = false;
+  }
+  free.priority = 50;
+  assert(nominate() == -1);
+  free.priority = -2; // another independent stream
+  assert(nominate() == -1);
+  free.priority = -99;
+  free.compatible = false;
+  assert(nominate() == -1);
+  free.compatible = true;
+  channel.ca = 100;
+  assert(nominate() == -1);
+  channel.ca = 0;
+  // Missing/declining provider leaves the original safe failure unchanged.
+  assert(!open() && !free.switches);
+  // Even an acknowledged yield does not permit retuning another receiver.
+  free.priority = 50;
+  assert(!open() && !free.switches);
+  // Only after the provider's actual release may the normal path attach.
+  free = {};
+  assert(open() == &free && free.switches == 1);
+  free.Detach(&receiver);
 }

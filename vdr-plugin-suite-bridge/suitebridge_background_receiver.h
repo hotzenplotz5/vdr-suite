@@ -34,8 +34,10 @@ public:
 // Keep the selection and native attach in one operation. VDR offers no
 // atomic tune-and-attach reservation across plugins.
 template<class Device, class Channel, class Receiver>
-Device *AttachBackground(const Channel *channel, Receiver *receiver, int priority)
+Device *AttachBackground(const Channel *channel, Receiver *receiver, int priority,
+                         bool *attachAttempted = nullptr)
 {
+  if (attachAttempted) *attachAttempted = false;
   if (channel->Ca() != 0) return nullptr; // no implicit CAM assignment
   for (bool share : {true, false}) {
     for (int i = 0; i < Device::NumDevices(); ++i) {
@@ -51,8 +53,9 @@ Device *AttachBackground(const Channel *channel, Receiver *receiver, int priorit
             !candidate->MaySwitchTransponder(channel)) continue;
         if (!candidate->SwitchChannel(channel, false)) continue;
       }
-      if (!candidate->IsTunedToTransponder(channel) || candidate->CamSlot() ||
-          !candidate->AttachReceiver(receiver)) continue;
+      if (!candidate->IsTunedToTransponder(channel) || candidate->CamSlot()) continue;
+      if (attachAttempted) *attachAttempted = true;
+      if (!candidate->AttachReceiver(receiver)) continue;
       if (receiver->IsAttached() && candidate->IsTunedToTransponder(channel))
         return candidate;
       if (receiver->IsAttached()) candidate->Detach(receiver);
@@ -60,5 +63,28 @@ Device *AttachBackground(const Channel *channel, Receiver *receiver, int priorit
     }
   }
   return nullptr;
+}
+
+// Only nominate a compatible nonlocal device held at the exact
+// speculative priority. This is a query, not permission to detach it.
+// The optional provider must identify and release its own receiver;
+// AttachBackground must then repeat all native checks.
+template<class Device, class Channel>
+int FindSpeculativeYieldDevice(const Channel *channel, int priority,
+                               int speculativePriority)
+{
+  if (channel->Ca() != 0) return -1;
+  for (int i = 0; i < Device::NumDevices(); ++i) {
+    auto *candidate = Device::GetDevice(i);
+    if (!candidate || candidate == Device::PrimaryDevice() ||
+        candidate == Device::ActualDevice() || candidate->CamSlot() ||
+        candidate->Replaying() || candidate->Occupied() || !candidate->Receiving() ||
+        candidate->Priority() != speculativePriority ||
+        candidate->IsTunedToTransponder(channel)) continue;
+    bool detach = false;
+    if (candidate->ProvidesChannel(channel, priority, &detach) && detach)
+      return i;
+  }
+  return -1;
 }
 }

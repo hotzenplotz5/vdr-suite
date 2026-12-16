@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -235,35 +236,56 @@ BackendAgentLiveProviderPreparation BackendAgentLiveProviderRuntime::prepare(
 
 BackendAgentLiveProviderLiveness BackendAgentLiveProviderRuntime::currentLiveness(
     const BackendAgentLiveProviderPreparation& preparation,
-    std::string& reasonCode) const
+    std::string& reasonCode,
+    BackendAgentLiveProviderTimings* timings) const
 {
+    using Clock = std::chrono::steady_clock;
+    auto previous = Clock::time_point{};
+    if (timings != nullptr) {
+        *timings = {};
+        previous = Clock::now();
+    }
+    const auto mark = [&](long long BackendAgentLiveProviderTimings::*field) {
+        if (timings == nullptr) return;
+        const auto now = Clock::now();
+        timings->*field = std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - previous).count();
+        previous = now;
+    };
     if (!preparation.valid || !preparation.pin.valid) {
         reasonCode = "live_provider_pin_required";
         return BackendAgentLiveProviderLiveness::Terminal;
     }
     const auto& fence = preparation.pin.channelFence;
     const auto agent = agentRepository_.findAgentForBackend(fence.backendId);
+    mark(&BackendAgentLiveProviderTimings::agentLookupMs);
     if (!agent.has_value()) {
         reasonCode = "live_backend_generation_stale";
         return BackendAgentLiveProviderLiveness::Terminal;
     }
     const auto cursor = agentRepository_.observationCursorForBackend(
         fence.backendId, BackendAgentLiveProviderAuthority::ChannelObservationDomain);
+    mark(&BackendAgentLiveProviderTimings::cursorMs);
     const auto channels = agentRepository_.channelFactsForBackend(fence.backendId);
+    mark(&BackendAgentLiveProviderTimings::channelsMs);
     BackendAgentLocalProviderFacts currentFacts;
     BackendAgentLiveProviderLiveness discoveryLiveness =
         BackendAgentLiveProviderLiveness::Terminal;
-    if (!discoverFacts(currentFacts, reasonCode, &discoveryLiveness))
-        return discoveryLiveness;
+    const bool discovered = discoverFacts(currentFacts, reasonCode, &discoveryLiveness);
+    mark(&BackendAgentLiveProviderTimings::discoveryMs);
+    if (!discovered) return discoveryLiveness;
     const auto ownership = commandRepository_.localProviderOwnershipStatus(
         fence.backendId, BackendAgentLiveProviderAuthority::AuthorityDomain);
+    mark(&BackendAgentLiveProviderTimings::ownershipMs);
     if (!ownership.present || !ownership.active) {
         reasonCode = "live_provider_ownership_required";
         return BackendAgentLiveProviderLiveness::Terminal;
     }
-    if (!authority_.usable(
-            preparation.pin, *agent, cursor, channels,
-            ownership.ownership, currentFacts, reasonCode)) {
+    const bool usable = authority_.usable(
+        preparation.pin, *agent, cursor, channels,
+        ownership.ownership, currentFacts, reasonCode);
+    mark(&BackendAgentLiveProviderTimings::authorityMs);
+    if (!usable) {
         return BackendAgentLiveProviderLiveness::Terminal;
     }
     return BackendAgentLiveProviderLiveness::Current;
@@ -271,9 +293,10 @@ BackendAgentLiveProviderLiveness BackendAgentLiveProviderRuntime::currentLivenes
 
 bool BackendAgentLiveProviderRuntime::current(
     const BackendAgentLiveProviderPreparation& preparation,
-    std::string& reasonCode) const
+    std::string& reasonCode,
+    BackendAgentLiveProviderTimings* timings) const
 {
-    return currentLiveness(preparation, reasonCode) ==
+    return currentLiveness(preparation, reasonCode, timings) ==
         BackendAgentLiveProviderLiveness::Current;
 }
 

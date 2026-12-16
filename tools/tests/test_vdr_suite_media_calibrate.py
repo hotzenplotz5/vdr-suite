@@ -137,6 +137,11 @@ command = module.live_vaapi_command("ffmpeg", pathlib.Path("source.ts"),
 assert module.LIVE_DEINTERLACE_FILTER in command
 assert "h264_vaapi" in command and "libx264" not in command
 assert "+nobuffer" not in command and "aac" in command
+field_command = module.live_vaapi_command("ffmpeg", pathlib.Path("source.ts"),
+    pathlib.Path("out.mp4"), 20, 15, device, field_rate=True)
+assert module.LIVE_FIELD_DEINTERLACE_FILTER in field_command
+assert [i for i,(a,b) in enumerate(zip(command,field_command)) if a!=b] == [command.index(module.LIVE_DEINTERLACE_FILTER)]
+assert len(command)==len(field_command)
 assert module.live_output_supported({"streams": [
     dict(video, field_order="progressive"), dict(audio, codec_name="aac", channels=2)
 ], "format": {"duration": "20.01"}}, 20)
@@ -443,3 +448,88 @@ with tempfile.TemporaryDirectory(prefix="vdr-suite-first-run-test-") as temp:
     assert concurrent.read_text() == "operator-owned profile\n"
     assert not list(root.rglob(".media-first-run-*"))
 print("first-run calibration: PASS")
+
+
+# Verify actual packet timestamps rather than trusting a nominal FPS tag.
+def cadence_probe(fps, missing=False):
+    v = [dict(stream_index=0, pts_time=str(i/fps), duration_time=str(1/fps))
+         for i in range(fps*15) if not (missing and i==fps)]
+    a = [dict(stream_index=1, pts_time=str(.02+i*.02), duration_time=".02")
+         for i in range(750)]
+    return dict(streams=[dict(index=0,codec_type="video",r_frame_rate="50/1",level=42),
+                         dict(index=1,codec_type="audio")],packets=v+a)
+for fps in (25,50):
+    m = module.live_cadence_metrics(cadence_probe(fps), fps, 15)
+    assert m["cadence_matches"] and m["video_packets"] == fps*15
+    assert m["measured_fps"] == fps and m["audio_minus_video_start_ms"] == 20
+    assert not module.live_cadence_metrics(cadence_probe(fps,True),fps,15)["cadence_matches"]
+assert not module.live_cadence_metrics(cadence_probe(25),50,15)["cadence_matches"]
+# Real fMP4 AAC priming can alter the first video interval. Interior
+# timing and total count remain independent of that start offset.
+primed = cadence_probe(50)
+for packet in primed["packets"]:
+    if packet["stream_index"] == 0 and float(packet["pts_time"]) > 0:
+        packet["pts_time"] = str(float(packet["pts_time"]) + .041406)
+p = module.live_cadence_metrics(primed,50,15)
+assert p["cadence_matches"] and p["first_video_gap_ms"] == 61.406
+assert p["max_steady_video_gap_ms"] == 20
+print("live cadence packet metrics: PASS")
+
+# Exercise the exact packet probe and metrics on real muxed DVB-style
+# material without requiring a VAAPI device in hosted CI. This is a
+# software reference only, not hardware throughput evidence.
+if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+    with tempfile.TemporaryDirectory(prefix="vdr-suite-cadence-test-") as temp:
+        root = pathlib.Path(temp)
+        source = root / "input.ts"
+        module.run_checked(["ffmpeg","-v","error","-f","lavfi","-i",
+            "testsrc2=size=720x576:rate=50","-f","lavfi","-i",
+            "sine=frequency=440:sample_rate=48000","-t","4","-vf",
+            "tinterlace=mode=interleave_top,setfield=tff","-c:v","mpeg2video",
+            "-flags","+ilme+ildct","-top","1","-c:a","mp2","-f","mpegts",str(source)],
+            60,"cadence source fixture")
+        for mode, fps in (("send_frame",25),("send_field",50)):
+            output = root / (mode + ".mp4")
+            module.run_checked(["ffmpeg","-v","error","-i",str(source),
+                "-map","0:v:0","-map","0:a:0","-vf",
+                "bwdif=mode="+mode+":parity=auto:deint=interlaced",
+                "-c:v","libx264","-preset","superfast","-tune","zerolatency",
+                "-crf","20","-c:a","aac","-b:a","192k","-ac","2",
+                "-f","mp4","-movflags","+empty_moov+default_base_moof+frag_keyframe+omit_tfhd_offset",
+                "-frag_duration","250000","-min_frag_duration","100000",
+                "-flush_packets","1",str(output)],60,"cadence software fixture")
+            probe = module.subprocess.check_output(["ffprobe","-v","error","-show_packets",
+                "-show_entries","stream=index,codec_type,codec_name,width,height,field_order,pix_fmt,channels,level,r_frame_rate,sample_aspect_ratio,display_aspect_ratio:format=duration:packet=stream_index,pts_time,duration_time",
+                "-of","json",str(output)],text=True,timeout=30)
+            metrics = module.live_cadence_metrics(module.json.loads(probe),fps,4)
+            assert metrics["cadence_matches"], metrics
+            # FFmpeg releases may differ by one decoded frame at the clip edge.
+            # The production metric still requires correct steady intervals.
+            assert abs(metrics["video_packets"] - fps*4) <= 2, metrics
+            print(f"software {mode}: {metrics}", flush=True)
+        print("live cadence real software fMP4: PASS")
+        source422 = root / "422.ts"
+        module.run_checked(["ffmpeg","-v","error","-f","lavfi","-i",
+            "testsrc2=size=720x576:rate=50","-t","2","-vf",
+            "format=yuv422p,tinterlace=mode=interleave_top,setfield=tff",
+            "-c:v","mpeg2video","-pix_fmt","yuv422p","-profile:v","0",
+            "-flags","+ilme+ildct","-top","1","-f","mpegts",str(source422)],
+            60,"MPEG-2 4:2:2 source")
+        output420 = root / "420.mp4"
+        module.run_checked(["ffmpeg","-v","error","-i",str(source422),
+            "-vf","bwdif=mode=send_frame:parity=auto:deint=interlaced",
+            "-c:v","libx264","-preset","superfast","-tune","zerolatency",
+            "-crf","20","-pix_fmt","yuv420p","-f","mp4",str(output420)],
+            60,"existing software 4:2:2 fallback")
+        probe422 = module.probe_live_reference("ffprobe",source422)
+        v422 = next(s for s in probe422["streams"] if s["codec_type"]=="video")
+        assert v422["codec_name"]=="mpeg2video" and v422["pix_fmt"]=="yuv422p"
+        assert not module.live_native_calibration_key(v422)
+        checked = module.subprocess.check_output(["ffprobe","-v","error",
+            "-select_streams","v:0","-show_entries",
+            "stream=codec_name,pix_fmt,field_order,r_frame_rate","-of","json",
+            str(output420)],text=True,timeout=30)
+        v420 = module.json.loads(checked)["streams"][0]
+        assert v420 == dict(codec_name="h264",pix_fmt="yuv420p",
+                            field_order="progressive",r_frame_rate="25/1"), v420
+        print("live MPEG-2 4:2:2 software fallback: PASS")

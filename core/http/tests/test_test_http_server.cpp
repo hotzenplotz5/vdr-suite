@@ -1079,6 +1079,15 @@ int main()
         assert(pictureReads == before + 1);
     }
 
+    HttpServerRequest fullPhoto;
+    fullPhoto.method = "GET";
+    fullPhoto.path = "/api/v1/addons/image/preview?backendId=default&sourceId=pictures&path=Urlaub.jpg&variant=fullscreen";
+    const auto beforeFull = pictureReads;
+    assert(server.handleRequest(fullPhoto).statusCode == 401);
+    assert(pictureReads == beforeFull);
+    authorize(fullPhoto);
+    assert(server.handleRequest(fullPhoto).statusCode == 200 && pictureReads == beforeFull + 1);
+
     // Weather uses existing backend read authorization and administrator
     // browser settings/activation admission, not a separate grant.
     unsigned weatherReads=0,weatherWrites=0,weatherActivations=0;
