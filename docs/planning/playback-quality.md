@@ -875,9 +875,15 @@ was independently recomputed; both .deb hashes match the manifest and
 both depend on vdr-abi-2.8.4-0yavdr. Versions:
 ZapCache 0.0.1+git20261215-007500b-0yavdr0~resolute+playback1;
 SuiteBridge 0.14.1-1~exp2+playback.91d794d. Build and artifact verification
-PASS; combined host APT simulation and real hardware remain NOT_VERIFIED.
-Existing raw vaapivideo still requires the proven original
-template repacker. No host update or reboot performed.
+PASS. Operator host preparation on 16 December: all five input SHA-256
+checks PASS; original vaapivideo template repack YAVDR_AB_PACKAGE=PASS,
+result 1.11.0+git20261215-1cc95a8-0yavdr0~resolute+playback1+template1.
+All five prepared amd64 packages require vdr-abi-2.8.4-0yavdr. Combined
+host APT simulation PASS: exactly five upgrades (Image Next, MP3,
+SuiteBridge, vaapivideo, ZapCache), zero new packages, zero removals,
+29 unrelated updates untouched. Prepared stage /var/tmp/vaapi8.oVQyVU;
+VAAPI8_PACKAGE_PREPARATION=PASS, INSTALLATION=NOT_PERFORMED.
+Actual installation, runtime and real hardware acceptance remain open.
 
 
 ## Ordered workstream
@@ -892,7 +898,7 @@ template repacker. No host update or reboot performed.
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired VDR 2.8.4 CI PASS; real VDR/client A/B open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
-| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Candidate inventory recorded; package selection/remaining provider packaging and real A/B open |
+| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Five compatible plugin packages prepared on target; combined APT simulation PASS; installation and real A/B open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
 Next executable investigation: verify focused Web preview CI and actual
