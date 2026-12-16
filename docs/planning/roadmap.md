@@ -18,6 +18,7 @@ Work on a proven gap in existing code and deliver the smallest coherent product 
 | Music | Follow-up playback/UI/performance and optional packaging after initial merge #569. [Music roadmap](../../addons/music/ROADMAP.md). |
 | IPTV | IPTV.0 evaluation on existing branch; native VDR tune/EPG/recording proof and IPTV-only integration review remain. [Draft PR #568](https://github.com/hotzenplotz5/vdr-suite/pull/568) · [IPTV roadmap](https://github.com/hotzenplotz5/vdr-suite/blob/work/iptv-addon/addons/iptv/ROADMAP.md). |
 | Weather | Real Web/native weather display accepted; resolve Core #575 integration conflicts without losing main's independent changes; remaining settings, weather performance and optional package lifecycle acceptance; then Samsung/VIDAA reuse. [Weather roadmap](../../addons/weather/ROADMAP.md). |
+| EPG add-on | EPG.0/1 design and upstream interface evaluation; optional settings-only integration, no new Home rail. [EPG roadmap](epg-addon-roadmap.md). |
 | HbbTV | Correct existing integration, upstream alignment and packaging; no separate extraction. [Decision](hbbtv-addon-extraction-roadmap.md). |
 | Packaging / Launchpad | Maintain existing five-binary Debian source package; publication, installation/update and remaining distribution gaps. [Packaging](../../packaging/README.md) · [PPA](packaging-launchpad-ppa.md). |
 
