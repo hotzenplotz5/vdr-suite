@@ -83,3 +83,124 @@ jobs:
           make -C zapcache-ci -j2 VDRDIR="$RUNNER_TEMP/vdr" INCLUDES="-isystem $RUNNER_TEMP/vdr/include" libvdr-zapcache.so
           make -C zapcache-ci/tests -j2 VDRINCDIR="$RUNNER_TEMP/vdr/include" test
           make -C vdr-plugin-suite-bridge -j2 VDRDIR="$RUNNER_TEMP/vdr" INCLUDES="-I../core/agent/include -isystem $RUNNER_TEMP/vdr/include" check-build
+
+  resolute-network-packages:
+    name: Resolute VDR 2.8.4 ZapCache and SuiteBridge test packages
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 91d794dae18d40357687655738de33dec9de80c8
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: hotzenplotz5/vdr-plugin-zapcache
+          ref: 007500b2326782576e9aac6f392ca5a2ab3d1bee
+          path: zapcache-ci
+          persist-credentials: false
+      - name: Build only the missing packages using the yaVDR ABI
+        run: |
+          set -euxo pipefail
+          mkdir -p "$RUNNER_TEMP/network-src" "$RUNNER_TEMP/network-out"
+          git archive HEAD > "$RUNNER_TEMP/network-src/suite.tar"
+          git -C zapcache-ci archive HEAD > "$RUNNER_TEMP/network-src/zapcache.tar"
+          docker run --rm -i \
+            -v "$RUNNER_TEMP/network-src:/src:ro" \
+            -v "$RUNNER_TEMP/network-out:/out" ubuntu:26.04 bash -s <<'CONTAINER'
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates software-properties-common
+          add-apt-repository -y ppa:seahawk1986-hotmail/vdr-2.8.4
+          apt-get update
+          apt-get install -y --no-install-recommends vdr-dev=2.8.4-0yavdr1~resolute debhelper fakeroot build-essential pkg-config gettext python3
+          useradd -m builder
+          runuser -u builder -- bash -s <<'BUILD'
+          set -euxo pipefail
+          cd /home/builder
+          mkdir suite zapcache
+          tar -xf /src/suite.tar -C suite
+          tar -xf /src/zapcache.tar -C zapcache
+          cmp zapcache/zapcache_service.h suite/vdr-plugin-suite-bridge/zapcache_service.h
+          api=$(pkg-config --variable=apiversion vdr)
+          test "$api" = 14
+          cd suite
+          suite_version=0.14.1-1~exp2+playback.91d794d
+          cp debian/changelog debian/changelog.original
+          {
+            printf 'vdr-suite (%s) resolute; urgency=medium\n\n  * Local VAAPI.8 plugin-only test package.\n\n -- Test Build <noreply@github.com>  Wed, 16 Dec 2026 04:43:00 +0100\n\n' "$suite_version"
+            cat debian/changelog.original
+          } > debian/changelog
+          rm debian/changelog.original
+          DEB_BUILD_OPTIONS="noautodbgsym parallel=2" dpkg-buildpackage -B -Pplugin-only -us -uc
+          test -f "../vdr-plugin-suitebridge_${suite_version}_amd64.deb"
+          make -C ../zapcache -j2 libvdr-zapcache.so
+          # Resolve the new library's actual symbol-version dependencies, not just
+          # the template's historical libstdc++ minimum.
+          new_deps=$(dpkg-shlibdeps -O -e../zapcache/libvdr-zapcache.so | sed -n 's/^shlibs:Depends=//p')
+          test -n "$new_deps"
+          export new_deps
+          cd /home/builder
+          original_version=0.0.1+git20261207-13-d0cc5c4-0yavdr0~resolute
+          zap_version=0.0.1+git20261215-007500b-0yavdr0~resolute+playback1
+          export original_version zap_version
+          apt-get download "vdr-plugin-zapcache=$original_version"
+          fakeroot bash -s <<'REPACK'
+          set -euxo pipefail
+          original="vdr-plugin-zapcache_${original_version}_amd64.deb"
+          target="vdr-plugin-zapcache_${zap_version}_amd64.deb"
+          test "$(dpkg-deb -f "$original" Package)" = vdr-plugin-zapcache
+          test "$(dpkg-deb -f "$original" Version)" = "$original_version"
+          test "$(dpkg-deb -f "$original" Architecture)" = amd64
+          dpkg-deb -f "$original" Depends | grep -Fw vdr-abi-2.8.4-0yavdr
+          dpkg --compare-versions "$zap_version" gt "$original_version"
+          dpkg-deb -R "$original" zap-template
+          lib=usr/lib/vdr/plugins/libvdr-zapcache.so.14
+          test -f "zap-template/$lib"
+          test ! -L "zap-template/$lib"
+          cp zapcache/libvdr-zapcache.so "zap-template/$lib"
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import re
+          from pathlib import Path
+          root = Path("zap-template")
+          control = root / "DEBIAN/control"
+          data = control.read_text()
+          data, n = re.subn(r"(?m)^Version: [^\n]+", lambda _: "Version: " + os.environ["zap_version"], data)
+          assert n == 1
+          def depends(match):
+              parts = (match.group(1).replace("\n", " ") + ", " + os.environ["new_deps"]).split(",")
+              return "Depends: " + ", ".join(dict.fromkeys(p.strip() for p in parts if p.strip()))
+          data, n = re.subn(r"(?m)^Depends: ([^\n]*(?:\n[ \t][^\n]*)*)", depends, data)
+          assert n == 1
+          control.write_text(data)
+          lib = "usr/lib/vdr/plugins/libvdr-zapcache.so.14"
+          sums = root / "DEBIAN/md5sums"
+          entries = [line for line in sums.read_text().splitlines() if line.split(maxsplit=1)[-1] != lib]
+          entries.append(hashlib.md5((root / lib).read_bytes()).hexdigest() + "  " + lib)
+          sums.write_text("\n".join(entries) + "\n")
+          PY
+          (cd zap-template && md5sum -c DEBIAN/md5sums)
+          dpkg-deb --build zap-template "$target"
+          dpkg-deb -R "$target" zap-verify
+          diff -r --no-dereference zap-template zap-verify
+          cmp zapcache/libvdr-zapcache.so "zap-verify/$lib"
+          REPACK
+          for package in "vdr-plugin-suitebridge_${suite_version}_amd64.deb" "vdr-plugin-zapcache_${zap_version}_amd64.deb"; do
+            dpkg-deb -f "$package" Depends | grep -Fw vdr-abi-2.8.4-0yavdr
+            dpkg-deb -c "$package" | grep -F ".so.$api"
+          done
+          BUILD
+          cp /home/builder/vdr-plugin-suitebridge_*+playback.*_amd64.deb /out/
+          cp /home/builder/vdr-plugin-zapcache_*+playback1_amd64.deb /out/
+          cd /out
+          printf 'suite_source=91d794dae18d40357687655738de33dec9de80c8\nzapcache_source=007500b2326782576e9aac6f392ca5a2ab3d1bee\nvdr_version=2.8.4-0yavdr1~resolute\npurpose=local-test-candidates\n' > source-identity.txt
+          sha256sum ./*.deb > SHA256SUMS
+          CONTAINER
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playback-network-resolute-vdr-284
+          path: ${{ runner.temp }}/network-out/
+          if-no-files-found: error
+          retention-days: 7
