@@ -893,8 +893,28 @@ frame 1280x720, VAAPI HQ scaling to 1080p NV12 SDR, first sync sample reports
 38 ms latency, zero miss/drop/skip; av=+1028 ms at that sample is not a
 verified steady-state A/V sync result. HDMI LPCM SAD reports depthMask=0x07,
 2 channels, 32/44.1/48 kHz; actual 24-bit music output unverified.
-Empty dpkg audit. Startup evidence PASS, exact installed package versions
-and loaded ELF hashes not included in the pasted excerpt; pending readback.
+Empty dpkg audit. Startup evidence PASS. Subsequent operator dpkg-query
+confirms all five exact prepared package versions and unchanged SuiteOSD.
+VDR, daemon and backend agent active. Five post-update samples from 04:56:36
+through 04:58:36 report lat=38–40 ms, d=-7.9 to -8.1 ms, and zero
+miss/drop/skip. Six preceding samples lat=39 ms, d=-4.1 to -4.2 ms,
+zero miss/drop/skip. No observed drop/skip regression in this short window;
+physical output and long-running acceptance remain open. Local checkout main
+243fef3 is an ancestor of Core candidate 91d794d (current remote main
+2a2cbc6 also included). Existing .build/obj retained; no sealed daemon
+candidate for 91d794d listed. The installed daemon remains 1c76ced.
+
+Additional native recovery candidate [ad3d9d6](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/commit/ad3d9d675f9bf3e279df96ec250967967e5675ed)
+is exactly one commit ahead of installed 1cc95a8: detects actual DRM CRTC
+mode drift, blank initial claimed planes and reattach after verified recovery.
+[CI 49652105853](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/actions/runs/49652105853)
+3/3 PASS. Existing raw Resolute 2.8.4 artifact 16933930068 downloaded and
+verified: ZIP f144a525b075f27e3ce82d5e7e77587de44107bd96ae7cf211918dba39e658db;
+DEB 2b0438a7db87442066e0318bc8d76e0dda0644d215a37589e07a3c116b7efe87;
+ELF 0796f3b4f6e3d5112b836f7f6858e58b1581d90b303f71773e67d8abd945393d.
+Existing template repacker unchanged. Recovery candidate not yet installed
+according to this host readback; use original template and retain 1cc95a8
+package as previous candidate. No rebuild or reinstall of other plugins.
 Physical picture/audio, zapping, photo/music tests and sustained performance
 remain NOT_VERIFIED. Core/Web/Agent upgrade and TV deployment remain open.
 Unrelated live TLS, pulsecontrol, RESTfulAPI inotify and missing subtitle
@@ -913,7 +933,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired VDR 2.8.4 CI PASS; real VDR/client A/B open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
-| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Five compatible plugin packages prepared; APT simulation and native startup PASS; exact installed identity readback, runtime update and real A/B open |
+| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Five compatible plugin packages prepared; APT simulation and native startup PASS; exact package versions confirmed; recovery candidate verified; runtime update and real A/B open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
 Next executable investigation: verify focused Web preview CI and actual
