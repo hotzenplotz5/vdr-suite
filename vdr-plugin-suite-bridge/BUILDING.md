@@ -363,3 +363,20 @@ input. Missing provider, cache miss or mismatch keeps ordinary startup. Native
 LocalView, VDR tuner selection, PAT/PMT, permissions and transport remain unchanged.
 The existing transport test target includes packet overlap and trial reset cases.
 This is source integration; paired build and real VDR/client evidence are separate.
+
+
+### VAAPI.5 speculative tuner handoff
+
+After normal same-multiplex/free-device selection fails, an independent
+OPEN may nominate one compatible nonlocal device at exactly MINPRIORITY.
+The optional `ZapCache-Yield-v1.0` provider (8ed20f0455631e58a9cb21bef1f2c6a5e4d18367)
+may release its own speculative neighbour receiver on the VDR main thread.
+The worker waits at most 500 ms outside the VDR channel lock; the provider
+briefly pauses speculative re-prepare for 700 ms after a release. No local
+or entered receiver, active splice, CAM, replay, recording or other stream
+is deliberately detached. A successful response is not a tuner reservation:
+SuiteBridge resolves the channel again and repeats all normal native checks.
+Missing/declining provider, timeout or failed retry retains the ordinary
+receiver-unavailable response. Existing 50 s release and native LocalView
+are unchanged. The transport target covers nomination and native recheck;
+provider queue tests cover bounded request/dispatch. Hardware A/B pending.

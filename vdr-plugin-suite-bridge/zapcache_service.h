@@ -203,4 +203,17 @@ struct ZapCacheSnapshot_v1_0 {
 	size_t size;              /**< output: whole TS packets, zero on miss */
 };
 
+/** Optional bounded handoff of a speculative neighbour receiver.
+ * Call from a non-main thread without VDR channel or device locks.
+ * The provider may decline, including when a native splice is armed.
+ * Only provider-owned neighbour receivers on this zero-based device
+ * may be released. A true result is not a tuner reservation: the caller
+ * must repeat all native availability and attachment checks.
+ */
+#define ZAPCACHE_YIELD_V1_0 "ZapCache-Yield-v1.0"
+struct ZapCacheYield_v1_0 {
+	int deviceNumber;
+	bool released;
+};
+
 #endif

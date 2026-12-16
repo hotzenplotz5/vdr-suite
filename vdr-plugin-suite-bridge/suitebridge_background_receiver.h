@@ -61,4 +61,27 @@ Device *AttachBackground(const Channel *channel, Receiver *receiver, int priorit
   }
   return nullptr;
 }
+
+// Only nominate a compatible nonlocal device held at the exact
+// speculative priority. This is a query, not permission to detach it.
+// The optional provider must identify and release its own receiver;
+// AttachBackground must then repeat all native checks.
+template<class Device, class Channel>
+int FindSpeculativeYieldDevice(const Channel *channel, int priority,
+                               int speculativePriority)
+{
+  if (channel->Ca() != 0) return -1;
+  for (int i = 0; i < Device::NumDevices(); ++i) {
+    auto *candidate = Device::GetDevice(i);
+    if (!candidate || candidate == Device::PrimaryDevice() ||
+        candidate == Device::ActualDevice() || candidate->CamSlot() ||
+        candidate->Replaying() || candidate->Occupied() || !candidate->Receiving() ||
+        candidate->Priority() != speculativePriority ||
+        candidate->IsTunedToTransponder(channel)) continue;
+    bool detach = false;
+    if (candidate->ProvidesChannel(channel, priority, &detach) && detach)
+      return i;
+  }
+  return -1;
+}
 }

@@ -1235,6 +1235,37 @@ messages observed; causal relationship with this update not established.
   No additional product code or build in this evidence update.
 
 
+### VAAPI.5 / VAAPI.8 — clean STOP and bounded speculative handoff candidate (2026-12-16)
+
+- Final host report: no remaining live sockets or matching FFmpeg workers;
+  VDR, daemon and Backend-Agent all active. Two-browser-session STOP and
+  cleanup PASS; no need to repeat the old same-channel A/B.
+- Provider candidate [8ed20f0](https://github.com/hotzenplotz5/vdr-plugin-zapcache/commit/8ed20f0455631e58a9cb21bef1f2c6a5e4d18367):
+  optional versioned ZapCache-Yield-v1.0; one bounded 500 ms request from
+  a non-main thread, provider-owned main-thread removal of speculative
+  neighbour receiver(s) only, outside its cache lock. Skip local/primary,
+  replay/CAM/occupied device, different priority, armed splice and live/
+  entered receiver. A 700 ms prepare hold prevents immediate reacquisition
+  during handoff; no global disable or inactivity-setting change. No caller
+  pointer retained; expired pending requests canceled, in-flight release
+  may finish after timeout but affects only speculative provider ownership.
+- Consumer attempts existing normal sharing/free-device selection first.
+  On failure nominate at most one compatible different-mux nonlocal device
+  held at MINPRIORITY. The optional provider call is outside LOCK_CHANNELS_READ;
+  on acknowledged release resolve channel and repeat full native attach
+  checks once; never force-detach or increase priority. Missing/declining
+  provider/timeout remains safe failure. Native LocalView unchanged.
+- Existing provider Catch2 tests extended for request expiry, dispatch,
+  refusal and stop; existing SuiteBridge background receiver test extended
+  for protected devices, no-op nomination, missing provider and revalidation.
+  Existing paired workflow pins the exact provider candidate, compares
+  header, builds both plugins; package job now uses exact checked-out Suite
+  source and unique playback2 versions with source manifest, not old packages.
+  All CI and real hardware validation pending; no installation/restart.
+  Remaining real tests: warm matching snapshot and incompatible-mux
+  yield, local channel/recording protection, release after STOP.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |

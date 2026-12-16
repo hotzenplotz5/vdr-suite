@@ -180,6 +180,28 @@ private:
 
     bool Attach()
     {
+      int yieldDevice = -1;
+      if (AttachOnce(independent ? &yieldDevice : nullptr)) return true;
+      if (yieldDevice < 0) return false;
+
+      // AttachOnce has released LOCK_CHANNELS_READ. The optional provider
+      // dispatches its own neighbour release on the VDR main thread.
+      ZapCacheYield_v1_0 request{yieldDevice, false};
+      if (!cPluginManager::CallFirstService(ZAPCACHE_YIELD_V1_0, &request) ||
+          !request.released) {
+        esyslog("suitebridge: live-source event=attach-failed lease=%s channel=%s step=background-receiver",
+                leaseId.c_str(), channelId.c_str());
+        return false;
+      }
+      isyslog("suitebridge: live-source event=zapcache-yield lease=%s device=%d",
+              leaseId.c_str(), yieldDevice + 1);
+      // A release is not a reservation. Resolve the channel and recheck
+      // the actual native device/receiver state. Never retry a second yield.
+      return AttachOnce(nullptr);
+    }
+
+    bool AttachOnce(int *yieldDevice)
+    {
       const auto rejected = [this](const char *step) {
         esyslog("suitebridge: live-source event=attach-failed lease=%s channel=%s step=%s",
                 leaseId.c_str(), channelId.c_str(), step);
@@ -198,6 +220,11 @@ private:
         constexpr int priority = TRANSFERPRIORITY - 1;
         receiver = std::make_unique<LiveReceiver>(channel, state, priority);
         device = suitebridge::AttachBackground<cDevice>(channel, receiver.get(), priority);
+        if (!device && yieldDevice) {
+          *yieldDevice = suitebridge::FindSpeculativeYieldDevice<cDevice>(
+              channel, priority, MINPRIORITY);
+          if (*yieldDevice >= 0) return false;
+        }
         return device != nullptr || rejected("background-receiver");
       }
 
