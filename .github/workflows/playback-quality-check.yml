@@ -1,7 +1,7 @@
 name: Playback quality focused gallery checks
 on:
   push:
-    branches: [work/playback-quality]
+    branches: [main]
     paths:
       - 'addons/image-gallery/**'
       - 'vdr-plugin-suite-bridge/**'
