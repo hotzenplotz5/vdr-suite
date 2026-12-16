@@ -883,7 +883,22 @@ host APT simulation PASS: exactly five upgrades (Image Next, MP3,
 SuiteBridge, vaapivideo, ZapCache), zero new packages, zero removals,
 29 unrelated updates untouched. Prepared stage /var/tmp/vaapi8.oVQyVU;
 VAAPI8_PACKAGE_PREPARATION=PASS, INSTALLATION=NOT_PERFORMED.
-Actual installation, runtime and real hardware acceptance remain open.
+Operator reported installation startup logs on 16 December at 04:56 CET,
+new VDR PID 42190. vaapivideo 1.11.0 initialized 1920x1080@50 Hz on
+/dev/dri/card1, primary device and OSD provider registered, optional ZapCache
+service detected. ZapCache 0.4.0 pre-tunes ONE HD on device 2; Image Next and
+MP3 started. SuiteBridge 0.14.1 control plane started and status/music/HbbTV
+subscriptions accepted, CAPS/SNAP returned 900. H.264 hardware decode first
+frame 1280x720, VAAPI HQ scaling to 1080p NV12 SDR, first sync sample reports
+38 ms latency, zero miss/drop/skip; av=+1028 ms at that sample is not a
+verified steady-state A/V sync result. HDMI LPCM SAD reports depthMask=0x07,
+2 channels, 32/44.1/48 kHz; actual 24-bit music output unverified.
+Empty dpkg audit. Startup evidence PASS, exact installed package versions
+and loaded ELF hashes not included in the pasted excerpt; pending readback.
+Physical picture/audio, zapping, photo/music tests and sustained performance
+remain NOT_VERIFIED. Core/Web/Agent upgrade and TV deployment remain open.
+Unrelated live TLS, pulsecontrol, RESTfulAPI inotify and missing subtitle
+messages observed; causal relationship with this update not established.
 
 
 ## Ordered workstream
@@ -898,7 +913,7 @@ Actual installation, runtime and real hardware acceptance remain open.
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired VDR 2.8.4 CI PASS; real VDR/client A/B open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
-| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Five compatible plugin packages prepared on target; combined APT simulation PASS; installation and real A/B open |
+| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Five compatible plugin packages prepared; APT simulation and native startup PASS; exact installed identity readback, runtime update and real A/B open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
 Next executable investigation: verify focused Web preview CI and actual
