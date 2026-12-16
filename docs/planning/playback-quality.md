@@ -928,11 +928,22 @@ completed, PWA_STATIC_SHELL_RELEASE=PASS, and base stage
 No build errors reported. Staged daemon (17357328 bytes) and agent
 (3988200 bytes) present. VDR PID 43774, daemon PID 45113, backend agent
 PID 45121 all active; running daemon marker git-91d794dae18d confirmed.
-Do not rebuild or redeploy blindly: final runtime manifest comparison,
-running/staged agent identity and optional gallery/HEIF payload identity
-remain pending readback because the original final output was lost.
-Physical picture/audio, zapping, photo/music tests and sustained performance
-remain NOT_VERIFIED. Samsung and VIDAA deployment remain open.
+Final operator readback: RUNTIME_DEPLOYMENT_MATCH=YES against the existing
+sealed stage. Running, installed and staged daemon SHA-256 all match
+c192e163b3e21c63fd7939abeaac9f01c2d8934bfaa66c6543b50f6434b297a8;
+agent SHA-256 all match
+42a3d7599aa9062c06436f1b47fb40f3595f8f96cdcfdddff6dd08ec43a4caa8.
+Installed/staged optional gallery JS and HEIF helper hashes also match:
+272dc73d29bbe7070cd6cee06f2f7d8cc7b3498bbd33d51922055318dc5ed293 and
+1ce92a25960b3b23645cf2e2deed2eb8a673265f201510068cb0814c7ba7112c.
+DRM live CRTC 1920x1080@50 Hz, allocated by vaapivideo/disp. Twenty
+samples 05:21:51–05:31:22 from PID 43774 show 38–40 ms decoder latency,
+d=-14.5 ms, aq/miss/drop/skip=0; no atomic failure or mode recovery
+messages in the supplied interval. Core/agent error journal empty in
+that interval. Server installation and runtime identity PASS; no rebuild
+or redeploy indicated. Actual visible output, photo/music, zapping,
+concurrent recordings, DRM recovery under real mode drift, and longer
+performance acceptance still open. Samsung and VIDAA deployment open.
 Unrelated live TLS, pulsecontrol, RESTfulAPI inotify and missing subtitle
 messages observed; causal relationship with this update not established.
 
@@ -949,7 +960,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired VDR 2.8.4 CI PASS; real VDR/client A/B open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
-| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Five compatible plugin packages prepared; APT simulation and native startup PASS; Exact plugin versions and DRM recovery install PASS; Core build/seal/start PASS; runtime identity check and real A/B open |
+| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; ten-minute native decode sample PASS; client updates and functional A/B open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
 Next executable investigation: verify focused Web preview CI and actual
