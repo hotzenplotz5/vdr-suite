@@ -1190,6 +1190,51 @@ messages observed; causal relationship with this update not established.
   within the existing activity window.
 
 
+### VAAPI.5 / VAAPI.8 — same-channel A/B and receiver lifecycle PASS (2026-12-16)
+
+- User screenshot and exact VDR lease journal confirm cold-cache
+  ZDFinfo HD C-1-1079-11170 successful after the prior warm-cache
+  attach rejection. Same local NDR HD channel 4 before and after.
+  Arte lease pl_d29178d3a086942a39b600469e8e9a38 closed 13:29:24;
+  ZDFinfo lease pl_0267b479ccdf940077ecfe4cb9d368fb opened 13:29:36,
+  closed 13:31:01. CHAN at 13:57:49 still 4. Both explicit close
+  events prove receiver lifecycle for these two independent streams;
+  screenshots prove picture, not audible sound or general concurrency.
+- ZDFinfo successful baseline: first bytes 1026 ms, first probe
+  1390 ms, probe work 160 ms, sample 183676 bytes, one attempt,
+  codec probe 1550 ms, provision 1568 ms, HTTP writer 598 ms
+  (28 bytes), phase sum 2166 ms. H.264 720p progressive copy.
+  No new daemon deployed. Together with the earlier source audit
+  and the failed request one second before cache release, the
+  same-station A/B establishes the speculative-tuner conflict as
+  the actionable VAAPI.5 problem; no need to repeat this A/B.
+- Required behavior: preserve same-multiplex sharing and existing
+  free-device selection first; if a speculative receiver blocks a
+  compatible nonlocal device, a narrow provider-owned yield may
+  release only that provider's speculative receiver, followed by
+  a fresh native selection/attach check. No priority escalation,
+  no DetachAllReceivers, no change to physical TV or recording owners.
+  No global disable or change to the 50 s release setting.
+- Design constraint confirmed in ZapCache 007500b zapcache.h:
+  receiver creation and destruction are main-thread-owned. SuiteBridge
+  LiveOpen runs on its control worker and Session::Attach holds
+  LOCK_CHANNELS_READ; a blocking main-thread handoff while this lock
+  is held can deadlock. A safe optional versioned yield needs a
+  bounded request/lifetime and stop contract outside the channel lock,
+  main-thread-only receiver ownership, no re-prepare during handoff,
+  and revalidation after the release; no pointer escapes or arbitrary
+  receiver detachment. Existing background receiver tests explicitly
+  reject occupied/receiving/replaying/CAM and detach-needed devices;
+  retain all of those tests. Add focused provider/consumer contract
+  tests and paired exact-revision build before any deployment.
+  Do not implement an unverified direct delete from the control worker.
+- Independent warmed snapshot hit still NOT_VERIFIED: the successful
+  arte request at 13:25:25 was after 13:24:02 cache release. This is
+  separate from the conflict A/B. Match channel 3 (arte) to the
+  ready STAT buffer immediately after local 5 -> 4, not channel 5.
+  No additional product code or build in this evidence update.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
