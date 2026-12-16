@@ -957,6 +957,80 @@ messages observed; causal relationship with this update not established.
 - Operator reports CADENCE_RESULT=0 and three active services after offline 25p/50p test, but JSON results and GPU observations were not included in the pasted output. Await existing output, do not repeat workload unnecessarily. No performance-profile or production playback setting changed. Local temporary cleanup completion remains unconfirmed.
 
 
+### VAAPI.4 / VAAPI.5 / VAAPI.8 — startup-path and sync evidence review (2026-12-16)
+
+- Exact Core branch baseline 140936188d245471ec12cdc254bc9a0e9984ae2e;
+  comparison against the deployed product 91d794dae18d40357687655738de33dec9de80c8
+  lists only the focused Actions workflow and this roadmap. Existing runtime
+  evidence and sealed stage remain applicable. Root AGENTS.md blob
+  6f39da2b41d21391c628125ae62874736f70477d and SuiteBridge AGENTS.md blob
+  07c7bb40d910b9f528ecbdb0974cc7cc43c99faa reviewed. No new branch,
+  product deployment, build, service restart or runtime setting change.
+- Native vaapivideo ad3d9d675f9bf3e279df96ec250967967e5675ed:
+  [NoteAudioPts](https://github.com/hotzenplotz5/vdr-plugin-vaapivideo/blob/ad3d9d675f9bf3e279df96ec250967967e5675ed/src/decoder.cpp#L1069-L1078)
+  stores last enqueued video ingress PTS minus incoming audio ingress PTS.
+  The periodic log's av is multiplex interleave, not screen/speaker
+  lip-sync; d is the interval mean of videoPTS minus audio clock minus
+  sync latency; avg is its EMA; lat is estimated scanout plus configured
+  PCM/passthrough correction, not pure decoder execution time.
+  The reported -12.8 to -12.9 ms residual with zero miss/drop/skip is
+  consistent with stable native sync; physical output remains unverified.
+- Core LiveMediaSessionRuntime::provision and HbbtvMediaSocketProbe.h:
+  one provider socket, non-consuming aligned MSG_PEEK prefix, same
+  descriptor inherited by FFmpeg. Existing Live aggregate limit 2100 ms,
+  collection limit 1400 ms, first-wait marker 600 ms, 80 ms settled test,
+  early 192 KiB threshold or settled 16 KiB, at most two ffprobe runs
+  on growing input. Each probe writes a bounded private TS copy, uses
+  analyzeduration=1000000/probesize=262144, and removes that copy.
+  Positive copy or eligible native evidence ends probing early.
+  The existing SuiteBridge writer sends PAT/PMT followed by the clean
+  independent-frame replay cursor; already available media packets are
+  sent in batches of up to 64 without waiting to fill a batch. Do not
+  repeat the earlier single-packet socket batching optimization.
+  FFmpeg subsequently analyzes the same input (analyzeduration=1000000,
+  probesize=1048576), with the established 250 ms fMP4 fragmentation
+  target; neither budget is a measured fixed delay.
+- Existing live_codec_probe fields already separate first TS bytes,
+  first probe launch, cumulative subprocess/prefix work, attempts,
+  sample size and typed source evidence. Correlate by session_id with
+  live_startup and by workspace with live_first_http_bytes, then use
+  the existing browser first-media playing event for client-side
+  timing. A large first_packet_bytes_ms points upstream of ffprobe;
+  a large first_probe_ms minus first_packet_bytes_ms points to prefix
+  collection; a large probe_work_ms points to the actual probe work.
+  Remaining elapsed time includes retry waits. Previous six-channel
+  acceptance included a 230 ms probe on ZDF HD, so no universal fixed
+  one-second ffprobe delay has been demonstrated.
+- Copy requires positive compatible progressive H.264 evidence.
+  Auto VAAPI requires an implemented compatible transformation, available
+  device and matching sufficient calibration; otherwise measured x264
+  can be selected. Explicit Software also selects x264 for transcode.
+  Inspect the actual correlated source evidence for the single x264
+  session before changing the established policy. PMT codec/PID alone
+  cannot establish profile, chroma, scan type, geometry, HDR or client
+  compatibility; do not cache or infer these solely from channel ID.
+- Network ZapCache optional snapshot is attempted once before initial
+  frame analysis. It requires the existing independent attached receiver,
+  matching device/channel/PID view and unique exact TS overlap; otherwise
+  the unchanged live path continues. SuiteBridge logs event=zapcache-prefix
+  only on accepted use, with lease and bytes; event=open identifies
+  lease and channel. No hit/miss denominator or same-session A/B has
+  yet been established. Native splice counts are separate. Do not equate
+  absence of a log with proof that a cache candidate was available.
+- Next bounded decision: read retained live_codec_probe lines for the
+  seven existing startup sessions (05:52–06:33 CET), especially the
+  x264 case, plus SuiteBridge open/prefix/close records. Select an
+  optimization only for the measured dominant subphase: clean-frame
+  arrival/cache if upstream, existing adaptive prefix readiness if
+  collection, or actual ffprobe work if subprocess-dominated. Retain
+  one socket, exact byte handoff, client/policy evidence and existing
+  fallback. Use the existing live runtime fixture and HTTP/browser
+  regressions for a changed candidate. No arbitrary timeout reduction,
+  second receiver, channel-wide codec cache, or speculative rebuild.
+  Offline 25p/50p JSON already generated by the operator remains pending
+  review; do not repeat it or change the production cadence.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
@@ -972,10 +1046,10 @@ messages observed; causal relationship with this update not established.
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; native decode samples PASS; VIDAA deployment PASS; Samsung update and real functional A/B open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
-Next executable investigation: verify focused Web preview CI and actual
-browser/CEF behavior; prepare local paired yaVDR test with original scripts;
-continue remaining image formats/ICC and streaming/network receiver work.
-Reuse existing profiles, owners and test commands. VAAPI.0/1 broader evaluation
-remains open; WebP admission is a bounded independent parity fix.
-No product change, rebuild, deployment, new runtime restriction or CI wait
-is needed for this documentation-only kickoff.
+Next executable investigation: correlate retained network startup diagnostics,
+then choose the measured smallest startup-path change and compare against the
+installed baseline. Review the already generated cadence JSON, measure real
+network ZapCache and native switching independently, and continue the remaining
+hardware acceptance. Reuse existing profiles, owners and test commands; the
+already verified native packages and Core runtime do not require reinstallation.
+No product change or runtime restriction in this documentation-only review.
