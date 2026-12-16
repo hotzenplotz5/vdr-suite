@@ -1344,6 +1344,42 @@ messages observed; causal relationship with this update not established.
   still not deployed; cadence comparison output still missing.
 
 
+### VAAPI.5 / VAAPI.8 — recording protection hardware PASS and readable Web error (2026-12-16)
+
+- Ten native sync samples 16:16:28–16:20:45 after the paired plugin
+  update: d=-3.8..-4.0 ms, latency estimate 38–39 ms, zero miss/drop/
+  skip/aq, all three services active. Two DVB frontends, initially
+  no timers. No observed native playback regression in this sample.
+- Controlled local NDR HD / arte HD test recording:
+  timer 1 VAAPI8_TEST_20261216_162138 started 16:21:38–39, recording
+  flag 9 at 16:21:40 and 16:22:22. ZDFinfo HD independent OPEN was
+  rejected at 16:22:00 (background-receiver) with both muxes occupied;
+  arte HD shared the recording mux, lease opened 16:22:11, closed
+  16:22:19. Local CHAN 4 preserved, zero remaining live sockets.
+  Positive real protection/share/STOP evidence while recording active.
+  Final TS recording integrity/completion not yet checked. Keep the
+  named test recording; do not delete user media or unrelated timers.
+  Separate tvscraper database-locked errors (four, 16:21:41–44)
+  during recording metadata update, recovered on next update; not
+  a Live OPEN failure and not part of this Web patch.
+- User requested readable tuner-unavailable feedback. Existing
+  live-tv-view.js synchronous error mapping was bypassed by the
+  asynchronous createLivePanel terminal error path in session-frontend-sync.
+  Translate receiver-unavailable and independent-unsupported there;
+  retain explicit encrypted-channel distinction. On a tuner rejection,
+  immediate neutral message plus optional existing authorized
+  fetchClientTimers live read scoped to the same backend. A positive
+  recording flag may confirm at least one active recording, not assert
+  which tuner is occupied or name a recording. Missing/denied/failed
+  read leaves neutral advice. No extra session, timer mutation, retry,
+  polling or new backend route; late status cannot overwrite a retry
+  or destroyed player. Diagnostic reason retained in browser console.
+  Existing test_live_tv_playback.js covers the actual asynchronous
+  error, same-backend read, flag, permission failure, encryption,
+  unsupported mode and stale hint. CI and Web deployment pending.
+  No daemon or plugin change, no VDR restart needed for this UI fix.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
@@ -1353,7 +1389,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Native provider and consumer exact-head CI PASS; paired ABI 2.8.4 raw/template package preparation and Image Next package PASS; local paired install/TV, ICC/JXL open |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | HEIF display derivative and API/UI wired; targeted CI and visual/performance acceptance open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Read-only 25p/50p comparison implemented; CI and GPU evidence open |
-| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; installed speculative yield and warm matching snapshot hardware PASS; concurrent recording protection open |
+| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; installed speculative yield, warm matching snapshot and concurrent recording protection hardware PASS; recording completion integrity and broader multi-stream/client acceptance open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; native decode samples PASS; VIDAA deployment PASS; Samsung update and real functional A/B open |

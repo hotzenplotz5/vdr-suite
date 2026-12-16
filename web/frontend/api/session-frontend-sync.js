@@ -122,6 +122,55 @@
     return text(channel.channelId || channel.id || channel.nativeId).trim();
   }
 
+  // This is a presentation mapping, not a second tuner allocator. The
+  // native receiver-unavailable reason does not prove which owner is busy.
+  function liveFailureKind(error, channel) {
+    const message = text(error && error.message);
+    const code = text(error && error.code);
+    const has = function (reason) {
+      return code === reason || message.includes(reason);
+    };
+    if (has('live_source_independent_unsupported')) return 'unsupported';
+    if (!has('live_source_receiver_unavailable')) return '';
+
+    const keys = ['encrypted', 'scrambled', 'isEncrypted', 'isScrambled'];
+    const metadata = channel && typeof channel === 'object' ? channel : {};
+    const key = keys.find(function (name) {
+      return Object.prototype.hasOwnProperty.call(metadata, name);
+    });
+    let encrypted;
+    if (key !== undefined) {
+      encrypted = /^(true|1|yes|ja|on)$/i.test(text(metadata[key]));
+    } else {
+      const caids = metadata.caids || metadata.CAIDs || metadata.caid || metadata.CAID;
+      encrypted = Array.isArray(caids) ? caids.length > 0 :
+        Boolean(caids !== undefined && caids !== null && text(caids) !== '');
+    }
+    return encrypted ? 'encrypted' : 'tuner';
+  }
+
+  function tunerFailureText(recordingConfirmed) {
+    return 'Für diesen Sender ist derzeit kein freier, geeigneter TV-Tuner verfügbar. ' +
+      (recordingConfirmed
+        ? 'Mindestens eine Aufnahme läuft auf diesem VDR. Laufende Aufnahmen werden nicht unterbrochen. '
+        : 'Laufende Aufnahmen oder andere TV-Wiedergaben können Tuner belegen. ') +
+      'Bitte später erneut versuchen oder einen anderen Sender wählen.';
+  }
+
+  function hasActiveNativeRecording(data) {
+    const timers = Array.isArray(data) ? data :
+      data && Array.isArray(data.timers) ? data.timers :
+      data && Array.isArray(data.items) ? data.items : [];
+    return timers.some(function (timer) {
+      if (!timer || typeof timer !== 'object') return false;
+      if (timer.recording !== undefined && timer.recording !== null) {
+        return /^(true|1)$/i.test(text(timer.recording));
+      }
+      const flags = Number(timer.flags);
+      return Number.isSafeInteger(flags) && flags >= 0 && (flags & 8) !== 0;
+    });
+  }
+
   function safeLiveMediaPath(value) {
     const path = text(value).trim();
     if (!path || path.indexOf('?') !== -1 || path.indexOf('#') !== -1) return '';
@@ -967,8 +1016,10 @@
     let resumeRecoveryInFlight = false;
     let resumeReplacementId = '';
     let resumeStopPromise = Promise.resolve(null);
+    let statusRevision = 0;
 
     function setStatus(message, error) {
+      statusRevision += 1;
       status.textContent = message;
       status.classList.toggle('error', Boolean(error));
     }
@@ -1174,6 +1225,54 @@
       started = false;
       releaseVideo();
       stopActive(false);
+      const kind = liveFailureKind(error, channel);
+      if (kind) {
+        if (global.console && typeof global.console.warn === 'function') {
+          global.console.warn('live playback failed', {
+            backendId: text(backendId || 'default'),
+            channelId: channelId(channel),
+            reason: kind === 'unsupported'
+              ? 'live_source_independent_unsupported'
+              : 'live_source_receiver_unavailable'
+          });
+        }
+        if (kind === 'unsupported') {
+          setStatus('Für unabhängiges Live-TV muss SuiteBridge auf dem VDR aktualisiert werden.', true);
+          return;
+        }
+        if (kind === 'encrypted') {
+          setStatus('Dieser Sender ist verschlüsselt. VDR konnte aktuell keinen Live-Empfang dafür bereitstellen.', true);
+          return;
+        }
+
+        // Show an actionable, neutral message immediately. Enrich it only
+        // through the existing authorized, live native-timer read on the
+        // exact same backend; no extra owner, retry, polling or timer write.
+        setStatus(tunerFailureText(false), true);
+        const revision = statusRevision;
+        const api = global.VdrSuiteClientApi;
+        if (api && typeof api.fetchClientTimers === 'function') {
+          Promise.resolve().then(function () {
+            if (destroyed || revision !== statusRevision) return null;
+            return api.fetchClientTimers({
+              backendId: text(backendId || 'default'),
+              cache: 'no-store'
+            });
+          }).then(function (data) {
+            if (!destroyed && sourceMode === 'broadcast' &&
+                playbackFailed && revision === statusRevision &&
+                hasActiveNativeRecording(data)) {
+              setStatus(tunerFailureText(true), true);
+            }
+          }).catch(function () {
+            // Missing permission, offline backend or unsupported read:
+            // the neutral error remains valid and is never replaced by
+            // another technical error or an unconfirmed recording claim.
+          });
+        }
+        return;
+      }
+
       setStatus(error && error.message
         ? 'Live-TV beendet: ' + error.message
         : 'Live-TV konnte nicht wiedergegeben werden.', true);
