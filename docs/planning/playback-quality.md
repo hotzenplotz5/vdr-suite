@@ -1441,6 +1441,11 @@ messages observed; causal relationship with this update not established.
   or production permission changes.
 
 
+### VAAPI.9 — ZapCache upstream preparation (2026-12-16)
+
+- Upstream rellla/vdr-plugin-zapcache main remains d0cc5c4, no open PRs at review. Existing work/playback-quality now 49ee524e4adde0daf84cce4887f795f5593c9356, five commits ahead, zero behind, ten changed files versus upstream. Runtime/test source identical to hardware-accepted 8ed20f0; only README and restoration of three upstream workflow files differ from that tested commit. No new branch or force push. Combined review covers optional non-consuming snapshot and bounded speculative tuner handoff. Paired VDR 2.8.4 CI 49803469508 PASS and hardware evidence above; no Streamdev integration claimed. Upstream PR submission attempted after operator approval, GitHub integration returned HTTP 403 (Resource not accessible by integration). No PR created; manual submission via https://github.com/rellla/vdr-plugin-zapcache/compare/main...hotzenplotz5:work/playback-quality?expand=1 remains pending. Installed package and pinned paired test source remain 8ed20f0.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
@@ -1454,7 +1459,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; native decode samples PASS; VIDAA deployment PASS; Samsung update and real functional A/B open |
-| VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
+| VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | ZapCache upstream diff prepared; PR submission blocked by connector HTTP 403; vaapivideo review open |
 
 Next executable investigation: correlate retained network startup diagnostics,
 then choose the measured smallest startup-path change and compare against the
