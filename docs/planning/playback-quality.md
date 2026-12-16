@@ -1263,7 +1263,15 @@ messages observed; causal relationship with this update not established.
   Existing paired workflow pins the exact provider candidate, compares
   header, builds both plugins; package job now uses exact checked-out Suite
   source and unique playback2 versions with source manifest, not old packages.
-  All CI and real hardware validation pending; no installation/restart.
+  Exact final consumer 9b9809309b52d53d38cc255b068ccfb3a538bffa +
+  provider 8ed20f0455631e58a9cb21bef1f2c6a5e4d18367: CI run
+  [49803469508](https://github.com/hotzenplotz5/vdr-suite/actions/runs/49803469508)
+  completed 3/3 PASS (core regressions, paired VDR 2.8.4 build/tests,
+  Resolute plugin-only Debian packages). Package artifact 17004357084,
+  playback-network-resolute-vdr-284, available at inspection. No runtime
+  installation/restart yet. Existing 25p/50p run exited successfully,
+  but bounded search for cadence-named JSON/log files returned no matches;
+  inspect original shell history/redirection before considering another run.
   Remaining real tests: warm matching snapshot and incompatible-mux
   yield, local channel/recording protection, release after STOP.
 
@@ -1277,7 +1285,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Native provider and consumer exact-head CI PASS; paired ABI 2.8.4 raw/template package preparation and Image Next package PASS; local paired install/TV, ICC/JXL open |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | HEIF display derivative and API/UI wired; targeted CI and visual/performance acceptance open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Read-only 25p/50p comparison implemented; CI and GPU evidence open |
-| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired VDR 2.8.4 CI PASS; three native buffered starts observed; independent network hit/miss A/B open |
+| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; new candidate hardware and warm snapshot open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; native decode samples PASS; VIDAA deployment PASS; Samsung update and real functional A/B open |
