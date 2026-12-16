@@ -1357,8 +1357,14 @@ messages observed; causal relationship with this update not established.
   arte HD shared the recording mux, lease opened 16:22:11, closed
   16:22:19. Local CHAN 4 preserved, zero remaining live sockets.
   Positive real protection/share/STOP evidence while recording active.
-  Final TS recording integrity/completion not yet checked. Keep the
-  named test recording; do not delete user media or unrelated timers.
+  Final operator readback: 16:25:00 timer 1 finished with 0 errors,
+  normal stop, .timer removed, after hook executed and timer deleted.
+  00001.ts 170405080 bytes, index 80032 bytes, info 984 bytes.
+  LSTT at 16:28:01 returned 550 No timers defined. Native recording
+  completion and VDR error count PASS; no full TS decode validation
+  or physical picture/audio claim. Markad stop reported not found
+  in recording list; separate plugin issue, no recording error reported.
+  Keep the named test recording; do not delete user media or unrelated timers.
   Separate tvscraper database-locked errors (four, 16:21:41–44)
   during recording metadata update, recovered on next update; not
   a Live OPEN failure and not part of this Web patch.
@@ -1389,7 +1395,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Native provider and consumer exact-head CI PASS; paired ABI 2.8.4 raw/template package preparation and Image Next package PASS; local paired install/TV, ICC/JXL open |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | HEIF display derivative and API/UI wired; targeted CI and visual/performance acceptance open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Read-only 25p/50p comparison implemented; CI and GPU evidence open |
-| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; installed speculative yield, warm matching snapshot and concurrent recording protection hardware PASS; recording completion integrity and broader multi-stream/client acceptance open |
+| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; installed speculative yield, warm matching snapshot and concurrent recording protection hardware PASS; recording completed with 0 VDR errors; broader multi-stream/client acceptance open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; native decode samples PASS; VIDAA deployment PASS; Samsung update and real functional A/B open |
