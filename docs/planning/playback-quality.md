@@ -835,6 +835,44 @@ No arbitrary buffer tuning or new user-side tests before the relevant
 existing candidates are selected. No package install, no merge.
 
 
+### VAAPI.8 — actual yaVDR host baseline (2026-12-16)
+
+Operator readback at 04:43 CET: Ubuntu 26.04.1 Resolute, amd64, kernel
+7.0.0-48-generic; VDR and vdr-dev 2.8.4-0yavdr1~resolute,
+Provides vdr-abi-2.8.4-0yavdr. VDR PID 28463 and Core PID 1928 active.
+The running daemon reports git-1c76ced42289. All relevant native plugins
+are mapped from /usr/lib/vdr/plugins. Installed package versions:
+vaapivideo 1.11.0+git20261213-504957a-0yavdr0~resolute+zapcache1;
+Image Next 0.7.0~rc1-1; MP3 and MPlayer 0.10.5+snapshot;
+ZapCache 0.0.1+git20261207-13-d0cc5c4-0yavdr0~resolute;
+SuiteBridge 0.14.1-1~exp2; SuiteOSD 0.9.70~dev;
+Streamdev 0.6.5+git20260909-8-f1e0353-0yavdr1~resolute.
+The original vaapivideo 1.10.1+git20261207-10-0cfec47-0yavdr0~resolute
+and exact installed ZapCache original .deb are both retained in the APT
+cache. Keep VDR, SuiteOSD, MPlayer, Streamdev and HbbTV unchanged.
+The SuiteOSD installed ELF SHA-256
+dcde4faef9870377edc051a8583bcf5a98114a5b5142bb51d538afd6e7b188dd
+is byte-identical to the inspected artifact 16844774438; no rebuild or
+reinstallation warranted. All seven candidate archive digests were
+independently recomputed and matched Actions metadata; selected 2.8.4
+vaapivideo raw/Image Next/MP3 ELF hashes differ from the installed ones.
+The current Streamdev package identifies f1e0353, not the previously
+audited Seahawk 53765ad candidate; no Streamdev code or fork change.
+
+[Packaging workflow commit 2dff246](https://github.com/hotzenplotz5/vdr-suite/commit/2dff2464473b61e6e1f941097119bdd1187c95c8)
+adds a disposable Resolute container job with the exact installed VDR
+development package, using the existing SuiteBridge plugin-only profile
+and original yaVDR ZapCache package template. Exact product snapshots:
+Core 91d794d and ZapCache 007500b. Compiles only the two missing plugin
+packages, without a daemon build or production service contact; new
+ZapCache library dependencies are computed via dpkg-shlibdeps and
+combined with the original package dependencies. Candidate package
+metadata and checksums are generated. [Run 49712702739](https://github.com/hotzenplotz5/vdr-suite/actions/runs/49712702739)
+was in progress at documentation time; package acceptance is not yet
+verified. Existing raw vaapivideo still requires the proven original
+template repacker. No host update or reboot performed.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
