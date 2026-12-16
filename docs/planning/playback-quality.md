@@ -912,11 +912,27 @@ mode drift, blank initial claimed planes and reattach after verified recovery.
 verified: ZIP f144a525b075f27e3ce82d5e7e77587de44107bd96ae7cf211918dba39e658db;
 DEB 2b0438a7db87442066e0318bc8d76e0dda0644d215a37589e07a3c116b7efe87;
 ELF 0796f3b4f6e3d5112b836f7f6858e58b1581d90b303f71773e67d8abd945393d.
-Existing template repacker unchanged. Recovery candidate not yet installed
-according to this host readback; use original template and retain 1cc95a8
-package as previous candidate. No rebuild or reinstall of other plugins.
+Existing template repacker unchanged. Operator installation readback confirms
+vaapivideo 1.11.0+git20261215-ad3d9d6-0yavdr0~resolute+playback1+template1,
+installed ELF checksum OK, VDR active, VAAPI_RECOVERY_INSTALL=PASS.
+The preceding 1cc95a8 package remains available as previous candidate.
+No reinstall of the other plugins.
+
+Core runtime preparation and startup (operator readback 16 December):
+existing checkout switched to exact product SHA 91d794dae18d40357687655738de33dec9de80c8;
+installer check PASS_NO_CHANGES, DB_BACKUP_DECISION=NOT_REQUIRED,
+BUILD=NOT_SEALED before the incremental runtime build. SSH disconnected
+while the command was executing; subsequent readback proves the build
+completed, PWA_STATIC_SHELL_RELEASE=PASS, and base stage
+/var/tmp/vaapi8-core.pejjsV/runtime sealed at 05:15 with 30 dirs/206 files.
+No build errors reported. Staged daemon (17357328 bytes) and agent
+(3988200 bytes) present. VDR PID 43774, daemon PID 45113, backend agent
+PID 45121 all active; running daemon marker git-91d794dae18d confirmed.
+Do not rebuild or redeploy blindly: final runtime manifest comparison,
+running/staged agent identity and optional gallery/HEIF payload identity
+remain pending readback because the original final output was lost.
 Physical picture/audio, zapping, photo/music tests and sustained performance
-remain NOT_VERIFIED. Core/Web/Agent upgrade and TV deployment remain open.
+remain NOT_VERIFIED. Samsung and VIDAA deployment remain open.
 Unrelated live TLS, pulsecontrol, RESTfulAPI inotify and missing subtitle
 messages observed; causal relationship with this update not established.
 
@@ -933,7 +949,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired VDR 2.8.4 CI PASS; real VDR/client A/B open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
-| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Five compatible plugin packages prepared; APT simulation and native startup PASS; exact package versions confirmed; recovery candidate verified; runtime update and real A/B open |
+| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Five compatible plugin packages prepared; APT simulation and native startup PASS; Exact plugin versions and DRM recovery install PASS; Core build/seal/start PASS; runtime identity check and real A/B open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
 Next executable investigation: verify focused Web preview CI and actual
