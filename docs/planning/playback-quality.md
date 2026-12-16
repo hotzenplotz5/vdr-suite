@@ -1382,8 +1382,21 @@ messages observed; causal relationship with this update not established.
   or destroyed player. Diagnostic reason retained in browser console.
   Existing test_live_tv_playback.js covers the actual asynchronous
   error, same-backend read, flag, permission failure, encryption,
-  unsupported mode and stale hint. CI and Web deployment pending.
-  No daemon or plugin change, no VDR restart needed for this UI fix.
+  unsupported mode and stale hint. Exact CI run 49832849046 on
+  548cc16f4e7362f509d52526bad249804673889c completed 3/3 PASS.
+  Operator deployment readback: baseline bundle reproduced byte for byte
+  from 91d794d; candidate composed using existing Makefile targets in
+  /var/tmp/vaapi8-web.cnmPLP/new-runtime, only playback bundle and
+  service-worker.js differed in staging. PWA_STATIC_SHELL_RELEASE=PASS
+  before and after deployment; WEBFRONTEND_INSTALL=PASS. Core SHA256
+  c192e163b3e21c63fd7939abeaac9f01c2d8934bfaa66c6543b50f6434b297a8
+  unchanged; all three services active; no core build or restart.
+  Rollback files retained in /var/tmp/vaapi8-web.cnmPLP/rollback.
+  Existing production permissions must not be changed without explicit
+  prior operator approval. Makefile modes applied only to new staging
+  artifacts; production replacement prepared via metadata-preserving
+  copies. Read-only owner/mode/ACL comparison and browser visual error
+  acceptance remain pending. No daemon or plugin change required.
 
 
 ## Ordered workstream
