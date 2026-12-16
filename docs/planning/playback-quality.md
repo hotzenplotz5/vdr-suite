@@ -868,8 +868,15 @@ packages, without a daemon build or production service contact; new
 ZapCache library dependencies are computed via dpkg-shlibdeps and
 combined with the original package dependencies. Candidate package
 metadata and checksums are generated. [Run 49712702739](https://github.com/hotzenplotz5/vdr-suite/actions/runs/49712702739)
-was in progress at documentation time; package acceptance is not yet
-verified. Existing raw vaapivideo still requires the proven original
+**3/3 jobs PASS**, including the exact Resolute package job. Artifact
+16960836824 (expires Dec 23) contains both Debian packages. Archive SHA-256
+0ba62d8a1092bf6e75c3756e1d4f53ac6ab327704152f42fe71fd5cc0241cab5
+was independently recomputed; both .deb hashes match the manifest and
+both depend on vdr-abi-2.8.4-0yavdr. Versions:
+ZapCache 0.0.1+git20261215-007500b-0yavdr0~resolute+playback1;
+SuiteBridge 0.14.1-1~exp2+playback.91d794d. Build and artifact verification
+PASS; combined host APT simulation and real hardware remain NOT_VERIFIED.
+Existing raw vaapivideo still requires the proven original
 template repacker. No host update or reboot performed.
 
 
