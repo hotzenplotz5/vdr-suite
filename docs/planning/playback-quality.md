@@ -1395,8 +1395,13 @@ messages observed; causal relationship with this update not established.
   Existing production permissions must not be changed without explicit
   prior operator approval. Makefile modes applied only to new staging
   artifacts; production replacement prepared via metadata-preserving
-  copies. Read-only owner/mode/ACL comparison and browser visual error
-  acceptance remain pending. No daemon or plugin change required.
+  copies. Operator read-only comparison confirmed UID=0 GID=0 mode=644
+  and identical ACLs on both files against rollback (all PASS).
+  Browser visual error acceptance remains pending. No daemon or plugin
+  change required. Existing cadence result exit 0 is known, but its
+  measurement JSON has not been recovered; do not repeat the benchmark
+  without operator approval. Next hardware coverage: two simultaneous
+  independent browser streams with separate STOP and local TV preserved.
 
 
 ## Ordered workstream
