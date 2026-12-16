@@ -1077,6 +1077,45 @@ messages observed; causal relationship with this update not established.
   evidence; existing 25p/50p JSON still pending.
 
 
+### VAAPI.5 / VAAPI.8 — native cache release and actual consumer-mode distinction (2026-12-16)
+
+- Operator journal establishes receiver release after 50 s of inactivity:
+  04:57:23, 05:10:19, 05:53:18, 06:21:05, 08:16:53 and 09:42:18.
+  Native pre-tune and three buffered native starts occurred at
+  05:52:16 (arte HD), 05:52:22 (NDR FS HH HD) and 05:52:28 (ZDFinfo HD),
+  overlapping the measured network session sequence. These are native
+  splice events, not network snapshot hits. No evidence that the
+  configured 50 s release is a defect; it intentionally frees DVB
+  capacity for EPG scan. Do not silently disable or extend it.
+- Exact deployed Core controller selects Independent for browser
+  handleRequest CREATE and replacement; Device createDeviceSession
+  deliberately retains LocalView (MLD.8.3, commit 6c26360).
+  Existing provider request transports that mode; SuiteBridge OPEN 1
+  is LocalView and OPEN 2 independent. TrySnapshotPrefix is intentionally
+  limited to independent receivers. LocalView uses Channels->SwitchTo
+  and ActualDevice; native ZapCache Take may therefore run during a
+  Device session without the network snapshot being attempted.
+  Journal OPEN records omit mode and cannot establish the route;
+  overlapping native splice is suggestive, not proof of client identity.
+  Do not switch all Device clients to Independent as a performance fix.
+- Existing MediaSessionRepository tables retain resource ID, route/lease,
+  actor and lifecycle; security_actors identifies actor type and
+  security_credentials can indicate a paired device-app actor.
+  A bounded read-only correlation of the nine exact session IDs can
+  distinguish typical browser-user sessions from Device service actors
+  without outputting identity names, credentials or grants. Registry
+  Device binding is runtime-only; historical actor type is indicative,
+  not conclusive proof of the route. If needed, a controlled browser
+  Independent test with a confirmed ready matching native buffer and
+  unchanged local channel is the next real A/B, not another native zap.
+- Existing late-start candidate 07266cf: [CI 49792480108](https://github.com/hotzenplotz5/vdr-suite/actions/runs/49792480108)
+  3/3 jobs PASS, including real TS live runtime regression, HTTP/browser and paired VDR 2.8.4 / Resolute packages.
+  The deployed daemon remains 91d794d; no new local build or service restart.
+  Product-code candidate is 07266cf, later documentation commits are not
+  independent build candidates. Actual late-start improvement and
+  independent cache hit remain REAL-VDR NOT_VERIFIED.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
