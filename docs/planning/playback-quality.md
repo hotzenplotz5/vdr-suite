@@ -948,6 +948,15 @@ Unrelated live TLS, pulsecontrol, RESTfulAPI inotify and missing subtitle
 messages observed; causal relationship with this update not established.
 
 
+### VAAPI.8 — VIDAA deployment and remote host measurements, 2026-12-16
+
+- VIDAA static deployment [00f16fe](https://github.com/hotzenplotz5/vdr-suite-vidaa/commit/00f16febe9388ba692efb19133dd24d071b0224c) from b20261017.18 to b20261215.1: standalone updater CI/self-test, ancestry, backend c192e163b3e21c63fd7939abeaac9f01c2d8934bfaa66c6543b50f6434b297a8, local and six HTTPS asset checks PASS; no additions. Exact retained backup /home/yavdr/vdr-suite-vidaa-deploy-backups/vidaa-b20261215.1-jh6rv0i1. DEPLOY=PASS, TV_ACCEPTANCE=PENDING. [VIDAA deployment evidence](https://github.com/hotzenplotz5/vdr-suite-vidaa/commit/eca669c89ed3a01a1dfebedc201ca7cae4b66a5d). Samsung hardware temporarily unavailable; no new branch or main merge authorized.
+- Native playback PID 63686, 20 samples 11:11:57–11:21:28: lat=38–39 ms, d=-12.8 to -12.9 ms, aq/miss/drop/skip=0. VDR restarted at 06:20, 08:15 and 09:41; causes not established by supplied excerpt. No regression in these steady-state samples, not physical picture/audio acceptance.
+- Native ZapCache logs from earlier PID 43774 confirm successful buffered starts: arte HD 2 frames/671 packets/0 ms behind live, no synchronous audio; NDR FS HH HD 49 frames/6829 packets/960 ms behind live, synchronous audio; ZDFinfo HD 81 frames/5324 packets/1660 ms behind live, synchronous audio. Current STAT: enabled, next-channel mode, zero switches since current process start, no timing sample. Offset is not switching latency; no hit-rate denominator or controlled hit/miss comparison. Independent SuiteBridge network snapshot benefit not established.
+- Seven correlated live_startup/live_first_http_bytes pairs (05:52–06:33, Core PID 45113) show six copy sessions: total_provision_ms 1281–1738, codec_probe_ms 1096–1600, total_writer_ms 325–709. One x264 session: provision 1483 ms, codec probe 1408 ms, writer 2769 ms. Across all seven, codec probe accounts for ~86–99% of provision; first HTTP output is 28–1279 bytes, not a decoded picture. Sum of two measured phases 1632–4252 ms excludes unmeasured gaps and client decoding; do not label it end-to-end startup. Investigate existing probe budgets and policy evidence before modifying them; reason for x264 not established by this excerpt.
+- Operator reports CADENCE_RESULT=0 and three active services after offline 25p/50p test, but JSON results and GPU observations were not included in the pasted output. Await existing output, do not repeat workload unnecessarily. No performance-profile or production playback setting changed. Local temporary cleanup completion remains unconfirmed.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
@@ -957,10 +966,10 @@ messages observed; causal relationship with this update not established.
 | VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Native provider and consumer exact-head CI PASS; paired ABI 2.8.4 raw/template package preparation and Image Next package PASS; local paired install/TV, ICC/JXL open |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | HEIF display derivative and API/UI wired; targeted CI and visual/performance acceptance open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Read-only 25p/50p comparison implemented; CI and GPU evidence open |
-| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired VDR 2.8.4 CI PASS; real VDR/client A/B open |
+| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired VDR 2.8.4 CI PASS; three native buffered starts observed; independent network hit/miss A/B open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
-| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; ten-minute native decode sample PASS; client updates and functional A/B open |
+| VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; native decode samples PASS; VIDAA deployment PASS; Samsung update and real functional A/B open |
 | VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | Open |
 
 Next executable investigation: verify focused Web preview CI and actual
