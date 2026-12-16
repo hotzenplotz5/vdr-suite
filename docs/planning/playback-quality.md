@@ -1314,6 +1314,36 @@ messages observed; causal relationship with this update not established.
   Native 50 s release unchanged. Do not equate yield with snapshot hit.
 
 
+### VAAPI.5 / VAAPI.8 — real warm network snapshot PASS (2026-12-16)
+
+- Local NDR HD channel 4, ZapCache arte HD channel 3 on device 1
+  at 16:17:12, STAT 16:17:16 with 129 frames. Independent browser
+  lease pl_4407a614c0c81b006815830aa054725f opened 16:17:31 for
+  C-61441-10014-10302. Same-second event=zapcache-prefix bytes=276172
+  (1469 whole 188-byte TS packets) is the explicit accepted snapshot
+  splice evidence, not merely a pre-tuned device or native splice.
+  No yield for matching mux. Close 16:17:39; local CHAN at 16:17:41
+  still 4; no remaining live sockets. Warm network snapshot and
+  matching-mux sharing, local channel preservation and STOP PASS.
+- Session ms_96f022cb83370e1f4382a70e8e8e6fd8: first TS 40 ms,
+  first probe 40 ms, probe work 185 ms, sample 204920 bytes, one
+  attempt, codec probe 226 ms, provider open 3 ms, provision 238 ms,
+  first HTTP writer 695 ms (28 bytes), phase sum 933 ms; H.264
+  720p progressive copy. Compare cold arte HD 13:25:25: first TS
+  281 ms, probe 725 ms, provision 744 ms, writer 449 ms, sum 1193 ms.
+  Single same-channel comparison: first TS ~86%, probe ~69%,
+  provision ~68%, combined phase sum ~22% lower. Different
+  broadcaster GOP/arrival and runtime conditions; no statistical
+  or optical first-picture claim. Installed core unchanged 91d794d.
+- Both optional network paths now have positive real hardware evidence:
+  matching-mux snapshot and different-mux speculative yield. Do not
+  repeat these just to confirm the log again. No builds/restarts needed.
+  Remaining VAAPI.5/8 acceptance: concurrent active recording protection,
+  multiple streams where tuner/mux permits, client playback timing and
+  broader hardware/format tests. Late codec-probe candidate 07266cf
+  still not deployed; cadence comparison output still missing.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
@@ -1323,7 +1353,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Native provider and consumer exact-head CI PASS; paired ABI 2.8.4 raw/template package preparation and Image Next package PASS; local paired install/TV, ICC/JXL open |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | HEIF display derivative and API/UI wired; targeted CI and visual/performance acceptance open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Read-only 25p/50p comparison implemented; CI and GPU evidence open |
-| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; installed speculative yield hardware PASS; warm snapshot and concurrent recording protection open |
+| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; installed speculative yield and warm matching snapshot hardware PASS; concurrent recording protection open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; native decode samples PASS; VIDAA deployment PASS; Samsung update and real functional A/B open |
