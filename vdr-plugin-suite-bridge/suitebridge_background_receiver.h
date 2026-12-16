@@ -34,8 +34,10 @@ public:
 // Keep the selection and native attach in one operation. VDR offers no
 // atomic tune-and-attach reservation across plugins.
 template<class Device, class Channel, class Receiver>
-Device *AttachBackground(const Channel *channel, Receiver *receiver, int priority)
+Device *AttachBackground(const Channel *channel, Receiver *receiver, int priority,
+                         bool *attachAttempted = nullptr)
 {
+  if (attachAttempted) *attachAttempted = false;
   if (channel->Ca() != 0) return nullptr; // no implicit CAM assignment
   for (bool share : {true, false}) {
     for (int i = 0; i < Device::NumDevices(); ++i) {
@@ -51,8 +53,9 @@ Device *AttachBackground(const Channel *channel, Receiver *receiver, int priorit
             !candidate->MaySwitchTransponder(channel)) continue;
         if (!candidate->SwitchChannel(channel, false)) continue;
       }
-      if (!candidate->IsTunedToTransponder(channel) || candidate->CamSlot() ||
-          !candidate->AttachReceiver(receiver)) continue;
+      if (!candidate->IsTunedToTransponder(channel) || candidate->CamSlot()) continue;
+      if (attachAttempted) *attachAttempted = true;
+      if (!candidate->AttachReceiver(receiver)) continue;
       if (receiver->IsAttached() && candidate->IsTunedToTransponder(channel))
         return candidate;
       if (receiver->IsAttached()) candidate->Detach(receiver);

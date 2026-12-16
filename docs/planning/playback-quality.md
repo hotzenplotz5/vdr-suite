@@ -1253,7 +1253,9 @@ messages observed; causal relationship with this update not established.
   On failure nominate at most one compatible different-mux nonlocal device
   held at MINPRIORITY. The optional provider call is outside LOCK_CHANNELS_READ;
   on acknowledged release resolve channel and repeat full native attach
-  checks once; never force-detach or increase priority. Missing/declining
+  checks once; never force-detach or increase priority. Do not retry if
+  any native AttachReceiver was already attempted, to avoid stale TS or
+  retry after preemption. Missing/declining
   provider/timeout remains safe failure. Native LocalView unchanged.
 - Existing provider Catch2 tests extended for request expiry, dispatch,
   refusal and stop; existing SuiteBridge background receiver test extended

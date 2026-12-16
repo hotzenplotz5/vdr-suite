@@ -80,7 +80,11 @@ int main()
 
   Channel channel;
   Receiver receiver;
-  auto open = [&] { return suitebridge::AttachBackground<Device>(&channel, &receiver, -2); };
+  bool attachAttempted = false;
+  auto open = [&] {
+    return suitebridge::AttachBackground<Device>(&channel, &receiver, -2,
+                                                 &attachAttempted);
+  };
   auto &free = Device::devices[2];
   auto &recording = Device::devices[3];
   recording.receiving = recording.tuned = true;
@@ -118,7 +122,7 @@ int main()
   assert(!open() && !receiver.attached && free.releases == 1);
   free = {};
   free.preempted = true;
-  assert(!open() && !receiver.attached && !free.releases);
+  assert(!open() && !receiver.attached && !free.releases && attachAttempted);
 
   // A speculative receiver on a different mux blocks ordinary selection.
   // Nomination itself must not tune, attach or release any receiver.
@@ -128,7 +132,7 @@ int main()
   free = {};
   free.receiving = free.detach = true;
   free.priority = -99;
-  assert(!open() && nominate() == 2 && free.switches == 0);
+  assert(!open() && !attachAttempted && nominate() == 2 && free.switches == 0);
   for (auto flag : {&Device::occupied, &Device::replay, &Device::cam,
                     &Device::tuned}) {
     free.*flag = true;

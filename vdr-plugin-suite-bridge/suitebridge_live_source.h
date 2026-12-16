@@ -219,8 +219,12 @@ private:
         PrepareSnapshotPids(channel);
         constexpr int priority = TRANSFERPRIORITY - 1;
         receiver = std::make_unique<LiveReceiver>(channel, state, priority);
-        device = suitebridge::AttachBackground<cDevice>(channel, receiver.get(), priority);
-        if (!device && yieldDevice) {
+        bool attachAttempted = false;
+        device = suitebridge::AttachBackground<cDevice>(
+            channel, receiver.get(), priority, &attachAttempted);
+        // Never retry a receiver that may already have received packets
+        // or been preempted on another device. Yield only on admission.
+        if (!device && yieldDevice && !attachAttempted) {
           *yieldDevice = suitebridge::FindSpeculativeYieldDevice<cDevice>(
               channel, priority, MINPRIORITY);
           if (*yieldDevice >= 0) return false;

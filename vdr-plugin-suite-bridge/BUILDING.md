@@ -376,7 +376,9 @@ briefly pauses speculative re-prepare for 700 ms after a release. No local
 or entered receiver, active splice, CAM, replay, recording or other stream
 is deliberately detached. A successful response is not a tuner reservation:
 SuiteBridge resolves the channel again and repeats all normal native checks.
-Missing/declining provider, timeout or failed retry retains the ordinary
-receiver-unavailable response. Existing 50 s release and native LocalView
+No yield retry is allowed if the first selection has already attempted
+native AttachReceiver (including preemption or a failed attach); the
+receiver may already hold TS bytes. Missing/declining provider, timeout
+or failed retry retains the ordinary receiver-unavailable response. Existing 50 s release and native LocalView
 are unchanged. The transport target covers nomination and native recheck;
 provider queue tests cover bounded request/dispatch. Hardware A/B pending.
