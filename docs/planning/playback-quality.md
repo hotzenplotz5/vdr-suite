@@ -1060,11 +1060,15 @@ messages observed; causal relationship with this update not established.
   Existing real TS production-runtime fixtures now include delayed
   1500 ms H.264 progressive Copy and interlaced VAAPI cases, verifying
   existing one-socket byte-exact handoff and worker selection. CI pending.
-- SuiteBridge journal excerpt contains ten open events and no accepted
+- SuiteBridge journal excerpt contains eleven open events and no accepted
   zapcache-prefix event. No network hit proven; no reliable eligibility
   denominator because existing open logs omit independent mode/device
   and absence of an accepted prefix is not an explicit provider miss.
-  Current native STAT counters are zero, channels empty. Do not change
+  Current native STAT counters are zero, channels empty. Provider source
+  007500b confirms inactivity-based receiver release and nonblocking
+  cache/receiver lock attempts; these can yield no snapshot without an
+  actual provider defect. Inspect existing pre-tune and release logs
+  before changing cache behavior. Do not change
   tuner ownership or claim measured cache acceleration. Existing
   successful native samples and live offset remain separate.
 - Keep production at the installed 91d794d until exact candidate tests
