@@ -1437,7 +1437,7 @@ messages observed; causal relationship with this update not established.
   transport or database semantics. Regression injects discovery delay,
   checks failure remains rejected and verifies all successful log fields.
   Include in next Core candidate with already integrated late-probe fix;
-  focused CI and runtime deployment pending. No new baseline rebuild
+  focused CI 49845490641 for 131ac2f PASS (all three jobs); runtime deployment pending. No new baseline rebuild
   or production permission changes.
 
 
@@ -1448,7 +1448,7 @@ messages observed; causal relationship with this update not established.
 
 ### VAAPI.9 — isolated DRM recovery upstream candidate (2026-12-16)
 
-- Operator authorized new branch upstream/drm-recovery in hotzenplotz5/vdr-plugin-vaapivideo only. Head 029c03c4c84dea1f285c0a2526fb10f66f76707d is one commit directly on dnehring7 main 5201520841b16481ac3c17c911e63ea3e24e1089, exactly src/display.cpp, src/display.h and tests/display-recovery-contract.py. All original recovery hunks applied with unique exact context. PR #3 has no file overlap; all recovery hunks also apply with exact context to PR #4's head, without changing either PR. Original ad3d9d6 CI 49652105853 PASS and installed hardware baseline stable; isolated head static contract checks PASS, separate compile/runtime drift recovery NOT_VERIFIED. Upstream workflow only builds/releases tags; not triggered or modified. Local isolated test retrieval unavailable (DNS failure in execution environment). Attempted upstream PR creation; integration HTTP 403, manual submission pending via https://github.com/dnehring7/vdr-plugin-vaapivideo/compare/main...hotzenplotz5:upstream/drm-recovery?expand=1. Existing fork main, work/playback-quality and upstream PR branches remain unchanged.
+- Operator authorized new branch upstream/drm-recovery in hotzenplotz5/vdr-plugin-vaapivideo only. Head 029c03c4c84dea1f285c0a2526fb10f66f76707d is one commit directly on dnehring7 main 5201520841b16481ac3c17c911e63ea3e24e1089, exactly src/display.cpp, src/display.h and tests/display-recovery-contract.py. All original recovery hunks applied with unique exact context. PR #3 has no file overlap; all recovery hunks also apply with exact context to PR #4's head, without changing either PR. Original ad3d9d6 CI 49652105853 PASS and installed hardware baseline stable; isolated head static contract checks PASS, separate compile/runtime drift recovery NOT_VERIFIED. Upstream workflow only builds/releases tags; not triggered or modified. Local isolated test retrieval unavailable (DNS failure in execution environment). Attempted upstream PR creation; integration HTTP 403. Operator subsequently opened [upstream PR #5](https://github.com/dnehring7/vdr-plugin-vaapivideo/pull/5); verified open, non-draft, target main and exact head 029c03c4c84dea1f285c0a2526fb10f66f76707d. PRs #3/#4 remain open at their unchanged heads. Await maintainer review. Existing fork main, work/playback-quality and upstream PR branches remain unchanged.
 
 
 ## Ordered workstream
@@ -1464,7 +1464,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; native decode samples PASS; VIDAA deployment PASS; Samsung update and real functional A/B open |
-| VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | ZapCache upstream PR #6 open; isolated vaapivideo DRM recovery PR branch prepared, manual submission pending |
+| VAAPI.9 | Review upstreamable isolated changes and compatibility with #3/#4; maintain small fork. | ZapCache upstream PR #6 and vaapivideo DRM recovery PR #5 open; existing vaapivideo PRs #3/#4 unchanged |
 
 Next executable investigation: correlate retained network startup diagnostics,
 then choose the measured smallest startup-path change and compare against the
