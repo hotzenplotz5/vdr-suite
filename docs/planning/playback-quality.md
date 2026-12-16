@@ -1397,11 +1397,36 @@ messages observed; causal relationship with this update not established.
   artifacts; production replacement prepared via metadata-preserving
   copies. Operator read-only comparison confirmed UID=0 GID=0 mode=644
   and identical ACLs on both files against rollback (all PASS).
-  Browser visual error acceptance remains pending. No daemon or plugin
-  change required. Existing cadence result exit 0 is known, but its
-  measurement JSON has not been recovered; do not repeat the benchmark
-  without operator approval. Next hardware coverage: two simultaneous
-  independent browser streams with separate STOP and local TV preserved.
+  Browser screenshots confirmed neutral tuner-unavailable text in Home
+  and channel player, no raw reason code. Recording-specific hint has
+  automated coverage; physical browser recording hint not yet confirmed.
+  No daemon or plugin change required. Existing cadence result exit 0
+  is known, but measurement JSON has not been recovered.
+
+### VAAPI.8 — concurrent independent streams hardware PASS (2026-12-16)
+
+- Operator confirmed simultaneous arte HD and NDR FS HH HD browser
+  playback; local channel 4 NDR preserved. NDR lease
+  pl_4c798f31573b5671bdc1b641fc990790 open 17:14:11, arte lease
+  pl_30e9bdce953b1f51146b4720696cbc23 open 17:15:54. Two LISTEN
+  and two ESTAB sockets and two ffmpeg processes (15.8/15.9 percent
+  CPU, 0.8 percent memory each). Arte closed 17:16:12; NDR
+  socket remained connected, then closed 17:16:22. At 17:16:30 local
+  CHAN 4, zero live sockets, three services active. VDR PID 10920
+  differs from earlier 6728; cause not established, do not claim
+  uninterrupted service since earlier acceptance.
+- All five observed live sessions selected H264 720p progressive
+  video copy. Latest NDR/arte provision 812/1140 ms; first HTTP
+  writer 761/424 ms, 28 byte header, not first rendered frame.
+  Earlier 17:07:50/56 policy_plan_ms 1966/1558 vs later 2/2/39 ms.
+  Source review confirms this interval spans applyLive, diagnostic
+  logging, providerRuntime.current (repository reads, provider
+  capability discovery and ownership/fence verification) and command
+  construction. Copy returns early in MediaTranscodePolicy::applyImpl;
+  no evidence that GPU or policy computation caused the delays.
+  Investigate existing historical logs before considering isolated
+  subphase telemetry. Preserve authority checks and avoid rebuilding
+  the installed baseline or changing production permissions.
 
 
 ## Ordered workstream
@@ -1413,7 +1438,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Native provider and consumer exact-head CI PASS; paired ABI 2.8.4 raw/template package preparation and Image Next package PASS; local paired install/TV, ICC/JXL open |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | HEIF display derivative and API/UI wired; targeted CI and visual/performance acceptance open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Read-only 25p/50p comparison implemented; CI and GPU evidence open |
-| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; installed speculative yield, warm matching snapshot and concurrent recording protection hardware PASS; recording completed with 0 VDR errors; broader multi-stream/client acceptance open |
+| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; installed speculative yield, warm matching snapshot and concurrent recording protection hardware PASS; recording completed with 0 VDR errors; two independent browser streams and separate STOP hardware PASS; broader format/client acceptance open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; native decode samples PASS; VIDAA deployment PASS; Samsung update and real functional A/B open |
