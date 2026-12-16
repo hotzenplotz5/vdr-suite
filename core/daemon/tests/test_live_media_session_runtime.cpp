@@ -733,7 +733,11 @@ int main()
         {nullptr, false},
         // Slow first frame: the old 600 ms probe sees only PSI or no data.
         {"live-progressive-720p50.mpegts", true, false, false, 850, 3 * 188},
-        {"live-interlaced-1080i50.mpegts", false, false, true, 850, 0}
+        {"live-interlaced-1080i50.mpegts", false, false, true, 850, 0},
+        // Real host no_sample at 1408 ms: use the existing aggregate
+        // budget for late clean-start data before choosing software.
+        {"live-progressive-720p50.mpegts", true, false, false, 1500, 0},
+        {"live-interlaced-1080i50.mpegts", false, false, true, 1500, 0}
     };
     std::vector<std::string> playbackArgv;
     std::string playbackBytes;

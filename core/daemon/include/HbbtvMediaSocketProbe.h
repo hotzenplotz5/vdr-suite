@@ -216,6 +216,10 @@ private:
         // short ffprobe runs, without adding another source connection.
         const auto deadline = started + milliseconds(2100);
         const auto collectUntil = started + milliseconds(1400);
+        // A late clean-start source can deliver its first bytes after the
+        // normal collection window. Reserve 300 ms of the unchanged total
+        // budget for one real probe instead of immediately choosing fallback.
+        const auto lateCollectUntil = started + milliseconds(1800);
         const auto firstWait = started + milliseconds(600);
         std::vector<char> prefix(256 * 1024);
         std::size_t count = 0;
@@ -252,12 +256,13 @@ private:
                 (::poll(&descriptor, 1, 0) > 0 &&
                  (descriptor.revents & (POLLHUP | POLLERR | POLLNVAL)));
             const bool settled = now - lastGrowth >= milliseconds(80);
-            // The producer sends individual 188-byte packets; Unix socket
-            // bookkeeping may fill its send queue far below 192 KiB.
+            // Small writes and Unix socket bookkeeping may fill the
+            // send queue far below 192 KiB.
             // A settled smaller prefix may already carry all codec evidence.
             const bool ready = peerClosed || count >= 192 * 1024 ||
                 (settled && (count >= 16 * 1024 || now >= firstWait)) ||
-                now >= collectUntil;
+                (now >= collectUntil && (attempts != 0 || count >= 16 * 1024)) ||
+                now >= lateCollectUntil;
             if (count >= 188 && count > lastProbeBytes && ready && now < deadline) {
                 const auto remaining = duration_cast<milliseconds>(
                     deadline - steady_clock::now());
@@ -281,7 +286,8 @@ private:
                 // during ffprobe even if the collection deadline just passed.
                 continue;
             }
-            if (peerClosed || steady_clock::now() >= collectUntil) break;
+            const auto collectionDeadline = attempts == 0 ? lateCollectUntil : collectUntil;
+            if (peerClosed || steady_clock::now() >= collectionDeadline) break;
             std::this_thread::sleep_for(milliseconds(20));
         }
         evidence.attempts = attempts;

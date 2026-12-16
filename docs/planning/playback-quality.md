@@ -1031,6 +1031,48 @@ messages observed; causal relationship with this update not established.
   review; do not repeat it or change the production cadence.
 
 
+### VAAPI.4 / VAAPI.5 — measured upstream startup and late evidence candidate (2026-12-16)
+
+- Nine correlated sessions from 05:50–06:33 CET: seven H.264 1280x720p
+  copy sessions, two x264 fallbacks. Copy sessions: first TS bytes
+  623–1205 ms (mean 827), additional prefix collection 202–483 ms
+  (mean 288), probe work 170–217 ms (mean 191), aggregate probe
+  1036–1600 ms (mean 1306). Approximately 85% of this interval occurs
+  before ffprobe; primary remaining bottleneck is upstream first clean
+  frame and prefix availability, not FFmpeg subprocess execution.
+- 05:50:00: first bytes 1406 ms, first probe at 1406 ms, 6768 bytes,
+  timeout, 2120 ms elapsed, x264. Provision + HTTP writer 2855 ms.
+  05:52:17: no bytes or attempts, no_sample after 1408 ms, x264;
+  provision + HTTP writer 4252 ms. Both have unknown source evidence;
+  neither proves inadequate VAAPI hardware or calibration. The latter
+  exits at the normal 1400 ms collection deadline without using the
+  remainder of the existing 2100 ms aggregate budget.
+- Bounded candidate: retain the normal 1400 ms collection trigger for
+  useful prefixes, existing early settled/192 KiB readiness and aggregate
+  2100 ms limit. Only when no probe has run, permit late empty/tiny
+  prefix collection until 1800 ms, leaving approximately 300 ms for
+  a final first probe; do not extend the aggregate budget or HbbTV.
+  A late small prefix can grow or settle instead of being probed
+  immediately at 1400 ms. No second socket, cache of codec guesses,
+  policy or worker changes. Trade-off: a genuinely silent source can
+  take up to about 400 ms longer before unchanged fallback; a valid
+  late source may avoid software transcode. Actual benefit unverified.
+  Existing real TS production-runtime fixtures now include delayed
+  1500 ms H.264 progressive Copy and interlaced VAAPI cases, verifying
+  existing one-socket byte-exact handoff and worker selection. CI pending.
+- SuiteBridge journal excerpt contains ten open events and no accepted
+  zapcache-prefix event. No network hit proven; no reliable eligibility
+  denominator because existing open logs omit independent mode/device
+  and absence of an accepted prefix is not an explicit provider miss.
+  Current native STAT counters are zero, channels empty. Do not change
+  tuner ownership or claim measured cache acceleration. Existing
+  successful native samples and live offset remain separate.
+- Keep production at the installed 91d794d until exact candidate tests
+  and a separately authorized deployment. Further upstream/cache and
+  prefix optimisation needs measured real clean-frame/cache eligibility
+  evidence; existing 25p/50p JSON still pending.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
