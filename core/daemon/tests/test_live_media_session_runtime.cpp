@@ -46,10 +46,13 @@ public:
     std::string forcedOpenPayload;
     std::string socketPath = "/tmp/vdr-suite-live-runtime.sock";
     int discoverTimeoutsRemaining = 0;
+    int discoverDelayMs = 0;
     int statusTimeoutsRemaining = 0;
 
     vdrsuite::agent::SuiteBridgeCommandReply discoverLiveSource() override
     {
+        if (discoverDelayMs > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(discoverDelayMs));
         if (discoverTimeoutsRemaining > 0) {
             --discoverTimeoutsRemaining;
             vdrsuite::agent::SuiteBridgeCommandReply reply;
@@ -289,6 +292,22 @@ int main()
     auto preparation = providerRuntime.prepare(BackendId, ChannelId);
     assert(preparation.valid);
     assert(preparation.reasonCode == "live_provider_pinned");
+
+    // Diagnostics must attribute an injected discovery delay to discovery,
+    // without changing authority or admitting a failed provider check.
+    vdrsuite::agent::BackendAgentLiveProviderTimings fenceTimings;
+    std::string fenceReason;
+    transport.discoverDelayMs = 60;
+    assert(providerRuntime.current(preparation, fenceReason, &fenceTimings));
+    assert(fenceTimings.discoveryMs >= 60);
+    assert(fenceTimings.agentLookupMs >= 0 && fenceTimings.cursorMs >= 0 &&
+           fenceTimings.channelsMs >= 0 && fenceTimings.ownershipMs >= 0 &&
+           fenceTimings.authorityMs >= 0);
+    transport.discoverDelayMs = 0;
+    transport.discoverTimeoutsRemaining = 1;
+    assert(!providerRuntime.current(preparation, fenceReason, &fenceTimings));
+    assert(fenceTimings.discoveryMs >= 0 && fenceTimings.ownershipMs == -1 &&
+           fenceTimings.authorityMs == -1);
 
     const auto independent = providerRuntime.prepare(BackendId, ChannelId,
         vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent);
@@ -851,6 +870,15 @@ int main()
         assert(log.find("first_probe_ms=-1") == std::string::npos);
         assert(log.find("probe_work_ms=") != std::string::npos);
         assert(log.find("total_provision_ms=") != std::string::npos);
+        for (const char* field : {"policy_apply_ms=", "probe_log_ms=",
+                "provider_fence_ms=", "provider_agent_lookup_ms=",
+                "provider_cursor_ms=", "provider_channels_ms=",
+                "provider_discovery_ms=", "provider_ownership_ms=",
+                "provider_authority_ms=", "command_plan_ms="}) {
+            const auto offset = log.find(field);
+            assert(offset != std::string::npos);
+            assert(std::stoll(log.substr(offset + std::string(field).size())) >= 0);
+        }
         assert(log.find("inherited_socket=1") != std::string::npos);
         assert(log.find(transport.socketPath) == std::string::npos);
         producer.join();

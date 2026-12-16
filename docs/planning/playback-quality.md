@@ -1424,9 +1424,21 @@ messages observed; causal relationship with this update not established.
   capability discovery and ownership/fence verification) and command
   construction. Copy returns early in MediaTranscodePolicy::applyImpl;
   no evidence that GPU or policy computation caused the delays.
-  Investigate existing historical logs before considering isolated
-  subphase telemetry. Preserve authority checks and avoid rebuilding
-  the installed baseline or changing production permissions.
+  Historical logs: agent lease renewal 4774840 us, health observation
+  533141 us, heartbeat total 5458172 us at 17:07:56–57; concurrent EPG
+  metadata and successful live capability operations. No
+  BACKEND_AGENT_RENEW_LEASE_SLOW today (diagnostic present in deployed
+  91d794d source), so a database transaction lock is not established.
+  Add request-local numeric subphase telemetry to the existing
+  live_startup line: policy application, probe logging, provider fence,
+  agent lookup, observation cursor, channel facts, capability discovery,
+  ownership, authority and final command construction. Retain the old
+  aggregate field and all authority checks; no changes to encoder,
+  transport or database semantics. Regression injects discovery delay,
+  checks failure remains rejected and verifies all successful log fields.
+  Include in next Core candidate with already integrated late-probe fix;
+  focused CI and runtime deployment pending. No new baseline rebuild
+  or production permission changes.
 
 
 ## Ordered workstream

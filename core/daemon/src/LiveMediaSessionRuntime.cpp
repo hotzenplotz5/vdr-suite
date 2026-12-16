@@ -261,6 +261,7 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         presentation.reason = "live_progressive_h264_video_copy_selected";
     }
     result.presentation = sessionPolicy.applyLive(presentation, evidence.format, clientCapabilities);
+    const auto policyApplied = Clock::now();
     // Keep source evidence separate from the calibrated encoder decision.
     // These bounded numeric diagnostics do not expose private socket paths.
     std::cerr << "live_codec_probe session_id=" << sessionId
@@ -297,7 +298,9 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
     // Re-check the authority after probing and before handing the sole
     // connected descriptor to the FFmpeg worker.
     providerReason.clear();
-    if (!providerRuntime_.current(preparation, providerReason)) {
+    vdrsuite::agent::BackendAgentLiveProviderTimings fenceTimings;
+    const auto fenceStarted = Clock::now();
+    if (!providerRuntime_.current(preparation, providerReason, &fenceTimings)) {
         closeProvider();
         result.reasonCode = providerReason.empty()
             ? "live_provider_fence_stale_before_worker" : providerReason;
@@ -305,6 +308,7 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         return result;
     }
 
+    const auto fenceChecked = Clock::now();
     const auto command = builder.build(
         result.presentation,
         opened.unixSocketPath,
@@ -375,6 +379,16 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
               << " socket_connect_ms=" << ms(connectStarted, connected)
               << " codec_probe_ms=" << ms(connected, probed)
               << " policy_plan_ms=" << ms(probed, spawnStarted)
+              << " policy_apply_ms=" << ms(probed, policyApplied)
+              << " probe_log_ms=" << ms(policyApplied, fenceStarted)
+              << " provider_fence_ms=" << ms(fenceStarted, fenceChecked)
+              << " provider_agent_lookup_ms=" << fenceTimings.agentLookupMs
+              << " provider_cursor_ms=" << fenceTimings.cursorMs
+              << " provider_channels_ms=" << fenceTimings.channelsMs
+              << " provider_discovery_ms=" << fenceTimings.discoveryMs
+              << " provider_ownership_ms=" << fenceTimings.ownershipMs
+              << " provider_authority_ms=" << fenceTimings.authorityMs
+              << " command_plan_ms=" << ms(fenceChecked, spawnStarted)
               << " worker_start_ms=" << ms(spawnStarted, ready)
               << " total_provision_ms=" << ms(started, ready)
               << " video=" << (result.presentation.videoAction == MediaTrackAction::Copy ? "copy" :
