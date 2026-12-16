@@ -1276,6 +1276,44 @@ messages observed; causal relationship with this update not established.
   yield, local channel/recording protection, release after STOP.
 
 
+### VAAPI.5 / VAAPI.8 — installed speculative tuner yield hardware PASS (2026-12-16)
+
+- Exact installed versions confirmed at 16:14:
+  SuiteBridge 0.14.1-1~exp2+playback.91d794d.2.9b98093 and
+  ZapCache 0.0.1+git20261215-007500b-0yavdr0~resolute+playback2.8ed20f0.
+  Staging /var/tmp/vaapi8-yield.Rx83Tm, checksums and source manifest PASS,
+  prior rollback packages retained in /var/tmp/vaapi8.oVQyVU/network.
+  APT simulation two upgrades only. VDR PID 6728; all three services active.
+  Installed daemon SHA256 remains
+  c192e163b3e21c63fd7939abeaac9f01c2d8934bfaa66c6543b50f6434b297a8
+  (91d794d), no new core deployment or build.
+- 16:14:53 local channel 5, 16:14:55 channel 4 NDR HD; 16:14:56
+  ZapCache channel 3 arte HD on device 1, STAT 16:15:00 135 frames.
+  16:15:11 provider log yielded speculative receiver on device 1,
+  SuiteBridge event=zapcache-yield lease=pl_9094610d56afdf83f77d7d6715dbf1fa,
+  then event=open for C-1-1051-10301 in same second. Explicit close
+  16:15:14. Positive real hardware proof of automatic provider-owned
+  handoff on a different mux, before the existing idle timeout.
+  First TS 100 ms, first probe 565 ms, probe work 287 ms, total probe
+  853 ms, provider open 477 ms, provision 1464 ms, HTTP writer 28 ms,
+  phase sum 1492 ms, H.264 720p progressive copy.
+- Subsequent ZDFinfo HD C-1-1079-11170 opened 16:15:25, first TS
+  341 ms, probe 775 ms, provider open 93 ms, provision 879 ms,
+  HTTP writer 666 ms, phase sum 1545 ms, copy. No yield required
+  for this second lease (cache had already yielded). Compared with
+  baseline ZDFinfo phase sum 2166 ms, one sample ~29% lower, not
+  a statistical performance claim or first visible picture timing.
+  Local CHAN at 16:15:30 remained 4 NDR HD. First lease closed;
+  second lease pl_3e3fd253b8d503eafd6f39d63e32afa4 still LISTEN/ESTAB
+  at readback, not a leak or STOP evidence for that lease.
+- Hardware acceptance: speculative-yield path PASS for observed
+  different-mux request, local channel unchanged, first lease closed.
+  Warm matching network snapshot acceptance remains open, as does
+  real simultaneous recording protection and second lease cleanup.
+  No need to reinstall these plugins or repeat the yield test.
+  Native 50 s release unchanged. Do not equate yield with snapshot hit.
+
+
 ## Ordered workstream
 
 | Phase | Deliverable / observable result | Status |
@@ -1285,7 +1323,7 @@ messages observed; causal relationship with this update not established.
 | VAAPI.2 | Native photo quality and format extensions in existing Image Next path; optional output collaboration evaluated. | Native provider and consumer exact-head CI PASS; paired ABI 2.8.4 raw/template package preparation and Image Next package PASS; local paired install/TV, ICC/JXL open |
 | VAAPI.3 | Fullscreen Web photo quality separately from gallery thumbnail budget; real visual and performance evidence. | HEIF display derivative and API/UI wired; targeted CI and visual/performance acceptance open |
 | VAAPI.4 | Existing media pipeline: 50p and profile-aware fallback, timestamp and startup correctness, HDR policy, measured impact. | Read-only 25p/50p comparison implemented; CI and GPU evidence open |
-| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; new candidate hardware and warm snapshot open |
+| VAAPI.5 | Evaluate network ZapCache viability; integrate only with established provider/receiver ownership. | Source integrated; paired speculative-yield CI and Resolute packages PASS; baseline tuner conflict A/B and STOP PASS; installed speculative yield hardware PASS; warm snapshot and concurrent recording protection open |
 | VAAPI.6 | MP3 decoder/precision/resampling improvements without loss of Gapless, ReplayGain or existing catalog. | Current source and package CI PASS; APE/WMA Pro/Lossless fixture and physical HDMI open |
 | VAAPI.7 | Required client changes in existing Samsung AVPlay, VIDAA and SuiteOSD lifecycles; Web parity. | Samsung direct AVPlay 245/245 PASS; VIDAA MSE cleanup/timing 619/619 PASS; SuiteOSD ABI unchanged (14/14 baseline PASS); Web transport fix committed; Streamdev server patch and real hardware open |
 | VAAPI.8 | Cumulative focused source, CI/package and real device A/B acceptance, including concurrent recordings, Home navigation, HbbTV and release of resources. | Native packages, DRM recovery install and Core/Web/Agent/gallery/HEIF deployment identity PASS; native decode samples PASS; VIDAA deployment PASS; Samsung update and real functional A/B open |
