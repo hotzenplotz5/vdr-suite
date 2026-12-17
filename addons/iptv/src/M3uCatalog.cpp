@@ -48,11 +48,27 @@ Attributes attributes(std::string_view s) {
     return out;
 }
 }
-M3uCatalog parseM3u(std::istream& input) {
+M3uCatalog parseM3u(std::istream& input, const M3uLimits& limits) {
     M3uCatalog result;
     M3uEntry pending;
     bool waiting = false, first = true;
-    for (std::string line; std::getline(input, line);) {
+    std::size_t bytes = 0;
+    // Bound allocations while reading, not after an unbounded getline.
+    const auto readLine = [&](std::string& line) {
+        line.clear();
+        for (char ch; input.get(ch);) {
+            if (bytes == limits.maxBytes ||
+                (ch != '\n' && line.size() == limits.maxLineBytes)) {
+                result.limitExceeded = true;
+                return false;
+            }
+            ++bytes;
+            if (ch == '\n') return true;
+            line.push_back(ch);
+        }
+        return !line.empty();
+    };
+    for (std::string line; readLine(line);) {
         auto s = trim(line);
         if (first) {
             first = false;
@@ -90,13 +106,24 @@ M3uCatalog parseM3u(std::istream& input) {
         } else if (waiting && s.front() != '#') {
             pending.url = std::string(s);
             if (pending.name.empty()) ++result.incomplete;
-            else result.entries.push_back(std::move(pending));
+            else {
+                if (result.entries.size() == limits.maxEntries) {
+                    result.limitExceeded = true;
+                    break;
+                }
+                result.entries.push_back(std::move(pending));
+            }
             waiting = false;
         }
     }
     if (waiting) ++result.incomplete;
     result.readError = input.bad() || (input.fail() && !input.eof());
-    if (result.hls) result.entries.clear(); // HLS segment lists are not channel catalogs.
+    if (result.readError || result.limitExceeded) {
+        result.entries.clear();
+        result.defaults.clear();
+    } else if (result.hls) {
+        result.entries.clear(); // HLS segment lists are not channel catalogs.
+    }
     return result;
 }
 }

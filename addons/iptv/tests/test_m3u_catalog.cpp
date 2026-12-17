@@ -45,5 +45,24 @@ int main() {
     assert(!invalid.header && invalid.entries.empty());
     std::istringstream bad; bad.setstate(std::ios::badbit);
     assert(parseM3u(bad).readError);
+    const std::string one = "#EXTM3U\n#EXTINF:-1,One\nhttps://example.test/one";
+    const std::string two = one + "\n#EXTINF:-1,Two\nhttps://example.test/two\n";
+    using vdrsuite::iptv::M3uLimits;
+    std::istringstream exact(one);
+    const auto exactCatalog = parseM3u(exact, M3uLimits{one.size(), 24, 1});
+    assert(!exactCatalog.limitExceeded && !exactCatalog.readError && exactCatalog.entries.size() == 1);
+    std::istringstream total(two);
+    const auto totalCatalog = parseM3u(total, M3uLimits{one.size(), 100, 10});
+    assert(totalCatalog.limitExceeded && totalCatalog.entries.empty() && totalCatalog.defaults.empty());
+    std::istringstream longLine(one + "\n" + std::string(1000, 'x'));
+    const auto lineCatalog = parseM3u(longLine, M3uLimits{2000, 24, 10});
+    assert(lineCatalog.limitExceeded && lineCatalog.entries.empty());
+    std::istringstream entries(two);
+    const auto entryCatalog = parseM3u(entries, M3uLimits{2000, 100, 1});
+    assert(entryCatalog.limitExceeded && entryCatalog.entries.empty());
+    std::istringstream empty("");
+    assert(!parseM3u(empty, M3uLimits{0, 0, 0}).limitExceeded);
+    std::istringstream zero(one);
+    assert(parseM3u(zero, M3uLimits{0, 100, 1}).limitExceeded);
     std::cout << "IPTV M3U catalog parser: PASS\n";
 }
