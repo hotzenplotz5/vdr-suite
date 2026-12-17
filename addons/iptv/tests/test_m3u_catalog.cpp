@@ -123,5 +123,27 @@ int main() {
     const auto latestGood = source.snapshot();
     assert(source.finishRefresh(emptyRefresh, invalid) == M3uRefreshResult::emptyCatalog);
     assert(source.snapshot() == latestGood);
+    using vdrsuite::iptv::M3uContentKind;
+    using vdrsuite::iptv::classifyM3uEntry;
+    assert(classifyM3uEntry(props.entries[0]) == M3uContentKind::radio);
+    assert(classifyM3uEntry(props.entries[1]) == M3uContentKind::vod);
+    assert(classifyM3uEntry(props.entries[2]) == M3uContentKind::unknown);
+    auto browseData = c;
+    for (int i = 0; i < 150; ++i) browseData.entries.push_back(c.entries[0]);
+    const auto browseRefresh = source.beginRefresh();
+    assert(source.finishRefresh(browseRefresh, std::move(browseData)) == M3uRefreshResult::published);
+    const auto view = source.browse("NEWS", std::string("News, HD"));
+    assert(view.total() == 151 && view.groups().at("News, HD") == 151);
+    assert(view.page(0, 1000).size() == 100);
+    assert(view.page(100, 1000).size() == 51);
+    assert(view.page(151).empty() && view.page(0, 0).empty());
+    const auto selected = source.resolve(view, view.page(100, 1)[0].position);
+    assert(selected && selected->url == "https://example.test/live?token=one");
+    assert(!otherSource.resolve(view, 100) && !source.resolve(view, 151));
+    const auto replacement = source.beginRefresh();
+    assert(source.finishRefresh(replacement, next) == M3uRefreshResult::published);
+    assert(!source.resolve(view, 0));
+    assert(selected->url == "https://example.test/live?token=one");
+    assert(view.page(100).size() == 50); // existing readers retain their view
     std::cout << "IPTV M3U catalog parser: PASS\n";
 }
