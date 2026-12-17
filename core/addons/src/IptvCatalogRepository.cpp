@@ -1,0 +1,164 @@
+#include "IptvCatalogRepository.h"
+#include "Database.h"
+
+#include <sqlite3.h>
+#include <algorithm>
+#include <climits>
+
+namespace vdrsuite::iptv {
+namespace {
+class Statement {
+public:
+    Statement(Database& db, const char* sql) {
+        if (db.handle() && sqlite3_prepare_v2(db.handle(), sql, -1, &s_, nullptr) != SQLITE_OK)
+            s_ = nullptr;
+    }
+    ~Statement() { sqlite3_finalize(s_); }
+    Statement(const Statement&) = delete;
+    Statement& operator=(const Statement&) = delete;
+    bool text(int i, const std::string& v) {
+        return s_ && v.size() <= INT_MAX && sqlite3_bind_text(s_, i, v.data(),
+            static_cast<int>(v.size()), SQLITE_TRANSIENT) == SQLITE_OK;
+    }
+    bool number(int i, std::int64_t v) { return s_ && sqlite3_bind_int64(s_, i, v) == SQLITE_OK; }
+    int step() { return s_ ? sqlite3_step(s_) : SQLITE_ERROR; }
+    bool reset() { return s_ && sqlite3_reset(s_) == SQLITE_OK && sqlite3_clear_bindings(s_) == SQLITE_OK; }
+    std::string value(int i) {
+        const auto* p = sqlite3_column_text(s_, i);
+        return p ? std::string(reinterpret_cast<const char*>(p), sqlite3_column_bytes(s_, i)) : std::string{};
+    }
+    std::int64_t integer(int i) { return sqlite3_column_int64(s_, i); }
+private:
+    sqlite3_stmt* s_ = nullptr;
+};
+class Transaction {
+public:
+    explicit Transaction(Database& db) : db_(db), active_(!db.transactionActive() && db.execute("BEGIN IMMEDIATE;")) {}
+    ~Transaction() { if (active_) db_.execute("ROLLBACK;"); }
+    bool active() const { return active_; }
+    bool commit() { if (!active_ || !db_.execute("COMMIT;")) return false; active_ = false; return true; }
+private:
+    Database& db_;
+    bool active_;
+};
+std::string randomId(Database& db) {
+    Statement s(db, "SELECT lower(hex(randomblob(16)));");
+    return s.step() == SQLITE_ROW ? s.value(0) : std::string{};
+}
+bool key(Statement& s, const SourceMetadata& e) { return s.text(1,e.backendId) && s.text(2,e.sourceId); }
+bool pending(Statement& s, const SourceMetadata& e, const std::string& g) {
+    return key(s,e) && s.number(3,e.revision) && s.text(4,g);
+}
+bool changed(Database& db, Statement& s) { return s.step() == SQLITE_DONE && sqlite3_changes(db.handle()) == 1; }
+SourceMetadata sourceRow(Statement& s) {
+    return {s.value(0),s.value(1),s.value(2),s.value(3),s.integer(4),s.integer(5),s.value(6)};
+}
+}
+
+bool IptvCatalogRepository::ensureSchema() {
+    auto lease = db_.acquireTransactionLease();
+    Transaction tx(db_);
+    return tx.active() && db_.execute(
+        "CREATE TABLE IF NOT EXISTS iptv_sources ("
+        "backend_id TEXT NOT NULL,source_id TEXT NOT NULL,name TEXT NOT NULL,kind TEXT NOT NULL,"
+        "revision INTEGER NOT NULL,active_revision INTEGER NOT NULL DEFAULT 0,"
+        "active_generation TEXT NOT NULL DEFAULT '',pending_generation TEXT NOT NULL DEFAULT '',"
+        "PRIMARY KEY(backend_id,source_id));"
+        "CREATE TABLE IF NOT EXISTS iptv_catalog_entries ("
+        "backend_id TEXT NOT NULL,source_id TEXT NOT NULL,generation TEXT NOT NULL,"
+        "entry_id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position>=0),"
+        "name TEXT NOT NULL,group_name TEXT NOT NULL,kind TEXT NOT NULL,provider_hint TEXT NOT NULL,"
+        "PRIMARY KEY(backend_id,source_id,generation,entry_id),"
+        "UNIQUE(backend_id,source_id,generation,position),"
+        "FOREIGN KEY(backend_id,source_id) REFERENCES iptv_sources(backend_id,source_id));"
+        "CREATE INDEX IF NOT EXISTS iptv_catalog_group_page ON iptv_catalog_entries"
+        "(backend_id,source_id,generation,group_name,position);") && tx.commit();
+}
+std::optional<SourceMetadata> IptvCatalogRepository::create(const std::string& backend,
+    const std::string& name, const std::string& kind) {
+    auto lease = db_.acquireTransactionLease();
+    const auto id = randomId(db_);
+    Statement s(db_, "INSERT INTO iptv_sources(backend_id,source_id,name,kind,revision) VALUES(?1,?2,?3,?4,1);");
+    if (backend.empty() || name.empty() || kind.empty() || id.empty() || !s.text(1,backend) ||
+        !s.text(2,id) || !s.text(3,name) || !s.text(4,kind) || !changed(db_,s)) return std::nullopt;
+    return SourceMetadata{backend,id,name,kind,1,0,{}};
+}
+std::optional<SourceMetadata> IptvCatalogRepository::read(const std::string& backend, const std::string& source) {
+    auto lease = db_.acquireTransactionLease();
+    Statement s(db_, "SELECT backend_id,source_id,name,kind,revision,active_revision,active_generation "
+        "FROM iptv_sources WHERE backend_id=?1 AND source_id=?2;");
+    if (!s.text(1,backend) || !s.text(2,source) || s.step()!=SQLITE_ROW) return std::nullopt;
+    return sourceRow(s);
+}
+std::optional<std::vector<SourceMetadata>> IptvCatalogRepository::list(const std::string& backend) {
+    auto lease = db_.acquireTransactionLease();
+    Statement s(db_, "SELECT backend_id,source_id,name,kind,revision,active_revision,active_generation "
+        "FROM iptv_sources WHERE backend_id=?1 ORDER BY name,source_id;");
+    if (!s.text(1,backend)) return std::nullopt;
+    std::vector<SourceMetadata> result;
+    int rc;
+    while ((rc=s.step())==SQLITE_ROW) result.push_back(sourceRow(s));
+    if (rc!=SQLITE_DONE) return std::nullopt;
+    return result;
+}
+bool IptvCatalogRepository::update(const SourceMetadata& e, const std::string& name, const std::string& kind) {
+    auto lease = db_.acquireTransactionLease();
+    Statement s(db_, "UPDATE iptv_sources SET name=?4,kind=?5,revision=revision+1,pending_generation='' "
+        "WHERE backend_id=?1 AND source_id=?2 AND revision=?3;");
+    return !name.empty() && !kind.empty() && key(s,e) && s.number(3,e.revision) &&
+        s.text(4,name) && s.text(5,kind) && changed(db_,s);
+}
+std::optional<std::string> IptvCatalogRepository::begin(const SourceMetadata& e) {
+    auto lease = db_.acquireTransactionLease();
+    const auto g = randomId(db_);
+    Statement s(db_, "UPDATE iptv_sources SET pending_generation=?4 "
+        "WHERE backend_id=?1 AND source_id=?2 AND revision=?3;");
+    if (g.empty() || !pending(s,e,g) || !changed(db_,s)) return std::nullopt;
+    return g;
+}
+bool IptvCatalogRepository::append(const SourceMetadata& e, const std::string& g, const std::vector<CatalogRow>& rows) {
+    if (g.empty() || rows.empty() || rows.size()>1000) return false;
+    auto lease = db_.acquireTransactionLease();
+    Transaction tx(db_);
+    if (!tx.active()) return false;
+    Statement check(db_, "SELECT 1 FROM iptv_sources WHERE backend_id=?1 AND source_id=?2 AND revision=?3 AND pending_generation=?4;");
+    if (!pending(check,e,g) || check.step()!=SQLITE_ROW || check.step()!=SQLITE_DONE) return false;
+    Statement s(db_, "INSERT INTO iptv_catalog_entries(backend_id,source_id,generation,entry_id,position,name,group_name,kind,provider_hint) "
+        "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9);");
+    for (const auto& row : rows) {
+        if (row.entryId.empty() || !key(s,e) || !s.text(3,g) || !s.text(4,row.entryId) || !s.number(5,row.position) ||
+            !s.text(6,row.name) || !s.text(7,row.group) || !s.text(8,row.kind) || !s.text(9,row.providerHint) ||
+            s.step()!=SQLITE_DONE || !s.reset()) return false;
+    }
+    return tx.commit();
+}
+bool IptvCatalogRepository::publish(const SourceMetadata& e, const std::string& g, std::int64_t count) {
+    if (g.empty() || count<=0) return false;
+    auto lease = db_.acquireTransactionLease();
+    // Unique nonnegative positions plus count and endpoints prove a complete contiguous generation.
+    Statement s(db_, "UPDATE iptv_sources SET active_generation=?4,active_revision=revision,pending_generation='' "
+        "WHERE backend_id=?1 AND source_id=?2 AND revision=?3 AND pending_generation=?4 "
+        "AND (SELECT count(*)=?5 AND min(position)=0 AND max(position)=?5-1 FROM iptv_catalog_entries "
+        "WHERE backend_id=?1 AND source_id=?2 AND generation=?4);");
+    return pending(s,e,g) && s.number(5,count) && changed(db_,s);
+}
+std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceMetadata& e,
+    const std::optional<std::string>& group, std::int64_t after, std::int64_t limit) {
+    auto lease = db_.acquireTransactionLease();
+    const auto current = read(e.backendId,e.sourceId);
+    if (!current || current->activeGeneration!=e.activeGeneration || limit<0) return std::nullopt;
+    std::vector<CatalogRow> result;
+    if (e.activeGeneration.empty()) return result;
+    Statement s(db_, group ?
+        "SELECT entry_id,name,group_name,kind,provider_hint,position FROM iptv_catalog_entries "
+        "WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND position>?4 AND group_name=?6 ORDER BY position LIMIT ?5;" :
+        "SELECT entry_id,name,group_name,kind,provider_hint,position FROM iptv_catalog_entries "
+        "WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND position>?4 ORDER BY position LIMIT ?5;");
+    if (!key(s,e) || !s.text(3,e.activeGeneration) || !s.number(4,after) || !s.number(5,std::min<std::int64_t>(100,limit)) ||
+        (group && !s.text(6,*group))) return std::nullopt;
+    int rc;
+    while ((rc=s.step())==SQLITE_ROW) result.push_back({s.value(0),s.value(1),s.value(2),s.value(3),s.value(4),s.integer(5)});
+    if (rc!=SQLITE_DONE) return std::nullopt;
+    return result;
+}
+} // namespace vdrsuite::iptv

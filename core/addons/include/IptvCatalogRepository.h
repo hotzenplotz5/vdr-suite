@@ -1,0 +1,46 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+class Database;
+
+namespace vdrsuite::iptv {
+struct SourceMetadata {
+    std::string backendId, sourceId, name, kind;
+    std::int64_t revision = 0, activeRevision = 0;
+    std::string activeGeneration;
+};
+struct CatalogRow {
+    std::string entryId, name, group, kind, providerHint;
+    std::int64_t position = 0;
+};
+
+// Core-owned metadata only. The caller owns authorization, private locator
+// storage and entry identity reconciliation. No URLs, credentials or raw
+// provider options belong in this repository. No network I/O under its lease.
+class IptvCatalogRepository final {
+public:
+    explicit IptvCatalogRepository(Database& db) : db_(db) {}
+    bool ensureSchema();
+    std::optional<SourceMetadata> create(const std::string& backend,
+        const std::string& name, const std::string& kind);
+    std::optional<SourceMetadata> read(const std::string& backend, const std::string& source);
+    std::optional<std::vector<SourceMetadata>> list(const std::string& backend);
+    bool update(const SourceMetadata& expected, const std::string& name, const std::string& kind);
+    std::optional<std::string> begin(const SourceMetadata& expected);
+    bool append(const SourceMetadata& expected, const std::string& generation,
+        const std::vector<CatalogRow>& rows);
+    // Metadata publication only. The production owner must first durably
+    // prepare matching private locator material; this is not playback admission.
+    bool publish(const SourceMetadata& expected, const std::string& generation,
+        std::int64_t expectedCount);
+    std::optional<std::vector<CatalogRow>> page(const SourceMetadata& source,
+        const std::optional<std::string>& group, std::int64_t after = -1,
+        std::int64_t limit = 50);
+private:
+    Database& db_;
+};
+} // namespace vdrsuite::iptv

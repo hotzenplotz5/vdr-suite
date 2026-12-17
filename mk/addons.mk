@@ -906,7 +906,7 @@ test-addon-weather-frontend:
 test-ci-frontend: test-addon-weather-frontend
 test-frontend-contracts: test-addon-weather-frontend
 
-# Standalone IPTV source parser and local HTTP fixture, no VDR or external provider access.
+# Standalone IPTV parser, local HTTP fixture and SQLite repository tests.
 .PHONY: test-addon-iptv-m3u
 test-addon-iptv-m3u:
 	mkdir -p "$(BUILD_DIR)/addons"
@@ -921,3 +921,8 @@ test-addon-iptv-m3u:
 		addons/iptv/src/M3uHttpSource.cpp addons/iptv/tests/test_m3u_http_source.cpp \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_m3u_http_source"
 	python3 addons/iptv/tests/test_m3u_http_fixture.py "$(BUILD_DIR)/addons/test_m3u_http_source"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I core/sqlite/include -I core/addons/include \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		core/addons/tests/test_iptv_catalog_repository.cpp \
+		-lsqlite3 -o "$(BUILD_DIR)/addons/test_iptv_catalog_repository"
+	"$(BUILD_DIR)/addons/test_iptv_catalog_repository"
