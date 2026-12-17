@@ -77,3 +77,7 @@ Use Zabrimus's maintained IPTV plugin as preferred upstream **if the packaged ba
 ## IPTV.0 package candidate checkpoint — 17.12.2026
 
 Actual yaVDR host evidence confirms the seahawk VDR 2.8.4 PPA offers `vdr-plugin-iptv=2.6.13+git20261212-12-3080fd9-0yavdr0~resolute`, advertising the reviewed Zabrimus revision prefix and matching VDR ABI dependency. Prefer this existing package; no fork or own Launchpad recipe now. See [evaluation](EVALUATION.md#iptv0--actual-yavdr-package-candidate-evidence-17122026). Plugin not installed; simulated dependency resolution, separately authorized installation, native TS receiver/tune/record/EPG and MLD proof remain open. Continue independent IPTV source work without treating hardware acceptance as a general development gate.
+
+### Packaged installation checkpoint (17.12.2026)
+
+yaVDR install PASS with existing seahawk package; library ABI suffix .14 and enabled conf.d symlink observed, VDR active with unchanged PID. Native plugin loading and all tune/record/EPG acceptance remain open. No own fork or recipe necessary at this point. See [evaluation](EVALUATION.md#iptv0--packaged-yavdr-installation-17122026).
