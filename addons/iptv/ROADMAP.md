@@ -101,3 +101,7 @@ REAL-YAVDR PASS: native IPTV timer on I-1-9900-1, 36 s recording, VDR stopped ti
 ### Channel visibility finding (17.12.2026)
 
 Native VDR and RESTfulAPI return 345 including I-1-9900-1; persistent Suite channel cache still 344, prior browser 344. Investigate existing change-state/SSE and in-memory public-v1 snapshot before attributing cause to persistence or UI. Temporary test channel retained for diagnosis. No new polling/cache and no restart workaround. See evaluation; general channel publication may need a narrowly scoped fix in existing owner, not IPTV plugin.
+
+### RESTfulAPI native channel notification investigation (17.12.2026)
+
+Existing SSE socket connected; last recorded channel hints precede controlled native list changes. Reviewed RESTfulAPI 1962a93 and VDR 2.8.4 source: ChannelChange/LiveView ChannelSwitch callbacks are not a complete list-revision signal for NEWC/DELC. Candidate upstream notification gap; verify exact installed package through counter before/after controlled fixture mutation. Prefer existing native revision/state-key and RESTfulAPI tracker/SSE, no new polling, cache or restart workaround. Existing RESTfulAPI fork can be used if correction is needed and scope authorized. See evaluation. Native live and EPG still open; IPTV source development independent.
