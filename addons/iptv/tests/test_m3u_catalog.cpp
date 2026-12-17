@@ -1,4 +1,5 @@
 #include "M3uCatalog.h"
+#include "M3uSourceCatalog.h"
 #include <cassert>
 #include <sstream>
 #include <iostream>
@@ -89,5 +90,38 @@ int main() {
     assert(matches[3].state == M3uMatchState::ambiguous && matches[4].state == M3uMatchState::ambiguous);
     const auto different = matchM3uIdentityHints("source-a", old, "source-b", next);
     assert(different[1].state == M3uMatchState::unmatched && !different[1].previousIndex);
+    using vdrsuite::iptv::M3uSourceCatalog;
+    using vdrsuite::iptv::M3uRefreshResult;
+    M3uSourceCatalog source, otherSource;
+    assert(!source.snapshot());
+    const auto firstRefresh = source.beginRefresh();
+    assert(source.finishRefresh(firstRefresh, old) == M3uRefreshResult::published);
+    const auto lastGood = source.snapshot();
+    assert(lastGood && lastGood->entries.size() == 4);
+    const auto older = source.beginRefresh();
+    const auto newer = source.beginRefresh();
+    assert(older->cancelled() && !newer->cancelled());
+    assert(source.finishRefresh(older, next) == M3uRefreshResult::stale);
+    assert(source.snapshot() == lastGood);
+    assert(source.finishRefresh(newer, h) == M3uRefreshResult::mediaManifest);
+    assert(source.snapshot() == lastGood);
+    const auto failedRefresh = source.beginRefresh();
+    assert(source.finishRefresh(failedRefresh, totalCatalog) == M3uRefreshResult::limitExceeded);
+    assert(source.snapshot() == lastGood);
+    const auto aborted = source.beginRefresh();
+    source.cancelRefresh();
+    assert(aborted->cancelled());
+    assert(source.finishRefresh(aborted, next) == M3uRefreshResult::stale);
+    assert(source.snapshot() == lastGood);
+    const auto retry = source.beginRefresh();
+    const auto foreign = otherSource.beginRefresh();
+    assert(source.finishRefresh(foreign, next) == M3uRefreshResult::stale);
+    assert(source.finishRefresh(retry, next) == M3uRefreshResult::published);
+    assert(source.snapshot()->entries.size() == 5 && lastGood->entries.size() == 4);
+    assert(source.finishRefresh(retry, old) == M3uRefreshResult::stale);
+    const auto emptyRefresh = source.beginRefresh();
+    const auto latestGood = source.snapshot();
+    assert(source.finishRefresh(emptyRefresh, invalid) == M3uRefreshResult::emptyCatalog);
+    assert(source.snapshot() == latestGood);
     std::cout << "IPTV M3U catalog parser: PASS\n";
 }
