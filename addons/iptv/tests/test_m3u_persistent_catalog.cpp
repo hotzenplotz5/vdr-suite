@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 using namespace vdrsuite::iptv;
-int main() {
+int main(int argc, char** argv) {
     auto root=(std::filesystem::temp_directory_path()/"iptv-persistent-XXXXXX").string();
     assert(mkdtemp(root.data()));
     const auto privateDir=(std::filesystem::path(root)/"private").string();
@@ -64,6 +64,23 @@ int main() {
     const auto final=repo.read("backend-a",source->sourceId);
     assert(final&&repo.page(*final,{})->at(0).entryId!=id);
     assert(!owner.resolve(*final,id));
+    if(argc==2) {
+        const auto http=repo.create("backend-a","HTTP","m3u-url");
+        assert(http);
+        const std::string base=argv[1];
+        const auto fetched=owner.refreshHttp(*http,base+"/redirect");
+        assert(fetched.state==PersistentRefreshState::published&&fetched.httpStatus==200);
+        const auto current=repo.read("backend-a",http->sourceId);
+        assert(current);
+        const auto rows=repo.page(*current,{});
+        assert(rows&&rows->size()==1&&rows->at(0).name=="News");
+        assert(owner.resolve(*current,rows->at(0).entryId)=="http://example.test/stream?token=fixture");
+        const auto failure=owner.refreshHttp(*current,base+"/error");
+        assert(failure.state==PersistentRefreshState::acquisitionFailed&&failure.httpStatus==403);
+        assert(repo.read("backend-a",http->sourceId)->activeGeneration==current->activeGeneration);
+        assert(owner.resolve(*current,rows->at(0).entryId));
+        std::cout<<"IPTV persistent HTTP publication: PASS\n";
+    }
     db.close();
     std::filesystem::remove_all(root);
     std::cout<<"IPTV persistent M3U catalog: PASS\n";

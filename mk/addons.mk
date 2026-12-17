@@ -937,4 +937,4 @@ test-addon-iptv-m3u:
 		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp \
 		addons/iptv/tests/test_m3u_persistent_catalog.cpp -lsqlite3 \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_m3u_persistent_catalog"
-	"$(BUILD_DIR)/addons/test_m3u_persistent_catalog"
+	python3 addons/iptv/tests/test_m3u_http_fixture.py "$(BUILD_DIR)/addons/test_m3u_persistent_catalog" --persistent

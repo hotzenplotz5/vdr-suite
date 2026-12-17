@@ -62,7 +62,10 @@ if __name__ == '__main__':
         try:
             subprocess.run([sys.argv[1], f'http://127.0.0.1:{server.server_port}'],
                            check=True, timeout=20)
-            assert '/slow' in REQUESTS and '/never' not in REQUESTS
+            if sys.argv[2:] == ['--persistent']:
+                assert REQUESTS == ['/redirect', '/valid', '/error'], REQUESTS
+            else:
+                assert '/slow' in REQUESTS and '/never' not in REQUESTS
         finally:
             server.shutdown()
             thread.join()
