@@ -1,8 +1,10 @@
+#include "LiveMediaSessionController.h"
 #include "BackendAgentCommandDelivery.h"
 #include "BackendAgentLifecycle.h"
 #include "BackendAgentLiveProviderRuntime.h"
 #include "Database.h"
 #include "LiveMediaSessionRuntime.h"
+#include "HbbtvMediaSocketProbe.h"
 #include "MediaSessionIssuanceService.h"
 #include "MediaSessionRepository.h"
 #include "SuiteBridgeLiveSourceTransport.h"
@@ -15,6 +17,11 @@
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <iostream>
+#include <sstream>
+#include <thread>
 #include <string>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -29,16 +36,23 @@ class FakeLiveTransport final : public vdrsuite::agent::ISuiteBridgeLiveSourceTr
 {
 public:
     std::string epoch = "pie_1";
+    bool reportIndependent = false;
     int openCount = 0;
+    vdrsuite::agent::SuiteBridgeLiveOpenMode lastOpenMode =
+        vdrsuite::agent::SuiteBridgeLiveOpenMode::LocalView;
     int closeCount = 0;
     int staleCloseCount = 0;
     int forcedOpenReplyCode = 250;
     std::string forcedOpenPayload;
+    std::string socketPath = "/tmp/vdr-suite-live-runtime.sock";
     int discoverTimeoutsRemaining = 0;
+    int discoverDelayMs = 0;
     int statusTimeoutsRemaining = 0;
 
     vdrsuite::agent::SuiteBridgeCommandReply discoverLiveSource() override
     {
+        if (discoverDelayMs > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(discoverDelayMs));
         if (discoverTimeoutsRemaining > 0) {
             --discoverTimeoutsRemaining;
             vdrsuite::agent::SuiteBridgeCommandReply reply;
@@ -64,13 +78,15 @@ public:
         if (request.pluginInstanceEpoch != epoch || request.channelId != ChannelId)
             return success(555, "live_source_plugin_instance_epoch_stale");
         ++openCount;
+        lastOpenMode = request.mode;
         if (forcedOpenReplyCode != 250)
             return success(forcedOpenReplyCode, forcedOpenPayload);
         return success(
             250,
             std::string("vdr-suite-live/1 state=active receiverAttached=true channelId=") +
             request.channelId +
-            " socket=/tmp/vdr-suite-live-runtime.sock pluginInstanceEpoch=" + epoch);
+            " socket=" + socketPath + " pluginInstanceEpoch=" + epoch +
+            (reportIndependent ? " mode=independent" : ""));
     }
 
     vdrsuite::agent::SuiteBridgeCommandReply closeLiveSource(
@@ -100,7 +116,7 @@ public:
         return success(
             250,
             std::string("vdr-suite-live/1 state=active reason=none receiverAttached=true channelId=") +
-            ChannelId);
+            ChannelId + (reportIndependent ? " mode=independent" : ""));
     }
 
 private:
@@ -277,6 +293,46 @@ int main()
     assert(preparation.valid);
     assert(preparation.reasonCode == "live_provider_pinned");
 
+    // Diagnostics must attribute an injected discovery delay to discovery,
+    // without changing authority or admitting a failed provider check.
+    vdrsuite::agent::BackendAgentLiveProviderTimings fenceTimings;
+    std::string fenceReason;
+    transport.discoverDelayMs = 60;
+    assert(providerRuntime.current(preparation, fenceReason, &fenceTimings));
+    assert(fenceTimings.discoveryMs >= 60);
+    assert(fenceTimings.agentLookupMs >= 0 && fenceTimings.cursorMs >= 0 &&
+           fenceTimings.channelsMs >= 0 && fenceTimings.ownershipMs >= 0 &&
+           fenceTimings.authorityMs >= 0);
+    transport.discoverDelayMs = 0;
+    transport.discoverTimeoutsRemaining = 1;
+    assert(!providerRuntime.current(preparation, fenceReason, &fenceTimings));
+    assert(fenceTimings.discoveryMs >= 0 && fenceTimings.ownershipMs == -1 &&
+           fenceTimings.authorityMs == -1);
+
+    const auto independent = providerRuntime.prepare(BackendId, ChannelId,
+        vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent);
+    assert(independent.valid);
+    transport.forcedOpenReplyCode = 501;
+    transport.forcedOpenPayload = "legacy invalid schema";
+    auto unavailable = providerRuntime.open(independent, "lease_independent_old");
+    assert(!unavailable.opened);
+    assert(unavailable.reasonCode == "live_source_independent_unsupported");
+    assert(transport.lastOpenMode == vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent);
+    assert(transport.openCount == 1);
+    transport.forcedOpenReplyCode = 550;
+    transport.forcedOpenPayload = "live_source_independent_unsupported";
+    unavailable = providerRuntime.open(independent, "lease_independent_not_implemented");
+    assert(!unavailable.opened && unavailable.reasonCode == "live_source_independent_unsupported");
+    assert(transport.openCount == 2);
+    // A legacy successful reply without mode evidence cannot satisfy an
+    // independent request, even with a matching channel/socket/epoch.
+    transport.forcedOpenReplyCode = 250;
+    unavailable = providerRuntime.open(independent, "lease_independent_bad_evidence");
+    assert(!unavailable.opened && unavailable.reasonCode == "live_provider_open_evidence_invalid");
+    assert(transport.openCount == 3 && transport.closeCount == 1);
+    transport.closeCount = 0;
+    transport.openCount = 0;
+
     // Preserve only the fixed SuiteBridge public OPEN reason vocabulary. This
     // makes real runtime failures actionable without surfacing arbitrary
     // provider payload text through the public MediaSession reason code.
@@ -307,6 +363,35 @@ int main()
     int probeCalls = 0;
     std::vector<std::string> lastWorkerArgv;
     const std::string workspaceRoot = temporaryRoot();
+    transport.socketPath = workspaceRoot + "/missing.sock";
+    {
+        LiveMediaSessionController controller(sessions, issuance, providerRuntime, workspaceRoot);
+        const std::string body = R"({"resourceKind":"live-channel","backendId":"default",
+            "channelId":"S19.2E-1-1019-10301","capabilities":{"protocols":["progressive"],
+            "containers":["fmp4"],"videoCodecs":["h264"],"audioCodecs":["aac"],
+            "supportsByteRanges":false,"maxVideoWidth":1920,"maxVideoHeight":1080,
+            "maxAudioChannels":2}})";
+        using Mode = vdrsuite::agent::SuiteBridgeLiveOpenMode;
+        transport.forcedOpenReplyCode = 501;
+        const auto legacy = controller.handleRequest(body, "actor_live_runtime");
+        assert(legacy.statusCode == 503);
+        assert(legacy.body.find("live_source_independent_unsupported") != std::string::npos);
+        assert(transport.openCount == 1 && transport.lastOpenMode == Mode::Independent);
+        transport.forcedOpenReplyCode = 550;
+        transport.forcedOpenPayload = "live_source_receiver_unavailable";
+        const auto busy = controller.handleRequest(body, "actor_live_runtime");
+        assert(busy.statusCode == 503);
+        assert(busy.body.find("live_source_receiver_unavailable") != std::string::npos);
+        assert(transport.openCount == 2 && transport.lastOpenMode == Mode::Independent);
+        std::string issued;
+        const auto device = controller.createDeviceSession(body, "actor_live_runtime", issued);
+        assert(device.statusCode == 503 && issued.empty());
+        assert(transport.openCount == 3 && transport.lastOpenMode == Mode::LocalView);
+        assert(transport.closeCount == 0);
+        transport.openCount = 0;
+        transport.forcedOpenReplyCode = 250;
+        transport.forcedOpenPayload.clear();
+    }
     LiveMediaSessionRuntime runtime(
         sessions,
         providerRuntime,
@@ -325,7 +410,8 @@ int main()
         },
         [&lastWorkerArgv](const std::vector<std::string>& argv,
                           const std::string&,
-                          const std::string&) {
+                          const std::string&, int inputFd) {
+            assert(inputFd == -1);
             lastWorkerArgv = argv;
             return spawnIdleWorker();
         },
@@ -335,6 +421,7 @@ int main()
 
     // Provider epoch replacement must reap the old receiver/worker/session
     // fail-closed. CLOSE on the old epoch is accepted as terminal evidence.
+    transport.reportIndependent = true;
     auto first = issueLive(issuance);
     assert(first.issued);
     auto firstProvision = runtime.provisionHls(
@@ -342,9 +429,12 @@ int main()
         first.session.workspaceId,
         first.session.leaseId,
         first.session.grantId,
-        preparation,
+        independent,
         browserCapabilities());
     assert(firstProvision.ready);
+    assert(providerRuntime.status(independent, first.session.leaseId).liveness ==
+        vdrsuite::agent::BackendAgentLiveProviderLiveness::Current);
+    assert(transport.lastOpenMode == vdrsuite::agent::SuiteBridgeLiveOpenMode::Independent);
     assert(sessions.activateBundle(first.session.sessionId));
     assert(probeCalls == 0);
     assert(firstProvision.presentation.profileId == "live-progressive-fmp4");
@@ -401,6 +491,7 @@ int main()
         std::filesystem::path(workspaceRoot) / first.session.workspaceId));
 
     // A revoked MediaAccessGrant is an independent runtime cleanup trigger.
+    transport.reportIndependent = false;
     preparation = providerRuntime.prepare(BackendId, ChannelId);
     assert(preparation.valid);
     auto second = issueLive(issuance);
@@ -491,7 +582,7 @@ int main()
         {},
         [&rejectedWorkerStarts](const std::vector<std::string>&,
                                 const std::string&,
-                                const std::string&) {
+                                const std::string&, int) {
             ++rejectedWorkerStarts;
             return spawnIdleWorker();
         },
@@ -519,6 +610,370 @@ int main()
         "forced_vaapi_transformation_unsupported");
     assert(!std::filesystem::exists(
         std::filesystem::path(workspaceRoot) / fifth.session.workspaceId));
+
+    const std::string safe = "codec_name=h264|profile=High|width=1280|height=720|"
+        "pix_fmt=yuv420p|level=32|field_order=progressive|color_transfer=bt709";
+    const auto compatible = [&](const std::string& metadata) {
+        return hbbtv_media::compatibleVideo(metadata, browserCapabilities(),
+                                            hbbtv_media::SocketMode::BoundedLive);
+    };
+    assert(compatible(safe));
+    assert(!compatible(""));
+    for (const auto& change : std::vector<std::pair<std::string, std::string>>{
+             {"codec_name=h264", "codec_name=mpeg2video"},
+             {"codec_name=h264", "codec_name=hevc"},
+             {"pix_fmt=yuv420p", "pix_fmt=yuv420p10le"},
+             {"field_order=progressive", "field_order=tt"},
+             {"field_order=progressive", "field_order=unknown"},
+             {"profile=High", "profile=High 10"},
+             {"level=32", "level=51"},
+             {"width=1280", "width=3840"},
+             {"color_transfer=bt709", "color_transfer=arib-std-b67"},
+             {"color_transfer=bt709", "color_transfer=smpte2084"}}) {
+        auto unsafe = safe;
+        unsafe.replace(unsafe.find(change.first), change.first.size(), change.second);
+        assert(!compatible(unsafe));
+    }
+    auto smallClient = browserCapabilities();
+    smallClient.maxVideoWidth = 640;
+    assert(!hbbtv_media::compatibleVideo(safe, smallClient,
+                                         hbbtv_media::SocketMode::BoundedLive));
+
+    const std::string interlaced1080 =
+        "codec_name=h264|profile=High|width=1920|height=1080|"
+        "pix_fmt=yuv420p|level=40|field_order=tt|color_transfer=bt709";
+    const auto eligibleHardware = [&](const std::string& metadata) {
+        const auto format = hbbtv_media::videoFormat(metadata);
+        return format.codec == MediaCodec::H264 && format.nativeDeinterlaceSupported() &&
+            mediaLiveNativeSizeFits(format, browserCapabilities());
+    };
+    assert(!hbbtv_media::knownOtherVideoCodec(
+        "codec_name=mpeg2video|width=0\n\ncodec_name=mpeg2video|height=0"));
+    const std::string mpeg2Sd =
+        "codec_name=mpeg2video|profile=Main|width=720|height=576|"
+        "pix_fmt=yuv420p|level=8|field_order=tt|color_transfer=unknown";
+    const auto eligibleSd = [&](const std::string& metadata) {
+        const auto format = hbbtv_media::videoFormat(metadata);
+        return format.codec == MediaCodec::Mpeg2Video && format.nativeDeinterlaceSupported() &&
+            mediaLiveNativeSizeFits(format, browserCapabilities());
+    };
+    assert(eligibleSd(mpeg2Sd));
+    assert(!eligibleSd(interlaced1080));
+    assert(!eligibleSd(safe));
+    assert(!compatible(mpeg2Sd));
+    assert(!eligibleHardware(mpeg2Sd));
+    assert(!mediaLiveNativeSizeFits(hbbtv_media::videoFormat(mpeg2Sd), smallClient));
+    for (const auto& change : std::vector<std::pair<std::string, std::string>>{
+             {"width=720", "width=0"}, {"height=576", "height=575"},
+             {"field_order=tt", "field_order=unknown"},
+             {"field_order=tt", "field_order=progressive"},
+             {"pix_fmt=yuv420p", "pix_fmt=yuv422p"},
+             {"profile=Main", "profile=Simple"},
+             {"level=8", "level=4"},
+             {"color_transfer=unknown", "color_transfer=smpte2084"}}) {
+        auto unsafe = mpeg2Sd;
+        unsafe.replace(unsafe.find(change.first), change.first.size(), change.second);
+        assert(!eligibleSd(unsafe));
+    }
+    assert(hbbtv_media::knownOtherVideoCodec("codec_name=hevc|profile=Main"));
+    assert(!hbbtv_media::knownOtherVideoCodec("codec_name=h264|width=0"));
+    assert(!hbbtv_media::knownOtherVideoCodec("codec_name=unknown"));
+    assert(!hbbtv_media::knownOtherVideoCodec("codec_name=hevc\ncodec_name=h264"));
+    assert(eligibleHardware(interlaced1080));
+    assert(!eligibleHardware(safe));
+    assert(!eligibleHardware(""));
+    assert(!mediaLiveNativeSizeFits(hbbtv_media::videoFormat(interlaced1080), smallClient));
+    for (const auto& change : std::vector<std::pair<std::string, std::string>>{
+             {"codec_name=h264", "codec_name=mpeg2video"},
+             {"codec_name=h264", "codec_name=hevc"},
+             {"pix_fmt=yuv420p", "pix_fmt=yuv420p10le"},
+             {"field_order=tt", "field_order=unknown"},
+             {"height=1080", "height=0"},
+             {"color_transfer=bt709", "color_transfer=smpte2084"}}) {
+        auto unsafe = interlaced1080;
+        unsafe.replace(unsafe.find(change.first), change.first.size(), change.second);
+        assert(!eligibleHardware(unsafe));
+    }
+
+    const std::string h264Sd = "codec_name=h264|profile=Main|width=720|height=576|"
+        "pix_fmt=yuv420p|level=30|field_order=tt|color_transfer=bt470bg|"
+        "r_frame_rate=25/1|sample_aspect_ratio=64:45|display_aspect_ratio=16:9";
+    assert(eligibleHardware(h264Sd));
+    assert(!compatible(h264Sd));
+    const auto sdFormat = hbbtv_media::videoFormat(h264Sd + "\n" + h264Sd);
+    assert(sdFormat.nativeCalibrationKey() == "live-native.h264.720x576.main.30.25-1.vaapi");
+    assert(sdFormat.sampleAspectRatio == "64:45" && sdFormat.displayAspectRatio == "16:9");
+    assert(!hbbtv_media::videoFormat(h264Sd + "\n" + interlaced1080).nativeDeinterlaceSupported());
+    for (const auto& dimensions : std::vector<std::pair<int, int>>{
+             {352, 288}, {480, 576}, {544, 576}, {704, 576}, {720, 480},
+             {1440, 1080}, {1920, 1080}}) {
+        auto format = sdFormat;
+        format.width = dimensions.first; format.height = dimensions.second;
+        assert(format.nativeDeinterlaceSupported());
+        assert(!format.nativeCalibrationKey().empty());
+        auto progressive = h264Sd;
+        progressive.replace(progressive.find("width=720"), 9, "width=" + std::to_string(format.width));
+        progressive.replace(progressive.find("height=576"), 10, "height=" + std::to_string(format.height));
+        progressive.replace(progressive.find("field_order=tt"), 14, "field_order=progressive");
+        assert(compatible(progressive));
+    }
+
+    const std::string generatedSd = workspaceRoot + "/generated-h264-sd.ts";
+    const auto generated = MediaProcessRunner().runAndCapture({
+        "/usr/bin/ffmpeg", "-v", "error", "-y", "-f", "lavfi",
+        "-i", "color=c=black:size=720x576:rate=25", "-t", "0.24",
+        "-threads", "1", "-c:v", "libx264", "-preset", "ultrafast",
+        "-profile:v", "main", "-level:v", "3.0", "-pix_fmt", "yuv420p",
+        "-flags", "+ilme+ildct", "-x264-params", "tff=1",
+        "-vf", "setsar=64/45", "-an", "-f", "mpegts", generatedSd
+    }, workspaceRoot, std::chrono::seconds(10), 16384);
+    assert(generated.success);
+
+    // Real, persistent TS fixtures exercise the production provisioning path
+    // and real ffprobe. No encoder or real VDR is needed by these tests.
+    struct SourceCase {
+        const char* filename;
+        bool copy;
+        bool limitWidth = false;
+        bool hardware = false;
+        int delayMs = 0;
+        std::size_t prefixBytes = 0;
+        bool exactCalibration = false;
+    };
+    const SourceCase sources[] = {
+        {"live-progressive-720p50.mpegts", true},
+        {"hbbtv-progressive-h264.mpegts", true},
+        {"live-interlaced-1080i50.mpegts", false, false, true},
+        {"generated-h264-sd", false},
+        {"generated-h264-sd", false, false, true, 0, 0, true},
+        {"live-mpeg2.mpegts", false},
+        {"live-hevc.mpegts", false},
+        {"live-progressive-720p50.mpegts", false, true},
+        {nullptr, false},
+        // Slow first frame: the old 600 ms probe sees only PSI or no data.
+        {"live-progressive-720p50.mpegts", true, false, false, 850, 3 * 188},
+        {"live-interlaced-1080i50.mpegts", false, false, true, 850, 0},
+        // Real host no_sample at 1408 ms: use the existing aggregate
+        // budget for late clean-start data before choosing software.
+        {"live-progressive-720p50.mpegts", true, false, false, 1500, 0},
+        {"live-interlaced-1080i50.mpegts", false, false, true, 1500, 0}
+    };
+    std::vector<std::string> playbackArgv;
+    std::string playbackBytes;
+    timeval playbackReadSlice{};
+    unsigned sourceNumber = 0;
+    for (const auto& sourceCase : sources) {
+        std::string ts;
+        if (sourceCase.filename) {
+            std::ifstream fixture(std::string(sourceCase.filename) == "generated-h264-sd" ?
+                generatedSd : std::string("core/daemon/tests/fixtures/") + sourceCase.filename,
+                std::ios::binary);
+            assert(fixture.is_open());
+            ts.assign(std::istreambuf_iterator<char>(fixture),
+                      std::istreambuf_iterator<char>());
+            assert(!ts.empty());
+        } else {
+            // Missing codec parameters must not turn a connected source
+            // into a second socket connection or an unavailable session.
+            ts.assign(188, '\0');
+        }
+        transport.socketPath = workspaceRoot + "/probe-" +
+            std::to_string(++sourceNumber) + ".sock";
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        assert(transport.socketPath.size() < sizeof(address.sun_path));
+        std::memcpy(address.sun_path, transport.socketPath.c_str(),
+                    transport.socketPath.size() + 1);
+        const int listener = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        assert(listener >= 0);
+        assert(::bind(listener, reinterpret_cast<const sockaddr*>(&address),
+                      sizeof(address)) == 0);
+        assert(::listen(listener, 1) == 0);
+        std::thread producer([&] {
+            const int client = ::accept(listener, nullptr, nullptr);
+            assert(client >= 0);
+            std::size_t offset = 0;
+            const auto sendUntil = [&](std::size_t end) {
+                assert(end <= ts.size());
+                while (offset < end) {
+                    const auto n = ::send(client, ts.data() + offset,
+                                          end - offset, MSG_NOSIGNAL);
+                    if (n < 0 && errno == EINTR) continue;
+                    assert(n > 0);
+                    offset += static_cast<std::size_t>(n);
+                }
+            };
+            if (sourceCase.delayMs > 0) {
+                sendUntil(sourceCase.prefixBytes);
+                std::this_thread::sleep_for(
+                    std::chrono::milliseconds(sourceCase.delayMs));
+            }
+            sendUntil(ts.size());
+            ::close(client);
+        });
+        std::string received;
+        std::vector<std::string> workerArgv;
+        timeval readSlice{};
+        MediaTranscodePolicyConfig autoConfig;
+        autoConfig.vaapiAvailable = true;
+        autoConfig.calibrationProfileValid = true;
+        if (sourceCase.exactCalibration)
+            autoConfig.liveNativeVaapiSpeeds[sdFormat.nativeCalibrationKey()] = 8.0;
+        MediaTranscodePerformanceSamples sw;
+        sw[MediaTranscodeWorkload::Deinterlace][MediaSoftwareEncoderPreset::Veryfast] = 1.56;
+        MediaHardwareTranscodePerformanceSamples hw;
+        hw[MediaTranscodeWorkload::Deinterlace][MediaVideoEncoderBackend::Vaapi] = 5.91;
+        LiveMediaSessionRuntime copyRuntime(
+            sessions, providerRuntime, workspaceRoot, {},
+            [&](const std::vector<std::string>& argv, const std::string&,
+                const std::string&, int inputFd) {
+                assert(inputFd >= 0);
+                workerArgv = argv;
+                socklen_t size = sizeof(readSlice);
+                assert(::getsockopt(inputFd, SOL_SOCKET, SO_RCVTIMEO,
+                                    &readSlice, &size) == 0);
+                assert(readSlice.tv_sec == 0 && readSlice.tv_usec > 0);
+                char buffer[4096];
+                const auto deadline = std::chrono::steady_clock::now() +
+                    std::chrono::seconds(3);
+                while (true) {
+                    const auto n = ::read(inputFd, buffer, sizeof(buffer));
+                    if (n < 0 && (errno == EINTR || errno == EAGAIN ||
+                                  errno == EWOULDBLOCK) &&
+                        std::chrono::steady_clock::now() < deadline) continue;
+                    assert(n >= 0);
+                    if (n == 0) break;
+                    received.append(buffer, static_cast<std::size_t>(n));
+                }
+                return spawnIdleWorker();
+            },
+            [](pid_t pid, std::chrono::milliseconds) { return terminateWorker(pid); },
+            {}, MediaTranscodePolicy(autoConfig, sw, hw));
+        const auto opensBeforeCopy = transport.openCount;
+        const auto closesBeforeCopy = transport.closeCount;
+        auto issued = issueLive(issuance);
+        assert(issued.issued);
+        auto client = browserCapabilities();
+        if (sourceCase.limitWidth) client.maxVideoWidth = 640;
+        std::ostringstream startupLog;
+        auto* oldLog = std::cerr.rdbuf(startupLog.rdbuf());
+        const auto provision = copyRuntime.provisionHls(
+            issued.session.sessionId, issued.session.workspaceId,
+            issued.session.leaseId, issued.session.grantId,
+            preparation, client);
+        std::cerr.rdbuf(oldLog);
+        assert(provision.ready);
+        const auto log = startupLog.str();
+        assert(log.find("live_startup session_id=" + issued.session.sessionId) != std::string::npos);
+        assert(log.find("workspace=" + issued.session.workspaceId) != std::string::npos);
+        assert(log.find("first_packet_bytes_ms=-1") == std::string::npos);
+        assert(log.find("first_probe_ms=-1") == std::string::npos);
+        assert(log.find("probe_work_ms=") != std::string::npos);
+        assert(log.find("total_provision_ms=") != std::string::npos);
+        for (const char* field : {"policy_apply_ms=", "probe_log_ms=",
+                "provider_fence_ms=", "provider_agent_lookup_ms=",
+                "provider_cursor_ms=", "provider_channels_ms=",
+                "provider_discovery_ms=", "provider_ownership_ms=",
+                "provider_authority_ms=", "command_plan_ms="}) {
+            const auto offset = log.find(field);
+            assert(offset != std::string::npos);
+            assert(std::stoll(log.substr(offset + std::string(field).size())) >= 0);
+        }
+        assert(log.find("inherited_socket=1") != std::string::npos);
+        assert(log.find(transport.socketPath) == std::string::npos);
+        producer.join();
+        // A second socket connection would remain queued in this listener.
+        const int flags = ::fcntl(listener, F_GETFL);
+        assert(flags >= 0 && ::fcntl(listener, F_SETFL, flags | O_NONBLOCK) == 0);
+        assert(::accept(listener, nullptr, nullptr) < 0 &&
+               (errno == EAGAIN || errno == EWOULDBLOCK));
+        ::close(listener);
+        assert(transport.openCount == opensBeforeCopy + 1);
+        assert(provision.presentation.videoAction ==
+               (sourceCase.copy ? MediaTrackAction::Copy : MediaTrackAction::Transcode));
+        assert(provision.presentation.audioAction == MediaTrackAction::Transcode);
+        assert(provision.presentation.deinterlaceVideo == !sourceCase.copy);
+        assert(provision.presentation.videoTranscodeWorkload ==
+               (sourceCase.copy ? MediaTranscodeWorkload::None : MediaTranscodeWorkload::Deinterlace));
+        assert(pair(workerArgv, "-i", "pipe:0"));
+        assert(pair(workerArgv, "-rw_timeout", "5000000"));
+        assert(pair(workerArgv, "-c:v", sourceCase.copy ? "copy" :
+            sourceCase.hardware ? "h264_vaapi" : "libx264"));
+        assert(pair(workerArgv, "-c:a", "aac"));
+        assert(contains(workerArgv, "-vf") == !sourceCase.copy);
+        assert(contains(workerArgv, "+nobuffer") ==
+            (!sourceCase.copy && !sourceCase.hardware));
+        assert(received == ts);
+        if (sourceNumber == 1) {
+            playbackArgv = workerArgv;
+            playbackBytes = ts;
+            playbackReadSlice = readSlice;
+        }
+        assert(copyRuntime.stop(issued.session.sessionId, "live_test_stop"));
+        assert(copyRuntime.activeCount() == 0);
+        assert(transport.closeCount == closesBeforeCopy + 1);
+        assert(!std::filesystem::exists(
+            std::filesystem::path(workspaceRoot) / issued.session.workspaceId));
+        assert(::unlink(transport.socketPath.c_str()) == 0);
+    }
+
+    // Exercise FFmpeg itself with the exact selected copy command and
+    // inherited-socket read policy. Keep the sender open but stop sending:
+    // a real worker must finish around the established five-second timeout,
+    // while still producing decodable 720p50 H.264 + stereo AAC.
+    assert(!playbackArgv.empty() && !playbackBytes.empty());
+    const std::string outputPath = workspaceRoot + "/timeout.fmp4";
+    playbackArgv.back() = outputPath; // regular file instead of the gateway FIFO
+    int pairFds[2];
+    assert(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pairFds) == 0);
+    assert(::setsockopt(pairFds[1], SOL_SOCKET, SO_RCVTIMEO,
+                       &playbackReadSlice, sizeof(playbackReadSlice)) == 0);
+    const auto started = std::chrono::steady_clock::now();
+    const auto worker = MediaProcessRunner().spawnLogged(
+        playbackArgv, workspaceRoot, workspaceRoot + "/timeout.log", pairFds[1]);
+    assert(worker > 0);
+    ::close(pairFds[1]);
+    std::size_t sent = 0;
+    while (sent < playbackBytes.size()) {
+        const auto n = ::send(pairFds[0], playbackBytes.data() + sent,
+                              playbackBytes.size() - sent, MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) continue;
+        assert(n > 0);
+        sent += static_cast<std::size_t>(n);
+    }
+    int workerStatus = 0;
+    bool workerExited = false;
+    const auto timeoutDeadline = started + std::chrono::seconds(15);
+    while (std::chrono::steady_clock::now() < timeoutDeadline) {
+        const auto waited = ::waitpid(worker, &workerStatus, WNOHANG);
+        if (waited == worker) { workerExited = true; break; }
+        assert(waited == 0 || (waited < 0 && errno == EINTR));
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    if (!workerExited) MediaProcessRunner().terminateAndWait(worker, std::chrono::milliseconds(500));
+    ::close(pairFds[0]);
+    assert(workerExited);
+    assert(std::chrono::steady_clock::now() - started >= std::chrono::seconds(4));
+    assert(WIFEXITED(workerStatus));
+    const auto outputProbe = MediaProcessRunner().runAndCapture({
+        "/usr/bin/ffprobe", "-v", "error", "-show_entries",
+        "stream=codec_name,width,height,field_order,r_frame_rate,channels",
+        "-of", "compact=p=0:nk=0", outputPath
+    }, workspaceRoot, std::chrono::seconds(5), 16384);
+    assert(outputProbe.success);
+    assert(outputProbe.output.find("codec_name=h264") != std::string::npos);
+    assert(outputProbe.output.find("width=1280") != std::string::npos);
+    assert(outputProbe.output.find("height=720") != std::string::npos);
+    assert(outputProbe.output.find("field_order=progressive") != std::string::npos);
+    assert(outputProbe.output.find("r_frame_rate=50/1") != std::string::npos);
+    assert(outputProbe.output.find("codec_name=aac") != std::string::npos);
+    assert(outputProbe.output.find("channels=2") != std::string::npos);
+    const auto decoded = MediaProcessRunner().runAndCapture({
+        "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-i", outputPath,
+        "-f", "null", "-"
+    }, workspaceRoot, std::chrono::seconds(5), 16384);
+    assert(decoded.success);
+    assert(decoded.output.empty());
 
     std::filesystem::remove_all(workspaceRoot);
     return 0;

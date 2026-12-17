@@ -69,6 +69,14 @@ on:
       - "VERSION"
       - ".github/workflows/packaging-plugin-experimental.yml"
   workflow_dispatch:
+    inputs:
+      vdr_version:
+        description: "VDR version for the Resolute plugin-only build (other jobs retain 2.8.3)"
+        type: choice
+        default: "2.8.3"
+        options:
+          - "2.8.3"
+          - "2.8.4"
 
 concurrency:
   group: experimental-suitebridge-${{ github.ref }}
@@ -333,10 +341,18 @@ jobs:
           retention-days: 7
 
   plugin-only-resolute-yavdr:
-    name: Ubuntu 26.04 Resolute VDR 2.8.3 API 14 plugin-only build
+    name: Ubuntu 26.04 Resolute VDR ${{ matrix.vdr_version }} API 14 plugin-only build
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        vdr_version: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.vdr_version) || '["2.8.3","2.8.4"]') }}
+    # The new ABI experiment adds no mandatory CI gate.
+    continue-on-error: ${{ matrix.vdr_version == '2.8.4' }}
+    env:
+      TARGET_VDR_VERSION: ${{ matrix.vdr_version }}
     steps:
       - name: Bootstrap git before source checkout
         shell: bash
@@ -359,7 +375,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git ls-files --stage debian/rules | grep -E '^100755 '
-      - name: Resolve target VDR 2.8.3 and guard service activation
+      - name: Resolve selected VDR and guard service activation
         shell: bash
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -369,7 +385,7 @@ jobs:
           chmod 0755 /usr/sbin/policy-rc.d
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates gnupg software-properties-common
-          add-apt-repository -y ppa:seahawk1986-hotmail/vdr-2.8.3
+          add-apt-repository -y "ppa:seahawk1986-hotmail/vdr-${TARGET_VDR_VERSION}"
           apt-get update
           apt-cache policy vdr vdr-dev
           apt-get install -y --no-install-recommends build-essential debhelper dpkg-dev g++ make pkg-config python3 passwd util-linux vdr vdr-dev
@@ -407,12 +423,16 @@ jobs:
           printf 'RESOLUTE_BUILD_ROOT=%s\n' "$build_root" >> "$GITHUB_ENV"
           vdr_version="$(dpkg-query -W -f='${Version}' vdr)"
           dev_version="$(dpkg-query -W -f='${Version}' vdr-dev)"
-          test "$vdr_version" = '2.8.3-0yavdr0~resolute'
+          case "$TARGET_VDR_VERSION" in
+            2.8.3) test "$vdr_version" = '2.8.3-0yavdr0~resolute' ;;
+            2.8.4) test "$vdr_version" = '2.8.4-0yavdr1~resolute' ;;
+            *) echo "UNSUPPORTED_VDR_VERSION=$TARGET_VDR_VERSION"; exit 1 ;;
+          esac
           test "$dev_version" = "$vdr_version"
-          test "$(pkg-config --modversion vdr)" = '2.8.3'
+          test "$(pkg-config --modversion vdr)" = "$TARGET_VDR_VERSION"
           test "$(pkg-config --variable=apiversion vdr)" = '14'
           test "$(pkg-config --variable=libdir vdr)" = '/usr/lib/vdr/plugins'
-          dpkg-query -W -f='${Provides}\n' vdr | grep -Fw 'vdr-abi-2.8.3-0yavdr'
+          dpkg-query -W -f='${Provides}\n' vdr | grep -Fw "vdr-abi-${TARGET_VDR_VERSION}-0yavdr"
           echo "RESOLUTE_TARGET_VDR_ABI=PASS"
       - name: Build independent plugin package for exact ABI
         shell: bash
@@ -428,12 +448,16 @@ jobs:
           (( ${#debs[@]} == 1 )) || exit 1
           package="${debs[0]}"
           test "$(dpkg-deb --field "$package" Package)" = 'vdr-plugin-suitebridge'
-          dpkg-deb --field "$package" Depends | grep -Fw 'vdr-abi-2.8.3-0yavdr'
+          dpkg-deb --field "$package" Depends | grep -Fw "vdr-abi-${TARGET_VDR_VERSION}-0yavdr"
           dpkg-deb --contents "$package" | grep -F '/usr/lib/vdr/plugins/libvdr-suitebridge.so.14'
           dpkg-deb --ctrl-tarfile "$package" | tar -xOf - ./preinst | sh -n
           test "$(find "$RESOLUTE_BUILD_ROOT" -maxdepth 1 -name 'vdr-suite-daemon_*.deb' | wc -l)" -eq 0
           test "$(find "$RESOLUTE_BUILD_ROOT" -maxdepth 1 -name 'vdr-suite-backend-agent_*.deb' | wc -l)" -eq 0
           echo "RESOLUTE_SUITEBRIDGE_PLUGIN_ONLY=PASS"
+          # Exact candidate provenance accompanies the already verified binary.
+          mkdir -p package-artifacts-resolute
+          printf 'source_commit=%s\nvdr_version=%s\nvdr_abi=14\n' "$GITHUB_SHA" "$TARGET_VDR_VERSION" > package-artifacts-resolute/source-identity.txt
+          (cd "$RESOLUTE_BUILD_ROOT" && sha256sum vdr-plugin-suitebridge_*.deb) > package-artifacts-resolute/SHA256SUMS
       - name: Stage exact-build diagnostics under workspace
         if: always()
         shell: bash
@@ -446,7 +470,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: suitebridge-package-resolute-experimental
+          name: suitebridge-package-resolute-${{ matrix.vdr_version }}-experimental
           path: package-artifacts-resolute/
           if-no-files-found: warn
           retention-days: 7
@@ -504,7 +528,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             build-essential debhelper dpkg-dev g++ make pkg-config python3 nodejs \
             passwd util-linux vdr vdr-dev libsqlite3-dev libcurl4-openssl-dev \
-            libssl-dev libcrypt-dev
+            libssl-dev libcrypt-dev libheif-dev libjpeg-dev zlib1g-dev libavcodec-dev libavformat-dev libavutil-dev
           vdr_version="$(dpkg-query -W -f='${Version}' vdr)"
           dev_version="$(dpkg-query -W -f='${Version}' vdr-dev)"
           test "$vdr_version" = '2.8.3-0yavdr0~resolute'
@@ -593,6 +617,8 @@ jobs:
             grep -Fw 'vdr-abi-2.8.3-0yavdr'
           test "$(find package-artifacts-full-resolute -maxdepth 1 -name '*.deb' | wc -l)" -eq 3
           echo 'RESOLUTE_FULL_THREE_BINARIES_MANIFEST_ABI_P8=PASS'
+          printf 'source_commit=%s\nvdr_build_version=2.8.3\nvdr_abi=14\n' "$GITHUB_SHA" > package-artifacts-full-resolute/source-identity.txt
+          (cd package-artifacts-full-resolute && sha256sum ./*.deb) > package-artifacts-full-resolute/SHA256SUMS
       - name: Verify and stage fourth Media Tools binary
         shell: bash
         run: |
@@ -628,6 +654,25 @@ jobs:
           test ! -e "$daemon_extract/usr/share/vdr-suite/web/frontend/modules/image-gallery.js"
           mkdir -p image-gallery-artifacts-resolute
           cp -- "$image_deb" image-gallery-artifacts-resolute/
+          weather_debs=("$RESOLUTE_FULL_BUILD_ROOT"/vdr-suite-addon-weather_*_amd64.deb)
+          test "${#weather_debs[@]}" -eq 1
+          weather_deb="${weather_debs[0]}"
+          test "$(dpkg-deb --field "$weather_deb" Package)" = vdr-suite-addon-weather
+          test "$(dpkg-deb --field "$weather_deb" Version)" = "$(dpkg-parsechangelog -l debian/changelog -S Version)"
+          dpkg-deb --field "$weather_deb" Depends | grep -Fw vdr-suite-daemon
+          test "$(dpkg-deb --field "$weather_deb" Suggests)" = vdr-plugin-weatherforecast
+          weather_extract="$(mktemp -d)"
+          dpkg-deb --extract "$weather_deb" "$weather_extract"
+          cmp web/frontend/modules/weather.js "$weather_extract/usr/share/vdr-suite/web/frontend/modules/weather.js"
+          for name in addon.json README.md AGENTS.md; do
+            cmp "modules/weather/$name" "$weather_extract/usr/share/vdr-suite/addons/weather/$name"
+          done
+          test ! -e "$daemon_extract/usr/share/vdr-suite/web/frontend/modules/weather.js"
+          test ! -e "$daemon_extract/usr/share/vdr-suite/addons/weather"
+          mkdir -p weather-artifacts-resolute
+          cp -- "$weather_deb" weather-artifacts-resolute/
+          rm -rf -- "$weather_extract"
+          echo "WEATHER_RUNTIME_PACKAGE_CONTENTS=PASS"
           rm -rf -- "$image_extract" "$daemon_extract"
           echo 'IMAGE_GALLERY_BINARY_PAYLOAD=PASS'
       - name: Record advisory Lintian baseline for all three Resolute packages
@@ -706,6 +751,13 @@ jobs:
           path: image-gallery-artifacts-resolute/
           if-no-files-found: error
           retention-days: 7
+      - name: Upload separate resolute Weather binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: vdr-suite-weather-resolute-experimental
+          path: weather-artifacts-resolute/
+          if-no-files-found: error
+          retention-days: 7
 
   full-default-packages-noble:
     name: Ubuntu 24.04 Seahawk VDR 2.8.3 daemon + agent + SuiteBridge
@@ -736,7 +788,7 @@ jobs:
           sudo add-apt-repository -y ppa:seahawk1986-hotmail/vdr-2.8.3
           sudo apt-get update
           apt-cache policy vdr-dev
-          sudo apt-get install -y --no-install-recommends build-essential debhelper dpkg-dev g++ make pkg-config python3 vdr-dev libsqlite3-dev libcurl4-openssl-dev libssl-dev libcrypt-dev nodejs
+          sudo apt-get install -y --no-install-recommends build-essential debhelper dpkg-dev g++ make pkg-config python3 vdr-dev libsqlite3-dev libcurl4-openssl-dev libssl-dev libcrypt-dev libheif-dev libjpeg-dev zlib1g-dev libavcodec-dev libavformat-dev libavutil-dev nodejs
           vdr_version="$(dpkg-query -W -f='${Version}' vdr-dev)"
           echo "INSTALLED_VDR_DEV=$vdr_version"
           case "$vdr_version" in
@@ -834,6 +886,25 @@ jobs:
           test ! -e "$daemon_extract/usr/share/vdr-suite/web/frontend/modules/image-gallery.js"
           mkdir -p image-gallery-artifacts-noble
           cp -- "$image_deb" image-gallery-artifacts-noble/
+          weather_debs=(../vdr-suite-addon-weather_*_amd64.deb)
+          test "${#weather_debs[@]}" -eq 1
+          weather_deb="${weather_debs[0]}"
+          test "$(dpkg-deb --field "$weather_deb" Package)" = vdr-suite-addon-weather
+          test "$(dpkg-deb --field "$weather_deb" Version)" = "$(dpkg-parsechangelog -l debian/changelog -S Version)"
+          dpkg-deb --field "$weather_deb" Depends | grep -Fw vdr-suite-daemon
+          test "$(dpkg-deb --field "$weather_deb" Suggests)" = vdr-plugin-weatherforecast
+          weather_extract="$(mktemp -d)"
+          dpkg-deb --extract "$weather_deb" "$weather_extract"
+          cmp web/frontend/modules/weather.js "$weather_extract/usr/share/vdr-suite/web/frontend/modules/weather.js"
+          for name in addon.json README.md AGENTS.md; do
+            cmp "modules/weather/$name" "$weather_extract/usr/share/vdr-suite/addons/weather/$name"
+          done
+          test ! -e "$daemon_extract/usr/share/vdr-suite/web/frontend/modules/weather.js"
+          test ! -e "$daemon_extract/usr/share/vdr-suite/addons/weather"
+          mkdir -p weather-artifacts-noble
+          cp -- "$weather_deb" weather-artifacts-noble/
+          rm -rf -- "$weather_extract"
+          echo "WEATHER_RUNTIME_PACKAGE_CONTENTS=PASS"
           rm -rf -- "$image_extract" "$daemon_extract"
           echo 'IMAGE_GALLERY_BINARY_PAYLOAD=PASS'
           echo "P8_PACKAGE_PREINST_CONTROL=PASS"
@@ -871,6 +942,13 @@ jobs:
         with:
           name: vdr-suite-image-gallery-noble-experimental
           path: image-gallery-artifacts-noble/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload separate noble Weather binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: vdr-suite-weather-noble-experimental
+          path: weather-artifacts-noble/
           if-no-files-found: error
           retention-days: 7
       - name: Collect build log on failure
@@ -1530,6 +1608,8 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           set -euo pipefail
+          # dpkg --unpack deliberately bypasses APT dependency resolution.
+          apt-get install -y --no-install-recommends libavcodec60 libavformat60 libavutil58
           dpkg --unpack ./new-packages/vdr-suite-daemon_*.deb ./new-packages/vdr-suite-backend-agent_*.deb ./new-packages/vdr-plugin-suitebridge_*.deb
           for package in vdr-suite-daemon vdr-suite-backend-agent vdr-plugin-suitebridge; do
             test "$(dpkg-query -W -f='${Version}' "$package")" = '0.14.1-1~exp2'

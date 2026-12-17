@@ -72,6 +72,9 @@ def main() -> int:
         # Public metadata ancestor must be traversable in sealed stages,
         # even when the enclosing build uses umask 077.
         mkdir(stage / "usr/share/vdr-suite", 0o755)
+        mkdir(stage / "usr/share/vdr-suite/channel-logos", 0o755)
+        mkdir(stage / "usr/share/vdr-suite/channel-logos/vdr-suite-brand", 0o755)
+        write(stage / "usr/share/vdr-suite/channel-logos/vdr-suite-brand/recording-genre-action.svg", "<svg/>")
         mkdir(stage / "var/lib/vdr-suite/backend-agent", 0o700)
         mkdir(stage / "var/lib/vdr-suite/secrets/series-artwork", 0o700)
         mkdir(stage / "var/lib/vdr-suite/secrets", 0o700)
@@ -115,10 +118,15 @@ def main() -> int:
         addon_rel = "usr/share/vdr-suite/web/frontend/modules/image-gallery.js"
         write(live / addon_rel, "installed-gallery\n")
         addon_inode = (live / addon_rel).stat().st_ino
+        music_rel = "usr/share/vdr-suite/web/frontend/modules/music.js"
+        write(live / music_rel, "installed-music\n")
+        music_inode = (live / music_rel).stat().st_ino
         write(live / "usr/share/vdr-suite/web/frontend/modules/unknown-addon.js", "stale\n")
-        # Existing host-owned modes are never altered by deployment. An
-        # add-on installer must preflight agent access and refuse this case.
+        # Repair only the package-owned public path, never shared ancestors.
         mkdir(live / "usr/share/vdr-suite", 0o700)
+        mkdir(live / "usr/share/vdr-suite/channel-logos", 0o700)
+        mkdir(live / "usr/share/vdr-suite/channel-logos/vdr-suite-brand", 0o700)
+        mkdir(live / "var/cache/vdr-suite", 0o700)
         for rel in ("usr", "usr/bin", "usr/sbin", "usr/share",
                     "var", "var/lib", "var/cache", "var/lib/vdr-suite"):
             mkdir(live / rel, 0o755)
@@ -129,6 +137,7 @@ def main() -> int:
         assert "RUNTIME_DEPLOYMENT_DRIFT=extra:usr/share/vdr-suite/web/frontend/stale-only.js" in drift.stdout
         assert "RUNTIME_DEPLOYMENT_DRIFT=extra-dir:usr/share/vdr-suite/web/frontend/stale-empty-dir" in drift.stdout
         assert "RUNTIME_DEPLOYMENT_DRIFT=extra:" + addon_rel not in drift.stdout
+        assert "RUNTIME_DEPLOYMENT_DRIFT=extra:" + music_rel not in drift.stdout
         assert "RUNTIME_DEPLOYMENT_DRIFT=missing-dir:var/lib/vdr-suite/backend-agent" in drift.stdout
         assert "RUNTIME_DEPLOYMENT_DRIFT=missing-dir:var/lib/vdr-suite/secrets/series-artwork" in drift.stdout
 
@@ -140,6 +149,8 @@ def main() -> int:
         write(frontend_live / "usr/share/vdr-suite/web/frontend/stale.js", "stale\n")
         write(frontend_live / addon_rel, "frontend-only-gallery\n")
         frontend_addon_inode = (frontend_live / addon_rel).stat().st_ino
+        write(frontend_live / music_rel, "frontend-only-music\n")
+        frontend_music_inode = (frontend_live / music_rel).stat().st_ino
         for rel in ("usr", "usr/sbin", "usr/share", "usr/share/vdr-suite",
                     "usr/share/vdr-suite/web", "etc", "etc/vdr-suite",
                     "var", "var/lib"):
@@ -154,6 +165,10 @@ def main() -> int:
         assert (frontend_live / addon_rel).read_text() == "frontend-only-gallery\n"
         assert (frontend_live / addon_rel).stat().st_ino == frontend_addon_inode
         assert mode(frontend_live / addon_rel) == 0o644
+        assert "PRESERVE_OPTIONAL_FRONTEND=modules/music.js" in deployed_frontend.stdout
+        assert (frontend_live / music_rel).read_text() == "frontend-only-music\n"
+        assert (frontend_live / music_rel).stat().st_ino == frontend_music_inode
+        assert mode(frontend_live / music_rel) == 0o644
         assert (frontend_live / "usr/sbin/vdr-suite-daemon").read_text() == "daemon-original\n"
         assert (frontend_live / "etc/vdr-suite/backend-agent.conf").read_text() == "PRIVATE=unchanged\n"
         assert not (frontend_live / "var/lib/vdr-suite").exists()
@@ -172,13 +187,21 @@ def main() -> int:
         assert mode(live / addon_rel) == 0o644
         assert not (live / "usr/share/vdr-suite/web/frontend/modules/unknown-addon.js").exists()
         assert not (stage / addon_rel).exists()
+        assert "PRESERVE_OPTIONAL_FRONTEND=modules/music.js" in deployed.stdout
+        assert (live / music_rel).read_text() == "installed-music\n"
+        assert (live / music_rel).stat().st_ino == music_inode
+        assert mode(live / music_rel) == 0o644
+        assert not (stage / music_rel).exists()
         assert (live / "etc/vdr-suite/backend-agent.conf").read_text(encoding="utf-8") == "SITE_LOCAL=keep\n"
         assert (live / "usr/share/vdr-suite/web/frontend/composed.js").read_text(encoding="utf-8") == "part-a\npart-b\n"
         assert not (live / "usr/share/vdr-suite/web/frontend/stale-only.js").exists()
         assert not (live / "usr/share/vdr-suite/web/frontend/stale-empty-dir").exists()
         assert (live / "var/lib/vdr-suite/backend-agent").is_dir()
         assert mode(stage / "usr/share/vdr-suite") == 0o755
-        assert mode(live / "usr/share/vdr-suite") == 0o700
+        for rel in ("usr/share/vdr-suite", "usr/share/vdr-suite/channel-logos",
+                    "usr/share/vdr-suite/channel-logos/vdr-suite-brand"):
+            assert mode(live / rel) == 0o755
+        assert mode(live / "var/cache/vdr-suite") == 0o700
         assert mode(live / "var/lib/vdr-suite/backend-agent") == 0o700
         assert (live / "var/lib/vdr-suite/secrets/series-artwork").is_dir()
         assert mode(live / "var/lib/vdr-suite/secrets/series-artwork") == 0o700

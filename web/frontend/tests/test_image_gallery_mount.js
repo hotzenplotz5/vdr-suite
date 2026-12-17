@@ -65,6 +65,10 @@ async function run(){
   const key=(k)=>doc.listeners.keydown({key:k,target:doc.activeElement,preventDefault(){},stopPropagation(){}});
   await flush();
   assert.equal(gallery().children.length,1);
+  const css=doc.getElementById('image-gallery-style').textContent;
+  assert(css.includes('grid-template-columns:repeat(4,minmax(0,1fr))'));
+  assert(css.includes('grid-template-columns:repeat(2,minmax(0,1fr))'));
+  assert(css.includes('.image-gallery .image-gallery-tile{') && css.includes('border:0;border-radius:.2rem'));
   gallery().children[0].emit('click');
   await flush();
   assert.deepEqual(requests,[['pictures','']]);
@@ -72,6 +76,12 @@ async function run(){
   const first=gallery().children[0];
   key('ArrowRight');
   assert.equal(selected(),1);
+  window.matchMedia=()=>({matches:true});
+  key('ArrowDown');assert.equal(selected(),3);
+  key('ArrowUp');assert.equal(selected(),1);
+  window.matchMedia=()=>({matches:false});
+  key('ArrowDown');assert.equal(selected(),5);
+  key('ArrowUp');assert.equal(selected(),1);
   assert.equal(gallery().children[0],first,'moving focus must keep existing image tiles');
   byText(root(),'More pictures').emit('click');
   assert.equal(selected(),81);
@@ -152,6 +162,28 @@ async function run(){
   await flush();
   assert.equal(byClass(doc.body,'image-gallery-full').querySelector('img').src,'/photo/pictures/Urlaub/Sample 2.jpg');
   direct.dispose();
+  const heifPhotos = [{name:'Apple.HEIC',relativePath:'Apple.HEIC'},
+    {name:'Next.heif',relativePath:'Next.heif'}];
+  const apple = window.VdrSuiteImageGallery.mount(target,{
+    listSources:async()=>[{id:'pictures',title:'Pictures'}],
+    browse:async()=>heifPhotos,
+    previewUrl:(id,path)=>'/preview/'+id+'/'+path,
+    fullscreenUrl:(id,path)=>'/full/'+id+'/'+path,
+    originalUrl:(id,path)=>'/photo/'+id+'/'+path
+  },{locale:'en',initialPhoto:{...heifPhotos[0],sourceId:'pictures'}});
+  await flush();
+  const appleOverlay=byClass(doc.body,'image-gallery-full');
+  const appleImage=appleOverlay.querySelector('img');
+  assert.equal(appleImage.src,'/full/pictures/Apple.HEIC');
+  appleImage.emit('error');
+  assert.equal(appleImage.src,'/preview/pictures/Apple.HEIC');
+  assert(byClass(appleOverlay,'image-gallery-full-error').hidden);
+  appleImage.emit('error');
+  assert(!byClass(appleOverlay,'image-gallery-full-error').hidden);
+  key('ArrowRight');
+  assert.equal(appleImage.src,'/full/pictures/Next.heif');
+  assert(byClass(appleOverlay,'image-gallery-full-error').hidden);
+  apple.dispose();
   let resolveSample;
   const stale=window.VdrSuiteImageGallery.mountHome(home,{sample:()=>new Promise(resolve=>{resolveSample=resolve;})},{locale:'en',open(){}});
   await flush();stale.dispose();resolveSample(sample);await flush();
@@ -170,9 +202,9 @@ async function run(){
     this.children.splice(this.children.indexOf(child),1);
     this.children.splice(before ? this.children.indexOf(before) : this.children.length,0,child);
   }};
-  const search={parentNode:nav};
-  Object.defineProperty(search,'nextElementSibling',{get(){return nav.children[nav.children.indexOf(search)+1]||null;}});
-  tab.parentNode=nav;nav.search=search;nav.children=[tab,search];
+  const search={parentNode:nav}, music={parentNode:nav};
+  for(const entry of [search,music])Object.defineProperty(entry,'nextElementSibling',{get(){return nav.children[nav.children.indexOf(entry)+1]||null;}});
+  tab.parentNode=nav;nav.search=search;nav.children=[music,tab,search];
   const galleryApi=appWindow.VdrSuiteImageGallery;
   appWindow.VdrSuiteImageGallery={...galleryApi,adapterFor:()=>({
     sample:async()=>{++sampleReads;return sample;},
@@ -181,10 +213,10 @@ async function run(){
   const ctx={
     window:appWindow,document:{documentElement:{lang:'en'},querySelector:()=>home,
       getElementById:()=>nav,querySelectorAll:()=>[]},
-    imageGalleryTab:tab,imageGalleryHome:null,imageGalleryInitialPhoto:null,imageGalleryBackend:'default',
+    weatherOwner:null,musicTab:music,imageGalleryTab:tab,imageGalleryHome:null,imageGalleryInitialPhoto:null,imageGalleryBackend:'default',
     selectedModule:'overview',selectedBackendId:'default',browserSessionFrontendActive:true,
     selectedBackend:{id:'default'},currentSnapshot:{},placeMediaImportTab(){},
-    closeHomeHevcStream(){},renderMediaToolsHomeShortcut(){},shouldPublishHomeResume(){return false;},
+    closeHomeHevcStream(){},clearMusicHome(){},renderMediaToolsHomeShortcut(){},shouldPublishHomeResume(){return false;},
     renderSelectedModule(){selectedModuleSeen=ctx.selectedModule;if(selectedModuleSeen==='overview')ctx.renderImageGalleryHome();},
     disposeImageGallery(){},mediaImportModule(){return null;}
   };
@@ -192,7 +224,7 @@ async function run(){
   vm.runInContext(extract('function clearImageGalleryHome()', 'function resetImageGalleryVisibility()')+
     extract('function placeImageGalleryTab()', 'placeImageGalleryTab();')+
     extract('function selectModule(moduleName)', 'function markSelected(backendId)'),ctx);
-  ctx.placeImageGalleryTab();assert.equal(nav.children[1],tab);
+  ctx.placeImageGalleryTab();assert.deepEqual(nav.children,[search,music,tab]);
   ctx.renderImageGalleryHome();await flush();
   ctx.renderImageGalleryHome();assert.equal(sampleReads,1);
   home.children[1].children[2].emit('click');

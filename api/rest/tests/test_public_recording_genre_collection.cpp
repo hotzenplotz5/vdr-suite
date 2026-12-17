@@ -36,6 +36,8 @@ int main()
                 {
                     item.preferredArtworkId = "fedcba9876543210fedcba9876543210";
                     item.seriesGroupKey = "sg1_0123456789abcdef0123456789abcdef";
+                    item.seriesCoverGroupKey = item.seriesGroupKey;
+                    item.seriesCoverArtworkId = "sc1_11111111111111111111111111111111";
                     item.seriesFolderTitle = "Testserie";
                     item.seriesAncestorFolderIds = {
                         "fld1_0123456789abcdef0123456789abcdef",
@@ -48,6 +50,11 @@ int main()
                     item.seriesHierarchyEpisodeStart = 1;
                     item.seriesHierarchyEpisodeEnd = 2;
                     item.seriesHierarchyRevision = 3;
+                }
+                if (i == 1U)
+                {
+                    item.movieCollectionGroupKey = "mc1_0123456789abcdef0123456789abcdef";
+                    item.movieCollectionName = "Filmreihe";
                 }
                 if (i == 1032U)
                     item.preferredArtworkId = "/private/poster.jpg";
@@ -117,6 +124,8 @@ int main()
     assert(recordings.body.find("\"seasonNumber\":2,\"episodeNumber\":7") != std::string::npos);
     assert(recordings.body.find("resourceKey") == std::string::npos);
     assert(recordings.body.find("providerId") == std::string::npos);
+    assert(recordings.body.find("\"seriesCoverArtworkId\":\"sc1_11111111111111111111111111111111\"") != std::string::npos);
+    assert(recordings.body.find("\"seriesCoverGroupKey\":\"sg1_0123456789abcdef0123456789abcdef\"") != std::string::npos);
     const std::string artworkField =
         "\"preferredArtworkId\":\"fedcba9876543210fedcba9876543210\"";
     const auto artworkPos = recordings.body.find(artworkField);
@@ -137,6 +146,8 @@ int main()
     assert(withoutArtwork.body.find("preferredArtworkId") == std::string::npos);
     assert(withoutArtwork.body.find("seriesHierarchyOverride") == std::string::npos);
     assert(withoutArtwork.body.find("seriesGrouping") == std::string::npos);
+    assert(withoutArtwork.body.find("\"movieCollection\":{\"groupKey\":\"mc1_0123456789abcdef0123456789abcdef\",\"title\":\"Filmreihe\"}") != std::string::npos);
+    assert(withoutArtwork.body.find("seriesCoverArtworkId") == std::string::npos);
     assert(recordings.body.find("\"seriesGrouping\":{\"groupKey\":\"sg1_0123456789abcdef0123456789abcdef\",\"folderTitle\":\"Testserie\",\"nativeMetadataAvailable\":true,\"ancestorFolderIds\":[\"fld1_0123456789abcdef0123456789abcdef\",\"fld1_fedcba9876543210fedcba9876543210\"]}") != std::string::npos);
     assert(recordings.body.find("\"seriesHierarchyOverride\":{\"available\":true,\"groupType\":\"special\",\"seasonNumber\":0,\"groupLabel\":\"Pilot / Miniserie\",\"sortOrder\":-100,\"episodeStart\":1,\"episodeEnd\":2,\"revision\":3}") != std::string::npos);
     ApiResponse badArtwork;
@@ -177,6 +188,37 @@ int main()
     assert(api.tryHandleGet("/api/v1/genres?backendId=home",
         "","unauth","",unauth,"","",{"home"}));
     assert(unauth.statusCode == 401);
+    // The existing authenticated artwork bytes route accepts the new
+    // opaque group-cover ID, not arbitrary URLs or another backend.
+    api.registerRecordingArtworkLookup([](const PublicRecordingArtworkRequest& request) {
+        PublicRecordingArtworkResult result;
+        result.status = PublicRecordingArtworkStatus::notFound;
+        if (request.backendId == "home" &&
+            request.recordingId == "rec_0123456789abcdef0123456789abcdef" &&
+            request.artworkId == "sc1_11111111111111111111111111111111")
+        {
+            result.status = PublicRecordingArtworkStatus::ok;
+            result.contentType = "image/jpeg";
+            result.content = "series-cover-bytes";
+        }
+        return result;
+    });
+    const std::string coverPath = "/api/v1/recordings/rec_0123456789abcdef0123456789abcdef/artwork/sc1_11111111111111111111111111111111";
+    ApiResponse coverResponse;
+    assert(api.tryHandleGet(coverPath + "?backendId=home&variant=home",
+        "actor:tv", "cover", "", coverResponse, "", "", {"home"}));
+    assert(coverResponse.statusCode == 200 && coverResponse.body == "series-cover-bytes");
+    assert(api.tryHandleGet(coverPath + "?backendId=home", "", "cover-unauth",
+        "", coverResponse, "", "", {"home"}));
+    assert(coverResponse.statusCode == 401);
+    assert(api.tryHandleGet(coverPath + "?backendId=outside", "actor:tv", "cover-outside",
+        "", coverResponse, "", "", {"home"}));
+    assert(coverResponse.statusCode == 400);
+    assert(api.tryHandleGet(coverPath + "x?backendId=home", "actor:tv", "cover-malformed",
+        "", coverResponse, "", "", {"home"}));
+    assert(coverResponse.statusCode == 400);
+    api.resetRecordingArtworkLookup();
+
     // Same canonical Web EPG taxonomy projected to an independent,
     // grant-scoped Public-v1 route (never a client-side parallel index).
     api.resetEpgGenreLookup();

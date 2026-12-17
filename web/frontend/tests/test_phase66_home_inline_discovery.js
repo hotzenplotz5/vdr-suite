@@ -488,7 +488,8 @@ function wait(milliseconds) {
   await settle();
   await settle();
 
-  assert.deepStrictEqual(genreCalls.map(call => call.offset), [0, 1], 'genre inline expansion must paginate to all recordings');
+  assert.deepStrictEqual(genreCalls.map(call => call.offset), [0], 'opening a genre reads only its first page');
+  assert.strictEqual(genreCalls[0].limit, 12);
   assert.strictEqual(moduleSelections.length, 0, 'category expansion must stay on Home');
   assert.strictEqual(genreCard.attributes['aria-expanded'], 'true');
   let genreExpansion = genreSection.querySelector('.media-home-inline-expansion');
@@ -501,7 +502,18 @@ function wait(milliseconds) {
 
   await wait(40);
   genreExpansion = genreSection.querySelector('.media-home-inline-expansion');
+  const initialCard = genreExpansion.querySelector('.media-home-discovery-card.recording');
+  assert(initialCard, 'first page must render without reading subsequent pages');
+  assert.strictEqual(metadataCalls.length, 1);
+  assert.deepStrictEqual(genreCalls.map(call => call.offset), [0]);
+  const moreGenre = genreExpansion.querySelector('.media-home-inline-back');
+  assert(moreGenre);
+  clickElement(moreGenre);
+  clickElement(moreGenre);
+  await wait(40);
   const genreCards = genreExpansion.querySelectorAll('.media-home-discovery-card.recording');
+  assert.deepStrictEqual(genreCalls.map(call => call.offset), [0, 1], 'concurrent demand joins the same next-page request');
+  assert.strictEqual(genreCards[0], initialCard, 'loading more preserves existing cards and artwork');
   assert.strictEqual(genreCards.length, genreRecordings.length);
   assert.strictEqual(metadataCalls.length, genreRecordings.length);
   assert.strictEqual(maximumActiveMetadata, 4, 'inline public metadata reads must stay bounded to four concurrent requests');

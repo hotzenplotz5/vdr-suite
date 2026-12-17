@@ -62,6 +62,7 @@ private:
     bool prepareClientResponse(
         int clientSocket,
         bool localOsdPeer,
+        std::chrono::steady_clock::time_point acceptedAt,
         HttpServerRequest request,
         std::string& rawResponse,
         bool& imageResponse,
@@ -69,6 +70,7 @@ private:
         std::function<std::string()>& deferredMediaShrinkReview,
         HttpServerResponse& deferredProviderResponse,
         std::string& streamBodyPath,
+        std::function<std::string()>& streamBodyRead,
         std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
         std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
         std::shared_ptr<BrowserLiveEventSubscription>& agentCommandEvents) const;

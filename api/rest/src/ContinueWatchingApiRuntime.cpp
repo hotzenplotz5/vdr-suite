@@ -1,6 +1,7 @@
 #include "ContinueWatchingApiRuntime.h"
 
 #include "ContinueWatching.h"
+#include "GenreBrowserApiRuntime.h"
 #include "ManualRecordingMetadataApiRuntime.h"
 #include "Database.h"
 #include "RecentlyWatched.h"
@@ -101,6 +102,15 @@ public:
             skip();
         }
         return false;
+    }
+
+    bool exactNativeProgressFields() const
+    {
+        return strings_.size() == 3U && numbers_.size() == 4U && bools_.empty() &&
+            strings_.count("backendId") && strings_.count("recordingId") &&
+            strings_.count("operationId") && numbers_.count("positionSeconds") &&
+            numbers_.count("expectedRevision") && numbers_.count("nativeDurationSeconds") &&
+            numbers_.count("playbackAccountRevision");
     }
 
     bool exactPublicProgressFields() const
@@ -297,6 +307,48 @@ std::string serializeRecording(const VdrRecording& recording,
         << ",\"metadata\":" << VdrRecordingMetadataJsonSerializer::serialize(recording)
         << "}";
     return out.str();
+}
+
+// The same compact persisted metadata projection used by the Home and Genre
+// collections. Resolve only the admitted history page, never one detail read
+// per card or a second catalog/metadata scan.
+template<typename Item>
+struct AdmittedHistoryCard {
+    const Item* item;
+    std::string publicId;
+    std::string title;
+};
+template<typename Item>
+std::vector<AdmittedHistoryCard<Item>> admittedHistoryCards(
+    const std::vector<Item>& items,const std::string& backendId,
+    const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId,
+    std::size_t limit)
+{
+    std::vector<AdmittedHistoryCard<Item>> result;
+    std::vector<std::string> nativeIds;
+    for(const auto& item:items)
+    {
+        if(result.size()>=limit)break;
+        if(item.recording.backendId!=backendId)continue;
+        const auto id=admittedPublicId(item.recording.backendNativeId);
+        if(!id)continue;
+        result.push_back({&item,*id,item.recording.title});
+        nativeIds.push_back(item.recording.backendNativeId);
+    }
+    GenreRecordingPage page;
+    if(!nativeIds.empty()&&GenreBrowserApiRuntime::instance().recordingCards(backendId,nativeIds,page))
+    {
+        std::map<std::string,std::string> titles;
+        for(const auto& row:page.recordings)
+            if(!row.seriesTitle.empty()&&(row.nativeCardMetadataAvailable||row.seriesProvider=="manual"))
+                titles.emplace(row.backendNativeId,row.seriesTitle);
+        for(auto& card:result)
+        {
+            const auto title=titles.find(card.item->recording.backendNativeId);
+            if(title!=titles.end())card.title=title->second;
+        }
+    }
+    return result;
 }
 
 bool canonicalHistoryId(const std::string& value, std::size_t prefixLength)
@@ -573,6 +625,7 @@ bool ContinueWatchingApiRuntime::configure(
 {
     std::lock_guard<std::mutex> lock(mutex_);
     pendingProgressBackends_.clear();
+    database_ = nullptr;
     publicRecordingIdLookup_ = {};
     publicHistoryArtworkLookup_ = {};
     repository_ = std::make_unique<ContinueWatchingRepository>(database);
@@ -651,6 +704,7 @@ bool ContinueWatchingApiRuntime::configure(
                 return recentTruth(recording);
             return std::nullopt;
         });
+    database_ = &database;
     recordings_ = &recordings;
     publicRecordingIdLookup_ = std::move(publicRecordingIdLookup);
     publicHistoryArtworkLookup_ = std::move(publicHistoryArtworkLookup);
@@ -664,6 +718,7 @@ void ContinueWatchingApiRuntime::reset()
     recentlyWatchedRepository_.reset();
     service_.reset();
     repository_.reset();
+    database_ = nullptr;
     recordings_ = nullptr;
     publicRecordingIdLookup_ = {};
     publicHistoryArtworkLookup_ = {};
@@ -685,7 +740,9 @@ PublicRecordingProgressRequest ContinueWatchingApiRuntime::parsePublicProgressRe
     PublicRecordingProgressRequest result;
     if (body.size() > 2048U) return result;
     Parser parser(body);
-    if (!parser.parse() || !parser.exactPublicProgressFields()) return result;
+    if (!parser.parse()) return result;
+    const bool native = parser.exactNativeProgressFields();
+    if (!native && !parser.exactPublicProgressFields()) return result;
     result.backendId = parser.stringValue("backendId");
     result.recordingId = parser.stringValue("recordingId");
     result.operationId = parser.stringValue("operationId");
@@ -695,7 +752,7 @@ PublicRecordingProgressRequest ContinueWatchingApiRuntime::parsePublicProgressRe
     if (result.backendId.empty() || result.recordingId.empty() ||
         result.operationId.empty() || result.operationId.size() > 128U ||
         position < 0 || position > INT_MAX || revision < 0 ||
-        (position > 0 && result.sessionId.empty()) ||
+        (!native && position > 0 && result.sessionId.empty()) ||
         result.sessionId.size() > 128U)
         return result;
     for (unsigned char ch : result.operationId) {
@@ -703,6 +760,16 @@ PublicRecordingProgressRequest ContinueWatchingApiRuntime::parsePublicProgressRe
     }
     for (unsigned char ch : result.sessionId) {
         if (ch < 0x21U || ch > 0x7eU) return result;
+    }
+    if (native) {
+        const auto duration = parser.numberValue("nativeDurationSeconds", -1);
+        const auto binding = parser.numberValue("playbackAccountRevision", -1);
+        // Equality represents a separately attested native terminal frame,
+        // never a near-end threshold or an explicit zero reset.
+        if (position <= 0 || duration < position || duration > INT_MAX || binding < 0)
+            return result;
+        result.nativeDurationSeconds = static_cast<int>(duration);
+        result.playbackAccountRevision = binding;
     }
     result.positionSeconds = static_cast<int>(position);
     result.expectedRevision = revision;
@@ -724,7 +791,8 @@ std::vector<ContinueWatchingItem> ContinueWatchingApiRuntime::publicCandidates(
 
 ApiResponse ContinueWatchingApiRuntime::publicContinueWatching(
     const std::string& actorId, const std::string& backendId,
-    const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId) const
+    const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId,
+    bool sharedAccount) const
 {
     if (actorId.empty() || backendId.empty() || !admittedPublicId)
         return errorResponse(503, "continue_watching_unavailable");
@@ -734,16 +802,14 @@ ApiResponse ContinueWatchingApiRuntime::publicContinueWatching(
     response.contentType = "application/json";
     response.headers["Cache-Control"] = "no-store";
     response.headers["X-Content-Type-Options"] = "nosniff";
-    response.body = "{\"backendId\":\"" + jsonEscape(backendId) + "\",\"items\":[";
+    response.body = "{\"backendId\":\"" + jsonEscape(backendId) +
+        "\",\"historyScope\":\"" + (sharedAccount ? "account" : "device") + "\",\"items\":[";
     std::size_t included = 0;
-    for (const auto& item : items) {
-        if (included >= 50) break;
-        if (item.recording.backendId != backendId) continue;
-        const auto id = admittedPublicId(item.recording.backendNativeId);
-        if (!id) continue;
+    for (const auto& card : admittedHistoryCards(items,backendId,admittedPublicId,50)) {
+        const auto& item=*card.item;
         if (included++ != 0) response.body += ",";
-        response.body += "{\"recordingId\":\"" + jsonEscape(*id) +
-            "\",\"title\":\"" + jsonEscape(item.recording.title) +
+        response.body += "{\"recordingId\":\"" + jsonEscape(card.publicId) +
+            "\",\"title\":\"" + jsonEscape(card.title) +
             "\",\"subtitle\":\"" + jsonEscape(item.recording.subtitle) +
             "\",\"positionSeconds\":" + std::to_string(item.resumePositionSeconds) +
             ",\"durationSeconds\":";
@@ -758,7 +824,8 @@ ApiResponse ContinueWatchingApiRuntime::publicContinueWatching(
 
 ApiResponse ContinueWatchingApiRuntime::publicRecentlyWatched(
     const std::string& actorId, const std::string& backendId,
-    const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId) const
+    const std::function<std::optional<std::string>(const std::string&)>& admittedPublicId,
+    bool sharedAccount) const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!recentlyWatchedService_ || actorId.empty() || backendId.empty() || !admittedPublicId)
@@ -769,17 +836,16 @@ ApiResponse ContinueWatchingApiRuntime::publicRecentlyWatched(
     response.contentType = "application/json";
     response.headers["Cache-Control"] = "no-store";
     response.headers["X-Content-Type-Options"] = "nosniff";
-    response.body = "{\"backendId\":\"" + jsonEscape(backendId) + "\",\"items\":[";
+    response.body = "{\"backendId\":\"" + jsonEscape(backendId) +
+        "\",\"historyScope\":\"" + (sharedAccount ? "account" : "device") + "\",\"items\":[";
     std::size_t included = 0;
-    for (const auto& item : items)
+    for (const auto& card : admittedHistoryCards(items,backendId,admittedPublicId,
+             RecentlyWatchedRepository::MaxItemsPerActorBackend))
     {
-        if (included >= RecentlyWatchedRepository::MaxItemsPerActorBackend) break;
-        if (item.recording.backendId != backendId) continue;
-        const auto id = admittedPublicId(item.recording.backendNativeId);
-        if (!id) continue;
+        const auto& item=*card.item;
         if (included++ != 0) response.body += ",";
-        response.body += "{\"recordingId\":\"" + jsonEscape(*id) +
-            "\",\"title\":\"" + jsonEscape(item.recording.title) +
+        response.body += "{\"recordingId\":\"" + jsonEscape(card.publicId) +
+            "\",\"title\":\"" + jsonEscape(card.title) +
             "\",\"subtitle\":\"" + jsonEscape(item.recording.subtitle) +
             "\",\"positionKnown\":" + (item.positionKnown ? "true" : "false") +
             ",\"positionSeconds\":" + (item.positionKnown ? std::to_string(item.positionSeconds) : "null") +
@@ -794,7 +860,8 @@ ApiResponse ContinueWatchingApiRuntime::publicRecentlyWatched(
 ApiResponse ContinueWatchingApiRuntime::publicProgressGet(
     const std::string& actorId,
     const VdrRecording& admittedRecording,
-    const std::string& publicRecordingId) const
+    const std::string& publicRecordingId,
+    std::optional<std::int64_t> playbackAccountRevision) const
 {
     if (actorId.empty() || admittedRecording.id.empty() ||
         admittedRecording.backendNativeId.empty() ||
@@ -833,6 +900,10 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressGet(
         admittedRecording.durationSeconds > 0)
         response.body += std::to_string(admittedRecording.durationSeconds);
     else response.body += "null";
+    // Revision of the exact authorized Device-to-Account selection. This
+    // is not an account identifier or new authorization credential.
+    if (playbackAccountRevision && *playbackAccountRevision >= 0)
+        response.body += ",\"playbackAccountRevision\":" + std::to_string(*playbackAccountRevision);
     // Actual start-at support belongs to the selected MediaSession profile.
     response.body += ",\"resumeSupport\":\"profile_dependent\"}";
     return response;
@@ -842,7 +913,8 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressUpdate(
     const std::string& actorId,
     const VdrRecording& admittedRecording,
     const std::string& publicRecordingId,
-    const PublicRecordingProgressRequest& request) const
+    const PublicRecordingProgressRequest& request,
+    bool nativeEvidenceVerified) const
 {
     if (!request.valid || actorId.empty() ||
         admittedRecording.id.empty() || admittedRecording.backendNativeId.empty() ||
@@ -854,17 +926,41 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressUpdate(
     if (request.backendId != backendId)
         return errorResponse(400, "recording_progress_backend_mismatch");
 
+    const bool native = request.nativeDurationSeconds > 0;
+    if (native != nativeEvidenceVerified ||
+        (native && (request.positionSeconds <= 0 ||
+                    request.positionSeconds > request.nativeDurationSeconds ||
+                    request.playbackAccountRevision < 0 || !request.sessionId.empty())))
+        return errorResponse(400, "recording_native_progress_invalid_evidence");
+
     // A client reports the last *observed* playback position. Neither wall
     // time nor an issued MediaSession is playback evidence. Exact completion
     // clears Resume without inventing a near-end threshold.
+    const bool nativeCompleted = native && request.positionSeconds == request.nativeDurationSeconds;
     int position = request.positionSeconds;
-    if (admittedRecording.recordingDurationKnown &&
+    if (nativeCompleted) position = 0;
+    if (!native && admittedRecording.recordingDurationKnown &&
         admittedRecording.durationSeconds > 0 &&
         position >= admittedRecording.durationSeconds)
         position = 0;
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (!repository_) return errorResponse(503, "recording_progress_unavailable");
+    // Native terminal observation updates both existing history owners as one
+    // SQLite transaction. No SSE before the durable commit; normal streaming
+    // checkpoints retain their original path and cadence.
+    struct NativeTransaction {
+        Database* db = nullptr;
+        bool active = false;
+        ~NativeTransaction() { if (active) db->execute("ROLLBACK;"); }
+    } transaction;
+    if (native) {
+        if (!database_ || !recentlyWatchedService_)
+            return errorResponse(503, "recording_progress_unavailable");
+        transaction.db = database_;
+        transaction.active = database_->execute("BEGIN IMMEDIATE;");
+        if (!transaction.active) return errorResponse(503, "recording_progress_unavailable");
+    }
     const auto mutation = repository_->updateConditional(
         actorId, backendId, admittedRecording.id,
         admittedRecording.backendNativeId, position,
@@ -880,9 +976,16 @@ ApiResponse ContinueWatchingApiRuntime::publicProgressUpdate(
     if (mutation.status == ContinueWatchingMutationStatus::unavailable)
         return errorResponse(503, "recording_progress_unavailable");
 
+    if (native) {
+        if (!recentlyWatchedService_->recordActivity(actorId, backendId,
+                admittedRecording.id, request.positionSeconds, true, true, true, nativeCompleted,
+                request.operationId, false) || !database_->execute("COMMIT;"))
+            return errorResponse(503, "recording_native_history_write_failed");
+        transaction.active = false;
+    }
     ApiResponse response;
     if (mutation.status == ContinueWatchingMutationStatus::applied &&
-        (position == 0 || mutation.revision == 1 ||
+        (native || position == 0 || mutation.revision == 1 ||
          mutation.revision % ContinueWatchingLiveRevisionInterval == 0))
         pendingProgressBackends_.insert(backendId);
 

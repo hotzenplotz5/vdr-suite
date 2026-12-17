@@ -8,6 +8,23 @@
 int main()
 {
     BackendAgentMediaImportCatalog catalog;
+    std::string observedAccess;
+    catalog.localAccessKey = [&](const std::string& backend) {
+        return backend == "backend" ? observedAccess : std::string{};
+    };
+    catalog.observeLocalAccess("remote");
+    assert(catalog.takeChangedSourceBackends().empty());
+    observedAccess = "read-only";
+    catalog.observeLocalAccess("backend");
+    assert(catalog.takeChangedSourceBackends() == std::vector<std::string>{"backend"});
+    catalog.observeLocalAccess("backend");
+    assert(catalog.takeChangedSourceBackends().empty());
+    observedAccess = "writable";
+    catalog.observeLocalAccess("backend");
+    assert(catalog.takeChangedSourceBackends() == std::vector<std::string>{"backend"});
+    observedAccess.clear();
+    catalog.observeLocalAccess("backend");
+    assert(catalog.takeChangedSourceBackends() == std::vector<std::string>{"backend"});
     RequestSecurityContext actor;
     actor.authenticationState = AuthenticationState::Authenticated;
     actor.actor = {"actor-agent", ActorType::Agent, "Agent", true};
@@ -540,8 +557,29 @@ int main()
         assert(items.size() == 1 && scanError == "handler_unavailable");
         assert(!failed.observedInstallation(live, "backend", 101, origin, version, sha256));
         assert(failed.publish(actor, live, "backend", "instance", 7,
+            {}, 101, {}, {}, {}, {}, true, {}, {}, "import_lock_unavailable"));
+        assert(failed.listLastObserved("backend", items, labels, nullptr,
+            nullptr, nullptr, &scanError));
+        assert(scanError == "import_lock_unavailable");
+        assert(!failed.observedInstallation(live, "backend", 101, origin, version, sha256));
+        assert(failed.publish(actor, live, "backend", "instance", 7,
             {}, 101, "manual", "0.1.0", approvedSha, {}, true, {}, {}, "source_unavailable"));
         assert(failed.observedInstallation(live, "backend", 101, origin, version, sha256));
+        assert(!failed.list(live, "backend", 101, items));
+        assert(failed.publish(actor, live, "backend", "instance", 7,
+            {}, 101, "manual", "0.1.0", approvedSha, {}, true, {}, {}, "overlapping_roots"));
+        assert(failed.listLastObserved("backend", items, labels, nullptr,
+            nullptr, nullptr, &scanError));
+        assert(scanError == "overlapping_roots");
+        for (const char* reason : {"source_access_denied", "source_root_missing",
+                                   "target_access_denied", "target_root_missing"}) {
+            assert(failed.publish(actor, live, "backend", "instance", 7,
+                {}, 101, "manual", "0.1.0", approvedSha, {}, true, {}, {}, reason));
+            assert(failed.listLastObserved("backend", items, labels, nullptr,
+                nullptr, nullptr, &scanError));
+            assert(scanError == reason && items.size() == 1);
+            assert(failed.observedInstallation(live, "backend", 101, origin, version, sha256));
+        }
         assert(!failed.list(live, "backend", 101, items));
         assert(failed.requestPreview(live, "backend", 101, exact100.front(), observed)
             == BackendAgentMediaImportCatalog::PreviewState::denied);

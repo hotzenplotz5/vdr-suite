@@ -7,13 +7,20 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 PLUGIN_ONLY := $(filter plugin-only,$(DEB_BUILD_PROFILES))
 STAGE := $(CURDIR)/debian/tmp
 MEDIA_TOOLS_BASE := $(CURDIR)/debian/.media-tools-base-stage
+# Optional native distro policy. No guessed media roots in portable builds.
+DISTRIBUTION_MEDIA_WRITE_ROOTS ?=
+DISTRIBUTION_MEDIA_ACL_ROOTS ?=
+DISTRIBUTION_MEDIA_MANAGED_ROOTS ?=
+DISTRIBUTION_MEDIA_RECORDING_ROOT ?=
 
 %:
 	dh $@ --with vdrplugin
 
 override_dh_auto_build:
 ifeq ($(PLUGIN_ONLY),)
-	$(MAKE) build-installable addon-media-import addon-media-shrink addon-media-check PREFIX=/usr
+	# Build the small HEIF helper before the daemon; staging reuses it.
+	$(MAKE) addon-image-heif PREFIX=/usr
+	$(MAKE) build-installable bitmap-subtitle-worker addon-media-import addon-media-shrink addon-media-check PREFIX=/usr
 endif
 	$(MAKE) -C vdr-plugin-suite-bridge
 
@@ -31,6 +38,15 @@ endif
 override_dh_install:
 	dh_install
 ifeq ($(PLUGIN_ONLY),)
+	# Generate optional policy directly in its existing binary-package owner.
+ifneq ($(strip $(DISTRIBUTION_MEDIA_WRITE_ROOTS) $(DISTRIBUTION_MEDIA_ACL_ROOTS) $(DISTRIBUTION_MEDIA_RECORDING_ROOT) $(DISTRIBUTION_MEDIA_MANAGED_ROOTS)),)
+	python3 tools/distribution_first_run_stage.py \
+		--stage-root "$(CURDIR)/debian/vdr-suite-backend-agent" --media-policy-only \
+		$(foreach path,$(DISTRIBUTION_MEDIA_WRITE_ROOTS),--media-write-root "$(path)") \
+		$(foreach path,$(DISTRIBUTION_MEDIA_ACL_ROOTS),--media-acl-root "$(path)") \
+		$(foreach path,$(DISTRIBUTION_MEDIA_MANAGED_ROOTS),--media-managed-root "$(path)") \
+		$(if $(DISTRIBUTION_MEDIA_RECORDING_ROOT),--media-recording-root "$(DISTRIBUTION_MEDIA_RECORDING_ROOT)")
+endif
 	# Keep Media Tools outside debian/tmp: the daemon's existing usr/share/vdr-suite/
 	# manifest must not accidentally claim add-on metadata. Reuse the sealed stage.
 	$(MAKE) stage-install-runtime RUNTIME_STAGE="$(MEDIA_TOOLS_BASE)" PREFIX=/usr
@@ -43,6 +59,8 @@ ifeq ($(PLUGIN_ONLY),)
 	# Stage separately so the daemon's broad share manifest cannot own the gallery.
 	mkdir -p "$(CURDIR)/debian/vdr-suite-addon-image"
 	$(MAKE) stage-image-gallery-runtime DESTDIR="$(CURDIR)/debian/vdr-suite-addon-image" PREFIX=/usr
+	mkdir -p "$(CURDIR)/debian/vdr-suite-addon-weather"
+	$(MAKE) stage-weather-runtime DESTDIR="$(CURDIR)/debian/vdr-suite-addon-weather" PREFIX=/usr
 endif
 
 # Preserve the exact sealed-stage ELF bytes; other Suite binaries retain

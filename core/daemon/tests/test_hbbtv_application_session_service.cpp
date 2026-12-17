@@ -371,5 +371,59 @@ int main()
         BroadcastApplicationSessionState::Expired);
     assert(expiringRuntime.calls == callsBeforeExpiry);
 
+    // Sender replacement may discard its last STATUS request after CLOSE.
+    // The next launch completes the exact previous owner's pending close
+    // before acquiring a new application session.
+    FakeDiscovery switchDiscovery;
+    switchDiscovery.snapshot = discovery(applicationRef());
+    FakeRuntime switchRuntime;
+    int nextSession = 0;
+    HbbtvApplicationSessionService switchService(
+        switchDiscovery,
+        [&switchRuntime](const std::string&) -> IHbbtvRuntimeControl* {
+            return &switchRuntime;
+        },
+        [](const std::string&, const std::string&, const std::string&) {
+            return true;
+        },
+        [&nextSession] { return "bas_switch_" + std::to_string(++nextSession); },
+        [] { return static_cast<std::int64_t>(1000); });
+    auto first = expectedLaunch;
+    first.sessionId = "bas_switch_1";
+    switchRuntime.replies.push_back(runtimeReply(first, "accepted", 1, "starting", 1));
+    assert(switchService.launch(launchRequest()).accepted);
+    auto closing = first;
+    closing.operation = SuiteBridgeHbbtvRuntimeOperation::Close;
+    switchRuntime.replies.push_back(runtimeReply(closing, "accepted", 1, "closing", 3));
+    assert(switchService.close(first.sessionId, "user-1", "living-room-tv", "user_close").accepted);
+
+    auto next = launchRequest();
+    next.application.channelId = "C-1-1051-10302";
+    switchDiscovery.snapshot = discovery(next.application);
+    auto nextWire = first;
+    nextWire.sessionId = "bas_switch_2";
+    nextWire.channelId = next.application.channelId;
+    auto foreign = next;
+    foreign.clientContext = "other-client";
+    // A foreign client may not consume the old owner's close confirmation.
+    switchRuntime.replies.push_back(runtimeReply(nextWire, "busy", 5, "closing", 3));
+    const auto busy = switchService.launch(foreign);
+    assert(!busy.accepted && busy.error == "hbbtv_runtime_busy");
+    assert(switchRuntime.lastRequest.operation == SuiteBridgeHbbtvRuntimeOperation::Launch);
+    assert(switchService.find(first.sessionId)->state == BroadcastApplicationSessionState::Closing);
+
+    auto confirmed = first;
+    confirmed.operation = SuiteBridgeHbbtvRuntimeOperation::Status;
+    nextWire.sessionId = "bas_switch_3";
+    const int callsBeforeReopen = switchRuntime.calls;
+    switchRuntime.replies.push_back(runtimeReply(confirmed, "session_not_active", 6, "none", 0));
+    switchRuntime.replies.push_back(runtimeReply(nextWire, "accepted", 1, "starting", 1));
+    const auto reopened = switchService.launch(next);
+    assert(reopened.accepted);
+    assert(switchRuntime.calls == callsBeforeReopen + 2);
+    assert(switchService.find(first.sessionId)->state == BroadcastApplicationSessionState::Closed);
+    assert(switchRuntime.lastRequest.sessionId == "bas_switch_3");
+    assert(switchRuntime.lastRequest.channelId == next.application.channelId);
+
     return 0;
 }

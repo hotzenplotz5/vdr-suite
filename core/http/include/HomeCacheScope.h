@@ -274,6 +274,49 @@ inline void addSeriesHomeArtworkScope(const HttpServerRequest& request,
     response.headers["Vary"] = "Cookie, Authorization";
 }
 
+// Music uses the existing opaque browser artwork partition, with proof
+// from an enabled native provider. No new permission or route admission.
+inline void addMusicArtworkScope(const HttpServerRequest& request,
+    HttpServerResponse& response, const RequestSecurityContext& context,
+    bool browserAuthenticated, const std::string& authorizedBackend)
+{
+    const auto marker=response.headers.find("X-VDR-Suite-Music-Artwork-Eligible");
+    const bool eligible=marker!=response.headers.end() && marker->second=="1";
+    if(marker!=response.headers.end()) response.headers.erase(marker);
+    if(request.method!="GET" || response.statusCode!=200 || !browserAuthenticated ||
+       authorizedBackend.empty() || request.path.size()>4096U) return;
+    const auto at=request.path.find('?');
+    if(at==std::string::npos) return;
+    const auto path=request.path.substr(0,at),raw=request.path.substr(at+1);
+    if(path!="/api/v1/addons/music/capabilities" &&
+       path!="/api/v1/addons/music/artwork") return;
+    const auto backend=canonicalHomeCacheBackend(raw,true);
+    if(backend!=authorizedBackend || backend.size()>128U || backend=="." || backend==".." ||
+       !std::all_of(backend.begin(),backend.end(),[](unsigned char c) {
+           return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||
+               (c>='0'&&c<='9')||c=='_'||c=='-'||c=='.';
+       })) return;
+    const auto partition=browserHomeCacheScope(context,backend);
+    if(partition.empty()) return;
+    if(path=="/api/v1/addons/music/capabilities") {
+        if(raw!="backendId="+backend || !eligible) return;
+        response.headers["X-VDR-Suite-Home-Backend"]=backend;
+        response.headers["X-VDR-Suite-Home-Music-Scope"]=partition;
+        response.headers["Cache-Control"]="private, no-store";
+        return;
+    }
+    const auto query=RestQueryParameters::parse(raw);
+    const auto id=query.get("trackId");
+    if(id.empty()||id.size()>19U||id.front()=='0'||
+       !std::all_of(id.begin(),id.end(),[](unsigned char c){return c>='0'&&c<='9';})||
+       (id.size()==19U && id>"9223372036854775807") ||
+       (raw!="backendId="+backend+"&trackId="+id && raw!="trackId="+id+"&backendId="+backend)) return;
+    const auto type=response.headers.find("Content-Type");
+    if(type==response.headers.end()||type->second!="image/png")return;
+    response.headers["X-VDR-Suite-Artwork-Scope"]=partition;
+    revalidateScopedArtwork(request,response);
+}
+
 // Cache eligibility only: the original HTTP status/body and authorization
 // decision remain untouched. The opaque scope is not an access credential.
 inline void addHomeCacheScope(const HttpServerRequest& request, HttpServerResponse& response,

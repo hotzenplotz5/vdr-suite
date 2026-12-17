@@ -687,6 +687,7 @@
 
     grid.appendChild(directoryField);
     grid.appendChild(expert);
+    grid.appendChild(check('useSeriesRecording', 'Serienaufnahme', source.useSeriesRecording));
     global.setTimeout(() => configureDirectorySelector(directorySelect, manualInput, status, source), 0);
   }
 
@@ -1295,7 +1296,6 @@
     const extras = [
       ['useDayOfWeek','Wochentage filtern','bool'],
       ['dayOfWeek','Wochentagsmaske','number'],
-      ['useSeriesRecording','Serienaufnahme','bool'],
       ['keepRecordings','Aufnahmen behalten','number'],
       ['deleteMode','Löschmodus','number'],
       ['searchTimerAction','Suchtimer-Aktion','number'],

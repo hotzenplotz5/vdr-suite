@@ -51,6 +51,19 @@ std::string columnText(sqlite3_stmt* statement, int column)
         : std::string(reinterpret_cast<const char*>(value));
 }
 
+bool hasMusicActivityColumn(sqlite3* database)
+{
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(database, "PRAGMA table_info(media_sessions);", -1, &statement, nullptr) != SQLITE_OK)
+        return false;
+    bool found = false;
+    while (sqlite3_step(statement) == SQLITE_ROW) {
+        if (columnText(statement, 1) == "music_heard_at") { found = true; break; }
+    }
+    sqlite3_finalize(statement);
+    return found;
+}
+
 class DatabaseTransaction
 {
 public:
@@ -143,8 +156,11 @@ bool MediaSessionRepository::ensureSchema()
         "terminal_reason TEXT NOT NULL DEFAULT '',"
         "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,"
         "updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,"
-        "ended_at TEXT NOT NULL DEFAULT ''"
+        "ended_at TEXT NOT NULL DEFAULT '',"
+        "music_heard_at TEXT NOT NULL DEFAULT ''"
         ");") &&
+        (hasMusicActivityColumn(database_.handle()) ||
+         database_.execute("ALTER TABLE media_sessions ADD COLUMN music_heard_at TEXT NOT NULL DEFAULT '';")) &&
         database_.execute(
         "CREATE TABLE IF NOT EXISTS media_routes ("
         "route_id TEXT PRIMARY KEY,"
@@ -191,7 +207,11 @@ bool MediaSessionRepository::ensureSchema()
         "ON media_sessions(actor_id, state, updated_at);") &&
         database_.execute(
         "CREATE INDEX IF NOT EXISTS idx_media_access_grants_active "
-        "ON media_access_grants(grant_id, active, expires_at, last_seen_at);");
+        "ON media_access_grants(grant_id, active, expires_at, last_seen_at);") &&
+        database_.execute(
+        "CREATE INDEX IF NOT EXISTS idx_media_sessions_music_activity "
+        "ON media_sessions(actor_id, backend_id, music_heard_at DESC, resource_id) "
+        "WHERE resource_kind='music-track' AND music_heard_at NOT IN ('','pruned');");
 }
 
 bool MediaSessionRepository::insertProvisioningBundle(
@@ -509,6 +529,85 @@ std::optional<bool> MediaSessionRepository::touchGrantIfDue(
         return std::nullopt;
     }
     return true;
+}
+
+MediaSessionRepository::MusicActivity MediaSessionRepository::recordMusicActivity(
+    const std::string& actorId, const std::string& backendId, const std::string& sessionId)
+{
+    if (!safeIdentifier(actorId) || !safeIdentifier(backendId) || !safeIdentifier(sessionId))
+        return MusicActivity::NotFound;
+    auto lease = database_.acquireTransactionLease();
+    DatabaseTransaction transaction(database_);
+    if (!transaction.active()) return MusicActivity::Failed;
+    sqlite3_stmt* statement = nullptr;
+    const char* sql =
+        "SELECT resource_id, music_heard_at FROM media_sessions "
+        "WHERE actor_id=?1 AND backend_id=?2 AND session_id=?3 AND resource_kind='music-track' "
+        "AND (state='ready' OR (state='ended' AND terminal_reason='client_closed'));";
+    if (sqlite3_prepare_v2(database_.handle(), sql, -1, &statement, nullptr) != SQLITE_OK ||
+        !bindText(statement, 1, actorId) || !bindText(statement, 2, backendId) ||
+        !bindText(statement, 3, sessionId)) {
+        if (statement) sqlite3_finalize(statement);
+        return MusicActivity::Failed;
+    }
+    const int result = sqlite3_step(statement);
+    if (result != SQLITE_ROW) {
+        sqlite3_finalize(statement);
+        return result == SQLITE_DONE ? MusicActivity::NotFound : MusicActivity::Failed;
+    }
+    const auto trackId = columnText(statement, 0);
+    const auto previous = columnText(statement, 1);
+    sqlite3_finalize(statement);
+    if (trackId.empty() || trackId.size()>19 || trackId.front()=='0' ||
+        !std::all_of(trackId.begin(),trackId.end(),[](char c){return c>='0'&&c<='9';}))
+        return MusicActivity::NotFound;
+    // A replayed observation never refreshes ordering, even after pruning.
+    if (!previous.empty())
+        return transaction.commit() ? MusicActivity::Recorded : MusicActivity::Failed;
+    // One retained observation per actor/backend/track. The sentinel lives
+    // on the existing session row, so old operations cannot reappear.
+    if (!executeBound(database_,
+        "UPDATE media_sessions SET music_heard_at='pruned' "
+        "WHERE actor_id=?1 AND backend_id=?2 AND resource_kind='music-track' "
+        "AND resource_id=?3 AND music_heard_at NOT IN ('','pruned');",
+        {actorId,backendId,trackId}) ||
+        !executeBound(database_,
+        "UPDATE media_sessions SET music_heard_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
+        "WHERE session_id=?1 AND music_heard_at='';",{sessionId}) ||
+        !executeBound(database_,
+        "UPDATE media_sessions SET music_heard_at='pruned' "
+        "WHERE actor_id=?1 AND backend_id=?2 AND resource_kind='music-track' "
+        "AND music_heard_at NOT IN ('','pruned') AND session_id NOT IN ("
+        "SELECT session_id FROM media_sessions WHERE actor_id=?1 AND backend_id=?2 "
+        "AND resource_kind='music-track' AND music_heard_at NOT IN ('','pruned') "
+        "ORDER BY music_heard_at DESC,resource_id,session_id LIMIT 100);",{actorId,backendId}))
+        return MusicActivity::Failed;
+    return transaction.commit() ? MusicActivity::Recorded : MusicActivity::Failed;
+}
+
+std::optional<std::vector<std::string>> MediaSessionRepository::recentMusicTracks(
+    const std::string& actorId, const std::string& backendId, unsigned limit) const
+{
+    if (!safeIdentifier(actorId) || !safeIdentifier(backendId) || !limit || limit>100)
+        return std::nullopt;
+    auto lease = database_.acquireTransactionLease();
+    sqlite3_stmt* statement = nullptr;
+    const char* sql =
+        "SELECT resource_id FROM media_sessions WHERE actor_id=?1 AND backend_id=?2 "
+        "AND resource_kind='music-track' AND music_heard_at NOT IN ('','pruned') "
+        "ORDER BY music_heard_at DESC,resource_id,session_id LIMIT ?3;";
+    if (sqlite3_prepare_v2(database_.handle(),sql,-1,&statement,nullptr)!=SQLITE_OK ||
+        !bindText(statement,1,actorId) || !bindText(statement,2,backendId) ||
+        sqlite3_bind_int(statement,3,static_cast<int>(limit))!=SQLITE_OK) {
+        if(statement)sqlite3_finalize(statement);
+        return std::nullopt;
+    }
+    std::vector<std::string> tracks;
+    int result;
+    while((result=sqlite3_step(statement))==SQLITE_ROW) tracks.push_back(columnText(statement,0));
+    sqlite3_finalize(statement);
+    if(result!=SQLITE_DONE)return std::nullopt;
+    return tracks;
 }
 
 bool MediaSessionRepository::recoverNonTerminalBundles()

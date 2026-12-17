@@ -12,6 +12,31 @@ int main() {
     assert(!rootSyntax("/data/tv/../other"));
     assert(!rootSyntax("/root/secrets"));
 
+    namespace paths = vdrsuite::mediatools::paths;
+    if (::geteuid() != 0) {
+        char tmp[] = "/tmp/vdr-suite-paths-XXXXXX";
+        assert(::mkdtemp(tmp));
+        const std::string root(tmp);
+        std::filesystem::create_directory_symlink(root, root + "/alias");
+        const auto report = paths::encode("rev", "default", {root, root + "/alias"});
+        assert(report.find(root) == std::string::npos);
+        paths::publish(report, tmp);
+        const auto seen = paths::read("default", "rev", 2, tmp);
+        assert(seen.uid == ::geteuid() && seen.roots.size() == 2);
+        assert(seen.roots[0].write && seen.roots[0].read && seen.roots[0].traverse);
+        assert(!seen.roots[1].available);
+        assert(paths::read("remote", "rev", 2, tmp).roots.empty());
+        assert(paths::read("default", "old", 2, tmp).roots.empty());
+        assert(paths::read("default", "rev", 1, tmp).roots.empty());
+        paths::publish(report + "junk", tmp);
+        assert(paths::read("default", "rev", 2, tmp).roots.empty());
+        paths::publish(report, tmp);
+        const timespec expired[2] = {{1, 0}, {1, 0}};
+        assert(::utimensat(AT_FDCWD, (root + "/" + paths::Report).c_str(), expired, 0) == 0);
+        assert(paths::read("default", "rev", 2, tmp).roots.empty());
+        std::filesystem::remove_all(root);
+    }
+
     Snapshot first;
     first.backend = "default";
     first.videoRoot = "/data/tv";
@@ -36,6 +61,10 @@ int main() {
     assert(backend == "default");
     assert(expected == revision(""));
     assert(sources.size() == 1 && sources[0].name == "Test");
+    assert(saved.body.find("cleanupRequested") == std::string::npos);
+    assert(!parseBody(
+        R"({"backendId":"default","revision":"cbf29ce484222325","entries":"%2Ftmp%09Test%09cleanup"})",
+        backend, expected, sources));
     assert(!parseBody(
         R"({"backendId":"default","revision":"cbf29ce484222325","entries":"%2Froot%09No"})",
         backend, expected, sources));

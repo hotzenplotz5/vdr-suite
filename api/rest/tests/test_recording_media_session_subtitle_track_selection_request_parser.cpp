@@ -12,6 +12,14 @@ int main()
     assert(valid.sessionId == "mediasess_1");
     assert(valid.subtitleTrackId == "subtitle-2");
     assert(valid.streamBasePositionSeconds == 125);
+    assert(!valid.bitmapDeliveryRequested);
+
+    const auto bitmap = RecordingMediaSessionRequestParser().parseSubtitleTrackSelection(
+        R"json({"operation":"select-subtitle-track","backendId":"default","sessionId":"mediasess_1","subtitleTrackId":"subtitle-2","streamBasePositionSeconds":125,"deliveryFormat":"bitmap-png"})json");
+    assert(bitmap.valid && bitmap.bitmapDeliveryRequested);
+    const auto unknown = RecordingMediaSessionRequestParser().parseSubtitleTrackSelection(
+        R"json({"operation":"select-subtitle-track","backendId":"default","sessionId":"mediasess_1","subtitleTrackId":"subtitle-2","streamBasePositionSeconds":125,"deliveryFormat":"other"})json");
+    assert(!unknown.valid && unknown.reasonCode == "invalid_recording_subtitle_delivery_format");
 
     const auto off = RecordingMediaSessionRequestParser().parseSubtitleTrackSelection(
         R"json({"operation":"select-subtitle-track","backendId":"default","sessionId":"mediasess_1","subtitleTrackId":"off","streamBasePositionSeconds":0})json");

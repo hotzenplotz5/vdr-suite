@@ -89,11 +89,12 @@ public:
 
     ManualRecordingMetadataAssignment findManualRecordingMetadata(
         const std::string& backendId,
-        const std::string& resourceKey)
+        const std::string& resourceKey,
+        bool includePeople = true)
     {
         return metadataRepository_.getManualRecordingMetadata(
             backendId,
-            resourceKey);
+            resourceKey, includePeople);
     }
 
     std::map<std::string, ManualRecordingMetadataAssignment>

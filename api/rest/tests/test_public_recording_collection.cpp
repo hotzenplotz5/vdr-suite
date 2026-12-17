@@ -104,6 +104,22 @@ int main()
             PublicRecordingCollectionResult page;
             if (request.backendId != "backend-a")
                 return page;
+            if (request.homeView == "movie-collection") {
+                assert(request.movieCollectionOf == "rec_00000000000000000000000000000003");
+                assert(request.movieCollectionKey == "mc1_0123456789abcdef0123456789abcdef");
+                page.status = PublicRecordingCollectionStatus::ok;
+                page.totalEntries = 2;
+                if (request.offset < 2) {
+                    auto member = recording(request.offset == 0 ?
+                        "rec_00000000000000000000000000000001" :
+                        "rec_00000000000000000000000000000003");
+                    member.card.movieCollectionGroupKey = request.movieCollectionKey;
+                    member.card.movieCollectionName = "Example collection";
+                    page.recordings.push_back(std::move(member));
+                }
+                page.hasMore = request.offset == 0;
+                return page;
+            }
             if (!request.homeView.empty()) {
                 assert(request.homeView == "new" || (request.homeView == "movies" &&
                     request.movieReleaseYearFrom == 2022 && request.movieReleaseYearTo == 2026));
@@ -122,6 +138,11 @@ int main()
                     item.card.episodeNumber = 2;
                     item.card.seriesGroupKey = "sg1_0123456789abcdef0123456789abcdef";
                     item.card.seriesAncestorFolderIds = {"fld1_0123456789abcdef0123456789abcdef"};
+                }
+                if (request.homeView == "movies")
+                {
+                    item.card.movieCollectionGroupKey = "mc1_0123456789abcdef0123456789abcdef";
+                    item.card.movieCollectionName = "Example collection";
                 }
                 if (request.offset == 0) page.recordings.push_back(item);
                 page.hasMore = request.offset == 0;
@@ -204,8 +225,28 @@ int main()
     assert(movies.body.find("\"subtitle\":\"2026\"") != std::string::npos);
     assert(movies.body.find("\"releaseDate\":\"2026-05-03\"") != std::string::npos);
     assert(movies.body.find("\"preferredArtworkId\":\"fedcba9876543210fedcba9876543210\"") != std::string::npos);
+    assert(movies.body.find("\"movieCollection\":{\"groupKey\":\"mc1_0123456789abcdef0123456789abcdef\",\"title\":\"Example collection\"}") != std::string::npos);
     assert(movies.body.find("backendNativeId") == std::string::npos);
     assert(movies.body.find("\"totalCount\":2") != std::string::npos);
+    const std::string groupPath = "/api/v1/recordings?backendId=backend-a&view=movie-collection&limit=1"
+        "&movieCollectionOf=rec_00000000000000000000000000000003"
+        "&movieCollectionKey=mc1_0123456789abcdef0123456789abcdef";
+    ApiResponse groupFirst, groupSecond, groupWrongBackend, groupMissingAnchor;
+    assert(runtime.tryHandleGet(groupPath, "actor:tv", "movie-group-first", "",
+        groupFirst, "", "", {"backend-a"}));
+    assert(groupFirst.statusCode == 200 && groupFirst.body.find("\"totalCount\":2") != std::string::npos);
+    assert(groupFirst.body.find("\"hasMore\":true") != std::string::npos);
+    assert(groupFirst.body.find("rec_00000000000000000000000000000001") != std::string::npos);
+    assert(runtime.tryHandleGet(groupPath + "&offset=1", "actor:tv", "movie-group-second", "",
+        groupSecond, "", "", {"backend-a"}));
+    assert(groupSecond.statusCode == 200 && groupSecond.body.find("\"hasMore\":false") != std::string::npos);
+    assert(groupSecond.body.find("rec_00000000000000000000000000000003") != std::string::npos);
+    assert(runtime.tryHandleGet(groupPath, "actor:tv", "movie-group-scope", "",
+        groupWrongBackend, "", "", {"backend-b"}));
+    assert(groupWrongBackend.statusCode == 400);
+    assert(runtime.tryHandleGet("/api/v1/recordings?backendId=backend-a&view=movie-collection",
+        "actor:tv", "movie-group-invalid", "", groupMissingAnchor, "", "", {"backend-a"}));
+    assert(groupMissingAnchor.statusCode == 400);
     ApiResponse newly;
     assert(runtime.tryHandleGet(
         "/api/v1/recordings?backendId=backend-a&view=new&limit=1",
@@ -217,6 +258,7 @@ int main()
     assert(newly.body.find("fld1_0123456789abcdef0123456789abcdef") != std::string::npos);
     assert(newly.body.find("backendNativeId") == std::string::npos);
     assert(newly.body.find("releaseDate") == std::string::npos);
+    assert(newly.body.find("movieCollection") == std::string::npos);
     for (const std::string& query : {"view=movies", "view=new&movieReleaseYearFrom=2022",
                                     "view=movies&movieReleaseYearFrom=2026&movieReleaseYearTo=2022"}) {
         ApiResponse invalidHome;

@@ -48,6 +48,8 @@ claim that every OpenAPI operation has a distinct helper.
 | Operations / SSE | `getOperation`, `openOperationEvents`, `openDeviceEvents` |
 | Optional add-ons | `getImageGalleryLibrary`, `getImageGalleryFolder`, `getMediaImportSources`, `getMediaCheckCapability`, `getMediaShrinkCapability` |
 
+The optional Music helpers are development-contract consumers, not a declaration of stable OpenAPI coverage: see [Music API v1](../../addons/music/API-v1.md). Existing source helpers include catalog reads, controls and browser media-session URL handling. Media bytes are still owned by the platform/player and existing actor-scoped MediaSession, not the SDK. No blanket method-to-method completeness is claimed.
+
 For mutation admission, preserve the original revision/ETag and logical
 idempotency key and observe the returned Operation; an HTTP 202 is not native
 success. `PublicClientError` and `isClientError` expose the existing typed

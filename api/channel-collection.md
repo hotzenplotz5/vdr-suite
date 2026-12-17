@@ -76,7 +76,9 @@ Items use `backendId ASC, channelId ASC`; the source order in the query is norma
 
 A `409 cursor_expired` means the requested backend scope changed: throw away the old cursor and start again with the first page. Pagination is not a frozen snapshot, and no retry should silently switch to legacy routes.
 
-## Additive native VDR `channels.conf` collection order — implementation candidate (2026-10-25)
+## Native VDR `channels.conf` collection order — integrated source
+
+The numeric sort contract below is part of the integrated API-v1 source on `main` (PR #563, 04.12.2026). Historical Samsung S3.3 channel reads were from the old ID order; real first/second page numeric-order verification remains in the central F8 matrix. See [CURRENT](../docs/CURRENT.md).
 
 The **legacy** default and explicit `sort=backendId,channelId&order=asc` contract remains byte-compatible: `backendId ASC, channelId ASC`, with opaque `ch1_` keyset cursors. Clients already using it do not change behavior.
 

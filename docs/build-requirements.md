@@ -19,6 +19,14 @@ The [GitHub CI workflow](../.github/workflows/ci.yml) installs target-specific d
 
 For install staging and current Debian packaging readiness, use [packaging](../packaging/README.md) and [build-state](development/build-system-state.md). Verify exact Make targets and their prerequisites in the checked-out commit before any local build; this page authorizes no deployment.
 
+For the full Debian/Ubuntu package build, `debian/control` explicitly declares
+`libheif-dev`, `libjpeg-dev` and `zlib1g-dev` (all excluded from `plugin-only`).
+The Noble Daily build #34082087 failed because `libheif.pc` required missing
+`zlib.pc`; the HEIF helper now propagates `pkg-config` failure before invoking
+the compiler and is built before the daemon. The later gallery staging reuses
+the helper. This change does not constitute a clean Noble or Resolute build
+result; those remain to be verified.
+
 ## Initial planning requirements (historical, not certified minimums)
 
 The original build sketch listed Debian 13+, Ubuntu 24.04+, yaVDR NG, GCC 13+, C++17, Git, Make and SQLite, with CMake/`pkg-config`/Doxygen envisaged for later. These were **planning statements**; no fresh distribution or version compatibility assessment was established by this GitHub-only documentation review.

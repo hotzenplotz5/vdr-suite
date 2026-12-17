@@ -2,17 +2,32 @@
 
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <string>
 #include <thread>
 
 class RestfulApiEventStreamClient
 {
 public:
+    struct ChangeHint
+    {
+        bool channels = false;
+        bool recordings = false;
+        bool timers = false;
+        bool events = false;
+        bool broadFallback = false;
+
+        bool refreshEpg() const { return channels || events || broadFallback; }
+        bool refreshRecordings() const { return recordings || broadFallback; }
+    };
+
+    static std::optional<ChangeHint> parseChangeHint(const std::string& block);
+
     RestfulApiEventStreamClient(
         std::string backendId,
         std::string host,
         int port,
-        std::function<void(const std::string& backendId)> onChangeHint);
+        std::function<void(const std::string& backendId, const ChangeHint&)> onChangeHint);
 
     ~RestfulApiEventStreamClient();
 
@@ -27,12 +42,11 @@ private:
     bool sendRequest(int socketFd);
     bool readLoop(int socketFd);
     void handleSseBlock(const std::string& block);
-    bool blockIsChangeEvent(const std::string& block) const;
 
     std::string backendId_;
     std::string host_;
     int port_;
-    std::function<void(const std::string& backendId)> onChangeHint_;
+    std::function<void(const std::string& backendId, const ChangeHint&)> onChangeHint_;
 
     std::atomic<bool> running_;
     std::thread thread_;

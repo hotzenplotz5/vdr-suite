@@ -3,6 +3,11 @@
 #include "MutationOperationRepository.h"
 
 #include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <future>
+#include <unistd.h>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -189,10 +194,88 @@ void assertAtomicPayloadReservation()
     assert(repository.findPayloadByOperationId("op-no-payload").status ==
         MutationOperationRepositoryStatus::notFound);
 }
+void assertBatchDiscoveryDoesNotWaitForWriter()
+{
+    auto path = (std::filesystem::temp_directory_path() /
+        "suite-batch-discovery-XXXXXX").string();
+    const int fd = mkstemp(path.data());
+    assert(fd >= 0);
+    close(fd);
+    {
+        Database reader;
+        Database writer;
+        assert(reader.open(path));
+        assert(writer.open(path));
+        MutationOperationRepository repository(reader);
+        assert(repository.ensureSchema());
+        auto first = makeOperation("op-batch-first",
+            "mb1_0123456789abcdef0123456789abcdef_001", "sha256:first");
+        first.actionFamily = "media.import";
+        first.resourceType = "MediaImportSource";
+        first.resourceId = "source-first";
+        auto next = first;
+        next.operationId = "op-batch-next";
+        next.idempotencyKey = "mb1_0123456789abcdef0123456789abcdef_002";
+        next.resourceId = "source-next";
+        next.requestFingerprint = "sha256:next";
+        assert(repository.reserve(first).ok());
+        assert(repository.reserve(next).ok());
+        const std::vector<std::string> expected{first.operationId};
+        assert(repository.listReadyMediaImportBatchIds(1100) == expected);
+        const auto timer = makeOperation("op-timer-discovery", "idem-timer-discovery",
+            "sha256:timer-discovery");
+        assert(repository.reserve(timer).ok());
+        const auto discoverTimer = [&] {
+            return repository.listByActionFamilyAndStates(
+                "timer.delete", {MutationOperationState::accepted}, 64, true);
+        };
+        const auto checkDeferredTimer = [&](auto release) {
+            auto pendingTimer = std::async(std::launch::async, discoverTimer);
+            const auto ready = pendingTimer.wait_for(std::chrono::seconds(2));
+            release();
+            const auto deferred = pendingTimer.get();
+            assert(ready == std::future_status::ready);
+            assert(deferred.status == MutationOperationRepositoryStatus::maintenanceBlocked);
+            assert(deferred.operations.empty());
+            const auto retried = discoverTimer();
+            assert(retried.ok());
+            assert(retried.operations.size() == 1);
+            assert(retried.operations.front().operationId == timer.operationId);
+            assert(retried.operations.front().operationRevision == "1");
+            assert(retried.operations.front().state == MutationOperationState::accepted);
+        };
+        {
+            auto writerLease = writer.acquireTransactionLease();
+            checkDeferredTimer([&] { writerLease.unlock(); });
+        }
+        // The raw SQLite connection mutex case is covered by the existing
+        // Database maintenance lease test in core/sqlite/tests/test_database.cpp.
+        std::cout << "TIMER_DISCOVERY_NONBLOCKING=PASS\n";
+
+        auto lease = writer.acquireTransactionLease();
+        auto pending = std::async(std::launch::async, [&] {
+            return repository.listReadyMediaImportBatchIds(1100);
+        });
+        // Hold the real same-file lease until the reader returns. The timeout
+        // is only a deadlock escape in this test, not a production budget.
+        const auto status = pending.wait_for(std::chrono::seconds(2));
+        lease.unlock();
+        const auto deferred = pending.get();
+        assert(status == std::future_status::ready);
+        assert(deferred.empty());
+        assert(repository.listReadyMediaImportBatchIds(1100) == expected);
+        assert(repository.findById(first.operationId).operation.state ==
+            MutationOperationState::accepted);
+        assert(repository.findById(next.operationId).operation.state ==
+            MutationOperationState::accepted);
+    }
+    std::remove(path.c_str());
+}
 }
 
 int main()
 {
+    assertBatchDiscoveryDoesNotWaitForWriter();
     assertLegacySchemaMigration();
     assertAtomicPayloadReservation();
 

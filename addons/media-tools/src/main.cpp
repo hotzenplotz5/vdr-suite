@@ -126,6 +126,8 @@ int main(int argc, char* argv[]) {
                 "import output is not VDR-compatible H.264 Main 8-bit") return 74;
         if (std::string(exc.what()) ==
                 "invalid_media_encoding_settings") return 75;
-        return 1;
+        if (const auto* filesystem = dynamic_cast<const fs::filesystem_error*>(&exc))
+            return importWorkerFilesystemExitCode(filesystem->code());
+        return importWorkerDiagnosticExitCode(exc.what());
     }
 }

@@ -1271,10 +1271,11 @@ ApiResponse VdrRecordingFolderController::getMetadataImage(
         kind != "person" && kind != "gallery")
         return jsonError(400, "unsupported recording metadata image kind");
 
-    if (manualMetadataLookup_)
+    if (manualArtworkLookup_ || manualMetadataLookup_)
     {
-        const ManualRecordingMetadataAssignment manual =
-            manualMetadataLookup_(backendId, backendNativeId);
+        const ManualRecordingMetadataAssignment manual = manualArtworkLookup_
+            ? manualArtworkLookup_(backendId, backendNativeId, kind == "person")
+            : manualMetadataLookup_(backendId, backendNativeId);
         if (manual.found && manual.relationshipLocked)
         {
             std::string localPath;
@@ -1295,11 +1296,12 @@ ApiResponse VdrRecordingFolderController::getMetadataImage(
         }
     }
 
-    if (!nativeMetadataLookup_)
+    if (!nativeArtworkLookup_ && !nativeMetadataLookup_)
         return jsonError(503, "recording metadata unavailable");
 
-    const VdrRecordingNativeMetadataRecord record =
-        nativeMetadataLookup_(backendId, backendNativeId);
+    const VdrRecordingNativeMetadataRecord record = nativeArtworkLookup_
+        ? nativeArtworkLookup_(backendId, backendNativeId, kind == "person")
+        : nativeMetadataLookup_(backendId, backendNativeId);
     if (!record.exists() || !record.metadata.found)
         return jsonError(404, "recording metadata not found");
 

@@ -230,6 +230,27 @@ for scan_root in [
         if "NativeTimerBindingRepository" not in text:
             continue
         relative = path.relative_to(ROOT)
+        # The existing passive freshness owner now names the bounded list
+        # result explicitly for its non-waiting selection. This is not a new
+        # repository owner: permit only that type use, with the original
+        # provider and revision-fenced readback still present.
+        if relative == Path("core/daemon/src/DaemonRuntimePolling.cpp"):
+            type_use = "vdrsuite::timers::NativeTimerBindingRepositoryListResult candidates;"
+            if text.count(type_use) != 1 or (
+                "NativeTimerBindingRepository" in text.replace(type_use, "", 1)
+            ) or not all(marker in text for marker in (
+                "nativeTimerBindingRepository_->tryListManagedForFreshness(",
+                "nativeTimerBindingRepository_->listManagedForFreshness(",
+                "if (available && candidates.ok())",
+                "reader.readPassive(request, inventory)",
+                "stillAgent->backendGeneration != request.backendGeneration",
+                "service.applyPresentObservation(",
+                "item.bindingId, item.bindingRevision",
+            )):
+                raise SystemExit(
+                    "NativeTimerBinding passive freshness must retain its "
+                    "bounded selection and existing readback/revision fences")
+            continue
         if relative in allowed_phase69_daemon_paths:
             if not successor_valid:
                 raise SystemExit(

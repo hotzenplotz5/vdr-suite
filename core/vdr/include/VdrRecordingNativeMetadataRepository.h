@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class Database;
@@ -28,6 +29,16 @@ struct VdrRecordingNativeMetadataRecord
     {
         return !recordingKey.empty();
     }
+};
+
+// Lightweight scheduling facts; no artwork, people or detail text.
+struct VdrRecordingNativeMetadataRefreshState
+{
+    std::string contentState;
+    std::int64_t expiresAt = 0;
+    std::int64_t negativeExpiresAt = 0;
+    int retryCount = 0;
+    std::int64_t nextRetryAt = 0;
 };
 
 struct VdrRecordingNativePersonSearchQuery
@@ -111,6 +122,10 @@ public:
     bool removeMissingRecordings(
         const std::string& backendId,
         const std::vector<std::string>& activeRecordingKeys);
+
+    bool readRefreshStates(
+        const std::string& backendId,
+        std::unordered_map<std::string, VdrRecordingNativeMetadataRefreshState>& states) const;
 
     std::vector<std::string> findDueRecordingKeys(
         const std::string& backendId,

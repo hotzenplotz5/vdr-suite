@@ -94,6 +94,8 @@ A test may use the SQLite C API directly only when its exact repository path is 
 Registered tests include schema, row-state, trace and query-plan/behavior assertions that cannot be expressed through the public repository surface alone. In addition to the original metadata-schema tests, the current exact registrations include:
 
 - `api/rest/tests/test_vdr_recording_folder_controller.cpp`
+- `api/rest/tests/test_genre_browser_controller.cpp` (temporary database with a competing writer and bounded busy retry)
+- `core/vdr/tests/test_vdr_recording_native_metadata_enrichment_service.cpp` (SQLite statement trace of the lightweight inventory read)
 - `core/daemon/tests/test_series_artwork_backend_settings_service.cpp`
 - `core/metadata/tests/test_manual_recording_metadata_assignment_repository.cpp`
 - `core/recordings/tests/test_manual_recording_metadata_revision.cpp`

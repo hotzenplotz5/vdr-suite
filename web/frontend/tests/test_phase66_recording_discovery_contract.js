@@ -164,6 +164,14 @@ assert(!initialSeries.includes('waitForSeriesRepresentatives('));
 assert(!initialSeries.includes('startSeriesCompletion('));
 assert(initialSeries.includes('resolvedSeriesMetadata('));
 assert(initialSeries.includes('prefetchSeriesRepresentativeMetadata('));
+// Compact Public-v1 cards must not suppress automatic repair of incomplete series.
+const publicSeriesRepair = initialSeries.slice(initialSeries.indexOf('if (recordings.every(isPublicHomeRecording))'));
+assert(publicSeriesRepair.includes('!seriesCoverPosterUrl(series, backendId) || !series.nativeMetadataAvailable'));
+assert(publicSeriesRepair.includes('fetchSeriesRecordingMetadata(client, representatives'));
+assert(publicSeriesRepair.includes('publicOnDemand: true, refreshUnsettled: true'));
+assert(publicSeriesRepair.indexOf('fetchSeriesRecordingMetadata(client, representatives') < publicSeriesRepair.indexOf('return rendered;'));
+assert(source.includes('const richSeriesTitle = text(rich.seriesTitle)'));
+
 assert(
   initialSeries.indexOf('applySeriesProjection(') <
     initialSeries.indexOf('prefetchSeriesRepresentativeMetadata('),

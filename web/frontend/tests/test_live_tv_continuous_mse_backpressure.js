@@ -131,6 +131,11 @@ function flush(rounds) {
   let cancelCalls = 0;
   let activeSourceBuffer = null;
   let activeVideo = null;
+  let activeMediaSource = null;
+  let deferOpen = false;
+  let deferAppend = false;
+  let pendingFetch = null;
+  let deferFetch = false;
 
   const reader = {
     read() {
@@ -175,7 +180,7 @@ function flush(rounds) {
     appendBuffer() {
       this.appendCalls += 1;
       if (this.appendCalls > 1) this.bufferedEnd += 4;
-      this.dispatch('updateend');
+      if (!deferAppend) this.dispatch('updateend');
     }
     remove(start, end) {
       if (Number(end) > Number(start) && end >= this.bufferedEnd) {
@@ -187,11 +192,20 @@ function flush(rounds) {
 
   class FakeMediaSource {
     constructor() {
-      this.readyState = 'open';
+      this.readyState = deferOpen ? 'closed' : 'open';
+      this.listeners = {};
+      activeMediaSource = this;
     }
     static isTypeSupported() { return true; }
-    addEventListener() {}
-    removeEventListener() {}
+    addEventListener(name, callback) {
+      (this.listeners[name] || (this.listeners[name] = [])).push(callback);
+    }
+    removeEventListener(name, callback) {
+      this.listeners[name] = (this.listeners[name] || []).filter(fn => fn !== callback);
+    }
+    dispatch(name) {
+      (this.listeners[name] || []).slice().forEach(fn => fn());
+    }
     addSourceBuffer() {
       activeSourceBuffer = new FakeSourceBuffer();
       return activeSourceBuffer;
@@ -268,15 +282,17 @@ function flush(rounds) {
       }
     },
     fetch(path) {
-      assert.strictEqual(
-        String(path),
-        '/api/media/sessions/live_backpressure_session/live/stream.mp4'
-      );
-      return Promise.resolve({
+      assert([
+        '/api/media/sessions/live_backpressure_session/live/stream.mp4',
+        '/api/media/sessions/hbbtv_backpressure_session/live/stream.mp4'
+      ].includes(String(path)));
+      const response = {
         ok: true,
         status: 200,
         body: {getReader() { return reader; }}
-      });
+      };
+      if (deferFetch) return new Promise(resolve => { pendingFetch = () => resolve(response); });
+      return Promise.resolve(response);
     },
     addEventListener() {},
     removeEventListener() {}
@@ -327,11 +343,73 @@ function flush(rounds) {
       'into the bounded SuiteBridge provider and can terminate as backpressure_overflow'
   );
 
+  // HbbTV is also a bounded real-time producer, despite its natural EOF.
+  // Switch the actual canonical playback owner, not a synthetic MSE wrapper.
+  readCalls = 0;
+  assert.strictEqual(await playback.switchToExternalStream(
+    '/api/media/sessions/hbbtv_backpressure_session/live/stream.mp4',
+    {paused: false}
+  ), true);
+  await flush(48);
+  assert.strictEqual(playback.sourceMode(), 'external');
+  assert.ok(activeSourceBuffer.bufferedEnd > 12,
+    'HbbTV must not block its native socket at the recording forward high-water mark');
+  assert.ok(readCalls > 3, 'HbbTV must keep draining the native producer');
   playback.destroy();
   await flush(8);
-  assert.strictEqual(cancelCalls, 1);
+  assert.strictEqual(cancelCalls, 2);
 
-  console.log('Live-TV continuous MSE must not deadlock its bounded provider at the Recording high-water mark');
+  // Exercise the real panel's transport lifetime, not a separate adapter.
+  function newPanel() {
+    return window.VdrSuiteRecordings2Playback.createLivePanel(
+      {id: 'C-1-1051-10301', name: 'Das Erste HD'}, 'default', {}
+    );
+  }
+  deferOpen = true;
+  readCalls = 0;
+  let early = newPanel();
+  await early.start();
+  await flush(16);
+  const oldSource = activeMediaSource;
+  assert.strictEqual(readCalls, 0);
+  assert.strictEqual(oldSource.listeners.sourceopen.length, 1);
+  early.destroy();
+  await flush(16);
+  assert.strictEqual(cancelCalls, 3, 'reader obtained before sourceopen must be cancelled');
+  assert.strictEqual(oldSource.listeners.sourceopen.length, 0);
+  oldSource.dispatch('sourceopen');
+  await flush(8);
+  assert.strictEqual(readCalls, 0, 'old sourceopen cannot restart a destroyed stream');
+
+  deferFetch = true;
+  const late = newPanel();
+  await late.start();
+  await flush(16);
+  assert.ok(pendingFetch);
+  late.destroy();
+  pendingFetch();
+  await flush(16);
+  assert.strictEqual(cancelCalls, 4, 'HTTP reader arriving after STOP must cancel itself');
+  assert.strictEqual(readCalls, 0);
+
+  deferOpen = false;
+  deferFetch = false;
+  deferAppend = true;
+  const stalled = newPanel();
+  await stalled.start();
+  await flush(32);
+  const oldBuffer = activeSourceBuffer;
+  assert.strictEqual(oldBuffer.appendCalls, 1);
+  assert.strictEqual(oldBuffer.listeners.updateend.length, 1);
+  stalled.destroy();
+  await flush(16);
+  assert.strictEqual(cancelCalls, 5);
+  assert.strictEqual(oldBuffer.listeners.updateend.length, 0);
+  oldBuffer.dispatch('updateend');
+  await flush(16);
+  assert.strictEqual(oldBuffer.appendCalls, 1, 'late init append must not start media append');
+
+  console.log('Live-TV/HbbTV continuous MSE pacing and early/late STOP cleanup: PASS');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

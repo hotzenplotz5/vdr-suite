@@ -5,12 +5,12 @@ const vm = require('node:vm');
 
 const script = fs.readFileSync('web/frontend/settings-addons.js', 'utf8');
 
-function harness(reply, restored, initialSources) {
+function harness(reply, restored, initialSources, sourceReadFailure) {
   const requests = [];
   const elements = [];
   function element(tag) {
     const obj = {
-      tag, textContent: '', disabled: false, children: [], handlers: {},
+      tag, isConnected: true, textContent: '', disabled: false, children: [], handlers: {},
       appendChild(child) { this.children.push(child); return child; },
       replaceChildren(...children) { this.children = children; },
       setAttribute() {},
@@ -57,6 +57,8 @@ function harness(reply, restored, initialSources) {
         } else {
           assert.equal(url,
             '/api/v1/addons/rectools/sources?backendId=default');
+          const failure = sourceReadFailure && sourceReadFailure();
+          if (failure) return Promise.resolve(failure);
         }
         return Promise.resolve(response(200, sourceStore));
       }
@@ -103,6 +105,10 @@ async function test() {
       revision, providerVerified: true, agentReady: true,
       activationBoundToProvider: desired});
   }, restored);
+  h.sourceStore.sources[0].access = {uid: 123, gid: 124, available: true,
+    read: true, traverse: true, write: false, mount: 'ro'};
+  h.sourceStore.targetAccess = {uid: 123, gid: 124, available: true,
+    read: true, traverse: true, write: true, mount: 'rw'};
   const activationEvents = [];
   h.window.CustomEvent = class {
     constructor(type, options) { this.type = type; this.detail = options.detail; }
@@ -112,6 +118,10 @@ async function test() {
   await flush();
   assert.ok(h.elements.some(e =>
     e.textContent === 'Media Tools deaktiviert'));
+  assert(h.elements.some(e => e.textContent.includes('Mount im Agenten schreibgeschützt') &&
+    e.textContent.includes('Löschen hier nicht möglich') && e.textContent.includes('UID 123')));
+  assert(h.elements.some(e => e.textContent.includes('Mount im Agenten beschreibbar') &&
+    e.textContent.includes('Schreiben ✓')));
   const toggle = h.elements.find(e => e.textContent === 'Aktivieren');
   assert.ok(toggle && !toggle.disabled, 'enabled admin activation control');
   assert.equal(h.parent.children[0].hidden, false, 'authorized admin card visible');
@@ -291,18 +301,59 @@ async function test() {
   stale.window.VdrSuiteAddonSettings.render(stale.parent, 'default');
   await flush();
   assert.ok(stale.elements.some(e =>
-    e.textContent === 'Media Tools aktiviert; Worker-Verfügbarkeit wird beim Auftrag geprüft'));
+    e.textContent === 'Media Tools aktiviert; Worker-Installation nicht bestätigt'));
   assert.ok(!stale.elements.find(e => e.textContent === 'Deaktivieren').disabled);
   assert.ok(stale.elements.find(e =>
     e.textContent === 'Agent-Freigabe erneuern').hidden);
   assert.equal(stale.requests.filter(r =>
     r.options.method === 'POST').length, 0);
 
+  const enabledOffline = harness(() => response(200, {
+    backendId: 'default', desiredEnabled: true, revision: 1,
+    providerVerified: true, agentReady: false, activationBoundToProvider: false
+  }), {count: 0});
+  enabledOffline.window.VdrSuiteAddonSettings.render(enabledOffline.parent, 'default');
+  await flush();
+  assert.ok(enabledOffline.elements.some(e =>
+    e.textContent === 'Media Tools aktiviert; Backend-Agent nicht betriebsbereit'));
+  assert.ok(!enabledOffline.elements.find(e => e.textContent === 'Deaktivieren').disabled);
+
+  const capabilityMissing = harness(() => response(200, {
+    backendId: 'default', desiredEnabled: true, revision: 1,
+    providerVerified: true, agentReady: false, activationBoundToProvider: false,
+    agentReadinessReason: 'import_capability_missing'
+  }), {count: 0}, {
+    backendId: 'default', videoRoot: '/data/tv',
+    revision: 'cbf29ce484222325', sources: [], initialSetup: true
+  });
+  capabilityMissing.window.VdrSuiteAddonSettings.render(capabilityMissing.parent, 'default');
+  await flush();
+  assert.ok(capabilityMissing.elements.some(e =>
+    e.textContent.includes('Agent meldet keine Import-Fähigkeit')));
+  assert.ok(capabilityMissing.elements.some(e =>
+    e.textContent.includes('Noch keine Importverzeichnisse eingerichtet')));
+  assert.ok(!capabilityMissing.elements.find(e => e.textContent === 'Deaktivieren').disabled);
+
+  const leaseExpired = harness(() => response(200, {
+    backendId: 'default', desiredEnabled: true, revision: 1,
+    providerVerified: true, agentReady: false, activationBoundToProvider: false,
+    agentReadinessReason: 'agent_lease_expired'
+  }), {count: 0});
+  leaseExpired.window.VdrSuiteAddonSettings.render(leaseExpired.parent, 'default');
+  await flush();
+  assert.ok(leaseExpired.elements.some(e =>
+    e.textContent.includes('Backend-Agent hat keine aktuelle Verbindung')));
+
   // MT.UX2: actual administrator save, no generated shell command.
   const managed = harness(() => response(200, {
     backendId: 'default', desiredEnabled: false, revision: 0,
     providerVerified: true, agentReady: true
   }), {count: 0});
+  const handlers = {};
+  managed.window.MutationObserver = class { observe() {} };
+  managed.window.VdrSuiteClientApi = {createClientLiveUpdateSource: () => ({
+    addEventListener(name, fn) { handlers[name] = fn; }
+  })};
   managed.window.VdrSuiteAddonSettings.render(managed.parent, 'default');
   await flush();
   const editor = managed.elements.find(e =>
@@ -316,6 +367,21 @@ async function test() {
   assert.equal(rows.children.length, 1);
   assert.equal(rows.children[0].children[0].children[0].value,
     '/srv/video/Filme');
+  const draft = rows.children[0].children[0].children[0];
+  draft.value = '/srv/unsaved';
+  const count = managed.requests.length;
+  const signal = backendId => handlers.update({data: JSON.stringify({
+    backendId, changedDomains: ['mediaImportSources']
+  })});
+  signal('other');
+  assert.equal(managed.requests.length, count);
+  managed.sourceStore.targetAccess = {uid: 456, gid: 11, available: true,
+    read: true, traverse: true, write: false, mount: 'ro'};
+  signal('default');
+  await flush();
+  assert(managed.elements.some(e => e.textContent.includes('UID 456')));
+  assert.equal(rows.children[0].children[0].children[0].value, '/srv/unsaved');
+  draft.value = '/srv/video/Filme';
   add.handlers.click();
   assert.equal(rows.children.length, 2);
   rows.children[1].children[0].children[0].value = '/srv/video/Serien';
@@ -336,8 +402,14 @@ async function test() {
     {path: '/srv/video/Serien', name: 'Serien'},
     {path: '/srv/video/Filme', name: 'Filme'}
   ]);
-  assert(managed.elements.some(e => e.textContent.includes(
-    'Gespeichert. Der Backend-Agent übernimmt')));
+  assert(managed.elements.some(e =>
+    e.textContent.includes('Gespeichert. Die Suite prüft den Zugriff automatisch.')));
+  assert(!managed.elements.some(e => e.type === 'checkbox' &&
+    rows.children.some(row => row.children.some(label => label.children.includes(e)))));
+  const sent = managed.requests.find(r => r.url === '/api/v1/addons/rectools/sources' &&
+    r.options.method === 'POST');
+  assert.equal(decodeURIComponent(JSON.parse(sent.options.body).entries),
+    '/srv/video/Serien\tSerien\n/srv/video/Filme\tFilme');
 
   // Remove one existing entry; save again without restarting the Agent.
   rows.children[1].children.find(e =>
@@ -363,6 +435,40 @@ async function test() {
   assert(!managed.elements.some(e => e.tag === 'pre'),
     'no generated shell command belongs in the settings UX');
 
+  // Legacy conflicting configuration: warning immediately, red field,
+  // disabled save and no invalid request, then recover without reload.
+  for (const [path, reason] of [
+    ['/data/video/Filme', 'Das Importverzeichnis liegt innerhalb des VDR-Aufnahmeverzeichnisses.'],
+    ['/data/video', 'Das Importverzeichnis ist identisch mit dem VDR-Aufnahmeverzeichnis.'],
+    ['/data', 'Das VDR-Aufnahmeverzeichnis liegt innerhalb des Importverzeichnisses.']
+  ]) {
+    const legacy = harness(() => response(200, {
+      backendId: 'default', desiredEnabled: true, revision: 1
+    }), {count: 0}, {
+      backendId: 'default', videoRoot: '/data/video',
+      revision: '1234567890abcdef', sources: [{path, name: 'Filme'}]
+    });
+    legacy.window.VdrSuiteAddonSettings.render(legacy.parent, 'default');
+    await flush();
+    const warning = legacy.elements.find(e => e.className === 'settings-media-import-warning');
+    const input = legacy.elements.find(e => e.className === 'settings-media-import-invalid');
+    const save = legacy.elements.find(e => e.textContent === 'Speichern');
+    assert(warning && !warning.hidden && input && save.disabled);
+    assert.equal(warning.children[0].textContent, '⚠ Ungültiges Importverzeichnis');
+    assert.equal(warning.children[1].children[0].textContent, reason);
+    assert.equal(warning.children[1].children[2].textContent, '/data/Filme');
+    save.handlers.click();
+    await flush();
+    assert.equal(legacy.requests.filter(r => r.options.method === 'POST').length, 0);
+    input.value = '/data/Filme';
+    input.handlers.input();
+    assert(warning.hidden && !save.disabled);
+    assert.equal(input.className, '');
+    save.handlers.click();
+    await flush();
+    assert.equal(legacy.sourceStore.sources[0].path, '/data/Filme');
+  }
+
   // MLD first installation: no root-owned source TSV yet. A successful
   // authenticated GET returns an empty editor with the trusted VDR video root.
   // Creating the very first source uses the same CSRF-protected POST contract.
@@ -384,6 +490,13 @@ async function test() {
     e.textContent === '+ Importordner hinzufügen');
   const firstSave = first.elements.find(e => e.textContent === 'Speichern');
   assert(firstEditor && !firstEditor.hidden && firstList);
+  const setupHelp = first.elements.find(e =>
+    e.className === 'settings-media-import-setup-help');
+  assert(setupHelp && setupHelp.open === true, 'first-run guidance is expanded');
+  assert(setupHelp.children[1].children.some(e =>
+    e.textContent.includes('/data/mp4') && e.textContent.includes('/data/mkv')));
+  assert(setupHelp.children[1].children.some(e =>
+    e.textContent.includes('Hostname oder IP-Adresse sind nicht erforderlich')));
   assert.equal(firstList.children.length, 0);
   assert(firstAdd && !firstAdd.disabled);
   assert(firstSave && firstSave.disabled, 'empty source rows cannot be saved');
@@ -397,7 +510,11 @@ async function test() {
   await flush();
   assert.equal(firstStore.initialSetup, false);
   assert.deepEqual(firstStore.sources, [{path: '/data/import', name: 'Import'}]);
-  assert(first.elements.some(e => e.textContent.includes('Gespeichert.')));
+  assert(first.elements.some(e => e.textContent.includes('Gespeichert.') &&
+    e.textContent.includes('Verzeichnis scannen')));
+  first.elements.find(e => e.textContent === 'Status aktualisieren').handlers.click();
+  await flush();
+  assert.equal(setupHelp.open, false, 'configured sources keep guidance compact');
 
   // Absence of a trustworthy VDR video root must stay visible to admin.
   // Never silently substitute the Ubuntu default or a browser-defined root.
@@ -442,8 +559,41 @@ async function test() {
     'destination cannot be edited after initial save');
   assert(noVideoRoot.requests.some(r => r.options.method === 'POST' &&
     JSON.parse(r.options.body).videoRoot === '%2Fdata%2Ftv'));
-  assert(noVideoRoot.elements.some(e => e.textContent ===
-    'Aufnahmeziel: /data/tv (bleibt unverändert)'));
+  assert(noVideoRoot.elements.some(e => e.tag === 'code' && e.textContent === '/data/tv'));
+
+  // A failed initial GET must not masquerade as an editable first-run
+  // form. Existing status refresh recovers without page reload or new grants.
+  let failRead = true;
+  const recovery = harness(() => response(200, {
+    backendId: 'default', desiredEnabled: false, revision: 0
+  }), {count: 0}, {
+    backendId: 'default', videoRoot: '', revision: 'cbf29ce484222325',
+    sources: [], initialSetup: true
+  }, () => failRead ? response(503, {error: 'sources_unavailable'}) : null);
+  recovery.window.VdrSuiteAddonSettings.render(recovery.parent, 'default');
+  await flush();
+  const recoveryTarget = recovery.elements.find(e =>
+    e.textContent === 'VDR-Aufnahmeverzeichnis (einmalig)');
+  const recoveryAdd = recovery.elements.find(e =>
+    e.textContent === '+ Importordner hinzufügen');
+  assert(recoveryTarget.hidden && recoveryAdd.disabled);
+  assert(recovery.elements.some(e => e.textContent.includes('HTTP 503, sources_unavailable')));
+  failRead = false;
+  recovery.elements.find(e => e.textContent === 'Status aktualisieren').handlers.click();
+  await flush();
+  assert(!recoveryTarget.hidden && !recoveryAdd.disabled,
+    'first source configuration is available after successful read');
+  recoveryTarget.children[0].value = '/data/tv';
+  recoveryTarget.children[0].handlers.input();
+  failRead = true;
+  recovery.elements.find(e => e.textContent === 'Status aktualisieren').handlers.click();
+  await flush();
+  assert(!recoveryTarget.hidden && !recoveryAdd.disabled);
+  assert.equal(recoveryTarget.children[0].value, '/data/tv');
+  assert(recovery.elements.some(e => e.textContent.includes('Zuletzt geladene Einstellungen')));
+  const css = fs.readFileSync('web/frontend/style.css','utf8');
+  assert(/\.settings-media-import-source-row\[hidden\][^{]*\{\s*display:\s*none\s*!important/.test(css),
+    'grid layout must not override the HTML hidden attribute');
 
   // Empty source arrays are valid ONLY with the explicit first-run marker.
   const invalidEmpty = harness(() => response(200, {

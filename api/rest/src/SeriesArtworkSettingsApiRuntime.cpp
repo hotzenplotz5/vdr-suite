@@ -517,6 +517,14 @@ void SeriesArtworkSettingsApiRuntime::reset()
 {
     std::lock_guard<std::mutex> lock(mutex_);
     services_.clear();
+    coverChanged_ = {};
+}
+
+void SeriesArtworkSettingsApiRuntime::registerCoverChangedCallback(
+    std::function<void(const std::string&)> callback)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    coverChanged_ = std::move(callback);
 }
 
 SeriesArtworkBackendSettingsService*
@@ -759,6 +767,17 @@ bool SeriesArtworkSettingsApiRuntime::tryHandlePost(
         return true;
     }
 
+    if (request.operation == "set-series-cover" ||
+        request.operation == "set-series-cover-tmdb" ||
+        request.operation == "clear-series-cover")
+    {
+        std::function<void(const std::string&)> changed;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            changed = coverChanged_;
+        }
+        if (changed) changed(backendId);
+    }
     response.statusCode = 200;
     response.contentType = "application/json";
     response.body = serialize(result.settings);

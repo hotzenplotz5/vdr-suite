@@ -339,8 +339,13 @@ std::vector<std::string> subtitleNames(const ShrinkPlan& plan) {
     std::vector<std::string> found;
     for (const auto& item : fs::directory_iterator(
             plan.videoRoot / plan.relativeRecording)) {
-        if (item.path().extension() != ".srt") continue;
-        demand(found.size() < 16, "too many recording subtitle sidecars");
+        const bool bitmap = item.path().filename() == "subtitles.bitmap.mks";
+        if (!bitmap && item.path().extension() != ".srt") continue;
+        if (!bitmap) {
+            const auto textCount = std::count_if(found.begin(), found.end(),
+                [](const std::string& name) { return name != "subtitles.bitmap.mks"; });
+            demand(textCount < 16, "too many recording subtitle sidecars");
+        }
         demand(fs::is_regular_file(item.symlink_status()),
                "unsafe recording subtitle sidecar");
         found.push_back(item.path().filename().string());
@@ -349,18 +354,32 @@ std::vector<std::string> subtitleNames(const ShrinkPlan& plan) {
     return found;
 }
 
+std::int64_t subtitleCopyLimit(const ShrinkPlan& plan, const std::string& name) {
+    if (name != "subtitles.bitmap.mks") return 8 * 1024 * 1024;
+    // Bitmap containers may be much larger than SRT. The inspected original
+    // sidecar's immutable size is the limit, not a second arbitrary quota.
+    const auto found = std::find_if(plan.sidecars.begin(), plan.sidecars.end(),
+        [&](const ShrinkSegment& part) { return part.filename == name; });
+    demand(found != plan.sidecars.end() && found->bytes > 0 &&
+           found->bytes <= static_cast<std::uint64_t>(INT64_MAX),
+           "bitmap subtitle snapshot missing or invalid");
+    return static_cast<std::int64_t>(found->bytes);
+}
+
 void copySubtitles(const ShrinkPlan& plan, const fs::path& destination) {
     std::uint64_t total = 0;
     for (const auto& name : subtitleNames(plan)) {
         const auto source = plan.videoRoot / plan.relativeRecording / name;
         struct stat file{};
+        const auto limit = subtitleCopyLimit(plan, name);
+        const bool bitmap = name == "subtitles.bitmap.mks";
         demand(::lstat(source.c_str(), &file) == 0 &&
                S_ISREG(file.st_mode) && file.st_size > 0 &&
-               file.st_size <= 8 * 1024 * 1024 &&
-               static_cast<std::uint64_t>(file.st_size) <= 16 * MiB - total,
+               file.st_size <= limit &&
+               (bitmap || static_cast<std::uint64_t>(file.st_size) <= 16 * MiB - total),
                "total shrink subtitle size exceeds staging budget");
-        total += static_cast<std::uint64_t>(file.st_size);
-        copySidecarFile(source, destination / name, 8 * 1024 * 1024);
+        if (!bitmap) total += static_cast<std::uint64_t>(file.st_size);
+        copySidecarFile(source, destination / name, limit);
     }
 }
 
@@ -955,7 +974,7 @@ std::uint64_t verifyShrinkCandidate(const ShrinkPlan& plan,
     // Publication refreshes these copies from the original recording.
     requireUsableStagedSidecar(candidate / "info", 1024 * 1024);
     for (const auto& name : subtitleFiles)
-        requireUsableStagedSidecar(candidate / name, 8 * 1024 * 1024);
+        requireUsableStagedSidecar(candidate / name, subtitleCopyLimit(checked, name));
     std::size_t seen = 0;
     for (const auto& entry : fs::directory_iterator(candidate)) {
         const auto filename = entry.path().filename().string();
@@ -987,7 +1006,7 @@ fs::path publishShrinkCandidate(const ShrinkPlan& plan,
         originalSidecars / "info", candidate / "info", 1024 * 1024);
     for (const auto& name : subtitleNames(checked))
         refreshSidecarForPublication(
-            originalSidecars / name, candidate / name, 8 * 1024 * 1024);
+            originalSidecars / name, candidate / name, subtitleCopyLimit(checked, name));
     demand(signature(inspectShrink(
         checked.videoRoot, checked.relativeRecording, checked.options)) ==
         signature(checked), "original changed during metadata refresh");

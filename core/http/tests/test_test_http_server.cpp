@@ -1,5 +1,8 @@
 #include "BrowserLiveEventSubscription.h"
 #include "ContinueWatchingApiRuntime.h"
+#include "GenreBrowserApiRuntime.h"
+#include "VdrRecordingNativeMetadataRepository.h"
+#include "VdrRecordingNativeIdentity.h"
 #include "VdrRecordingCacheRepository.h"
 #include "ApiRouter.h"
 #include "BackendRegistry.h"
@@ -255,6 +258,120 @@ int main()
             assert(runtime.tryHandlePost(route, list, "other-actor", history, "default", resolve));
             assert(history.statusCode == 200 && history.body == "{\"items\":[]}");
         }
+        // Native samples enter the same existing repositories only after the
+        // private backend evidence was verified by the HTTP runtime owner.
+        const std::string nativeId = "rec_0123456789abcdef0123456789abcdef";
+        const std::string nativeActor = "native-history-actor";
+        const auto nativeRequest = [&](int position, int duration, int rev, int binding) {
+            return ContinueWatchingApiRuntime::parsePublicProgressRequest(
+                std::string(R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","operationId":"native-op","positionSeconds":)")+
+                std::to_string(position)+",\"nativeDurationSeconds\":"+std::to_string(duration)+
+                ",\"expectedRevision\":"+std::to_string(rev)+",\"playbackAccountRevision\":"+
+                std::to_string(binding)+"}");
+        };
+        // A newly paired device has binding revision zero and its own actor.
+        // No Human Account binding is needed for either durable history owner.
+        const std::string deviceOnlyActor = "device-only-history-actor";
+        const auto admitFixture = [&recording,&nativeId](const std::string& value)
+            -> std::optional<std::string> {
+            if(value == recording.backendNativeId) return nativeId;
+            return std::nullopt;
+        };
+        auto independent = nativeRequest(180,1800,0,0);
+        independent.operationId="device-only-native-progress";
+        assert(independent.valid);
+        assert(runtime.publicProgressUpdate(deviceOnlyActor,recording,nativeId,independent,true).statusCode==200);
+        // Persist a different canonical movie title after the history was
+        // created. The very first device list must show it, no detail call.
+        BackendRegistry historyRegistry;
+        BackendRegistryService historyRegistryService(historyRegistry);
+        auto& historyGenres=GenreBrowserApiRuntime::instance();
+        assert(historyGenres.configure(historyDb,historyRegistryService));
+        VdrRecordingNativeMetadataRepository nativeMetadata(historyDb);
+        assert(nativeMetadata.ensureSchema());
+        VdrRecordingNativeMetadata nativeMovie;
+        nativeMovie.recordingKey=VdrRecordingNativeIdentity::keyForNativeId(recording.backendNativeId);
+        assert(VdrRecordingNativeIdentity::isValidKey(nativeMovie.recordingKey));
+        nativeMovie.schema=1;
+        nativeMovie.recordingIdentitySchema=1;
+        nativeMovie.reason="none";
+        nativeMovie.availability=VdrRecordingNativeMetadataAvailability::Found;
+        nativeMovie.found=true;
+        nativeMovie.mediaType="movie";
+        nativeMovie.provider="tvscraper";
+        nativeMovie.providerId=42;
+        nativeMovie.title="Canonical history movie";
+        assert(nativeMetadata.storeResolution("default",recording.backendNativeId,nativeMovie,1,100,0));
+        const auto deviceContinue = runtime.publicContinueWatching(deviceOnlyActor,"default",admitFixture);
+        const auto deviceRecent = runtime.publicRecentlyWatched(deviceOnlyActor,"default",admitFixture);
+        assert(deviceContinue.statusCode==200 && deviceContinue.body.find("\"historyScope\":\"device\"")!=std::string::npos &&
+            deviceContinue.body.find("\"positionSeconds\":180")!=std::string::npos);
+        assert(deviceRecent.statusCode==200 && deviceRecent.body.find("\"historyScope\":\"device\"")!=std::string::npos &&
+            deviceRecent.body.find("\"positionSeconds\":180")!=std::string::npos);
+        for(const auto* response:{&deviceContinue,&deviceRecent}){
+            assert(response->body.find("\"title\":\"Canonical history movie\"")!=std::string::npos);
+            assert(response->body.find("\"title\":\"History fixture\"")==std::string::npos);
+        }
+        const auto deniedHistory=runtime.publicContinueWatching(deviceOnlyActor,"default",
+            [](const std::string&)->std::optional<std::string>{return std::nullopt;});
+        assert(deniedHistory.body.find("Canonical history movie")==std::string::npos);
+        historyGenres.reset();
+        const auto accountContinue = runtime.publicContinueWatching(actor,"default",admitFixture,true);
+        const auto accountRecent = runtime.publicRecentlyWatched(actor,"default",admitFixture,true);
+        assert(accountContinue.statusCode==200 && accountContinue.body.find("\"historyScope\":\"account\"")!=std::string::npos &&
+            accountContinue.body.find("\"positionSeconds\":240")!=std::string::npos &&
+            accountContinue.body.find("\"positionSeconds\":180")==std::string::npos);
+        assert(accountRecent.statusCode==200 && accountRecent.body.find("\"historyScope\":\"account\"")!=std::string::npos &&
+            accountRecent.body.find("\"positionSeconds\":240")!=std::string::npos &&
+            accountRecent.body.find("\"positionSeconds\":180")==std::string::npos);
+        assert(runtime.takePendingProgressBackends()==std::vector<std::string>{"default"});
+        auto observed = nativeRequest(360,1800,0,3);
+        assert(observed.valid && observed.nativeDurationSeconds==1800 && observed.playbackAccountRevision==3);
+        assert(!nativeRequest(0,1800,0,3).valid && !nativeRequest(1801,1800,0,3).valid);
+        assert(nativeRequest(1800,1800,0,3).valid);
+        assert(!nativeRequest(360,1800,0,-1).valid);
+        assert(!ContinueWatchingApiRuntime::parsePublicProgressRequest(
+            R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","operationId":"native-op","positionSeconds":360,"expectedRevision":0})").valid);
+        assert(!ContinueWatchingApiRuntime::parsePublicProgressRequest(
+            R"({"backendId":"default","recordingId":"rec_0123456789abcdef0123456789abcdef","operationId":"native-op","positionSeconds":360,"expectedRevision":0,"nativeDurationSeconds":1800,"playbackAccountRevision":3,"sessionId":"ms_fake"})").valid);
+        runtime.takePendingProgressBackends();
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,observed).statusCode==400);
+        assert(runtime.takePendingProgressBackends().empty());
+        // A failure in the activity owner rolls the position CAS back too.
+        assert(historyDb.execute("CREATE TRIGGER native_history_fail BEFORE INSERT ON recently_watched_state BEGIN SELECT RAISE(ABORT,'test failure'); END;"));
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,observed,true).statusCode==503);
+        assert(runtime.publicProgressGet(nativeActor,recording,nativeId).body.find("\"revision\":0")!=std::string::npos);
+        assert(runtime.takePendingProgressBackends().empty());
+        assert(historyDb.execute("DROP TRIGGER native_history_fail;"));
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,observed,true).statusCode==200);
+        assert(runtime.publicProgressGet(nativeActor,recording,nativeId).body.find("\"positionSeconds\":360")!=std::string::npos);
+        assert(runtime.takePendingProgressBackends()==std::vector<std::string>{"default"});
+        assert(runtime.tryHandlePost(rw,list,nativeActor,history));
+        assert(history.body.find("\"positionSeconds\":360")!=std::string::npos);
+        observed.operationId="stale-native";observed.positionSeconds=480;
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,observed,true).statusCode==409);
+        assert(runtime.takePendingProgressBackends().empty());
+        assert(runtime.tryHandlePost(rw,list,nativeActor,history));
+        assert(history.body.find("\"positionSeconds\":360")!=std::string::npos);
+        auto completed = nativeRequest(1800,1800,1,3);
+        completed.operationId="native-completed";
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,completed).statusCode==400);
+        assert(runtime.takePendingProgressBackends().empty());
+        auto staleCompleted = completed; staleCompleted.expectedRevision=0;
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,staleCompleted,true).statusCode==409);
+        assert(runtime.takePendingProgressBackends().empty());
+        auto result = runtime.publicProgressUpdate(nativeActor,recording,nativeId,completed,true);
+        assert(result.statusCode==200 && result.body.find("\"positionSeconds\":0")!=std::string::npos &&
+               result.body.find("\"revision\":2")!=std::string::npos);
+        assert(runtime.publicProgressGet(nativeActor,recording,nativeId).body.find("\"hasProgress\":false")!=std::string::npos);
+        assert(runtime.takePendingProgressBackends()==std::vector<std::string>{"default"});
+        assert(runtime.tryHandlePost(rw,list,nativeActor,history));
+        assert(history.body.find("\"positionSeconds\":1800")!=std::string::npos);
+        assert(history.body.find("\"completionKnown\":true")!=std::string::npos);
+        assert(history.body.find("\"completed\":true")!=std::string::npos);
+        observed.operationId="stale-after-completion";
+        assert(runtime.publicProgressUpdate(nativeActor,recording,nativeId,observed,true).statusCode==409);
+        assert(runtime.takePendingProgressBackends().empty());
         runtime.reset();
     }
     {
@@ -269,6 +386,36 @@ int main()
         request.path = "/api/backends/default/snapshot";
         HttpServerResponse response;
         response.body = "{}";
+        {
+            HttpServerRequest music;
+            music.method="GET";
+            music.path="/api/v1/addons/music/capabilities?backendId=default";
+            HttpServerResponse cap;
+            cap.headers["X-VDR-Suite-Music-Artwork-Eligible"]="1";
+            vdrsuite::http::addMusicArtworkScope(music,cap,context,true,"default");
+            assert(cap.headers.count("X-VDR-Suite-Music-Artwork-Eligible")==0);
+            assert(cap.headers.at("X-VDR-Suite-Home-Music-Scope")==
+                vdrsuite::http::browserHomeCacheScope(context,"default"));
+            HttpServerResponse disabled;
+            vdrsuite::http::addMusicArtworkScope(music,disabled,context,true,"default");
+            assert(!disabled.headers.count("X-VDR-Suite-Home-Music-Scope"));
+            music.path="/api/v1/addons/music/artwork?backendId=default&trackId=17";
+            HttpServerResponse image;
+            image.headers["Content-Type"]="image/png";
+            image.body=std::string(512*1024,'x');
+            auto wrong=image;
+            vdrsuite::http::addMusicArtworkScope(music,wrong,context,true,"other");
+            assert(!wrong.headers.count("ETag"));
+            vdrsuite::http::addMusicArtworkScope(music,image,context,true,"default");
+            assert(image.headers.at("X-VDR-Suite-Artwork-Scope")==cap.headers.at("X-VDR-Suite-Home-Music-Scope"));
+            assert(image.body.size()==512*1024 && image.headers.count("ETag"));
+            auto unchanged=HttpServerResponse{};
+            unchanged.headers["Content-Type"]="image/png";
+            unchanged.body=image.body;
+            music.headers["If-None-Match"]=image.headers.at("ETag");
+            vdrsuite::http::addMusicArtworkScope(music,unchanged,context,true,"default");
+            assert(unchanged.statusCode==304 && unchanged.body.empty());
+        }
         vdrsuite::http::addHomeCacheScope(request, response, context, true, {});
         const auto original = response.headers.at("X-VDR-Suite-Home-Recording-Scope");
         assert(original == response.headers.at("X-VDR-Suite-Home-History-Scope"));
@@ -932,6 +1079,156 @@ int main()
         assert(pictureReads == before + 1);
     }
 
+    HttpServerRequest fullPhoto;
+    fullPhoto.method = "GET";
+    fullPhoto.path = "/api/v1/addons/image/preview?backendId=default&sourceId=pictures&path=Urlaub.jpg&variant=fullscreen";
+    const auto beforeFull = pictureReads;
+    assert(server.handleRequest(fullPhoto).statusCode == 401);
+    assert(pictureReads == beforeFull);
+    authorize(fullPhoto);
+    assert(server.handleRequest(fullPhoto).statusCode == 200 && pictureReads == beforeFull + 1);
+
+    // Weather uses existing backend read authorization and administrator
+    // browser settings/activation admission, not a separate grant.
+    unsigned weatherReads=0,weatherWrites=0,weatherActivations=0;
+    bool weatherComplete=false;
+    server.setWeatherApi(
+        [&](const RequestSecurityContext& actor,const std::string& path,DeferredProviderRead* pending)->ApiResponse {
+            assert(actor.authenticated()&&path=="/api/v1/addons/weather/forecast?backendId=default");
+            ++weatherReads;
+            if(pending) {
+                *pending=[&](bool cancelled)->std::optional<ApiResponse> {
+                    if(cancelled)return ApiResponse{503,"application/json","{}",{}};
+                    if(!weatherComplete)return std::nullopt;
+                    return ApiResponse{200,"application/json",R"({"enabled":true})",{{"Cache-Control","no-store"}}};
+                };
+                return {};
+            }
+            return ApiResponse{200,"application/json",R"({"enabled":true})",{{"Cache-Control","no-store"}}};
+        },
+        [&](const RequestSecurityContext&,const std::string&,const std::string&,const std::string&) {
+            ++weatherWrites;return ApiResponse{200,"application/json","{}",{}};
+        });
+    server.setWeatherActivation(
+        [&](const RequestSecurityContext&,const std::string&) {
+            ++weatherActivations;return ApiResponse{200,"application/json","{}",{}};
+        },
+        [&](const RequestSecurityContext&,const std::string&) {
+            ++weatherActivations;return ApiResponse{200,"application/json","{}",{}};
+        });
+    HttpServerRequest weather;
+    weather.method="GET";weather.path="/api/v1/addons/weather/forecast?backendId=default";
+    assert(server.handleRequest(weather).statusCode==401&&weatherReads==0);
+    authorize(weather);
+    const auto weatherResponse=server.handleRequest(weather);
+    assert(weatherResponse.statusCode==200&&weatherReads==1);
+    assert(weatherResponse.headers.at("Cache-Control")=="no-store");
+    weather.path+="&backendId=secondary";
+    assert(server.handleRequest(weather).statusCode==400&&weatherReads==1);
+    weather.path="/api/v1/addons/weather/forecast?backendId=default";
+    weather.deferLiveTimerRead=true;
+    auto pendingWeather=server.handleRequest(weather);
+    assert(pendingWeather.deferredProviderRead&&weatherReads==2);
+    auto completeWeather=std::move(pendingWeather.deferredProviderRead);
+    assert(!completeWeather(pendingWeather,false));
+    weatherComplete=true;
+    assert(completeWeather(pendingWeather,false)&&pendingWeather.statusCode==200);
+    assert(pendingWeather.headers.at("Cache-Control")=="no-store");
+
+    // Basic credentials, even when valid, do not authorize browser-only
+    // administrator settings. Never invoke a provider callback on rejection.
+    for(const std::string endpoint:{"settings","activation"}) {
+        HttpServerRequest adminWeather;
+        adminWeather.method="GET";adminWeather.path="/api/v1/addons/weather/"+endpoint+"?backendId=default";
+        assert(server.handleRequest(adminWeather).statusCode==401);
+        authorize(adminWeather);
+        assert(server.handleRequest(adminWeather).statusCode==403);
+        adminWeather.method="POST";
+        adminWeather.body=R"({"location":null,"updateInterval":null,"apiKey":"fixtureKey123"})";
+        assert(server.handleRequest(adminWeather).statusCode==403);
+        assert(weatherReads==2&&weatherWrites==0&&weatherActivations==0);
+    }
+
+    unsigned musicReads=0;
+    server.setMusicReadApi([&](const RequestSecurityContext& actor,const std::string& path) {
+        assert(actor.authenticated());
+        assert(path.find("?backendId=default")!=std::string::npos);
+        ++musicReads;
+        if(path.find("/music/artwork?")!=std::string::npos)
+            return ApiResponse{200,"image/png",std::string("PNG\0bytes",9),{{"Cache-Control","no-store"}}};
+        return ApiResponse{200,"application/json",R"({"enabled":false})",{{"Cache-Control","no-store"}}};
+    });
+    for(const std::string endpoint:{"capabilities","playback","tracks","artists","albums","genres","playlists","artwork","queue","lyrics","history"}) {
+        HttpServerRequest music;
+        music.method="GET";
+        music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
+        if(endpoint=="artwork"||endpoint=="lyrics") music.path+="&trackId=17";
+        const auto before=musicReads;
+        assert(server.handleRequest(music).statusCode==401 && musicReads==before);
+        authorize(music);
+        const auto allowed=server.handleRequest(music);
+        assert(allowed.statusCode==200 && musicReads==before+1);
+        if(endpoint=="artwork") assert(allowed.headers.at("Content-Type")=="image/png" && allowed.body==std::string("PNG\0bytes",9));
+        assert(allowed.headers.at("Cache-Control")=="no-store");
+        music.path+="&backendId=secondary";
+        assert(server.handleRequest(music).statusCode==400 && musicReads==before+1);
+    }
+
+    // Authorization remains synchronous; native Music acquisition may be
+    // deferred without publishing a placeholder or corrupting binary images.
+    unsigned deferredMusicReads=0;
+    bool musicComplete=false;
+    server.setMusicReadApi([&](const RequestSecurityContext& actor,const std::string& path,
+                               DeferredProviderRead* pending) -> ApiResponse {
+        assert(actor.authenticated() && path.find("/music/artwork?")!=std::string::npos);
+        assert(pending);
+        ++deferredMusicReads;
+        *pending=[&](bool cancelled) -> std::optional<ApiResponse> {
+            if(cancelled) return ApiResponse{503,"application/json","{}",{}};
+            if(!musicComplete) return std::nullopt;
+            return ApiResponse{200,"image/png",std::string("PNG\0bytes",9),
+                {{"Cache-Control","no-store"}}};
+        };
+        return {};
+    });
+    HttpServerRequest musicImage;
+    musicImage.method="GET";
+    musicImage.path="/api/v1/addons/music/artwork?backendId=default&trackId=17";
+    musicImage.deferLiveTimerRead=true;
+    assert(server.handleRequest(musicImage).statusCode==401 && deferredMusicReads==0);
+    authorize(musicImage);
+    auto pendingMusic=server.handleRequest(musicImage);
+    assert(pendingMusic.deferredProviderRead && deferredMusicReads==1);
+    auto completeMusic=std::move(pendingMusic.deferredProviderRead);
+    assert(!completeMusic(pendingMusic,false));
+    musicComplete=true;
+    assert(completeMusic(pendingMusic,false));
+    assert(pendingMusic.statusCode==200 && pendingMusic.body==std::string("PNG\0bytes",9));
+    assert(pendingMusic.headers.at("Content-Type")=="image/png");
+    assert(pendingMusic.headers.at("Cache-Control")=="no-store");
+
+    unsigned musicWrites=0;
+    server.setMusicMutationApi([&](const RequestSecurityContext& actor,const std::string& path,
+                                    const std::string& body,const std::string& backend) {
+        assert(actor.authenticated() && backend=="default");
+        assert(path.find("?backendId=default")!=std::string::npos);
+        assert(body==R"({"action":"pause"})");
+        ++musicWrites;
+        return ApiResponse{202,"application/json",R"({"status":"accepted"})",{{"Cache-Control","no-store"}}};
+    });
+    for(const std::string endpoint:{"control","play","edit","scan"}) {
+        HttpServerRequest music;
+        music.method="POST"; music.path="/api/v1/addons/music/"+endpoint+"?backendId=default";
+        music.body=R"({"action":"pause"})";
+        const auto before=musicWrites;
+        assert(server.handleRequest(music).statusCode==401 && musicWrites==before);
+        authorize(music);
+        const auto accepted=server.handleRequest(music);
+        assert(accepted.statusCode==202 && musicWrites==before+1);
+        music.path+="&backendId=secondary";
+        assert(server.handleRequest(music).statusCode==400 && musicWrites==before+1);
+    }
+
     // Verify the productive browser route and existing admission gate.
     HttpServerRequest unauthenticatedLive;
     unauthenticatedLive.method = "GET";
@@ -979,10 +1276,10 @@ int main()
     const auto rejectedMethod = server.handleRequest(invalidMethod);
     assert(rejectedMethod.statusCode == 405);
     assert(!rejectedMethod.browserEventSubscription);
-    liveTransport.publish(LiveUpdateEvent(3, 3, {"continueWatching"}, "default"));
+    liveTransport.publish(LiveUpdateEvent(3, 3, {"continueWatching", "music"}, "default"));
     assert(replay.browserEventSubscription->next(
         browserFrame, std::chrono::milliseconds(10)));
-    assert(browserFrame.find("\"changedDomains\":[\"continueWatching\"]") !=
+    assert(browserFrame.find("\"changedDomains\":[\"continueWatching\",\"music\"]") !=
            std::string::npos);
     authenticatedLive.headers["last-event-id"] = "invalid";
     const auto invalidLive = server.handleRequest(authenticatedLive);

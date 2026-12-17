@@ -10,8 +10,10 @@
 #include "BackendAgentLiveProviderRuntime.h"
 #include "Database.h"
 #include "ContinueWatchingApiRuntime.h"
+#include "CoreHomeReadTiming.h"
 #include "DeviceMediaProfileRepository.h"
 #include "DeviceMediaProfileQuery.h"
+#include "DeviceLiveEventHub.h"
 #include "IHttpServer.h"
 #include "LiveMediaSessionController.h"
 #include "LiveMediaSessionRequestParser.h"
@@ -40,7 +42,10 @@
 #include "VdrRecordingCacheRepository.h"
 #include "MediaAccessCredentialHttp.h"
 #include "MediaTranscodeSettingsApiRuntime.h"
+#include "MediaCalibrationOperationRuntime.h"
+#include "BackendRuntimeGeneration.h"
 #include "RecordingDirectSourceRegistry.h"
+#include "MusicMediaSessionRuntime.h"
 #include "RecordingMediaSessionController.h"
 #include "SimpleHttpListener.h"
 #include "SuiteBridgeLocalControlTransport.h"
@@ -82,7 +87,10 @@ int runRecordingMediaHttpRuntime(
     std::function<bool()> shouldStop,
     std::function<void()> onTick,
     const HttpListenerWakeup& lifecycleWakeup,
-    std::function<void(const std::string&)> onIndexCompleted)
+    std::function<void(const std::string&)> onIndexCompleted,
+    MusicMediaSessionRuntime*& musicRuntime,
+    std::shared_ptr<DeviceLiveEventHub> eventHub,
+    std::function<bool(const vdrsuite::agent::native_replay::Observation&)> consumeNativeReplay)
 {
     MediaSessionRepository mediaSessionRepository(database);
     if (!mediaSessionRepository.ensureSchema()) {
@@ -98,9 +106,34 @@ int runRecordingMediaHttpRuntime(
         return 1;
     }
 
+    BackendRuntimeGenerationRepository calibrationGenerations(database);
+    MediaCalibrationOperationRuntime calibration(database,
+        [&calibrationGenerations](const std::string& backend) {
+            return calibrationGenerations.latestGeneration(backend);
+        }, [eventHub](const std::string& operationId) {
+            if (eventHub) eventHub->publishOperation(operationId);
+        });
+    auto& transcodeSettings = MediaTranscodeSettingsApiRuntime::instance();
+    transcodeSettings.setCalibrationHandler(
+        [&calibration](const std::string& backend, const std::string& actor,
+                       const std::string& key, const std::string& preview,
+                       MediaTranscodeSettingsApiRuntime::CalibrationAction action) {
+            using Action = MediaTranscodeSettingsApiRuntime::CalibrationAction;
+            return MediaTranscodeSettingsApiRuntime::calibrationResponse(
+                action == Action::Apply ? calibration.apply(backend, actor, key, preview) :
+                action == Action::Preview ? calibration.start(backend, actor, key) :
+                                            calibration.latest(backend, actor));
+        });
+    struct CalibrationBinding {
+        MediaTranscodeSettingsApiRuntime& runtime;
+        ~CalibrationBinding() { runtime.setCalibrationHandler({}); }
+    } calibrationBinding{transcodeSettings};
+
     MediaRouteLeaseRepository mediaRouteLeaseRepository(database);
     MediaSessionIssuanceService mediaSessionIssuanceService(mediaSessionRepository);
     RecordingDirectSourceRegistry recordingDirectSourceRegistry;
+    MediaFileSourceRegistry musicFileSources;
+    MusicMediaSessionRuntime musicSessions(mediaSessionRepository,mediaSessionIssuanceService,musicFileSources);
     RecordingMediaSessionController recordingMediaSessionController(
         recordingQueryService,
         mediaSessionRepository,
@@ -322,41 +355,81 @@ int runRecordingMediaHttpRuntime(
                 // Fence an in-flight Device/Account revocation or reassignment
                 // across owner resolution AND the final ContinueWatching read.
                 // SQLite lease is recursive for all existing domain repositories.
+                using vdrsuite::http::HomePerfClock;
+                using vdrsuite::http::homePerfUs;
+                const auto leaseStarted = HomePerfClock::now();
                 auto scopeLease = database.acquireTransactionLease();
-                if (recordingCache.statusForBackend(backendId).state != "ready")
-                    return error(503, "recording_backend_unavailable");
+                const auto leaseReady = HomePerfClock::now();
+                const auto cacheStatus = recordingCache.statusForBackend(backendId);
+                const auto cacheReady = HomePerfClock::now();
+                auto bindingReady = cacheReady;
+                auto projectionStarted = cacheReady;
+                long long admissionUs = 0;
+                unsigned admissionCount = 0;
+                const auto finish = [&](ApiResponse response, const char* reason) {
+                    const auto done = HomePerfClock::now();
+                    const auto leaseUs = homePerfUs(leaseStarted, leaseReady);
+                    const auto cacheUs = homePerfUs(leaseReady, cacheReady);
+                    const auto bindingUs = homePerfUs(cacheReady, bindingReady);
+                    const auto projectionUs = homePerfUs(projectionStarted, done);
+                    using vdrsuite::http::appendHomeTiming;
+                    appendHomeTiming(response.headers, "history-lease", leaseUs);
+                    appendHomeTiming(response.headers, "history-cache", cacheUs);
+                    appendHomeTiming(response.headers, "history-binding", bindingUs);
+                    appendHomeTiming(response.headers, "history-project", projectionUs);
+                    appendHomeTiming(response.headers, "history-admission", admissionUs);
+                    if (homePerfUs(leaseStarted, done) >= 250000 || response.statusCode == 503)
+                        std::cerr << ("CORE_HOME_HISTORY kind=" + std::string(history ? "recent" : "continue") +
+                            " status=" + std::to_string(response.statusCode) +
+                            " reason=" + reason +
+                            " lease_us=" + std::to_string(leaseUs) +
+                            " cache_us=" + std::to_string(cacheUs) +
+                            " binding_us=" + std::to_string(bindingUs) +
+                            " projection_us=" + std::to_string(projectionUs) +
+                            " admission_us=" + std::to_string(admissionUs) +
+                            " admissions=" + std::to_string(admissionCount) + "\n");
+                    return response;
+                };
+                if (!cacheStatus.hasReadableInventory())
+                    return finish(error(503, "recording_backend_unavailable"), "cache_not_ready");
                 const auto actor = playbackBinding.resolve(
                     verifiedDevice, backendId);
+                bindingReady = projectionStarted = HomePerfClock::now();
                 if (actor.status == DevicePlaybackActorStatus::forbidden)
-                    return error(403, "recording_progress_context_forbidden");
+                    return finish(error(403, "recording_progress_context_forbidden"), "binding_forbidden");
                 if (actor.status == DevicePlaybackActorStatus::unavailable)
-                    return error(503, "recording_progress_context_unavailable");
+                    return finish(error(503, "recording_progress_context_unavailable"), "binding_unavailable");
+                // Only the two read-only history projections may use committed
+                // inventory during refresh. Playback and progress retain the
+                // ready-only admission above. Recheck each scoped identity.
+                const PublicRecordingDevicePlaybackAdmission historyAdmission(
+                    targetResolver, [&recordingCache](const std::string& backend) {
+                        return recordingCache.statusForBackend(backend).hasReadableInventory();
+                    });
+                const auto admittedId = [&](const std::string& nativeId) -> std::optional<std::string> {
+                    const auto started = HomePerfClock::now();
+                    ++admissionCount;
+                    const auto publicId = recordingIdentities.find(backendId, nativeId);
+                    std::optional<std::string> result;
+                    if (publicId) {
+                        const auto admitted = historyAdmission.admit(verifiedDevice, backendId, *publicId);
+                        if (admitted.status == PublicRecordingDevicePlaybackAdmissionStatus::ready &&
+                            admitted.recording.backendNativeId == nativeId)
+                            result = publicId;
+                    }
+                    admissionUs += homePerfUs(started, HomePerfClock::now());
+                    return result;
+                };
                 if (history) {
                     // Same verified Device, actor binding, backend grant and
                     // current Recording admission as Continue Watching.
-                    return ContinueWatchingApiRuntime::instance().publicRecentlyWatched(
-                        actor.actorId, backendId,
-                        [&](const std::string& nativeId) -> std::optional<std::string> {
-                            const auto publicId = recordingIdentities.find(backendId, nativeId);
-                            if (!publicId) return std::nullopt;
-                            const auto admitted = admission.admit(verifiedDevice, backendId, *publicId);
-                            if (admitted.status != PublicRecordingDevicePlaybackAdmissionStatus::ready ||
-                                admitted.recording.backendNativeId != nativeId)
-                                return std::nullopt;
-                            return publicId;
-                        });
+                    return finish(ContinueWatchingApiRuntime::instance().publicRecentlyWatched(
+                        actor.actorId, backendId, admittedId,
+                        actor.status == DevicePlaybackActorStatus::linked), "projection");
                 }
-                return ContinueWatchingApiRuntime::instance().publicContinueWatching(
-                    actor.actorId, backendId,
-                    [&](const std::string& nativeId) -> std::optional<std::string> {
-                        const auto publicId = recordingIdentities.find(backendId, nativeId);
-                        if (!publicId) return std::nullopt;
-                        const auto admitted = admission.admit(verifiedDevice, backendId, *publicId);
-                        if (admitted.status != PublicRecordingDevicePlaybackAdmissionStatus::ready ||
-                            admitted.recording.backendNativeId != nativeId)
-                            return std::nullopt;
-                        return publicId;
-                    });
+                return finish(ContinueWatchingApiRuntime::instance().publicContinueWatching(
+                    actor.actorId, backendId, admittedId,
+                    actor.status == DevicePlaybackActorStatus::linked), "projection");
             }
             const std::string progressPath = collection + "/progress";
             if (target == progressPath ||
@@ -418,7 +491,8 @@ int runRecordingMediaHttpRuntime(
                 // A nonzero position must be evidence from an owned, still
                 // active Recording MediaSession for this exact Recording.
                 // Session elapsed wall time is NEVER treated as a position.
-                if (!body.empty() && progress.positionSeconds > 0) {
+                const bool native = !body.empty() && progress.nativeDurationSeconds > 0;
+                if (!native && !body.empty() && progress.positionSeconds > 0) {
                     const auto owned = deviceSessions.describeOwned(
                         progress.sessionId, verifiedDevice);
                     if (!owned || owned->backendId != backendId ||
@@ -432,9 +506,47 @@ int runRecordingMediaHttpRuntime(
                 if (playbackActor.status == DevicePlaybackActorStatus::unavailable)
                     return error(503, "recording_progress_context_unavailable");
                 const std::string actorId = playbackActor.actorId;
+                if (native) {
+                    if (playbackActor.bindingRevision != progress.playbackAccountRevision)
+                        return error(409, "recording_playback_account_revision_conflict");
+                    // The client never supplies the native path or Device ID to
+                    // HTTP. Match the exact admitted identity against the
+                    // current backend's private, previously published sample.
+                    if (!verifiedDevice.device || !consumeNativeReplay)
+                        return error(503, "recording_native_evidence_unavailable");
+                    vdrsuite::agent::native_replay::Observation observed{
+                        verifiedDevice.device->deviceId, backendId, publicRecordingId,
+                        allowed.recording.backendNativeId, progress.operationId,
+                        progress.positionSeconds, progress.nativeDurationSeconds,
+                        progress.expectedRevision, progress.playbackAccountRevision};
+                    // Socket I/O must not hold the shared SQLite lease. The
+                    // second admission below fences changes during that wait.
+                    progressLease.unlock();
+                    const bool matched = consumeNativeReplay(observed);
+                    progressLease.lock();
+                    if (!matched)
+                        return error(409, "recording_native_evidence_unmatched");
+                    const auto current = admission.admit(
+                        verifiedDevice, backendId, publicRecordingId);
+                    if (current.status != Status::ready ||
+                        current.recording.id != allowed.recording.id ||
+                        current.recording.backendNativeId != observed.nativeId)
+                        return error(409, "recording_native_identity_changed");
+                    const auto currentActor = playbackBinding.resolve(verifiedDevice, backendId);
+                    if (currentActor.status == DevicePlaybackActorStatus::forbidden)
+                        return error(403, "recording_progress_context_forbidden");
+                    if (currentActor.status == DevicePlaybackActorStatus::unavailable)
+                        return error(503, "recording_progress_context_unavailable");
+                    if (currentActor.actorId != actorId ||
+                        currentActor.bindingRevision != progress.playbackAccountRevision)
+                        return error(409, "recording_playback_account_revision_conflict");
+                    return ContinueWatchingApiRuntime::instance().publicProgressUpdate(
+                        currentActor.actorId, current.recording, publicRecordingId, progress, true);
+                }
                 return body.empty()
                     ? ContinueWatchingApiRuntime::instance().publicProgressGet(
-                        actorId, allowed.recording, publicRecordingId)
+                        actorId, allowed.recording, publicRecordingId,
+                        playbackActor.bindingRevision)
                     : ContinueWatchingApiRuntime::instance().publicProgressUpdate(
                         actorId, allowed.recording, publicRecordingId, progress);
             }
@@ -744,7 +856,8 @@ int runRecordingMediaHttpRuntime(
                     selection.backendId + "\",\"sessionId\":\"" + id +
                     "\",\"subtitleTrackId\":\"" + selection.subtitleTrackId +
                     "\",\"streamBasePositionSeconds\":" +
-                    std::to_string(selection.streamBasePositionSeconds) + "}";
+                    std::to_string(selection.streamBasePositionSeconds) +
+                    (selection.bitmapDeliveryRequested ? ",\"deliveryFormat\":\"bitmap-png\"}" : "}");
                 ApiResponse result = recordingMediaSessionController.handleRequest(
                     safeRequest, verifiedDevice.actor.actorId);
                 result.headers.erase("Set-Cookie");
@@ -755,8 +868,11 @@ int runRecordingMediaHttpRuntime(
                 if (result.statusCode == 200 &&
                     (result.body.size() > 1024U * 1024U ||
                      (selection.subtitleTrackId != "off" &&
-                      (result.contentType.rfind("text/vtt", 0) != 0 ||
-                       result.body.rfind("WEBVTT", 0) != 0)) ||
+                      (selection.bitmapDeliveryRequested ?
+                        (result.contentType != "application/json" ||
+                         result.body.find("\"deliveryFormat\":\"bitmap-png\"") == std::string::npos) :
+                        (result.contentType.rfind("text/vtt", 0) != 0 ||
+                         result.body.rfind("WEBVTT", 0) != 0))) ||
                      (selection.subtitleTrackId == "off" &&
                       result.contentType != "application/json")))
                     return error(503, "device_subtitle_delivery_invalid");
@@ -893,6 +1009,7 @@ int runRecordingMediaHttpRuntime(
          &liveMediaSessionController,
          &hbbtvMediaSessionController,
          &deviceSessions,
+         &musicSessions,
          nextMediaSessionReap,
          onTick = std::move(onTick),
          onIndexCompleted = std::move(onIndexCompleted)]() mutable {
@@ -913,6 +1030,7 @@ int runRecordingMediaHttpRuntime(
                 // fail and the worker reaper closes the native receiver.
                 liveMediaSessionController.reapInactiveSessions(0);
                 hbbtvMediaSessionController.reapInactiveSessions(0);
+                musicSessions.reapInactive(MediaAccessIdleTimeoutSeconds);
                 nextMediaSessionReap = now + MediaSessionReapInterval;
             }
             if (onTick) onTick();
@@ -926,9 +1044,16 @@ int runRecordingMediaHttpRuntime(
         mediaHlsArtifactReader,
         MediaSessionWorkspaceRoot,
         &recordingDirectSourceRegistry,
-        [&deviceSessions, &recordingMediaSessionController](const std::string& sessionId,
+        [&deviceSessions, &recordingMediaSessionController, &musicFileSources, &mediaSessionRepository](const std::string& sessionId,
             const std::string& actorId,
             const std::string& backendId, bool publicV1Path) {
+            // Music is a Browser-issued Public-v1 session, not a Device
+            // session. Only its registered source and exact owner qualify.
+            if(musicFileSources.lookup(sessionId)) {
+                const auto stored=mediaSessionRepository.findSession(sessionId);
+                return publicV1Path && stored && stored->resourceKind=="music-track" &&
+                    stored->actorId==actorId && stored->backendId==backendId;
+            }
             // Gateway already verified the session-bound media credential
             // and active lease. Only the existing Browser recording owner
             // can mark its own versioned transport. Device authorization
@@ -937,7 +1062,7 @@ int runRecordingMediaHttpRuntime(
                 return publicV1Path;
             return deviceSessions.authorized(
                 sessionId, actorId, backendId, publicV1Path);
-        });
+        }, &musicFileSources);
     httpListener = std::make_unique<SimpleHttpListener>(
         listenHost,
         listenPort,
@@ -955,6 +1080,13 @@ int runRecordingMediaHttpRuntime(
     std::cout << "vdr-suite-daemon serving HTTP on "
               << listenHost << ":" << listenPort << std::endl;
 
+    // The existing listener owns all session API calls. Do not retain a
+    // pointer to this stack-owned runtime after the HTTP composition exits.
+    struct MusicBinding {
+        MusicMediaSessionRuntime*& target;
+        ~MusicBinding() {target=nullptr;}
+    } musicBinding{musicRuntime};
+    musicRuntime=&musicSessions;
     const int result = httpListener->runUntilStopped();
 
     httpListener.reset();

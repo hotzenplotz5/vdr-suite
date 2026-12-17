@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <utility>
 
 namespace
 {
@@ -196,13 +197,13 @@ Database::TransactionLease Database::acquireTransactionLease()
         return value && value[0] == '1' && value[1] == '\0';
     }();
     const auto acquire = [&](std::recursive_mutex& mutex) {
-        if (!trace) return TransactionLease(mutex);
         const auto started = std::chrono::steady_clock::now();
         TransactionLease lease(mutex);
         const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - started).count();
-        std::cerr << ("CORE_PERF phase=sqlite.transaction_mutex_wait duration_us=" +
-                     std::to_string(elapsed) + "\n");
+        if (trace || elapsed >= 250000)
+            std::cerr << ("CORE_PERF phase=sqlite.transaction_mutex_wait duration_us=" +
+                         std::to_string(elapsed) + "\n");
         return lease;
     };
     if (databaseFilename.empty())
@@ -219,6 +220,32 @@ Database::TransactionLease Database::acquireTransactionLease()
     // they enter SQLite, while genuinely separate database files remain
     // independent.
     return acquire(transactionMutexForFilename(databaseFilename));
+}
+
+Database::MaintenanceLease::MaintenanceLease(
+    TransactionLease transaction, sqlite3* database)
+    : transaction_(std::move(transaction))
+{
+    if (!transaction_.owns_lock() || !database) return;
+    auto* mutex = sqlite3_db_mutex(database);
+    if (mutex && sqlite3_mutex_try(mutex) != SQLITE_OK)
+    {
+        transaction_.unlock();
+        return;
+    }
+    connectionMutex_ = mutex;
+}
+
+Database::MaintenanceLease::~MaintenanceLease()
+{
+    if (connectionMutex_) sqlite3_mutex_leave(connectionMutex_);
+}
+
+Database::MaintenanceLease Database::tryAcquireTransactionLease()
+{
+    const std::string databaseFilename = filename();
+    return MaintenanceLease(TransactionLease(databaseFilename.empty() ? transactionMutex_ :
+        transactionMutexForFilename(databaseFilename), std::try_to_lock), db_);
 }
 
 sqlite3* Database::handle() const

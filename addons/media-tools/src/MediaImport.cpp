@@ -156,6 +156,69 @@ struct FdGuard {
     FdGuard& operator=(const FdGuard&) = delete;
 };
 
+[[noreturn]] void throwPromotionError(int error) {
+    switch (error) {
+    case ENOSYS: case EINVAL: case EOPNOTSUPP:
+        throw std::runtime_error("recording promotion unsupported or invalid");
+    case EACCES: case EPERM:
+        throw std::runtime_error("recording promotion permission denied");
+    case EEXIST: case ENOTEMPTY: case EISDIR: case ENOTDIR:
+        throw std::runtime_error("recording promotion destination exists");
+    case EXDEV:
+        throw std::runtime_error("recording promotion crosses filesystems");
+    case EROFS:
+        throw std::runtime_error("recording promotion read-only filesystem");
+    case ENOSPC:
+        throw std::runtime_error("recording promotion no space");
+    default:
+        throw std::runtime_error("atomic non-overwriting recording promotion failed");
+    }
+}
+
+// POSIX fallback: the existing per-video-root import flock excludes other
+// Suite imports. mkdir reserves the exact leaf without replacing anything,
+// including an empty pre-existing directory or symlink. POSIX rename can
+// then replace ONLY an empty directory, not an actual populated recording.
+// Never use exists()+unconditional rename onto an unreserved destination.
+// A non-cooperating writer with access to the parent can still replace an
+// empty reservation in the interval between the identity check and rename;
+// POSIX has no general conditional directory rename on these filesystems.
+void promoteImportRecording(const fs::path& staged, const fs::path& destination) {
+    if (::syscall(SYS_renameat2, AT_FDCWD, staged.c_str(), AT_FDCWD,
+                  destination.c_str(), RENAME_NOREPLACE) == 0) return;
+    const int nativeError = errno;
+    if (nativeError != ENOSYS && nativeError != EINVAL &&
+        nativeError != EOPNOTSUPP) throwPromotionError(nativeError);
+
+    // Check parent filesystem before creating a visible empty reservation.
+    struct stat sourceStat{}, parentStat{};
+    if (::lstat(staged.c_str(), &sourceStat) != 0) throwPromotionError(errno);
+    if (::stat(destination.parent_path().c_str(), &parentStat) != 0)
+        throwPromotionError(errno);
+    if (sourceStat.st_dev != parentStat.st_dev) throwPromotionError(EXDEV);
+    if (::mkdir(destination.c_str(), 0700) != 0) throwPromotionError(errno);
+
+    // Do not clean up arbitrary paths recursively. Keep the reservation FD
+    // open to prevent inode reuse during the identity check and cleanup.
+    FdGuard reserved(::open(destination.c_str(),
+                           O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (reserved.fd < 0) throwPromotionError(errno);
+    struct stat identity{};
+    if (::fstat(reserved.fd, &identity) != 0) throwPromotionError(errno);
+    const auto stillReserved = [&]() {
+        struct stat current{};
+        return ::lstat(destination.c_str(), &current) == 0 &&
+            S_ISDIR(current.st_mode) && current.st_dev == identity.st_dev &&
+            current.st_ino == identity.st_ino;
+    };
+    if (!stillReserved()) throwPromotionError(EEXIST);
+    if (::rename(staged.c_str(), destination.c_str()) == 0) return;
+    const int fallbackError = errno;
+    // rmdir cannot delete populated recordings; never remove a changed inode.
+    if (stillReserved()) (void)::rmdir(destination.c_str());
+    throwPromotionError(fallbackError);
+}
+
 // VDR reads <videoRoot>/.update with *whole-second* timestamps. Its
 // cRecordings::NeedsUpdate() compares lastUpdate < st_mtime, while a scanner
 // sets lastUpdate = time(NULL). Touching .update immediately after an external
@@ -1094,6 +1157,12 @@ ImportPreview inspectImportPreview(const ImportRequest& request,
             plan.duplicateTarget};
 }
 
+const char* importTargetAccessFailure(bool readOnlyMount, int accessError) noexcept {
+    if (readOnlyMount || accessError == EROFS) return "target_read_only";
+    if (accessError == EACCES || accessError == EPERM) return "target_access_denied";
+    return accessError == 0 ? "" : "target_not_writable";
+}
+
 ImportCapacityPreview inspectImportCapacity(const ImportPlan& plan) {
     // Free space and temporary working size are informational only. A full
     // filesystem is handled by real write errors and staging cleanup, not by
@@ -1110,9 +1179,12 @@ ImportCapacityPreview inspectImportCapacity(const ImportPlan& plan) {
             (static_cast<std::uint64_t>(INT64_MAX) - 64 * kMiB) / 3,
             "source too large for bounded preflight");
     const auto budget = static_cast<std::uint64_t>(plan.sourceBytes) * 3 + 64 * kMiB;
-    const bool writable = (!haveStats || (st.f_flag & ST_RDONLY) == 0) &&
-        ::access(plan.videoRoot.c_str(), W_OK | X_OK) == 0;
-    return {available, budget, 0, writable, true};
+    const bool readOnlyMount = haveStats && (st.f_flag & ST_RDONLY) != 0;
+    // Preserve the existing short-circuit and actual Agent credential check.
+    const int accessError = !readOnlyMount &&
+        ::access(plan.videoRoot.c_str(), W_OK | X_OK) != 0 ? errno : 0;
+    const char* failureCode = importTargetAccessFailure(readOnlyMount, accessError);
+    return {available, budget, 0, failureCode[0] == '\0', true, failureCode};
 }
 
 void requireProductionCapacity(const ImportPlan& plan) {
@@ -1120,6 +1192,112 @@ void requireProductionCapacity(const ImportPlan& plan) {
     require(capacity.writable,
             "destination is not writable by the media worker");
 }
+
+namespace {
+struct ImportBitmapTrack {
+    std::size_t ordinal = 0;
+    std::string codec;
+    std::string language = "und";
+    bool defaultTrack = false;
+    bool forced = false;
+    bool hearingImpaired = false;
+    bool hasPackets = false;
+};
+
+std::vector<ImportBitmapTrack> probeImportBitmapTracks(
+    ProcessRunner& runner, const fs::path& path, bool readback) {
+    std::vector<std::string> argv{runner.executable(MediaTool::ffprobe), "-v", "error"};
+    if (readback) argv.push_back("-count_packets");
+    argv.insert(argv.end(), {"-select_streams", "s", "-show_entries",
+        "stream=codec_name,nb_read_packets:stream_disposition=default,forced,hearing_impaired:stream_tags=language",
+        "-of", "compact=p=0:nk=0", path.string()});
+    const auto report = runner.run(argv, true);
+    require(report.exitCode == 0 && !report.timedOut &&
+            report.output.size() < kMaxProcessOutput,
+            "cannot inspect bitmap subtitle inventory");
+    std::vector<ImportBitmapTrack> tracks;
+    std::istringstream lines(report.output);
+    std::size_t ordinal = 0;
+    for (std::string line; std::getline(lines, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        ImportBitmapTrack track;
+        track.ordinal = ordinal++;
+        std::istringstream fields(line);
+        for (std::string field; std::getline(fields, field, '|');) {
+            const auto eq = field.find('=');
+            if (eq == std::string::npos) continue;
+            const auto key = field.substr(0, eq);
+            const auto value = field.substr(eq + 1);
+            if (key == "codec_name") track.codec = value;
+            else if (key == "tag:language" && !value.empty()) track.language = value;
+            else if (key == "disposition:default") track.defaultTrack = value == "1";
+            else if (key == "disposition:forced") track.forced = value == "1";
+            else if (key == "disposition:hearing_impaired") track.hearingImpaired = value == "1";
+            else if (key == "nb_read_packets") track.hasPackets =
+                !value.empty() && value != "0" &&
+                std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+                    return ch >= '0' && ch <= '9';
+                });
+        }
+        require(!track.codec.empty(), "invalid bitmap subtitle inventory");
+        if (track.codec == "hdmv_pgs_subtitle" || track.codec == "dvd_subtitle")
+            tracks.push_back(std::move(track));
+        else if (readback)
+            require(false, "unexpected subtitle codec in import sidecar");
+    }
+    return tracks;
+}
+
+void stageEmbeddedBitmapSubtitles(ProcessRunner& runner, const fs::path& source,
+    const fs::path& recording, std::uint64_t remainingOutputBytes) {
+    // The existing import turns Matroska video into VDR TS. Keep only the
+    // supported embedded bitmap tracks, losslessly, in a recording-local
+    // subtitle-only Matroska container; existing SRT sidecars remain intact.
+    auto extension = source.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (extension != ".mkv") return;
+    const auto tracks = probeImportBitmapTracks(runner, source, false);
+    if (tracks.empty()) return;
+    require(remainingOutputBytes > 0, "bitmap subtitle staging budget exhausted");
+    const auto output = recording / "subtitles.bitmap.mks";
+    std::vector<std::string> argv{runner.executable(MediaTool::ffmpeg),
+        "-nostdin", "-hide_banner", "-v", "error", "-i", source.string()};
+    for (const auto& track : tracks)
+        argv.insert(argv.end(), {"-map", "0:s:" + std::to_string(track.ordinal)});
+    argv.insert(argv.end(), {"-c:s", "copy"});
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        std::string disposition;
+        const auto append = [&](const char* flag) {
+            if (!disposition.empty()) disposition += '+';
+            disposition += flag;
+        };
+        if (tracks[i].defaultTrack) append("default");
+        if (tracks[i].forced) append("forced");
+        if (tracks[i].hearingImpaired) append("hearing_impaired");
+        argv.insert(argv.end(), {"-disposition:s:" + std::to_string(i),
+            disposition.empty() ? "0" : disposition});
+    }
+    argv.insert(argv.end(), {"-default_mode", "passthrough",
+        "-avoid_negative_ts", "disabled", "-fs", std::to_string(remainingOutputBytes),
+        "-f", "matroska", "-y", output.string()});
+    runRequired(runner, MediaTool::ffmpeg, argv);
+    require(nonemptyRegular(output) && fs::file_size(output) < remainingOutputBytes,
+            "bitmap subtitle sidecar missing or reached output limit");
+    const auto actual = probeImportBitmapTracks(runner, output, true);
+    require(actual.size() == tracks.size(), "bitmap subtitle track count mismatch");
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+        const auto track = std::to_string(i + 1);
+        require(actual[i].codec == tracks[i].codec, "bitmap subtitle codec mismatch on track " + track);
+        require(actual[i].language == tracks[i].language, "bitmap subtitle language mismatch on track " + track);
+        require(actual[i].defaultTrack == tracks[i].defaultTrack, "bitmap subtitle default disposition mismatch on track " + track);
+        require(actual[i].forced == tracks[i].forced, "bitmap subtitle forced disposition mismatch on track " + track);
+        require(actual[i].hearingImpaired == tracks[i].hearingImpaired, "bitmap subtitle hearing-impaired disposition mismatch on track " + track);
+        require(actual[i].hasPackets, "bitmap subtitle packet readback empty on track " + track);
+    }
+}
+} // namespace
 
 fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
                             const std::function<void(const ImportPlan&)>& capacityPreflight,
@@ -1294,6 +1472,10 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     require(transport.exitCode == 0 && transport.output.size() <= 2048 &&
             vdrMpegTsAudioReadback(transport.output),
             "import output has incompatible MPEG-TS or audio");
+    // Share the established output budget with the sidecar. Both outputs
+    // stay private and are promoted together only after readback and indexing.
+    stageEmbeddedBitmapSubtitles(runner, stagedSource, stagedRecording,
+        outputLimit - fs::file_size(output));
     runRequired(runner, MediaTool::vdr,
                 {runner.executable(MediaTool::vdr), "--genindex=" + stagedRecording.string()});
     require(nonemptyRegular(stagedRecording / "index"), "VDR index missing or empty");
@@ -1327,12 +1509,9 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
             "duplicate appeared before recording publication");
     const auto destination = plan.titleDirectory / leaf;
     require(!fs::exists(destination), "destination recording already exists");
-    // Atomic no-replace promotion of the canonical .rec only; the private
-    // parent and source snapshot never become part of a visible recording.
-    const long rc = ::syscall(SYS_renameat2, AT_FDCWD,
-                              stagedRecording.c_str(), AT_FDCWD,
-                              destination.c_str(), RENAME_NOREPLACE);
-    require(rc == 0, "atomic non-overwriting recording promotion failed");
+    // Prefer the kernel's atomic no-replace operation. Older kernels and
+    // some filesystems do not implement its flags.
+    promoteImportRecording(stagedRecording, destination);
     newDirectories.paths.clear(); // retain directories only after visible .rec exists
     notifyVdrRecordingsChanged(plan.videoRoot);
     return destination;

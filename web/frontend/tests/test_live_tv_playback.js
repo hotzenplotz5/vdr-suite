@@ -17,6 +17,8 @@ let clock = 1000;
 let deferBrowserSessionRestore = false;
 let browserSessionRestored = true;
 let failNextLiveSession = false;
+const tunerHintReads = [];
+let tunerHintResult = {timers: []};
 let pendingBrowserSessionRestore = null;
 let browserSessionRestoreCalls = 0;
 
@@ -114,6 +116,10 @@ const window = {
     subscribe() {}
   },
   VdrSuiteClientApi: {
+    fetchClientTimers(options) {
+      tunerHintReads.push(options);
+      return Promise.resolve(tunerHintResult);
+    },
     requestJson(path, options) {
       requests.push({path, options});
       const body = JSON.parse(options.body);
@@ -122,10 +128,11 @@ const window = {
       }
       if (body.resourceKind === 'live-channel') {
         if (failNextLiveSession) {
+          const failure = failNextLiveSession === true
+            ? new Error('live_provider_open_failed')
+            : failNextLiveSession;
           failNextLiveSession = false;
-          return Promise.reject(
-            new Error('live_provider_open_failed')
-          );
+          return Promise.reject(failure);
         }
         return Promise.resolve({
           mediaSession: {
@@ -345,6 +352,87 @@ assert.strictEqual(
 
   retryPlayback.destroy();
 
+  // Exercise the real asynchronous terminal player error path, not just
+  // the synchronous sender view catch. The optional timer read is scoped
+  // to the backend and cannot revive or overwrite another playback.
+  const flushHint = async function () {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
+  const failedPanel = function (channel, error) {
+    failNextLiveSession = error;
+    return window.VdrSuiteRecordings2Playback.createLivePanel(channel, 'living-room', {});
+  };
+  const statusOf = function (panel) {
+    return panel.element.children.find(child =>
+      child.className === 'recordings2-playback-status').textContent;
+  };
+  const fta = {id: 'C-1-1079-11170', name: 'ZDFinfo HD', encrypted: false};
+  const receiverError = () => Object.assign(new Error('live_source_receiver_unavailable'),
+    {code: 'live_source_receiver_unavailable'});
+  const readsBefore = tunerHintReads.length;
+  tunerHintResult = {timers: [{recording: true, title: 'Private test recording'}]};
+  const busyPanel = failedPanel(fta, receiverError());
+  assert.strictEqual(await busyPanel.start(), '');
+  await flushHint();
+  assert.match(statusOf(busyPanel), /kein freier, geeigneter TV-Tuner/);
+  assert.match(statusOf(busyPanel), /Mindestens eine Aufnahme läuft/);
+  assert.ok(!statusOf(busyPanel).includes('live_source_receiver_unavailable'));
+  assert.ok(!statusOf(busyPanel).includes('Private test recording'));
+  assert.strictEqual(tunerHintReads.length, readsBefore + 1);
+  assert.strictEqual(tunerHintReads[readsBefore].backendId, 'living-room');
+  assert.strictEqual(tunerHintReads[readsBefore].cache, 'no-store');
+  busyPanel.destroy();
+
+  tunerHintResult = {timers: [{flags: 1}, {recording: false, flags: 9}]};
+  const neutralPanel = failedPanel(fta, receiverError());
+  assert.strictEqual(await neutralPanel.start(), '');
+  await flushHint();
+  assert.match(statusOf(neutralPanel), /können Tuner belegen/);
+  assert.ok(!statusOf(neutralPanel).includes('Mindestens eine Aufnahme läuft'));
+  neutralPanel.destroy();
+
+  tunerHintResult = {timers: [{flags: 9}]};
+  const flagsPanel = failedPanel(fta, receiverError());
+  await flagsPanel.start();
+  await flushHint();
+  assert.match(statusOf(flagsPanel), /Mindestens eine Aufnahme läuft/);
+  flagsPanel.destroy();
+
+  let rejectHint;
+  tunerHintResult = new Promise((resolve, reject) => { rejectHint = reject; });
+  const deniedPanel = failedPanel(fta, receiverError());
+  await deniedPanel.start();
+  rejectHint(new Error('permission denied'));
+  await flushHint();
+  assert.match(statusOf(deniedPanel), /können Tuner belegen/);
+  assert.ok(!statusOf(deniedPanel).includes('permission denied'));
+  deniedPanel.destroy();
+
+  const beforeEncrypted = tunerHintReads.length;
+  const encryptedPanel = failedPanel({id: 'encrypted', encrypted: true}, receiverError());
+  await encryptedPanel.start();
+  await flushHint();
+  assert.match(statusOf(encryptedPanel), /verschlüsselt/);
+  assert.ok(!statusOf(encryptedPanel).includes('kein freier'));
+  assert.strictEqual(tunerHintReads.length, beforeEncrypted);
+  encryptedPanel.destroy();
+
+  const unsupportedPanel = failedPanel(fta, new Error('live_source_independent_unsupported'));
+  await unsupportedPanel.start();
+  assert.match(statusOf(unsupportedPanel), /SuiteBridge.*aktualisiert/);
+  assert.strictEqual(tunerHintReads.length, beforeEncrypted);
+  unsupportedPanel.destroy();
+
+  let resolveHint;
+  tunerHintResult = new Promise(resolve => { resolveHint = resolve; });
+  const stalePanel = failedPanel(fta, receiverError());
+  assert.strictEqual(await stalePanel.start(), '');
+  assert.strictEqual(await stalePanel.start(), 'live_session_test');
+  resolveHint({timers: [{recording: true}]});
+  await flushHint();
+  assert.ok(!statusOf(stalePanel).includes('Mindestens eine Aufnahme läuft'));
+  stalePanel.destroy();
+
   requests.length = 0;
   videos.length = 0;
 
@@ -382,6 +470,19 @@ assert.strictEqual(
   assert.strictEqual(videos[0].autoplay, true);
   assert.strictEqual(videos[0].played, 1);
 
+  const timingLogs = [];
+  const previousConsole = window.console;
+  window.console = {info(label, fields) { timingLogs.push({label, fields}); }};
+  videos[0].dispatch('playing');
+  videos[0].dispatch('playing');
+  window.console = previousConsole;
+  assert.strictEqual(timingLogs.length, 1, 'first-media logged once per live transport');
+  assert.strictEqual(timingLogs[0].label, 'live playback first-media');
+  assert.strictEqual(timingLogs[0].fields.sessionId, sessionId);
+  assert.strictEqual(timingLogs[0].fields.transport, 'native');
+  assert.ok(timingLogs[0].fields.startupMs >= 0);
+  assert.strictEqual(timingLogs[0].fields.sessionMs + timingLogs[0].fields.mediaMs,
+                     timingLogs[0].fields.startupMs);
   const relinquished = await playback.relinquishForReplacement();
   assert.strictEqual(relinquished, 'live_session_test');
   assert.strictEqual(requests.length, 1, 'replacement handoff must not STOP A in the browser');

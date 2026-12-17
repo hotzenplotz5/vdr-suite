@@ -13,7 +13,7 @@
 
 The Device Recording controller is implemented in [RecordingMediaHttpRuntime](../core/daemon/src/RecordingMediaHttpRuntime.cpp) using the existing media controller and [Device-owned session registry](../core/daemon/include/PublicDevicePlaybackRegistry.h). This source is present in the merged R2 baseline. It is **not** part of the historically accepted original Phase-69.F reference-client contract, and its presence does **not** establish installed-daemon or Hisense picture/sound/subtitle acceptance.
 
-**The seven methods below are now modeled in [the partial OpenAPI 3.1 contract](openapi.json)**, expanding its audited subset to 43 operations / 32 paths. Trickplay remains experimental and without hardware acceptance. This guide remains a source-linked implementation map, **not** a universal playback compatibility promise, a full gateway/media-byte schema or hardware acceptance evidence.
+**The seven session/profile/track methods below, four progress/history methods and four guarded media-byte paths are modeled in the [partial OpenAPI 3.1 reference](openapi.json).** The merged P1 account binding is also documented there. Trickplay is experimental and without new real-TV acceptance. The [API guide](README.md) owns the current overall inventory; this is not a universal decoder compatibility or hardware acceptance promise.
 
 ## Authentication and ownership
 
@@ -31,11 +31,32 @@ The implementation guards active sessions, media fragments, track reads and subt
 | GET | `/api/v1/recording-playback-sessions/{sessionId}/trickplay?seconds=N` | Experimental JPEG frame from a completed VDR recording index, scoped to the currently authorized owned Device MediaSession; 10-second samples, no real-TV validation |
 | POST | `/api/v1/recording-playback-sessions/{sessionId}/stop` | Explicit owner-controlled teardown of session/process/lease/cookie |
 | GET | `/api/v1/recording-playback-sessions/{sessionId}/tracks` | Owner-only canonical audio/subtitle inventory, stripped of the internal native Recording ID |
-| POST | `/api/v1/recording-playback-sessions/{sessionId}/subtitles` | Device-only validated subtitle-track selection; returns WebVTT text for supported text tracks, or JSON for `off` |
+| POST | `/api/v1/recording-playback-sessions/{sessionId}/subtitles` | Device-only validated subtitle-track selection; returns WebVTT text, JSON for `off`, or a bitmap manifest on explicit `bitmap-png` opt-in |
 
 Both track and status GETs are `no-store`; tracks additionally set `X-Content-Type-Options: nosniff`. The track projection rejects invalid envelopes or an internal body over 64 KiB. The subtitle route reconstructs a safe internal request from parsed fields, removes `Set-Cookie`, enforces `no-store` and `nosniff`, and rejects unexpectedly large (over 1 MiB) or mismatched successful MIME/body output.
 
 Source error examples from the runtime are `400 invalid_playback_request` / `invalid_device_subtitle_selection`, `403 device_media_session_not_owned`, `404 media_session_not_found`, `409 recording_track_status_unavailable`, and `503 recording_track_projection_invalid` / `device_subtitle_delivery_invalid`. These are handler-level examples; the outer SecurityHttpGate may reject requests earlier, so do not model one universal status code from these branches alone.
+
+### Progress, activity and media transport
+
+The other Device operations in the current reference are
+`GET/POST /api/v1/recording-playback-sessions/progress`,
+`GET /api/v1/recording-playback-sessions/continue-watching` (maximum 50),
+and `GET /api/v1/recording-playback-sessions/recently-watched` (maximum 100).
+They require current Device playback authority, exact backend and current
+public recording admission; nonzero progress requires an active exact owned
+session. See the P1 details below. An administrator may explicitly link a
+Device to a Human Account through the separate browser-only
+`GET/POST /api/v1/devices/{deviceId}/playback-account` contract.
+
+The media-byte gateway uses returned session paths under
+`/api/v1/media/sessions/{sessionId}/`: HLS `hls/{artifact}`,
+recording `recording/stream.mp4`, `recording/stream.ts`, and live
+`live/stream.mp4`. These GETs require the existing active session-bound
+media cookie or media authorization. The direct TS route supports its
+documented byte-range semantics; do not treat all profiles as seekable.
+Control-plane Device credentials are not interchangeable with media
+authorization. See the exact OpenAPI paths and returned player profile.
 
 ## Client workflow boundaries
 
@@ -43,11 +64,11 @@ Source error examples from the runtime are `400 invalid_playback_request` / `inv
    At connection time the client can GET the exact player profile status. The server gets its Device ID from the authenticated context, not from the query. This only reads stored corroborated paths and does not start playback or test decoders. Unknown app/firmware/player combinations remain unverified and need explicit authorized tests.
 2. For known corroborated profiles, supply optional `capabilityProfile: {appVersion, firmwareVersion, playerVersion, engine}` on the existing Device CREATE. The server binds this key to the authenticated Device and uses the stored exact paths in the existing selector. Missing or mismatched verified evidence returns 409/422 rather than downgrading invisibly. Omitting this opt-in field retains the pre-existing Device playback behavior.
 3. Use the public Recording browse/identity contract to select a completed Recording and derive actual decoder capabilities from the client device. Create a Session only upon user action.
-3. Use only the returned scoped `mediaPath` and media cookie for playback; do not expose credentials in the URL, manifest, logs or client storage.
-4. Poll status when index-backed duration is not yet known. `playback.durationSeconds` may be `null`; `playback.resume.preparing` does **not** implement saved resume position.
-5. Read `/tracks` only while the Device owns that active Session. An audio change is accomplished through verified session replacement using `audioTrackId`, not an unrestricted Device audio-update route.
-6. Select supported text subtitles through the owned `/subtitles` operation. WebVTT/SubRip/ASS/MovText conversions are source-dependent; DVB bitmap/Teletext are **not** guaranteed WebVTT text. `off` disables selection.
-7. On STOP/BACK or credential/grant revocation, close the session and release playback state. Never fall back to private Browser media endpoints.
+4. Use only the returned scoped `mediaPath` and appropriate session-bound media credential. Native clients that cannot share the cookie jar may explicitly request `nativeMediaAccess` and use the returned credential only in the active player transport. Never expose credentials in URLs, manifests, logs or persistent client storage.
+5. Read status when needed for index readiness. `playback.durationSeconds` may be `null`; `playback.resume.preparing` does **not** implement saved resume position. Reconcile from the existing event/read contracts, without a new periodic content poller.
+6. Read `/tracks` only while the Device owns that active Session. An audio change is accomplished through verified session replacement using `audioTrackId`, not an unrestricted Device audio-update route.
+7. Select supported text subtitles through the owned `/subtitles` operation. WebVTT/SubRip/ASS/MovText conversions are source-dependent. For DVD/PGS/DVB bitmap tracks, use the separate `bitmapSelectionSupported` and per-track `bitmapDeliveryFormat` capability when advertised; opt in with `deliveryFormat: "bitmap-png"`. The returned manifest contains `basePath` and `windowDurationMs` (60000); read `window-N.json` (absolute recording milliseconds) and the returned `cue-N-M.png` assets through the existing session-bound media credential. Empty rectangle sets clear the previous display. Teletext is unsupported. `off` disables selection. Bitmap support remains subject to branch integration and hardware acceptance.
+8. On STOP/BACK or credential/grant revocation, close the session and release playback state. Never fall back to private Browser media endpoints.
 
 The sample bodies, session cookie semantics, indexed-duration safety and media route details are in the [merged playback contract](../docs/development/public-v1-device-recording-playback.md). The underlying [index reconciliation notes](../docs/development/vidaa-index-status-public-v1-20261011.md) explicitly forbid treating VDR index generation as a read-only probe.
 
@@ -59,7 +80,7 @@ The sample bodies, session cookie semantics, indexed-duration safety and media r
 - Internal media/session controller: [RecordingMediaSessionController](rest/include/RecordingMediaSessionController.h).
 - Historical track and VIDAA testing context: [VIDAA Device track document](../docs/development/vidaa-device-recording-tracks-20261011.md).
 
-The OpenAPI subset and its scoped guard now cover these seven source-backed Device routes, with method/path and Device-gate anchors and negative drift tests. This is **not** exhaustive HTTP security-denial/runtime conformance, formal OpenAPI Schema verification or live playback acceptance. Remaining work includes real Device integration testing, media-byte gateway documentation and validating all deployed denial envelopes.
+The existing OpenAPI subset and its scoped guard include these Device routes and the separately documented media transport and history/progress contracts. This is **not** exhaustive HTTP security-denial/runtime conformance, formal OpenAPI Schema verification or live playback acceptance. Remaining work is the relevant F8 Device integration, real decoding/track/seek/resume and actually unverified denial envelopes. The browser playback/seek/track/resume/SRT PASS on 03.12.2026 is preserved in the central F8 matrix.
 
 ## P1 acceptance: feature existence is not TV resume success (2026-10-25)
 
@@ -81,7 +102,12 @@ resumeSupport}], limit: 50}`. Without explicit administrator-created Device-to-H
 
 `GET /api/v1/recording-playback-sessions/progress?backendId=...&recordingId=rec_...`
 returns `hasProgress`, `positionSeconds`, `revision`,
-`durationSeconds` (nullable) and `resumeSupport: "profile_dependent"`.
+`durationSeconds` (nullable), `playbackAccountRevision` (nonnegative, 0 for a
+never-linked Device) and `resumeSupport: "profile_dependent"`. The binding
+revision belongs to the same live authorized actor selection as the progress
+revision; it does not expose a Human Account ID. Older servers may omit this
+additive field. It is a readback for future native reporting, not authorization
+to omit the existing owned MediaSession on a nonzero streaming POST.
 The response contains only public identities. The actual playback engine decides
 whether its selected media profile implements resume; this read does not start it.
 
@@ -161,6 +187,61 @@ against competing older clients.
 
 The reference JavaScript client additionally exposes `getRecentlyWatched`,
 `getRecordingTrickplay` (JPEG bytes and index-derived sampleSeconds) and
-`selectRecordingSubtitle` (WebVTT text, or JSON data for off). These are
+`selectRecordingSubtitle` (WebVTT text, JSON data for off, or explicitly negotiated bitmap manifest). These are
 transport wrappers over the existing Device runtime and do not add media
 paths, playback profiles, permissions or a second subtitle converter.
+
+## Native local VDR checkpoint (OSD.16)
+
+The existing Device progress POST accepts a separate, mutually exclusive
+native sample shape: backendId, recordingId, operationId, positionSeconds,
+expectedRevision, nativeDurationSeconds and playbackAccountRevision. Both
+revisions originate from the earlier authorized GET. A positive measured
+position at or below native duration is required. Equality is reserved for
+an independently attested terminal sample: a measured final frame at
+normal forward replay termination of a finished recording. No time-based
+near-end threshold, implicit EOF or zero-reset report is accepted. Do not send sessionId, native file paths or Device IDs.
+The existing streaming payload and its session ownership checks are unchanged.
+
+This path requires the exact configured local embedded VDR backend and a
+one-shot matching sample already copied into SuiteBridge via its native
+Service. The current Device, public/native Recording, backend, both revisions,
+operation and observed position/duration are matched server-side; the client
+cannot authorize itself through nativeMatchProof. The existing Device and
+account grants remain mandatory. A mismatch or changed binding returns 409;
+no blind retry. Success commits the existing ContinueWatching CAS and
+RecentlyWatched activity together and publishes the existing backend-scoped
+SSE hint. For attested equality, the same transaction stores a zero
+ContinueWatching tombstone and the measured terminal duration as completed
+RecentlyWatched activity; stale revisions cannot resurrect the old resume.
+No new MediaSession or new persistent store. Remote Agent delivery and real
+VDR verification remain separate.
+
+Native evidence expires after 15 seconds of monotonic process time. The Core releases its shared SQLite lease during private socket I/O, then repeats the Recording admission and live Device/account resolution before persistence. Revocation, rebinding or identity changes during that wait cannot authorize a history write. Expired and consumed samples are not retried.
+
+
+### HISTORY.2 – Diagnose des privaten nativen Nachweises
+
+Der HTTP-Vertrag und die exakte Einmal-Nachweisprüfung bleiben unverändert.
+Der Core protokolliert bei abgelehntem lokalem Nachweis ausschließlich
+`native_replay_evidence_rejected reason=<fixed-code>`: Bridge deaktiviert,
+Backend falsch, Bridge nicht lokal, Embedded-Backend offline, Bridge-Kontext
+fehlt, Socket nicht erreichbar, Timeout, Protokoll-/Transportfehler, nicht
+passende Probe oder unerwartete Bridge-Antwort. Keine Payload, Pfade, Konto-,
+Geräte-ID oder Credential im Log. Der bestehende HTTP-409-Code bleibt
+kompatibel. Die Diagnose ist keine Behauptung über die Fehlerursache auf
+yaVDR; Socket-Regression und reales Readback separat prüfen.
+
+
+### Lokale Wiedergabe ist unabhängig von der optionalen Synchronisierung
+
+Die Geräte-Historie ist bei fehlender Kontobindung weiterhin der eigene
+Device-Actor. Eine Human-Account-Bindung ist keine Wiedergabevoraussetzung.
+Die bestehenden GET-Listen für Continue/Recent geben zusätzlich
+`historyScope: "device" | "account"` aus, basierend auf der bereits
+aufgelösten Bindung im selben SQL-Leseabschnitt. Keine Konto-ID, keine neue
+Berechtigung, kein neuer Schreibweg. Alte Clients dürfen das Feld ignorieren.
+SuiteOSD kann damit eine bestätigte gemeinsame Historie von der lokalen
+VDR-Resume-Projektion unterscheiden. Der native Player und seine Resume-Datei
+bleiben auch ohne Core oder Kopplung funktionsfähig. Native lokale Einträge
+werden nicht als bestätigte Account-Historie ausgegeben oder importiert.

@@ -21,6 +21,60 @@
 #include <string>
 #include <vector>
 
+namespace {
+using MaintenanceClock = std::chrono::steady_clock;
+
+void reportSlowMediaMaintenance(const char* phase,
+                                MaintenanceClock::time_point started,
+                                std::size_t candidates)
+{
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        MaintenanceClock::now() - started).count();
+    if (ms >= 250)
+        std::cerr << ("CORE_MEDIA_MAINTENANCE_STALL phase=" +
+            std::string(phase) + " duration_ms=" + std::to_string(ms) +
+            " candidates=" + std::to_string(candidates) + "\n");
+}
+}
+
+void DaemonRuntime::runMediaToolsMaintenance(
+    std::chrono::steady_clock::time_point now,
+    std::chrono::steady_clock::time_point& lastDurableBatchProgress,
+    std::chrono::steady_clock::time_point& lastMediaImportPoll,
+    const std::function<void(const char*)>& reportPhase)
+{
+    // Core owns continuation of already-confirmed, durably reserved
+    // per-source imports. No browser/SSE connection drives dispatch.
+    // This uses the existing daemon lifecycle tick, not a new worker.
+    if (now - lastDurableBatchProgress >= std::chrono::seconds(2)) {
+        lastDurableBatchProgress = now;
+        try { progressDurableMediaImportBatches(); }
+        catch (...) {
+            std::cerr << "Durable Media Import batch progression failed"
+                      << std::endl;
+        }
+        reportPhase("media_import_batch_progress");
+        try { progressDurableMediaShrinkAutoPublish(); }
+        catch (...) {
+            std::cerr << "Durable HEVC auto-publication progression failed"
+                      << std::endl;
+        }
+        reportPhase("hevc_auto_publish");
+    }
+    if (now - lastMediaImportPoll >= std::chrono::minutes(1)) {
+        lastMediaImportPoll = now;
+        try {
+            pollScheduledMediaImport();
+        } catch (...) {
+            // A failed optional automation can never terminate the
+            // daemon's HTTP / recording service.
+            std::cerr << "Media Import automation failed closed"
+                      << std::endl;
+        }
+        reportPhase("scheduled_media_import");
+    }
+}
+
 void DaemonRuntime::progressDurableMediaShrinkAutoPublish()
 {
     using namespace vdrsuite::addons;
@@ -31,8 +85,10 @@ void DaemonRuntime::progressDurableMediaShrinkAutoPublish()
         return;
 
     // The review repository owns the SQLite join and bounded selection.
+    const auto discoveryStarted = MaintenanceClock::now();
     const auto stageIds =
         mediaShrinkReviewRepository_->listAutoPublishStageOperationIds(128);
+    reportSlowMediaMaintenance("hevc_discovery", discoveryStarted, stageIds.size());
 
     if (stageIds.empty()) return;
     const auto now = std::chrono::duration_cast<std::chrono::seconds>(
@@ -145,6 +201,7 @@ void DaemonRuntime::runMediaShrinkRecoveryWorker()
     // Report a reason once per distinct operation/reason. A long-lived
     // uncertain Stage must not spam journald at every maintenance tick.
     std::map<std::string, std::string> reported;
+    std::string recoveryCursor;
     const auto report = [&reported](const std::string& operationId,
                                     const std::string& reason) {
         if (reason.empty() || reported[operationId] == reason) return;
@@ -158,28 +215,44 @@ void DaemonRuntime::runMediaShrinkRecoveryWorker()
             if (mutationOperationRepository_ &&
                 backendAgentCommandRepository_ &&
                 mediaShrinkPlanRuntime_ && mediaShrinkReviewRepository_) {
-                // Prioritize uncertain operations: old successful reviews
-                // must never starve recovery by filling the bounded scan.
-                auto pending =
-                    mutationOperationRepository_->listByActionFamilyAndStates(
-                        "media.shrink.stage", {State::outcomeUnknown}, 32);
-                // Also heal a crash between Stage CAS and review registration.
-                const auto completed =
-                    mutationOperationRepository_->listByActionFamilyAndStates(
-                        "media.shrink.stage", {State::succeeded}, 16);
-                if (pending.ok() && completed.ok()) {
-                    pending.operations.insert(pending.operations.end(),
-                        completed.operations.begin(),
-                        completed.operations.end());
-                    for (const auto& op : pending.operations) {
+                // Page the Stage journal; old unresolved entries and
+                // already registered reviews cannot starve newer recovery.
+                constexpr std::size_t pageSize = 48;
+                const auto pending =
+                    mediaShrinkReviewRepository_->listStageRecoveryOperationIds(
+                        recoveryCursor, pageSize);
+                recoveryCursor = pending.size() == pageSize
+                    ? pending.back() : std::string{};
+                if (!pending.empty()) {
+                    for (const auto& operationId : pending) {
                         if (mediaShrinkRecoveryStopRequested_.load()) break;
-                        // Completed reviews need no further media probing.
-                        // Only a crashed CAS->register gap needs readback.
+                        const auto selected =
+                            mutationOperationRepository_->findById(operationId);
+                        if (!selected.ok()) continue;
+                        const auto& op = selected.operation;
+                        if (op.actionFamily != "media.shrink.stage" ||
+                            (op.state != State::outcomeUnknown &&
+                             op.state != State::succeeded)) continue;
+                        if (op.state == State::outcomeUnknown &&
+                            vdrsuite::addons::mediaShrinkRecoveryClosed(
+                                op.resultReference)) {
+                            // Status-only; no filesystem readback or dispatch.
+                            if (reported[op.operationId] != "operator_closed") {
+                                reported[op.operationId] = "operator_closed";
+                                if (deviceLiveEventHub_)
+                                    deviceLiveEventHub_->publishOperation(op.operationId);
+                            }
+                            continue;
+                        }
+                        if (reported[op.operationId] == "operator_closed") {
+                            reported.erase(op.operationId);
+                            if (deviceLiveEventHub_)
+                                deviceLiveEventHub_->publishOperation(op.operationId);
+                        }
                         if (op.state == State::succeeded &&
                             mediaShrinkReviewRepository_->find(
                                 op.actorId, op.backendId,
-                                op.resultReference).ok())
-                            continue;
+                                op.resultReference).ok()) continue;
                         const auto assignment =
                             backendAgentCommandRepository_->
                                 findAssignmentForOperation(
@@ -232,8 +305,10 @@ void DaemonRuntime::progressDurableMediaImportBatches()
     // The mutation operation repository owns the exact predecessor fence.
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto discoveryStarted = MaintenanceClock::now();
     const auto ready =
         mutationOperationRepository_->listReadyMediaImportBatchIds(seconds);
+    reportSlowMediaMaintenance("import_batch_discovery", discoveryStarted, ready.size());
 
     if (ready.empty()) return;
     RequestSecurityContext system;
@@ -246,8 +321,10 @@ void DaemonRuntime::progressDurableMediaImportBatches()
     // Progress each eligible batch at most one item. All authoritative
     // revisions, actor grants, backend and Agent generation are rechecked by
     // the SAME existing Agent assignment service as a normal user POST.
+    const auto assignmentStarted = MaintenanceClock::now();
     for (const auto& operationId : ready)
         (void)assigner.assign(system, operationId, seconds);
+    reportSlowMediaMaintenance("import_batch_assignment", assignmentStarted, ready.size());
 }
 
 void DaemonRuntime::pollScheduledMediaImport()

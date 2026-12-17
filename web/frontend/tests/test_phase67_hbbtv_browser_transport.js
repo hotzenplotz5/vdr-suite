@@ -97,9 +97,17 @@ const boundedRetryPosition = openSource.indexOf(
   'return launchFreshApplication(true);',
   staleRetryPosition
 );
-const initialLaunchPosition = openSource.indexOf(
-  'return launchFreshApplication(false).catch(function(error) {',
+const lifecycleQueuePosition = openSource.indexOf(
+  'state.hbbtvLifecycleTail.catch(function() {}).then(function() {',
   boundedRetryPosition
+);
+const initialLaunchPosition = openSource.indexOf(
+  'return launchFreshApplication(false);',
+  lifecycleQueuePosition
+);
+const launchFailurePosition = openSource.indexOf(
+  '}).catch(function(error) {',
+  initialLaunchPosition
 );
 
 assert(refreshFunctionPosition >= 0);
@@ -108,4 +116,6 @@ assert(freshApplicationPosition > refreshPosition);
 assert(launchPosition > freshApplicationPosition);
 assert(staleRetryPosition > launchPosition);
 assert(boundedRetryPosition > staleRetryPosition);
-assert(initialLaunchPosition > boundedRetryPosition);
+assert(lifecycleQueuePosition > boundedRetryPosition);
+assert(initialLaunchPosition > lifecycleQueuePosition);
+assert(launchFailurePosition > initialLaunchPosition);

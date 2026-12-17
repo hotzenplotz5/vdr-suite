@@ -68,7 +68,10 @@ bool BackendAgentMediaImportRuntime::verifiedInstallation(
         auto lock = vdrsuite::mediatools::MediaToolsImportRunLock::tryAcquire(
             trustedRoot_,
             vdrsuite::mediatools::MediaToolsImportRunLock::Mode::sharedExecution);
-        if (!lock) return false;
+        if (!lock) {
+            out.diagnostic = "import_lock_unavailable";
+            return false;
+        }
         const auto snapshot = vdrsuite::addons::inspectMediaToolsInstallSnapshot(
             trustedRoot_);
         if (!snapshot.bytesVerified()) return false;
@@ -170,10 +173,17 @@ bool BackendAgentMediaImportRuntime::listTrustedSourceObservationWithEvidence(
     try {
         auto lock = MediaToolsImportRunLock::tryAcquire(
             trustedRoot_, MediaToolsImportRunLock::Mode::sharedExecution);
-        if (!lock) return false;
+        if (!lock) {
+            // No current lock proof: do not publish earlier installation
+            // evidence as ready after a concurrent maintenance transition.
+            installed = {};
+            installed.diagnostic = "import_lock_unavailable";
+            return false;
+        }
         LocalMediaImportSource selected;
         if (!inventory_.listTrustedSourceSnapshot(
-                backendId_, labels, partial, selectedSourceId, &selected))
+                backendId_, labels, partial, selectedSourceId, &selected,
+                &installed.diagnostic))
             return false;
         for (const auto& item : labels) ids.push_back(item.sourceId);
         if (!selectedSourceId.empty()) {
@@ -322,7 +332,7 @@ bool BackendAgentMediaImportRuntime::inspectResolvedSource(
         out.videoReencodeRequired = importVideoNeedsReencode(codec);
         out.status = !capacity.writable ? "unavailable" :
             capacity.sufficient ? "ready" : "insufficient";
-        out.failureCode = capacity.writable ? "" : "target_not_writable";
+        out.failureCode = capacity.failureCode;
         return true;
     } catch (...) {
         // Preserve the existing stage-only result; no filesystem path is

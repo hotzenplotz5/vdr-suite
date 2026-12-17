@@ -1,4 +1,4 @@
-# Public-v1 Device Live-TV playback (development candidate)
+# Public-v1 Device Live-TV playback
 
 **Scope:** This is a Device-only Live-TV control plane stacked on Public-v1
 generic Recording/EPG search (PR #479). It does not publish the browser
@@ -48,22 +48,23 @@ legacy-path attempt with Device cookie, and no unexpected media secret
 or native source ID in responses. A non-responding provider and failed
 provisioning must neither expose a playable URL nor leak a live tuner lease.
 
-## Deployment order
+## Integrated source and real-device acceptance
 
-1. Both Suite feature PRs pass CI at their exact candidate heads.
-2. Build/install the daemon **as unprivileged yavdr** using its own vetted
-   installer. Back up configuration, database/migrations and executable;
-   verify in-place Public-v1 authentication and media gateway rules.
-3. Only after the running backend is verified, use VIDAA's existing static
-   trial installer on the matching candidate. It checks current backend
-   binary markers, exact Git ancestry, SHA, installed app assets, HTTPS,
-   backup, and rollback. It never edits the daemon or TV firmware.
-4. On the Hisense: select Live-TV channel, verify real picture/audio,
-   STOP/BACK and receiver release; repeat from EPG Now/Next.
-   Also test protected search for Hobbit, lower/upper case and paged EPG.
+The Device Live-TV routes are integrated in the Public-v1 source on
+`main`. See [CURRENT](../docs/CURRENT.md) and the
+[central F8 matrix](../docs/development/public-v1-final-hardware-acceptance.md).
+Do not revive the historical feature-PR or impose separate acceptance gates.
+Use the existing installation and package contracts for the exact authorized
+candidate; no build, backup, deployment or device mutation is authorized by
+this guide. The currently binding [repository rules](../AGENTS.md) govern
+the established yaVDR installation procedure.
 
-Until steps 1–4 are evidenced, **do not merge for release or provide
-an installation-as-success claim**.
+Real yaVDR Browser Live TV and channel switching were accepted on 03.12.2026.
+The independent Device playback path still requires actual supported
+TV picture/audio, session switching, STOP/BACK and receiver release on an
+available, authorized client. A successful discovery or CREATE response is
+not physical playback. Prior accepted tests are retained; only remaining
+device-specific paths are checked.
 
 The shared JavaScript reference client exposes `createLivePlaybackSession`,
 `getLivePlaybackSession` and `stopLivePlaybackSession` over these exact

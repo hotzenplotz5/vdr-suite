@@ -39,9 +39,9 @@ function fixture(prefix, code, fail = '') {
       if (request.credentials !== 'omit') return new Response('network');
       const name = request.url.slice(scope.length);
       if (fail === '401' && name === 'app.js') return new Response('unauthorized', {status: 401});
-      const bytes = name === 'app.js' ? 'app\n\naddon' : name === 'style.css' ? 'css' : 'html';
+      const bytes = name === 'app.js' ? 'app\n\naddon' : name === 'style.css' ? 'css' : name === 'modules/music.js' ? 'music-runtime' : 'html';
       return new Response(fail === 'changed' && name === 'app.js' ? 'different' : bytes, {headers: {
-        'Content-Type': name === 'app.js' ? 'application/javascript; charset=utf-8' : name === 'style.css' ? 'text/css' : 'text/html',
+        'Content-Type': name.endsWith('.js') ? 'application/javascript; charset=utf-8' : name === 'style.css' ? 'text/css' : 'text/html',
         'Cache-Control': fail === 'private' ? 'private' : 'no-cache'}});
     }};
   vm.runInNewContext(code, context);
@@ -83,6 +83,23 @@ async function run() {
     fs.rmSync(path.join(folder, 'modules'), {recursive: true});
     fs.writeFileSync(path.join(folder, 'index.html'), 'html');
 
+    // Music is optional. Exercise its actual production route in the existing
+    // release generator, not a second cache or an unconditional base asset.
+    const productionRoutes = fs.readFileSync(path.join(__dirname, '../../../core/http/src/TestHttpServerPaths.inc'), 'utf8');
+    const musicRoute = productionRoutes.split('\n').find(line => line.includes('"/frontend/modules/music.js"'));
+    assert(musicRoute, 'Music must use the existing static asset inventory');
+    const musicRoutes = routes + '\n' + musicRoute;
+    assert.equal(generate(folder, musicRoutes, base, helper), code,
+      'an absent optional asset does not alter the base shell release');
+    fs.mkdirSync(path.join(folder, 'modules'));
+    fs.writeFileSync(path.join(folder, 'modules/music.js'), 'music-runtime');
+    const musicCode = generate(folder, musicRoutes, base, helper);
+    assert.notEqual(musicCode, code, 'composed optional Music asset changes release identity');
+    const musicManifest = JSON.parse(musicCode.match(/const localShellRelease = (\{[^\n]+\});/)[1]).assets;
+    assert.equal(musicManifest['modules/music.js'].sha256,
+      crypto.createHash('sha256').update('music-runtime').digest('hex'));
+    fs.rmSync(path.join(folder, 'modules'), {recursive: true});
+
     for (const prefix of ['', '/vdr-suite']) {
       const f = fixture(prefix, code);
       await f.lifecycle('install');
@@ -117,6 +134,18 @@ async function run() {
       f.client(f.scope + 'browser-performance-home.html');
       await assert.rejects(f.request(f.scope + 'app.js', 'cors', 'script'),
         /offline/, 'unrelated pages must not receive the cached shell');
+      const music = fixture(prefix, musicCode);
+      await music.lifecycle('install');
+      assert.equal(music.calls.length, 4);
+      assert(music.calls.some(call => call.url === music.scope + 'modules/music.js' &&
+        call.credentials === 'omit' && call.cache === 'no-store'));
+      assert.equal(await (await music.request(music.scope + 'modules/music.js', 'cors', 'script')).text(), 'network');
+      music.offline();
+      assert.equal(await (await music.request(music.scope + 'modules/music.js', 'cors', 'script')).text(), 'music-runtime');
+      assert.equal(f.request(f.scope + 'modules/music.js', 'cors', 'script'), undefined,
+        'base shell without the optional asset never fabricates it');
+      assert.equal(music.request('https://suite.test' + prefix + '/api/v1/addons/music/playback', 'cors'), undefined,
+        'protected Music API data must remain network-owned');
       for (const fail of ['storage', '401', 'private', 'changed']) {
         const bad = fixture(prefix, code, fail);
         await bad.lifecycle('install');

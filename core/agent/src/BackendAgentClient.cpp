@@ -2375,8 +2375,14 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
         installed.sha256.empty()) {
         scanError = installed.sha256.empty()
             ? (installed.diagnostic == "addon_not_installed" ?
-               "addon_not_installed" : "handler_unavailable")
-            : "source_unavailable";
+               "addon_not_installed" : installed.diagnostic == "import_lock_unavailable"
+                ? "import_lock_unavailable" : "handler_unavailable")
+            : ((installed.diagnostic == "overlapping_roots" ||
+                installed.diagnostic == "source_access_denied" ||
+                installed.diagnostic == "source_root_missing" ||
+                installed.diagnostic == "target_access_denied" ||
+                installed.diagnostic == "target_root_missing")
+                ? installed.diagnostic : "source_unavailable");
         ids.clear();
         described.clear();
         partial = true;
@@ -2445,6 +2451,14 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
                 sourceStatuses.push_back(item.recordingPresent
                     ? "recording_present" : "unverified");
             }
+    }
+    // Log the local result, not a Core readiness or authorization decision.
+    // Only transitions are logged: unchanged heartbeat observations stay quiet.
+    const std::string observationStatus = scanError.empty()
+        ? (ids.empty() ? "scan_empty" : "sources_reported") : scanError;
+    if (observationStatus != lastMediaImportObservationStatus_) {
+        lastMediaImportObservationStatus_ = observationStatus;
+        log("Media Import source observation: " + observationStatus);
     }
     std::ostringstream body;
     body << "{\"backendId\":\"" << jsonEscape(state_.backendId)

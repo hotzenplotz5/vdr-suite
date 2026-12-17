@@ -205,12 +205,13 @@ void BackendPollingCoordinator::requestAll(
         auto request = entry->pollingService.beginPoll();
         try {
             auto stamp = generation(entry->backendId);
+            if (!stamp) continue;
             if (entry->lastScheduledGeneration &&
-                *entry->lastScheduledGeneration != stamp)
+                *entry->lastScheduledGeneration != *stamp)
                 entry->refreshAfterGenerationChange = true;
-            entry->lastScheduledGeneration = stamp;
+            entry->lastScheduledGeneration = *stamp;
             request.refreshAfterGenerationChange = entry->refreshAfterGenerationChange;
-            Entry::Job job{request, std::move(stamp), wake};
+            Entry::Job job{request, std::move(*stamp), wake};
             {
                 std::lock_guard<std::mutex> lock(entry->mutex);
                 entry->ensureWorker();
@@ -239,7 +240,15 @@ std::vector<std::string> BackendPollingCoordinator::publishCompleted(
             entry->busy = false;
         }
         try {
-            if (result->generation != generation(entry->backendId)) {
+            const auto stamp = generation(entry->backendId);
+            if (!stamp) {
+                // Keep the bounded completion for the next owner tick.
+                std::lock_guard<std::mutex> lock(entry->mutex);
+                entry->completed = std::move(result);
+                entry->busy = true;
+                continue;
+            }
+            if (result->generation != *stamp) {
                 entry->refreshAfterGenerationChange = true;
                 entry->pollingService.failPoll(result->request, "backend generation changed");
             } else if (!result->observation) {
@@ -328,7 +337,14 @@ void BackendPollingCoordinator::publishCompletedReadbacks(
             entry->readbackBusy = false;
         }
         try {
-            if (result->generation != generation(entry->backendId)) continue;
+            const auto stamp = generation(entry->backendId);
+            if (!stamp) {
+                std::lock_guard<std::mutex> lock(entry->mutex);
+                entry->completedReadback = std::move(result);
+                entry->readbackBusy = true;
+                continue;
+            }
+            if (result->generation != *stamp) continue;
             if (result->publish) result->publish();
             else if (!result->error.empty())
                 std::cerr << "Provider readback unavailable for backend "

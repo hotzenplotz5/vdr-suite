@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -109,6 +110,7 @@ bool liveOpenFailureReason(
     }
     static const std::vector<std::string> allowed = {
         "live_source_lease_conflict",
+        "live_source_independent_unsupported",
         "live_source_capacity_exhausted",
         "live_source_socket_unavailable",
         "live_source_receiver_unavailable",
@@ -189,9 +191,11 @@ bool BackendAgentLiveProviderRuntime::discoverFacts(
 
 BackendAgentLiveProviderPreparation BackendAgentLiveProviderRuntime::prepare(
     const std::string& backendId,
-    const std::string& channelId) const
+    const std::string& channelId,
+    SuiteBridgeLiveOpenMode mode) const
 {
     BackendAgentLiveProviderPreparation result;
+    result.mode = mode;
     const auto agent = agentRepository_.findAgentForBackend(backendId);
     if (!agent.has_value()) {
         result.reasonCode = "live_backend_authority_required";
@@ -232,35 +236,56 @@ BackendAgentLiveProviderPreparation BackendAgentLiveProviderRuntime::prepare(
 
 BackendAgentLiveProviderLiveness BackendAgentLiveProviderRuntime::currentLiveness(
     const BackendAgentLiveProviderPreparation& preparation,
-    std::string& reasonCode) const
+    std::string& reasonCode,
+    BackendAgentLiveProviderTimings* timings) const
 {
+    using Clock = std::chrono::steady_clock;
+    auto previous = Clock::time_point{};
+    if (timings != nullptr) {
+        *timings = {};
+        previous = Clock::now();
+    }
+    const auto mark = [&](long long BackendAgentLiveProviderTimings::*field) {
+        if (timings == nullptr) return;
+        const auto now = Clock::now();
+        timings->*field = std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - previous).count();
+        previous = now;
+    };
     if (!preparation.valid || !preparation.pin.valid) {
         reasonCode = "live_provider_pin_required";
         return BackendAgentLiveProviderLiveness::Terminal;
     }
     const auto& fence = preparation.pin.channelFence;
     const auto agent = agentRepository_.findAgentForBackend(fence.backendId);
+    mark(&BackendAgentLiveProviderTimings::agentLookupMs);
     if (!agent.has_value()) {
         reasonCode = "live_backend_generation_stale";
         return BackendAgentLiveProviderLiveness::Terminal;
     }
     const auto cursor = agentRepository_.observationCursorForBackend(
         fence.backendId, BackendAgentLiveProviderAuthority::ChannelObservationDomain);
+    mark(&BackendAgentLiveProviderTimings::cursorMs);
     const auto channels = agentRepository_.channelFactsForBackend(fence.backendId);
+    mark(&BackendAgentLiveProviderTimings::channelsMs);
     BackendAgentLocalProviderFacts currentFacts;
     BackendAgentLiveProviderLiveness discoveryLiveness =
         BackendAgentLiveProviderLiveness::Terminal;
-    if (!discoverFacts(currentFacts, reasonCode, &discoveryLiveness))
-        return discoveryLiveness;
+    const bool discovered = discoverFacts(currentFacts, reasonCode, &discoveryLiveness);
+    mark(&BackendAgentLiveProviderTimings::discoveryMs);
+    if (!discovered) return discoveryLiveness;
     const auto ownership = commandRepository_.localProviderOwnershipStatus(
         fence.backendId, BackendAgentLiveProviderAuthority::AuthorityDomain);
+    mark(&BackendAgentLiveProviderTimings::ownershipMs);
     if (!ownership.present || !ownership.active) {
         reasonCode = "live_provider_ownership_required";
         return BackendAgentLiveProviderLiveness::Terminal;
     }
-    if (!authority_.usable(
-            preparation.pin, *agent, cursor, channels,
-            ownership.ownership, currentFacts, reasonCode)) {
+    const bool usable = authority_.usable(
+        preparation.pin, *agent, cursor, channels,
+        ownership.ownership, currentFacts, reasonCode);
+    mark(&BackendAgentLiveProviderTimings::authorityMs);
+    if (!usable) {
         return BackendAgentLiveProviderLiveness::Terminal;
     }
     return BackendAgentLiveProviderLiveness::Current;
@@ -268,9 +293,10 @@ BackendAgentLiveProviderLiveness BackendAgentLiveProviderRuntime::currentLivenes
 
 bool BackendAgentLiveProviderRuntime::current(
     const BackendAgentLiveProviderPreparation& preparation,
-    std::string& reasonCode) const
+    std::string& reasonCode,
+    BackendAgentLiveProviderTimings* timings) const
 {
-    return currentLiveness(preparation, reasonCode) ==
+    return currentLiveness(preparation, reasonCode, timings) ==
         BackendAgentLiveProviderLiveness::Current;
 }
 
@@ -285,9 +311,13 @@ BackendAgentLiveProviderOpenResult BackendAgentLiveProviderRuntime::open(
     request.channelId = preparation.pin.channelFence.channelId;
     request.pluginInstanceEpoch =
         preparation.pin.providerSelection.providerInstanceEpoch;
+    request.mode = preparation.mode;
     const auto reply = transport_.openLiveSource(request);
     if (!reply.transportSucceeded() || reply.replyCode != 250) {
-        if (!liveOpenFailureReason(reply, result.reasonCode)) {
+        if (request.mode == SuiteBridgeLiveOpenMode::Independent &&
+            reply.transportSucceeded() && (reply.replyCode == 501 || reply.replyCode == 504)) {
+            result.reasonCode = "live_source_independent_unsupported";
+        } else if (!liveOpenFailureReason(reply, result.reasonCode)) {
             result.reasonCode = "live_provider_open_failed";
         }
         return result;
@@ -297,6 +327,7 @@ BackendAgentLiveProviderOpenResult BackendAgentLiveProviderRuntime::open(
     std::string channel;
     std::string socket;
     std::string epoch;
+    std::string mode;
     bool receiverAttached = false;
     if (!keyValue(reply.payload, "state", state) || state != "active" ||
         !keyValue(reply.payload, "receiverAttached", receiver) ||
@@ -305,7 +336,9 @@ BackendAgentLiveProviderOpenResult BackendAgentLiveProviderRuntime::open(
         channel != request.channelId ||
         !keyValue(reply.payload, "socket", socket) || !safeSocketPath(socket) ||
         !keyValue(reply.payload, "pluginInstanceEpoch", epoch) ||
-        epoch != request.pluginInstanceEpoch) {
+        epoch != request.pluginInstanceEpoch ||
+        (request.mode == SuiteBridgeLiveOpenMode::Independent &&
+         (!keyValue(reply.payload, "mode", mode) || mode != "independent"))) {
         std::string ignored;
         close(preparation, leaseId, ignored);
         result.reasonCode = "live_provider_open_evidence_invalid";
@@ -341,12 +374,15 @@ BackendAgentLiveProviderStatus BackendAgentLiveProviderRuntime::status(
     }
     std::string receiver;
     std::string channel;
+    std::string mode;
     if (!keyValue(reply.payload, "state", result.state) ||
         !keyValue(reply.payload, "reason", result.reasonCode) ||
         !keyValue(reply.payload, "receiverAttached", receiver) ||
         !parseBooleanToken(receiver, result.receiverAttached) ||
         !keyValue(reply.payload, "channelId", channel) ||
-        channel != preparation.pin.channelFence.channelId) {
+        channel != preparation.pin.channelFence.channelId ||
+        (preparation.mode == SuiteBridgeLiveOpenMode::Independent &&
+         (!keyValue(reply.payload, "mode", mode) || mode != "independent"))) {
         result.liveness = BackendAgentLiveProviderLiveness::Terminal;
         result.reasonCode = "live_provider_status_invalid";
         return result;

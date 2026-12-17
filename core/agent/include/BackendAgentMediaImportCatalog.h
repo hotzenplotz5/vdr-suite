@@ -6,6 +6,7 @@
 #include "Database.h"
 #include "MediaImportCheckedPreviewStore.h"
 #include <array>
+#include <functional>
 #include <limits>
 
 #include <algorithm>
@@ -316,6 +317,12 @@ public:
             ((scanError != "handler_unavailable" &&
               scanError != "addon_not_installed" &&
               scanError != "source_unavailable" &&
+              scanError != "overlapping_roots" &&
+              scanError != "source_access_denied" &&
+              scanError != "source_root_missing" &&
+              scanError != "target_access_denied" &&
+              scanError != "target_root_missing" &&
+              scanError != "import_lock_unavailable" &&
               scanError != "invalid_source_snapshot") || !ids.empty()))
             return false;
         std::vector<std::string> sorted = ids;
@@ -455,6 +462,21 @@ public:
             std::move(byStatus), {}};
         if (inventoryChanged) changedSourceBackends_.insert(backendId);
         return true;
+    }
+
+    // Installed once before the Agent HTTP listener starts. The local
+    // observer returns only a change key, never path data for the feed.
+    std::function<std::string(const std::string&)> localAccessKey;
+    void observeLocalAccess(const std::string& backendId)
+    {
+        if (!localAccessKey) return;
+        const auto key = localAccessKey(backendId);
+        std::lock_guard<std::mutex> guard(mutex_);
+        if (key.empty() && !accessKeys_.count(backendId)) return;
+        if (accessKeys_[backendId] == key) return;
+        if (key.empty()) accessKeys_.erase(backendId);
+        else accessKeys_[backendId] = key;
+        changedSourceBackends_.insert(backendId);
     }
 
     // One-shot invalidations consumed by the existing daemon/SSE tick.
@@ -836,6 +858,7 @@ private:
     bool persistent_ = false;
     mutable std::mutex mutex_;
     std::map<std::string, Snapshot> snapshots_;
+    std::map<std::string, std::string> accessKeys_;
     std::set<std::string> changedSourceBackends_;
     std::set<std::string> changedPreviewBackends_;
     std::map<std::string, PreviewSlot> previews_;

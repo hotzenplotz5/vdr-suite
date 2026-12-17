@@ -4,6 +4,7 @@
 // and the daemon's already-authenticated admin route. No helper process,
 // duplicate grants, service restart or alternative importer.
 #include "DashboardController.h"
+#include "MediaPathObservation.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -101,13 +102,19 @@ inline bool overlap(const std::string& a, const std::string& b) {
     return a == b || a.compare(0, b.size()+1, b+"/") == 0 ||
         b.compare(0, a.size()+1, a+"/") == 0;
 }
-inline bool protectedConfigDirs() {
+inline bool protectedConfigDirs(bool allowMissingSources = false) {
     for (const char* path : {"/etc/vdr-suite",
                               "/etc/vdr-suite/addon-sources",
                               "/etc/vdr-suite/addon-approvals"}) {
         struct stat st{};
-        if (::lstat(path, &st) != 0 || !S_ISDIR(st.st_mode) ||
-            st.st_uid != 0 || (st.st_mode & 0022) != 0)
+        if (::lstat(path, &st) != 0) {
+            if (allowMissingSources && errno == ENOENT &&
+                std::strcmp(path, "/etc/vdr-suite/addon-sources") == 0)
+                continue;
+            return false;
+        }
+        if (!S_ISDIR(st.st_mode) || st.st_uid != 0 ||
+            (st.st_mode & 0022) != 0)
             return false;
     }
     return true;
@@ -163,16 +170,7 @@ inline const char* localPayloadState(const std::string& requestedBackend) {
     return "unknown";
 }
 
-inline std::string revision(const std::string& contents) {
-    std::uint64_t hash = UINT64_C(14695981039346656037);
-    for (unsigned char c : contents) {
-        hash ^= c;
-        hash *= UINT64_C(1099511628211);
-    }
-    std::ostringstream result;
-    result << std::hex << std::setw(16) << std::setfill('0') << hash;
-    return result.str();
-}
+using paths::revision;
 inline bool readLedger(Snapshot& out) {
     out = {};
     if (!protectedConfigDirs() || !rootOwnedFile(Ledger)) return false;
@@ -209,6 +207,9 @@ inline bool readLedger(Snapshot& out) {
             if (end == std::string::npos) break;
             off = end + 1;
         }
+        // Accept the retired PERM.13 flag on disk. Subsequent saves
+        // normalize it away without changing names or source IDs.
+        if (col.size() == 7U && col[6] == "cleanup") col.pop_back();
         if (col.size() < 5U || col.size() > 6U ||
             col[0] != local || col[4] != "*" || !rootSyntax(col[2]) ||
             !rootSyntax(col[3]) || !sourceName(
@@ -234,20 +235,33 @@ inline bool readLedger(Snapshot& out) {
     out.revision = revision(content);
     return true;
 }
+inline std::string accessJson(const paths::Snapshot& report, std::size_t index) {
+    if (index >= report.roots.size()) return "null";
+    const auto& a = report.roots[index];
+    std::ostringstream json;
+    json << std::boolalpha << "{\"uid\":" << report.uid << ",\"gid\":" << report.gid
+         << ",\"available\":" << a.available << ",\"read\":" << a.read
+         << ",\"write\":" << a.write << ",\"traverse\":" << a.traverse
+         << ",\"mount\":\"" << (a.mount == 1 ? "ro" : a.mount == 0 ? "rw" : "unknown") << "\"}";
+    return json.str();
+}
 inline ApiResponse render(const Snapshot& snapshot, bool initialSetup = false) {
     ApiResponse result;
     result.statusCode = 200;
     result.contentType = "application/json";
     result.headers["Cache-Control"] = "no-store";
+    const auto report = initialSetup ? paths::Snapshot{} :
+        paths::read(snapshot.backend, snapshot.revision, snapshot.sources.size() + 1);
     result.body = "{\"backendId\":\"" + escape(snapshot.backend) +
         "\",\"videoRoot\":\"" + escape(snapshot.videoRoot) +
         "\",\"revision\":\"" + snapshot.revision + "\",\"sources\":[";
     for (std::size_t i=0; i<snapshot.sources.size(); ++i) {
         if (i) result.body += ",";
         result.body += "{\"path\":\"" + escape(snapshot.sources[i].path) +
-            "\",\"name\":\"" + escape(snapshot.sources[i].name) + "\"}";
+            "\",\"name\":\"" + escape(snapshot.sources[i].name) + "\",\"access\":" +
+            accessJson(report, i + 1) + "}";
     }
-    result.body += "],\"initialSetup\":";
+    result.body += "],\"targetAccess\":" + accessJson(report, 0) + ",\"initialSetup\":";
     result.body += initialSetup ? "true}" : "false}";
     return result;
 }
@@ -265,7 +279,7 @@ inline bool inventoryAbsent() {
     return ::lstat(Ledger, &st) != 0 && errno == ENOENT;
 }
 inline bool initialSnapshot(Snapshot& out, const std::string& trustedVideoRoot) {
-    if (!protectedConfigDirs() || !inventoryAbsent()) return false;
+    if (!protectedConfigDirs(true) || !inventoryAbsent()) return false;
     std::string local;
     if (!localBackend(local)) return false;
     out = {};
@@ -352,7 +366,7 @@ inline ApiResponse save(const std::string& body,
     if (!parseBody(body, backend, expected, proposed, &requestedVideoRoot))
         return error(422, "invalid_sources");
     if (::geteuid() != 0) return error(503, "sources_not_writable");
-    if (!protectedConfigDirs())
+    if (!protectedConfigDirs(true))
         return error(503, "source_lock_unavailable");
     // Only an authenticated first save may prepare the existing import
     // lifetime lock if the package deliberately did not ship host state.
@@ -437,6 +451,13 @@ inline ApiResponse save(const std::string& body,
                 "\t*\t" + proposed[i].name + "\n";
         }
         if (output == "") { result = error(422, "empty_sources"); break; }
+        // First-run packages may omit the empty source directory.
+        // Prepare it only after the authorized save has been validated.
+        if (creating) {
+            if (::mkdir("/etc/vdr-suite/addon-sources", 0755) != 0 &&
+                errno != EEXIST) break;
+        }
+        if (!protectedConfigDirs()) break;
         char temp[] = "/etc/vdr-suite/addon-sources/.media-import-XXXXXXXX";
         const int fd = ::mkstemp(temp);
         if (fd < 0) break;

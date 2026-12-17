@@ -19,7 +19,10 @@ enum class VdrChangeType {
     RecordingIndexChanged,
     MediaImportPreviewChanged,
     RecordingCutChanged,
-    MediaCheckCompleted
+    MediaCheckCompleted,
+    MusicChanged,
+    MusicPlaybackChanged,
+    WeatherChanged
 };
 
 class VdrChangeEvent {

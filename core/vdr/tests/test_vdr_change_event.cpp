@@ -25,6 +25,9 @@ int main()
     assert(liveOverlay.type() == VdrChangeType::LiveOverlayChanged);
     assert(liveOverlay.typeName() == "LiveOverlayChanged");
 
+    VdrChangeEvent music(VdrChangeType::MusicChanged);
+    assert(music.typeName() == "MusicChanged");
+
     std::cout << "test_vdr_change_event passed" << std::endl;
     return 0;
 }

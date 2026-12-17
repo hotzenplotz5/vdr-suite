@@ -18,6 +18,15 @@ MANIFESTS = {
     "vdr-suite-backend-agent": "debian/vdr-suite-backend-agent.install",
     "vdr-plugin-suitebridge": "debian/vdr-plugin-suitebridge.install",
 }
+# Generated only by the optional native media-policy staging step after
+# dh_install. Keep the existing collision check for these exact payload
+# paths when they are actually shipped; generic builds have no extra checks.
+OPTIONAL_PAYLOAD = {
+    "vdr-suite-backend-agent": (
+        "usr/lib/systemd/system/vdr-suite-backend-agent.service.d/20-media-tools.conf",
+        "usr/lib/tmpfiles.d/vdr-suite-media-tools.conf",
+    ),
+}
 MANUAL_PATHS = {
     "vdr-suite-daemon": (
         "usr/local/sbin/vdr-suite-daemon",
@@ -73,7 +82,7 @@ def manifest_entries(repo, package):
     return sorted(set(result))
 
 
-def render(package, repo=ROOT, test_root=""):
+def render(package, repo=ROOT, test_root="", optional_payload=()):
     if package not in MANIFESTS:
         raise ValueError("unknown package " + package)
     if test_root and (not Path(test_root).is_absolute() or
@@ -87,7 +96,7 @@ def render(package, repo=ROOT, test_root=""):
     # dpkg may list the shared directory owners in any order. Only the
     # already supported Suite packages participate, not arbitrary co-owners.
     suite_packages = ("vdr-suite-daemon", "vdr-suite-addon-media-tools",
-                      "vdr-suite-addon-image")
+                      "vdr-suite-addon-image", "vdr-suite-addon-weather")
     def shared_cases(variable, exclude_daemon_only=False):
         owners = (", ".join(group)
                   for size in range(1, len(suite_packages) + 1)
@@ -184,6 +193,9 @@ def render(package, repo=ROOT, test_root=""):
         "}",
     ]
     package_entries = manifest_entries(repo, package)
+    if not set(optional_payload).issubset(OPTIONAL_PAYLOAD.get(package, ())):
+        raise ValueError("unexpected optional package payload")
+    package_entries = sorted(set(package_entries).union(optional_payload))
     if (package != "vdr-plugin-suitebridge" and
             "usr/sbin/" + package not in package_entries):
         raise ValueError("missing package executable provenance: " + package)
@@ -258,7 +270,14 @@ def stage_preinst(stage_dir, repo=ROOT):
         script = control / "preinst"
         if script.is_symlink():
             raise ValueError("unsafe preinst symlink: " + package)
-        guard = render(package, repo)
+        optional_payload = []
+        for rel in OPTIONAL_PAYLOAD.get(package, ()):
+            target = package_root / rel
+            if target.is_symlink() or (target.exists() and not target.is_file()):
+                raise ValueError("unsafe optional package payload: " + rel)
+            if target.is_file():
+                optional_payload.append(rel)
+        guard = render(package, repo, optional_payload=optional_payload)
         if script.exists():
             # dh_installdeb can already create preinst via dh_* autosnippets.
             # Prepend the guard, but KEEP every existing maintainer hook and

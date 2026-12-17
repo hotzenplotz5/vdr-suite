@@ -8,6 +8,8 @@
 #include "IEpgScraperMetadataResolver.h"
 #include "PublicApiRuntime.h"
 
+#include <sqlite3.h>
+
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -290,6 +292,26 @@ int main()
         "UPDATE vdr_recording_native_metadata SET media_type='movie',title='Film aus Cache',"
         "preferred_artwork_path='/private/preferred.jpg' WHERE backend_id='default' AND recording_key='recording-1';"
         "DELETE FROM vdr_recording_native_artwork WHERE backend_id='default' AND recording_key='recording-1';"));
+    assert(database.execute(
+        "ALTER TABLE vdr_recording_native_metadata ADD COLUMN collection_id INTEGER DEFAULT 0;"
+        "ALTER TABLE vdr_recording_native_metadata ADD COLUMN collection_name TEXT DEFAULT '';"
+        "ALTER TABLE vdr_recording_native_metadata ADD COLUMN release_date TEXT DEFAULT '';"
+        "UPDATE vdr_recording_native_metadata SET collection_id=71,collection_name='Filmreihe' "
+        "WHERE backend_id='default' AND recording_key='recording-1';"));
+    const auto movieSummary = repository.recordingCards("default", {"native/one"});
+    assert(movieSummary.recordings.size() == 1U);
+    assert(movieSummary.recordings.front().movieCollectionId == 71);
+    assert(movieSummary.recordings.front().movieCollectionName == "Filmreihe");
+    GenreRecordingPage filmGroup;
+    assert(repository.movieCollectionPage("default", "tvscraper", 71, 1, 0, filmGroup));
+    assert(filmGroup.totalCount == 1 && filmGroup.recordings.size() == 1U);
+    assert(filmGroup.recordings.front().backendNativeId == "native/one");
+    assert(repository.movieCollectionPage("default", "tvscraper", 71, 1, 1, filmGroup));
+    assert(filmGroup.totalCount == 1 && filmGroup.recordings.empty());
+    assert(repository.movieCollectionPage("remote", "tvscraper", 71, 1, 0, filmGroup));
+    assert(filmGroup.totalCount == 0 && filmGroup.recordings.empty());
+    assert(repository.movieCollectionPage("default", "tvscraper", 72, 1, 0, filmGroup));
+    assert(filmGroup.totalCount == 0 && filmGroup.recordings.empty());
     const ApiResponse movieCard = controller.getRecordings("default", "science-fiction", 10, 0);
     assert(contains(movieCard, "\"nativeCardMetadata\":{\"available\":true,\"mediaType\":\"movie\",\"title\":\"Film aus Cache\""));
     assert(contains(movieCard, "&kind=preferred&index=0"));
@@ -436,6 +458,15 @@ int main()
     assert(runtime.recordingPage("default", "action", 10, 0, membership));
     assert(membership.totalCount == 1 && membership.recordings.size() == 1);
     const auto& member = membership.recordings.front();
+    assert(member.movieCollectionId == 0 && member.movieCollectionName.empty());
+    // Even if a stale native movie row still carries the collection ID,
+    // the locked manual assignment is authoritative for membership.
+    assert(database.execute("UPDATE vdr_recording_native_metadata SET media_type='movie' "
+        "WHERE backend_id='default' AND recording_key='recording-1';"));
+    assert(repository.movieCollectionPage("default", "tvscraper", 71, 10, 0, filmGroup));
+    assert(filmGroup.totalCount == 0 && filmGroup.recordings.empty());
+    assert(database.execute("UPDATE vdr_recording_native_metadata SET media_type='series' "
+        "WHERE backend_id='default' AND recording_key='recording-1';"));
     PublicGenreRecordingItem card;
     const auto membershipSeed = GenreBrowserApiRuntime::projectRecordingCard(member, card);
     assert(membershipSeed == "folder:movies");
@@ -443,6 +474,16 @@ int main()
     assert(!card.seriesNativeMetadataAvailable); // manual selection, no native provider ID
     assert(card.cardTitle == "Manuelle Serie");
     assert(card.cardMediaType == "series");
+    GenreRecordingItem manualMovie=member;
+    manualMovie.seriesMetadataAvailable=false;
+    manualMovie.nativeCardMetadataAvailable=false;
+    manualMovie.seriesProvider="manual";
+    manualMovie.seriesTitle="Manueller Filmtitel";
+    manualMovie.genreIds={"action"};
+    PublicGenreRecordingItem manualMovieCard;
+    GenreBrowserApiRuntime::projectRecordingCard(manualMovie,manualMovieCard);
+    assert(manualMovieCard.cardTitle=="Manueller Filmtitel");
+    assert(manualMovieCard.cardMediaType=="movie");
     assert(card.seasonNumber == 2 && card.episodeNumber == 7);
     assert(card.seriesHierarchyOverrideAvailable);
     assert(card.seriesHierarchyGroupType == "special");
@@ -488,6 +529,15 @@ int main()
     assert(GenreBrowserApiRuntime::projectRecordingCard(unicodeEpisode, unicodeCard) == "folder:serien/ärzte");
     unicodeEpisode.path = "Serien/ärzte/Staffel 2/Folge";
     assert(GenreBrowserApiRuntime::projectRecordingCard(unicodeEpisode, unicodeCard) == "folder:serien/ärzte");
+    unicodeEpisode.path = "Serien/\u0130/Staffel 1/Folge";
+    assert(GenreBrowserApiRuntime::projectRecordingCard(unicodeEpisode, unicodeCard) ==
+        "folder:serien/i\u0307");
+    unicodeEpisode.path = "Serien/\U00010400/Folge";
+    assert(GenreBrowserApiRuntime::projectRecordingCard(unicodeEpisode, unicodeCard) ==
+        "folder:serien/\U00010428");
+    unicodeEpisode.path = "Serien/ABC\xFF/Folge";
+    assert(GenreBrowserApiRuntime::projectRecordingCard(unicodeEpisode, unicodeCard) ==
+        "folder:serien/abc\xFF");
     assert(fallbackCard.seriesFolderTitle == "Band_Of_Brothers");
     assert(!fallbackCard.seriesNativeMetadataAvailable);
     assert(nativeCard.seriesNativeMetadataAvailable);
@@ -585,12 +635,19 @@ int main()
     assert(resolver.calls == 0);
     assert(!runtime.tryHandleGet("/api/vdr/live/overlay", routed));
 
+    const std::int64_t drainStarted = nowEpochSeconds();
+    std::int64_t nextEligible = 0;
     assert(runtime.continueEpgEnrichment(
-        "default", now, now + 172800, 70));
+        "default", now, now + 172800, 70, &nextEligible));
     assert(resolver.calls == 70);
+    assert(nextEligible >= drainStarted && nextEligible <= nowEpochSeconds());
     assert(runtime.continueEpgEnrichment(
-        "default", now, now + 172800, 70));
+        "default", now, now + 172800, 70, &nextEligible));
     assert(resolver.calls == 70);
+    // The two failed transport resolutions retain their existing sixty-second
+    // retry policy; no immediate empty-query loop after a successful drain.
+    assert(nextEligible >= drainStarted + 61);
+    assert(nextEligible <= nowEpochSeconds() + 61);
 
     ApiResponse series;
     assert(runtime.tryHandleGet(
@@ -646,6 +703,40 @@ int main()
     assert(contains(
         thriller,
         "/api/epg/cache/metadata/image?backend=default&channelId=C-1&eventId=100&kind=gallery&index=1"));
+
+    // Hold a real SQLite writer transaction on an independent handle.
+    // The failed batch must stop after the first candidate; nothing is
+    // lost and both candidates are eligible once the writer releases.
+    const std::string start = std::to_string(now + 600);
+    const std::string end = std::to_string(now + 3600);
+    assert(database.execute(
+        "INSERT INTO epg_events VALUES"
+        "('contention-test','C-1','9001','First','','','" + start +
+        "','" + end + "',3000,''),"
+        "('contention-test','C-1','9002','Second','','','" + start +
+        "','" + end + "',3000,'');"));
+    FakeEpgResolver contentionResolver;
+    runtime.registerEpgScraperMetadataResolver("contention-test", contentionResolver);
+    Database competingWriter;
+    assert(competingWriter.open(filename));
+    assert(competingWriter.execute("BEGIN IMMEDIATE TRANSACTION;"));
+    assert(sqlite3_busy_timeout(database.handle(), 0) == SQLITE_OK);
+    const auto retryStarted = nowEpochSeconds();
+    std::int64_t retryEpoch = 0;
+    assert(!runtime.continueEpgEnrichment(
+        "contention-test", now, now + 172800, 8, &retryEpoch));
+    assert(contentionResolver.calls == 1);
+    assert(retryEpoch >= retryStarted + 60);
+    assert(retryEpoch <= nowEpochSeconds() + 60);
+    assert(competingWriter.execute("ROLLBACK;"));
+    competingWriter.close();
+    assert(sqlite3_busy_timeout(database.handle(), 5000) == SQLITE_OK);
+    assert(runtime.continueEpgEnrichment(
+        "contention-test", now, now + 172800, 8, &retryEpoch));
+    assert(contentionResolver.calls == 3);
+    assert(runtime.continueEpgEnrichment(
+        "contention-test", now, now + 172800, 8, &retryEpoch));
+    assert(contentionResolver.calls == 3);
 
     runtime.reset();
     database.close();

@@ -122,6 +122,55 @@
     return text(channel.channelId || channel.id || channel.nativeId).trim();
   }
 
+  // This is a presentation mapping, not a second tuner allocator. The
+  // native receiver-unavailable reason does not prove which owner is busy.
+  function liveFailureKind(error, channel) {
+    const message = text(error && error.message);
+    const code = text(error && error.code);
+    const has = function (reason) {
+      return code === reason || message.includes(reason);
+    };
+    if (has('live_source_independent_unsupported')) return 'unsupported';
+    if (!has('live_source_receiver_unavailable')) return '';
+
+    const keys = ['encrypted', 'scrambled', 'isEncrypted', 'isScrambled'];
+    const metadata = channel && typeof channel === 'object' ? channel : {};
+    const key = keys.find(function (name) {
+      return Object.prototype.hasOwnProperty.call(metadata, name);
+    });
+    let encrypted;
+    if (key !== undefined) {
+      encrypted = /^(true|1|yes|ja|on)$/i.test(text(metadata[key]));
+    } else {
+      const caids = metadata.caids || metadata.CAIDs || metadata.caid || metadata.CAID;
+      encrypted = Array.isArray(caids) ? caids.length > 0 :
+        Boolean(caids !== undefined && caids !== null && text(caids) !== '');
+    }
+    return encrypted ? 'encrypted' : 'tuner';
+  }
+
+  function tunerFailureText(recordingConfirmed) {
+    return 'Für diesen Sender ist derzeit kein freier, geeigneter TV-Tuner verfügbar. ' +
+      (recordingConfirmed
+        ? 'Mindestens eine Aufnahme läuft auf diesem VDR. Laufende Aufnahmen werden nicht unterbrochen. '
+        : 'Laufende Aufnahmen oder andere TV-Wiedergaben können Tuner belegen. ') +
+      'Bitte später erneut versuchen oder einen anderen Sender wählen.';
+  }
+
+  function hasActiveNativeRecording(data) {
+    const timers = Array.isArray(data) ? data :
+      data && Array.isArray(data.timers) ? data.timers :
+      data && Array.isArray(data.items) ? data.items : [];
+    return timers.some(function (timer) {
+      if (!timer || typeof timer !== 'object') return false;
+      if (timer.recording !== undefined && timer.recording !== null) {
+        return /^(true|1)$/i.test(text(timer.recording));
+      }
+      const flags = Number(timer.flags);
+      return Number.isSafeInteger(flags) && flags >= 0 && (flags & 8) !== 0;
+    });
+  }
+
   function safeLiveMediaPath(value) {
     const path = text(value).trim();
     if (!path || path.indexOf('?') !== -1 || path.indexOf('#') !== -1) return '';
@@ -396,7 +445,7 @@
     return (videoCodec ? 'video/mp4' : 'audio/mp4') + '; codecs="' + codecs.join(',') + '"';
   }
 
-  function waitForSourceOpen(mediaSource) {
+  function waitForSourceOpen(mediaSource, setCancel) {
     if (mediaSource.readyState === 'open') return Promise.resolve();
     return new Promise(function (resolve, reject) {
       function opened() {
@@ -410,13 +459,15 @@
       function cleanup() {
         mediaSource.removeEventListener('sourceopen', opened);
         mediaSource.removeEventListener('sourceclose', closed);
+        setCancel(null);
       }
+      setCancel(closed);
       mediaSource.addEventListener('sourceopen', opened);
       mediaSource.addEventListener('sourceclose', closed);
     });
   }
 
-  function sourceBufferOperation(sourceBuffer, action) {
+  function sourceBufferOperation(sourceBuffer, action, setCancel) {
     return new Promise(function (resolve, reject) {
       function done() {
         cleanup();
@@ -429,7 +480,9 @@
       function cleanup() {
         sourceBuffer.removeEventListener('updateend', done);
         sourceBuffer.removeEventListener('error', failed);
+        setCancel(null);
       }
+      setCancel(done);
       sourceBuffer.addEventListener('updateend', done);
       sourceBuffer.addEventListener('error', failed);
       try {
@@ -441,15 +494,15 @@
     });
   }
 
-  function appendBytes(sourceBuffer, value) {
+  function appendBytes(sourceBuffer, value, setCancel) {
     const bytes = bytesView(value);
     if (!bytes || bytes.byteLength === 0) return Promise.resolve();
     return sourceBufferOperation(sourceBuffer, function () {
       sourceBuffer.appendBuffer(bytes);
-    });
+    }, setCancel);
   }
 
-  function trimContinuousHistory(sourceBuffer, video) {
+  function trimContinuousHistory(sourceBuffer, video, setCancel) {
     const currentTime = Math.max(0, Number(video && video.currentTime) || 0);
     const removeUntil = currentTime - CONTINUOUS_BUFFER_HISTORY_SECONDS;
     if (removeUntil <= 0 || !sourceBuffer.buffered || sourceBuffer.buffered.length === 0) {
@@ -462,7 +515,7 @@
     }
     return sourceBufferOperation(sourceBuffer, function () {
       sourceBuffer.remove(start, end);
-    });
+    }, setCancel);
   }
 
   function continuousBufferedAheadSeconds(sourceBuffer, video) {
@@ -514,6 +567,20 @@
     let destroyed = false;
     let initAppended = false;
     let bufferRoomWait = null;
+    let cancelSourceOpen = null;
+    let cancelSourceOperation = null;
+    const setOpenCancel = function (cancel) { cancelSourceOpen = cancel; };
+    const setOperationCancel = function (cancel) { cancelSourceOperation = cancel; };
+
+    function cancelReader(value) {
+      if (!value || typeof value.cancel !== 'function') return;
+      try {
+        const cancellation = value.cancel();
+        if (cancellation && typeof cancellation.catch === 'function') {
+          cancellation.catch(function () {});
+        }
+      } catch (error) {}
+    }
 
     function releaseBufferRoomWait() {
       const wait = bufferRoomWait;
@@ -560,15 +627,13 @@
       if (destroyed) return;
       destroyed = true;
       releaseBufferRoomWait();
+      if (cancelSourceOpen) cancelSourceOpen();
+      if (cancelSourceOperation) cancelSourceOperation();
       try { abortController.abort(); } catch (error) {}
-      if (reader && typeof reader.cancel === 'function') {
-        try {
-          const cancellation = reader.cancel();
-          if (cancellation && typeof cancellation.catch === 'function') {
-            cancellation.catch(function () {});
-          }
-        } catch (error) {}
-      }
+      const closingReader = reader;
+      reader = null;
+      cancelReader(closingReader);
+      pending = new Uint8Array(0);
       try { global.URL.revokeObjectURL(objectUrl); } catch (error) {}
     }
 
@@ -578,11 +643,14 @@
       // transport can also abort unexpectedly and must report lost Live TV.
       if (error && error.name === 'AbortError' &&
           abortController.signal && abortController.signal.aborted) return;
+      // Settle local resources even if the caller only reports the error
+      // (e.g. HbbTV). The existing owner still chooses recovery/STOP.
+      destroy();
       if (typeof onFailure === 'function') onFailure(error);
     }
 
     function appendAvailableMedia() {
-      if (!sourceBuffer || pending.byteLength === 0) return Promise.resolve();
+      if (destroyed || !sourceBuffer || pending.byteLength === 0) return Promise.resolve();
       const prefixLength = completeMediaPrefix(pending);
       if (prefixLength <= 0) {
         if (pending.byteLength > CONTINUOUS_PENDING_LIMIT_BYTES) {
@@ -592,13 +660,14 @@
       }
       const ready = pending.slice(0, prefixLength);
       pending = pending.slice(prefixLength);
-      return trimContinuousHistory(sourceBuffer, video).then(function () {
-        return appendBytes(sourceBuffer, ready);
+      return trimContinuousHistory(sourceBuffer, video, setOperationCancel).then(function () {
+        if (destroyed) return;
+        return appendBytes(sourceBuffer, ready, setOperationCancel);
       });
     }
 
     function initializeSourceBuffer() {
-      if (initAppended) return Promise.resolve();
+      if (destroyed || initAppended) return Promise.resolve();
       const initEnd = findCompleteInitEnd(pending);
       if (initEnd <= 0) {
         if (pending.byteLength > CONTINUOUS_INIT_LIMIT_BYTES) {
@@ -619,7 +688,8 @@
       sourceBuffer = mediaSource.addSourceBuffer(mimeType);
       sourceBuffer.mode = 'segments';
       pending = pending.slice(initEnd);
-      return appendBytes(sourceBuffer, initBytes).then(function () {
+      return appendBytes(sourceBuffer, initBytes, setOperationCancel).then(function () {
+        if (destroyed) return;
         initAppended = true;
         return appendAvailableMedia();
       });
@@ -641,7 +711,7 @@
             return;
           }
           return appendAvailableMedia().then(function () {
-            if (mediaSource.readyState === 'open' && sourceBuffer && !sourceBuffer.updating) {
+            if (!destroyed && mediaSource.readyState === 'open' && sourceBuffer && !sourceBuffer.updating) {
               try { mediaSource.endOfStream(); } catch (error) {}
             }
           });
@@ -663,7 +733,7 @@
     const playRequest = shouldAutoPlay ? video.play() : null;
 
     Promise.all([
-      waitForSourceOpen(mediaSource),
+      waitForSourceOpen(mediaSource, setOpenCancel),
       global.fetch(mediaPath, {
         method: 'GET',
         credentials: 'same-origin',
@@ -681,11 +751,18 @@
         if (!response.body || typeof response.body.getReader !== 'function') {
           throw new Error('Browser stellt für den kontinuierlichen fMP4-Stream keinen Streaming-Reader bereit.');
         }
-        return response.body.getReader();
+        // A fetch can resolve before sourceopen, or after teardown.
+        // Own its reader immediately so it cannot outlive this transport.
+        const incoming = response.body.getReader();
+        if (destroyed) {
+          cancelReader(incoming);
+          return null;
+        }
+        reader = incoming;
+        return incoming;
       })
     ]).then(function (results) {
-      if (destroyed) return;
-      reader = results[1];
+      if (destroyed || !results[1]) return;
       return pump();
     }).catch(fail);
 
@@ -924,6 +1001,7 @@
     let sessionCreationPromise = Promise.resolve('');
     let sourceSwitchPromise = Promise.resolve(true);
     let sourceMode = 'broadcast';
+    let liveStartup = null;
     const stoppedSessions = Object.create(null);
     let transportGeneration = 0;
     let recoveryEpoch = 0;
@@ -938,8 +1016,10 @@
     let resumeRecoveryInFlight = false;
     let resumeReplacementId = '';
     let resumeStopPromise = Promise.resolve(null);
+    let statusRevision = 0;
 
     function setStatus(message, error) {
+      statusRevision += 1;
       status.textContent = message;
       status.classList.toggle('error', Boolean(error));
     }
@@ -1070,6 +1150,7 @@
 
     function releaseVideo() {
       transportGeneration += 1;
+      liveStartup = null;
       clearStallTimer();
       if (continuousTransport) {
         continuousTransport.destroy();
@@ -1097,9 +1178,11 @@
       label,
       autoPlay,
       onFailure,
-      forwardBufferBackpressure
+      forwardBufferBackpressure,
+      startup = null
     ) {
       releaseVideo();
+      liveStartup = startup;
       const shouldAutoPlay = autoPlay !== false;
       const generation = transportGeneration;
       const guardedFailure = function (error) {
@@ -1142,6 +1225,54 @@
       started = false;
       releaseVideo();
       stopActive(false);
+      const kind = liveFailureKind(error, channel);
+      if (kind) {
+        if (global.console && typeof global.console.warn === 'function') {
+          global.console.warn('live playback failed', {
+            backendId: text(backendId || 'default'),
+            channelId: channelId(channel),
+            reason: kind === 'unsupported'
+              ? 'live_source_independent_unsupported'
+              : 'live_source_receiver_unavailable'
+          });
+        }
+        if (kind === 'unsupported') {
+          setStatus('Für unabhängiges Live-TV muss SuiteBridge auf dem VDR aktualisiert werden.', true);
+          return;
+        }
+        if (kind === 'encrypted') {
+          setStatus('Dieser Sender ist verschlüsselt. VDR konnte aktuell keinen Live-Empfang dafür bereitstellen.', true);
+          return;
+        }
+
+        // Show an actionable, neutral message immediately. Enrich it only
+        // through the existing authorized, live native-timer read on the
+        // exact same backend; no extra owner, retry, polling or timer write.
+        setStatus(tunerFailureText(false), true);
+        const revision = statusRevision;
+        const api = global.VdrSuiteClientApi;
+        if (api && typeof api.fetchClientTimers === 'function') {
+          Promise.resolve().then(function () {
+            if (destroyed || revision !== statusRevision) return null;
+            return api.fetchClientTimers({
+              backendId: text(backendId || 'default'),
+              cache: 'no-store'
+            });
+          }).then(function (data) {
+            if (!destroyed && sourceMode === 'broadcast' &&
+                playbackFailed && revision === statusRevision &&
+                hasActiveNativeRecording(data)) {
+              setStatus(tunerFailureText(true), true);
+            }
+          }).catch(function () {
+            // Missing permission, offline backend or unsupported read:
+            // the neutral error remains valid and is never replaced by
+            // another technical error or an unconfirmed recording claim.
+          });
+        }
+        return;
+      }
+
       setStatus(error && error.message
         ? 'Live-TV beendet: ' + error.message
         : 'Live-TV konnte nicht wiedergegeben werden.', true);
@@ -1199,6 +1330,7 @@
       sourceMode = 'broadcast';
       playbackFailed = false;
       setStatus('Live-Receiver wird geöffnet …', false);
+      const requestStarted = nowMilliseconds();
 
       const promise = createLiveSession(
         backendId,
@@ -1236,7 +1368,8 @@
           'Direktstream',
           true,
           function (error) { failPlayback(error); },
-          false
+          false,
+          {sessionId: id, requestStarted, sessionReady: nowMilliseconds()}
         );
         lastPosition = Math.max(0, Number(video.currentTime) || 0);
         lastProgressAt = Date.now();
@@ -1324,11 +1457,16 @@
             if (destroyed) return false;
             sourceMode = 'external';
             playbackFailed = false;
+            // HbbTV arrives through a paced native TS producer with bounded
+            // buffering, just like broadcast. Do not propagate the recording
+            // forward-buffer high-water pause into that producer. Unlike
+            // broadcast, HbbTV retains its natural finite-media EOF semantics.
             const playRequest = connectMediaPath(
               path,
               text(settings.label || 'HbbTV-Medium'),
               settings.paused !== true,
-              externalFailure
+              externalFailure,
+              false
             );
             if (playRequest && typeof playRequest.catch === 'function') {
               playRequest.catch(function (error) {
@@ -1452,6 +1590,20 @@
     video.addEventListener('playing', function () {
       if (destroyed || playbackFailed || recovering) return;
       if (sourceMode === 'broadcast') {
+        if (liveStartup && liveStartup.sessionId === activeSessionId) {
+          const timing = liveStartup;
+          liveStartup = null;
+          const playingAt = nowMilliseconds();
+          if (global.console && typeof global.console.info === 'function') {
+            global.console.info('live playback first-media', {
+              sessionId: timing.sessionId,
+              transport: continuousTransport ? 'mse' : 'native',
+              sessionMs: Math.round(Math.max(0, timing.sessionReady - timing.requestStarted)),
+              mediaMs: Math.round(Math.max(0, playingAt - timing.sessionReady)),
+              startupMs: Math.round(Math.max(0, playingAt - timing.requestStarted))
+            });
+          }
+        }
         // A deliberate pause may last longer than the stall threshold.
         // Restart the observation window when playback resumes.
         if (Date.now() - lastProgressAt >= LIVE_STALL_THRESHOLD_MS) {
@@ -2209,10 +2361,21 @@
       stopActive(true);
     }
 
+    function claimRecordingPlayback() {
+      const shell = global.VdrSuitePlaybackShell;
+      if (shell && typeof shell.claimRecording === 'function') shell.claimRecording(destroy);
+    }
+
+    function releaseRecordingPlayback() {
+      const shell = global.VdrSuitePlaybackShell;
+      if (shell && typeof shell.releaseRecording === 'function') shell.releaseRecording(destroy);
+    }
+
     function startPlayback(options) {
       if ((started && !stopped) || destroyed) return sessionCreationPromise;
       const settings = options && typeof options === 'object' ? options : {};
       const shouldAutoPlay = settings.autoPlay !== false;
+      if (shouldAutoPlay) claimRecordingPlayback();
       started = true;
       stopped = false;
       stopIssued = false;
@@ -2297,6 +2460,7 @@
     function playPlayback() {
       if (!started) return startPlayback();
       if (destroyed || stopped || seekInFlight) return Promise.resolve(false);
+      claimRecordingPlayback();
       if (fallbackPanel) {
         return typeof fallbackPanel.play === 'function'
           ? fallbackPanel.play()
@@ -2325,6 +2489,7 @@
     }
 
     function stopPlayback() {
+      releaseRecordingPlayback();
       // The fast owner remains the public canonical owner after switching to
       // HLS. Navigation must delegate Stop to that active child, otherwise
       // only destroy() runs and the final HLS checkpoint is lost.
@@ -2494,6 +2659,7 @@
 
     function destroy() {
       if (destroyed) return;
+      releaseRecordingPlayback();
       if (!stopped && started && !fallbackPanel) {
         stoppedPositionSeconds = Math.max(0, Math.floor(positionSeconds()));
         stoppedResumeSupported = Boolean(resumeSupported && stoppedPositionSeconds > 0);
@@ -2554,6 +2720,7 @@
     video.addEventListener('play', function () {
       updateControls();
       if (!destroyed && !fallbackPanel && !stopped) {
+        claimRecordingPlayback();
         publishLifecycle('play-requested', {
           state: firstMediaReported ? 'playing' : 'starting',
           sessionId: activeSessionId,
@@ -2601,6 +2768,7 @@
           stoppedResumeSupported = false;
         }
         stopped = true;
+        releaseRecordingPlayback();
         seekPreparing = false;
         clearIndexStatusEvents();
         clearWaitingLiveness();

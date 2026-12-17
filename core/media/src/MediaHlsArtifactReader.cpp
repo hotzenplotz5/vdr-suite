@@ -1,8 +1,11 @@
 #include "MediaHlsArtifactReader.h"
+#include "RecordingBitmapSubtitleCache.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <charconv>
+#include <sstream>
 #include <filesystem>
 #include <fcntl.h>
 #include <regex>
@@ -46,6 +49,28 @@ std::string contentTypeFor(const std::string& artifactName)
     return "application/octet-stream";
 }
 
+std::optional<std::int64_t> bitmapWindowStart(const std::string& name)
+{
+    if (name.rfind("window-", 0) != 0 || !hasSuffix(name, ".json")) return {};
+    const auto value = name.substr(7, name.size() - 12);
+    if (!vdrsuite::media::bitmapSubtitleDigits(value)) return {};
+    std::int64_t start = 0;
+    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), start);
+    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
+        start > std::numeric_limits<std::int64_t>::max() - vdrsuite::media::BitmapSubtitleWindowDurationMs)
+        return {};
+    return start;
+}
+
+bool validBitmapTrack(const std::string& trackId)
+{
+    if (trackId.rfind("subtitle-", 0) != 0) return false;
+    const auto digits = trackId.substr(9);
+    return vdrsuite::media::bitmapSubtitleDigits(digits) && digits.front() != '0';
+}
+
+MediaHlsArtifact readArtifact(const std::filesystem::path& artifact, const std::string& contentType);
+
 } // namespace
 
 MediaHlsArtifactReader::MediaHlsArtifactReader(std::string workspaceRoot)
@@ -85,6 +110,14 @@ MediaHlsArtifact MediaHlsArtifactReader::read(
         return result;
     }
 
+    return readArtifact(artifact, contentTypeFor(artifactName));
+}
+
+namespace
+{
+MediaHlsArtifact readArtifact(const std::filesystem::path& artifact, const std::string& contentType)
+{
+    MediaHlsArtifact result;
     struct stat metadata{};
     if (lstat(artifact.c_str(), &metadata) != 0) {
         result.reasonCode = errno == ENOENT
@@ -101,7 +134,7 @@ MediaHlsArtifact MediaHlsArtifactReader::read(
         result.reasonCode = "media_artifact_not_ready";
         return result;
     }
-    if (size > MaximumArtifactBytes) {
+    if (size > MediaHlsArtifactReader::MaximumArtifactBytes) {
         result.reasonCode = "media_artifact_too_large";
         return result;
     }
@@ -129,6 +162,50 @@ MediaHlsArtifact MediaHlsArtifactReader::read(
     }
 
     result.found = true;
-    result.contentType = contentTypeFor(artifactName);
+    result.contentType = contentType;
     return result;
+}
+} // namespace
+
+bool MediaHlsArtifactReader::allowedBitmapSubtitleArtifactName(
+    const std::string& trackId, const std::string& artifactName)
+{
+    return validBitmapTrack(trackId) &&
+        (vdrsuite::media::validBitmapSubtitleAssetName(artifactName) ||
+         bitmapWindowStart(artifactName).has_value());
+}
+
+MediaHlsArtifact MediaHlsArtifactReader::readBitmapSubtitle(const std::string& workspaceId,
+    const std::string& trackId, const std::string& artifactName) const
+{
+    MediaHlsArtifact result;
+    const std::filesystem::path root(workspaceRoot_);
+    if (!root.is_absolute() || !safeWorkspaceId(workspaceId) ||
+        !allowedBitmapSubtitleArtifactName(trackId, artifactName)) {
+        result.reasonCode = "invalid_media_artifact_request";
+        return result;
+    }
+    const auto directory = root / workspaceId / ("bitmap-" + trackId);
+    struct stat metadata{};
+    if (lstat(directory.c_str(), &metadata) != 0 || !S_ISDIR(metadata.st_mode)) {
+        result.reasonCode = "media_artifact_not_ready";
+        return result;
+    }
+    if (const auto start = bitmapWindowStart(artifactName)) {
+        const auto index = readArtifact(directory / "index", "application/octet-stream");
+        if (!index.found) return index;
+        std::istringstream input(std::string(index.bytes.begin(), index.bytes.end()));
+        std::vector<vdrsuite::media::BitmapSubtitleCue> cues;
+        if (!vdrsuite::media::readBitmapSubtitleIndex(input, cues)) {
+            result.reasonCode = "recording_bitmap_subtitle_cache_invalid";
+            return result;
+        }
+        const auto json = vdrsuite::media::bitmapSubtitleWindowJson(cues,
+            *start, *start + vdrsuite::media::BitmapSubtitleWindowDurationMs);
+        result.found = !json.empty();
+        result.contentType = "application/json";
+        result.bytes.assign(json.begin(), json.end());
+        return result;
+    }
+    return readArtifact(directory / artifactName, "image/png");
 }

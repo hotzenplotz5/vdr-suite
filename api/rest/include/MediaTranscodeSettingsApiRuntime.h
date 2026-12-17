@@ -3,6 +3,7 @@
 #include "DashboardController.h"
 #include "MediaTranscodePolicy.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -10,6 +11,7 @@
 
 class Database;
 class MediaTranscodeBackendSettingsService;
+struct MediaCalibrationOperationSnapshot;
 
 class MediaTranscodeSettingsApiRuntime
 {
@@ -20,14 +22,21 @@ public:
     bool configured() const;
     void reset();
 
+    enum class CalibrationAction { Read, Preview, Apply };
+    using CalibrationHandler = std::function<ApiResponse(const std::string&,
+        const std::string&, const std::string&, const std::string&, CalibrationAction)>;
+    void setCalibrationHandler(CalibrationHandler handler);
+    static ApiResponse calibrationResponse(const MediaCalibrationOperationSnapshot& result);
+
     bool tryHandleGet(
         const std::string& requestTarget,
-        ApiResponse& response) const;
+        ApiResponse& response, const std::string& actorRef = "") const;
 
     bool tryHandlePost(
         const std::string& requestTarget,
         const std::string& body,
-        ApiResponse& response) const;
+        ApiResponse& response, const std::string& actorRef = "",
+        const std::string& idempotencyKey = "") const;
 
     bool resolvePolicy(
         const std::string& backendId,
@@ -49,6 +58,7 @@ private:
 
     mutable std::mutex mutex_;
     Database* database_ = nullptr;
+    CalibrationHandler calibrationHandler_;
     mutable std::map<
         std::string,
         std::unique_ptr<MediaTranscodeBackendSettingsService>> services_;

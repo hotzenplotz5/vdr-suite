@@ -90,6 +90,30 @@ std::string photoContentType(const std::string& bytes)
         bytes.compare(8, 4, "WEBP") == 0) return "image/webp";
     if (bytes.size() >= 14 && bytes.compare(0, 2, "BM") == 0)
         return "image/bmp";
+    // HEIF is an ISO BMFF container. Inspect only the bounded ftyp box,
+    // not arbitrary strings anywhere in a file or its filename.
+    if (bytes.size() >= 16 && bytes.compare(4,4,"ftyp") == 0) {
+        std::uint32_t length = 0;
+        for (unsigned i = 0; i < 4; ++i)
+            length = (length << 8) | static_cast<unsigned char>(bytes[i]);
+        if (length >= 16 && length <= 4096 && length <= bytes.size() && length % 4 == 0) {
+            bool heic = false, heif = false, avif = false, sequence = false;
+            for (std::size_t i = 8; i < length; i += 4) {
+                if (i == 12) continue; // minor version, not a brand
+                const auto brand = bytes.compare(i,4,"heic") == 0 ||
+                    bytes.compare(i,4,"heix") == 0;
+                heic = heic || brand;
+                heif = heif || bytes.compare(i,4,"mif1") == 0;
+                avif = avif || bytes.compare(i,4,"avif") == 0;
+                sequence = sequence || bytes.compare(i,4,"msf1") == 0 ||
+                    bytes.compare(i,4,"hevc") == 0 || bytes.compare(i,4,"hevx") == 0;
+            }
+            if (!avif && !sequence) {
+                if (heic) return "image/heic";
+                if (heif) return "image/heif";
+            }
+        }
+    }
     return {};
 }
 

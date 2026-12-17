@@ -150,23 +150,44 @@ public:
             path != "/api/security/browser-sessions/current";
         const bool isAddonActivationMutation =
             isPost && (path == "/api/v1/addons/rectools/activation" ||
-                       path == "/api/v1/addons/image/activation");
+                       path == "/api/v1/addons/image/activation" ||
+                        path == "/api/v1/addons/music/activation" ||
+                        path == "/api/v1/addons/weather/activation");
         const bool isAddonActivationRead =
             request.method == "GET" &&
             (path == "/api/v1/addons/rectools/activation" ||
-             path == "/api/v1/addons/image/activation");
+             path == "/api/v1/addons/image/activation" ||
+                        path == "/api/v1/addons/music/activation" ||
+                        path == "/api/v1/addons/weather/activation");
         const bool isAddonSourceMutation =
             isPost && (path == "/api/v1/addons/rectools/sources" ||
-                       path == "/api/v1/addons/image/sources");
+                       path == "/api/v1/addons/image/sources" ||
+                       path == "/api/v1/addons/weather/settings");
         const bool isAddonSourceRead =
             request.method == "GET" &&
             (path == "/api/v1/addons/rectools/sources" ||
-             path == "/api/v1/addons/image/sources");
+             path == "/api/v1/addons/image/sources" ||
+                       path == "/api/v1/addons/weather/settings");
         const bool isImageGalleryRead = request.method == "GET" &&
             (path == "/api/v1/addons/image/library" ||
              path == "/api/v1/addons/image/browse" ||
              path == "/api/v1/addons/image/photo" ||
              path == "/api/v1/addons/image/preview");
+        const bool isWeatherRead = request.method == "GET" &&
+            path == "/api/v1/addons/weather/forecast";
+        const bool isMusicRead = request.method == "GET" &&
+            (path == "/api/v1/addons/music/capabilities" ||
+             path == "/api/v1/addons/music/playback" ||
+             path == "/api/v1/addons/music/tracks" ||
+             path == "/api/v1/addons/music/artists" ||
+             path == "/api/v1/addons/music/albums" ||
+             path == "/api/v1/addons/music/genres" ||
+             path == "/api/v1/addons/music/playlists" ||
+              path == "/api/v1/addons/music/artwork" || path == "/api/v1/addons/music/queue" || path == "/api/v1/addons/music/lyrics" || path == "/api/v1/addons/music/history");
+        const bool isMusicMutation = isPost &&
+            (path == "/api/v1/addons/music/control" || path == "/api/v1/addons/music/play" ||
+             path == "/api/v1/addons/music/edit" || path == "/api/v1/addons/music/scan" ||
+             path == "/api/v1/addons/music/session");
         const bool isAddonEncodingMutation =
             isPost && path == "/api/v1/addons/media-tools/encoding";
         const bool isAddonEncodingRead =
@@ -239,7 +260,13 @@ public:
                 std::string("/settings/series-artwork").size(),
                 "/settings/series-artwork") == 0;
         std::string mediaTranscodeSettingsBackendId;
-        const bool isMediaTranscodeSettingsRoute =
+        const std::string calibrationSuffix = "/calibration";
+        const bool isMediaCalibrationRoute = path.size() > calibrationSuffix.size() &&
+            path.compare(path.size() - calibrationSuffix.size(), calibrationSuffix.size(),
+                         calibrationSuffix) == 0 &&
+            mediaTranscodeSettingsRoute(path.substr(0, path.size() - calibrationSuffix.size()),
+                                        mediaTranscodeSettingsBackendId);
+        const bool isMediaTranscodeSettingsRoute = isMediaCalibrationRoute ||
             mediaTranscodeSettingsRoute(path, mediaTranscodeSettingsBackendId);
         const bool isMediaTranscodeSettingsGet =
             request.method == "GET" && isMediaTranscodeSettingsRoute;
@@ -1416,7 +1443,7 @@ public:
             isPublicNativeTimerModify || isPublicNativeTimerDelete ||
             isAddonActivationMutation || isAddonSourceMutation ||
             isAddonEncodingMutation ||
-            isRemoteAction || isTimerCreateAction ||
+            isRemoteAction || isMusicMutation || isTimerCreateAction ||
             isPublicDevicePairingDecision ||
             isPublicAccountCreate ||
             isPublicAccountMutation ||
@@ -1593,7 +1620,8 @@ public:
 
             AuthorizationRequest settingsRequest;
             settingsRequest.permission = "backend.settings.media-transcode.read";
-            settingsRequest.backendId = mediaTranscodeSettingsBackendId;
+            settingsRequest.backendId = isMediaCalibrationRoute && !mediaTranscodeSettingsBackendId.empty()
+                ? "*" : mediaTranscodeSettingsBackendId;
             settingsRequest.action = "backend.settings.media-transcode.read";
             const AuthorizationDecision decision =
                 authorizationService_.authorize(gate.context, settingsRequest);
@@ -2032,7 +2060,7 @@ public:
             return gate;
         }
 
-        if (isPublicRecordingRead || isImageGalleryRead)
+        if (isPublicRecordingRead || isImageGalleryRead || isMusicRead || isWeatherRead)
         {
             if (!gate.context.authenticated())
                 return rejectAuthentication(gate);
@@ -2709,7 +2737,8 @@ public:
             const auto requested = queryStringValues(request.path, "domain");
             if (requested.size() != 1U ||
                 (requested.front() != "timers" &&
-                 requested.front() != "recordings" && requested.front() != "continueWatching"))
+                 requested.front() != "recordings" && requested.front() != "continueWatching" &&
+                 requested.front() != "music"))
             {
                 AuthorizationDecision invalid;
                 invalid.permission = "timers.view";
@@ -2717,7 +2746,7 @@ public:
                 invalid.action = "device_events.subscribe";
                 invalid.reasonCode = "invalid_event_domain";
                 return rejectWithAudit(gate, invalid, 400,
-                    "One native timers, recordings or continueWatching domain is required.", "");
+                    "One native timers, recordings, continueWatching or music domain is required.", "");
             }
             AuthorizationRequest read;
             read.permission = requested.front() == "timers"
@@ -3363,7 +3392,10 @@ public:
         {
             requestToAuthorize.permission = "backend.settings.media-transcode.modify";
             requestToAuthorize.action = "backend.settings.media-transcode.modify";
-            requestToAuthorize.backendId = mediaTranscodeSettingsBackendId;
+            // Calibration is host-wide; reuse the existing global grant scope.
+            // Ordinary encoder settings remain backend-scoped.
+            requestToAuthorize.backendId = isMediaCalibrationRoute && !mediaTranscodeSettingsBackendId.empty()
+                ? "*" : mediaTranscodeSettingsBackendId;
         }
         else if (isPublicDeviceLiveSessionCreate ||
                  isPublicDeviceLiveSessionStop)
@@ -3399,10 +3431,28 @@ public:
                 requestToAuthorize.action = "media.recording.play";
             }
         }
-        else if (isRemoteAction)
+        else if (isRemoteAction || isMusicMutation)
         {
             requestToAuthorize.permission = "remote.control";
             requestToAuthorize.action = "remote.control";
+            if (isMusicMutation)
+            {
+                if (!gate.context.authenticated()) return rejectAuthentication(gate);
+                const auto scopes=queryStringValues(request.path,"backendId");
+                const bool valid=scopes.size()==1U && !scopes.front().empty() &&
+                    scopes.front().size()<=128U && scopes.front()!="." && scopes.front()!=".." &&
+                    std::all_of(scopes.front().begin(),scopes.front().end(),[](unsigned char c) {
+                        return std::isalnum(c)||c=='.'||c=='-'||c=='_';
+                    });
+                if (!valid)
+                {
+                    AuthorizationDecision denial;
+                    denial.permission="remote.control"; denial.action="remote.control";
+                    denial.backendId="*"; denial.reasonCode="invalid_backend_scope";
+                    return rejectWithAudit(gate,denial,400,"A single valid backendId is required.","");
+                }
+                requestToAuthorize.backendId=scopes.front();
+            }
         }
         else if (isPublicSearchTimerCreate)
         {
@@ -3634,7 +3684,7 @@ public:
             }
         }
 
-        const std::string operationId = jsonStringValue(request.body, "operationId");
+        const std::string operationId = (isMusicMutation || path == "/api/v1/addons/weather/settings") ? std::string{} : jsonStringValue(request.body, "operationId");
 
         if (gate.browserAuthenticated &&
             (browserSessionAuthenticator_ == nullptr ||

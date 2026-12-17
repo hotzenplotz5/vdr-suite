@@ -80,6 +80,13 @@ public:
         const std::string& afterId, std::int64_t staleBefore,
         std::size_t limit);
 
+    // Periodic selection must not wait on a busy transaction/connection.
+    // false is deferred, not a successful empty page. The caller retains
+    // its cursor and retries on the existing polling cadence.
+    bool tryListManagedForFreshness(
+        const std::string& afterId, std::int64_t staleBefore,
+        std::size_t limit, NativeTimerBindingRepositoryListResult& result);
+
     // Generic update is observation/revision persistence only. Stable binding
     // identity, backend/native identity, ownership and assignment relationship
     // are immutable here. Adoption/reclassification requires a later explicit

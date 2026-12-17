@@ -4,7 +4,7 @@
 LC_ALL=C
 export LC_ALL
 
-printf '%s\n' '=== VDR-SUITE MLD MEDIA-TOOLS DIAG V1 ==='
+printf '%s\n' '=== VDR-SUITE MLD MEDIA-TOOLS DIAG V2 ==='
 printf 'TIME: '; date '+%Y-%m-%d %H:%M:%S %z'
 printf 'USER: '; if [ "$(id -u)" = 0 ]; then echo ROOT; else echo NONROOT; fi
 
@@ -31,10 +31,12 @@ else
 fi
 
 printf '\n%s\n' '=== CONFIG METADATA (NO CONTENTS) ==='
+echo 'Legacy approval JSON files are optional for matching trusted packages.'
 for path in \
     /etc/vdr-suite \
     /etc/vdr-suite/addon-sources \
     /etc/vdr-suite/addon-approvals \
+    /etc/vdr-suite/addon-approvals/rectools.import-running.lock \
     /etc/vdr-suite/backend-agent.conf \
     /etc/vdr-suite/addon-sources/media-import.tsv; do
     if [ -e "$path" ] || [ -L "$path" ]; then
@@ -155,10 +157,14 @@ if command -v journalctl >/dev/null 2>&1; then
             /BACKEND_AGENT_CURL_DIAG=PERFORM_FAILED code=7/ {connection++}
             /Backend Agent synchronization failed: protected_transport_failed/ {transport++}
             /Backend Agent synchronized/ {synced++}
+            /Media Import inventory observation unavailable/ {scan++}
+            /MEDIA_IMPORT_HEARTBEAT_UNAVAILABLE=/ {heartbeat++}
             END {
                 printf "CURL_CONNECT_FAILURES_IN_SAMPLE: %d\n",connection
                 printf "TRANSPORT_FAILURES_IN_SAMPLE: %d\n",transport
                 printf "SYNC_SUCCESSES_IN_SAMPLE: %d\n",synced
+                printf "SCAN_FAILURES_IN_SAMPLE: %d\n",scan
+                printf "IMPORT_HEARTBEAT_FAILURES_IN_SAMPLE: %d\n",heartbeat
             }
         '
 else

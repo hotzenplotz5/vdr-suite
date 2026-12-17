@@ -92,6 +92,9 @@ struct GenreRecordingItem
     std::string seriesTitle;
     std::string seriesProvider;
     long long seriesProviderId = 0;
+    // Existing native movie collection facts; never expose the raw provider ID.
+    long long movieCollectionId = 0;
+    std::string movieCollectionName;
     int seasonNumber = 0;
     int episodeNumber = 0;
     std::string episodeName;
@@ -242,6 +245,10 @@ public:
         const std::string& backendId,
         const std::vector<std::string>& nativeIds) const;
 
+    // Select only the current native members of one persisted movie collection.
+    bool movieCollectionPage(const std::string& backendId, const std::string& provider,
+        long long collectionId, int limit, int offset, GenreRecordingPage& page) const;
+
     GenreEpgPage epgByGenre(
         const std::string& backendId,
         const std::string& genreId,
@@ -270,7 +277,18 @@ public:
         std::int64_t untilTime,
         const std::string& providerId,
         std::int64_t freshAfterEpoch,
-        int limit) const;
+        int limit,
+        bool* querySucceeded = nullptr) const;
+
+    // Earliest eligibility of an event in the moving window, including
+    // future window entry and expired provider evidence. Zero means none.
+    bool nextEpgRefreshEpoch(
+        const std::string& backendId,
+        std::int64_t fromTime,
+        std::int64_t untilTime,
+        const std::string& providerId,
+        std::int64_t freshnessSeconds,
+        std::int64_t& nextEpoch) const;
 
     bool genreExists(const std::string& genreId) const;
 

@@ -53,6 +53,7 @@ IMAGE_GALLERY_AUDITED = {
 }
 
 MEDIA_TRANSPORT_AUDITED = {
+    "/api/v1/media/sessions/{sessionId}/recording/subtitles/{trackId}/{artifact}": {"get": "BitmapSubtitleMarker"},
     "/api/v1/media/sessions/{sessionId}/hls/{artifact}": {"get": "HlsMarker"},
     "/api/v1/media/sessions/{sessionId}/live/stream.mp4": {"get": "LiveSuffix"},
     "/api/v1/media/sessions/{sessionId}/recording/stream.mp4": {"get": "RecordingStreamSuffix"},
@@ -675,7 +676,7 @@ def validate(
                 if (path not in epg_artwork_http_source or marker not in epg_artwork_http_source or
                     path not in gallery or path not in security_source or
                     "isImageGalleryRead" not in security_source or
-                    'if (isPublicRecordingRead || isImageGalleryRead)' not in security_source or
+                    'if (isPublicRecordingRead || isImageGalleryRead || isMusicRead || isWeatherRead)' not in security_source or
                     '"metadata.recording.assign" : "recordings.view"' not in security_source):
                     errors.append(f"{where}: existing Image Gallery route/owner/security anchor missing")
                 if data.get(method, {}).get("security") != [

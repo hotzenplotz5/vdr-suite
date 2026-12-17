@@ -472,7 +472,9 @@ public:
                 requestTarget,
                 response,
                 actorRef,
-                clientRef))
+                clientRef,
+                cacheRefreshScheduler_,
+                deferredProviderRead))
         {
             return response;
         }
@@ -493,7 +495,7 @@ public:
 
         if (MediaTranscodeSettingsApiRuntime::instance().tryHandleGet(
                 requestTarget,
-                response))
+                response, actorRef))
         {
             return response;
         }
@@ -780,7 +782,7 @@ public:
         if (MediaTranscodeSettingsApiRuntime::instance().tryHandlePost(
                 requestTarget,
                 body,
-                response))
+                response, actorRef, idempotencyKey))
         {
             return response;
         }

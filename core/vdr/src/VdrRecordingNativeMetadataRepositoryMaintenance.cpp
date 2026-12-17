@@ -4,6 +4,7 @@
 #include <sqlite3.h>
 
 #include <unordered_set>
+#include <utility>
 
 using namespace vdr_recording_native_repository_detail;
 
@@ -20,11 +21,15 @@ bool VdrRecordingNativeMetadataRepository::removeMissingRecordings(
     Statement selectStatement(database_.handle(),
         "SELECT recording_key FROM vdr_recording_native_metadata WHERE backend_id = ?;");
     if (!selectStatement.valid() || !bindText(selectStatement.get(), 1, normalizedBackendId)) return false;
-    while (sqlite3_step(selectStatement.get()) == SQLITE_ROW)
+    int rc;
+    while ((rc = sqlite3_step(selectStatement.get())) == SQLITE_ROW)
     {
         const std::string key = columnText(selectStatement.get(), 0);
         if (active.find(key) == active.end()) stale.push_back(key);
     }
+
+    if (rc != SQLITE_DONE) return false;
+    if (stale.empty()) return true;
 
     Transaction transaction(database_);
     if (!transaction.active()) return false;
@@ -36,6 +41,34 @@ bool VdrRecordingNativeMetadataRepository::removeMissingRecordings(
                 normalizedBackendId, key)) return false;
     }
     return transaction.commit();
+}
+
+bool VdrRecordingNativeMetadataRepository::readRefreshStates(
+    const std::string& backendId,
+    std::unordered_map<std::string, VdrRecordingNativeMetadataRefreshState>& states) const
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    states.clear();
+    if (!ensureSchemaLocked()) return false;
+    Statement statement(database_.handle(),
+        "SELECT recording_key,content_state,expires_at,negative_expires_at,"
+        "retry_count,next_retry_at FROM vdr_recording_native_metadata WHERE backend_id=?;");
+    if (!statement.valid() || !bindText(statement.get(), 1, normalizeBackendId(backendId)))
+        return false;
+    int rc;
+    while ((rc = sqlite3_step(statement.get())) == SQLITE_ROW)
+    {
+        VdrRecordingNativeMetadataRefreshState state;
+        state.contentState = columnText(statement.get(), 1);
+        state.expiresAt = sqlite3_column_int64(statement.get(), 2);
+        state.negativeExpiresAt = sqlite3_column_int64(statement.get(), 3);
+        state.retryCount = sqlite3_column_int(statement.get(), 4);
+        state.nextRetryAt = sqlite3_column_int64(statement.get(), 5);
+        states.emplace(columnText(statement.get(), 0), std::move(state));
+    }
+    if (rc == SQLITE_DONE) return true;
+    states.clear();
+    return false;
 }
 
 std::vector<std::string>

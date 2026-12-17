@@ -989,6 +989,7 @@ struct PublicRecordingCollectionQuery
     std::size_t offset = 0U;
     std::string homeView;
     int movieReleaseYearFrom = 0, movieReleaseYearTo = 0;
+    std::string movieCollectionOf, movieCollectionKey;
 };
 
 bool parsePublicRecordingCollectionQuery(
@@ -1050,10 +1051,18 @@ bool parsePublicRecordingCollectionQuery(
         }
         else if (key == "view")
         {
-            if (viewSeen || (value != "folders" && value != "new" && value != "movies")) return false;
+            if (viewSeen || (value != "folders" && value != "new" && value != "movies" &&
+                             value != "movie-collection")) return false;
             viewSeen = true;
             query.browseFolders = value == "folders";
             if (!query.browseFolders) query.homeView = value;
+        }
+        else if (key == "movieCollectionOf" || key == "movieCollectionKey")
+        {
+            auto& target = key == "movieCollectionOf" ? query.movieCollectionOf : query.movieCollectionKey;
+            if (!target.empty() || !validHexId(value, key == "movieCollectionOf" ? "rec_" : "mc1_"))
+                return false;
+            target = value;
         }
         else if (key == "movieReleaseYearFrom" || key == "movieReleaseYearTo")
         {
@@ -1101,6 +1110,10 @@ bool parsePublicRecordingCollectionQuery(
         position = separator + 1U;
     }
     const bool yearsSeen = query.movieReleaseYearFrom != 0 || query.movieReleaseYearTo != 0;
+    if (query.homeView == "movie-collection")
+        return backendSeen && !folderSeen && !cursorSeen && !sortSeen && !orderSeen &&
+            !yearsSeen && !query.movieCollectionOf.empty() && !query.movieCollectionKey.empty();
+    if (!query.movieCollectionOf.empty() || !query.movieCollectionKey.empty()) return false;
     if (!query.homeView.empty())
         return backendSeen && !folderSeen && !cursorSeen && !sortSeen && !orderSeen &&
             (query.homeView == "movies" ?
@@ -4897,6 +4910,13 @@ void appendPublicRecordingCard(std::string& body, const Card& item)
             "\",\"seasonNumber\":" + std::to_string(item.seasonNumber) +
             ",\"episodeNumber\":" + std::to_string(item.episodeNumber) + "}";
     }
+    // Optional grouping must never invalidate otherwise usable recordings.
+    if (validHexId(item.movieCollectionGroupKey, "mc1_") &&
+        !item.movieCollectionName.empty() && item.movieCollectionName.size() <= 1024U)
+    {
+        body += ",\"movieCollection\":{\"groupKey\":\"" + item.movieCollectionGroupKey +
+            "\",\"title\":\"" + jsonEscape(item.movieCollectionName) + "\"}";
+    }
     if (!item.seriesGroupKey.empty())
     {
         body += ",\"seriesGrouping\":{\"groupKey\":\"" + item.seriesGroupKey +
@@ -5122,6 +5142,9 @@ ApiResponse publicGenreCollectionResponse(
             if (!item.preferredArtworkId.empty())
                 body += ",\"preferredArtworkId\":\"" + item.preferredArtworkId + "\"";
             appendPublicRecordingCard(body, item);
+            if (!item.seriesCoverArtworkId.empty())
+                body += ",\"seriesCoverArtworkId\":\"" + item.seriesCoverArtworkId +
+                    "\",\"seriesCoverGroupKey\":\"" + item.seriesCoverGroupKey + "\"";
             if (!item.seriesCoverGroupKeys.empty())
             {
                 body += ",\"seriesCoverGroupKeys\":[";
@@ -6242,12 +6265,19 @@ void PublicApiRuntime::resetMediaImportCapabilityLookup()
 bool PublicApiRuntime::lookupMediaImportCapability(
     const std::string& actorId, const std::string& backendId) const
 {
+    return observeMediaImportCapability(actorId, backendId).available;
+}
+
+PublicApiRuntime::MediaImportCapabilityObservation
+PublicApiRuntime::observeMediaImportCapability(
+    const std::string& actorId, const std::string& backendId) const
+{
     MediaImportCapabilityLookup lookup;
     {
         std::lock_guard<std::mutex> lock(mediaImportCapabilityLookupMutex_);
         lookup = mediaImportCapabilityLookup_;
     }
-    return lookup && lookup(actorId, backendId);
+    return lookup ? lookup(actorId, backendId) : MediaImportCapabilityObservation{};
 }
 
 void PublicApiRuntime::registerSearchTimerCreate(SearchTimerCreate handler)
@@ -7809,7 +7839,8 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
               rawQuery == "variant=home&" + backendQuery));
         if (!validHexId(recordingId, "rec_") ||
             (artworkMarker + 8U < path.size() && artworkId.empty()) ||
-            (!artworkId.empty() && !validHexId(artworkId, "")) ||
+            (!artworkId.empty() && !validHexId(artworkId, "") &&
+             !validHexId(artworkId, "sc1_")) ||
             authorizedBackendIds.size() != 1U ||
             authorizedBackendIds.front().empty() ||
             authorizedBackendIds.front() == "*" ||
@@ -8337,6 +8368,8 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
         read.homeView = query.homeView;
         read.movieReleaseYearFrom = query.movieReleaseYearFrom;
         read.movieReleaseYearTo = query.movieReleaseYearTo;
+        read.movieCollectionOf = query.movieCollectionOf;
+        read.movieCollectionKey = query.movieCollectionKey;
         const auto page = lookupRecordingCollection(read);
 
         switch (page.status)
@@ -8601,7 +8634,11 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
                         (!item.preferredArtworkId.empty() &&
                             !validHexId(item.preferredArtworkId, "")) ||
                         (!item.seriesGroupKey.empty() &&
-                            !validHexId(item.seriesGroupKey, "sg1_")))
+                            !validHexId(item.seriesGroupKey, "sg1_")) ||
+                        (item.seriesCoverArtworkId.empty() != item.seriesCoverGroupKey.empty()) ||
+                        (!item.seriesCoverArtworkId.empty() &&
+                            (!validHexId(item.seriesCoverArtworkId, "sc1_") ||
+                             !validHexId(item.seriesCoverGroupKey, "sg1_"))))
                     {
                         response = serviceUnavailableProblem(
                             path, requestId, correlationId);
@@ -10040,12 +10077,13 @@ bool PublicApiRuntime::tryHandleGet(
                 requestId, correlationId);
             return true;
         }
-        const bool available = lookupMediaImportCapability(
+        const auto observation = observeMediaImportCapability(
             actorRef, mediaCapabilityBackendId);
         response = jsonResponse(
             "{\"backendId\":\"" + jsonEscape(mediaCapabilityBackendId) +
             "\",\"capability\":\"addons.media.import\",\"available\":" +
-            std::string(available ? "true" : "false") +
+            std::string(observation.available ? "true" : "false") +
+            (observation.explicitlyDisabled ? ",\"explicitlyDisabled\":true" : "") +
             ",\"links\":{\"self\":\"" + jsonEscape(path) + "\"}}",
             requestId, correlationId);
         return true;

@@ -319,7 +319,9 @@
         const video = bindCurrentVideo();
         if (!video || typeof video.requestFullscreen !== 'function') return;
         try {
-          const request = video.requestFullscreen();
+          const bitmapTarget = video.__vdrSuiteBitmapFullscreenTarget;
+          const request = bitmapTarget && typeof bitmapTarget.requestFullscreen === 'function'
+            ? bitmapTarget.requestFullscreen() : video.requestFullscreen();
           if (request && typeof request.catch === 'function') {
             request.catch(function () {});
           }

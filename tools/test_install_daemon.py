@@ -482,6 +482,59 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(seal.is_file())
         self.assertEqual(mod.verified_candidate(self.root, new), binary)
 
+    def test_daemon_build_reuses_checkout_object_cache_across_source_shas(self):
+        cache = self.root / ".build" / "obj"
+        cache.mkdir(parents=True)
+        existing = cache / "existing.o"
+        existing.write_bytes(b"existing compatible object")
+        calls = []
+
+        def fake_make(command, **_kwargs):
+            calls.append(command)
+            assignments = dict(arg.split("=", 1) for arg in command if "=" in arg)
+            self.assertEqual(assignments["OBJECT_CACHE_DIR"], str(cache))
+            self.assertEqual(existing.read_bytes(), b"existing compatible object")
+            directory = Path(assignments["BUILD_DIR"])
+            self.assertFalse((directory / "obj").exists())
+            binary = directory / "vdr-suite-daemon"
+            binary.write_bytes(b"\x7fELF" + assignments["VDR_SUITE_SERVER_VERSION"].encode()
+                               + b" " + b" ".join(mod.FEATURES))
+            binary.chmod(0o755)
+            return subprocess.CompletedProcess(command, 0)
+
+        with (mock.patch.dict(os.environ, {"OBJECT_CACHE_DIR": ""}),
+              mock.patch.object(mod.subprocess, "run", side_effect=fake_make)):
+            mod.build(self.root, self.old)
+            new = "a" * 40
+            mod.build(self.root, new)
+            mod.build(self.root, new)
+
+        self.assertEqual(len(calls), 2)
+        self.assertIn(f"BUILD_DIR={mod.candidate(self.root, self.old)[0]}", calls[0])
+        self.assertIn(f"BUILD_DIR={mod.candidate(self.root, new)[0]}", calls[1])
+        self.assertEqual(mod.verified_candidate(self.root, self.old),
+                         mod.candidate(self.root, self.old)[1])
+        self.assertEqual(mod.verified_candidate(self.root, new),
+                         mod.candidate(self.root, new)[1])
+        self.assertEqual(existing.read_bytes(), b"existing compatible object")
+
+    def test_daemon_build_honors_explicit_object_cache(self):
+        cache = self.root / ".build" / "existing-compatible-cache"
+        directory, binary, _ = mod.candidate(self.root, self.old)
+
+        def fake_make(command, **_kwargs):
+            self.assertIn(f"OBJECT_CACHE_DIR={cache}", command)
+            self.assertIn(f"BUILD_DIR={directory}", command)
+            binary.write_bytes(b"\x7fELFgit-" + self.old[:12].encode()
+                               + b" " + b" ".join(mod.FEATURES))
+            binary.chmod(0o755)
+            return subprocess.CompletedProcess(command, 0)
+
+        with (mock.patch.dict(os.environ, {"OBJECT_CACHE_DIR": str(cache)}),
+              mock.patch.object(mod.subprocess, "run", side_effect=fake_make)):
+            mod.build(self.root, self.old)
+        self.assertEqual(mod.verified_candidate(self.root, self.old), binary)
+
     def test_service_binary_identity_requires_vdr_suite_execstart(self):
         live = self.live
         def fake_run(*cmd, **_kwargs):

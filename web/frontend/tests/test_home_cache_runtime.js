@@ -18,7 +18,7 @@ let authenticated = true, clock = 1000;
 const painted = [];
 function create() {
   const r = createHomeRuntime({bindEvents:false, requireCursor:false, active:()=>authenticated, now:()=>clock,
-    paint(rail, title, items) { const entry = {rail, title, items, removed:false}; painted.push(entry); return ()=>{entry.removed=true;}; }});
+    paint(rail, title, items) { const entry = {rail, title, items, removed:false}; painted.push(entry); return reuseArtwork=>{entry.removed=true; entry.reuseArtwork=reuseArtwork;}; }});
   r.selectBackend('alpha');
   return r;
 }
@@ -87,6 +87,7 @@ const cards = [{id:'1',title:'Old poster',subtitle:'Episode',posterUrl:'/api/vdr
   assert(painted[0].items.slice(1).every(item=>!item.posterUrl));
   assert(second.accept(observe(b,pathA))); await second.finish([{id:'new',title:'Fresh'}]);
   assert(painted[0].removed,'live result removes preview');
+  assert.equal(painted[0].reuseArtwork,true,'authorized live readback may reuse exact preview artwork');
   const c=create(); const alternate=c.begin('newly-recorded','alpha','Neu',()=>true);
   observe(c,'/api/backends/alpha/snapshot',scopeB); await drain(); assert.equal(painted.length,1,'account isolation'); alternate.cancel();
   const d=create(); const mixed=d.begin('series','alpha','Serien',()=>true);
@@ -97,6 +98,7 @@ const cards = [{id:'1',title:'Old poster',subtitle:'Episode',posterUrl:'/api/vdr
   const f=create(); const preview=f.begin('newly-recorded','alpha','Neu',()=>true);
   observe(f,'/api/backends/alpha/snapshot'); await drain(); assert.equal(painted.length,2);
   observe(f,pathA,scopeA,{ok:true,headers:new Map()}); assert(painted[1].removed,'missing proof after fresh grant removes preview');
+  assert.equal(painted[1].reuseArtwork,false,'grant invalidation never transfers cached artwork');
   assert.equal(await preview.finish(cards),false);
   await drain();
   const g=create(); const logout=g.begin('newly-recorded','alpha','Neu',()=>true);

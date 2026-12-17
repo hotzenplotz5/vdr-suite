@@ -12,6 +12,7 @@
 #include <chrono>
 #include <iostream>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -349,6 +350,29 @@ BroadcastApplicationSessionResult HbbtvApplicationSessionService::launch(
         return result;
     }
 
+    // CLOSE is asynchronous: the provider consumes its close confirmation
+    // through STATUS. A channel switch can detach the old browser owner before
+    // that STATUS arrives. Complete only our own pending close, never evict a
+    // live session or another client's runtime. The provider still decides
+    // whether the new launch is available.
+    std::vector<std::string> closingSessions;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& entry : sessions_)
+        {
+            const auto& previous = entry.second;
+            if (previous.state == BroadcastApplicationSessionState::Closing &&
+                previous.backendId == session.backendId &&
+                previous.backendGeneration == session.backendGeneration &&
+                owns(previous, session.actorId, session.clientContext))
+            {
+                closingSessions.push_back(entry.first);
+            }
+        }
+    }
+    for (const auto& previousId : closingSessions)
+        refresh(previousId, session.actorId, session.clientContext);
+
     const SuiteBridgeHbbtvRuntimeResolution runtimeResult =
         runtime->control(runtimeRequest(
             session,
@@ -403,7 +427,11 @@ BroadcastApplicationSessionResult HbbtvApplicationSessionService::refresh(
     if (!authorized("broadcast.session.manage_own", session))
         return reject("hbbtv_session_manage_not_authorized");
 
-    if (!terminal(session.state) && nowProvider_() >= session.expiresAt)
+    // Even an expired owner must finish a close already accepted by the
+    // provider; otherwise the native runtime can remain permanently busy.
+    if (!terminal(session.state) &&
+        session.state != BroadcastApplicationSessionState::Closing &&
+        nowProvider_() >= session.expiresAt)
     {
         session.state = BroadcastApplicationSessionState::Expired;
         session.closeReason = "expired";

@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 from pathlib import Path
-from urllib.parse import unquote
-import re
 import sys
 from collections import deque
+
+from check_docs import LINK_RE, strip_link_target, is_external
 
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 DOCS = ROOT / "docs"
-
-LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
-SKIP_PREFIXES = ("http://", "https://", "mailto:", "tel:")
 
 CANONICAL_DOCS = [
     "docs/index.md",
@@ -45,23 +42,6 @@ CANONICAL_DOCS = [
     "docs/architecture/restfulapi-integration.md",
     "docs/adr/index.md",
 ]
-
-
-def strip_link_target(raw: str) -> str:
-    target = raw.strip()
-    if not target:
-        return target
-    if target.startswith("<") and target.endswith(">"):
-        target = target[1:-1].strip()
-    if " " in target:
-        first, rest = target.split(" ", 1)
-        if rest.strip().startswith('"') or rest.strip().startswith("'"):
-            target = first
-    return unquote(target)
-
-
-def is_external(target: str) -> bool:
-    return target.lower().startswith(SKIP_PREFIXES)
 
 
 def resolve_markdown_link(source: Path, raw_target: str) -> Path | None:

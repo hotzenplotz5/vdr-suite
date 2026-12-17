@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 import sys
 
@@ -77,6 +78,26 @@ def active_lines(path: Path) -> set[str]:
     }
 
 
+def first_run_boot_order(units: dict[str, set[str]]) -> None:
+    # Default dependencies of .path/.service units and basic.target.
+    # Wants pulls in the units, but is not an ordering edge.
+    graph = TopologicalSorter()
+    graph.add('paths.target', 'vdr-suite-first-run.path')
+    graph.add('basic.target', 'paths.target')
+    graph.add('vdr.service', 'basic.target')
+    for name, lines in units.items():
+        if name.endswith('.service'):
+            graph.add(name, 'basic.target')
+        for line in lines:
+            key, _, value = line.partition('=')
+            if key == 'After':
+                graph.add(name, *value.split())
+            elif key == 'Before':
+                for successor in value.split():
+                    graph.add(successor, name)
+    tuple(graph.static_order())
+
+
 def main() -> int:
     failed = False
 
@@ -149,13 +170,13 @@ def main() -> int:
     for path, required in [
         (FIRST_RUN_UNIT_PATH, [
             "After=network-online.target vdr.service vdr-suite-daemon.service",
-            "ConditionPathExists=/usr/sbin/vdr-suite-backend-agent-autostart",
             "Type=oneshot",
-            "ExecStart=/usr/sbin/vdr-suite-backend-agent-autostart --auto-first-run",
-            "TimeoutStartSec=120",
+            "EnvironmentFile=-/etc/default/vdr-suite-daemon",
+            "ExecStart=-/usr/bin/vdr-suite-media-calibrate --first-run --real-seconds 15",
+            "ExecStart=/bin/sh -c 'if [ -x /usr/sbin/vdr-suite-backend-agent-autostart ] && [ -f /etc/vdr-suite/backend-agent.conf ]; then exec /usr/sbin/vdr-suite-backend-agent-autostart --auto-first-run; fi'",
+            "TimeoutStartSec=3h",
         ]),
         (FIRST_RUN_PATH_PATH, [
-            "After=vdr-suite-daemon.service",
             "PathChanged=/etc/vdr-suite/backend-agent.conf",
             "Unit=vdr-suite-first-run.service",
         ]),
@@ -171,6 +192,18 @@ def main() -> int:
                       file=sys.stderr)
                 failed = True
 
+    # Reconstruct the relevant boot ordering, including implicit systemd
+    # dependencies that a standalone unit verification can miss.
+    boot_units = (UNIT_PATH, FIRST_RUN_UNIT_PATH, FIRST_RUN_PATH_PATH)
+    if all(path.is_file() for path in boot_units):
+        try:
+            first_run_boot_order({path.name: active_lines(path)
+                                  for path in boot_units})
+        except CycleError as error:
+            print("first-run systemd boot ordering cycle: " +
+                  " -> ".join(error.args[1]), file=sys.stderr)
+            failed = True
+
     # The Agent's ProtectSystem=strict makes /srv read-only within its mount
     # namespace. Both media paths must be explicitly writable: the VDR target
     # for import and the source for confirmed duplicate cleanup.
@@ -178,8 +211,8 @@ def main() -> int:
         encoding="utf-8")
     media_first_install = Path("tools/addons/install_media_tools.sh").read_text(
         encoding="utf-8")
-    if '"ReadWritePaths=$VIDEO"' not in media_path_config or (
-            '"ReadWritePaths=$SOURCE"' not in media_path_config):
+    if 'write_path "$VIDEO"' not in media_path_config or (
+            'write_path "$SOURCE"' not in media_path_config):
         print("Media Tools path config must allow source and VDR write paths", file=sys.stderr)
         failed = True
     if ("override += 'ReadWritePaths=' + video" not in media_first_install or

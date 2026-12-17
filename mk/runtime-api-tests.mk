@@ -147,6 +147,12 @@ test-test-http-server: prepare-test-db
 		core/vdr/src/EpgCacheService.cpp \
 		api/rest/src/EpgCacheController.cpp \
 		core/vdr/src/VdrRecordingCacheRepository.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositoryInternal.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositorySchema.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositoryStorage.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositoryRead.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositorySearch.cpp \
+		core/vdr/src/VdrRecordingNativeMetadataRepositoryMaintenance.cpp \
 		$(RUNTIME_SRC) \
 		$(REST_ROUTER_SRC) \
 		api/rest/src/TeletextApiRuntime.cpp \
@@ -197,8 +203,10 @@ test-mock-http-client:
 		-o $(BUILD_DIR)/test_mock_http_client
 	$(BUILD_DIR)/test_mock_http_client
 
+# The standalone installer otherwise compiles the daemon at compiler default -O0.
+# Respect explicit optimization flags from packaging or local debug builds.
 daemon:
-	$(BUILD_CXX) $(CXXFLAGS) -pthread -Icore/timers/include \
+	$(BUILD_CXX) $(if $(filter -O%,$(CXXFLAGS)),,-O2) $(CXXFLAGS) -pthread -Icore/timers/include \
 		$(SQLITE_SRC) \
 		$(VDR_SRC) \
 		$(RUNTIME_SRC) \

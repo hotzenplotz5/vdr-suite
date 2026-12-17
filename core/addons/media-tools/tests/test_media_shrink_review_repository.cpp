@@ -4,6 +4,8 @@
 #include "MutationOperationRepository.h"
 
 #include <cassert>
+#include <chrono>
+#include <future>
 #include <sqlite3.h>
 #include <filesystem>
 #include <vector>
@@ -98,6 +100,40 @@ int main()
            MediaShrinkReviewStatus::notFound);
     assert(reviews.find("actor-a", "backend-b", reviewId).status ==
            MediaShrinkReviewStatus::notFound);
+
+    // Closing recovery preserves unknown, original command and CAS history.
+    const std::string unknownId = "op_11111111111111111111111111111111";
+    const std::string commandId = "cmd_original";
+    const std::string original = "agent.media.shrink:" + commandId;
+    auto unknown = operation(unknownId, "media.shrink.stage", "Recording",
+        recordingId, "source-v1", MutationOperationVerificationPolicy::readbackRequired);
+    assert(operations.reserve(unknown).ok());
+    assert(operations.transition(unknownId, "1", MutationOperationState::accepted,
+        MutationOperationState::dispatching, "", 1010).ok());
+    assert(operations.transition(unknownId, "2", MutationOperationState::dispatching,
+        MutationOperationState::outcomeUnknown, original, 1020).ok());
+    assert(reviews.listStageRecoveryOperationIds("", 1) ==
+           std::vector<std::string>{unknownId});
+    assert(reviews.listStageRecoveryOperationIds(unknownId, 1).empty());
+    assert(!reviews.setStageRecoveryClosed("backend-b", unknownId, "3", commandId, true, 1030));
+    assert(!reviews.setStageRecoveryClosed("backend-a", unknownId, "2", commandId, true, 1030));
+    assert(!reviews.setStageRecoveryClosed("backend-a", unknownId, "3", "cmd_other", true, 1030));
+    assert(reviews.setStageRecoveryClosed("backend-a", unknownId, "3", commandId, true, 1030));
+    auto closed = operations.findById(unknownId);
+    assert(closed.ok() && closed.operation.state == MutationOperationState::outcomeUnknown);
+    assert(closed.operation.resultReference == mediaShrinkRecoveryClosedReference(commandId));
+    assert(mediaShrinkRecoveryClosed(closed.operation.resultReference));
+    assert(!mediaShrinkRecoveryClosed(original));
+    assert(!operations.transition(unknownId, "3", MutationOperationState::outcomeUnknown,
+        MutationOperationState::succeeded, reviewId, 1040).ok());
+    MediaShrinkReviewRepository restartedRecovery(database, operations);
+    assert(restartedRecovery.setStageRecoveryClosed("backend-a", unknownId, "4", commandId, true, 1040));
+    assert(restartedRecovery.setStageRecoveryClosed("backend-a", unknownId, "4", commandId, false, 1040));
+    const auto reopened = operations.findById(unknownId);
+    assert(reopened.ok() && reopened.operation.state == MutationOperationState::outcomeUnknown &&
+           reopened.operation.resultReference == original && reopened.operation.operationRevision == "5");
+    assert(!restartedRecovery.setStageRecoveryClosed("backend-a", "op-stage", "5", commandId, true, 1040));
+    std::cout << "HEVC_ADMIN_RECOVERY_DISPOSITION=PASS\n";
 
     auto publish = operation("op-publish", "media.shrink.publish",
         "MediaShrinkReview", reviewId, "1",
@@ -228,6 +264,23 @@ int main()
         const auto persisted = reviews2.find("actor-a","backend-a",reviewId);
         assert(persisted.ok() && persisted.review.state == "staged" &&
                persisted.review.revision == 1);
+        const std::vector<std::string> ready{"op-restart-stage"};
+        assert(reviews2.listAutoPublishStageOperationIds(128) == ready);
+        Database competingWriter;
+        assert(competingWriter.open(cleanup.name));
+        auto lease = competingWriter.acquireTransactionLease();
+        auto discovery = std::async(std::launch::async, [&] {
+            return reviews2.listAutoPublishStageOperationIds(128);
+        });
+        const auto status = discovery.wait_for(std::chrono::seconds(2));
+        lease.unlock();
+        const auto deferred = discovery.get();
+        assert(status == std::future_status::ready && deferred.empty());
+        assert(reviews2.listAutoPublishStageOperationIds(128) == ready);
+        const auto unchanged = reviews2.find("actor-a", "backend-a", reviewId);
+        assert(unchanged.ok() && unchanged.review.state == "staged" &&
+               unchanged.review.revision == 1);
+        std::cout << "HEVC_AUTO_PUBLISH_NONBLOCKING_DISCOVERY=PASS\n";
         auto publish = operation("op-restart-publish","media.shrink.publish",
             "MediaShrinkReview",reviewId,"1",
             MutationOperationVerificationPolicy::reconciliationRequired);

@@ -71,18 +71,18 @@
     const style = doc.createElement('style');
     style.id = 'image-gallery-style';
     style.textContent = `
-      .image-gallery{grid-column:1/-1;width:100%;min-width:0;background:#090a0c;color:#f5f5f5;padding:1rem;box-sizing:border-box}
-      .image-gallery-bar{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem}
-      .image-gallery-bar span{flex:1;min-width:8rem}
+      .image-gallery{grid-column:1/-1;width:100%;min-width:0;background:transparent;color:inherit;padding:.45rem;box-sizing:border-box}
+      .image-gallery-bar{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;margin-bottom:.5rem}
+      .image-gallery-bar span{flex:1;min-width:8rem;overflow-wrap:anywhere;font-weight:650}
       .image-gallery-pages{display:flex;align-items:center;justify-content:center;gap:1rem;padding:.7rem}
       .image-gallery-pages button{padding:.45rem .8rem}
       .image-gallery-pages button:disabled{opacity:.45;cursor:default}
       .image-gallery button{font:inherit;color:inherit;background:#202124;border:1px solid #43464b;border-radius:.45rem;cursor:pointer}
-      .image-gallery-bar button,.image-gallery-full-controls button{padding:.55rem .8rem}
+      .image-gallery-bar button,.image-gallery-full-controls button{padding:.4rem .65rem}
       .image-gallery button:focus-visible,.image-gallery-tile.is-selected{outline:3px solid #40e2f1;outline-offset:2px}
       .image-gallery [hidden]{display:none!important}
-      .image-gallery-grid{display:flex;flex-wrap:wrap;gap:.55rem}
-      .image-gallery-tile{position:relative;min-width:0;overflow:hidden;padding:0;aspect-ratio:4/3;flex:1 1 calc(25% - .55rem);max-width:100%}
+      .image-gallery-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.35rem}
+      .image-gallery .image-gallery-tile{position:relative;min-width:0;overflow:hidden;padding:0;aspect-ratio:4/3;max-width:100%;border:0;border-radius:.2rem;background:#101114;color:#f5f5f5}
       .image-gallery-tile img{display:block;width:100%;height:100%;object-fit:cover}
       .image-gallery-folder{position:absolute;inset:auto 0 0;padding:.6rem;background:linear-gradient(transparent,#000d);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .image-gallery-placeholder{display:grid;place-items:center;height:100%;font-size:2.8rem;color:#b8b9be}
@@ -90,10 +90,11 @@
       .image-gallery-carousel .image-gallery-tile{position:absolute;width:43%;height:68%;aspect-ratio:auto;transition:transform .22s ease,opacity .22s ease;box-shadow:0 1rem 2rem #0008;-webkit-box-reflect:below 6px linear-gradient(transparent 77%,#ffffff15)}
       .image-gallery-carousel .image-gallery-tile img{object-fit:contain;background:#101114}
       .image-gallery-carousel .image-gallery-tile.is-selected{outline:2px solid #40e2f1}
-      .image-gallery-full{position:fixed;inset:0;z-index:10000;background:#000;display:grid;place-items:center;overflow:hidden}
+      .image-gallery-full{position:fixed;inset:0;z-index:10000;background:#000;color:#f5f5f5;padding:0;display:grid;place-items:center;overflow:hidden}
       .image-gallery-full img{max-width:100%;max-height:100%;object-fit:contain;transition:transform .18s ease}
       .image-gallery-full-controls{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:.4rem;flex-wrap:wrap;padding:.7rem;background:linear-gradient(transparent,#000b)}
       .image-gallery-info{position:absolute;top:1rem;left:1rem;padding:.8rem;background:#111d;max-width:90%;overflow-wrap:anywhere}
+      .image-gallery-full-error{position:absolute;max-width:85%;padding:1rem;text-align:center;background:#111d;overflow-wrap:anywhere}
       .image-gallery-home-rail .image-gallery-home-card{flex:0 0 clamp(9rem,20vw,16rem);min-width:0;aspect-ratio:4/3;overflow:hidden;position:relative;padding:0;border-radius:.55rem}
       .image-gallery-home-rail .image-gallery-home-card img{width:100%;height:100%;object-fit:cover;display:block}
       /* Other Home owners use flex order 40–60 on the detail shell.
@@ -105,7 +106,7 @@
       .image-gallery-home-rail{display:flex;gap:.6rem;overflow-x:auto;padding:.25rem 1rem .65rem;scroll-snap-type:x proximity}
       .image-gallery-home-card{scroll-snap-align:start}
       .image-gallery-home-card:focus-visible{outline:2px solid #40e2f1;outline-offset:2px}
-      @media(max-width:700px){.image-gallery-tile{flex-basis:calc(50% - .55rem)}.image-gallery{padding:.55rem}}
+      @media(max-width:700px){.image-gallery-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.image-gallery:not(.image-gallery-full){padding:.25rem}}
       @media(prefers-reduced-motion:reduce){.image-gallery-tile,.image-gallery-full img{transition:none!important}}
     `;
     doc.head.appendChild(style);
@@ -125,7 +126,7 @@
     try { preferences = JSON.parse(global.localStorage.getItem('vdr-suite.image-gallery.slideshow') || '{}') || {}; } catch (_) {}
     const interval = Math.max(1000, Math.min(60000, Number(settings.intervalMs || preferences.intervalMs) || 5000));
     const repeat = settings.repeat === undefined ? preferences.repeat === true : settings.repeat === true;
-    let bar, gallery, message, pages, previousPage, nextPage, pageInfo, fullImage, fullInfo, slideButton, fullPath, preload;
+    let bar, gallery, message, pages, previousPage, nextPage, pageInfo, fullImage, fullInfo, fullError, slideButton, fullPath, fullFallbackUrl, preload;
     let renderedEntries, renderedMode, renderedStatus, renderedDirectory, renderedSource;
     const gridPageSize = 80; // divisible by both TV (4) and mobile (2) columns
     const tiles = new Map();
@@ -260,7 +261,7 @@
     }
     function closeOverlay() {
       if (overlay) overlay.remove();
-      overlay = null; fullPath = null; fullImage = null; preload = null;
+      overlay = null; fullPath = null; fullFallbackUrl = null; fullImage = null; fullError = null; preload = null;
     }
     function renderFull(focus) {
       if (!s.full || !source) { closeOverlay(); return; }
@@ -272,8 +273,25 @@
         overlay.setAttribute('aria-modal','true');
         fullImage = node('img');
         fullInfo = node('div','image-gallery-info');
+        fullError = node('div','image-gallery-full-error');
+        fullError.setAttribute('role','status');
+        fullError.hidden = true;
+        fullImage.addEventListener('error', () => {
+          if (!fullError || !s.full) return;
+          if (fullFallbackUrl) {
+            const fallback = fullFallbackUrl;
+            fullFallbackUrl = null;
+            fullImage.src = fallback;
+            return;
+          }
+          fullError.textContent = settings.locale === 'en'
+            ? 'Image cannot be displayed. Check the image or decoder.'
+            : 'Bild kann nicht angezeigt werden. Bitte Bilddatei oder Decoder prüfen.';
+          fullError.hidden = false;
+        });
         fullImage.addEventListener('load', () => {
           if (!fullImage || !fullInfo || !s.full) return;
+          fullError.hidden = true;
           const current = s.entries[s.selected];
           fullInfo.textContent = current.name + (fullImage.naturalWidth ?
             ' · ' + fullImage.naturalWidth + ' × ' + fullImage.naturalHeight : '');
@@ -288,13 +306,25 @@
           button(labels.zoom, () => { nav.zoom(); renderFull(false); }),
           button(labels.info, () => { s.info = !s.info; renderFull(false); }),
           button(labels.close,closePhoto));
-        overlay.append(fullImage,fullInfo,controls);
+        overlay.append(fullImage,fullInfo,fullError,controls);
         swipe(fullImage, delta => step(delta,false));
         doc.body.appendChild(overlay);
       }
-      const url = adapter.originalUrl(source.id,entry.relativePath);
+      // Browser/CEF HEIF support is not portable. Request a display-size
+      // JPEG only for the selected photo; the grid and next-photo preload
+      // keep the existing thumbnail profile. Older helpers fall back once.
+      const isHeif = item => /\.hei[cf]$/i.test(item.relativePath);
+      const displayUrl = item => isHeif(item)
+        ? (adapter.fullscreenUrl ? adapter.fullscreenUrl(source.id,item.relativePath)
+                                 : adapter.previewUrl(source.id,item.relativePath))
+        : adapter.originalUrl(source.id,item.relativePath);
+      const url = displayUrl(entry);
       if (url !== fullPath) {
         fullPath = url;
+        fullFallbackUrl = isHeif(entry) && adapter.fullscreenUrl
+          ? adapter.previewUrl(source.id,entry.relativePath) : null;
+        if (fullFallbackUrl === url) fullFallbackUrl = null;
+        fullError.hidden = true;
         fullImage.alt = entry.name;
         fullImage.src = url;
         const next = s.entries.slice(s.selected + 1).find(x => !x.directory) ||
@@ -302,7 +332,7 @@
         preload = null;
         if (next && next !== entry) {
           preload = node('img');
-          preload.src = adapter.originalUrl(source.id,next.relativePath);
+          preload.src = isHeif(next) ? adapter.previewUrl(source.id,next.relativePath) : displayUrl(next);
         }
       }
       const turned = s.rotation % 180 !== 0;
@@ -407,7 +437,9 @@
       else if (!s.full && source && !status && k === 'ColorF1Green') toggleSlide();
       else if (!s.full && event.target.dataset.index !== undefined &&
           ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(k)) {
-        const cols = root.clientWidth <= 700 ? 2 : 4;
+        const narrow = typeof window.matchMedia === 'function'
+          ? window.matchMedia('(max-width:700px)').matches : root.clientWidth <= 700;
+        const cols = narrow ? 2 : 4;
         nav.move(k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 :
           (k === 'ArrowUp' ? -1 : 1) * (s.mode === 'grid' ? cols : 1));
         render(true);
@@ -525,6 +557,7 @@
       sample:() => api.getImageGalleryLibrary({backendId,cache:'no-store',sample:true}).then(data=>data.sample || []),
       browse:(sourceId,path) => api.getImageGalleryFolder(options(sourceId,path)).then(data => data.entries),
       previewUrl:(sourceId,path) => api.imageGalleryPreviewUrl(options(sourceId,path)),
+      fullscreenUrl:(sourceId,path) => api.imageGalleryPreviewUrl({...options(sourceId,path),variant:'fullscreen'}),
       originalUrl:(sourceId,path) => api.imageGalleryPhotoUrl(options(sourceId,path))
     };
   }

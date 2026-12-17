@@ -616,7 +616,7 @@ async function proveForegroundMetadataPriority(api) {
 async function proveBoundedSeriesTail(api) {
   const calls = [];
   const pending = new Map();
-  const projections = [];
+  const projections = [], completion = [];
   function page(offset) {
     const count = Math.min(100, 501 - offset);
     return {
@@ -636,7 +636,7 @@ async function proveBoundedSeriesTail(api) {
     }
   };
   const result = api.fetchAllSeriesRecordings(client, 'default', 'series', 0,
-    recordings => projections.push(recordings.length));
+    (recordings, complete) => { projections.push(recordings.length); completion.push(complete); });
   const flush = () => new Promise(resolve => setImmediate(resolve));
   await flush();
   assert.deepStrictEqual(calls, [0, 100, 200]);
@@ -656,6 +656,7 @@ async function proveBoundedSeriesTail(api) {
   assert.deepStrictEqual(Array.from(recordings, item => item.recordingId),
     Array.from({length: 501}, (_, index) => String(index)));
   assert.deepStrictEqual(projections, [100, 501]);
+  assert.deepStrictEqual(completion, [false, true], 'only intermediate projections require additional grouping');
 
   // A newer SSE revision stops an older inventory before the next tail batch.
   calls.length = 0;

@@ -93,18 +93,45 @@ public:
     // tick, but a burst still observes the established inter-batch delay.
     void waitUntil(Clock::time_point maintenanceDeadline,
                    Clock::time_point demandNotBefore,
-                   const std::atomic<bool>& stop)
+                   const std::atomic<bool>& stop,
+                   const std::atomic<bool>* dirty = nullptr,
+                   Clock::time_point dirtyDeadline = Clock::time_point::max())
     {
         std::unique_lock<std::mutex> lock(mutex_);
         while (!stop.load())
         {
             const auto now = Clock::now();
-            if (now >= maintenanceDeadline ||
+            if (now >= maintenanceDeadline || !storedBackends_.empty() ||
+                (dirty && dirty->load() && now >= dirtyDeadline) ||
                 (!requests_.empty() && now >= demandNotBefore)) return;
-            const auto deadline = requests_.empty()
+            auto deadline = requests_.empty()
                 ? maintenanceDeadline : std::min(maintenanceDeadline, demandNotBefore);
-            changed_.wait_until(lock, deadline);
+            if (dirty && dirty->load()) deadline = std::min(deadline, dirtyDeadline);
+            if (deadline == Clock::time_point::max()) changed_.wait(lock);
+            else changed_.wait_until(lock, deadline);
         }
+    }
+
+    void notifyCacheStored(const std::string& backendId)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        storedBackends_.insert(backendId);
+        changed_.notify_one();
+    }
+
+    std::set<std::string> takeStoredBackends()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::set<std::string> result;
+        result.swap(storedBackends_);
+        return result;
+    }
+
+    void notifyDirty()
+    {
+        // Pair the existing dirty flag with the predicate-to-wait transition.
+        std::lock_guard<std::mutex> lock(mutex_);
+        changed_.notify_one();
     }
 
     bool waitForStop(std::chrono::seconds delay, const std::atomic<bool>& stop)
@@ -182,6 +209,7 @@ public:
         requests_.clear();
         pendingKeys_.clear();
         completedBackends_.clear();
+        storedBackends_.clear();
         suppressedUntilByKey_.clear();
     }
 
@@ -205,6 +233,7 @@ private:
     std::deque<EpgMetadataMaterializationRequest> requests_;
     std::set<std::string> pendingKeys_;
     std::set<std::string> completedBackends_;
+    std::set<std::string> storedBackends_;
     std::map<std::string, std::pair<Clock::time_point,
         EpgMetadataMaterializationOutcome>> suppressedUntilByKey_;
 };

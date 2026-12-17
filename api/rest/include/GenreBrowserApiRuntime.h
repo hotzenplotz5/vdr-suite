@@ -52,7 +52,8 @@ public:
         const std::string& backendId,
         std::int64_t fromTime,
         std::int64_t untilTime,
-        int enrichmentLimit = 8);
+        int enrichmentLimit = 8,
+        std::int64_t* nextEligibleEpoch = nullptr);
 
     bool tryHandleGet(
         const std::string& requestTarget,
@@ -91,6 +92,9 @@ public:
     // Read card summaries for a page already selected by the Recording query.
     bool recordingCards(const std::string& backendId,
         const std::vector<std::string>& nativeIds, GenreRecordingPage& result) const;
+
+    bool movieCollectionPage(const std::string& backendId, const std::string& provider,
+        long long collectionId, int limit, int offset, GenreRecordingPage& result) const;
 
     // Projects card facts and returns the private, non-wire grouping seed
     // for the daemon's backend-scoped opaque Series group key.

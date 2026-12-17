@@ -108,6 +108,91 @@ If the original response is lost, do **not** blindly submit another POST or gene
 
 Errors from the Public-v1 runtime use `application/problem+json` with stable `code`. An authorization rejection can occur earlier in the Security gate.
 
+## Native timer editor and manual TimerIntent (integrated F5)
+
+The native editor and the durable Suite-owned TimerAssignment represent
+different ownership and completion semantics. Both use the established native
+VDR services. The F5 contracts below are source-integrated in PR #563
+on `main`; the remaining weekly/AUX/VPS/conflict hardware cases are in the
+[central F8 matrix](../docs/development/public-v1-final-hardware-acceptance.md).
+
+All native-timer reads and item writes select one explicit `backendId`
+(query), while CREATE selects the exact backend in its body. Use the
+existing actor's scoped `timers.view`, `timers.create`, `timers.modify`
+or `timers.delete` permission, as specified per operation. A Human
+Browser Session needs CSRF on writes and effective permission; no blanket
+administrator requirement is introduced. Device mutations require the
+existing exact backend Device grant. Consult [OpenAPI](openapi.json)
+for actor alternatives and exact request/response fields.
+
+| Method and path (after /api/v1) | Meaning |
+| --- | --- |
+| GET /native-timers | Snapshot, offset/limit (max 30), not a live native list |
+| GET /native-timers/{timerId} | Exact native item, conditional ETag only for verified binding |
+| GET /native-timers/{timerId}/aux | Unconditional opaque provider AUX snapshot, no ETag |
+| GET /native-timers/live/list | Live editor inventory in VDR/provider order, including AUX and subtitle; no ETag |
+| GET /native-timers/conflicts/live | Existing epgsearch report, inspect available/checkAdvised/error as well as conflicts |
+| POST /epg/timer-intents | Event-owned durable admission; see [EPG TimerIntent](epg-timer-intents.md) |
+| POST /manual/timer-intents | Manual one-shot or attested VDR weekly durable admission |
+| POST /native-timers/actions/create | Synchronous native editor CREATE, including native weekly schedules without first date, VPS or disabled timers |
+| POST /native-timers/{timerId}/modifications | Durable managed/adopted update or toggle, strong If-Match + Idempotency-Key |
+| DELETE /native-timers/{timerId} | Durable managed/adopted native deletion, strong If-Match + Idempotency-Key |
+| POST /native-timers/{timerId}/direct-update | Synchronous existing native editor for verified external/unbound timer |
+| POST /native-timers/{timerId}/direct-delete | Synchronous existing native editor deletion of verified external/unbound timer |
+
+### Manual or weekly admission
+
+Send the selected backend, actual public channel, title, directory, absolute
+Unix-second `startAt` and `stopAt`, priority and lifetime (0–99), boolean
+`enabled`/`vps`, optionally `weekdays` and raw plugin `aux`, with one
+`Idempotency-Key`. The interval is under 24 hours. An omitted or
+`-------` weekday mask means one-shot; the seven positions represent
+Monday through Sunday (`MTWTFSS` with `-` for skipped days). A weekly first
+attested date must belong to the mask. VDR owns recurrence, not a series
+of independent Suite-created timers. Optional AUX is bounded opaque
+plugin data; the reserved Suite marker is server-owned. The server
+derives native local day/time and checks channel/CLOCK/preview before
+admission. Do not supply client-generated native day/HHMM on this route.
+
+HTTP 202 is an accepted durable Operation, not successful timer creation.
+Retain the same logical key and unchanged body for documented exact replay,
+and observe the Operation/native readback. Only the explicit pre-admission
+`native_editor_required` outcome means the prospective preview could not
+attest this schedule and no Operation was admitted. It may lead to the
+separate native editor CREATE on the user's behalf. A generic 409, timeout
+or unknown mutation result is **not** permission to submit a second CREATE.
+
+### Native editor and AUX
+
+Synchronous editor CREATE accepts the native day and weekday mask and
+integer native start/stop fields, with the existing VDR editor validation.
+Read the returned native `success` field even on HTTP 200. This route
+does not create a durable Suite Operation or TimerAssignment.
+The direct-update/delete routes are for verified external or unbound
+timers; managed/adopted timers retain the durable modification/deletion
+routes. An uncertain direct action requires independent observation, not
+an automatic retry. Neither direct action implicitly adopts a timer.
+
+For a verified managed timer, obtain the item ETag from its own GET.
+UPDATE supplies the complete documented native specification; TOGGLE
+changes only `enabled`. Omit both `expectedAux` and `aux` to preserve
+plugin metadata. To explicitly change or clear AUX, read the separate
+`/aux` subresource and send the observed `expectedAux` and replacement
+`aux` together. The native provider compares the original raw data and
+verifies the replacement by readback. Binding ETag alone does not cover
+AUX. A changed binding/AUX returns 412; do not overwrite blindly.
+
+The live list and conflict report are separate from prospective CREATE
+attestation. The legacy live reader may return an empty list after a
+provider failure; absence of rows alone is not proof of no native timers.
+The conflict report distinguishes unavailable from an empty successful
+report. Neither proves all future repeats conflict-free.
+
+The [reference client](../clients/reference-js/README.md) exposes the
+corresponding native, direct, manual and EPG helpers. The existing timer
+and search-timer ownership rules and [Operation status](operation-status.md)
+remain unchanged.
+
 ## Implementation and regression anchors
 
 - [Public runtime parser, serializer and POST mapping](rest/src/PublicApiRuntime.cpp)

@@ -56,7 +56,7 @@ MANDIR
 Recommended defaults:
 
 ```make
-PREFIX ?= /usr/local
+PREFIX ?= /usr
 BINDIR ?= $(PREFIX)/bin
 SBINDIR ?= $(PREFIX)/sbin
 SYSCONFDIR ?= /etc
@@ -65,7 +65,9 @@ DOCDIR ?= $(PREFIX)/share/doc/vdr-suite
 MANDIR ?= $(PREFIX)/share/man
 ```
 
-Package-style builds may override PREFIX=/usr.
+The default follows the system package layout (`/usr`). Distribution and
+explicit source-install overrides of `PREFIX` and the individual directories
+remain supported; `DESTDIR` is still used for staging.
 
 ---
 

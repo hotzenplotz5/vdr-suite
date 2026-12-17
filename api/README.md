@@ -2,19 +2,19 @@
 
 ## Status and scope
 
-The agreed F1–F7 feature scope is implemented in the integrated source on
+**Development of the agreed F1–F7 feature scope is complete.** It is integrated on
 `main` (PR [#563](https://github.com/hotzenplotz5/vdr-suite/pull/563),
 merge 2026-12-04). The feature freeze of 2026-11-30 still applies.
 This is **not a final API-v1 release or a claim that every route is hardware
-accepted**. The [OpenAPI 3.1 reference](openapi.json) documents **150 HTTP
-method/resource contracts across 126 path templates** at this documentation
+accepted**. The [OpenAPI 3.1 reference](openapi.json) documents **151 HTTP
+method/resource contracts across 127 path templates** at this documentation
 checkpoint, including explicitly first-party-private versioned routes.
 Coverage remains **partial**: counts are not proof of complete method,
 schema, error, grant or SDK equivalence.
 
 - [CURRENT](../docs/CURRENT.md) — current operational status.
-- [Feature-freeze roadmap](../docs/planning/public-v1-coverage-roadmap.md)
-  — agreed scope and historical implementation work.
+- [Completed F1–F7 scope record](../docs/planning/public-v1-coverage-roadmap.md)
+  — completed development, not an active roadmap.
 - [Central F8 acceptance matrix](../docs/development/public-v1-final-hardware-acceptance.md)
   — sole operative hardware acceptance plan, including accepted results.
 - [ADR-0048](../docs/adr/ADR-0048-public-api-versioning-error-compatibility-contract.md)
@@ -26,6 +26,14 @@ A versioned URL alone does not establish a public guarantee. Private browser
 cache/identity/EPG/operations and legacy provider adapters may remain; migrating
 them solely to change their URLs is not part of this release. Optional add-ons,
 platform packaging and TV applications have their own acceptance states.
+
+## Contract coverage and compatibility
+
+At the 13.12.2026 source checkpoint the OpenAPI document contains 151 method/path pairs across 127 templates. Seven operations explicitly carry `x-vdr-suite-contract-visibility: first-party-private`; the other 144 do not thereby establish unrestricted external compatibility. Device pairing POST is explicitly marked as a partial path. The [updated F1 inventory](../docs/development/api-v1-f1-parity-report.md) classifies all documented pairs and explains its historical browser wrapper limits. The existing [source guard](../tools/check_public_v1_openapi.py) checks audited handler and authorization anchors, headers and response descriptions; it is not full schema validation or runtime acceptance.
+
+Optional [Music development API](../addons/music/API-v1.md) is source-integrated and has reference-client helpers but intentionally does not yet appear in the audited partial OpenAPI. Its native provider, actor and browser-media boundaries remain as documented. Do not treat this as a missing F1–F7 release requirement or automatically promote it. Image Gallery/Media Tools and media transport are represented only in their documented audited scope.
+
+Use the [JavaScript reference client](../clients/reference-js/README.md) for supported method families, not as proof of one-to-one SDK coverage. A full future method/schema/error/grant/SDK comparison needs production route and security evidence per operation; no new API, mandatory release gate or compatibility claim follows from this inventory.
 
 ## Getting started
 
@@ -107,6 +115,7 @@ inferred from DTOs alone.
 | Live TV and media | [Device Live TV](device-live-tv-playback.md), [Recording playback, tracks, subtitles, trickplay, progress and shared resume](device-recording-playback.md) |
 | Events | [Device SSE](device-live-events.md), [Operation status/events](operation-status.md); browser event routes are first-party |
 | Optional add-ons | [Media Tools](../addons/media-tools/README.md), [Image Gallery](../addons/image-gallery/README.md), and the matching OpenAPI operations; availability and grants remain runtime-specific |
+| Music (independent development scope) | [Music development API](../addons/music/API-v1.md) — not part of the frozen F1–F7 contract or the audited OpenAPI count |
 
 ## Common client semantics
 
@@ -170,8 +179,7 @@ to legacy endpoints. Browser-only helpers are not external Device contracts.
 See the client guide for concrete call signatures and the
 [implementation](../clients/reference-js/public-v1-client.js).
 
-Samsung Tizen, Hisense VIDAA, Kodi and future clients use the same public
-server contract but supply their own credential storage, player and lifecycle.
+Samsung Tizen and Hisense VIDAA use the public server contract and supply their own credential storage, player and lifecycle. Kodi and other prospective external clients can use the same supported contracts; this does not assert an implemented Kodi add-on. [SuiteOSD](https://github.com/hotzenplotz5/vdr-plugin-suiteosd) is a native local-VDR interface: it uses the public API for Suite-owned functions, not as a replacement for native VDR playback, timers or plugin services.
 Historical Samsung channel-read evidence does not prove current TV playback
 or update persistence. Browser playback, seek, track change, resume and SRT
 were separately accepted on real yaVDR on 2026-12-03. Device-specific playback

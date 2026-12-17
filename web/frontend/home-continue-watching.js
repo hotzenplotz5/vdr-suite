@@ -25,6 +25,7 @@
   const ENDPOINT = '/api/v1/browser/recording-playback-sessions/progress';
   const HOME_RESUME_EVENT = 'vdr-suite:home-resume';
   let refreshGeneration = 0;
+  let refreshInFlight = null;
   let liveSource = null;
   let liveSequence = 0;
   let liveConnectionSequence = 0;
@@ -162,7 +163,10 @@
       image.remove();
       useFallback(artwork, fallback);
     });
-    image.src = publicPath(preview);
+    const artworkScheduler = global.VdrSuiteHomeArtwork;
+    if (artworkScheduler && typeof artworkScheduler.deferImage === 'function')
+      artworkScheduler.deferImage(image, publicPath(preview));
+    else image.src = publicPath(preview);
     artwork.appendChild(image);
     return artwork;
   }
@@ -222,7 +226,7 @@
       ? sync.flush()
       : Promise.resolve(true);
     return Promise.resolve(pendingWrites).catch(function () { return false; }).then(function () {
-      const refreshes = [refresh()];
+      const refreshes = [refresh({retainVisible: true, force: true})];
       const recentlyWatched = global.VdrSuiteHomeRecentlyWatched;
       if (recentlyWatched && typeof recentlyWatched.refresh === 'function') {
         refreshes.push(recentlyWatched.refresh());
@@ -548,6 +552,7 @@
     liveSequence = 0;
     liveConnectionSequence = 0;
     ++refreshGeneration; // An old actor/backend read must not repaint this rail.
+    refreshInFlight = null;
   }
   function scheduleLiveRefresh() {
     liveRefreshPending = true;
@@ -557,7 +562,8 @@
       liveRefreshScheduled = false;
       if (!liveRefreshPending || !liveReady()) return;
       liveRefreshPending = false;
-      refresh({retainVisible: true});
+      // A newer authoritative SSE change supersedes an older read.
+      refresh({retainVisible: true, force: true});
     });
   }
   function subscribeLive() {
@@ -610,14 +616,17 @@
     if (!browserSessionAuthenticated()) return Promise.resolve(false);
     const config = options && typeof options === 'object' ? options : {};
     const backendId = selectedBackendId();
+    if (config.force !== true && refreshInFlight && refreshInFlight.backendId === backendId)
+      return refreshInFlight.promise;
     const generation = ++refreshGeneration;
     const cacheOwner = global.VdrSuiteHomeCache;
     const cache = cacheOwner ? cacheOwner.begin('continue-watching', backendId, 'Weiterschauen', function () {
       return liveReady() && generation === refreshGeneration && selectedBackendId() === backendId;
     }) : null;
-    return post({operation: 'list', backendId}).then(function (payload) {
+    const request = post({operation: 'list', backendId}).then(function (payload) {
       if (!browserSessionAuthenticated() ||
           generation !== refreshGeneration || selectedBackendId() !== backendId) { if (cache) cache.cancel(); return false; }
+      render(payload && payload.items);
       if (cache) {
         const valid = (Array.isArray(payload && payload.items) ? payload.items : [])
           .map(normalizeItem).filter(Boolean);
@@ -629,7 +638,6 @@
           }));
         }
       }
-      render(payload && payload.items);
       return true;
     }).catch(function () {
       if (cache) cache.cancel();
@@ -637,10 +645,22 @@
           generation !== refreshGeneration || selectedBackendId() !== backendId) return false;
       if (config.retainVisible !== true) render([]);
       return false;
+    }).finally(function () {
+      if (refreshInFlight && refreshInFlight.promise === request) refreshInFlight = null;
     });
+    refreshInFlight = {backendId, promise: request};
+    return request;
   }
   function install() {
     installStyles();
+    const session = global.VdrSuiteBrowserSession;
+    if (session && typeof session.subscribe === 'function') {
+      session.subscribe(function (value) {
+        if (value && value.authenticated) return;
+        stopLive();
+        render([]);
+      });
+    }
     if (browserSessionAuthenticated() && backendSelectionReady() &&
         typeof global.setTimeout === 'function') {
       global.setTimeout(function () {

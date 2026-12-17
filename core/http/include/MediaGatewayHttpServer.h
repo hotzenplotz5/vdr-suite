@@ -10,6 +10,7 @@ class MediaAccessGrantAuthenticator;
 class MediaHlsArtifactReader;
 class MediaRouteLeaseRepository;
 class RecordingDirectSourceRegistry;
+class MediaFileSourceRegistry;
 
 class MediaGatewayHttpServer : public IHttpServer
 {
@@ -28,7 +29,8 @@ public:
         const MediaHlsArtifactReader& artifactReader,
         std::string workspaceRoot = "/var/cache/vdr-suite/media-sessions",
         const RecordingDirectSourceRegistry* directSourceRegistry = nullptr,
-        PublicSessionAuthorizer publicSessionAuthorizer = {});
+        PublicSessionAuthorizer publicSessionAuthorizer = {},
+        const MediaFileSourceRegistry* fileSources = nullptr);
 
     HttpServerResponse handleRequest(
         const HttpServerRequest& request) const override;
@@ -41,4 +43,5 @@ private:
     std::string workspaceRoot_;
     const RecordingDirectSourceRegistry* directSourceRegistry_ = nullptr;
     PublicSessionAuthorizer publicSessionAuthorizer_;
+    const MediaFileSourceRegistry* fileSources_ = nullptr;
 };

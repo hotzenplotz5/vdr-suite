@@ -357,6 +357,8 @@ struct PublicRecordingCardPresentation
     // Compact presentation only; no native identity, provider ID or path.
     std::string cardTitle;
     std::string cardMediaType;
+    // Optional film collection presentation, not a Recording action identity.
+    std::string movieCollectionGroupKey, movieCollectionName;
     // Page-independent grouping evidence for the existing Series UI.
     std::string seriesGroupKey;
     std::string seriesFolderTitle;
@@ -431,6 +433,7 @@ struct PublicRecordingCollectionRequest
     std::size_t offset = 0U;
     std::string homeView;
     int movieReleaseYearFrom = 0, movieReleaseYearTo = 0;
+    std::string movieCollectionOf, movieCollectionKey;
 };
 
 struct PublicRecordingCollectionResult
@@ -655,6 +658,10 @@ struct PublicGenreRecordingItem
     std::string cardMediaType;
     std::string preferredArtworkId;
     std::vector<std::string> seriesCoverGroupKeys = {};
+    // Manual Series cover is distinct from this episode's own poster.
+    std::string seriesCoverArtworkId, seriesCoverGroupKey;
+    // Optional film collection presentation, not a Recording action identity.
+    std::string movieCollectionGroupKey, movieCollectionName;
     // Page-independent grouping evidence for the existing Series UI.
     std::string seriesGroupKey;
     std::string seriesFolderTitle;
@@ -1793,9 +1800,16 @@ public:
         const std::string& actorId, const std::string& backendId,
         const std::string& sourceId, bool refresh, bool cachedFirst)>;
 
+    struct MediaImportCapabilityObservation {
+        bool available = false;
+        bool explicitlyDisabled = false;
+        MediaImportCapabilityObservation() = default;
+        MediaImportCapabilityObservation(bool value, bool disabled = false)
+            : available(value && !disabled), explicitlyDisabled(disabled) {}
+    };
     using MediaImportCapabilityLookup =
-        std::function<bool(const std::string& actorId,
-                           const std::string& backendId)>;
+        std::function<MediaImportCapabilityObservation(const std::string& actorId,
+                                                        const std::string& backendId)>;
 
     using BackendCollectionLookup =
         std::function<PublicBackendCollectionResult(
@@ -2069,6 +2083,8 @@ public:
 
     void registerMediaImportCapabilityLookup(MediaImportCapabilityLookup lookup);
     void resetMediaImportCapabilityLookup();
+    MediaImportCapabilityObservation observeMediaImportCapability(
+        const std::string& actorId, const std::string& backendId) const;
     bool lookupMediaImportCapability(const std::string& actorId,
                                      const std::string& backendId) const;
 

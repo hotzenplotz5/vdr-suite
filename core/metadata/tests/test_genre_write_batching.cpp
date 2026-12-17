@@ -62,6 +62,37 @@ int traceTransactions(
     return 0;
 }
 
+// Simulate a failed persisted-evidence read without denying unrelated writes.
+int denyGenreEvidenceRead(void*, int action, const char* table,
+    const char*, const char*, const char*)
+{
+    return action == SQLITE_READ && table != nullptr &&
+        std::string(table) == "suite_metadata_genre_assignments"
+        ? SQLITE_DENY : SQLITE_OK;
+}
+
+struct InterruptedSourceTrace
+{
+    sqlite3* database;
+    TransactionCounts counts;
+    bool interrupted = false;
+};
+
+int interruptEpgSource(unsigned type, void* context, void* statement, void* extra)
+{
+    auto& trace = *static_cast<InterruptedSourceTrace*>(context);
+    traceTransactions(type, &trace.counts, statement, extra);
+    if (type != SQLITE_TRACE_STMT || statement == nullptr) return 0;
+    const char* sql = sqlite3_sql(static_cast<sqlite3_stmt*>(statement));
+    if (sql != nullptr && std::string(sql).rfind(
+            "SELECT channel_id,event_id,start_time,end_time,content_descriptors FROM epg_events ", 0) == 0)
+    {
+        trace.interrupted = true;
+        sqlite3_interrupt(trace.database);
+    }
+    return 0;
+}
+
 // Exercise the same per-file transaction lease used by Agent command polling.
 // Inject expensive per-event SQLite work without depending on machine speed.
 struct SlowSyncTrace
@@ -254,6 +285,35 @@ int main()
         assert(counts.commits == 1);
         assert(counts.rollbacks == 0);
         assert(browseAssignmentCount(database.handle(), targetId) == 1);
+
+        // A failed evidence read must not be interpreted as a change and
+        // must not open a write transaction or retire existing targets.
+        counts = {};
+        assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+            traceTransactions, &counts) == SQLITE_OK);
+        assert(sqlite3_set_authorizer(database.handle(),
+            denyGenreEvidenceRead, nullptr) == SQLITE_OK);
+        assert(!repository.synchronizeEpgCache(
+            "default", 1699999999LL, 1700005401LL));
+        assert(sqlite3_set_authorizer(database.handle(), nullptr, nullptr) == SQLITE_OK);
+        assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+        assert(counts.begins == 0 && counts.commits == 0 && counts.rollbacks == 0);
+        assert(!database.transactionActive());
+        assert(browseAssignmentCount(database.handle(), targetId) == 1);
+
+        // An interrupted source SELECT is not an authoritative empty window.
+        InterruptedSourceTrace interrupted{database.handle(), {}, false};
+        assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+            interruptEpgSource, &interrupted) == SQLITE_OK);
+        assert(!repository.synchronizeEpgCache(
+            "default", 1699999999LL, 1700005401LL));
+        assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+        assert(interrupted.interrupted);
+        assert(interrupted.counts.begins == 0 && interrupted.counts.commits == 0);
+        assert(!database.transactionActive());
+        assert(browseAssignmentCount(database.handle(), targetId) == 1);
+        assert(repository.synchronizeEpgCache(
+            "default", 1699999999LL, 1700005401LL));
 
         // A changed DVB descriptor must still be persisted and reconciled.
         assert(database.execute(

@@ -89,6 +89,15 @@ public:
 
     bool recoverNonTerminalBundles();
 
+    // Local Music history is a bounded projection of confirmed canonical
+    // playback activity on already-issued sessions, never session creation.
+    enum class MusicActivity { Recorded, NotFound, Failed };
+    MusicActivity recordMusicActivity(const std::string& actorId,
+        const std::string& backendId, const std::string& sessionId);
+    std::optional<std::vector<std::string>> recentMusicTracks(
+        const std::string& actorId, const std::string& backendId,
+        unsigned limit) const;
+
     static bool supportsSecretHash(const std::string& secretHash);
 
 private:

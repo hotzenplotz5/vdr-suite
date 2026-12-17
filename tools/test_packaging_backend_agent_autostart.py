@@ -19,6 +19,187 @@ spec.loader.exec_module(subject)
 
 
 class AutostartTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        policy = patch.object(subject, "NATIVE_MEDIA_POLICY",
+                              Path(tmp.name) / "vdr-suite-media-tools.conf")
+        policy.start()
+        self.addCleanup(policy.stop)
+
+    def test_managed_policy_host_precedence_on_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            vendor, local = Path(tmp) / "vendor", Path(tmp) / "local"
+            with patch.object(subject, "MEDIA_VENDOR", vendor), \
+                    patch.object(subject, "MEDIA_LOCAL", local), \
+                    patch.object(subject, "read_root_owned_media_dropin",
+                                 side_effect=lambda p: p.read_text()):
+                empty = (set(), set(), set())
+                self.assertEqual(subject.media_policy(), empty)
+                vendor.write_text("inherit=/mnt/media\nwrite=/mnt/films\n")
+                self.assertEqual(subject.media_policy(), ({"/mnt/media", "/mnt/films"},
+                                                          {"/mnt/media"}, {"/mnt/media"}))
+                local.write_text("acl=/data/local\n")
+                vendor.write_text("inherit=/mnt/new\n")
+                self.assertEqual(subject.media_policy(), ({"/data/local"}, {"/data/local"}, set()))
+                local.write_text("")
+                self.assertEqual(subject.media_policy(), empty)
+                local.write_text("write=/\n")
+                with self.assertRaises(subject.NotReady):
+                    subject.media_policy()
+                os.environ["VDR_SUITE_MEDIA_WRITE_ROOTS"] = "/srv/old"
+                self.assertEqual(subject.media_policy(), ({"/srv/old"}, set(), set()))
+
+    def test_saved_children_automatically_follow_host_policy(self):
+        def selected(source, flag="", target="/srv/tv"):
+            line = f"local\tlocal-media-import\t{source}\t{target}\t*\tFilm{flag}\n"
+            return subject.selected_media_roots(line, "local", set(), {"/mnt/media"})
+        self.assertEqual(selected("/mnt/media/films"), {"/mnt/media/films"})
+        self.assertEqual(selected("/mnt/media/films", "\tcleanup"), {"/mnt/media/films"})
+        self.assertFalse(selected("/mnt/other/films", "\tcleanup"))
+        plain = "local\tlocal-media-import\t/mnt/media/films\t/srv/tv\t*\n"
+        self.assertEqual(subject.selected_media_roots(plain, "local", set(), {"/mnt/media"}),
+                         {"/mnt/media/films"})
+        self.assertFalse(subject.selected_media_roots(plain, "local", set()))
+        for path in ("/mnt/media", "/mnt/media/films/extra", "/mnt/media2/films",
+                     "/mnt/media/.admin", "/mnt/media/..", "/mnt/media//unsafe",
+                     "/mnt/media/dir%p", "/etc/systemd"):
+            self.assertFalse(selected(path), path)
+        self.assertFalse(selected("/mnt/media/films", target="/mnt/media/films/tv"))
+        with self.assertRaises(subject.NotReady):
+            selected("/mnt/media/films", "\tother")
+        with self.assertRaises(subject.NotReady):
+            subject.managed_media_entries(["children=/mnt/media", "acl=/mnt/media/films"])
+
+    def test_exact_native_scope_and_backend(self):
+        roots = subject.media_roots("/mnt/New/Film /media/usb")
+        rows = ("local\tlocal-media-import\t/mnt/New/Film\t/srv/tv\t*\tFilm\n"
+                "local\tlocal-media-root-0001\t/media/usb/other\t/srv/tv\t*\tOther\n")
+        self.assertEqual(subject.selected_media_roots(rows, "local", roots), {"/mnt/New/Film"})
+        self.assertEqual(subject.selected_media_roots(rows, "local", set()), set())
+        self.assertEqual(subject.selected_media_roots(rows, "local", {"/srv/tv"}), {"/srv/tv"})
+        with self.assertRaises(subject.NotReady):
+            subject.selected_media_roots(rows, "another", roots)
+        for unsafe in ("/", "/mnt", "/mnt/../etc", "/mnt/path%p", "/srv/x\nUser=root"):
+            with self.assertRaises(subject.NotReady):
+                subject.media_roots(unsafe)
+
+    def test_media_policy_uses_only_selected_host_roots(self):
+        env = dict(VDR_SUITE_MEDIA_WRITE_ROOTS="/srv/a /srv/b /srv/tv",
+                   VDR_SUITE_MEDIA_ACL_ROOTS="/srv/a",
+                   VDR_SUITE_MEDIA_INHERIT_ROOTS="/srv/a")
+        unit = dict(User="vdr", Group="vdr", FragmentPath="/lib/systemd/system/" + subject.UNIT,
+                    DropInPaths="", ExecStart=subject.AGENT_BIN + " --config " + str(subject.CONFIG))
+        rows = ("local\tlocal-media-import\t/srv/a\t/srv/tv\t*\tA\n"
+                "local\tlocal-media-root-0001\t/srv/read\t/srv/tv\t*\tR\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "fixture"
+            file.write_text(rows)
+            with patch.dict(os.environ, env), patch.object(subject, "MEDIA_LOCK", file), \
+                    patch.object(subject, "MEDIA_LEDGER", file), \
+                    patch.object(subject, "read_config", return_value="local"), \
+                    patch.object(subject, "properties", return_value=unit), \
+                    patch.object(subject.pwd, "getpwnam", return_value=Mock(pw_uid=42)), \
+                    patch.object(subject.os, "fstat", return_value=Mock(st_uid=0, st_mode=stat.S_IFREG | 0o644)), \
+                    patch.object(subject, "read_root_owned_media_dropin", return_value=rows), \
+                    patch.object(subject, "media_directory", side_effect=lambda path: os.open(tmp, os.O_RDONLY)) as opened, \
+                    patch.object(subject, "apply_directory_acl") as acl, \
+                    patch.object(subject, "sync_media_namespace") as sync:
+                subject.reconcile_media_paths()
+                sync.assert_called_once_with({"/srv/a", "/srv/tv"})
+                self.assertEqual([x.args[0] for x in opened.call_args_list], ["/srv/a", "/srv/tv"])
+                self.assertEqual(acl.call_count, 1)
+                self.assertEqual(acl.call_args.args[1:], (42, True))
+
+    def test_media_acl_never_unmasks_existing_permissions(self):
+        import struct
+        acl = subject.directory_acl(None, 0o750, 12345)
+        entries = list(struct.iter_unpack("<HHI", acl[4:]))
+        self.assertEqual([(t, p) for t, p, _ in entries],
+                         [(1, 7), (2, 7), (4, 5), (16, 7), (32, 0)])
+        self.assertEqual(subject.directory_acl(acl, 0o770, 12345), acl)
+        limited = acl.replace(struct.pack("<HHI", 16, 7, 0xffffffff),
+                              struct.pack("<HHI", 16, 5, 0xffffffff))
+        with self.assertRaises(subject.NotReady):
+            subject.directory_acl(limited, 0o750, 4567)
+        self.assertEqual(subject.directory_acl(limited, 0o750, 12345), limited)
+        with self.assertRaises(subject.NotReady):
+            subject.directory_acl(None, 0o700, 0)
+
+    def test_media_acl_real_isolated_directory_and_default(self):
+        import errno
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            root.chmod(0o750)
+            before = root / "existing"
+            before.mkdir(mode=0o700)
+            fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+            self.addCleanup(os.close, fd)
+            # A single-UID namespace cannot represent an unrelated uid.
+            mapped = [tuple(map(int, line.split())) for line in
+                      Path("/proc/self/uid_map").read_text().splitlines()]
+            uid = 12345 if any(a <= 12345 < a+n for a, _, n in mapped) else os.geteuid()
+            def install():
+                if uid == os.geteuid():
+                    subject.install_directory_entries(fd, os.fstat(fd).st_mode, uid, True)
+                else:
+                    subject.apply_directory_acl(fd, uid, True)
+            try:
+                install()
+            except OSError as e:
+                if e.errno == errno.ENOTSUP:
+                    self.skipTest("test mount without POSIX ACLs")
+                raise
+            actual = os.getxattr(fd, "system.posix_acl_access")
+            self.assertEqual(actual, subject.directory_acl(None, 0o750, uid))
+            self.assertEqual(os.getxattr(fd, "system.posix_acl_default"), actual)
+            install()
+            child = root / "child"
+            child.mkdir(mode=0o777)
+            self.assertEqual(os.getxattr(child, "system.posix_acl_access"), actual)
+            restricted = root / "restricted"
+            restricted.mkdir(mode=0o700)
+            self.assertEqual(stat.S_IMODE(restricted.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(before.stat().st_mode), 0o700)
+            self.assertNotIn("system.posix_acl_access", os.listxattr(before))
+
+    def test_runtime_overlay_no_restart_for_identical_paths(self):
+        with patch.object(subject, "read_root_owned_media_dropin",
+                          return_value=subject.MEDIA_HEADER + "[Service]\nReadWritePaths=-/srv/movies\n"), \
+                patch.object(subject, "MEDIA_RUNTIME", Mock()), \
+                patch.object(subject, "command") as execute:
+            subject.sync_media_namespace({"/srv/movies"})
+            execute.assert_not_called()
+
+    def test_media_reload_scope_and_rollback(self):
+        old = subject.MEDIA_HEADER + "[Service]\nReadWritePaths=-/mnt/older\n"
+        with patch.object(subject, "MEDIA_RUNTIME", Mock(parents=[])) as overlay, \
+                patch.object(subject, "read_root_owned_media_dropin", return_value=old), \
+                patch.object(subject, "atomic_media_file") as write, \
+                patch.object(subject, "command", side_effect=["b"*32, ""]) as execute:
+            subject.sync_media_namespace({"/mnt/movies"})
+            self.assertEqual(write.call_args_list[0].args,
+                             (overlay, subject.MEDIA_HEADER + "[Service]\nReadWritePaths=-/mnt/movies\n"))
+            write.assert_called_with(subject.MEDIA_RELOAD, "b"*32+"\n")
+            execute.assert_called_with(["systemctl", "daemon-reload"])
+            execute.side_effect = ["b"*32, subject.NotReady("failed"), ""]
+            with self.assertRaises(subject.NotReady):
+                subject.sync_media_namespace(set())
+            write.assert_called_with(overlay, old)
+
+    def test_native_media_policy_is_optional_and_failure_is_advisory(self):
+        with patch.object(subject, "command") as execute:
+            subject.apply_native_media_policy()
+            execute.assert_not_called()
+            subject.NATIVE_MEDIA_POLICY.touch()
+            subject.apply_native_media_policy()
+            execute.assert_called_once_with(["systemd-tmpfiles", "--create",
+                                             "vdr-suite-media-tools.conf"])
+            execute.side_effect = subject.NotReady("fixture failure")
+            with redirect_stderr(io.StringIO()) as output:
+                subject.apply_native_media_policy()
+            self.assertIn("could not be reapplied", output.getvalue())
+
     def test_check_does_not_enable_or_restart(self):
         with (
             patch.object(subject, "preflight", return_value=(
@@ -162,6 +343,41 @@ class AutostartTests(unittest.TestCase):
                     with self.assertRaises(subject.NotReady):
                         subject.preflight()
 
+
+    def test_only_reviewed_media_path_override_is_compatible_with_first_run(self):
+        path = subject.MEDIA_DROPINS[0]
+        for valid in ("[Service]\nReadWritePaths=-/data/tv\n",
+                      "[Service]\nReadWritePaths=/data/tv\nReadWritePaths=/data/import\n",
+                      '[Service]\nReadWritePaths="/srv/Media Files"\n'):
+            with patch.object(subject, "read_root_owned_media_dropin", return_value=valid):
+                self.assertTrue(subject.reviewed_media_dropins({"DropInPaths": path}))
+        for invalid in ("[Service]\nReadWritePaths=/\n",
+                        "[Service]\nReadWritePaths=/data/../etc\n",
+                        "[Service]\nReadWritePaths=/data/tv\nUser=root\n",
+                        "[Service]\nReadWritePaths=/data/tv\nExecStart=/bin/sh\n",
+                        "[Service]\nReadWritePaths=\n",
+                        "[Service]\nReadWritePaths=/data/%n\n",
+                        "[Service]\nReadWritePaths=/data/tv /etc\n"):
+            with patch.object(subject, "read_root_owned_media_dropin", return_value=invalid):
+                self.assertFalse(subject.reviewed_media_dropins({"DropInPaths": path}))
+        self.assertFalse(subject.reviewed_media_dropins(
+            {"DropInPaths": path + " /etc/systemd/system/custom.conf"}))
+        with patch.object(subject, "read_root_owned_media_dropin",
+                          side_effect=subject.NotReady("unsafe owner")):
+            self.assertFalse(subject.reviewed_media_dropins({"DropInPaths": path}))
+        standard = {
+            "LoadState": "loaded", "UnitFileState": "disabled",
+            "ActiveState": "active", "SubState": "running",
+            "User": "vdr", "Group": "vdr", "DropInPaths": path,
+            "FragmentPath": "/usr/lib/systemd/system/" + subject.UNIT,
+            "ExecStart": subject.AGENT_BIN + " --config " + str(subject.CONFIG)}
+        with (patch.object(subject, "properties", return_value=standard),
+              patch.object(subject, "read_root_owned_media_dropin",
+                           return_value="[Service]\nReadWritePaths=-/data/tv\n"),
+              patch.object(subject, "read_config", return_value="default"),
+              patch.object(subject, "check_identity", return_value=("agt_existing", "default")),
+              patch.object(subject, "read_status", return_value="agt_existing")):
+            self.assertEqual(subject.preflight(), ("disabled", "agt_existing", "default"))
 
     def test_mld_first_run_status_without_enrollment_or_service_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -590,6 +806,7 @@ class AutostartTests(unittest.TestCase):
                          return_value="ENROLLMENT_REQUIRED"),
             patch.object(subject, "read_config", return_value="default"),
             patch.object(subject, "channel_observation_source") as channels,
+            patch.object(subject, "apply_native_media_policy") as apply,
             patch.object(subject, "prepare_local_enrollment") as prepare,
             patch.object(subject, "initialize_fresh_local_provider_ownership") as owners,
             patch.object(subject, "activate_local_agent",
@@ -600,6 +817,7 @@ class AutostartTests(unittest.TestCase):
             self.assertEqual(subject.main(), 0)
             self.assertIn("LOCAL_BACKEND_SETUP=READY", output.getvalue())
             channels.assert_called_once()
+            apply.assert_called_once_with()
             prepare.assert_called_once()
             owners.assert_called_once_with("default")
             activate.assert_called_once()
@@ -786,8 +1004,10 @@ class AutostartTests(unittest.TestCase):
                          return_value="IDENTITY_PRESENT"),
             patch.object(subject, "configure_local_first_run") as config,
             patch.object(subject, "installer_onboard_local") as onboard,
+            patch.object(subject, "apply_native_media_policy") as apply,
         ):
             self.assertEqual(subject.automatic_first_run(), "ALREADY_CONFIGURED")
+            apply.assert_called_once_with()
             config.assert_not_called()
             onboard.assert_not_called()
 

@@ -1,5 +1,6 @@
 #include "SimpleHttpListener.h"
 #include "HttpListenerWakeup.h"
+#include "CoreHomeReadTiming.h"
 
 #include "HttpServerRequest.h"
 #include "HttpServerResponse.h"
@@ -44,13 +45,15 @@ constexpr auto SLOW_LISTENER_PHASE = std::chrono::seconds(2);
 
 void reportSlowListenerPhase(
     const char* phase,
-    std::chrono::steady_clock::time_point started)
+    std::chrono::steady_clock::time_point started,
+    const char* route = nullptr)
 {
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - started);
     if (elapsed >= SLOW_LISTENER_PHASE)
         std::cerr << "HTTP_LISTENER_STALL phase=" << phase
-                  << " duration_ms=" << elapsed.count() << std::endl;
+                  << " duration_ms=" << elapsed.count()
+                  << (route ? " route=" : "") << (route ? route : "") << std::endl;
 }
 
 // Trace only fixed phase labels and local monotonic durations. The ordinary
@@ -83,6 +86,9 @@ const char* coreHandlerPhase(const std::string& path)
     if (path == "/api/agent/v1/commands/poll") return "handler.agent_command_poll";
     if (path == "/api/agent/v1/heartbeat") return "handler.agent_heartbeat";
     if (path.rfind("/api/agent/v1/", 0) == 0) return "handler.agent_other";
+    if (path.find("recording-playback-sessions") != std::string::npos) return "handler.recording_playback";
+    if (path.find("artwork") != std::string::npos) return "handler.artwork";
+    if (path.find("genres") != std::string::npos) return "handler.genres";
     if (path.find("recordings") != std::string::npos) return "handler.recordings";
     if (path.find("epg") != std::string::npos) return "handler.epg";
     if (path.find("timers") != std::string::npos) return "handler.timers";
@@ -691,11 +697,13 @@ public:
     StreamResponseWriterPool(const StreamResponseWriterPool&) = delete;
     StreamResponseWriterPool& operator=(const StreamResponseWriterPool&) = delete;
 
-    bool enqueue(int socketFd, std::string headers, std::string streamPath)
+    bool enqueue(int socketFd, std::string headers, std::string streamPath,
+                 std::function<std::string()> streamRead = {})
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopping_ || jobs_.size() >= maximumPending_) return false;
-        jobs_.push_back(Job{socketFd, std::move(headers), std::move(streamPath)});
+        jobs_.push_back(Job{socketFd, std::move(headers), std::move(streamPath), std::move(streamRead),
+                            std::chrono::steady_clock::now()});
         condition_.notify_one();
         return true;
     }
@@ -725,6 +733,8 @@ private:
         int socketFd = -1;
         std::string headers;
         std::string streamPath;
+        std::function<std::string()> streamRead;
+        std::chrono::steady_clock::time_point enqueued;
     };
 
     bool stopping() const
@@ -777,7 +787,17 @@ private:
 
     void stream(Job& job)
     {
+        const auto started = std::chrono::steady_clock::now();
         if (!writeAll(job.socketFd, job.headers)) return;
+        if (job.streamRead) {
+            try {
+                while (!stopping()) {
+                    const auto bytes = job.streamRead();
+                    if (bytes.empty() || !writeStreamAll(job.socketFd,bytes.data(),bytes.size(),"file")) break;
+                }
+            } catch (...) { /* Source loss terminates the current response. */ }
+            return;
+        }
 
         struct stat status {};
         if (::lstat(job.streamPath.c_str(), &status) != 0 || !S_ISFIFO(status.st_mode))
@@ -787,11 +807,15 @@ private:
             job.streamPath.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (input < 0) return;
 
-        const auto firstDataDeadline =
-            std::chrono::steady_clock::now() + STREAM_FIRST_DATA_TIMEOUT;
+        const auto fifoOpened = std::chrono::steady_clock::now();
+        const auto firstDataDeadline = fifoOpened + STREAM_FIRST_DATA_TIMEOUT;
         bool sawData = false;
         const std::string correlation =
             std::filesystem::path(job.streamPath).parent_path().filename().string();
+        const bool live = std::filesystem::path(job.streamPath).filename() == "live.fmp4";
+        const auto ms = [](auto from, auto to) {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count();
+        };
         char buffer[64 * 1024];
 
         while (!stopping()) {
@@ -810,13 +834,25 @@ private:
             if (ready > 0 && (descriptor.revents & POLLIN) != 0) {
                 const ssize_t received = ::read(input, buffer, sizeof(buffer));
                 if (received > 0) {
+                    const bool first = !sawData;
                     sawData = true;
+                    const auto readAt = first && live ? std::chrono::steady_clock::now() : fifoOpened;
                     if (!writeStreamAll(
                             job.socketFd,
                             buffer,
                             static_cast<std::size_t>(received),
                             correlation)) {
                         break;
+                    }
+                    if (first && live) {
+                        const auto sent = std::chrono::steady_clock::now();
+                        std::cerr << "live_first_http_bytes workspace=" << correlation
+                                  << " queue_ms=" << ms(job.enqueued, started)
+                                  << " headers_fifo_ms=" << ms(started, fifoOpened)
+                                  << " fifo_wait_ms=" << ms(fifoOpened, readAt)
+                                  << " first_write_ms=" << ms(readAt, sent)
+                                  << " total_writer_ms=" << ms(job.enqueued, sent)
+                                  << " bytes=" << received << std::endl;
                     }
                     continue;
                 }
@@ -838,6 +874,10 @@ private:
                 break;
         }
 
+        if (live && !sawData)
+            std::cerr << "live_first_http_bytes_missing workspace=" << correlation
+                      << " elapsed_ms=" << ms(job.enqueued, std::chrono::steady_clock::now())
+                      << std::endl;
         ::close(input);
     }
 
@@ -1399,6 +1439,7 @@ int SimpleHttpListener::runUntilStopped()
         std::function<std::string()> deferredMediaShrinkReview;
         HttpServerResponse deferredProviderResponse;
         std::string streamBodyPath;
+        std::function<std::string()> streamBodyRead;
         std::shared_ptr<DeviceLiveEventSubscription> deviceEvents;
         std::shared_ptr<BrowserLiveEventSubscription> browserEvents;
         std::shared_ptr<BrowserLiveEventSubscription> agentCommandEvents;
@@ -1406,6 +1447,7 @@ int SimpleHttpListener::runUntilStopped()
         if (!prepareClientResponse(
                 clientSocket,
                 useLocal,
+                completed->started,
                 std::move(completed->request),
                 rawResponse,
                 imageResponse,
@@ -1413,6 +1455,7 @@ int SimpleHttpListener::runUntilStopped()
                 deferredMediaShrinkReview,
                 deferredProviderResponse,
                 streamBodyPath,
+                streamBodyRead,
                 deviceEvents,
                 browserEvents,
                 agentCommandEvents)) {
@@ -1474,11 +1517,11 @@ int SimpleHttpListener::runUntilStopped()
             continue;
         }
 
-        if (!streamBodyPath.empty()) {
+        if (!streamBodyPath.empty() || streamBodyRead) {
             if (streamWriters.enqueue(
                     clientSocket,
                     std::move(rawResponse),
-                    std::move(streamBodyPath))) {
+                    std::move(streamBodyPath), std::move(streamBodyRead))) {
                 continue;
             }
             writeClientResponse(streamQueueBusyResponse());
@@ -1493,6 +1536,7 @@ int SimpleHttpListener::runUntilStopped()
                     std::move(deferredImageResponse))) {
                 continue;
             }
+            std::cerr << "CORE_HOME_PERF phase=image_writer_capacity status=503\n";
             writeClientResponse(imageQueueBusyResponse());
             close(clientSocket);
             continue;
@@ -1602,6 +1646,7 @@ int SimpleHttpListener::createListeningSocket() const
 bool SimpleHttpListener::prepareClientResponse(
     int clientSocket,
     bool localOsdPeer,
+    std::chrono::steady_clock::time_point acceptedAt,
     HttpServerRequest request,
     std::string& rawResponse,
     bool& imageResponse,
@@ -1609,6 +1654,7 @@ bool SimpleHttpListener::prepareClientResponse(
     std::function<std::string()>& deferredMediaShrinkReview,
     HttpServerResponse& deferredProviderResponse,
     std::string& streamBodyPath,
+    std::function<std::string()>& streamBodyRead,
     std::shared_ptr<DeviceLiveEventSubscription>& deviceEvents,
     std::shared_ptr<BrowserLiveEventSubscription>& browserEvents,
     std::shared_ptr<BrowserLiveEventSubscription>& agentCommandEvents) const
@@ -1637,11 +1683,25 @@ bool SimpleHttpListener::prepareClientResponse(
     request.deferCacheRefresh = request.deferLiveTimerRead;
     const auto handlerStarted = std::chrono::steady_clock::now();
     HttpServerResponse response = server_.handleRequest(request);
+    if (const auto* route = vdrsuite::http::homeReadRoute(request.method, request.path)) {
+        const auto finished = std::chrono::steady_clock::now();
+        const auto receiveUs = vdrsuite::http::homePerfUs(acceptedAt, handlerStarted);
+        const auto handlerUs = vdrsuite::http::homePerfUs(handlerStarted, finished);
+        // Pre-accept kernel backlog is NOT included in receiveUs. Deferred
+        // image work keeps its independent artwork-queue/preview timings.
+        vdrsuite::http::appendHomeTiming(response.headers, "core-receive", receiveUs);
+        vdrsuite::http::appendHomeTiming(response.headers, "core-handler", handlerUs);
+        if (receiveUs + handlerUs >= 250000 || response.statusCode == 503)
+            std::cerr << ("CORE_HOME_PERF route=" + std::string(route) +
+                " receive_us=" + std::to_string(receiveUs) +
+                " handler_us=" + std::to_string(handlerUs) +
+                " status=" + std::to_string(response.statusCode) + "\n");
+    }
     if (corePerfTrace()) reportCorePerf(coreHandlerPhase(request.path), handlerStarted);
     reportSlowListenerPhase(
         request.path.rfind("/api/agent/v1/", 0) == 0
             ? "agent-handler" : "http-handler",
-        handlerStarted);
+        handlerStarted, coreHandlerPhase(request.path));
     if (response.deferredLiveTimerBody.valid() || response.deferredCacheRefresh ||
         response.deferredProviderRead) {
         deferredProviderResponse = std::move(response);
@@ -1690,12 +1750,13 @@ bool SimpleHttpListener::prepareClientResponse(
     }
     imageResponse = isImageResponse(response);
     streamBodyPath = response.streamBodyPath;
+    streamBodyRead = std::move(response.streamBodyRead);
     deviceEvents = response.deviceEventSubscription;
     browserEvents = response.browserEventSubscription;
     agentCommandEvents = response.agentCommandEventSubscription;
     const auto serializationStarted = std::chrono::steady_clock::now();
     rawResponse = serializeResponse(
-        response, !streamBodyPath.empty() || static_cast<bool>(deviceEvents) ||
+        response, !streamBodyPath.empty() || static_cast<bool>(streamBodyRead) || static_cast<bool>(deviceEvents) ||
                   static_cast<bool>(browserEvents) || static_cast<bool>(agentCommandEvents));
     reportCorePerf("http.serialization", serializationStarted);
     return true;

@@ -60,6 +60,8 @@ const char* subtitleFormatName(MediaSubtitleFormat format)
 {
     switch (format) {
     case MediaSubtitleFormat::Dvb: return "dvb-subtitle";
+    case MediaSubtitleFormat::Dvd: return "dvd-subtitle";
+    case MediaSubtitleFormat::Pgs: return "pgs-subtitle";
     case MediaSubtitleFormat::Teletext: return "teletext";
     case MediaSubtitleFormat::WebVtt: return "webvtt";
     case MediaSubtitleFormat::SubRip: return "subrip";
@@ -193,6 +195,12 @@ bool RecordingMediaTrackContract::subtitleTrackSelectable(MediaSubtitleFormat fo
     return RecordingSubtitleWebVtt::supports(format);
 }
 
+bool RecordingMediaTrackContract::bitmapSubtitleFormat(MediaSubtitleFormat format)
+{
+    return format == MediaSubtitleFormat::Dvd || format == MediaSubtitleFormat::Pgs ||
+        format == MediaSubtitleFormat::Dvb;
+}
+
 std::string RecordingMediaTrackContract::json(
     const MediaSourceDescriptor& source,
     int selectedAudioStreamIndex,
@@ -202,7 +210,8 @@ std::string RecordingMediaTrackContract::json(
     const std::string& subtitleSelectionReason,
     bool subtitleOffSupported,
     int subtitleOffSelectedState,
-    int selectedSubtitleStreamIndex)
+    int selectedSubtitleStreamIndex,
+    bool bitmapDeliveryAvailable)
 {
     std::string result = "{\"audio\":{";
     result += "\"selectionSupported\":";
@@ -237,6 +246,12 @@ std::string RecordingMediaTrackContract::json(
     result += "\"selectionSupported\":";
     result += subtitleSelectionSupported ? "true" : "false";
     result += ",\"selectionReason\":" + nullableString(subtitleSelectionReason);
+    bool bitmapSupported = false;
+    if (bitmapDeliveryAvailable) {
+        for (const auto& track : source.subtitleStreams)
+            bitmapSupported = bitmapSupported || bitmapSubtitleFormat(track.format);
+    }
+    result += ",\"bitmapSelectionSupported\":" + std::string(bitmapSupported ? "true" : "false");
     result += ",\"offSupported\":" + std::string(subtitleOffSupported ? "true" : "false");
     result += ",\"offSelected\":";
     if (subtitleOffSelectedState < 0) result += "null";
@@ -253,6 +268,8 @@ std::string RecordingMediaTrackContract::json(
         result += "\"selectable\":" + std::string(selectable ? "true" : "false") + ',';
         result += "\"deliveryFormat\":";
         result += selectable ? "\"webvtt\"" : "null";
+        if (bitmapDeliveryAvailable && bitmapSubtitleFormat(track.format))
+            result += ",\"bitmapDeliveryFormat\":\"bitmap-png\"";
         result += ",\"roles\":" + subtitleRoles(track) + ',';
         result += "\"default\":" + std::string(track.defaultTrack ? "true" : "false") + ',';
         result += "\"forced\":" + std::string(track.forced ? "true" : "false") + ',';

@@ -6,7 +6,11 @@
 
 The current implemented version is **Public API v1**, not v2.
 
-## Aktueller ST.V1.7-Integrationsstand (17.11.2026)
+## Aktueller Vertragsstand (04.12.2026)
+
+PR #563 ist auf `main` integriert. F5 hat die Human-Suchtimer-Rechteparität und die vollständige bestehende EPG-Entwurfsvorschau (einschließlich Kanal-/Dauer-/Zeit-/Wochentagsfilter) ergänzt. Human-Sessions verwenden bestehende aktionsspezifische Grants und Browser-CSRF; eine Administratorpflicht besteht nicht. Die Detail- und gespeicherte Vorschau wurden am 04.12. im realen yaVDR-Browser bestätigt. Aktiver CREATE, noch unbelegte Spezialfälle und Device-/MLD-Nachweise bleiben in der [zentralen F8-Matrix](../docs/development/public-v1-final-hardware-acceptance.md). Der reguläre epgsearch-Vertrag vom 17.11. bleibt gültig. Ältere Source-Checkpoints unten sind historische Evidenz.
+
+## ST.V1.7 – historischer Integrationsstand (17.11.2026)
 
 **Aktueller yaVDR-Web-Nachweis (17.11.2026):** Code `b5ae3cc27cb25f6950e641781060a1b5a68f510d` installiert und laufend; C++-Build, Installation, Frontend-Dateivergleich und [VDR-Suite CI #12790](https://github.com/hotzenplotz5/vdr-suite/actions/runs/44098825862) PASS. CREATE (inaktiv), LIST, UPDATE (Suchbegriff), ACTIVATE, DEACTIVATE und DELETE sind im Browser vom Betreiber bestätigt. Der vorhandene Test-Suchtimer wurde aktiviert, deaktiviert und gelöscht; die Liste zeigt anschließend 0 SearchTimer. Der HTTP-503-Blocker der getesteten Verwaltung ist beseitigt. Keine Wiederholung dieser bestätigten Aktionen. Aktiver CREATE, vollständiges Feld-UPDATE, separat erfasste neue Operations-/Provider-Evidenz, Preview-503-Abnahme und MLD-/TV-Device-End-to-End bleiben im jeweils unbelegten Umfang offen.
 Siehe [zentrale Abnahme](../docs/development/public-v1-final-hardware-acceptance.md#stv17--yavdr-web-praxisabnahme-17112026).
@@ -136,15 +140,42 @@ Source CI and package builds are required for the exact integration commit; the 
   Response is no-store.
 - This previews **existing** rules only, not a new-rule form. CREATE and version-fenced mutations use separate routes and authorization; this read-only preview does not evaluate full blacklist/duplicate policy, allow lossless settings editing or mutate native VDR Timers.
 
-## Draft preview of a new rule (Device, read-only)
+## Draft preview of a new rule (read-only)
 
-`GET /api/v1/search-timers/draft-preview?backend=<id>&query=<encoded>&mode=<0|1|2|3|5>&compareTitle=<0|1>&compareSubtitle=<0|1>&compareSummary=<0|1>[&tolerance=<0..3>][&limit=<1..30>]`
+`GET /api/v1/search-timers/draft-preview?backend=<id>&query=<encoded>&mode=<0|1|2|3|4|5>&compareTitle=<0|1>&compareSubtitle=<0|1>&compareSummary=<0|1>[&tolerance=<0..3>][&limit=<1..40>]`
 
-- Verified paired Device with both `searchtimers.view@backend` and `epg.view@backend`. An authorized Human Browser session uses the same service; no mutation, no native ID or backend credential.
-- `backend` must be explicit and exactly scoped; `query` is URL encoded, 2–240 decoded bytes; complete query string ≤900 bytes. Every comparison flag and the mode must be explicit. Allowed modes: phrase 0, all words 1, any word 2, exact 3, fuzzy 5. Regex and unmodeled controls rejected. `tolerance` is valid only for fuzzy matching.
-- Uses the **same** `SearchTimerPreviewService` and ready backend EPG cache as the existing rule preview and Web. Only its implemented EPG text comparison/match semantics are covered; channel/duration filters, blacklists, repeat avoidance, recording settings and full epgsearch planning are **not evaluated** and are therefore rejected if supplied. Clients must label the result **EPG match-only, not an exact recording forecast**.
-- Response: `{backendId,totalCount,items:[{title,subtitle,channelId,startTime,endTime}],meta:{partial:false,epgInput:"ready",evaluation:"epg-match-only"}}`. `limit` default/max 30. Empty valid match is 200/`[]`; cache/backend unavailable 503. 400 for unsupported options, duplicate/oversized/mismatched query; 401/403 for authentication/grants. `Cache-Control: no-store`.
-- **Does not authorize CREATE**. A real SearchTimer CREATE requires separate permission, backend write policy, idempotency, and authoritative post-creation readback. Do not reinterpret this GET as permission to save a rule.
+- Verified Device or authorized Human Browser Session with existing
+  `searchtimers.view` plus `epg.view` or `media.live.play` on the same
+  explicit backend. No mutation, native ID or backend credential.
+- Query is URL encoded, 1–240 decoded bytes; raw query string at most 10,000
+  bytes. Mode and all three comparison flags are explicit; at least one
+  comparison must be enabled. Modes: phrase 0, all words 1, any word 2,
+  exact 3, regex 4, fuzzy 5. Tolerance 0–3 only with mode 5.
+- Optional filters: `useChannel` (0 all, 1 channel/range with
+  `channelMin` and optional `channelMax`, 2 group with `channels`,
+  3 free-to-air), `useDuration` with `durationMinMinutes` and
+  `durationMaxMinutes` (native epgsearch HHMM duration despite wire
+  field name), `useTime` with local HHMM `startTime`/`stopTime`,
+  and `useDayOfWeek` with `dayOfWeek` (-127..127; native weekday
+  encoding, 0 Sunday). Enable flags are 0 or 1. The existing matcher
+  reports warnings where an accepted filter cannot be fully evaluated.
+- Uses the same `SearchTimerPreviewService` and ready EPG cache as the
+  Web editor. Blacklists, repeat avoidance, recording settings and native
+  recording decisions are not evaluated; unsupported request keys fail
+  with 400. Label the result **EPG matches, not a recording forecast**.
+- Response includes `backendId`, `totalCount`, `channelCount`,
+  `returnedCount`, earliest/latest start, bounded `items` (max 40)
+  including title/subtitle/channel/time and available descriptive
+  metadata, and `meta` with `partial:false`, `epgInput:"ready"`,
+  `evaluation:"epg-match-only"` and matcher warnings. Default limit 30.
+  HTTP 200 with zero matches differs from 503 unavailable; 400 for
+  malformed/unsupported parameters, 401/403 for auth/grants.
+  `Cache-Control: no-store`.
+- GET does not authorize CREATE. Actual CREATE requires independent
+  permission, backend write policy, idempotency and authoritative readback.
+
+See the exact [OpenAPI draft-preview operation](openapi.json) and
+`previewSearchTimerDraft` in the [reference client](../clients/reference-js/README.md).
 
 ## CREATE: vollständige aktive und inaktive epgsearch-Regel über Public API v1
 

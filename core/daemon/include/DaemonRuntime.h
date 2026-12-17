@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "ApiRouter.h"
 #include "DaemonMediaCheckRuntime.h"
 #include "DaemonMediaShrinkPlanRuntime.h"
@@ -183,6 +185,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <chrono>
 #include <functional>
 #include <thread>
 #include <memory>
@@ -192,6 +195,7 @@
 #include <vector>
 
 class VdrRecordingArtworkService;
+class MusicMediaSessionRuntime;
 
 struct PublicMediaImportAdmissionRequest;
 struct PublicMediaImportAdmissionResult;
@@ -208,7 +212,8 @@ public:
 private:
     static void handleSignal(int signalNumber);
     void pollVdrAndUpdateChangeFeed();
-    std::string providerPollGeneration(const std::string& backendId) const;
+    std::optional<std::string> providerPollGeneration(const std::string& backendId) const;
+    bool consumeNativeReplayEvidence(const vdrsuite::agent::native_replay::Observation& evidence);
     void publishCompletedVdrPolls();
     void stopProviderPolling();
     std::vector<VdrChangeEvent> collectVdrPollingChanges(BackendRuntimeContext& context);
@@ -219,6 +224,11 @@ private:
     void publishPendingSuiteBridgeRecordingHints();
     void publishMediaImportChanges();
     void pollScheduledMediaImport();
+    void runMediaToolsMaintenance(
+        std::chrono::steady_clock::time_point now,
+        std::chrono::steady_clock::time_point& lastDurableBatchProgress,
+        std::chrono::steady_clock::time_point& lastMediaImportPoll,
+        const std::function<void(const char*)>& reportPhase);
     void progressDurableMediaImportBatches();
     // Continue only Stage operations with explicit durable autoPublish=true.
     // Reuses the existing verified Publish operation; no second encoder job.
@@ -263,12 +273,20 @@ private:
     std::string resolveContinueWatchingPreferredArtwork(
         const VdrRecording& recording, const ManualRecordingMetadataAssignment& manual);
     void publishPendingHbbtvPresentationChanges();
+    void publishPendingMusicChanges();
+    static bool musicPayloadAvailable();
+    static bool weatherPayloadAvailable();
+    void appendWeatherReadbackCandidates(
+        std::vector<BackendPollingCoordinator::ReadbackCandidate>& candidates);
+    void notifyWeatherChanged(const std::string& backendId);
+    void publishWeatherChange(const std::string& backendId);
     std::unique_ptr<BackendRuntimeContext> createBackendRuntimeContext(
         const BackendNode& backend);
 
     bool initialized_;
     std::atomic<bool> externalVdrChangeHint_;
     std::atomic<bool> hbbtvPresentationChangedHint_{false};
+    std::atomic<bool> musicEventRefreshHint_{true};
     std::atomic<bool> suiteBridgeRecordingHint_{false};
     std::string hbbtvPresentationChangedBackendId_;
     std::atomic<bool> epgCacheWarmupStopRequested_;
@@ -291,6 +309,7 @@ private:
     Database database_;
     // EPG cache persistence owns a separate handle to the same state file.
     Database epgEventDatabase_;
+    Database recordingCacheStatusReadDatabase_;
     // Authentication reads use their own SQLite handle: the main runtime
     // connection is also used by background cache / metadata writers.
     Database backendAgentAuthReadDatabase_;
@@ -510,6 +529,7 @@ private:
 
     std::unique_ptr<ApiRouter> apiRouter_;
     std::unique_ptr<IHttpServer> httpServer_;
+    MusicMediaSessionRuntime* musicMediaSessionRuntime_ = nullptr;
     std::unique_ptr<SimpleHttpListener> httpListener_;
     std::unique_ptr<DaemonMediaCheckRuntime> mediaCheckRuntime_;
     std::unique_ptr<DaemonMediaShrinkPlanRuntime> mediaShrinkPlanRuntime_;

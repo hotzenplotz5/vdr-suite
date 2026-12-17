@@ -6,7 +6,7 @@ Diese Anleitung richtet sich an Betreiber, die **VDR-Suite erstmals einrichten**
 > Paketierung liegt nach [PR #494](https://github.com/hotzenplotz5/vdr-suite/pull/494)
 > auf [`main`](https://github.com/hotzenplotz5/vdr-suite/tree/main).
 > Das bestehende [VDR-Suite-Test-PPA](https://launchpad.net/~hotzenplotz5/+archive/ubuntu/vdr-suite)
-> bietet für Noble 24.04 und Resolute 26.04 die drei VDR-Suite-Pakete und
+> lieferte im dokumentierten Oktober-Test für Noble 24.04 und Resolute 26.04 die drei VDR-Suite-Basispakete und
 > `vdr-plugin-web` (amd64). Alle diese Pakete bleiben **experimentell**;
 > die PPA-Installation auf einem bestehenden yaVDR ist nicht allgemein
 > freigegeben. Vor jeder Installation Version, Architektur, VDR-ABI und
@@ -20,9 +20,7 @@ Daemon-/HTTP-Laufzeit und VDR-Plugin-ABI wurden isoliert für
 und
 [Resolute (Run #39070097283)](https://github.com/hotzenplotz5/vdr-suite/actions/runs/39070097283)
 geprüft. Das sind keine Hardware- oder Produktivmigrationstests.
-Die Launchpad-Daily-Veröffentlichung ist nicht eingeschaltet, weil diese
-ohne verpflichtendes GitHub-CI-Gate ablaufen würde; siehe
-[Packaging-Status](../packaging/README.md).
+Der damalige Daily-Status ist keine Aussage über aktuelle Launchpad-Rezepte. Aktuelle Kandidaten und deren Herkunft separat prüfen; siehe [Packaging-Status](../packaging/README.md).
 
 ## 1. Welchen Installationsfall habe ich?
 
@@ -37,20 +35,23 @@ VDR-Suite **ersetzt VDR nicht**. Tuner, Sender, EPG, Aufnahmeverzeichnis, VDR-Ti
 
 ## 2. Ubuntu-Pakete verstehen und PPA prüfen
 
-Die Paketierung unterscheidet drei installierbare Komponenten:
+Der [aktuelle Paketquellbaum](../debian/control) unterscheidet drei Basiskomponenten und zwei optionale Add-on-Pakete. Welche davon für das eigene System im PPA veröffentlicht sind, ist separat zu prüfen:
 
 | Paket | Aufgabe |
 | --- | --- |
 | `vdr-suite-daemon` | Zentrale Suite mit Webfrontend, APIs, Identitäten und SQLite-Zustand |
 | `vdr-plugin-suitebridge` | VDR-natives Plugin; muss exakt zur eingesetzten VDR-ABI passen |
-| `vdr-suite-backend-agent` | Optionaler bzw. topologieabhängiger Agent zur Anbindung weiterer VDR-Backends; **nicht** automatisch auf jedem Einzel-VDR nötig |
+| `vdr-suite-backend-agent` | Backend-Anbindung für lokale oder entfernte VDR-Systeme; Ersteinrichtung und Topologie bestimmen die tatsächliche Verwendung |
+| `vdr-suite-addon-media-tools` | Optional: [Medienimport, Prüfung, HEVC-Shrink](../addons/media-tools/README.md) |
+| `vdr-suite-addon-image` | Optional: [Bildergalerie](../addons/image-gallery/README.md) |
 
 **Für eine bereits bestehende Installation nur lesen, nicht installieren:**
 
 ```bash
 lsb_release -ds
 dpkg-query -W 'vdr*' 2>/dev/null || true
-apt-cache policy vdr-suite-daemon vdr-suite-backend-agent vdr-plugin-suitebridge
+apt-cache policy vdr-suite-daemon vdr-suite-backend-agent vdr-plugin-suitebridge \
+  vdr-suite-addon-media-tools vdr-suite-addon-image
 systemctl status vdr.service vdr-suite-daemon.service --no-pager
 ```
 
@@ -59,7 +60,8 @@ Ein neues, isoliertes Testsystem darf nach Prüfung der Paketquelle und einer be
 ```bash
 sudo add-apt-repository ppa:hotzenplotz5/vdr-suite
 sudo apt update
-apt-cache policy vdr-suite-daemon vdr-suite-backend-agent vdr-plugin-suitebridge
+apt-cache policy vdr-suite-daemon vdr-suite-backend-agent vdr-plugin-suitebridge \
+  vdr-suite-addon-media-tools vdr-suite-addon-image
 ```
 
 **Hier noch nicht blind installieren.** Für `vdr-plugin-suitebridge` müssen VDR-ABI und Paket-Abhängigkeiten passen; dafür kann zusätzlich die passende [Seahawk-VDR-PPA-Quelle](https://launchpad.net/~seahawk1986-hotmail/+archive/ubuntu/vdr-2.8.3) nötig sein. Ein PPA, das Launchpad **zum Bauen** verwendet, wird nicht automatisch zum APT-Repository des Nutzers. Vor der ersten Installation müssen außerdem vorhandene Dateien, systemd-Overrides, nginx-Snippets und `/var/lib/vdr-suite` auf Konflikte geprüft sein. Die derzeitige [P8-Installationsfreigabe](https://github.com/hotzenplotz5/vdr-suite/blob/main/docs/planning/packaging-p8-install-gate.md) ist für reale Übernahmen ausdrücklich noch blockiert.
@@ -71,7 +73,7 @@ dpkg-query -W vdr-suite-daemon vdr-suite-backend-agent vdr-plugin-suitebridge 2>
 dpkg -L vdr-suite-daemon
 ```
 
-**Nicht alle drei Dienste müssen auf einem Einzelserver aktiv sein.** Die experimentellen Pakete starten oder aktivieren daemon/Agent nicht automatisch; das ist Absicht. Der bereits installierte Backend-Agent hat nun einen separaten, geschützten **Abschluss-Schritt nach erfolgreicher Registrierung**: `vdr-suite-backend-agent-autostart --check` und anschließend, nach freigegebener Prüfung, `sudo vdr-suite-backend-agent-autostart --enable`. Der zweite Aufruf setzt den Autostart für spätere Hoststarts, **ohne** den laufenden Dienst neu zu starten oder Geräteidentitäten zu verändern. Die experimentelle Paketinstallation führt diesen Schritt niemals vor dem Enrollment aus; ein fertig integrierter Einrichtungsassistent, der ihn eigenständig nach erfolgreichem Enrollment aufruft, steht noch aus. Näheres im [Backend-Agent-Paketvertrag](../debian/README.md#after-enrollment-boot-activation-operator-opt-in-not-package-auto-start). Installation, Konfiguration und kontrollierter Dienststart sind verschiedene Schritte.
+**Erstinstallation und Update sind verschieden:** Der aktuelle Debian-Quellstand versucht bei einer echten Erstinstallation mit systemd, den Daemon zu aktivieren und zu starten. Der gemeinsame First-Run des Daemons versucht anschließend die lokale Agent-Einrichtung, soweit die vorhandenen Voraussetzungen erfüllt sind. Ein unenrollter Agent wird vom Paket nicht direkt gestartet. Bei Updates bleibt der vorhandene Dienstzustand erhalten. Das ist der implementierte Ablauf, kein Nachweis für jedes veröffentlichte Paket oder jede Topologie. Die [gemeinsame Ersteinrichtung](planning/distribution-first-run-setup.md) und die [Paketübersicht](../packaging/README.md) beschreiben die Details. Bei bestehender Installation zunächst den tatsächlich laufenden Zustand prüfen, nicht vorsorglich Dienste neu starten oder neu enrollen.
 
 ## 3. Erste Datenbank: Was wird angelegt?
 
@@ -333,7 +335,7 @@ Vertiefung: [Benutzer und Grants](../api/accounts-and-grants.md), [TV-/Geräteko
 | --- | --- |
 | **Paket fehlt / Abhängigkeit nicht erfüllbar** | Paketversion/Ubuntu-Serie/Architektur per `apt-cache policy`; VDR-ABI und nötige eigene APT-Quelle. |
 | **Paketinstallation verweigert fremde Dateien** | **Nicht** `dpkg --force-overwrite` nutzen. P6/P8-Kollisionsschutz befolgen und Eigentümer von Binärdatei, nginx, systemd und DB klären. |
-| **Daemondienst läuft nicht** | Bei Testpaketen ist Autostart absichtlich deaktiviert; zuerst Konfiguration, Servicepfad und installierte Abhängigkeiten prüfen. |
+| **Daemondienst läuft nicht** | Tatsächlich installierte Paketversion, Dienstzustand, First-Run und Journal prüfen; ältere Testpakete können abweichendes Startverhalten haben. |
 | **Browser zeigt 404 / keine Anmeldung** | Tatsächlichen HTTPS-Pfad, nginx-Include, Proxy-Prefix und Browser-Session prüfen, nicht blind neue Ports freigeben. |
 | **Erster Admin lässt sich nicht claimen** | Bereits beanspruchter Server? Kurzlebiges Secret abgelaufen oder schon verbraucht? Richtige Datenbank und Route? Setup ist keine wiederholbare Passwort-Rücksetzung. |
 | **Keine Sender/EPG/Aufnahmen** | Native VDR-Daten, Plugin-/Agent-Verbindung, Backendwahl, Dateirechte und Benutzer-Grants unterscheiden. |

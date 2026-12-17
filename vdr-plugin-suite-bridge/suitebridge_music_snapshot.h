@@ -3,6 +3,7 @@
 #define VDR_SUITE_BRIDGE_MUSIC_SNAPSHOT_H
 
 #include "suitebridge_command_result.h"
+#include "suitebridge_json_text.h"
 #include <stdint.h>
 #include <cstring>
 #include <sstream>
@@ -32,8 +33,22 @@ struct MP3EventV1 {
 inline bool IsSuiteBridgeMusicEvent(const MP3EventV1 &event)
 {
   return event.size == sizeof(event) && event.state.size == sizeof(event.state) &&
-      event.state.sequence != 0 && event.kind >= 1 && event.kind <= 6;
+      event.state.sequence != 0 && event.kind >= 1 && event.kind <= 7;
 }
+
+// Native event owner calls this on the VDR thread. First events, sequence
+// gaps/restarts, changed library revisions and scan/library events are broad.
+class SuiteBridgeMusicChangeClassifier {
+  uint64_t sequence_=0, libraryRevision_=0;
+public:
+  bool CatalogMayHaveChanged(const MP3EventV1 &event) {
+    const bool broad=!sequence_ || event.state.sequence!=sequence_+1 ||
+        event.state.libraryRevision!=libraryRevision_ || event.kind==5 || event.kind==6;
+    sequence_=event.state.sequence;libraryRevision_=event.state.libraryRevision;
+    return broad;
+  }
+  void Reset(){sequence_=libraryRevision_=0;}
+};
 
 namespace suitebridge_music {
 // Text may be truncated by fixed-size provider fields or use legacy charset.
@@ -41,41 +56,8 @@ namespace suitebridge_music {
 template<std::size_t N>
 void AppendText(std::ostringstream &out, const char (&field)[N])
 {
-  const auto *s = reinterpret_cast<const unsigned char *>(field);
-  const auto *end = static_cast<const unsigned char *>(std::memchr(s, 0, N));
-  const std::size_t length = end ? static_cast<std::size_t>(end - s) : N;
-  constexpr char hex[] = "0123456789abcdef";
-  out << '"';
-  for (std::size_t i = 0; i < length;) {
-    const unsigned char c = s[i];
-    if (c < 0x80) {
-      if (c == '"' || c == '\\') out << '\\' << static_cast<char>(c);
-      else if (c < 0x20) out << "\\u00" << hex[c >> 4] << hex[c & 15];
-      else out << static_cast<char>(c);
-      ++i;
-      continue;
-    }
-    const std::size_t n = c >= 0xc2 && c <= 0xdf ? 2 :
-        c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 0;
-    bool valid = n && n <= length - i;
-    for (std::size_t j = 1; valid && j < n; ++j)
-      valid = (s[i + j] & 0xc0) == 0x80;
-    if (valid && n >= 3) {
-      const auto second = s[i + 1];
-      valid = !(c == 0xe0 && second < 0xa0) &&
-          !(c == 0xed && second >= 0xa0) &&
-          !(c == 0xf0 && second < 0x90) &&
-          !(c == 0xf4 && second >= 0x90);
-    }
-    if (valid) {
-      out.write(reinterpret_cast<const char *>(s + i), n);
-      i += n;
-    } else {
-      out << "\\ufffd";
-      ++i;
-    }
-  }
-  out << '"';
+  const char *end = static_cast<const char *>(std::memchr(field, 0, N));
+  suitebridge_json::AppendText(out, std::string_view(field, end ? end - field : N));
 }
 } // namespace suitebridge_music
 

@@ -86,7 +86,7 @@ Die Discovery soll **ohne gestarteten cefbrowser** funktionieren. Das eigenstän
 ## Referenzen
 
 - [ADR-0054 Broadcast Companion](../adr/ADR-0054-broadcast-companion-teletext-hbbtv.md)
-- [ADR-0068 Add-on-/Paketgrenze](../adr/ADR-0068-optional-addons-and-source-packaging.md)
+- [ADR-0069 Add-on-/Paketgrenze](../adr/ADR-0069-optional-addons-and-source-packaging.md)
 - [Add-on-Plattform-Roadmap](addon-platform-roadmap.md)
 - [HbbTV-Installation](../hbbtv-installation.md)
 - [Upstream-PR #1 / Review-Kommentar](https://github.com/Zabrimus/vdr-plugin-web/pull/1)

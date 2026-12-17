@@ -1,174 +1,46 @@
 # Music — optional Add-on Roadmap
 
-Started 2026-12-01 on `main`; no runtime activation or host installation.
-Product owner: native [VDR MP3 plugin](https://github.com/hotzenplotz5/vdr-plugin-mp3)
-on `master`. Manifest: [modules/music](../../modules/music/README.md).
-Package: `vdr-suite-addon-music`. This non-numbered workstream does not reopen
-completed Suite phases or authorize Phase 70. Existing API/performance work
-continues independently.
+**Initial development integrated into main on 06.12.2026** ([PR #569](https://github.com/hotzenplotz5/vdr-suite/pull/569), `de275b5739e4c0281b59b853955dadf220180642`). Existing `work/music-addon` continues independent follow-up work; no automatic merge or installation. Native [VDR MP3](https://github.com/hotzenplotz5/vdr-plugin-mp3) remains catalog/native playback owner.
 
-## MUSIC.0 — verified inventory and integration design (in progress)
+| Scope | Status / remaining work |
+| --- | --- |
+| MUSIC.0 | Initial inventory and integration architecture completed. |
+| MUSIC.1–3 | Initial native integration, API and web UI source-merged; further UI/behavior improvements on existing branch. |
+| MUSIC.4 | Independent browser playback implemented; real local source lookup and observed browser playback confirmed 09.12.; physical gapless/codec/seek/concurrent playback acceptance remains separate. |
+| MUSIC.5 | Further native clients/remote integration later; no duplicate MP3 ABI. |
+| MUSIC.6 | Complete optional Debian Music package and real distribution acceptance outstanding. |
+| MUSIC.H / MUSIC-PERF | Existing Home/global player, library presentation and measured performance follow-up; no new player or scanner. Retain the approved outstanding MUSIC-PERF.10–12 scope. |
 
-Source evidence: Suite `63af08773c2007dd85fa193d2088e311a8cce7e1`;
-MP3 `49603d937933598ff697e9c6db5b8ce408c02598`.
-Native ABI: [service.h](https://github.com/hotzenplotz5/vdr-plugin-mp3/blob/49603d937933598ff697e9c6db5b8ce408c02598/service.h),
-[ServiceCatalog](https://github.com/hotzenplotz5/vdr-plugin-mp3/blob/49603d937933598ff697e9c6db5b8ce408c02598/music-service-catalog.h),
-[dispatch](https://github.com/hotzenplotz5/vdr-plugin-mp3/blob/49603d937933598ff697e9c6db5b8ce408c02598/mp3.c#L4395),
-[EventBus](https://github.com/hotzenplotz5/vdr-plugin-mp3/blob/49603d937933598ff697e9c6db5b8ce408c02598/music-events.h).
-Native UI reference: MP3-13.12 `622e53b0a2b2149b33eb99eaa529402a4ed6ec2e`
-and album count `7142cf310b5c8e5afffeffee5c368a4778ba74d7`;
-[track-count CI](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46717505952)
-15/15 jobs successful as observed on 2026-12-01. Real track-count hardware
-acceptance remains separate.
+[Implementation](README.md) · [Music API](API-v1.md) · [Previous full roadmap](https://github.com/hotzenplotz5/vdr-suite/blob/09250e3060737d0ddbb3ef319ac505b25761a5fa/addons/music/ROADMAP.md). Initial completion does not assert that every later branch candidate is merged, all playback cases pass or the package is published. No new release prerequisite for core API v1.
 
-| Requirement | Existing provider contract | Remaining work |
+## MUSIC-PERF.0–12 — structural performance work (2026-12-05)
+
+| Phase | Objective | State |
 | --- | --- | --- |
-| Discovery | MP3-Capabilities-v1; flags 1/2/4 for state/control/events, 8/16/32/64/128/256 for library/query/play/edit/artwork/scan | Probe optional native provider; distinguish absent and disabled library; do not activate from manifest |
-| Playback | MP3-PlaybackState-v1: sequence, queue/library revision, track ID, position/duration, title/artist, selected/count, repeat/shuffle, scan | Album and richer metadata absent; position is last-change snapshot, not fresh clock |
-| Controls | MP3-PlaybackControl-v1: play/pause/stop/next/previous, relative seek seconds, loop/shuffle | Main-thread only, active native control required; absolute seek not exposed |
-| Events | MP3-Event-v1: state/track/queue/seek/scan/library; 64-slot event queue | Copy on main-thread callback; resnapshot after sequence gap or reconnect; backend-scoped SSE |
-| Catalog | MP3-CatalogQuery-v1 / MP3-CatalogResult-v1: tracks, artists, albums, genres, playlists; 1–128 rows, offset, MORE/TRUNCATED | Native filtered albums added on MP3 master; capability bit 512, full group count and standalone regression; native CI revalidation passed (see below) |
-| Album identity/count | Group rows carry title, source, albumArtist, count; group ID is zero for albums; SQL groups by source/album/effective album artist | Never use truncated display strings as identity. Preserve full provider identity, handle truncation explicitly; no second index |
-| Cover | MP3-CatalogArtwork-v1 / MP3-CatalogArtworkResult-v1: async PNG <=512x512 by track ID | Native opt-in artwork candidate track ID added (capability 1024, request/result flag 64); use existing artwork service without path roundtrip. native CI passed; real-VDR online/local cover parity pending |
-| Play | MP3-CatalogPlay-v1 / MP3-CatalogPlayResult-v1: track, album, playlist; replace/enqueue | Accepted is admission, not decode success; confirm actual playback events |
-| Favorites/playlists | MP3-CatalogEdit-v1 / MP3-CatalogEditResult-v1: favorite, create, append by name, remove, rename, delete, move up/down | Use existing owner and result correlation; no second write store |
-| Scan | MP3-CatalogScan-v1 incremental/full/cancel; scan state and library revision in events | Expose existing scan lifecycle; no second scanner or invented percentage |
-| Queue | Count/selected/revision and replace/enqueue | No full queue query/reorder/remove service in v1 |
-| Lyrics | Native implementation exists | No lyrics ABI in service.h; expose native owner via compatible versioned service if needed |
-| Client audio | No audio transport in MP3 service ABI | Separate MUSIC.4; verify media-session gateway and provider-authorized track resolution |
+| MUSIC-PERF.0 | Trace cold/warm/concurrent requests across every layer; measure core Home regression | Source audit started; physical baseline open |
+| MUSIC-PERF.1 | Compare native MP3/SuiteOSD, recordings, EPG, Image, existing Home artwork/cache and worker owners | In progress |
+| MUSIC-PERF.2 | Canonical native source identity, source precedence, generation validation, no redundant reads/conversion | MP3 6587c097dd1370875d35a23034aa6a7c1c59b1a2 implements validated local-sidecar RAM reuse; embedded extension below; CI pending |
+| MUSIC-PERF.3 | Durable prepared 512px Lanczos lossless PNGs, restart reuse, bounded cleanup, source/tag/scan invalidation, existing cache owner and storage | Partial: native local sidecar and embedded prepared PNG disk tier; online/scan/source projections open |
+| MUSIC-PERF.4 | SQLite plans, random grouping, representative IDs, repeated prepares and revision-scoped projections; one native catalog | History batch and one prepared representative lookup per album page; remaining open |
+| MUSIC-PERF.5 | Existing direct transport and backend workers; separate queue, acquisition, copy and transfer; remove unnecessary waits through existing wakeups | Partial; active cadence improved |
+| MUSIC-PERF.6 | Compact revisioned Home discovery data, no repeated capability/catalog chains, independent actor history | Open; reads remain sequential |
+| MUSIC-PERF.7 | Existing authorized browser cache, canonical identity, coalescing, no stale grants, browser load/decode/paint measurements | Partial; real measurements open |
+| MUSIC-PERF.8 | Distinguish playback-only changes from catalog/scan invalidation; retain reconnect/gap correctness | Open |
+| MUSIC-PERF.9 | Native/product visual parity, stable rails, responsive layout, compact controls, nonblocking independent loading | Web UI slices 9.1–9.8 implemented; 9.9 verification open |
+| MUSIC-PERF.10 | Existing focused native, bridge, daemon, frontend, packaging and cross-addon regressions, exact-head CI | Open; no additional mandatory gates |
+| MUSIC-PERF.11 | Physical cold/warm/concurrent acceptance, timings, TV/recording continuity and missing vs failed covers | Open; no numerical speedup claimed |
+| MUSIC-PERF.12 | Both roadmaps/changelogs, compatible exact candidate, existing install/diagnostic contracts, maintainer acceptance | Open; no deployment or merge |
 
-Native structures require exact size; null is a service probe. Control and
-catalog submissions require VDR main thread. Query/play/edit/artwork accept
-one outstanding request per service worker; correlate by backend, service
-kind and provider request ID (not globally unique). Copy borrowed rows and PNG
-bytes before callbacks return; do not block HTTP or perform SQL/network I/O
-on native callbacks. Existing busy/disabled/error results are not success.
-Never blindly replay an uncertain mutation.
+## Remaining product acceptance
 
-Architecture: MP3 owns catalog, metadata, native playback and scan. SuiteBridge
-owns native integration, existing backend transport forwards results/events;
-Suite Core owns authentication, backend access, API and MediaSessions.
-No direct access to MP3 SQLite, no duplicate library, no new daemon, no
-arbitrary source path from clients. See [ADR-0068](../../docs/adr/ADR-0068-optional-addons-and-source-packaging.md).
-The [Teletext adapter](../../vdr-plugin-suite-bridge/suitebridge_teletext_adapter.cpp)
-demonstrates optional VDR service discovery; MP3 needs asynchronous dispatch
-and copied callbacks, not a blocking copy of the Teletext read path.
-The existing typed SuiteBridge local control plane (`SuiteBridgeControlPlaneProtocol.h`)
-uses AF_UNIX SOCK_SEQPACKET, a bounded external-plugin lane and a 131072-byte
-maximum response payload. Use typed Music operations on this transport, not
-another socket/server. Read-only snapshot first; marshal mutations and catalog
-submissions onto VDR's main thread. Separate the native async result correlation
-from HTTP request lifetime. Catalog row batches and PNG data may exceed one
-response; evaluate the existing chunked presentation transport rather than
-raising global bounds. Reuse change-feed/SSE lifecycle with Music-specific
-sequencing, snapshot on initial load/reconnect/gap; no periodic client polling.
-No new permission or activation framework.
+- MUSIC-PERF.9.9: verify the approved album grid/list, artist three-pane browse (hover/focus preview, click to pin, unlock), genre tiles and track list in the real browser; desktop, tablet and phone, long names and large catalogs. Existing native bounded pages, exact IDs, stale-result fencing, cache and lazy artwork remain the owners. No additional player, polling, scan or catalog path.
+- Local playback: audible direct audio, seek, pause, volume, queue, Gapless transition/fallback, supported codecs and persistent playback across navigation; native TV controls and current-track lyrics separately. Local lyrics remain unsupported.
+- Playlist/favorite operations: disposable objects only, existing grants/CSRF/readback and error retention.
+- Measure cold/warm first Home paint and input response, first Music rail and real visible covers, cache hits/misses/duplicates, bytes, decoding, queue and transfer times; compare Music off/on and concurrent TV/recording playback, fresh browser, warm prepared cache and restart. No unmeasured speedup claim.
+- MUSIC-PERF.10–12: run existing focused tests/CI on exact compatible Suite and MP3 candidates; real measurements and documentation/installation acceptance. Optional Debian Music package and distribution acceptance remain separate.
 
-## MUSIC.1 — native backend integration
-First vertical: capabilities and authoritative state through existing bridge
-and backend transport, then catalog query/result and events. Preserve native
-standalone operation and Suite without provider. Test absent provider, disabled
-library, thread affinity, delayed/busy results, callback lifetime, reconnect,
-sequence gaps and bounded payloads. Add native ABI extensions only for proven
-missing capabilities; do not change existing struct layouts.
+Existing focused check: `make test-addon-music-frontend`. Fixture runs with V8/Node shims are source evidence, not native Node, hosted CI or real browser acceptance.
 
-## MUSIC.2 — public API v1
-Backend-scoped library/artists/albums/tracks/search/artwork, favorites/playlists,
-playback/queue, scan, lyrics and capability discovery. Reuse existing request
-security, access policy, operations and SSE; API conventions from actual
-production routes. No native paths in public IDs. Snapshot on initial load
-and reconnection; local interpolation only from authoritative time anchor.
-Prove route-to-provider-to-result production composition and negative cases.
+## Historical implementation and evidence
 
-## MUSIC.3 — web/PWA
-Native MP3-13.12 is the visual/interaction reference. Cover browser: selected
-album cover, name, artist and track count; artist-specific browsing, open tracks,
-preserve focus on Back/Stop. Now Playing: rounded large cover, ambient background,
-title/artist/album, elapsed/duration, progress; two equal rows of six capsule
-buttons: previous, rewind, play/pause, stop, fast-forward, next; player, lyrics,
-cover, music, repeat, shuffle. No oversized Play/Pause. Synchronized lyrics
-highlight and unsynchronized manual navigation. Stop returns to previous
-library context, never unnecessarily to Live TV. Keyboard/remote/touch/mouse,
-existing i18n/theme/PWA registration. Compare against native behavior and
-Kodi/Plex prior to UI acceptance; competitor parity not yet verified.
-
-## MUSIC.4 — audio transport / MediaSessions
-A: remote control of native VDR playback and shared authorized state.
-B: independent client playback via existing MediaSession/streaming owners.
-Verify direct play, Range, codecs, optional transcode, seek, gapless,
-ReplayGain and concurrent independent clients. No coupling to native queue,
-no new server if existing gateway suffices. Follow
-[frontend playback integration contract](../../docs/development/frontend-playback-integration-contract.md).
-
-## MUSIC.5 — other clients
-Use common API for Samsung Tizen, Hisense VIDAA, Android and future clients.
-Implement after shared API and web integration. No frontend-specific MP3 ABI.
-
-## MUSIC.6 — package and acceptance
-Separate optional Debian package; preserve manifest/implementation separation,
-existing activation, MP3 dependency, removal without database deletion,
-Noble/Resolute, investigate MLD. Isolated package tests, native and API/SSE/UI
-regressions, production composition and separately recorded real hardware tests.
-No automatic installation or core dependency.
-
-**Evidence (2026-12-01):** MP3 provider extension
-[`6ebfe9a`](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/6ebfe9a9559759619b03ed008a6ea7f40d589bd8)
-adds `MP3_CAP_FILTERED_ALBUMS` (512) and accepts artist filters for album
-queries without modifying ABI layouts. Standalone catalog job
-[142910396953](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46722212924/job/142910396953)
-passed. Native job [142910396664](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46722212924/job/142910396664)
-failed at the former album-filter rejection assertion (service check 4).
-Test-only follow-up [`1374958`](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/1374958cfa98de1f64d274d5c1eee9bb22b3bd1a)
-retains rejection for unsupported artist-group filtering and adds actual native
-positive/empty-result album queries, count assertion and new capability check.
-Full native CI on the follow-up is not yet verified. No Music production bridge,
-API, streaming, package or real-VDR acceptance yet.
-
-### MUSIC.1 — first private read path (2026-12-01)
-
-Read native MP3 capabilities and playback snapshot through the existing private
-SuiteBridge control plane (typed empty-request MusicSnapshot operation 26).
-The ABI mirror is limited to the two read-only services. No source path or
-stream URL is forwarded. Existing external-plugin lane and Agent transport
-are reused. State is a last-change snapshot, not a live clock; capability bits
-are provider evidence, not actor grants. Added adapter and socket transport
-regressions. Source implementation only; exact-head CI and runtime integration
-pending. Catalog asynchronous dispatch, event/SSE wiring and API remain open.
-
-### MUSIC.1 — private Music change subscription (2026-12-01)
-
-Native `MP3-Event-v1` becomes a coalesced Music invalidation hint through the
-existing private control-plane event worker (`MusicSubscribe`, operation 27).
-The provider callback copies no paths or borrowed pointers, performs no I/O,
-and retains only a pending flag. Initial and reconnect hints trigger snapshot
-readback. Agent uses the existing event-stream transport; Music, status and
-HbbTV subscriptions are isolated. Tests cover invalid event layout, routing,
-reconnect and cross-domain isolation. Public backend-scoped SSE and API are
-still open, and no new periodic status polling is introduced.
-
-MP3 [`9e84f05`](https://github.com/hotzenplotz5/vdr-plugin-mp3/commit/9e84f05a35a3fad755007648c66959285196fd18)
-adds an opt-in track ID for the native representative album cover. Existing
-album query, identity tuple, title count, and artwork service are preserved;
-legacy album row IDs remain zero. [Exact-head MP3 CI](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46728314132)
-not yet fully verified at documentation time.
-
-### MUSIC.1 — native catalog query transport (2026-12-02)
-
-MP3 native CI [46723199060](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46723199060)
-and [46728314132](https://github.com/hotzenplotz5/vdr-plugin-mp3/actions/runs/46728314132)
-passed 15/15 each. Actual native job 142932374981 confirms artist-filtered
-full album counts and opt-in artwork track identity. SuiteBridge package
-[46728854694](https://github.com/hotzenplotz5/vdr-suite/actions/runs/46728854694)
-passed 23/23 for 57cdf5d; Suite CI 46728854350 was cancelled at fast regression
-(5/6 successful). Real-VDR Music integration remains unverified.
-
-Private MusicCatalogQuery (operation 28) uses a bounded single asynchronous
-slot, native main-thread submission, callback request-ID/kind correlation,
-borrowed-row copy, deadline cleanup and existing socket response correlation.
-A maximum 12 projected rows fits the unchanged frame bound even with maximum
-field lengths. Exact source/album identities stay private, track paths and
-native error strings are omitted. Existing external-plugin workers do not
-wait on catalog SQL. Agent codec and socket tests cover paging flags, borrowed
-row lifetime, wrong IDs, busy/deadline/invalid input and concurrent snapshot.
-CI for the new implementation pending. Add-on runtime wiring, public API,
-controls, artwork transfer and mutation families remain open.
+[Complete original roadmap and dated implementation/acceptance evidence](https://github.com/hotzenplotz5/vdr-suite/blob/739f5f5664ab06b3b956091c282f8371ccd7ce36/addons/music/ROADMAP.md). This immutable snapshot retains the exact approved contracts, phase-by-phase details, test references and branch candidates. It is not a second active plan.

@@ -18,6 +18,8 @@ public:
     static RecordingSubtitleSidecarResult discover(
         const std::string& recordingDirectory);
 
+    static std::string discoverBitmapContainer(const std::string& recordingDirectory);
+
     static bool appendTo(
         MediaSourceDescriptor& source,
         const std::string& recordingDirectory);

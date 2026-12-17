@@ -1128,12 +1128,116 @@ void testDeferredArtworkDoesNotStarveOrdinaryRequests()
     listenerThread.join();
 }
 
+void testFixedLengthMediaWriter()
+{
+    class FileServer : public IHttpServer {
+    public:
+        HttpServerResponse handleRequest(const HttpServerRequest&) const override {
+            HttpServerResponse response;
+            response.statusCode=206;
+            response.headers["Content-Type"]="audio/flac";
+            response.headers["Content-Length"]="131077";
+            response.headers["Content-Range"]="bytes 10-131086/200000";
+            response.streamBodyRead=[remaining=131077]() mutable {
+                const int n=std::min(remaining,65536); remaining-=n;
+                return std::string(static_cast<std::size_t>(n),'z');
+            };
+            return response;
+        }
+    } server;
+    const int port=reserveAvailablePort();
+    std::atomic<bool> stopped(false);
+    SimpleHttpListener listener("127.0.0.1",port,server,[&]{return stopped.load();});
+    std::thread worker([&]{assert(listener.runUntilStopped()==0);});
+    const int client=connectWithRetry(port);
+    sendAll(client,"GET /audio HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    const auto response=receiveAll(client);
+    close(client);
+    stopped.store(true); worker.join();
+    const auto end=response.find("\r\n\r\n");
+    assert(response.find("HTTP/1.1 206")==0 && end!=std::string::npos);
+    const auto headers=response.substr(0,end);
+    assert(headers.find("Content-Length: 131077")!=std::string::npos);
+    assert(headers.find("Content-Length:",headers.find("Content-Length:")+1)==std::string::npos);
+    assert(response.substr(end+4)==std::string(131077,'z'));
+    std::cout << "HTTP_FIXED_LENGTH_MEDIA=PASS" << std::endl;
+}
+void testHomeReadTimingsAreAddedWithoutReplacingExistingMetrics()
+{
+    class TimingServer : public IHttpServer {
+    public:
+        HttpServerResponse handleRequest(const HttpServerRequest&) const override {
+            HttpServerResponse response;
+            response.statusCode = 503;
+            response.headers["Server-Timing"] = "artwork-read;dur=2.000";
+            response.body = "unavailable";
+            return response;
+        }
+    } server;
+    const int port = reserveAvailablePort();
+    std::atomic<bool> stopped(false);
+    SimpleHttpListener listener("127.0.0.1", port, server, [&]{return stopped.load();});
+    std::thread worker([&]{assert(listener.runUntilStopped()==0);});
+    const int fd = connectWithRetry(port);
+    sendAll(fd, "GET /api/v1/recordings/rec_fixture/artwork/a?backendId=secret-fixture HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    const auto response = receiveAll(fd);
+    close(fd);
+    stopped.store(true);
+    worker.join();
+    assert(response.find("HTTP/1.1 503") == 0);
+    assert(response.find("artwork-read;dur=2.000, core-receive;dur=") != std::string::npos);
+    assert(response.find("core-handler;dur=") != std::string::npos);
+    assert(response.find("secret-fixture") == std::string::npos);
+    assert(response.find("\r\n\r\nunavailable") != std::string::npos);
+}
+void testLiveFirstHttpBytes()
+{
+    char directory[]="/tmp/vdr-live-writer-XXXXXX";
+    assert(::mkdtemp(directory));
+    const std::string path=std::string(directory)+"/live.fmp4";
+    assert(::mkfifo(path.c_str(),0600)==0);
+    StreamingResponseServer server(path);
+    const int port=reserveAvailablePort();
+    std::atomic<bool> stopped(false);
+    HttpListenerWakeup wakeup;
+    std::ostringstream diagnostics;
+    auto* originalStderr=std::cerr.rdbuf(diagnostics.rdbuf());
+    SimpleHttpListener listener("127.0.0.1",port,server,[&]{return stopped.load();});
+    listener.configureLifecycleWakeup(wakeup);
+    std::thread worker([&]{assert(listener.runUntilStopped()==0);});
+    const int client=connectWithRetry(port);
+    sendAll(client,"GET /live HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    std::thread producer([&]{assert(writeStreamPayload(path,131077));});
+    const auto response=receiveAll(client);
+    close(client);
+    producer.join();
+    stopped.store(true);
+    wakeup.notify();
+    worker.join();
+    std::cerr.rdbuf(originalStderr);
+    const auto end=response.find("\r\n\r\n");
+    assert(response.find("HTTP/1.1 200")==0 && end!=std::string::npos);
+    assert(response.substr(end+4)==std::string(131077,'x'));
+    const auto log=diagnostics.str();
+    const auto first=log.find("live_first_http_bytes workspace=");
+    assert(first!=std::string::npos);
+    assert(log.find("live_first_http_bytes workspace=",first+1)==std::string::npos);
+    for(const auto* field:{"queue_ms=","headers_fifo_ms=","fifo_wait_ms=",
+                           "first_write_ms=","total_writer_ms=","bytes="})
+        assert(log.find(field,first)!=std::string::npos);
+    assert(log.find(path)==std::string::npos);
+    assert(log.find("live_first_http_bytes_missing")==std::string::npos);
+    assert(::unlink(path.c_str())==0);
+    assert(::rmdir(directory)==0);
+    std::cout << "LIVE_FIRST_HTTP_BYTES=PASS" << std::endl;
+}
 } // namespace
 
 int main()
 {
     ::signal(SIGPIPE, SIG_IGN);
     testNativeOsdPeerTransport();
+    testHomeReadTimingsAreAddedWithoutReplacingExistingMetrics();
     testPartialRequestTimeout();
     testIncompleteRequestsDoNotBlockDispatch();
     testFragmentedRequestBodyPreservesBytes();
@@ -1143,6 +1247,8 @@ int main()
     testSlowTickIsDiagnosedWithoutChangingHttpResponses();
     testWorkerWakeDuringOrdinaryResponseBackpressure();
     testStreamingBackpressureSurvivesSocketSendTimeout();
+    testFixedLengthMediaWriter();
+    testLiveFirstHttpBytes();
     testDeferredMediaShrinkReviewDoesNotBlockControlPlane();
     testDeferredLiveTimerReadDoesNotBlockControlPlane();
     testDeferredCacheRefreshCompletesOnListenerOwnerInOrder();

@@ -10,6 +10,28 @@ Alle drei Komponenten müssen dieselbe Socket-Konfiguration verwenden. Das
 Ubuntu-/yaVDR-Paket `vdr-plugin-web` installiert dafür
 `/etc/vdr/sockets.ini`.
 
+## Unabhängiger HbbTV-Sender im Webfrontend
+
+Für diesen Betrieb müssen SuiteBridge mit `VdrWeb::HbbtvReceiver-v1` und
+das integrierte [Web-Plugin](https://github.com/hotzenplotz5/vdr-plugin-web/tree/work/hbbtv-upstream-sync-20261210)
+ab `0.0.1+git20261210-1yavdr1+vdrsuite8` zusammen laufen. Die allgemeine
+APT-Anleitung unten garantiert diesen Stand nicht. Die vorhandenen CEF-
+und Transcoder-Schnittstellen bleiben erhalten. Die installierten Pakete
+lassen sich ohne Systemänderung prüfen.
+
+```bash
+dpkg-query -W vdr-plugin-web vdr-plugin-suitebridge cefbrowser remotetranscode
+apt-cache policy vdr-plugin-web vdr-plugin-suitebridge
+```
+
+Am Fernseher ARD einschalten, im Browser ZDF starten und dort die Mediathek
+öffnen. Bildgröße, Ton und Sender am TV prüfen. Im Browser pausieren,
+fortsetzen und schließen. Während eines zweiten Durchlaufs lokal umschalten.
+Danach am TV HbbTV öffnen und einen weiteren Browserstart versuchen. Die
+lokale Anwendung muss erhalten bleiben. Wiederholen mit belegtem Tuner,
+Browserabbruch und anschließendem Neustart der Sitzung. Nur eine
+HbbTV-Anwendung kann den gemeinsamen Browser gleichzeitig verwenden.
+
 ## Aktueller Paketstatus
 
 `vdr-plugin-web` ist bereits als Debian/Ubuntu-Paket verfügbar.

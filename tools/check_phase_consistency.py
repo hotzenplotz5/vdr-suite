@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from pathlib import Path
 
-from phase_status_contract import ROOT, load_phase_status
+from phase_status_contract import ROOT, load_phase_status, roadmap_section
 
 CURRENT = ROOT / "docs" / "CURRENT.md"
 README = ROOT / "README.md"
@@ -39,15 +39,6 @@ def forbid(errors, path, marker):
         errors.append(
             f"{path.relative_to(ROOT)} contains forbidden duplicate volatile/stale marker: {marker}"
         )
-
-
-def roadmap_section(text, heading):
-    marker = "## " + heading
-    start = text.find(marker)
-    if start < 0:
-        return ""
-    next_heading = text.find("\n## ", start + len(marker))
-    return text[start:] if next_heading < 0 else text[start:next_heading]
 
 
 def main():

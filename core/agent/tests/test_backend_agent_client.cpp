@@ -1376,6 +1376,7 @@ public:
     int authorizations = 0;
     int listings = 0;
     int observations = 0;
+    bool failSources = false;
     bool available() override { return true; }
     bool verifiedInstallation(
         vdrsuite::mediatools::MediaToolsInstallationEvidence& out) override
@@ -1383,6 +1384,7 @@ public:
     bool listTrustedSourceIds(std::vector<std::string>& ids) override
     {
         ++listings;
+        if (failSources) return false;
         ids = {"source_00000000001"};
         return true;
     }
@@ -1444,7 +1446,9 @@ void test_media_import_actual_agent_runtime_no_double_dispatch()
         config.identityPath, state, reason));
 
     FakeTransport transport;
-    BackendAgentClientRuntime runtime(config, transport);
+    std::vector<std::string> logs;
+    BackendAgentClientRuntime runtime(config, transport, {},
+        [&](const std::string& message) { logs.push_back(message); });
     BackendAgentCommandAssignment command;
     command.present = true;
     command.requestId = "req_import";
@@ -1524,6 +1528,31 @@ void test_media_import_actual_agent_runtime_no_double_dispatch()
     assert(runtime.heartbeat(reason));
     assert(executor.executions == 1 && executor.authorizations == 1);
     assert(executor.listings == 2);
+    assert(std::count(logs.begin(), logs.end(),
+        "Media Import source observation: sources_reported") == 1);
+
+    // Source failure and subsequent recovery are logged, not every heartbeat.
+    const auto observeAgain = [&](int sequence) {
+        transport.responses.push_back(success(
+            200, "{\"heartbeatSequence\":" + std::to_string(sequence) +
+                 ",\"leaseExpiresAt\":183,\"duplicate\":false}"));
+        transport.responses.push_back(observationSuccess(1, sequence));
+        transport.responses.push_back(success(200, "{\"outcome\":\"accepted\"}"));
+        transport.responses.push_back(success(
+            200, "{\"hasAssignment\":false,"
+                 "\"reasonCode\":\"no_command_available\"}"));
+        assert(runtime.heartbeat(reason));
+    };
+    executor.failSources = true;
+    observeAgain(3);
+    observeAgain(4);
+    assert(std::count(logs.begin(), logs.end(),
+        "Media Import source observation: source_unavailable") == 1);
+    executor.failSources = false;
+    observeAgain(5);
+    assert(std::count(logs.begin(), logs.end(),
+        "Media Import source observation: sources_reported") == 2);
+    assert(executor.executions == 1);
     assert(transport.responses.empty());
     removeTree(root);
 }

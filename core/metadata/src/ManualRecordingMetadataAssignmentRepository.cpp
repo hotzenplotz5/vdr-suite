@@ -948,24 +948,27 @@ bool ManualRecordingMetadataAssignmentRepository::withdraw(
 ManualRecordingMetadataAssignment
 ManualRecordingMetadataAssignmentRepository::findSelected(
     const std::string& rawBackendId,
-    const std::string& resourceKey) const
+    const std::string& resourceKey,
+    bool includePeople) const
 {
-    return findSelectedImpl(rawBackendId, resourceKey, true);
+    return findSelectedImpl(rawBackendId, resourceKey, true, includePeople);
 }
 
 ManualRecordingMetadataAssignment
 ManualRecordingMetadataAssignmentRepository::findSelectedReadOnly(
     const std::string& rawBackendId,
-    const std::string& resourceKey) const
+    const std::string& resourceKey,
+    bool includePeople) const
 {
-    return findSelectedImpl(rawBackendId, resourceKey, false);
+    return findSelectedImpl(rawBackendId, resourceKey, false, includePeople);
 }
 
 ManualRecordingMetadataAssignment
 ManualRecordingMetadataAssignmentRepository::findSelectedImpl(
     const std::string& rawBackendId,
     const std::string& resourceKey,
-    const bool initializeSchema) const
+    const bool initializeSchema,
+    const bool includePeople) const
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     ManualRecordingMetadataAssignment result;
@@ -1032,6 +1035,6 @@ ManualRecordingMetadataAssignmentRepository::findSelectedImpl(
         result.castComplete = sqlite3_column_int(statement, 19) != 0;
     }
     sqlite3_finalize(statement);
-    if (result.found) loadPeople(database_.handle(), result);
+    if (result.found && includePeople) loadPeople(database_.handle(), result);
     return result;
 }

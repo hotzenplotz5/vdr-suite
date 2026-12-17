@@ -70,6 +70,17 @@ int main()
 {
     test_grant_scoped_backend_filter_and_cursor();
     test_overload_reports_resync_and_bounds_waiting_payload();
+    DeviceLiveEventHub hub;
+    auto music = hub.subscribe("vdr-a", {"music"});
+    auto recordings = hub.subscribe("vdr-a", {"recordings"});
+    assert(music && recordings);
+    consume(*music); consume(*recordings);
+    hub.publish(LiveUpdateEvent(1, 1, {"music"}, "vdr-b"));
+    std::string frame;
+    assert(music->next(frame, std::chrono::milliseconds(1)) && frame.empty());
+    hub.publish(LiveUpdateEvent(2, 1, {"music", "recordings"}, "vdr-a"));
+    assert(consume(*music).find("\"changedDomains\":[\"music\"]") != std::string::npos);
+    assert(consume(*recordings).find("\"changedDomains\":[\"recordings\"]") != std::string::npos);
     std::cout << "test_device_live_event_hub passed\n";
     return 0;
 }

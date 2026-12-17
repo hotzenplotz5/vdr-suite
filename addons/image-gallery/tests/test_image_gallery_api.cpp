@@ -19,7 +19,8 @@ int main()
     std::ofstream(root / "photos" / "Bild 2.jpg",std::ios::binary) << photo;
     const ImageGalleryApi api("default",ImageGallerySourceSettings(
         root / "sources.tsv",{{"pictures","Pictures",(root / "photos").string()}}),
-        [](const std::string&,const std::string& bytes){return bytes;});
+        [](const std::string&,const std::string& bytes){return bytes;},
+        [](const std::string&,const std::string& bytes){return "fullscreen:" + bytes;});
     auto get = [&](const std::string& endpoint, bool enabled = true) {
         return api.get("/api/v1/addons/image/" + endpoint,enabled);
     };
@@ -48,6 +49,12 @@ int main()
     const auto original = get("photo?backendId=default&sourceId=pictures&path=Bild%202.jpg");
     assert(original.statusCode == 200 && original.body == photo && original.contentType == "image/jpeg");
     assert(get("preview?backendId=default&sourceId=pictures&path=Bild%202.jpg").body == photo);
+    const auto full = get("preview?backendId=default&sourceId=pictures&path=Bild%202.jpg&variant=fullscreen");
+    assert(full.statusCode == 200 && full.body == "fullscreen:" + photo && full.contentType == "image/jpeg");
+    assert(get("preview?backendId=default&sourceId=pictures&path=Bild%202.jpg&variant=bad").statusCode == 400);
+    assert(get("photo?backendId=default&sourceId=pictures&path=Bild%202.jpg&variant=fullscreen").statusCode == 400);
+    assert(get("preview?backendId=default&sourceId=pictures&path=Bild%202.jpg&variant=fullscreen",false).statusCode == 404);
+    assert(get("preview?backendId=default&sourceId=pictures&path=escape/Secret.jpg&variant=fullscreen").statusCode != 200);
     assert(get("photo?backendId=default&sourceId=pictures&path=../sources.tsv").statusCode != 200);
     assert(get("library?backendId=other").statusCode == 404);
     assert(get("library?backendId=default&backendId=default").statusCode == 400);

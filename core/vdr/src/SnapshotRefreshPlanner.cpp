@@ -74,6 +74,17 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
                 plan.markSelectiveEventRefresh(query);
             }
             break;
+        case VdrChangeType::WeatherChanged:
+            // Optional weather snapshot only, never VDR media/EPG refresh.
+            break;
+        case VdrChangeType::MusicChanged:
+        case VdrChangeType::MusicPlaybackChanged:
+            // Native Music hints invalidate the optional Music read model only.
+            // No VDR snapshot, EPG or recordings refresh is needed.
+            break;
+        case VdrChangeType::HbbtvPresentationChanged:
+            // HbbTV presentation has its own narrow SSE readback.
+            break;
         case VdrChangeType::LiveOverlayChanged:
             // The live overlay is a separately resolved read model. Its change
             // event tells SSE clients to reload /api/vdr/live/overlay and must

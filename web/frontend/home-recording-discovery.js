@@ -311,9 +311,27 @@
 
   function seriesCoverPosterUrl(series, backendId) {
     const override = seriesCoverOverride(series, backendId);
+    if (override && override.posterUrl) return text(override.posterUrl);
 
-    return text(override && override.posterUrl) ||
-      text(series && series.posterUrl);
+    // The compact public Series response also carries the existing selected
+    // cover. It is not the episode's poster and never changes grouping.
+    const key = text(series && series.key);
+    let aliasUrl = '';
+    for (const member of (series && series.episodes || [])) {
+      const recording = member && member.recording;
+      const cover = text(recording && recording.seriesCoverArtworkId);
+      const group = text(recording && recording.seriesCoverGroupKey);
+      if (!hasPublicRecordingIdentity(recording) ||
+          recordingBackendId(recording) !== backendId ||
+          !/^sc1_[0-9a-f]{32}$/.test(cover) ||
+          !/^sg1_[0-9a-f]{32}$/.test(group)) continue;
+      const url = '/api/v1/recordings/' + recordingId(recording) +
+        '/artwork/' + cover + '?backendId=' + encodeURIComponent(backendId);
+      if (group === key) return url;
+      if (!aliasUrl && (recording.seriesCoverGroupKeys || []).includes(group))
+        aliasUrl = url;
+    }
+    return aliasUrl || text(series && series.posterUrl);
   }
 
   function seriesCoverCandidateImageUrl(
@@ -669,6 +687,20 @@
         id
       );
 
+      if (!selected) {
+        // The successful settings mutation is newer than the previously
+        // fetched member cards. Do not redisplay their now-cleared cover.
+        for (const entry of [series].concat(state.seriesProjection)) {
+          if (!entry || entry.key !== displayKey) continue;
+          for (const member of (entry.episodes || [])) {
+            const recording = member.recording;
+            if (recording && recordingBackendId(recording) === id) {
+              delete recording.seriesCoverArtworkId;
+              delete recording.seriesCoverGroupKey;
+            }
+          }
+        }
+      }
       rerenderSeriesCoverPresentation(id);
       // Only the episodes belonging to this Series need a Home tile update.
       const target = host();
@@ -1007,6 +1039,12 @@
   const activeArtworkPrefetch = new Set();
   const railArtworkMotion = new WeakMap();
   let artworkPriorityFrame = false;
+  let artworkDemandMicrotask = false;
+
+  function artworkRail(image) {
+    return typeof image.closest === 'function'
+      ? image.closest('.media-home-discovery-rail') || image.closest('.media-home-continue-rail') : null;
+  }
 
   function artworkBounds(rail) {
     const viewport = {left: 0, top: 0, right: global.innerWidth, bottom: global.innerHeight};
@@ -1018,10 +1056,10 @@
 
   function artworkDistance(image, bounds) {
     if (!image.isConnected || (image.complete && !image.__vdrSuiteDeferredArtworkUrl) ||
-        typeof image.getBoundingClientRect !== 'function') return Infinity;
+        typeof image.getBoundingClientRect !== 'function' ||
+        bounds.right <= bounds.left || bounds.bottom <= bounds.top) return Infinity;
     const r = image.getBoundingClientRect();
-    if (bounds.right <= bounds.left || bounds.bottom <= bounds.top ||
-        r.width <= 0 || r.height <= 0 || r.bottom <= bounds.top || r.top >= bounds.bottom) return Infinity;
+    if (r.width <= 0 || r.height <= 0 || r.bottom <= bounds.top || r.top >= bounds.bottom) return Infinity;
     if (r.right > bounds.left && r.left < bounds.right) return 0;
     return Math.max(bounds.left - r.right, r.left - bounds.right, 1);
   }
@@ -1071,6 +1109,7 @@
     artworkPriorityFrame = true;
     global.requestAnimationFrame(function () {
       artworkPriorityFrame = false;
+      artworkDemandMicrotask = false;
       const images = Array.from(pendingArtworkPriority);
       const rails = Array.from(pendingArtworkRails);
       pendingArtworkPriority.clear();
@@ -1106,7 +1145,7 @@
       }
       for (const image of images) {
         if (handled.has(image)) continue;
-        const rail = typeof image.closest === 'function' ? image.closest('.media-home-discovery-rail') : null;
+        const rail = artworkRail(image);
         if (artworkDistance(image, artworkBounds(rail)) === 0) visible.add(image);
       }
       // A prefetched poster that scrolls into view is now viewport demand.
@@ -1161,6 +1200,27 @@
     if (typeof global.requestAnimationFrame !== 'function' || !image ||
         typeof image.getBoundingClientRect !== 'function') return;
     pendingArtworkPriority.add(image);
+    // New cards are created detached and mounted synchronously by their rail
+    // owner. Start real viewport demand after that DOM batch, before the next
+    // frame/IO delivery. Reuse the same pending set, never prefetch here.
+    if (image.__vdrSuiteDeferredArtworkUrl && !artworkDemandMicrotask &&
+        typeof global.queueMicrotask === 'function') {
+      artworkDemandMicrotask = true;
+      global.queueMicrotask(function () {
+        if (doc && doc.hidden) return;
+        const boundsByRail = new Map(), visible = [];
+        for (const pending of pendingArtworkPriority) {
+          if (!pending.__vdrSuiteDeferredArtworkUrl || !pending.isConnected) continue;
+          const rail = artworkRail(pending);
+          if (!boundsByRail.has(rail)) boundsByRail.set(rail, artworkBounds(rail));
+          const bounds = boundsByRail.get(rail);
+          if (artworkDistance(pending, bounds) === 0) visible.push(pending);
+          if (visible.length === 12) break;
+        }
+        // Separate geometry reads from src writes; no layout per image write.
+        visible.forEach(pending => startDeferredArtwork(pending, 'high'));
+      });
+    }
     armArtworkPriority();
   }
 
@@ -1181,8 +1241,7 @@
     // rather than treating near-viewport or horizontally hidden cards as
     // visible/high-priority requests.
     if (!image.isConnected) return Infinity;
-    const rail = typeof image.closest === 'function'
-      ? image.closest('.media-home-discovery-rail') : null;
+    const rail = artworkRail(image);
     const bounds = artworkBounds(rail);
     const r = image.getBoundingClientRect();
     if (!Number.isFinite(bounds.right) || !Number.isFinite(bounds.bottom) ||
@@ -1240,14 +1299,54 @@
     if (typeof image.addEventListener === 'function') {
       const resumeRailWarmup = function () {
         activeArtworkPrefetch.delete(image);
-        const rail = typeof image.closest === 'function'
-          ? image.closest('.media-home-discovery-rail') : null;
+        const rail = artworkRail(image);
         if (rail) prioritizeInlineRailArtwork(rail);
       };
       image.addEventListener('load', resumeRailWarmup, {once: true});
       image.addEventListener('error', resumeRailWarmup, {once: true});
     }
+    // Every Home renderer, including history, folder and cache previews,
+    // enters the same visible-demand coordinator.
+    if (typeof global.queueMicrotask === 'function') prioritizeVisibleArtwork(image);
     return image;
+  }
+
+  // Reuse an already loaded native image, not a second cache or URL lookup.
+  // Only an authorized preview's exact live card/URL can be adopted.
+  function reuseHomePreviewArtwork(previewRail, liveRail, items, keyForCard) {
+    if (!previewRail || !liveRail || typeof keyForCard !== 'function') return;
+    const previewCards = Array.from(previewRail.children || []);
+    const byId = new Map(items.map((item, index) => [item.id, previewCards[index]]));
+    for (const card of Array.from(liveRail.children || [])) {
+      const key = keyForCard(card);
+      const old = byId.get(key);
+      if (!old || typeof old.querySelector !== 'function' ||
+          typeof card.querySelector !== 'function') continue;
+      const source = old.querySelector('img'), target = card.querySelector('img');
+      const pending = target && target.__vdrSuiteDeferredArtworkUrl;
+      const parent = target && target.parentNode;
+      if (!source || !pending || source.complete !== true || !(source.naturalWidth > 0) ||
+          typeof source.getAttribute !== 'function' || source.getAttribute('src') !== pending ||
+          !source.__vdrSuiteHomePreviewError || typeof source.removeEventListener !== 'function' ||
+          !parent || typeof parent.replaceChild !== 'function') continue;
+      // The live renderer still owns its fallback. Cancel only its unstarted
+      // request, and restore that very image if the adopted native image fails.
+      parent.replaceChild(source, target);
+      if (deferredArtworkObserver) deferredArtworkObserver.unobserve(target);
+      pendingArtworkPriority.delete(target);
+      target.__vdrSuiteDeferredArtworkUrl = '';
+      source.removeEventListener('error', source.__vdrSuiteHomePreviewError);
+      delete source.__vdrSuiteHomePreviewError;
+      source.alt = target.alt;
+      source.addEventListener('error', function () {
+        if (source.parentNode !== parent) return;
+        parent.replaceChild(target, source);
+        target.__vdrSuiteDeferredArtworkUrl = pending;
+        if (deferredArtworkObserver) deferredArtworkObserver.observe(target);
+        prioritizeVisibleArtwork(target);
+      }, {once:true});
+      byId.delete(key);
+    }
   }
 
   function createPosterArtwork(title, url, fallbackText) {
@@ -1641,6 +1740,14 @@
     return true;
   }
 
+  function genreArtworkUrl(id) {
+    const assets = {"action":"action","adventure":"adventure","animation":"animation","comedy":"comedy","crime":"crime","documentary":"doku","drama":"drama","family":"family","fantasy":"fantasy","history":"history","horror":"horror","music":"musik","musical":"musical","mystery":"mystery","news":"news","romance":"romance","science-fiction":"scifi","series":"serien","sports":"sports","talk-show":"talk-show","reality":"reality","thriller":"thriller","war":"war","western":"western","disaster":"disaster","children":"children","movie":"movie","unclassified":"unclassified"};
+    const slug = Object.prototype.hasOwnProperty.call(assets,id)?assets[id]:'unclassified';
+    const path='/channel-logos/vdr-suite-brand/recording-genre-'+slug+'.svg';
+    const resolver=global.VdrSuitePublicUrl;
+    return resolver&&typeof resolver.resolvePath==='function'?resolver.resolvePath(path):path;
+  }
+
   function renderGenreRail(entries, backendId) {
     if (!entries.length) {
       clearRail('genres');
@@ -1667,6 +1774,7 @@
       const card = existing.get(id) || doc.createElement('button');
       card.type = 'button';
       card.className = 'media-home-discovery-card genre';
+      card.setAttribute('style','background-image:linear-gradient(180deg,transparent 0%,rgba(2,6,23,.9) 100%),url("'+genreArtworkUrl(id)+'");background-size:cover;background-position:center');
       card.dataset.genreId = id;
       card.__vdrSuiteGenreEntry = entry;
       card.__vdrSuiteGenreBackendId = backendId;
@@ -1823,6 +1931,23 @@
     return '';
   }
 
+  function seriesDisplayFolderTitle(value) {
+    // Match the native Recordings display owner; only decode presentation
+    // labels, never an identity, grouping key or stored folder path.
+    const shared = global.VdrSuiteRecordings2Shared;
+    if (shared && typeof shared.decodeDisplayText === 'function')
+      return shared.decodeDisplayText(value);
+    let decoded = text(value);
+    for (let pass = 0; pass < 6; pass += 1) {
+      const next = decoded.replace(/#([0-9A-Fa-f]{2})/g, function (_, hex) {
+        return String.fromCharCode(parseInt(hex, 16));
+      });
+      if (next === decoded) break;
+      decoded = next;
+    }
+    return decoded.replace(/_/g, ' ').replace(/^%+/, '').trim();
+  }
+
   function seriesFolderTitle(recording) {
     const path = canonicalSeriesPath(recording);
     const parts = path.split('/').map(text).filter(Boolean);
@@ -1858,8 +1983,24 @@
       const rich = richMetadata && richMetadata.available === true ? richMetadata : {};
       const episodeTitle = text(card.episodeName) || text(rich.episodeName) || episodeLeafTitle(recording) || 'Folge';
       const cardTitle = text(card.mediaType) === 'series' ? text(card.title) : '';
-      const seriesTitle = cardTitle && cardTitle.toLocaleLowerCase() !== episodeTitle.toLocaleLowerCase()
-        ? cardTitle : text(rich.seriesTitle) || text(grouping.folderTitle) || recordingTitle(recording);
+      const richSeriesTitle = text(rich.seriesTitle) || (rich.mediaType === 'series' ? text(rich.title) : '');
+      const rawFolderTitle = text(grouping.folderTitle);
+      const folderTitle = seriesDisplayFolderTitle(rawFolderTitle);
+      const episodeNames = [episodeTitle, text(rich.episodeName), text(card.episodeName),
+        episodeLeafTitle(recording)].filter(Boolean).map(function (name) {
+          return name.toLocaleLowerCase();
+        });
+      const safeRich = richSeriesTitle && !episodeNames.includes(richSeriesTitle.toLocaleLowerCase())
+        ? richSeriesTitle : '';
+      const safeCard = cardTitle && !episodeNames.includes(cardTitle.toLocaleLowerCase())
+        ? cardTitle : '';
+      const cardLabel = seriesDisplayFolderTitle(safeCard);
+      const rawTitle = safeRich || safeCard || rawFolderTitle || recordingTitle(recording);
+      const seriesTitle = seriesDisplayFolderTitle(rawTitle);
+      const encodedFallback = rawTitle !== seriesTitle &&
+        seriesTitle === folderTitle;
+      const titleRank = safeRich && !encodedFallback ? 3 :
+        cardLabel && (cardLabel !== folderTitle || safeCard !== rawFolderTitle) ? 2 : 1;
       const scopedBackend = recordingBackendId(recording, backendId);
       const posterUrl = recordingPosterUrl(recording) || recordingMetadataPosterUrl(rich);
       return {
@@ -1867,6 +2008,8 @@
         backendId: scopedBackend,
         seriesKey: groupKey,
         seriesTitle: seriesTitle,
+        titleRank: titleRank,
+        needsTitleRepair: titleRank === 1 && encodedFallback,
         seriesPath: '',
         posterUrl: posterUrl,
         nativeMetadataAvailable: grouping.nativeMetadataAvailable === true ||
@@ -2756,6 +2899,8 @@
         series = {
           key: member.seriesKey,
           title: member.seriesTitle,
+          titleRank: member.titleRank || 0,
+          needsTitleRepair: Boolean(member.needsTitleRepair),
           path: member.seriesPath,
           posterUrl: member.posterUrl,
           nativeMetadataAvailable: Boolean(member.nativeMetadataAvailable),
@@ -2765,9 +2910,14 @@
         };
         groups.set(member.seriesKey, series);
       }
+      if (member.titleRank > series.titleRank && member.seriesTitle) {
+        series.title = member.seriesTitle;
+        series.titleRank = member.titleRank;
+        series.needsTitleRepair = Boolean(member.needsTitleRepair);
+      }
       if (member.nativeMetadataAvailable && !series.nativeMetadataAvailable) {
         series.nativeMetadataAvailable = true;
-        if (member.seriesTitle) series.title = member.seriesTitle;
+        if (!series.titleRank && member.seriesTitle) series.title = member.seriesTitle;
       }
       if (member.nativeArtworkAvailable && !series.nativeArtworkAvailable) {
         series.nativeArtworkAvailable = true;
@@ -4773,7 +4923,7 @@
         const total = pageTotal(page.payload, nextOffset);
         const hasMore = pageHasMore(page.payload, nextOffset, total);
         if (typeof onProgress === 'function') {
-          onProgress(recordings.slice());
+          onProgress(recordings.slice(), !hasMore || nextOffset >= total);
         }
         if (!hasMore || nextOffset >= total) return recordings;
         if (!page.rawPage.length || nextOffset <= offset) {
@@ -4790,7 +4940,7 @@
       const total = pageTotal(firstPage.payload, nextOffset);
       const hasMore = pageHasMore(firstPage.payload, nextOffset, total);
       if (typeof onProgress === 'function') {
-        onProgress(recordings.slice());
+        onProgress(recordings.slice(), !hasMore || nextOffset >= total);
       }
       if (!hasMore || nextOffset >= total) return recordings;
       if (!firstPage.rawPage.length || nextOffset <= 0) {
@@ -4813,7 +4963,7 @@
       function requestTailBatch(index) {
         if (!scanCurrent()) return Promise.resolve([]);
         if (index >= offsets.length) {
-          if (typeof onProgress === 'function') onProgress(recordings.slice());
+          if (typeof onProgress === 'function') onProgress(recordings.slice(), true);
           return Promise.resolve(recordings);
         }
         // Bound inventory fan-out so other Home rails and interaction requests
@@ -5090,9 +5240,9 @@
       }
       const recordings = canonicalRecordings(payload, backendId).slice(0, NEW_LIMIT);
       newlyPublicBackend = payload && payload.publicView === 'new' ? backendId : '';
-      if (cache) cache.finish(cachedRecordingCards(recordings));
       if (payload && payload.publicView === 'new') {
         const rendered = renderRecordingRail('newly-recorded', 'Neu aufgenommen', recordings, backendId);
+        if (cache) cache.finish(cachedRecordingCards(recordings));
         if (recordings.length) updatePublicNewlyCovers(client, backendId, generation);
         return rendered;
       }
@@ -5107,6 +5257,7 @@
       const rendered = renderRecordingRail(
         'newly-recorded', 'Neu aufgenommen', recordings, backendId
       );
+      if (cache) cache.finish(cachedRecordingCards(recordings));
       if (recordings.length && client && typeof client.requestJson === 'function') {
         // One initial rail render. Subsequent metadata responses update only
         // their own Recording tile. No rail-wide re-render or status polling.
@@ -5367,24 +5518,23 @@
       backendId,
       text(seriesGenre.id),
       generation,
-      function (recordings) {
+      function (recordings, complete) {
         if (!seriesCurrent()) return;
-        if (!recordings.length) return;
+        // The authoritative completion path below groups the final inventory.
+        if (!recordings.length || complete) return;
 
         if (!retainProjection) {
-          if (cache) cache.dismiss();
           applySeriesProjection(
             recordings,
             backendId
           );
+          if (cache) cache.dismiss(true);
         }
       },
       seriesCurrent,
       cache
     ).then(function (recordings) {
       if (!seriesCurrent()) { if (cache) cache.cancel(); return false; }
-      if (cache) cache.dismiss();
-
       state.seriesFolderSettledBackendId = backendId;
       if (!recordings.length) {
         if (cache) cache.finish([]);
@@ -5431,7 +5581,34 @@
           posterUrl: seriesCoverPosterUrl(series, backendId)};
       }));
       if (rendered && seriesCurrent()) markSeriesWarm(backendId);
-      if (recordings.every(isPublicHomeRecording)) return rendered;
+      if (recordings.every(isPublicHomeRecording)) {
+        // Keep the immediate compact projection, then repair incomplete groups
+        // through the existing bounded, authenticated metadata owner.
+        const incomplete = state.seriesProjection.filter(function (series) {
+          return !seriesCoverPosterUrl(series, backendId) || !series.nativeMetadataAvailable ||
+            series.needsTitleRepair;
+        });
+        const representatives = incomplete.map(function (series) {
+          const candidates = series.episodes.filter(function (item) {
+            return item && item.recording && seriesMetadataReadKey(item.recording);
+          });
+          // During catalog recovery the first episode may not have metadata
+          // yet. Prefer a confirmed member from the same authoritative group
+          // instead of wasting the one bounded representative read.
+          const member = candidates.find(function (item) {
+            return item.nativeMetadataAvailable;
+          }) || candidates[0];
+          return member && member.recording;
+        }).filter(Boolean);
+        if (representatives.length) {
+          fetchSeriesRecordingMetadata(client, representatives, backendId, generation,
+            function () {
+              if (seriesCurrent()) applySeriesProjection(recordings, backendId,
+                resolvedSeriesMetadata(generation, backendId));
+            }, {priority: true, publicOnDemand: true, refreshUnsettled: true});
+        }
+        return rendered;
+      }
 
       if (client && typeof client.requestJson === 'function') {
         // Scoped corrections already have an authoritative fresh read below.
@@ -6287,12 +6464,17 @@
     return true;
   }
 
+  // History is an independent Home module. Share only artwork scheduling,
+  // not the recording discovery lifecycle or data owner.
+  global.VdrSuiteHomeArtwork = Object.freeze({deferImage: deferHomeArtworkImage});
+
   global.VdrSuiteHomeRecordingDiscovery = Object.freeze({
     install: install,
     refresh: refresh,
     prioritizeVisibleArtwork: prioritizeVisibleArtwork,
     prioritizeInlineRailArtwork: prioritizeInlineRailArtwork,
     deferHomeArtworkImage: deferHomeArtworkImage,
+    reuseHomePreviewArtwork: reuseHomePreviewArtwork,
     mountFolderSeries: mountFolderSeries,
     folderSeriesCard: folderSeriesCard,
     _test: Object.freeze({

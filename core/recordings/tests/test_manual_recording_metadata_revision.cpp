@@ -65,10 +65,33 @@ int scalar(sqlite3* database, const std::string& sql)
     return value;
 }
 
+struct IdentityQueryTrace
+{
+    int queries = 0;
+    int maxSteps = 0;
+};
+
+int traceIdentityQuery(unsigned kind, void* context, void* statement, void*)
+{
+    if (kind != SQLITE_TRACE_PROFILE || !context || !statement) return 0;
+    auto* stmt = static_cast<sqlite3_stmt*>(statement);
+    const char* sql = sqlite3_sql(stmt);
+    if (!sql || !std::strstr(sql, "FROM vdr_recording_cache") ||
+        !std::strstr(sql, "ORDER BY") || !std::strstr(sql, "LIMIT 1")) return 0;
+    auto& trace = *static_cast<IdentityQueryTrace*>(context);
+    ++trace.queries;
+    const int steps = sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_VM_STEP, 0);
+    if (steps > trace.maxSteps) trace.maxSteps = steps;
+    return 0;
+}
+
 struct SqlTraceState
 {
     int manualBatchReads = 0;
     int manualSchemaStatements = 0;
+    int peopleReads = 0;
+    int profileReads = 0;
+    int unscopedProfileReads = 0;
 };
 
 int traceSql(
@@ -92,6 +115,13 @@ int traceSql(
             sql,
             "CREATE TABLE IF NOT EXISTS suite_metadata_manual_assignment_values"))
         state.manualSchemaStatements += 1;
+    if (std::strstr(sql, "SELECT r.person_entity_id,p.provider_id"))
+        state.peopleReads += 1;
+    if (std::strstr(sql, "FROM suite_metadata_person_profiles") ||
+        std::strstr(sql, "JOIN suite_metadata_person_profiles"))
+        state.profileReads += 1;
+    if (std::strstr(sql, "FROM suite_metadata_person_profiles;"))
+        state.unscopedProfileReads += 1;
     return 0;
 }
 }
@@ -106,6 +136,8 @@ int main()
         "cache_key TEXT NOT NULL,"
         "backend_native_id TEXT NOT NULL,"
         "PRIMARY KEY(backend_id,cache_key));"
+        "CREATE INDEX idx_vdr_recording_cache_backend_native_id "
+        "ON vdr_recording_cache(backend_id,backend_native_id);"
         "INSERT INTO vdr_recording_cache(backend_id,cache_key,backend_native_id) "
         "VALUES('default','video/example.rec','/video/example.rec');"
         "INSERT INTO vdr_recording_cache(backend_id,cache_key,backend_native_id) "
@@ -261,6 +293,22 @@ int main()
     assert(traceState.manualBatchReads == 1);
     assert(traceState.manualSchemaStatements == 0);
 
+    traceState = {};
+    const auto narrowBatch =
+        repository.getManualRecordingMetadataForBackend("default", false);
+    assert(narrowBatch.size() == batch.size());
+    for (const auto& entry : batch)
+    {
+        const auto& narrow = narrowBatch.at(entry.first);
+        assert(narrow.metadataAssignmentId == entry.second.metadataAssignmentId);
+        assert(narrow.title == entry.second.title);
+        assert(narrow.revision == entry.second.revision);
+        assert(narrow.people.empty());
+    }
+    assert(traceState.manualBatchReads == 0);
+    assert(traceState.peopleReads == 0 && traceState.profileReads == 0);
+    assert(traceState.manualSchemaStatements == 0);
+
     sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr);
 
     // P7: actual MetadataRepository facade creates the manual person-profile
@@ -297,7 +345,26 @@ int main()
         "('tmdb','person','31','cached-profile',"
         "'/var/cache/vdr-suite/recording-metadata/posters/person31.jpg');"));
     const int changesBefore = sqlite3_total_changes(database.handle());
+    SqlTraceState imageTrace;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+        traceSql, &imageTrace) == SQLITE_OK);
+    const auto narrowWeb = repository.getManualRecordingMetadata(
+        "default", "/video/other.rec", false);
+    assert(narrowWeb.found && narrowWeb.relationshipLocked && narrowWeb.people.empty());
+    assert(imageTrace.peopleReads == 0 && imageTrace.profileReads == 0);
+    const auto fullWeb = repository.getManualRecordingMetadata(
+        "default", "/video/other.rec");
+    assert(fullWeb.found && fullWeb.people.size() == 1U);
+    assert(fullWeb.people[0].profileReference == "cached-profile");
+    assert(imageTrace.peopleReads == 1 && imageTrace.profileReads > 0);
+    assert(imageTrace.unscopedProfileReads == 0);
+    imageTrace = {};
     assert(database.execute("PRAGMA query_only=ON;"));
+    const auto narrowReadOnly = repository.getManualRecordingMetadataReadOnly(
+        "default", "/video/other.rec", false);
+    assert(narrowReadOnly.found && narrowReadOnly.people.empty());
+    assert(narrowReadOnly.metadataAssignmentId == narrowWeb.metadataAssignmentId);
+    assert(imageTrace.peopleReads == 0 && imageTrace.profileReads == 0);
     const auto readOnly = repository.getManualRecordingMetadataReadOnly(
         "default", "/video/other.rec");
     assert(readOnly.found && readOnly.people.size() == 1U);
@@ -305,12 +372,41 @@ int main()
     assert(readOnly.people[0].profileReference == "cached-profile");
     assert(readOnly.people[0].profilePath ==
         "/var/cache/vdr-suite/recording-metadata/posters/person31.jpg");
+    assert(readOnly.posterReference == narrowWeb.posterReference);
+    assert(readOnly.revision == narrowWeb.revision);
+    assert(imageTrace.peopleReads == 1 && imageTrace.profileReads > 0);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
     assert(!repository.getManualRecordingMetadataReadOnly(
         "default", "/video/example.rec").found);
     assert(!repository.getManualRecordingMetadataReadOnly(
         "other", "/video/other.rec").found);
     assert(sqlite3_total_changes(database.handle()) == changesBefore);
     assert(database.execute("PRAGMA query_only=OFF;"));
+
+    // Real production identity lookup on a backend-sized cache. An exact
+    // cache key must win over a different row's native alias; the backend
+    // predicate must exclude an identical alias in another backend.
+    assert(database.execute(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1125) "
+        "INSERT INTO vdr_recording_cache SELECT 'default','dummy-'||i,'native-'||i FROM n;"
+        "INSERT INTO vdr_recording_cache VALUES('default','/video/other.rec','collision-native');"
+        "INSERT INTO vdr_recording_cache VALUES('foreign','foreign-key','/video/other.rec');"));
+    IdentityQueryTrace identityTrace;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_PROFILE,
+        traceIdentityQuery, &identityTrace) == SQLITE_OK);
+    // Exact key has no assignment and must not silently resolve to the
+    // existing selected native-alias assignment for video/other.rec.
+    assert(!repository.getManualRecordingMetadataReadOnly(
+        "default", "/video/other.rec", false).found);
+    const auto exact = repository.getManualRecordingMetadataReadOnly(
+        "default", "video/other.rec", false);
+    assert(exact.found && exact.metadataAssignmentId == narrowWeb.metadataAssignmentId);
+    assert(!repository.getManualRecordingMetadataReadOnly(
+        "foreign", "/video/other.rec", false).found);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+    assert(identityTrace.queries == 3 && identityTrace.maxSteps < 200);
+    assert(database.execute(
+        "DELETE FROM vdr_recording_cache WHERE cache_key='/video/other.rec';"));
 
     Database recovered;
     assert(recovered.open(":memory:"));

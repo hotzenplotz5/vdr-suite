@@ -11,7 +11,7 @@ using namespace vdr_recording_native_repository_detail;
 
 namespace
 {
-std::string effectivePeopleCte(bool manualAvailable)
+std::string effectivePeopleCte(bool manualAvailable, bool inventoryAvailable)
 {
     if (!manualAvailable)
     {
@@ -24,7 +24,11 @@ std::string effectivePeopleCte(bool manualAvailable)
             "FROM vdr_recording_native_person p "
             "JOIN vdr_recording_native_metadata m "
             "ON m.backend_id=p.backend_id AND m.recording_key=p.recording_key "
-            "WHERE p.backend_id=?1 AND m.content_state='found') ";
+            "WHERE p.backend_id=?1 AND m.content_state='found'" +
+            std::string(inventoryAvailable ?
+                " AND EXISTS(SELECT 1 FROM vdr_recording_cache c "
+                "WHERE c.backend_id=m.backend_id AND c.backend_native_id=m.backend_native_id)"
+                : "") + ") ";
     }
 
     return
@@ -56,6 +60,7 @@ std::string effectivePeopleCte(bool manualAvailable)
         "LEFT JOIN vdr_recording_cache c "
         "ON c.backend_id=m.backend_id AND c.backend_native_id=m.backend_native_id "
         "WHERE p.backend_id=?1 AND m.content_state='found' "
+        "AND c.backend_native_id IS NOT NULL "
         "AND NOT EXISTS("
         "SELECT 1 FROM suite_metadata_manual_assignment_values v "
         "JOIN suite_metadata_assignments a "
@@ -104,15 +109,16 @@ VdrRecordingNativeMetadataRepository::searchPeople(
     result.offset = std::max(0, query.offset);
     if (!ensureSchemaLocked()) return result;
 
+    const bool inventoryAvailable = database_.tableExists("vdr_recording_cache");
     const bool manualAvailable =
         database_.tableExists("suite_metadata_manual_assignment_values") &&
         database_.tableExists("suite_metadata_recording_person_relations") &&
         database_.tableExists("suite_metadata_person_values") &&
-        database_.tableExists("vdr_recording_cache");
+        inventoryAvailable;
     const std::string normalizedBackendId = normalizeBackendId(backendId);
     const std::string name = folded(query.name);
     const std::string characterName = folded(query.characterName);
-    const std::string cte = effectivePeopleCte(manualAvailable);
+    const std::string cte = effectivePeopleCte(manualAvailable, inventoryAvailable);
     const std::string where = effectiveWhere();
 
     const std::string countSql =

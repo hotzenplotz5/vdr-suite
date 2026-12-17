@@ -52,6 +52,13 @@ public:
               },
               std::move(metadataImageAllowedRoots))
     {
+        setManualArtworkLookup(
+            [](const std::string& backendId, const std::string& nativeId,
+               bool includePeople)
+            {
+                return ManualRecordingMetadataApiRuntime::instance()
+                    .findSelected(backendId, nativeId, includePeople);
+            });
     }
 
     VdrRecordingFolderController(
@@ -107,6 +114,26 @@ public:
     ApiResponse getRecordingForBrowser(
         const std::string& backendId,
         const std::string& publicRecordingId) const;
+
+    // Reuse the persisted artwork-only read path for binary image requests.
+    // The full detail lookup remains the compatibility default.
+    using NativeArtworkLookup = std::function<VdrRecordingNativeMetadataRecord(
+        const std::string& backendId, const std::string& backendNativeId,
+        bool includePeople)>;
+    void setNativeArtworkLookup(NativeArtworkLookup lookup)
+    {
+        nativeArtworkLookup_ = std::move(lookup);
+    }
+
+    // Keep manual selection and poster precedence; cast and profiles are
+    // only needed for person images. Custom detail readers remain compatible.
+    using ManualArtworkLookup = std::function<ManualRecordingMetadataAssignment(
+        const std::string& backendId, const std::string& nativeId,
+        bool includePeople)>;
+    void setManualArtworkLookup(ManualArtworkLookup lookup)
+    {
+        manualArtworkLookup_ = std::move(lookup);
+    }
 
     // Shared persisted native-detail lookup; no provider fetch.
     VdrRecordingNativeMetadataRecord findNativeMetadata(
@@ -173,7 +200,9 @@ private:
     PublicRecordingNativeLookup publicRecordingNativeLookup_;
     PublicRecordingIdLookup publicRecordingIdLookup_;
     NativeMetadataLookup nativeMetadataLookup_;
+    NativeArtworkLookup nativeArtworkLookup_;
     ManualMetadataLookup manualMetadataLookup_;
+    ManualArtworkLookup manualArtworkLookup_;
     ManualMetadataBatchLookup manualMetadataBatchLookup_;
     std::vector<std::string> metadataImageAllowedRoots_;
 };

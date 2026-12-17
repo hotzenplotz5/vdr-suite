@@ -70,9 +70,7 @@
     pendingSection.className = 'settings-device-pairing-pending';
     pendingSection.appendChild(text('h3', 'Wartende Geräte'));
     pendingSection.appendChild(text('p',
-      'Hier erscheinen offene Kopplungsanfragen. Prüfe Gerätetyp und Ablaufzeit am Fernseher. ' +
-      'Der TV-Kopplungscode wird aus Sicherheitsgründen nicht an die Administrator-Liste übertragen. ' +
-      'Offene Kopplungsanfragen und selbst genehmigte, noch nicht aktivierte Kopplungen werden in der sichtbaren Gerätekategorie alle 10 Sekunden geprüft.',
+      'Neue Kopplungen hier bestätigen. Prüfe Gerätename und Typ am Fernseher.',
       'settings-account-admin-meta'));
     const pendingRefresh = button('Anfragen aktualisieren', function() {
       loadPending(false);
@@ -240,7 +238,7 @@
 
     const state = {items: [], cursor: '', selected: '', selectedDevice: null,
       backends: [], grants: null, revision: '', loading: false, listing: false,
-      showRevoked: false, serial: 0, draft: new Map(), grantBackend: ''};
+      showRevoked: false, serial: 0, draft: new Map(), grantBackend: '', playback: null};
     function setError(error) { status.textContent = errorText(error); }
     function markSelected() {
       Array.from(list.querySelectorAll('button[data-device-id]')).forEach(function(node) {
@@ -266,6 +264,8 @@
       }).catch(function(error) {
         if (ticket !== state.serial || state.selected !== id) return;
         detail.replaceChildren(text('p', errorText(error)));
+        if (state.selectedDevice && state.selectedDevice.active && !state.selectedDevice.revoked)
+          detail.appendChild(playbackAccountPanel(state.selectedDevice));
       });
     }
     function grantKey(permission, backendId) {
@@ -345,6 +345,7 @@
         });
         if (state.selected === id) {
           ++state.serial;
+          state.playback = null;
           state.selected = '';
           state.selectedDevice = null;
           state.grants = null;
@@ -366,6 +367,150 @@
         loadDevices(false, true);
       });
     }
+    // The playback binding has its own revision, independent of grant ETags.
+    // Keep its controls on ordinary grant rerenders; discard late responses on
+    // device selection/disposal. Failed account discovery must not hide grants.
+    function playbackAccountPanel(item) {
+      if (state.playback && state.playback.id === item.deviceId)
+        return state.playback.node;
+      const panel = {id: item.deviceId, node: document.createElement('details'),
+        binding: null, accounts: [], accountsError: false, busy: false, message: ''};
+      panel.node.className = 'settings-account-admin-grant-group';
+      panel.node.open = false;
+      state.playback = panel;
+      const current = () => !disposed && state.playback === panel &&
+        state.selected === panel.id && state.selectedDevice &&
+        state.selectedDevice.active && !state.selectedDevice.revoked;
+      function checkedBinding(reply) {
+        if (!reply || reply.deviceId !== panel.id ||
+            !Number.isSafeInteger(reply.revision) || reply.revision < 0 ||
+            !(reply.accountId === null ||
+              (typeof reply.accountId === 'string' &&
+               /^[A-Za-z0-9._-]{1,128}$/.test(reply.accountId))))
+          throw new Error('Invalid playback account response');
+        return reply;
+      }
+      function draw() {
+        if (!current()) return;
+        const node = panel.node;
+        const linkedAccount = panel.binding && panel.accounts.find(a => a.accountId === panel.binding.accountId);
+        const scope = panel.busy ? 'lädt …' : !panel.binding ? 'nicht verfügbar' :
+          panel.binding.accountId ? 'Gemeinsam' + (linkedAccount && linkedAccount.displayName ? ' mit ' + linkedAccount.displayName : '') :
+          'Eigenständig';
+        node.replaceChildren(text('summary', 'Wiedergabehistorie · ' + scope),
+          text('p', 'Optional mit einem Benutzer synchronisieren.', 'settings-account-admin-meta'));
+        const message = text('p', panel.message, 'settings-account-admin-status');
+        message.setAttribute('role', 'status');
+        node.appendChild(message);
+        if (panel.binding) {
+          const selected = panel.binding.accountId || '';
+          let target = selected;
+          const choices = document.createElement('div');
+          choices.setAttribute('role', 'radiogroup');
+          choices.setAttribute('aria-label', 'Wiedergabekonto');
+          choices.className = 'settings-device-grant-grid';
+          const radios = [];
+          function choice(id, label) {
+            const line = document.createElement('label');
+            line.className = 'settings-account-admin-grant-option';
+            const radio = document.createElement('input');
+            radio.type = 'radio';
+            radio.name = 'playback-account-' + panel.id;
+            radio.value = id;
+            radio.checked = id === selected;
+            radio.disabled = panel.busy;
+            radio.addEventListener('change', function() {
+              if (!radio.checked || !current() || panel.busy) return;
+              target = id;
+              radios.forEach(r => { r.checked = r.value === target; });
+              save.disabled = target === selected;
+            });
+            radios.push(radio);
+            line.appendChild(radio);
+            line.appendChild(text('span', label));
+            choices.appendChild(line);
+          }
+          choice('', 'Eigene Gerätehistorie');
+          for (const account of panel.accounts) {
+            if (account.active || account.accountId === selected)
+              choice(account.accountId, (account.displayName || account.accountId) +
+                (account.active ? '' : ' (inaktiv)'));
+          }
+          if (selected && !panel.accounts.some(a => a.accountId === selected))
+            choice(selected, 'Aktuell zugeordneter Benutzer (Name nicht verfügbar)');
+          node.appendChild(choices);
+          const save = button('Zuordnung speichern', async function() {
+            if (!current() || panel.busy || target === selected) return;
+            const baseline = panel.binding.revision;
+            panel.busy = true;
+            panel.message = 'Zuordnung wird gespeichert …';
+            draw();
+            let failure = '';
+            try {
+              const reply = checkedBinding(await api.setPlaybackAccount(panel.id, target, baseline));
+              if (reply.accountId !== (target || null) || reply.revision !== baseline + 1)
+                throw new Error('Unexpected playback account mutation response');
+            } catch (error) {
+              failure = error && error.status === 409
+                ? 'Zuordnung wurde zwischenzeitlich geändert. Aktueller Stand wird gelesen.'
+                : 'Änderung nicht bestätigt. Aktueller Stand wird gelesen.';
+            }
+            if (!current()) return;
+            panel.binding = null;
+            try {
+              const confirmed = checkedBinding(await api.loadPlaybackAccount(panel.id));
+              if (!current()) return;
+              panel.binding = confirmed;
+              panel.message = failure || (confirmed.accountId === (target || null)
+                ? 'Zuordnung gespeichert.' : 'Zuordnung wurde zwischenzeitlich geändert.');
+            } catch (error) {
+              panel.message = 'Zuordnung konnte nicht zurückgelesen werden. ' + errorText(error);
+            } finally {
+              panel.busy = false;
+              draw();
+            }
+          }, 'settings-device-grant-save');
+          save.disabled = panel.busy || target === selected;
+          node.appendChild(save);
+        }
+        if (panel.accountsError)
+          node.appendChild(text('p', 'Benutzerliste konnte nicht geladen werden. Bitte aktualisieren. Bestehende Zuordnung kann aufgehoben werden.',
+            'settings-account-admin-status'));
+        else if (!panel.busy && !panel.accounts.some(a => a.active))
+          node.appendChild(text('p', 'Der Server meldet keine aktiven Benutzerkonten.', 'settings-account-admin-status'));
+        const reload = button('Wiedergabekonto aktualisieren', refresh, 'settings-device-secondary');
+        reload.disabled = panel.busy;
+        node.appendChild(reload);
+      }
+      async function refresh() {
+        if (!current() || panel.busy) return;
+        panel.busy = true;
+        panel.binding = null;
+        panel.accounts = [];
+        panel.accountsError = false;
+        panel.message = 'Wiedergabekonto wird geladen …';
+        draw();
+        await Promise.all([
+          Promise.resolve().then(() => api.loadPlaybackAccount(panel.id)).then(function(reply) {
+            if (!current()) return;
+            panel.binding = checkedBinding(reply);
+            panel.message = '';
+          }).catch(function(error) {
+            if (current()) panel.message = errorText(error);
+          }),
+          Promise.resolve().then(() => api.listPlaybackAccounts()).then(function(accounts) {
+            if (current()) panel.accounts = accounts;
+          }).catch(function() {
+            if (current()) panel.accountsError = true;
+          })
+        ]);
+        panel.busy = false;
+        draw();
+      }
+      panel.refresh = refresh;
+      refresh();
+      return panel.node;
+    }
     function renderDetail() {
       const item = state.selectedDevice, grant = state.grants;
       if (!item || !grant) return;
@@ -386,11 +531,9 @@
         const retire = button('Gerät entfernen', retireDevice, 'settings-device-secondary');
         retire.setAttribute('aria-label', 'Gerät entfernen: ' + item.deviceId);
         detail.appendChild(retire);
-        detail.appendChild(text('p',
-          'Widerruft alle Zugänge dieses Geräts. Nicht mehr genutzte Geräte ' +
-          'werden ausgeblendet; die Server-Historie bleibt erhalten.',
-          'settings-account-admin-meta'));
+        retire.title = 'Widerruft den Gerätezugang; die gespeicherte Historie bleibt erhalten.';
       }
+      if (item.active && !item.revoked) detail.appendChild(playbackAccountPanel(item));
       detail.appendChild(text('h4', 'Berechtigungen'));
       const editable = item.active && !item.revoked;
       const known = state.backends.filter(function(backend) {
@@ -506,6 +649,7 @@
     }
     function selectDevice(device) {
       if (!isDeviceId(device.deviceId)) return Promise.resolve();
+      if (state.selected !== device.deviceId) state.playback = null;
       state.selected = device.deviceId;
       state.selectedDevice = device;
       markSelected();
@@ -575,10 +719,16 @@
           state.selectedDevice = selected;
           if (oldSelected &&
               (oldSelected.active !== selected.active ||
-               oldSelected.revoked !== selected.revoked)) return loadGrants(selected.deviceId);
+               oldSelected.revoked !== selected.revoked)) {
+            state.playback = null;
+            return loadGrants(selected.deviceId);
+          }
           if (changed && oldSelected && oldSelected.displayName !== selected.displayName &&
               state.grants) renderDetail();
+          if (!silent && state.playback && selected.active && !selected.revoked)
+            state.playback.refresh();
         } else if (state.selected) {
+          state.playback = null;
           state.serial += 1; // discard any in-flight obsolete grant result
           state.selected = '';
           state.selectedDevice = null;
@@ -673,6 +823,7 @@
     }
     function dispose() {
       disposed = true;
+      state.playback = null;
       cancelRefresh();
       if (typeof document.removeEventListener === 'function')
         document.removeEventListener('visibilitychange', visibilityChanged);

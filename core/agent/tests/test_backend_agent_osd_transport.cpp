@@ -395,6 +395,18 @@ void test_authenticated_vertical()
     assert(!fixture.service.ingestOsdObservation(machine, bad, testNow()).accepted);
     bad = observation; bad.snapshot.buffer.observed.frame.title = "conflict";
     assert(!fixture.service.ingestOsdObservation(machine, bad, testNow()).accepted);
+    std::ostringstream diagnostics;
+    auto* previous = std::cerr.rdbuf(diagnostics.rdbuf());
+    const auto conflict = transport.request("/api/agent/v1/observations/osd",
+        serializeBackendAgentOsdObservation(bad), transport.lastAuthorization);
+    const auto malformed = transport.request("/api/agent/v1/observations/osd",
+        "PRIVATE_OSD_SENTINEL_68C", transport.lastAuthorization);
+    std::cerr.rdbuf(previous);
+    assert(conflict.statusCode == 409 && malformed.statusCode == 400);
+    assert(diagnostics.str().find("BACKEND_AGENT_OSD_REJECT phase=sequence") != std::string::npos);
+    assert(diagnostics.str().find("BACKEND_AGENT_OSD_REJECT phase=parse") != std::string::npos);
+    assert(diagnostics.str().find("PRIVATE_OSD") == std::string::npos);
+    assert(diagnostics.str().find(transport.lastAuthorization) == std::string::npos);
     assert(transport.request("/api/agent/v1/observations/osd", transport.lastOsd, "").statusCode == 401);
     assert(transport.request("/api/agent/v1/observations/osd", transport.lastOsd,
         "Basic " + base64("admin:" + AgentSecret)).statusCode == 401);

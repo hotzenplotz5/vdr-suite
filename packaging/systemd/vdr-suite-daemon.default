@@ -106,6 +106,8 @@ VDR_SUITE_TMDB_MAX_JSON_BYTES=524288
 # proves an eligible encoder reaches at least 1.25x real-time throughput.
 VDR_SUITE_MEDIA_VIDEO_ENCODER=auto
 # VDR_SUITE_MEDIA_VAAPI_DEVICE=/dev/dri/renderD128
+# Absolute native helper path for non-standard distribution layouts only.
+# VDR_SUITE_MEDIA_CALIBRATOR=/usr/bin/vdr-suite-media-calibrate
 VDR_SUITE_MEDIA_X264_PRESET=auto
 VDR_SUITE_MEDIA_TRANSCODE_PROFILE=/var/lib/vdr-suite/media-transcode-performance.conf
 # VDR_SUITE_MEDIA_X264_STANDARD_PRESET=auto

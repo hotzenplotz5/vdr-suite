@@ -16,6 +16,7 @@
 #include "MediaImportRecordingEvidence.h"
 #include "MediaToolsAgentExecutor.h"
 #include "MediaShrinkOperationAdmission.h"
+#include "MediaShrinkReviewRepository.h"
 #include "DaemonMediaShrinkAdmissionAuthority.h"
 #include "BackendAgentMediaShrinkAssignment.h"
 #include "BackendAgentMediaImportAssignment.h"
@@ -26,6 +27,10 @@
 #include "AddonActivationHttpPayload.h"
 #include "LocalMediaImportSourceAdmin.h"
 #include "../../../addons/image-gallery/include/ImageGalleryApi.h"
+#include "../../../addons/music/include/MusicMutationApi.h"
+#include "../../../addons/weather/include/WeatherApi.h"
+#include "MusicMediaSessionRuntime.h"
+#include "MediaAccessCredentialHttp.h"
 #include <fstream>
 #include <filesystem>
 
@@ -65,6 +70,8 @@
 #include "HttpRequest.h"
 #include "PublicRecordingDisplayName.h"
 #include "PublicSeriesGroupKey.h"
+#include "RestQueryParameters.h"
+#include "SeriesArtworkSettingsApiRuntime.h"
 #include "PublicSearchProjection.h"
 #include "GenreBrowserApiRuntime.h"
 #include "GlobalSearchApiRuntime.h"
@@ -131,6 +138,14 @@ void projectPublicGenreRecordingCard(const std::string& backendId,
     PublicGenreRecordingItem& card)
 {
     const auto seed = GenreBrowserApiRuntime::projectRecordingCard(summary, card);
+    if (!manualSelected && summary.nativeCardMetadataAvailable &&
+        summary.nativeCardMediaType == "movie" && !summary.movieCollectionName.empty())
+    {
+        card.movieCollectionGroupKey = PublicSeriesGroupKey::movieCollection(
+            backendId, summary.seriesProvider, summary.movieCollectionId);
+        if (!card.movieCollectionGroupKey.empty())
+            card.movieCollectionName = summary.movieCollectionName;
+    }
     if (!seed.empty())
     {
         card.seriesGroupKey = PublicSeriesGroupKey::fromLegacy(backendId, seed);
@@ -176,6 +191,11 @@ void projectPublicRecordingCard(const std::string& backendId,
     entry.seriesCoverGroupKeys = std::move(card.seriesCoverGroupKeys);
     entry.card.cardTitle = std::move(card.cardTitle);
     entry.card.cardMediaType = std::move(card.cardMediaType);
+    // The compact summary already contains the authoritative display title.
+    // Publish it in the first Home response as well as cardMetadata.
+    if (!entry.card.cardTitle.empty()) entry.title = entry.card.cardTitle;
+    entry.card.movieCollectionGroupKey = std::move(card.movieCollectionGroupKey);
+    entry.card.movieCollectionName = std::move(card.movieCollectionName);
     entry.card.seriesGroupKey = std::move(card.seriesGroupKey);
     entry.card.seriesFolderTitle = std::move(card.seriesFolderTitle);
     entry.card.seriesAncestorFolderIds = std::move(card.seriesAncestorFolderIds);
@@ -191,6 +211,55 @@ void projectPublicRecordingCard(const std::string& backendId,
     entry.card.seriesHierarchyEpisodeStart = std::move(card.seriesHierarchyEpisodeStart);
     entry.card.seriesHierarchyEpisodeEnd = std::move(card.seriesHierarchyEpisodeEnd);
     entry.card.seriesHierarchyRevision = std::move(card.seriesHierarchyRevision);
+}
+
+// The existing settings service owns persisted selections and image validation.
+using PublicSeriesCovers = std::map<std::string, SeriesArtworkCoverOverride>;
+
+SeriesArtworkBackendSettingsService* publicSeriesCoverService(
+    const std::vector<std::unique_ptr<BackendRuntimeContext>>& contexts,
+    const std::string& backendId)
+{
+    for (const auto& context : contexts)
+        if (context->backendId == backendId)
+            return context->epgSeriesArtworkSettingsService.get();
+    return nullptr;
+}
+
+PublicSeriesCovers publicSeriesCovers(
+    SeriesArtworkBackendSettingsService* service, const std::string& backendId)
+{
+    PublicSeriesCovers result;
+    if (service)
+        for (const auto& cover : service->get(backendId).coverOverrides)
+            for (const auto& group : PublicSeriesGroupKey::coverKeys(backendId, cover.seriesKey))
+                result.insert_or_assign(group, cover);
+    return result;
+}
+
+PublicSeriesCovers::const_iterator publicSeriesCoverFor(
+    const PublicSeriesCovers& covers, const PublicGenreRecordingItem& card)
+{
+    if (card.seriesGroupKey.empty()) return covers.end();
+    auto found = covers.find(card.seriesGroupKey);
+    if (found != covers.end()) return found;
+    for (const auto& alias : card.seriesCoverGroupKeys)
+    {
+        found = covers.find(alias);
+        if (found != covers.end()) return found;
+    }
+    return covers.end();
+}
+
+std::string publicSeriesCoverArtworkId(const std::string& backendId,
+    const SeriesArtworkCoverOverride& cover)
+{
+    const auto key = PublicSeriesGroupKey::fromLegacy(backendId,
+        "series-cover-artwork/1\n" + cover.seriesKey + "\n" +
+        std::to_string(cover.revision) + "\n" + cover.posterUrl + "\n" +
+        cover.providerId + "\n" + cover.externalNamespace + "\n" +
+        cover.externalId + "\n" + cover.posterReference);
+    return key.empty() ? std::string{} : "sc1_" + key.substr(4);
 }
 
 bool searchCasReplayMatches(
@@ -815,9 +884,13 @@ bool DaemonRuntime::initialize()
             *backendAgentCredentialVerifierRepository_,
             *backendAgentAccountabilityRepository_,
             backendAgentHeartbeatRepository_.get(),
-            backendAgentHeartbeatAccountabilityRepository_.get());
+            backendAgentHeartbeatAccountabilityRepository_.get(),
+            BackendAgentLifecycleService::OsdAuthorityReaders{
+                *backendAgentAuthReadRepository_, *backendAgentAuthReadIdentityRepository_});
+    // Embedded maintenance runs on the listener tick as well. Reuse the
+    // existing heartbeat connection, not the cache/genre worker's handle.
     embeddedBackendLifecycleService_ =
-        std::make_unique<EmbeddedBackendLifecycleService>(database_);
+        std::make_unique<EmbeddedBackendLifecycleService>(backendAgentHeartbeatDatabase_);
     if (!embeddedBackendLifecycleService_->ensureSchema()) {
         std::cerr << "failed to initialize embedded backend lifecycle schema"
                   << std::endl;
@@ -917,7 +990,21 @@ bool DaemonRuntime::initialize()
         });
     // Agent receipts remain unverified until a separate candidate readback
     // or a successfully committed native Recording cache reconciliation.
-    mediaImportCatalog_ = std::make_unique<BackendAgentMediaImportCatalog>(database_);
+    // A complete inventory prunes persisted previews during the heartbeat.
+    // Avoid waiting on the main connection while holding the catalog mutex.
+    mediaImportCatalog_ = std::make_unique<BackendAgentMediaImportCatalog>(
+        backendAgentHeartbeatDatabase_);
+    mediaImportCatalog_->localAccessKey = [](const std::string& backend) -> std::string {
+        namespace paths = vdrsuite::mediatools::paths;
+        std::string local;
+        if (!vdrsuite::mediatools::local_source_admin::localBackend(local) ||
+            backend != local) return {};
+        const int dir = paths::stateDirectory(paths::State);
+        if (dir < 0) return {};
+        const auto report = paths::readReport(dir);
+        ::close(dir);
+        return report.empty() ? std::string{} : paths::revision(report);
+    };
     PublicApiRuntime::instance().registerMediaImportSourceLookup(
         [this](const std::string& actorId, const std::string& backendId)
         {
@@ -1026,8 +1113,11 @@ bool DaemonRuntime::initialize()
         });
     PublicApiRuntime::instance().registerMediaImportCapabilityLookup(
         [this](const std::string& actorId, const std::string& backendId)
+            -> PublicApiRuntime::MediaImportCapabilityObservation
         {
-            if (!mediaImportOperationFence_) return false;
+            if (!mediaImportOperationFence_) return {};
+            if (mediaImportOperationFence_->explicitlyDisabledForBrowse(actorId, backendId))
+                return {false, true};
             const auto now = std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
             std::string reason;
@@ -1157,8 +1247,18 @@ bool DaemonRuntime::initialize()
             if (applied &&
                 vdrsuite::mediatools::validMediaImportResultRecordingEvidence(
                     result.resultEvidence) &&
-                result.dispatchState == "accepted_by_executor")
-                recordingCacheRefreshQueue_.request(assignment.backendId, 2);
+                result.dispatchState == "accepted_by_executor" &&
+                reason == "media_import_result_applied") {
+                recordingCacheRefreshQueue_.requestImportReadback(
+                    assignment.backendId, assignment.operationId);
+                // A concurrent inventory may have verified the operation
+                // between applyResult and registration. Close that race.
+                const auto current = mutationOperationRepository_->findById(assignment.operationId);
+                if (current.ok() && current.operation.state ==
+                        vdrsuite::operations::MutationOperationState::succeeded)
+                    recordingCacheRefreshQueue_.cancelImportReadback(
+                        assignment.backendId, assignment.operationId);
+            }
             return applied;
         });
     backendAgentCommandDeliveryService_->setMediaImportCleanupPublished(
@@ -1262,6 +1362,23 @@ bool DaemonRuntime::initialize()
     if (!vdrRecordingCacheRepository_->ensureSchema()) {
         std::cerr << "failed to initialize VDR recording cache repository schema" << std::endl;
         return false;
+    }
+
+    // Status checks sit on the critical path of detail, history and artwork.
+    // Read committed status from the same state file without waiting for
+    // unrelated work on the primary SQLite handle. Keep all catalog writes,
+    // schema initialization and browse snapshots with the existing owner.
+    const std::string recordingCacheFilename = database_.filename();
+    if (!recordingCacheFilename.empty() &&
+        recordingCacheStatusReadDatabase_.open(recordingCacheFilename) &&
+        recordingCacheStatusReadDatabase_.execute("PRAGMA query_only=ON;")) {
+        vdrRecordingCacheRepository_ =
+            std::make_unique<VdrRecordingCacheRepository>(
+                database_, &recordingCacheStatusReadDatabase_);
+    } else {
+        recordingCacheStatusReadDatabase_.close();
+        std::cerr << "Recording cache status read isolation unavailable; using primary connection"
+                  << std::endl;
     }
 
     epgCacheServiceRegistry_ = std::make_unique<EpgCacheServiceRegistry>();
@@ -1385,6 +1502,13 @@ bool DaemonRuntime::initialize()
 
                 return VdrRecordingNativeMetadataRecord{};
             });
+    vdrRecordingFolderController_->setNativeArtworkLookup(
+        [this](const std::string& backendId, const std::string& nativeId,
+               bool includePeople)
+        {
+            return readNativeRecordingArtwork(
+                backendId.empty() ? "default" : backendId, nativeId, includePeople);
+        });
     vdrRecordingFolderController_->setPublicRecordingIdLookup(
         [this](const std::string& backendId, const std::string& nativeId)
         {
@@ -2094,8 +2218,11 @@ bool DaemonRuntime::initialize()
     liveTransportController_ = std::make_unique<LiveTransportController>(*liveTransport_);
     if (mediaImportOperationFence_) {
         mediaImportOperationFence_->setOperationChanged(
-            [this](const std::string& /* backendId */,
+            [this](const std::string& backendId,
                    const std::string& operationId) {
+                // Initial result notification runs before registration. The
+                // later verified transition retires just this operation.
+                recordingCacheRefreshQueue_.cancelImportReadback(backendId, operationId);
                 if (deviceLiveEventHub_)
                     deviceLiveEventHub_->publishOperation(operationId);
             });
@@ -2109,6 +2236,11 @@ bool DaemonRuntime::initialize()
                 recordingPresentationChangeQueue_.request(
                     backendId, recordingNativeId);
             });
+
+    SeriesArtworkSettingsApiRuntime::instance().registerCoverChangedCallback(
+        [this](const std::string& backendId) {
+            recordingPresentationChangeQueue_.request(backendId);
+        });
 
     // Resolve public recording identities against the same current cache as
     // Public-v1 detail. Metadata editing does not require a playable media ID.
@@ -3699,6 +3831,73 @@ bool DaemonRuntime::initialize()
                 result.status = PublicRecordingCollectionStatus::unavailable;
                 return result;
             }
+            if (request.homeView == "movie-collection")
+            {
+                // Resolve the clicked public Recording against the current backend.
+                // Neither the opaque group key nor a native provider ID authorizes a read.
+                PublicRecordingPlaybackTargetResolver resolver(*publicRecordingIdentities_,
+                    *vdrRecordingCacheRepository_);
+                const auto anchor = resolver.resolveForRead(request.backendId, request.movieCollectionOf);
+                if (anchor.status != PublicRecordingPlaybackTargetStatus::ready)
+                {
+                    result.status = PublicRecordingCollectionStatus::ok;
+                    return result;
+                }
+                auto& genres = GenreBrowserApiRuntime::instance();
+                GenreRecordingPage anchorPage;
+                if (!genres.recordingCards(request.backendId, {anchor.recording.backendNativeId}, anchorPage))
+                    return result;
+                if (anchorPage.recordings.size() != 1U)
+                {
+                    result.status = PublicRecordingCollectionStatus::ok;
+                    return result;
+                }
+                const auto& group = anchorPage.recordings.front();
+                if (group.movieCollectionName.empty() ||
+                    PublicSeriesGroupKey::movieCollection(request.backendId, group.seriesProvider,
+                        group.movieCollectionId) != request.movieCollectionKey)
+                {
+                    result.status = PublicRecordingCollectionStatus::ok;
+                    return result;
+                }
+                GenreRecordingPage members;
+                if (!genres.movieCollectionPage(request.backendId, group.seriesProvider,
+                    group.movieCollectionId, static_cast<int>(request.limit),
+                    static_cast<int>(request.offset), members)) return result;
+                std::set<std::string> nativeIds;
+                for (const auto& member : members.recordings) nativeIds.insert(member.backendNativeId);
+                const auto recordings = nativeIds.empty() ? std::vector<VdrRecording>{} :
+                    vdrRecordingCacheRepository_->findForBackendNativeIds(request.backendId, nativeIds);
+                PublicRecordingCollectionProjection projection(*publicRecordingIdentities_);
+                for (const auto& member : members.recordings)
+                {
+                    const auto found = std::find_if(recordings.begin(), recordings.end(),
+                        [&](const auto& r) { return r.backendNativeId == member.backendNativeId; });
+                    if (found == recordings.end()) return PublicRecordingCollectionResult{};
+                    const auto visible = projection.project(request.backendId, {*found});
+                    if (!visible.valid || visible.items.size() != 1U) return PublicRecordingCollectionResult{};
+                    const auto& item = visible.items.front();
+                    PublicRecordingCollectionItem entry;
+                    entry.recordingId = item.recordingId;
+                    entry.backendId = item.backendId;
+                    entry.title = member.seriesTitle.empty() ? item.title : member.seriesTitle;
+                    entry.subtitle = VdrRecordingMetadataJsonSerializer::presentationSubtitle(*found);
+                    entry.recordedAt = item.recordedAt;
+                    entry.durationSeconds = item.durationSeconds;
+                    entry.durationKnown = item.durationKnown;
+                    entry.edited = item.edited;
+                    entry.description = item.description;
+                    entry.sizeMb = item.sizeMb;
+                    projectPublicRecordingCard(request.backendId, *found, {}, members, entry);
+                    if (entry.preferredArtworkId.empty())
+                        entry.preferredArtworkId = resolveContinueWatchingPreferredArtwork(*found, {});
+                    result.recordings.push_back(std::move(entry));
+                }
+                result.totalEntries = static_cast<std::size_t>(members.totalCount);
+                result.hasMore = request.offset + result.recordings.size() < result.totalEntries;
+                result.status = PublicRecordingCollectionStatus::ok;
+                return result;
+            }
             if (!request.homeView.empty())
             {
                 if (!vdrRecordingQueryController_)
@@ -4056,6 +4255,11 @@ bool DaemonRuntime::initialize()
                     request.backendId, nativeIds);
                 if (publicIds.size() != nativeIds.size())
                     return PublicGenreCollectionResult{};
+                // One settings snapshot per page, never one query per card.
+                const auto covers = request.genreId == "series"
+                    ? publicSeriesCovers(publicSeriesCoverService(
+                        backendRuntimeContexts_, request.backendId), request.backendId)
+                    : PublicSeriesCovers{};
                 for (const auto& item : page.recordings)
                 {
                     VdrRecording found;
@@ -4083,6 +4287,13 @@ bool DaemonRuntime::initialize()
                     projectPublicGenreRecordingCard(request.backendId, found, item,
                         item.seriesManualRevision > 0, item.manualCardPosterReference,
                         item.seriesManualRevision, view);
+                    const auto cover = publicSeriesCoverFor(covers, view);
+                    if (cover != covers.end())
+                    {
+                        view.seriesCoverGroupKey = cover->first;
+                        view.seriesCoverArtworkId =
+                            publicSeriesCoverArtworkId(request.backendId, cover->second);
+                    }
                     // A locked manual assignment is exclusive, including an
                     // intentionally missing poster. Otherwise reuse the same
                     // existing native artwork fallback as the Home cards.
@@ -6572,6 +6783,68 @@ bool DaemonRuntime::initialize()
                 return result;
             }
 
+            // Series-cover IDs require an exact current member and assignment.
+            // Ordinary episode artwork keeps its existing path.
+            if (request.artworkId.rfind("sc1_", 0) == 0)
+            {
+                result.status = PublicRecordingArtworkStatus::notFound;
+                auto* service = publicSeriesCoverService(
+                    backendRuntimeContexts_, request.backendId);
+                if (!service) return result;
+                GenreRecordingPage cardPage;
+                if (!GenreBrowserApiRuntime::instance().recordingCards(
+                    request.backendId, {found.recording.backendNativeId}, cardPage))
+                    return result;
+                const auto summary = std::find_if(cardPage.recordings.begin(),
+                    cardPage.recordings.end(), [&](const auto& item) {
+                        return item.backendNativeId == found.recording.backendNativeId;
+                    });
+                if (summary == cardPage.recordings.end()) return result;
+                PublicGenreRecordingItem card;
+                projectPublicGenreRecordingCard(request.backendId, found.recording, *summary,
+                    summary->seriesManualRevision > 0, summary->manualCardPosterReference,
+                    summary->seriesManualRevision, card);
+                const auto covers = publicSeriesCovers(service, request.backendId);
+                const auto match = publicSeriesCoverFor(covers, card);
+                if (match == covers.end() ||
+                    publicSeriesCoverArtworkId(request.backendId, match->second) != request.artworkId)
+                    return result;
+                const auto& cover = match->second;
+                if (cover.providerId == "tmdb")
+                {
+                    const auto image = service->coverImage(request.backendId, cover.seriesKey);
+                    if (!image.success || image.coverRevision != std::to_string(cover.revision))
+                        return result;
+                    result.contentType = image.contentType;
+                    result.content = image.body;
+                }
+                else
+                {
+                    // Reuse the internal Web metadata image owner for legacy
+                    // persisted selections, never an arbitrary external URL.
+                    const auto queryStart = cover.posterUrl.find('?');
+                    const auto path = cover.posterUrl.substr(0, queryStart);
+                    if (queryStart == std::string::npos ||
+                        (path != "/api/vdr/recordings/metadata/image" &&
+                         path != "/api/recordings/metadata/image") ||
+                        !vdrRecordingFolderController_)
+                        return result;
+                    const auto query = RestQueryParameters::parse(cover.posterUrl.substr(queryStart + 1));
+                    const auto backendId = query.get("backend", "default");
+                    if ((backendId.empty() ? "default" : backendId) != request.backendId ||
+                        query.get("backendNativeId").empty())
+                        return result;
+                    const auto image = vdrRecordingFolderController_->getMetadataImage(
+                        request.backendId, query.get("backendNativeId"),
+                        query.get("kind"), query.getInt("index", 0));
+                    if (image.statusCode != 200) return result;
+                    result.contentType = image.contentType;
+                    result.content = image.body;
+                }
+                result.status = PublicRecordingArtworkStatus::ok;
+                return result;
+            }
+
             // Public-v1 Device/TV clients use the same selected poster as
             // the Web: the existing backend-scoped manual metadata binding
             // and the existing authenticated image delivery owner. Never
@@ -6904,6 +7177,10 @@ bool DaemonRuntime::initialize()
                 "\",\"resultReconciled\":" +
                 (op.state == vdrsuite::operations::MutationOperationState::succeeded
                     ? "true" : "false");
+            if (stage && op.state ==
+                    vdrsuite::operations::MutationOperationState::outcomeUnknown &&
+                vdrsuite::addons::mediaShrinkRecoveryClosed(op.resultReference))
+                body += ",\"recoveryClosed\":true";
             if (op.state == vdrsuite::operations::MutationOperationState::succeeded) {
                 const char* prefix = stage ? "shk_" : "rec_";
                 if (!vdrsuite::mediatools::shrinkOpaqueId(
@@ -6981,6 +7258,10 @@ bool DaemonRuntime::initialize()
                 if (op.resourceType != "Recording" ||
                     op.resourceId != recordingId ||
                     op.backendId != backend || op.actorId != actor)
+                    continue;
+                // Acknowledged recovery is history, not an active recording job.
+                if (op.state == MutationOperationState::outcomeUnknown &&
+                    vdrsuite::addons::mediaShrinkRecoveryClosed(op.resultReference))
                     continue;
                 if (!unfinished) unfinished = &op;
                 if (op.state != MutationOperationState::succeeded ||
@@ -7241,12 +7522,26 @@ bool DaemonRuntime::initialize()
             [this](const std::string& moduleId, const std::string& backendId)
               -> std::optional<AddonAdministrationService::TrustedActivationSnapshot>
             {
-                if (moduleId != "rectools" && moduleId != "image") return std::nullopt;
+                if (moduleId != "rectools" && moduleId != "image" && moduleId != "music" && moduleId != "weather") return std::nullopt;
                 const auto access = backendAccessPolicy_->canWriteToBackend(
                     *backendRegistryService_, backendId);
                 if (!access.backendFound || !access.allowed || access.readOnly)
                     return std::nullopt;
                 RuntimeEvidence evidence;
+                if (moduleId == "weather") {
+                    for (const auto& context:backendRuntimeContexts_) {
+                        if(context&&context->backendId==backendId&&context->weatherRuntime)
+                            return AddonAdministrationService::TrustedActivationSnapshot{access,evidence};
+                    }
+                    return std::nullopt;
+                }
+                if (moduleId == "music") {
+                    for (const auto& context : backendRuntimeContexts_) {
+                        if (context && context->backendId == backendId && context->musicRuntime)
+                            return AddonAdministrationService::TrustedActivationSnapshot{access, evidence};
+                    }
+                    return std::nullopt;
+                }
                 if (moduleId == "image") {
                     if (backendId != config_.suiteBridge().backendId) return std::nullopt;
                     return AddonAdministrationService::TrustedActivationSnapshot{access, evidence};
@@ -7312,6 +7607,10 @@ bool DaemonRuntime::initialize()
             case IntentStatus::revisionConflict: code = 409; break;
             case IntentStatus::unavailable: code = 503; break;
         }
+        if (code == 200 && moduleId == "music")
+            recordingCompletionWakeup_.notifyPending(musicEventRefreshHint_);
+        if (code == 200 && moduleId == "weather")
+            notifyWeatherChanged(parsed.backendId);
         if (code != 200) return problem(code,
             result.status == IntentStatus::revisionConflict
                 ? "revision_conflict" : (result.status == IntentStatus::ineligible
@@ -7323,8 +7622,8 @@ bool DaemonRuntime::initialize()
             parsed.backendId + "\",\"desiredEnabled\":" +
             (result.intent.desiredEnabled ? "true" : "false") +
             ",\"revision\":" + std::to_string(result.intent.revision) +
-            (moduleId == "image" ? std::string(",\"installationState\":\"") +
-                (imagePayloadAvailable() ? "present" : "absent") + "\"" : "") + "}";
+            (moduleId == "image" || moduleId == "music" || moduleId == "weather" ? std::string(",\"installationState\":\"") +
+                ((moduleId == "weather" ? weatherPayloadAvailable() : moduleId == "music" ? musicPayloadAvailable() : imagePayloadAvailable()) ? "present" : "absent") + "\"" : "") + "}";
         return response;
     };
     auto addonActivationLookup = [this, imagePayloadAvailable](
@@ -7359,11 +7658,11 @@ bool DaemonRuntime::initialize()
             return response;
         }
         response.statusCode = 200;
-        if (moduleId == "image") {
-            response.body = std::string("{\"moduleId\":\"image\",\"backendId\":\"") + backendId +
+        if (moduleId == "image" || moduleId == "music" || moduleId == "weather") {
+            response.body = std::string("{\"moduleId\":\"") + moduleId + "\",\"backendId\":\"" + backendId +
                 "\",\"desiredEnabled\":" + (current.intent.desiredEnabled ? "true" : "false") +
                 ",\"revision\":" + std::to_string(current.intent.revision) +
-                ",\"installationState\":\"" + (imagePayloadAvailable() ? "present" : "absent") + "\"}";
+                ",\"installationState\":\"" + ((moduleId == "weather" ? weatherPayloadAvailable() : moduleId == "music" ? musicPayloadAvailable() : imagePayloadAvailable()) ? "present" : "absent") + "\"}";
             return response;
         }
         // Explicit administrative installation plus independent Core approval
@@ -7372,6 +7671,7 @@ bool DaemonRuntime::initialize()
         bool installedByAdministrator = false;
         bool providerVerified = false;
         bool agentReady = false;
+        std::string agentReadinessReason = "runtime_unavailable";
         bool activationBoundToProvider = false;
         if (backendAgentRepository_ && backendAgentCommandRepository_ &&
             backendAccessPolicy_ && backendRegistryService_)
@@ -7387,12 +7687,21 @@ bool DaemonRuntime::initialize()
                 backendId);
             const auto backend = backendAccessPolicy_->canWriteToBackend(
                 *backendRegistryService_, backendId);
-            agentReady = agent && !agent->revoked && !agent->incompatible &&
-                agent->leaseExpiresAt >= now && backend.backendFound &&
-                backend.allowed && !backend.readOnly &&
-                backendAgentCommandRepository_->hasCapability(
+            // Explain the existing readiness predicates; this does not change
+            // any capability, activation, or backend access decision.
+            if (!agent) agentReadinessReason = "agent_missing";
+            else if (agent->revoked) agentReadinessReason = "agent_revoked";
+            else if (agent->incompatible) agentReadinessReason = "agent_incompatible";
+            else if (agent->leaseExpiresAt < now) agentReadinessReason = "agent_lease_expired";
+            else if (!backend.backendFound) agentReadinessReason = "backend_missing";
+            else if (!backend.allowed || backend.readOnly)
+                agentReadinessReason = "backend_not_writable";
+            else if (!backendAgentCommandRepository_->hasCapability(
                     backendId, agent->agentId, agent->agentInstanceId,
-                    agent->backendGeneration, "addon.media.import");
+                    agent->backendGeneration, "addon.media.import"))
+                agentReadinessReason = "import_capability_missing";
+            else agentReadinessReason = "ready";
+            agentReady = agentReadinessReason == "ready";
             if (agentReady && providerVerified)
             {
                 // Desired-enable can outlive its pinned Agent/handler.
@@ -7422,6 +7731,7 @@ bool DaemonRuntime::initialize()
             (providerVerified ? "true" : "false") +
             ",\"installationState\":\"" + payloadState + "\"" +
             ",\"agentReady\":" + (agentReady ? "true" : "false") +
+            ",\"agentReadinessReason\":\"" + agentReadinessReason + "\"" +
             ",\"activationBoundToProvider\":" +
             (activationBoundToProvider ? "true" : "false") + "}";
         return response;
@@ -7469,6 +7779,13 @@ bool DaemonRuntime::initialize()
         [addonActivationLookup](const RequestSecurityContext& actor, const std::string& uri) {
             return addonActivationLookup(actor, uri, "image");
         });
+    browserHttpServer->setMusicActivation(
+        [addonActivationMutation](const RequestSecurityContext& actor, const std::string& body) {
+            return addonActivationMutation(actor, body, "music");
+        },
+        [addonActivationLookup](const RequestSecurityContext& actor, const std::string& uri) {
+            return addonActivationLookup(actor, uri, "music");
+        });
     // The local picture provider is independent of VDR or Agent availability.
     // Store configuration next to the daemon's existing state database.
     const auto imageBackend = config_.suiteBridge().backendId;
@@ -7488,6 +7805,9 @@ bool DaemonRuntime::initialize()
             std::move(imageDefaults)),
         [imagePreviews](const std::string& type, const std::string& bytes) {
             return imagePreviews->gallery(type, bytes);
+        },
+        [imagePreviews](const std::string& type, const std::string& bytes) {
+            return imagePreviews->galleryFullscreen(type, bytes);
         });
     browserHttpServer->setImageGalleryApi(
         [imageApi](const RequestSecurityContext&, const std::string& body) {
@@ -7500,6 +7820,238 @@ bool DaemonRuntime::initialize()
             if (intent.status != vdrsuite::addons::IntentStatus::ok)
                 return ApiResponse{503, "application/json", "{\"error\":\"activation_unavailable\"}", {}};
             return imageApi->get(uri, intent.intent.desiredEnabled && imagePayloadAvailable());
+        });
+    browserHttpServer->setWeatherActivation(
+        [addonActivationMutation](const RequestSecurityContext& actor,const std::string& body) {
+            return addonActivationMutation(actor,body,"weather");
+        },
+        [addonActivationLookup](const RequestSecurityContext& actor,const std::string& uri) {
+            return addonActivationLookup(actor,uri,"weather");
+        });
+    auto weatherAdmission=[this](const std::string& backendId,
+        vdrsuite::weatheraddon::WeatherRuntime*& runtime,bool& enabled)->std::optional<ApiResponse> {
+        using namespace vdrsuite::weatheraddon;
+        if(!backendRegistryService_||!mediaImportActivationIntents_)
+            return api_detail::error(503,"activation_unavailable");
+        const auto backend=backendRegistryService_->getBackend(backendId);
+        if(!backend||!backend->enabled) return api_detail::error(404,"weather_backend_unavailable");
+        const auto intent=mediaImportActivationIntents_->readForAdmission("weather",backendId);
+        if(intent.status!=vdrsuite::addons::IntentStatus::ok)
+            return api_detail::error(503,"activation_unavailable");
+        runtime=nullptr;
+        for(const auto& context:backendRuntimeContexts_)
+            if(context&&context->backendId==backendId) {runtime=context->weatherRuntime.get();break;}
+        enabled=intent.intent.desiredEnabled&&weatherPayloadAvailable()&&runtime;
+        return std::nullopt;
+    };
+    browserHttpServer->setWeatherApi(
+        [this,weatherAdmission](const RequestSecurityContext&,const std::string& uri,
+                                  DeferredProviderRead* deferred)->ApiResponse {
+            using namespace vdrsuite::weatheraddon;
+            Request q;
+            if(!parseRequest(uri,q))return api_detail::error(400,"invalid_weather_query");
+            WeatherRuntime* runtime=nullptr;bool enabled=false;
+            if(auto failure=weatherAdmission(q.backendId,runtime,enabled))return *failure;
+            if(!enabled)return readApi(q,false,{});
+            const auto acquire=[q,runtime]{return readApi(q,true,[runtime]{return runtime->snapshot();});};
+            if(deferred&&providerPollingAsync_) {
+                const CacheRefreshScheduler schedule=[this](const std::string& backendId,std::function<void()> read) {
+                    return backendPollingCoordinator_->requestForegroundRead(
+                        backendId,std::move(read),[this]{recordingCompletionWakeup_.notify();});
+                };
+                if(tryDeferProviderRead<ApiResponse>(schedule,q.backendId,acquire,
+                    [weatherAdmission,q,runtime](ApiResponse result) {
+                        WeatherRuntime* current=nullptr;bool stillEnabled=false;
+                        if(auto failure=weatherAdmission(q.backendId,current,stillEnabled))return *failure;
+                        if(!stillEnabled)return readApi(q,false,{});
+                        if(current!=runtime)return api_detail::error(503,"weather_provider_unavailable");
+                        return result;
+                    },*deferred))return {};
+                return api_detail::error(503,"weather_provider_busy");
+            }
+            return acquire();
+        },
+        [this,weatherAdmission](const RequestSecurityContext&,const std::string& uri,
+                                  const std::string& body,const std::string&)->ApiResponse {
+            using namespace vdrsuite::weatheraddon;
+            Request q;native::ConfigUpdate update;
+            if(!parseRequest(uri,q)||q.endpoint!=Endpoint::Settings||!parseUpdate(body,update))
+                return api_detail::error(422,"invalid_weather_settings");
+            if(!backendAccessPolicy_||!backendRegistryService_)
+                return api_detail::error(503,"weather_backend_unavailable");
+            const auto access=backendAccessPolicy_->canWriteToBackend(*backendRegistryService_,q.backendId);
+            if(!access.backendFound||!access.allowed||access.readOnly)
+                return api_detail::error(403,"weather_backend_read_only");
+            WeatherRuntime* runtime=nullptr;bool enabled=false;
+            if(auto failure=weatherAdmission(q.backendId,runtime,enabled))return *failure;
+            bool dispatched=false;
+            auto response=updateApi(q,enabled,update,[runtime,&dispatched](const native::ConfigUpdate& value) {
+                dispatched=true;
+                return runtime->update(value);
+            });
+            // A timeout may already have applied. Invalidate and reread; do
+            // not automatically repeat the mutation or claim success.
+            if(dispatched) notifyWeatherChanged(q.backendId);
+            return response;
+        });
+    auto musicAdmission=[this](const std::string& backendId,
+        vdrsuite::musicaddon::MusicRuntime*& runtime,bool& enabled) -> std::optional<ApiResponse> {
+            using namespace vdrsuite::musicaddon;
+            if (!backendRegistryService_ || !mediaImportActivationIntents_)
+                return read_detail::error(503,"activation_unavailable");
+            const auto backend=backendRegistryService_->getBackend(backendId);
+            if (!backend || !backend->enabled)
+                return read_detail::error(404,"music_backend_unavailable");
+            const auto intent=mediaImportActivationIntents_->readForAdmission(
+                "music",backendId);
+            if (intent.status!=vdrsuite::addons::IntentStatus::ok)
+                return read_detail::error(503,"activation_unavailable");
+            runtime=nullptr;
+            bool eventsStarted=false;
+            for (const auto& context:backendRuntimeContexts_) {
+                if (context && context->backendId==backendId) {
+                    runtime=context->musicRuntime.get();
+                    eventsStarted=context->musicEventsStarted;
+                    break;
+                }
+            }
+            // The existing subscription already wakes the serial owner.
+            enabled=intent.intent.desiredEnabled && musicPayloadAvailable() && runtime;
+            if (enabled && !eventsStarted)
+                recordingCompletionWakeup_.notifyPending(musicEventRefreshHint_);
+            return std::nullopt;
+        };
+    browserHttpServer->setMusicReadApi(
+        [this,musicAdmission](const RequestSecurityContext& context,const std::string& uri,
+                              DeferredProviderRead* deferred) -> ApiResponse {
+            using namespace vdrsuite::musicaddon;
+            ReadRequest request;
+            if (!parseReadRequest(uri,request)) return read_detail::error(400,"invalid_music_query");
+            MusicRuntime *runtime=nullptr; bool enabled=false;
+            if (auto failure=musicAdmission(request.backendId,runtime,enabled)) return *failure;
+            if (!enabled) return readMusicApi(request,false,{});
+            // Core repository/session reads remain on the serial owner.
+            // Only already-admitted native provider reads cross the existing
+            // backend foreground worker boundary. No HTTP or DB re-entry.
+            std::optional<std::vector<std::string>> historyIds;
+            if(request.endpoint==ReadEndpoint::History && musicMediaSessionRuntime_)
+                historyIds=musicMediaSessionRuntime_->recentTracks(
+                    context.actor.actorId,request.backendId,request.query.limit);
+            const auto acquire=[runtime,request,historyIds=std::move(historyIds)] {
+                return readMusicApi(request,true,[runtime,request] {
+                        return request.endpoint==ReadEndpoint::Playback
+                            ? runtime->snapshot() : runtime->metadataSnapshot();
+                    },[runtime](const native::Query& q,native::Page& page) {
+                        return runtime->catalog(q,page);
+                    },[runtime](std::int64_t id,native::ArtworkResult& image) {
+                        return runtime->artwork(id,image);
+                    },[&historyIds](unsigned) { return historyIds; });
+            };
+            if (deferred && providerPollingAsync_) {
+                const CacheRefreshScheduler schedule=[this](const std::string& backendId,
+                    std::function<void()> read) {
+                    return backendPollingCoordinator_->requestForegroundRead(
+                        backendId,std::move(read),
+                        [this] { recordingCompletionWakeup_.notify(); });
+                };
+                if (tryDeferProviderRead<ApiResponse>(schedule,request.backendId,acquire,
+                    [this,musicAdmission,request,runtime](ApiResponse result) {
+                        MusicRuntime* current=nullptr; bool stillEnabled=false;
+                        if(auto failure=musicAdmission(request.backendId,current,stillEnabled))
+                            return *failure;
+                        if(!stillEnabled) return readMusicApi(request,false,{});
+                        if(current!=runtime) return read_detail::error(503,"music_provider_unavailable");
+                        return result;
+                    },*deferred)) return {};
+                // Existing worker saturation must never send a slow native
+                // cover read back to the synchronous HTTP listener.
+                return read_detail::error(503,"music_provider_busy");
+            }
+            return acquire();
+        });
+    browserHttpServer->setMusicMutationApi(
+        [this,musicAdmission](const RequestSecurityContext& context,const std::string& uri,
+                         const std::string& body,const std::string& admittedBackend) -> ApiResponse {
+            using namespace vdrsuite::musicaddon;
+            MutationRequest request;
+            if (!parseMutationRequest(uri,body,request)||request.backendId!=admittedBackend)
+                return read_detail::error(400,"invalid_music_mutation");
+            using Endpoint=MutationEndpoint;
+            // Stop stays available after disabling the add-on; exact actor,
+            // backend and music-session identity are checked by the owner.
+            if(request.endpoint==Endpoint::SessionStop) {
+                if(!musicMediaSessionRuntime_) return read_detail::error(503,"music_session_unavailable");
+                const auto stopped=musicMediaSessionRuntime_->stop(
+                    context.actor.actorId,request.backendId,request.sessionId);
+                if(stopped==MusicMediaSessionRuntime::Stop::NotFound)
+                    return read_detail::error(404,"music_session_not_found");
+                if(stopped==MusicMediaSessionRuntime::Stop::Failed)
+                    return read_detail::error(503,"music_session_stop_failed");
+                auto response=read_detail::json(200,"{\"mediaSession\":{\"id\":"+
+                    read_detail::quote(request.sessionId)+",\"state\":\"ended\"}}");
+                response.headers["Set-Cookie"]=MediaAccessCredentialHttp::expiredPublicV1SessionCookie(request.sessionId,"");
+                return response;
+            }
+            MusicRuntime *runtime=nullptr; bool enabled=false;
+            if (auto failure=musicAdmission(request.backendId,runtime,enabled)) return *failure;
+            if(request.endpoint==Endpoint::SessionHeard) {
+                if(!enabled)return read_detail::error(404,"music_disabled");
+                if(!musicMediaSessionRuntime_)return read_detail::error(503,"music_history_unavailable");
+                using Activity=MediaSessionRepository::MusicActivity;
+                const auto outcome=musicMediaSessionRuntime_->recordHeard(
+                    context.actor.actorId,request.backendId,request.sessionId);
+                if(outcome==Activity::NotFound)return read_detail::error(404,"music_session_not_found");
+                if(outcome==Activity::Failed)return read_detail::error(503,"music_history_unavailable");
+                return read_detail::json(200,R"({"status":"recorded","playbackMode":"local"})");
+            }
+            if(request.endpoint==Endpoint::SessionCreate) {
+                if(!enabled) return read_detail::error(404,"music_disabled");
+                if(!runtime || !musicMediaSessionRuntime_)
+                    return read_detail::error(503,"music_session_unavailable");
+                native::Page page;
+                const auto snapshot=runtime->snapshot();
+                const bool gainMetadata=snapshot.snapshot && snapshot.snapshot->supports(TrackAudioQuery);
+                const auto reply=runtime->resolveTrackSource(request.sessionTrackId,page,gainMetadata);
+                if(!reply.transportSucceeded() || reply.replyCode!=900 || page.status)
+                    return read_detail::error(503,"music_source_lookup_failed");
+                if(page.rows.empty()) return read_detail::error(404,"music_track_not_found");
+                if(page.rows.size()!=1 || page.rows[0].id!=request.sessionTrackId ||
+                    !(page.rows[0].flags&native::LocalSource))
+                    return read_detail::error(409,"music_source_unavailable");
+                const auto& row=page.rows[0];
+                auto created=musicMediaSessionRuntime_->create(context.actor.actorId,request.backendId,
+                    request.sessionTrackId,row.source,row.relativePath);
+                if(created.status!=201) return read_detail::error(created.status,created.reason.c_str());
+                auto& issued=created.issuance.session;
+                const auto cookie=MediaAccessCredentialHttp::publicV1SessionCookie(issued.sessionId,
+                    issued.accessCredential,MusicMediaSessionRuntime::LifetimeSeconds,"");
+                issued.clearSecret();
+                if(cookie.empty()) {
+                    musicMediaSessionRuntime_->stop(context.actor.actorId,request.backendId,issued.sessionId);
+                    return read_detail::error(503,"music_session_cookie_failed");
+                }
+                // Public values are fixed-point numbers, never native row
+                // fields or file paths. Missing tags are explicit nulls.
+                const auto gain=[&](std::uint32_t flag,std::int64_t value) {
+                    return gainMetadata&&(row.flags&flag)?std::to_string(value):std::string("null");
+                };
+                const auto replayGain=std::string("{\"trackGainMilliDb\":")+gain(native::TrackGain,row.disc)+
+                    ",\"trackPeakMillionths\":"+gain(native::TrackPeak,row.durationMs)+
+                    ",\"albumGainMilliDb\":"+gain(native::AlbumGain,row.number)+
+                    ",\"albumPeakMillionths\":"+gain(native::AlbumPeak,row.count)+"}";
+                auto response=read_detail::json(201,"{\"mediaSession\":{\"id\":"+read_detail::quote(issued.sessionId)+
+                    ",\"backendId\":"+read_detail::quote(request.backendId)+
+                    ",\"trackId\":"+read_detail::quote(std::to_string(request.sessionTrackId))+
+                    ",\"state\":\"ready\",\"presentationProfileId\":\"music-audio-direct\",\"streamUrl\":"+
+                    read_detail::quote("/api/v1/media/sessions/"+issued.sessionId+"/music/audio")+
+                    ",\"contentType\":"+read_detail::quote(created.contentType)+
+                    ",\"byteLength\":"+read_detail::quote(std::to_string(created.byteLength))+
+                    ",\"replayGain\":"+replayGain+
+                    ",\"expiresAt\":"+read_detail::quote(issued.expiresAt)+"}}");
+                response.headers["Set-Cookie"]=cookie;
+                return response;
+            }
+            return mutateMusicApi(request,enabled,runtime);
         });
     auto clientHttpServer = std::make_unique<RecordingArtworkHttpServer>(
         std::move(browserHttpServer), recordingArtworkService_);

@@ -1,5 +1,5 @@
 #!/bin/sh
-# MLD.F1.4: Live-TV authority diagnostics, read-only and safe to share.
+# MLD.F1.4: Live-TV authority and provider diagnostics, read-only and safe to share.
 # sh tools/mld66-live-readonly-diagnostics.sh [--caps]
 # No service changes, no SQL writes, no HTTP/API requests, no raw logs or secrets.
 set -eu
@@ -14,7 +14,7 @@ case "$#" in
 esac
 
 echo "MLD_LIVE_DIAG=READ_ONLY"
-echo "LIVE_ERROR=live_backend_authority_required"
+echo "LIVE_DIAGNOSTIC_SCOPE=AUTHORITY_AND_PROVIDER"
 printf 'ARCH='
 uname -m
 if [ -r /etc/os-release ]; then
@@ -130,8 +130,36 @@ ORDER BY backend_id;"
     fi
 fi
 
+# Check the standard package/runtime paths without creating anything.
+# A non-default process environment is not established by this check.
+for directory in /run/vdr/vdr-suite-control /run/vdr/vdr-suite-live; do
+    if [ -d "$directory" ] && [ ! -L "$directory" ]; then
+        state=PRESENT
+    else
+        state=MISSING_OR_NOT_DIRECTORY
+    fi
+    printf 'DEFAULT_RUNTIME_DIR_%s=%s\n' "${directory##*/}" "$state"
+done
+if [ -S /run/vdr/vdr-suite-control/control.sock ]; then
+    echo "DEFAULT_CONTROL_SOCKET=PRESENT"
+else
+    echo "DEFAULT_CONTROL_SOCKET=MISSING_OR_NOT_SOCKET"
+fi
+if [ -f /usr/lib/tmpfiles.d/vdr-suite-live.conf ] ||
+   [ -f /etc/tmpfiles.d/vdr-suite-live.conf ]; then
+    echo "LIVE_TMPFILES_CONFIG=PRESENT"
+else
+    echo "LIVE_TMPFILES_CONFIG=NOT_FOUND_AT_STANDARD_PATHS"
+fi
+if command -v journalctl >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
+    journalctl -b -u vdr.service --no-pager -o cat 2>/dev/null |
+        awk '/suitebridge: control-plane event=start result=accepted/ {a++}
+             /suitebridge: control-plane event=start result=rejected/ {r++}
+             END {printf "CONTROL_START_ACCEPTED=%d\nCONTROL_START_REJECTED=%d\n",a,r}'
+fi
+
 # This is optional because it talks to the live VDR SVDRP interface.
-# Only the existing read-only SuiteBridge CAPS command is used with a hard
+# Only the existing read-only SuiteBridge CAPS and NLCAP commands are used with a hard
 # timeout. No stream, timer, recording or provider is opened.
 if [ "$caps" -eq 1 ]; then
     # Native command first (Ubuntu/yaVDR); MLD may ship the .sh variant.
@@ -150,11 +178,26 @@ if [ "$caps" -eq 1 ]; then
             echo "SUITEBRIDGE_CAPS=FAILED_OR_TIMED_OUT"
         fi
         echo "SUITEBRIDGE_CAPS=END"
+        # NLCAP tests the actual Live capability contract on the SVDRP
+        # compatibility path, not the general CAPS advertisement.
+        if live_reply=$(timeout 5 "$svdrp_command" plug suitebridge NLCAP 1 2>/dev/null); then
+            case "$live_reply" in
+                *'"capability":"vdr.live.stream"'*'"available":true'*)
+                    echo "SUITEBRIDGE_NLCAP=AVAILABLE" ;;
+                *'"capability":"vdr.live.stream"'*'"available":false'*)
+                    echo "SUITEBRIDGE_NLCAP=UNAVAILABLE" ;;
+                *) echo "SUITEBRIDGE_NLCAP=UNEXPECTED_REPLY" ;;
+            esac
+        else
+            echo "SUITEBRIDGE_NLCAP=FAILED_OR_TIMED_OUT"
+        fi
     else
         echo "SUITEBRIDGE_CAPS=SKIPPED_MISSING_TIMEOUT_OR_SVDRP_TOOL"
+        echo "SUITEBRIDGE_NLCAP=SKIPPED_MISSING_TIMEOUT_OR_SVDRP_TOOL"
     fi
 else
     echo "SUITEBRIDGE_CAPS=NOT_REQUESTED"
+    echo "SUITEBRIDGE_NLCAP=NOT_REQUESTED"
 fi
 
 echo "MLD_LIVE_DIAG=END"

@@ -175,5 +175,43 @@ class LaunchpadDependencyTests(unittest.TestCase):
                 checker.fetch(url)
 
 
+    def test_selected_284_dependency_is_found(self):
+        source_284 = checker.API + "/~seahawk1986-hotmail/+archive/ubuntu/vdr-2.8.4"
+
+        def loader(url):
+            if url == source_284:
+                return {"self_link": source_284}
+            if url == PAGES:
+                return {
+                    "entries": [{"dependency_link": source_284,
+                                 "pin_priority": 500, "pocket": "Release"}],
+                    "next_collection_link": None,
+                }
+            return fake_responses()(url)
+
+        data = checker.inspect(loader, dependency=checker.DEPENDENCIES["2.8.4"])
+        self.assertTrue(data["dependency_found"])
+        self.assertEqual(data["expected_dependency"],
+                         "ppa:seahawk1986-hotmail/vdr-2.8.4")
+        self.assertEqual(data["pin_priorities"], [500])
+
+    def test_283_dependency_does_not_satisfy_selected_284(self):
+        source_284 = checker.API + "/~seahawk1986-hotmail/+archive/ubuntu/vdr-2.8.4"
+        lookup_284 = TARGET_URL + "?" + checker.urlencode({
+            "ws.op": "getArchiveDependency", "dependency": source_284})
+
+        def loader(url):
+            if url == source_284:
+                return {"self_link": source_284}
+            if url == lookup_284:
+                return None
+            return fake_responses()(url)
+
+        data = checker.inspect(loader, dependency=checker.DEPENDENCIES["2.8.4"])
+        self.assertFalse(data["dependency_found"])
+        self.assertEqual(data["dependency_count"], 1)
+        self.assertFalse(data["public_api_inconclusive"])
+
+
 if __name__ == "__main__":
     unittest.main()

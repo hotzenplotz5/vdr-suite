@@ -129,6 +129,138 @@ int main()
         assert(resolved.videoEncoderPreset == MediaSoftwareEncoderPreset::Superfast);
     }
 
+    // A measured deinterlace VAAPI sample is only eligible for bounded
+    // native-size Live H.264 with positive source evidence.
+    {
+        auto config = calibratedConfig();
+        config.vaapiAvailable = true;
+        MediaTranscodePerformanceSamples software;
+        software[MediaTranscodeWorkload::Deinterlace][MediaSoftwareEncoderPreset::Superfast] = 1.54;
+        MediaHardwareTranscodePerformanceSamples hardware;
+        hardware[MediaTranscodeWorkload::Deinterlace][MediaVideoEncoderBackend::Vaapi] = 5.91;
+        auto profile = transcodeProfile(MediaTranscodeWorkload::Deinterlace);
+        profile.profileId = "live-progressive-fmp4";
+        profile.protocol = MediaDeliveryProtocol::Progressive;
+        profile.targetVideoWidth = 0;
+        profile.targetVideoHeight = 0;
+        profile.deinterlaceVideo = true;
+        MediaLiveVideoFormat hd;
+        hd.codec = MediaCodec::H264;
+        hd.width = 1920; hd.height = 1080; hd.level = 40;
+        hd.profile = "High"; hd.fieldOrder = "tt"; hd.pixelFormat = "yuv420p";
+        hd.frameRate = "25/1";
+        auto mpeg2 = hd;
+        mpeg2.codec = MediaCodec::Mpeg2Video; mpeg2.width = 720; mpeg2.height = 576;
+        mpeg2.profile = "Main"; mpeg2.level = 8;
+        auto h264sd = mpeg2;
+        h264sd.codec = MediaCodec::H264; h264sd.level = 30;
+        // An existing 4:2:0 VAAPI calibration is not a measurement of
+        // MPEG-2 4:2:2, H.264 High 4:2:2 or 10-bit decode. Auto retains
+        // the existing calibrated software path for these sources.
+        auto formats422 = config;
+        formats422.liveMpeg2SdVaapiSpeed = 13.2;
+        auto mpeg422 = mpeg2;
+        mpeg422.profile = "4:2:2";
+        mpeg422.pixelFormat = "yuv422p";
+        auto avc422 = hd;
+        avc422.profile = "High 4:2:2";
+        avc422.pixelFormat = "yuv422p";
+        auto avc10 = hd;
+        avc10.profile = "High 10";
+        avc10.pixelFormat = "yuv420p10le";
+        const MediaTranscodePolicy fallbackPolicy(formats422, software, hardware);
+        for (const auto& source : {mpeg422, avc422, avc10}) {
+            assert(!source.nativeDeinterlaceSupported());
+            const auto fallback = fallbackPolicy.applyLive(profile, source);
+            assert(fallback.available);
+            assert(fallback.videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
+        }
+        const auto key = h264sd.nativeCalibrationKey();
+        assert(key == "live-native.h264.720x576.main.30.25-1.vaapi");
+        MediaTranscodePolicy policy(config, software, hardware);
+        assert(policy.applyLive(profile, hd).videoEncoderBackend == MediaVideoEncoderBackend::Vaapi);
+        assert(policy.applyLive(profile, {}).videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
+        // H.264 calibration cannot authorize MPEG-2 or vice versa.
+        assert(policy.applyLive(profile, mpeg2).videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
+        auto sdConfig = config;
+        sdConfig.liveMpeg2SdVaapiSpeed = 13.2;
+        assert(MediaTranscodePolicy(sdConfig, software, hardware).applyLive(profile, mpeg2).videoEncoderBackend ==
+            MediaVideoEncoderBackend::Vaapi);
+        assert(MediaTranscodePolicy(sdConfig, software).applyLive(profile, hd).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        assert(MediaTranscodePolicy(sdConfig, software).apply(profile).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        assert(MediaTranscodePolicy(sdConfig, software, hardware).applyLive(profile, h264sd).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        sdConfig.liveNativeVaapiSpeeds[key] = 8.0;
+        assert(MediaTranscodePolicy(sdConfig, software, hardware).applyLive(profile, h264sd).videoEncoderBackend ==
+            MediaVideoEncoderBackend::Vaapi);
+        auto differentRate = h264sd;
+        differentRate.frameRate = "50/1";
+        assert(MediaTranscodePolicy(sdConfig, software, hardware).applyLive(profile, differentRate).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        auto anamorphicHd = hd;
+        anamorphicHd.width = 1440;
+        assert(MediaTranscodePolicy(sdConfig, software, hardware).applyLive(profile, anamorphicHd).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        ClientMediaCapabilities limited;
+        limited.maxVideoWidth = 640;
+        assert(MediaTranscodePolicy(sdConfig, software, hardware).applyLive(profile, h264sd, limited).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        sdConfig.liveNativeVaapiSpeeds[key] = 1.10;
+        assert(MediaTranscodePolicy(sdConfig, software, hardware).applyLive(profile, h264sd).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        sdConfig.liveMpeg2SdVaapiSpeed = 1.10;
+        assert(MediaTranscodePolicy(sdConfig, software, hardware).applyLive(profile, mpeg2).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        assert(policy.apply(profile).videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
+        assert(MediaTranscodePolicy(config, software).applyLive(profile, hd).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        hardware[MediaTranscodeWorkload::Deinterlace][MediaVideoEncoderBackend::Vaapi] = 1.10;
+        assert(MediaTranscodePolicy(config, software, hardware).applyLive(profile, hd).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        config.videoEncoderMode = MediaVideoEncoderMode::Software;
+        assert(MediaTranscodePolicy(config, software, hardware).applyLive(profile, hd).videoEncoderBackend ==
+            MediaVideoEncoderBackend::SoftwareX264);
+        config.videoEncoderMode = MediaVideoEncoderMode::Vaapi;
+        assert(MediaTranscodePolicy(config).applyLive(profile, hd).available);
+        assert(!MediaTranscodePolicy(config).applyLive(profile, {}).available);
+    }
+
+    // Persisted v4 native samples belong to the calibrated render node.
+    {
+        const auto path = profilePath("native-live.conf");
+        writeProfile(path,
+            "version=4\n"
+            "deinterlace.superfast=1.540\n"
+            "vaapi.device=/dev/dri/renderD129\n"
+            "live-native.h264.720x576.main.30.25-1.vaapi=8.000\n");
+        ::setenv("VDR_SUITE_MEDIA_TRANSCODE_PROFILE", path.c_str(), 1);
+        auto profile = transcodeProfile(MediaTranscodeWorkload::Deinterlace);
+        profile.profileId = "live-progressive-fmp4";
+        profile.protocol = MediaDeliveryProtocol::Progressive;
+        profile.targetVideoWidth = 0;
+        profile.targetVideoHeight = 0;
+        profile.deinterlaceVideo = true;
+        MediaLiveVideoFormat sd;
+        sd.codec = MediaCodec::H264;
+        sd.width = 720; sd.height = 576; sd.level = 30;
+        sd.profile = "Main"; sd.fieldOrder = "tt"; sd.pixelFormat = "yuv420p";
+        sd.frameRate = "25/1";
+        auto policy = MediaTranscodePolicy::fromEnvironment(MediaVideoEncoderMode::Auto, true);
+        assert(policy.diagnostics().vaapiCalibrated);
+        assert(policy.diagnostics().vaapiSuitable);
+        assert(policy.diagnostics().liveVaapiSamples.at(sd.nativeCalibrationKey()) == 8.0);
+        assert(policy.applyLive(profile, sd).videoEncoderBackend == MediaVideoEncoderBackend::Vaapi);
+        ::setenv("VDR_SUITE_MEDIA_VAAPI_DEVICE", "/dev/dri/renderD128", 1);
+        policy = MediaTranscodePolicy::fromEnvironment(MediaVideoEncoderMode::Auto, true);
+        assert(!policy.diagnostics().vaapiCalibrated);
+        assert(policy.diagnostics().liveVaapiSamples.empty());
+        assert(policy.applyLive(profile, sd).videoEncoderBackend == MediaVideoEncoderBackend::SoftwareX264);
+        std::filesystem::remove(path);
+        clearPolicyEnvironment();
+    }
+
     // Auto deterministically falls back to suitable measured software.
     {
         MediaTranscodePolicyConfig config = calibratedConfig();

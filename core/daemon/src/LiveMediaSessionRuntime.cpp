@@ -1,6 +1,7 @@
 #include "LiveMediaSessionRuntime.h"
 
 #include "FfmpegLiveStreamCommandBuilder.h"
+#include "HbbtvMediaSocketProbe.h"
 #include "MediaSessionRepository.h"
 #include "MediaSessionWorkspace.h"
 #include "MediaTranscodeSettingsApiRuntime.h"
@@ -127,14 +128,13 @@ LiveMediaSessionRuntime::LiveMediaSessionRuntime(
       readinessProbe_(std::move(readinessProbe)),
       transcodePolicy_(std::move(transcodePolicy))
 {
-    // ProbeRunner remains constructor-compatible with the Phase-65 runtime
-    // test seam, but Live-TV deliberately never invokes it. A separate probe
-    // would become a first socket consumer and reintroduce the zap race.
+    // The historical ProbeRunner seam must never open the native socket.
+    // The shared prefix probe reads a temporary copy only.
     if (!workerSpawner_) {
         workerSpawner_ = [](const std::vector<std::string>& argv,
                             const std::string& workingDirectory,
-                            const std::string& logPath) {
-            return MediaProcessRunner().spawnLogged(argv, workingDirectory, logPath);
+                            const std::string& logPath, int inputFd) {
+            return MediaProcessRunner().spawnLogged(argv, workingDirectory, logPath, inputFd);
         };
     }
     if (!workerTerminator_) {
@@ -187,6 +187,11 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         }
     }
 
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
+    const auto ms = [](auto from, auto to) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count();
+    };
     auto workspace = std::make_unique<MediaSessionWorkspace>(workspaceRoot_);
     const auto workspaceResult = workspace->prepareLive(workspaceId);
     if (!workspaceResult.ready) {
@@ -196,7 +201,9 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         return result;
     }
 
+    const auto workspaceReady = Clock::now();
     const auto opened = providerRuntime_.open(preparation, leaseId);
+    const auto providerOpened = Clock::now();
     if (!opened.opened) {
         result.reasonCode = opened.reasonCode.empty()
             ? "live_provider_open_failed" : opened.reasonCode;
@@ -225,7 +232,59 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         sessionPolicy = settingsRuntime.resolvePolicy(
             preparation.pin.channelFence.backendId);
     }
-    result.presentation = sessionPolicy.apply(directLivePresentation());
+    auto presentation = directLivePresentation();
+    const FfmpegLiveStreamCommandBuilder builder;
+    // Preserve the established command/path validation before connecting.
+    const auto initialPlan = builder.build(presentation, opened.unixSocketPath,
+                                            workspace->liveStreamPath());
+    if (!initialPlan.valid) {
+        closeProvider();
+        result.reasonCode = initialPlan.reasonCode;
+        repository_.failBundle(sessionId, result.reasonCode);
+        return result;
+    }
+
+    // One provider connection: ffprobe only reads a bounded MSG_PEEK copy.
+    // Whether copy is selected or not, the worker inherits this same socket.
+    // A failed connection attempt leaves the original unix:// path available.
+    const auto connectStarted = Clock::now();
+    hbbtv_media::SocketProbe source(opened.unixSocketPath,
+                                    hbbtv_media::SocketMode::BoundedLive);
+    const auto connected = Clock::now();
+    const auto evidence = source.videoEvidence(workspace->directory(), clientCapabilities);
+    const auto probed = Clock::now();
+    if (evidence.copy) {
+        presentation.videoAction = MediaTrackAction::Copy;
+        presentation.deinterlaceVideo = false;
+        presentation.videoTranscodeWorkload = MediaTranscodeWorkload::None;
+        // The overall adaptation remains Transcode because audio is normalized.
+        presentation.reason = "live_progressive_h264_video_copy_selected";
+    }
+    result.presentation = sessionPolicy.applyLive(presentation, evidence.format, clientCapabilities);
+    const auto policyApplied = Clock::now();
+    // Keep source evidence separate from the calibrated encoder decision.
+    // These bounded numeric diagnostics do not expose private socket paths.
+    std::cerr << "live_codec_probe session_id=" << sessionId
+              << " workspace=" << workspaceId
+              << " attempts=" << evidence.attempts
+              << " first_packet_bytes_ms=" << evidence.firstPacketBytesMs
+              << " first_probe_ms=" << evidence.firstProbeMs
+              << " probe_work_ms=" << evidence.probeWorkMs
+              << " sample_bytes=" << evidence.sampleBytes
+              << " elapsed_ms=" << evidence.elapsedMs
+              << " evidence=" << evidence.reason
+              << " copy=" << (evidence.copy ? 1 : 0)
+              << " vaapi_eligible=" << (evidence.nativeCandidate ? 1 : 0)
+              << " codec=" << evidence.format.codecName()
+              << " scan=" << (evidence.format.interlaced() ? "interlaced" :
+                  evidence.format.fieldOrder == "progressive" ? "progressive" : "unknown")
+              << " width=" << evidence.format.width
+              << " height=" << evidence.format.height
+              << " native_calibration_key=" << evidence.format.nativeCalibrationKey()
+              << " mpeg2_sd_eligible=" << (evidence.nativeCandidate &&
+                  evidence.format.codec == MediaCodec::Mpeg2Video &&
+                  evidence.format.width == 720 && evidence.format.height == 576 ? 1 : 0)
+              << std::endl;
     if (!result.presentation.available) {
         closeProvider();
         result.reasonCode = result.presentation.reason.empty()
@@ -236,11 +295,12 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         return result;
     }
 
-    // Re-check the authority immediately before starting the only socket
-    // consumer. There is intentionally no ffprobe connection between this
-    // fence and the FFmpeg worker.
+    // Re-check the authority after probing and before handing the sole
+    // connected descriptor to the FFmpeg worker.
     providerReason.clear();
-    if (!providerRuntime_.current(preparation, providerReason)) {
+    vdrsuite::agent::BackendAgentLiveProviderTimings fenceTimings;
+    const auto fenceStarted = Clock::now();
+    if (!providerRuntime_.current(preparation, providerReason, &fenceTimings)) {
         closeProvider();
         result.reasonCode = providerReason.empty()
             ? "live_provider_fence_stale_before_worker" : providerReason;
@@ -248,10 +308,13 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         return result;
     }
 
-    const auto command = FfmpegLiveStreamCommandBuilder().build(
+    const auto fenceChecked = Clock::now();
+    const auto command = builder.build(
         result.presentation,
         opened.unixSocketPath,
-        workspace->liveStreamPath());
+        workspace->liveStreamPath(),
+        FfmpegLiveStreamReadTimeoutPolicy::Bounded,
+        source.fd() >= 0);
     if (!command.valid) {
         closeProvider();
         result.reasonCode = command.reasonCode.empty()
@@ -260,8 +323,9 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
         return result;
     }
 
+    const auto spawnStarted = Clock::now();
     const pid_t pid = workerSpawner_(
-        command.argv, workspace->directory(), workspace->logPath());
+        command.argv, workspace->directory(), workspace->logPath(), source.fd());
     if (pid <= 0) {
         closeProvider();
         result.reasonCode = "live_worker_start_failed";
@@ -306,6 +370,31 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
     result.ready = true;
     result.workerPid = pid;
     result.reasonCode = "live_stream_worker_active";
+    const auto ready = Clock::now();
+    std::cerr << "live_startup session_id=" << sessionId
+              << " workspace=" << workspaceId
+              << " workspace_ms=" << ms(started, workspaceReady)
+              << " provider_open_ms=" << ms(workspaceReady, providerOpened)
+              << " prepare_ms=" << ms(providerOpened, connectStarted)
+              << " socket_connect_ms=" << ms(connectStarted, connected)
+              << " codec_probe_ms=" << ms(connected, probed)
+              << " policy_plan_ms=" << ms(probed, spawnStarted)
+              << " policy_apply_ms=" << ms(probed, policyApplied)
+              << " probe_log_ms=" << ms(policyApplied, fenceStarted)
+              << " provider_fence_ms=" << ms(fenceStarted, fenceChecked)
+              << " provider_agent_lookup_ms=" << fenceTimings.agentLookupMs
+              << " provider_cursor_ms=" << fenceTimings.cursorMs
+              << " provider_channels_ms=" << fenceTimings.channelsMs
+              << " provider_discovery_ms=" << fenceTimings.discoveryMs
+              << " provider_ownership_ms=" << fenceTimings.ownershipMs
+              << " provider_authority_ms=" << fenceTimings.authorityMs
+              << " command_plan_ms=" << ms(fenceChecked, spawnStarted)
+              << " worker_start_ms=" << ms(spawnStarted, ready)
+              << " total_provision_ms=" << ms(started, ready)
+              << " video=" << (result.presentation.videoAction == MediaTrackAction::Copy ? "copy" :
+                  result.presentation.videoEncoderBackend == MediaVideoEncoderBackend::Vaapi ? "vaapi" : "x264")
+              << " inherited_socket=" << (source.fd() >= 0 ? 1 : 0)
+              << std::endl;
     return result;
 }
 

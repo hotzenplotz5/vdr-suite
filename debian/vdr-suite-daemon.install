@@ -1,4 +1,5 @@
 usr/sbin/vdr-suite-daemon
+usr/sbin/vdr-suite-bitmap-subtitle-decode
 usr/sbin/vdr-suite-first-admin-bootstrap
 usr/sbin/vdr-suite-human-account-recover
 usr/bin/vdr-suite-dashboard

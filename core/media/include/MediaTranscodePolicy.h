@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MediaCapabilities.h"
+#include "MediaLiveVideoFormat.h"
 
 #include <map>
 #include <optional>
@@ -34,6 +35,9 @@ struct MediaTranscodePolicyConfig
     bool calibrationProfilePresent = false;
     bool calibrationProfileValid = false;
     double minimumRealtimeSpeed = 1.25;
+    // Separate measured MPEG-2 SD decode/deinterlace/encode evidence.
+    std::optional<double> liveMpeg2SdVaapiSpeed;
+    std::map<std::string, double> liveNativeVaapiSpeeds;
 };
 
 using MediaTranscodePerformanceSamples = std::map<
@@ -58,6 +62,8 @@ struct MediaTranscodePolicyDiagnostics
     bool vaapiSuitable = false;
     bool forcedVaapiBelowThreshold = false;
     std::string vaapiReason;
+    // Measured Live workloads for the selected execution render node.
+    std::map<std::string, double> liveVaapiSamples;
 };
 
 class MediaTranscodePolicy
@@ -71,10 +77,19 @@ public:
 
     static MediaTranscodePolicy fromEnvironment(
         std::optional<MediaVideoEncoderMode> managedMode = std::nullopt,
-        std::optional<bool> vaapiAvailable = std::nullopt);
+        std::optional<bool> vaapiAvailable = std::nullopt,
+        const std::string& profileOverride = {});
+
+    static std::string performanceProfilePath();
 
     MediaPresentationProfile apply(
         const MediaPresentationProfile& profile) const;
+
+    // Only the live runtime supplies positive bounded source-probe evidence.
+    MediaPresentationProfile applyLive(
+        const MediaPresentationProfile& profile,
+        const MediaLiveVideoFormat& source,
+        const ClientMediaCapabilities& client = {}) const;
 
     MediaSoftwareEncoderPreset selectPreset(
         MediaTranscodeWorkload workload) const;
@@ -102,6 +117,12 @@ public:
     static const char* videoEncoderModeName(MediaVideoEncoderMode mode);
 
 private:
+    MediaPresentationProfile applyImpl(
+        const MediaPresentationProfile& profile,
+        const MediaLiveVideoFormat& source) const;
+
+    std::optional<double> liveNativeSpeed(const MediaLiveVideoFormat& source) const;
+
     MediaTranscodePresetMode modeFor(
         MediaTranscodeWorkload workload) const;
 

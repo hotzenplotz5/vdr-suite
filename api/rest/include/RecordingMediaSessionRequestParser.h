@@ -76,6 +76,7 @@ struct RecordingMediaSessionSubtitleTrackSelectionRequest
     std::string sessionId;
     std::string subtitleTrackId;
     int streamBasePositionSeconds = 0;
+    bool bitmapDeliveryRequested = false;
 };
 
 class RecordingMediaSessionRequestParser

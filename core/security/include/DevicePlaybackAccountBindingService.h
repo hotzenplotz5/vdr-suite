@@ -29,6 +29,8 @@ struct DevicePlaybackActorResolution {
     DevicePlaybackActorStatus status = DevicePlaybackActorStatus::unavailable;
     std::string actorId;
     std::string accountId;
+    // Same live binding used to select the history owner; never an account ID.
+    std::int64_t bindingRevision = -1;
 };
 
 // One explicit, administrator-assigned account per Device. The Device's

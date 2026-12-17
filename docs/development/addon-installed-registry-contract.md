@@ -1,6 +1,8 @@
-# Add-on inventory and activation boundary — read-only slice
+# Add-on inventory and activation boundary — current contract and historical slices
 
-## Background and scope
+**Reading order:** The [ADDON-SIM section](#addon-sim-normal-distribution-packages) is the current normal distribution-package contract. Earlier read-only/scaffold and manual approval slices below are historical implementation evidence in their own scope; they do not impose duplicate manual approvals on trusted distribution packages. See [current platform roadmap](../planning/addon-platform-roadmap.md).
+
+## Background and scope (historical read-only slice)
 
 ADR-0068 established inert, separately packageable modules with per-module
 `AGENTS.md`. C++ Media Tools source/package preview is **not** a live enabled
@@ -13,7 +15,7 @@ inventory**, not an add-on loader, HTTP endpoint or activation service.
 - Independently installed package metadata: `/usr/share/vdr-suite/addons/<id>/`
 - Isolated package root is supplied explicitly with `--root <root>`; the
   command is entirely read-only, with no startup side effects.
-- The three reviewed package names are core-owned; unknown package
+- The reviewed package names are core-owned; unknown package
   directories are reported as rejected rather than self-registered.
 - Corrupt, mismatched, incomplete or symlinked package records are rejected.
 - A valid manifest is reported as **installed-disabled**, never `active`.
@@ -41,7 +43,7 @@ python3 tools/addons/installed_registry.py inventory --root /path/to/package-sta
 python3 tools/addons/installed_registry.py plan-enable --root /path/to/package-stage --module rectools
 ```
 
-Tests cover the three reviewed module identities, rejection of legacy
+Tests cover the reviewed module identities, rejection of legacy
 TVScraper add-on paths, malformed package metadata, fake rights, symlinks,
 unknown packages, missing installed modules and zero-side-effect enable
 previews. No installed VDR path is touched. TVScraper metadata continues

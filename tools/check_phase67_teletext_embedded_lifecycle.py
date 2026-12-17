@@ -93,6 +93,7 @@ for fragment in (
 
 for fragment in (
     "embeddedBackendLifecycleService_ =",
+    "std::make_unique<EmbeddedBackendLifecycleService>(backendAgentHeartbeatDatabase_)",
     "embeddedBackendLifecycleService_->ensureSchema()",
     "embeddedBackendLifecycleService_->startBackend(",
 ):

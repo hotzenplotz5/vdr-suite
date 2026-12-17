@@ -59,6 +59,7 @@ async function testPublicGalleryClient() {
   assert.equal(requests[0].options.cache,'no-store');
   assert.equal(requests[1].url,prefix+'browse'+query);
   assert.equal(client.imageGalleryPreviewUrl(options),prefix+'preview'+query);
+  assert.equal(client.imageGalleryPreviewUrl({...options,variant:'fullscreen'}),prefix+'preview'+query+'&variant=fullscreen');
   assert.equal(client.imageGalleryPhotoUrl(options),prefix+'photo'+query);
   assert.equal(requests.length,2,'constructing image URLs must not trigger extra requests');
   await client.getImageGalleryLibrary({backendId:'default',sample:true,cache:'no-store'});

@@ -34,7 +34,8 @@ bool RecentlyWatchedService::recordActivity(
     bool resumeSupportKnown,
     bool resumeSupported,
     bool ended,
-    const std::string& operationId)
+    const std::string& operationId,
+    bool allowDurationCompletion)
 {
     if (!validScope(actorId, backendId, recordingId) || operationId.empty() ||
         positionSeconds < 0)
@@ -59,7 +60,7 @@ bool RecentlyWatchedService::recordActivity(
     if (ended) {
         state.completionKnown = true;
         state.completed = true;
-    } else if (positionKnown && current->durationKnown && current->durationSeconds > 0) {
+    } else if (allowDurationCompletion && positionKnown && current->durationKnown && current->durationSeconds > 0) {
         state.completionKnown = true;
         state.completed = positionSeconds >= current->durationSeconds;
     }

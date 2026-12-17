@@ -166,14 +166,20 @@ int main()
     FfmpegLiveStreamCommandBuilder directBuilder;
     const std::string liveOutput = "/tmp/vdr-suite-live-test.fmp4";
 
-    // Builder-level copy remains representable for future safe negotiation,
-    // but the Phase-65.B runtime deliberately does not choose it.
+    // Copy preserves the source keyframe and codec configuration.
     const auto directCopy = directBuilder.build(
         directCopyProfile(), socket, liveOutput);
     assert(directCopy.valid);
     assert(pair(directCopy.argv, "-c:v", "copy"));
     assert(pair(directCopy.argv, "-c:a", "aac"));
     assert(!contains(directCopy.argv, "libx264"));
+    assert(!contains(directCopy.argv, "+nobuffer"));
+    assert(!contains(directCopy.argv, "-vf"));
+    const auto inheritedCopy = directBuilder.build(directCopyProfile(), socket,
+        liveOutput, FfmpegLiveStreamReadTimeoutPolicy::Bounded, true);
+    assert(inheritedCopy.valid);
+    assert(pair(inheritedCopy.argv, "-i", "pipe:0"));
+    assert(pair(inheritedCopy.argv, "-rw_timeout", "5000000"));
     assert(!contains(directCopy.argv, "master.m3u8"));
     assert(directCopy.argv.back() == liveOutput);
 
@@ -196,6 +202,8 @@ int main()
     const auto continuous = directBuilder.build(
         directContinuousProfile(), socket, liveOutput);
     assert(continuous.valid);
+    assert(pair(continuous.argv, "-fflags", "+nobuffer"));
+    assert(pair(continuous.argv, "-rw_timeout", "5000000"));
     assert(pair(continuous.argv, "-analyzeduration", "1000000"));
     assert(pair(continuous.argv, "-probesize", "1048576"));
     assert(pair(continuous.argv, "-c:v", "libx264"));
@@ -208,6 +216,27 @@ int main()
         "bwdif=mode=send_frame:parity=auto:deint=interlaced,scale=720:576"));
     assert(pair(continuous.argv, "-pix_fmt", "yuv420p"));
     assert(pair(continuous.argv, "-c:a", "aac"));
+
+    auto hardware = directContinuousProfile();
+    hardware.videoEncoderBackend = MediaVideoEncoderBackend::Vaapi;
+    hardware.videoHardwareDevice = "/dev/dri/renderD128";
+    const auto hw = directBuilder.build(hardware, socket, liveOutput,
+        FfmpegLiveStreamReadTimeoutPolicy::Bounded, true);
+    assert(hw.valid);
+    assert(pair(hw.argv, "-i", "pipe:0"));
+    assert(pair(hw.argv, "-rw_timeout", "5000000"));
+    assert(pair(hw.argv, "-hwaccel_output_format", "vaapi"));
+    assert(pair(hw.argv, "-c:v", "h264_vaapi"));
+    assert(pair(hw.argv, "-bf", "0"));
+    assert(pair(hw.argv, "-vf",
+        "deinterlace_vaapi=mode=default:rate=frame:auto=1,scale_vaapi=format=nv12"));
+    assert(pair(hw.argv, "-c:a", "aac"));
+    assert(!contains(hw.argv, "+nobuffer"));
+    assert(!contains(hw.argv, "libx264"));
+    assert(!directBuilder.build(hardware, socket, liveOutput,
+        FfmpegLiveStreamReadTimeoutPolicy::AllowIdle, true).valid);
+    hardware.videoHardwareDevice.clear();
+    assert(!directBuilder.build(hardware, socket, liveOutput).valid);
 
     const auto compatibility = directBuilder.build(socket, liveOutput);
     assert(compatibility.valid);

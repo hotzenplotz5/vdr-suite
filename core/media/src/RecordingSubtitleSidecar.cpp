@@ -101,6 +101,17 @@ RecordingSubtitleSidecarResult RecordingSubtitleSidecar::discover(
     return result;
 }
 
+std::string RecordingSubtitleSidecar::discoverBitmapContainer(const std::string& recordingDirectory)
+{
+    const auto directory = std::filesystem::path(recordingDirectory).lexically_normal();
+    if (!directory.is_absolute()) return {};
+    const auto path = directory / "subtitles.bitmap.mks";
+    struct stat status {};
+    if (::lstat(path.c_str(), &status) != 0 || !S_ISREG(status.st_mode) || status.st_size <= 0)
+        return {};
+    return path.string();
+}
+
 bool RecordingSubtitleSidecar::appendTo(
     MediaSourceDescriptor& source,
     const std::string& recordingDirectory)

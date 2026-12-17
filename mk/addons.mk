@@ -16,16 +16,42 @@ check-addon-registry:
 	python3 -m unittest discover -s tools/addons -p 'test_dpkg_evidence.py'
 	python3 -m unittest discover -s tools/addons -p 'test_manual_handler_evidence.py'
 	python3 -m unittest discover -s tools/addons -p 'test_admin_approval_evidence.py'
+	python3 -m unittest discover -s tools/addons -p 'test_diagnose_mld_media_tools_approvals.py'
+	python3 -m unittest discover -s tools/addons -p 'test_diagnose_mld_media_import_operation.py'
+	sh -n tools/addons/diagnose_mld_media_tools_runtime.sh
 
 stage-addon:
 	python3 tools/addons/addon_contract.py stage --module "$(MODULE)" --destdir "$(DESTDIR)" --prefix "$(PREFIX)"
 
-# Explicit optional image UI stage. The metadata contract validates the isolated
-# destination before any files are copied. No base installation dependency.
-.PHONY: stage-image-gallery-runtime
-stage-image-gallery-runtime:
+# Optional gallery UI and isolated HEIF decoder. Base install and the
+# plugin-only package never build or install this helper.
+.PHONY: stage-image-gallery-runtime stage-image-gallery-ui addon-image-heif
+stage-image-gallery-ui:
 	$(MAKE) stage-addon MODULE=image DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
 	$(INSTALL) -D -m 0644 web/frontend/modules/image-gallery.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/image-gallery.js"
+
+addon-image-heif: $(BUILD_DIR)/addons/vdr-suite-heif-preview
+
+$(BUILD_DIR)/addons/vdr-suite-heif-preview: addons/image-gallery/src/HeifPreviewMain.cpp
+	mkdir -p "$(BUILD_DIR)/addons"
+	flags="$$( $(PKG_CONFIG) --cflags --libs libheif libjpeg )" && \
+		$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Werror $< -o "$(BUILD_DIR)/addons/vdr-suite-heif-preview" $$flags $(LDFLAGS)
+
+stage-image-gallery-runtime: addon-image-heif
+	$(MAKE) stage-image-gallery-ui DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
+	$(INSTALL) -D -m 0755 "$(BUILD_DIR)/addons/vdr-suite-heif-preview" "$(DESTDIR)$(PREFIX)/libexec/vdr-suite/addons/image/vdr-suite-heif-preview"
+
+# Explicit optional Music runtime asset; never a base-install dependency.
+.PHONY: stage-music-runtime
+stage-music-runtime:
+	$(MAKE) stage-addon MODULE=music DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
+	$(INSTALL) -D -m 0644 web/frontend/modules/music.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/music.js"
+
+# Explicit optional Weather UI, no provider installation or activation.
+.PHONY: stage-weather-runtime
+stage-weather-runtime:
+	$(MAKE) stage-addon MODULE=weather DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
+	$(INSTALL) -D -m 0644 web/frontend/modules/weather.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/weather.js"
 
 # Build a standalone, explicitly nonfunctional Debian metadata scaffold package.
 # No install, dependency changes or daemon access; caller owns output directory.
@@ -57,7 +83,7 @@ test-addon-media-import:
 test-addon-media-import-source-bootstrap:
 	mkdir -p "$(BUILD_DIR)/addons"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror \
-		-I core/daemon/include -I api/rest/include \
+		-I core/daemon/include -I api/rest/include -I addons/media-tools/include \
 		core/daemon/tests/test_local_media_import_source_bootstrap.cpp \
 		-o "$(BUILD_DIR)/addons/test_media_import_source_bootstrap"
 	"$(BUILD_DIR)/addons/test_media_import_source_bootstrap"
@@ -78,7 +104,7 @@ test-addon-media-import-ffmpeg:
 		addons/media-tools/src/MediaShrink.cpp \
 		addons/media-tools/tests/test_media_import_ffmpeg.cpp \
 		-o "$(BUILD_DIR)/addons/test_media_import_ffmpeg"
-	"$(BUILD_DIR)/addons/test_media_import_ffmpeg"
+	"$(BUILD_DIR)/addons/test_media_import_ffmpeg" $(MEDIA_TOOLS_FFMPEG_TEST_ARGS)
 
 # Production source for the non-destructive HEVC review workflow.
 # Local admin invocation is explicit; no Agent/API shrink mutation is enabled.
@@ -326,7 +352,7 @@ test-addon-media-import-decision-markers:
 		-I core/addons/include -I core/security/include -I core/vdr/include \
 		addons/media-tools/src/MediaImportDecisionMarker.cpp \
 		addons/media-tools/tests/test_media_import_decision_marker.cpp \
-		-lcrypto -o "$(BUILD_DIR)/addons/test_media_import_decision_marker"
+		-Wl,--wrap=unlinkat,--wrap=fsync -lcrypto -o "$(BUILD_DIR)/addons/test_media_import_decision_marker"
 	"$(BUILD_DIR)/addons/test_media_import_decision_marker"
 
 test-ci-fast: test-addon-media-import-decision-markers
@@ -838,6 +864,14 @@ test-addon-image-gallery-frontend:
 	node web/frontend/tests/test_image_gallery_mount.js
 
 test-ci-frontend: test-addon-image-gallery-frontend
+
+.PHONY: test-addon-music-frontend
+test-addon-music-frontend:
+	node web/frontend/tests/test_music_public_v1_client.js
+	node web/frontend/tests/test_music_mount.js
+
+test-ci-frontend: test-addon-music-frontend
+test-frontend-contracts: test-addon-music-frontend
 test-frontend-contracts: test-addon-image-gallery-frontend
 
 .PHONY: test-addon-image-api
@@ -851,6 +885,26 @@ test-addon-image-api:
 	"$(BUILD_DIR)/addons/test_image_gallery_api"
 
 test-ci-fast: test-addon-image-api
+
+# Real coded single/grid/rotation HEIF fixtures, generated offline with FFmpeg.
+.PHONY: test-addon-image-heif
+test-addon-image-heif: addon-image-heif
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -Icore/media/include \
+		core/media/src/ArtworkPreviewCache.cpp core/media/src/MediaProcessRunner.cpp \
+		addons/image-gallery/tests/test_heif_preview.cpp -lcrypto -pthread \
+		-o "$(BUILD_DIR)/addons/test_heif_preview"
+	python3 addons/image-gallery/tests/test_heif_preview.py "$(BUILD_DIR)/addons/vdr-suite-heif-preview" "$(BUILD_DIR)/addons/test_heif_preview"
+
+test-ci-fast: test-addon-image-heif
+
+.PHONY: test-addon-weather-frontend
+test-addon-weather-frontend:
+	node --check web/frontend/modules/weather.js
+	node web/frontend/tests/test_weather_mount.js
+	node web/frontend/tests/test_weather_public_v1_client.js
+
+test-ci-frontend: test-addon-weather-frontend
+test-frontend-contracts: test-addon-weather-frontend
 
 # Standalone IPTV source parser, no VDR or provider network access.
 .PHONY: test-addon-iptv-m3u

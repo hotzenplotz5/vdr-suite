@@ -34,15 +34,18 @@ public:
 
     ManualRecordingMetadataAssignment getManualRecordingMetadata(
         const std::string& backendId,
-        const std::string& resourceKey);
+        const std::string& resourceKey,
+        bool includePeople = true);
     // Public API detail must not initialize schemas or materialize portraits.
     ManualRecordingMetadataAssignment getManualRecordingMetadataReadOnly(
         const std::string& backendId,
-        const std::string& resourceKey);
+        const std::string& resourceKey,
+        bool includePeople = true);
 
     std::map<std::string, ManualRecordingMetadataAssignment>
     getManualRecordingMetadataForBackend(
-        const std::string& backendId);
+        const std::string& backendId,
+        bool includePeople = true);
 
     std::string getManualRecordingGenre(
         const std::string& backendId,

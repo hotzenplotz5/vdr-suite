@@ -2,6 +2,7 @@
 #include "MediaImportScheduleWindow.h"
 
 #include <cassert>
+#include <cerrno>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -14,6 +15,11 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
 
 using namespace vdrsuite::mediatools;
 namespace fs = std::filesystem;
@@ -48,6 +54,7 @@ struct FakeProcess : ProcessRunner {
     std::string outputDuration{"60.0\n"};
     bool failRemux = false;
     bool failIndex = false;
+    bool omitIndex = false;
     bool incompatibleProfile = false;
     std::string outputAudioCodec = "aac";
     std::string outputContainer = "mpegts";
@@ -57,6 +64,10 @@ struct FakeProcess : ProcessRunner {
         return tools.encoding;
     }
     std::vector<std::string> lastVideoEncode;
+    std::vector<std::string> lastBitmapEncode;
+    std::string bitmapSourceReport, bitmapReadbackReport;
+    bool failBitmapCopy = false;
+    int bitmapCopies = 0;
     std::string executable(MediaTool tool) const override {
         return tools.forTool(tool);
     }
@@ -71,6 +82,10 @@ struct FakeProcess : ProcessRunner {
             assert(output);
             ++probes;
             const fs::path target = argv.back();
+            if (std::find(argv.begin(), argv.end(), "s") != argv.end()) {
+                return {0, target.filename() == "subtitles.bitmap.mks"
+                    ? bitmapReadbackReport : bitmapSourceReport};
+            }
             const bool duration = std::find(argv.begin(), argv.end(),
                 "format=duration") != argv.end();
             if (std::find(argv.begin(), argv.end(),
@@ -92,7 +107,7 @@ struct FakeProcess : ProcessRunner {
                 return {0, transcodes ? "h264\nh264\n" : codec + codec};
             }
             probedSource = target;
-            assert(probedSource.filename() == "input.mp4");
+            assert(probedSource.filename() == "input.mp4" || probedSource.filename() == "input.mkv");
             assert(fs::exists(probedSource));
             std::ifstream in(probedSource, std::ios::binary);
             const std::string data((std::istreambuf_iterator<char>(in)),
@@ -106,6 +121,13 @@ struct FakeProcess : ProcessRunner {
             assert(input != argv.end() && (input + 1) != argv.end());
             assert(fs::path(*(input + 1)) == probedSource);
             assert(std::find(argv.begin(), argv.end(), "-fs") != argv.end());
+            if (fs::path(argv.back()).filename() == "subtitles.bitmap.mks") {
+                ++bitmapCopies;
+                lastBitmapEncode = argv;
+                if (failBitmapCopy) return {1, ""};
+                std::ofstream(argv.back()) << "synthetic bitmap sidecar";
+                return {0, ""};
+            }
             const bool encodeVideo =
                 std::find(argv.begin(), argv.end(), "libx264") != argv.end();
             const bool encodeAudio =
@@ -138,7 +160,7 @@ struct FakeProcess : ProcessRunner {
             assert(recording.extension() == ".rec");
             assert(fs::exists(recording / "00001.ts") &&
                    fs::exists(recording / "info"));
-            std::ofstream(recording / "index") << "synthetic index";
+            if (!omitIndex) std::ofstream(recording / "index") << "synthetic index";
             return {0, ""};
         }
         throw std::runtime_error("unexpected native process");
@@ -152,8 +174,114 @@ void mustFail(F&& f) {
     assert(threw);
 }
 
+// Test the real production import path on a disposable directory with only
+// renameat2 forced to fail. All other syscalls, including mkdir and rename,
+// run normally. No production config knob or second publication path.
+void exercisePromotionFallback(int nativeError) {
+    Fixture f;
+    const pid_t child = ::fork();
+    assert(child >= 0);
+    if (child == 0) {
+        struct sock_filter filter[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0), // seccomp_data.nr
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_renameat2, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO |
+                static_cast<unsigned int>(nativeError)),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+        };
+        struct sock_fprog program = {
+            static_cast<unsigned short>(sizeof(filter) / sizeof(filter[0])), filter};
+        assert(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0);
+        assert(::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0);
+        FakeProcess runner;
+        const auto plan = inspectImport(f.request());
+        const auto result = executeRemuxImport(plan, runner,
+                                              [](const ImportPlan&) {});
+        assert(fs::is_regular_file(result / "00001.ts"));
+        assert(fs::is_regular_file(result / "index"));
+        assert(fs::is_regular_file(result / "info"));
+        assert(fs::exists(f.source));
+        mustFail([&]() { (void)inspectImport(f.request()); });
+        assert(fs::is_regular_file(result / "00001.ts"));
+        ::_exit(0);
+    }
+    int status = 0;
+    assert(::waitpid(child, &status, 0) == child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(fs::exists(f.source));
+    for (const auto& entry : fs::directory_iterator(f.video))
+        assert(entry.path().filename().string().find(".vdr-suite-import-") != 0);
+}
+
 int main() {
     int checks = 0;
+    exercisePromotionFallback(ENOSYS);
+    exercisePromotionFallback(EINVAL);
+    exercisePromotionFallback(EOPNOTSUPP);
+    checks += 3;
+    {
+        // PERM.2: classify only the evidence from the existing access check.
+        assert(std::string(importTargetAccessFailure(false, 0)).empty());
+        assert(std::string(importTargetAccessFailure(true, 0)) == "target_read_only");
+        assert(std::string(importTargetAccessFailure(false, EROFS)) == "target_read_only");
+        assert(std::string(importTargetAccessFailure(false, EACCES)) == "target_access_denied");
+        assert(std::string(importTargetAccessFailure(false, EPERM)) == "target_access_denied");
+        assert(std::string(importTargetAccessFailure(false, EIO)) == "target_not_writable");
+        Fixture f;
+        const auto plan = inspectImport(f.request());
+        const auto ready = inspectImportCapacity(plan);
+        assert(ready.writable && ready.failureCode.empty());
+        // Root may bypass DAC; do not pretend its access check represents vdr.
+        if (::getuid() != 0) {
+            assert(::chmod(f.video.c_str(), 0555) == 0);
+            const auto denied = inspectImportCapacity(plan);
+            assert(::chmod(f.video.c_str(), 0755) == 0);
+            assert(!denied.writable && denied.failureCode == "target_access_denied");
+        }
+        assert(!fs::exists(f.video / "Sample"));
+        ++checks;
+    }
+    {
+        const std::string sourceInventory =
+            "codec_name=subrip|nb_read_packets=N/A|disposition:default=0|disposition:forced=0\n"
+            "codec_name=hdmv_pgs_subtitle|nb_read_packets=N/A|disposition:default=0|disposition:forced=1|tag:language=deu\n"
+            "codec_name=dvd_subtitle|nb_read_packets=N/A|disposition:default=1|disposition:forced=0|tag:language=eng\n";
+        const std::string copiedInventory =
+            "codec_name=hdmv_pgs_subtitle|nb_read_packets=2|disposition:default=0|disposition:forced=1|tag:language=deu\n"
+            "codec_name=dvd_subtitle|nb_read_packets=1|disposition:default=1|disposition:forced=0|tag:language=eng\n";
+        for (int scenario = 0; scenario < 4; ++scenario) {
+            Fixture f;
+            const auto mkv = f.input / "Sample.mkv";
+            fs::rename(f.source, mkv);
+            f.source = mkv;
+            FakeProcess runner;
+            runner.bitmapSourceReport = scenario == 3 ? "" : sourceInventory;
+            runner.bitmapReadbackReport = scenario == 2 ? "" : copiedInventory;
+            runner.failBitmapCopy = scenario == 1;
+            const auto plan = inspectImport(f.request());
+            if (scenario == 1 || scenario == 2) {
+                mustFail([&] { (void)executeRemuxImport(plan, runner, [](const ImportPlan&) {}); });
+                assert(runner.indices == 0 && !fs::exists(plan.titleDirectory));
+            } else {
+                const auto result = executeRemuxImport(plan, runner, [](const ImportPlan&) {});
+                assert(fs::exists(result / "00001.ts") && fs::exists(result / "index"));
+                assert(fs::exists(result / "subtitles.bitmap.mks") == (scenario == 0));
+                if (scenario == 0) {
+                    const auto& args = runner.lastBitmapEncode;
+                    assert(runner.bitmapCopies == 1 && runner.remuxes == 1);
+                    assert(std::find(args.begin(), args.end(), "0:s:0") == args.end());
+                    assert(std::find(args.begin(), args.end(), "0:s:1") != args.end());
+                    assert(std::find(args.begin(), args.end(), "0:s:2") != args.end());
+                    assert(std::find(args.begin(), args.end(), "-c:s") != args.end());
+                    assert(std::find(args.begin(), args.end(), "copy") != args.end());
+                } else assert(runner.bitmapCopies == 0);
+            }
+            assert(fs::is_regular_file(f.source));
+            for (const auto& entry : fs::directory_iterator(f.video))
+                assert(entry.path().filename().string().rfind(".vdr-suite-import-", 0) != 0);
+            ++checks;
+        }
+    }
     {
         // MT.I3.2: configurable backend paths, unchanged production defaults.
         MediaToolExecutables defaults;
@@ -258,6 +386,37 @@ int main() {
             correct = std::string(error.what()) == "vdr_index_failed";
         }
         assert(correct && fs::exists(f.source));
+        ++checks;
+    }
+    {
+        // The real VDR may exit successfully without creating a usable index.
+        // Preserve the source and never publish an incomplete recording.
+        Fixture f;
+        FakeProcess runner;
+        runner.omitIndex = true;
+        bool correct = false;
+        try {
+            (void)executeRemuxImport(inspectImport(f.request()), runner,
+                                     [](const ImportPlan&) {});
+        } catch (const std::runtime_error& error) {
+            const int status = importWorkerDiagnosticExitCode(error.what());
+            correct = status == 76 &&
+                std::string(importWorkerDiagnosticReason(status)) == "index_missing_or_empty";
+        }
+        assert(correct && fs::exists(f.source));
+        // The existing per-root lock file may remain after the failed import.
+        for (const auto& entry : fs::directory_iterator(f.video))
+            assert(!entry.is_directory());
+        for (const auto& entry : kImportWorkerDiagnostics) {
+            assert(importWorkerDiagnosticExitCode(entry.message) == entry.status);
+            assert(std::string(importWorkerDiagnosticReason(entry.status)) == entry.reason);
+        }
+        assert(importWorkerDiagnosticExitCode("/private/path") == 1);
+        assert(importWorkerDiagnosticReason(1) == nullptr);
+        assert(importWorkerFilesystemExitCode(
+            std::make_error_code(std::errc::permission_denied)) == 87);
+        assert(importWorkerFilesystemExitCode(
+            std::make_error_code(std::errc::read_only_file_system)) == 88);
         ++checks;
     }
     {

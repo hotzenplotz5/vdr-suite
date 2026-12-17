@@ -46,7 +46,9 @@ enum class MediaSubtitleFormat
     WebVtt,
     SubRip,
     Ass,
-    MovText
+    MovText,
+    Dvd,
+    Pgs
 };
 
 enum class MediaAdaptationClass
@@ -131,6 +133,7 @@ struct MediaSubtitleStreamDescriptor
     bool defaultTrack = false;
     bool forced = false;
     bool hearingImpaired = false;
+    int externalSourceStreamIndex = -1;
 };
 
 struct MediaSourceDescriptor

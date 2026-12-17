@@ -391,6 +391,8 @@ async function flushMicrotasks(turns) {
   assert.strictEqual(publicHarness.opened.length,1);
   assert.strictEqual(publicHarness.opened[0].recording.recordingId,rootRecording.dataset.recordingId);
   assert.strictEqual(publicHarness.opened[0].recording.backendNativeId,undefined);
+  const genreCard=findElement(publicHarness.host,element=>element.dataset && element.dataset.genreId==='series');
+  assert(genreCard && genreCard.attributes.style.includes('recording-genre-serien.svg'));
   assert.strictEqual(publicHarness.publicNewReads(),1);
   await publicHarness.api._test.refreshForHome();
   publicHarness.emitRecordingChange();

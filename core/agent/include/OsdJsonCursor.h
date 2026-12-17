@@ -2,6 +2,9 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <cmath>
+#include <locale>
+#include <sstream>
 namespace vdrsuite::agent::osd_json
 {
 inline bool validUtf8(const std::string& value)
@@ -275,6 +278,49 @@ public:
             output = -static_cast<std::int64_t>(magnitude);
         }
 
+        return true;
+    }
+
+    // Optional decimal values for bounded native provider snapshots. Do not
+    // change the existing integer/string/boolean grammar or error behavior.
+    bool consumeNullIf()
+    {
+        skipWhitespace();
+        return literal("null");
+    }
+
+    bool number(double& output)
+    {
+        skipWhitespace();
+        const auto start = position_;
+        if (position_ < text_.size() && text_[position_] == '-') ++position_;
+        const auto digit = [this] {
+            return position_ < text_.size() && text_[position_] >= '0' && text_[position_] <= '9';
+        };
+        if (!digit()) return fail("expected number");
+        if (text_[position_] == '0') {
+            ++position_;
+            if (digit()) return fail("leading zero in number");
+        } else while (digit()) ++position_;
+        if (position_ < text_.size() && text_[position_] == '.') {
+            ++position_;
+            if (!digit()) return fail("invalid fraction");
+            while (digit()) ++position_;
+        }
+        if (position_ < text_.size() && (text_[position_] == 'e' || text_[position_] == 'E')) {
+            ++position_;
+            if (position_ < text_.size() && (text_[position_] == '+' || text_[position_] == '-'))
+                ++position_;
+            if (!digit()) return fail("invalid exponent");
+            while (digit()) ++position_;
+        }
+        if (position_ - start > 64) return fail("oversized number");
+        std::istringstream input(text_.substr(start, position_ - start));
+        input.imbue(std::locale::classic());
+        double value = 0;
+        if (!(input >> value) || !input.eof() || !std::isfinite(value))
+            return fail("invalid finite number");
+        output = value;
         return true;
     }
 

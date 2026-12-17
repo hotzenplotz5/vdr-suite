@@ -477,12 +477,13 @@ async function proveInitialHomeDefersNativeMetadata() {
   const opaque = createHarness(publicDetail, [opaqueCard], publicId);
   assert.strictEqual(await opaque.api.refreshForHome(), true);
   await flush();
-  assert.strictEqual(opaque.metadataCalls(), 0, 'no eager public detail fan-out');
+  assert.strictEqual(opaque.metadataCalls(), 1, 'incomplete Series gets one representative detail, not episode fan-out');
   const opaqueSeries = findElement(opaque.host, element => Boolean(element.__vdrSuiteSeries));
-  assert(opaqueSeries, 'opaque Series card must render before detail');
+  assert(opaqueSeries, 'opaque Series card must render');
+  assert.strictEqual(seriesImage(opaque).src, publicArtwork + '&variant=home');
   opaqueSeries.listeners.click[0]();
   await flush(16);
-  assert.strictEqual(opaque.metadataCalls(), 1, 'open Series resolves only missing public detail');
+  assert.strictEqual(opaque.metadataCalls(), 1, 'open Series reuses resolved representative detail');
   const enrichedMember = opaque.api.seriesMemberProjection(opaqueCard,
     {available:true, mediaType:'episode', episodeName:'Kanonischer Pilot',
       seasonNumber:1, episodeNumber:1, preferredArtwork:{available:true,url:publicArtwork}}, 'default');
@@ -491,6 +492,34 @@ async function proveInitialHomeDefersNativeMetadata() {
   assert.strictEqual(enrichedMember.episodeTitle, 'Kanonischer Pilot');
   assert.strictEqual(enrichedMember.seasonNumber, 1);
   assert.strictEqual(enrichedMember.episodeNumber, 1);
+  // Public groups may be incomplete while Core restores metadata. A later
+  // confirmed member must supply the representative, not the unresolved first.
+  const unresolvedCard = Object.assign({}, opaqueCard, {
+    recordingId: 'rec_' + 'd'.repeat(32), title: 'Unresolved episode',
+    recordedAt: '2026-10-21T20:15:00Z'
+  });
+  const confirmedCard = Object.assign({}, opaqueCard, {
+    seriesGrouping: Object.assign({}, opaqueCard.seriesGrouping, {
+      nativeMetadataAvailable: true
+    })
+  });
+  const partialPublic = createHarness(publicDetail,
+    [unresolvedCard, confirmedCard], publicId);
+  assert.strictEqual(await partialPublic.api.refreshForHome(), true);
+  await flush();
+  assert.strictEqual(partialPublic.metadataCalls(), 1);
+  assert.strictEqual(seriesImage(partialPublic).src, publicArtwork + '&variant=home');
+
+  const cachedPublicCard = Object.assign({}, confirmedCard, {
+    preferredArtworkId: 'b'.repeat(32)
+  });
+  const cachedPublic = createHarness(null, [unresolvedCard, cachedPublicCard], publicId);
+  assert.strictEqual(await cachedPublic.api.refreshForHome(), true);
+  await flush();
+  assert.strictEqual(cachedPublic.metadataCalls(), 0,
+    'an existing compact poster on any member must satisfy the entire group');
+  assert.strictEqual(seriesImage(cachedPublic).src, publicArtwork + '&variant=home');
+
   const denied = createHarness(Object.assign(new Error('forbidden'), {status: 403}), [legacyCard], publicId);
   assert.strictEqual(await denied.api.refreshForHome(), true);
   await flush();

@@ -43,9 +43,10 @@ CI_STATUS_HANDOFF = ROOT / "docs/development/github-actions-status-handoff.md"
 # - Do not wait for GitHub Actions after every commit. Keep approved
 #   documentation and frontend work moving while unrelated CI jobs run.
 # - Use surface-scoped checks for iterative implementation and runtime
-#   acceptance. Require the complete repository CI graph only at
-#   Ready-for-review, merge, phase closeout or another explicit
-#   full-stabilization boundary.
+#   acceptance. Respect explicitly required full stabilization and GitHub's
+#   enforced branch protection and required checks; never bypass them.
+#   Do not impose a blanket full-CI completion gate on an explicitly
+#   authorized merge into main.
 # - Do not create a temporary pull request solely to wait for GitHub Actions
 #   unless the user explicitly requests that workflow.
 # - Every executable command supplied to the user must remain inside an
@@ -86,7 +87,10 @@ REQUIRED_AGENT_RULES = [
     "frontend JS/CSS/HTML: focused frontend tests and `frontend-regression-test` before installing the candidate;",
     "documentation only: review content, text, links and formatting;",
     "An unrelated workflow job must not block a separately authorized installation or acceptance test",
-    "The **complete repository-required CI graph for the exact final head** is mandatory at Ready-for-review, merge into `main`, phase closeout",
+    "Report actual test and CI status, including pending, failed or unverified checks.",
+    "Do not impose a blanket full-CI completion gate on an explicitly authorized merge into `main`.",
+    "Follow the maintainer's explicit decision and GitHub's enforced branch protection and required checks; never bypass those protections.",
+    "Separate explicitly required safety/hardware acceptance remains applicable.",
     "Keep updates fast-forward-only.",
     "Do not mark a Draft pull request Ready",
     "Before ending any working response, verify that the requested end state has",
@@ -159,8 +163,9 @@ REQUIRED_GUARDRAIL_RULES = [
     "Do not wait for GitHub Actions after every commit. Keep approved",
     "documentation and frontend work moving while unrelated CI jobs run.",
     "Use surface-scoped checks for iterative implementation and runtime",
-    "acceptance. Require the complete repository CI graph only at",
-    "Ready-for-review, merge, phase closeout or another explicit",
+    "acceptance. Respect explicitly required full stabilization and GitHub's",
+    "enforced branch protection and required checks; never bypass them.",
+    "Do not impose a blanket full-CI completion gate on an explicitly",
     "Do not create a temporary pull request solely to wait for GitHub Actions",
     "Every executable command supplied to the user must remain inside an",
     "ordinary fenced Markdown code block, preferably tagged bash.",

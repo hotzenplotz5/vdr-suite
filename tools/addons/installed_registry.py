@@ -25,6 +25,7 @@ SUPPORTED_PACKAGES = {
     "rectools": "vdr-suite-addon-media-tools",
     "image": "vdr-suite-addon-image",
     "music": "vdr-suite-addon-music",
+    "weather": "vdr-suite-addon-weather",
 }
 
 # The current registry contract has no approved execution adapters. A new

@@ -3,8 +3,10 @@
 
 #include <sqlite3.h>
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <future>
 #include <iostream>
 
 int main()
@@ -55,6 +57,43 @@ int main()
         std::cerr << "insert failed\n";
         return 1;
     }
+
+    // A background reader can own SQLite's connection mutex without owning
+    // the Suite transaction lease. Discovery must defer rather than wait in
+    // sqlite3_prepare/step on that same handle.
+    auto* connectionMutex = sqlite3_db_mutex(db.handle());
+    if (!connectionMutex) {
+        std::cerr << "serialized SQLite connection not available\n";
+        return 1;
+    }
+    sqlite3_mutex_enter(connectionMutex);
+    auto discovery = std::async(std::launch::async, [&] {
+        auto lease = db.tryAcquireTransactionLease();
+        return lease.owns_lock() && db.tableExists("test");
+    });
+    const auto status = discovery.wait_for(std::chrono::seconds(2));
+    sqlite3_mutex_leave(connectionMutex);
+    const bool readWhileBusy = discovery.get();
+    if (status != std::future_status::ready || readWhileBusy) {
+        std::cerr << "maintenance read waited for the SQLite connection\n";
+        return 1;
+    }
+    {
+        auto lease = db.tryAcquireTransactionLease();
+        if (!lease.owns_lock() || !db.tableExists("test")) {
+            std::cerr << "maintenance read did not resume\n";
+            return 1;
+        }
+    }
+    auto subsequent = std::async(std::launch::async, [&] {
+        auto lease = db.tryAcquireTransactionLease();
+        return lease.owns_lock() && db.tableExists("test");
+    });
+    if (!subsequent.get()) {
+        std::cerr << "maintenance lease did not release its mutexes\n";
+        return 1;
+    }
+    std::cout << "SQLITE_CONNECTION_NONBLOCKING_MAINTENANCE=PASS\n";
 
     db.close();
     std::remove(path.c_str());

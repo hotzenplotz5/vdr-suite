@@ -28,7 +28,8 @@ public:
         const std::string& unixSocketPath,
         const std::string& outputPath,
         FfmpegLiveStreamReadTimeoutPolicy readTimeoutPolicy =
-            FfmpegLiveStreamReadTimeoutPolicy::Bounded) const
+            FfmpegLiveStreamReadTimeoutPolicy::Bounded,
+        bool inheritedSocket = false) const
     {
         FfmpegLiveStreamCommandPlan plan;
         if (!profile.available ||
@@ -74,8 +75,17 @@ public:
         // socket. Give it enough probe budget to resolve DVB audio/video codec
         // parameters without an earlier ffprobe consumer disconnecting from the
         // SuiteBridge replay window.
+        // Preserve startup packets for copy: the source keyframe and codec
+        // parameters are needed by the fMP4 muxer. Keep the existing low-delay
+        // flag for software Live-TV transcoding and leave HbbTV unchanged.
+        // Hardware deinterlacing also needs the initial decoder references.
+        if (readTimeoutPolicy == FfmpegLiveStreamReadTimeoutPolicy::Bounded &&
+            profile.videoAction != MediaTrackAction::Copy &&
+            !(usesVaapiInput(profile) && profile.deinterlaceVideo))
+        {
+            plan.argv.insert(plan.argv.end(), {"-fflags", "+nobuffer"});
+        }
         plan.argv.insert(plan.argv.end(), {
-            "-fflags", "+nobuffer",
             "-analyzeduration", "1000000",
             "-probesize", "1048576"
         });
@@ -94,7 +104,7 @@ public:
 
         plan.argv.insert(plan.argv.end(), {
             "-f", "mpegts",
-            "-i", "unix://" + unixSocketPath
+            "-i", inheritedSocket ? "pipe:0" : "unix://" + unixSocketPath
         });
 
         if (!appendTrackMaps(plan.argv, profile)) {
@@ -103,7 +113,8 @@ public:
         }
         plan.argv.push_back("-sn");
 
-        if (!appendVideoPlan(plan.argv, profile)) {
+        if (!appendVideoPlan(plan.argv, profile,
+                readTimeoutPolicy == FfmpegLiveStreamReadTimeoutPolicy::Bounded)) {
             plan.reasonCode = "unsupported_live_video_transformation";
             return plan;
         }
@@ -196,7 +207,8 @@ private:
 
     static bool appendVideoPlan(
         std::vector<std::string>& argv,
-        const MediaPresentationProfile& profile)
+        const MediaPresentationProfile& profile,
+        bool boundedLive)
     {
         switch (profile.videoAction) {
         case MediaTrackAction::Omit:
@@ -246,6 +258,17 @@ private:
         }
 
         if (profile.videoEncoderBackend == MediaVideoEncoderBackend::Vaapi) {
+            const bool liveDeinterlace = boundedLive &&
+                profile.profileId == "live-progressive-fmp4" &&
+                profile.deinterlaceVideo && preserveNativeSize &&
+                profile.videoTranscodeWorkload == MediaTranscodeWorkload::Deinterlace;
+            if (liveDeinterlace && validVaapiDevice(profile.videoHardwareDevice)) {
+                argv.insert(argv.end(), {
+                    "-c:v", "h264_vaapi", "-qp", "22", "-bf", "0",
+                    "-vf", "deinterlace_vaapi=mode=default:rate=frame:auto=1,scale_vaapi=format=nv12"
+                });
+                return true;
+            }
             if (profile.deinterlaceVideo || !resizeExplicitly ||
                 !validVaapiDevice(profile.videoHardwareDevice)) {
                 return false;

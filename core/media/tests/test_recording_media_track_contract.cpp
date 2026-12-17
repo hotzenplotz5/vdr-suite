@@ -128,5 +128,23 @@ int main()
     assert(directJson.find("\"offSupported\":false") != std::string::npos);
     assert(directJson.find("\"offSelected\":null") != std::string::npos);
 
+    MediaSourceDescriptor bitmapSource;
+    MediaSubtitleStreamDescriptor dvd;
+    dvd.format = MediaSubtitleFormat::Dvd;
+    dvd.language = "deu";
+    dvd.forced = true;
+    bitmapSource.subtitleStreams.push_back(dvd);
+    MediaSubtitleStreamDescriptor pgs;
+    pgs.format = MediaSubtitleFormat::Pgs;
+    pgs.language = "eng";
+    bitmapSource.subtitleStreams.push_back(pgs);
+
+    const auto bitmapJson = RecordingMediaTrackContract::json(
+        bitmapSource, -1, false, "", true, "", true, 1);
+    assert(bitmapJson.find("\"format\":\"dvd-subtitle\",\"selectable\":false,\"deliveryFormat\":null") != std::string::npos);
+    assert(bitmapJson.find("\"format\":\"pgs-subtitle\",\"selectable\":false,\"deliveryFormat\":null") != std::string::npos);
+    assert(!RecordingMediaTrackContract::subtitleTrackSelectable(MediaSubtitleFormat::Dvd));
+    assert(!RecordingMediaTrackContract::subtitleTrackSelectable(MediaSubtitleFormat::Pgs));
+
     return 0;
 }

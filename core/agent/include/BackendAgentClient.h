@@ -254,6 +254,7 @@ private:
     Log log_;
     BackendAgentClientState state_;
     std::string agentInstanceId_;
+    std::string lastMediaImportObservationStatus_; // path-free transition log only
     std::string pendingMediaImportPreviewSourceId_; // ephemeral one-source read
     std::string pendingMediaImportPreviewCodecHint_;
     std::uint64_t pendingMediaImportPreviewDurationHint_ = 0;

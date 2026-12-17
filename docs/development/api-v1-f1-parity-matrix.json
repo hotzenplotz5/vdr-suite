@@ -3,7 +3,7 @@
   "workPackage": "API.V1.F1",
   "baselineCommit": "d306c38b88b0d997add7ee03120239304e9396aa",
   "auditedAt": "2026-11-21",
-  "description": "Source-inventory and parity classification, not public-v1 release acceptance or proof that registered routes match spec at runtime.",
+  "description": "Source-inventory and parity classification, not public-v1 release acceptance or proof that registered routes match spec at runtime. Current domain routing classification updated 2026-12-13; baselineCommit, auditedAt, older nextSlice labels and browser groups retain their historical F1 meaning, not an active F1–F7 work queue.",
   "sources": {
     "openapi": "api/openapi.json",
     "historicalBrowserContract": "docs/development/phase-69f-client-contract-matrix.json",
@@ -64,7 +64,8 @@
       "id": "epg-search",
       "prefixes": [
         "/api/v1/epg",
-        "/api/v1/search/epg"
+        "/api/v1/search/epg",
+        "/api/v1/search"
       ],
       "browserGroups": [
         "epg-read",
@@ -102,7 +103,8 @@
     {
       "id": "metadata-artwork",
       "prefixes": [
-        "/api/v1/backends/{backendId}/metadata/resolve", "/api/v1/backends/{backendId}/recordings/metadata",
+        "/api/v1/backends/{backendId}/metadata/resolve",
+        "/api/v1/backends/{backendId}/recordings/metadata",
         "/api/v1/recordings/{recordingId}/artwork",
         "/api/v1/epg/artwork",
         "/api/v1/epg/preferred-artwork"
@@ -124,7 +126,8 @@
         "/api/v1/native-timers",
         "/api/v1/timer-assignments",
         "/api/v1/epg/timer-intents",
-        "/api/v1/operations"
+        "/api/v1/operations",
+        "/api/v1/manual/timer-intents"
       ],
       "browserGroups": [
         "timers",
@@ -180,11 +183,14 @@
     },
     {
       "id": "recording-marks-cut",
-      "prefixes": [],
+      "prefixes": [
+        "/api/v1/recordings/{recordingId}/marks",
+        "/api/v1/recordings/{recordingId}/cut"
+      ],
       "browserGroups": [],
-      "parity": "public-v1-scope-undecided",
+      "parity": "source-integrated-hardware-acceptance-open",
       "nextSlice": "F6",
-      "note": "Legacy recording marks/cut are not established as independent public-v1 mutations; explicit inclusion or exclusion decision needed."
+      "note": "F6 source integrated in the agreed scope; real Marks/Cut acceptance belongs to F8. Native VDR authority remains."
     },
     {
       "id": "broadcast-companion",
@@ -202,7 +208,15 @@
     },
     {
       "id": "first-party-support",
-      "prefixes": ["/api/v1/browser/events", "/api/v1/browser/epg/now-next", "/api/v1/browser/epg/now-next-artwork", "/api/v1/browser/epg/window", "/api/v1/browser/epg/channel-window", "/api/v1/browser/epg/metadata"],
+      "prefixes": [
+        "/api/v1/browser/events",
+        "/api/v1/browser/epg/now-next",
+        "/api/v1/browser/epg/now-next-artwork",
+        "/api/v1/browser/epg/window",
+        "/api/v1/browser/epg/channel-window",
+        "/api/v1/browser/epg/metadata",
+        "/api/v1/browser/recording-playback-sessions"
+      ],
       "browserGroups": [
         "epg-cache",
         "recording-support",
@@ -217,8 +231,75 @@
       "parity": "intentional-first-party-or-transition",
       "nextSlice": null,
       "note": "Runtime status, cache, remote, SSE and browser-specific presentation helpers remain private or separately classified; not automatically Public v1."
+    },
+    {
+      "id": "image-gallery",
+      "prefixes": [
+        "/api/v1/addons/image/activation",
+        "/api/v1/addons/image/sources",
+        "/api/v1/addons/image/library",
+        "/api/v1/addons/image/browse",
+        "/api/v1/addons/image/photo",
+        "/api/v1/addons/image/preview"
+      ],
+      "browserGroups": [],
+      "parity": "source-documented-partial",
+      "nextSlice": null,
+      "note": "Optional local gallery/admin contract; actual install and runtime acceptance separate."
+    },
+    {
+      "id": "media-tools",
+      "prefixes": [
+        "/api/v1/addons/rectools/activation",
+        "/api/v1/addons/rectools/sources",
+        "/api/v1/addons/media-tools/encoding",
+        "/api/v1/backends/{backendId}/capabilities/media-check",
+        "/api/v1/backends/{backendId}/media-checks",
+        "/api/v1/backends/{backendId}/media-checks/{checkId}",
+        "/api/v1/backends/{backendId}/capabilities/media-shrink",
+        "/api/v1/backends/{backendId}/media-shrink-plans",
+        "/api/v1/backends/{backendId}/media-shrink-stages",
+        "/api/v1/backends/{backendId}/media-shrink-publications",
+        "/api/v1/backends/{backendId}/media-shrink-reviews/{reviewId}",
+        "/api/v1/backends/{backendId}/media-shrink-operations/{operationId}",
+        "/api/v1/backends/{backendId}/media-shrink-recordings/{recordingId}",
+        "/api/v1/backends/{backendId}/capabilities/media-import",
+        "/api/v1/backends/{backendId}/media-import-sources",
+        "/api/v1/backends/{backendId}/media-import-sources/{sourceId}/preview",
+        "/api/v1/backends/{backendId}/media-imports"
+      ],
+      "browserGroups": [],
+      "parity": "source-documented-partial",
+      "nextSlice": null,
+      "note": "Optional Media Tools API and existing authority; installation, activation and live operation acceptance separate."
+    },
+    {
+      "id": "media-transport",
+      "prefixes": [
+        "/api/v1/media/sessions/{sessionId}/hls/{artifact}",
+        "/api/v1/media/sessions/{sessionId}/live/stream.mp4",
+        "/api/v1/media/sessions/{sessionId}/recording/stream.mp4",
+        "/api/v1/media/sessions/{sessionId}/recording/stream.ts",
+        "/api/v1/media/sessions/{sessionId}/recording/subtitles/{trackId}/{artifact}"
+      ],
+      "browserGroups": [],
+      "parity": "source-documented-partial",
+      "nextSlice": null,
+      "note": "Authorized MediaSession media transport; distinct from control-plane calls and actual decoder acceptance."
+    },
+    {
+      "id": "device-events",
+      "prefixes": [
+        "/api/v1/events"
+      ],
+      "browserGroups": [],
+      "parity": "source-documented-partial",
+      "nextSlice": null,
+      "note": "Device SSE domain stream; operation events remain under operations."
     }
   ],
   "releaseStatus": "NOT_RELEASE_ACCEPTED",
-  "changePolicy": "Read-only classification; no new public routes, restrictions, deprecation flags or testing/approval gates."
+  "changePolicy": "Read-only classification; no new public routes, restrictions, deprecation flags or testing/approval gates.",
+  "classificationUpdatedAt": "2026-12-13",
+  "classificationSourceRef": "9eb7554c0bd75708d1df9f4c00710bd891fdcfde"
 }

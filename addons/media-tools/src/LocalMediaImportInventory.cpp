@@ -1,6 +1,7 @@
 #include "LocalMediaImportInventory.h"
 
 #include "MediaImport.h"
+#include "MediaPathObservation.h"
 
 #include <array>
 #include <algorithm>
@@ -111,6 +112,12 @@ bool fields(const std::string& line, std::array<std::string, 6>& columns)
         if (i == 4U) {
             if (end != std::string::npos) {
                 columns[5] = line.substr(end + 1);
+                // Ignore the obsolete PERM.13 field in existing inventories.
+                // Access now follows the host policy automatically.
+                const auto flag = columns[5].find('\t');
+                if (columns[4] == "*" && flag != std::string::npos &&
+                    columns[5].substr(flag) == "\tcleanup")
+                    columns[5].resize(flag);
                 if (columns[5].empty() ||
                     columns[5].size() > 64U ||
                     columns[5].find('\t') != std::string::npos ||
@@ -237,17 +244,51 @@ std::string scannedId(const std::string& prefix, const LocalMediaImportSource& s
     return result.str();
 }
 
-bool validConfiguredRoot(const std::filesystem::path& root) {
+bool validConfiguredRoot(const std::filesystem::path& root,
+                         std::error_code* failure = nullptr) {
     namespace fs = std::filesystem;
+    if (failure) failure->clear();
     if (!root.is_absolute() || root.lexically_normal() != root) return false;
     fs::path part;
     for (const auto& item : root) {
         part /= item;
         std::error_code error;
-        if (fs::is_symlink(fs::symlink_status(part, error)) || error)
+        if (fs::is_symlink(fs::symlink_status(part, error)) || error) {
+            if (failure) *failure = error;
             return false;
+        }
     }
-    return fs::is_directory(root);
+    std::error_code error;
+    const bool directory = fs::is_directory(root, error);
+    if (failure) *failure = error;
+    return directory;
+}
+
+// Describe failures already encountered by the scanner. No new access gate
+// or privileged probe; paths and Linux account details stay backend-local.
+const char* rootAccessFailure(const std::error_code& error, bool target) {
+    if (error == std::errc::permission_denied ||
+            error == std::errc::operation_not_permitted)
+        return target ? "target_access_denied" : "source_access_denied";
+    if (error == std::errc::no_such_file_or_directory ||
+            error == std::errc::not_a_directory)
+        return target ? "target_root_missing" : "source_root_missing";
+    return "";
+}
+
+// Match the existing import policy before scanning a directory. Otherwise
+// every candidate can be rejected individually and an invalid configuration
+// looks like a successful empty scan.
+bool disjointConfiguredRoots(const std::filesystem::path& sourceRoot,
+                             const std::filesystem::path& videoRoot) {
+    const auto inside = [](const auto& root, const auto& child) {
+        const auto relative = child.lexically_relative(root);
+        if (relative.empty() || relative.is_absolute()) return false;
+        for (const auto& part : relative) if (part == "..") return false;
+        return true;
+    };
+    return sourceRoot != videoRoot && !inside(sourceRoot, videoRoot) &&
+        !inside(videoRoot, sourceRoot);
 }
 
 // Marked names are exposed ONLY as observations. Ordinary imports still
@@ -267,14 +308,7 @@ bool inspectMarkedSource(const std::filesystem::path& sourceRoot,
     if (relative.empty() || relative.is_absolute()) return false;
     for (const auto& component : relative)
         if (component == ".." || component == ".") return false;
-    const auto inside = [](const fs::path& root, const fs::path& child) {
-        const auto relative = child.lexically_relative(root);
-        if (relative.empty() || relative.is_absolute()) return false;
-        for (const auto& item : relative) if (item == "..") return false;
-        return true;
-    };
-    if (inside(sourceRoot, videoRoot) || inside(videoRoot, sourceRoot))
-        return false;
+    if (!disjointConfiguredRoots(sourceRoot, videoRoot)) return false;
     const std::string name = path.filename().string();
     if (name.empty() || name.front() == '.' ||
         name.size() > 255 || name.find_first_of("\r\n\t") != std::string::npos)
@@ -320,11 +354,20 @@ bool inspectMarkedSource(const std::filesystem::path& sourceRoot,
 
 bool scanDirectory(const std::array<std::string, 6>& entry,
                    std::vector<IndexedSource>& found, bool& partial,
-                   bool isDefault)
+                   bool isDefault, std::string* diagnostic)
 {
     namespace fs = std::filesystem;
     const fs::path sourceRoot(entry[2]), videoRoot(entry[3]);
-    if (!validConfiguredRoot(sourceRoot) || !validConfiguredRoot(videoRoot))
+    std::error_code error;
+    if (!validConfiguredRoot(sourceRoot, &error)) {
+        if (diagnostic) *diagnostic = rootAccessFailure(error, false);
+        return false;
+    }
+    if (!validConfiguredRoot(videoRoot, &error)) {
+        if (diagnostic) *diagnostic = rootAccessFailure(error, true);
+        return false;
+    }
+    if (!disjointConfiguredRoots(sourceRoot, videoRoot))
         return false;
     // Walk every nested directory, not just the first two levels. An
     // iterative queue avoids unbounded recursive call stacks; never follow
@@ -384,14 +427,39 @@ bool scanDirectory(const std::array<std::string, 6>& entry,
     return true;
 }
 
+// Observe the configured directories even for empty/failed source scans.
+// Only the existing Agent snapshot path publishes, never a capability probe.
+void observeRoots(const std::string& content, const std::string& backend)
+{
+    std::istringstream input(content);
+    std::string line;
+    std::vector<std::string> roots;
+    while (std::getline(input, line)) {
+        std::array<std::string, 6> entry{};
+        if (!fields(line, entry) || entry[0] != backend || entry[4] != "*" ||
+            roots.size() >= 18) return;
+        if (roots.empty()) roots.push_back(entry[3]);
+        if (roots.front() != entry[3]) return;
+        roots.push_back(entry[2]);
+    }
+    if (!roots.empty())
+        paths::publish(paths::encode(paths::revision(content), backend, roots));
+}
+
 bool inventorySources(const std::filesystem::path& root, const std::string& backendId,
-                      std::vector<IndexedSource>& sources, bool* partial = nullptr)
+                      std::vector<IndexedSource>& sources, bool* partial = nullptr,
+                      std::string* diagnostic = nullptr, bool observe = false)
 {
     sources.clear();
     bool truncated = false;
     if (partial) *partial = false;
+    if (diagnostic) diagnostic->clear();
     std::string content;
     if (!readInventory(root, content)) return false;
+    if (observe && root == "/" && ::geteuid() != 0) {
+        try { observeRoots(content, backendId); }
+        catch (const std::exception&) { /* Optional, never block an import. */ }
+    }
     std::istringstream input(content);
     std::set<std::pair<std::string, std::string>> seenRows;
     std::string line;
@@ -411,8 +479,21 @@ bool inventorySources(const std::filesystem::path& root, const std::string& back
             const bool isDefault = firstBackendRoot;
             firstBackendRoot = false;
             if (entry[4] == "*") {
-                if (!scanDirectory(entry, sources, truncated, isDefault))
+                const std::filesystem::path sourceRoot(entry[2]), videoRoot(entry[3]);
+                if (!disjointConfiguredRoots(sourceRoot, videoRoot) &&
+                    validConfiguredRoot(sourceRoot) && validConfiguredRoot(videoRoot)) {
+                    if (diagnostic) *diagnostic = "overlapping_roots";
                     return false;
+                }
+                try {
+                    if (!scanDirectory(entry, sources, truncated, isDefault, diagnostic))
+                        return false;
+                } catch (const std::filesystem::filesystem_error& error) {
+                    // Directory iteration and source mtime lookup may fail
+                    // even when the configured root itself can be stat'ed.
+                    if (diagnostic) *diagnostic = rootAccessFailure(error.code(), false);
+                    return false;
+                }
             } else {
                 try {
                     const auto plan = inspectImportPreview({
@@ -494,14 +575,15 @@ bool RootOwnedMediaImportInventory::listTrustedSourceIds(
 bool RootOwnedMediaImportInventory::listTrustedSourceSnapshot(
     const std::string& backendId, std::vector<MediaImportSourceLabel>& out,
     bool& partial, const std::string& selectedSourceId,
-    LocalMediaImportSource* selectedSource)
+    LocalMediaImportSource* selectedSource, std::string* diagnostic)
 {
+    if (diagnostic) diagnostic->clear();
     out.clear();
     partial = true;
     if (selectedSource) *selectedSource = {};
     if (!inventoryIdentifier(backendId, 1)) return false;
     std::vector<IndexedSource> sources;
-    if (!inventorySources(installRoot_, backendId, sources, &partial)) {
+    if (!inventorySources(installRoot_, backendId, sources, &partial, diagnostic, true)) {
         partial = true;
         return false;
     }

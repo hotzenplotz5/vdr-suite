@@ -369,6 +369,18 @@ NativeTimerBindingRepository::listManagedForFreshness(
     return result;
 }
 
+bool NativeTimerBindingRepository::tryListManagedForFreshness(
+    const std::string& afterId, std::int64_t staleBefore, std::size_t limit,
+    NativeTimerBindingRepositoryListResult& result)
+{
+    result = {};
+    if (!database_.isOpen()) return false;
+    auto lease = database_.tryAcquireTransactionLease();
+    if (!lease.owns_lock()) return false;
+    result = listManagedForFreshness(afterId, staleBefore, limit);
+    return true;
+}
+
 NativeTimerBindingRepositoryResult NativeTimerBindingRepository::update(
     const NativeTimerBinding& next,
     const std::string& expectedRevision,

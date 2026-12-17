@@ -102,12 +102,19 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
     const std::string& workingDirectory,
     std::chrono::milliseconds timeout,
     std::size_t maximumOutputBytes,
-    MediaProcessLimits limits) const
+    MediaProcessLimits limits,
+    const std::atomic<bool>* stopRequested,
+    const std::function<void(const std::string&)>& onOutput) const
 {
     MediaProcessCaptureResult result;
     if (!validInvocation(argv, workingDirectory) ||
         timeout.count() <= 0 || maximumOutputBytes == 0) {
         result.reasonCode = "invalid_process_invocation";
+        return result;
+    }
+
+    if (stopRequested && stopRequested->load()) {
+        result.reasonCode = "process_cancelled";
         return result;
     }
 
@@ -139,7 +146,10 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
         ::setpgid(0, 0);
         ::close(pipeFds[0]);
         // Best effort only; lack of permission must not break a media read.
-        if (limits.niceAdjustment > 0) (void)::nice(limits.niceAdjustment);
+        if (limits.niceAdjustment > 0) {
+            const int result = ::nice(limits.niceAdjustment);
+            (void)result; // Priority adjustment remains best effort.
+        }
         const rlimit memoryLimit{limits.addressSpaceBytes, limits.addressSpaceBytes};
         const rlimit cpuLimit{limits.cpuSeconds, limits.cpuSeconds};
         if ((limits.addressSpaceBytes && ::setrlimit(RLIMIT_AS, &memoryLimit) != 0) ||
@@ -184,6 +194,10 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
                     break;
                 }
                 result.output.append(buffer, bytes);
+                if (onOutput) {
+                    try { onOutput(std::string(buffer, bytes)); }
+                    catch (...) { /* advisory progress must not orphan the child */ }
+                }
                 continue;
             }
             if (readBytes == 0) {
@@ -213,6 +227,11 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
             break;
         }
 
+        if (stopRequested && stopRequested->load()) {
+            result.reasonCode = "process_cancelled";
+            signalProcessGroup(pid, SIGKILL);
+            break;
+        }
         if (std::chrono::steady_clock::now() >= deadline) {
             result.timedOut = true;
             result.reasonCode = "process_timeout";
@@ -243,6 +262,7 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
         result.completed &&
         !result.timedOut &&
         !result.outputLimitExceeded &&
+        result.reasonCode != "process_cancelled" &&
         result.exitCode == 0;
     return result;
 }
@@ -250,7 +270,8 @@ MediaProcessCaptureResult MediaProcessRunner::runAndCapture(
 pid_t MediaProcessRunner::spawnLogged(
     const std::vector<std::string>& argv,
     const std::string& workingDirectory,
-    const std::string& logPath) const
+    const std::string& logPath,
+    int inputFd) const
 {
     if (!validInvocation(argv, workingDirectory) ||
         logPath.empty() || logPath.front() != '/') {
@@ -270,18 +291,20 @@ pid_t MediaProcessRunner::spawnLogged(
             _exit(126);
         }
 
-        const int nullFd = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        const int sourceFd = inputFd >= 0 ? inputFd :
+            ::open("/dev/null", O_RDONLY | O_CLOEXEC);
         const int logFd = ::open(
             logPath.c_str(),
             O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
             0600);
-        if (nullFd < 0 || logFd < 0 ||
-            ::dup2(nullFd, STDIN_FILENO) < 0 ||
+        if (sourceFd < 0 || logFd < 0 ||
+            ::dup2(sourceFd, STDIN_FILENO) < 0 ||
+            ::fcntl(STDIN_FILENO, F_SETFD, 0) < 0 ||
             ::dup2(logFd, STDOUT_FILENO) < 0 ||
             ::dup2(logFd, STDERR_FILENO) < 0) {
             _exit(126);
         }
-        ::close(nullFd);
+        if (sourceFd != STDIN_FILENO) ::close(sourceFd);
         ::close(logFd);
         closeInheritedDescriptors(maximumDescriptor);
         ::execv(argv.front().c_str(), arguments.data());

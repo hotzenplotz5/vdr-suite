@@ -57,6 +57,7 @@ int main() {
     auto current=links.resolve(tv,"default");
     assert(current.status==DevicePlaybackActorStatus::deviceOnly);
     assert(current.actorId=="actor-tv");
+    assert(current.bindingRevision==0);
     assert(links.read("device-tv").binding.revision==0);
     assert(links.set("actor-tv","device-tv","account-alice",0,
         "unprivileged-request").status==DevicePlaybackAccountStatus::unavailable);
@@ -69,6 +70,7 @@ int main() {
     assert(current.status==DevicePlaybackActorStatus::linked);
     assert(current.actorId=="actor-alice");
     assert(current.accountId=="account-alice");
+    assert(current.bindingRevision==1);
 
     // A revoked Human grant immediately removes Device access to the
     // associated Human history even while the Device grant is still valid.
@@ -86,6 +88,7 @@ int main() {
     assert(changed.status==DevicePlaybackAccountStatus::ok);
     assert(changed.binding.revision==2);
     assert(links.resolve(tv,"default").actorId=="actor-bob");
+    assert(links.resolve(tv,"default").bindingRevision==2);
     assert(links.resolve(tv,"default").actorId!="actor-alice");
 
     assert(grants.revokeGrant("actor-tv","media.recording.play","default"));
@@ -99,6 +102,7 @@ int main() {
     assert(unlinked.status==DevicePlaybackAccountStatus::ok);
     assert(unlinked.binding.revision==3);
     assert(links.resolve(tv,"default").actorId=="actor-tv");
+    assert(links.resolve(tv,"default").bindingRevision==3);
     assert(links.set("actor-admin","device-tv","account-alice",1,
         "replay-old-link").status==DevicePlaybackAccountStatus::revisionConflict);
 
@@ -116,6 +120,7 @@ int main() {
 
     assert(identities.revokeDevice("device-tv"));
     assert(links.resolve(tv,"default").status==DevicePlaybackActorStatus::forbidden);
+    assert(links.resolve(tv,"default").bindingRevision==-1);
     assert(links.read("device-tv").status==DevicePlaybackAccountStatus::notFound);
     return 0;
 }

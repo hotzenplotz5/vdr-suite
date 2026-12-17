@@ -107,16 +107,21 @@ public:
 
     // Existing media.import batch ordering, with a durable predecessor
     // success fence and deadline. No second operation queue or dispatcher.
+    // Periodic discovery returns no candidates while a writer owns the lease;
+    // the next existing tick retries without changing any durable state.
     std::vector<std::string> listReadyMediaImportBatchIds(
         std::int64_t now) const;
 
     // Bounded lifecycle discovery for productive runtime owners. This is a
     // read of the existing MutationOperation authority, not a scheduling or
     // retry queue. Callers select the exact action family and states they own.
+    // Periodic owners can explicitly defer discovery on local DB contention;
+    // maintenanceBlocked is not an authoritative empty result.
     MutationOperationRepositoryListResult listByActionFamilyAndStates(
         const std::string& actionFamily,
         const std::vector<MutationOperationState>& states,
-        std::size_t limit) const;
+        std::size_t limit,
+        bool deferOnContention = false) const;
 
     // Read-only actor/backend-scoped recovery from the existing operation journal.
     MutationOperationRepositoryListResult listRecentForActorBackendActionFamily(

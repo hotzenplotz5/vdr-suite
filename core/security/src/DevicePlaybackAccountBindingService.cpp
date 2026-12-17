@@ -280,6 +280,7 @@ DevicePlaybackActorResolution DevicePlaybackAccountBindingService::resolve(
     if(link.binding.accountId.empty()) {
         result.status=DevicePlaybackActorStatus::deviceOnly;
         result.actorId=context.actor.actorId;
+        result.bindingRevision=link.binding.revision;
         return result;
     }
     const auto account=accounts_.findByAccountId(link.binding.accountId);
@@ -303,5 +304,6 @@ DevicePlaybackActorResolution DevicePlaybackAccountBindingService::resolve(
     result.status=DevicePlaybackActorStatus::linked;
     result.actorId=account.account.actorId;
     result.accountId=link.binding.accountId;
+    result.bindingRevision=link.binding.revision;
     return result;
 }

@@ -26,7 +26,9 @@ vdr-suite-backend-agent-command-admin \- inspect and administer backend command 
 .RI [ --deadline-seconds " 30..3600" ]
 .RB " | " --replay " COMMAND_ID | "
 .B --arm-lost-receipt-response
-.RB " | " --arm-lost-result-response )
+.RB " | " --arm-lost-result-response
+.RB " | " --close-hevc-stage-recovery " OPERATION_ID"
+.RB " | " --reopen-hevc-stage-recovery " OPERATION_ID )
 .SH DESCRIPTION
 This is a trusted local administrator utility that inspects or changes the
 Backend Agent command-delivery and local provider-ownership records associated
@@ -81,6 +83,20 @@ Request a replay of an existing backend command.
 .BR --arm-lost-receipt-response ", " --arm-lost-result-response
 Arm fault-injection behavior for acceptance tests; never run casually on a
 production backend.
+.TP
+.BI --close-hevc-stage-recovery " OPERATION_ID"
+Root-only administrative acknowledgement of an exact old HEVC Stage with an
+immutable, expired, evidence-free executor-unknown result. Use only after
+reviewing the local Agent journal and private candidate inventory.
+Stops automatic candidate verification; preserves the original
+outcome_unknown state, command identity and execution evidence.
+Does not delete media, restart encoding, or certify failed execution.
+Existing unresolved-command maintenance checks remain unchanged.
+.TP
+.BI --reopen-hevc-stage-recovery " OPERATION_ID"
+Reopen that exact administrative recovery disposition if new evidence warrants
+readback. This is not a new encoding command; an independently verified
+candidate may resume its originally authorized workflow.
 .SH SECURITY
 Use only within a reviewed, trusted administrator context.  Database writes
 can create schema or change authoritative command and provider records;

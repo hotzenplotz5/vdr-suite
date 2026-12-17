@@ -20,6 +20,7 @@ class PackagingProfileTests(unittest.TestCase):
                     cwd=ROOT, text=True, capture_output=True, check=True)
                 self.assertIn("vdr-plugin-suite-bridge", run.stdout)
                 self.assertNotIn("build-installable", run.stdout)
+                self.assertNotIn("addon-image-heif", run.stdout)
                 self.assertNotIn("make install DESTDIR=", run.stdout)
                 self.assertNotIn("/bin/echo install DESTDIR=", run.stdout)
 
@@ -30,6 +31,10 @@ class PackagingProfileTests(unittest.TestCase):
              "DEB_BUILD_PROFILES=", "MAKE=/bin/echo"],
             cwd=ROOT, text=True, capture_output=True, check=True)
         self.assertIn("build-installable", run.stdout)
+        self.assertIn("bitmap-subtitle-worker", run.stdout)
+        self.assertIn("addon-image-heif", run.stdout)
+        self.assertLess(run.stdout.index("addon-image-heif"),
+                        run.stdout.index("build-installable"))
         self.assertIn("vdr-plugin-suite-bridge", run.stdout)
 
     @unittest.skipUnless(shutil.which("make"), "GNU make unavailable")
@@ -43,10 +48,39 @@ class PackagingProfileTests(unittest.TestCase):
         self.assertNotIn("make install DESTDIR=", run.stdout)
         self.assertNotIn("build-installable", run.stdout)
 
+    @unittest.skipUnless(shutil.which("make"), "GNU make unavailable")
+    def test_optional_native_media_policy_only_in_agent_package(self):
+        for profile in ("", "plugin-only"):
+            with self.subTest(profile=profile):
+                run = subprocess.run(
+                    ["make", "-n", "-f", "debian/rules", "override_dh_install",
+                     "DEB_BUILD_PROFILES=" + profile, "MAKE=/bin/echo",
+                     "DISTRIBUTION_MEDIA_WRITE_ROOTS=/data/tv /data/import",
+                     "DISTRIBUTION_MEDIA_ACL_ROOTS=/data/tv",
+                     "DISTRIBUTION_MEDIA_MANAGED_ROOTS=acl=/mnt/films",
+                     "DISTRIBUTION_MEDIA_RECORDING_ROOT=/data/tv"],
+                    cwd=ROOT, text=True, capture_output=True, check=True)
+                if profile:
+                    self.assertNotIn("--media-policy-only", run.stdout)
+                else:
+                    self.assertIn("debian/vdr-suite-backend-agent", run.stdout)
+                    self.assertIn("--media-policy-only", run.stdout)
+                    self.assertIn('--media-write-root "/data/tv"', run.stdout)
+                    self.assertIn('--media-write-root "/data/import"', run.stdout)
+                    self.assertIn('--media-managed-root "acl=/mnt/films"', run.stdout)
+                    self.assertIn('--media-acl-root "/data/tv"', run.stdout)
+                    self.assertIn('--media-recording-root "/data/tv"', run.stdout)
+        generic = subprocess.run(
+            ["make", "-n", "-f", "debian/rules", "override_dh_install",
+             "DEB_BUILD_PROFILES=", "MAKE=/bin/echo",
+             "DISTRIBUTION_MEDIA_WRITE_ROOTS=", "DISTRIBUTION_MEDIA_ACL_ROOTS="],
+            cwd=ROOT, text=True, capture_output=True, check=True)
+        self.assertNotIn("--media-policy-only", generic.stdout)
+
     def test_packaging_manifests_assign_all_staged_helpers(self):
         daemon = (ROOT / "debian/vdr-suite-daemon.install").read_text(encoding="utf-8").splitlines()
         plugin = (ROOT / "debian/vdr-plugin-suitebridge.install").read_text(encoding="utf-8").splitlines()
-        for name in ("etc/nginx/snippets/vdr-suite.conf", "usr/bin/vdr-suite-media-calibrate"):
+        for name in ("etc/nginx/snippets/vdr-suite.conf", "usr/bin/vdr-suite-media-calibrate", "usr/sbin/vdr-suite-bitmap-subtitle-decode"):
             self.assertIn(name, daemon)
             self.assertNotIn(name, plugin)
         socket_config = "usr/lib/tmpfiles.d/vdr-suite-live.conf"
@@ -110,7 +144,7 @@ class PackagingProfileTests(unittest.TestCase):
 
     def test_control_declares_profile_and_abi_dependency(self):
         data = (ROOT / "debian/control").read_text(encoding="utf-8")
-        self.assertEqual(data.count("Build-Profiles: <!plugin-only>"), 4)
+        self.assertEqual(data.count("Build-Profiles: <!plugin-only>"), 5)
         self.assertIn("libsqlite3-dev <!plugin-only>", data)
         for name in ("libcurl4-openssl-dev", "libssl-dev", "libcrypt-dev"):
             with self.subTest(dependency=name):
@@ -152,6 +186,53 @@ class PackagingProfileTests(unittest.TestCase):
                 self.assertNotIn("addon-media-import", done.stdout)
                 self.assertNotIn("stage-install-runtime", done.stdout)
                 self.assertNotIn("stage-image-gallery-runtime", done.stdout)
+                self.assertNotIn("stage-weather-runtime", done.stdout)
+
+    def test_weather_runtime_package_is_optional(self):
+        control = (ROOT / "debian/control").read_text(encoding="utf-8")
+        stanza = next(p for p in control.split("\n\n") if p.startswith("Package: vdr-suite-addon-weather\n"))
+        self.assertIn("Build-Profiles: <!plugin-only>", stanza)
+        self.assertIn("Depends: vdr-suite-daemon (>= ${source:Version}), ${misc:Depends}", stanza)
+        self.assertIn("Suggests: vdr-plugin-weatherforecast", stanza)
+        rules = (ROOT / "debian/rules").read_text(encoding="utf-8")
+        self.assertIn('stage-weather-runtime DESTDIR="$(CURDIR)/debian/vdr-suite-addon-weather"', rules)
+
+    def test_image_gallery_heif_build_dependencies(self):
+        control = (ROOT / "debian/control").read_text(encoding="utf-8")
+        for dependency in ("libheif-dev", "libjpeg-dev", "zlib1g-dev", "libavcodec-dev", "libavformat-dev", "libavutil-dev"):
+            with self.subTest(dependency=dependency):
+                self.assertIn(dependency + " <!plugin-only>", control)
+
+    @unittest.skipUnless(shutil.which("make"), "GNU make unavailable")
+    def test_image_gallery_heif_pkg_config_failure_stops_compile(self):
+        with TemporaryDirectory(prefix="image-heif-build-") as temp:
+            run = subprocess.run(
+                ["make", "addon-image-heif", "BUILD_DIR=" + temp,
+                 "PKG_CONFIG=/bin/false", "CXX=/bin/true"],
+                cwd=ROOT, text=True, capture_output=True)
+            self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertFalse((Path(temp) / "addons/vdr-suite-heif-preview").exists())
+
+    @unittest.skipUnless(shutil.which("make"), "GNU make unavailable")
+    def test_bitmap_subtitle_worker_missing_target_devel_files(self):
+        with TemporaryDirectory(prefix="bitmap-subtitle-build-") as temp:
+            run = subprocess.run(
+                ["make", "bitmap-subtitle-worker", "BUILD_DIR=" + temp,
+                 "PKG_CONFIG=/bin/false", "CXX=/bin/true"],
+                cwd=ROOT, text=True, capture_output=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("requires target development files", run.stderr)
+            self.assertFalse((Path(temp) / "vdr-suite-bitmap-subtitle-decode").exists())
+
+    @unittest.skipUnless(shutil.which("make"), "GNU make unavailable")
+    def test_bitmap_subtitle_worker_honors_linker_flags(self):
+        with TemporaryDirectory(prefix="bitmap-subtitle-build-") as temp:
+            run = subprocess.run(
+                ["make", "-n", "bitmap-subtitle-worker", "BUILD_DIR=" + temp,
+                 "PKG_CONFIG=/bin/true", "LDFLAGS=-Wl,--as-needed"],
+                cwd=ROOT, text=True, capture_output=True, check=True)
+            self.assertIn("-Wl,--as-needed", run.stdout)
+            self.assertIn("vdr-suite-bitmap-subtitle-decode", run.stdout)
 
     def test_image_gallery_stages_separately(self):
         control = (ROOT / "debian/control").read_text(encoding="utf-8")
@@ -164,10 +245,10 @@ class PackagingProfileTests(unittest.TestCase):
         self.assertNotIn('src="../frontend/modules/image-gallery.js"', index)
 
     @unittest.skipUnless(shutil.which("make") and shutil.which("install"), "stage tools unavailable")
-    def test_image_gallery_runtime_stage_contains_exact_files(self):
+    def test_image_gallery_ui_stage_contains_exact_files(self):
         with TemporaryDirectory(prefix="image-gallery-stage-") as temp:
             root = Path(temp)
-            subprocess.run(["make", "stage-image-gallery-runtime",
+            subprocess.run(["make", "stage-image-gallery-ui",
                             "DESTDIR=" + str(root), "PREFIX=/usr"],
                            cwd=ROOT, check=True, capture_output=True, text=True)
             files = {str(p.relative_to(root)): p for p in root.rglob("*") if p.is_file()}
@@ -177,6 +258,50 @@ class PackagingProfileTests(unittest.TestCase):
             }
             expected["usr/share/vdr-suite/web/frontend/modules/image-gallery.js"] = (
                 ROOT / "web/frontend/modules/image-gallery.js")
+            self.assertEqual(set(files), set(expected))
+            for rel, source in expected.items():
+                self.assertEqual(files[rel].read_bytes(), source.read_bytes(), rel)
+
+    @unittest.skipUnless(shutil.which("make") and shutil.which("install"), "stage tools unavailable")
+    def test_music_runtime_stage_contains_exact_files(self):
+        install = (ROOT / "mk/install.mk").read_text(encoding="utf-8")
+        self.assertNotIn("modules/music.js", install)
+        index = (ROOT / "web/frontend/index.html").read_text(encoding="utf-8")
+        self.assertNotIn('src="../frontend/modules/music.js"', index)
+        with TemporaryDirectory(prefix="music-stage-") as temp:
+            root = Path(temp)
+            subprocess.run(["make", "stage-music-runtime",
+                            "DESTDIR=" + str(root), "PREFIX=/usr"],
+                           cwd=ROOT, check=True, capture_output=True, text=True)
+            files = {str(p.relative_to(root)): p for p in root.rglob("*") if p.is_file()}
+            expected = {
+                "usr/share/vdr-suite/addons/music/" + name: ROOT / "modules/music" / name
+                for name in ("addon.json", "README.md", "AGENTS.md")
+            }
+            expected["usr/share/vdr-suite/web/frontend/modules/music.js"] = (
+                ROOT / "web/frontend/modules/music.js")
+            self.assertEqual(set(files), set(expected))
+            for rel, source in expected.items():
+                self.assertEqual(files[rel].read_bytes(), source.read_bytes(), rel)
+
+    @unittest.skipUnless(shutil.which("make") and shutil.which("install"), "stage tools unavailable")
+    def test_weather_runtime_stage_contains_exact_files(self):
+        install = (ROOT / "mk/install.mk").read_text(encoding="utf-8")
+        self.assertNotIn("modules/weather.js", install)
+        index = (ROOT / "web/frontend/index.html").read_text(encoding="utf-8")
+        self.assertNotIn('src="../frontend/modules/weather.js"', index)
+        with TemporaryDirectory(prefix="weather-stage-") as temp:
+            root = Path(temp)
+            subprocess.run(["make", "stage-weather-runtime",
+                            "DESTDIR=" + str(root), "PREFIX=/usr"],
+                           cwd=ROOT, check=True, capture_output=True, text=True)
+            files = {str(p.relative_to(root)): p for p in root.rglob("*") if p.is_file()}
+            expected = {
+                "usr/share/vdr-suite/addons/weather/" + name: ROOT / "modules/weather" / name
+                for name in ("addon.json", "README.md", "AGENTS.md")
+            }
+            expected["usr/share/vdr-suite/web/frontend/modules/weather.js"] = (
+                ROOT / "web/frontend/modules/weather.js")
             self.assertEqual(set(files), set(expected))
             for rel, source in expected.items():
                 self.assertEqual(files[rel].read_bytes(), source.read_bytes(), rel)

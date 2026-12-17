@@ -116,7 +116,7 @@ async function main() {
   const genre = window.VdrSuiteRecordings2FolderArtwork;
   assert.strictEqual(genre.normalizeName('Science-Fiction'), 'sciencefiction');
   assert.strictEqual(genre.forFolderName('Action').slug, 'action');
-  assert.strictEqual(genre.forFolderName('Fantasy').sprite, '100% 0%');
+  assert.strictEqual(genre.forFolderName('Fantasy').slug, 'fantasy');
   assert.strictEqual(genre.forFolderName('Unsortiert'), null);
 
   publicBasePath = '';
@@ -129,9 +129,9 @@ async function main() {
   );
   assert.strictEqual(
     rootFantasyArtwork.style.backgroundImage,
-    'url("/channel-logos/vdr-suite-brand/recording-genre-sprite.svg")'
+    'url("/channel-logos/vdr-suite-brand/recording-genre-fantasy.svg")'
   );
-  assert.strictEqual(rootFantasyArtwork.style.backgroundPosition, '100% 0%');
+  assert(!rootFantasyArtwork.classList.contains('is-sprite'));
 
   publicBasePath = '/vdr-suite';
   const prefixedActionArtwork = genre.create({name: 'Action'});
@@ -142,7 +142,7 @@ async function main() {
   );
   assert.strictEqual(
     prefixedFantasyArtwork.style.backgroundImage,
-    'url("/vdr-suite/channel-logos/vdr-suite-brand/recording-genre-sprite.svg")'
+    'url("/vdr-suite/channel-logos/vdr-suite-brand/recording-genre-fantasy.svg")'
   );
   assert.ok(!prefixedActionArtwork.style.backgroundImage.includes('/vdr-suite/vdr-suite/'));
   assert.ok(!prefixedFantasyArtwork.style.backgroundImage.includes('/vdr-suite/vdr-suite/'));

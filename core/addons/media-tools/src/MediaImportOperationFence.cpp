@@ -186,6 +186,16 @@ bool MediaImportOperationFence::mayBrowseSources(
     return true;
 }
 
+bool MediaImportOperationFence::explicitlyDisabledForBrowse(
+    const std::string& actorId, const std::string& backendId) const
+{
+    std::string reason;
+    if (!mayBrowseSources(actorId, backendId, reason)) return false;
+    const auto intent = activationIntents_.readForAdmission("rectools", backendId);
+    return intent.status == IntentStatus::ok &&
+           intent.intent.revision > 0 && !intent.intent.desiredEnabled;
+}
+
 bool MediaImportOperationFence::effectiveMediaImportCapability(
     const std::string& actorId, const std::string& backendId,
     std::int64_t now, std::string& reason) const

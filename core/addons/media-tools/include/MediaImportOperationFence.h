@@ -64,6 +64,11 @@ public:
                           const std::string& backendId,
                           std::string& reason) const;
 
+    // Advisory navigation state, independent of the current Agent lease.
+    // Only expose explicit administrator disable to an authorized browser.
+    bool explicitlyDisabledForBrowse(const std::string& actorId,
+                                     const std::string& backendId) const;
+
     // Called only AFTER the existing Agent result repository durably stores
     // the result. Never equate handler exit with a verified VDR recording.
     void setOperationChanged(std::function<void(

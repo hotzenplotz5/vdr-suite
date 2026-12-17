@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "weather",
+  "version": "0.1.0",
+  "package": "vdr-suite-addon-weather",
+  "state": "scaffold",
+  "displayName": "Weather",
+  "description": "Optional native Weatherforecast integration; metadata only",
+  "entrypoints": [],
+  "capabilities": [],
+  "permissions": [],
+  "dependencies": []
+}

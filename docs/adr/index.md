@@ -33,13 +33,13 @@ The Strict Roadmap owns future phase sequencing. ADRs own stable architecture an
 Canonical ADR numbers are currently allocated through:
 
 ```text
-ADR-0068
+ADR-0069
 ```
 
 Latest accepted canonical ADR:
 
 ```text
-ADR-0068
+ADR-0069
 ```
 
 Latest accepted ADRs at the end of the sequence:
@@ -61,11 +61,12 @@ Latest accepted ADRs at the end of the sequence:
 - [ADR-0066: Unclaimed Server, First-Admin Bootstrap and Local Recovery](ADR-0066-unclaimed-server-first-admin-bootstrap-recovery.md)
 - [ADR-0067: Human Account and Backend Access Administration](ADR-0067-human-account-backend-access-administration.md)
 - [ADR-0068: Public API Router Modularization Checkpoint After Recording R3](ADR-0068-public-api-router-modularization-checkpoint.md)
+- [ADR-0069: Optional Add-on Boundary and Source Packaging](ADR-0069-optional-addons-and-source-packaging.md)
 
 Next available canonical ADR:
 
 ```text
-ADR-0069
+ADR-0070
 ```
 
 Rules:
@@ -163,6 +164,7 @@ Rules:
 - [ADR-0066: Unclaimed Server, First-Admin Bootstrap and Local Recovery](ADR-0066-unclaimed-server-first-admin-bootstrap-recovery.md)
 - [ADR-0067: Human Account and Backend Access Administration](ADR-0067-human-account-backend-access-administration.md)
 - [ADR-0068: Public API Router Modularization Checkpoint After Recording R3](ADR-0068-public-api-router-modularization-checkpoint.md)
+- [ADR-0069: Optional Add-on Boundary and Source Packaging](ADR-0069-optional-addons-and-source-packaging.md)
 
 ---
 
@@ -207,6 +209,8 @@ was replaced by the canonical:
 
 `ADR-0037` remains assigned only to Packaging, Install Layout and API Boundary.
 
+The duplicate ADR-0068 add-on decision was renumbered to [ADR-0069](ADR-0069-optional-addons-and-source-packaging.md) on 2026-12-13, with unchanged decision content. The [historical add-on path](ADR-0068-optional-addons-and-source-packaging.md) remains a compatibility entrypoint, including section links. ADR-0068 remains assigned to the router modularization checkpoint.
+
 ---
 
 ## Future-phase sequencing note
@@ -222,7 +226,7 @@ The Strict Roadmap owns phase numbering/order. Accepted ADR-0058 establishes the
 70 Recommendation / Knowledge Graph
 ```
 
-ADR-0054, ADR-0047 and ADR-0048 retain their architecture decisions. ADR-0058 supersedes only their older not-yet-started phase-number statements. Phase 66 Media Home remains runtime-not-started until a separate explicit kickoff.
+ADR-0054, ADR-0047 and ADR-0048 retain their architecture decisions. ADR-0058 supersedes only their older not-yet-started phase-number statements. This sequence records the original plan; Phases 66–69 have since been completed in their accepted scopes. Current execution status belongs to [CURRENT](../CURRENT.md) and the [Strict Roadmap](../planning/roadmap.md).
 
 ## Related Documents
 

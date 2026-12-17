@@ -40,7 +40,8 @@ public:
     using WorkerSpawner = std::function<pid_t(
         const std::vector<std::string>&,
         const std::string&,
-        const std::string&)>;
+        const std::string&,
+        int)>;
     using WorkerTerminator = std::function<bool(
         pid_t,
         std::chrono::milliseconds)>;

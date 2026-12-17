@@ -46,6 +46,7 @@ public:
 
     // Versioned Browser and Device issuers use the same narrow media path.
     // Legacy issuers retain the old cookie path.
+    // Browser proxies rewrite the cookie path through the existing Nginx public-origin setup.
     static std::string publicV1SessionCookie(
         const std::string& sessionId,
         const std::string& credential,

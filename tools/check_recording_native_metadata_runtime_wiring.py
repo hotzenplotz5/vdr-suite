@@ -132,8 +132,9 @@ def main() -> int:
     )
     require(
         "processBatch(" in recording_runtime
-        and "now, 0, committedRecordingNativeIds" in recording_runtime,
-        "recording refresh must process only the bounded enrichment batch while returning committed IDs",
+        and "now, 0, committedRecordingNativeIds" in recording_runtime
+        and "refreshLease, resolve" in recording_runtime,
+        "recording refresh must process bounded batches, release the lease for provider reads and return committed IDs",
     )
     require(
         "findAllForBackend(" in recording_runtime
@@ -141,8 +142,10 @@ def main() -> int:
         "periodic metadata retry must read the persistent recording cache",
     )
     require(
-        "metadataRefreshSeconds = 60" in recording_runtime,
-        "recording metadata retry cadence must remain explicit and bounded",
+        "RecordingCacheRefreshQueue::metadataRefreshInterval(metadataBacklog)" in recording_runtime
+        and "->status().queuedCount > 0" in recording_runtime
+        and "recordingMetadataCapabilityAvailable(*context)" in recording_runtime,
+        "recording metadata backlog must use bounded adaptive cadence only when actionable",
     )
     require(
         "presentationChanged" in recording_runtime

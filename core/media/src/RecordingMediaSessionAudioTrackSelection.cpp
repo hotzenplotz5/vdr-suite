@@ -41,13 +41,7 @@ RecordingMediaSessionRuntime::selectAudioTrack(
         return result;
     }
 
-    const MediaPresentationProfile resolvedProfile = transcodePolicy_.apply(profile);
-    if (!resolvedProfile.available) {
-        result.reasonCode = resolvedProfile.reason.empty()
-            ? "recording_audio_track_selection_transcode_unavailable"
-            : resolvedProfile.reason;
-        return result;
-    }
+    MediaPresentationProfile resolvedProfile = profile;
 
     MediaPresentationProfile previousProfile;
     {
@@ -69,6 +63,20 @@ RecordingMediaSessionRuntime::selectAudioTrack(
             result.reasonCode = "recording_audio_track_position_outside_window";
             result.durationSeconds = active.durationSeconds;
             return result;
+        }
+        // An audio-only replacement retains the video decision made at
+        // provisioning, independently of current policy or resource load.
+        if (resolvedProfile.videoAction == MediaTrackAction::Transcode &&
+            !resolvedProfile.videoEncoderPolicyResolved) {
+            if (resolvedProfile.videoTranscodeWorkload == MediaTranscodeWorkload::None) {
+                resolvedProfile.videoTranscodeWorkload = resolvedProfile.deinterlaceVideo
+                    ? MediaTranscodeWorkload::Deinterlace
+                    : MediaTranscodeWorkload::Standard;
+            }
+            resolvedProfile.videoEncoderBackend = active.streamProfile.videoEncoderBackend;
+            resolvedProfile.videoEncoderPreset = active.streamProfile.videoEncoderPreset;
+            resolvedProfile.videoHardwareDevice = active.streamProfile.videoHardwareDevice;
+            resolvedProfile.videoEncoderPolicyResolved = active.streamProfile.videoEncoderPolicyResolved;
         }
         if (!sameVideoPresentation(active.streamProfile, resolvedProfile)) {
             result.reasonCode = "recording_audio_track_selection_video_change_not_allowed";

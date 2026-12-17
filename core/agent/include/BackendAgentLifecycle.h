@@ -219,6 +219,9 @@ public:
         const std::string& agentId) const;
     std::optional<BackendAgentRecord> findAgentForBackend(
         const std::string& backendId) const;
+    // False means authoritative lookup unavailable, not Agent absence.
+    bool tryFindAgentForBackend(const std::string& backendId,
+        std::optional<BackendAgentRecord>& result) const;
     BackendAgentCapabilityFacts capabilitiesForAgent(
         const std::string& agentId) const;
 
@@ -290,6 +293,12 @@ private:
 class BackendAgentLifecycleService
 {
 public:
+    struct OsdAuthorityReaders
+    {
+        const BackendAgentRepository& agents;
+        const SecurityIdentityRepository& identities;
+    };
+
     BackendAgentLifecycleService(
         Database& database,
         BackendAgentRepository& repository,
@@ -299,7 +308,8 @@ public:
         CredentialVerifierRepository& credentialVerifierRepository,
         AccountabilityEventRepository& accountabilityRepository,
         BackendAgentRepository* heartbeatRepository = nullptr,
-        AccountabilityEventRepository* heartbeatAccountabilityRepository = nullptr);
+        AccountabilityEventRepository* heartbeatAccountabilityRepository = nullptr,
+        std::optional<OsdAuthorityReaders> osdReaders = std::nullopt);
 
     bool createEnrollment(
         const RequestSecurityContext& context,
@@ -421,6 +431,7 @@ private:
     AccountabilityEventRepository& accountabilityRepository_;
     BackendAgentRepository* heartbeatRepository_;
     AccountabilityEventRepository* heartbeatAccountabilityRepository_;
+    OsdAuthorityReaders osdReaders_;
 };
 
 std::string backendAgentHashSecret(const std::string& secret);

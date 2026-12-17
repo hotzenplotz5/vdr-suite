@@ -50,8 +50,6 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
 {
     std::unordered_map<std::string, std::string> nativeIdByKey;
     std::unordered_set<std::string> ambiguousKeys;
-    std::vector<std::string> activeKeys;
-    activeKeys.reserve(recordings.size());
 
     for (const VdrRecording& recording : recordings)
     {
@@ -71,19 +69,11 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
         }
     }
 
-    for (const auto& entry : nativeIdByKey)
-    {
-        if (ambiguousKeys.find(entry.first) == ambiguousKeys.end())
-        {
-            activeKeys.push_back(entry.first);
-        }
-    }
-
-    if (!repository_.removeMissingRecordings(backendId_, activeKeys))
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        status_.lastError = "failed to remove metadata for missing recordings";
-    }
+    // VDR publishes its recording list incrementally during directory scans.
+    // A successful inventory read is not proof that absent recordings were
+    // deleted. Keep native evidence (including artwork and people) independent
+    // of inventory membership; only the current inventory drives queued work
+    // and public recording visibility. Do not prune on a partial or empty read.
 
     std::lock_guard<std::mutex> lock(mutex_);
 
@@ -115,28 +105,40 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
         status_.lastError = "ambiguous recording identity key";
     }
 
-    for (const auto& entry : nativeIdByKey)
+    std::unordered_map<std::string, VdrRecordingNativeMetadataRefreshState> states;
+    if (!repository_.readRefreshStates(backendId_, states))
     {
-        if (ambiguousKeys.find(entry.first) != ambiguousKeys.end())
-        {
-            continue;
-        }
+        status_.lastError = "failed to read recording metadata refresh states";
+        status_.queuedCount = queue_.size();
+        return queue_.size();
+    }
 
-        const VdrRecordingNativeMetadataRecord record = repository_.find(backendId_, entry.first);
-        if (!shouldQueue(record, now))
+    // A cold catalog needs missing metadata before refreshing existing
+    // positive/negative cache entries. Preserve already queued work and
+    // the same TTL, retry and batch bounds for every recording.
+    for (const bool missingFirst : {true, false})
+    {
+        for (const auto& entry : nativeIdByKey)
         {
-            continue;
-        }
+            if (ambiguousKeys.find(entry.first) != ambiguousKeys.end())
+                continue;
 
-        if (record.exists() &&
-            record.retryCount >= config_.maximumRetryCount &&
-            record.nextRetryAt > now)
-        {
-            ++status_.exhaustedRecordings;
-            continue;
-        }
+            const auto found = states.find(entry.first);
+            if ((found == states.end()) != missingFirst)
+                continue;
+            if (found != states.end() && !shouldQueue(found->second, now))
+                continue;
 
-        enqueueLocked({entry.second, entry.first});
+            if (found != states.end() &&
+                found->second.retryCount >= config_.maximumRetryCount &&
+                found->second.nextRetryAt > now)
+            {
+                ++status_.exhaustedRecordings;
+                continue;
+            }
+
+            enqueueLocked({entry.second, entry.first});
+        }
     }
 
     status_.queuedCount = queue_.size();
@@ -144,14 +146,9 @@ std::size_t VdrRecordingNativeMetadataEnrichmentService::reconcileInventory(
 }
 
 bool VdrRecordingNativeMetadataEnrichmentService::shouldQueue(
-    const VdrRecordingNativeMetadataRecord& record,
+    const VdrRecordingNativeMetadataRefreshState& record,
     std::int64_t now) const
 {
-    if (!record.exists())
-    {
-        return true;
-    }
-
     if (record.retryCount > 0)
     {
         if (record.retryCount >= config_.maximumRetryCount)
@@ -206,7 +203,8 @@ bool VdrRecordingNativeMetadataEnrichmentService::pop(QueueEntry& entry)
 int VdrRecordingNativeMetadataEnrichmentService::processBatch(
     std::int64_t now,
     int requestedLimit,
-    std::vector<std::string>* committedRecordingNativeIds)
+    std::vector<std::string>* committedRecordingNativeIds,
+    const ResolveRead& read)
 {
     const int limit = requestedLimit > 0
         ? std::min(requestedLimit, config_.maximumBatchSize)
@@ -216,7 +214,10 @@ int VdrRecordingNativeMetadataEnrichmentService::processBatch(
     QueueEntry entry;
     while (processed < limit && pop(entry))
     {
-        const VdrRecordingNativeMetadata metadata = resolver_.resolve(entry.recordingKey);
+        const auto resolve = [&] { return resolver_.resolve(entry.recordingKey); };
+        const VdrRecordingNativeMetadata metadata = read ? read(resolve) : resolve();
+        // The owner has reacquired any external coordination lease before
+        // this existing persistence boundary runs.
         const bool stored = persistResult(entry, metadata, now);
         if (stored && committedRecordingNativeIds &&
             (metadata.availability == VdrRecordingNativeMetadataAvailability::Found ||

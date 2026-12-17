@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only, standalone MLD Media Tools approval-format diagnostic.
+"""Read-only, standalone MLD Media Tools package and legacy approval diagnostic.
 
 Uses only Python's standard library. No approvals are issued, modified or
 interpreted as permission to execute a handler. Outputs no backend ID,
@@ -54,7 +54,7 @@ def read_record(path, backend_id=None):
                 value["package"] != "vdr-suite-addon-media-tools" or
                 type(value["schemaVersion"]) is not int or
                 value["schemaVersion"] != 1 or
-                value["origin"] not in ("manual", "debian") or
+                value["origin"] not in ("manual", "debian", "package") or
                 value["state"] not in ("approved", "revoked") or
                 value["version"] != "0.1.0" or
                 not isinstance(value["sha256"], str) or
@@ -101,6 +101,117 @@ def check_handler_digest(path, approved):
         return "NOT_READABLE"
 
 
+def read_manifest(path):
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 65536:
+            return "INVALID_FILE", None
+        value = json.loads(path.read_text(encoding="utf-8"),
+                           object_pairs_hook=_unique_pairs)
+        if not isinstance(value, dict):
+            return "INVALID_JSON", None
+        return "PRESENT", value
+    except FileNotFoundError:
+        return "MISSING", None
+    except (OSError, UnicodeError):
+        return "UNREADABLE", None
+    except ValueError:
+        return "INVALID_JSON", None
+
+
+def run_lock_metadata(root):
+    """Describe the existing run-lock inode, not runtime availability.
+
+    Do not open, create, acquire or replace the lock. The Agent's own
+    credentials and flock result remain authoritative.
+    """
+    directory = root
+    try:
+        for component in ("etc", "vdr-suite", "addon-approvals"):
+            directory = directory / component
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                return "UNSAFE_DIRECTORY_TYPE"
+            if info.st_uid != 0 or info.st_mode & 0o022:
+                return "UNSAFE_DIRECTORY_OWNER_OR_MODE"
+    except FileNotFoundError:
+        return "DIRECTORY_MISSING"
+    except OSError:
+        return "DIRECTORY_UNREADABLE"
+    try:
+        info = (directory / "rectools.import-running.lock").lstat()
+    except FileNotFoundError:
+        return "MISSING"
+    except OSError:
+        return "UNREADABLE"
+    if not stat.S_ISREG(info.st_mode):
+        return "INVALID_TYPE"
+    if info.st_uid != 0 or info.st_mode & 0o022:
+        return "INVALID_OWNER_OR_MODE"
+    if info.st_nlink != 1 or info.st_size != 0:
+        return "INVALID_LINK_COUNT_OR_SIZE"
+    return "METADATA_OK"
+
+
+def inventory_hash_status(root, record, package_sha):
+    """Check all seven final payload bytes; do not infer runtime readiness."""
+    if record is None:
+        return "NOT_CHECKED"
+    worker_dir = "usr/libexec/vdr-suite/addons/rectools/"
+    share_dir = "usr/share/vdr-suite/addons/rectools/"
+    expected = {share_dir + name: "metadata"
+                for name in ("addon.json", "README.md", "AGENTS.md")}
+    expected[worker_dir + "addon.json"] = "agent-metadata"
+    expected.update({worker_dir + "vdr-suite-media-" + name: "worker"
+                     for name in ("import", "check", "shrink")})
+    entries = record.get("files")
+    if (record.get("schema") != 1 or record.get("module") != "rectools" or
+            record.get("package") != "vdr-suite-addon-media-tools" or
+            not isinstance(entries, dict) or set(entries) != set(expected)):
+        return "INVALID_INVENTORY"
+    if (not package_sha or record.get("approved_handler_sha256") != package_sha or
+            not isinstance(entries[HANDLER], dict) or
+            entries[HANDLER].get("sha256") != package_sha):
+        return "HANDLER_DIGEST_MISMATCH"
+    for rel, role in expected.items():
+        entry = entries[rel]
+        if (not isinstance(entry, dict) or entry.get("role") != role or
+                not isinstance(entry.get("sha256"), str) or
+                not DIGEST.fullmatch(entry["sha256"])):
+            return "INVALID_INVENTORY"
+        result = check_handler_digest(root / rel, entry["sha256"])
+        if result != "MATCH":
+            return result
+    return "MATCH files=7"
+
+
+def report_package(root):
+    handler = root / HANDLER
+    shared_dir = root / "usr/share/vdr-suite/addons/rectools"
+    local_status, local = read_manifest(handler.parent / "addon.json")
+    shared_status, shared = read_manifest(shared_dir / "addon.json")
+    print("PACKAGE_LIBEXEC_MANIFEST=" + local_status)
+    print("PACKAGE_SHARE_MANIFEST=" + shared_status)
+    sha = (local or {}).get("packageSha256")
+    valid = isinstance(sha, str) and DIGEST.fullmatch(sha) is not None
+    print("PACKAGE_SHA256=" + ("PRESENT" if valid else "MISSING_OR_INVALID"))
+    print("PACKAGE_HANDLER_HASH=" +
+          check_handler_digest(handler, sha if valid else None))
+    companion = dict(local or {})
+    companion.pop("packageSha256", None)
+    print("PACKAGE_MANIFEST_PAIR=" +
+          ("MATCH" if local is not None and shared is not None and companion == shared
+           else "MISMATCH" if local is not None and shared is not None
+           else "NOT_CHECKED"))
+    inventory_status, inventory = read_manifest(shared_dir / "media-tools-install-inventory.json")
+    print("PACKAGE_INVENTORY=" + inventory_status)
+    print("PACKAGE_INVENTORY_HASHES=" +
+          inventory_hash_status(root, inventory, sha if valid else None))
+    print("IMPORT_RUN_LOCK=" + run_lock_metadata(root))
+    print("IMPORT_RUN_LOCK_METADATA_ONLY=NO_WORKER_READINESS_DECISION")
+    print("LEGACY_APPROVALS_OPTIONAL_FOR_MATCHING_TRUSTED_PACKAGES")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default="/",
@@ -119,7 +230,9 @@ def main(argv=None):
 
     directory = root / APPROVAL_DIR
     local_status, local_sha = read_record(directory / "rectools.json")
-    print("=== MLD MEDIA TOOLS APPROVAL FORMAT DIAG V1 ===")
+    print("=== MLD MEDIA TOOLS PACKAGE AND LEGACY DIAG V3 ===")
+    report_package(root)
+    print("=== LEGACY APPROVAL FORMAT (NOT PACKAGE TRUST) ===")
     print("BACKEND_ID=" + ("PRESENT" if backend is not None else "UNKNOWN"))
     print("LOCAL_APPROVAL_FORMAT=" + local_status)
     print("LOCAL_APPROVAL_HANDLER_HASH=" +

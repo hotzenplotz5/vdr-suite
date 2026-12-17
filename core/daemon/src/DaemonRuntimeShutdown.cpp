@@ -39,6 +39,10 @@ void DaemonRuntime::shutdown()
             continue;
         }
 
+        if (backendRuntimeContext->musicRuntime) {
+            backendRuntimeContext->musicRuntime->stopEvents();
+        }
+
         if (backendRuntimeContext->hbbtvLocalControlTransport) {
             backendRuntimeContext->hbbtvLocalControlTransport
                 ->stopHbbtvPresentationEvents();
@@ -199,6 +203,7 @@ void DaemonRuntime::shutdown()
     vdrRecordingQueryResultJsonSerializer_.reset();
     vdrRecordingQueryService_.reset();
     vdrRecordingCacheRepository_.reset();
+    recordingCacheStatusReadDatabase_.close();
     vdrController_.reset();
     vdrOverviewJsonSerializer_.reset();
     vdrOverviewService_.reset();

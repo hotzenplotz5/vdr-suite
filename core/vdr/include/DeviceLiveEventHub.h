@@ -63,14 +63,15 @@ public:
         if (event.backendId() != backend_) return;
         std::lock_guard<std::mutex> lock(mutex_);
         if (closed_ || std::chrono::steady_clock::now() >= expires_) return;
-        bool timers = false, recordings = false, progress = false;
+        bool timers = false, recordings = false, progress = false, music = false;
         for (const auto& domain : event.changedDomains()) {
             if (domain == "timers" && hasDomain("timers")) timers = true;
             if ((domain == "recordings" || domain == "recordingMarks") &&
                 hasDomain("recordings")) recordings = true;
             if (domain == "continueWatching" && hasDomain("continueWatching")) progress = true;
+            if (domain == "music" && hasDomain("music")) music = true;
         }
-        if (!timers && !recordings && !progress) return;
+        if (!timers && !recordings && !progress && !music) return;
         if (pending_.size() >= 64) {
             pending_.clear();
             pending_.push_back("event: resync\ndata: {}\n\n");
@@ -92,6 +93,10 @@ public:
         if (progress) {
             if (timers || recordings) json << ",";
             json << "\"continueWatching\"";
+        }
+        if (music) {
+            if (timers || recordings || progress) json << ",";
+            json << "\"music\"";
         }
         json << "]}";
         pending_.push_back("event: update\nid: " +

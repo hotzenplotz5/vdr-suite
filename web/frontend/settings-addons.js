@@ -29,7 +29,7 @@
     return restore.then(function () {
       const csrf = session && typeof session.csrfHeaders === 'function'
         ? session.csrfHeaders() : {};
-      const endpoint = moduleId === 'image' ? '/api/v1/addons/image/activation' : path;
+      const endpoint = moduleId === 'weather' ? '/api/v1/addons/weather/activation' : moduleId === 'music' ? '/api/v1/addons/music/activation' : moduleId === 'image' ? '/api/v1/addons/image/activation' : path;
       const url = mutation ? endpoint : endpoint + '?backendId=' + encodeURIComponent(backendId);
       const options = {
         credentials: 'same-origin', cache: 'no-store',
@@ -99,6 +99,22 @@
   function overlap(a, b) {
     return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
   }
+  function rootConflict(rows, index, videoRoot) {
+    const path = rows[index].path;
+    if (!sourcePath(path)) return '';
+    if (sourcePath(videoRoot) && overlap(path, videoRoot)) {
+      if (path === videoRoot)
+        return 'Das Importverzeichnis ist identisch mit dem VDR-Aufnahmeverzeichnis.';
+      if (path.startsWith(videoRoot + '/'))
+        return 'Das Importverzeichnis liegt innerhalb des VDR-Aufnahmeverzeichnisses.';
+      return 'Das VDR-Aufnahmeverzeichnis liegt innerhalb des Importverzeichnisses.';
+    }
+    const other = rows.find(function (entry, j) {
+      return j !== index && sourcePath(entry.path) && overlap(path, entry.path);
+    });
+    return other ? 'Das Importverzeichnis überschneidet sich mit der Importquelle „' +
+      other.path + '“.' : '';
+  }
   function sourceRequest(backendId, revision, sources, firstVideoRoot) {
     const session = global.VdrSuiteBrowserSession;
     const restoring = session && typeof session.restore === 'function'
@@ -144,9 +160,19 @@
                     ? 'VDR-Aufnahmeverzeichnis existiert nicht oder ist ungültig.'
                   : code === 'video_root_already_known'
                     ? 'VDR-Aufnahmeziel wurde inzwischen ermittelt. Bitte neu laden.'
-                  : code === 'invalid_sources' || code === 'overlapping_roots'
-                    ? 'Ordner ungültig, fehlen oder überschneiden sich.'
+                  : code === 'overlapping_roots'
+                    ? 'Import- und Aufnahmeverzeichnisse oder mehrere Importquellen überschneiden sich.'
+                  : code === 'invalid_sources'
+                    ? 'Importordner ungültig oder nicht verfügbar. Lokalen absoluten Pfad und Anzeigenamen prüfen. Bei einem symbolischen Link den tatsächlichen Verzeichnispfad verwenden.'
+                    : code === 'sources_unavailable'
+                      ? 'Quellenkonfiguration auf dem Server nicht verfügbar. Paketverzeichnisse und lokale Backend-Konfiguration prüfen.'
+                    : code === 'source_lock_unavailable'
+                      ? 'Konfigurationsverzeichnisse oder Import-Synchronisationsdatei nicht verfügbar.'
+                    : code === 'sources_not_writable'
+                      ? 'Der Server kann die Quellenkonfiguration nicht schreiben.'
                     : 'Importverzeichnisse können nicht gespeichert oder geladen werden.');
+            err.message += ' (HTTP ' + response.status +
+              (typeof code === 'string' && /^[a-z0-9_]{1,64}$/.test(code) ? ', ' + code : '') + ')';
             err.status = response.status;
             throw err;
           }
@@ -165,15 +191,61 @@
     });
   }
 
+  function mediaPathStatus(access, target) {
+    if (!access || !Number.isInteger(access.uid) || access.uid <= 0 ||
+        !Number.isInteger(access.gid) ||
+        !['available', 'read', 'write', 'traverse'].every(key => typeof access[key] === 'boolean'))
+      return 'Zugriff noch nicht vom Agenten gemeldet. Nach dem Scan Status aktualisieren.';
+    const identity = 'Agent UID ' + access.uid + ' / GID ' + access.gid;
+    if (!access.available)
+      return identity + ' · Ordner nicht erreichbar. Einbindung und Pfadzugriff prüfen.';
+    const rights = [access.read ? 'Lesen ✓' : 'Lesen fehlt',
+      access.traverse ? 'Betreten ✓' : 'Betreten fehlt',
+      access.write ? 'Schreiben ✓' : 'Schreiben fehlt'];
+    const mount = access.mount === 'ro' ? 'Mount im Agenten schreibgeschützt' :
+      access.mount === 'rw' ? 'Mount im Agenten beschreibbar' : 'Mount unbekannt';
+    const reason = !access.traverse || !access.read ? 'Ordnerzugriff prüfen.' :
+      !access.write ? (target ? 'Aufnahmeziel nicht beschreibbar. ' :
+        'Quelle lesbar. Markieren und Löschen hier nicht möglich. ') +
+        (access.mount === 'ro' ? 'Einbindung und systemd-Schreibpfade prüfen.' :
+          'Verzeichnisrechte und ACL prüfen.') :
+        'Zugriff auf diesen Ordner bestätigt. Unterordner können abweichen.';
+    return [reason, identity, mount, ...rights].join(' · ');
+  }
+
   function appendSourceEditor(card, backendId) {
     const section = node('section');
     section.hidden = true;
     section.className = 'settings-media-import-source-editor';
-    section.appendChild(node('h4', 'Importverzeichnisse'));
+    section.appendChild(node('h4', 'Media Tools – Importverzeichnisse'));
     section.appendChild(node('p',
-      'Importordner hinzufügen, benennen oder entfernen. ' +
-      'Der oberste Eintrag ist das Standardverzeichnis.'));
+      'Hier legst du fest, wo auf dem ausgewählten VDR-Backend deine vorhandenen ' +
+      'Filme liegen (z. B. MP4 oder MKV). Der oberste Eintrag ist das Standardverzeichnis. ' +
+      'Das VDR-Aufnahmeverzeichnis ist dagegen das Ziel für fertig importierte Aufnahmen.'));
+    const setupHelp = node('details');
+    setupHelp.className = 'settings-media-import-setup-help';
+    setupHelp.appendChild(node('summary', 'So richtest du den Medienimport ein'));
+    const steps = node('ol');
+    [
+      'VDR-Aufnahmeverzeichnis prüfen. Nur wenn es nicht automatisch erkannt wird, einmalig den tatsächlichen Aufnahmeordner des VDR eintragen.',
+      '„+ Importordner hinzufügen“ wählen. Beispielsweise Importverzeichnis /data/mp4 und Anzeigename MP4-Filme eintragen. Für /data/mkv bei Bedarf eine zweite Quelle hinzufügen.',
+      '„Speichern“ wählen und Media Tools bei Bedarf aktivieren. Bei den Pfaden handelt es sich um lokale Ordner auf dem VDR-Backend, nicht um Ordner auf dem PC. Hostname oder IP-Adresse sind nicht erforderlich.',
+      'Im Menü „Media Tools“ auf „Verzeichnis scannen“ klicken, einen Film auswählen, die technische Prüfung ansehen und den gewünschten Import ausdrücklich bestätigen.'
+    ].forEach(function (step) { steps.appendChild(node('li', step)); });
+    setupHelp.appendChild(steps);
+    setupHelp.appendChild(node('p',
+      'Wichtig: Import- und Aufnahmeverzeichnis müssen getrennt sein. ' +
+      'Die Beispielpfade sind keine Vorgabe für dein System. ' +
+      'Der Import erzeugt eine reguläre VDR-Aufnahme; zum Abspielen fertiger Aufnahmen verwendest du das Menü „Aufnahmen“.'));
+    setupHelp.appendChild(node('p',
+      'Nach dem Speichern prüft die Suite den Zugriff automatisch und richtet die vom Backend erlaubten Schreibrechte ein. ' +
+      'Für den Import reicht eine lesbare Quelle. Quelldateien werden nur nach deiner ausdrücklichen Bestätigung gelöscht.'));
+    section.appendChild(setupHelp);
     const destination = node('p', '');
+    const destinationLabel = node('div', 'VDR-Aufnahmeverzeichnis');
+    destinationLabel.className = 'settings-media-import-destination-label';
+    destination.className = 'settings-media-import-destination';
+    const destinationPath = node('code');
     const firstRootLabel = node('label', 'VDR-Aufnahmeverzeichnis (einmalig)');
     firstRootLabel.className = 'settings-media-import-source-row';
     const firstRootInput = node('input');
@@ -189,24 +261,74 @@
     status.setAttribute('role', 'status');
     add.type = 'button';
     save.type = 'button';
+    section.appendChild(destinationLabel);
     section.appendChild(destination);
+    const targetStatus = node('p');
+    targetStatus.className = 'settings-media-path-status';
+    section.appendChild(targetStatus);
     section.appendChild(firstRootLabel);
     section.appendChild(rowsContainer);
     section.appendChild(add);
-    section.appendChild(save);
     section.appendChild(status);
+    section.appendChild(save);
+    save.className = 'settings-media-import-save';
     card.appendChild(section);
 
     let state = null;
     let rows = [];
     let busy = false;
+    let rowFields = [];
 
+    function describePaths() {
+      if (!state) return;
+      targetStatus.hidden = !state.videoRoot;
+      targetStatus.textContent = mediaPathStatus(state.targetAccess, true);
+      rowFields.forEach(function (field, index) {
+        const saved = state.sources.find(item => item.path === rows[index].path);
+        field.access.textContent = saved ? mediaPathStatus(saved.access, false) : '';
+      });
+    }
+    function showDestination(root) {
+      destination.hidden = false;
+      destinationLabel.hidden = !root;
+      if (root) {
+        destination.textContent = '';
+        destinationPath.textContent = root;
+        destination.replaceChildren(destinationPath);
+      } else {
+        destination.replaceChildren();
+        destination.textContent = 'VDR-Aufnahmeverzeichnis konnte nicht automatisch ermittelt werden. ' +
+          'Bitte für die Ersteinrichtung das tatsächliche Aufnahmeziel eintragen.';
+      }
+    }
     function refreshControls() {
       add.disabled = busy || !state || rows.length >= 17;
       const target = state && (state.videoRoot ||
         (state.initialSetup === true ? firstRootInput.value : ''));
+      let conflict = false;
+      rowFields.forEach(function (field, index) {
+        const reason = state ? rootConflict(rows, index, target) : '';
+        field.input.setAttribute('aria-invalid', reason ? 'true' : 'false');
+        field.input.className = reason ? 'settings-media-import-invalid' : '';
+        field.warning.hidden = !reason;
+        field.reason.textContent = reason;
+        const example = target && sourcePath(target) &&
+          target.slice(0, target.lastIndexOf('/')) + '/Filme';
+        const showExample = reason && target && overlap(rows[index].path, target) &&
+          example && !overlap(example, target) &&
+          rows.every(function (entry, j) {
+            return j === index || !sourcePath(entry.path) || !overlap(example, entry.path);
+          });
+        field.hint.textContent = ' Bitte verwende einen separaten Ordner' +
+          (showExample ? ', beispielsweise ' : '.');
+        field.example.textContent = showExample ? example : '';
+        field.period.textContent = showExample ? '.' : '';
+        conflict = conflict || Boolean(reason);
+      });
       save.disabled = busy || !state || !sourcePath(target) ||
-        rows.length === 0;
+        rows.length === 0 || conflict || rows.some(function (entry) {
+          return !sourcePath(entry.path) || !sourceName(entry.name);
+        });
     }
     firstRootInput.addEventListener('input', function () {
       status.textContent = 'Noch nicht gespeichert.';
@@ -214,10 +336,11 @@
     });
     function renderRows() {
       rowsContainer.replaceChildren();
+      rowFields = [];
       rows.forEach(function (entry, index) {
         const row = node('div');
         row.className = 'settings-media-import-source-row';
-        const labelPath = node('label', 'Verzeichnis');
+        const labelPath = node('label', 'Importverzeichnis');
         const inputPath = node('input');
         inputPath.type = 'text';
         inputPath.value = entry.path;
@@ -229,12 +352,36 @@
         labelName.appendChild(inputName);
         inputPath.addEventListener('input', function () {
           entry.path = inputPath.value;
+          describePaths();
           status.textContent = 'Noch nicht gespeichert.';
+          refreshControls();
         });
         inputName.addEventListener('input', function () {
           entry.name = inputName.value;
           status.textContent = 'Noch nicht gespeichert.';
+          refreshControls();
         });
+        const warning = node('div');
+        warning.className = 'settings-media-import-warning';
+        warning.setAttribute('role', 'alert');
+        warning.hidden = true;
+        const heading = node('strong', '⚠ Ungültiges Importverzeichnis');
+        const details = node('p');
+        const reason = node('span');
+        const hint = node('span');
+        const example = node('code');
+        const period = node('span');
+        details.appendChild(reason);
+        details.appendChild(hint);
+        details.appendChild(example);
+        details.appendChild(period);
+        warning.appendChild(heading);
+        warning.appendChild(details);
+        const access = node('p');
+        access.className = 'settings-media-path-status';
+        labelPath.appendChild(access);
+        rowFields.push({input: inputPath, warning, reason, hint, example, period, access});
+        labelPath.appendChild(warning);
         row.appendChild(labelPath);
         row.appendChild(labelName);
         if (index === 0) row.appendChild(node('strong', 'Standard'));
@@ -261,7 +408,62 @@
         }
         rowsContainer.appendChild(row);
       });
+      describePaths();
       refreshControls();
+    }
+    // A hint only refreshes observations for the same inventory revision.
+    // Never overwrite drafts with a late read or retain a detached subscription.
+    let events = null;
+    let readingAccess = false;
+    let readAgain = false;
+    let updateAfterSave = null;
+    function observeChanges() {
+      const api = global.VdrSuiteClientApi;
+      if (events || !api || !api.createClientLiveUpdateSource ||
+          !global.MutationObserver || !section.isConnected) return;
+      events = api.createClientLiveUpdateSource();
+      if (!events) return;
+      const observer = new global.MutationObserver(function () {
+        if (!section.isConnected) {
+          observer.disconnect();
+          events.close();
+          events = null;
+        }
+      });
+      observer.observe(global.document.body, {subtree: true, childList: true});
+      function updateAccess() {
+        if (!events || !state || section.hidden) return;
+        if (readingAccess || busy) { readAgain = true; return; }
+        readingAccess = true;
+        const previous = state;
+        sourceRequest(backendId).then(function (value) {
+          if (state !== previous || !events || section.hidden) return;
+          if (value.revision !== state.revision) {
+            status.textContent = 'Importordner wurden geändert. Bitte Status aktualisieren.';
+            return;
+          }
+          state = value;
+          describePaths();
+        }).catch(function (error) {
+          if (error.status === 401 || error.status === 403) {
+            section.hidden = true;
+            state = null;
+          }
+        }).finally(function () {
+          readingAccess = false;
+          if (readAgain) { readAgain = false; updateAccess(); }
+        });
+      }
+      updateAfterSave = updateAccess;
+      events.addEventListener('update', function (event) {
+        let data;
+        try { data = JSON.parse(event.data); } catch (_) { return; }
+        if (data && data.backendId === backendId && Array.isArray(data.changedDomains) &&
+            data.changedDomains.includes('mediaImportSources')) updateAccess();
+      });
+      events.addEventListener('resync', updateAccess);
+      let opened = false;
+      events.onopen = function () { if (opened) updateAccess(); opened = true; };
     }
     function load() {
       busy = true;
@@ -271,28 +473,37 @@
         rows = value.sources.map(function (item) {
           return {path: item.path, name: item.name};
         });
-        destination.textContent = value.videoRoot
-          ? 'Aufnahmeziel: ' + value.videoRoot + ' (bleibt unverändert)'
-          : 'VDR-Aufnahmeverzeichnis konnte nicht automatisch ermittelt werden. ' +
-            'Bitte für die Ersteinrichtung das tatsächliche Aufnahmeziel eintragen.';
+        showDestination(value.videoRoot);
         firstRootLabel.hidden = !(value.initialSetup === true && !value.videoRoot);
         firstRootInput.value = '';
         section.hidden = false;
+        setupHelp.open = value.initialSetup === true;
+        observeChanges();
         renderRows();
         status.textContent = value.initialSetup === true
           ? 'Noch keine Importverzeichnisse eingerichtet. ' +
             'Bitte einen Importordner hinzufügen und speichern.'
           : 'Einstellungen geladen.';
       }).catch(function (error) {
-        state = null;
-        // A failed backend configuration read is visible to an already
-        // authorized administrator; 401/403 must still hide the panel.
-        section.hidden = error.status === 401 || error.status === 403;
+        // No successful initial read means no editable destination yet.
+        // On refresh, retain the last successful snapshot and draft instead
+        // of erasing it or turning a transient failure into a permanent gate.
+        const denied = error.status === 401 || error.status === 403;
+        if (denied || !state) {
+          state = null;
+          firstRootLabel.hidden = true;
+          destinationLabel.hidden = true;
+          destination.hidden = true;
+        }
+        section.hidden = denied;
         status.textContent = 'Quellen konnten nicht geladen werden: ' +
-          error.message;
+          error.message + (denied ? '' : state
+            ? ' Zuletzt geladene Einstellungen. Über „Status aktualisieren“ erneut prüfen.'
+            : ' Bitte „Status aktualisieren“ verwenden, um die Einrichtung erneut zu laden.');
       }).finally(function () {
         busy = false;
         refreshControls();
+        if (readAgain && updateAfterSave) { readAgain = false; updateAfterSave(); }
       });
     }
 
@@ -312,10 +523,7 @@
       }
       for (let i = 0; i < rows.length; ++i) {
         if (!sourcePath(rows[i].path) || !sourceName(rows[i].name) ||
-            overlap(rows[i].path, videoRoot) ||
-            rows.some(function (other, j) {
-              return j !== i && overlap(rows[i].path, other.path);
-            })) {
+            rootConflict(rows, i, videoRoot)) {
           status.textContent = 'Bitte gültige, getrennte Verzeichnisse und Namen eingeben.';
           return;
         }
@@ -331,16 +539,16 @@
         });
         firstRootLabel.hidden = true;
         firstRootInput.value = '';
-        destination.textContent = 'Aufnahmeziel: ' + result.videoRoot +
-          ' (bleibt unverändert)';
+        showDestination(result.videoRoot);
         renderRows();
-        status.textContent = 'Gespeichert. Der Backend-Agent übernimmt die ' +
-          'Änderung beim nächsten Scan; kein Neustart erforderlich.';
+        status.textContent = 'Gespeichert. Die Suite prüft den Zugriff automatisch. ' +
+          'Du kannst jetzt in „Media Tools“ auf „Verzeichnis scannen“ klicken.';
       }).catch(function (error) {
         status.textContent = 'Nicht gespeichert: ' + error.message;
       }).finally(function () {
         busy = false;
         refreshControls();
+        if (readAgain && updateAfterSave) { readAgain = false; updateAfterSave(); }
       });
     });
     return {section: section, load: load};
@@ -353,9 +561,10 @@
     card.className = 'module-placeholder settings-card settings-addons-card';
     card.appendChild(node('h3', 'Media Tools'));
     card.appendChild(node('p',
-      'Media Tools werden separat installiert. Diese Anzeige prüft ' +
-      'den gespeicherten Aktivierungszustand. Die Verfügbarkeit der ' +
-      'lokalen Worker wird bei Import- und Shrink-Aufträgen geprüft.'));
+      'Media Tools übernehmen vorhandene Videodateien in das VDR-Aufnahmeformat. ' +
+      'Hier kannst du das separat installierte Add-on aktivieren, seine Betriebsbereitschaft ' +
+      'prüfen und die lokalen Importverzeichnisse konfigurieren. Für die Wiedergabe bereits ' +
+      'vorhandener VDR-Aufnahmen ist kein Import nötig.'));
     const status = node('p', 'Aktivierung wird geladen …');
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
@@ -418,13 +627,29 @@
         const trusted = result.providerVerified === true;
         const ready = result.agentReady === true;
         const bound = result.activationBoundToProvider === true;
+        const readinessMessages = {
+          runtime_unavailable: 'Agent-Laufzeitstatus nicht verfügbar',
+          agent_missing: 'Kein Backend-Agent registriert',
+          agent_revoked: 'Backend-Agent wurde widerrufen',
+          agent_incompatible: 'Backend-Agent ist inkompatibel',
+          agent_lease_expired: 'Backend-Agent hat keine aktuelle Verbindung',
+          backend_missing: 'Backend nicht gefunden',
+          backend_not_writable: 'Backend nicht beschreibbar',
+          import_capability_missing: 'Agent meldet keine Import-Fähigkeit; Importverzeichnisse und Agent-Protokoll prüfen'
+        };
+        const readinessMessage = Object.prototype.hasOwnProperty.call(
+          readinessMessages, result.agentReadinessReason)
+          ? readinessMessages[result.agentReadinessReason]
+          : 'Backend-Agent nicht betriebsbereit';
         status.textContent = absent ? 'Media Tools nicht installiert'
           : result.desiredEnabled
           ? (trusted && ready && bound
             ? 'Media Tools aktiviert und betriebsbereit'
             : (trusted && ready && !bound
               ? 'Media Tools aktiviert; Agent-Freigabe ist veraltet'
-              : 'Media Tools aktiviert; Worker-Verfügbarkeit wird beim Auftrag geprüft'))
+              : (!trusted
+                ? 'Media Tools aktiviert; Worker-Installation nicht bestätigt'
+                : 'Media Tools aktiviert; ' + readinessMessage)))
           : 'Media Tools deaktiviert';
         details.textContent = 'Backend: ' + backendId +
           ' · Freigabe-Revision: ' + result.revision +
@@ -620,6 +845,68 @@
     return card;
   }
 
+  function renderMusic(parent,backendId) {
+    const en=String(global.document.documentElement.lang||'').startsWith('en');
+    const word=(de,english)=>en?english:de;
+    const card=node('article');
+    card.className='module-placeholder settings-card settings-addons-card';card.hidden=true;
+    const status=node('p',word('Wird geladen …','Loading …'));status.setAttribute('role','status');
+    const toggle=node('button',word('Aktivieren','Enable'));toggle.type='button';
+    card.appendChild(node('h3',word('Musik','Music')));card.appendChild(status);card.appendChild(toggle);parent.appendChild(card);
+    let current=null,busy=true;
+    function describe() {
+      toggle.disabled=busy||!current||current.installationState==='absent';
+      if(!current)return;
+      toggle.textContent=current.desiredEnabled?word('Deaktivieren','Disable'):word('Aktivieren','Enable');
+      status.textContent=current.installationState==='absent'?word('Addon nicht installiert','Add-on not installed'):
+        current.desiredEnabled?word('Aktivierung gewünscht · nativer MP3-Provider','Activation requested · native MP3 provider'):word('Deaktiviert','Disabled');
+    }
+    function notify() {
+      if(typeof global.dispatchEvent==='function'&&typeof global.CustomEvent==='function')
+        global.dispatchEvent(new global.CustomEvent('vdr-suite:music-activation-changed',{detail:{backendId}}));
+    }
+    function read() {
+      return request(backendId,false,undefined,undefined,'music').then(result=>{current=result;card.hidden=false;describe();});
+    }
+    toggle.addEventListener('click',()=>{
+      if(busy||!current)return;
+      busy=true;describe();
+      request(backendId,true,current.revision,!current.desiredEnabled,'music').then(result=>{
+        current=result;describe();notify();
+      }).catch(error=>read().catch(()=>{}).then(()=>{
+        status.textContent=word('Änderung nicht bestätigt: ','Change not confirmed: ')+error.message;
+      })).finally(()=>{busy=false;toggle.disabled=!current||current.installationState==='absent';});
+    });
+    describe();
+    read().catch(error=>{
+      if([401,403,404].includes(error.httpStatus))return;
+      card.hidden=false;status.textContent=word('Aktivierungsstatus nicht verfügbar: ','Activation state unavailable: ')+error.message;
+    }).finally(()=>{busy=false;toggle.disabled=!current||current.installationState==='absent';});
+    return card;
+  }
+
+  function renderWeather(parent,backendId) {
+    const en=String(global.document.documentElement.lang||'').startsWith('en');
+    const card=node('article');card.className='module-placeholder settings-card settings-addons-card';card.hidden=true;
+    parent.appendChild(card);
+    request(backendId,false,undefined,undefined,'weather').then(async activation=>{
+      if(activation.installationState==='absent') {
+        card.appendChild(node('h3',en?'Weather':'Wetter'));
+        card.appendChild(node('p',en?'Add-on not installed':'Addon nicht installiert'));card.hidden=false;return;
+      }
+      if(!global.VdrSuiteWeather)await global.VdrSuiteDeferredFrontendRuntimes.loadWeather();
+      if(!global.VdrSuiteWeather)return;
+      const api=global.VdrSuitePublicV1Client.createClient({baseUrl:global.location.origin+(global.VdrSuitePublicUrl?global.VdrSuitePublicUrl.basePath:''),credentials:'same-origin'});
+      global.VdrSuiteWeather.renderSettings(card,{api,backendId,locale:global.document.documentElement.lang,activation,
+        readActivation:()=>request(backendId,false,undefined,undefined,'weather'),
+        setActivation:(revision,enabled)=>request(backendId,true,revision,enabled,'weather')});
+      card.hidden=false;
+    }).catch(error=>{
+      if([401,403,404].includes(error.httpStatus))return;
+      card.appendChild(node('p',en?'Weather settings unavailable':'Wettereinstellungen nicht verfügbar'));card.hidden=false;
+    });
+    return card;
+  }
   // Read-only observation for the shared Home/nav owner. The server keeps
   // this admin-scoped; callers without the grant must handle its denial.
   function readActivationState(backendId) {
@@ -628,6 +915,8 @@
   global.VdrSuiteAddonSettings = Object.freeze({
     render: render,
     renderImageGallery: renderImageGallery,
+    renderMusic: renderMusic,
+    renderWeather: renderWeather,
     readActivationState: readActivationState
   });
 })(window);

@@ -46,6 +46,9 @@ struct HttpServerResponse {
     std::function<bool(HttpServerResponse&, bool)> deferredCacheRefresh = {};
     // Read-only native acquisition; no mutation ordering or outcome audit.
     std::function<bool(HttpServerResponse&, bool)> deferredProviderRead = {};
+    // Already authorized, fixed-length media body. Existing stream writer
+    // drains bounded chunks; empty ends delivery (including source loss).
+    std::function<std::string()> streamBodyRead = {};
 };
 
 #endif

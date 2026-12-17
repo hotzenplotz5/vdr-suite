@@ -29,9 +29,16 @@ GenreOverview GenreIndexRepository::overview(
               "AND ma.relationship_locked=1)) "
             : "";
 
+    // The recording totals drive this LEFT JOIN from active bindings. SQLite
+    // can otherwise choose the covering backend/type index and scan every
+    // assignment for each binding. Use the existing target index for the
+    // per-binding lookup; leave EPG window planning unchanged.
+    const std::string assignmentIndex = targetType == "recording"
+        ? "INDEXED BY idx_suite_metadata_genre_assignments_target " : "";
     const std::string totalsSql =
         "SELECT COUNT(DISTINCT b.metadata_target_id),COUNT(a.genre_id) "
-        "FROM suite_metadata_target_bindings b LEFT JOIN suite_metadata_genre_assignments a "
+        "FROM suite_metadata_target_bindings b LEFT JOIN suite_metadata_genre_assignments a " +
+        assignmentIndex +
         "ON a.metadata_target_id=b.metadata_target_id "
         "AND a.backend_id=b.backend_id AND a.target_type=b.target_type " +
         effectiveRecordingGenreJoin +
@@ -54,14 +61,23 @@ GenreOverview GenreIndexRepository::overview(
     }
     sqlite3_finalize(totals);
 
+    // On the real recording index, scanning assignments first also visits
+    // inactive bindings. Drive the grouping from active backend bindings,
+    // with the same existing per-target lookup as totals. Keep EPG planning.
+    const std::string groupingJoin = targetType == "recording"
+        ? "FROM suite_metadata_target_bindings b "
+          "CROSS JOIN suite_metadata_genre_assignments a "
+          "INDEXED BY idx_suite_metadata_genre_assignments_target "
+        : "FROM suite_metadata_genre_assignments a "
+          "JOIN suite_metadata_target_bindings b ";
     const std::string sql =
         "SELECT g.genre_id,g.label_de,g.label_en,g.known,COUNT(DISTINCT b.metadata_target_id),"
         "COUNT(DISTINCT CASE WHEN a.assignment_state IN('active','unknown','missing') THEN b.metadata_target_id END),"
         "COUNT(DISTINCT CASE WHEN a.assignment_state='stale' THEN b.metadata_target_id END),"
         "COUNT(DISTINCT CASE WHEN a.assignment_state='conflict' THEN b.metadata_target_id END),"
-        "GROUP_CONCAT(DISTINCT a.source_kind) "
-        "FROM suite_metadata_genre_assignments a "
-        "JOIN suite_metadata_target_bindings b ON b.metadata_target_id=a.metadata_target_id "
+        "GROUP_CONCAT(DISTINCT a.source_kind) " +
+        groupingJoin +
+        "ON b.metadata_target_id=a.metadata_target_id "
         "AND a.backend_id=b.backend_id AND a.target_type=b.target_type "
         "JOIN suite_metadata_genres g ON g.genre_id=a.genre_id "
         "WHERE b.backend_id=? AND b.target_type=? AND b.lifecycle_state='active'" +
@@ -370,11 +386,73 @@ GenreRecordingPage GenreIndexRepository::recordingCards(
     return page;
 }
 
+bool GenreIndexRepository::movieCollectionPage(const std::string& backendId,
+    const std::string& provider, long long collectionId, int limit, int offset,
+    GenreRecordingPage& page) const
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    page = {};
+    page.backendId = backendId;
+    page.limit = limit;
+    page.offset = offset;
+    if (backendId.empty() || provider.empty() || collectionId <= 0 ||
+        limit < 1 || limit > 100 || offset < 0 || !ensureSchemaLocked())
+        return false;
+    // Query only this native group; current cache membership and the existing
+    // locked manual-assignment precedence determine the eligible recordings.
+    const char* sql =
+        "SELECT c.backend_native_id FROM vdr_recording_cache c "
+        "JOIN vdr_recording_native_metadata n ON n.backend_id=c.backend_id "
+        "AND n.recording_key=c.cache_key AND n.backend_native_id=c.backend_native_id "
+        "WHERE c.backend_id=? AND n.provider=? AND n.collection_id=? "
+        "AND n.media_type='movie' AND n.content_state='found' AND n.collection_name<>'' "
+        "AND NOT EXISTS (SELECT 1 FROM suite_metadata_target_bindings b "
+        "JOIN suite_metadata_assignments ma ON ma.metadata_target_id=b.metadata_target_id "
+        "WHERE b.backend_id=n.backend_id AND b.target_type='recording' AND b.resource_key=n.recording_key "
+        "AND ma.assignment_state='selected' AND ma.manual_assignment=1 AND ma.relationship_locked=1) "
+        "ORDER BY CASE WHEN n.release_date='' THEN 1 ELSE 0 END,n.release_date,c.start_time,c.backend_native_id;";
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(database_.handle(), sql, -1, &statement, nullptr) != SQLITE_OK)
+        return false;
+    bindText(statement, 1, backendId);
+    bindText(statement, 2, provider);
+    sqlite3_bind_int64(statement, 3, collectionId);
+    std::vector<std::string> ids;
+    int step = SQLITE_DONE;
+    int total = 0;
+    while ((step = sqlite3_step(statement)) == SQLITE_ROW)
+    {
+        if (total >= offset && ids.size() < static_cast<std::size_t>(limit))
+            ids.push_back(columnText(statement, 0));
+        ++total;
+    }
+    sqlite3_finalize(statement);
+    if (step != SQLITE_DONE) return false;
+    const auto selected = recordingCards(backendId, ids);
+    for (const auto& id : ids)
+    {
+        const auto row = std::find_if(selected.recordings.begin(), selected.recordings.end(),
+            [&](const auto& item) { return item.backendNativeId == id; });
+        if (row == selected.recordings.end() || row->movieCollectionId != collectionId ||
+            row->seriesProvider != provider)
+            return false; // membership changed during the read; do not mix groups
+        page.recordings.push_back(*row);
+    }
+    page.totalCount = total;
+    return true;
+}
+
 void GenreIndexRepository::populateRecordingCardSummariesLocked(GenreRecordingPage& page) const
 {
     // One cache-only summary query for the page, without descriptions/cast/images.
     // Older/partial schemas keep the existing recording fallback.
     if (page.recordings.empty()) return;
+    // Old cache schemas may lack collection facts. Preserve their existing
+    // card/artwork reads rather than failing the entire summary query.
+    const bool hasCollection = sqlite3_table_column_metadata(database_.handle(), nullptr,
+        "vdr_recording_native_metadata", "collection_id", nullptr, nullptr, nullptr, nullptr, nullptr) == SQLITE_OK &&
+        sqlite3_table_column_metadata(database_.handle(), nullptr,
+        "vdr_recording_native_metadata", "collection_name", nullptr, nullptr, nullptr, nullptr, nullptr) == SQLITE_OK;
     std::string summarySql =
         "SELECT n.backend_native_id,n.title,n.provider,n.provider_id,"
         "n.season_number,n.episode_number,n.episode_name,"
@@ -387,7 +465,8 @@ void GenreIndexRepository::populateRecordingCardSummariesLocked(GenreRecordingPa
         "WHERE b.backend_id=n.backend_id AND b.target_type='recording' AND b.resource_key=n.recording_key "
         "AND ma.assignment_state='selected' AND ma.manual_assignment=1 AND ma.relationship_locked=1), "
         "COALESCE(p.path,n.preferred_artwork_path), "
-        "COALESCE(p.width,n.preferred_artwork_width), COALESCE(p.height,n.preferred_artwork_height) "
+        "COALESCE(p.width,n.preferred_artwork_width), COALESCE(p.height,n.preferred_artwork_height) " +
+        std::string(hasCollection ? ",n.collection_id,n.collection_name " : ",0,'' ") +
         "FROM vdr_recording_native_metadata n LEFT JOIN vdr_recording_native_artwork p "
         "ON p.backend_id=n.backend_id AND p.recording_key=n.recording_key AND p.ordinal=("
         "SELECT a.ordinal FROM vdr_recording_native_artwork a "
@@ -446,6 +525,11 @@ void GenreIndexRepository::populateRecordingCardSummariesLocked(GenreRecordingPa
                 item.cardArtworkPath = columnText(summary, 11);
                 item.cardArtworkWidth = sqlite3_column_int(summary, 12);
                 item.cardArtworkHeight = sqlite3_column_int(summary, 13);
+                if (item.nativeCardMetadataAvailable && mediaType == "movie")
+                {
+                    item.movieCollectionId = sqlite3_column_int64(summary, 14);
+                    item.movieCollectionName = columnText(summary, 15);
+                }
             }
         }
     }
@@ -492,6 +576,8 @@ void GenreIndexRepository::populateRecordingCardSummariesLocked(GenreRecordingPa
                 item.seriesTitle = columnText(manual, 1);
                 item.seriesProvider = "manual";
                 item.seriesProviderId = 0;
+                item.movieCollectionId = 0;
+                item.movieCollectionName.clear();
                 const int manualSeasonNumber =
                     sqlite3_column_int(manual, 2);
                 const int manualEpisodeNumber =
@@ -840,8 +926,10 @@ std::vector<GenreEpgRefreshCandidate> GenreIndexRepository::epgRefreshCandidates
     std::int64_t untilTime,
     const std::string& providerId,
     std::int64_t freshAfterEpoch,
-    int limit) const
+    int limit,
+    bool* querySucceeded) const
 {
+    if (querySucceeded) *querySucceeded = false;
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     std::vector<GenreEpgRefreshCandidate> candidates;
     if (!ensureSchemaLocked() || untilTime <= fromTime) return candidates;
@@ -903,7 +991,8 @@ std::vector<GenreEpgRefreshCandidate> GenreIndexRepository::epgRefreshCandidates
     bindText(statement, 4, providerIdFor(providerId, "vdr-epg"));
     sqlite3_bind_int64(statement, 5, freshAfterEpoch);
     sqlite3_bind_int(statement, 6, boundedCandidateLimit);
-    while (sqlite3_step(statement) == SQLITE_ROW)
+    int rc;
+    while ((rc = sqlite3_step(statement)) == SQLITE_ROW)
     {
         GenreEpgRefreshCandidate candidate;
         candidate.backendId = columnText(statement, 0);
@@ -919,7 +1008,63 @@ std::vector<GenreEpgRefreshCandidate> GenreIndexRepository::epgRefreshCandidates
         candidates.push_back(std::move(candidate));
     }
     sqlite3_finalize(statement);
+    if (querySucceeded) *querySucceeded = rc == SQLITE_DONE;
     return candidates;
+}
+
+bool GenreIndexRepository::nextEpgRefreshEpoch(
+    const std::string& backendId,
+    std::int64_t fromTime,
+    std::int64_t untilTime,
+    const std::string& providerId,
+    std::int64_t freshnessSeconds,
+    std::int64_t& nextEpoch) const
+{
+    nextEpoch = 0;
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    if (!ensureSchemaLocked() || untilTime <= fromTime || freshnessSeconds < 0)
+        return false;
+
+    const bool tenDigit = fromTime >= 1000000000LL &&
+        fromTime <= 9999999999LL && untilTime <= 9999999999LL;
+    // Keep the candidate predicate's malformed-epoch exclusion even for
+    // future events entering the moving window.
+    const std::string validTimes = tenDigit
+        ? "AND length(e.end_time)=10 AND length(e.start_time)=10 "
+          "AND e.end_time NOT GLOB '*[^0-9]*' "
+          "AND e.start_time NOT GLOB '*[^0-9]*' AND e.end_time>? "
+        : "AND CAST(e.end_time AS INTEGER)>? ";
+    const std::string sql =
+        "WITH next_due AS (SELECT CAST(e.end_time AS INTEGER) AS event_end,"
+        "MAX(?,CAST(e.start_time AS INTEGER)-?+1,"
+        "COALESCE((SELECT MAX(a.observed_at)+?+1 "
+        "FROM suite_metadata_target_bindings b "
+        "JOIN suite_metadata_genre_assignments a ON a.metadata_target_id=b.metadata_target_id "
+        "WHERE b.backend_id=e.backend_id AND b.target_type='program-event' "
+        "AND b.channel_id=e.channel_id AND b.native_id=e.event_id AND a.provider_id=?),?)) AS due "
+        "FROM epg_events e WHERE e.backend_id=? " + validTimes +
+        ") SELECT MIN(due) FROM next_due WHERE due<event_end;";
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(database_.handle(), sql.c_str(), -1,
+            &statement, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(statement, 1, fromTime);
+    sqlite3_bind_int64(statement, 2, untilTime - fromTime);
+    sqlite3_bind_int64(statement, 3, freshnessSeconds);
+    bindText(statement, 4, providerIdFor(providerId, "vdr-epg"));
+    sqlite3_bind_int64(statement, 5, fromTime);
+    bindText(statement, 6, normalizeBackendId(backendId));
+    sqlite3_bind_int64(statement, 7, fromTime);
+    int rc = sqlite3_step(statement);
+    if (rc == SQLITE_ROW)
+    {
+        if (sqlite3_column_type(statement, 0) != SQLITE_NULL)
+            nextEpoch = sqlite3_column_int64(statement, 0);
+        rc = sqlite3_step(statement);
+    }
+    const bool ok = rc == SQLITE_DONE;
+    sqlite3_finalize(statement);
+    return ok;
 }
 
 bool GenreIndexRepository::genreExists(const std::string& genreId) const

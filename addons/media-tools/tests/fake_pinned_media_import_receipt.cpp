@@ -5,6 +5,12 @@
 
 int main(int argc, char** argv)
 {
+    if (argc == 7 && std::string(argv[1]) == "import" &&
+        std::string(argv[5]) == "--confirm-writes" &&
+        std::string(argv[6]) == "--approve-video-reencode") {
+        std::cerr << "MEDIA_IMPORT_ERROR=/private/fixture-source.mp4\n";
+        return 76; // fixed missing-index diagnostic, no actual file writes
+    }
     if (argc != 6 || std::string(argv[1]) != "import" ||
         std::string(argv[5]) != "--confirm-writes")
         return 2;

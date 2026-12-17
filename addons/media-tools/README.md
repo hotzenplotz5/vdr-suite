@@ -77,6 +77,8 @@ Die [distributionsbezogene Installations-README](README.install.md) führt zu be
 
 ## Entwicklungsstand – 11. November 2026
 
+Die folgenden Abnahmen dokumentieren den damaligen Stand. Für die aktuelle Weiterentwicklung gilt die [Roadmap](ROADMAP.md), insbesondere PERM und die MLD-Importbefunde vom 11./12. Dezember 2026. Der reguläre Debian-Paketbau enthält mittlerweile Media Tools; die isolierte Noble-/Resolute-APT-Abnahme ist dokumentiert. Ein erfolgreicher MP4-/MKV-Import auf dem betroffenen MLD-System ist weiterhin nicht nachgewiesen. Frühere yaVDR-Abnahmen behalten ihren konkreten Geltungsbereich.
+
 Die [Media-Tools-Roadmap](ROADMAP.md) hält die Einzelheiten und Nachweisgrenzen fest. Die wichtigsten Punkte:
 
 | Bereich | Stand |
@@ -106,3 +108,26 @@ Die [Media-Tools-Roadmap](ROADMAP.md) hält die Einzelheiten und Nachweisgrenzen
 Die [Media-Tools-Roadmap](ROADMAP.md) führt die aktuelle lokale Statusübersicht mit historischen Implementierungsprotokollen. Der übergreifende operative VDR-Suite-Status steht in [CURRENT.md](../../docs/CURRENT.md); für reale Installationen gilt weiterhin der separat geprüfte Runtime-Stand. [Backend-Agent Simplification (BAS)](../../docs/development/bas-backend-agent-simplification.md) ist seit 23.11.2026 über PR #564 in `main` integriert; die vereinbarte Quellarbeit und belegte Agent-Kernabnahme sind abgeschlossen. Separate Restbefunde und noch offene Media-Tools-Abnahmen bleiben im jeweiligen Nachweis dokumentiert.
 
 Für Lizenz und Rechteklärung des VDR-Suite-Codes gelten [LICENSE](../../LICENSE) und die [Provenienz-/GPL-Dokumentation](../../docs/gplv3-compatibility-audit.md).
+
+## Wenn die Löschung einer Dublette ungeklärt bleibt
+
+Ein bestätigter Import und das anschließende Löschen der Quelldatei sind getrennte
+Aufträge. Für die Diagnose die Kennung des Löschauftrags verwenden. Im Journal
+des Backend-Agenten zeigt `MEDIA_IMPORT_DELETE_DIAG` ab MLD.3.2.1 den Schritt
+(`step`), den Fehlernamen und die Fehlernummer (`error`, `errno`) sowie
+`unlinked`. Die neuen Felder gelten für neue Ausführungen mit aktualisiertem
+Agenten. Alte Journalzeilen bleiben unverändert.
+
+- Bei `step=unlinkat` und `error=EACCES` die Rechte des Agenten am
+  Quellverzeichnis einschließlich ACL und Zugriffsrechten der Eltern prüfen.
+  Bei `EROFS` den Mount und die Schreibpfade im systemd-Dienst prüfen.
+  Ein beschreibbares Aufnahmeziel allein reicht zum Löschen der Quelle nicht aus.
+- Bei `step=directory_fsync` und `unlinked=yes` war das Entfernen des
+  Verzeichniseintrags erfolgreich, seine dauerhafte Speicherung ist ungeklärt.
+  `unlinked=no` bedeutet nur, dass dieser Versuch kein erfolgreiches
+  `unlinkat` gemeldet hat. Daraus folgt keine Aussage zum aktuellen Dateibestand.
+
+Keinen ungeklärten Löschauftrag erneut ausführen. Die Diagnose ändert weder
+Rechte noch Auftragsstatus. Für MLD beschreibt der
+[Installationsleitfaden](../../packaging/mld66/README-first-run.md)
+die getrennte Konfiguration von Schreibpfaden und lokalen Medienrechten.

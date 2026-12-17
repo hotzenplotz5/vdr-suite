@@ -1,6 +1,7 @@
 #include "MediaImportDecisionMarker.h"
 
 #include <cassert>
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -12,6 +13,25 @@
 
 namespace fs = std::filesystem;
 using namespace vdrsuite::mediatools;
+
+// Linker wrappers are confined to this fixture executable. Simulate both
+// rejection before unlink and loss of durability after a real fixture unlink.
+static int unlinkError = 0;
+static int syncError = 0;
+extern "C" int __real_unlinkat(int, const char*, int);
+extern "C" int __real_fsync(int);
+extern "C" int __wrap_unlinkat(int fd, const char* name, int flags)
+{
+    if (!unlinkError) return __real_unlinkat(fd, name, flags);
+    errno = unlinkError;
+    return -1;
+}
+extern "C" int __wrap_fsync(int fd)
+{
+    if (!syncError) return __real_fsync(fd);
+    errno = syncError;
+    return -1;
+}
 
 struct Temp {
     fs::path path;
@@ -197,8 +217,18 @@ int main() {
     assert(cleanupConfirmedDuplicateSource(dupSource, "bad proof") ==
            MediaImportCleanupOutcome::notPerformed);
     assert(fs::exists(dupMarked));
-    assert(cleanupConfirmedDuplicateSource(dupSource, dupProof) ==
+    MediaImportCleanupDiagnostic detail;
+    for (int error : {EACCES, EPERM, EROFS}) {
+        unlinkError = error;
+        assert(cleanupConfirmedDuplicateSource(dupSource, dupProof, &detail) ==
+               MediaImportCleanupOutcome::failed);
+        unlinkError = 0;
+        assert(std::string(detail.step) == "unlinkat" && detail.error == error);
+        assert(!detail.unlinked && fs::exists(dupMarked));
+    }
+    assert(cleanupConfirmedDuplicateSource(dupSource, dupProof, &detail) ==
            MediaImportCleanupOutcome::removed);
+    assert(detail.error == 0 && detail.unlinked);
     assert(!fs::exists(dupMarked));
     assert(contents(existingVdr) == "the already imported VDR data");
     assert(cleanupConfirmedDuplicateSource(dupSource, dupProof) ==
@@ -224,6 +254,20 @@ int main() {
     assert(contents(parked) == "parked source bytes");
     assert(cleanupMediaImportSource(imported, proof) ==
            MediaImportCleanupOutcome::alreadyAbsent);
+
+    write(returned, "sync failure fixture");
+    const auto syncSource = source(root, video, returned);
+    const auto syncProof = mediaImportSourceEvidence(
+        syncSource.sourceFile, syncSource.sourceDevice, syncSource.sourceInode,
+        syncSource.sourceBytes, syncSource.sourceMtimeSeconds,
+        syncSource.sourceMtimeNanoseconds);
+    syncError = EIO;
+    assert(cleanupMediaImportSource(syncSource, syncProof, &detail) ==
+           MediaImportCleanupOutcome::failed);
+    syncError = 0;
+    assert(std::string(detail.step) == "directory_fsync" && detail.error == EIO);
+    assert(detail.unlinked && !fs::exists(returned));
+    assert(contents(existingVdr) == "the already imported VDR data");
 
     // A replacement at the same pathname retains its bytes.
     write(returned, "old bytes");

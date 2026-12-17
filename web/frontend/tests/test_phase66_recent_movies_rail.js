@@ -426,10 +426,14 @@ assert.strictEqual(api._test.recentMovie(movie('missing-year', ''), currentYear)
   // page, no premature poster DOM, demand consumes the same response.
   const timers = [];
   window.setTimeout = fn => { timers.push(fn); return timers.length; };
-  let fenceVersion = 1;
+  let fenceVersion = 1, connected = true;
   window.VdrSuiteHomeCache = {
     begin() { return null; },
-    captureRailFence() { const v = fenceVersion; return () => v === fenceVersion; }
+    captureRailFence(rail, backendId, requireConnected) {
+      if (requireConnected && !connected) return null;
+      const v = fenceVersion;
+      return () => v === fenceVersion && (!requireConnected || connected);
+    }
   };
   vm.runInContext(bootstrapSource, context);
   const beforePrefetch = calls.length;
@@ -483,6 +487,18 @@ assert.strictEqual(api._test.recentMovie(movie('missing-year', ''), currentYear)
   assert.strictEqual(await api._test.loadMoreMovies(), true);
   assert.strictEqual(calls.length, beforeSaver + 2);
   assert.strictEqual(timers.length, 0);
+  const beforeResume = calls.length;
+  assert.strictEqual(await api._test.refreshForResume(), true);
+  assert.strictEqual(calls.length, beforeResume, 'unchanged SSE-proven movies need no Home-resume request');
+  ++fenceVersion;
+  assert.strictEqual(await api._test.refreshForResume(), true);
+  assert.strictEqual(calls.length, beforeResume + 1, 'recording change refreshes the expanded rail');
+  connected = false;
+  ++fenceVersion;
+  assert.strictEqual(await api._test.refreshForResume(), true);
+  assert.strictEqual(calls.length, beforeResume + 2, 'disconnect requires an authoritative request');
+  assert.strictEqual(await api._test.refreshForResume(), true);
+  assert.strictEqual(calls.length, beforeResume + 3, 'missing SSE proof cannot skip a request');
   // Same film rail and DOM owner, now composed with the actual public JSON
   // client. Compare ordered public cards against the native baseline.
   // The earlier speculative-page test used only a partial cache double.

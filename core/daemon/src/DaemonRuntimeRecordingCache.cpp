@@ -1,6 +1,7 @@
 #include "DaemonRuntime.h"
 
 #include "DaemonCacheRefreshExecutionGate.h"
+#include "RecordingInventoryCompleteness.h"
 #include "GenreBrowserApiRuntime.h"
 #include "VdrRecordingCacheRepository.h"
 #include "VdrRecordingDuration.h"
@@ -53,6 +54,18 @@ bool assignFrozenMetadataAfterImport(
     const auto succeeded = operations.listByActionFamilyAndStates(
         "media.import", {State::succeeded}, 256);
     if (!succeeded.ok()) return false;
+    // The path digest is a pure function of the exact string. Reuse it only
+    // within this inventory pass, including digests of canonical path strings.
+    // Keep filesystem canonicalization itself fresh and all existing proof,
+    // ambiguity and native writer checks unchanged.
+    std::map<std::string, std::string> pathEvidence;
+    const auto evidenceFor = [&pathEvidence](const std::string& path)
+        -> const std::string& {
+        const auto found = pathEvidence.find(path);
+        if (found != pathEvidence.end()) return found->second;
+        return pathEvidence.emplace(
+            path, vdrsuite::mediatools::recordingPathEvidence(path)).first->second;
+    };
     bool changed = false;
     for (const auto& op : succeeded.operations) {
         if (op.backendId != backendId || op.resourceType != "MediaImportSource")
@@ -94,9 +107,8 @@ bool assignFrozenMetadataAfterImport(
             if (rec.backendId != backendId || rec.backendNativeId.empty() ||
                 rec.title.empty() || rec.id.empty())
                 continue;
-            using vdrsuite::mediatools::recordingPathEvidence;
-            bool same = recordingPathEvidence(rec.backendNativeId) == proof ||
-                recordingPathEvidence(rec.path) == proof;
+            bool same = evidenceFor(rec.backendNativeId) == proof ||
+                evidenceFor(rec.path) == proof;
             if (!same) {
                 const std::filesystem::path native(rec.backendNativeId);
                 if (native.is_absolute() && native.extension() == ".rec" &&
@@ -105,7 +117,7 @@ bool assignFrozenMetadataAfterImport(
                     const auto canonical =
                         std::filesystem::canonical(native, error);
                     same = !error &&
-                        recordingPathEvidence(canonical.string()) == proof;
+                        evidenceFor(canonical.string()) == proof;
                 }
             }
             if (!same) continue;
@@ -121,7 +133,7 @@ bool assignFrozenMetadataAfterImport(
         // immutable import snapshot exactly, its native info may still need
         // repair after an older daemon crash or installation.
         const auto existing = metadata.getManualRecordingMetadataReadOnly(
-            backendId, matched->backendNativeId);
+            backendId, matched->backendNativeId, false);
         if (existing.found &&
             (existing.providerId != "tmdb" ||
              existing.externalNamespace != selected.externalNamespace ||
@@ -202,7 +214,7 @@ bool repairSelectedLegacyImportInfo(
     // Fetch only the selected assignments once rather than opening every
     // native info file on a backend with thousands of recordings.
     const auto selectedAssignments =
-        metadata.getManualRecordingMetadataForBackend(backendId);
+        metadata.getManualRecordingMetadataForBackend(backendId, false);
     if (selectedAssignments.empty()) return false;
     bool changed = false;
     for (const auto& rec : recordings)
@@ -278,6 +290,7 @@ bool recordingMetadataCapabilityAvailable(
 
 bool runRecordingMetadataEnrichment(
     BackendRuntimeContext& context,
+    DaemonCacheRefreshExecutionGate::Lease& refreshLease,
     const std::vector<VdrRecording>& recordings,
     std::atomic<bool>& stopRequested,
     const std::string& reason,
@@ -319,7 +332,11 @@ bool runRecordingMetadataEnrichment(
 
     const int processed =
         context.recordingMetadataEnrichmentService->processBatch(
-            now, 0, committedRecordingNativeIds);
+            now, 0, committedRecordingNativeIds,
+            [&](const auto& resolve) {
+                return DaemonCacheRefreshExecutionGate::runOutsideLease(
+                    refreshLease, resolve);
+            });
 
     const VdrRecordingNativeMetadataEnrichmentStatus status =
         context.recordingMetadataEnrichmentService->status();
@@ -402,7 +419,6 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
 {
     try {
         const int initialDelaySeconds = 1;
-        const int metadataRefreshSeconds = 60;
 
         std::cout
             << "Recording cache warmup worker scheduled after "
@@ -518,8 +534,18 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
             // one-second maintenance cadence, not to bypass that cadence.
             const bool idle = pendingArtwork.empty() &&
                 !recordingCacheRefreshQueue_.hasPending();
+            const bool metadataBacklog = std::any_of(
+                backendRuntimeContexts_.begin(), backendRuntimeContexts_.end(),
+                [](const auto& context) {
+                    return context && !context->recordingInventoryDeferred &&
+                        context->recordingMetadataEnrichmentService &&
+                        context->recordingMetadataEnrichmentService->status().queuedCount > 0 &&
+                        recordingMetadataCapabilityAvailable(*context);
+                });
+            const auto metadataInterval =
+                RecordingCacheRefreshQueue::metadataRefreshInterval(metadataBacklog);
             const auto deadline = idle
-                ? lastMetadataRefresh + std::chrono::seconds(metadataRefreshSeconds)
+                ? lastMetadataRefresh + metadataInterval
                 : nextMaintenance;
             recordingCacheRefreshQueue_.waitUntil(
                 deadline, recordingCacheWarmupStopRequested_, idle);
@@ -530,12 +556,10 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
             if (idle && !maintenanceDue)
                 nextMaintenance = metadataNow + std::chrono::seconds(1);
 
-            const auto secondsSinceMetadataRefresh =
-                std::chrono::duration_cast<std::chrono::seconds>(
-                    metadataNow - lastMetadataRefresh).count();
+            const bool metadataDue = maintenanceDue &&
+                metadataNow - lastMetadataRefresh >= metadataInterval;
 
-            if (maintenanceDue && secondsSinceMetadataRefresh >= metadataRefreshSeconds &&
-                vdrRecordingCacheRepository_) {
+            if (metadataDue && vdrRecordingCacheRepository_) {
                 auto refreshLease =
                     DaemonCacheRefreshExecutionGate::acquire();
                 if (recordingCacheWarmupStopRequested_.load()) {
@@ -549,6 +573,7 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
                     }
 
                     if (!backendRuntimeContext ||
+                        backendRuntimeContext->recordingInventoryDeferred ||
                         !backendRuntimeContext
                              ->recordingMetadataEnrichmentService) {
                         continue;
@@ -561,6 +586,7 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
                     std::vector<std::string> committedMetadataIds;
                     if (runRecordingMetadataEnrichment(
                             *backendRuntimeContext,
+                            refreshLease,
                             recordings,
                             recordingCacheWarmupStopRequested_,
                             "periodic", &committedMetadataIds)) {
@@ -584,9 +610,10 @@ void DaemonRuntime::runRecordingCacheWarmupWorker()
                 }
 
             }
-            // Advance the deadline even if the repository is unavailable.
-            if (maintenanceDue && secondsSinceMetadataRefresh >= metadataRefreshSeconds)
-                lastMetadataRefresh = metadataNow;
+            // Pace batches from completion, even when provider I/O was slow.
+            // Idle or unavailable providers keep the ordinary maintenance cadence.
+            if (metadataDue)
+                lastMetadataRefresh = std::chrono::steady_clock::now();
 
             for (const auto& backendId : recordingCacheRefreshQueue_.takePending(
                      std::chrono::steady_clock::now(), !maintenanceDue)) {
@@ -660,14 +687,45 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
             backendRuntimeContext->backendId);
 
         try {
-            // As with EPG acquisition, keep the shared cache-write lease
-            // out of the provider wait. This worker remains the inventory owner.
+            // Compare exact previous local identities, never a count threshold.
+            // A still existing .rec missing from VDR's response is positive
+            // evidence that replacing the inventory would discard live data.
+            const auto previousIds = backendRuntimeContext->recordingInventoryLocal
+                ? vdrRecordingCacheRepository_->findNativeIdsForBackend(
+                    backendRuntimeContext->backendId)
+                : std::set<std::string>{};
+            bool incomplete = false;
+            // Keep provider and filesystem waits outside the shared cache lease.
             auto recordings = DaemonCacheRefreshExecutionGate::runOutsideLease(
                 refreshLease, [&] {
-                    return backendRuntimeContext->service->getRecordingsForRefresh();
+                    auto current = backendRuntimeContext->service->getRecordingsForRefresh();
+                    if (!previousIds.empty()) {
+                        std::set<std::string> currentIds;
+                        for (const auto& recording : current)
+                            currentIds.insert(recording.backendNativeId);
+                        incomplete = recordingInventoryMissingExistingLocalPath(
+                            previousIds, currentIds,
+                            backendRuntimeContext->nativeRecordingInfoRoot);
+                    }
+                    return current;
                 });
             if (recordingCacheWarmupStopRequested_.load()) return;
 
+            if (incomplete) {
+                // Leave the previous committed snapshot readable in its
+                // existing warming state. No fresh readback or SSE completion
+                // is published until VDR returns the missing recordings.
+                backendRuntimeContext->recordingInventoryDeferred = true;
+                recordingCacheRefreshQueue_.failed(backendRuntimeContext->backendId);
+                std::cout << "Recording cache warmup deferred: backend="
+                          << backendRuntimeContext->backendId
+                          << ", reason=incomplete-local-inventory"
+                          << ", received=" << recordings.size()
+                          << ", retained=" << previousIds.size() << std::endl;
+                continue;
+            }
+
+            backendRuntimeContext->recordingInventoryDeferred = false;
             vdrsuite::recording::normalizeForCatalog(recordings);
 
             const bool stored =
@@ -1024,6 +1082,7 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
                 std::vector<std::string> committedMetadataIds;
                 if (runRecordingMetadataEnrichment(
                         *backendRuntimeContext,
+                        refreshLease,
                         recordings,
                         recordingCacheWarmupStopRequested_,
                         reason, &committedMetadataIds)) {
@@ -1067,9 +1126,12 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
         }
         catch (const std::exception& error) {
             recordingCacheRefreshQueue_.failed(backendRuntimeContext->backendId);
-            vdrRecordingCacheRepository_->markRefreshFailed(
-                backendRuntimeContext->backendId,
-                error.what());
+            // A timeout during the already observed partial scan must not
+            // hide the previous readable inventory.
+            if (!backendRuntimeContext->recordingInventoryDeferred)
+                vdrRecordingCacheRepository_->markRefreshFailed(
+                    backendRuntimeContext->backendId,
+                    error.what());
 
             std::cerr
                 << "Recording cache warmup failed: backend="
@@ -1080,9 +1142,10 @@ void DaemonRuntime::refreshRecordingCacheForAllBackends(
         }
         catch (...) {
             recordingCacheRefreshQueue_.failed(backendRuntimeContext->backendId);
-            vdrRecordingCacheRepository_->markRefreshFailed(
-                backendRuntimeContext->backendId,
-                "unknown exception");
+            if (!backendRuntimeContext->recordingInventoryDeferred)
+                vdrRecordingCacheRepository_->markRefreshFailed(
+                    backendRuntimeContext->backendId,
+                    "unknown exception");
 
             std::cerr
                 << "Recording cache warmup failed after unknown exception: backend="

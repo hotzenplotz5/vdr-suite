@@ -401,6 +401,7 @@ int main() {
         "inventory_Token_0001", "", 0, observedPreview,
         observationInstall));
     assert(observationInstall.sha256.empty() && observedIds.empty());
+    assert(observationInstall.diagnostic == "import_lock_unavailable");
     assert(discoverBackendAgentCommandAvailability(config).commandTypes.empty());
     {std::ofstream lockFile(f.runLock,std::ios::trunc|std::ios::binary);}
     assert(::chmod(f.runLock.c_str(),0644)==0);
@@ -415,6 +416,11 @@ int main() {
         vdrsuite::mediatools::MediaToolsImportRunLock::Mode::exclusiveMaintenance);
     assert(exclusive.has_value());
     assert(!runtime.available());
+    assert(!runtime.listTrustedSourceObservationWithEvidence(
+        observedIds, observedLabels, observedPartial,
+        "", "", 0, observedPreview, observationInstall));
+    assert(observationInstall.sha256.empty() &&
+           observationInstall.diagnostic == "import_lock_unavailable");
     assert(discoverBackendAgentCommandAvailability(config).commandTypes.empty());
     exclusive.reset();
     assert(runtime.available());

@@ -32,6 +32,8 @@
 #include "SuiteBridgeHbbtvMediaResolver.h"
 #include "SuiteBridgeHbbtvRuntimeResolver.h"
 #include "SuiteBridgeLocalControlTransport.h"
+#include "../../../addons/music/include/MusicRuntime.h"
+#include "../../../addons/weather/include/WeatherRuntime.h"
 #include "SuiteBridgeRecordingCutStateResolver.h"
 #include "SuiteBridgeRecordingMarksResolver.h"
 #include "SuiteBridgeRecordingMetadataResolver.h"
@@ -43,6 +45,7 @@
 #include "VdrSnapshotBuilder.h"
 
 #include <cstdint>
+#include <chrono>
 #include <memory>
 #include <string>
 
@@ -51,6 +54,11 @@ struct BackendRuntimeContext
     std::string backendId;
     // The same VDR root already selected for Recording actions.
     std::string nativeRecordingInfoRoot;
+    // Filesystem evidence is valid only for a provider on this host.
+    bool recordingInventoryLocal = false;
+    // Owned by the serial Recording cache worker; preserve the last committed
+    // snapshot while an observed partial inventory is being retried.
+    bool recordingInventoryDeferred = false;
     std::unique_ptr<vdrsuite::agent::SuiteBridgeRecordingCutTransport> embeddedCutTransport;
     std::unique_ptr<EmbeddedRecordingCutRuntime> embeddedCutRuntime;
     std::unique_ptr<vdrsuite::agent::SuiteBridgeRecordingMarksModifyTransport> embeddedMarksTransport;
@@ -83,6 +91,17 @@ struct BackendRuntimeContext
         teletextTransport;
     std::unique_ptr<vdrsuite::agent::SuiteBridgeLocalControlTransport>
         providerLocalControlTransport;
+    std::unique_ptr<vdrsuite::musicaddon::MusicRuntime> musicRuntime;
+    std::unique_ptr<vdrsuite::weatheraddon::WeatherRuntime> weatherRuntime;
+    // Serial Core-only SSE observation; no persistent weather cache.
+    std::chrono::steady_clock::time_point weatherNextReadback{};
+    std::uint64_t weatherChangeRevision=0;
+    bool weatherObservedEnabled=false;
+    std::string weatherLastFingerprint;
+    // Serial Core owner only; provider callback increments the runtime hint.
+    bool musicEventsStarted = false;
+    std::uint64_t musicPublishedHint = 0;
+    std::uint64_t musicPublishedCatalogHint = 0;
     std::unique_ptr<vdrsuite::agent::SuiteBridgePrioritizedArtworkTransport>
         epgArtworkTransport;
     std::unique_ptr<vdrsuite::agent::SuiteBridgePrioritizedMetadataTransport>

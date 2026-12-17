@@ -90,13 +90,15 @@ public:
 
     ManualRecordingMetadataAssignment findSelected(
         const std::string& backendId,
-        const std::string& resourceKey) const;
+        const std::string& resourceKey,
+        bool includePeople = true) const;
 
     // Public-v1 read path: never create/upgrade the metadata schema merely
     // because a Recording is inspected. Missing schema behaves as no selection.
     ManualRecordingMetadataAssignment findSelectedReadOnly(
         const std::string& backendId,
-        const std::string& resourceKey) const;
+        const std::string& resourceKey,
+        bool includePeople = true) const;
 
 private:
     Database& database_;
@@ -107,5 +109,6 @@ private:
     ManualRecordingMetadataAssignment findSelectedImpl(
         const std::string& backendId,
         const std::string& resourceKey,
-        bool initializeSchema) const;
+        bool initializeSchema,
+        bool includePeople) const;
 };

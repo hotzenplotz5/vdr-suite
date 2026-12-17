@@ -17,6 +17,9 @@ namespace {
 constexpr std::size_t MaxInput = 16 * 1024 * 1024;
 // Match the existing Recording-artwork Service Worker cache admission limit.
 constexpr std::size_t MaxOutput = 256 * 1024;
+constexpr unsigned GallerySide = 896;
+constexpr unsigned FullscreenSide = 3840;
+constexpr std::size_t FullscreenOutput = 2 * 1024 * 1024;
 // A recording library easily exceeds 256 posters; keep the private preview
 // cache byte-bounded, but allow its small, frequently used derivatives to stay.
 constexpr std::size_t MaxCache = 64 * 1024 * 1024;
@@ -82,13 +85,14 @@ Dimensions dimensions(const std::string& s, const std::string& type) {
     return {};
 }
 std::string cacheKey(const std::string& identity, const std::string& type, const std::string& source,
-                     bool gallery = false) {
+                     unsigned gallerySide = 0) {
     EVP_MD_CTX* context = EVP_MD_CTX_new();
     if (!context) return {};
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned length = 0;
     const char separator = 0;
-    const std::string profile = gallery ? "gallery-896-jpeg-v1" : "home-400x600-jpeg-v1";
+    const std::string profile = gallerySide == FullscreenSide ? "gallery-3840-jpeg-v1" :
+        gallerySide ? "gallery-896-jpeg-v1" : "home-400x600-jpeg-v1";
     const bool ok = EVP_DigestInit_ex(context, EVP_sha256(), nullptr) == 1 &&
         EVP_DigestUpdate(context, profile.data(), profile.size()) == 1 &&
         EVP_DigestUpdate(context, identity.data(), identity.size()) == 1 &&
@@ -109,11 +113,11 @@ std::string cacheKey(const std::string& identity, const std::string& type, const
 bool regular(const struct stat& st) {
     return S_ISREG(st.st_mode) && st.st_uid == ::geteuid() && st.st_nlink == 1;
 }
-std::string readCache(int directory, const std::string& key, bool gallery = false) {
+std::string readCache(int directory, const std::string& key, unsigned gallerySide = 0) {
     Fd fd(::openat(directory, key.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC));
     struct stat st{};
     if (fd.value < 0 || ::fstat(fd.value, &st) != 0 || !regular(st) ||
-        st.st_size <= 0 || st.st_size > static_cast<off_t>(MaxOutput)) return {};
+        st.st_size <= 0 || st.st_size > static_cast<off_t>(gallerySide == FullscreenSide ? FullscreenOutput : MaxOutput)) return {};
     std::string data(static_cast<std::size_t>(st.st_size), '\0');
     std::size_t offset = 0;
     while (offset < data.size()) {
@@ -123,7 +127,7 @@ std::string readCache(int directory, const std::string& key, bool gallery = fals
         offset += static_cast<std::size_t>(n);
     }
     const auto size = dimensions(data, "image/jpeg");
-    return size.width && size.height && size.width <= (gallery ? 896U : 400U) && size.height <= (gallery ? 896U : 600U) ? data : std::string{};
+    return size.width && size.height && size.width <= (gallerySide ? gallerySide : 400U) && size.height <= (gallerySide ? gallerySide : 600U) ? data : std::string{};
 }
 bool writeAll(int fd, const std::string& data) {
     std::size_t offset = 0;
@@ -170,8 +174,10 @@ bool makeRoom(int directory, std::size_t incoming) {
 }
 } // namespace
 
-ArtworkPreviewCache::ArtworkPreviewCache(std::string directory, std::string executable)
-    : directory_(std::move(directory)), executable_(std::move(executable)) {}
+ArtworkPreviewCache::ArtworkPreviewCache(std::string directory, std::string executable,
+                                         std::string heifExecutable)
+    : directory_(std::move(directory)), executable_(std::move(executable)),
+      heifExecutable_(std::move(heifExecutable)) {}
 
 std::string ArtworkPreviewCache::home(const std::string& identity, const std::string& type,
                                      const std::string& source) const {
@@ -184,12 +190,20 @@ bool ArtworkPreviewCache::prewarmHome(const std::string& type, const std::string
 }
 
 std::string ArtworkPreviewCache::gallery(const std::string& type, const std::string& source) const {
-    return renderHome({}, type, source, false, true);
+    return renderHome({}, type, source, false, GallerySide);
+}
+
+std::string ArtworkPreviewCache::galleryFullscreen(const std::string& type, const std::string& source) const {
+    return renderHome({}, type, source, false, FullscreenSide);
 }
 
 std::string ArtworkPreviewCache::renderHome(const std::string& identity, const std::string& type,
-                                           const std::string& source, bool background, bool gallery) const {
+                                           const std::string& source, bool background, unsigned gallerySide) const {
+    const bool gallery = gallerySide != 0;
+    const bool fullscreen = gallerySide == FullscreenSide;
+    const std::size_t outputBudget = fullscreen ? FullscreenOutput : MaxOutput;
     if (source.empty() || source.size() > (gallery ? 64U * 1024U * 1024U : MaxInput)) return {};
+    const bool heif = gallery && (type == "image/heic" || type == "image/heif");
     Dimensions size = dimensions(source, type);
     if (gallery && type == "image/bmp" && source.size() >= 54 && source.compare(0,2,"BM") == 0) {
         const auto le32 = [&](std::size_t i) { return le24(source,i) | (byte(source,i+3) << 24); };
@@ -197,10 +211,12 @@ std::string ArtworkPreviewCache::renderHome(const std::string& identity, const s
         const auto height = (rawHeight & 0x80000000U) ? 0U - rawHeight : rawHeight;
         if (le32(14) >= 40 && width < 0x80000000U) size = {width,height};
     }
-    if (!size.width || !size.height || size.width > 16384 || size.height > 16384 ||
+    // HEIF dimensions and primary-image transforms are validated inside the
+    // isolated helper, under the same process limits as the other decoders.
+    if (!heif && (!size.width || !size.height || size.width > 16384 || size.height > 16384 ||
         static_cast<std::uint64_t>(size.width) * size.height > (gallery ? 64000000U : 40000000U) ||
-        (!gallery && size.width <= 400 && size.height <= 600 && source.size() <= MaxOutput)) return {};
-    if (gallery && type == "image/jpeg" && size.width <= 896 && size.height <= 896 && source.size() <= MaxOutput)
+        (!gallery && size.width <= 400 && size.height <= 600 && source.size() <= MaxOutput))) return {};
+    if (gallery && !fullscreen && type == "image/jpeg" && size.width <= GallerySide && size.height <= GallerySide && source.size() <= MaxOutput)
         return source;
     // A small but uncompressed/noisy PNG can exceed 1 MiB. Preserve small
     // efficient originals; recompress only oversized Home bytes, without upscaling.
@@ -208,7 +224,7 @@ std::string ArtworkPreviewCache::renderHome(const std::string& identity, const s
     // Only this private derivative is shared; the HTTP boundary must still
     // resolve/authorize the original and derive its own scoped validator.
     // Empty identity is reserved for this internal content-addressed key.
-    const std::string key = cacheKey({}, type, source, gallery);
+    const std::string key = cacheKey({}, type, source, gallerySide);
     if (key.empty()) return {};
     if (directory_.empty() || directory_.front() != '/') return {};
     if (::mkdir(directory_.c_str(), 0700) != 0 && errno != EEXIST) return {};
@@ -220,7 +236,7 @@ std::string ArtworkPreviewCache::renderHome(const std::string& identity, const s
     // Published preview files are immutable and appear atomically via renameat().
     // Serve an already-valid cache hit without contending with an unrelated
     // in-flight conversion.
-    std::string cached = readCache(directory.value, key, gallery);
+    std::string cached = readCache(directory.value, key, gallerySide);
     if (!cached.empty()) return cached;
     // Keep previous versions' route-bound cache entries usable after upgrade.
     if (!identity.empty()) {
@@ -240,7 +256,7 @@ std::string ArtworkPreviewCache::renderHome(const std::string& identity, const s
 
     // Another process may have published this identity between the optimistic
     // read above and acquisition of the directory conversion lock.
-    cached = readCache(directory.value, key, gallery);
+    cached = readCache(directory.value, key, gallerySide);
     if (!cached.empty()) return cached;
 
     const auto now = std::chrono::steady_clock::now();
@@ -258,27 +274,35 @@ std::string ArtworkPreviewCache::renderHome(const std::string& identity, const s
     if (input.value < 0) return fail();
     ::unlinkat(directory.value, ".input", 0);
     if (!writeAll(input.value, source)) return fail();
-    const double scale = std::min(1.0, std::min(400.0 / size.width, 600.0 / size.height));
+    const double scale = heif ? 1.0 : std::min(1.0, std::min(400.0 / size.width, 600.0 / size.height));
     const unsigned width = std::max(1u, static_cast<unsigned>(size.width * scale));
     const unsigned height = std::max(1u, static_cast<unsigned>(size.height * scale));
     const std::string format = type == "image/jpeg" ? "jpeg_pipe" : type == "image/png" ? "png_pipe" :
         type == "image/bmp" ? "bmp_pipe" : "webp_pipe";
+    const std::string side = std::to_string(gallerySide);
     const std::string filter = gallery
-        ? "scale=w=\'min(iw,896)\':h=\'min(ih,896)\':force_original_aspect_ratio=decrease,setsar=1"
+        ? "scale=w='min(iw," + side + ")':h='min(ih," + side + ")':force_original_aspect_ratio=decrease,setsar=1"
         : "scale=" + std::to_string(width) + ":" + std::to_string(height) + ",setsar=1";
-    const auto result = MediaProcessRunner{}.runAndCapture({
+    const auto inputPath = "/proc/" + std::to_string(::getpid()) + "/fd/" + std::to_string(input.value);
+    const auto result = heif
+        ? MediaProcessRunner{}.runAndCapture(fullscreen
+            ? std::vector<std::string>{heifExecutable_, inputPath, "--fullscreen"}
+            : std::vector<std::string>{heifExecutable_, inputPath}, "/",
+            std::chrono::seconds(fullscreen ? 8 : 5), outputBudget,
+            {768 * 1024 * 1024, static_cast<unsigned>(fullscreen ? 6 : 4), 0})
+        : MediaProcessRunner{}.runAndCapture({
         executable_, "-nostdin", "-v", "error", "-max_alloc", "134217728",
         "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file,pipe",
         "-f", format, "-i",
-        "/proc/" + std::to_string(::getpid()) + "/fd/" + std::to_string(input.value),
+        inputPath,
         "-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn", "-map_metadata", "-1",
         "-vf", filter,
-        "-threads", "1", "-c:v", "mjpeg", "-q:v", "6", "-pix_fmt", "yuvj420p",
-        "-f", "image2pipe", "pipe:1"}, "/", std::chrono::seconds(3), MaxOutput,
-        {768 * 1024 * 1024, 2, background ? 10 : 0});
+        "-threads", "1", "-c:v", "mjpeg", "-q:v", fullscreen ? "3" : "6", "-pix_fmt", "yuvj420p",
+        "-f", "image2pipe", "pipe:1"}, "/", std::chrono::seconds(fullscreen ? 8 : 3), outputBudget,
+        {768 * 1024 * 1024, static_cast<unsigned>(fullscreen ? 6 : 2), background ? 10 : 0});
     const auto outputSize = dimensions(result.output, "image/jpeg");
     if (!result.success || (gallery
-        ? (!outputSize.width || !outputSize.height || outputSize.width > 896 || outputSize.height > 896)
+        ? (!outputSize.width || !outputSize.height || outputSize.width > gallerySide || outputSize.height > gallerySide)
         : (outputSize.width != width || outputSize.height != height || result.output.size() >= source.size()))) return fail();
     if (!makeRoom(directory.value, result.output.size())) return fail();
     ::unlinkat(directory.value, ".output", 0);

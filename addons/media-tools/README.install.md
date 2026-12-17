@@ -1,6 +1,6 @@
 # Media Tools – Installation nach Distribution
 
-**Stand: 11. November 2026.** Diese Übersicht führt zu den bereits vorhandenen Installations- und Paketdokumenten. Sie ist **kein universelles Installationsskript** und ersetzt weder die tatsächliche Host-Prüfung noch die Freigabe produktiver Änderungen.
+**Dokumentationsabgleich: 13. Dezember 2026.** Diese Übersicht führt zu den bereits vorhandenen Installations- und Paketdokumenten. Sie ist **kein universelles Installationsskript** und ersetzt weder die tatsächliche Host-Prüfung noch die Freigabe produktiver Änderungen.
 
 [Zur Media-Tools-README](README.md) · [Aktueller Funktions- und Abnahmestand](ROADMAP.md) · [VDR-Suite Hauptprojekt](../../README.md)
 
@@ -9,8 +9,8 @@
 | System | Nachgewiesener Stand | Passender Einstieg |
 | --- | --- | --- |
 | **yaVDR / Ubuntu (Referenzsystem)** | Media Import und die H.264-/HEVC-Produktpfade wurden am realen yaVDR in abgegrenzten Fällen abgenommen. **Das belegt keine generelle Erstinstallation oder ein gefahrloses In-place-Upgrade.** | [yaVDR-Installationsvoraussetzungen](../../docs/media-tools-installation.md), [Bestandsübernahme und Updates](INSTALLER-RESUME.md) |
-| **Debian / Ubuntu-Pakete** | Die Suite besitzt experimentelle Debian-/PPA-Pakete. Ein getrenntes, inaktives Media-Tools-Payload-Paket kann aus der geprüften Stage gebaut werden. **Die vollständige Integration dieses Add-ons in die reguläre Quellpaket-/PPA- und Migrationskette ist nicht allgemein abgenommen.** | [Debian-Paketierung](../../debian/README.md), [Pakete und Release-Status](../../packaging/README.md), [Stage-Installationsweg](../../docs/media-tools-portable-install.md) |
-| **MLD 6.6** | Gemeinsame Quellcode- und synthetische Portabilitätstests existieren. Die MLD-First-Run-Integration der *VDR-Suite* ist separat dokumentiert; sie ist **kein Live-Test von Media Tools auf MLD**. | [MLD-Paket-/First-Run-Vertrag](../../packaging/mld66/README-first-run.md), [MLD-Pfadvertrag](../../docs/development/mld66-distribution-path-contract-20261023.md) |
+| **Debian / Ubuntu-Pakete** | Media Tools ist Bestandteil des regulären Debian-Quellpaketbaus. Die isolierte gemeinsame APT-Installation der damals vier Binärpakete auf Noble und Resolute wurde in [CI 43755920343](https://github.com/hotzenplotz5/vdr-suite/actions/runs/43755920343) abgenommen. **Aktuelle PPA-Verfügbarkeit, produktive Bestandsmigration und reale Hostabnahme sind davon getrennt.** | [Debian-Paketierung](../../debian/README.md), [Pakete und Release-Status](../../packaging/README.md), [Stage-Installationsweg](../../docs/media-tools-portable-install.md) |
+| **MLD 6.6** | Gemeinsame Quellcode-/Portabilitätstests und reale Testerberichte liegen vor. Die Berichte vom Dezember zeigen noch offene Pfad-/Rechte- und Importprobleme. **Ein erfolgreich abgeschlossener MP4-/MKV-Import auf dem betroffenen MLD-System ist nicht belegt.** | [MLD-Paket-/First-Run-Vertrag](../../packaging/mld66/README-first-run.md), [MLD-Pfadvertrag](../../docs/development/mld66-distribution-path-contract-20261023.md) |
 | **openSUSE** | Ein synthetischer Hostprofil-Test ist vorhanden. **Kein verifizierter openSUSE-Installationsadapter, keine reale Paket-/Dienst-/ABI- oder Media-Tools-Hardwareabnahme.** | [Distributionsvertrag und Restaufgaben](ROADMAP.md), [Portabler Staging-Weg](../../docs/media-tools-portable-install.md) |
 | **Andere Linux-Distributionen** | Der Worker-Payload kann unabhängig von systemd und dpkg vorbereitet werden. Daraus folgt **keine** bestätigte Laufzeitkompatibilität. | [Portable Staging- und Bestandsübernahme](../../docs/media-tools-portable-install.md) |
 
@@ -23,7 +23,7 @@ Die gemeinsame technische Grundlage umfasst:
 - Eine geprüfte, wiederverwendbare Suite-/Add-on-Stage mit Datei- und Hashinventar; ein Paket und eine manuelle Installation sollen denselben geprüften Payload verwenden.
 - Backendbezogene FFmpeg-, FFprobe- und VDR-Werkzeugpfade über die bestehende Agent-Konfiguration.
 - Optional die vorhandenen H.264-Import- und H.265-Shrink-Parameter in `backend-agent.conf`, ohne einen zweiten Settings-Speicher.
-- Separate Entscheidungen für **Installieren**, **Aktivieren**, **Benutzerrechte** und **einen konkreten Medienauftrag**. Die Installation startet keinen Import von selbst.
+- Paketinstallation, vorhandene Aktivierungs-/Vertrauensregeln, Benutzerrechte und ein konkreter Medienauftrag bleiben getrennte Sachverhalte. Für dasselbe vertrauenswürdig installierte Paket auf Core und Agent entfallen die früheren doppelten Administratorfreigaben (siehe MLD-Paketvertrag). Die Installation startet keinen Import von selbst.
 
 ### Erstkonfiguration der Importverzeichnisse nach Paketinstallation
 

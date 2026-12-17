@@ -322,6 +322,37 @@ int main()
     assert(response.headers.at("X-Vdr-Suite-Hbbtv-Patch-Height") == "180");
     assert(presentation.lastKnownRevision == 8);
 
+    // Production acquisition uses the existing backend foreground scheduler.
+    // Admission must return before any provider bytes are fetched.
+    std::function<void()> pendingFrameRead;
+    CacheRefreshScheduler schedule = [&](const std::string& backend, std::function<void()> work) {
+        assert(backend == "default");
+        assert(!pendingFrameRead);
+        pendingFrameRead = std::move(work);
+        return true;
+    };
+    DeferredProviderRead deferred;
+    assert(api.tryHandleGet(
+        "/api/vdr/broadcast/hbbtv/sessions/presentation"
+        "?backend=default&session=bas_api_test&revision=0",
+        response, "user-1", "device-1", schedule, &deferred));
+    assert(deferred && pendingFrameRead);
+    assert(presentation.lastKnownRevision == 8);
+    assert(!deferred(false));
+    pendingFrameRead();
+    pendingFrameRead = {};
+    auto completedFrame = deferred(false);
+    assert(completedFrame && completedFrame->statusCode == 200);
+    assert(completedFrame->body == "qoif-test-frame");
+    assert(presentation.lastKnownRevision == 0);
+    deferred = {};
+    assert(api.tryHandleGet(
+        "/api/vdr/broadcast/hbbtv/sessions/presentation"
+        "?backend=default&session=bas_api_test&revision=8",
+        response, "other-user", "device-1", schedule, &deferred));
+    assert(response.statusCode == 403 && !deferred && !pendingFrameRead);
+
+
     assert(api.tryHandleGet(
         "/api/vdr/broadcast/hbbtv/sessions/media"
         "?backend=default&session=bas_api_test",
@@ -446,6 +477,16 @@ int main()
         response));
     assert(response.statusCode == 400);
 
+    // Hold a valid read across close; the old pixels must not escape after
+    // the same session has entered Closing.
+    assert(api.tryHandleGet(
+        "/api/vdr/broadcast/hbbtv/sessions/presentation"
+        "?backend=default&session=bas_api_test&revision=0",
+        response, "user-1", "device-1", schedule, &deferred));
+    assert(deferred && pendingFrameRead);
+    pendingFrameRead();
+    pendingFrameRead = {};
+
     assert(api.tryHandlePost(
         "/api/vdr/broadcast/hbbtv/sessions/close",
         "{\"backendId\":\"default\","
@@ -457,6 +498,10 @@ int main()
     assert(response.statusCode == 202);
     assert(response.body.find("\"state\":\"closing\"") !=
         std::string::npos);
+    const auto closedFrame = deferred(false);
+    assert(closedFrame && closedFrame->statusCode == 409);
+    assert(closedFrame->body.find("qoif-test-frame") == std::string::npos);
+
 
     assert(api.tryHandlePost(
         "/api/vdr/broadcast/hbbtv/sessions/status",

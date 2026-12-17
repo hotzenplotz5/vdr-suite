@@ -1,7 +1,7 @@
 .PHONY: test-phase64-native-timer-binding-freshness
 
 test-phase64-native-timer-binding-freshness:
-	$(BUILD_CXX) $(CXXFLAGS) -Icore/sqlite/include -Icore/timers/include \
+	$(BUILD_CXX) $(CXXFLAGS) -pthread -Icore/sqlite/include -Icore/timers/include \
 		$(SQLITE_SRC) \
 		core/timers/src/NativeTimerBinding.cpp \
 		core/timers/src/NativeTimerBindingRepository.cpp \

@@ -868,7 +868,7 @@
         ],
         "operationId": "getPublicImageGalleryPreview",
         "summary": "Read JPEG image preview",
-        "description": "Existing source-confined provider; original input bounded to 64 MiB, no-store response.",
+        "description": "Existing source-confined provider; original input bounded to 64 MiB, no-store response. Default preview is at most 896px/256 KiB; optional fullscreen JPEG is at most 3840px/2 MiB. No original-byte substitution.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
           "authorization": "Authenticated actor with recordings.view on the requested backend; existing credential and backend scope checks apply."
@@ -901,6 +901,16 @@
               "type": "string"
             },
             "description": "Source-relative path; empty selects the browse root. No absolute host path."
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["fullscreen"]
+            },
+            "description": "Omit for the existing thumbnail. Select only on full-picture demand."
           }
         ],
         "responses": {
@@ -1013,6 +1023,21 @@
                     },
                     "agentReady": {
                       "type": "boolean"
+                    },
+                    "agentReadinessReason": {
+                      "type": "string",
+                      "description": "Diagnostic reason for the existing Agent readiness decision; not execution authority.",
+                      "enum": [
+                        "runtime_unavailable",
+                        "agent_missing",
+                        "agent_revoked",
+                        "agent_incompatible",
+                        "agent_lease_expired",
+                        "backend_missing",
+                        "backend_not_writable",
+                        "import_capability_missing",
+                        "ready"
+                      ]
                     },
                     "activationBoundToProvider": {
                       "type": "boolean"
@@ -6243,6 +6268,10 @@
                     },
                     "available": {
                       "type": "boolean"
+                    },
+                    "explicitlyDisabled": {
+                      "type": "boolean",
+                      "description": "True only for an authorized actor when the administrator explicitly disabled Media Tools; omission is not evidence of activation."
                     },
                     "links": {
                       "type": "object",
@@ -17207,9 +17236,9 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{32}$"
+              "pattern": "^(sc1_)?[0-9a-f]{32}$"
             },
-            "description": "Opaque Recording artwork ID, not a local filename or provider ID"
+            "description": "Opaque Recording artwork ID or selected Series-cover ID, not a local filename or provider ID"
           },
           {
             "name": "variant",
@@ -17376,14 +17405,35 @@
             "name": "view",
             "in": "query",
             "required": false,
-            "description": "Folder browse or Home discovery; when omitted use keyset list view.",
+            "description": "Folder browse, Home discovery or movie collection members; when omitted use keyset list view.",
             "schema": {
               "type": "string",
               "enum": [
                 "folders",
                 "new",
-                "movies"
+                "movies",
+                "movie-collection"
               ]
+            }
+          },
+          {
+            "name": "movieCollectionOf",
+            "in": "query",
+            "required": false,
+            "description": "Required only for view=movie-collection; a current public member Recording ID.",
+            "schema": {
+              "type": "string",
+              "pattern": "^rec_[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "movieCollectionKey",
+            "in": "query",
+            "required": false,
+            "description": "Required only for view=movie-collection; the clicked card groupKey.",
+            "schema": {
+              "type": "string",
+              "pattern": "^mc1_[0-9a-f]{32}$"
             }
           },
           {
@@ -18374,6 +18424,11 @@
                     "backendId": {
                       "type": "string"
                     },
+                    "historyScope": {
+                      "type": "string",
+                      "enum": ["device", "account"],
+                      "description": "Resolved playback owner; no account or actor identifier. A device scope does not require a Human Account."
+                    },
                     "limit": {
                       "type": "integer",
                       "const": 50
@@ -18488,6 +18543,11 @@
                     "backendId": {
                       "type": "string"
                     },
+                    "historyScope": {
+                      "type": "string",
+                      "enum": ["device", "account"],
+                      "description": "Resolved playback owner; no account or actor identifier. A device scope does not require a Human Account."
+                    },
                     "limit": {
                       "type": "integer",
                       "const": 100
@@ -18570,7 +18630,7 @@
         "description": "Existing ContinueWatching SQLite owner; no native recording identifiers or playback credential in result. A Device's actor is not implicitly an account or another Device. MediaSession profile decides actual start-at support.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
-          "authorization": "Verified current Device credential, media.recording.play@backendId and current public rec_ identity. Own Service-actor progress only; not a Human Account binding."
+          "authorization": "Verified current Device credential, media.recording.play@backendId and current public rec_ identity. Own Service actor, or explicitly bound active Human Account with current exact-backend playback grant."
         },
         "parameters": [
           {
@@ -18626,6 +18686,12 @@
                       "format": "int64",
                       "minimum": 0
                     },
+                    "playbackAccountRevision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 0,
+                      "description": "Revision of the live Device playback-account binding, without any account identifier; older servers may omit it."
+                    },
                     "durationSeconds": {
                       "type": [
                         "integer",
@@ -18676,10 +18742,10 @@
         ],
         "operationId": "updateDeviceRecordingProgress",
         "summary": "Commit confirmed playback progress with optimistic revision",
-        "description": "Device credential and exact backend play grant required. For nonzero progress the caller supplies an active owned sessionId, measured playback position and last observed revision. Position zero clears the resume cursor while retaining its revision fence. A position at or beyond verified duration is treated as completed; no playback is inferred from session lifetime. 409 requires a fresh GET; never blind retry. One request per deliberate checkpoint, pause or stop, not per frame.",
+        "description": "Device credential and exact backend play grant required. For nonzero streaming progress the caller supplies an active owned sessionId, measured playback position and last observed revision. Native local VDR progress instead requires nativeDurationSeconds and playbackAccountRevision plus independent exact one-shot SuiteBridge evidence; no sessionId. Native samples strictly below nativeDurationSeconds remain partial; equality is reserved for independently attested native terminal-frame completion and returns positionSeconds=0 with a new revision. Position zero clears the resume cursor while retaining its revision fence. A position at or beyond verified duration is treated as completed; no playback is inferred from session lifetime. 409 requires a fresh GET; never blind retry. One request per deliberate checkpoint, pause or stop, not per frame.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
-          "authorization": "Verified current Device credential, media.recording.play@backendId and current public rec_ identity. Own Service-actor progress only; not a Human Account binding."
+          "authorization": "Verified current Device credential, media.recording.play@backendId and current public rec_ identity. Own Service actor or explicitly bound active Human Account with current exact-backend playback grant."
         },
         "requestBody": {
           "required": true,
@@ -18713,7 +18779,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "description": "Required for nonzero progress: still-ready session owned by this exact Device and public Recording. Omit for explicit zero reset."
+                    "description": "Required for nonzero streaming progress: still-ready session owned by this exact Device and Recording. Omit for zero reset or separately verified native VDR observation."
                   },
                   "positionSeconds": {
                     "type": "integer",
@@ -18724,6 +18790,18 @@
                     "type": "integer",
                     "format": "int64",
                     "minimum": 0
+                  },
+                  "nativeDurationSeconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "Only for a positive native VDR observation independently attested by the local backend. Mutually exclusive with sessionId; requires playbackAccountRevision. Equality with positionSeconds is reserved for an attested terminal frame."
+                  },
+                  "playbackAccountRevision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "description": "Required with nativeDurationSeconds; must match the live Device-to-account binding."
                   }
                 }
               }
@@ -18959,7 +19037,7 @@
         ],
         "operationId": "controlBrowserRecordingPlaybackSession",
         "summary": "Control an owned Browser Recording playback session",
-        "description": "Uses the existing Recording MediaSession owner for stop, in-session seek, playback-status, track status, audio selection and browser-text subtitle selection. The existing session ID binds the recording; no native Recording ID is accepted or returned for controls. HLS audio replacement uses the established CREATE and owner lifecycle. Device and Live-TV paths are unchanged.",
+        "description": "Uses the existing Recording MediaSession owner for stop, in-session seek, playback-status, track status, audio selection and text and explicitly negotiated bitmap subtitle selection. The existing session ID binds the recording; no native Recording ID is accepted or returned for controls. HLS audio replacement uses the established CREATE and owner lifecycle. Device and Live-TV paths are unchanged.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
           "authorization": "Verified Browser Session, X-CSRF-Token and existing media.recording.play on exact backend."
@@ -19024,6 +19102,14 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 2147483647
+                  },
+                  "deliveryFormat": {
+                    "type": "string",
+                    "enum": [
+                      "webvtt",
+                      "bitmap-png"
+                    ],
+                    "description": "Explicit bitmap-png opt-in. Absent or webvtt preserves legacy text delivery."
                   }
                 },
                 "oneOf": [
@@ -19078,7 +19164,7 @@
         },
         "responses": {
           "200": {
-            "description": "Existing MediaSession result, normalized playback and track state, subtitle off JSON, or WebVTT for supported browser-text subtitles.",
+            "description": "Existing MediaSession result, normalized playback and track state, subtitle off JSON, or WebVTT for supported browser-text subtitles. Bitmap selection with deliveryFormat bitmap-png returns a RecordingBitmapSubtitleManifest.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19122,6 +19208,17 @@
                           "type": "string"
                         }
                       }
+                    },
+                    "deliveryFormat": {
+                      "type": "string",
+                      "const": "bitmap-png"
+                    },
+                    "windowDurationMs": {
+                      "type": "integer",
+                      "const": 60000
+                    },
+                    "basePath": {
+                      "type": "string"
                     }
                   }
                 }
@@ -20121,8 +20218,8 @@
           "Device Recording playback"
         ],
         "operationId": "selectDeviceRecordingSubtitleTrack",
-        "summary": "Select text subtitles or turn subtitle selection off",
-        "description": "Post-Phase-69 source-merged R2, not original accepted 69.F; no installed yaVDR/Hisense evidence. Requires verified Device credential and backend media.recording.play grant. Never fall back to browser-private /api/media/sessions. Every session GET checks active Device/owner; no persistent resume-position API. Device-only validated subtitle selection. Success is text/vtt; charset=utf-8 for a supported text track, or JSON when subtitleTrackId=off. Unsupported bitmap/Teletext remains unsupported. WebVTT projection is at most 1 MiB; no-store/nosniff.",
+        "summary": "Select text or bitmap subtitles, or turn subtitles off",
+        "description": "Post-Phase-69 source-merged R2, not original accepted 69.F; no installed yaVDR/Hisense evidence. Requires verified Device credential and backend media.recording.play grant. Never fall back to browser-private /api/media/sessions. Every session GET checks active Device/owner; no persistent resume-position API. Device-only validated subtitle selection. Success is text/vtt for supported text tracks, JSON for off, or a bitmap manifest on explicit bitmap-png opt-in for admitted DVD/PGS/DVB tracks. Teletext is not supported. Bitmap playback requires the decoder worker. WebVTT projection is at most 1 MiB; no-store/nosniff.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
           "authorization": "Verified VDR-Suite Device credential; active, owned Device session; media.recording.play@backendId for create/mutations (read rechecks current Device credential, session ownership and backend playback grant in the owner registry). Browser session, Basic authentication, or recordings.view alone do not authorize this API.",
@@ -20152,7 +20249,7 @@
         },
         "responses": {
           "200": {
-            "description": "Text WebVTT for supported subtitle tracks, JSON status for off; Content-Type depends on selection.",
+            "description": "WebVTT text, off JSON or negotiated bitmap manifest.",
             "content": {
               "text/vtt": {
                 "schema": {
@@ -20162,7 +20259,14 @@
               },
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeviceRecordingSubtitlesOff"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeviceRecordingSubtitlesOff"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RecordingBitmapSubtitleManifest"
+                    }
+                  ]
                 }
               }
             }
@@ -22384,10 +22488,10 @@
         ],
         "operationId": "deletePublicNativeVdrTimer",
         "summary": "Delete a verified managed VDR native Timer asynchronously",
-        "description": "Exact backend-scoped Device or administrator Browser-session timers.delete mutation. Requires a matching strong ETag from GET and a unique Idempotency-Key. Reserves an ADR-0042 timer.delete operation, dispatched once through the current backend Agent and provider-fenced SuiteBridge. Completion requires a full native Timer absence inventory; uncertain outcomes are reconciled, never blindly retried. Externally owned and unbound Timers are refused pending explicit adoption. Only managed/adopted TimerAssignments with an exact durable Binding are eligible. When the exact bound native Timer is currently recording, the same durable DELETE stops its recorder through the VDR native record control before removing the timer. HTTP 202 is only admission; native absence readback confirms the result. Pending timers remain ineligible.",
+        "description": "Exact backend-scoped Device or authorized Human Browser-session timers.delete mutation. Requires a matching strong ETag from GET and a unique Idempotency-Key. Reserves an ADR-0042 timer.delete operation, dispatched once through the current backend Agent and provider-fenced SuiteBridge. Completion requires a full native Timer absence inventory; uncertain outcomes are reconciled, never blindly retried. Externally owned and unbound Timers are refused by this durable route; the separate direct editor contract handles verified external/unbound Timers without adoption. Only managed/adopted TimerAssignments with an exact durable Binding are eligible. When the exact bound native Timer is currently recording, the same durable DELETE stops its recorder through the VDR native record control before removing the timer. HTTP 202 is only admission; native absence readback confirms the result. Pending timers remain ineligible.",
         "x-vdr-suite-authentication": {
           "actorRequired": true,
-          "authorization": "Device credential with exact timers.delete@backendId, or existing administrator Browser session with CSRF and effective timers.delete@backendId; audited mutation"
+          "authorization": "Device credential with exact timers.delete@backendId, or authenticated Human Browser Session with CSRF and effective timers.delete for that backend via existing AuthorizationService; audited mutation. Administrator role is not required."
         },
         "parameters": [
           {
@@ -22457,7 +22561,7 @@
             "description": "Missing or invalid authentication"
           },
           "403": {
-            "description": "No verified Device credential or exact timers.delete grant"
+            "description": "Missing verified Device or Human Browser authority, required timers.delete permission or Browser CSRF"
           },
           "404": {
             "description": "Target Binding not found"
@@ -25768,6 +25872,244 @@
           }
         }
       }
+    },
+    "/api/v1/media/sessions/{sessionId}/recording/subtitles/{trackId}/{artifact}": {
+      "get": {
+        "tags": [
+          "Media transport"
+        ],
+        "operationId": "getPublicRecordingBitmapSubtitleArtifact",
+        "summary": "Read a recording bitmap subtitle time window or PNG",
+        "description": "Session-authorized media gateway for prepared bitmap tracks. Request window-<absolute milliseconds>.json or cue-N-M.png using the returned basePath. Windows cover 60000 ms and include a carried-in active display; empty rectangles clear it. Existing media grant, active lease and owner authorization apply to every read.",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "Existing session-bound media grant, active route lease and current Device/resource grant, not the generic API actor credential."
+        },
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "description": "Session identity returned by the authorized playback-session control plane.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          },
+          {
+            "name": "trackId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^subtitle-[1-9][0-9]*$"
+            }
+          },
+          {
+            "name": "artifact",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(window-[0-9]+\\.json|cue-[0-9]+-[0-9]+\\.png)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Time-window cue metadata or transparent PNG rectangle.",
+            "headers": {
+              "Cache-Control": {
+                "description": "No caching.",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Content-Type-Options": {
+                "description": "No MIME sniffing.",
+                "schema": {
+                  "type": "string",
+                  "const": "nosniff"
+                }
+              },
+              "Cross-Origin-Resource-Policy": {
+                "description": "Same-origin resource policy.",
+                "schema": {
+                  "type": "string",
+                  "const": "same-origin"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingBitmapSubtitleWindow"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or mismatched scoped media credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Current Device/resource authorization denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invalid media path or stream/artifact not ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "When present, media artifact/stream is not ready; seconds.",
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Only GET is implemented.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No active route lease or incompatible presentation profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Cache read or validation failed."
+          }
+        },
+        "security": [
+          {
+            "mediaSessionCookie": []
+          },
+          {
+            "mediaAuthorization": []
+          }
+        ],
+        "x-vdr-suite-auth-profile": "mediaSession"
+      }
     }
   },
   "components": {
@@ -27741,6 +28083,9 @@
               "cardMetadata": {
                 "$ref": "#/components/schemas/PublicRecordingCardMetadata"
               },
+              "movieCollection": {
+                "$ref": "#/components/schemas/PublicRecordingMovieCollection"
+              },
               "seriesGrouping": {
                 "$ref": "#/components/schemas/PublicRecordingSeriesGrouping"
               },
@@ -27955,6 +28300,24 @@
           }
         }
       },
+      "PublicRecordingMovieCollection": {
+        "type": "object",
+        "required": [
+          "groupKey",
+          "title"
+        ],
+        "properties": {
+          "groupKey": {
+            "type": "string",
+            "pattern": "^mc1_[0-9a-f]{32}$"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 1024
+          }
+        },
+        "description": "Optional backend-scoped native film collection presentation. Not a recording action identity."
+      },
       "PublicRecordingSeriesGrouping": {
         "type": "object",
         "description": "Read-only backend-scoped group key for initial Series presentation; not a folder or recording identifier.",
@@ -28084,8 +28447,21 @@
             },
             "description": "Aliases for previously persisted Series cover overrides."
           },
+          "seriesCoverArtworkId": {
+            "type": "string",
+            "pattern": "^sc1_[0-9a-f]{32}$",
+            "description": "Optional current manual Series-cover artwork reference; fetch through this member's authenticated Recording artwork route. Independent of preferredArtworkId."
+          },
+          "seriesCoverGroupKey": {
+            "type": "string",
+            "pattern": "^sg1_[0-9a-f]{32}$",
+            "description": "The selected manual cover's group alias; prefer an exact seriesGrouping.groupKey match over alias matches."
+          },
           "cardMetadata": {
             "$ref": "#/components/schemas/PublicRecordingCardMetadata"
+          },
+          "movieCollection": {
+            "$ref": "#/components/schemas/PublicRecordingMovieCollection"
           },
           "seriesGrouping": {
             "$ref": "#/components/schemas/PublicRecordingSeriesGrouping"
@@ -28649,6 +29025,10 @@
           },
           "forced": {
             "type": "boolean"
+          },
+          "bitmapDeliveryFormat": {
+            "type": "string",
+            "const": "bitmap-png"
           }
         }
       },
@@ -28696,6 +29076,9 @@
               "string",
               "null"
             ]
+          },
+          "bitmapSelectionSupported": {
+            "type": "boolean"
           }
         }
       },
@@ -28797,11 +29180,19 @@
           },
           "subtitleTrackId": {
             "type": "string",
-            "description": "Canonical subtitle-N index or off; DVB/Teletext cannot be promised as WebVTT."
+            "description": "Canonical subtitle-N index or off. Bitmap tracks require explicit bitmap-png delivery."
           },
           "streamBasePositionSeconds": {
             "type": "integer",
             "minimum": 0
+          },
+          "deliveryFormat": {
+            "type": "string",
+            "enum": [
+              "webvtt",
+              "bitmap-png"
+            ],
+            "description": "Explicit bitmap-png opt-in. Absent or webvtt preserves legacy text delivery."
           }
         }
       },
@@ -29085,6 +29476,139 @@
                   }
                 ]
               }
+            }
+          }
+        }
+      },
+      "RecordingBitmapSubtitleManifest": {
+        "type": "object",
+        "required": [
+          "mediaSession",
+          "deliveryFormat",
+          "windowDurationMs",
+          "basePath"
+        ],
+        "properties": {
+          "mediaSession": {
+            "type": "object",
+            "required": [
+              "id",
+              "state",
+              "subtitleTrackId"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "const": "ready"
+              },
+              "subtitleTrackId": {
+                "type": "string",
+                "pattern": "^subtitle-[1-9][0-9]*$"
+              }
+            }
+          },
+          "deliveryFormat": {
+            "type": "string",
+            "const": "bitmap-png"
+          },
+          "windowDurationMs": {
+            "type": "integer",
+            "const": 60000
+          },
+          "basePath": {
+            "type": "string",
+            "description": "Session-bound relative Public-v1 media path ending with a slash."
+          }
+        }
+      },
+      "RecordingBitmapSubtitleRectangle": {
+        "type": "object",
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height",
+          "forced",
+          "asset"
+        ],
+        "properties": {
+          "x": {
+            "type": "integer"
+          },
+          "y": {
+            "type": "integer"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "forced": {
+            "type": "boolean"
+          },
+          "asset": {
+            "type": "string",
+            "pattern": "^cue-[0-9]+-[0-9]+\\.png$"
+          }
+        }
+      },
+      "RecordingBitmapSubtitleEvent": {
+        "type": "object",
+        "required": [
+          "startMs",
+          "endMs",
+          "canvasWidth",
+          "canvasHeight",
+          "rectangles"
+        ],
+        "properties": {
+          "startMs": {
+            "type": "integer"
+          },
+          "endMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "canvasWidth": {
+            "type": "integer"
+          },
+          "canvasHeight": {
+            "type": "integer"
+          },
+          "rectangles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordingBitmapSubtitleRectangle"
+            }
+          }
+        }
+      },
+      "RecordingBitmapSubtitleWindow": {
+        "type": "object",
+        "required": [
+          "windowStartMs",
+          "windowEndMs",
+          "events"
+        ],
+        "properties": {
+          "windowStartMs": {
+            "type": "integer"
+          },
+          "windowEndMs": {
+            "type": "integer"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordingBitmapSubtitleEvent"
             }
           }
         }

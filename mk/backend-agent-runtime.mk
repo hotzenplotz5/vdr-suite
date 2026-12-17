@@ -71,6 +71,9 @@ backend-agent-command-admin:
 		core/vdr/src/BackendRegistry.cpp \
 		core/vdr/src/BackendRegistryService.cpp \
 		$(AGENT_CONTROL_PLANE_DOMAIN_SRC) \
+		core/operations/src/MutationOperation.cpp \
+		core/operations/src/MutationOperationRepository.cpp \
+		core/addons/media-tools/src/MediaShrinkReviewRepository.cpp \
 		apps/tools/backend_agent_command_admin.cpp \
 		$(LDFLAGS) \
 		-o $(BUILD_DIR)/vdr-suite-backend-agent-command-admin

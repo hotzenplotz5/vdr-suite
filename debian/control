@@ -12,6 +12,12 @@ Build-Depends: debhelper-compat (= 13),
  libcurl4-openssl-dev <!plugin-only>,
  libssl-dev <!plugin-only>,
  libcrypt-dev <!plugin-only>,
+ libheif-dev <!plugin-only>,
+ libavcodec-dev <!plugin-only>,
+ libavformat-dev <!plugin-only>,
+ libavutil-dev <!plugin-only>,
+ libjpeg-dev <!plugin-only>,
+ zlib1g-dev <!plugin-only>,
  nodejs <!plugin-only>
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
@@ -50,8 +56,17 @@ Description: Optional VDR-Suite Media Tools
 Package: vdr-suite-addon-image
 Architecture: any
 Build-Profiles: <!plugin-only>
-Depends: vdr-suite-daemon (>= ${source:Version}), ${misc:Depends}
-Recommends: ffmpeg
+Depends: vdr-suite-daemon (>= ${source:Version}), ${misc:Depends}, ${shlibs:Depends}
+Recommends: ffmpeg, libheif-plugin-libde265
 Description: Optional VDR-Suite Image Gallery
  Browse local picture sources in grid and cover-flow views with slideshow.
  The package is not activated automatically and requires no Backend Agent.
+
+Package: vdr-suite-addon-weather
+Architecture: any
+Build-Profiles: <!plugin-only>
+Depends: vdr-suite-daemon (>= ${source:Version}), ${misc:Depends}
+Suggests: vdr-plugin-weatherforecast
+Description: Optional VDR-Suite Weather interface
+ Provides current weather, forecast and provider configuration in the web UI.
+ The native provider is optional; package installation does not activate it.

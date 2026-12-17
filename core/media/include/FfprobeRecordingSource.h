@@ -21,7 +21,8 @@ class FfprobeRecordingSource
 {
 public:
     FfprobeRecordingPlan commandPlan() const;
+    FfprobeRecordingPlan bitmapSidecarPlan(const std::string& path) const;
 
     FfprobeRecordingResult parse(
-        const std::string& output) const;
+        const std::string& output, bool subtitleOnly = false) const;
 };

@@ -7,8 +7,14 @@ polling = (root / "core/daemon/src/DaemonRuntimePolling.cpp").read_text()
 runtime = (root / "core/daemon/src/DaemonRuntime.cpp").read_text()
 refresh = worker[worker.index("void DaemonRuntime::refreshRecordingCacheForAllBackends("):
                  worker.index("void DaemonRuntime::publishCompletedRecordingRefreshes()")]
-assert refresh.count("recordingCacheRefreshQueue_.failed(backendRuntimeContext->backendId)") == 3, \
-    "repository rejection and both exception paths must retain dirty work"
+assert refresh.count("recordingCacheRefreshQueue_.failed(backendRuntimeContext->backendId)") == 4, \
+    "partial inventory, repository rejection and both exception paths must retain dirty work"
+partial = refresh[refresh.index("if (incomplete) {"):
+                  refresh.index("backendRuntimeContext->recordingInventoryDeferred = false;")]
+assert "recordingCacheRefreshQueue_.failed(" in partial and "continue;" in partial
+assert "markRefreshFailed(" not in partial and "markRefreshFinished(" not in partial
+assert "replaceRecordingsForBackend(" not in partial and "completed(" not in partial
+assert refresh.index("recordingInventoryMissingExistingLocalPath(") < refresh.index("if (incomplete) {")
 for marker in ("else {", "catch (const std::exception& error)", "catch (...)"):
     section = refresh[refresh.index(marker):]
     assert section.index("recordingCacheRefreshQueue_.failed(") < section.index("markRefreshFailed(")

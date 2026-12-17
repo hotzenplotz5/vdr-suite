@@ -48,6 +48,70 @@ int traceGenreStartup(
     return 0;
 }
 
+// Observe both actual statements executed by the production repository,
+// not separately maintained optimized queries or wall-clock CI thresholds.
+struct RecordingOverviewStatements
+{
+    std::string totals;
+    std::string grouping;
+};
+
+int captureRecordingOverview(unsigned int, void* context, void* statementPointer, void*)
+{
+    const char* sql = sqlite3_sql(static_cast<sqlite3_stmt*>(statementPointer));
+    auto& statements = *static_cast<RecordingOverviewStatements*>(context);
+    if (sql && std::strstr(sql, "SELECT COUNT(DISTINCT b.metadata_target_id),COUNT(a.genre_id)"))
+        statements.totals = sql;
+    if (sql && std::strstr(sql, "SELECT g.genre_id,g.label_de,g.label_en,g.known,COUNT(DISTINCT b.metadata_target_id)"))
+        statements.grouping = sql;
+    return 0;
+}
+
+void assertRecordingTotalsPlan(Database& database, GenreIndexRepository& repository,
+    const std::string& backend)
+{
+    RecordingOverviewStatements statements;
+    assert(sqlite3_trace_v2(database.handle(), SQLITE_TRACE_STMT,
+        captureRecordingOverview, &statements) == SQLITE_OK);
+    const auto overview = repository.overview(backend, "recording", 0, 0);
+    assert(sqlite3_trace_v2(database.handle(), 0, nullptr, nullptr) == SQLITE_OK);
+    assert(!statements.totals.empty());
+    assert(!statements.grouping.empty());
+    std::string totalsSql = statements.totals;
+
+    sqlite3_stmt* statement = nullptr;
+    for (const auto* sql : {&statements.totals, &statements.grouping})
+    {
+        const std::string explain = "EXPLAIN QUERY PLAN " + *sql;
+        assert(sqlite3_prepare_v2(database.handle(), explain.c_str(), -1,
+            &statement, nullptr) == SQLITE_OK);
+        bool targetLookup = false;
+        while (sqlite3_step(statement) == SQLITE_ROW)
+        {
+            const auto* detail = reinterpret_cast<const char*>(sqlite3_column_text(statement, 3));
+            if (detail && std::strstr(detail, "idx_suite_metadata_genre_assignments_target") &&
+                std::strstr(detail, "metadata_target_id=?"))
+                targetLookup = true;
+        }
+        sqlite3_finalize(statement);
+        assert(targetLookup);
+    }
+
+    // Check the previous unhinted statement returns the exact same totals.
+    const std::string hint = "INDEXED BY idx_suite_metadata_genre_assignments_target ";
+    const auto index = totalsSql.find(hint);
+    assert(index != std::string::npos);
+    totalsSql.erase(index, hint.size());
+    assert(sqlite3_prepare_v2(database.handle(), totalsSql.c_str(), -1,
+        &statement, nullptr) == SQLITE_OK);
+    assert(sqlite3_bind_text(statement, 1, backend.c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK);
+    assert(sqlite3_bind_text(statement, 2, "recording", -1, SQLITE_STATIC) == SQLITE_OK);
+    assert(sqlite3_step(statement) == SQLITE_ROW);
+    assert(sqlite3_column_int(statement, 0) == overview.distinctItemCount);
+    assert(sqlite3_column_int(statement, 1) == overview.assignmentCount);
+    sqlite3_finalize(statement);
+}
+
 void createSourceSchemas(Database& database)
 {
     assert(database.execute(
@@ -191,6 +255,8 @@ int main()
 
         GenreOverview recordings = repository.overview("a", "recording", 0, 0);
         assert(recordings.distinctItemCount == 7);
+        assertRecordingTotalsPlan(database, repository, "a");
+        assertRecordingTotalsPlan(database, repository, "b");
 
         GenreRecordingPage science = repository.recordingsByGenre(
             "a", "science-fiction", 10, 0);
@@ -215,6 +281,7 @@ int main()
         manualGenre.observedAt = 4000;
         assert(repository.replaceEvidence(manualGenre));
         assert(repository.synchronizeRecordingCache("a"));
+        assertRecordingTotalsPlan(database, repository, "a");
 
         GenreRecordingPage manualHorror = repository.recordingsByGenre(
             "a", "horror", 10, 0);

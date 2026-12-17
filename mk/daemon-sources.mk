@@ -225,6 +225,7 @@ DAEMON_SRC := \
         core/metadata/src/RecordingSeriesHierarchyOverrideRepository.cpp \
         core/daemon/src/SeriesArtworkBackendSettingsService.cpp \
         core/daemon/src/MediaTranscodeBackendSettingsService.cpp \
+        core/daemon/src/MediaCalibrationOperationRuntime.cpp \
         core/daemon/src/RecordingArtworkHttpServer.cpp \
         core/daemon/src/RestfulApiEventStreamClient.cpp \
         core/daemon/src/EmbeddedBackendLifecycle.cpp \
@@ -245,6 +246,8 @@ DAEMON_SRC := \
         core/daemon/src/DaemonLegacyOsdRuntime.cpp \
         core/daemon/src/DaemonRuntimeBackendContext.cpp \
         core/daemon/src/DaemonRuntimeHbbtvEvents.cpp \
+        core/daemon/src/DaemonRuntimeMusicEvents.cpp \
+        core/daemon/src/DaemonRuntimeWeatherEvents.cpp \
         core/daemon/src/DaemonRuntimeInitialization.cpp \
         core/daemon/src/DaemonRuntimePolling.cpp \
         core/daemon/src/DaemonRuntimeEpgCache.cpp \

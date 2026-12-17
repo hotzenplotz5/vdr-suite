@@ -212,7 +212,13 @@
     destroyActivePreview(reason);
   }
 
+  function musicActive() {
+    const shell = global.VdrSuitePlaybackShell;
+    return Boolean(shell && typeof shell.hasMusic === 'function' && shell.hasMusic());
+  }
+
   function currentIntentMatches(token, backendId, channelId) {
+    if (musicActive()) return false;
     const snapshot = heroSnapshot();
     return Boolean(
       snapshot && snapshot.active === true &&
@@ -236,6 +242,7 @@
 
   function schedulePreview() {
     cancelPendingPreview();
+    if (musicActive()) return false;
     const snapshot = heroSnapshot();
     if (!snapshot || snapshot.active !== true ||
         !browserSessionAuthenticated()) return false;

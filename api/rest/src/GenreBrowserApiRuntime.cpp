@@ -15,8 +15,8 @@
 
 #include <algorithm>
 #include <chrono>
-#include <codecvt>
-#include <locale>
+#include <climits>
+#include <cwchar>
 #include <locale.h>
 #include <wctype.h>
 #include <cstdint>
@@ -128,9 +128,16 @@ bool enrichEpgIndex(
     const std::string& normalizedBackendId,
     std::int64_t fromTime,
     std::int64_t untilTime,
-    int enrichmentLimit)
+    int enrichmentLimit,
+    std::int64_t* nextEligibleEpoch = nullptr)
 {
-    if (resolver == nullptr || enrichmentLimit <= 0) return true;
+    if (nextEligibleEpoch)
+        *nextEligibleEpoch = nowEpochSeconds() + TransportRetrySeconds;
+    if (resolver == nullptr || enrichmentLimit <= 0)
+    {
+        if (nextEligibleEpoch) *nextEligibleEpoch = 0;
+        return true;
+    }
 
     bool success = true;
     int remaining = enrichmentLimit;
@@ -141,6 +148,7 @@ bool enrichEpgIndex(
             remaining,
             MaximumEnrichmentBatchSize);
         const std::int64_t now = nowEpochSeconds();
+        bool querySucceeded = false;
         const std::vector<GenreEpgRefreshCandidate> candidates =
             repository.epgRefreshCandidates(
                 normalizedBackendId,
@@ -148,8 +156,15 @@ bool enrichEpgIndex(
                 untilTime,
                 "tvscraper",
                 now - ResolverFreshnessSeconds,
-                batchLimit);
+                batchLimit,
+                &querySucceeded);
 
+        if (!querySucceeded)
+        {
+            if (nextEligibleEpoch)
+                *nextEligibleEpoch = nowEpochSeconds() + TransportRetrySeconds;
+            return false;
+        }
         if (candidates.empty()) break;
 
         for (const GenreEpgRefreshCandidate& candidate : candidates)
@@ -232,14 +247,31 @@ bool enrichEpgIndex(
                     mediaTypeEvidence);
             if (!evidenceStored)
             {
+                // Do not resolve or write the rest of the batch against a
+                // failing store. Uncommitted candidates remain eligible and
+                // the existing retry deadline is calculated below.
                 success = false;
+                break;
             }
         }
 
         remaining -= static_cast<int>(candidates.size());
-        if (static_cast<int>(candidates.size()) < batchLimit) break;
+        // A failed persistence cannot make the same candidate fresh.
+        // Do not immediately rescan it repeatedly within this batch drain.
+        if (!success || static_cast<int>(candidates.size()) < batchLimit) break;
     }
 
+    if (success && nextEligibleEpoch)
+    {
+        if (remaining <= 0)
+            *nextEligibleEpoch = nowEpochSeconds();
+        else
+            success = repository.nextEpgRefreshEpoch(
+                normalizedBackendId, fromTime, untilTime, "tvscraper",
+                ResolverFreshnessSeconds, *nextEligibleEpoch);
+    }
+    if (!success && nextEligibleEpoch)
+        *nextEligibleEpoch = nowEpochSeconds() + TransportRetrySeconds;
     return success;
 }
 }
@@ -416,7 +448,8 @@ bool GenreBrowserApiRuntime::continueEpgEnrichment(
     const std::string& backendId,
     std::int64_t fromTime,
     std::int64_t untilTime,
-    int enrichmentLimit)
+    int enrichmentLimit,
+    std::int64_t* nextEligibleEpoch)
 {
     GenreIndexRepository* repository = nullptr;
     IEpgScraperMetadataResolver* resolver = nullptr;
@@ -428,6 +461,8 @@ bool GenreBrowserApiRuntime::continueEpgEnrichment(
         const auto resolverEntry = epgResolvers_.find(normalizedBackendId);
         if (resolverEntry != epgResolvers_.end()) resolver = resolverEntry->second;
     }
+    if (nextEligibleEpoch)
+        *nextEligibleEpoch = nowEpochSeconds() + TransportRetrySeconds;
     if (repository == nullptr) return false;
 
     normalizeEpgWindow(fromTime, untilTime);
@@ -437,7 +472,8 @@ bool GenreBrowserApiRuntime::continueEpgEnrichment(
         normalizedBackendId,
         fromTime,
         untilTime,
-        enrichmentLimit);
+        enrichmentLimit,
+        nextEligibleEpoch);
 }
 
 bool GenreBrowserApiRuntime::tryHandleGet(
@@ -640,6 +676,16 @@ bool GenreBrowserApiRuntime::recordingCards(
     return true;
 }
 
+bool GenreBrowserApiRuntime::movieCollectionPage(const std::string& backendId,
+    const std::string& provider, long long collectionId, int limit, int offset,
+    GenreRecordingPage& result) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto* repository = readRepository_ ? readRepository_.get() : writerRepository_.get();
+    return repository && repository->movieCollectionPage(
+        backendId, provider, collectionId, limit, offset, result);
+}
+
 std::string GenreBrowserApiRuntime::projectRecordingCard(
     const GenreRecordingItem& source, PublicGenreRecordingItem& target)
 {
@@ -654,6 +700,13 @@ std::string GenreBrowserApiRuntime::projectRecordingCard(
         target.episodeName = source.episodeName;
         target.seasonNumber = source.seasonNumber;
         target.episodeNumber = source.episodeNumber;
+    }
+    else if (source.seriesProvider == "manual" && !source.seriesTitle.empty())
+    {
+        // Locked manual movie metadata has no native/series flag, but it
+        // still owns the canonical title of the recording card.
+        target.cardTitle = source.seriesTitle;
+        target.cardMediaType = "movie";
     }
     else if (source.nativeCardMetadataAvailable)
     {
@@ -690,18 +743,43 @@ std::string GenreBrowserApiRuntime::projectRecordingCard(
         static const auto utf8 = newlocale(LC_CTYPE_MASK, "C.UTF-8", nullptr);
         if (utf8)
         {
-            try
+            // Use an explicit thread locale, never change the process locale.
+            const locale_t previous = uselocale(utf8);
+            if (previous)
             {
-                std::wstring_convert<std::codecvt_utf8<wchar_t>> convert;
-                std::wstring lower;
-                for (wchar_t c : convert.from_bytes(text))
+                struct RestoreLocale
                 {
-                    if (c == L'\u0130') lower += L"i\u0307";
-                    else lower += static_cast<wchar_t>(towlower_l(c, utf8));
+                    locale_t previous;
+                    ~RestoreLocale() { uselocale(previous); }
+                } restore{previous};
+                std::mbstate_t inputState{}, outputState{};
+                std::string lower;
+                bool valid = true;
+                for (std::size_t offset = 0; offset < text.size();)
+                {
+                    wchar_t c = 0;
+                    const auto consumed = std::mbrtowc(&c, text.data() + offset,
+                        text.size() - offset, &inputState);
+                    if (consumed == static_cast<std::size_t>(-1) ||
+                        consumed == static_cast<std::size_t>(-2))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    offset += consumed == 0 ? 1 : consumed;
+                    if (c == L'\u0130') { lower += "i\xCC\x87"; continue; }
+                    char bytes[MB_LEN_MAX];
+                    const auto written = std::wcrtomb(bytes,
+                        static_cast<wchar_t>(towlower_l(c, utf8)), &outputState);
+                    if (written == static_cast<std::size_t>(-1))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    lower.append(bytes, written);
                 }
-                return convert.to_bytes(lower);
+                if (valid) return lower;
             }
-            catch (const std::range_error&) { /* malformed legacy bytes */ }
         }
         for (char& c : text)
             if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));

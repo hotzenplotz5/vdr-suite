@@ -16,7 +16,7 @@ spec.loader.exec_module(addon)
 class AddonTests(unittest.TestCase):
     def test_modules_are_inert_and_have_rules(self):
         manifests = addon.validate_all()
-        self.assertEqual(set(manifests), {"rectools", "image", "music"})
+        self.assertEqual(set(manifests), {"rectools", "image", "music", "weather"})
         self.assertEqual(manifests["rectools"]["package"], "vdr-suite-addon-media-tools")
         for name, manifest in manifests.items():
             self.assertEqual(manifest["state"], "scaffold")

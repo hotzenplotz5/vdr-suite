@@ -283,7 +283,7 @@ IntentCatalogResult AddonActivationIntentRepository::readCatalog(
     auto lease = database_.acquireTransactionLease();
     if (!database_.execute("BEGIN;"))
         return result;
-    // BEGIN gives all three SELECTs a coherent SQLite read snapshot.
+    // BEGIN gives all reviewed SELECTs a coherent SQLite read snapshot.
     // Any invalid/unavailable row fails without returning partial results.
     for (const auto& definition : kReviewedAddonCatalog)
     {
@@ -316,7 +316,7 @@ bool AddonActivationIntentRepository::eligibleForFutureEnable(
     // a currently leased Agent or a freshly published installation snapshot.
     // An offline enable stores no executable provider binding. The actual
     // operation still requires a live, independently verified provider.
-    if ((mutation.moduleId != "rectools" && mutation.moduleId != "image") ||
+    if (!validModule(mutation.moduleId) ||
         backend.backendId != mutation.backendId ||
         !backend.backendFound || !backend.allowed || backend.readOnly)
         return false;
@@ -329,7 +329,7 @@ bool AddonActivationIntentRepository::eligibleForFutureEnable(
         !evidence.versionCompatible && !evidence.handlerRegistered &&
         !evidence.handlerHealthy;
     if (unbound) return true;
-    if (mutation.moduleId == "image") return false; // Local read-only provider, never Agent-pinned.
+    if (mutation.moduleId != "rectools") return false; // Local providers, never Agent-pinned.
     return evidence.moduleId == "rectools" &&
         evidence.packageName == "vdr-suite-addon-media-tools" &&
         evidence.backendId == mutation.backendId &&
