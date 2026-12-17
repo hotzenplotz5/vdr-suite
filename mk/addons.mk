@@ -926,3 +926,7 @@ test-addon-iptv-m3u:
 		core/addons/tests/test_iptv_catalog_repository.cpp \
 		-lsqlite3 -o "$(BUILD_DIR)/addons/test_iptv_catalog_repository"
 	"$(BUILD_DIR)/addons/test_iptv_catalog_repository"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/tests/test_m3u_private_locators.cpp \
+		-o "$(BUILD_DIR)/addons/test_m3u_private_locators"
+	"$(BUILD_DIR)/addons/test_m3u_private_locators"
