@@ -97,3 +97,7 @@ Maintainer screenshot shows actual synthetic test picture in existing VDR-Suite 
 ### Native timer recording acceptance (17.12.2026)
 
 REAL-YAVDR PASS: native IPTV timer on I-1-9900-1, 36 s recording, VDR stopped timer with 0 errors, recording ID 1129, TS 9,240,012 bytes, nonempty native info/index, SuiteBridge recording lookup and visible existing browser recording playback. Test timer/channel removed, retained test recording available, VDR active. Actual audio/seek, native live SuiteBridge MediaSession and EPG/Extepg/MLD still open; see evaluation for observed ancillary log messages. No plugin fork justified. Independent IPTV source development continues.
+
+### Channel visibility finding (17.12.2026)
+
+Native VDR and RESTfulAPI return 345 including I-1-9900-1; persistent Suite channel cache still 344, prior browser 344. Investigate existing change-state/SSE and in-memory public-v1 snapshot before attributing cause to persistence or UI. Temporary test channel retained for diagnosis. No new polling/cache and no restart workaround. See evaluation; general channel publication may need a narrowly scoped fix in existing owner, not IPTV plugin.
