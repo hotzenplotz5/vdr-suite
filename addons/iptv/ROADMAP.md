@@ -93,3 +93,7 @@ REAL-YAVDR PASS: temporary native CURL channel I-1-9900-1 created via NEWC, veri
 ### Native recording playback observation (17.12.2026, 13:19 CET)
 
 Maintainer screenshot shows actual synthetic test picture in existing VDR-Suite recording player, 36 s duration, compatibility mode, 18.9 s buffer and five segments. Visual browser playback evidenced; native timer/recording/index readback, audio/seek/stop and native live SuiteBridge path not yet independently verified. Obtain read-only evidence for retained test recording; no repeat recording needed. See evaluation.
+
+### Native timer recording acceptance (17.12.2026)
+
+REAL-YAVDR PASS: native IPTV timer on I-1-9900-1, 36 s recording, VDR stopped timer with 0 errors, recording ID 1129, TS 9,240,012 bytes, nonempty native info/index, SuiteBridge recording lookup and visible existing browser recording playback. Test timer/channel removed, retained test recording available, VDR active. Actual audio/seek, native live SuiteBridge MediaSession and EPG/Extepg/MLD still open; see evaluation for observed ancillary log messages. No plugin fork justified. Independent IPTV source development continues.
