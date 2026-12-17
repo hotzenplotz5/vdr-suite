@@ -1,6 +1,7 @@
 #include "M3uCatalog.h"
 #include <string_view>
 #include <utility>
+#include <unordered_map>
 
 namespace vdrsuite::iptv {
 namespace {
@@ -48,15 +49,22 @@ Attributes attributes(std::string_view s) {
     return out;
 }
 }
-M3uCatalog parseM3u(std::istream& input, const M3uLimits& limits) {
+M3uCatalog parseM3u(std::istream& input, const M3uLimits& limits,
+                    const M3uCancellationCheck& cancellation) {
     M3uCatalog result;
     M3uEntry pending;
     bool waiting = false, first = true;
     std::size_t bytes = 0;
     // Bound allocations while reading, not after an unbounded getline.
+    const auto cancelled = [&]() {
+        if (cancellation && cancellation()) result.cancelled = true;
+        return result.cancelled;
+    };
     const auto readLine = [&](std::string& line) {
         line.clear();
+        if (cancelled()) return false;
         for (char ch; input.get(ch);) {
+            if (bytes % 4096 == 0 && cancelled()) return false;
             if (bytes == limits.maxBytes ||
                 (ch != '\n' && line.size() == limits.maxLineBytes)) {
                 result.limitExceeded = true;
@@ -118,12 +126,60 @@ M3uCatalog parseM3u(std::istream& input, const M3uLimits& limits) {
     }
     if (waiting) ++result.incomplete;
     result.readError = input.bad() || (input.fail() && !input.eof());
-    if (result.readError || result.limitExceeded) {
+    if (result.readError || result.limitExceeded || result.cancelled) {
         result.entries.clear();
         result.defaults.clear();
     } else if (result.hls) {
         result.entries.clear(); // HLS segment lists are not channel catalogs.
     }
     return result;
+}
+namespace {
+std::string_view tvgId(const M3uEntry& entry) {
+    const auto it = entry.attributes.find("tvg-id");
+    return it == entry.attributes.end() ? std::string_view{} : trim(it->second);
+}
+struct HintOccurrence {
+    std::size_t index = 0;
+    std::size_t count = 0;
+};
+using HintIndex = std::unordered_map<std::string_view, HintOccurrence>;
+HintIndex hintIndex(const M3uCatalog& catalog) {
+    HintIndex index;
+    for (std::size_t i = 0; i < catalog.entries.size(); ++i) {
+        const auto id = tvgId(catalog.entries[i]);
+        if (id.empty()) continue;
+        auto& occurrence = index[id];
+        occurrence.index = i;
+        ++occurrence.count;
+    }
+    return index;
+}
+}
+std::vector<M3uMatch> matchM3uIdentityHints(std::string_view previousSource,
+    const M3uCatalog& previous, std::string_view currentSource,
+    const M3uCatalog& current) {
+    const bool sameSource = !currentSource.empty() && previousSource == currentSource;
+    const auto oldIndex = sameSource ? hintIndex(previous) : HintIndex{};
+    const auto newIndex = hintIndex(current);
+    std::vector<M3uMatch> matches;
+    matches.reserve(current.entries.size());
+    for (const auto& entry : current.entries) {
+        const auto id = tvgId(entry);
+        if (id.empty()) {
+            matches.push_back({M3uMatchState::noHint, std::nullopt});
+            continue;
+        }
+        const auto old = oldIndex.find(id);
+        if (newIndex.at(id).count != 1 ||
+            (old != oldIndex.end() && old->second.count != 1)) {
+            matches.push_back({M3uMatchState::ambiguous, std::nullopt});
+        } else if (old == oldIndex.end()) {
+            matches.push_back({M3uMatchState::unmatched, std::nullopt});
+        } else {
+            matches.push_back({M3uMatchState::candidate, old->second.index});
+        }
+    }
+    return matches;
 }
 }

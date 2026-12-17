@@ -64,5 +64,30 @@ int main() {
     assert(!parseM3u(empty, M3uLimits{0, 0, 0}).limitExceeded);
     std::istringstream zero(one);
     assert(parseM3u(zero, M3uLimits{0, 100, 1}).limitExceeded);
+    std::istringstream cancelled(two);
+    int checks = 0;
+    const auto cancelledCatalog = parseM3u(cancelled, {}, [&] { return ++checks == 6; });
+    assert(cancelledCatalog.cancelled && cancelledCatalog.entries.empty() && cancelledCatalog.defaults.empty());
+    std::istringstream oldInput("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",News\nhttps://example.test/a?token=old\n"
+        "#EXTINF:-1 tvg-id=\"b\",News\nhttps://example.test/b\n"
+        "#EXTINF:-1 tvg-id=\"b\",News HD\nhttps://example.test/hd\n"
+        "#EXTINF:-1,Missing ID\nhttps://example.test/missing\n");
+    std::istringstream newInput("#EXTM3U\n#EXTINF:-1 tvg-id=\"b\",News\nhttps://example.test/b?token=new\n"
+        "#EXTINF:-1 tvg-id=\"a\",Renamed\nhttps://example.test/a?token=new\n"
+        "#EXTINF:-1,Missing ID\nhttps://example.test/missing\n"
+        "#EXTINF:-1 tvg-id=\"c\",New\nhttps://example.test/c\n"
+        "#EXTINF:-1 tvg-id=\"c\",New HD\nhttps://example.test/chd\n");
+    const auto old = parseM3u(oldInput);
+    const auto next = parseM3u(newInput);
+    using vdrsuite::iptv::M3uMatchState;
+    using vdrsuite::iptv::matchM3uIdentityHints;
+    const auto matches = matchM3uIdentityHints("source-a", old, "source-a", next);
+    assert(matches.size() == 5);
+    assert(matches[0].state == M3uMatchState::ambiguous && !matches[0].previousIndex);
+    assert(matches[1].state == M3uMatchState::candidate && matches[1].previousIndex == 0);
+    assert(matches[2].state == M3uMatchState::noHint && !matches[2].previousIndex);
+    assert(matches[3].state == M3uMatchState::ambiguous && matches[4].state == M3uMatchState::ambiguous);
+    const auto different = matchM3uIdentityHints("source-a", old, "source-b", next);
+    assert(different[1].state == M3uMatchState::unmatched && !different[1].previousIndex);
     std::cout << "IPTV M3U catalog parser: PASS\n";
 }
