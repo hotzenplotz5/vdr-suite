@@ -81,3 +81,7 @@ Actual yaVDR host evidence confirms the seahawk VDR 2.8.4 PPA offers `vdr-plugin
 ### Packaged installation checkpoint (17.12.2026)
 
 yaVDR install PASS with existing seahawk package; library ABI suffix .14 and enabled conf.d symlink observed, VDR active with unchanged PID. Native plugin loading and all tune/record/EPG acceptance remain open. No own fork or recipe necessary at this point. See [evaluation](EVALUATION.md#iptv0--packaged-yavdr-installation-17122026).
+
+### Native initialization checkpoint (17.12.2026, 13:01 CET)
+
+REAL-YAVDR plugin load/start and IPTV device creation PASS on existing package, VDR 2.8.4 PID 22575, IPTV 2.6.13/API 14, one IPTV device CardIndex=2. Native SVDRP IPTV command inventory found in upstream source (LIPT/LXML/INFO and mutating helpers); actual channel tune, TS receipt, recording, EPG, SuiteBridge and MLD not verified. See evaluation. No fork required on evidence so far.
