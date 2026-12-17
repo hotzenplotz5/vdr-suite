@@ -851,3 +851,12 @@ test-addon-image-api:
 	"$(BUILD_DIR)/addons/test_image_gallery_api"
 
 test-ci-fast: test-addon-image-api
+
+# Standalone IPTV source parser, no VDR or provider network access.
+.PHONY: test-addon-iptv-m3u
+test-addon-iptv-m3u:
+	mkdir -p "$(BUILD_DIR)/addons"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/tests/test_m3u_catalog.cpp \
+		-o "$(BUILD_DIR)/addons/test_m3u_catalog"
+	"$(BUILD_DIR)/addons/test_m3u_catalog"
