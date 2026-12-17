@@ -77,10 +77,16 @@ M3uCatalog parseM3u(std::istream& input) {
             if (group != pending.attributes.end()) pending.group = group->second;
         } else if (waiting && starts(s, "#EXTGRP:")) {
             if (pending.group.empty()) pending.group = std::string(trim(s.substr(8)));
-        } else if (waiting && starts(s, "#EXTVLCOPT:")) {
-            auto option = s.substr(11);
+        } else if (waiting && (starts(s, "#EXTVLCOPT:") || starts(s, "#KODIPROP:"))) {
+            // Preserve per-entry properties as inert source metadata. They are
+            // never interpreted as executable options or sent to a client here.
+            const bool kodi = starts(s, "#KODIPROP:");
+            const auto option = s.substr(kodi ? 10 : 11);
             const auto equals = option.find('=');
-            if (equals != option.npos) pending.attributes["vlc:" + std::string(option.substr(0, equals))] = std::string(option.substr(equals + 1));
+            if (equals != option.npos) {
+                const auto key = trim(option.substr(0, equals));
+                if (!key.empty()) pending.attributes[std::string(kodi ? "kodi:" : "vlc:") + std::string(key)] = std::string(option.substr(equals + 1));
+            }
         } else if (waiting && s.front() != '#') {
             pending.url = std::string(s);
             if (pending.name.empty()) ++result.incomplete;

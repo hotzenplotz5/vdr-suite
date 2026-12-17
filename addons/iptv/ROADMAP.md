@@ -69,3 +69,7 @@ Maintainer direction: continue on the existing `work/iptv-addon` branch, indepen
 ## Full main integration and reprioritization — 17.12.2026
 
 Complete main merge `bed083cb3029c3231f9839ff6ebd3b66878e0dde` incorporates `ce4abf1472b54d5a4fd1655c5dfec7d50fc785dc`, formerly 596 commits behind; verified 0 behind and five unchanged IPTV files plus the appended IPTV make target against main. New AGENTS fully retrieved (1029 lines) with current performance and CI policy; canonical ADR-0069 consulted. Previous selective synchronization wording above is historical and superseded by complete-main merge direction. Current integrated runtime/CI not verified by this planning change.
+
+## Additional IPTV reference decision — 17.12.2026
+
+Use Zabrimus's maintained IPTV plugin as preferred upstream **if the packaged baseline lacks needed behavior**; no fork at present. Kodi IPTV Simple is the additional C++ format/catch-up reference, Dispatcharr and Threadfin are proxy/source-management references, TSDuck optional TS diagnostic aid. See [evaluation](EVALUATION.md#native-plugin-and-further-reference-checkpoint--17122026). No mandatory new services. Continue IPTV.3 first vertical with M3U metadata interoperability; KODIPROP retained as inert per-entry metadata, actual source-aware identity, publication and playback still open. Keep native plugin input tests and package/ABI proof independent.

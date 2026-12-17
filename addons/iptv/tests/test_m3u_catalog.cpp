@@ -19,6 +19,24 @@ int main() {
     assert(c.entries[0].url == "https://example.test/live?token=one");
     assert(c.entries[1].name == "Film" && c.entries[1].group == "Movies");
     assert(c.entries[2].name == c.entries[3].name && c.entries[2].url != c.entries[3].url);
+    std::istringstream properties("#EXTM3U\n#EXTINF:-1 radio=\"true\",Radio\n"
+        "#KODIPROP:mimetype=audio/aac\n#KODIPROP:inputstream=inputstream.ffmpeg\n"
+        "#KODIPROP:custom=value=with=equals\n#KODIPROP: =ignored\n"
+        "#EXTVLCOPT:http-referrer=https://example.test/a?x=y\nhttps://example.test/radio\n"
+        "#EXTINF:-1 media=\"true\",Film\nhttps://example.test/movie/a.mp4\n"
+        "#EXTINF:-1,Incomplete\n#KODIPROP:mimetype=video/mp2t\n"
+        "#EXTINF:-1,Live\nhttps://example.test/live\n");
+    const auto props = parseM3u(properties);
+    assert(props.entries.size() == 3 && props.incomplete == 1);
+    assert(props.entries[0].attributes.at("radio") == "true");
+    assert(props.entries[0].attributes.at("kodi:mimetype") == "audio/aac");
+    assert(props.entries[0].attributes.at("kodi:inputstream") == "inputstream.ffmpeg");
+    assert(props.entries[0].attributes.at("kodi:custom") == "value=with=equals");
+    assert(props.entries[0].attributes.count("kodi:") == 0);
+    assert(props.entries[0].attributes.at("vlc:http-referrer") == "https://example.test/a?x=y");
+    assert(props.entries[1].attributes.at("media") == "true");
+    assert(props.entries[1].attributes.count("kodi:mimetype") == 0);
+    assert(props.entries[2].attributes.count("kodi:mimetype") == 0);
     std::istringstream hls("#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,Segment\npart.ts\n");
     const auto h = parseM3u(hls);
     assert(h.hls && h.entries.empty());
