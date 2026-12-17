@@ -46,7 +46,10 @@ int main(int argc,char** argv) {
     assert(chmod(file.c_str(),0600)==0);
     const auto future=std::filesystem::path(privateDir)/(a->sourceId+".2.source");
     {std::ofstream orphan(future);orphan<<"unpublished";} // simulated crash before SQL
-    const std::string second="#EXTM3U\n#EXTINF:-1,Other\nhttps://example.test/b\n";
+    const std::string second="#EXTM3U\n#EXTINF:-1 group-title=\"News\",Other\nhttps://example.test/b\n"
+        "#EXTINF:-1 group-title=\"News\",100%_News\nhttps://example.test/c\n"
+        "#EXTINF:-1 group-title=\"Sports\",Match\nhttps://example.test/d\n"
+        "#EXTINF:-1,No group\nhttps://example.test/e\n";
     assert(reopened.update(*active,"New","m3u-file",second));
     const auto edited=repo.read("a",a->sourceId);
     assert(edited&&edited->revision==2&&edited->activeRevision==1);
@@ -57,6 +60,22 @@ int main(int argc,char** argv) {
     assert(reopened.refresh(*edited).state==PersistentRefreshState::published);
     const auto latest=repo.read("a",a->sourceId);
     assert(latest&&repo.page(*latest,{})->at(0).name=="Other");
+    const auto groups=repo.groups(*latest);
+    assert(groups&&groups->size()==3&&groups->at(0).name.empty()&&groups->at(0).count==1);
+    assert(groups->at(1).name=="News"&&groups->at(1).count==2);
+    const auto groupPage=repo.groups(*latest,std::string(""),1);
+    assert(groupPage&&groupPage->size()==1&&groupPage->at(0).name=="News");
+    assert(repo.groups(*latest,std::string("News"),100)->at(0).name=="Sports");
+    const auto matches=repo.page(*latest,{},-1,100,"nEwS");
+    assert(matches&&matches->size()==2&&matches->at(0).name=="Other");
+    assert(repo.page(*latest,{},-1,100,"%_")->at(0).name=="100%_News");
+    assert(repo.page(*latest,std::string("Sports"),-1,100,"news")->empty());
+    assert(repo.page(*latest,std::string("News"),0,100,"news")->size()==1);
+    assert(repo.groups(*latest,{},100,"%_")->at(0).count==1);
+    assert(!repo.page(*latest,{},-1,100,std::string(257,'x')));
+    assert(!repo.groups(*active));
+    auto foreignLatest=*latest;foreignLatest.backendId="b";
+    assert(!repo.groups(foreignLatest));
     if(argc==2){
         const auto http=reopened.create("a","HTTP","m3u-url",std::string(argv[1])+"/redirect");
         assert(http&&reopened.refresh(*http).state==PersistentRefreshState::published);

@@ -183,21 +183,46 @@ std::optional<std::int64_t> IptvCatalogRepository::pruneInactive(const SourceMet
     return sqlite3_changes(db_.handle());
 }
 std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceMetadata& e,
-    const std::optional<std::string>& group, std::int64_t after, std::int64_t limit) {
+    const std::optional<std::string>& group, std::int64_t after, std::int64_t limit, const std::string& search) {
     auto lease = db_.acquireTransactionLease();
     const auto current = read(e.backendId,e.sourceId);
-    if (!current || current->activeGeneration!=e.activeGeneration || limit<0) return std::nullopt;
+    if (!current || current->activeGeneration!=e.activeGeneration || limit<0 ||
+        search.size()>256 || search.find('\0')!=search.npos) return std::nullopt;
     std::vector<CatalogRow> result;
     if (e.activeGeneration.empty()) return result;
     Statement s(db_, group ?
         "SELECT entry_id,name,group_name,kind,provider_hint,position FROM iptv_catalog_entries "
-        "WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND position>?4 AND group_name=?6 ORDER BY position LIMIT ?5;" :
+        "WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND position>?4 AND group_name=?6 "
+        "AND (?7='' OR instr(lower(name),lower(?7))>0 OR instr(lower(group_name),lower(?7))>0) ORDER BY position LIMIT ?5;" :
         "SELECT entry_id,name,group_name,kind,provider_hint,position FROM iptv_catalog_entries "
-        "WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND position>?4 ORDER BY position LIMIT ?5;");
+        "WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND position>?4 "
+        "AND (?7='' OR instr(lower(name),lower(?7))>0 OR instr(lower(group_name),lower(?7))>0) ORDER BY position LIMIT ?5;");
     if (!key(s,e) || !s.text(3,e.activeGeneration) || !s.number(4,after) || !s.number(5,std::min<std::int64_t>(100,limit)) ||
-        (group && !s.text(6,*group))) return std::nullopt;
+        (group && !s.text(6,*group)) || !s.text(7,search)) return std::nullopt;
     int rc;
     while ((rc=s.step())==SQLITE_ROW) result.push_back({s.value(0),s.value(1),s.value(2),s.value(3),s.value(4),s.integer(5)});
+    if (rc!=SQLITE_DONE) return std::nullopt;
+    return result;
+}
+std::optional<std::vector<CatalogGroup>> IptvCatalogRepository::groups(const SourceMetadata& e,
+    const std::optional<std::string>& after, std::int64_t limit, const std::string& search) {
+    auto lease = db_.acquireTransactionLease();
+    const auto current = read(e.backendId,e.sourceId);
+    if (!current || current->activeGeneration!=e.activeGeneration || limit<0 ||
+        search.size()>256 || search.find('\0')!=search.npos) return std::nullopt;
+    std::vector<CatalogGroup> result;
+    if (e.activeGeneration.empty()) return result;
+    Statement s(db_, after ?
+        "SELECT group_name,count(*) FROM iptv_catalog_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 "
+        "AND group_name>?4 AND (?6='' OR instr(lower(name),lower(?6))>0 OR instr(lower(group_name),lower(?6))>0) "
+        "GROUP BY group_name ORDER BY group_name LIMIT ?5;" :
+        "SELECT group_name,count(*) FROM iptv_catalog_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 "
+        "AND (?6='' OR instr(lower(name),lower(?6))>0 OR instr(lower(group_name),lower(?6))>0) "
+        "GROUP BY group_name ORDER BY group_name LIMIT ?5;");
+    if (!key(s,e) || !s.text(3,e.activeGeneration) || (after && !s.text(4,*after)) ||
+        !s.number(5,std::min<std::int64_t>(100,limit)) || !s.text(6,search)) return std::nullopt;
+    int rc;
+    while ((rc=s.step())==SQLITE_ROW) result.push_back({s.value(0),s.integer(1)});
     if (rc!=SQLITE_DONE) return std::nullopt;
     return result;
 }

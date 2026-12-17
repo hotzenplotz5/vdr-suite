@@ -18,6 +18,11 @@ struct CatalogRow {
     std::int64_t position = 0;
 };
 
+struct CatalogGroup {
+    std::string name;
+    std::int64_t count = 0;
+};
+
 // Core-owned metadata only. The caller owns authorization, private locator
 // storage and entry identity reconciliation. No URLs, credentials or raw
 // provider options belong in this repository. No network I/O under its lease.
@@ -51,7 +56,11 @@ public:
     std::optional<std::int64_t> pruneInactive(const SourceMetadata& source, const std::string& generation);
     std::optional<std::vector<CatalogRow>> page(const SourceMetadata& source,
         const std::optional<std::string>& group, std::int64_t after = -1,
-        std::int64_t limit = 50);
+        std::int64_t limit = 50, const std::string& search = {});
+    // Group names use exact binary ordering for the generation-scoped cursor.
+    std::optional<std::vector<CatalogGroup>> groups(const SourceMetadata& source,
+        const std::optional<std::string>& after = {}, std::int64_t limit = 50,
+        const std::string& search = {});
 private:
     Database& db_;
 };
