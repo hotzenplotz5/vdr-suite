@@ -73,3 +73,7 @@ Complete main merge `bed083cb3029c3231f9839ff6ebd3b66878e0dde` incorporates `ce4
 ## Additional IPTV reference decision — 17.12.2026
 
 Use Zabrimus's maintained IPTV plugin as preferred upstream **if the packaged baseline lacks needed behavior**; no fork at present. Kodi IPTV Simple is the additional C++ format/catch-up reference, Dispatcharr and Threadfin are proxy/source-management references, TSDuck optional TS diagnostic aid. See [evaluation](EVALUATION.md#native-plugin-and-further-reference-checkpoint--17122026). No mandatory new services. Continue IPTV.3 first vertical with M3U metadata interoperability; KODIPROP retained as inert per-entry metadata, actual source-aware identity, publication and playback still open. Keep native plugin input tests and package/ABI proof independent.
+
+## IPTV.0 package candidate checkpoint — 17.12.2026
+
+Actual yaVDR host evidence confirms the seahawk VDR 2.8.4 PPA offers `vdr-plugin-iptv=2.6.13+git20261212-12-3080fd9-0yavdr0~resolute`, advertising the reviewed Zabrimus revision prefix and matching VDR ABI dependency. Prefer this existing package; no fork or own Launchpad recipe now. See [evaluation](EVALUATION.md#iptv0--actual-yavdr-package-candidate-evidence-17122026). Plugin not installed; simulated dependency resolution, separately authorized installation, native TS receiver/tune/record/EPG and MLD proof remain open. Continue independent IPTV source work without treating hardware acceptance as a general development gate.
