@@ -25,7 +25,7 @@ VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 
 # Deliberately reviewed source add-ons. TVScraper is an existing native
 # VDR/SuiteBridge metadata provider, not an optional Suite add-on.
-SOURCE_MODULES = frozenset(("rectools", "image", "music", "weather"))
+SOURCE_MODULES = frozenset(("rectools", "image", "music", "weather", "iptv"))
 
 
 class ContractError(ValueError):

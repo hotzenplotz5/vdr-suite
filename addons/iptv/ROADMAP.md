@@ -119,3 +119,7 @@ Next production work within IPTV.1/3/4: connect the source owner and credential-
 ### Extepg host inventory (17.12.2026)
 
 Both Extepg packages are installed and the server is running, but its unit is disabled for automatic startup; no extepg entry under `/etc/vdr/conf.d` and no `/etc/extepg/channelmap.conf` were found. Actual plugin loading, mapping path and end-to-end EPG transfer remain unverified. Keep the current host state unchanged during independent IPTV.1/3/4 development; see EVALUATION.md. No second EPG infrastructure.
+
+### IPTV source layout (17.12.2026)
+
+Maintainer explicitly approved the new `modules/iptv/AGENTS.md` after requesting verification of the existing layout. ADR-0069 source layout clarification places implementation in `addons/iptv/`, while `modules/iptv/` contains only the disabled manifest and documentation/rules for package `vdr-suite-addon-iptv`. The existing source validator, staging and scaffold package tests include IPTV. Installed/runtime catalog, activation, grants, routes and base install are unchanged. This source metadata is not the first playable vertical; continue the existing source-owner and playback work independently.

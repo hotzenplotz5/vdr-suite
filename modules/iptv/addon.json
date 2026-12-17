@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "iptv",
+  "version": "0.1.0",
+  "package": "vdr-suite-addon-iptv",
+  "state": "scaffold",
+  "displayName": "IPTV",
+  "description": "Optional IPTV source catalog and shared playback; metadata only",
+  "entrypoints": [],
+  "capabilities": [],
+  "permissions": [],
+  "dependencies": []
+}

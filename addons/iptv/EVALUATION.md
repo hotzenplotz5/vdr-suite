@@ -160,3 +160,7 @@ Exact product-code head `86ecd41ebedc58326b6669883fae47767a823978`; main `ce4abf
 ## IPTV.6 — actual Extepg host inventory, 17.12.2026 17:53 CET
 
 Maintainer supplied read-only yaVDR output: `extepg-server` version `0.1+git20261216.0a5dc2d-1~local2` and `vdr-plugin-extepg` version `0.0.1+git20261216.5378d22-1~exp1` are both installed (ii). `extepg-server.service` is loaded, active/running, unit-file state disabled (preset enabled). No extepg-named entry was found in `/etc/vdr/conf.d`; `/etc/extepg/channelmap.conf` was not present. Actual plugin loading, effective configuration/channelmap location and EPG transfer remain NOT_VERIFIED; absence at the probed paths alone is not proof of global absence. No installation, configuration change or restart performed. IPTV.6 should reuse the existing Extepg/native EPG owner after verifying its actual contract; no dependency on Extepg activation for independent IPTV.1/3/4 work.
+
+## IPTV.1 — source packaging layout, 17.12.2026
+
+Maintainer approved `modules/iptv/AGENTS.md`; verified existing Media Tools, Image Gallery, Music and Weather layout and ADR-0069. `addons/iptv/` retains implementation. `modules/iptv/` contains the three inert metadata files, recognized by the existing source contract and scaffold package tests. No executable registration, installed/runtime catalog entry, permissions, service, base-install change or host mutation. Runtime integration remains NOT_VERIFIED.
