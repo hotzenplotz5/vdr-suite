@@ -105,3 +105,7 @@ Native VDR and RESTfulAPI return 345 including I-1-9900-1; persistent Suite chan
 ### RESTfulAPI native channel notification investigation (17.12.2026)
 
 Existing SSE socket connected; last recorded channel hints precede controlled native list changes. Reviewed RESTfulAPI 1962a93 and VDR 2.8.4 source: ChannelChange/LiveView ChannelSwitch callbacks are not a complete list-revision signal for NEWC/DELC. Candidate upstream notification gap; verify exact installed package through counter before/after controlled fixture mutation. Prefer existing native revision/state-key and RESTfulAPI tracker/SSE, no new polling, cache or restart workaround. Existing RESTfulAPI fork can be used if correction is needed and scope authorized. See evaluation. Native live and EPG still open; IPTV source development independent.
+
+### Confirmed RESTfulAPI notification defect (17.12.2026, 15:06 CET)
+
+REAL-YAVDR FAIL: controlled DELC and NEWC succeeded but channelsUpdate remained 25297618783740 before/after each. Existing RESTfulAPI/package owner must repair native list-level change detection while preserving fix15.1 and prior patches. See evaluation for exact evidence and acceptance path. No new cache/polling, no IPTV fork. Native live proof remains open; IPTV source work independent. Test channel retained without running source. No further reproduction required.
