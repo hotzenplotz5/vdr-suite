@@ -142,6 +142,23 @@ bool IptvCatalogRepository::publish(const SourceMetadata& e, const std::string& 
         "WHERE backend_id=?1 AND source_id=?2 AND generation=?4);");
     return pending(s,e,g) && s.number(5,count) && changed(db_,s);
 }
+bool IptvCatalogRepository::abandon(const SourceMetadata& e, const std::string& g) {
+    if (g.empty()) return false;
+    auto lease = db_.acquireTransactionLease();
+    Statement s(db_, "UPDATE iptv_sources SET pending_generation='' "
+        "WHERE backend_id=?1 AND source_id=?2 AND revision=?3 AND pending_generation=?4;");
+    return pending(s,e,g) && changed(db_,s);
+}
+std::optional<std::int64_t> IptvCatalogRepository::pruneInactive(const SourceMetadata& e, const std::string& g) {
+    if (g.empty()) return std::nullopt;
+    auto lease = db_.acquireTransactionLease();
+    Statement s(db_, "DELETE FROM iptv_catalog_entries WHERE rowid IN (SELECT rowid FROM iptv_catalog_entries "
+        "WHERE backend_id=?1 AND source_id=?2 AND generation=?3 LIMIT 1000) AND NOT EXISTS "
+        "(SELECT 1 FROM iptv_sources WHERE backend_id=?1 AND source_id=?2 "
+        "AND (active_generation=?3 OR pending_generation=?3));");
+    if (!key(s,e) || !s.text(3,g) || s.step()!=SQLITE_DONE) return std::nullopt;
+    return sqlite3_changes(db_.handle());
+}
 std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceMetadata& e,
     const std::optional<std::string>& group, std::int64_t after, std::int64_t limit) {
     auto lease = db_.acquireTransactionLease();

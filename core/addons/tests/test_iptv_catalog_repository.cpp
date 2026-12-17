@@ -56,6 +56,12 @@ int main() {
     const auto gap = repo.begin(*latest);
     assert(gap && repo.append(*latest,*gap,{{"id1","Gap","Live","live","",1}}));
     assert(!repo.publish(*latest,*gap,1));
+    assert(repo.pruneInactive(*latest,*gap)==0);
+    assert(repo.abandon(*latest,*gap));
+    assert(!repo.abandon(*latest,*gap) && !repo.publish(*latest,*gap,1));
+    assert(repo.pruneInactive(*latest,*gap)==1);
+    assert(repo.pruneInactive(*latest,*replacement)==0);
+    assert(repo.pruneInactive(*latest,*g)==2);
     const auto large = repo.begin(*latest);
     std::vector<CatalogRow> rows;
     for (int i=0;i<201;++i) rows.push_back({"entry"+std::to_string(i),"Channel","Group","live","",i});
@@ -64,6 +70,9 @@ int main() {
     assert(final && repo.page(*final,{},-1,1000)->size()==100);
     assert(repo.page(*final,std::string("Group"),99,100)->size()==100);
     assert(repo.page(*final,{},199,100)->size()==1);
+    assert(repo.pruneInactive(*final,*large)==0);
+    assert(repo.pruneInactive(*final,*replacement)==1);
+    assert(repo.pruneInactive(*final,*replacement)==0);
     db.close();
     assert(db.open(path));
     const auto reopened = repo.read("a",a->sourceId);

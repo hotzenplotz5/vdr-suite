@@ -37,6 +37,10 @@ public:
     // prepare matching private locator material; this is not playback admission.
     bool publish(const SourceMetadata& expected, const std::string& generation,
         std::int64_t expectedCount);
+    bool abandon(const SourceMetadata& expected, const std::string& generation);
+    // Owner has retired this generation's session/read bindings. Remove only
+    // inactive, non-pending metadata in bounded batches; never private files.
+    std::optional<std::int64_t> pruneInactive(const SourceMetadata& source, const std::string& generation);
     std::optional<std::vector<CatalogRow>> page(const SourceMetadata& source,
         const std::optional<std::string>& group, std::int64_t after = -1,
         std::int64_t limit = 50);
