@@ -62,7 +62,7 @@ if __name__ == '__main__':
         try:
             subprocess.run([sys.argv[1], f'http://127.0.0.1:{server.server_port}'],
                            check=True, timeout=20)
-            if sys.argv[2:] == ['--persistent']:
+            if sys.argv[2:] in (['--persistent'], ['--configured']):
                 assert REQUESTS == ['/redirect', '/valid', '/error'], REQUESTS
             else:
                 assert '/slow' in REQUESTS and '/never' not in REQUESTS

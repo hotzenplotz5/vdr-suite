@@ -27,6 +27,11 @@ public:
     bool ensureSchema();
     std::optional<SourceMetadata> create(const std::string& backend,
         const std::string& name, const std::string& kind);
+    // Internal source owner allocates an opaque ID, durably prepares its
+    // private definition, then publishes metadata. No file I/O under the lease.
+    std::optional<std::string> allocateSourceId();
+    std::optional<SourceMetadata> createPrepared(const std::string& backend,
+        const std::string& sourceId, const std::string& name, const std::string& kind);
     std::optional<SourceMetadata> read(const std::string& backend, const std::string& source);
     std::optional<std::vector<SourceMetadata>> list(const std::string& backend);
     bool update(const SourceMetadata& expected, const std::string& name, const std::string& kind);

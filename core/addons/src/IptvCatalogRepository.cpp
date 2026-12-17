@@ -74,12 +74,25 @@ bool IptvCatalogRepository::ensureSchema() {
         "CREATE INDEX IF NOT EXISTS iptv_catalog_group_page ON iptv_catalog_entries"
         "(backend_id,source_id,generation,group_name,position);") && tx.commit();
 }
+std::optional<std::string> IptvCatalogRepository::allocateSourceId() {
+    auto lease = db_.acquireTransactionLease();
+    auto id = randomId(db_);
+    return id.empty() ? std::nullopt : std::optional<std::string>{std::move(id)};
+}
 std::optional<SourceMetadata> IptvCatalogRepository::create(const std::string& backend,
     const std::string& name, const std::string& kind) {
+    const auto id = allocateSourceId();
+    return id ? createPrepared(backend,*id,name,kind) : std::nullopt;
+}
+std::optional<SourceMetadata> IptvCatalogRepository::createPrepared(const std::string& backend,
+    const std::string& id, const std::string& name, const std::string& kind) {
+    if (id.size()!=32 || !std::all_of(id.begin(),id.end(),[](char c) {
+        return (c>='0'&&c<='9')||(c>='a'&&c<='f');
+    })) return std::nullopt;
     auto lease = db_.acquireTransactionLease();
-    const auto id = randomId(db_);
-    Statement s(db_, "INSERT INTO iptv_sources(backend_id,source_id,name,kind,revision) VALUES(?1,?2,?3,?4,1);");
-    if (backend.empty() || name.empty() || kind.empty() || id.empty() || !s.text(1,backend) ||
+    Statement s(db_, "INSERT INTO iptv_sources(backend_id,source_id,name,kind,revision) "
+        "SELECT ?1,?2,?3,?4,1 WHERE NOT EXISTS (SELECT 1 FROM iptv_sources WHERE source_id=?2);");
+    if (backend.empty() || name.empty() || kind.empty() || !s.text(1,backend) ||
         !s.text(2,id) || !s.text(3,name) || !s.text(4,kind) || !changed(db_,s)) return std::nullopt;
     return SourceMetadata{backend,id,name,kind,1,0,{}};
 }

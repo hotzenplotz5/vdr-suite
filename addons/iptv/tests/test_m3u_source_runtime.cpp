@@ -1,0 +1,75 @@
+#include "M3uSourceRuntime.h"
+#include "Database.h"
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sys/stat.h>
+#include <unistd.h>
+
+using namespace vdrsuite::iptv;
+int main(int argc,char** argv) {
+    auto root=(std::filesystem::temp_directory_path()/"iptv-source-owner-XXXXXX").string();
+    assert(mkdtemp(root.data()));
+    const auto privateDir=(std::filesystem::path(root)/"private").string();
+    assert(mkdir(privateDir.c_str(),0700)==0);
+    const auto dbPath=(std::filesystem::path(root)/"fixture.db").string();
+    Database db;
+    assert(db.open(dbPath));
+    IptvCatalogRepository repo(db);
+    M3uSourceRuntime owner(repo,privateDir);
+    assert(owner.initialize());
+    assert(!owner.create("a","bad","m3u-url","file:///etc/passwd"));
+    assert(!owner.create("a","bad","unknown","fixture"));
+    assert(repo.list("a")->empty());
+    const std::string m3u="#EXTM3U\n#EXTINF:-1 tvg-id=\"hint\",News\nhttps://example.test/a?token=fixture\n";
+    assert(chmod(privateDir.c_str(),0755)==0);
+    assert(!owner.create("a","bad","m3u-file",m3u)&&repo.list("a")->empty());
+    assert(chmod(privateDir.c_str(),0700)==0);
+    const auto a=owner.create("a","Playlist","m3u-file",m3u);
+    assert(a&&a->revision==1&&repo.list("a")->size()==1);
+    assert(!repo.createPrepared("b",a->sourceId,"collision","m3u-file"));
+    const auto file=std::filesystem::path(privateDir)/(a->sourceId+".1.source");
+    struct stat st{};assert(stat(file.c_str(),&st)==0&&(st.st_mode&07777)==0600);
+    db.close();assert(db.open(dbPath));
+    M3uSourceRuntime reopened(repo,privateDir);
+    assert(reopened.initialize());
+    assert(reopened.refresh(*a).state==PersistentRefreshState::published);
+    const auto active=repo.read("a",a->sourceId);
+    const auto rows=repo.page(*active,{});
+    assert(rows&&rows->size()==1&&reopened.resolve(*active,rows->at(0).entryId)=="https://example.test/a?token=fixture");
+    auto foreign=*active;foreign.backendId="b";
+    assert(reopened.refresh(foreign).state==PersistentRefreshState::stale);
+    assert(!reopened.update(foreign,"Other","m3u-file",m3u));
+    assert(chmod(file.c_str(),0644)==0);
+    assert(reopened.refresh(*active).state==PersistentRefreshState::privateStorageFailed);
+    assert(chmod(file.c_str(),0600)==0);
+    const auto future=std::filesystem::path(privateDir)/(a->sourceId+".2.source");
+    {std::ofstream orphan(future);orphan<<"unpublished";} // simulated crash before SQL
+    const std::string second="#EXTM3U\n#EXTINF:-1,Other\nhttps://example.test/b\n";
+    assert(reopened.update(*active,"New","m3u-file",second));
+    const auto edited=repo.read("a",a->sourceId);
+    assert(edited&&edited->revision==2&&edited->activeRevision==1);
+    assert(!reopened.update(*active,"Stale","m3u-file",m3u));
+    assert(reopened.refresh(*active).state==PersistentRefreshState::stale);
+    assert(!reopened.resolve(*active,rows->at(0).entryId));
+    assert(repo.page(*edited,{})->size()==1);
+    assert(reopened.refresh(*edited).state==PersistentRefreshState::published);
+    const auto latest=repo.read("a",a->sourceId);
+    assert(latest&&repo.page(*latest,{})->at(0).name=="Other");
+    if(argc==2){
+        const auto http=reopened.create("a","HTTP","m3u-url",std::string(argv[1])+"/redirect");
+        assert(http&&reopened.refresh(*http).state==PersistentRefreshState::published);
+        const auto h=repo.read("a",http->sourceId);
+        assert(h&&repo.page(*h,{})->at(0).name=="News");
+        const auto hrows=repo.page(*h,{});
+        assert(hrows&&reopened.resolve(*h,hrows->at(0).entryId)=="http://example.test/stream?token=fixture");
+        assert(reopened.update(*h,"HTTP edited","m3u-url",std::string(argv[1])+"/error"));
+        const auto changed=repo.read("a",h->sourceId);
+        assert(changed&&reopened.refresh(*changed).state==PersistentRefreshState::acquisitionFailed);
+        assert(repo.read("a",h->sourceId)->activeGeneration==h->activeGeneration);
+        assert(!reopened.resolve(*changed,hrows->at(0).entryId));
+    }
+    db.close();std::filesystem::remove_all(root);
+    std::cout<<"IPTV configured source runtime: PASS\n";
+}
