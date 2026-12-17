@@ -89,3 +89,7 @@ REAL-YAVDR plugin load/start and IPTV device creation PASS on existing package, 
 ### Native TS receive checkpoint (17.12.2026, 13:12 CET)
 
 REAL-YAVDR PASS: temporary native CURL channel I-1-9900-1 created via NEWC, verified through LSTC/LIPT; Streamdev returned 3,953,076 bytes of synthetic H.264/AAC TS in 15 s, FFprobe identified both streams. Channel 11 WELT remained selected, VDR active, test channel removed with verified LIPT empty. Streamdev thread priority errors recorded separately; no blanket service privilege change. Native timer recording, existing SuiteBridge/MediaSession playback and EPG/MLD remain open. No own plugin fork needed on current evidence. See [evaluation](EVALUATION.md#iptv0--actual-native-curl-ts-receive-and-streamdev-readback-17122026-1312-cet).
+
+### Native recording playback observation (17.12.2026, 13:19 CET)
+
+Maintainer screenshot shows actual synthetic test picture in existing VDR-Suite recording player, 36 s duration, compatibility mode, 18.9 s buffer and five segments. Visual browser playback evidenced; native timer/recording/index readback, audio/seek/stop and native live SuiteBridge path not yet independently verified. Obtain read-only evidence for retained test recording; no repeat recording needed. See evaluation.
