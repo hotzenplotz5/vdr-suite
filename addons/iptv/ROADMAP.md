@@ -85,3 +85,7 @@ yaVDR install PASS with existing seahawk package; library ABI suffix .14 and ena
 ### Native initialization checkpoint (17.12.2026, 13:01 CET)
 
 REAL-YAVDR plugin load/start and IPTV device creation PASS on existing package, VDR 2.8.4 PID 22575, IPTV 2.6.13/API 14, one IPTV device CardIndex=2. Native SVDRP IPTV command inventory found in upstream source (LIPT/LXML/INFO and mutating helpers); actual channel tune, TS receipt, recording, EPG, SuiteBridge and MLD not verified. See evaluation. No fork required on evidence so far.
+
+### Native TS receive checkpoint (17.12.2026, 13:12 CET)
+
+REAL-YAVDR PASS: temporary native CURL channel I-1-9900-1 created via NEWC, verified through LSTC/LIPT; Streamdev returned 3,953,076 bytes of synthetic H.264/AAC TS in 15 s, FFprobe identified both streams. Channel 11 WELT remained selected, VDR active, test channel removed with verified LIPT empty. Streamdev thread priority errors recorded separately; no blanket service privilege change. Native timer recording, existing SuiteBridge/MediaSession playback and EPG/MLD remain open. No own plugin fork needed on current evidence. See [evaluation](EVALUATION.md#iptv0--actual-native-curl-ts-receive-and-streamdev-readback-17122026-1312-cet).
