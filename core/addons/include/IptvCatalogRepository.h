@@ -37,6 +37,9 @@ public:
     // prepare matching private locator material; this is not playback admission.
     bool publish(const SourceMetadata& expected, const std::string& generation,
         std::int64_t expectedCount);
+    // Playback resolution is stricter than browse: stale configuration and
+    // old catalog generations must not admit new streams.
+    std::optional<CatalogRow> resolveActive(const SourceMetadata& expected, const std::string& entryId);
     bool abandon(const SourceMetadata& expected, const std::string& generation);
     // Owner has retired this generation's session/read bindings. Remove only
     // inactive, non-pending metadata in bounded batches; never private files.

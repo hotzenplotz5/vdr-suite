@@ -141,9 +141,12 @@ std::optional<std::vector<PrivateLocator>> M3uPrivateLocators::readAll(const std
     if(!reader.valid) return {};
     std::vector<PrivateLocator> result;
     result.reserve(reader.count);
+    std::uint64_t total=0;
     for(std::size_t pos=0;pos<reader.count;++pos) {
         auto item=reader.get(pos);
         if(!item) return {};
+        total+=item->url.size()+1+item->hint.size();
+        if(total>MaxPayload) return {};
         result.push_back(std::move(*item));
     }
     return result;

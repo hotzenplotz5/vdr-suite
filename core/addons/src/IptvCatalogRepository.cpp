@@ -112,8 +112,8 @@ std::optional<std::string> IptvCatalogRepository::begin(const SourceMetadata& e)
     auto lease = db_.acquireTransactionLease();
     const auto g = randomId(db_);
     Statement s(db_, "UPDATE iptv_sources SET pending_generation=?4 "
-        "WHERE backend_id=?1 AND source_id=?2 AND revision=?3;");
-    if (g.empty() || !pending(s,e,g) || !changed(db_,s)) return std::nullopt;
+        "WHERE backend_id=?1 AND source_id=?2 AND revision=?3 AND active_generation=?5;");
+    if (g.empty() || !pending(s,e,g) || !s.text(5,e.activeGeneration) || !changed(db_,s)) return std::nullopt;
     return g;
 }
 bool IptvCatalogRepository::append(const SourceMetadata& e, const std::string& g, const std::vector<CatalogRow>& rows) {
@@ -141,6 +141,16 @@ bool IptvCatalogRepository::publish(const SourceMetadata& e, const std::string& 
         "AND (SELECT count(*)=?5 AND min(position)=0 AND max(position)=?5-1 FROM iptv_catalog_entries "
         "WHERE backend_id=?1 AND source_id=?2 AND generation=?4);");
     return pending(s,e,g) && s.number(5,count) && changed(db_,s);
+}
+std::optional<CatalogRow> IptvCatalogRepository::resolveActive(const SourceMetadata& e, const std::string& entryId) {
+    if (e.activeGeneration.empty() || entryId.empty() || e.revision!=e.activeRevision) return std::nullopt;
+    auto lease = db_.acquireTransactionLease();
+    Statement s(db_, "SELECT c.entry_id,c.name,c.group_name,c.kind,c.provider_hint,c.position "
+        "FROM iptv_catalog_entries c JOIN iptv_sources m ON m.backend_id=c.backend_id AND m.source_id=c.source_id "
+        "WHERE m.backend_id=?1 AND m.source_id=?2 AND m.revision=?3 AND m.active_revision=m.revision "
+        "AND m.active_generation=?4 AND c.generation=m.active_generation AND c.entry_id=?5;");
+    if (!pending(s,e,e.activeGeneration) || !s.text(5,entryId) || s.step()!=SQLITE_ROW) return std::nullopt;
+    return CatalogRow{s.value(0),s.value(1),s.value(2),s.value(3),s.value(4),s.integer(5)};
 }
 bool IptvCatalogRepository::abandon(const SourceMetadata& e, const std::string& g) {
     if (g.empty()) return false;

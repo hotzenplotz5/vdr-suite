@@ -930,3 +930,11 @@ test-addon-iptv-m3u:
 		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/tests/test_m3u_private_locators.cpp \
 		-o "$(BUILD_DIR)/addons/test_m3u_private_locators"
 	"$(BUILD_DIR)/addons/test_m3u_private_locators"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include \
+		$$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp \
+		addons/iptv/tests/test_m3u_persistent_catalog.cpp -lsqlite3 \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_m3u_persistent_catalog"
+	"$(BUILD_DIR)/addons/test_m3u_persistent_catalog"
