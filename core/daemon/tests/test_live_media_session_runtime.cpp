@@ -295,7 +295,12 @@ public:
             ::setsockopt(client,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
             SSL* tls=SSL_new(ctx_);
             assert(tls && SSL_set_fd(tls,client) == 1);
-            handshake_=SSL_accept(tls)==1;
+            // TLS backends can finish the server handshake before the client
+            // reports peer verification. No application byte may arrive.
+            if (SSL_accept(tls)==1) {
+                char byte;
+                receivedHttp_ = SSL_read(tls, &byte, 1) > 0;
+            }
             SSL_free(tls);
             ::close(client);
         });
@@ -309,13 +314,14 @@ public:
     const std::string& url() const { return url_; }
     void verifyRejected() {
         if (server_.joinable()) server_.join();
-        assert(accepted_ && !handshake_);
+        assert(accepted_);
+        assert(!receivedHttp_);
     }
 private:
     SSL_CTX* ctx_=nullptr;
     int listener_=-1;
     std::string url_;
-    std::atomic<bool> accepted_{false}, handshake_{false};
+    std::atomic<bool> accepted_{false}, receivedHttp_{false};
     std::thread server_;
 };
 
@@ -1293,14 +1299,14 @@ int main()
     {
         // The original transport gap was an outer playlist over HTTP
         // handing an untrusted HTTPS segment to another demuxer. The exact
-        // nested segment must instead fail the libcurl TLS handshake.
+        // nested segment must instead fail libcurl peer verification.
         IptvUntrustedTlsFixture tls;
         IptvHttpFixture fixture("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n"+tls.url()+"\n#EXT-X-ENDLIST\n");
         auto input = vdrsuite::iptv::IptvLiveHttpInput::open(fixture.locator());
         assert(input);
         const int fd = input->takeReadFd();
         assert(readIptvInput(fd, 1).empty());
-        assert(input->failureReason() == "iptv_stream_http_failed");
+        assert(input->failureReason() == "iptv_stream_tls_verification_failed");
         ::close(fd);
         fixture.verifySingleRequest();
         tls.verifyRejected();
@@ -1385,7 +1391,7 @@ int main()
         assert(rejected);
         const int reader = rejected->takeReadFd();
         assert(readIptvInput(reader, 1).empty());
-        assert(rejected->failureReason() == "iptv_stream_http_failed");
+        assert(rejected->failureReason() == "iptv_stream_tls_verification_failed");
         ::close(reader);
         tlsKey.verifyRejected();
         untrusted.verifySingleRequest();

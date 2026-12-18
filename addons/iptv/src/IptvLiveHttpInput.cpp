@@ -28,7 +28,7 @@
 namespace vdrsuite::iptv {
 namespace {
 
-enum class Result { pending, streaming, complete, httpFailed, hlsUnsupported, cancelled };
+enum class Result { pending, streaming, complete, tlsFailed, httpFailed, hlsUnsupported, cancelled };
 enum class Transfer { detect, playlist, key, init, segment, direct };
 constexpr std::size_t MaxPlaylistBytes = 2 * 1024 * 1024;
 constexpr std::size_t TsPacketBytes = 188;
@@ -396,7 +396,9 @@ struct IptvLiveHttpInput::State {
                 if (!set(part == CURLUPART_USER ? CURLOPT_USERNAME : CURLOPT_PASSWORD, decoded)) return false;
             }
         }
-        if (curl_easy_perform(handle) != CURLE_OK) return false;
+        const auto transferResult = curl_easy_perform(handle);
+        if (transferResult == CURLE_PEER_FAILED_VERIFICATION) result = Result::tlsFailed;
+        if (transferResult != CURLE_OK) return false;
         long status = 0;
         char* effective = nullptr;
         if (curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK ||
@@ -535,7 +537,8 @@ struct IptvLiveHttpInput::State {
         secret.clear();
         handle = nullptr;
         if (cancelled.load()) result = Result::cancelled;
-        else if (result.load() != Result::complete && result.load() != Result::hlsUnsupported)
+        else if (result.load() != Result::complete && result.load() != Result::tlsFailed &&
+                 result.load() != Result::hlsUnsupported)
             result = Result::httpFailed;
         ::shutdown(writeFd, SHUT_WR);
     }
@@ -572,6 +575,7 @@ bool IptvLiveHttpInput::fragmentedMp4() const {
 std::string IptvLiveHttpInput::failureReason() const {
     switch (state_->result.load()) {
     case Result::hlsUnsupported: return "iptv_hls_input_not_available";
+    case Result::tlsFailed: return "iptv_stream_tls_verification_failed";
     case Result::httpFailed: return "iptv_stream_http_failed";
     case Result::cancelled: return "iptv_stream_cancelled";
     default: return {};
