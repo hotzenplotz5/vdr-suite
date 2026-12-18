@@ -255,5 +255,27 @@ int main()
             (std::vector<std::string>{"backend-a"}));
     }
 
+    // Source definitions are administrator-only writes, with existing CSRF.
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+        assert(fixture.grantRepository.ensureGrant(fixture.actorId, "media.live.play", "backend-a"));
+        auto request=fixture.mutationRequest("/api/v1/addons/iptv/sources","backend-a");
+        fixture.addBrowserAuthentication(request,true);
+        const auto denied=fixture.gate.evaluate(request);
+        assert(!denied.allowed && denied.rejection.statusCode==403);
+    }
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+        assert(fixture.grantRepository.ensureGrant(fixture.actorId, "role.admin", "*"));
+        auto request=fixture.mutationRequest("/api/v1/addons/iptv/sources","backend-a");
+        fixture.addBrowserAuthentication(request,false);
+        const auto noCsrf=fixture.gate.evaluate(request);
+        assert(!noCsrf.allowed);
+        fixture.addBrowserAuthentication(request,true);
+        const auto allowed=fixture.gate.evaluate(request);
+        assert(allowed.allowed && allowed.protectedMutation &&
+            allowed.authorizationDecision.permission=="role.admin" &&
+            allowed.authorizationDecision.backendId=="*");
+    }
     return 0;
 }

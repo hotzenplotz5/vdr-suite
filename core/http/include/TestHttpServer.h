@@ -131,6 +131,7 @@ public:
         iptvActivationLookup_=std::move(lookup);
     }
     void setIptvBrowseApi(IptvBrowseLookup lookup) { iptvBrowseLookup_=std::move(lookup); }
+    void setIptvSourceMutation(AddonSourceMutation mutation) { iptvSourceMutation_=std::move(mutation); }
 
     HttpServerResponse handleRequest(
         const HttpServerRequest& request) const override;
@@ -179,6 +180,7 @@ private:
     AddonActivationMutation iptvActivationMutation_;
     AddonActivationLookup iptvActivationLookup_;
     IptvBrowseLookup iptvBrowseLookup_;
+    AddonSourceMutation iptvSourceMutation_;
     std::unique_ptr<Database> securityDatabase_;
     std::unique_ptr<AccountabilityEventRepository>
         accountabilityEventRepository_;

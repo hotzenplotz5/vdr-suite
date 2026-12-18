@@ -2485,6 +2485,12 @@ HttpServerResponse TestHttpServer::handleRequest(
                 ? iptvActivationMutation_(gate.context,request.body)
                 : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/sources")
+        {
+            apiResponse=iptvSourceMutation_
+                ? iptvSourceMutation_(gate.context,request.body)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_runtime_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/weather/settings")
         {
             apiResponse=weatherMutationLookup_

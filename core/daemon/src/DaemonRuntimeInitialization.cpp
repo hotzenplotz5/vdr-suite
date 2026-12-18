@@ -30,6 +30,7 @@
 #include "../../../addons/music/include/MusicMutationApi.h"
 #include "../../../addons/weather/include/WeatherApi.h"
 #include "../../../addons/iptv/include/IptvBrowseApi.h"
+#include "../../../addons/iptv/include/IptvSourceMutation.h"
 #include "MusicMediaSessionRuntime.h"
 #include "MediaAccessCredentialHttp.h"
 #include <fstream>
@@ -7897,6 +7898,44 @@ bool DaemonRuntime::initialize()
         enabled = repository && intent.intent.desiredEnabled;
         return std::nullopt;
     };
+    browserHttpServer->setIptvSourceMutation(
+        [this,iptvAdmission](const RequestSecurityContext&,const std::string& body)->ApiResponse {
+            using namespace vdrsuite::iptv;
+            SourceMutationRequest q;
+            if (!parseSourceMutation(body,q))
+                return browse_detail::error(422,"invalid_iptv_source_request");
+            BrowseRequest inventory;
+            inventory.endpoint=BrowseEndpoint::Sources;
+            inventory.backendId=q.backendId;
+            bool enabled=false; std::int64_t activationRevision=0;
+            IptvCatalogRepository* repository=nullptr;
+            if (auto failure=iptvAdmission(inventory,enabled,activationRevision,repository)) return *failure;
+            if (!repository || !iptvSourceRuntime_ || !backendAccessPolicy_ || !backendRegistryService_)
+                return browse_detail::error(503,"iptv_runtime_unavailable");
+            const auto access=backendAccessPolicy_->canWriteToBackend(*backendRegistryService_,q.backendId);
+            if (!access.backendFound || !access.allowed || access.readOnly)
+                return browse_detail::error(403,"iptv_backend_write_denied");
+            // Only persist the private definition. Acquisition is a distinct
+            // worker operation, never implicit in an administrative save.
+            std::optional<SourceMetadata> saved;
+            if (q.sourceId.empty()) {
+                saved=iptvSourceRuntime_->create(q.backendId,q.name,q.kind,q.input);
+            } else {
+                const auto existing=repository->read(q.backendId,q.sourceId);
+                if (!existing) return browse_detail::error(404,"iptv_source_unavailable");
+                if (existing->revision!=q.expectedRevision)
+                    return browse_detail::error(409,"iptv_source_revision_conflict");
+                if (iptvSourceRuntime_->update(*existing,q.name,q.kind,q.input))
+                    saved=repository->read(q.backendId,q.sourceId);
+            }
+            if (!saved) return browse_detail::error(422,"iptv_source_not_saved");
+            using browse_detail::quote;
+            return browse_detail::json(q.sourceId.empty()?201:200,
+                "{\"backendId\":"+quote(saved->backendId)+",\"sourceId\":"+quote(saved->sourceId)+
+                ",\"revision\":"+std::to_string(saved->revision)+",\"name\":"+quote(saved->name)+
+                ",\"kind\":"+quote(saved->kind)+",\"generation\":"+quote(saved->activeGeneration)+
+                ",\"catalogCurrent\":"+(!saved->activeGeneration.empty()&&saved->revision==saved->activeRevision?"true":"false")+"}");
+        });
     browserHttpServer->setIptvBrowseApi(
         [this,iptvAdmission](const RequestSecurityContext&,const std::string& uri,
             const std::string& authorizedBackend,DeferredProviderRead* deferred)->ApiResponse {

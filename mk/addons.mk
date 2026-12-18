@@ -951,3 +951,6 @@ test-addon-iptv-m3u:
 		addons/iptv/tests/test_iptv_browse_api.cpp -lsqlite3 \
 		-o "$(BUILD_DIR)/addons/test_iptv_browse_api"
 	"$(BUILD_DIR)/addons/test_iptv_browse_api"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include -I core/agent/include \
+		addons/iptv/tests/test_iptv_source_mutation.cpp -o "$(BUILD_DIR)/addons/test_iptv_source_mutation"
+	"$(BUILD_DIR)/addons/test_iptv_source_mutation"

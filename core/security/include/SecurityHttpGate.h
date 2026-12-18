@@ -164,6 +164,7 @@ public:
         const bool isAddonSourceMutation =
             isPost && (path == "/api/v1/addons/rectools/sources" ||
                        path == "/api/v1/addons/image/sources" ||
+                       path == "/api/v1/addons/iptv/sources" ||
                        path == "/api/v1/addons/weather/settings");
         const bool isAddonSourceRead =
             request.method == "GET" &&
