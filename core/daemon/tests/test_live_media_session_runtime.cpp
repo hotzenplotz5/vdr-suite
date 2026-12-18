@@ -1005,7 +1005,7 @@ int main()
         assert(decode.success && decode.output.empty());
     }
     {
-        IptvHttpFixture fixture("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=AES-128,URI=\"private.key\"\n#EXTINF:2,\nsegment.ts\n");
+        IptvHttpFixture fixture("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"private.key\"\n#EXTINF:2,\nsegment.ts\n");
         auto issued = issueIptv();
         assert(issued.issued);
         const auto provision = iptvRuntime.provisionHttpStream(
@@ -1213,6 +1213,92 @@ int main()
         fixture.verifySingleRequest();
         tls.verifyRejected();
     }
+    {
+        // Use an independent fixture IV and compare the entire decoded byte stream.
+        const std::string firstKey("0123456789abcdef"), nextKey(16, '\0');
+        const auto encrypt = [&](const std::string& key, unsigned char hi, unsigned char lo) {
+            unsigned char iv[16]{};
+            iv[14] = hi;
+            iv[15] = lo;
+            std::string encrypted(iptvBytes.size()+16, '\0');
+            auto* output = reinterpret_cast<unsigned char*>(encrypted.data());
+            auto* ctx = EVP_CIPHER_CTX_new();
+            assert(ctx && EVP_EncryptInit_ex(ctx, EVP_aes_128_cbc(), nullptr,
+                reinterpret_cast<const unsigned char*>(key.data()), iv) == 1);
+            int count = 0, tail = 0;
+            assert(EVP_EncryptUpdate(ctx, output, &count,
+                reinterpret_cast<const unsigned char*>(iptvBytes.data()), iptvBytes.size()) == 1);
+            assert(EVP_EncryptFinal_ex(ctx, output+count, &tail) == 1);
+            EVP_CIPHER_CTX_free(ctx);
+            encrypted.resize(count+tail);
+            return encrypted;
+        };
+        const std::string header = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:258\n";
+        const std::string declaration = "#EXT-X-KEY:METHOD=AES-128,URI=\"key?a=b,c\"\n";
+        const std::string playlist = header + declaration +
+            "#EXTINF:1,\na.ts\n#EXTINF:1,\nb.ts\n"
+            "#EXT-X-KEY:URI=\"key2\",IV=0xABC,KEYFORMAT=\"identity\",METHOD=AES-128\n"
+            "#EXTINF:1,\nc.ts\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:1,\nd.ts\n#EXT-X-ENDLIST\n";
+        IptvHttpFixture encrypted(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", playlist, false, 200, {}},
+            {"/key?a=b,c", firstKey, false, 200, {}},
+            {"/a.ts", encrypt(firstKey,1,2), false, 200, {}},
+            {"/b.ts", encrypt(firstKey,1,3), false, 200, {}},
+            {"/key2", nextKey, false, 200, {}},
+            {"/c.ts", encrypt(nextKey,10,188), false, 200, {}},
+            {"/d.ts", iptvBytes, false, 200, {}}
+        });
+        auto input = vdrsuite::iptv::IptvLiveHttpInput::open(encrypted.locator());
+        assert(input);
+        const int fd = input->takeReadFd();
+        assert(readIptvInput(fd, iptvBytes.size()*5) == iptvBytes+iptvBytes+iptvBytes+iptvBytes);
+        assert(input->failureReason().empty());
+        ::close(fd);
+        encrypted.verifyRequests(7);
+
+        for (const auto length : {15, 17}) {
+            IptvHttpFixture invalid(std::vector<IptvHttpFixture::Reply>{
+                {"/live?token=synthetic-secret", header+declaration+"#EXTINF:1,\na.ts\n#EXT-X-ENDLIST\n", false, 200, {}},
+                {"/key?a=b,c", std::string(length,'x'), false, 200, {}}
+            });
+            auto failed = vdrsuite::iptv::IptvLiveHttpInput::open(invalid.locator());
+            assert(failed);
+            const int reader = failed->takeReadFd();
+            assert(readIptvInput(reader, 1).empty());
+            assert(failed->failureReason() == "iptv_stream_http_failed");
+            ::close(reader);
+            invalid.verifyRequests(2);
+        }
+        // Flip a padding byte through the preceding CBC block. Earlier TS
+        // bytes may have streamed already, but finalization must fail.
+        auto damaged = encrypt(firstKey,1,2);
+        damaged[damaged.size()-17] ^= 1;
+        IptvHttpFixture corrupt(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", header+declaration+"#EXTINF:1,\na.ts\n#EXT-X-ENDLIST\n", false, 200, {}},
+            {"/key?a=b,c", firstKey, false, 200, {}},
+            {"/a.ts", damaged, false, 200, {}}
+        });
+        auto broken = vdrsuite::iptv::IptvLiveHttpInput::open(corrupt.locator());
+        assert(broken);
+        const int stream = broken->takeReadFd();
+        assert(readIptvInput(stream, iptvBytes.size()+1).size() < iptvBytes.size());
+        assert(broken->failureReason() == "iptv_stream_http_failed");
+        ::close(stream);
+        corrupt.verifyRequests(3);
+
+        IptvUntrustedTlsFixture tlsKey;
+        IptvHttpFixture untrusted(header+"#EXT-X-KEY:METHOD=AES-128,URI=\""+tlsKey.url()+
+            "\"\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST\n");
+        auto rejected = vdrsuite::iptv::IptvLiveHttpInput::open(untrusted.locator());
+        assert(rejected);
+        const int reader = rejected->takeReadFd();
+        assert(readIptvInput(reader, 1).empty());
+        assert(rejected->failureReason() == "iptv_stream_http_failed");
+        ::close(reader);
+        tlsKey.verifyRejected();
+        untrusted.verifySingleRequest();
+    }
+    std::cout << "IPTV_HLS_AES128=PASS" << std::endl;
     std::cout << "IPTV_HLS_LIVE_MEDIASESSION=PASS" << std::endl;
     assert(transport.openCount == nativeOpens && transport.closeCount == nativeCloses);
     std::cout << "IPTV_HTTP_LIVE_MEDIASESSION=PASS" << std::endl;

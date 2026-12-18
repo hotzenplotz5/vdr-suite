@@ -4,6 +4,10 @@
 #include <curl/curl.h>
 #include <algorithm>
 #include <atomic>
+#include <array>
+#include <cstring>
+#include <openssl/evp.h>
+#include <openssl/crypto.h>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -25,7 +29,7 @@ namespace vdrsuite::iptv {
 namespace {
 
 enum class Result { pending, streaming, complete, httpFailed, hlsUnsupported, cancelled };
-enum class Transfer { detect, playlist, segment, direct };
+enum class Transfer { detect, playlist, key, segment, direct };
 constexpr std::size_t MaxPlaylistBytes = 2 * 1024 * 1024;
 constexpr std::size_t TsPacketBytes = 188;
 
@@ -44,19 +48,72 @@ bool number(std::string_view value, std::uint64_t& result) {
     return parsed.ec == std::errc{} && parsed.ptr == value.data()+value.size();
 }
 
+using Block = std::array<unsigned char, 16>;
+
+struct KeySpec {
+    std::string uri;
+    std::optional<Block> iv;
+};
+
+// RFC 8216 identity keys. Quoted URI values may themselves contain commas.
+std::optional<KeySpec> parseKey(std::string_view attrs) {
+    KeySpec key;
+    bool method = false, format = false, versions = false;
+    while (!attrs.empty()) {
+        const auto eq = attrs.find('=');
+        if (!eq || eq == attrs.npos) return {};
+        const auto name = attrs.substr(0, eq);
+        attrs.remove_prefix(eq + 1);
+        const bool quoted = starts(attrs, "\"");
+        if (quoted) attrs.remove_prefix(1);
+        const auto end = attrs.find(quoted ? '"' : ',');
+        if (quoted && end == attrs.npos) return {};
+        const auto value = attrs.substr(0, end);
+        if (value.empty() || value.find('\0') != value.npos) return {};
+        attrs.remove_prefix(value.size() + (quoted ? 1 : 0));
+        if (!attrs.empty()) {
+            if (attrs.front() != ',' || attrs.size() == 1) return {};
+            attrs.remove_prefix(1);
+        }
+        if (name == "METHOD" && !method && !quoted && value == "AES-128") method = true;
+        else if (name == "URI" && quoted && key.uri.empty()) key.uri = std::string(value);
+        else if (name == "KEYFORMAT" && quoted && !format && value == "identity") format = true;
+        else if (name == "KEYFORMATVERSIONS" && quoted && !versions && value == "1") versions = true;
+        else if (name == "IV" && !quoted && !key.iv && value.size() > 2 && value.size() <= 34 &&
+                 (starts(value, "0x") || starts(value, "0X"))) {
+            Block iv{};
+            for (std::size_t i = 2; i < value.size(); ++i) {
+                unsigned int digit = 0;
+                if (std::from_chars(value.data()+i, value.data()+i+1, digit, 16).ec != std::errc{}) return {};
+                const auto shift = value.size()-1-i;
+                iv[15-shift/2] |= static_cast<unsigned char>(digit << (4*(shift%2)));
+            }
+            key.iv = iv;
+        } else return {};
+    }
+    if (!method || key.uri.empty()) return {};
+    return key;
+}
+
+struct Segment {
+    std::string uri;
+    std::shared_ptr<const KeySpec> key;
+};
+
 struct Playlist {
     std::string variant;
-    std::vector<std::string> segments;
+    std::vector<Segment> segments;
     std::uint64_t sequence = 0;
     std::uint64_t duration = 0;
     bool ended = false;
 };
 
-// Classic clear, full-segment MPEG-TS HLS. Other profiles are still
+// Classic clear or AES-128 full-segment MPEG-TS HLS. Other profiles are still
 // unsupported, rather than passing their private URLs to an external demuxer.
 std::optional<Playlist> parsePlaylist(std::string_view text) {
     if (starts(text, "\xef\xbb\xbf")) text.remove_prefix(3);
     Playlist out;
+    std::shared_ptr<const KeySpec> key;
     bool first = true, segmentPending = false, variantPending = false;
     bool master = false, media = false;
     while (!text.empty()) {
@@ -90,7 +147,14 @@ std::optional<Playlist> parsePlaylist(std::string_view text) {
             if (master) return {};
             out.ended = true;
         } else if (starts(line, "#EXT-X-KEY:")) {
-            if (line != "#EXT-X-KEY:METHOD=NONE") return {};
+            if (master) return {};
+            media = true;
+            if (line == "#EXT-X-KEY:METHOD=NONE") key.reset();
+            else {
+                auto spec = parseKey(line.substr(11));
+                if (!spec) return {};
+                key = std::make_shared<KeySpec>(std::move(*spec));
+            }
         } else if (starts(line, "#EXT-X-MAP:") || starts(line, "#EXT-X-BYTERANGE:") ||
                    starts(line, "#EXT-X-PART:") || line == "#EXT-X-I-FRAMES-ONLY" ||
                    line == "#EXT-X-GAP" || starts(line, "#EXT-X-SESSION-KEY:")) {
@@ -103,7 +167,7 @@ std::optional<Playlist> parsePlaylist(std::string_view text) {
                 if (out.variant.empty()) out.variant = std::string(line);
                 variantPending = false;
             } else if (segmentPending) {
-                out.segments.emplace_back(line);
+                out.segments.push_back({std::string(line), key});
                 segmentPending = false;
             } else return {};
         }
@@ -164,6 +228,13 @@ struct IptvLiveHttpInput::State {
     std::string playlistBytes;
     Transfer mode = Transfer::detect;
     std::size_t segmentBytes = 0;
+    struct Secret {
+        Block bytes{};
+        std::size_t used = 0;
+        ~Secret() { clear(); }
+        void clear() { OPENSSL_cleanse(bytes.data(), bytes.size()); used = 0; }
+    } secret;
+    std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> cipher{nullptr, EVP_CIPHER_CTX_free};
     std::mutex waitMutex;
     std::condition_variable wake;
 
@@ -222,21 +293,36 @@ struct IptvLiveHttpInput::State {
         }
         if (mode == Transfer::playlist) return appendPlaylist(data, bytes);
         if (mode == Transfer::direct) return sendBytes(data, bytes);
+        if (mode == Transfer::key) {
+            if (bytes > secret.bytes.size()-secret.used) return false;
+            std::memcpy(secret.bytes.data()+secret.used, data, bytes);
+            secret.used += bytes;
+            return true;
+        }
         if (mode == Transfer::segment) {
-            // Validate TS packet sync at every packet boundary, including
-            // split curl callbacks, before sending those bytes to the worker.
-            for (std::size_t pos = (TsPacketBytes-segmentBytes%TsPacketBytes)%TsPacketBytes;
-                 pos < bytes; pos += TsPacketBytes) {
-                if (static_cast<unsigned char>(data[pos]) != 0x47) {
-                    result = Result::hlsUnsupported;
-                    return false;
-                }
-            }
-            segmentBytes += bytes;
-            if (bytes) result = Result::streaming;
-            return sendBytes(data, bytes);
+            if (!cipher) return emitTs(data, bytes);
+            std::array<unsigned char, CURL_MAX_WRITE_SIZE + EVP_MAX_BLOCK_LENGTH> plain;
+            int n = 0;
+            if (bytes > CURL_MAX_WRITE_SIZE || EVP_DecryptUpdate(cipher.get(), plain.data(), &n,
+                    reinterpret_cast<const unsigned char*>(data), static_cast<int>(bytes)) != 1) return false;
+            return emitTs(reinterpret_cast<const char*>(plain.data()), static_cast<std::size_t>(n));
         }
         return true; // incomplete detection prefix
+    }
+
+    bool emitTs(const char* data, std::size_t bytes) {
+        // Validate TS packet sync at every packet boundary, including
+        // split curl callbacks, before sending those bytes to the worker.
+        for (std::size_t pos = (TsPacketBytes-segmentBytes%TsPacketBytes)%TsPacketBytes;
+             pos < bytes; pos += TsPacketBytes) {
+            if (static_cast<unsigned char>(data[pos]) != 0x47) {
+                result = Result::hlsUnsupported;
+                return false;
+            }
+        }
+        segmentBytes += bytes;
+        if (bytes) result = Result::streaming;
+        return sendBytes(data, bytes);
     }
 
     static std::size_t receive(char* data, std::size_t size, std::size_t count,
@@ -283,6 +369,14 @@ struct IptvLiveHttpInput::State {
             status < 200 || status >= 300 ||
             curl_easy_getinfo(handle, CURLINFO_EFFECTIVE_URL, &effective) != CURLE_OK || !effective) return false;
         effectiveUrl = effective;
+        if (mode == Transfer::key) return secret.used == secret.bytes.size();
+        if (mode == Transfer::segment && cipher) {
+            Block tail{};
+            int n = 0;
+            if (EVP_DecryptFinal_ex(cipher.get(), tail.data(), &n) != 1 ||
+                !emitTs(reinterpret_cast<const char*>(tail.data()), static_cast<std::size_t>(n))) return false;
+            cipher.reset();
+        }
         if (mode == Transfer::segment && (!segmentBytes || segmentBytes % TsPacketBytes)) {
             result = Result::hlsUnsupported;
             return false;
@@ -323,12 +417,30 @@ struct IptvLiveHttpInput::State {
                 Clock::time_point::max() - requested);
             const auto interval = std::chrono::milliseconds(std::min(parsed->duration*1000,
                 static_cast<std::uint64_t>(maxDelay.count())));
+            const KeySpec* loaded = nullptr;
             for (; next < end; ++next) {
-                const auto segment = resolveUrl(playlistUrl, parsed->segments[next-parsed->sequence]);
+                const auto& item = parsed->segments[next-parsed->sequence];
+                const auto segment = resolveUrl(playlistUrl, item.uri);
                 std::string effective;
+                if (loaded != item.key.get()) {
+                    secret.clear();
+                    loaded = item.key.get();
+                    if (loaded && !fetch(resolveUrl(playlistUrl, loaded->uri), Transfer::key, effective))
+                        return false;
+                }
+                if (loaded) {
+                    Block iv{};
+                    if (loaded->iv) iv = *loaded->iv;
+                    else for (unsigned i = 0; i < 8; ++i)
+                        iv[15-i] = static_cast<unsigned char>(next >> (8*i));
+                    cipher.reset(EVP_CIPHER_CTX_new());
+                    if (!cipher || EVP_DecryptInit_ex(cipher.get(), EVP_aes_128_cbc(), nullptr,
+                            secret.bytes.data(), iv.data()) != 1) return false;
+                }
                 if (!fetch(segment, Transfer::segment, effective)) return false;
                 advanced = sent = true;
             }
+            secret.clear();
             if (parsed->ended) return sent;
             // HLS origin playlist reload, not browser status polling. Wait
             // from the last playlist request, half a target when unchanged.
@@ -355,6 +467,8 @@ struct IptvLiveHttpInput::State {
                     result = Result::complete;
             }
         } catch (...) {}
+        cipher.reset();
+        secret.clear();
         handle = nullptr;
         if (cancelled.load()) result = Result::cancelled;
         else if (result.load() != Result::complete && result.load() != Result::hlsUnsupported)
