@@ -357,18 +357,37 @@ struct IptvLiveHttpInput::State {
         // One and the same private HTTP policy for initial stream, master,
         // media playlist, and every segment, including redirects.
         if (!http_detail::configure(handle, locator) ||
+            !set(CURLOPT_HTTPAUTH, static_cast<long>(CURLAUTH_BASIC)) ||
             !set(CURLOPT_LOW_SPEED_LIMIT, 1L) || !set(CURLOPT_LOW_SPEED_TIME, 5L) ||
             !set(CURLOPT_FAILONERROR, 1L) ||
             !set(CURLOPT_WRITEFUNCTION, receive) || !set(CURLOPT_WRITEDATA, this) ||
             !set(CURLOPT_NOPROGRESS, 0L) ||
             !set(CURLOPT_XFERINFOFUNCTION, progress) || !set(CURLOPT_XFERINFODATA, this)) return false;
+        // Bind userinfo to this transfer explicitly. Reset above prevents
+        // credentials from persisting into a different segment origin.
+        if (locator.find('@') != std::string::npos) {
+            std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> url(curl_url(), curl_url_cleanup);
+            if (!url || curl_url_set(url.get(), CURLUPART_URL, locator.c_str(), 0) != CURLUE_OK) return false;
+            for (const auto part : {CURLUPART_USER, CURLUPART_PASSWORD}) {
+                char* decoded = nullptr;
+                const auto code = curl_url_get(url.get(), part, &decoded, CURLU_URLDECODE);
+                if (code == CURLUE_NO_USER || code == CURLUE_NO_PASSWORD) continue;
+                if (code != CURLUE_OK) return false;
+                std::unique_ptr<char, decltype(&curl_free)> owned(decoded, curl_free);
+                if (!set(part == CURLUPART_USER ? CURLOPT_USERNAME : CURLOPT_PASSWORD, decoded)) return false;
+            }
+        }
         if (curl_easy_perform(handle) != CURLE_OK) return false;
         long status = 0;
         char* effective = nullptr;
         if (curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK ||
             status < 200 || status >= 300 ||
             curl_easy_getinfo(handle, CURLINFO_EFFECTIVE_URL, &effective) != CURLE_OK || !effective) return false;
-        effectiveUrl = effective;
+        // Some curl versions redact userinfo from EFFECTIVE_URL. Preserve
+        // the supplied base for relative paths only when no redirect occurred.
+        long redirects = 0;
+        if (curl_easy_getinfo(handle, CURLINFO_REDIRECT_COUNT, &redirects) != CURLE_OK) return false;
+        effectiveUrl = redirects == 0 ? locator : effective;
         if (mode == Transfer::key) return secret.used == secret.bytes.size();
         if (mode == Transfer::segment && cipher) {
             Block tail{};

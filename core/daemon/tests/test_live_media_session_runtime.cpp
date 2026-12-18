@@ -16,6 +16,7 @@
 #include <cassert>
 #include <cerrno>
 #include <chrono>
+#include <cctype>
 #include <csignal>
 #include <cstddef>
 #include <cstdlib>
@@ -185,8 +186,14 @@ public:
                 request.append(buffer, static_cast<std::size_t>(n));
             }
             assert(request.find("GET " + reply.path + " ") != std::string::npos);
-            if (reply.requireBasicAuth) assert(request.find("Authorization: Basic ") != std::string::npos);
-            if (reply.forbidBasicAuth) assert(request.find("Authorization:") == std::string::npos);
+            std::string headers = request.substr(request.find("\r\n"));
+            std::transform(headers.begin(), headers.end(), headers.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            if (reply.requireBasicAuth && headers.find("\r\nauthorization: basic ") == std::string::npos) {
+                std::cerr << "Missing Basic authentication on fixture request " << requests_.load() << std::endl;
+                assert(false);
+            }
+            if (reply.forbidBasicAuth) assert(headers.find("\r\nauthorization:") == std::string::npos);
             const auto sendAll = [client](const std::string& value) {
                 std::size_t offset = 0;
                 while (offset < value.size()) {
