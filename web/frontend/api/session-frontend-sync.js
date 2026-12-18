@@ -794,7 +794,7 @@
     return Promise.resolve(session.restore()).then(action);
   }
 
-  function createLiveSession(backendId, channel, replacesSessionId, iptv) {
+  function createLiveSession(backendId, channel, replacesSessionId, iptv, hlsQuality) {
     const api = global.VdrSuiteClientApi;
     const id = channelId(channel);
     const replacement = replacesSessionId ? safeSessionId(replacesSessionId) : '';
@@ -813,6 +813,7 @@
       channelId: id,
       capabilities: liveCapabilities()
     };
+    if (iptv && (hlsQuality === '720p' || hlsQuality === '480p')) body.hlsQuality = hlsQuality;
     if (replacement) body.replacesSessionId = replacement;
 
     return afterBrowserSessionRestore(function () {
@@ -1240,6 +1241,8 @@
         const detail = text(error && (error.code || error.message));
         const message = detail.includes('iptv_hls_input_not_available')
           ? 'Diese HLS-Quelle wird noch nicht unterstützt.'
+          : detail.includes('iptv_stream_tls_verification_failed')
+            ? 'Das Zertifikat der IPTV-Quelle konnte nicht bestätigt werden.'
           : detail.includes('iptv_catalog_changed')
             ? 'Die Playlist wurde geändert. Bitte den Sender erneut auswählen.'
             : 'IPTV konnte nicht wiedergegeben werden' + (detail ? ': ' + detail : '.');
@@ -1357,7 +1360,7 @@
         backendId,
         channel,
         replacesSessionId || '',
-        iptv
+        iptv, settings.hlsQuality
       ).then(function (session) {
         const mediaSession = session && session.mediaSession;
         const id = safeSessionId(mediaSession && mediaSession.id);

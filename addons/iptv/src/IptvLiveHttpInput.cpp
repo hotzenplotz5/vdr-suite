@@ -100,6 +100,69 @@ struct Segment {
     std::shared_ptr<const KeySpec> key;
 };
 
+struct Variant {
+    std::string uri;
+    std::uint64_t width = 0, height = 0, bandwidth = 0;
+    bool audioOnly = false;
+};
+
+// Read only top-level attributes. A quoted CODECS list can itself contain commas.
+Variant variantInfo(std::string_view attrs) {
+    Variant v;
+    while (!attrs.empty()) {
+        const auto eq = attrs.find('=');
+        if (eq == attrs.npos) break;
+        const auto name = attrs.substr(0, eq);
+        attrs.remove_prefix(eq+1);
+        const bool quoted = starts(attrs, "\"");
+        if (quoted) attrs.remove_prefix(1);
+        const auto end = attrs.find(quoted ? '"' : ',');
+        if (quoted && end == attrs.npos) break;
+        const auto value = attrs.substr(0, end);
+        attrs.remove_prefix(value.size() + (quoted ? 1 : 0));
+        if (name == "RESOLUTION") {
+            const auto x = value.find('x');
+            std::uint64_t w = 0, h = 0;
+            if (x != value.npos && number(value.substr(0,x), w) && number(value.substr(x+1), h) && w && h) {
+                v.width = w;
+                v.height = h;
+            }
+        } else if (name == "BANDWIDTH") {
+            std::uint64_t rate = 0;
+            if (number(value, rate)) v.bandwidth = rate;
+        } else if (name == "CODECS" && value.find(',') == value.npos) {
+            v.audioOnly = starts(value,"mp4a") || starts(value,"ac-3") ||
+                starts(value,"ec-3") || starts(value,"opus");
+        }
+        if (attrs.empty() || attrs.front() != ',') break;
+        attrs.remove_prefix(1);
+    }
+    return v;
+}
+
+struct Quality {
+    int width = 0, height = 0, preferred = 0;
+
+    bool fits(const Variant& v) const {
+        return (width <= 0 || v.width <= static_cast<std::uint64_t>(width)) &&
+            (height <= 0 || v.height <= static_cast<std::uint64_t>(height)) &&
+            (preferred <= 0 || v.height <= static_cast<std::uint64_t>(preferred));
+    }
+
+    bool prefer(const Variant& a, const Variant& b) const {
+        if (b.uri.empty()) return true;
+        const bool aAudio = a.audioOnly && !a.height, bAudio = b.audioOnly && !b.height;
+        if (aAudio != bAudio) return !aAudio;
+        if (!a.height || !b.height) return a.height > b.height;
+        if (fits(a) != fits(b)) return fits(a);
+        // Prefer the largest fitting rendition. If all exceed the preference,
+        // select the smallest available video for the existing adaptation path.
+        if (a.height != b.height) return fits(a) ? a.height > b.height : a.height < b.height;
+        if (a.width != b.width) return fits(a) ? a.width > b.width : a.width < b.width;
+        return a.bandwidth > b.bandwidth;
+    }
+};
+
 struct Playlist {
     std::string variant;
     std::string initUri;
@@ -111,7 +174,8 @@ struct Playlist {
 
 // Classic clear or AES-128 full-segment MPEG-TS HLS. Other profiles are still
 // unsupported, rather than passing their private URLs to an external demuxer.
-std::optional<Playlist> parsePlaylist(std::string_view text) {
+std::optional<Playlist> parsePlaylist(std::string_view text, const Quality& quality) {
+    Variant candidate, selected;
     if (starts(text, "\xef\xbb\xbf")) text.remove_prefix(3);
     Playlist out;
     std::shared_ptr<const KeySpec> key;
@@ -131,6 +195,7 @@ std::optional<Playlist> parsePlaylist(std::string_view text) {
         if (starts(line, "#EXT-X-STREAM-INF:")) {
             if (media || variantPending) return {};
             master = true;
+            candidate = variantInfo(line.substr(std::string_view("#EXT-X-STREAM-INF:").size()));
             variantPending = true;
         } else if (starts(line, "#EXT-X-TARGETDURATION:")) {
             if (master || !number(line.substr(22), out.duration) || !out.duration ||
@@ -174,9 +239,8 @@ std::optional<Playlist> parsePlaylist(std::string_view text) {
         } else if (line.front() != '#') {
             if (line.find('\0') != std::string_view::npos) return {};
             if (variantPending) {
-                // Use the provider's first variant, never open several
-                // variants or silently substitute another source.
-                if (out.variant.empty()) out.variant = std::string(line);
+                candidate.uri = std::string(line);
+                if (quality.prefer(candidate, selected)) selected = std::move(candidate);
                 variantPending = false;
             } else if (segmentPending) {
                 out.segments.push_back({std::string(line), key});
@@ -185,6 +249,7 @@ std::optional<Playlist> parsePlaylist(std::string_view text) {
         }
     }
     if (first || segmentPending || variantPending) return {};
+    if (master) out.variant = std::move(selected.uri);
     if (master) return !out.variant.empty() && !media ? std::optional<Playlist>(std::move(out)) : std::nullopt;
     if (!media || !out.duration || out.sequence > std::numeric_limits<std::uint64_t>::max() - out.segments.size())
         return {};
@@ -230,6 +295,7 @@ std::string resolveUrl(const std::string& base, const std::string& reference) {
 } // namespace
 
 struct IptvLiveHttpInput::State {
+    Quality quality;
     int readFd = -1;
     int writeFd = -1;
     std::atomic<bool> cancelled{false};
@@ -432,13 +498,13 @@ struct IptvLiveHttpInput::State {
     bool followHls(std::string requestUrl, std::string playlistUrl) {
         using Clock = std::chrono::steady_clock;
         auto requested = Clock::now();
-        auto parsed = parsePlaylist(playlistBytes);
+        auto parsed = parsePlaylist(playlistBytes, quality);
         if (!parsed) return unsupported();
         if (!parsed->variant.empty()) {
             requestUrl = resolveUrl(playlistUrl, parsed->variant);
             requested = Clock::now();
             if (!fetch(requestUrl, Transfer::playlist, playlistUrl)) return false;
-            parsed = parsePlaylist(playlistBytes);
+            parsed = parsePlaylist(playlistBytes, quality);
             if (!parsed || !parsed->variant.empty()) return unsupported();
         }
 
@@ -517,7 +583,7 @@ struct IptvLiveHttpInput::State {
             }
             requested = Clock::now();
             if (!fetch(requestUrl, Transfer::playlist, playlistUrl)) return false;
-            parsed = parsePlaylist(playlistBytes);
+            parsed = parsePlaylist(playlistBytes, quality);
             if (!parsed || !parsed->variant.empty()) return unsupported();
         }
     }
@@ -549,9 +615,11 @@ IptvLiveHttpInput::IptvLiveHttpInput(std::unique_ptr<State> state)
 
 IptvLiveHttpInput::~IptvLiveHttpInput() = default;
 
-std::unique_ptr<IptvLiveHttpInput> IptvLiveHttpInput::open(const std::string& locator) {
+std::unique_ptr<IptvLiveHttpInput> IptvLiveHttpInput::open(const std::string& locator,
+    int maxWidth, int maxHeight, int preferredHeight) {
     if (locator.empty() || locator.find('\0') != std::string::npos || !http_detail::initializeCurl()) return {};
     auto state = std::make_unique<State>();
+    state->quality = {maxWidth, maxHeight, preferredHeight};
     int sockets[2];
     if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) != 0) return {};
     state->readFd = sockets[0];

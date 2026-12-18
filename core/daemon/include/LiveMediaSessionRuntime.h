@@ -83,7 +83,8 @@ public:
         const std::string& grantId,
         const std::string& backendId,
         const std::string& privateLocator,
-        const ClientMediaCapabilities& clientCapabilities);
+        const ClientMediaCapabilities& clientCapabilities,
+        int preferredHlsHeight = 0);
 
     // Compatibility entry point for branch-local callers while 65.B is being
     // closed out. It provisions the same direct stream and must not re-enable

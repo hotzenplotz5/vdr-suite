@@ -1107,6 +1107,54 @@ int main()
         assert(sessions.findSession(id)->state == "ended");
         fixture.verifySingleRequest();
         assert(fixture.disconnected());
+
+        const std::string master = "#EXTM3U\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=120000,CODECS=\"mp4a.40.2\"\naudio.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=3840x2160\nuhd.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nfull.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720\nlow.m3u8\n"
+            "#EXT-X-STREAM-INF:CODECS=\"avc1.4d401f,mp4a.40.2\",RESOLUTION=1280x720,BANDWIDTH=2500000\nhd.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=854x480\nsd.m3u8\n";
+        const std::string media = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nchunk.ts\n#EXT-X-ENDLIST\n";
+        // Go through the browser controller. Only the chosen playlist may
+        // be requested and neither its URI nor the master URL may escape.
+        IptvHttpFixture quality(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", master, false, 200, {}},
+            {"/hd.m3u8", media, false, 200, {}},
+            {"/chunk.ts", iptvBytes, true, 200, {}}
+        });
+        auto preferred = body(identity);
+        preferred.insert(1, "\"hlsQuality\":\"720p\",");
+        const auto chosen = controller.handleIptvRequest(preferred, actor, BackendId,
+            [&](const std::string&, const vdrsuite::iptv::PlaybackIdentity&) {
+                return vdrsuite::iptv::PlaybackLocator{200,"",quality.locator()};
+            });
+        assert(chosen.statusCode == 201 && chosen.body.find(".m3u8") == std::string::npos);
+        const auto begin = chosen.body.find("\"id\":\"") + 6;
+        const auto chosenId = chosen.body.substr(begin, chosen.body.find('"', begin)-begin);
+        auto closeChosen = stop;
+        closeChosen.replace(closeChosen.find(id), id.size(), chosenId);
+        assert(controller.handleIptvRequest(closeChosen, actor, BackendId, {}).statusCode == 200);
+        quality.verifyRequests(3);
+        assert(quality.disconnected());
+        const auto checkVariant = [&](int maxHeight, int preferredHeight, const std::string& path) {
+            IptvHttpFixture check(std::vector<IptvHttpFixture::Reply>{
+                {"/live?token=synthetic-secret", master, false, 200, {}},
+                {path, media, false, 200, {}},
+                {"/chunk.ts", iptvBytes, false, 200, {}}
+            });
+            auto input = vdrsuite::iptv::IptvLiveHttpInput::open(check.locator(),1920,maxHeight,preferredHeight);
+            assert(input);
+            const int fd = input->takeReadFd();
+            assert(readIptvInput(fd, iptvBytes.size()+1) == iptvBytes);
+            assert(input->failureReason().empty());
+            ::close(fd);
+            check.verifyRequests(3);
+        };
+        checkVariant(1080, 0, "/full.m3u8");
+        checkVariant(1080, 480, "/sd.m3u8");
+        checkVariant(360, 0, "/sd.m3u8");
+        std::cout << "IPTV_HLS_QUALITY=PASS" << std::endl;
     }
     std::cout << "IPTV_BROWSER_LIVE_CONTROLLER=PASS" << std::endl;
     // Redirected master -> relative media playlist -> relative TS segment.

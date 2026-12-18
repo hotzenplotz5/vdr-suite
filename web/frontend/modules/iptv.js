@@ -43,12 +43,18 @@
     const groupsNext=button(doc,'Weitere Gruppen',()=>loadGroups(groupCursor));
     const channelsNext=button(doc,'Weitere Sender',()=>loadChannels(channelCursor));
     const apply=button(doc,'Suchen',()=>loadPages());
+    const quality=element(doc,'select');
+    quality.appendChild(option(doc,'auto','Automatisch'));
+    quality.appendChild(option(doc,'720p','720p bevorzugen'));
+    quality.appendChild(option(doc,'480p','480p bevorzugen'));
+    quality.value='auto';
     const list=element(doc,'ul'),playerHost=element(doc,'div');
     const stopButton=button(doc,'Wiedergabe stoppen',()=>stopPlayback());
     stopButton.hidden=true;
     root.appendChild(heading);root.appendChild(status);root.appendChild(field(doc,'Playlist',source));
     root.appendChild(field(doc,'Gruppe',group));root.appendChild(groupsNext);
     root.appendChild(field(doc,'Suche',search));root.appendChild(apply);
+    root.appendChild(field(doc,'HLS-Qualität beim Senderstart',quality));
     root.appendChild(playerHost);root.appendChild(stopButton);root.appendChild(list);root.appendChild(channelsNext);
     parent.replaceChildren(root);
     let disposed=false,libraryEpoch=0,pageEpoch=0,groupEpoch=0,channelEpoch=0,libraryAbort=null,pageAbort=null;
@@ -73,7 +79,7 @@
       await stopped;
       if(!current()||epoch!==playbackEpoch||selected!==selection)return;
       const id='iptv:'+selection.sourceId+':'+selection.generation+':'+item.entryId;
-      playback=global.VdrSuiteLivePlayback.createLivePanel({channelId:id,name:item.name},options.backendId,{iptv:true});
+      playback=global.VdrSuiteLivePlayback.createLivePanel({channelId:id,name:item.name},options.backendId,{iptv:true,hlsQuality:quality.value});
       playerHost.replaceChildren(playback.element);stopButton.hidden=false;
       void playback.start();
     }

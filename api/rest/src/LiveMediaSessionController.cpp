@@ -260,7 +260,7 @@ ApiResponse LiveMediaSessionController::createPreparedSession(
         ? runtime_->provisionHttpStream(
             issuance.session.sessionId, issuance.session.workspaceId,
             issuance.session.leaseId, issuance.session.grantId,
-            request.backendId, privateIptvLocator, request.capabilities)
+            request.backendId, privateIptvLocator, request.capabilities, request.preferredHlsHeight)
         : runtime_->provisionStream(
             issuance.session.sessionId, issuance.session.workspaceId,
             issuance.session.leaseId, issuance.session.grantId,

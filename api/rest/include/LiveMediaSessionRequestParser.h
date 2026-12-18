@@ -12,6 +12,7 @@ struct LiveMediaSessionRequest
     std::string channelId;
     std::string replacesSessionId;
     ClientMediaCapabilities capabilities;
+    int preferredHlsHeight = 0;
 };
 
 class LiveMediaSessionRequestParser

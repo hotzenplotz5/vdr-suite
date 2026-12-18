@@ -417,7 +417,7 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionHttpStream(
     const std::string& grantId,
     const std::string& backendId,
     const std::string& privateLocator,
-    const ClientMediaCapabilities& clientCapabilities)
+    const ClientMediaCapabilities& clientCapabilities, int preferredHlsHeight)
 {
     LiveMediaSessionProvisionResult result;
     const auto fail = [&](const std::string& reason) {
@@ -445,7 +445,9 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionHttpStream(
         return fail(workspaceResult.reasonCode.empty() ?
             "media_workspace_unavailable" : workspaceResult.reasonCode);
 
-    auto input = vdrsuite::iptv::IptvLiveHttpInput::open(privateLocator);
+    auto input = vdrsuite::iptv::IptvLiveHttpInput::open(
+        privateLocator, clientCapabilities.maxVideoWidth, clientCapabilities.maxVideoHeight,
+        preferredHlsHeight);
     if (!input) return fail("iptv_stream_input_unavailable");
     hbbtv_media::SocketProbe source(input->takeReadFd(),
                                     hbbtv_media::SocketMode::BoundedLive);

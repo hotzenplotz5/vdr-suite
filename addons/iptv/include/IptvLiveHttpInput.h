@@ -10,7 +10,8 @@ namespace vdrsuite::iptv {
 // The URL is held by libcurl, never by FFmpeg or a public MediaSession.
 class IptvLiveHttpInput final {
 public:
-    static std::unique_ptr<IptvLiveHttpInput> open(const std::string& locator);
+    static std::unique_ptr<IptvLiveHttpInput> open(const std::string& locator,
+        int maxWidth = 0, int maxHeight = 0, int preferredHeight = 0);
     ~IptvLiveHttpInput();
     IptvLiveHttpInput(const IptvLiveHttpInput&) = delete;
     IptvLiveHttpInput& operator=(const IptvLiveHttpInput&) = delete;
