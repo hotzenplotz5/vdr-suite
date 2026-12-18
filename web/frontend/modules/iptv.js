@@ -148,27 +148,53 @@
     void reload();
     return {dispose(){disposed=true;++libraryEpoch;void stopPlayback();clearPages();if(libraryAbort)libraryAbort.abort();close(stream);parent.replaceChildren();},reload};
   }
+  // Xtream's playlist export uses the existing private M3U source contract.
+  function xtreamExport(server,user,password,output) {
+    if(!/^https?:\/\/[^/]/i.test(server)||/[\s\\?#@\x00-\x1f\x7f]/.test(server)||
+        !user.trim()||!password||!['ts','m3u8'].includes(output))return '';
+    try {
+      const endpoint=new URL(server);
+      endpoint.pathname=endpoint.pathname.replace(/\/+$/,'')+'/get.php';
+      return endpoint.href+'?username='+encodeURIComponent(user)+'&password='+encodeURIComponent(password)+
+        '&type=m3u_plus&output='+output;
+    } catch {return '';}
+  }
   function renderSettings(parent,options) {
     const doc=parent.ownerDocument,api=options.api;
     const title=element(doc,'h3','IPTV'),status=element(doc,'p','Lade Quellen …');status.setAttribute('role','status');
     const activate=button(doc,'',()=>changeActivation());const picker=element(doc,'select');
     const name=element(doc,'input'),url=element(doc,'input');name.maxLength=256;url.type='password';url.autocomplete='off';url.placeholder='M3U-URL (auch mit Zugangsdaten)';
+    const mode=element(doc,'select'),server=element(doc,'input'),user=element(doc,'input'),password=element(doc,'input');
+    mode.appendChild(option(doc,'m3u','M3U-URL'));mode.appendChild(option(doc,'xtream','Xtream Codes (M3U Plus)'));
+    server.placeholder='https://anbieter.example:8443';user.type=password.type='password';
+    for(const input of [server,user,password])input.autocomplete='off';
+    const output=element(doc,'select');output.appendChild(option(doc,'ts','MPEG-TS'));output.appendChild(option(doc,'m3u8','HLS'));
+    const direct=field(doc,'M3U-URL',url),xtream=element(doc,'div');
+    for(const node of [field(doc,'Server-Adresse',server),field(doc,'Benutzername',user),field(doc,'Passwort',password),
+      field(doc,'Ausgabe',output),element(doc,'p','Der Anbieter muss M3U Plus unterstützen. Bei HTTP werden Zugangsdaten unverschlüsselt übertragen.')])xtream.appendChild(node);
+    function clearInputs(){url.value=server.value=user.value=password.value='';output.value='ts';}
+    function switchMode(){clearInputs();direct.hidden=mode.value==='xtream';xtream.hidden=!direct.hidden;}
+    mode.addEventListener('change',switchMode);
     const save=button(doc,'Quelle speichern',()=>saveSource());const refresh=button(doc,'Playlist aktualisieren',()=>submit());
     const reloadButton=button(doc,'Quellen neu laden',()=>{if(operationId)void readOperation();else void reload(selected&&selected.sourceId);});const opStatus=element(doc,'p','');opStatus.setAttribute('role','status');
-    for(const node of [title,activate,status,field(doc,'Quelle',picker),field(doc,'Name',name),field(doc,'M3U-URL',url),save,refresh,reloadButton,opStatus])parent.appendChild(node);
+    for(const node of [title,activate,status,field(doc,'Quelle',picker),field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus])parent.appendChild(node);
     let activation=options.activation,sources=[],selected=null,busy=false,operationId='',operationStream=null,disposed=false,epoch=0;
     const current=()=>!disposed&&parent.isConnected!==false;
     const headers=()=>options.mutationHeaders?options.mutationHeaders():{};
-    function controls(){activate.textContent=activation.desiredEnabled?'Deaktivieren':'Aktivieren';activate.disabled=busy;save.disabled=busy;refresh.disabled=busy||!selected||!activation.desiredEnabled||!!operationId;picker.disabled=busy;}
-    function select(id){selected=sources.find(item=>item.sourceId===id)||null;name.value=selected?selected.name:'';url.value='';controls();}
+    function controls(){activate.textContent=activation.desiredEnabled?'Deaktivieren':'Aktivieren';activate.disabled=busy;save.disabled=busy;refresh.disabled=busy||!selected||!activation.desiredEnabled||!!operationId;for(const e of [picker,mode,name,url,server,user,password,output,reloadButton])e.disabled=busy;}
+    function select(id){selected=sources.find(item=>item.sourceId===id)||null;name.value=selected?selected.name:'';mode.value='m3u';switchMode();controls();}
     async function reload(preferred){const request=++epoch;try{const data=await api.getIptvSources(clientOptions(options));if(!current()||request!==epoch||data.backendId!==options.backendId)return;
       sources=data.sources;picker.replaceChildren(option(doc,'','Neue Quelle'),...sources.map(item=>option(doc,item.sourceId,item.name+(item.catalogCurrent?'':' – nicht aktuell'))));
       picker.value=preferred||'';select(picker.value);status.textContent=sources.length+' Quellen';
     }catch(error){if(current()&&request===epoch)status.textContent=message(error);}}
     async function changeActivation(){if(!current()||busy)return;busy=true;controls();try{const result=await options.setActivation(activation.revision,!activation.desiredEnabled);if(!current())return;activation=result;status.textContent='Aktivierung gespeichert';if(options.onActivationChanged)options.onActivationChanged();}catch(error){if(current())status.textContent=message(error);}finally{busy=false;if(current())controls();}}
-    async function saveSource(){if(!current()||busy)return;if(!name.value||!url.value){status.textContent='Name und M3U-URL erforderlich.';return;}busy=true;controls();try{
-      const result=await api.saveIptvSource({...clientOptions(options),headers:headers()},{sourceId:selected?selected.sourceId:'',expectedRevision:selected?selected.revision:0,name:name.value,kind:'m3u-url',input:url.value});
-      url.value='';if(!current())return;await reload(result.sourceId);
+    async function saveSource(){if(!current()||busy)return;
+      const useXtream=mode.value==='xtream';
+      const input=useXtream?xtreamExport(server.value.trim(),user.value,password.value,output.value):url.value;
+      if(!name.value.trim()||!input){status.textContent=useXtream?'Name, HTTP(S)-Server ohne Abfrage, Benutzername und Passwort erforderlich.':'Name und M3U-URL erforderlich.';return;}
+      busy=true;controls();try{
+      const result=await api.saveIptvSource({...clientOptions(options),headers:headers()},{sourceId:selected?selected.sourceId:'',expectedRevision:selected?selected.revision:0,name:name.value,kind:'m3u-url',input});
+      clearInputs();if(!current())return;await reload(result.sourceId);
     }catch(error){if(current())status.textContent=message(error);}finally{busy=false;if(current())controls();}}
     async function readOperation(){const id=operationId;if(!current()||!id)return;try{const response=await api.getOperation({operationId:id,cache:'no-store'});if(!current()||operationId!==id)return;const data=response.data;
       if(!data||data.operationId!==id||data.backendId!==options.backendId)return;
@@ -183,8 +209,8 @@
       await readOperation();
     }catch(error){if(current())opStatus.textContent=message(error);}finally{busy=false;if(current())controls();}}
     picker.addEventListener('change',()=>select(picker.value));
-    controls();void reload();
-    return {dispose(){disposed=true;++epoch;url.value='';close(operationStream);operationStream=null;}};
+    switchMode();controls();void reload();
+    return {dispose(){disposed=true;++epoch;clearInputs();close(operationStream);operationStream=null;}};
   }
   global.VdrSuiteIptv=Object.freeze({mount,renderSettings,catalogEvents,operationEvents});
 })(window);

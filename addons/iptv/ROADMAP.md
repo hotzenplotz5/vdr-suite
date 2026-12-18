@@ -217,3 +217,9 @@ Focused loopback evidence uses FFmpeg to generate real H.264/AAC fragments, chec
 The IPTV catalog offers automatic, 720p preferred and 480p preferred selection. The existing browser session owner carries the preference through reconnects. The backend ranks declared variants against actual client width/height and this preference, selects one URI privately and retains the original capabilities for adaptation. With no fitting declared resolution it uses the smallest declared video. Direct streams and single media playlists stay unchanged. There is no bandwidth measurement or mid-stream adaptation.
 
 Local tests cover the mounted catalog button through shared MSE playback and stop, and the actual browser controller through a loopback master with audio-only, UHD, HD, SD and duplicate-resolution choices. Only the selected playlist and segment were fetched. Nested TLS tests now require libcurl peer verification failure and zero HTTP bytes at the untrusted segment/key server. The native Unix listener portion still needs hosted CI. Installed playback and device UX remain unverified.
+
+### IPTV.3 Xtream Codes via M3U Plus (18.12.2026)
+
+Settings can compose a private M3U URL from an HTTP(S) server (optional port and path prefix), username, password and TS or HLS output. Saving uses the existing versioned source mutation. Only an explicit refresh fetches the provider export. The normal catalog classification and playback restrictions apply to mixed lists. Editing requires re-entering the connection details. No credentials are read back, and the input mode is not persisted. Prefer HTTPS because the export URL contains credentials.
+
+This covers providers with get.php playlist export. Native player_api.php account status, connection limits, supported format discovery and category queries remain open.

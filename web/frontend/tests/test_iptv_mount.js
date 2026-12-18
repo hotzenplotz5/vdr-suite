@@ -11,7 +11,7 @@ class El {
 }
 const doc={createElement(tag){return new El(this,tag);}};
 const window={crypto:{randomUUID:()=> 'fixture-key'}};
-vm.runInNewContext(fs.readFileSync(process.argv[2]||'web/frontend/modules/iptv.js','utf8'),{window,AbortController});
+vm.runInNewContext(fs.readFileSync(process.argv[2]||'web/frontend/modules/iptv.js','utf8'),{window,AbortController,URL});
 const flush=()=>new Promise(r=>setImmediate(r));
 function events(){return {handlers:{},addEventListener(k,f){this.handlers[k]=f;},close(){this.closed=true;},emit(k,data){this.handlers[k]({data:JSON.stringify(data)});}};}
 async function run(){
@@ -63,6 +63,25 @@ async function run(){
   assert.equal(writes[0].o.headers['X-CSRF-Token'],'fixture');
   card.find(e=>e.textContent==='Playlist aktualisieren').emit('click');await flush();assert.equal(writes[1].o.idempotencyKey,'fixture-key');assert.equal(writes[1].b.sourceId,sourceId);
   state='succeeded';opStream.emit('operation',{operationId});await flush();assert(card.find(e=>e.textContent==='Playlist aktualisiert.'));assert(opStream.closed);
-  owner.dispose();console.log('IPTV mount and settings: PASS');
+  const control=label=>card.find(e=>e.tagName==='label'&&e.textContent===label+' ').children[0];
+  const mode=control('Eingabe'),server=control('Server-Adresse'),user=control('Benutzername'),password=control('Passwort');
+  const save=card.find(e=>e.textContent==='Quelle speichern');
+  url.value='private';mode.value='xtream';mode.emit('change');assert.equal(url.value,'');
+  assert.equal(password.type,'password');assert.equal(user.type,'password');
+  user.value='ä+ &';password.value='p?#/=';
+  for(const invalid of ['ftp://example.test','https://a@b','https://example.test?a','https://example.test#x','https://host:99999']){
+    server.value=invalid;save.emit('click');await flush();assert.equal(writes.length,2);
+  }
+  server.value='https://example.test:8443/path/';control('Ausgabe').value='m3u8';
+  save.emit('click');await flush();assert.equal(writes.length,3);
+  assert.equal(writes[2].b.input,'https://example.test:8443/path/get.php?username=%C3%A4%2B%20%26&password=p%3F%23%2F%3D&type=m3u_plus&output=m3u8');
+  assert.equal(writes[2].b.sourceId,sourceId);assert.equal(writes[2].b.expectedRevision,1);
+  assert.equal(writes[2].b.kind,'m3u-url');assert.equal(user.value+password.value+server.value,'');
+  picker.value='';picker.emit('change');control('Name').value='Sport';
+  mode.value='xtream';mode.emit('change');server.value='http://example.test';user.value='u';password.value='p';
+  save.emit('click');await flush();assert.equal(writes[3].b.expectedRevision,0);
+  assert.equal(writes[3].b.input,'http://example.test/get.php?username=u&password=p&type=m3u_plus&output=ts');
+  password.value='private';picker.emit('change');assert.equal(password.value,'');
+  password.value='private';owner.dispose();assert.equal(password.value,'');console.log('IPTV mount and settings: PASS');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});
