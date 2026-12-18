@@ -954,3 +954,4 @@ test-addon-iptv-m3u:
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include -I core/agent/include \
 		addons/iptv/tests/test_iptv_source_mutation.cpp -o "$(BUILD_DIR)/addons/test_iptv_source_mutation"
 	"$(BUILD_DIR)/addons/test_iptv_source_mutation"
+	node web/frontend/tests/test_iptv_public_v1_client.js

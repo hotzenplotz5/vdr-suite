@@ -912,6 +912,48 @@
   }
 
   // Music uses backend-scoped provider identities. Keep 64-bit IDs opaque.
+  function iptvPath(options,resource) {
+    if (!options || typeof options.backendId !== 'string' ||
+        !/^[A-Za-z0-9._-]{1,128}$/.test(options.backendId) || ['.','..'].includes(options.backendId) ||
+        !['library','sources','groups','channels'].includes(resource))
+      throw new Error('Invalid IPTV backend or resource');
+    const query=options.query===undefined?{}:options.query;
+    if(!query||typeof query!=='object'||Array.isArray(query)) throw new Error('Invalid IPTV query');
+    const paged=resource==='groups'||resource==='channels';
+    const allowed=paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group']:[])]:[];
+    if(Object.keys(query).some(key=>!allowed.includes(key))) throw new Error('Unknown IPTV query field');
+    const pairs=['backendId='+options.backendId];
+    if(paged) {
+      for(const field of ['sourceId','generation']) {
+        if(typeof query[field]!=='string'||!/^[0-9a-f]{32}$/.test(query[field])) throw new Error('Invalid IPTV identity');
+        pairs.push(field+'='+query[field]);
+      }
+      for(const key of ['search','group','limit','after']) {
+        if(!Object.prototype.hasOwnProperty.call(query,key)) continue;
+        const value=query[key];
+        if(key==='limit'||(key==='after'&&resource==='channels')) {
+          if(!Number.isSafeInteger(value)||value<(key==='limit'?1:0)||(key==='limit'&&value>100))
+            throw new Error('Invalid IPTV page');
+        } else if(typeof value!=='string'||value.includes('\0')||value.length>(key==='search'?256:4096)) {
+          throw new Error('Invalid IPTV text filter');
+        }
+        pairs.push(key+'='+encodeURIComponent(value));
+      }
+    }
+    return '/api/v1/addons/iptv/'+resource+'?'+pairs.join('&');
+  }
+  function iptvSourcePayload(options,body) {
+    iptvPath(options,'sources');
+    if(!body||typeof body!=='object'||Array.isArray(body)||
+       Object.keys(body).some(key=>!['sourceId','expectedRevision','name','kind','input'].includes(key))||
+       typeof body.sourceId!=='string'||!Number.isSafeInteger(body.expectedRevision)||
+       (body.sourceId===''?body.expectedRevision!==0:! /^[0-9a-f]{32}$/.test(body.sourceId)||body.expectedRevision<=0)||
+       typeof body.name!=='string'||!body.name||body.name.length>256||/[\x00-\x1f\x7f]/.test(body.name)||
+       body.kind!=='m3u-url'||typeof body.input!=='string'||!body.input||body.input.length>65536||/[\x00-\x20\x7f]/.test(body.input))
+      throw new Error('Invalid IPTV source definition');
+    return {backendId:options.backendId,sourceId:body.sourceId,expectedRevision:body.expectedRevision,
+      name:body.name,kind:body.kind,input:body.input};
+  }
   function weatherPath(options,resource) {
     if(!options||typeof options.backendId!=='string'||
        !/^[A-Za-z0-9._-]{1,128}$/.test(options.backendId)||
@@ -3283,6 +3325,22 @@
           throw new Error('Media Check requires opaque checkId');
         }
         return request(mediaImportPath(value, 'media-checks/' + value.checkId), value);
+      },
+      getIptvLibrary(options) {
+        return request(iptvPath(options,'library'),options);
+      },
+      getIptvSources(options) {
+        return request(iptvPath(options,'sources'),options);
+      },
+      getIptvGroups(options) {
+        return request(iptvPath(options,'groups'),options);
+      },
+      getIptvChannels(options) {
+        return request(iptvPath(options,'channels'),options);
+      },
+      saveIptvSource(options,body) {
+        return requestPublicJsonPost('/api/v1/addons/iptv/sources',options,
+          iptvSourcePayload(options,body)).then(result=>result.data);
       },
       getWeatherForecast(options) {
         return request(weatherPath(options,'forecast'),options);
