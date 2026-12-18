@@ -927,6 +927,10 @@ test-addon-iptv-m3u:
 		addons/iptv/src/M3uHttpSource.cpp addons/iptv/tests/test_m3u_http_source.cpp \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_m3u_http_source"
 	python3 addons/iptv/tests/test_m3u_http_fixture.py "$(BUILD_DIR)/addons/test_m3u_http_source"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include -I core/agent/include $$($(PKG_CONFIG) --cflags libcurl) \
+		addons/iptv/src/XtreamProvider.cpp addons/iptv/tests/test_xtream_provider.cpp \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_xtream_provider"
+	python3 addons/iptv/tests/test_xtream_fixture.py "$(BUILD_DIR)/addons/test_xtream_provider"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I core/sqlite/include -I core/addons/include \
 		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
 		core/addons/tests/test_iptv_catalog_repository.cpp \

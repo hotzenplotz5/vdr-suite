@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "XtreamProvider.h"
+#include "M3uHttpTransfer.h"
+#include "OsdJsonCursor.h"
+#include <charconv>
+#include <memory>
+#include <set>
+
+namespace vdrsuite::iptv {
+namespace {
+using Cursor = agent::osd_json::Cursor;
+using State = XtreamAccount::State;
+
+template<class Read>
+bool object(Cursor& c, Read read) {
+    if (!c.consume('{')) return false;
+    if (c.consumeIf('}')) return true;
+    std::set<std::string> seen;
+    do {
+        std::string key;
+        if (seen.size() >= 256 || !c.string(key,256) || !seen.insert(key).second ||
+            !c.consume(':') || !read(key)) return false;
+    } while (c.consumeIf(','));
+    return c.consume('}');
+}
+
+template<class Read>
+bool array(Cursor& c, Read read) {
+    if (!c.consume('[')) return false;
+    if (c.consumeIf(']')) return true;
+    do {
+        if (!read()) return false;
+    } while (c.consumeIf(','));
+    return c.consume(']');
+}
+
+bool skip(Cursor& c, unsigned depth=0) {
+    if (depth >= 12) return false;
+    auto probe = c;
+    if (probe.consumeIf('{'))
+        return object(c,[&](const auto&){ return skip(c,depth+1); });
+    if (probe.consumeIf('['))
+        return array(c,[&]{ return skip(c,depth+1); });
+    if (c.consumeNullIf()) return true;
+    std::string s;
+    bool b;
+    double n;
+    if (probe.consumeIf('"')) return c.string(s,65536);
+    if (probe.consumeIf('t') || probe.consumeIf('f')) return c.boolean(b);
+    return c.number(n);
+}
+
+bool integer(Cursor& c, std::optional<std::uint64_t>& out) {
+    if (c.consumeNullIf()) return true;
+    std::uint64_t value = 0;
+    auto probe = c;
+    if (probe.consumeIf('"')) {
+        std::string s;
+        if (!c.string(s,20)) return false;
+        if (s.empty()) return true;
+        const auto end = s.data()+s.size();
+        const auto result = std::from_chars(s.data(),end,value);
+        if (result.ec != std::errc{} || result.ptr != end) return false;
+    } else if (!c.unsignedInteger(value)) return false;
+    out = value;
+    return true;
+}
+
+std::optional<XtreamAccount> account(const std::string& body) {
+    Cursor c(body);
+    XtreamAccount result;
+    std::optional<std::uint64_t> auth;
+    const bool valid = object(c,[&](const auto& key) {
+        if (key != "user_info") return skip(c);
+        return object(c,[&](const auto& field) {
+            if (field == "auth") return integer(c,auth);
+            if (field == "exp_date") return integer(c,result.expiresAt);
+            if (field == "active_cons") return integer(c,result.activeConnections);
+            if (field == "max_connections") return integer(c,result.maxConnections);
+            if (field == "status") {
+                std::string s;
+                if (!c.string(s,64)) return false;
+                if (s=="Active") result.state=State::Active;
+                if (s=="Expired") result.state=State::Expired;
+                if (s=="Banned") result.state=State::Banned;
+                if (s=="Disabled") result.state=State::Disabled;
+                return true;
+            }
+            if (field == "allowed_output_formats") return array(c,[&] {
+                std::string s;
+                if (!c.string(s,32)) return false;
+                if (s=="ts") result.ts=true;
+                if (s=="m3u8") result.hls=true;
+                return true;
+            });
+            return skip(c);
+        });
+    });
+    if (!valid || !c.finished() || !auth || *auth>1) return {};
+    if (!*auth) {
+        result = {};
+        result.state = State::Denied;
+    }
+    return result;
+}
+
+std::optional<std::vector<XtreamCategory>> categories(const std::string& body) {
+    Cursor c(body);
+    std::vector<XtreamCategory> rows;
+    std::set<std::uint64_t> seen;
+    const bool valid = array(c,[&] {
+        std::optional<std::uint64_t> id;
+        std::string name;
+        if (rows.size()>=4096 || !object(c,[&](const auto& field) {
+            if (field=="category_id") return integer(c,id);
+            if (field=="category_name") return c.string(name,512);
+            return skip(c);
+        }) || !id || name.empty() || !seen.insert(*id).second) return false;
+        rows.push_back({*id,std::move(name)});
+        return true;
+    });
+    if (!valid || !c.finished()) return {};
+    return rows;
+}
+
+struct Buffer {
+    std::string body;
+    size_t limit;
+};
+size_t append(char* bytes, size_t size, size_t count, void* data) noexcept {
+    auto& buffer=*static_cast<Buffer*>(data);
+    if (!size || count>(buffer.limit-buffer.body.size())/size) return 0;
+    try { buffer.body.append(bytes,size*count); } catch (...) { return 0; }
+    return size*count;
+}
+std::string get(const std::string& url, size_t limit) {
+    std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> handle(curl_easy_init(),curl_easy_cleanup);
+    auto h=handle.get();
+    Buffer buffer{{},limit};
+    long status=0;
+    if (!h || !http_detail::configure(h,url) ||
+        curl_easy_setopt(h,CURLOPT_FOLLOWLOCATION,0L) ||
+        curl_easy_setopt(h,CURLOPT_TIMEOUT_MS,12000L) ||
+        curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,append) ||
+        curl_easy_setopt(h,CURLOPT_WRITEDATA,&buffer) || curl_easy_perform(h) ||
+        curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status) || status!=200) return {};
+    return std::move(buffer.body);
+}
+}
+
+std::optional<XtreamAccount> inspectXtream(const std::string& url) {
+    const std::string path="/get.php", suffix="&type=m3u_plus&output=";
+    const auto authority=url.rfind("https://",0)==0 ? 8u : 7u;
+    const auto query=url.find('?'), end=url.find(suffix);
+    if (url.size()>65536 || url.find_first_of("\r\n#@ \\\t")!=std::string::npos ||
+        url.find('\0')!=std::string::npos ||
+        (url.rfind("https://",0)!=0 && url.rfind("http://",0)!=0) ||
+        query==std::string::npos || query<=authority+path.size() || url[authority]=='/' || url.compare(query-path.size(),path.size(),path) ||
+        end==std::string::npos || end<=query || url.find('?',query+1)!=std::string::npos) return {};
+    const auto params=url.substr(query,end-query);
+    const auto pass=params.find('&');
+    const auto output=url.substr(end+suffix.size());
+    if (params.rfind("?username=",0)!=0 || pass==std::string::npos || pass<=10 ||
+        params.compare(pass,10,"&password=") || params.size()<=pass+10 ||
+        params.find('&',pass+1)!=std::string::npos || (output!="ts" && output!="m3u8") ||
+        !http_detail::initializeCurl()) return {};
+    const auto endpoint=url.substr(0,query-path.size())+"/player_api.php"+params;
+    auto result=account(get(endpoint,65536));
+    if (result && result->state==State::Active)
+        result->liveCategories=categories(get(endpoint+"&action=get_live_categories",2*1024*1024));
+    return result;
+}
+}

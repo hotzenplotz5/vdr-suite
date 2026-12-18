@@ -223,3 +223,9 @@ Local tests cover the mounted catalog button through shared MSE playback and sto
 Settings can compose a private M3U URL from an HTTP(S) server (optional port and path prefix), username, password and TS or HLS output. Saving uses the existing versioned source mutation. Only an explicit refresh fetches the provider export. The normal catalog classification and playback restrictions apply to mixed lists. Editing requires re-entering the connection details. No credentials are read back, and the input mode is not persisted. Prefer HTTPS because the export URL contains credentials.
 
 This covers providers with get.php playlist export. Native player_api.php account status, connection limits, supported format discovery and category queries remain open.
+
+### IPTV.3 Native Xtream account and category client (18.12.2026)
+
+The backend adapter can inspect a private Xtream export via player_api.php, preserving the path prefix and encoded parameters. It reads authentication, account state, expiry, current and maximum connections and TS/HLS capabilities. Active accounts can return up to 4096 live categories. A failed category query leaves account data usable and is distinct from an empty category list. No redirects, raw JSON, passwords or provider messages in the result. The existing IPTV tests exercise a loopback provider.
+
+This client is tested independently. The current saved source is still an M3U URL without explicit provider identity. Next, preserve the explicit Xtream selection and invoke inspection on the authorized worker, then project status to settings. Do not probe arbitrary M3U sources. Installed provider acceptance remains open.
