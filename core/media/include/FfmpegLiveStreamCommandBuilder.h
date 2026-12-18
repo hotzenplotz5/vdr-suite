@@ -31,17 +31,47 @@ public:
             FfmpegLiveStreamReadTimeoutPolicy::Bounded,
         bool inheritedSocket = false) const
     {
+        // Preserve profile validation and the native Unix pathname contract.
+        if (!profile.available ||
+            profile.protocol != MediaDeliveryProtocol::Progressive ||
+            profile.container != MediaContainer::Fmp4) {
+            FfmpegLiveStreamCommandPlan plan;
+            plan.reasonCode = "profile_is_not_live_progressive_fmp4";
+            return plan;
+        }
+        // sockaddr_un.sun_path is 108 bytes including its NUL terminator.
+        if (!validAbsolutePath(unixSocketPath, 107)) {
+            FfmpegLiveStreamCommandPlan plan;
+            plan.reasonCode = "invalid_live_source_socket";
+            return plan;
+        }
+        return buildInput(profile, inheritedSocket ? "pipe:0" : "unix://" + unixSocketPath,
+                          outputPath, readTimeoutPolicy);
+    }
+
+    // An already connected TS descriptor can come from the IPTV input owner,
+    // with no synthetic socket pathname and no network URL in argv.
+    FfmpegLiveStreamCommandPlan buildInheritedTs(
+        const MediaPresentationProfile& profile,
+        const std::string& outputPath) const
+    {
+        return buildInput(profile, "pipe:0", outputPath,
+                          FfmpegLiveStreamReadTimeoutPolicy::Bounded, true);
+    }
+
+private:
+    FfmpegLiveStreamCommandPlan buildInput(
+        const MediaPresentationProfile& profile,
+        const std::string& input,
+        const std::string& outputPath,
+        FfmpegLiveStreamReadTimeoutPolicy readTimeoutPolicy,
+        bool stripMetadata = false) const
+    {
         FfmpegLiveStreamCommandPlan plan;
         if (!profile.available ||
             profile.protocol != MediaDeliveryProtocol::Progressive ||
             profile.container != MediaContainer::Fmp4) {
             plan.reasonCode = "profile_is_not_live_progressive_fmp4";
-            return plan;
-        }
-        // sockaddr_un.sun_path is 108 bytes on the yaVDR/Linux target and must
-        // remain NUL-terminated, so 107 pathname bytes are the hard maximum.
-        if (!validAbsolutePath(unixSocketPath, 107)) {
-            plan.reasonCode = "invalid_live_source_socket";
             return plan;
         }
         if (!validAbsolutePath(outputPath, 512)) {
@@ -104,7 +134,7 @@ public:
 
         plan.argv.insert(plan.argv.end(), {
             "-f", "mpegts",
-            "-i", inheritedSocket ? "pipe:0" : "unix://" + unixSocketPath
+            "-i", input
         });
 
         if (!appendTrackMaps(plan.argv, profile)) {
@@ -112,6 +142,8 @@ public:
             return plan;
         }
         plan.argv.push_back("-sn");
+        if (stripMetadata)
+            plan.argv.insert(plan.argv.end(), {"-map_metadata", "-1", "-map_chapters", "-1"});
 
         if (!appendVideoPlan(plan.argv, profile,
                 readTimeoutPolicy == FfmpegLiveStreamReadTimeoutPolicy::Bounded)) {
@@ -135,6 +167,7 @@ public:
         return plan;
     }
 
+public:
     // Branch-local compatibility overload. Live-TV has exactly one native TS
     // consumer: FFmpeg itself. Normalize video to browser-safe progressive H.264
     // and only deinterlace frames that the decoder marks as interlaced.

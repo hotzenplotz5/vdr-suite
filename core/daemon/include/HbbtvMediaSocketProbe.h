@@ -173,6 +173,20 @@ public:
         const int flags = ::fcntl(fd_, F_GETFL);
         if (flags >= 0) (void)::fcntl(fd_, F_SETFL, flags & ~O_NONBLOCK);
     }
+    // The IPTV HTTP owner hands over its already connected TS reader.
+    // The probe owns this descriptor exactly as for a native Unix socket.
+    explicit SocketProbe(int connectedFd, SocketMode mode)
+        : mode_(mode), fd_(connectedFd)
+    {
+        if (fd_ >= 0 && mode_ == SocketMode::BoundedLive) {
+            const timeval readSlice{0, 20000};
+            if (::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO,
+                             &readSlice, sizeof(readSlice)) != 0) {
+                ::close(fd_);
+                fd_ = -1;
+            }
+        }
+    }
     ~SocketProbe() { if (fd_ >= 0) ::close(fd_); }
     SocketProbe(const SocketProbe&) = delete;
     SocketProbe& operator=(const SocketProbe&) = delete;
