@@ -70,3 +70,11 @@ Suggests: vdr-plugin-weatherforecast
 Description: Optional VDR-Suite Weather interface
  Provides current weather, forecast and provider configuration in the web UI.
  The native provider is optional; package installation does not activate it.
+
+Package: vdr-suite-addon-iptv
+Architecture: any
+Build-Profiles: <!plugin-only>
+Depends: vdr-suite-daemon (>= ${source:Version}), ${misc:Depends}
+Description: Optional VDR-Suite IPTV interface
+ Manage M3U sources, import playlists and browse IPTV catalogs in the web UI.
+ Installation does not activate the add-on or change native VDR channels.
