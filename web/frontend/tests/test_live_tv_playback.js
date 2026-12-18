@@ -747,6 +747,7 @@ assert.strictEqual(
   window.document.createElement = function (tag) {
     const el = makeElement(tag);
     el.replaceChildren = root.replaceChildren;
+    el.querySelector = selector=>selector==='video'?find(el,child=>child.tagName==='VIDEO'):null;
     return el;
   };
   const find = (el, matches) => matches(el) ? el :
@@ -769,6 +770,18 @@ assert.strictEqual(
     entry.options.headers['X-CSRF-Token']==='csrf-live-token'));
   assert.ok(requests.some(entry=>entry.path==='/vdr-suite/api/v1/media/sessions/live_session_test/live/stream.mp4' &&
     entry.options.credentials==='same-origin'));
+  const iptvVideo=videos.at(-1);
+  iptvVideo.videoWidth=1280;iptvVideo.videoHeight=720;iptvVideo.dispatch('loadedmetadata');
+  assert.ok(find(root,el=>el.textContent===' · 1280 × 720'));
+  iptvVideo.videoWidth=854;iptvVideo.videoHeight=480;iptvVideo.dispatch('resize');
+  assert.ok(find(root,el=>el.textContent===' · 854 × 480'));
+  find(root,el=>el.textContent==='Neu verbinden').dispatch('click');
+  await new Promise(resolve=>setImmediate(resolve));
+  const actions=requests.filter(entry=>entry.path==='/api/v1/addons/iptv/playback-sessions')
+    .map(entry=>JSON.parse(entry.options.body));
+  assert.equal(actions.length,3);
+  assert.equal(actions[1].operation,'stop');
+  assert.equal(actions[2].channelId,iptvIdentity);
   find(root,el=>el.textContent==='Wiedergabe stoppen').dispatch('click');
   await new Promise(resolve=>setImmediate(resolve));
   mounted.dispose();

@@ -247,3 +247,9 @@ Derived codes use tvg-language and tvg-country plus conservative group and name 
 Choose Xtream Codes (Live-API) to request account, live categories and get_live_streams on explicit refresh. Existing Xtream M3U Plus definitions keep their original import path. Native mode requires an active account and a valid category response. No get.php export is fetched in native mode. The same private connection definition supplies the origin, path prefix, encoded credentials and TS/HLS extension. Provider direct_source values are ignored.
 
 Native entries use stream IDs for private identity hints within a source revision, plus the same generation checks, language, country, category and group overrides as M3U. Missing category matches remain ungrouped. Duplicate live IDs, malformed or empty responses fail without replacing the last good catalog. The loopback test covers both formats, filtering, correction retention, stable IDs and duplicate rejection. Installed provider playback and native VOD remain open.
+
+### IPTV.4 Live navigation and reconnect (18.12.2026)
+
+The browser can page backwards through filtered groups and channel results. Browsing alone leaves playback untouched. Previous/next sender selects playable live or unclassified entries, including the adjoining page. A page without playable entries requires explicit further paging. Search and group changes reset channel history. A late page response cannot start a new session after stop or another tune.
+
+Reconnect reopens the same channel using the selected quality preference after the shared Live TV owner releases the old session. The displayed pixel dimensions come from browser video metadata and resize events. Local tests cover the mounted catalog, rapid switches, stop during a page request, shared MSE start/stop order and video size changes. Physical TV and installed provider acceptance remain open.

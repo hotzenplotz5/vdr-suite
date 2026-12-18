@@ -25,7 +25,7 @@ async function run(){
   const parent=doc.createElement('main'),stream=events(),opStream=events();
   const sourceId='a'.repeat(32),generation='b'.repeat(32),operationId='op_'+'c'.repeat(32);
   let libraryReads=0,state='dispatching';const reads=[],writes=[],plays=[];
-  window.VdrSuiteLivePlayback={createLivePanel(channel,backend,opts){const play={channel,backend,opts,started:0,destroyed:0};plays.push(play);return {element:doc.createElement('video'),start(){++play.started;},destroy(){++play.destroyed;return Promise.resolve();}};}};
+  window.VdrSuiteLivePlayback={createLivePanel(channel,backend,opts){const play={channel,backend,opts,started:0,destroyed:0};plays.push(play);return {element:doc.createElement('video'),start(){++play.started;},destroy(){++play.destroyed;return play.release||Promise.resolve();}};}};
   const source={sourceId,generation,name:'Test',revision:1,catalogCurrent:true};
   const api={getIptvLibrary:async()=>{++libraryReads;return {backendId:'local',enabled:true,sources:[source]};},
     getIptvGroups:async()=>({sourceId,generation,items:[{name:'News',count:2},{name:'',count:1}],nextAfter:null}),
@@ -59,6 +59,37 @@ async function run(){
   stream.emit('update',{backendId:'foreign',changedDomains:['iptv']});await flush();assert.equal(libraryReads,1);
   stream.emit('update',{backendId:'local',changedDomains:['iptv']});await flush();assert.equal(libraryReads,2);
   view.dispose();assert(stream.closed&&parent.children.length===0);assert.equal(plays[2].destroyed,1);
+  // Page cursors and switching follow the filtered catalog, skipping VOD.
+  const row=(name,id,kind='live')=>({name,entryId:'iptv_'+id.repeat(32),kind});
+  const first={sourceId,generation,items:[row('One','1'),row('Movie','9','vod'),row('Two','2')],nextAfter:2};
+  const second={sourceId,generation,items:[row('Three','3')],nextAfter:null};
+  let delayed=null;
+  const paged={...api,getIptvChannels:async o=>o.query.after===2?(delayed||second):first,
+    getIptvGroups:async o=>o.query.after==='A'?{sourceId,generation,items:[{name:'B',count:1}],nextAfter:null}:
+      {sourceId,generation,items:[{name:'A',count:2}],nextAfter:'A'}};
+  const nav=window.VdrSuiteIptv.mount(parent,{api:paged,backendId:'local'});await flush();
+  const byName=text=>parent.find(e=>e.textContent===text);
+  const click=async text=>{const el=byName(text);assert(el&&!el.disabled,text);el.emit('click');await flush();};
+  await click('Weitere Gruppen');assert(byName('B (1)'));
+  await click('Vorherige Gruppen');assert(byName('A (2)'));
+  await click('One');assert.equal(byName('One')['aria-current'],'true');
+  assert(byName('Vorheriger Sender').disabled);
+  await click('Nächster Sender');assert.equal(plays.at(-1).channel.name,'Two');
+  await click('Nächster Sender');assert.equal(plays.at(-1).channel.name,'Three');
+  assert(byName('Nächster Sender').disabled);
+  await click('Vorheriger Sender');assert.equal(plays.at(-1).channel.name,'Two');
+  const before=plays.length;
+  await click('Weitere Sender');await click('Vorherige Sender');assert.equal(plays.length,before);
+  let release;
+  plays.at(-1).release=new Promise(resolve=>{release=resolve;});
+  await click('One');await click('Two');assert.equal(plays.length,before);
+  release();await flush();assert.equal(plays.length,before+1);assert.equal(plays.at(-1).channel.name,'Two');
+  await click('Neu verbinden');assert.equal(plays.length,before+2);
+  let finish;
+  delayed=new Promise(resolve=>{finish=resolve;});
+  await click('Nächster Sender');await click('Wiedergabe stoppen');finish(second);await flush();
+  assert.equal(plays.length,before+2);assert(plays.every(play=>play.destroyed===1));nav.dispose();
+
   const card=doc.createElement('article');const owner=window.VdrSuiteIptv.renderSettings(card,{api,backendId:'local',activation:{desiredEnabled:true,revision:1},mutationHeaders:()=>({'X-CSRF-Token':'fixture'}),createOperationSource:()=>opStream});await flush();
   const picker=card.find(e=>e.tagName==='select');picker.value=sourceId;picker.emit('change');
   const url=card.find(e=>e.type==='password');assert.equal(url.value,'');url.value='https://example.test/playlist?token=fixture';
