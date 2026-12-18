@@ -200,6 +200,12 @@ The existing private HTTP input now handles clear whole-segment MPEG-TS HLS. It 
 
 Focused runtime evidence includes a redirected master, relative segment resolution, copy and fMP4 decode, a sliding window with changed URLs, cancellation while waiting for refresh, non-HTTP rejection and Basic credentials limited to the expected origin. An untrusted self-signed HTTPS segment with matching IP SAN failed the handshake and delivered no bytes. These cases and direct TS passed locally before the subsequent native AF_UNIX listener assertion. Only the test target adds libssl for its loopback fixture. Full native CI and installed provider playback remain separate acceptance steps.
 
+### IPTV.4 AES-128 HLS input (18.12.2026)
+
+The existing HLS input now decrypts whole MPEG-TS segments using OpenSSL EVP AES-128-CBC with PKCS#7 padding. Identity key declarations use a private 16-byte HTTP(S) response and either the explicit IV or the big-endian media sequence. The key is reused within a declaration in one playlist snapshot, cleared when the declaration changes or the snapshot ends, and fetched again for new segments after a refresh. METHOD=NONE returns to plain TS. No key is passed to FFmpeg, persisted or exposed to the client. SAMPLE-AES and DRM remain unsupported. CBC does not authenticate media. Final padding failures terminate the input and cannot retract bytes already streamed.
+
+Focused loopback coverage checks the decoded bytes across consecutive segments, key rotation, explicit and derived IVs, clear transitions, incorrect key sizes, invalid padding and an untrusted HTTPS key origin. Full native runtime and installed provider acceptance remain separate.
+
 ### IPTV.4 fragmented MP4 HLS input (18.12.2026)
 
 The private input fetches a whole clear EXT-X-MAP through the same HTTP transport, validates the initialization box boundaries and supplies one multiplexed fMP4 stream to the existing inherited descriptor. The non-consuming probe preserves unaligned MP4 bytes and the worker selects the MOV demuxer with pipe-only input. The output remains the existing browser fMP4 session. A change of initialization URI ends the input; seamless switching, byte ranges, separate renditions and encrypted initialization sections remain open. The existing bounded probe can miss very late playlists. Installed provider playback is unverified.
