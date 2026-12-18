@@ -957,6 +957,7 @@ int main()
     client.protocols.push_back(MediaDeliveryProtocol::Progressive);
     const std::string iptvOutput = workspaceRoot + "/iptv-test.fmp4";
     int iptvWorkerStarts = 0;
+    bool expectMp4Input = false;
     LiveMediaSessionRuntime iptvRuntime(
         sessions, providerRuntime, workspaceRoot, {},
         [&](const std::vector<std::string>& argv, const std::string& workingDirectory,
@@ -964,7 +965,8 @@ int main()
             ++iptvWorkerStarts;
             assert(fd >= 0);
             assert(pair(argv, "-i", "pipe:0"));
-            assert(pair(argv, "-f", "mpegts"));
+            assert(pair(argv, "-f", expectMp4Input ? "mov" : "mpegts"));
+            if (expectMp4Input) assert(pair(argv, "-protocol_whitelist", "pipe"));
             assert(pair(argv, "-map_metadata", "-1"));
             for (const auto& arg : argv)
                 assert(arg.find("synthetic-secret") == std::string::npos &&
@@ -1135,6 +1137,89 @@ int main()
             "-f", "null", "-"
         }, workspaceRoot, std::chrono::seconds(5), 16384);
         assert(decode.success && decode.output.empty());
+    }
+    {
+        std::filesystem::remove(iptvOutput);
+        const auto file = workspaceRoot + "/input-fragmented.mp4";
+        const auto generatedMp4 = MediaProcessRunner().runAndCapture({
+            "/usr/bin/ffmpeg", "-v", "error", "-y", "-f", "mpegts", "-i",
+            "core/daemon/tests/fixtures/live-progressive-720p50.mpegts",
+            "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags",
+            "+empty_moov+default_base_moof+frag_keyframe", "-f", "mp4", file
+        }, std::filesystem::current_path().string(), std::chrono::seconds(10), 16384);
+        assert(generatedMp4.success);
+        std::ifstream origin(file, std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>(origin), std::istreambuf_iterator<char>()};
+        const auto moof = bytes.find("moof");
+        assert(moof != std::string::npos && moof > 4);
+        const std::string playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n"
+            "#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1,\nmedia.m4s\n#EXT-X-ENDLIST\n";
+        IptvHttpFixture fixture(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", playlist, false, 200, {}},
+            {"/init.mp4", bytes.substr(0,moof-4), false, 200, {}},
+            {"/media.m4s", bytes.substr(moof-4), false, 200, {}}
+        });
+        expectMp4Input = true;
+        auto issued = issueIptv();
+        assert(issued.issued);
+        auto provision = iptvRuntime.provisionHttpStream(
+            issued.session.sessionId, issued.session.workspaceId,
+            issued.session.leaseId, issued.session.grantId,
+            BackendId, fixture.locator(), client);
+        assert(provision.ready && iptvWorkerStarts == 4);
+        assert(provision.presentation.videoAction == MediaTrackAction::Copy);
+        assert(sessions.updateProvisioningPresentationProfile(issued.session.sessionId, provision.presentation.profileId));
+        assert(sessions.activateBundle(issued.session.sessionId));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (iptvRuntime.activeCount() && std::chrono::steady_clock::now() < deadline) {
+            iptvRuntime.reapInactive(60);
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        assert(iptvRuntime.activeCount() == 0);
+        assert(sessions.findSession(issued.session.sessionId)->state == "ended");
+        fixture.verifyRequests(3);
+        assert(provision.source.container == MediaContainer::Fmp4);
+        const auto tracks = MediaProcessRunner().runAndCapture({
+            "/usr/bin/ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
+            "-of", "csv=p=0", iptvOutput
+        }, workspaceRoot, std::chrono::seconds(5), 16384);
+        assert(tracks.success && tracks.output.find("h264") != std::string::npos &&
+            tracks.output.find("aac") != std::string::npos);
+        const auto decode = MediaProcessRunner().runAndCapture({
+            "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-i", iptvOutput,
+            "-f", "null", "-"
+        }, workspaceRoot, std::chrono::seconds(5), 16384);
+        assert(decode.success && decode.output.empty());
+        expectMp4Input = false;
+        IptvHttpFixture malformed(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", playlist, false, 200, {}},
+            {"/init.mp4", bytes.substr(0,moof-5), false, 200, {}}
+        });
+        auto invalid = vdrsuite::iptv::IptvLiveHttpInput::open(malformed.locator());
+        assert(invalid);
+        const int reader = invalid->takeReadFd();
+        assert(readIptvInput(reader, 1).empty());
+        assert(invalid->failureReason() == "iptv_hls_input_not_available");
+        ::close(reader);
+        malformed.verifyRequests(2);
+
+        auto live = playlist.substr(0, playlist.find("#EXT-X-ENDLIST"));
+        auto changed = playlist;
+        changed.replace(changed.find("init.mp4"), 8, "new-init.mp4");
+        IptvHttpFixture replacement(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", live, false, 200, {}},
+            {"/init.mp4", bytes.substr(0,moof-4), false, 200, {}},
+            {"/media.m4s", bytes.substr(moof-4), false, 200, {}},
+            {"/live?token=synthetic-secret", changed, false, 200, {}}
+        });
+        auto rolling = vdrsuite::iptv::IptvLiveHttpInput::open(replacement.locator());
+        assert(rolling);
+        const int stream = rolling->takeReadFd();
+        assert(readIptvInput(stream, bytes.size()+1) == bytes);
+        assert(rolling->failureReason() == "iptv_hls_input_not_available");
+        ::close(stream);
+        replacement.verifyRequests(4);
+        std::cout << "IPTV_HLS_FMP4=PASS" << std::endl;
     }
     {
         const auto playlist = [](int seq, const std::string& segments, bool ended) {

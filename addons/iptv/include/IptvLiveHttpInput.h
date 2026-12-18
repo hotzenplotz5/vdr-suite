@@ -5,8 +5,8 @@
 
 namespace vdrsuite::iptv {
 
-// One private HTTP(S) input, feeding the existing live TS consumer.
-// HLS playlists and whole TS segments use the same libcurl transport.
+// One private HTTP(S) input, feeding the existing live media consumer.
+// HLS playlists and whole TS or fMP4 segments use the same libcurl transport.
 // The URL is held by libcurl, never by FFmpeg or a public MediaSession.
 class IptvLiveHttpInput final {
 public:
@@ -17,6 +17,7 @@ public:
 
     // Transfer ownership of the sole reader to the existing socket probe.
     int takeReadFd();
+    bool fragmentedMp4() const;
     // Stable non-secret terminal error; empty while input is usable.
     std::string failureReason() const;
 

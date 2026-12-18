@@ -29,7 +29,7 @@ namespace vdrsuite::iptv {
 namespace {
 
 enum class Result { pending, streaming, complete, httpFailed, hlsUnsupported, cancelled };
-enum class Transfer { detect, playlist, key, segment, direct };
+enum class Transfer { detect, playlist, key, init, segment, direct };
 constexpr std::size_t MaxPlaylistBytes = 2 * 1024 * 1024;
 constexpr std::size_t TsPacketBytes = 188;
 
@@ -102,6 +102,7 @@ struct Segment {
 
 struct Playlist {
     std::string variant;
+    std::string initUri;
     std::vector<Segment> segments;
     std::uint64_t sequence = 0;
     std::uint64_t duration = 0;
@@ -155,7 +156,18 @@ std::optional<Playlist> parsePlaylist(std::string_view text) {
                 if (!spec) return {};
                 key = std::make_shared<KeySpec>(std::move(*spec));
             }
-        } else if (starts(line, "#EXT-X-MAP:") || starts(line, "#EXT-X-BYTERANGE:") ||
+        } else if (starts(line, "#EXT-X-MAP:")) {
+            // One whole initialization section for a multiplexed rendition.
+            constexpr std::string_view tag = "#EXT-X-MAP:URI=\"";
+            if (master || key || !starts(line, tag) || line.back() != '"' ||
+                line.size() <= tag.size()+1) return {};
+            const auto uri = line.substr(tag.size(), line.size()-tag.size()-1);
+            if (uri.find('"') != uri.npos || uri.find('\0') != uri.npos ||
+                (out.initUri.empty() && !out.segments.empty()) ||
+                (!out.initUri.empty() && uri != out.initUri)) return {};
+            out.initUri = std::string(uri);
+            media = true;
+        } else if (starts(line, "#EXT-X-BYTERANGE:") ||
                    starts(line, "#EXT-X-PART:") || line == "#EXT-X-I-FRAMES-ONLY" ||
                    line == "#EXT-X-GAP" || starts(line, "#EXT-X-SESSION-KEY:")) {
             return {};
@@ -221,6 +233,7 @@ struct IptvLiveHttpInput::State {
     int readFd = -1;
     int writeFd = -1;
     std::atomic<bool> cancelled{false};
+    std::atomic<bool> fragmented{false};
     std::atomic<Result> result{Result::pending};
     std::thread transfer;
     CURL* handle = nullptr; // used only in transfer thread
@@ -299,18 +312,24 @@ struct IptvLiveHttpInput::State {
             secret.used += bytes;
             return true;
         }
+        if (mode == Transfer::init) return appendPlaylist(data, bytes);
         if (mode == Transfer::segment) {
-            if (!cipher) return emitTs(data, bytes);
+            if (!cipher) return emitMedia(data, bytes);
             std::array<unsigned char, CURL_MAX_WRITE_SIZE + EVP_MAX_BLOCK_LENGTH> plain;
             int n = 0;
             if (bytes > CURL_MAX_WRITE_SIZE || EVP_DecryptUpdate(cipher.get(), plain.data(), &n,
                     reinterpret_cast<const unsigned char*>(data), static_cast<int>(bytes)) != 1) return false;
-            return emitTs(reinterpret_cast<const char*>(plain.data()), static_cast<std::size_t>(n));
+            return emitMedia(reinterpret_cast<const char*>(plain.data()), static_cast<std::size_t>(n));
         }
         return true; // incomplete detection prefix
     }
 
-    bool emitTs(const char* data, std::size_t bytes) {
+    bool emitMedia(const char* data, std::size_t bytes) {
+        if (fragmented.load()) {
+            segmentBytes += bytes;
+            if (bytes) result = Result::streaming;
+            return sendBytes(data, bytes);
+        }
         // Validate TS packet sync at every packet boundary, including
         // split curl callbacks, before sending those bytes to the worker.
         for (std::size_t pos = (TsPacketBytes-segmentBytes%TsPacketBytes)%TsPacketBytes;
@@ -393,10 +412,10 @@ struct IptvLiveHttpInput::State {
             Block tail{};
             int n = 0;
             if (EVP_DecryptFinal_ex(cipher.get(), tail.data(), &n) != 1 ||
-                !emitTs(reinterpret_cast<const char*>(tail.data()), static_cast<std::size_t>(n))) return false;
+                !emitMedia(reinterpret_cast<const char*>(tail.data()), static_cast<std::size_t>(n))) return false;
             cipher.reset();
         }
-        if (mode == Transfer::segment && (!segmentBytes || segmentBytes % TsPacketBytes)) {
+        if (mode == Transfer::segment && (!segmentBytes || (!fragmented.load() && segmentBytes % TsPacketBytes))) {
             result = Result::hlsUnsupported;
             return false;
         }
@@ -421,6 +440,31 @@ struct IptvLiveHttpInput::State {
             if (!parsed || !parsed->variant.empty()) return unsupported();
         }
 
+        const auto initUri = parsed->initUri;
+        if (!initUri.empty()) {
+            // Publish the demuxer before a slow initialization request can
+            // outlast the existing bounded codec probe.
+            fragmented = true;
+            std::string effective;
+            if (!fetch(resolveUrl(playlistUrl, initUri), Transfer::init, effective)) return false;
+            // Keep the initialization bounded and verify complete top-level
+            // boxes before sending the header to the non-seekable pipe.
+            bool moov = false;
+            std::size_t offset = 0;
+            while (offset < playlistBytes.size()) {
+                if (playlistBytes.size()-offset < 8) return unsupported();
+                const auto* box = reinterpret_cast<const unsigned char*>(playlistBytes.data()+offset);
+                std::uint64_t size = 0;
+                for (int i=0; i<4; ++i) size = (size << 8) | box[i];
+                if (size < 8 || size > playlistBytes.size()-offset) return unsupported();
+                if (!offset && std::memcmp(box+4, "ftyp", 4)) return unsupported();
+                if (!std::memcmp(box+4, "moov", 4)) moov = true;
+                offset += static_cast<std::size_t>(size);
+            }
+            if (!moov) return unsupported();
+            if (!sendBytes(playlistBytes.data(), playlistBytes.size())) return false;
+        }
+
         // Start near the producer's live edge (three full segments back,
         // HLS's conventional initial buffer). A finite playlist starts at
         // its first segment. Identity rides the media sequence, not URLs.
@@ -429,6 +473,7 @@ struct IptvLiveHttpInput::State {
         bool sent = false;
         for (;;) {
             if (cancelled.load()) return false;
+            if (parsed->initUri != initUri) return unsupported();
             if (next < parsed->sequence) return false; // producer window moved beyond unread data
             const auto end = parsed->sequence + parsed->segments.size();
             bool advanced = false;
@@ -518,6 +563,10 @@ int IptvLiveHttpInput::takeReadFd() {
     const auto fd = state_->readFd;
     state_->readFd = -1;
     return fd;
+}
+
+bool IptvLiveHttpInput::fragmentedMp4() const {
+    return state_->fragmented.load();
 }
 
 std::string IptvLiveHttpInput::failureReason() const {

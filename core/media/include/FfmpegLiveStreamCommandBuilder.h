@@ -49,6 +49,13 @@ public:
                           outputPath, readTimeoutPolicy);
     }
 
+    FfmpegLiveStreamCommandPlan buildInheritedMp4(
+        const MediaPresentationProfile& profile, const std::string& outputPath) const
+    {
+        return buildInput(profile, "pipe:0", outputPath,
+                          FfmpegLiveStreamReadTimeoutPolicy::Bounded, true, true);
+    }
+
     // An already connected TS descriptor can come from the IPTV input owner,
     // with no synthetic socket pathname and no network URL in argv.
     FfmpegLiveStreamCommandPlan buildInheritedTs(
@@ -65,7 +72,7 @@ private:
         const std::string& input,
         const std::string& outputPath,
         FfmpegLiveStreamReadTimeoutPolicy readTimeoutPolicy,
-        bool stripMetadata = false) const
+        bool stripMetadata = false, bool fragmentedMp4 = false) const
     {
         FfmpegLiveStreamCommandPlan plan;
         if (!profile.available ||
@@ -110,7 +117,7 @@ private:
         // flag for software Live-TV transcoding and leave HbbTV unchanged.
         // Hardware deinterlacing also needs the initial decoder references.
         if (readTimeoutPolicy == FfmpegLiveStreamReadTimeoutPolicy::Bounded &&
-            profile.videoAction != MediaTrackAction::Copy &&
+            !fragmentedMp4 && profile.videoAction != MediaTrackAction::Copy &&
             !(usesVaapiInput(profile) && profile.deinterlaceVideo))
         {
             plan.argv.insert(plan.argv.end(), {"-fflags", "+nobuffer"});
@@ -132,8 +139,10 @@ private:
             });
         }
 
+        if (fragmentedMp4)
+            plan.argv.insert(plan.argv.end(), {"-protocol_whitelist", "pipe", "-enable_drefs", "0"});
         plan.argv.insert(plan.argv.end(), {
-            "-f", "mpegts",
+            "-f", fragmentedMp4 ? "mov" : "mpegts",
             "-i", input
         });
 

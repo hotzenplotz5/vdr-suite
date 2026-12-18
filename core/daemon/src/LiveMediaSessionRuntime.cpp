@@ -481,8 +481,11 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionHttpStream(
         video.width = evidence.format.width;
         video.height = evidence.format.height;
     }
-    const auto command = FfmpegLiveStreamCommandBuilder().buildInheritedTs(
-        result.presentation, workspace->liveStreamPath());
+    const bool mp4 = input->fragmentedMp4();
+    if (mp4) result.source.container = MediaContainer::Fmp4;
+    const auto command = mp4
+        ? FfmpegLiveStreamCommandBuilder().buildInheritedMp4(result.presentation, workspace->liveStreamPath())
+        : FfmpegLiveStreamCommandBuilder().buildInheritedTs(result.presentation, workspace->liveStreamPath());
     if (!command.valid)
         return fail(command.reasonCode.empty() ? "live_worker_plan_invalid" : command.reasonCode);
 
