@@ -239,7 +239,6 @@ test-phase65-live-media-session-runtime:
 	$(BUILD_CXX) $(CXXFLAGS) -pthread \
 		-Icore/daemon/include -Icore/media/include -Icore/agent/include \
 		-Icore/security/include -Icore/sqlite/include -Icore/vdr/include -Iaddons/iptv/include \
-		$($(PKG_CONFIG) --cflags libcurl) \
 		$(SQLITE_SRC) \
 		core/security/src/AccountabilityEventRepository.cpp \
 		core/security/src/CredentialVerifierRepository.cpp \
@@ -259,16 +258,13 @@ test-phase65-live-media-session-runtime:
 		core/media/src/MediaSessionRepository.cpp \
 		core/media/src/MediaSessionRepositoryLive.cpp \
 		core/media/src/MediaSessionIssuanceService.cpp \
-		core/media/src/MediaTranscodeBackendSettingsRepository.cpp \
-		core/daemon/src/MediaTranscodeBackendSettingsService.cpp \
-		api/rest/src/MediaTranscodeSettingsApiRuntime.cpp \
 		addons/iptv/src/IptvLiveHttpInput.cpp \
 		core/daemon/src/LiveMediaSessionRuntime.cpp \
 		api/rest/src/LiveMediaSessionController.cpp \
 		api/rest/src/LiveMediaSessionRequestParser.cpp \
 		api/rest/src/RecordingMediaSessionRequestParser.cpp \
 		core/daemon/tests/test_live_media_session_runtime.cpp \
-		$(LDFLAGS) -lsqlite3 -lcrypt $($(PKG_CONFIG) --libs libcurl) \
+		$(LDFLAGS) -lsqlite3 -lcrypt \
 		-o $(BUILD_DIR)/test_phase65_live_media_session_runtime
 	$(BUILD_DIR)/test_phase65_live_media_session_runtime
 
