@@ -946,3 +946,8 @@ test-addon-iptv-m3u:
 		addons/iptv/tests/test_m3u_source_runtime.cpp -lsqlite3 \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_m3u_source_runtime"
 	python3 addons/iptv/tests/test_m3u_http_fixture.py "$(BUILD_DIR)/addons/test_m3u_source_runtime" --configured
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include -I core/agent/include -I api/rest/include \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		addons/iptv/tests/test_iptv_browse_api.cpp -lsqlite3 \
+		-o "$(BUILD_DIR)/addons/test_iptv_browse_api"
+	"$(BUILD_DIR)/addons/test_iptv_browse_api"
