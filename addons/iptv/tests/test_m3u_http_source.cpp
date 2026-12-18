@@ -41,6 +41,15 @@ int main(int argc, char** argv) {
     const auto cancelled = refreshM3uHttp(source, slow, base + "/slow");
     cancel.join();
     assert(cancelled.catalog == M3uRefreshResult::stale && source.snapshot() == good);
+    std::atomic<bool> stopRequested{false};
+    const auto external=source.beginRefresh([&]{return stopRequested.load();});
+    std::thread stop([&]{
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        stopRequested.store(true);
+    });
+    const auto stopped=refreshM3uHttp(source,external,base+"/slow");
+    stop.join();
+    assert(stopped.catalog==M3uRefreshResult::cancelled&&source.snapshot()==good);
     const auto old = source.beginRefresh();
     const auto next = source.beginRefresh();
     assert(refreshM3uHttp(source, old, base + "/never").catalog == M3uRefreshResult::stale);

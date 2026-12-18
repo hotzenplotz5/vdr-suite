@@ -66,8 +66,9 @@ std::vector<M3uBrowseRow> M3uBrowseView::page(std::size_t offset, std::size_t li
     return rows;
 }
 
-M3uRefresh M3uSourceCatalog::beginRefresh() {
+M3uRefresh M3uSourceCatalog::beginRefresh(M3uCancellationCheck cancellation) {
     auto ticket = std::make_shared<M3uRefreshTicket>();
+    ticket->externalCancellation_ = std::move(cancellation);
     std::lock_guard<std::mutex> guard(mutex_);
     if (active_) active_->cancelled_ = true;
     active_ = ticket;
@@ -91,6 +92,7 @@ M3uRefreshResult M3uSourceCatalog::finishRefresh(const M3uRefresh& ticket, M3uCa
         std::lock_guard<std::mutex> guard(mutex_);
         if (!ticket || ticket != active_) return M3uRefreshResult::stale;
         active_.reset();
+        if (ticket->cancelled()) return M3uRefreshResult::cancelled;
         if (candidate) candidate.swap(snapshot_);
     }
     return status;

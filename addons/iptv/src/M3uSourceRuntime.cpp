@@ -120,7 +120,9 @@ bool M3uSourceRuntime::update(const SourceMetadata& expected,const std::string& 
     if(!prepare(dir.value,definitionName(current->sourceId,current->revision+1),input,true))return false;
     return repository_.update(*current,name,kind);
 }
-PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected,const M3uLimits& limits) {
+PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected,const M3uLimits& limits,
+    const M3uCancellationCheck& cancellation,const std::function<bool()>& mayPublish) {
+    if(cancellation&&cancellation())return {PersistentRefreshState::acquisitionFailed,M3uRefreshResult::cancelled};
     const auto current=repository_.read(expected.backendId,expected.sourceId);
     if(!current||current->revision!=expected.revision||current->activeGeneration!=expected.activeGeneration)
         return {PersistentRefreshState::stale};
@@ -128,9 +130,9 @@ PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected
     if(!privateDirectory(dir.value))return {PersistentRefreshState::privateStorageFailed};
     auto input=readDefinition(dir.value,*current,limits.maxBytes);
     if(!input)return {PersistentRefreshState::privateStorageFailed};
-    if(current->kind=="m3u-url")return catalog_.refreshHttp(*current,*input,limits);
+    if(current->kind=="m3u-url")return catalog_.refreshHttp(*current,*input,limits,cancellation,mayPublish);
     std::istringstream stream(std::move(*input));
-    return catalog_.refreshStream(*current,stream,limits);
+    return catalog_.refreshStream(*current,stream,limits,cancellation,mayPublish);
 }
 std::optional<std::string> M3uSourceRuntime::resolve(const SourceMetadata& expected,const std::string& entryId) {
     return catalog_.resolve(expected,entryId);

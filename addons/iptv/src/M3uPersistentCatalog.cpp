@@ -67,39 +67,49 @@ bool httpLocator(const std::string& url) {
 }
 }
 PersistentRefreshResult M3uPersistentCatalog::refreshStream(const SourceMetadata& source,std::istream& input,
-                                                              const M3uLimits& limits) {
+                                                              const M3uLimits& limits, const M3uCancellationCheck& cancellation,
+                                                              const std::function<bool()>& mayPublish) {
+    if(cancellation&&cancellation()) return {PersistentRefreshState::acquisitionFailed,M3uRefreshResult::cancelled};
     const auto generation=repository_.begin(source);
     if(!generation) return {PersistentRefreshState::stale};
     Pending pending{repository_,source,*generation};
     M3uSourceCatalog candidate;
-    const auto acquired=refreshM3uStream(candidate,candidate.beginRefresh(),input,limits);
+    const auto acquired=refreshM3uStream(candidate,candidate.beginRefresh(cancellation),input,limits);
     if(acquired!=M3uRefreshResult::published) return {PersistentRefreshState::acquisitionFailed,acquired};
     const auto snapshot=candidate.snapshot();
     if(!snapshot) return {PersistentRefreshState::repositoryFailed,acquired};
-    const auto result=persist(source,*generation,*snapshot);
+    const auto result=persist(source,*generation,*snapshot,cancellation,mayPublish);
     pending.published=result==PersistentRefreshState::published;
     return {result,acquired};
 }
 PersistentRefreshResult M3uPersistentCatalog::refreshHttp(const SourceMetadata& source,const std::string& url,
-                                                            const M3uLimits& limits) {
+                                                            const M3uLimits& limits, const M3uCancellationCheck& cancellation,
+                                                              const std::function<bool()>& mayPublish) {
+    if(cancellation&&cancellation()) return {PersistentRefreshState::acquisitionFailed,M3uRefreshResult::cancelled};
     const auto generation=repository_.begin(source);
     if(!generation) return {PersistentRefreshState::stale};
     Pending pending{repository_,source,*generation};
     M3uSourceCatalog candidate;
-    const auto acquired=refreshM3uHttp(candidate,candidate.beginRefresh(),url,limits);
+    const auto acquired=refreshM3uHttp(candidate,candidate.beginRefresh(cancellation),url,limits);
     if(acquired.catalog!=M3uRefreshResult::published)
         return {PersistentRefreshState::acquisitionFailed,acquired.catalog,acquired.httpStatus};
     const auto snapshot=candidate.snapshot();
     if(!snapshot) return {PersistentRefreshState::repositoryFailed,acquired.catalog,acquired.httpStatus};
-    const auto result=persist(source,*generation,*snapshot);
+    const auto result=persist(source,*generation,*snapshot,cancellation,mayPublish);
     pending.published=result==PersistentRefreshState::published;
     return {result,acquired.catalog,acquired.httpStatus};
 }
 PersistentRefreshState M3uPersistentCatalog::persist(const SourceMetadata& source,const std::string& generation,
-                                                       const M3uCatalog& catalog) {
+                                                       const M3uCatalog& catalog, const M3uCancellationCheck& cancellation,
+                                                       const std::function<bool()>& mayPublish) {
+    const auto stopped=[&]{return cancellation&&cancellation();};
+    if(stopped()) return PersistentRefreshState::stale;
     std::vector<PrivateLocator> privateRows;
     privateRows.reserve(catalog.entries.size());
-    for(const auto& entry:catalog.entries) privateRows.push_back({entry.url,hint(entry)});
+    for(const auto& entry:catalog.entries) {
+        if(stopped()) return PersistentRefreshState::stale;
+        privateRows.push_back({entry.url,hint(entry)});
+    }
     const auto newHints=index(privateRows);
     std::vector<CatalogRow> previous;
     HintIndex oldHints;
@@ -112,6 +122,7 @@ PersistentRefreshState M3uPersistentCatalog::persist(const SourceMetadata& sourc
         oldHints=index(*old);
         std::int64_t after=-1;
         for(;;) {
+            if(stopped()) return PersistentRefreshState::stale;
             const auto page=repository_.page(source,{},after,100);
             if(!page) return PersistentRefreshState::stale;
             if(page->empty()) break;
@@ -124,10 +135,12 @@ PersistentRefreshState M3uPersistentCatalog::persist(const SourceMetadata& sourc
         }
         if(previous.size()!=old->size()) return PersistentRefreshState::repositoryFailed;
     }
+    if(stopped()) return PersistentRefreshState::stale;
     if(!locators_.prepare(source.sourceId,generation,privateRows)) return PersistentRefreshState::privateStorageFailed;
     std::vector<CatalogRow> batch;
     batch.reserve(1000);
     for(std::size_t i=0;i<catalog.entries.size();++i) {
+        if(stopped()) return PersistentRefreshState::stale;
         const auto& entry=catalog.entries[i];
         const auto kind=kindName(entry);
         std::string identity;
@@ -146,7 +159,8 @@ PersistentRefreshState M3uPersistentCatalog::persist(const SourceMetadata& sourc
             batch.clear();
         }
     }
-    return repository_.publish(source,generation,static_cast<std::int64_t>(catalog.entries.size())) ?
+    return repository_.publish(source,generation,static_cast<std::int64_t>(catalog.entries.size()),
+        [&]{return !stopped()&&(!mayPublish||mayPublish());}) ?
         PersistentRefreshState::published : PersistentRefreshState::repositoryFailed;
 }
 std::optional<std::string> M3uPersistentCatalog::resolve(const SourceMetadata& source,const std::string& entryId) {

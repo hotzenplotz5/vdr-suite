@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -45,8 +46,11 @@ public:
         const std::vector<CatalogRow>& rows);
     // Metadata publication only. The production owner must first durably
     // prepare matching private locator material; this is not playback admission.
+    // Optional guard runs under the existing DB lease, immediately before
+    // publication. It may read same-DB admission state, but must not do I/O
+    // outside that database, wait on a worker or take unrelated locks.
     bool publish(const SourceMetadata& expected, const std::string& generation,
-        std::int64_t expectedCount);
+        std::int64_t expectedCount, const std::function<bool()>& mayPublish = {});
     // Playback resolution is stricter than browse: stale configuration and
     // old catalog generations must not admit new streams.
     std::optional<CatalogRow> resolveActive(const SourceMetadata& expected, const std::string& entryId);

@@ -145,9 +145,11 @@ bool IptvCatalogRepository::append(const SourceMetadata& e, const std::string& g
     }
     return tx.commit();
 }
-bool IptvCatalogRepository::publish(const SourceMetadata& e, const std::string& g, std::int64_t count) {
+bool IptvCatalogRepository::publish(const SourceMetadata& e, const std::string& g, std::int64_t count,
+    const std::function<bool()>& mayPublish) {
     if (g.empty() || count<=0) return false;
     auto lease = db_.acquireTransactionLease();
+    if(mayPublish&&!mayPublish()) return false;
     // Unique nonnegative positions plus count and endpoints prove a complete contiguous generation.
     Statement s(db_, "UPDATE iptv_sources SET active_generation=?4,active_revision=revision,pending_generation='' "
         "WHERE backend_id=?1 AND source_id=?2 AND revision=?3 AND pending_generation=?4 "

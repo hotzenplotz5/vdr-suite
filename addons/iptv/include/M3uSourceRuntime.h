@@ -19,7 +19,8 @@ public:
         const std::string& kind, std::string_view input);
     bool update(const SourceMetadata& expected, const std::string& name,
         const std::string& kind, std::string_view input);
-    PersistentRefreshResult refresh(const SourceMetadata& expected, const M3uLimits& limits = {});
+    PersistentRefreshResult refresh(const SourceMetadata& expected, const M3uLimits& limits = {},
+        const M3uCancellationCheck& cancellation = {}, const std::function<bool()>& mayPublish = {});
     std::optional<std::string> resolve(const SourceMetadata& expected, const std::string& entryId);
 private:
     IptvCatalogRepository& repository_;

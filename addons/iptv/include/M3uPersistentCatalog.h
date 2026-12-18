@@ -19,15 +19,18 @@ public:
     M3uPersistentCatalog(IptvCatalogRepository& repository, const M3uPrivateLocators& locators)
       : repository_(repository),locators_(locators) {}
     PersistentRefreshResult refreshStream(const SourceMetadata& source, std::istream& input,
-                                          const M3uLimits& limits = {});
+                                          const M3uLimits& limits = {}, const M3uCancellationCheck& cancellation = {},
+                                        const std::function<bool()>& mayPublish = {});
     PersistentRefreshResult refreshHttp(const SourceMetadata& source, const std::string& url,
-                                        const M3uLimits& limits = {});
+                                        const M3uLimits& limits = {}, const M3uCancellationCheck& cancellation = {},
+                                        const std::function<bool()>& mayPublish = {});
     // Backend-only. Recheck at actual session admission too; this is not a
     // grant. Non-HTTP(S) and relative locators are not playable in this slice.
     std::optional<std::string> resolve(const SourceMetadata& source, const std::string& entryId);
 private:
     PersistentRefreshState persist(const SourceMetadata& source, const std::string& generation,
-                                   const M3uCatalog& catalog);
+                                   const M3uCatalog& catalog, const M3uCancellationCheck& cancellation,
+                                   const std::function<bool()>& mayPublish);
     IptvCatalogRepository& repository_;
     const M3uPrivateLocators& locators_;
 };

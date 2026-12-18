@@ -76,6 +76,15 @@ int main(int argc,char** argv) {
     assert(!repo.groups(*active));
     auto foreignLatest=*latest;foreignLatest.backendId="b";
     assert(!repo.groups(foreignLatest));
+    // Worker cancellation and publication admission must not replace the
+    // last-good catalog, even after acquisition has succeeded.
+    const auto cancelled=reopened.refresh(*latest,{},[]{return true;});
+    assert(cancelled.acquisition==M3uRefreshResult::cancelled);
+    bool checked=false;
+    const auto denied=reopened.refresh(*latest,{}, {},[&]{checked=true;return false;});
+    assert(checked&&denied.state!=PersistentRefreshState::published);
+    assert(repo.read("a",latest->sourceId)->activeGeneration==latest->activeGeneration);
+    assert(repo.page(*latest,{})->size()==4);
     if(argc==2){
         const auto http=reopened.create("a","HTTP","m3u-url",std::string(argv[1])+"/redirect");
         assert(http&&reopened.refresh(*http).state==PersistentRefreshState::published);

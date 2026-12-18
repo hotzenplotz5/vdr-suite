@@ -12,10 +12,15 @@ namespace vdrsuite::iptv {
 // authorized source and transport; this class does not schedule or fetch.
 class M3uRefreshTicket final {
 public:
-    bool cancelled() const noexcept { return cancelled_.load(); }
+    bool cancelled() const noexcept {
+        if (cancelled_.load()) return true;
+        try { return externalCancellation_ && externalCancellation_(); }
+        catch (...) { return true; }
+    }
 private:
     friend class M3uSourceCatalog;
     std::atomic<bool> cancelled_{false};
+    M3uCancellationCheck externalCancellation_;
 };
 
 using M3uRefresh = std::shared_ptr<const M3uRefreshTicket>;
@@ -55,7 +60,9 @@ public:
     // Beginning a new refresh (including after a source configuration change)
     // invalidates any older outstanding result. Readers retain the last good
     // immutable snapshot until a complete replacement is published.
-    M3uRefresh beginRefresh();
+    // Optional worker-owned, cheap thread-safe cancellation predicate. It
+    // must not acquire the catalog mutex or perform provider/DB I/O.
+    M3uRefresh beginRefresh(M3uCancellationCheck cancellation = {});
     void cancelRefresh();
     M3uRefreshResult finishRefresh(const M3uRefresh& ticket, M3uCatalog result);
     std::shared_ptr<const M3uCatalog> snapshot() const;
