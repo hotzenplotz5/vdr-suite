@@ -75,6 +75,8 @@ int main() {
     assert(repo.pruneInactive(*final,*replacement)==0);
     db.close();
     assert(db.open(path));
+    // Reinitializing the schema on an existing catalog must preserve published rows.
+    assert(repo.ensureSchema() && repo.ensureSchema());
     const auto reopened = repo.read("a",a->sourceId);
     assert(reopened && reopened->activeGeneration==*large && reopened->revision==2);
     assert(repo.page(*reopened,{},199,100)->at(0).entryId=="entry200");
