@@ -3342,6 +3342,18 @@
         return requestPublicJsonPost('/api/v1/addons/iptv/sources',options,
           iptvSourcePayload(options,body)).then(result=>result.data);
       },
+      refreshIptvSource(options,body) {
+        iptvPath(options,'sources');
+        if(!body||typeof body!=='object'||Array.isArray(body)||
+           Object.keys(body).some(key=>!['sourceId','expectedRevision'].includes(key))||
+           typeof body.sourceId!=='string'||!/^[0-9a-f]{32}$/.test(body.sourceId)||
+           !Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<=0||
+           typeof options.idempotencyKey!=='string'||!/^[!-~]{1,160}$/.test(options.idempotencyKey))
+          throw new Error('Invalid IPTV refresh request');
+        return requestPublicJsonPost('/api/v1/addons/iptv/refresh',options,
+          {backendId:options.backendId,sourceId:body.sourceId,expectedRevision:body.expectedRevision},
+          {'Idempotency-Key':options.idempotencyKey}).then(result=>result.data);
+      },
       getWeatherForecast(options) {
         return request(weatherPath(options,'forecast'),options);
       },

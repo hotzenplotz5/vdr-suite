@@ -7664,6 +7664,8 @@ bool DaemonRuntime::initialize()
             recordingCompletionWakeup_.notifyPending(musicEventRefreshHint_);
         if (code == 200 && moduleId == "weather")
             notifyWeatherChanged(parsed.backendId);
+        if (code == 200 && moduleId == "iptv")
+            recordingCompletionWakeup_.notifyPending(iptvCatalogChangedHint_);
         if (code != 200) return problem(code,
             result.status == IntentStatus::revisionConflict
                 ? "revision_conflict" : (result.status == IntentStatus::ineligible
@@ -7904,7 +7906,7 @@ bool DaemonRuntime::initialize()
             database_,*mutationOperationRepository_,*iptvCatalogRepository_,*iptvSourceRuntime_,
             [hub=deviceLiveEventHub_](const std::string& operationId) {
                 if(hub)hub->publishOperation(operationId);
-            });
+            },[this] {recordingCompletionWakeup_.notifyPending(iptvCatalogChangedHint_);});
     }
     browserHttpServer->setIptvRefreshMutation(
         [this,iptvAdmission](const RequestSecurityContext& actor,const std::string& body,
@@ -7983,6 +7985,7 @@ bool DaemonRuntime::initialize()
                     saved=repository->read(q.backendId,q.sourceId);
             }
             if (!saved) return browse_detail::error(422,"iptv_source_not_saved");
+            recordingCompletionWakeup_.notifyPending(iptvCatalogChangedHint_);
             using browse_detail::quote;
             return browse_detail::json(q.sourceId.empty()?201:200,
                 "{\"backendId\":"+quote(saved->backendId)+",\"sourceId\":"+quote(saved->sourceId)+

@@ -20,9 +20,9 @@ RefreshSubmission accepted(const MutationOperation& op) {return {202,nullptr,op}
 }
 IptvRefreshOperationRuntime::IptvRefreshOperationRuntime(Database& database,
     MutationOperationRepository& operations,IptvCatalogRepository& repository,
-    M3uSourceRuntime& sourceRuntime,Notify notify)
+    M3uSourceRuntime& sourceRuntime,Notify notify,std::function<void()> catalogChanged)
   : database_(database),operations_(operations),repository_(repository),sourceRuntime_(sourceRuntime),
-    notify_(std::move(notify)) {available_=recover();}
+    notify_(std::move(notify)),catalogChanged_(std::move(catalogChanged)) {available_=recover();}
 IptvRefreshOperationRuntime::~IptvRefreshOperationRuntime(){stop();}
 void IptvRefreshOperationRuntime::stop() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -138,6 +138,7 @@ void IptvRefreshOperationRuntime::execute(Operation op,const SourceMetadata& sou
         advance(op,State::failedVerified,stopping_.load()?"iptv_refresh_cancelled":"iptv_refresh_not_published");
         return;
     }
+    try {if(catalogChanged_)catalogChanged_();} catch (...) {}
     if(!advance(op,State::executedUnverified,result.publishedGeneration))return;
     const auto current=repository_.read(source.backendId,source.sourceId);
     if(current&&!result.publishedGeneration.empty()&&current->activeGeneration==result.publishedGeneration&&

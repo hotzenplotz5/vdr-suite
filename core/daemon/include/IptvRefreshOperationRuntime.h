@@ -22,7 +22,8 @@ public:
     using Admission=std::function<bool()>;
     using Notify=std::function<void(const std::string&)>;
     IptvRefreshOperationRuntime(Database& database,operations::MutationOperationRepository& operations,
-        IptvCatalogRepository& repository,M3uSourceRuntime& sourceRuntime,Notify notify);
+        IptvCatalogRepository& repository,M3uSourceRuntime& sourceRuntime,Notify notify,
+        std::function<void()> catalogChanged = {});
     ~IptvRefreshOperationRuntime();
     RefreshSubmission start(const std::string& backend,const std::string& actor,
         const std::string& sourceId,std::int64_t revision,std::uint64_t backendGeneration,
@@ -40,6 +41,7 @@ private:
     IptvCatalogRepository& repository_;
     M3uSourceRuntime& sourceRuntime_;
     Notify notify_;
+    std::function<void()> catalogChanged_;
     std::mutex mutex_;
     std::thread worker_;
     std::atomic<bool> stopping_{false},running_{false};

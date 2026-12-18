@@ -290,6 +290,7 @@ private:
     std::atomic<bool> externalVdrChangeHint_;
     std::atomic<bool> hbbtvPresentationChangedHint_{false};
     std::atomic<bool> musicEventRefreshHint_{true};
+    std::atomic<bool> iptvCatalogChangedHint_{false};
     std::atomic<bool> suiteBridgeRecordingHint_{false};
     std::string hbbtvPresentationChangedBackendId_;
     std::atomic<bool> epgCacheWarmupStopRequested_;
