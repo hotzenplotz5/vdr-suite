@@ -80,7 +80,7 @@ PersistentRefreshResult M3uPersistentCatalog::refreshStream(const SourceMetadata
     if(!snapshot) return {PersistentRefreshState::repositoryFailed,acquired};
     const auto result=persist(source,*generation,*snapshot,cancellation,mayPublish);
     pending.published=result==PersistentRefreshState::published;
-    return {result,acquired};
+    return {result,acquired,0,pending.published?*generation:std::string{}};
 }
 PersistentRefreshResult M3uPersistentCatalog::refreshHttp(const SourceMetadata& source,const std::string& url,
                                                             const M3uLimits& limits, const M3uCancellationCheck& cancellation,
@@ -97,7 +97,7 @@ PersistentRefreshResult M3uPersistentCatalog::refreshHttp(const SourceMetadata& 
     if(!snapshot) return {PersistentRefreshState::repositoryFailed,acquired.catalog,acquired.httpStatus};
     const auto result=persist(source,*generation,*snapshot,cancellation,mayPublish);
     pending.published=result==PersistentRefreshState::published;
-    return {result,acquired.catalog,acquired.httpStatus};
+    return {result,acquired.catalog,acquired.httpStatus,pending.published?*generation:std::string{}};
 }
 PersistentRefreshState M3uPersistentCatalog::persist(const SourceMetadata& source,const std::string& generation,
                                                        const M3uCatalog& catalog, const M3uCancellationCheck& cancellation,

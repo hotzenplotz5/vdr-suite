@@ -2485,6 +2485,12 @@ HttpServerResponse TestHttpServer::handleRequest(
                 ? iptvActivationMutation_(gate.context,request.body)
                 : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/refresh")
+        {
+            apiResponse=iptvRefreshMutation_
+                ? iptvRefreshMutation_(gate.context,request.body,requestHeaderValue(request,"Idempotency-Key"))
+                : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_refresh_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/sources")
         {
             apiResponse=iptvSourceMutation_

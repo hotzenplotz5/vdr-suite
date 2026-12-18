@@ -68,6 +68,7 @@ void DaemonRuntime::shutdown()
 
     httpListener_.reset();
     httpServer_.reset();
+    iptvRefreshOperations_.reset();
     PublicApiRuntime::instance().resetRecordingArtworkLookup();
     recordingArtworkService_.reset();
     apiRouter_.reset();

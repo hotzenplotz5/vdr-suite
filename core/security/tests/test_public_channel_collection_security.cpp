@@ -276,6 +276,10 @@ int main()
         assert(allowed.allowed && allowed.protectedMutation &&
             allowed.authorizationDecision.permission=="role.admin" &&
             allowed.authorizationDecision.backendId=="*");
+        request.path="/api/v1/addons/iptv/refresh";
+        assert(fixture.gate.evaluate(request).allowed);
+        request.headers.erase("X-CSRF-Token");
+        assert(!fixture.gate.evaluate(request).allowed);
     }
     return 0;
 }

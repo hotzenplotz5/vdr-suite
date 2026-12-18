@@ -31,6 +31,7 @@
 #include "../../../addons/weather/include/WeatherApi.h"
 #include "../../../addons/iptv/include/IptvBrowseApi.h"
 #include "../../../addons/iptv/include/IptvSourceMutation.h"
+#include "BackendRuntimeGeneration.h"
 #include "MusicMediaSessionRuntime.h"
 #include "MediaAccessCredentialHttp.h"
 #include <fstream>
@@ -7898,6 +7899,59 @@ bool DaemonRuntime::initialize()
         enabled = repository && intent.intent.desiredEnabled;
         return std::nullopt;
     };
+    if (iptvSourceRuntime_ && iptvCatalogRepository_ && mutationOperationRepository_) {
+        iptvRefreshOperations_=std::make_unique<vdrsuite::iptv::IptvRefreshOperationRuntime>(
+            database_,*mutationOperationRepository_,*iptvCatalogRepository_,*iptvSourceRuntime_,
+            [hub=deviceLiveEventHub_](const std::string& operationId) {
+                if(hub)hub->publishOperation(operationId);
+            });
+    }
+    browserHttpServer->setIptvRefreshMutation(
+        [this,iptvAdmission](const RequestSecurityContext& actor,const std::string& body,
+            const std::string& idempotencyKey)->ApiResponse {
+            using namespace vdrsuite::iptv;
+            RefreshRequest q;
+            if(!parseRefreshRequest(body,q))return browse_detail::error(422,"invalid_iptv_refresh_request");
+            BrowseRequest inventory;inventory.endpoint=BrowseEndpoint::Sources;inventory.backendId=q.backendId;
+            bool enabled=false;std::int64_t activationRevision=0;
+            IptvCatalogRepository* repository=nullptr;
+            if(auto failure=iptvAdmission(inventory,enabled,activationRevision,repository))return *failure;
+            if(!enabled)return browse_detail::error(409,"iptv_disabled");
+            if(!iptvRefreshOperations_||!backendAccessPolicy_||!backendRegistryService_)
+                return browse_detail::error(503,"iptv_refresh_unavailable");
+            const auto access=backendAccessPolicy_->canWriteToBackend(*backendRegistryService_,q.backendId);
+            if(!access.backendFound||!access.allowed||access.readOnly)
+                return browse_detail::error(403,"iptv_backend_write_denied");
+            std::uint64_t generation=0;
+            {
+                auto lease=database_.acquireTransactionLease();
+                generation=BackendRuntimeGenerationRepository(database_).latestGeneration(q.backendId);
+            }
+            if(!generation)return browse_detail::error(503,"iptv_backend_generation_unavailable");
+            // Durable actor grants and activation are re-read before dispatch
+            // and under the same DB lease as catalog publication. Do not read
+            // the mutable in-memory backend registry on the worker thread.
+            const auto admission=[this,backend=q.backendId,actorId=actor.actor.actorId,
+                activationRevision,generation] {
+                auto lease=database_.acquireTransactionLease();
+                if(!backendAgentIdentityRepository_||!mediaImportGrantRepository_||!mediaImportActivationIntents_)
+                    return false;
+                const auto identity=backendAgentIdentityRepository_->findActor(actorId);
+                if(!identity||!identity->active||identity->revoked||identity->type!=ActorType::User)return false;
+                const auto grants=mediaImportGrantRepository_->findActiveGrantsForActor(actorId);
+                if(!grants.available||std::none_of(grants.grants.begin(),grants.grants.end(),
+                    [](const PermissionGrant& g){return g.permission=="role.admin"&&g.backendId=="*";}))return false;
+                const auto current=mediaImportActivationIntents_->readForAdmission("iptv",backend);
+                return current.status==vdrsuite::addons::IntentStatus::ok&&current.intent.desiredEnabled&&
+                    current.intent.revision==activationRevision&&
+                    BackendRuntimeGenerationRepository(database_).latestGeneration(backend)==generation;
+            };
+            const auto result=iptvRefreshOperations_->start(q.backendId,actor.actor.actorId,q.sourceId,
+                q.expectedRevision,generation,idempotencyKey,admission);
+            if(result.errorCode)return browse_detail::error(result.statusCode,result.errorCode);
+            return browse_detail::json(202,"{\"operationId\":"+browse_detail::quote(result.operation.operationId)+
+                ",\"state\":"+browse_detail::quote(vdrsuite::operations::mutationOperationStateName(result.operation.state))+"}");
+        });
     browserHttpServer->setIptvSourceMutation(
         [this,iptvAdmission](const RequestSecurityContext&,const std::string& body)->ApiResponse {
             using namespace vdrsuite::iptv;

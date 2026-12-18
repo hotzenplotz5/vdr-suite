@@ -955,3 +955,12 @@ test-addon-iptv-m3u:
 		addons/iptv/tests/test_iptv_source_mutation.cpp -o "$(BUILD_DIR)/addons/test_iptv_source_mutation"
 	"$(BUILD_DIR)/addons/test_iptv_source_mutation"
 	node web/frontend/tests/test_iptv_public_v1_client.js
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include -I core/operations/include -I core/daemon/include \
+		$$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		core/operations/src/MutationOperation.cpp core/operations/src/MutationOperationIdentity.cpp core/operations/src/MutationOperationRepository.cpp \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp \
+		core/daemon/src/IptvRefreshOperationRuntime.cpp addons/iptv/tests/test_iptv_refresh_operations.cpp -lsqlite3 \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_refresh_operations"
+	"$(BUILD_DIR)/addons/test_iptv_refresh_operations"

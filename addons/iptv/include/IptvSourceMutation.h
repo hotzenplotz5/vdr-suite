@@ -7,6 +7,26 @@
 #include <utility>
 
 namespace vdrsuite::iptv {
+struct RefreshRequest {
+    std::string backendId, sourceId;
+    std::int64_t expectedRevision = 0;
+};
+inline bool parseRefreshRequest(const std::string& body, RefreshRequest& out) {
+    if(body.size()>512) return false;
+    agent::osd_json::Cursor c(body);
+    RefreshRequest q;
+    if(!c.consume('{')||!c.key("backendId")||!c.string(q.backendId,128)||
+        !c.consume(',')||!c.key("sourceId")||!c.string(q.sourceId,32)||
+        !c.consume(',')||!c.key("expectedRevision")||!c.signedInteger(q.expectedRevision)||
+        !c.consume('}')||!c.finished()||q.expectedRevision<=0) return false;
+    if(q.backendId.empty()||q.backendId=="."||q.backendId==".."||
+        !std::all_of(q.backendId.begin(),q.backendId.end(),[](unsigned char ch){
+            return (ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='-'||ch=='_'||ch=='.';
+        })||q.sourceId.size()!=32||
+        !std::all_of(q.sourceId.begin(),q.sourceId.end(),[](char ch){return (ch>='0'&&ch<='9')||(ch>='a'&&ch<='f');}))
+        return false;
+    out=std::move(q);return true;
+}
 struct SourceMutationRequest {
     std::string backendId, sourceId, name, kind, input;
     std::int64_t expectedRevision = 0;
