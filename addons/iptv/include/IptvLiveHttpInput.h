@@ -5,7 +5,8 @@
 
 namespace vdrsuite::iptv {
 
-// One private HTTP(S) transfer, feeding the existing live TS consumer.
+// One private HTTP(S) input, feeding the existing live TS consumer.
+// HLS playlists and whole TS segments use the same libcurl transport.
 // The URL is held by libcurl, never by FFmpeg or a public MediaSession.
 class IptvLiveHttpInput final {
 public:

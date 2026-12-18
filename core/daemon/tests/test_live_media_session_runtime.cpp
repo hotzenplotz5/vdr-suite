@@ -5,6 +5,7 @@
 #include "Database.h"
 #include "LiveMediaSessionRuntime.h"
 #include "HbbtvMediaSocketProbe.h"
+#include "IptvLiveHttpInput.h"
 #include "MediaSessionIssuanceService.h"
 #include "MediaSessionRepository.h"
 #include "SuiteBridgeLiveSourceTransport.h"
@@ -27,6 +28,9 @@
 #include <string>
 #include <sys/wait.h>
 #include <netinet/in.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
+#include <pthread.h>
 #include <unistd.h>
 #include <vector>
 
@@ -139,7 +143,18 @@ private:
 // No provider account, network service or VDR state is required.
 class IptvHttpFixture {
 public:
-    explicit IptvHttpFixture(std::string body, bool holdOpen = false) {
+    struct Reply {
+        std::string path;
+        std::string body;
+        bool holdOpen = false;
+        int status = 200;
+        std::string extraHeaders;
+        bool requireBasicAuth = false;
+        bool forbidBasicAuth = false;
+    };
+    explicit IptvHttpFixture(std::string body, bool holdOpen = false)
+        : IptvHttpFixture(std::vector<Reply>{{"/live?token=synthetic-secret", std::move(body), holdOpen, 200, {}}}) {}
+    explicit IptvHttpFixture(std::vector<Reply> replies) {
         listener_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
         assert(listener_ >= 0);
         sockaddr_in address{};
@@ -151,7 +166,8 @@ public:
         assert(::getsockname(listener_, reinterpret_cast<sockaddr*>(&address), &length) == 0);
         locator_ = "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) +
             "/live?token=synthetic-secret";
-        server_ = std::thread([this, body = std::move(body), holdOpen] {
+        server_ = std::thread([this, replies = std::move(replies)] {
+          for (const auto& reply : replies) {
             pollfd ready{listener_, POLLIN, 0};
             const auto received = ::poll(&ready, 1, 15000);
             if (received <= 0) return;
@@ -168,7 +184,9 @@ public:
                 if (n <= 0) break;
                 request.append(buffer, static_cast<std::size_t>(n));
             }
-            assert(request.find("GET /live?token=synthetic-secret ") != std::string::npos);
+            assert(request.find("GET " + reply.path + " ") != std::string::npos);
+            if (reply.requireBasicAuth) assert(request.find("Authorization: Basic ") != std::string::npos);
+            if (reply.forbidBasicAuth) assert(request.find("Authorization:") == std::string::npos);
             const auto sendAll = [client](const std::string& value) {
                 std::size_t offset = 0;
                 while (offset < value.size()) {
@@ -179,9 +197,10 @@ public:
                 }
                 return true;
             };
-            const std::string header = "HTTP/1.1 200 OK\r\nConnection: close\r\n" +
-                (holdOpen ? std::string() : "Content-Length: " + std::to_string(body.size()) + "\r\n") + "\r\n";
-            if (sendAll(header) && sendAll(body) && holdOpen) {
+            const std::string header = "HTTP/1.1 " + std::to_string(reply.status) +
+                " Fixture\r\nConnection: close\r\n" + reply.extraHeaders +
+                (reply.holdOpen ? std::string() : "Content-Length: " + std::to_string(reply.body.size()) + "\r\n") + "\r\n";
+            if (sendAll(header) && sendAll(reply.body) && reply.holdOpen) {
                 pollfd peer{client, POLLIN, 0};
                 if (::poll(&peer, 1, 15000) > 0) {
                     char unused;
@@ -190,6 +209,7 @@ public:
             }
             ::shutdown(client, SHUT_RDWR);
             ::close(client);
+          }
         });
     }
     ~IptvHttpFixture() {
@@ -199,9 +219,10 @@ public:
     }
     const std::string& locator() const { return locator_; }
     bool disconnected() const { return disconnected_; }
-    void verifySingleRequest() {
+    void verifySingleRequest() { verifyRequests(1); }
+    void verifyRequests(int count) {
         if (server_.joinable()) server_.join();
-        assert(requests_ == 1);
+        assert(requests_ == count);
         pollfd ready{listener_, POLLIN, 0};
         assert(::poll(&ready, 1, 0) == 0);
     }
@@ -212,6 +233,101 @@ private:
     std::string locator_;
     std::thread server_;
 };
+
+class IptvUntrustedTlsFixture {
+public:
+    IptvUntrustedTlsFixture() {
+        ctx_ = SSL_CTX_new(TLS_server_method());
+        assert(ctx_);
+        EVP_PKEY_CTX* generator = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr);
+        assert(generator && EVP_PKEY_keygen_init(generator) == 1);
+        assert(EVP_PKEY_CTX_set_rsa_keygen_bits(generator, 2048) == 1);
+        EVP_PKEY* key = nullptr;
+        assert(EVP_PKEY_keygen(generator, &key) == 1 && key);
+        EVP_PKEY_CTX_free(generator);
+        X509* cert = X509_new();
+        assert(cert && X509_set_version(cert, 2) == 1);
+        assert(ASN1_INTEGER_set(X509_get_serialNumber(cert), 1) == 1);
+        assert(X509_gmtime_adj(X509_getm_notBefore(cert), -60));
+        assert(X509_gmtime_adj(X509_getm_notAfter(cert), 3600));
+        assert(X509_set_pubkey(cert, key) == 1);
+        X509_NAME* name = X509_get_subject_name(cert);
+        assert(X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
+            reinterpret_cast<const unsigned char*>("127.0.0.1"), -1, -1, 0) == 1);
+        assert(X509_set_issuer_name(cert, name) == 1);
+        X509_EXTENSION* san = X509V3_EXT_conf_nid(nullptr, nullptr, NID_subject_alt_name,
+            const_cast<char*>("IP:127.0.0.1"));
+        assert(san && X509_add_ext(cert, san, -1) == 1);
+        X509_EXTENSION_free(san);
+        assert(X509_sign(cert, key, EVP_sha256()) > 0);
+        assert(SSL_CTX_use_certificate(ctx_, cert) == 1 && SSL_CTX_use_PrivateKey(ctx_, key) == 1);
+        X509_free(cert);
+        EVP_PKEY_free(key);
+        listener_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        assert(listener_ >= 0);
+        sockaddr_in address{};
+        address.sin_family=AF_INET;
+        address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+        assert(::bind(listener_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+        assert(::listen(listener_, 1) == 0);
+        socklen_t length=sizeof(address);
+        assert(::getsockname(listener_, reinterpret_cast<sockaddr*>(&address), &length) == 0);
+        url_="https://127.0.0.1:"+std::to_string(ntohs(address.sin_port))+"/segment.ts";
+        server_=std::thread([this] {
+            sigset_t signals;
+            sigemptyset(&signals);
+            sigaddset(&signals,SIGPIPE);
+            pthread_sigmask(SIG_BLOCK,&signals,nullptr);
+            pollfd ready{listener_,POLLIN,0};
+            if (::poll(&ready,1,10000) <= 0) return;
+            const int client=::accept4(listener_,nullptr,nullptr,SOCK_CLOEXEC);
+            if (client < 0) return;
+            accepted_=true;
+            const timeval timeout{5,0};
+            ::setsockopt(client,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
+            ::setsockopt(client,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
+            SSL* tls=SSL_new(ctx_);
+            assert(tls && SSL_set_fd(tls,client) == 1);
+            handshake_=SSL_accept(tls)==1;
+            SSL_free(tls);
+            ::close(client);
+        });
+    }
+    ~IptvUntrustedTlsFixture() {
+        ::shutdown(listener_,SHUT_RDWR);
+        if (server_.joinable()) server_.join();
+        ::close(listener_);
+        SSL_CTX_free(ctx_);
+    }
+    const std::string& url() const { return url_; }
+    void verifyRejected() {
+        if (server_.joinable()) server_.join();
+        assert(accepted_ && !handshake_);
+    }
+private:
+    SSL_CTX* ctx_=nullptr;
+    int listener_=-1;
+    std::string url_;
+    std::atomic<bool> accepted_{false}, handshake_{false};
+    std::thread server_;
+};
+
+std::string readIptvInput(int fd, std::size_t limit) {
+    std::string bytes;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+    while (bytes.size() < limit) {
+        assert(std::chrono::steady_clock::now() < deadline);
+        pollfd ready{fd, POLLIN, 0};
+        const auto polled = ::poll(&ready, 1, 100);
+        if (polled <= 0) continue;
+        char buffer[4096];
+        const auto received = ::recv(fd, buffer, std::min(sizeof(buffer), limit-bytes.size()), 0);
+        if (received == 0) break;
+        assert(received > 0);
+        bytes.append(buffer, static_cast<std::size_t>(received));
+    }
+    return bytes;
+}
 
 class Entropy
 {
@@ -889,7 +1005,7 @@ int main()
         assert(decode.success && decode.output.empty());
     }
     {
-        IptvHttpFixture fixture("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.ts\n");
+        IptvHttpFixture fixture("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=AES-128,URI=\"private.key\"\n#EXTINF:2,\nsegment.ts\n");
         auto issued = issueIptv();
         assert(issued.issued);
         const auto provision = iptvRuntime.provisionHttpStream(
@@ -978,6 +1094,126 @@ int main()
         assert(fixture.disconnected());
     }
     std::cout << "IPTV_BROWSER_LIVE_CONTROLLER=PASS" << std::endl;
+    // Redirected master -> relative media playlist -> relative TS segment.
+    // The full MediaSession worker decodes HLS-origin TS through the same FD
+    // and FFmpeg path as direct HTTP TS, without exposing any origin URI.
+    {
+        std::filesystem::remove(iptvOutput);
+        IptvHttpFixture fixture(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", "", false, 302, "Location: /nested/master.m3u8\r\n"},
+            {"/nested/master.m3u8", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nv/index.m3u8?token=variant\n", false, 200, {}},
+            {"/nested/v/index.m3u8?token=variant", "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n../segment.ts?token=segment\n#EXT-X-ENDLIST\n", false, 200, {}},
+            {"/nested/segment.ts?token=segment", iptvBytes, false, 200, {}}
+        });
+        auto issued = issueIptv();
+        assert(issued.issued);
+        auto provision = iptvRuntime.provisionHttpStream(
+            issued.session.sessionId, issued.session.workspaceId,
+            issued.session.leaseId, issued.session.grantId,
+            BackendId, fixture.locator(), client);
+        assert(provision.ready && iptvWorkerStarts == 3);
+        assert(provision.presentation.videoAction == MediaTrackAction::Copy);
+        assert(sessions.updateProvisioningPresentationProfile(issued.session.sessionId, provision.presentation.profileId));
+        assert(sessions.activateBundle(issued.session.sessionId));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (iptvRuntime.activeCount() && std::chrono::steady_clock::now() < deadline) {
+            iptvRuntime.reapInactive(60);
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        assert(iptvRuntime.activeCount() == 0);
+        assert(sessions.findSession(issued.session.sessionId)->state == "ended");
+        fixture.verifyRequests(4);
+        const auto decode = MediaProcessRunner().runAndCapture({
+            "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-i", iptvOutput,
+            "-f", "null", "-"
+        }, workspaceRoot, std::chrono::seconds(5), 16384);
+        assert(decode.success && decode.output.empty());
+    }
+    {
+        const auto playlist = [](int seq, const std::string& segments, bool ended) {
+            return "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:" +
+                std::to_string(seq) + "\n" + segments + (ended ? "#EXT-X-ENDLIST\n" : "");
+        };
+        // Refresh a sliding live window exactly once; repeated segment 101
+        // is not downloaded twice even though its URI changed on refresh.
+        IptvHttpFixture fixture(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", playlist(100, "#EXTINF:1,\n100.ts\n#EXTINF:1,\n101.ts\n", false), false, 200, {}},
+            {"/100.ts", iptvBytes, false, 200, {}},
+            {"/101.ts", iptvBytes, false, 200, {}},
+            {"/live?token=synthetic-secret", playlist(101, "#EXTINF:1,\n101.ts?changed\n#EXTINF:1,\n102.ts\n", true), false, 200, {}},
+            {"/102.ts", iptvBytes, false, 200, {}}
+        });
+        auto input = vdrsuite::iptv::IptvLiveHttpInput::open(fixture.locator());
+        assert(input);
+        const int fd = input->takeReadFd();
+        assert(readIptvInput(fd, iptvBytes.size()*4) == iptvBytes+iptvBytes+iptvBytes);
+        assert(input->failureReason().empty());
+        ::close(fd);
+        fixture.verifyRequests(5);
+    }
+    {
+        IptvHttpFixture fixture(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", "#EXTM3U\n#EXT-X-TARGETDURATION:30\n#EXTINF:30,\nsegment.ts\n", false, 200, {}},
+            {"/segment.ts", iptvBytes, false, 200, {}}
+        });
+        auto input = vdrsuite::iptv::IptvLiveHttpInput::open(fixture.locator());
+        assert(input);
+        const int fd = input->takeReadFd();
+        assert(readIptvInput(fd, iptvBytes.size()) == iptvBytes);
+        const auto stop = std::chrono::steady_clock::now();
+        input.reset();
+        assert(std::chrono::steady_clock::now()-stop < std::chrono::seconds(5));
+        ::close(fd);
+        fixture.verifyRequests(2);
+    }
+    {
+        // An origin-controlled non-HTTP reference must not go to a file
+        // demuxer. No worker starts or media bytes escape this input.
+        IptvHttpFixture fixture("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///dev/zero\n#EXT-X-ENDLIST\n");
+        auto input = vdrsuite::iptv::IptvLiveHttpInput::open(fixture.locator());
+        assert(input);
+        const int fd = input->takeReadFd();
+        assert(readIptvInput(fd, 1).empty());
+        assert(input->failureReason() == "iptv_stream_http_failed");
+        ::close(fd);
+        fixture.verifySingleRequest();
+    }
+    {
+        // Credentials embedded in the administrator's original URL stay
+        // on its origin. A relative segment can use them, an absolute
+        // nested segment at a distinct origin must not receive them.
+        IptvHttpFixture other(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", iptvBytes, false, 200, {}, false, true}
+        });
+        IptvHttpFixture fixture(std::vector<IptvHttpFixture::Reply>{
+            {"/live?token=synthetic-secret", "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nrelative.ts\n#EXTINF:1,\n"+other.locator()+"\n#EXT-X-ENDLIST\n", false, 200, {}, true, false},
+            {"/relative.ts", iptvBytes, false, 200, {}, true, false}
+        });
+        auto input = vdrsuite::iptv::IptvLiveHttpInput::open("http://fixture:synthetic-secret@"+fixture.locator().substr(7));
+        assert(input);
+        const int fd = input->takeReadFd();
+        assert(readIptvInput(fd, iptvBytes.size()*3) == iptvBytes+iptvBytes);
+        assert(input->failureReason().empty());
+        ::close(fd);
+        fixture.verifyRequests(2);
+        other.verifySingleRequest();
+    }
+    {
+        // The original transport gap was an outer playlist over HTTP
+        // handing an untrusted HTTPS segment to another demuxer. The exact
+        // nested segment must instead fail the libcurl TLS handshake.
+        IptvUntrustedTlsFixture tls;
+        IptvHttpFixture fixture("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n"+tls.url()+"\n#EXT-X-ENDLIST\n");
+        auto input = vdrsuite::iptv::IptvLiveHttpInput::open(fixture.locator());
+        assert(input);
+        const int fd = input->takeReadFd();
+        assert(readIptvInput(fd, 1).empty());
+        assert(input->failureReason() == "iptv_stream_http_failed");
+        ::close(fd);
+        fixture.verifySingleRequest();
+        tls.verifyRejected();
+    }
+    std::cout << "IPTV_HLS_LIVE_MEDIASESSION=PASS" << std::endl;
     assert(transport.openCount == nativeOpens && transport.closeCount == nativeCloses);
     std::cout << "IPTV_HTTP_LIVE_MEDIASESSION=PASS" << std::endl;
 

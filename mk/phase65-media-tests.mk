@@ -264,7 +264,7 @@ test-phase65-live-media-session-runtime:
 		api/rest/src/LiveMediaSessionRequestParser.cpp \
 		api/rest/src/RecordingMediaSessionRequestParser.cpp \
 		core/daemon/tests/test_live_media_session_runtime.cpp \
-		$(LDFLAGS) -lsqlite3 -lcrypt \
+		$(LDFLAGS) -lsqlite3 -lcrypt -lssl \
 		-o $(BUILD_DIR)/test_phase65_live_media_session_runtime
 	$(BUILD_DIR)/test_phase65_live_media_session_runtime
 

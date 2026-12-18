@@ -5,11 +5,18 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
-#include <memory>
+#include <charconv>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
 #include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -17,11 +24,131 @@
 namespace vdrsuite::iptv {
 namespace {
 
-enum class Result { pending, streaming, complete, httpFailed, hls, cancelled };
+enum class Result { pending, streaming, complete, httpFailed, hlsUnsupported, cancelled };
+enum class Transfer { detect, playlist, segment, direct };
+constexpr std::size_t MaxPlaylistBytes = 2 * 1024 * 1024;
+constexpr std::size_t TsPacketBytes = 188;
 
 bool matchesPrefix(std::string_view value, std::string_view expected) {
     return expected.substr(0, std::min(value.size(), expected.size())) ==
         value.substr(0, std::min(value.size(), expected.size()));
+}
+
+bool starts(std::string_view value, std::string_view prefix) {
+    return value.substr(0, prefix.size()) == prefix;
+}
+
+bool number(std::string_view value, std::uint64_t& result) {
+    if (value.empty()) return false;
+    const auto parsed = std::from_chars(value.data(), value.data()+value.size(), result);
+    return parsed.ec == std::errc{} && parsed.ptr == value.data()+value.size();
+}
+
+struct Playlist {
+    std::string variant;
+    std::vector<std::string> segments;
+    std::uint64_t sequence = 0;
+    std::uint64_t duration = 0;
+    bool ended = false;
+};
+
+// Classic clear, full-segment MPEG-TS HLS. Other profiles are still
+// unsupported, rather than passing their private URLs to an external demuxer.
+std::optional<Playlist> parsePlaylist(std::string_view text) {
+    if (starts(text, "\xef\xbb\xbf")) text.remove_prefix(3);
+    Playlist out;
+    bool first = true, segmentPending = false, variantPending = false;
+    bool master = false, media = false;
+    while (!text.empty()) {
+        const auto newline = text.find('\n');
+        auto line = text.substr(0, newline);
+        text = newline == std::string_view::npos ? std::string_view{} : text.substr(newline+1);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (first) {
+            first = false;
+            if (line != "#EXTM3U") return {};
+            continue;
+        }
+        if (line.empty()) continue;
+        if (starts(line, "#EXT-X-STREAM-INF:")) {
+            if (media || variantPending) return {};
+            master = true;
+            variantPending = true;
+        } else if (starts(line, "#EXT-X-TARGETDURATION:")) {
+            if (master || !number(line.substr(22), out.duration) || !out.duration ||
+                out.duration > static_cast<std::uint64_t>(std::chrono::milliseconds::max().count()/1000))
+                return {};
+            media = true;
+        } else if (starts(line, "#EXT-X-MEDIA-SEQUENCE:")) {
+            if (master || !out.segments.empty() || !number(line.substr(22), out.sequence)) return {};
+            media = true;
+        } else if (starts(line, "#EXTINF:")) {
+            if (master || segmentPending) return {};
+            media = true;
+            segmentPending = true;
+        } else if (line == "#EXT-X-ENDLIST") {
+            if (master) return {};
+            out.ended = true;
+        } else if (starts(line, "#EXT-X-KEY:")) {
+            if (line != "#EXT-X-KEY:METHOD=NONE") return {};
+        } else if (starts(line, "#EXT-X-MAP:") || starts(line, "#EXT-X-BYTERANGE:") ||
+                   starts(line, "#EXT-X-PART:") || line == "#EXT-X-I-FRAMES-ONLY" ||
+                   line == "#EXT-X-GAP" || starts(line, "#EXT-X-SESSION-KEY:")) {
+            return {};
+        } else if (line.front() != '#') {
+            if (line.find('\0') != std::string_view::npos) return {};
+            if (variantPending) {
+                // Use the provider's first variant, never open several
+                // variants or silently substitute another source.
+                if (out.variant.empty()) out.variant = std::string(line);
+                variantPending = false;
+            } else if (segmentPending) {
+                out.segments.emplace_back(line);
+                segmentPending = false;
+            } else return {};
+        }
+    }
+    if (first || segmentPending || variantPending) return {};
+    if (master) return !out.variant.empty() && !media ? std::optional<Playlist>(std::move(out)) : std::nullopt;
+    if (!media || !out.duration || out.sequence > std::numeric_limits<std::uint64_t>::max() - out.segments.size())
+        return {};
+    return out;
+}
+
+std::string urlPart(CURLU* url, CURLUPart part) {
+    char* value = nullptr;
+    if (curl_url_get(url, part, &value, 0) != CURLUE_OK) return {};
+    std::unique_ptr<char, decltype(&curl_free)> owned(value, curl_free);
+    return value;
+}
+
+// Resolve against the effective (possibly redirected) playlist URI. Never
+// inherit userinfo into an absolute/network-path reference to another origin.
+std::string resolveUrl(const std::string& base, const std::string& reference) {
+    std::unique_ptr<CURLU, decltype(&curl_url_cleanup)> url(curl_url(), curl_url_cleanup);
+    if (!url || curl_url_set(url.get(), CURLUPART_URL, base.c_str(), 0) != CURLUE_OK) return {};
+    const auto scheme = urlPart(url.get(), CURLUPART_SCHEME);
+    const auto host = urlPart(url.get(), CURLUPART_HOST);
+    const auto port = urlPart(url.get(), CURLUPART_PORT);
+    const auto user = urlPart(url.get(), CURLUPART_USER);
+    const auto password = urlPart(url.get(), CURLUPART_PASSWORD);
+    if (curl_url_set(url.get(), CURLUPART_USER, nullptr, 0) != CURLUE_OK ||
+        curl_url_set(url.get(), CURLUPART_PASSWORD, nullptr, 0) != CURLUE_OK ||
+        curl_url_set(url.get(), CURLUPART_URL, reference.c_str(), 0) != CURLUE_OK) return {};
+    const auto nextScheme = urlPart(url.get(), CURLUPART_SCHEME);
+    if (nextScheme != "http" && nextScheme != "https") return {};
+    // Owned relative paths inherit URL userinfo on the same origin only.
+    // Explicit absolute URI userinfo belongs to that URI, not to the base.
+    const auto colon = reference.find(':');
+    const auto delimiter = reference.find_first_of("/?#");
+    const bool relative = !starts(reference, "//") &&
+        (colon == std::string::npos || (delimiter != std::string::npos && colon > delimiter));
+    if (relative && scheme == nextScheme && host == urlPart(url.get(), CURLUPART_HOST) &&
+        port == urlPart(url.get(), CURLUPART_PORT)) {
+        if (!user.empty() && curl_url_set(url.get(), CURLUPART_USER, user.c_str(), 0) != CURLUE_OK) return {};
+        if (!password.empty() && curl_url_set(url.get(), CURLUPART_PASSWORD, password.c_str(), 0) != CURLUE_OK) return {};
+    }
+    return urlPart(url.get(), CURLUPART_URL);
 }
 
 } // namespace
@@ -34,10 +161,15 @@ struct IptvLiveHttpInput::State {
     std::thread transfer;
     CURL* handle = nullptr; // used only in transfer thread
     std::string prefix;
-    bool initial = true;
+    std::string playlistBytes;
+    Transfer mode = Transfer::detect;
+    std::size_t segmentBytes = 0;
+    std::mutex waitMutex;
+    std::condition_variable wake;
 
     ~State() {
-        cancelled = true;
+        { std::lock_guard<std::mutex> lock(waitMutex); cancelled = true; }
+        wake.notify_all();
         if (writeFd >= 0) ::shutdown(writeFd, SHUT_RDWR);
         if (transfer.joinable()) transfer.join();
         if (readFd >= 0) ::close(readFd);
@@ -64,6 +196,49 @@ struct IptvLiveHttpInput::State {
         return count == 0;
     }
 
+    bool appendPlaylist(const char* data, std::size_t bytes) {
+        if (bytes > MaxPlaylistBytes - playlistBytes.size()) return false;
+        playlistBytes.append(data, bytes);
+        return true;
+    }
+
+    bool receivePayload(const char* data, std::size_t bytes) {
+        if (mode == Transfer::detect) {
+            constexpr std::string_view hls = "#EXTM3U";
+            constexpr std::string_view withBom = "\xef\xbb\xbf#EXTM3U";
+            while (bytes && mode == Transfer::detect) {
+                prefix += *data++; --bytes;
+                if (prefix == hls || prefix == withBom) {
+                    mode = Transfer::playlist;
+                    playlistBytes = std::move(prefix);
+                    prefix.clear();
+                } else if (!matchesPrefix(prefix, hls) && !matchesPrefix(prefix, withBom)) {
+                    mode = Transfer::direct;
+                    result = Result::streaming;
+                    if (!sendBytes(prefix.data(), prefix.size())) return false;
+                    prefix.clear();
+                }
+            }
+        }
+        if (mode == Transfer::playlist) return appendPlaylist(data, bytes);
+        if (mode == Transfer::direct) return sendBytes(data, bytes);
+        if (mode == Transfer::segment) {
+            // Validate TS packet sync at every packet boundary, including
+            // split curl callbacks, before sending those bytes to the worker.
+            for (std::size_t pos = (TsPacketBytes-segmentBytes%TsPacketBytes)%TsPacketBytes;
+                 pos < bytes; pos += TsPacketBytes) {
+                if (static_cast<unsigned char>(data[pos]) != 0x47) {
+                    result = Result::hlsUnsupported;
+                    return false;
+                }
+            }
+            segmentBytes += bytes;
+            if (bytes) result = Result::streaming;
+            return sendBytes(data, bytes);
+        }
+        return true; // incomplete detection prefix
+    }
+
     static std::size_t receive(char* data, std::size_t size, std::size_t count,
                                void* opaque) noexcept {
         auto& self = *static_cast<State*>(opaque);
@@ -75,36 +250,98 @@ struct IptvLiveHttpInput::State {
         // Ignore intermediate redirect bodies; never feed an HTTP error page.
         if (status >= 300 && status < 400) return bytes;
         if (status < 200 || status >= 300) return 0;
-        try {
-            if (self.initial) {
-                // A channel URL can itself point to HLS. Do not pipe its
-                // playlist to the TS demuxer or open unverified nested URLs.
-                std::size_t taken = 0;
-                constexpr std::string_view hls = "#EXTM3U";
-                constexpr std::string_view withBom = "\xef\xbb\xbf#EXTM3U";
-                while (taken < bytes && self.initial) {
-                    self.prefix += data[taken++];
-                    if (self.prefix == hls || self.prefix == withBom) {
-                        self.result = Result::hls;
-                        return 0;
-                    }
-                    if (!matchesPrefix(self.prefix, hls) &&
-                        !matchesPrefix(self.prefix, withBom)) {
-                        self.initial = false;
-                        self.result = Result::streaming;
-                        if (!self.sendBytes(self.prefix.data(), self.prefix.size())) return 0;
-                        self.prefix.clear();
-                    }
-                }
-                if (self.initial) return bytes;
-                if (!self.sendBytes(data + taken, bytes - taken)) return 0;
-            } else if (!self.sendBytes(data, bytes)) return 0;
-        } catch (...) { return 0; }
-        return bytes;
+        try { return self.receivePayload(data, bytes) ? bytes : 0; }
+        catch (...) { return 0; }
     }
 
     static int progress(void* opaque, curl_off_t, curl_off_t, curl_off_t, curl_off_t) noexcept {
         return static_cast<State*>(opaque)->cancelled.load() ? 1 : 0;
+    }
+
+    bool fetch(const std::string& locator, Transfer transferMode, std::string& effectiveUrl) {
+        if (cancelled.load() || locator.empty()) return false;
+        mode = transferMode;
+        prefix.clear();
+        playlistBytes.clear();
+        segmentBytes = 0;
+        curl_easy_reset(handle); // preserve curl's connection cache, reset request-specific options
+        const auto set = [&](CURLoption option, auto value) {
+            return curl_easy_setopt(handle, option, value) == CURLE_OK;
+        };
+        // One and the same private HTTP policy for initial stream, master,
+        // media playlist, and every segment, including redirects.
+        if (!http_detail::configure(handle, locator) ||
+            !set(CURLOPT_LOW_SPEED_LIMIT, 1L) || !set(CURLOPT_LOW_SPEED_TIME, 5L) ||
+            !set(CURLOPT_FAILONERROR, 1L) ||
+            !set(CURLOPT_WRITEFUNCTION, receive) || !set(CURLOPT_WRITEDATA, this) ||
+            !set(CURLOPT_NOPROGRESS, 0L) ||
+            !set(CURLOPT_XFERINFOFUNCTION, progress) || !set(CURLOPT_XFERINFODATA, this)) return false;
+        if (curl_easy_perform(handle) != CURLE_OK) return false;
+        long status = 0;
+        char* effective = nullptr;
+        if (curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK ||
+            status < 200 || status >= 300 ||
+            curl_easy_getinfo(handle, CURLINFO_EFFECTIVE_URL, &effective) != CURLE_OK || !effective) return false;
+        effectiveUrl = effective;
+        if (mode == Transfer::segment && (!segmentBytes || segmentBytes % TsPacketBytes)) {
+            result = Result::hlsUnsupported;
+            return false;
+        }
+        return true;
+    }
+
+    bool unsupported() {
+        result = Result::hlsUnsupported;
+        return false;
+    }
+
+    bool followHls(std::string requestUrl, std::string playlistUrl) {
+        using Clock = std::chrono::steady_clock;
+        auto requested = Clock::now();
+        auto parsed = parsePlaylist(playlistBytes);
+        if (!parsed) return unsupported();
+        if (!parsed->variant.empty()) {
+            requestUrl = resolveUrl(playlistUrl, parsed->variant);
+            requested = Clock::now();
+            if (!fetch(requestUrl, Transfer::playlist, playlistUrl)) return false;
+            parsed = parsePlaylist(playlistBytes);
+            if (!parsed || !parsed->variant.empty()) return unsupported();
+        }
+
+        // Start near the producer's live edge (three full segments back,
+        // HLS's conventional initial buffer). A finite playlist starts at
+        // its first segment. Identity rides the media sequence, not URLs.
+        auto next = parsed->sequence;
+        if (!parsed->ended && parsed->segments.size() > 3) next += parsed->segments.size() - 3;
+        bool sent = false;
+        for (;;) {
+            if (cancelled.load()) return false;
+            if (next < parsed->sequence) return false; // producer window moved beyond unread data
+            const auto end = parsed->sequence + parsed->segments.size();
+            bool advanced = false;
+            const auto maxDelay = std::chrono::duration_cast<std::chrono::milliseconds>(
+                Clock::time_point::max() - requested);
+            const auto interval = std::chrono::milliseconds(std::min(parsed->duration*1000,
+                static_cast<std::uint64_t>(maxDelay.count())));
+            for (; next < end; ++next) {
+                const auto segment = resolveUrl(playlistUrl, parsed->segments[next-parsed->sequence]);
+                std::string effective;
+                if (!fetch(segment, Transfer::segment, effective)) return false;
+                advanced = sent = true;
+            }
+            if (parsed->ended) return sent;
+            // HLS origin playlist reload, not browser status polling. Wait
+            // from the last playlist request, half a target when unchanged.
+            {
+                std::unique_lock<std::mutex> lock(waitMutex);
+                if (wake.wait_until(lock, requested + (advanced ? interval : interval/2),
+                        [this] { return cancelled.load(); })) return false;
+            }
+            requested = Clock::now();
+            if (!fetch(requestUrl, Transfer::playlist, playlistUrl)) return false;
+            parsed = parsePlaylist(playlistBytes);
+            if (!parsed || !parsed->variant.empty()) return unsupported();
+        }
     }
 
     void run(const std::string& locator) noexcept {
@@ -112,26 +349,15 @@ struct IptvLiveHttpInput::State {
             std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
             handle = curl.get();
             if (handle) {
-                const auto set = [&](CURLoption option, auto value) {
-                    return curl_easy_setopt(handle, option, value) == CURLE_OK;
-                };
-                // The playlist acquisition owner has the same HTTP(S), TLS
-                // and redirect policy. Only the transfer lifetime differs.
-                if (http_detail::configure(handle, locator) &&
-                    set(CURLOPT_LOW_SPEED_LIMIT, 1L) && set(CURLOPT_LOW_SPEED_TIME, 5L) &&
-                    set(CURLOPT_FAILONERROR, 1L) &&
-                    set(CURLOPT_WRITEFUNCTION, receive) && set(CURLOPT_WRITEDATA, this) &&
-                    set(CURLOPT_NOPROGRESS, 0L) &&
-                    set(CURLOPT_XFERINFOFUNCTION, progress) && set(CURLOPT_XFERINFODATA, this)) {
-                    const auto code = curl_easy_perform(handle);
-                    if (code == CURLE_OK && result.load() == Result::streaming)
-                        result = Result::complete;
-                }
+                std::string effective;
+                if (fetch(locator, Transfer::detect, effective) &&
+                    (mode == Transfer::direct || (mode == Transfer::playlist && followHls(locator, effective))))
+                    result = Result::complete;
             }
         } catch (...) {}
         handle = nullptr;
         if (cancelled.load()) result = Result::cancelled;
-        else if (result.load() != Result::complete && result.load() != Result::hls)
+        else if (result.load() != Result::complete && result.load() != Result::hlsUnsupported)
             result = Result::httpFailed;
         ::shutdown(writeFd, SHUT_WR);
     }
@@ -163,7 +389,7 @@ int IptvLiveHttpInput::takeReadFd() {
 
 std::string IptvLiveHttpInput::failureReason() const {
     switch (state_->result.load()) {
-    case Result::hls: return "iptv_hls_input_not_available";
+    case Result::hlsUnsupported: return "iptv_hls_input_not_available";
     case Result::httpFailed: return "iptv_stream_http_failed";
     case Result::cancelled: return "iptv_stream_cancelled";
     default: return {};
