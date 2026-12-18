@@ -964,3 +964,5 @@ test-addon-iptv-m3u:
 		core/daemon/src/IptvRefreshOperationRuntime.cpp addons/iptv/tests/test_iptv_refresh_operations.cpp -lsqlite3 \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_refresh_operations"
 	"$(BUILD_DIR)/addons/test_iptv_refresh_operations"
+	node --check web/frontend/modules/iptv.js
+	node web/frontend/tests/test_iptv_mount.js

@@ -29,7 +29,7 @@
     return restore.then(function () {
       const csrf = session && typeof session.csrfHeaders === 'function'
         ? session.csrfHeaders() : {};
-      const endpoint = moduleId === 'weather' ? '/api/v1/addons/weather/activation' : moduleId === 'music' ? '/api/v1/addons/music/activation' : moduleId === 'image' ? '/api/v1/addons/image/activation' : path;
+      const endpoint = moduleId === 'iptv' ? '/api/v1/addons/iptv/activation' : moduleId === 'weather' ? '/api/v1/addons/weather/activation' : moduleId === 'music' ? '/api/v1/addons/music/activation' : moduleId === 'image' ? '/api/v1/addons/image/activation' : path;
       const url = mutation ? endpoint : endpoint + '?backendId=' + encodeURIComponent(backendId);
       const options = {
         credentials: 'same-origin', cache: 'no-store',
@@ -907,6 +907,29 @@
     });
     return card;
   }
+  function renderIptv(parent,backendId){
+    const card=node('article');card.className='module-placeholder settings-card settings-addons-card';card.hidden=true;parent.appendChild(card);
+    let disposed=false,owner=null;
+    request(backendId,false,undefined,undefined,'iptv').then(async activation=>{
+      if(disposed||!card.isConnected)return;
+      if(activation.installationState==='absent'){
+        card.appendChild(node('h3','IPTV'));card.appendChild(node('p','Add-on nicht installiert'));card.hidden=false;return;
+      }
+      if(!global.VdrSuiteIptv)await global.VdrSuiteDeferredFrontendRuntimes.loadIptv();
+      if(disposed||!card.isConnected||!global.VdrSuiteIptv)return;
+      const api=global.VdrSuitePublicV1Client.createClient({baseUrl:global.location.origin+(global.VdrSuitePublicUrl?global.VdrSuitePublicUrl.basePath:''),credentials:'same-origin'});
+      owner=global.VdrSuiteIptv.renderSettings(card,{api,backendId,activation,
+        mutationHeaders:()=>{const session=global.VdrSuiteBrowserSession;return session&&session.csrfHeaders?session.csrfHeaders():{};},
+        setActivation:(revision,enabled)=>request(backendId,true,revision,enabled,'iptv'),
+        createOperationSource:id=>{const client=global.VdrSuiteClientApi;return client&&client.createClientOperationUpdateSource?client.createClientOperationUpdateSource(id):null;},
+        onActivationChanged:()=>global.dispatchEvent(new global.CustomEvent('vdr-suite:iptv-activation-changed',{detail:{backendId}}))});
+      card.hidden=false;
+    }).catch(error=>{
+      if(disposed||!card.isConnected||[401,403,404].includes(error.httpStatus))return;
+      card.appendChild(node('p','IPTV-Einstellungen nicht verfügbar'));card.hidden=false;
+    });
+    return {dispose(){disposed=true;if(owner)owner.dispose();}};
+  }
   // Read-only observation for the shared Home/nav owner. The server keeps
   // this admin-scoped; callers without the grant must handle its denial.
   function readActivationState(backendId) {
@@ -917,6 +940,7 @@
     renderImageGallery: renderImageGallery,
     renderMusic: renderMusic,
     renderWeather: renderWeather,
+    renderIptv: renderIptv,
     readActivationState: readActivationState
   });
 })(window);
