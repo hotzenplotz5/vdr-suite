@@ -11,6 +11,11 @@ int main() {
     const std::string id(32,'a');
     const std::string url="https://example.test/playlist?token=fixture";
     SourceMutationRequest q;
+    auto selection=body("backend-a",id,"2","selection","de,en|DE,AT|sp");
+    assert(!parseSourceMutation(selection,q));
+    selection.pop_back();
+    selection+=",\"generation\":\""+id+"\",\"version\":0,\"corrections\":[[\"Sport\",\"de\"]]}";
+    assert(parseSourceMutation(selection,q)&&q.generation==id&&q.corrections.size()==1);
     assert(parseSourceMutation(body("backend-a","","0","xtream",url),q)&&q.kind=="xtream");
     assert(parseSourceMutation(body("backend-a","","0","m3u-url",url),q));
     assert(q.sourceId.empty()&&q.expectedRevision==0&&q.input==url);

@@ -28,6 +28,11 @@ async function run(){
   status=201;
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},body);
   const post=calls.at(-1);
+  await api.getIptvSources({...options,query:{sourceId,generation}});
+  assert.equal(new URL(calls.at(-1).url).searchParams.get('generation'),generation);
+  const selection={sourceId,expectedRevision:1,name:'Test',kind:'selection',input:'de|*|*',generation,version:0,corrections:[['Sport','de']]};
+  await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},selection);
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...selection});
   assert.equal(post.url,'https://suite.invalid/vdr-suite/api/v1/addons/iptv/sources');
   assert.equal(post.init.method,'POST');
   assert.equal(post.init.cache,'no-store');

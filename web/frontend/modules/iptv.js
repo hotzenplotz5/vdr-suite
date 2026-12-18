@@ -176,6 +176,87 @@
     if(a.checkedAt)parts.push('Stand: '+date(a.checkedAt));
     return parts.join(' · ');
   }
+  function renderSelection(doc,host,data,submit) {
+    const categories={sp:'Sport',ne:'Nachrichten',fi:'Filme',se:'Serien',do:'Dokumentationen',sh:'Shopping',
+      ad:'Erwachsene',ki:'Kinder',mu:'Musik',ot:'Weitere Kategorien'};
+    const labels=['Sprachen','Länder','Kategorien'];
+    const fallback={de:'Deutsch',en:'Englisch',fr:'Französisch',it:'Italienisch',es:'Spanisch',tr:'Türkisch',
+      DE:'Deutschland',AT:'Österreich',CH:'Schweiz',GB:'Großbritannien',US:'USA'};
+    const names=['language','region'].map(type=>{
+      try{return new Intl.DisplayNames(['de'],{type});}catch(_){return null;}
+    });
+    function label(i,key){
+      if(i===2)return categories[key]||key;
+      if(key==='xx'||key==='ZZ')return 'Nicht zugeordnet';
+      return names[i]?names[i].of(key):(fallback[key]||key);
+    }
+    const selected=data.choices.split('|').map(s=>s==='*'?null:new Set(s==='-'?[]:s.split(',')));
+    const original=new Map(data.items.map(row=>[row.group,row.correction]));
+    const corrections=new Map(original);
+    const total=data.items.reduce((n,row)=>n+row.count,0);
+    const preview=element(doc,'strong');preview.setAttribute('role','status');
+    const boxes=labels.map((title,i)=>{
+      const section=element(doc,'details');section.open=i===0;
+      const titleNode=element(doc,'summary',title),body=element(doc,'div');
+      section.appendChild(titleNode);section.appendChild(body);
+      return {section,body,titleNode};
+    });
+    const manual=element(doc,'details'),group=element(doc,'select'),language=element(doc,'select');
+    manual.appendChild(element(doc,'summary','Sprache einer Gruppe korrigieren'));
+    for(const key of [...original.keys()].sort())group.appendChild(option(doc,key,key||'Ohne Gruppe'));
+    const available=new Set('de en fr it es tr pl nl pt ru ar uk el ro sv no da fi cs hu ja zh hi xx'.split(' '));
+    for(const row of data.items){
+      for(const key of row.tag.slice(5,-1).split(':'))available.add(key);
+      if(row.correction)available.add(row.correction);
+    }
+    language.appendChild(option(doc,'','Automatisch erkennen'));
+    for(const key of [...available].sort((a,b)=>label(0,a).localeCompare(label(0,b),'de')))
+      language.appendChild(option(doc,key,label(0,key)));
+    group.value=group.children[0]?group.children[0].value:'';
+    const sync=()=>{language.value=corrections.get(group.value)||'';};
+    group.addEventListener('change',sync);sync();
+    language.addEventListener('change',()=>{corrections.set(group.value,language.value);draw();});
+    manual.appendChild(field(doc,'Anbietergruppe',group));manual.appendChild(field(doc,'Sprache der Gruppe',language));
+    const save=button(doc,'Auswahl speichern',()=>{
+      const changes=[...corrections].filter(([key,value])=>original.get(key)!==value);
+      const choices=selected.map(set=>set===null?'*':[...set].sort().join(',')||'-').join('|');
+      void submit(choices,changes);
+    });
+    const rows=data.items.map(row=>({group:row.group,count:row.count,
+      values:[row.tag.slice(5,-1).split(':'),[row.tag.slice(0,2)],[row.tag.slice(2,4)]]}));
+    const values=(row,i)=>i===0&&corrections.get(row.group)?[corrections.get(row.group)]:row.values[i];
+    function update(){
+      let count=0;
+      for(const row of rows)if(selected.every((set,i)=>!set||values(row,i).some(key=>set.has(key))))count+=row.count;
+      preview.textContent=count+' von '+total+' Sendern ausgewählt';
+      save.disabled=count===0;
+      boxes.forEach(({titleNode},i)=>{titleNode.textContent=labels[i]+(selected[i]?' ('+selected[i].size+' ausgewählt)':' (alle)');});
+    }
+    function draw(){
+      boxes.forEach(({body},i)=>{
+        const counts=new Map();
+        for(const row of rows)for(const key of values(row,i))counts.set(key,(counts.get(key)||0)+row.count);
+        if(selected[i])for(const key of selected[i])if(!counts.has(key))counts.set(key,0);
+        body.replaceChildren(button(doc,'Alle',()=>{selected[i]=null;draw();}),
+          button(doc,'Keine',()=>{selected[i]=new Set();draw();}));
+        const keys=[...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a)||a.localeCompare(b));
+        for(const key of keys){
+          const check=element(doc,'input');check.type='checkbox';check.value=key;
+          check.checked=selected[i]===null||selected[i].has(key);
+          check.addEventListener('change',()=>{
+            if(selected[i]===null)selected[i]=new Set(keys);
+            if(check.checked)selected[i].add(key);else selected[i].delete(key);
+            update();
+          });
+          const line=element(doc,'div');line.appendChild(field(doc,label(i,key)+' ('+counts.get(key)+')',check));body.appendChild(line);
+        }
+      });
+      update();
+    }
+    host.replaceChildren(element(doc,'p','Sprachen werden aus Listenangaben und Namen geschätzt. Mehrsprachige Sender zählen im Ergebnis nur einmal.'),
+      ...boxes.map(b=>b.section),manual,preview,save);
+    draw();
+  }
   function renderSettings(parent,options) {
     const doc=parent.ownerDocument,api=options.api;
     const title=element(doc,'h3','IPTV'),status=element(doc,'p','Lade Quellen …');status.setAttribute('role','status');
@@ -194,17 +275,46 @@
     mode.addEventListener('change',switchMode);
     const save=button(doc,'Quelle speichern',()=>saveSource());const refresh=button(doc,'Playlist aktualisieren',()=>submit());
     const reloadButton=button(doc,'Quellen neu laden',()=>{if(operationId)void readOperation();else void reload(selected&&selected.sourceId);});const opStatus=element(doc,'p','');opStatus.setAttribute('role','status');
+    const filters=element(doc,'details'),panel=element(doc,'fieldset');
+    filters.appendChild(element(doc,'summary','Senderauswahl anpassen'));filters.appendChild(panel);
+    let filterEpoch=0;
     const account=element(doc,'p');account.setAttribute('role','status');
-    for(const node of [title,activate,status,field(doc,'Quelle',picker),account,field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus])parent.appendChild(node);
+    for(const node of [title,activate,status,field(doc,'Quelle',picker),account,field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus,filters])parent.appendChild(node);
     let activation=options.activation,sources=[],selected=null,busy=false,operationId='',operationStream=null,disposed=false,epoch=0;
     const current=()=>!disposed&&parent.isConnected!==false;
     const headers=()=>options.mutationHeaders?options.mutationHeaders():{};
-    function controls(){activate.textContent=activation.desiredEnabled?'Deaktivieren':'Aktivieren';activate.disabled=busy;save.disabled=busy;refresh.disabled=busy||!selected||!activation.desiredEnabled||!!operationId;for(const e of [picker,mode,name,url,server,user,password,output,reloadButton])e.disabled=busy;}
-    function select(id){selected=sources.find(item=>item.sourceId===id)||null;name.value=selected?selected.name:'';mode.value=selected&&selected.kind==='xtream'?'xtream':'m3u';
-      account.textContent=accountSummary(selected);account.hidden=!account.textContent;switchMode();controls();}
-    async function reload(preferred){const request=++epoch;try{const data=await api.getIptvSources(clientOptions(options));if(!current()||request!==epoch||data.backendId!==options.backendId)return;
+    function controls(){panel.disabled=busy||!!operationId;activate.textContent=activation.desiredEnabled?'Deaktivieren':'Aktivieren';activate.disabled=busy;save.disabled=busy;refresh.disabled=busy||!selected||!activation.desiredEnabled||!!operationId;for(const e of [picker,mode,name,url,server,user,password,output,reloadButton])e.disabled=busy;picker.disabled=save.disabled=busy||!!operationId;}
+    async function readSelection(item,open){
+      const request=++filterEpoch;
+      const valid=()=>current()&&request===filterEpoch&&selected===item;
+      filters.hidden=!item||!item.generation||!item.catalogCurrent;
+      filters.open=false;panel.replaceChildren();
+      if(filters.hidden)return;
+      panel.appendChild(element(doc,'p','Sender werden gezählt …'));
+      try{
+        const data=await api.getIptvSources({...clientOptions(options),query:{sourceId:item.sourceId,generation:item.generation}});
+        if(!valid())return;
+        if(data.sourceId!==item.sourceId||data.generation!==item.generation)throw new Error('Stale IPTV selection');
+        filters.open=open||filters.open;
+        renderSelection(doc,panel,data,async(input,corrections)=>{
+          if(busy||operationId||!valid())return;
+          busy=true;controls();
+          try{
+            await api.saveIptvSource({...clientOptions(options),headers:headers()},{sourceId:item.sourceId,expectedRevision:item.revision,
+              name:item.name,kind:'selection',input,generation:item.generation,version:data.version,corrections});
+            if(!valid())return;
+            opStatus.textContent='Senderauswahl gespeichert.';
+            await readSelection(item,true);
+          }catch(error){if(valid())opStatus.textContent='Auswahl nicht gespeichert. Quellen neu laden und erneut versuchen.';}
+          finally{busy=false;if(current())controls();}
+        });
+      }catch(error){if(valid())panel.replaceChildren(element(doc,'p','Senderauswahl nicht verfügbar. Bitte Quellen neu laden.'));}
+    }
+    function select(id,open=false){selected=sources.find(item=>item.sourceId===id)||null;name.value=selected?selected.name:'';mode.value=selected&&selected.kind==='xtream'?'xtream':'m3u';
+      account.textContent=accountSummary(selected);account.hidden=!account.textContent;switchMode();controls();void readSelection(selected,open);}
+    async function reload(preferred,open=false){const request=++epoch;try{const data=await api.getIptvSources(clientOptions(options));if(!current()||request!==epoch||data.backendId!==options.backendId)return;
       sources=data.sources;picker.replaceChildren(option(doc,'','Neue Quelle'),...sources.map(item=>option(doc,item.sourceId,item.name+(item.catalogCurrent?'':' – nicht aktuell'))));
-      picker.value=preferred||'';select(picker.value);status.textContent=sources.length+' Quellen';
+      picker.value=preferred||'';select(picker.value,open);status.textContent=sources.length+' Quellen';
     }catch(error){if(current()&&request===epoch)status.textContent=message(error);}}
     async function changeActivation(){if(!current()||busy)return;busy=true;controls();try{const result=await options.setActivation(activation.revision,!activation.desiredEnabled);if(!current())return;activation=result;status.textContent='Aktivierung gespeichert';if(options.onActivationChanged)options.onActivationChanged();}catch(error){if(current())status.textContent=message(error);}finally{busy=false;if(current())controls();}}
     async function saveSource(){if(!current()||busy)return;
@@ -218,7 +328,7 @@
     async function readOperation(){const id=operationId;if(!current()||!id)return;try{const response=await api.getOperation({operationId:id,cache:'no-store'});if(!current()||operationId!==id)return;const data=response.data;
       if(!data||data.operationId!==id||data.backendId!==options.backendId)return;
       if(['accepted','queued','dispatching','executed_unverified'].includes(data.state)){opStatus.textContent='Playlist wird aktualisiert …';return;}
-      operationId='';close(operationStream);operationStream=null;opStatus.textContent=data.state==='succeeded'?'Playlist aktualisiert.':data.state==='outcome_unknown'?'Ergebnis nicht bestätigt.':'Aktualisierung fehlgeschlagen. Bisheriger Katalog bleibt erhalten.';controls();await reload(selected&&selected.sourceId);
+      operationId='';close(operationStream);operationStream=null;opStatus.textContent=data.state==='succeeded'?'Playlist aktualisiert.':data.state==='outcome_unknown'?'Ergebnis nicht bestätigt.':'Aktualisierung fehlgeschlagen. Bisheriger Katalog bleibt erhalten.';controls();await reload(selected&&selected.sourceId,data.state==='succeeded');
     }catch(error){if(current()&&operationId===id)opStatus.textContent='Auftragsstatus nicht verfügbar. '+message(error);}}
     async function submit(){if(!current()||busy||operationId||!selected||!activation.desiredEnabled)return;busy=true;controls();try{
       const key=refreshKey();const result=await api.refreshIptvSource({...clientOptions(options),headers:headers(),idempotencyKey:key},{sourceId:selected.sourceId,expectedRevision:selected.revision});

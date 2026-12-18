@@ -32,6 +32,9 @@ int main() {
     const auto base=std::string("/api/v1/addons/iptv/");
     const auto scope="?backendId=a&sourceId="+source->sourceId+"&generation="+*gen;
     auto read=[&](const std::string& path,bool enabled=true){BrowseRequest q;assert(parseBrowseRequest(base+path,q));return browseApi(q,enabled,&repo);};
+    const auto selection=read("sources"+scope);
+    assert(selection.statusCode==200&&selection.body.find("SECRET_HINT")==std::string::npos);
+    assert(selection.body.find("ZZot:xx:")!=std::string::npos);
     auto result=read("library?backendId=a",false);
     assert(result.statusCode==200&&result.body.find("\"enabled\":false")!=std::string::npos&&result.body.find(source->sourceId)==std::string::npos);
     result=read("library?backendId=a");

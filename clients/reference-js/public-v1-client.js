@@ -920,10 +920,11 @@
     const query=options.query===undefined?{}:options.query;
     if(!query||typeof query!=='object'||Array.isArray(query)) throw new Error('Invalid IPTV query');
     const paged=resource==='groups'||resource==='channels';
-    const allowed=paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group']:[])]:[];
+    const selection=resource==='sources'&&Object.keys(query).length>0;
+    const allowed=selection?['sourceId','generation']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group']:[])]:[];
     if(Object.keys(query).some(key=>!allowed.includes(key))) throw new Error('Unknown IPTV query field');
     const pairs=['backendId='+options.backendId];
-    if(paged) {
+    if(paged||selection) {
       for(const field of ['sourceId','generation']) {
         if(typeof query[field]!=='string'||!/^[0-9a-f]{32}$/.test(query[field])) throw new Error('Invalid IPTV identity');
         pairs.push(field+'='+query[field]);
@@ -944,6 +945,15 @@
   }
   function iptvSourcePayload(options,body) {
     iptvPath(options,'sources');
+    if(body&&body.kind==='selection'){
+      const {generation,version,corrections,...fields}=body;
+      if(!fields.sourceId||typeof generation!=='string'||!/^[0-9a-f]{32}$/.test(generation)||
+         !Number.isSafeInteger(version)||version<0||!Array.isArray(corrections)||corrections.length>256||
+         corrections.some(pair=>!Array.isArray(pair)||pair.length!==2||typeof pair[0]!=='string'||
+           typeof pair[1]!=='string'||!/^([a-z]{2})?$/.test(pair[1])))throw new Error('Invalid IPTV selection');
+      const base=iptvSourcePayload(options,{...fields,kind:'m3u-url'});
+      return {...base,kind:'selection',generation,version,corrections};
+    }
     if(!body||typeof body!=='object'||Array.isArray(body)||
        Object.keys(body).some(key=>!['sourceId','expectedRevision','name','kind','input'].includes(key))||
        typeof body.sourceId!=='string'||!Number.isSafeInteger(body.expectedRevision)||

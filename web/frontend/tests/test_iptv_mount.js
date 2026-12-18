@@ -30,7 +30,10 @@ async function run(){
   const api={getIptvLibrary:async()=>{++libraryReads;return {backendId:'local',enabled:true,sources:[source]};},
     getIptvGroups:async()=>({sourceId,generation,items:[{name:'News',count:2},{name:'',count:1}],nextAfter:null}),
     getIptvChannels:async(o)=>{reads.push(o.query);return {sourceId,generation,items:[{name:'<News>',entryId:'iptv_'+'d'.repeat(32),kind:'unknown'}],nextAfter:0};},
-    getIptvSources:async()=>({backendId:'local',sources:[source]}),
+    getIptvSources:async o=>o.query?{sourceId,generation,version:0,choices:'*|*|*',items:[
+      {tag:'ATsp:de:en:',group:'Sport',count:2,correction:''},
+      {tag:'DEne:de:',group:'News',count:1,correction:''},
+      {tag:'ZZot:xx:',group:'Other',count:1,correction:''}]}:({backendId:'local',sources:[source]}),
     saveIptvSource:async(o,b)=>{writes.push({o,b});return {sourceId};},
     refreshIptvSource:async(o,b)=>{writes.push({o,b});return {operationId};},
     getOperation:async()=>({data:{operationId,backendId:'local',state}})};
@@ -63,6 +66,8 @@ async function run(){
   assert.equal(writes[0].o.headers['X-CSRF-Token'],'fixture');
   card.find(e=>e.textContent==='Playlist aktualisieren').emit('click');await flush();assert.equal(writes[1].o.idempotencyKey,'fixture-key');assert.equal(writes[1].b.sourceId,sourceId);
   state='succeeded';opStream.emit('operation',{operationId});await flush();assert(card.find(e=>e.textContent==='Playlist aktualisiert.'));assert(opStream.closed);
+  assert(card.find(e=>e.tagName==='details'&&e.open));
+  assert(card.find(e=>e.textContent==='4 von 4 Sendern ausgewählt'));
   const control=label=>card.find(e=>e.tagName==='label'&&e.textContent===label+' ').children[0];
   const mode=control('Eingabe'),server=control('Server-Adresse'),user=control('Benutzername'),password=control('Passwort');
   const save=card.find(e=>e.textContent==='Quelle speichern');
@@ -86,6 +91,18 @@ async function run(){
   mode.value='xtream';mode.emit('change');server.value='http://example.test';user.value='u';password.value='p';
   save.emit('click');await flush();assert.equal(writes[3].b.expectedRevision,0);
   assert.equal(writes[3].b.input,'http://example.test/get.php?username=u&password=p&type=m3u_plus&output=ts');
+  const unknown=card.find(e=>e.type==='checkbox'&&e.value==='xx');
+  unknown.checked=false;unknown.emit('change');
+  assert(card.find(e=>e.textContent==='3 von 4 Sendern ausgewählt'));
+  const country=card.find(e=>e.type==='checkbox'&&e.value==='AT');
+  country.checked=false;country.emit('change');
+  assert(card.find(e=>e.textContent==='1 von 4 Sendern ausgewählt'));
+  const groups=control('Anbietergruppe');groups.value='Other';groups.emit('change');
+  const override=control('Sprache der Gruppe');override.value='de';override.emit('change');
+  assert(card.find(e=>e.textContent==='2 von 4 Sendern ausgewählt'));
+  card.find(e=>e.textContent==='Auswahl speichern').emit('click');await flush();
+  assert.equal(writes[4].b.kind,'selection');assert.equal(writes[4].b.input,'de,en|DE,ZZ|*');
+  assert.equal(writes[4].b.corrections[0][0],'Other');assert.equal(writes[4].b.corrections[0][1],'de');
   password.value='private';picker.emit('change');assert.equal(password.value,'');
   password.value='private';owner.dispose();assert.equal(password.value,'');console.log('IPTV mount and settings: PASS');
 }

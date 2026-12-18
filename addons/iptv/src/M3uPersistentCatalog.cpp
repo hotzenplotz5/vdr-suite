@@ -1,4 +1,5 @@
 #include "M3uPersistentCatalog.h"
+#include "IptvClassification.h"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -153,7 +154,7 @@ PersistentRefreshState M3uPersistentCatalog::persist(const SourceMetadata& sourc
         if(identity.empty()) identity=randomEntryId();
         if(identity.empty()) return PersistentRefreshState::repositoryFailed;
         // Raw hints and URLs stay in protected generation files, not SQL.
-        batch.push_back({identity,entry.name,entry.group,kind,{},static_cast<std::int64_t>(i)});
+        batch.push_back({identity,entry.name,entry.group,kind,{},static_cast<std::int64_t>(i),classifyIptv(entry)});
         if(batch.size()==1000||i+1==catalog.entries.size()) {
             if(!repository_.append(source,generation,batch)) return PersistentRefreshState::repositoryFailed;
             batch.clear();

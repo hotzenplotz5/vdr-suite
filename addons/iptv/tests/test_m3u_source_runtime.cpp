@@ -85,6 +85,36 @@ int main(int argc,char** argv) {
     assert(checked&&denied.state!=PersistentRefreshState::published);
     assert(repo.read("a",latest->sourceId)->activeGeneration==latest->activeGeneration);
     assert(repo.page(*latest,{})->size()==4);
+    const std::string mixed="#EXTM3U\n#EXTINF:-1 tvg-language=\"English;Deutsch\" tvg-country=\"AT\" group-title=\"AT | SPORT\",One\nhttp://a/1\n"
+        "#EXTINF:-1 group-title=\"DE | NEWS\",Two\nhttp://a/2\n#EXTINF:-1 group-title=\"Foreign\",Three\nhttp://a/3\n"
+        "#EXTINF:-1 group-title=\"FR | SPORT\",Four\nhttp://a/4\n";
+    const auto mix=reopened.create("a","Mixed","m3u-file",mixed);
+    assert(mix&&reopened.refresh(*mix).state==PersistentRefreshState::published);
+    auto m=*repo.read("a",mix->sourceId);
+    auto view=repo.selection(m);
+    assert(view&&view->facets.size()==4&&view->choices=="*|*|*");
+    assert(!repo.saveSelection(m,0,"de,en|*|*",{{"not present","de"}}));
+    assert(!repo.saveSelection(m,0,"de,?x|*|*",{}));
+    assert(repo.saveSelection(m,0,"de,en|*|*",{}));
+    assert(!repo.saveSelection(m,0,"*|*|*",{}));
+    assert(repo.page(m,{},-1,50,"",true)->size()==2);
+    assert(repo.groups(m,{},50,"",true)->size()==2);
+    assert(repo.page(m,{},0,1,"",true)->at(0).name=="Two");
+    assert(repo.page(m,{},-1,50,"Three",true)->empty());
+    assert(repo.saveSelection(m,1,"en|AT|sp",{}));
+    assert(repo.page(m,{},-1,50,"",true)->at(0).name=="One");
+    assert(repo.saveSelection(m,2,"de|*|*",{{"Foreign","de"}}));
+    assert(repo.page(m,{},-1,50,"",true)->size()==3);
+    assert(repo.page(m,{})->size()==4);
+    assert(reopened.refresh(m).state==PersistentRefreshState::published);
+    assert(!repo.saveSelection(m,3,"*|*|*",{}));
+    m=*repo.read("a",mix->sourceId);
+    db.close();assert(db.open(dbPath));
+    assert(repo.page(m,{},-1,50,"",true)->size()==3);
+    assert(repo.saveSelection(m,3,"xx|*|*",{{"Foreign",""}}));
+    assert(repo.page(m,{},-1,50,"",true)->at(0).name=="Three");
+    assert(repo.saveSelection(m,4,"*|*|*",{}));
+    assert(repo.page(m,{},-1,50,"",true)->size()==4);
     if(argc==2){
         const auto url=std::string(argv[1])+"/get.php?username=u&password=p&type=m3u_plus&output=ts";
         assert(!reopened.create("a","Invalid","xtream",std::string(argv[1])+"/valid"));

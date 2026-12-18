@@ -99,11 +99,15 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
     };
     // Raw backend ID matches the exact canonical SecurityHttpGate scope.
     if(!take("backendId",q.backendId)||!token(q.backendId,128))return false;
-    if(q.endpoint==BrowseEndpoint::Sources||q.endpoint==BrowseEndpoint::Library) {
+    if(q.endpoint==BrowseEndpoint::Library||(q.endpoint==BrowseEndpoint::Sources&&args.empty())) {
         if(!args.empty())return false;
         out=std::move(q);return true;
     }
     if(!take("sourceId",q.sourceId)||!opaque(q.sourceId)||!take("generation",q.generation)||!opaque(q.generation))return false;
+    if(q.endpoint==BrowseEndpoint::Sources) {
+        if(!args.empty())return false;
+        out=std::move(q);return true;
+    }
     std::string value;
     if(take("limit",value)&&(!decimal(value,100,q.limit)||q.limit==0))return false;
     if(take("search",value)&&!decode(value,q.search,256))return false;
@@ -130,6 +134,22 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
         return json(200,"{\"backendId\":"+quote(q.backendId)+",\"enabled\":false,\"sources\":[]}");
     }
     if(!repository)return error(503,"iptv_runtime_unavailable");
+    if(inventory&&!q.sourceId.empty()) {
+        const auto source=repository->read(q.backendId,q.sourceId);
+        if(!source||source->activeGeneration!=q.generation)return error(409,"iptv_catalog_changed");
+        const auto view=repository->selection(*source);
+        if(!view)return error(422,"iptv_selection_unavailable");
+        std::string body="{\"sourceId\":"+quote(q.sourceId)+",\"generation\":"+quote(q.generation)+
+            ",\"version\":"+std::to_string(view->version)+",\"choices\":"+quote(view->choices)+",\"items\":[";
+        bool first=true;
+        for(const auto& item:view->facets) {
+            if(!first)body+=',';
+            first=false;
+            body+="{\"tag\":"+quote(item.tag)+",\"group\":"+quote(item.group)+",\"correction\":"+
+                quote(item.correction)+",\"count\":"+std::to_string(item.count)+"}";
+        }
+        return json(200,body+"]}");
+    }
     if(inventory||q.endpoint==BrowseEndpoint::Library) {
         const auto sources=repository->list(q.backendId);
         if(!sources)return error(503,"iptv_sources_unavailable");
@@ -155,7 +175,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
     bool first=true;
     std::string next="null";
     if(q.endpoint==BrowseEndpoint::Groups) {
-        const auto rows=repository->groups(*source,q.afterGroup,q.limit,q.search);
+        const auto rows=repository->groups(*source,q.afterGroup,q.limit,q.search,true);
         if(!rows)return error(409,"iptv_catalog_read_failed");
         for(const auto& row:*rows) {
             // Group is also the exact filter/cursor, not merely display text.
@@ -167,7 +187,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
         }
         if(rows->size()==static_cast<std::size_t>(q.limit))next=quote(rows->back().name);
     } else {
-        const auto rows=repository->page(*source,q.group,q.after,q.limit,q.search);
+        const auto rows=repository->page(*source,q.group,q.after,q.limit,q.search,true);
         if(!rows)return error(409,"iptv_catalog_read_failed");
         for(const auto& row:*rows) {
             if(!first)body+=',';

@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <utility>
 
 class Database;
 
@@ -17,6 +18,7 @@ struct SourceMetadata {
 struct CatalogRow {
     std::string entryId, name, group, kind, providerHint;
     std::int64_t position = 0;
+    std::string classification = "ZZot:xx:";
 };
 
 struct CatalogGroup {
@@ -27,10 +29,19 @@ struct CatalogGroup {
 // Core-owned metadata only. The caller owns authorization, private locator
 // storage and entry identity reconciliation. No URLs, credentials or raw
 // provider options belong in this repository. No network I/O under its lease.
+struct IptvFacet { std::string tag, group, correction; std::int64_t count; };
+struct IptvSelection {
+    std::string choices="*|*|*";
+    std::int64_t version=0;
+    std::vector<IptvFacet> facets;
+};
 class IptvCatalogRepository final {
 public:
     explicit IptvCatalogRepository(Database& db) : db_(db) {}
     bool ensureSchema();
+    std::optional<IptvSelection> selection(const SourceMetadata& source);
+    bool saveSelection(const SourceMetadata& expected, std::int64_t version,
+        const std::string& choices, const std::vector<std::pair<std::string,std::string>>& corrections);
     std::optional<SourceMetadata> create(const std::string& backend,
         const std::string& name, const std::string& kind);
     // Internal source owner allocates an opaque ID, durably prepares its
@@ -60,11 +71,11 @@ public:
     std::optional<std::int64_t> pruneInactive(const SourceMetadata& source, const std::string& generation);
     std::optional<std::vector<CatalogRow>> page(const SourceMetadata& source,
         const std::optional<std::string>& group, std::int64_t after = -1,
-        std::int64_t limit = 50, const std::string& search = {});
+        std::int64_t limit = 50, const std::string& search = {}, bool filtered = false);
     // Group names use exact binary ordering for the generation-scoped cursor.
     std::optional<std::vector<CatalogGroup>> groups(const SourceMetadata& source,
         const std::optional<std::string>& after = {}, std::int64_t limit = 50,
-        const std::string& search = {});
+        const std::string& search = {}, bool filtered = false);
 private:
     Database& db_;
 };
