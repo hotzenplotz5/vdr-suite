@@ -135,6 +135,9 @@ public:
     using IptvRefreshMutation=std::function<ApiResponse(const RequestSecurityContext&,
         const std::string&,const std::string&)>;
     void setIptvRefreshMutation(IptvRefreshMutation mutation) {iptvRefreshMutation_=std::move(mutation);}
+    using IptvPlaybackMutation = std::function<ApiResponse(const RequestSecurityContext&,
+        const std::string& body,const std::string& admittedBackend)>;
+    void setIptvPlaybackMutation(IptvPlaybackMutation mutation) {iptvPlaybackMutation_=std::move(mutation);}
 
     HttpServerResponse handleRequest(
         const HttpServerRequest& request) const override;
@@ -185,6 +188,7 @@ private:
     IptvBrowseLookup iptvBrowseLookup_;
     AddonSourceMutation iptvSourceMutation_;
     IptvRefreshMutation iptvRefreshMutation_;
+    IptvPlaybackMutation iptvPlaybackMutation_;
     std::unique_ptr<Database> securityDatabase_;
     std::unique_ptr<AccountabilityEventRepository>
         accountabilityEventRepository_;

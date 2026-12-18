@@ -33,6 +33,8 @@
 #include "../../../addons/iptv/include/IptvSourceMutation.h"
 #include "BackendRuntimeGeneration.h"
 #include "MusicMediaSessionRuntime.h"
+#include "LiveMediaSessionController.h"
+#include "MediaPlaybackContractResponse.h"
 #include "MediaAccessCredentialHttp.h"
 #include <fstream>
 #include <filesystem>
@@ -7908,6 +7910,43 @@ bool DaemonRuntime::initialize()
                 if(hub)hub->publishOperation(operationId);
             },[this] {recordingCompletionWakeup_.notifyPending(iptvCatalogChangedHint_);});
     }
+    browserHttpServer->setIptvPlaybackMutation(
+        [this,iptvAdmission](const RequestSecurityContext& actor,const std::string& body,
+            const std::string& authorizedBackend)->ApiResponse {
+            using namespace vdrsuite::iptv;
+            if (!liveMediaSessionController_)
+                return browse_detail::error(503,"iptv_stream_unavailable");
+            // STOP does not re-admit a disabled source. The shared controller
+            // checks the exact stored actor and backend; CREATE resolves only
+            // the selected current generation and its protected locator.
+            const auto resolve=[this,iptvAdmission](const std::string& backend,
+                const PlaybackIdentity& identity)->PlaybackLocator {
+                BrowseRequest q;
+                q.backendId=backend; q.sourceId=identity.sourceId;
+                q.generation=identity.generation; q.endpoint=BrowseEndpoint::Channels;
+                bool enabled=false; std::int64_t revision=0;
+                IptvCatalogRepository* repository=nullptr;
+                if(auto failure=iptvAdmission(q,enabled,revision,repository))
+                    return {failure->statusCode,failure->statusCode==503 ? "activation_unavailable" : "iptv_backend_unavailable",{}};
+                if(!enabled || !repository || !iptvSourceRuntime_)
+                    return {409,"iptv_disabled",{}};
+                const auto source=repository->read(backend,identity.sourceId);
+                if(!source) return {404,"iptv_source_unavailable",{}};
+                if(source->activeGeneration!=identity.generation ||
+                    source->activeRevision!=source->revision)
+                    return {409,"iptv_catalog_changed",{}};
+                const auto entry=repository->resolveActive(*source,identity.entryId);
+                if(!entry) return {404,"iptv_entry_unavailable",{}};
+                if(entry->kind!="live" && entry->kind!="unknown")
+                    return {422,"iptv_live_input_unsupported",{}};
+                auto locator=iptvSourceRuntime_->resolve(*source,identity.entryId);
+                if(!locator) return {409,"iptv_stream_unavailable",{}};
+                return {200,"",std::move(*locator)};
+            };
+            return MediaPlaybackContractResponse::augment(
+                liveMediaSessionController_->handleIptvRequest(
+                    body,actor.actor.actorId,authorizedBackend,resolve),true);
+        });
     browserHttpServer->setIptvRefreshMutation(
         [this,iptvAdmission](const RequestSecurityContext& actor,const std::string& body,
             const std::string& idempotencyKey)->ApiResponse {

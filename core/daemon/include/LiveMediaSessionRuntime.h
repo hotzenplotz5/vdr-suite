@@ -104,6 +104,7 @@ public:
     void stopAll();
 
     std::size_t activeCount() const;
+    bool ownsHttpInput(const std::string& sessionId) const;
     pid_t workerPid(const std::string& sessionId) const;
 
 private:

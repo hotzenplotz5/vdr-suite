@@ -140,7 +140,7 @@ const window = {
             resourceKind: 'live-channel',
             state: 'ready',
             presentationProfileId: 'live-progressive-fmp4',
-            mediaPath: '/api/media/sessions/live_session_test/live/stream.mp4'
+            mediaPath: (path === '/api/v1/addons/iptv/playback-sessions' ? '/api/v1' : '/api') + '/media/sessions/live_session_test/live/stream.mp4'
           }
         });
       }
@@ -735,6 +735,19 @@ assert.strictEqual(
 
   requests.length = 0;
   videos.length = 0;
+  const iptvIdentity='iptv:'+'a'.repeat(32)+':'+'b'.repeat(32)+':iptv_'+'c'.repeat(32);
+  const iptvPlayback = window.VdrSuiteLivePlayback.createLivePanel(
+    {channelId:iptvIdentity,name:'IPTV fixture'}, 'living-room', {iptv:true});
+  assert.strictEqual(await iptvPlayback.start(),'live_session_test');
+  assert.ok(requests.some(entry=>entry.path==='/api/v1/addons/iptv/playback-sessions' &&
+    JSON.parse(entry.options.body).channelId===iptvIdentity &&
+    entry.options.headers['X-CSRF-Token']==='csrf-live-token'));
+  assert.ok(requests.some(entry=>entry.path==='/vdr-suite/api/v1/media/sessions/live_session_test/live/stream.mp4' &&
+    entry.options.credentials==='same-origin'));
+  await iptvPlayback.destroy();
+  assert.ok(requests.some(entry=>entry.path==='/api/v1/addons/iptv/playback-sessions' &&
+    JSON.parse(entry.options.body).operation==='stop'));
+  requests.length=0;videos.length=0;continuousFetchCalls=1;
   const mseRecordingPlayback = window.VdrSuiteRecordings2Playback.createPanel(
     {id: 'rec_66666666666666666666666666666666', title: 'MSE Aufnahme'},
     'living-room'

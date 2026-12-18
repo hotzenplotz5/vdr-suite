@@ -646,6 +646,13 @@ void LiveMediaSessionRuntime::stopAll()
         finishTaken(entry.first, std::move(entry.second), "daemon_shutdown", false);
 }
 
+bool LiveMediaSessionRuntime::ownsHttpInput(const std::string& sessionId) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = active_.find(sessionId);
+    return found != active_.end() && static_cast<bool>(found->second.httpInput);
+}
+
 std::size_t LiveMediaSessionRuntime::activeCount() const
 {
     std::lock_guard<std::mutex> lock(mutex_);

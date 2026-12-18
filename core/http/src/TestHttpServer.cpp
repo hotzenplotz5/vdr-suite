@@ -2485,6 +2485,12 @@ HttpServerResponse TestHttpServer::handleRequest(
                 ? iptvActivationMutation_(gate.context,request.body)
                 : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
+        else if (request.path == "/api/v1/addons/iptv/playback-sessions")
+        {
+            apiResponse=iptvPlaybackMutation_
+                ? iptvPlaybackMutation_(gate.context,request.body,gate.authorizationDecision.backendId)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_stream_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/refresh")
         {
             apiResponse=iptvRefreshMutation_
@@ -2716,6 +2722,7 @@ HttpServerResponse TestHttpServer::handleRequest(
     if (request.method == "POST" &&
         (request.path == "/api/media/sessions" ||
          request.path == "/api/v1/browser/recording-playback-sessions" ||
+         request.path == "/api/v1/addons/iptv/playback-sessions" ||
          pathWithoutQuery(request.path) == "/api/v1/addons/music/session") &&
         response.statusCode == 201)
     {

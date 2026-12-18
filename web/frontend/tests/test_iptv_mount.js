@@ -24,23 +24,31 @@ async function run(){
   assert.deepEqual(urls,['/api/v1/browser/events','/api/v1/operations/op_'+'c'.repeat(32)+'/events']);
   const parent=doc.createElement('main'),stream=events(),opStream=events();
   const sourceId='a'.repeat(32),generation='b'.repeat(32),operationId='op_'+'c'.repeat(32);
-  let libraryReads=0,state='dispatching';const reads=[],writes=[];
+  let libraryReads=0,state='dispatching';const reads=[],writes=[],plays=[];
+  window.VdrSuiteLivePlayback={createLivePanel(channel,backend,opts){const play={channel,backend,opts,started:0,destroyed:0};plays.push(play);return {element:doc.createElement('video'),start(){++play.started;},destroy(){++play.destroyed;return Promise.resolve();}};}};
   const source={sourceId,generation,name:'Test',revision:1,catalogCurrent:true};
   const api={getIptvLibrary:async()=>{++libraryReads;return {backendId:'local',enabled:true,sources:[source]};},
     getIptvGroups:async()=>({sourceId,generation,items:[{name:'News',count:2},{name:'',count:1}],nextAfter:null}),
-    getIptvChannels:async(o)=>{reads.push(o.query);return {sourceId,generation,items:[{name:'<News>',entryId:'iptv_1'}],nextAfter:0};},
+    getIptvChannels:async(o)=>{reads.push(o.query);return {sourceId,generation,items:[{name:'<News>',entryId:'iptv_'+'d'.repeat(32),kind:'unknown'}],nextAfter:0};},
     getIptvSources:async()=>({backendId:'local',sources:[source]}),
     saveIptvSource:async(o,b)=>{writes.push({o,b});return {sourceId};},
     refreshIptvSource:async(o,b)=>{writes.push({o,b});return {operationId};},
     getOperation:async()=>({data:{operationId,backendId:'local',state}})};
   const view=window.VdrSuiteIptv.mount(parent,{api,backendId:'local',createSource:()=>stream});await flush();
   assert(parent.find(e=>e.textContent==='<News>'));assert.equal(reads[0].limit,50);
+  parent.find(e=>e.textContent==='<News>').emit('click');await flush();
+  assert.equal(plays[0].started,1);assert.equal(plays[0].backend,'local');assert.equal(plays[0].opts.iptv,true);
+  assert.equal(plays[0].channel.channelId,'iptv:'+sourceId+':'+generation+':iptv_'+'d'.repeat(32));
+  parent.find(e=>e.textContent==='Wiedergabe stoppen').emit('click');await flush();
+  assert.equal(plays[0].destroyed,1);
+  parent.find(e=>e.textContent==='<News>').emit('click');await flush();
+  assert.equal(plays[1].started,1);
   const group=parent.find(e=>e.tagName==='select'&&e.children.some(x=>x.value==='g:'));
   group.value='g:';group.emit('change');await flush();assert.equal(reads.at(-1).group,'');
   parent.find(e=>e.textContent==='Weitere Sender').emit('click');await flush();assert.equal(reads.at(-1).after,0);
   stream.emit('update',{backendId:'foreign',changedDomains:['iptv']});await flush();assert.equal(libraryReads,1);
   stream.emit('update',{backendId:'local',changedDomains:['iptv']});await flush();assert.equal(libraryReads,2);
-  view.dispose();assert(stream.closed&&parent.children.length===0);
+  view.dispose();assert(stream.closed&&parent.children.length===0);assert.equal(plays[1].destroyed,1);
   const card=doc.createElement('article');const owner=window.VdrSuiteIptv.renderSettings(card,{api,backendId:'local',activation:{desiredEnabled:true,revision:1},mutationHeaders:()=>({'X-CSRF-Token':'fixture'}),createOperationSource:()=>opStream});await flush();
   const picker=card.find(e=>e.tagName==='select');picker.value=sourceId;picker.emit('change');
   const url=card.find(e=>e.type==='password');assert.equal(url.value,'');url.value='https://example.test/playlist?token=fixture';

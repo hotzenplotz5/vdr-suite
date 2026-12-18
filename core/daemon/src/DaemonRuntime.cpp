@@ -226,7 +226,7 @@ int DaemonRuntime::run()
                 backendId);
             liveTransportService_->publishChangeFeedEntry(
                 snapshotChangeFeed_->entries().back());
-        }, musicMediaSessionRuntime_, deviceLiveEventHub_,
+        }, musicMediaSessionRuntime_, liveMediaSessionController_, deviceLiveEventHub_,
         [this](const auto& evidence) { return consumeNativeReplayEvidence(evidence); });
     } catch (...) {
         stopProviderPolling();

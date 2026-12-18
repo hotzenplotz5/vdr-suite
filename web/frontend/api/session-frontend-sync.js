@@ -171,12 +171,13 @@
     });
   }
 
-  function safeLiveMediaPath(value) {
+  function safeLiveMediaPath(value, iptv) {
     const path = text(value).trim();
     if (!path || path.indexOf('?') !== -1 || path.indexOf('#') !== -1) return '';
-    return /^\/api\/media\/sessions\/[A-Za-z0-9._:-]+\/live\/stream\.mp4$/.test(path)
-      ? path
-      : '';
+    const pattern = iptv
+      ? /^\/api\/v1\/media\/sessions\/[A-Za-z0-9._:-]+\/live\/stream\.mp4$/
+      : /^\/api\/media\/sessions\/[A-Za-z0-9._:-]+\/live\/stream\.mp4$/;
+    return pattern.test(path) ? path : '';
   }
 
   function safeRecordingMediaPath(value) {
@@ -199,8 +200,12 @@
     }
   }
 
-  function publicLiveMediaPath(value) {
-    return publicMediaPath(safeLiveMediaPath(value));
+  function publicLiveMediaPath(value, iptv) {
+    return publicMediaPath(safeLiveMediaPath(value, iptv));
+  }
+
+  function liveSessionPath(iptv) {
+    return iptv ? '/api/v1/addons/iptv/playback-sessions' : '/api/media/sessions';
   }
 
   function publicRecordingMediaPath(value) {
@@ -789,14 +794,15 @@
     return Promise.resolve(session.restore()).then(action);
   }
 
-  function createLiveSession(backendId, channel, replacesSessionId) {
+  function createLiveSession(backendId, channel, replacesSessionId, iptv) {
     const api = global.VdrSuiteClientApi;
     const id = channelId(channel);
     const replacement = replacesSessionId ? safeSessionId(replacesSessionId) : '';
     if (!api || typeof api.requestJson !== 'function') {
       return Promise.reject(new Error('Client API für Live-TV ist nicht verfügbar.'));
     }
-    if (!id) return Promise.reject(new Error('Der Kanal besitzt keine öffentliche Channel-ID.'));
+    if (!id || (iptv && !/^iptv:[0-9a-f]{32}:[0-9a-f]{32}:iptv_[0-9a-f]{32}$/.test(id)))
+      return Promise.reject(new Error('Der Kanal besitzt keine gültige Channel-ID.'));
     if (replacesSessionId && !replacement) {
       return Promise.reject(new Error('Die zu ersetzende Live-Session-ID ist ungültig.'));
     }
@@ -810,7 +816,7 @@
     if (replacement) body.replacesSessionId = replacement;
 
     return afterBrowserSessionRestore(function () {
-      return api.requestJson('/api/media/sessions', {
+      return api.requestJson(liveSessionPath(iptv), {
         method: 'POST',
         headers: Object.assign({'Content-Type': 'application/json'}, csrfHeaders()),
         body: JSON.stringify(body),
@@ -847,7 +853,7 @@
     });
   }
 
-  function stopLiveSession(backendId, sessionId, keepalive) {
+  function stopLiveSession(backendId, sessionId, keepalive, iptv) {
     const id = safeSessionId(sessionId);
     if (!id) return Promise.resolve(null);
     const body = JSON.stringify({
@@ -858,7 +864,7 @@
     });
 
     if (keepalive && typeof global.fetch === 'function') {
-      return global.fetch('/api/media/sessions', {
+      return global.fetch(liveSessionPath(iptv), {
         method: 'POST',
         headers: Object.assign({'Content-Type': 'application/json'}, csrfHeaders()),
         body: body,
@@ -870,7 +876,7 @@
 
     const api = global.VdrSuiteClientApi;
     if (!api || typeof api.requestJson !== 'function') return Promise.resolve(null);
-    return api.requestJson('/api/media/sessions', {
+    return api.requestJson(liveSessionPath(iptv), {
       method: 'POST',
       headers: Object.assign({'Content-Type': 'application/json'}, csrfHeaders()),
       body: body,
@@ -959,18 +965,19 @@
 
   function createLivePanel(channel, backendId, options) {
     const settings = options && typeof options === 'object' ? options : {};
+    const iptv = settings.iptv === true;
     const replacement = settings.replacesSessionId
       ? safeSessionId(settings.replacesSessionId)
       : '';
 
     const panel = global.document.createElement('section');
     panel.className = 'recordings2-playback recordings2-live-playback';
-    panel.setAttribute('aria-label', 'Live-TV wiedergeben');
+    panel.setAttribute('aria-label', iptv ? 'IPTV wiedergeben' : 'Live-TV wiedergeben');
 
     const heading = global.document.createElement('div');
     heading.className = 'recordings2-section-title';
     const title = global.document.createElement('h4');
-    title.textContent = 'Live-TV · ' + text(
+    title.textContent = (iptv ? 'IPTV · ' : 'Live-TV · ') + text(
       channel && (channel.name || channel.channelName || channel.title || channelId(channel))
     );
     heading.appendChild(title);
@@ -990,10 +997,12 @@
     video.style.width = '100%';
     video.style.maxHeight = '70vh';
     video.style.background = '#000';
-    video.setAttribute('aria-label', 'VDR Live-TV');
+    video.setAttribute('aria-label', iptv ? 'IPTV' : 'VDR Live-TV');
     panel.appendChild(video);
 
     let destroyed = false;
+    let destroyPromise = Promise.resolve(null);
+    let lastStopPromise = Promise.resolve(null);
     let started = false;
     let playbackFailed = false;
     let activeSessionId = '';
@@ -1029,10 +1038,12 @@
       if (!id || stoppedSessions[id]) return Promise.resolve(null);
       stoppedSessions[id] = true;
       if (activeSessionId === id) activeSessionId = '';
-      const request = stopLiveSession(backendId, id, keepalive);
-      return request && typeof request.then === 'function'
+      const request = stopLiveSession(backendId, id, keepalive, iptv);
+      const pending = request && typeof request.then === 'function'
         ? request.catch(function () { return null; })
         : Promise.resolve(request || null);
+      lastStopPromise = Promise.all([lastStopPromise, pending]).then(function () { return null; });
+      return pending;
     }
 
     function stopActive(keepalive) {
@@ -1225,6 +1236,16 @@
       started = false;
       releaseVideo();
       stopActive(false);
+      if (iptv) {
+        const detail = text(error && (error.code || error.message));
+        const message = detail.includes('iptv_hls_input_not_available')
+          ? 'Diese HLS-Quelle wird noch nicht unterstützt.'
+          : detail.includes('iptv_catalog_changed')
+            ? 'Die Playlist wurde geändert. Bitte den Sender erneut auswählen.'
+            : 'IPTV konnte nicht wiedergegeben werden' + (detail ? ': ' + detail : '.');
+        setStatus(message, true);
+        return;
+      }
       const kind = liveFailureKind(error, channel);
       if (kind) {
         if (global.console && typeof global.console.warn === 'function') {
@@ -1329,18 +1350,19 @@
       if (destroyed) return Promise.resolve('');
       sourceMode = 'broadcast';
       playbackFailed = false;
-      setStatus('Live-Receiver wird geöffnet …', false);
+      setStatus(iptv ? 'IPTV-Stream wird geöffnet …' : 'Live-Receiver wird geöffnet …', false);
       const requestStarted = nowMilliseconds();
 
       const promise = createLiveSession(
         backendId,
         channel,
-        replacesSessionId || ''
+        replacesSessionId || '',
+        iptv
       ).then(function (session) {
         const mediaSession = session && session.mediaSession;
         const id = safeSessionId(mediaSession && mediaSession.id);
         const mediaPath = publicLiveMediaPath(
-          mediaSession && mediaSession.mediaPath
+          mediaSession && mediaSession.mediaPath, iptv
         );
         if (!id || !mediaPath || !mediaSession || mediaSession.state !== 'ready') {
           throw new Error(
@@ -1350,8 +1372,7 @@
 
         if (destroyed || sourceMode !== 'broadcast' ||
             (recoveryToken && recoveryToken !== recoveryEpoch)) {
-          stopBroadcastSession(id, false);
-          return '';
+          return stopBroadcastSession(id, false).then(function () { return ''; });
         }
 
         // Server-side replacesSessionId stops the old worker before opening
@@ -1536,7 +1557,7 @@
     }
 
     function destroy() {
-      if (destroyed) return;
+      if (destroyed) return destroyPromise;
       cancelRecovery();
       destroyed = true;
       if (typeof global.removeEventListener === 'function') {
@@ -1547,8 +1568,10 @@
       if (global.document && typeof global.document.removeEventListener === 'function') {
         global.document.removeEventListener('visibilitychange', resumed);
       }
-      if (sourceMode === 'broadcast') stopActive(false);
+      const stopping = sourceMode === 'broadcast' ? stopActive(false) : Promise.resolve(null);
       releaseVideo();
+      destroyPromise = Promise.all([stopping, lastStopPromise, sessionCreationPromise]);
+      return destroyPromise;
     }
 
     function relinquishForReplacement() {

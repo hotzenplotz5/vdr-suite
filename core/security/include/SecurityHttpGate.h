@@ -473,10 +473,13 @@ public:
         const bool isPublicBrowserRecordingHistory =
             isPost && (path == "/api/v1/browser/recording-playback-sessions/progress" ||
                        path == "/api/v1/browser/recording-playback-sessions/activity");
+        const bool isPublicBrowserIptvSession =
+            isPost && path == "/api/v1/addons/iptv/playback-sessions";
         const bool isMediaSessionMutation = isPost && path == "/api/media/sessions";
         const bool isRecordingPlaybackSessionCreate =
             isMediaSessionMutation || isPublicBrowserRecordingSessionCreate ||
-            isPublicBrowserRecordingSessionControl || isPublicBrowserRecordingHistory;
+            isPublicBrowserRecordingSessionControl || isPublicBrowserRecordingHistory ||
+            isPublicBrowserIptvSession;
         // Control-plane reservation. Media bytes use the separately guarded
         // /api/v1/media/sessions/{sessionId}/... gateway namespace.
         const bool isPublicDeviceRecordingSessionCreate =
@@ -3249,14 +3252,14 @@ public:
                 "");
         }
         if ((isPublicBrowserRecordingSessionCreate || isPublicBrowserRecordingSessionControl ||
-             isPublicBrowserRecordingHistory) &&
+             isPublicBrowserRecordingHistory || isPublicBrowserIptvSession) &&
             (!gate.browserAuthenticated || gate.context.actor.type != ActorType::User ||
              !gate.context.session.has_value()))
         {
             if (!gate.context.authenticated()) return rejectAuthentication(gate);
             AuthorizationDecision denial;
-            denial.permission = "media.recording.play";
-            denial.action = "media.recording.play";
+            denial.permission = isPublicBrowserIptvSession ? "media.live.play" : "media.recording.play";
+            denial.action = denial.permission;
             denial.backendId = "*";
             denial.reasonCode = "browser_session_required";
             return rejectWithAudit(gate, denial, 403,
@@ -3411,7 +3414,7 @@ public:
                 ? "*" : mediaTranscodeSettingsBackendId;
         }
         else if (isPublicDeviceLiveSessionCreate ||
-                 isPublicDeviceLiveSessionStop)
+                 isPublicDeviceLiveSessionStop || isPublicBrowserIptvSession)
         {
             requestToAuthorize.permission = "media.live.play";
             requestToAuthorize.action = "media.live.play";

@@ -925,6 +925,59 @@ int main()
         fixture.verifySingleRequest();
         assert(fixture.disconnected());
     }
+    {
+        IptvHttpFixture fixture(iptvBytes, true);
+        LiveMediaSessionController controller(sessions, issuance, providerRuntime, workspaceRoot);
+        const std::string source(32, 'a'), generation(32, 'b');
+        const std::string entry = "iptv_" + std::string(32, 'c');
+        const std::string identity = "iptv:" + source + ":" + generation + ":" + entry;
+        const auto body = [&](const std::string& id) {
+            return "{\"resourceKind\":\"live-channel\",\"backendId\":\"default\",\"channelId\":\"" +
+                id + R"(","capabilities":{"protocols":["progressive"],"containers":["fmp4"],
+                "videoCodecs":["h264"],"audioCodecs":["aac"],"supportsByteRanges":false,
+                "maxVideoWidth":1920,"maxVideoHeight":1080,"maxAudioChannels":2}})";
+        };
+        int resolved = 0;
+        bool stale = true;
+        const auto resolver = [&](const std::string& backend,
+            const vdrsuite::iptv::PlaybackIdentity& id) -> vdrsuite::iptv::PlaybackLocator {
+            assert(backend == BackendId && id.sourceId == source &&
+                id.generation == generation && id.entryId == entry);
+            ++resolved;
+            if (stale) return {409, "iptv_catalog_changed", {}};
+            return {200, "", fixture.locator()};
+        };
+        const std::string actor = "actor_live_runtime";
+        assert(controller.handleIptvRequest(body(identity), actor, "foreign", resolver).statusCode == 403);
+        assert(controller.handleIptvRequest(body("http://example.test/a"), actor, BackendId, resolver).statusCode == 400);
+        assert(resolved == 0);
+        assert(controller.handleIptvRequest(body(identity), actor, BackendId, resolver).statusCode == 409);
+        stale = false;
+        const auto created = controller.handleIptvRequest(body(identity), actor, BackendId, resolver);
+        assert(created.statusCode == 201 && resolved == 2);
+        assert(created.body.find("synthetic-secret") == std::string::npos);
+        assert(created.body.find("http://") == std::string::npos);
+        const auto idStart = created.body.find("\"id\":\"") + 6;
+        const auto id = created.body.substr(idStart, created.body.find('"', idStart) - idStart);
+        assert(created.body.find("/api/v1/media/sessions/" + id + "/live/stream.mp4") != std::string::npos);
+        assert(created.headers.at("Set-Cookie").find("Path=/api/v1/media/sessions/" + id) != std::string::npos);
+        const auto stored = sessions.findSession(id);
+        assert(stored && stored->actorId == actor && stored->backendId == BackendId &&
+            stored->resourceId == identity && stored->resourceKind == "live-channel");
+        assert(controller.usesIptvBrowserTransport(id));
+        const std::string stop = "{\"operation\":\"stop\",\"resourceKind\":\"live-channel\","
+            "\"backendId\":\"default\",\"sessionId\":\"" + id + "\"}";
+        assert(controller.handleIptvRequest(stop, actor, "foreign", resolver).statusCode == 403);
+        assert(controller.handleIptvRequest(stop, "another_actor", BackendId, resolver).statusCode == 403);
+        const auto stopped = controller.handleIptvRequest(stop, actor, BackendId, {});
+        assert(stopped.statusCode == 200);
+        assert(stopped.headers.at("Set-Cookie").find("Path=/api/v1/media/sessions/" + id) != std::string::npos);
+        assert(!controller.usesIptvBrowserTransport(id));
+        assert(sessions.findSession(id)->state == "ended");
+        fixture.verifySingleRequest();
+        assert(fixture.disconnected());
+    }
+    std::cout << "IPTV_BROWSER_LIVE_CONTROLLER=PASS" << std::endl;
     assert(transport.openCount == nativeOpens && transport.closeCount == nativeCloses);
     std::cout << "IPTV_HTTP_LIVE_MEDIASESSION=PASS" << std::endl;
 
