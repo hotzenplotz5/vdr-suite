@@ -86,6 +86,20 @@ int main(int argc,char** argv) {
     assert(repo.read("a",latest->sourceId)->activeGeneration==latest->activeGeneration);
     assert(repo.page(*latest,{})->size()==4);
     if(argc==2){
+        const auto url=std::string(argv[1])+"/get.php?username=u&password=p&type=m3u_plus&output=ts";
+        assert(!reopened.create("a","Invalid","xtream",std::string(argv[1])+"/valid"));
+        const auto plain=reopened.create("a","Direct","m3u-url",url);
+        assert(plain&&reopened.refresh(*plain).state==PersistentRefreshState::published);
+        const auto xt=reopened.create("a","Provider","xtream",url);
+        assert(xt&&reopened.accounts().json(*xt)=="null");
+        assert(reopened.refresh(*xt).state==PersistentRefreshState::published);
+        const auto status=reopened.accounts().json(*xt);
+        assert(status.find(R"("state":"active")")!=std::string::npos);
+        assert(status.find(R"("categoryCount":1)")!=std::string::npos);
+        assert(status.find("PRIVATE")==std::string::npos);
+        const auto x=repo.read("a",xt->sourceId);
+        assert(x&&reopened.update(*x,"Changed","xtream",url));
+        assert(reopened.accounts().json(*repo.read("a",xt->sourceId))=="null");
         const auto http=reopened.create("a","HTTP","m3u-url",std::string(argv[1])+"/redirect");
         assert(http&&reopened.refresh(*http).state==PersistentRefreshState::published);
         const auto h=repo.read("a",http->sourceId);

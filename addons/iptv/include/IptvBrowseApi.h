@@ -3,6 +3,7 @@
 #include "DashboardController.h"
 #include "IptvCatalogRepository.h"
 #include "OsdJsonCursor.h"
+#include "XtreamStatus.h"
 #include <algorithm>
 #include <limits>
 #include <map>
@@ -120,7 +121,8 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
 }
 // Caller supplies the authorized backend, actual installed/runtime state and
 // persisted activation. This projection never resolves private stream locators.
-inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepository* repository) {
+inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepository* repository,
+    const XtreamStatus* accounts=nullptr) {
     using namespace browse_detail;
     const bool inventory=q.endpoint==BrowseEndpoint::Sources;
     if(!enabled&&!inventory) {
@@ -140,6 +142,8 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
                 ",\"generation\":"+quote(source.activeGeneration)+",\"catalogCurrent\":"+
                 (!source.activeGeneration.empty()&&source.revision==source.activeRevision?"true":"false");
             if(inventory)body+=",\"revision\":"+std::to_string(source.revision);
+            if(inventory && enabled && accounts && source.kind=="xtream")
+                body+=",\"account\":"+accounts->json(source);
             body+='}';
         }
         return json(200,body+"]}");

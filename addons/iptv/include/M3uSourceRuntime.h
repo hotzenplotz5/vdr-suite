@@ -1,5 +1,6 @@
 #pragma once
 #include "M3uPersistentCatalog.h"
+#include "XtreamStatus.h"
 #include <string_view>
 
 namespace vdrsuite::iptv {
@@ -15,6 +16,7 @@ public:
     M3uSourceRuntime(const M3uSourceRuntime&) = delete;
     M3uSourceRuntime& operator=(const M3uSourceRuntime&) = delete;
     bool initialize();
+    const XtreamStatus& accounts() const { return accounts_; }
     std::optional<SourceMetadata> create(const std::string& backend, const std::string& name,
         const std::string& kind, std::string_view input);
     bool update(const SourceMetadata& expected, const std::string& name,
@@ -25,6 +27,7 @@ public:
 private:
     IptvCatalogRepository& repository_;
     std::string directory_;
+    XtreamStatus accounts_;
     M3uPrivateLocators locators_;
     M3uPersistentCatalog catalog_;
 };

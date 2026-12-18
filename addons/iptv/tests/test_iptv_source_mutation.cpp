@@ -11,6 +11,7 @@ int main() {
     const std::string id(32,'a');
     const std::string url="https://example.test/playlist?token=fixture";
     SourceMutationRequest q;
+    assert(parseSourceMutation(body("backend-a","","0","xtream",url),q)&&q.kind=="xtream");
     assert(parseSourceMutation(body("backend-a","","0","m3u-url",url),q));
     assert(q.sourceId.empty()&&q.expectedRevision==0&&q.input==url);
     assert(parseSourceMutation(body("backend-a",id,"2","m3u-url",url),q));

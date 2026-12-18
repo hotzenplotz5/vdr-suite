@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <functional>
 
 namespace vdrsuite::iptv {
 struct XtreamCategory {
@@ -19,5 +20,7 @@ struct XtreamAccount {
 };
 // Blocking, backend-only. Pass a private export from an explicitly selected
 // Xtream source. Never guess provider type from an arbitrary M3U URL.
-std::optional<XtreamAccount> inspectXtream(const std::string& privateExport);
+bool validXtreamExport(const std::string& url);
+std::optional<XtreamAccount> inspectXtream(const std::string& privateExport,
+    const std::function<bool()>& cancelled = {});
 }

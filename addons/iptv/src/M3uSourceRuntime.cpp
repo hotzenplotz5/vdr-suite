@@ -44,6 +44,7 @@ bool validUrl(std::string_view input) {
     curl_free(scheme);curl_free(host);curl_url_cleanup(parsed);return valid;
 }
 bool validInput(const std::string& kind,std::string_view input) {
+    if(kind=="xtream")return validUrl(input)&&validXtreamExport(std::string(input));
     if(kind=="m3u-url")return validUrl(input);
     return kind=="m3u-file"&&!input.empty()&&input.size()<=MaxFile&&input.find('\0')==input.npos;
 }
@@ -83,7 +84,7 @@ std::optional<std::string> readDefinition(int dir,const SourceMetadata& source,s
     if(name.empty())return {};
     Fd file(::openat(dir,name.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
     struct stat st{};
-    const auto limit=source.kind=="m3u-url"?MaxUrl:std::min(MaxFile,budget);
+    const auto limit=source.kind!="m3u-file"?MaxUrl:std::min(MaxFile,budget);
     if(!privateType(file.value,false,st)||st.st_size<=0||static_cast<std::uint64_t>(st.st_size)>limit)return {};
     std::string input(static_cast<std::size_t>(st.st_size),'\0');
     std::size_t offset=0;
@@ -130,7 +131,18 @@ PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected
     if(!privateDirectory(dir.value))return {PersistentRefreshState::privateStorageFailed};
     auto input=readDefinition(dir.value,*current,limits.maxBytes);
     if(!input)return {PersistentRefreshState::privateStorageFailed};
-    if(current->kind=="m3u-url")return catalog_.refreshHttp(*current,*input,limits,cancellation,mayPublish);
+    if(current->kind=="xtream") {
+        const auto allowed=[&]{return !(cancellation&&cancellation())&&(!mayPublish||mayPublish());};
+        if(!allowed())return {PersistentRefreshState::stale};
+        auto info=inspectXtream(*input,cancellation);
+        if(!allowed())return {PersistentRefreshState::stale};
+        const auto latest=repository_.read(current->backendId,current->sourceId);
+        if(!latest||latest->revision!=current->revision||latest->activeGeneration!=current->activeGeneration)
+            return {PersistentRefreshState::stale};
+        accounts_.record(*current,info);
+        // Playlist-only providers can still publish when player_api.php is absent.
+    }
+    if(current->kind=="m3u-url"||current->kind=="xtream")return catalog_.refreshHttp(*current,*input,limits,cancellation,mayPublish);
     std::istringstream stream(std::move(*input));
     return catalog_.refreshStream(*current,stream,limits,cancellation,mayPublish);
 }

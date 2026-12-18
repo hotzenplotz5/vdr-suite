@@ -952,7 +952,7 @@ test-addon-iptv-m3u:
 		$$($(PKG_CONFIG) --cflags libcurl) \
 		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
 		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
-		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp -I core/agent/include addons/iptv/src/XtreamProvider.cpp \
 		addons/iptv/tests/test_m3u_source_runtime.cpp -lsqlite3 \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_m3u_source_runtime"
 	python3 addons/iptv/tests/test_m3u_http_fixture.py "$(BUILD_DIR)/addons/test_m3u_source_runtime" --configured
@@ -970,7 +970,7 @@ test-addon-iptv-m3u:
 		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
 		core/operations/src/MutationOperation.cpp core/operations/src/MutationOperationIdentity.cpp core/operations/src/MutationOperationRepository.cpp \
 		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
-		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp -I core/agent/include addons/iptv/src/XtreamProvider.cpp \
 		core/daemon/src/IptvRefreshOperationRuntime.cpp addons/iptv/tests/test_iptv_refresh_operations.cpp -lsqlite3 \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_refresh_operations"
 	"$(BUILD_DIR)/addons/test_iptv_refresh_operations"

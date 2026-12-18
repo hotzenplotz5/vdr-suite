@@ -949,7 +949,7 @@
        typeof body.sourceId!=='string'||!Number.isSafeInteger(body.expectedRevision)||
        (body.sourceId===''?body.expectedRevision!==0:! /^[0-9a-f]{32}$/.test(body.sourceId)||body.expectedRevision<=0)||
        typeof body.name!=='string'||!body.name||body.name.length>256||/[\x00-\x1f\x7f]/.test(body.name)||
-       body.kind!=='m3u-url'||typeof body.input!=='string'||!body.input||body.input.length>65536||/[\x00-\x20\x7f]/.test(body.input))
+       !['m3u-url','xtream'].includes(body.kind)||typeof body.input!=='string'||!body.input||body.input.length>65536||/[\x00-\x20\x7f]/.test(body.input))
       throw new Error('Invalid IPTV source definition');
     return {backendId:options.backendId,sourceId:body.sourceId,expectedRevision:body.expectedRevision,
       name:body.name,kind:body.kind,input:body.input};

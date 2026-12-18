@@ -133,13 +133,21 @@ size_t append(char* bytes, size_t size, size_t count, void* data) noexcept {
     try { buffer.body.append(bytes,size*count); } catch (...) { return 0; }
     return size*count;
 }
-std::string get(const std::string& url, size_t limit) {
+using Cancel = std::function<bool()>;
+int progress(void* opaque, curl_off_t, curl_off_t, curl_off_t, curl_off_t) noexcept {
+    const auto& stop=*static_cast<const Cancel*>(opaque);
+    try { return stop && stop(); } catch (...) { return 1; }
+}
+std::string get(const std::string& url, size_t limit, const Cancel& stop) {
     std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> handle(curl_easy_init(),curl_easy_cleanup);
     auto h=handle.get();
     Buffer buffer{{},limit};
     long status=0;
     if (!h || !http_detail::configure(h,url) ||
         curl_easy_setopt(h,CURLOPT_FOLLOWLOCATION,0L) ||
+        curl_easy_setopt(h,CURLOPT_NOPROGRESS,0L) ||
+        curl_easy_setopt(h,CURLOPT_XFERINFOFUNCTION,progress) ||
+        curl_easy_setopt(h,CURLOPT_XFERINFODATA,&stop) ||
         curl_easy_setopt(h,CURLOPT_TIMEOUT_MS,12000L) ||
         curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,append) ||
         curl_easy_setopt(h,CURLOPT_WRITEDATA,&buffer) || curl_easy_perform(h) ||
@@ -148,7 +156,7 @@ std::string get(const std::string& url, size_t limit) {
 }
 }
 
-std::optional<XtreamAccount> inspectXtream(const std::string& url) {
+static std::string accountEndpoint(const std::string& url) {
     const std::string path="/get.php", suffix="&type=m3u_plus&output=";
     const auto authority=url.rfind("https://",0)==0 ? 8u : 7u;
     const auto query=url.find('?'), end=url.find(suffix);
@@ -162,12 +170,18 @@ std::optional<XtreamAccount> inspectXtream(const std::string& url) {
     const auto output=url.substr(end+suffix.size());
     if (params.rfind("?username=",0)!=0 || pass==std::string::npos || pass<=10 ||
         params.compare(pass,10,"&password=") || params.size()<=pass+10 ||
-        params.find('&',pass+1)!=std::string::npos || (output!="ts" && output!="m3u8") ||
-        !http_detail::initializeCurl()) return {};
-    const auto endpoint=url.substr(0,query-path.size())+"/player_api.php"+params;
-    auto result=account(get(endpoint,65536));
-    if (result && result->state==State::Active)
-        result->liveCategories=categories(get(endpoint+"&action=get_live_categories",2*1024*1024));
+        params.find('&',pass+1)!=std::string::npos || (output!="ts" && output!="m3u8")) return {};
+    return url.substr(0,query-path.size())+"/player_api.php"+params;
+}
+
+bool validXtreamExport(const std::string& url) { return !accountEndpoint(url).empty(); }
+
+std::optional<XtreamAccount> inspectXtream(const std::string& url,const Cancel& stop) {
+    const auto endpoint=accountEndpoint(url);
+    if (endpoint.empty() || (stop && stop()) || !http_detail::initializeCurl()) return {};
+    auto result=account(get(endpoint,65536,stop));
+    if (result && result->state==State::Active && !(stop && stop()))
+        result->liveCategories=categories(get(endpoint+"&action=get_live_categories",2*1024*1024,stop));
     return result;
 }
 }

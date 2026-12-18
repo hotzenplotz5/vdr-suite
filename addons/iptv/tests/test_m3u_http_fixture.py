@@ -23,7 +23,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         REQUESTS.append(self.path)
-        if self.path == '/redirect':
+        if self.path.startswith('/get.php?'):
+            self.reply(PLAYLIST)
+        elif self.path.startswith('/player_api.php?'):
+            if '&action=' in self.path:
+                self.reply(b'[{"category_id":"1","category_name":"PRIVATE"}]')
+            else:
+                self.reply(b'{"user_info":{"auth":1,"status":"Active","password":"PRIVATE"}}')
+        elif self.path == '/redirect':
             self.reply(b'', 302, Location='/valid')
         elif self.path == '/valid':
             self.reply(PLAYLIST)
@@ -63,7 +70,12 @@ if __name__ == '__main__':
             subprocess.run([sys.argv[1], f'http://127.0.0.1:{server.server_port}'],
                            check=True, timeout=20)
             if sys.argv[2:] in (['--persistent'], ['--configured']):
-                assert REQUESTS == ['/redirect', '/valid', '/error'], REQUESTS
+                expected = ['/redirect', '/valid', '/error']
+                if sys.argv[2:] == ['--configured']:
+                    export = '/get.php?username=u&password=p&type=m3u_plus&output=ts'
+                    account = '/player_api.php?username=u&password=p'
+                    expected = [export, account, account + '&action=get_live_categories', export] + expected
+                assert REQUESTS == expected, REQUESTS
             else:
                 assert '/slow' in REQUESTS and '/never' not in REQUESTS
         finally:

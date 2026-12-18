@@ -76,8 +76,13 @@ async function run(){
   save.emit('click');await flush();assert.equal(writes.length,3);
   assert.equal(writes[2].b.input,'https://example.test:8443/path/get.php?username=%C3%A4%2B%20%26&password=p%3F%23%2F%3D&type=m3u_plus&output=m3u8');
   assert.equal(writes[2].b.sourceId,sourceId);assert.equal(writes[2].b.expectedRevision,1);
-  assert.equal(writes[2].b.kind,'m3u-url');assert.equal(user.value+password.value+server.value,'');
-  picker.value='';picker.emit('change');control('Name').value='Sport';
+  assert.equal(writes[2].b.kind,'xtream');assert.equal(user.value+password.value+server.value,'');
+  source.kind='xtream';source.account={state:'active',activeConnections:0,maxConnections:3,categoryCount:7,ts:true,hls:true,checkedAt:1700000000};
+  picker.value=sourceId;picker.emit('change');assert.equal(mode.value,'xtream');
+  const summary=card.find(e=>e.textContent.includes('Xtream-Konto: Aktiv'));
+  assert(summary.textContent.includes('Verbindungen: 0 von 3')&&summary.textContent.includes('Live-Kategorien: 7'));
+  source.account={state:'denied'};picker.emit('change');assert(summary.textContent.includes('Anmeldung abgelehnt'));
+  picker.value='';picker.emit('change');assert.equal(summary.textContent,'');control('Name').value='Sport';
   mode.value='xtream';mode.emit('change');server.value='http://example.test';user.value='u';password.value='p';
   save.emit('click');await flush();assert.equal(writes[3].b.expectedRevision,0);
   assert.equal(writes[3].b.input,'http://example.test/get.php?username=u&password=p&type=m3u_plus&output=ts');

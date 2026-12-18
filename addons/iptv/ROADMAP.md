@@ -229,3 +229,9 @@ This covers providers with get.php playlist export. Native player_api.php accoun
 The backend adapter can inspect a private Xtream export via player_api.php, preserving the path prefix and encoded parameters. It reads authentication, account state, expiry, current and maximum connections and TS/HLS capabilities. Active accounts can return up to 4096 live categories. A failed category query leaves account data usable and is distinct from an empty category list. No redirects, raw JSON, passwords or provider messages in the result. The existing IPTV tests exercise a loopback provider.
 
 This client is tested independently. The current saved source is still an M3U URL without explicit provider identity. Next, preserve the explicit Xtream selection and invoke inspection on the authorized worker, then project status to settings. Do not probe arbitrary M3U sources. Installed provider acceptance remains open.
+
+### IPTV.3 Xtream source and settings integration (18.12.2026)
+
+Explicit Xtream saves now use kind xtream with the private M3U Plus export. Earlier m3u-url definitions remain unchanged. To opt in, edit the existing source, choose Xtream, re-enter connection details, save and refresh. Only the authorized refresh worker inspects the account. A missing player API does not prevent playlist refresh. Provider status is descriptive, not a local playback grant.
+
+Enabled administrative source inventory includes a timestamped account snapshot with state, expiry, reported connections, format flags and live category count. Library clients receive no account object. Snapshots are runtime-only, bounded to 256 and keyed by backend, source and configuration revision. Refresh after restart or edit. No category names or credentials enter this projection. Tests cover identical URLs in both modes, revision changes, admin-only inventory and settings rendering. Real provider acceptance and native category browsing remain open.

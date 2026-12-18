@@ -34,6 +34,8 @@ async function run(){
   assert.equal(post.init.headers['X-CSRF-Token'],'fixture');
   assert.deepEqual(JSON.parse(post.init.body),{backendId:'local',...body});
   assert.equal(post.url.includes(body.input),false);
+  await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},{...body,kind:'xtream'});
+  assert.equal(JSON.parse(calls.at(-1).init.body).kind,'xtream');
   assert.throws(()=>api.getIptvLibrary({backendId:'../wrong'}));
   assert.throws(()=>api.getIptvChannels({...options,query:{sourceId,generation,limit:101}}));
   assert.throws(()=>api.getIptvGroups({...options,query:{sourceId,generation,group:'x'}}));
