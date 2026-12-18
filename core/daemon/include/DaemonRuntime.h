@@ -180,6 +180,8 @@
 #include "MediaShrinkOperationFence.h"
 #include "BackendAgentMediaImportCatalog.h"
 #include "AddonActivationIntentRepository.h"
+#include "IptvCatalogRepository.h"
+#include "../../../addons/iptv/include/M3uSourceRuntime.h"
 #include "SecurityPermissionGrantRepository.h"
 
 #include <atomic>
@@ -307,6 +309,8 @@ private:
     ConsoleRuntimeLogger runtimeLogger_;
     RuntimeDiagnosticsService runtimeDiagnosticsService_;
     Database database_;
+    std::unique_ptr<vdrsuite::iptv::IptvCatalogRepository> iptvCatalogRepository_;
+    std::unique_ptr<vdrsuite::iptv::M3uSourceRuntime> iptvSourceRuntime_;
     // EPG cache persistence owns a separate handle to the same state file.
     Database epgEventDatabase_;
     Database recordingCacheStatusReadDatabase_;

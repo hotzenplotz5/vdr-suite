@@ -124,6 +124,14 @@ public:
         weatherReadLookup_=std::move(lookup); weatherMutationLookup_=std::move(mutation);
     }
 
+    using IptvBrowseLookup = std::function<ApiResponse(const RequestSecurityContext&,
+        const std::string&, const std::string&, DeferredProviderRead*)>;
+    void setIptvActivation(AddonActivationMutation mutation,AddonActivationLookup lookup) {
+        iptvActivationMutation_=std::move(mutation);
+        iptvActivationLookup_=std::move(lookup);
+    }
+    void setIptvBrowseApi(IptvBrowseLookup lookup) { iptvBrowseLookup_=std::move(lookup); }
+
     HttpServerResponse handleRequest(
         const HttpServerRequest& request) const override;
 
@@ -168,6 +176,9 @@ private:
     AddonActivationLookup weatherActivationLookup_;
     MusicReadLookup weatherReadLookup_;
     MusicMutationLookup weatherMutationLookup_;
+    AddonActivationMutation iptvActivationMutation_;
+    AddonActivationLookup iptvActivationLookup_;
+    IptvBrowseLookup iptvBrowseLookup_;
     std::unique_ptr<Database> securityDatabase_;
     std::unique_ptr<AccountabilityEventRepository>
         accountabilityEventRepository_;

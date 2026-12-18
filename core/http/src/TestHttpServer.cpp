@@ -2347,6 +2347,22 @@ HttpServerResponse TestHttpServer::handleRequest(
                 ? weatherActivationLookup_(gate.context,request.path)
                 : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/activation")
+        {
+            apiResponse=iptvActivationLookup_
+                ? iptvActivationLookup_(gate.context,request.path)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/sources" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/iptv/library" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/iptv/groups" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/iptv/channels")
+        {
+            apiResponse=iptvBrowseLookup_
+                ? iptvBrowseLookup_(gate.context,request.path,gate.authorizationDecision.backendId,
+                    request.deferLiveTimerRead?&deferredProviderRead:nullptr)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_runtime_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/weather/forecast" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/weather/settings")
         {
@@ -2461,6 +2477,12 @@ HttpServerResponse TestHttpServer::handleRequest(
         {
             apiResponse=weatherActivationMutation_
                 ? weatherActivationMutation_(gate.context,request.body)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/activation")
+        {
+            apiResponse=iptvActivationMutation_
+                ? iptvActivationMutation_(gate.context,request.body)
                 : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/weather/settings")

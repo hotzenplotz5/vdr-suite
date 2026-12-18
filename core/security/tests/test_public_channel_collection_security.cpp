@@ -219,5 +219,41 @@ int main()
         assert(decision.rejection.statusCode == 401);
     }
 
+    // The optional IPTV catalog is not a new grant. It uses the same
+    // per-backend channel/live authorization, but forbids federation.
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+        assert(fixture.grantRepository.ensureGrant(
+            fixture.actorId, "media.live.play", "backend-a"));
+        for (const std::string route : {"library", "groups", "channels"}) {
+            const auto path = "/api/v1/addons/iptv/" + route;
+            const auto allowed = fixture.gate.evaluate(browserGet(
+                fixture, path + "?backendId=backend-a"));
+            assert(allowed.allowed && allowed.authorizedBackendIds ==
+                (std::vector<std::string>{"backend-a"}));
+            const auto foreign = fixture.gate.evaluate(browserGet(
+                fixture, path + "?backendId=backend-b"));
+            assert(!foreign.allowed && foreign.rejection.statusCode == 403);
+            const auto multi = fixture.gate.evaluate(browserGet(
+                fixture, path + "?backendId=backend-a&backendId=backend-b"));
+            assert(!multi.allowed && multi.rejection.statusCode == 400);
+            HttpServerRequest anonymous;
+            anonymous.method = "GET";
+            anonymous.path = path + "?backendId=backend-a";
+            assert(!fixture.gate.evaluate(anonymous).allowed);
+        }
+        const auto inventory = fixture.gate.evaluate(browserGet(
+            fixture, "/api/v1/addons/iptv/sources?backendId=backend-a"));
+        assert(!inventory.allowed && inventory.rejection.statusCode == 403);
+    }
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+        assert(fixture.grantRepository.ensureGrant(fixture.actorId, Permission, "backend-a"));
+        const auto read = fixture.gate.evaluate(browserGet(
+            fixture, "/api/v1/addons/iptv/channels?backendId=backend-a"));
+        assert(read.allowed && read.authorizedBackendIds ==
+            (std::vector<std::string>{"backend-a"}));
+    }
+
     return 0;
 }

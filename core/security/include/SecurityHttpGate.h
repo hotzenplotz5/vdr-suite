@@ -152,13 +152,15 @@ public:
             isPost && (path == "/api/v1/addons/rectools/activation" ||
                        path == "/api/v1/addons/image/activation" ||
                         path == "/api/v1/addons/music/activation" ||
-                        path == "/api/v1/addons/weather/activation");
+                        path == "/api/v1/addons/weather/activation" ||
+                        path == "/api/v1/addons/iptv/activation");
         const bool isAddonActivationRead =
             request.method == "GET" &&
             (path == "/api/v1/addons/rectools/activation" ||
              path == "/api/v1/addons/image/activation" ||
                         path == "/api/v1/addons/music/activation" ||
-                        path == "/api/v1/addons/weather/activation");
+                        path == "/api/v1/addons/weather/activation" ||
+                        path == "/api/v1/addons/iptv/activation");
         const bool isAddonSourceMutation =
             isPost && (path == "/api/v1/addons/rectools/sources" ||
                        path == "/api/v1/addons/image/sources" ||
@@ -167,6 +169,7 @@ public:
             request.method == "GET" &&
             (path == "/api/v1/addons/rectools/sources" ||
              path == "/api/v1/addons/image/sources" ||
+             path == "/api/v1/addons/iptv/sources" ||
                        path == "/api/v1/addons/weather/settings");
         const bool isImageGalleryRead = request.method == "GET" &&
             (path == "/api/v1/addons/image/library" ||
@@ -1136,8 +1139,15 @@ public:
              path == "/api/v1/genres/recordings" ||
              path == "/api/v1/search/recordings" ||
              path == "/api/v1/search");
+        // IPTV browsing uses the existing native channel discovery rights.
+        // Unlike the federated native collection, every IPTV page is scoped
+        // to exactly one backend and one source generation.
+        const bool isIptvBrowseResource =
+            path == "/api/v1/addons/iptv/library" ||
+            path == "/api/v1/addons/iptv/groups" ||
+            path == "/api/v1/addons/iptv/channels";
         const bool isPublicChannelCollection =
-            path == "/api/v1/channels";
+            path == "/api/v1/channels" || isIptvBrowseResource;
         const bool isPublicEpgNowNext =
             path == "/api/v1/genres/epg" ||
             path == "/api/v1/genres/epg/events" ||
@@ -1210,7 +1220,8 @@ public:
             publicChannelBackendIds =
                 queryStringValues(request.path, "backendId");
             if (publicChannelBackendIds.empty() ||
-                publicChannelBackendIds.size() > 16U)
+                publicChannelBackendIds.size() > 16U ||
+                (isIptvBrowseResource && publicChannelBackendIds.size() != 1U))
             {
                 publicChannelBackendScopeValid = false;
             }

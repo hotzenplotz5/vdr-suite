@@ -10,11 +10,12 @@ struct AddonCatalogIdentity {
     std::string_view packageName;
 };
 
-inline constexpr std::array<AddonCatalogIdentity, 4> kReviewedAddonCatalog{{
+inline constexpr std::array<AddonCatalogIdentity, 5> kReviewedAddonCatalog{{
     {"rectools", "vdr-suite-addon-media-tools"},
     {"image", "vdr-suite-addon-image"},
     {"music", "vdr-suite-addon-music"},
     {"weather", "vdr-suite-addon-weather"},
+    {"iptv", "vdr-suite-addon-iptv"},
 }};
 
 inline constexpr const AddonCatalogIdentity* reviewedAddon(std::string_view id)

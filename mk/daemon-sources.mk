@@ -1,4 +1,14 @@
+# IPTV implementation is compiled with Core, but instantiated only for an
+# installed optional UI payload and protected state.
+CXXFLAGS += -Iaddons/iptv/include
 DAEMON_SRC := \
+        core/addons/src/IptvCatalogRepository.cpp \
+        addons/iptv/src/M3uCatalog.cpp \
+        addons/iptv/src/M3uSourceCatalog.cpp \
+        addons/iptv/src/M3uHttpSource.cpp \
+        addons/iptv/src/M3uPrivateLocators.cpp \
+        addons/iptv/src/M3uPersistentCatalog.cpp \
+        addons/iptv/src/M3uSourceRuntime.cpp \
         addons/image-gallery/src/ImageGalleryCatalog.cpp \
         addons/image-gallery/src/ImageGallerySourceSettings.cpp \
         addons/image-gallery/src/LocalImageGalleryProvider.cpp \
