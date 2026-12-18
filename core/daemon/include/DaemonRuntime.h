@@ -277,6 +277,7 @@ private:
         const VdrRecording& recording, const ManualRecordingMetadataAssignment& manual);
     void publishPendingHbbtvPresentationChanges();
     void publishPendingMusicChanges();
+    void publishPendingIptvChanges();
     static bool musicPayloadAvailable();
     static bool weatherPayloadAvailable();
     void appendWeatherReadbackCandidates(

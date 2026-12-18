@@ -197,9 +197,7 @@ int DaemonRuntime::run()
             reportPhase("hbbtv_publish");
             publishPendingMusicChanges();
             reportPhase("music_publish");
-            if (feedReady && iptvCatalogChangedHint_.exchange(false))
-                publishChanges(std::vector<std::string>{config_.suiteBridge().backendId}, VdrChangeType::IptvChanged);
-            reportPhase("iptv_publish");
+            publishPendingIptvChanges();
             publishPendingSuiteBridgeRecordingHints();
             reportPhase("suitebridge_hint_publish");
             // Every completion wake drains on the serial owner, independently
