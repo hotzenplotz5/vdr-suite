@@ -90,6 +90,48 @@ async function run(){
   await click('Nächster Sender');await click('Wiedergabe stoppen');finish(second);await flush();
   assert.equal(plays.length,before+2);assert(plays.every(play=>play.destroyed===1));nav.dispose();
 
+  // A read-only native comparison must never infer a binding from a display name.
+  const plan=doc.createElement('article'),nativeReads=[];
+  let scenario='normal',revision=0,unblock;
+  const local=(channelId,channelNumber,name)=>({backendId:'local',channelId,channelNumber,name});
+  const planning={
+    ...api,
+    getIptvSources:async o=>({...await api.getIptvSources(o),version:revision}),
+    getIptvChannels:async o=>({sourceId,generation,items:o.query.after===1?
+      [row('  NEWS  ','5'),row('Jazz','6','unknown')]:[row('News','1'),row('Film','2','vod'),row('Radio','3','radio'),row('Music','4')],nextAfter:o.query.after===1?null:1}),
+    getChannels:async o=>{
+      nativeReads.push(o);assert.equal(o.query.backendIds.join(','),'local');assert.equal(o.cache,'no-store');
+      if(scenario==='delay')await new Promise(resolve=>{unblock=resolve;});
+      const items=o.query.cursor?[local('I-1-2-3',5,'news')]:
+        scenario==='changed'?[local('D-1',4,'Regional'),local('D-3',8,'New')]:[local('D-1',1,'Local'),local('D-2',2,'Other')];
+      if(scenario==='foreign')items[0].backendId='wrong';
+      return {items,meta:{partial:scenario==='partial'},page:{hasMore:!o.query.cursor||scenario==='cycle',nextCursor:'ch2_next'}};
+    }
+  };
+  const planner=window.VdrSuiteIptv.renderSettings(plan,{api:planning,backendId:'local',activation:{desiredEnabled:true,revision:1}});
+  await flush();
+  const pick=plan.find(e=>e.tagName==='select');pick.value=sourceId;pick.emit('change');await flush();
+  const panel=plan.find(e=>e.tagName==='details'&&e.children.some(c=>c.textContent==='VDR-Import vorbereiten'));
+  assert(!panel.hidden);panel.open=true;panel.emit('toggle');await flush();
+  const contains=s=>panel.find(e=>e.textContent.includes(s));
+  const press=async s=>{const el=panel.find(e=>e.textContent===s);assert(el&&!el.disabled,s);el.emit('click');await flush();};
+  assert(!contains('Film')&&!contains('Radio'));await press('Seite auswählen');await press('Weitere Kandidaten');await press('Seite auswählen');
+  assert(contains('4 von maximal 100'));
+  await press('Mit VDR abgleichen');assert.equal(nativeReads.length,2);
+  assert(contains('3 VDR-Sender geprüft · 3 von 4'));assert(contains('Nr. 5 news'));assert(contains('Live-Typ prüfen'));
+  assert(contains('Name mehrfach ausgewählt'));assert(contains('Music — Kein gleicher Name'));
+  scenario='changed';await press('Mit VDR abgleichen');assert(contains('1 neu, 1 entfernt, 1 umbenannt'));
+  await press('Entfernen: Music');assert(!contains('Kein gleicher Name'));
+  for(scenario of ['partial','cycle','foreign']){
+    await press('Mit VDR abgleichen');assert(contains('Abgleich unvollständig'));assert(!contains('Nr. 5 news'));
+  }
+  scenario='normal';revision=1;await press('Mit VDR abgleichen');assert(contains('Katalog geändert'));
+  assert(contains('0 von maximal 100'));
+  pick.emit('change');await flush();panel.open=true;panel.emit('toggle');await flush();await press('Seite auswählen');
+  scenario='delay';await press('Mit VDR abgleichen');pick.value='';pick.emit('change');unblock();await flush();
+  assert(nativeReads.at(-1).signal.aborted);assert(panel.hidden);assert(!contains('VDR-Sender geprüft'));
+  assert.equal(writes.length,0);planner.dispose();
+
   const card=doc.createElement('article');const owner=window.VdrSuiteIptv.renderSettings(card,{api,backendId:'local',activation:{desiredEnabled:true,revision:1},mutationHeaders:()=>({'X-CSRF-Token':'fixture'}),createOperationSource:()=>opStream});await flush();
   const picker=card.find(e=>e.tagName==='select');picker.value=sourceId;picker.emit('change');
   const url=card.find(e=>e.type==='password');assert.equal(url.value,'');url.value='https://example.test/playlist?token=fixture';
