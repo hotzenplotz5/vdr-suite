@@ -921,7 +921,7 @@
       owner=global.VdrSuiteIptv.renderSettings(card,{api,backendId,activation,
         mutationHeaders:()=>{const session=global.VdrSuiteBrowserSession;return session&&session.csrfHeaders?session.csrfHeaders():{};},
         setActivation:(revision,enabled)=>request(backendId,true,revision,enabled,'iptv'),
-        createOperationSource:id=>{const client=global.VdrSuiteClientApi;return client&&client.createClientOperationUpdateSource?client.createClientOperationUpdateSource(id):null;},
+        createOperationSource:global.VdrSuiteIptv.operationEvents,
         onActivationChanged:()=>global.dispatchEvent(new global.CustomEvent('vdr-suite:iptv-activation-changed',{detail:{backendId}}))});
       card.hidden=false;
     }).catch(error=>{

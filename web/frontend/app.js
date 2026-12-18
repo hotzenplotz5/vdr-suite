@@ -614,6 +614,7 @@ const moduleLabels = {
   searchtimers: frontendTranslate('module.searchTimers', 'Suchtimer'),
   'media-import': 'Media Tools',
   'image-gallery': frontendTranslate('module.imageGallery', 'Bilder'),
+  iptv: 'IPTV',
   music: frontendTranslate('module.music', 'Musik')
 };
 
@@ -4559,7 +4560,7 @@ function renderSelectedModule(data) {
   if(selectedModule==='iptv'){
     if(!iptvMount&&iptvBackend===selectedBackendId&&window.VdrSuiteIptv&&iptvClient)
       iptvMount=window.VdrSuiteIptv.mount(detailDataElement,{api:iptvClient,backendId:iptvBackend,
-        createSource:musicChangeSource,onRevoked:()=>refreshIptvVisibility(selectedBackendId)});
+        createSource:window.VdrSuiteIptv.catalogEvents,onRevoked:()=>refreshIptvVisibility(selectedBackendId)});
     return;
   }
   if(selectedModule==='weather') {renderWeather();return;}

@@ -15,6 +15,24 @@
   function message(error) {return Number.isInteger(error&&error.status)?'HTTP '+error.status:'Anfrage fehlgeschlagen';}
   function listen(source,type,fn) {if(source)source.addEventListener(type,fn);}
   function close(source) {if(source)source.close();}
+  // Prefer the shared frontend subscription where it exists. Otherwise use
+  // the existing authorized SSE route and public URL adapter, not polling.
+  function catalogEvents() {
+    const client=global.VdrSuiteClientApi;
+    if(client&&typeof client.createClientLiveUpdateSource==='function')return client.createClientLiveUpdateSource();
+    return typeof global.EventSource==='function'?new global.EventSource('/api/v1/browser/events'):null;
+  }
+  function operationEvents(id) {
+    if(typeof id!=='string'||!/^op_[0-9a-f]{32}$/.test(id))return null;
+    const client=global.VdrSuiteClientApi;
+    if(client&&typeof client.createClientOperationUpdateSource==='function')return client.createClientOperationUpdateSource(id);
+    return typeof global.EventSource==='function'?new global.EventSource('/api/v1/operations/'+id+'/events'):null;
+  }
+  function refreshKey() {
+    if(global.crypto&&typeof global.crypto.randomUUID==='function')return global.crypto.randomUUID();
+    if(!global.crypto||typeof global.crypto.getRandomValues!=='function')throw new Error('Secure random unavailable');
+    return 'iptv-'+Array.from(global.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  }
   function clientOptions(options,signal) {return {backendId:options.backendId,cache:'no-store',signal};}
   function mount(parent,options) {
     const doc=parent.ownerDocument,api=options.api;
@@ -120,7 +138,7 @@
       operationId='';close(operationStream);operationStream=null;opStatus.textContent=data.state==='succeeded'?'Playlist aktualisiert.':data.state==='outcome_unknown'?'Ergebnis nicht bestätigt.':'Aktualisierung fehlgeschlagen. Bisheriger Katalog bleibt erhalten.';controls();await reload(selected&&selected.sourceId);
     }catch(error){if(current()&&operationId===id)opStatus.textContent='Auftragsstatus nicht verfügbar. '+message(error);}}
     async function submit(){if(!current()||busy||operationId||!selected||!activation.desiredEnabled)return;busy=true;controls();try{
-      const key=global.crypto.randomUUID();const result=await api.refreshIptvSource({...clientOptions(options),headers:headers(),idempotencyKey:key},{sourceId:selected.sourceId,expectedRevision:selected.revision});
+      const key=refreshKey();const result=await api.refreshIptvSource({...clientOptions(options),headers:headers(),idempotencyKey:key},{sourceId:selected.sourceId,expectedRevision:selected.revision});
       if(!current())return;operationId=result.operationId;opStatus.textContent='Playlist wird aktualisiert …';
       operationStream=options.createOperationSource?options.createOperationSource(operationId):null;
       if(operationStream){operationStream.onopen=()=>void readOperation();listen(operationStream,'operation',event=>{try{if(JSON.parse(event.data).operationId===operationId)void readOperation();}catch(_){}});listen(operationStream,'resync',()=>void readOperation());}
@@ -130,5 +148,5 @@
     controls();void reload();
     return {dispose(){disposed=true;++epoch;url.value='';close(operationStream);operationStream=null;}};
   }
-  global.VdrSuiteIptv=Object.freeze({mount,renderSettings});
+  global.VdrSuiteIptv=Object.freeze({mount,renderSettings,catalogEvents,operationEvents});
 })(window);

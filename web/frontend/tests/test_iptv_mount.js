@@ -15,6 +15,13 @@ vm.runInNewContext(fs.readFileSync(process.argv[2]||'web/frontend/modules/iptv.j
 const flush=()=>new Promise(r=>setImmediate(r));
 function events(){return {handlers:{},addEventListener(k,f){this.handlers[k]=f;},close(){this.closed=true;},emit(k,data){this.handlers[k]({data:JSON.stringify(data)});}};}
 async function run(){
+  const urls=[];window.EventSource=class{constructor(url){urls.push(url);}};
+  const shared=events();window.VdrSuiteClientApi={createClientLiveUpdateSource:()=>shared};
+  assert.equal(window.VdrSuiteIptv.catalogEvents(),shared);assert.equal(urls.length,0);
+  delete window.VdrSuiteClientApi;
+  window.VdrSuiteIptv.catalogEvents();window.VdrSuiteIptv.operationEvents('op_'+'c'.repeat(32));
+  assert.equal(window.VdrSuiteIptv.operationEvents('../bad'),null);
+  assert.deepEqual(urls,['/api/v1/browser/events','/api/v1/operations/op_'+'c'.repeat(32)+'/events']);
   const parent=doc.createElement('main'),stream=events(),opStream=events();
   const sourceId='a'.repeat(32),generation='b'.repeat(32),operationId='op_'+'c'.repeat(32);
   let libraryReads=0,state='dispatching';const reads=[],writes=[];
