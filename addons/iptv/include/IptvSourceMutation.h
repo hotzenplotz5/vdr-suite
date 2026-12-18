@@ -70,7 +70,7 @@ inline bool parseSourceMutation(const std::string& body, SourceMutationRequest& 
         if(q.expectedRevision!=0) return false;
     } else if (q.expectedRevision<=0 || q.sourceId.size()!=32 ||
         !std::all_of(q.sourceId.begin(),q.sourceId.end(),[](char ch){return (ch>='0'&&ch<='9')||(ch>='a'&&ch<='f');})) return false;
-    if ((q.kind!="m3u-url" && q.kind!="xtream" && q.kind!="selection") || q.name.empty() || q.input.empty() ||
+    if ((q.kind!="m3u-url" && q.kind!="xtream" && q.kind!="xtream-live" && q.kind!="selection") || q.name.empty() || q.input.empty() ||
         std::any_of(q.name.begin(),q.name.end(),[](unsigned char ch){return ch<0x20||ch==0x7f;}) ||
         std::any_of(q.input.begin(),q.input.end(),[](unsigned char ch){return ch<=0x20||ch==0x7f;})) return false;
     out=std::move(q);

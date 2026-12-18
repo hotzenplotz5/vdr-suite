@@ -19,6 +19,8 @@ class M3uPersistentCatalog final {
 public:
     M3uPersistentCatalog(IptvCatalogRepository& repository, const M3uPrivateLocators& locators)
       : repository_(repository),locators_(locators) {}
+    PersistentRefreshResult publishLive(const SourceMetadata& source,const M3uCatalog& catalog,
+        const M3uCancellationCheck& cancellation,const std::function<bool()>& mayPublish);
     PersistentRefreshResult refreshStream(const SourceMetadata& source, std::istream& input,
                                           const M3uLimits& limits = {}, const M3uCancellationCheck& cancellation = {},
                                         const std::function<bool()>& mayPublish = {});

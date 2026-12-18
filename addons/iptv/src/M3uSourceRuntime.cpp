@@ -44,7 +44,7 @@ bool validUrl(std::string_view input) {
     curl_free(scheme);curl_free(host);curl_url_cleanup(parsed);return valid;
 }
 bool validInput(const std::string& kind,std::string_view input) {
-    if(kind=="xtream")return validUrl(input)&&validXtreamExport(std::string(input));
+    if(kind=="xtream"||kind=="xtream-live")return validUrl(input)&&validXtreamExport(std::string(input));
     if(kind=="m3u-url")return validUrl(input);
     return kind=="m3u-file"&&!input.empty()&&input.size()<=MaxFile&&input.find('\0')==input.npos;
 }
@@ -131,7 +131,7 @@ PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected
     if(!privateDirectory(dir.value))return {PersistentRefreshState::privateStorageFailed};
     auto input=readDefinition(dir.value,*current,limits.maxBytes);
     if(!input)return {PersistentRefreshState::privateStorageFailed};
-    if(current->kind=="xtream") {
+    if(current->kind=="xtream"||current->kind=="xtream-live") {
         const auto allowed=[&]{return !(cancellation&&cancellation())&&(!mayPublish||mayPublish());};
         if(!allowed())return {PersistentRefreshState::stale};
         auto info=inspectXtream(*input,cancellation);
@@ -140,6 +140,13 @@ PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected
         if(!latest||latest->revision!=current->revision||latest->activeGeneration!=current->activeGeneration)
             return {PersistentRefreshState::stale};
         accounts_.record(*current,info);
+        if(current->kind=="xtream-live") {
+            if(!info)return {PersistentRefreshState::acquisitionFailed};
+            const auto live=fetchXtreamLive(*input,*info,limits,cancellation);
+            if(!live)return {PersistentRefreshState::acquisitionFailed};
+            if(!allowed())return {PersistentRefreshState::stale};
+            return catalog_.publishLive(*current,*live,cancellation,mayPublish);
+        }
         // Playlist-only providers can still publish when player_api.php is absent.
     }
     if(current->kind=="m3u-url"||current->kind=="xtream")return catalog_.refreshHttp(*current,*input,limits,cancellation,mayPublish);

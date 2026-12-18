@@ -67,6 +67,17 @@ bool httpLocator(const std::string& url) {
     return valid;
 }
 }
+PersistentRefreshResult M3uPersistentCatalog::publishLive(const SourceMetadata& source,const M3uCatalog& catalog,
+    const M3uCancellationCheck& cancellation,const std::function<bool()>& mayPublish) {
+    if(source.kind!="xtream-live"||catalog.entries.empty()||(cancellation&&cancellation()))
+        return {PersistentRefreshState::acquisitionFailed};
+    const auto generation=repository_.begin(source);
+    if(!generation)return {PersistentRefreshState::stale};
+    Pending pending{repository_,source,*generation};
+    const auto result=persist(source,*generation,catalog,cancellation,mayPublish);
+    pending.published=result==PersistentRefreshState::published;
+    return {result,M3uRefreshResult::published,200,pending.published?*generation:std::string{}};
+}
 PersistentRefreshResult M3uPersistentCatalog::refreshStream(const SourceMetadata& source,std::istream& input,
                                                               const M3uLimits& limits, const M3uCancellationCheck& cancellation,
                                                               const std::function<bool()>& mayPublish) {

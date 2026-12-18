@@ -26,8 +26,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path.startswith('/get.php?'):
             self.reply(PLAYLIST)
         elif self.path.startswith('/player_api.php?'):
-            if '&action=' in self.path:
-                self.reply(b'[{"category_id":"1","category_name":"PRIVATE"}]')
+            if self.path.endswith('&action=get_live_streams'):
+                live = (b'[{"stream_id":12,"category_id":"1","name":"Sport","stream_type":"live","direct_source":"https://ignored.invalid/"},'
+                        b'{"stream_id":"15","category_id":2,"name":"Two","language":"en","country":"GB"},{"stream_type":"movie"}]')
+                self.reply(live.replace(b'"15"', b'"12"') if REQUESTS.count(self.path) == 3 else live)
+            elif '&action=' in self.path:
+                self.reply(b'[{"category_id":"1","category_name":"DE | SPORT"}]')
             else:
                 self.reply(b'{"user_info":{"auth":1,"status":"Active","password":"PRIVATE"}}')
         elif self.path == '/redirect':
@@ -74,7 +78,8 @@ if __name__ == '__main__':
                 if sys.argv[2:] == ['--configured']:
                     export = '/get.php?username=u&password=p&type=m3u_plus&output=ts'
                     account = '/player_api.php?username=u&password=p'
-                    expected = [export, account, account + '&action=get_live_categories', export] + expected
+                    native = [account, account + '&action=get_live_categories', account + '&action=get_live_streams']
+                    expected = [export, account, account + '&action=get_live_categories', export] + native * 4 + expected
                 assert REQUESTS == expected, REQUESTS
             else:
                 assert '/slow' in REQUESTS and '/never' not in REQUESTS

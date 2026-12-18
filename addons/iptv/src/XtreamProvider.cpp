@@ -3,6 +3,7 @@
 #include "M3uHttpTransfer.h"
 #include "OsdJsonCursor.h"
 #include <charconv>
+#include <algorithm>
 #include <memory>
 #include <set>
 
@@ -172,6 +173,69 @@ static std::string accountEndpoint(const std::string& url) {
         params.compare(pass,10,"&password=") || params.size()<=pass+10 ||
         params.find('&',pass+1)!=std::string::npos || (output!="ts" && output!="m3u8")) return {};
     return url.substr(0,query-path.size())+"/player_api.php"+params;
+}
+
+// Native live rows go directly into the catalog. Never interpret provider names
+// as playlist directives or follow a provider-supplied direct_source URL.
+std::optional<M3uCatalog> fetchXtreamLive(const std::string& url,const XtreamAccount& info,
+    const M3uLimits& limits,const M3uCancellationCheck& stop) {
+    const auto endpoint=accountEndpoint(url);
+    if(endpoint.empty() || info.state!=State::Active || !info.liveCategories ||
+        (stop&&stop()) || !http_detail::initializeCurl())return {};
+    const auto user=endpoint.find("?username=")+10;
+    const auto pass=endpoint.find("&password=",user);
+    const auto username=endpoint.substr(user,pass-user),password=endpoint.substr(pass+10);
+    auto safe=[](const std::string& segment) {
+        return segment!="." && segment!=".." &&
+            segment.find_first_of("/\\?#&;")==std::string::npos;
+    };
+    if(!safe(username)||!safe(password))return {};
+    const auto prefix=url.substr(0,url.find("/get.php?"))+"/live/"+username+"/"+password+"/";
+    const auto extension=url.substr(url.rfind('=')+1);
+    std::map<std::uint64_t,std::string> groups;
+    for(const auto& item:*info.liveCategories)groups.emplace(item.id,item.name);
+    const auto maxBytes=std::min<std::size_t>(limits.maxBytes,64*1024*1024);
+    const auto body=get(endpoint+"&action=get_live_streams",maxBytes,stop);
+    Cursor c(body);
+    M3uCatalog result;
+    result.header=true;
+    std::set<std::uint64_t> ids;
+    size_t remaining=maxBytes;
+    const bool valid=array(c,[&] {
+        if((stop&&stop())||result.entries.size()>=limits.maxEntries)return false;
+        std::optional<std::uint64_t> id,category;
+        M3uEntry entry;
+        std::string type;
+        if(!object(c,[&](const auto& key) {
+            if(key=="stream_id")return integer(c,id);
+            if(key=="category_id")return integer(c,category);
+            if(key=="name")return c.string(entry.name,4096);
+            if(key=="stream_type")return c.string(type,32);
+            if(key=="tvg-language"||key=="tvg-country"||key=="language"||key=="country") {
+                if(c.consumeNullIf())return true;
+                std::string value;
+                if(!c.string(value,256))return false;
+                entry.attributes[key=="language"?"tvg-language":key=="country"?"tvg-country":key]=value;
+                return true;
+            }
+            return skip(c);
+        }))return false;
+        if(!type.empty()&&type!="live")return true;
+        if(!id||!*id||!ids.insert(*id).second||entry.name.empty()||entry.name.find('\0')!=entry.name.npos)return false;
+        if(category&&groups.count(*category))entry.group=groups.at(*category);
+        if(entry.group.find('\0')!=entry.group.npos)return false;
+        const auto number=std::to_string(*id);
+        entry.url=prefix+number+"."+extension;
+        entry.attributes["media"]="false";
+        entry.attributes["tvg-id"]="xtream-live-"+number;
+        const auto bytes=entry.name.size()+entry.group.size()+entry.url.size()+number.size()+16;
+        if(bytes>remaining||bytes>limits.maxLineBytes)return false;
+        remaining-=bytes;
+        result.entries.push_back(std::move(entry));
+        return true;
+    });
+    if(!valid||!c.finished()||result.entries.empty()||(stop&&stop()))return {};
+    return result;
 }
 
 bool validXtreamExport(const std::string& url) { return !accountEndpoint(url).empty(); }

@@ -88,8 +88,8 @@ async function run(){
   assert(summary.textContent.includes('Verbindungen: 0 von 3')&&summary.textContent.includes('Live-Kategorien: 7'));
   source.account={state:'denied'};picker.emit('change');assert(summary.textContent.includes('Anmeldung abgelehnt'));
   picker.value='';picker.emit('change');assert.equal(summary.textContent,'');control('Name').value='Sport';
-  mode.value='xtream';mode.emit('change');server.value='http://example.test';user.value='u';password.value='p';
-  save.emit('click');await flush();assert.equal(writes[3].b.expectedRevision,0);
+  mode.value='xtream-live';mode.emit('change');server.value='http://example.test';user.value='u';password.value='p';
+  save.emit('click');await flush();assert.equal(writes[3].b.expectedRevision,0);assert.equal(writes[3].b.kind,'xtream-live');
   assert.equal(writes[3].b.input,'http://example.test/get.php?username=u&password=p&type=m3u_plus&output=ts');
   const unknown=card.find(e=>e.type==='checkbox'&&e.value==='xx');
   unknown.checked=false;unknown.emit('change');

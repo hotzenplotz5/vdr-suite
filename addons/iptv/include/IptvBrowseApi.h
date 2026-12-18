@@ -162,7 +162,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
                 ",\"generation\":"+quote(source.activeGeneration)+",\"catalogCurrent\":"+
                 (!source.activeGeneration.empty()&&source.revision==source.activeRevision?"true":"false");
             if(inventory)body+=",\"revision\":"+std::to_string(source.revision);
-            if(inventory && enabled && accounts && source.kind=="xtream")
+            if(inventory && enabled && accounts && (source.kind=="xtream"||source.kind=="xtream-live"))
                 body+=",\"account\":"+accounts->json(source);
             body+='}';
         }
