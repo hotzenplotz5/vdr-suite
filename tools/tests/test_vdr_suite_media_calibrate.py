@@ -486,7 +486,7 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
             "testsrc2=size=720x576:rate=50","-f","lavfi","-i",
             "sine=frequency=440:sample_rate=48000","-t","4","-vf",
             "tinterlace=mode=interleave_top,setfield=tff","-c:v","mpeg2video",
-            "-flags","+ilme+ildct","-top","1","-c:a","mp2","-f","mpegts",str(source)],
+            "-flags","+ilme+ildct","-c:a","mp2","-f","mpegts",str(source)],
             60,"cadence source fixture")
         for mode, fps in (("send_frame",25),("send_field",50)):
             output = root / (mode + ".mp4")
@@ -513,7 +513,7 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
             "testsrc2=size=720x576:rate=50","-t","2","-vf",
             "format=yuv422p,tinterlace=mode=interleave_top,setfield=tff",
             "-c:v","mpeg2video","-pix_fmt","yuv422p","-profile:v","0",
-            "-flags","+ilme+ildct","-top","1","-f","mpegts",str(source422)],
+            "-flags","+ilme+ildct","-f","mpegts",str(source422)],
             60,"MPEG-2 4:2:2 source")
         output420 = root / "420.mp4"
         module.run_checked(["ffmpeg","-v","error","-i",str(source422),

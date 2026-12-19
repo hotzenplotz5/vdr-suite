@@ -153,14 +153,14 @@ def live_fixture_command(ffmpeg: str, name: str, seconds: int,
     codec_options = (
         ["-preset", "veryfast", "-crf", "18", "-x264-params", "tff=1"]
         if encoder == "libx264" else
-        ["-b:v", "6M", "-maxrate", "8M", "-bufsize", "1835008", "-top", "1"]
+        ["-b:v", "6M", "-maxrate", "8M", "-bufsize", "1835008"]
     )
     return [
         ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
         "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=50",
         "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000",
         "-t", str(seconds + 2),
-        "-vf", f"tinterlace=mode=interleave_top,setsar={sar}",
+        "-vf", f"tinterlace=mode=interleave_top,setfield=tff,setsar={sar}",
         "-c:v", encoder, "-profile:v", profile, "-level:v", level,
         "-flags", "+ilme+ildct", *codec_options,
         "-pix_fmt", "yuv420p", "-c:a", "mp2", "-b:a", "192k", "-ac", "2",
