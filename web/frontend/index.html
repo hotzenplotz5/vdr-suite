@@ -14,6 +14,17 @@
       display: none !important;
     }
 
+    #vdr-suite-startup-status {
+      margin: 15vh auto 0;
+      padding: 1rem;
+      max-width: 32rem;
+      color: #e2e8f0;
+      text-align: center;
+    }
+    #vdr-suite-startup-status[hidden],
+    body:not(.vss-auth-required) #vdr-suite-startup-status,
+    body.vss-connection-unavailable #vdr-suite-startup-status { display: none !important; }
+
     #vdr-suite-connection-status {
       margin: 1rem auto;
       padding: .85rem 1rem;
@@ -785,6 +796,7 @@
   </style>
 </head>
 <body class="media-app-shell vss-auth-required">
+  <p id="vdr-suite-startup-status" role="status">VDR-Suite wird geladen – Verbindung und Anmeldung werden geprüft …</p>
   <aside id="vdr-suite-connection-status" hidden aria-label="Connection / Verbindung">
     <p id="vdr-suite-connection-message" role="status" aria-live="polite"></p>
     <button id="vdr-suite-connection-retry" type="button">Erneut verbinden</button>

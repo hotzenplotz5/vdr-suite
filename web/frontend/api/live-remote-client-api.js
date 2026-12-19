@@ -82,6 +82,12 @@
     });
   }
 
+  function hideStartupStatus() {
+    const status = global.document && global.document.getElementById &&
+      global.document.getElementById('vdr-suite-startup-status');
+    if (status) status.hidden = true;
+  }
+
   function applyAuthenticationPresentation(sessionState) {
     const body = global.document && global.document.body;
     if (!body || !body.classList) {
@@ -91,6 +97,7 @@
     const active = Boolean(sessionState && sessionState.authenticated);
     body.classList.toggle('vss-authenticated', active);
     body.classList.toggle('vss-auth-required', !active);
+    if (active) hideStartupStatus();
   }
 
   function notify() {
@@ -782,11 +789,12 @@
 
     function openLoginDialog() {
       if (!setupMode) {
-        message.textContent = securityMessage(lastReason) || translated(
+        const reason = securityMessage(lastReason);
+        message.textContent = reason || translated(
           'Bitte mit deinem zuvor festgelegten Benutzernamen und Passwort anmelden.',
           'Please sign in with the username and password you previously created.'
         );
-        message.classList.toggle('error', Boolean(securityMessage(lastReason)));
+        message.classList.toggle('error', Boolean(reason));
       }
       if (!dialog.open) {
         if (typeof dialog.showModal === 'function') {
@@ -795,6 +803,7 @@
           dialog.setAttribute('open', '');
         }
       }
+      hideStartupStatus();
       username.focus();
     }
 
@@ -821,6 +830,9 @@
       }
     }
 
+    // Registration fields are never visible until an authoritative setup
+    // response explicitly selects that mode, including on restore errors.
+    setSetupMode(false);
     subscribe(render);
     restore().then(function (sessionState) {
       if (!sessionState || !sessionState.authenticated) {
@@ -835,9 +847,14 @@
       }
       return null;
     }).catch(function (error) {
-      message.classList.add('error');
-      message.textContent = String(error && error.message || error);
+      if (isAuthenticated()) return;
+      setSetupMode(false);
       openLoginDialog();
+      message.classList.add('error');
+      message.textContent = translated(
+        'Die Browser-Sitzung konnte nicht wiederhergestellt werden. Bitte erneut anmelden.',
+        'The browser session could not be restored. Please sign in again.'
+      );
     });
 
     dialog.addEventListener('cancel', function (event) {
@@ -991,7 +1008,13 @@
   subscribe(applyAuthenticationPresentation);
 
   if (global.document) {
-    if (global.document.readyState === 'loading' &&
+    // The production client bundle is loaded after the shell header. Do not
+    // wait for unrelated feature scripts or DOMContentLoaded in that case.
+    if (global.document.body &&
+        typeof global.document.querySelector === 'function' &&
+        global.document.querySelector('.app-header')) {
+      mountUi();
+    } else if (global.document.readyState === 'loading' &&
         typeof global.document.addEventListener === 'function') {
       global.document.addEventListener('DOMContentLoaded', mountUi, {once: true});
     } else {
