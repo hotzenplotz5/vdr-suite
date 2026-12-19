@@ -53,6 +53,12 @@ stage-weather-runtime:
 	$(MAKE) stage-addon MODULE=weather DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
 	$(INSTALL) -D -m 0644 web/frontend/modules/weather.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/weather.js"
 
+# IPTV UI payload is optional. No provider install or automatic activation.
+.PHONY: stage-iptv-runtime
+stage-iptv-runtime:
+	$(MAKE) stage-addon MODULE=iptv DESTDIR="$(DESTDIR)" PREFIX="$(PREFIX)"
+	$(INSTALL) -D -m 0644 web/frontend/modules/iptv.js "$(DESTDIR)$(PREFIX)/share/vdr-suite/web/frontend/modules/iptv.js"
+
 # Build a standalone, explicitly nonfunctional Debian metadata scaffold package.
 # No install, dependency changes or daemon access; caller owns output directory.
 build-addon-deb:
@@ -905,3 +911,76 @@ test-addon-weather-frontend:
 
 test-ci-frontend: test-addon-weather-frontend
 test-frontend-contracts: test-addon-weather-frontend
+
+# Standalone IPTV parser, local HTTP fixture and SQLite repository tests.
+.PHONY: test-addon-iptv-m3u
+test-addon-iptv-m3u:
+	mkdir -p "$(BUILD_DIR)/addons"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp \
+		addons/iptv/tests/test_m3u_catalog.cpp \
+		-o "$(BUILD_DIR)/addons/test_m3u_catalog"
+	"$(BUILD_DIR)/addons/test_m3u_catalog"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include \
+		$$($(PKG_CONFIG) --cflags libcurl) \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp \
+		addons/iptv/src/M3uHttpSource.cpp addons/iptv/tests/test_m3u_http_source.cpp \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_m3u_http_source"
+	python3 addons/iptv/tests/test_m3u_http_fixture.py "$(BUILD_DIR)/addons/test_m3u_http_source"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include -I core/agent/include $$($(PKG_CONFIG) --cflags libcurl) \
+		addons/iptv/src/XtreamProvider.cpp addons/iptv/tests/test_xtream_provider.cpp \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_xtream_provider"
+	python3 addons/iptv/tests/test_xtream_fixture.py "$(BUILD_DIR)/addons/test_xtream_provider"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I core/sqlite/include -I core/addons/include \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		core/addons/tests/test_iptv_catalog_repository.cpp \
+		-lsqlite3 -o "$(BUILD_DIR)/addons/test_iptv_catalog_repository"
+	"$(BUILD_DIR)/addons/test_iptv_catalog_repository"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/tests/test_m3u_private_locators.cpp \
+		-o "$(BUILD_DIR)/addons/test_m3u_private_locators"
+	"$(BUILD_DIR)/addons/test_m3u_private_locators"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include \
+		$$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp \
+		addons/iptv/tests/test_m3u_persistent_catalog.cpp -lsqlite3 \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_m3u_persistent_catalog"
+	python3 addons/iptv/tests/test_m3u_http_fixture.py "$(BUILD_DIR)/addons/test_m3u_persistent_catalog" --persistent
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include \
+		$$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp -I core/agent/include addons/iptv/src/XtreamProvider.cpp \
+		addons/iptv/tests/test_m3u_source_runtime.cpp -lsqlite3 \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_m3u_source_runtime"
+	python3 addons/iptv/tests/test_m3u_http_fixture.py "$(BUILD_DIR)/addons/test_m3u_source_runtime" --configured
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include -I core/agent/include -I api/rest/include \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		addons/iptv/tests/test_iptv_browse_api.cpp -lsqlite3 \
+		-o "$(BUILD_DIR)/addons/test_iptv_browse_api"
+	"$(BUILD_DIR)/addons/test_iptv_browse_api"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include -I core/agent/include \
+		addons/iptv/tests/test_iptv_source_mutation.cpp -o "$(BUILD_DIR)/addons/test_iptv_source_mutation"
+	"$(BUILD_DIR)/addons/test_iptv_source_mutation"
+	node web/frontend/tests/test_iptv_public_v1_client.js
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include -I core/operations/include -I core/daemon/include \
+		$$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		core/operations/src/MutationOperation.cpp core/operations/src/MutationOperationIdentity.cpp core/operations/src/MutationOperationRepository.cpp \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp -I core/agent/include addons/iptv/src/XtreamProvider.cpp \
+		core/daemon/src/IptvRefreshOperationRuntime.cpp addons/iptv/tests/test_iptv_refresh_operations.cpp -lsqlite3 \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_refresh_operations"
+	"$(BUILD_DIR)/addons/test_iptv_refresh_operations"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include -I core/agent/include $$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp \
+		addons/iptv/src/XtreamProvider.cpp addons/iptv/src/IptvLiveHttpInput.cpp addons/iptv/src/IptvNativeRelay.cpp \
+		addons/iptv/src/IptvNativeImport.cpp addons/iptv/tests/test_native_import.cpp \
+		-lsqlite3 $$($(PKG_CONFIG) --libs libcurl) -lcrypto -o "$(BUILD_DIR)/addons/test_native_import"
+	python3 addons/iptv/tests/test_native_vdr.py "$(BUILD_DIR)/addons/test_native_import"
+	node --check web/frontend/modules/iptv.js
+	node web/frontend/tests/test_iptv_mount.js

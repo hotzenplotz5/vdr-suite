@@ -143,6 +143,8 @@ function productionNodes(source, tag, attribute) {
   while ((match = expression.exec(source)) !== null) {
     const listeners = Object.create(null);
     nodes.push({
+      hidden: /\shidden(?:\s|>)/.test(match[0]),
+      disabled: /\sdisabled(?:\s|>)/.test(match[0]),
       dataset: {[attribute.replace('data-', '').replace(/-([a-z])/g, (_, c) => c.toUpperCase())]: match[2]},
       classList: classList(match[1]),
       addEventListener(type, listener) {
@@ -159,9 +161,11 @@ function productionNodes(source, tag, attribute) {
 const moduleTabs = productionNodes(indexSource, 'button', 'data-module');
 const brandButtons = productionNodes(indexSource, 'article', 'data-brand-module');
 assert(moduleTabs.length >= 8);
-assert.deepStrictEqual(moduleTabs.slice(-3).map(node => node.dataset.module),
-  ['searchtimers', 'music', 'image-gallery'],
-  'the Music tab immediately precedes Image Gallery after SearchTimers');
+assert.deepStrictEqual(moduleTabs.slice(-4).map(node => node.dataset.module),
+  ['searchtimers', 'iptv', 'music', 'image-gallery'],
+  'optional IPTV follows SearchTimers; Music still immediately precedes Image Gallery');
+assert(indexSource.includes('data-module="iptv" hidden disabled'),
+  'the optional IPTV tab must start hidden and disabled until discovery');
 assert(indexSource.includes('data-module="music" data-i18n="module.music" hidden disabled'),
   'the optional Music tab must start hidden and disabled until discovery');
 const additionalZone = indexSource.indexOf('<section class="media-home-only media-home-additional-sections" data-home-zone="additional-sections"');
@@ -204,6 +208,8 @@ const detailDataElement = {
 let homeResumeEvents = 0;
 let renderSelectedModuleCalls = 0;
 let homeHevcCloseCalls = 0;
+let iptvDisposeCalls = 0;
+let iptvSettingsDisposeCalls = 0;
 const document = {
   dispatchEvent(event) {
     if (event && event.type === 'vdr-suite:home-resume') homeResumeEvents += 1;
@@ -241,6 +247,9 @@ const context = {
   selectedModule: 'overview',
   homeResumeBackendId: '',
   weatherOwner: null,
+  iptvTab: moduleTabs.find(node => node.dataset.module === 'iptv'),
+  disposeIptv() { iptvDisposeCalls += 1; },
+  disposeIptvSettings() { iptvSettingsDisposeCalls += 1; },
   renderSelectedModule() { renderSelectedModuleCalls += 1; },
   closeHomeHevcStream() { homeHevcCloseCalls += 1; },
   // Media Import tab placement is covered by its own real-DOM composition
@@ -322,6 +331,20 @@ assert.strictEqual(
 brandButton('settings').dispatch('keydown', {key: ' '});
 assert(!moduleTab('overview').classList.contains('active'));
 assert(moduleTabs.every(node => !node.classList.contains('active')));
+// The optional tab starts unavailable, then is mounted by the real navigation
+// owner after discovery; leaving it must release the IPTV and settings owners.
+const rendersBeforeIptv = renderSelectedModuleCalls;
+moduleTab('iptv').dispatch('click');
+assert.strictEqual(renderSelectedModuleCalls, rendersBeforeIptv);
+assert(!moduleTab('iptv').classList.contains('active'));
+moduleTab('iptv').hidden = false;
+moduleTab('iptv').disabled = false;
+moduleTab('iptv').dispatch('click');
+assert(moduleTab('iptv').classList.contains('active'));
+assert.strictEqual(iptvSettingsDisposeCalls, 1);
+moduleTab('recordings2').dispatch('click');
+assert.strictEqual(iptvDisposeCalls, 1);
+assert(!moduleTab('iptv').classList.contains('active'));
 const rendersBeforeLogout = renderSelectedModuleCalls;
 context.browserSessionFrontendActive = false;
 context.selectedBackend = null;

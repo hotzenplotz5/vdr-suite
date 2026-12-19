@@ -1,0 +1,3 @@
+# IPTV module notes
+
+Inherit [root AGENTS.md](../../AGENTS.md) and [shared module rules](../AGENTS.md). Follow [ADR-0069](../../docs/adr/ADR-0069-optional-addons-and-source-packaging.md). This directory is metadata only; IPTV product code, tests and roadmap belong in `addons/iptv/`. Reuse the existing Suite Core API v1, SSE and MediaSession owners, native VDR EPG/timer/recording ownership and Media Tools import. Preserve source credentials in the existing authorized backend boundary. Follow existing repository rules for permissions, packaging and live-host changes; no new gates, grants, services or activation behavior from metadata.

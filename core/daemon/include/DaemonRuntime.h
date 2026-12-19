@@ -180,6 +180,10 @@
 #include "MediaShrinkOperationFence.h"
 #include "BackendAgentMediaImportCatalog.h"
 #include "AddonActivationIntentRepository.h"
+#include "IptvCatalogRepository.h"
+#include "IptvRefreshOperationRuntime.h"
+#include "../../../addons/iptv/include/IptvNativeRelay.h"
+#include "../../../addons/iptv/include/M3uSourceRuntime.h"
 #include "SecurityPermissionGrantRepository.h"
 
 #include <atomic>
@@ -196,6 +200,7 @@
 
 class VdrRecordingArtworkService;
 class MusicMediaSessionRuntime;
+class LiveMediaSessionController;
 
 struct PublicMediaImportAdmissionRequest;
 struct PublicMediaImportAdmissionResult;
@@ -274,6 +279,7 @@ private:
         const VdrRecording& recording, const ManualRecordingMetadataAssignment& manual);
     void publishPendingHbbtvPresentationChanges();
     void publishPendingMusicChanges();
+    void publishPendingIptvChanges();
     static bool musicPayloadAvailable();
     static bool weatherPayloadAvailable();
     void appendWeatherReadbackCandidates(
@@ -287,6 +293,7 @@ private:
     std::atomic<bool> externalVdrChangeHint_;
     std::atomic<bool> hbbtvPresentationChangedHint_{false};
     std::atomic<bool> musicEventRefreshHint_{true};
+    std::atomic<bool> iptvCatalogChangedHint_{false};
     std::atomic<bool> suiteBridgeRecordingHint_{false};
     std::string hbbtvPresentationChangedBackendId_;
     std::atomic<bool> epgCacheWarmupStopRequested_;
@@ -307,6 +314,8 @@ private:
     ConsoleRuntimeLogger runtimeLogger_;
     RuntimeDiagnosticsService runtimeDiagnosticsService_;
     Database database_;
+    std::unique_ptr<vdrsuite::iptv::IptvCatalogRepository> iptvCatalogRepository_;
+    std::unique_ptr<vdrsuite::iptv::M3uSourceRuntime> iptvSourceRuntime_;
     // EPG cache persistence owns a separate handle to the same state file.
     Database epgEventDatabase_;
     Database recordingCacheStatusReadDatabase_;
@@ -530,9 +539,12 @@ private:
     std::unique_ptr<ApiRouter> apiRouter_;
     std::unique_ptr<IHttpServer> httpServer_;
     MusicMediaSessionRuntime* musicMediaSessionRuntime_ = nullptr;
+    LiveMediaSessionController* liveMediaSessionController_ = nullptr;
     std::unique_ptr<SimpleHttpListener> httpListener_;
     std::unique_ptr<DaemonMediaCheckRuntime> mediaCheckRuntime_;
     std::unique_ptr<DaemonMediaShrinkPlanRuntime> mediaShrinkPlanRuntime_;
+    std::unique_ptr<vdrsuite::iptv::IptvNativeRelay> iptvNativeRelay_;
+    std::unique_ptr<vdrsuite::iptv::IptvRefreshOperationRuntime> iptvRefreshOperations_;
 
     static std::atomic<bool> shutdownRequested_;
 };

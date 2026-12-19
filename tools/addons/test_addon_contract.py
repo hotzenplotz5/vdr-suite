@@ -16,8 +16,9 @@ spec.loader.exec_module(addon)
 class AddonTests(unittest.TestCase):
     def test_modules_are_inert_and_have_rules(self):
         manifests = addon.validate_all()
-        self.assertEqual(set(manifests), {"rectools", "image", "music", "weather"})
+        self.assertEqual(set(manifests), {"rectools", "image", "music", "weather", "iptv"})
         self.assertEqual(manifests["rectools"]["package"], "vdr-suite-addon-media-tools")
+        self.assertEqual(manifests["iptv"]["package"], "vdr-suite-addon-iptv")
         for name, manifest in manifests.items():
             self.assertEqual(manifest["state"], "scaffold")
             self.assertEqual(manifest["entrypoints"], [])
@@ -56,6 +57,15 @@ class AddonTests(unittest.TestCase):
                 self.assertEqual((dest / name).stat().st_mode & 0o777, 0o644)
             with self.assertRaises(addon.ContractError):
                 addon.stage(addon.ROOT, "rectools", directory)
+
+    def test_iptv_stage_is_metadata_only(self):
+        with tempfile.TemporaryDirectory(prefix="addon-iptv-stage-test-") as directory:
+            dest = addon.stage(addon.ROOT, "iptv", directory)
+            self.assertEqual(dest, Path(directory) / "usr/share/vdr-suite/addons/iptv")
+            self.assertEqual({p.name for p in dest.iterdir()}, set(addon.FILES))
+            for name in addon.FILES:
+                self.assertEqual((dest / name).read_bytes(),
+                                 (addon.ROOT / "modules/iptv" / name).read_bytes())
 
     def test_unsafe_roots_and_prefix_are_rejected(self):
         for path in ("", "/", "/usr", "/tmp", "/etc", "relative", "/tmp/../etc"):

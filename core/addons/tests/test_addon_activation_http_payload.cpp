@@ -18,6 +18,9 @@ int main() {
         "/api/v1/addons/image/activation?backendId=default", backend, "image"));
     assert(backend=="default");
     assert(parseActivationHttpBackendQuery("/api/v1/addons/weather/activation?backendId=default", backend, "weather"));
+    assert(parseActivationHttpBackendQuery("/api/v1/addons/iptv/activation?backendId=default", backend, "iptv"));
+    assert(!parseActivationHttpBackendQuery("/api/v1/addons/iptv/activation?backendId=default&backendId=other", backend, "iptv"));
+    assert(!parseActivationHttpBackendQuery("/api/v1/addons/iptv/activation?backendId=default", backend, "image"));
     assert(!parseActivationHttpBackendQuery("/api/v1/addons/weather/activation?backendId=default&backendId=other", backend, "weather"));
     assert(parseActivationHttpBackendQuery("/api/v1/addons/music/activation?backendId=default", backend, "music"));
     assert(!parseActivationHttpBackendQuery("/api/v1/addons/music/activation?backendId=default&backendId=other", backend, "music"));

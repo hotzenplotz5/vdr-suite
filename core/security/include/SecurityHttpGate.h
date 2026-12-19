@@ -152,21 +152,27 @@ public:
             isPost && (path == "/api/v1/addons/rectools/activation" ||
                        path == "/api/v1/addons/image/activation" ||
                         path == "/api/v1/addons/music/activation" ||
-                        path == "/api/v1/addons/weather/activation");
+                        path == "/api/v1/addons/weather/activation" ||
+                        path == "/api/v1/addons/iptv/activation");
         const bool isAddonActivationRead =
             request.method == "GET" &&
             (path == "/api/v1/addons/rectools/activation" ||
              path == "/api/v1/addons/image/activation" ||
                         path == "/api/v1/addons/music/activation" ||
-                        path == "/api/v1/addons/weather/activation");
+                        path == "/api/v1/addons/weather/activation" ||
+                        path == "/api/v1/addons/iptv/activation");
         const bool isAddonSourceMutation =
             isPost && (path == "/api/v1/addons/rectools/sources" ||
                        path == "/api/v1/addons/image/sources" ||
+                       path == "/api/v1/addons/iptv/sources" ||
+                       path == "/api/v1/addons/iptv/refresh" ||
+                       path == "/api/v1/addons/iptv/import" ||
                        path == "/api/v1/addons/weather/settings");
         const bool isAddonSourceRead =
             request.method == "GET" &&
             (path == "/api/v1/addons/rectools/sources" ||
              path == "/api/v1/addons/image/sources" ||
+             path == "/api/v1/addons/iptv/sources" ||
                        path == "/api/v1/addons/weather/settings");
         const bool isImageGalleryRead = request.method == "GET" &&
             (path == "/api/v1/addons/image/library" ||
@@ -468,10 +474,13 @@ public:
         const bool isPublicBrowserRecordingHistory =
             isPost && (path == "/api/v1/browser/recording-playback-sessions/progress" ||
                        path == "/api/v1/browser/recording-playback-sessions/activity");
+        const bool isPublicBrowserIptvSession =
+            isPost && path == "/api/v1/addons/iptv/playback-sessions";
         const bool isMediaSessionMutation = isPost && path == "/api/media/sessions";
         const bool isRecordingPlaybackSessionCreate =
             isMediaSessionMutation || isPublicBrowserRecordingSessionCreate ||
-            isPublicBrowserRecordingSessionControl || isPublicBrowserRecordingHistory;
+            isPublicBrowserRecordingSessionControl || isPublicBrowserRecordingHistory ||
+            isPublicBrowserIptvSession;
         // Control-plane reservation. Media bytes use the separately guarded
         // /api/v1/media/sessions/{sessionId}/... gateway namespace.
         const bool isPublicDeviceRecordingSessionCreate =
@@ -1136,8 +1145,15 @@ public:
              path == "/api/v1/genres/recordings" ||
              path == "/api/v1/search/recordings" ||
              path == "/api/v1/search");
+        // IPTV browsing uses the existing native channel discovery rights.
+        // Unlike the federated native collection, every IPTV page is scoped
+        // to exactly one backend and one source generation.
+        const bool isIptvBrowseResource =
+            path == "/api/v1/addons/iptv/library" ||
+            path == "/api/v1/addons/iptv/groups" ||
+            path == "/api/v1/addons/iptv/channels";
         const bool isPublicChannelCollection =
-            path == "/api/v1/channels";
+            path == "/api/v1/channels" || isIptvBrowseResource;
         const bool isPublicEpgNowNext =
             path == "/api/v1/genres/epg" ||
             path == "/api/v1/genres/epg/events" ||
@@ -1210,7 +1226,8 @@ public:
             publicChannelBackendIds =
                 queryStringValues(request.path, "backendId");
             if (publicChannelBackendIds.empty() ||
-                publicChannelBackendIds.size() > 16U)
+                publicChannelBackendIds.size() > 16U ||
+                (isIptvBrowseResource && publicChannelBackendIds.size() != 1U))
             {
                 publicChannelBackendScopeValid = false;
             }
@@ -3236,14 +3253,14 @@ public:
                 "");
         }
         if ((isPublicBrowserRecordingSessionCreate || isPublicBrowserRecordingSessionControl ||
-             isPublicBrowserRecordingHistory) &&
+             isPublicBrowserRecordingHistory || isPublicBrowserIptvSession) &&
             (!gate.browserAuthenticated || gate.context.actor.type != ActorType::User ||
              !gate.context.session.has_value()))
         {
             if (!gate.context.authenticated()) return rejectAuthentication(gate);
             AuthorizationDecision denial;
-            denial.permission = "media.recording.play";
-            denial.action = "media.recording.play";
+            denial.permission = isPublicBrowserIptvSession ? "media.live.play" : "media.recording.play";
+            denial.action = denial.permission;
             denial.backendId = "*";
             denial.reasonCode = "browser_session_required";
             return rejectWithAudit(gate, denial, 403,
@@ -3398,7 +3415,7 @@ public:
                 ? "*" : mediaTranscodeSettingsBackendId;
         }
         else if (isPublicDeviceLiveSessionCreate ||
-                 isPublicDeviceLiveSessionStop)
+                 isPublicDeviceLiveSessionStop || isPublicBrowserIptvSession)
         {
             requestToAuthorize.permission = "media.live.play";
             requestToAuthorize.action = "media.live.play";

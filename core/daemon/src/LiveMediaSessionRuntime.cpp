@@ -2,6 +2,7 @@
 
 #include "FfmpegLiveStreamCommandBuilder.h"
 #include "HbbtvMediaSocketProbe.h"
+#include "IptvLiveHttpInput.h"
 #include "MediaSessionRepository.h"
 #include "MediaSessionWorkspace.h"
 #include "MediaTranscodeSettingsApiRuntime.h"
@@ -324,52 +325,9 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
     }
 
     const auto spawnStarted = Clock::now();
-    const pid_t pid = workerSpawner_(
-        command.argv, workspace->directory(), workspace->logPath(), source.fd());
-    if (pid <= 0) {
-        closeProvider();
-        result.reasonCode = "live_worker_start_failed";
-        repository_.failBundle(sessionId, result.reasonCode);
+    if (!startWorker(result, sessionId, leaseId, grantId, preparation, {},
+                     std::move(workspace), command, source.fd()))
         return result;
-    }
-
-    int status = 0;
-    const pid_t waited = ::waitpid(pid, &status, WNOHANG);
-    if (waited == pid) {
-        closeProvider();
-        result.reasonCode = "live_worker_exited_during_start";
-        repository_.failBundle(sessionId, result.reasonCode);
-        return result;
-    }
-    if (waited < 0 && errno != EINTR) {
-        workerTerminator_(pid, WorkerShutdownGrace);
-        closeProvider();
-        result.reasonCode = "live_worker_wait_failed";
-        repository_.failBundle(sessionId, result.reasonCode);
-        return result;
-    }
-
-    ActiveSession active;
-    active.pid = pid;
-    active.leaseId = leaseId;
-    active.grantId = grantId;
-    active.preparation = preparation;
-    active.workspace = std::move(workspace);
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        const auto inserted = active_.emplace(sessionId, std::move(active));
-        if (!inserted.second) {
-            workerTerminator_(pid, WorkerShutdownGrace);
-            closeProvider();
-            result.reasonCode = "media_session_already_owned";
-            repository_.failBundle(sessionId, result.reasonCode);
-            return result;
-        }
-    }
-
-    result.ready = true;
-    result.workerPid = pid;
-    result.reasonCode = "live_stream_worker_active";
     const auto ready = Clock::now();
     std::cerr << "live_startup session_id=" << sessionId
               << " workspace=" << workspaceId
@@ -395,6 +353,148 @@ LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionStream(
                   result.presentation.videoEncoderBackend == MediaVideoEncoderBackend::Vaapi ? "vaapi" : "x264")
               << " inherited_socket=" << (source.fd() >= 0 ? 1 : 0)
               << std::endl;
+    return result;
+}
+
+bool LiveMediaSessionRuntime::startWorker(
+    LiveMediaSessionProvisionResult& result,
+    const std::string& sessionId,
+    const std::string& leaseId,
+    const std::string& grantId,
+    const std::optional<vdrsuite::agent::BackendAgentLiveProviderPreparation>& preparation,
+    std::unique_ptr<vdrsuite::iptv::IptvLiveHttpInput> httpInput,
+    std::unique_ptr<MediaSessionWorkspace> workspace,
+    const FfmpegLiveStreamCommandPlan& command,
+    int inputFd)
+{
+    const auto fail = [&](const std::string& reason) {
+        if (preparation) {
+            std::string ignored;
+            providerRuntime_.close(*preparation, leaseId, ignored);
+        }
+        result.reasonCode = reason;
+        repository_.failBundle(sessionId, reason);
+        return false;
+    };
+    const pid_t pid = workerSpawner_(
+        command.argv, workspace->directory(), workspace->logPath(), inputFd);
+    if (pid <= 0) return fail("live_worker_start_failed");
+
+    int status = 0;
+    const pid_t waited = ::waitpid(pid, &status, WNOHANG);
+    if (waited == pid) return fail("live_worker_exited_during_start");
+    if (waited < 0 && errno != EINTR) {
+        workerTerminator_(pid, WorkerShutdownGrace);
+        return fail("live_worker_wait_failed");
+    }
+
+    ActiveSession active;
+    active.pid = pid;
+    active.leaseId = leaseId;
+    active.grantId = grantId;
+    active.preparation = preparation;
+    active.httpInput = std::move(httpInput);
+    active.workspace = std::move(workspace);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto inserted = active_.emplace(sessionId, std::move(active));
+        if (!inserted.second) {
+            workerTerminator_(pid, WorkerShutdownGrace);
+            return fail("media_session_already_owned");
+        }
+    }
+
+    result.ready = true;
+    result.workerPid = pid;
+    result.reasonCode = "live_stream_worker_active";
+    return true;
+}
+
+LiveMediaSessionProvisionResult LiveMediaSessionRuntime::provisionHttpStream(
+    const std::string& sessionId,
+    const std::string& workspaceId,
+    const std::string& leaseId,
+    const std::string& grantId,
+    const std::string& backendId,
+    const std::string& privateLocator,
+    const ClientMediaCapabilities& clientCapabilities, int preferredHlsHeight)
+{
+    LiveMediaSessionProvisionResult result;
+    const auto fail = [&](const std::string& reason) {
+        result.reasonCode = reason;
+        repository_.failBundle(sessionId, reason);
+        return result;
+    };
+    if (sessionId.empty() || workspaceId.empty() || leaseId.empty() ||
+        grantId.empty() || backendId.empty() || privateLocator.empty()) {
+        result.reasonCode = "invalid_live_stream_provision_request";
+        return result;
+    }
+    if (!supportsDirectLive(clientCapabilities))
+        return fail("live_progressive_fmp4_unsupported");
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (active_.find(sessionId) != active_.end()) {
+            result.reasonCode = "media_session_already_owned";
+            return result;
+        }
+    }
+    auto workspace = std::make_unique<MediaSessionWorkspace>(workspaceRoot_);
+    const auto workspaceResult = workspace->prepareLive(workspaceId);
+    if (!workspaceResult.ready)
+        return fail(workspaceResult.reasonCode.empty() ?
+            "media_workspace_unavailable" : workspaceResult.reasonCode);
+
+    auto input = vdrsuite::iptv::IptvLiveHttpInput::open(
+        privateLocator, clientCapabilities.maxVideoWidth, clientCapabilities.maxVideoHeight,
+        preferredHlsHeight);
+    if (!input) return fail("iptv_stream_input_unavailable");
+    hbbtv_media::SocketProbe source(input->takeReadFd(),
+                                    hbbtv_media::SocketMode::BoundedLive);
+    if (source.fd() < 0) return fail("iptv_stream_input_unavailable");
+
+    // The existing bounded non-consuming prefix probe sees the same stream
+    // that FFmpeg will inherit; there is no second provider connection.
+    const auto evidence = source.videoEvidence(workspace->directory(), clientCapabilities);
+    if (const auto reason = input->failureReason(); !reason.empty())
+        return fail(reason);
+
+    auto presentation = directLivePresentation();
+    if (evidence.copy) {
+        presentation.videoAction = MediaTrackAction::Copy;
+        presentation.deinterlaceVideo = false;
+        presentation.videoTranscodeWorkload = MediaTranscodeWorkload::None;
+        presentation.reason = "live_progressive_h264_video_copy_selected";
+    }
+    MediaTranscodePolicy sessionPolicy = transcodePolicy_;
+    auto& settingsRuntime = MediaTranscodeSettingsApiRuntime::instance();
+    if (settingsRuntime.configured()) sessionPolicy = settingsRuntime.resolvePolicy(backendId);
+    result.presentation = sessionPolicy.applyLive(presentation, evidence.format, clientCapabilities);
+    if (!result.presentation.available) {
+        repository_.failBundle(sessionId, transcodePolicyReasonCode(result.presentation));
+        result.reasonCode = result.presentation.reason.empty()
+            ? "live_transcode_capacity_unproven" : result.presentation.reason;
+        return result;
+    }
+    result.source = directLiveDescriptor();
+    // Geometry is reported only when observed on the single source input.
+    if (evidence.format.width > 0 && evidence.format.height > 0) {
+        auto& video = result.source.videoStreams.front();
+        video.width = evidence.format.width;
+        video.height = evidence.format.height;
+    }
+    const bool mp4 = input->fragmentedMp4();
+    if (mp4) result.source.container = MediaContainer::Fmp4;
+    const auto command = mp4
+        ? FfmpegLiveStreamCommandBuilder().buildInheritedMp4(result.presentation, workspace->liveStreamPath())
+        : FfmpegLiveStreamCommandBuilder().buildInheritedTs(result.presentation, workspace->liveStreamPath());
+    if (!command.valid)
+        return fail(command.reasonCode.empty() ? "live_worker_plan_invalid" : command.reasonCode);
+
+    if (const auto reason = input->failureReason(); !reason.empty())
+        return fail(reason);
+    startWorker(result, sessionId, leaseId, grantId, std::nullopt,
+                std::move(input), std::move(workspace), command, source.fd());
     return result;
 }
 
@@ -425,8 +525,10 @@ bool LiveMediaSessionRuntime::finishTaken(
     if (!workerAlreadyExited && active.pid > 0)
         workerStopped = workerTerminator_(active.pid, WorkerShutdownGrace);
     std::string providerReason;
-    const bool providerClosed = providerRuntime_.close(
-        active.preparation, active.leaseId, providerReason);
+    const bool providerClosed = !active.preparation || providerRuntime_.close(
+        *active.preparation, active.leaseId, providerReason);
+    // Stopping the sole producer cancels its libcurl transfer and joins it.
+    active.httpInput.reset();
     const bool bundleEnded = repository_.endBundle(sessionId, reasonCode);
     return workerStopped && providerClosed && bundleEnded;
 }
@@ -463,7 +565,8 @@ std::size_t LiveMediaSessionRuntime::reapInactive(int idleTimeoutSeconds)
     for (const auto& candidate : candidates) {
         std::string reasonCode;
         bool workerExited = false;
-        vdrsuite::agent::BackendAgentLiveProviderPreparation preparation;
+        std::optional<vdrsuite::agent::BackendAgentLiveProviderPreparation> preparation;
+        std::string httpFailure;
         std::string leaseId;
         pid_t pid = -1;
         {
@@ -471,6 +574,7 @@ std::size_t LiveMediaSessionRuntime::reapInactive(int idleTimeoutSeconds)
             const auto found = active_.find(candidate.sessionId);
             if (found == active_.end()) continue;
             preparation = found->second.preparation;
+            if (found->second.httpInput) httpFailure = found->second.httpInput->failureReason();
             leaseId = found->second.leaseId;
             pid = found->second.pid;
         }
@@ -478,7 +582,7 @@ std::size_t LiveMediaSessionRuntime::reapInactive(int idleTimeoutSeconds)
         int status = 0;
         const pid_t waited = ::waitpid(pid, &status, WNOHANG);
         if (waited == pid) {
-            reasonCode = "live_worker_exited";
+            reasonCode = httpFailure.empty() ? "live_worker_exited" : httpFailure;
             workerExited = true;
             // Persisted terminalReason is intentionally stable for clients;
             // the one-shot exit detail is kept in daemon logs for correlation
@@ -500,8 +604,9 @@ std::size_t LiveMediaSessionRuntime::reapInactive(int idleTimeoutSeconds)
             reasonCode = "live_worker_wait_failed";
         }
 
-        if (reasonCode.empty()) {
-            const auto providerStatus = providerRuntime_.status(preparation, leaseId);
+        if (reasonCode.empty() && !httpFailure.empty()) reasonCode = httpFailure;
+        if (reasonCode.empty() && preparation) {
+            const auto providerStatus = providerRuntime_.status(*preparation, leaseId);
             if (providerStatus.liveness ==
                 vdrsuite::agent::BackendAgentLiveProviderLiveness::Terminal) {
                 reasonCode = providerStatus.reasonCode.empty()
@@ -544,6 +649,13 @@ void LiveMediaSessionRuntime::stopAll()
     }
     for (auto& entry : active)
         finishTaken(entry.first, std::move(entry.second), "daemon_shutdown", false);
+}
+
+bool LiveMediaSessionRuntime::ownsHttpInput(const std::string& sessionId) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = active_.find(sessionId);
+    return found != active_.end() && static_cast<bool>(found->second.httpInput);
 }
 
 std::size_t LiveMediaSessionRuntime::activeCount() const

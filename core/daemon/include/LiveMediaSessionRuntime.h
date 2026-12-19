@@ -11,12 +11,15 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <sys/types.h>
 #include <vector>
 
 class MediaSessionRepository;
 class MediaSessionWorkspace;
+struct FfmpegLiveStreamCommandPlan;
+namespace vdrsuite::iptv { class IptvLiveHttpInput; }
 
 struct LiveMediaSessionProvisionResult
 {
@@ -71,6 +74,18 @@ public:
         const vdrsuite::agent::BackendAgentLiveProviderPreparation& preparation,
         const ClientMediaCapabilities& clientCapabilities);
 
+    // The private M3U locator is resolved by the authorized IPTV owner.
+    // It is consumed by the same live worker/session/lease lifecycle as DVB.
+    LiveMediaSessionProvisionResult provisionHttpStream(
+        const std::string& sessionId,
+        const std::string& workspaceId,
+        const std::string& leaseId,
+        const std::string& grantId,
+        const std::string& backendId,
+        const std::string& privateLocator,
+        const ClientMediaCapabilities& clientCapabilities,
+        int preferredHlsHeight = 0);
+
     // Compatibility entry point for branch-local callers while 65.B is being
     // closed out. It provisions the same direct stream and must not re-enable
     // the old probe/HLS hot path.
@@ -90,6 +105,7 @@ public:
     void stopAll();
 
     std::size_t activeCount() const;
+    bool ownsHttpInput(const std::string& sessionId) const;
     pid_t workerPid(const std::string& sessionId) const;
 
 private:
@@ -98,9 +114,21 @@ private:
         pid_t pid = -1;
         std::string leaseId;
         std::string grantId;
-        vdrsuite::agent::BackendAgentLiveProviderPreparation preparation;
+        std::optional<vdrsuite::agent::BackendAgentLiveProviderPreparation> preparation;
+        std::unique_ptr<vdrsuite::iptv::IptvLiveHttpInput> httpInput;
         std::unique_ptr<MediaSessionWorkspace> workspace;
     };
+
+    bool startWorker(
+        LiveMediaSessionProvisionResult& result,
+        const std::string& sessionId,
+        const std::string& leaseId,
+        const std::string& grantId,
+        const std::optional<vdrsuite::agent::BackendAgentLiveProviderPreparation>& preparation,
+        std::unique_ptr<vdrsuite::iptv::IptvLiveHttpInput> httpInput,
+        std::unique_ptr<MediaSessionWorkspace> workspace,
+        const FfmpegLiveStreamCommandPlan& command,
+        int inputFd);
 
     static bool defaultReady(
         const std::string& workspaceDirectory,

@@ -144,7 +144,7 @@ class PackagingProfileTests(unittest.TestCase):
 
     def test_control_declares_profile_and_abi_dependency(self):
         data = (ROOT / "debian/control").read_text(encoding="utf-8")
-        self.assertEqual(data.count("Build-Profiles: <!plugin-only>"), 5)
+        self.assertEqual(data.count("Build-Profiles: <!plugin-only>"), 6)
         self.assertIn("libsqlite3-dev <!plugin-only>", data)
         for name in ("libcurl4-openssl-dev", "libssl-dev", "libcrypt-dev"):
             with self.subTest(dependency=name):
@@ -187,6 +187,7 @@ class PackagingProfileTests(unittest.TestCase):
                 self.assertNotIn("stage-install-runtime", done.stdout)
                 self.assertNotIn("stage-image-gallery-runtime", done.stdout)
                 self.assertNotIn("stage-weather-runtime", done.stdout)
+                self.assertNotIn("stage-iptv-runtime", done.stdout)
 
     def test_weather_runtime_package_is_optional(self):
         control = (ROOT / "debian/control").read_text(encoding="utf-8")
@@ -305,6 +306,36 @@ class PackagingProfileTests(unittest.TestCase):
             self.assertEqual(set(files), set(expected))
             for rel, source in expected.items():
                 self.assertEqual(files[rel].read_bytes(), source.read_bytes(), rel)
+
+    @unittest.skipUnless(shutil.which("make") and shutil.which("install"), "stage tools unavailable")
+    def test_iptv_runtime_stage_contains_exact_files(self):
+        install = (ROOT / "mk/install.mk").read_text(encoding="utf-8")
+        self.assertNotIn("modules/iptv.js", install)
+        index = (ROOT / "web/frontend/index.html").read_text(encoding="utf-8")
+        self.assertNotIn('src="../frontend/modules/iptv.js"', index)
+        with TemporaryDirectory(prefix="iptv-stage-") as temp:
+            root = Path(temp)
+            subprocess.run(["make", "stage-iptv-runtime",
+                            "DESTDIR=" + str(root), "PREFIX=/usr"],
+                           cwd=ROOT, check=True, capture_output=True, text=True)
+            files = {str(p.relative_to(root)): p for p in root.rglob("*") if p.is_file()}
+            expected = {
+                "usr/share/vdr-suite/addons/iptv/" + name: ROOT / "modules/iptv" / name
+                for name in ("addon.json", "README.md", "AGENTS.md")
+            }
+            expected["usr/share/vdr-suite/web/frontend/modules/iptv.js"] = (
+                ROOT / "web/frontend/modules/iptv.js")
+            self.assertEqual(set(files), set(expected))
+            for rel, source in expected.items():
+                self.assertEqual(files[rel].read_bytes(), source.read_bytes(), rel)
+
+    def test_iptv_runtime_package_is_optional(self):
+        control = (ROOT / "debian/control").read_text(encoding="utf-8")
+        stanza = next(p for p in control.split("\n\n") if p.startswith("Package: vdr-suite-addon-iptv\n"))
+        self.assertIn("Build-Profiles: <!plugin-only>", stanza)
+        self.assertIn("Depends: vdr-suite-daemon (>= ${source:Version}), ${misc:Depends}", stanza)
+        rules = (ROOT / "debian/rules").read_text(encoding="utf-8")
+        self.assertIn('stage-iptv-runtime DESTDIR="$(CURDIR)/debian/vdr-suite-addon-iptv"', rules)
 
     @unittest.skipUnless(shutil.which("git"), "Git unavailable")
     def test_build_artifacts_ignored_but_metadata_tracked(self):

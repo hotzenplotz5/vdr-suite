@@ -6,7 +6,7 @@
 
 The following are **implemented now**: versioned declarative manifest validation, per-module developer rules, offline package staging, optional nonfunctional Debian scaffold-package building, and focused regression tests. The generic scaffold target stages only inert metadata: no daemon load, no systemd unit, no browser menu, no API route, no database migration and no media worker.
 
-Source modules: `rectools`, `image`, `music`, `weather`. The `rectools` source module's future package is called `vdr-suite-addon-media-tools`, reflecting its bounded functionality.
+Source modules: `rectools`, `image`, `music`, `weather`, `iptv`. IPTV uses the existing metadata staging and scaffold build contract; product implementation stays in `addons/iptv/`. IPTV is not yet a reviewed installed/runtime catalog entry. The `rectools` source module's future package is called `vdr-suite-addon-media-tools`, reflecting its bounded functionality.
 
 ## Commands (repository checkout only)
 
@@ -49,7 +49,7 @@ The [installed registry specification](addon-installed-registry-contract.md) doc
 
 - `make check-addon-contract`: validates all manifests and tests non-destructive metadata staging without invoking `dpkg-deb`.
 - `make check-addon-registry`: tests isolated installed catalog discovery and denied activation previews without touching live paths.
-- `make check-addon-deb`: builds and inspects four inert packages in temporary directories (requires `dpkg-deb`, capacity preflight, never installs them).
+- `make check-addon-deb`: builds and inspects five inert packages in temporary directories (requires `dpkg-deb`, capacity preflight, never installs them).
 - The existing `test-docs` and `test-install-staging` targets pick up the corresponding focused checks without executing a full build merely for metadata edits.
 
 ## Next bounded implementation slices

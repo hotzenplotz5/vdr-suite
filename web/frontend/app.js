@@ -160,6 +160,39 @@ function refreshMusicVisibility(backendId) {
 if(typeof window.addEventListener==='function') window.addEventListener('vdr-suite:music-activation-changed',event=>{
   if(event.detail&&event.detail.backendId===selectedBackendId) refreshMusicVisibility(selectedBackendId);
 });
+const iptvTab=document.querySelector('.module-tab[data-module="iptv"]');
+let iptvMount=null,iptvSettings=null,iptvEpoch=0,iptvClient=null,iptvBackend='';
+function disposeIptv() {if(iptvMount)iptvMount.dispose();iptvMount=null;}
+function disposeIptvSettings(){if(iptvSettings)iptvSettings.dispose();iptvSettings=null;}
+function resetIptvVisibility(){
+  ++iptvEpoch;disposeIptv();disposeIptvSettings();iptvClient=null;iptvBackend='';
+  if(iptvTab){iptvTab.hidden=true;iptvTab.disabled=true;}
+}
+function refreshIptvVisibility(backendId){
+  const factory=window.VdrSuitePublicV1Client;
+  if(!iptvTab||!factory||!browserSessionFrontendActive||!backendId)return;
+  const epoch=++iptvEpoch,api=factory.createClient({baseUrl:window.location.origin+(window.VdrSuitePublicUrl?window.VdrSuitePublicUrl.basePath:''),credentials:'same-origin'});
+  const current=()=>epoch===iptvEpoch&&backendId===selectedBackendId&&browserSessionFrontendActive;
+  api.getIptvLibrary({backendId,cache:'no-store'}).then(async data=>{
+    if(!current()||data.backendId!==backendId)return;
+    if(data.enabled!==true){
+      disposeIptv();iptvClient=null;iptvBackend='';iptvTab.hidden=true;iptvTab.disabled=true;
+      if(selectedModule==='iptv')selectModule('overview');return;
+    }
+    if(!window.VdrSuiteIptv)await window.VdrSuiteDeferredFrontendRuntimes.loadIptv();
+    if(!current()||!window.VdrSuiteIptv)return;
+    iptvClient=api;iptvBackend=backendId;iptvTab.hidden=false;iptvTab.disabled=false;
+    if(selectedModule==='iptv')renderSelectedModule(currentSnapshot);
+  }).catch(error=>{
+    if(current()&&[401,403,404].includes(error.status)){
+      disposeIptv();iptvClient=null;iptvBackend='';iptvTab.hidden=true;iptvTab.disabled=true;
+      if(selectedModule==='iptv')selectModule('overview');
+    }
+  });
+}
+if(typeof window.addEventListener==='function')window.addEventListener('vdr-suite:iptv-activation-changed',event=>{
+  if(event.detail&&event.detail.backendId===selectedBackendId)refreshIptvVisibility(selectedBackendId);
+});
 let imageGalleryMount = null, imageGalleryEpoch = 0, imageGalleryBackend = '';
 let imageGalleryHome = null, imageGalleryInitialPhoto = null;
 function disposeImageGallery() {
@@ -581,6 +614,7 @@ const moduleLabels = {
   searchtimers: frontendTranslate('module.searchTimers', 'Suchtimer'),
   'media-import': 'Media Tools',
   'image-gallery': frontendTranslate('module.imageGallery', 'Bilder'),
+  iptv: 'IPTV',
   music: frontendTranslate('module.music', 'Musik')
 };
 
@@ -4132,6 +4166,7 @@ function appendSettingsBuildIdentityCard(parent) {
 
 let settingsCategory = 'general';
 function renderSettingsView(data) {
+  disposeIptvSettings();
   const deviceAdminSettings = window.VdrSuiteDeviceAdminSettings;
   if (deviceAdminSettings && typeof deviceAdminSettings.deactivate === 'function')
     deviceAdminSettings.deactivate();
@@ -4219,6 +4254,7 @@ function renderSettingsView(data) {
       if (typeof addonsSettings.renderImageGallery === 'function') addonsSettings.renderImageGallery(panel, selectedBackendId);
       if (typeof addonsSettings.renderMusic === 'function') addonsSettings.renderMusic(panel, selectedBackendId);
       if (typeof addonsSettings.renderWeather === 'function') addonsSettings.renderWeather(panel, selectedBackendId);
+      if (typeof addonsSettings.renderIptv === 'function') iptvSettings=addonsSettings.renderIptv(panel,selectedBackendId);
     });
   }
 
@@ -4521,6 +4557,12 @@ document.addEventListener('vdr-suite:hevc-activity-changed', function () {
 });
 
 function renderSelectedModule(data) {
+  if(selectedModule==='iptv'){
+    if(!iptvMount&&iptvBackend===selectedBackendId&&window.VdrSuiteIptv&&iptvClient)
+      iptvMount=window.VdrSuiteIptv.mount(detailDataElement,{api:iptvClient,backendId:iptvBackend,
+        createSource:window.VdrSuiteIptv.catalogEvents,onRevoked:()=>refreshIptvVisibility(selectedBackendId)});
+    return;
+  }
   if(selectedModule==='weather') {renderWeather();return;}
   if(selectedModule==='music') {
     if(!musicMount&&musicBackend===selectedBackendId&&window.VdrSuiteMusic&&musicClient) {
@@ -4675,6 +4717,7 @@ function selectModule(moduleName) {
       (!mediaImportTab || mediaImportTab.hidden || mediaImportTab.disabled)) return;
   if (moduleName === 'image-gallery' && (!imageGalleryTab || imageGalleryTab.hidden || imageGalleryTab.disabled)) return;
   if(moduleName==='music'&&(!musicTab||musicTab.hidden||musicTab.disabled)) return;
+  if(moduleName==='iptv'&&(!iptvTab||iptvTab.hidden||iptvTab.disabled))return;
   if(moduleName==='weather'&&(!weatherOwner||!weatherEnabled))return;
   const previousModule = selectedModule;
   // Home's capture-phase navigation and programmatic returns do not reach
@@ -4685,7 +4728,9 @@ function selectModule(moduleName) {
     if (recordings && typeof recordings.deactivate === 'function')
       recordings.deactivate();
   }
+  if (previousModule === 'iptv' && moduleName !== 'iptv') disposeIptv();
   if (previousModule === 'settings' && moduleName !== 'settings') {
+    disposeIptvSettings();
     const deviceAdminSettings = window.VdrSuiteDeviceAdminSettings;
     if (deviceAdminSettings && typeof deviceAdminSettings.deactivate === 'function')
       deviceAdminSettings.deactivate();
@@ -4775,6 +4820,7 @@ function loadBackendDetails(backend) {
   resetMediaImportVisibility(false);
   resetImageGalleryVisibility();
   resetMusicVisibility();
+  resetIptvVisibility();
   resetWeatherVisibility();
   selectedBackend = backend;
   const selector = backend.frontendSelector || backend;
@@ -4793,6 +4839,7 @@ function loadBackendDetails(backend) {
     refreshMediaImportVisibility(backendId);
     refreshImageGalleryVisibility(backendId);
     refreshMusicVisibility(backendId);
+    refreshIptvVisibility(backendId);
     refreshWeatherVisibility(backendId);
   }
 
@@ -5068,6 +5115,7 @@ function renderAuthenticationRequiredFrontend() {
   resetMediaImportVisibility(true);
   resetImageGalleryVisibility();
   resetMusicVisibility();
+  resetIptvVisibility();
   resetWeatherVisibility();
   selectedBackendId = '';
   selectedBackend = null;

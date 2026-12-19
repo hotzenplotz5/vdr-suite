@@ -160,6 +160,18 @@ int main()
     }
     assert(fixture.grantRepository.revokeGrant(fixture.actorId,"recordings.view","default"));
 
+    {
+        auto request=fixture.mutationRequest("/api/v1/addons/iptv/import","default");
+        assert(!fixture.gate.evaluate(request).allowed);
+        fixture.addBrowserAuthentication(request,true);
+        assert(fixture.gate.evaluate(request).rejection.statusCode==403);
+        assert(fixture.grantRepository.ensureGrant(fixture.actorId,"role.admin","*"));
+        const auto admitted=fixture.gate.evaluate(request);
+        assert(admitted.allowed&&admitted.authorizationDecision.permission=="role.admin");
+        request.headers.erase("X-CSRF-Token");
+        assert(fixture.gate.evaluate(request).rejection.statusCode==403);
+        assert(fixture.grantRepository.revokeGrant(fixture.actorId,"role.admin","*"));
+    }
     // Existing admin/CSRF rules, not a new gallery-specific role.
     for (const std::string endpoint : {"activation","sources"}) {
         const auto path = "/api/v1/addons/image/" + endpoint;
@@ -469,10 +481,29 @@ int main()
     assert(livePlaybackWithoutGrantDecision.rejection.body.find(
         "permission_denied") != std::string::npos);
 
+    const std::string iptvPath = "/api/v1/addons/iptv/playback-sessions";
+    auto iptvNoAuth = fixture.mutationRequest(iptvPath, "default");
+    setLiveChannelBody(iptvNoAuth, "default");
+    assert(fixture.gate.evaluate(iptvNoAuth).rejection.statusCode == 401);
+    auto iptvNoGrant = iptvNoAuth;
+    fixture.addBrowserAuthentication(iptvNoGrant, true);
+    assert(fixture.gate.evaluate(iptvNoGrant).rejection.statusCode == 403);
+
     assert(fixture.grantRepository.ensureGrant(
         fixture.actorId,
         "media.live.play",
         "default"));
+
+    const auto iptvAllowed = fixture.gate.evaluate(iptvNoGrant);
+    assert(iptvAllowed.allowed && !iptvAllowed.protectedMutation);
+    assert(iptvAllowed.authorizationDecision.permission == "media.live.play");
+    auto iptvNoCsrf = iptvNoAuth;
+    fixture.addBrowserAuthentication(iptvNoCsrf, false);
+    assert(fixture.gate.evaluate(iptvNoCsrf).rejection.statusCode == 403);
+    auto iptvWrongBackend = fixture.mutationRequest(iptvPath, "house-b");
+    setLiveChannelBody(iptvWrongBackend, "house-b");
+    fixture.addBrowserAuthentication(iptvWrongBackend, true);
+    assert(fixture.gate.evaluate(iptvWrongBackend).rejection.statusCode == 403);
 
     HttpServerRequest livePlayback =
         fixture.mutationRequest(

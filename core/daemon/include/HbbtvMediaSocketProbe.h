@@ -173,6 +173,20 @@ public:
         const int flags = ::fcntl(fd_, F_GETFL);
         if (flags >= 0) (void)::fcntl(fd_, F_SETFL, flags & ~O_NONBLOCK);
     }
+    // The IPTV HTTP owner hands over its already connected media reader.
+    // The probe owns this descriptor exactly as for a native Unix socket.
+    explicit SocketProbe(int connectedFd, SocketMode mode)
+        : mode_(mode), fd_(connectedFd), inheritedInput_(true)
+    {
+        if (fd_ >= 0 && mode_ == SocketMode::BoundedLive) {
+            const timeval readSlice{0, 20000};
+            if (::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO,
+                             &readSlice, sizeof(readSlice)) != 0) {
+                ::close(fd_);
+                fd_ = -1;
+            }
+        }
+    }
     ~SocketProbe() { if (fd_ >= 0) ::close(fd_); }
     SocketProbe(const SocketProbe&) = delete;
     SocketProbe& operator=(const SocketProbe&) = delete;
@@ -243,7 +257,8 @@ private:
             const auto now = steady_clock::now();
             if (n > 0) {
                 // A short trailing packet is not useful to the TS demuxer.
-                const auto aligned = static_cast<std::size_t>(n) / 188 * 188;
+                const auto aligned = inheritedInput_ && n >= 8 && !std::memcmp(prefix.data()+4, "ftyp", 4)
+                    ? static_cast<std::size_t>(n) : static_cast<std::size_t>(n) / 188 * 188;
                 if (aligned >= 188 && firstPacketBytesMs < 0)
                     firstPacketBytesMs = duration_cast<milliseconds>(now - started).count();
                 if (aligned > count) {
@@ -306,7 +321,8 @@ private:
                               std::size_t count,
                               std::chrono::milliseconds timeout) const
     {
-        const std::string sample = directory + "/source-probe.ts";
+        const bool mp4 = inheritedInput_ && count >= 8 && !std::memcmp(prefix.data()+4, "ftyp", 4);
+        const std::string sample = directory + (mp4 ? "/source-probe.mp4" : "/source-probe.ts");
         // The existing private MediaSession workspace owns this temporary copy.
         bool written = false;
         {
@@ -321,7 +337,7 @@ private:
         evidence.attempts = 1;
         if (written) {
             const auto probe = MediaProcessRunner().runAndCapture({
-                "/usr/bin/ffprobe", "-v", "error", "-f", "mpegts",
+                "/usr/bin/ffprobe", "-v", "error", "-protocol_whitelist", "file", "-f", mp4 ? "mov" : "mpegts",
                 "-analyzeduration", "1000000", "-probesize", "262144",
                 "-select_streams", "v:0", "-show_entries",
                 "stream=codec_name,profile,pix_fmt,field_order,width,height,level,color_transfer,r_frame_rate,sample_aspect_ratio,display_aspect_ratio",
@@ -345,5 +361,6 @@ private:
     }
     SocketMode mode_;
     int fd_ = -1;
+    bool inheritedInput_ = false;
 };
 } // namespace hbbtv_media

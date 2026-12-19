@@ -1,0 +1,34 @@
+#pragma once
+#include "M3uPersistentCatalog.h"
+#include "XtreamStatus.h"
+#include <string_view>
+
+namespace vdrsuite::iptv {
+// Single daemon-owned source configuration and refresh entry point. The
+// authorized caller supplies a backend and actual URL/file bytes, never a
+// client-selected host filesystem path. The directory is provisioned privately
+// by the existing state owner, and no activation or grant is inferred here.
+class M3uSourceRuntime final {
+public:
+    M3uSourceRuntime(IptvCatalogRepository& repository, std::string privateDirectory)
+      : repository_(repository), directory_(std::move(privateDirectory)),
+        locators_(directory_), catalog_(repository_,locators_) {}
+    M3uSourceRuntime(const M3uSourceRuntime&) = delete;
+    M3uSourceRuntime& operator=(const M3uSourceRuntime&) = delete;
+    bool initialize();
+    const XtreamStatus& accounts() const { return accounts_; }
+    std::optional<SourceMetadata> create(const std::string& backend, const std::string& name,
+        const std::string& kind, std::string_view input);
+    bool update(const SourceMetadata& expected, const std::string& name,
+        const std::string& kind, std::string_view input);
+    PersistentRefreshResult refresh(const SourceMetadata& expected, const M3uLimits& limits = {},
+        const M3uCancellationCheck& cancellation = {}, const std::function<bool()>& mayPublish = {});
+    std::optional<std::string> resolve(const SourceMetadata& expected, const std::string& entryId);
+private:
+    IptvCatalogRepository& repository_;
+    std::string directory_;
+    XtreamStatus accounts_;
+    M3uPrivateLocators locators_;
+    M3uPersistentCatalog catalog_;
+};
+}

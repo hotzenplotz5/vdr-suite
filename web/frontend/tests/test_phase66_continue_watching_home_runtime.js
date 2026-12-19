@@ -323,7 +323,7 @@ const item = {
     const end = appSource.indexOf('function renderBackend(', begin);
     assert(begin >= 0 && end > begin);
     const statusReplies = [], snapshots = [], renders = [], frames = [], events = [];
-    const galleryEvents = [], musicEvents = [];
+    const galleryEvents = [], musicEvents = [], iptvEvents = [];
     const marks = new Map();
     const metric = {firstElementChild: {textContent: ''}};
     const slow = clientApiRuntime(async url => {
@@ -346,6 +346,8 @@ const item = {
       weatherOwner:null,resetWeatherVisibility() {},refreshWeatherVisibility() {},
       resetMusicVisibility() {musicEvents.push('reset');},
       refreshMusicVisibility(id) {musicEvents.push(id);},
+      resetIptvVisibility() {iptvEvents.push('reset');},
+      refreshIptvVisibility(id) {iptvEvents.push(id);},
       selectModule(name) {ctx.selectedModule = name; events.push(['home', snapshots.length]);}, refreshMediaImportVisibility() {},
       refreshDetailButton: {disabled: false}, detailMetaElement: {},
       detailDataElement: {replaceChildren() {}, getClientRects() {return [{}];}},
@@ -359,6 +361,7 @@ const item = {
     const first = ctx.loadBackendDetails({backendId:'default'});
     assert.deepStrictEqual(galleryEvents, ['reset','default']);
     assert.deepStrictEqual(musicEvents, ['reset','default'], 'initial backend must reset and discover Music');
+    assert.deepStrictEqual(iptvEvents, ['reset','default'], 'initial backend must reset and discover IPTV');
     assert.equal(statusReplies.length, 1);
     assert.equal(statusReplies[0].url, publicRootUrl('default'));
     assert.deepStrictEqual(events[0], ['home', 1], 'snapshot starts before Home-resume discovery');
@@ -381,6 +384,7 @@ const item = {
     assert.equal(renders.length, 1);
     const second = ctx.loadBackendDetails({backendId:'other'});
     assert.deepStrictEqual(musicEvents, ['reset','default','reset','other'], 'backend switch must clear the old Music owner before discovery');
+    assert.deepStrictEqual(iptvEvents, ['reset','default','reset','other'], 'backend switch must clear the old IPTV owner before discovery');
     snapshots.shift()(jsonResponse(200, {recordingCount:7}));
     await flush();
     ctx.selectedModule = 'epg';
@@ -394,6 +398,7 @@ const item = {
     const old = ctx.loadBackendDetails({backendId:'old'});
     const newest = ctx.loadBackendDetails({backendId:'new'});
     assert.deepStrictEqual(musicEvents.slice(-4), ['reset','old','reset','new'], 'consecutive backend selections must invalidate Music independently');
+    assert.deepStrictEqual(iptvEvents.slice(-4), ['reset','old','reset','new'], 'consecutive backend selections must invalidate IPTV independently');
     snapshots.shift()(jsonResponse(200, {recordingCount:123}));
     statusReplies.shift().resolve(publicRootResponse(456));
     await old;

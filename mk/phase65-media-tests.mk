@@ -238,7 +238,7 @@ test-phase65-live-media-session-issuance:
 test-phase65-live-media-session-runtime:
 	$(BUILD_CXX) $(CXXFLAGS) -pthread \
 		-Icore/daemon/include -Icore/media/include -Icore/agent/include \
-		-Icore/security/include -Icore/sqlite/include -Icore/vdr/include \
+		-Icore/security/include -Icore/sqlite/include -Icore/vdr/include -Iaddons/iptv/include \
 		$(SQLITE_SRC) \
 		core/security/src/AccountabilityEventRepository.cpp \
 		core/security/src/CredentialVerifierRepository.cpp \
@@ -258,12 +258,13 @@ test-phase65-live-media-session-runtime:
 		core/media/src/MediaSessionRepository.cpp \
 		core/media/src/MediaSessionRepositoryLive.cpp \
 		core/media/src/MediaSessionIssuanceService.cpp \
+		addons/iptv/src/IptvLiveHttpInput.cpp \
 		core/daemon/src/LiveMediaSessionRuntime.cpp \
 		api/rest/src/LiveMediaSessionController.cpp \
 		api/rest/src/LiveMediaSessionRequestParser.cpp \
 		api/rest/src/RecordingMediaSessionRequestParser.cpp \
 		core/daemon/tests/test_live_media_session_runtime.cpp \
-		$(LDFLAGS) -lsqlite3 -lcrypt \
+		$(LDFLAGS) -lsqlite3 -lcrypt -lssl \
 		-o $(BUILD_DIR)/test_phase65_live_media_session_runtime
 	$(BUILD_DIR)/test_phase65_live_media_session_runtime
 

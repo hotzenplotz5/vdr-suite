@@ -240,6 +240,13 @@ LiveMediaSessionRequest LiveMediaSessionRequestParser::parse(const std::string& 
         (!request.replacesSessionId.empty() && !safeToken(request.replacesSessionId, 128)))
         return invalid("invalid_replaces_session_id");
 
+    if (request.channelId.rfind("iptv:", 0) == 0) {
+        std::string preference;
+        if (readOptionalStringField(body, "hlsQuality", preference)) {
+            if (preference == "720p") request.preferredHlsHeight = 720;
+            if (preference == "480p") request.preferredHlsHeight = 480;
+        }
+    }
     std::string capabilitiesObject;
     if (!readObjectField(body, "capabilities", capabilitiesObject))
         return invalid("invalid_media_capabilities");

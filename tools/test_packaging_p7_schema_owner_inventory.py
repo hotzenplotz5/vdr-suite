@@ -52,11 +52,12 @@ EXERCISED_BY_P7_CPP = frozenset((
     "core/vdr/src/VdrRecordingCacheRepository.cpp",
     "core/vdr/src/VdrRecordingNativeMetadataRepositorySchema.cpp",
 ))
-# Independently compiled and exercised in the canonical Add-on C++ suite,
-# including repeat ensureSchema, CAS, replay, rollback and audit cases.
+# Independently compiled and exercised in focused Add-on C++ tests,
+# including repeat ensureSchema and row preservation.
 # This is intentionally NOT credited as part of the historical P7 C++ harness.
 EXERCISED_BY_FOCUSED_ADDON_CPP = frozenset((
     "core/addons/src/AddonActivationIntentRepository.cpp",
+    "core/addons/src/IptvCatalogRepository.cpp",
 ))
 NOT_YET_EXERCISED_BY_P7_CPP = frozenset()
 ALL_CLASSIFIED = (
@@ -110,9 +111,10 @@ class P7SchemaOwnerInventoryTests(unittest.TestCase):
         self.assertTrue((ROOT / "core" / "metadata" / "src" /
                          "GenreIndexRepositorySchema.inc").is_file())
 
-    def test_focused_addon_schema_owner_is_real_cpp_ci_coverage(self):
+    def test_focused_activation_schema_owner_is_real_cpp_ci_coverage(self):
         self.assertEqual(EXERCISED_BY_FOCUSED_ADDON_CPP, frozenset((
             "core/addons/src/AddonActivationIntentRepository.cpp",
+            "core/addons/src/IptvCatalogRepository.cpp",
         )))
         build = (ROOT / "mk" / "addons.mk").read_text(encoding="utf-8")
         test = (ROOT / "core" / "addons" / "tests" /
@@ -127,6 +129,20 @@ class P7SchemaOwnerInventoryTests(unittest.TestCase):
         self.assertIn("make test-addon-activation-intent", workflow)
         self.assertIn("assert(store.ensureSchema());\n    assert(store.ensureSchema());", test)
         self.assertIn("ADDON_ACTIVATION_INTENT=PASS", test)
+
+    def test_focused_iptv_schema_owner_is_real_cpp_coverage(self):
+        # Standalone SQLite coverage, not a P7 package upgrade run.
+        build = (ROOT / "mk" / "addons.mk").read_text(encoding="utf-8")
+        test = (ROOT / "core/addons/tests/test_iptv_catalog_repository.cpp").read_text(
+            encoding="utf-8")
+        target = build.split("test-addon-iptv-m3u:", 1)[1]
+        self.assertIn("core/addons/src/IptvCatalogRepository.cpp", target)
+        self.assertIn("core/addons/tests/test_iptv_catalog_repository.cpp", target)
+        self.assertIn('"$(BUILD_DIR)/addons/test_iptv_catalog_repository"', target)
+        reopened = test.split("db.close();", 1)[1]
+        self.assertIn("assert(repo.ensureSchema() && repo.ensureSchema());", reopened)
+        self.assertIn("const auto reopened = repo.read(", reopened)
+        self.assertIn('entryId=="entry200"', reopened)
 
     def test_named_repository_initializers_all_exercised(self):
         # Named ensureSchema coverage is not full SQL-writer/upgrade coverage.

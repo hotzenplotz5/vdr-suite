@@ -1,0 +1,62 @@
+#include "IptvBrowseApi.h"
+#include "Database.h"
+#include <cassert>
+#include <iostream>
+
+using namespace vdrsuite::iptv;
+int main() {
+    Database db;
+    assert(db.open(":memory:"));
+    IptvCatalogRepository repo(db);
+    assert(repo.ensureSchema());
+    const auto xt=repo.create("xt","Provider","xtream");
+    assert(xt);
+    XtreamStatus accounts;
+    XtreamAccount info;
+    info.state=XtreamAccount::State::Active;
+    info.maxConnections=3;
+    accounts.record(*xt,info);
+    BrowseRequest request;
+    request.backendId="xt";
+    request.endpoint=BrowseEndpoint::Sources;
+    assert(browseApi(request,true,&repo,&accounts).body.find(R"("maxConnections":3)")!=std::string::npos);
+    assert(browseApi(request,false,&repo,&accounts).body.find("maxConnections")==std::string::npos);
+    request.endpoint=BrowseEndpoint::Library;
+    assert(browseApi(request,true,&repo,&accounts).body.find("maxConnections")==std::string::npos);
+    const auto source=repo.create("a","My \"source\"","m3u-url");
+    assert(source&&repo.create("b","Other backend","m3u-url"));
+    const auto gen=repo.begin(*source);
+    assert(gen&&repo.append(*source,*gen,{{"id1","News \"HD\"","News","live","SECRET_HINT",0},
+        {"id2","Sport","Sport","live","SECRET_HINT",1},{"id3","News radio","News","radio","SECRET_HINT",2}}));
+    assert(repo.publish(*source,*gen,3));
+    const auto base=std::string("/api/v1/addons/iptv/");
+    const auto scope="?backendId=a&sourceId="+source->sourceId+"&generation="+*gen;
+    auto read=[&](const std::string& path,bool enabled=true){BrowseRequest q;assert(parseBrowseRequest(base+path,q));return browseApi(q,enabled,&repo);};
+    const auto selection=read("sources"+scope);
+    assert(selection.statusCode==200&&selection.body.find("SECRET_HINT")==std::string::npos);
+    assert(selection.body.find("ZZot:xx:")!=std::string::npos);
+    auto result=read("library?backendId=a",false);
+    assert(result.statusCode==200&&result.body.find("\"enabled\":false")!=std::string::npos&&result.body.find(source->sourceId)==std::string::npos);
+    result=read("library?backendId=a");
+    assert(result.statusCode==200&&result.body.find(source->sourceId)!=std::string::npos&&result.body.find("Other backend")==std::string::npos&&result.body.find("\"revision\"")==std::string::npos);
+    assert(result.body.find("My \\\"source\\\"")!=std::string::npos&&result.headers.at("Cache-Control")=="no-store");
+    assert(read("sources?backendId=a",false).body.find("\"revision\":1")!=std::string::npos);
+    result=read("channels"+scope+"&group=News&limit=1");
+    assert(result.statusCode==200&&result.body.find("id1")!=std::string::npos&&result.body.find("id2")==std::string::npos&&result.body.find("SECRET_HINT")==std::string::npos&&result.body.find("\"nextAfter\":0")!=std::string::npos);
+    result=read("channels"+scope+"&group=News&after=0&search=RADIO");
+    assert(result.statusCode==200&&result.body.find("id3")!=std::string::npos&&result.body.find("\"nextAfter\":null")!=std::string::npos);
+    assert(read("groups"+scope+"&limit=1").body.find("\"count\":2")!=std::string::npos);
+    assert(read("groups"+scope+"&after=News").body.find("Sport")!=std::string::npos);
+    assert(read("channels"+scope,false).statusCode==404);
+    BrowseRequest q;
+    for(const auto& invalid : {base+"library?backendId=a&backendId=b",base+"library?backendId=%61",base+"library?backendId=*",
+         base+"channels"+scope+"&limit=101",base+"channels"+scope+"&limit=0",base+"channels"+scope+"&search=%00",
+         base+"channels"+scope+"&search=%ff",base+"channels"+scope+"&after=-1",base+"channels"+scope+"&url=secret",
+         base+"groups"+scope+"&group=News",base+"channels?backendId=a&sourceId="+source->sourceId})
+        assert(!parseBrowseRequest(invalid,q));
+    assert(parseBrowseRequest(base+"channels"+scope,q));
+    q.backendId="b";assert(browseApi(q,true,&repo).statusCode==404);
+    q.backendId="a";q.generation=std::string(32,'0');assert(browseApi(q,true,&repo).statusCode==409);
+    assert(browseApi(q,true,nullptr).statusCode==503);
+    std::cout<<"IPTV browse API: PASS\n";
+}

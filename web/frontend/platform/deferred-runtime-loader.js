@@ -487,6 +487,9 @@ if (typeof window !== 'undefined') {
     loadWeather: () => loadVdrSuiteDeferredRuntime(
       'vdr-suite-weather-runtime', '/frontend/modules/weather.js',
       () => Boolean(window.VdrSuiteWeather)),
+    loadIptv: () => loadVdrSuiteDeferredRuntime(
+      'vdr-suite-iptv-runtime', '/frontend/modules/iptv.js',
+      () => Boolean(window.VdrSuiteIptv)),
     loadMusic: () => loadVdrSuiteDeferredRuntime(
       'vdr-suite-music-runtime', '/frontend/modules/music.js',
       () => Boolean(window.VdrSuiteMusic))

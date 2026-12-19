@@ -1,0 +1,85 @@
+#include "IptvRefreshOperationRuntime.h"
+#include "Database.h"
+#include <cassert>
+#include <chrono>
+#include <filesystem>
+#include <iostream>
+#include <sys/stat.h>
+#include <unistd.h>
+
+using namespace vdrsuite::iptv;
+using namespace vdrsuite::operations;
+int main() {
+    auto root=(std::filesystem::temp_directory_path()/"iptv-refresh-op-XXXXXX").string();
+    assert(mkdtemp(root.data()));
+    const auto dir=(std::filesystem::path(root)/"private").string();
+    assert(mkdir(dir.c_str(),0700)==0);
+    Database db;
+    assert(db.open((std::filesystem::path(root)/"state.db").string()));
+    IptvCatalogRepository repository(db);
+    M3uSourceRuntime runtime(repository,dir);
+    MutationOperationRepository ops(db);
+    assert(runtime.initialize()&&ops.ensureSchema());
+    const std::string m3u="#EXTM3U\n#EXTINF:-1,News\nhttps://example.test/stream?token=fixture\n";
+    const auto source=runtime.create("backend","Source","m3u-file",m3u);
+    assert(source);
+    std::atomic<int> notifications{0};
+    IptvRefreshOperationRuntime worker(db,ops,repository,runtime,[&](const std::string&){++notifications;});
+    const auto wait=[&](const std::string& id) {
+        for(int i=0;i<1000;++i) {
+            {
+                auto lease=db.acquireTransactionLease();
+                const auto found=ops.findById(id);
+                assert(found.ok());
+                if(mutationOperationStateTerminal(found.operation.state)||
+                    found.operation.state==MutationOperationState::outcomeUnknown)return found.operation;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        assert(false);return MutationOperation{};
+    };
+    const auto start=worker.start("backend","actor",source->sourceId,1,1,"first",[]{return true;});
+    assert(start.statusCode==202&&!start.operation.operationId.empty());
+    const auto done=wait(start.operation.operationId);
+    assert(done.state==MutationOperationState::succeeded);
+    const auto active=repository.read("backend",source->sourceId);
+    assert(active&&active->activeGeneration==done.resultReference);
+    assert(repository.page(*active,{})->size()==1);
+    const auto replay=worker.start("backend","actor",source->sourceId,1,1,"first",[]{return true;});
+    assert(replay.operation.operationId==done.operationId&&replay.operation.state==MutationOperationState::succeeded);
+    assert(worker.start("backend","actor",source->sourceId,2,1,"first",[]{return true;}).statusCode==409);
+    // Admission changes after acquisition, immediately before publication.
+    std::atomic<int> checks{0};
+    RefreshSubmission rejected;
+    for(int i=0;i<100;++i) {
+        rejected=worker.start("backend","actor",source->sourceId,1,1,"second",[&]{return ++checks<3;});
+        if(rejected.statusCode==202)break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(rejected.statusCode==202);
+    assert(wait(rejected.operation.operationId).state==MutationOperationState::failedVerified);
+    assert(repository.read("backend",source->sourceId)->activeGeneration==active->activeGeneration);
+    std::atomic<int> imports{0};
+    auto task=[&](const SourceMetadata& s,const IptvRefreshOperationRuntime::Admission& allow) {
+        assert(allow()&&s.sourceId==source->sourceId);
+        ++imports;
+        return NativeImportResult{NativeImportState::verified,"I-1-10001-1",3};
+    };
+    auto submit=[&](const std::string& fingerprint) {
+        return worker.start("backend","actor",source->sourceId,1,1,"first",[]{return true;},task,fingerprint);
+    };
+    auto imported=submit("entry-a");
+    for(int i=0;i<100&&imported.statusCode==409;++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));imported=submit("entry-a");
+    }
+    assert(imported.statusCode==202);
+    const auto verified=wait(imported.operation.operationId);
+    assert(verified.state==MutationOperationState::succeeded&&verified.resultReference=="I-1-10001-1");
+    assert(submit("entry-a").operation.operationId==verified.operationId&&imports==1);
+    assert(submit("entry-b").statusCode==409);
+    worker.stop();
+    assert(notifications>=5);
+    assert(worker.start("backend","actor",source->sourceId,1,1,"third",[]{return true;}).statusCode==503);
+    db.close();std::filesystem::remove_all(root);
+    std::cout<<"IPTV refresh operation lifecycle: PASS\n";
+}
