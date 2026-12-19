@@ -94,7 +94,9 @@ async function run(){
   const plan=doc.createElement('article'),nativeReads=[];
   let scenario='normal',revision=0,unblock;
   const local=(channelId,channelNumber,name)=>({backendId:'local',channelId,channelNumber,name});
+  const imports=[];
   const planning={
+    importIptvChannel:async(o,b)=>{imports.push({o,b});return {operationId};},
     ...api,
     getIptvSources:async o=>({...await api.getIptvSources(o),version:revision}),
     getIptvChannels:async o=>({sourceId,generation,items:o.query.after===1?
@@ -120,6 +122,9 @@ async function run(){
   await press('Mit VDR abgleichen');assert.equal(nativeReads.length,2);
   assert(contains('3 VDR-Sender geprüft · 3 von 4'));assert(contains('Nr. 5 news'));assert(contains('Live-Typ prüfen'));
   assert(contains('Name mehrfach ausgewählt'));assert(contains('Music — Kein gleicher Name'));
+  assert(!contains('An VDR anhängen: News'));assert(!contains('An VDR anhängen: Jazz'));
+  window.confirm=()=>false;
+  await press('An VDR anhängen: Music');assert.equal(imports.length,0);
   scenario='changed';await press('Mit VDR abgleichen');assert(contains('1 neu, 1 entfernt, 1 umbenannt'));
   await press('Entfernen: Music');assert(!contains('Kein gleicher Name'));
   for(scenario of ['partial','cycle','foreign']){
@@ -130,6 +135,12 @@ async function run(){
   pick.emit('change');await flush();panel.open=true;panel.emit('toggle');await flush();await press('Seite auswählen');
   scenario='delay';await press('Mit VDR abgleichen');pick.value='';pick.emit('change');unblock();await flush();
   assert(nativeReads.at(-1).signal.aborted);assert(panel.hidden);assert(!contains('VDR-Sender geprüft'));
+  scenario='normal';pick.value=sourceId;pick.emit('change');await flush();panel.open=true;panel.emit('toggle');await flush();
+  await press('Seite auswählen');await press('Mit VDR abgleichen');
+  window.confirm=()=>true;state='succeeded';await press('An VDR anhängen: Music');
+  assert.equal(imports.length,1);assert.equal(imports[0].b.entryId,'iptv_'+'4'.repeat(32));
+  assert.equal(imports[0].b.selectionVersion,1);assert(plan.find(e=>e.textContent==='VDR-Kanal bestätigt.'));
+  state='dispatching';
   assert.equal(writes.length,0);planner.dispose();
 
   const card=doc.createElement('article');const owner=window.VdrSuiteIptv.renderSettings(card,{api,backendId:'local',activation:{desiredEnabled:true,revision:1},mutationHeaders:()=>({'X-CSRF-Token':'fixture'}),createOperationSource:()=>opStream});await flush();

@@ -323,7 +323,7 @@
     draw();
   }
   // Read-only planning. A matching name is never a binding to a VDR channel.
-  function importPreview(doc,options,current) {
+  function importPreview(doc,options,current,append) {
     const host=element(doc,'details'),area=element(doc,'fieldset');
     host.appendChild(element(doc,'summary','VDR-Import vorbereiten'));host.appendChild(area);
     const search=element(doc,'input'),list=element(doc,'div'),report=element(doc,'div');
@@ -337,7 +337,7 @@
     const compare=button(doc,'Mit VDR abgleichen',()=>check());
     const chosen=new Map();
     let selectionVersion=null,source=null,page=[],after=null,term='',request=null,previous=null;
-    for(const node of [element(doc,'p','Vorschau mit gespeicherten Filtern. Es werden keine VDR-Kanäle geändert.'),
+    for(const node of [element(doc,'p','Der Abgleich ist schreibgeschützt. Einzelne Live-Sender können danach ausdrücklich an die VDR-Liste angehängt werden.'),
       field(doc,'Sender oder Gruppe',search),find,status,list,more,mark,clear,count,basket,compare,report])area.appendChild(node);
     const key=name=>name.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
     function cancel(){
@@ -457,7 +457,14 @@
           if(matches.length)notes.push('Namensgleich in VDR: '+matches.slice(0,5).map(m=>'Nr. '+m.channelNumber+' '+m.name).join(', ')+
             (matches.length>5?' und '+(matches.length-5)+' weitere':''));
           if(notes.length)++conflicts;
-          results.appendChild(element(doc,'li',item.name+(item.group?' · '+item.group:'')+' — '+(notes.join(' · ')||'Kein gleicher Name in VDR')));
+          const line=element(doc,'li',item.name+(item.group?' · '+item.group:'')+' — '+(notes.join(' · ')||'Kein gleicher Name in VDR'));
+          if(!notes.length&&typeof options.api.importIptvChannel==='function'){
+            const candidate=source,version=selectionVersion;
+            line.appendChild(button(doc,'An VDR anhängen: '+item.name,()=>{
+              if(candidate===source&&chosen.has(item.entryId)&&current())void append(candidate,item,version);
+            }));
+          }
+          results.appendChild(line);
         }
         if(previous){
           let added=0,removed=0,changed=0;
@@ -505,7 +512,12 @@
     for(const node of [title,activate,status,field(doc,'Quelle',picker),account,field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus,filters])parent.appendChild(node);
     let activation=options.activation,sources=[],selected=null,busy=false,operationId='',operationStream=null,disposed=false,epoch=0;
     const current=()=>!disposed&&parent.isConnected!==false;
-    const preview=importPreview(doc,options,current);parent.appendChild(preview.host);
+    let importing=false;
+    const preview=importPreview(doc,options,current,(source,item,version)=>{
+      if(source!==selected||busy||operationId||!activation.desiredEnabled)return;
+      if(global.confirm('„'+item.name+'“ als neuen Kanal an die VDR-Liste anhängen? Bestehende Kanäle bleiben unverändert.'))
+        return submit({generation:source.generation,entryId:item.entryId,selectionVersion:version});
+    });parent.appendChild(preview.host);
     const headers=()=>options.mutationHeaders?options.mutationHeaders():{};
     function controls(){panel.disabled=busy||!!operationId;activate.textContent=activation.desiredEnabled?'Deaktivieren':'Aktivieren';activate.disabled=busy;save.disabled=busy;refresh.disabled=busy||!selected||!activation.desiredEnabled||!!operationId;for(const e of [picker,mode,name,url,server,user,password,output,reloadButton])e.disabled=busy;picker.disabled=save.disabled=busy||!!operationId;}
     async function readSelection(item,open){
@@ -553,12 +565,22 @@
     }catch(error){if(current())status.textContent=message(error);}finally{busy=false;if(current())controls();}}
     async function readOperation(){const id=operationId;if(!current()||!id)return;try{const response=await api.getOperation({operationId:id,cache:'no-store'});if(!current()||operationId!==id)return;const data=response.data;
       if(!data||data.operationId!==id||data.backendId!==options.backendId)return;
-      if(['accepted','queued','dispatching','executed_unverified'].includes(data.state)){opStatus.textContent='Playlist wird aktualisiert …';return;}
-      operationId='';close(operationStream);operationStream=null;opStatus.textContent=data.state==='succeeded'?'Playlist aktualisiert.':data.state==='outcome_unknown'?'Ergebnis nicht bestätigt.':'Aktualisierung fehlgeschlagen. Bisheriger Katalog bleibt erhalten.';controls();await reload(selected&&selected.sourceId,data.state==='succeeded');
+      if(['accepted','queued','dispatching','executed_unverified'].includes(data.state)){opStatus.textContent=importing?'VDR-Import wird geprüft …':'Playlist wird aktualisiert …';return;}
+      operationId='';close(operationStream);operationStream=null;
+      if(importing){
+        importing=false;controls();
+        opStatus.textContent=data.state==='succeeded'?'VDR-Kanal bestätigt.':data.state==='outcome_unknown'?
+          'Import nicht bestätigt. Bitte VDR-Kanäle prüfen.':'Import fehlgeschlagen. Lokalen VDR, IPTV-Plugin und TS-Format prüfen.';
+        await reload(selected&&selected.sourceId);return;
+      }
+      opStatus.textContent=data.state==='succeeded'?'Playlist aktualisiert.':data.state==='outcome_unknown'?'Ergebnis nicht bestätigt.':'Aktualisierung fehlgeschlagen. Bisheriger Katalog bleibt erhalten.';controls();await reload(selected&&selected.sourceId,data.state==='succeeded');
     }catch(error){if(current()&&operationId===id)opStatus.textContent='Auftragsstatus nicht verfügbar. '+message(error);}}
-    async function submit(){if(!current()||busy||operationId||!selected||!activation.desiredEnabled)return;busy=true;controls();try{
-      const key=refreshKey();const result=await api.refreshIptvSource({...clientOptions(options),headers:headers(),idempotencyKey:key},{sourceId:selected.sourceId,expectedRevision:selected.revision});
-      if(!current())return;operationId=result.operationId;preview.reset(null);opStatus.textContent='Playlist wird aktualisiert …';
+    async function submit(candidate){if(!current()||busy||operationId||!selected||!activation.desiredEnabled)return;busy=true;controls();try{
+      const request={...clientOptions(options),headers:headers(),idempotencyKey:refreshKey()};
+      const body={sourceId:selected.sourceId,expectedRevision:selected.revision};
+      const result=candidate?await api.importIptvChannel(request,{...body,...candidate}):await api.refreshIptvSource(request,body);
+      importing=!!candidate;
+      if(!current())return;operationId=result.operationId;preview.reset(null);opStatus.textContent=importing?'VDR-Import läuft …':'Playlist wird aktualisiert …';
       operationStream=options.createOperationSource?options.createOperationSource(operationId):null;
       if(operationStream){operationStream.onopen=()=>void readOperation();listen(operationStream,'operation',event=>{try{if(JSON.parse(event.data).operationId===operationId)void readOperation();}catch(_){}});listen(operationStream,'resync',()=>void readOperation());}
       await readOperation();

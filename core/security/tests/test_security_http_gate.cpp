@@ -160,6 +160,18 @@ int main()
     }
     assert(fixture.grantRepository.revokeGrant(fixture.actorId,"recordings.view","default"));
 
+    {
+        auto request=fixture.mutationRequest("/api/v1/addons/iptv/import","default");
+        assert(!fixture.gate.evaluate(request).allowed);
+        fixture.addBrowserAuthentication(request,true);
+        assert(fixture.gate.evaluate(request).rejection.statusCode==403);
+        assert(fixture.grantRepository.ensureGrant(fixture.actorId,"role.admin","*"));
+        const auto admitted=fixture.gate.evaluate(request);
+        assert(admitted.allowed&&admitted.authorizationDecision.permission=="role.admin");
+        request.headers.erase("X-CSRF-Token");
+        assert(fixture.gate.evaluate(request).rejection.statusCode==403);
+        assert(fixture.grantRepository.revokeGrant(fixture.actorId,"role.admin","*"));
+    }
     // Existing admin/CSRF rules, not a new gallery-specific role.
     for (const std::string endpoint : {"activation","sources"}) {
         const auto path = "/api/v1/addons/image/" + endpoint;

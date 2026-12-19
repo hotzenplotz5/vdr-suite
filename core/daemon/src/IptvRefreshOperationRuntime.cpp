@@ -10,6 +10,7 @@ namespace vdrsuite::iptv {
 using namespace operations;
 namespace {
 constexpr const char* Family="iptv.refresh";
+constexpr const char* Native="iptv.import";
 constexpr const char* Resource="IptvSource";
 std::int64_t now() {
     return std::chrono::duration_cast<std::chrono::seconds>(
@@ -22,7 +23,7 @@ IptvRefreshOperationRuntime::IptvRefreshOperationRuntime(Database& database,
     MutationOperationRepository& operations,IptvCatalogRepository& repository,
     M3uSourceRuntime& sourceRuntime,Notify notify,std::function<void()> catalogChanged)
   : database_(database),operations_(operations),repository_(repository),sourceRuntime_(sourceRuntime),
-    notify_(std::move(notify)),catalogChanged_(std::move(catalogChanged)) {available_=recover();}
+    notify_(std::move(notify)),catalogChanged_(std::move(catalogChanged)) {available_=recover(Family)&&recover(Native);}
 IptvRefreshOperationRuntime::~IptvRefreshOperationRuntime(){stop();}
 void IptvRefreshOperationRuntime::stop() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -40,19 +41,21 @@ bool IptvRefreshOperationRuntime::advance(Operation& op,State next,const std::st
     try {if(notify_)notify_(op.operationId);} catch (...) {}
     return true;
 }
-bool IptvRefreshOperationRuntime::recover() {
+bool IptvRefreshOperationRuntime::recover(const std::string& family) {
     // At most one execution owner was active. Bound startup recovery and
     // fail closed on unexpected journal backlog or failed transitions.
     MutationOperationRepositoryListResult pending;
     {
         auto lease=database_.acquireTransactionLease();
-        pending=operations_.listByActionFamilyAndStates(Family,
+        pending=operations_.listByActionFamilyAndStates(family,
             {State::accepted,State::queued,State::dispatching,State::executedUnverified},64);
     }
     if(!pending.ok()||pending.operations.size()>=64)return false;
     for(auto op:pending.operations) {
         if(op.state==State::accepted||op.state==State::queued) {
             if(!advance(op,State::failedBeforeDispatch,"iptv_refresh_interrupted"))return false;
+        } else if(family==Native) {
+            if(!advance(op,State::outcomeUnknown,"iptv_import_interrupted"))return false;
         } else if(op.state==State::executedUnverified) {
             const auto current=repository_.read(op.backendId,op.resourceId);
             const bool verified=current&&!op.resultReference.empty()&&
@@ -66,7 +69,9 @@ bool IptvRefreshOperationRuntime::recover() {
 }
 RefreshSubmission IptvRefreshOperationRuntime::start(const std::string& backend,const std::string& actor,
     const std::string& sourceId,std::int64_t revision,std::uint64_t backendGeneration,
-    const std::string& key,Admission admission) {
+    const std::string& key,Admission admission,Import importTask,std::string fingerprint) {
+    const auto family=importTask?Native:Family;
+    if(importTask&&fingerprint.empty())return failure(422,"invalid_iptv_import");
     if(!backendGeneration||revision<=0||backend.empty()||actor.empty()||actor.size()>160||
         sourceId.empty()||key.empty()||key.size()>160||
         std::any_of(key.begin(),key.end(),[](unsigned char c){return c<0x21||c>0x7e;})||!admission)
@@ -77,10 +82,10 @@ RefreshSubmission IptvRefreshOperationRuntime::start(const std::string& backend,
     std::optional<SourceMetadata> source;
     {
         auto lease=database_.acquireTransactionLease();
-        const auto old=operations_.findByIdempotencyScope(actor,backend,Resource,sourceId,Family,key);
+        const auto old=operations_.findByIdempotencyScope(actor,backend,Resource,sourceId,family,key);
         const auto expected=std::to_string(revision);
         if(old.ok()) {
-            if(old.operation.expectedRevision!=expected)return failure(409,"iptv_refresh_idempotency_conflict");
+            if(old.operation.expectedRevision!=expected||(importTask&&old.operation.requestFingerprint!=fingerprint))return failure(409,"iptv_refresh_idempotency_conflict");
             return accepted(old.operation);
         }
         if(old.status!=MutationOperationRepositoryStatus::notFound)return failure(503,"iptv_refresh_unavailable");
@@ -91,10 +96,10 @@ RefreshSubmission IptvRefreshOperationRuntime::start(const std::string& backend,
         if(source->revision!=revision)return failure(409,"iptv_source_revision_conflict");
         op.operationId=generateMutationOperationId();
         op.actorId=actor;op.backendId=backend;op.backendGeneration=backendGeneration;
-        op.resourceType=Resource;op.resourceId=sourceId;op.actionFamily=Family;
+        op.resourceType=Resource;op.resourceId=sourceId;op.actionFamily=family;
         op.idempotencyKey=key;op.expectedRevision=expected;
         op.expectedResourceFingerprint=source->activeGeneration;
-        op.requestFingerprint="iptv.refresh.v1:"+expected;
+        op.requestFingerprint=importTask?fingerprint:"iptv.refresh.v1:"+expected;
         op.requestedAt=op.updatedAt=now();
         const auto saved=operations_.reserve(op);
         if(!saved.ok())return failure(503,"iptv_refresh_admission_failed");
@@ -103,8 +108,8 @@ RefreshSubmission IptvRefreshOperationRuntime::start(const std::string& backend,
     if(worker_.joinable())worker_.join();
     running_.store(true);
     try {
-        worker_=std::thread([this,op,source=*source,admission=std::move(admission)] {
-            try {execute(op,source,admission);}
+        worker_=std::thread([this,op,source=*source,admission=std::move(admission),importTask=std::move(importTask)] {
+            try {execute(op,source,admission,importTask);}
             catch (...) {try {interrupted(op.operationId);} catch (...) {}}
             running_.store(false);
         });
@@ -128,11 +133,26 @@ void IptvRefreshOperationRuntime::interrupted(const std::string& id) {
     else if(op.state==State::dispatching||op.state==State::executedUnverified)
         advance(op,State::outcomeUnknown,"iptv_refresh_interrupted");
 }
-void IptvRefreshOperationRuntime::execute(Operation op,const SourceMetadata& source,const Admission& admission) {
+void IptvRefreshOperationRuntime::execute(Operation op,const SourceMetadata& source,const Admission& admission,const Import& importTask) {
     if(stopping_.load()||!admission()) {
         advance(op,State::failedBeforeDispatch,"iptv_refresh_admission_changed");return;
     }
     if(!advance(op,State::dispatching))return;
+    if(importTask) {
+        const auto result=importTask(source,[&]{return !stopping_.load()&&admission();});
+        if(result.state==NativeImportState::verified||result.state==NativeImportState::alreadyVerified) {
+            if(!advance(op,State::executedUnverified,result.channelId))return;
+            advance(op,State::succeeded,result.channelId);
+            try {if(catalogChanged_)catalogChanged_();} catch (...) {}
+        } else if(result.state==NativeImportState::outcomeUnknown) {
+            advance(op,State::outcomeUnknown,"iptv_import_check_vdr");
+        } else {
+            advance(op,State::failedBeforeDispatch,result.state==NativeImportState::conflict?
+                "iptv_import_conflict":result.state==NativeImportState::unavailable?
+                "iptv_import_transport_unavailable":"iptv_import_stale");
+        }
+        return;
+    }
     const auto result=sourceRuntime_.refresh(source,{},[this]{return stopping_.load();},admission);
     if(result.state!=PersistentRefreshState::published) {
         advance(op,State::failedVerified,stopping_.load()?"iptv_refresh_cancelled":"iptv_refresh_not_published");

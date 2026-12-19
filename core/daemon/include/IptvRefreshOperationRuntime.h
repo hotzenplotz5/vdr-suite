@@ -2,6 +2,7 @@
 #pragma once
 #include "../../../addons/iptv/include/M3uSourceRuntime.h"
 #include "MutationOperationRepository.h"
+#include "../../../addons/iptv/include/IptvNativeImport.h"
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -20,6 +21,7 @@ struct RefreshSubmission {
 class IptvRefreshOperationRuntime final {
 public:
     using Admission=std::function<bool()>;
+    using Import=std::function<NativeImportResult(const SourceMetadata&,const Admission&)>;
     using Notify=std::function<void(const std::string&)>;
     IptvRefreshOperationRuntime(Database& database,operations::MutationOperationRepository& operations,
         IptvCatalogRepository& repository,M3uSourceRuntime& sourceRuntime,Notify notify,
@@ -27,14 +29,15 @@ public:
     ~IptvRefreshOperationRuntime();
     RefreshSubmission start(const std::string& backend,const std::string& actor,
         const std::string& sourceId,std::int64_t revision,std::uint64_t backendGeneration,
-        const std::string& idempotencyKey,Admission admission);
+        const std::string& idempotencyKey,Admission admission,
+        Import importTask={},std::string fingerprint={});
     void stop();
 private:
     using Operation=operations::MutationOperation;
     using State=operations::MutationOperationState;
-    bool recover();
+    bool recover(const std::string& family);
     bool advance(Operation& op,State next,const std::string& result={});
-    void execute(Operation op,const SourceMetadata& source,const Admission& admission);
+    void execute(Operation op,const SourceMetadata& source,const Admission& admission,const Import& importTask);
     void interrupted(const std::string& id);
     Database& database_;
     operations::MutationOperationRepository& operations_;

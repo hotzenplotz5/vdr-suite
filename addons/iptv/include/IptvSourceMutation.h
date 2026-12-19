@@ -28,6 +28,27 @@ inline bool parseRefreshRequest(const std::string& body, RefreshRequest& out) {
         return false;
     out=std::move(q);return true;
 }
+struct NativeImportRequest : RefreshRequest {
+    std::string generation,entryId;
+    std::int64_t selectionVersion=0;
+};
+inline bool parseNativeImport(const std::string& body,NativeImportRequest& out) {
+    if(body.size()>768)return false;
+    agent::osd_json::Cursor c(body);
+    NativeImportRequest q;
+    if(!c.consume('{')||!c.key("backendId")||!c.string(q.backendId,128)||
+        !c.consume(',')||!c.key("sourceId")||!c.string(q.sourceId,32)||
+        !c.consume(',')||!c.key("expectedRevision")||!c.signedInteger(q.expectedRevision)||
+        !c.consume(',')||!c.key("generation")||!c.string(q.generation,32)||
+        !c.consume(',')||!c.key("entryId")||!c.string(q.entryId,37)||
+        !c.consume(',')||!c.key("selectionVersion")||!c.signedInteger(q.selectionVersion)||
+        !c.consume('}')||!c.finished()||q.expectedRevision<=0||q.selectionVersion<0)return false;
+    auto hex=[](const std::string& s){return s.size()==32&&s.find_first_not_of("0123456789abcdef")==s.npos;};
+    if(q.backendId.empty()||q.backendId=="."||q.backendId==".."||
+       q.backendId.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=q.backendId.npos||
+       !hex(q.sourceId)||!hex(q.generation)||q.entryId.rfind("iptv_",0)||!hex(q.entryId.substr(5)))return false;
+    out=std::move(q);return true;
+}
 struct SourceMutationRequest {
     std::string backendId, sourceId, name, kind, input, generation;
     std::int64_t version=0;

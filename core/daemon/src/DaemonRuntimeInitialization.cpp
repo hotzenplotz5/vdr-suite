@@ -7904,6 +7904,18 @@ bool DaemonRuntime::initialize()
         return std::nullopt;
     };
     if (iptvSourceRuntime_ && iptvCatalogRepository_ && mutationOperationRepository_) {
+        const auto bridge=config_.suiteBridge();
+        if(bridge.enabled&&(bridge.host=="127.0.0.1"||bridge.host=="localhost")) {
+            if(const auto* localVdr=::getpwnam("vdr")) {
+                iptvNativeRelay_=std::make_unique<vdrsuite::iptv::IptvNativeRelay>(
+                    database_,*iptvCatalogRepository_,*iptvSourceRuntime_,bridge.backendId,localVdr->pw_uid,
+                    [this,iptvPayloadAvailable,backend=bridge.backendId] {
+                        if(!mediaImportActivationIntents_||!iptvPayloadAvailable())return false;
+                        const auto intent=mediaImportActivationIntents_->readForAdmission("iptv",backend);
+                        return intent.status==vdrsuite::addons::IntentStatus::ok&&intent.intent.desiredEnabled;
+                    });
+            }
+        }
         iptvRefreshOperations_=std::make_unique<vdrsuite::iptv::IptvRefreshOperationRuntime>(
             database_,*mutationOperationRepository_,*iptvCatalogRepository_,*iptvSourceRuntime_,
             [hub=deviceLiveEventHub_](const std::string& operationId) {
@@ -7947,12 +7959,15 @@ bool DaemonRuntime::initialize()
                 liveMediaSessionController_->handleIptvRequest(
                     body,actor.actor.actorId,authorizedBackend,resolve),true);
         });
-    browserHttpServer->setIptvRefreshMutation(
-        [this,iptvAdmission](const RequestSecurityContext& actor,const std::string& body,
+    const auto sourceOperation=[this,iptvAdmission](bool native) {
+        return [this,iptvAdmission,native](const RequestSecurityContext& actor,const std::string& body,
             const std::string& idempotencyKey)->ApiResponse {
             using namespace vdrsuite::iptv;
-            RefreshRequest q;
-            if(!parseRefreshRequest(body,q))return browse_detail::error(422,"invalid_iptv_refresh_request");
+            NativeImportRequest q;
+            if(native) {
+                if(!parseNativeImport(body,q))return browse_detail::error(422,"invalid_iptv_import");
+                if(!iptvNativeRelay_)return browse_detail::error(503,"iptv_local_vdr_unavailable");
+            } else if(!parseRefreshRequest(body,q))return browse_detail::error(422,"invalid_iptv_refresh_request");
             BrowseRequest inventory;inventory.endpoint=BrowseEndpoint::Sources;inventory.backendId=q.backendId;
             bool enabled=false;std::int64_t activationRevision=0;
             IptvCatalogRepository* repository=nullptr;
@@ -7987,12 +8002,27 @@ bool DaemonRuntime::initialize()
                     current.intent.revision==activationRevision&&
                     BackendRuntimeGenerationRepository(database_).latestGeneration(backend)==generation;
             };
+            IptvRefreshOperationRuntime::Import work;
+            std::string fingerprint;
+            if(native) {
+                fingerprint="iptv.import.v1:"+q.generation+":"+q.entryId+":"+std::to_string(q.selectionVersion);
+                work=[this,q,repository,port=config_.suiteBridge().port](const SourceMetadata& source,
+                    const IptvRefreshOperationRuntime::Admission& allowed)->NativeImportResult {
+                    if(source.activeGeneration!=q.generation)return {NativeImportState::stale};
+                    IptvNativeImport importer(database_,*repository,port);
+                    return importer.append({source,q.entryId,q.selectionVersion},allowed,
+                        [this](const SourceMetadata& src,const CatalogRow& row){return iptvNativeRelay_->prepare(src,row);});
+                };
+            }
             const auto result=iptvRefreshOperations_->start(q.backendId,actor.actor.actorId,q.sourceId,
-                q.expectedRevision,generation,idempotencyKey,admission);
+                q.expectedRevision,generation,idempotencyKey,admission,std::move(work),fingerprint);
             if(result.errorCode)return browse_detail::error(result.statusCode,result.errorCode);
             return browse_detail::json(202,"{\"operationId\":"+browse_detail::quote(result.operation.operationId)+
                 ",\"state\":"+browse_detail::quote(vdrsuite::operations::mutationOperationStateName(result.operation.state))+"}");
-        });
+        };
+    };
+    browserHttpServer->setIptvRefreshMutation(sourceOperation(false));
+    browserHttpServer->setIptvImportMutation(sourceOperation(true));
     browserHttpServer->setIptvSourceMutation(
         [this,iptvAdmission](const RequestSecurityContext&,const std::string& body)->ApiResponse {
             using namespace vdrsuite::iptv;

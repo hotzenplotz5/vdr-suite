@@ -3352,6 +3352,20 @@
         return requestPublicJsonPost('/api/v1/addons/iptv/sources',options,
           iptvSourcePayload(options,body)).then(result=>result.data);
       },
+      importIptvChannel(options,body) {
+        iptvPath(options,'sources');
+        if(!body||Object.keys(body).some(k=>!['sourceId','expectedRevision','generation','entryId','selectionVersion'].includes(k))||
+           ![body.sourceId,body.generation].every(v=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v))||
+           typeof body.entryId!=='string'||!/^iptv_[0-9a-f]{32}$/.test(body.entryId)||
+           !Number.isSafeInteger(body.expectedRevision)||body.expectedRevision<=0||
+           !Number.isSafeInteger(body.selectionVersion)||body.selectionVersion<0||
+           typeof options.idempotencyKey!=='string'||!/^[!-~]{1,160}$/.test(options.idempotencyKey))
+          throw new Error('Invalid IPTV channel import');
+        return requestPublicJsonPost('/api/v1/addons/iptv/import',options,
+          {backendId:options.backendId,sourceId:body.sourceId,expectedRevision:body.expectedRevision,
+            generation:body.generation,entryId:body.entryId,selectionVersion:body.selectionVersion},
+          {'Idempotency-Key':options.idempotencyKey}).then(result=>result.data);
+      },
       refreshIptvSource(options,body) {
         iptvPath(options,'sources');
         if(!body||typeof body!=='object'||Array.isArray(body)||

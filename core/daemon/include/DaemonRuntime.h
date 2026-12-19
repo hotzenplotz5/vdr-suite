@@ -182,6 +182,7 @@
 #include "AddonActivationIntentRepository.h"
 #include "IptvCatalogRepository.h"
 #include "IptvRefreshOperationRuntime.h"
+#include "../../../addons/iptv/include/IptvNativeRelay.h"
 #include "../../../addons/iptv/include/M3uSourceRuntime.h"
 #include "SecurityPermissionGrantRepository.h"
 
@@ -542,6 +543,7 @@ private:
     std::unique_ptr<SimpleHttpListener> httpListener_;
     std::unique_ptr<DaemonMediaCheckRuntime> mediaCheckRuntime_;
     std::unique_ptr<DaemonMediaShrinkPlanRuntime> mediaShrinkPlanRuntime_;
+    std::unique_ptr<vdrsuite::iptv::IptvNativeRelay> iptvNativeRelay_;
     std::unique_ptr<vdrsuite::iptv::IptvRefreshOperationRuntime> iptvRefreshOperations_;
 
     static std::atomic<bool> shutdownRequested_;

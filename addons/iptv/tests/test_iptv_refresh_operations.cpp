@@ -59,6 +59,24 @@ int main() {
     assert(rejected.statusCode==202);
     assert(wait(rejected.operation.operationId).state==MutationOperationState::failedVerified);
     assert(repository.read("backend",source->sourceId)->activeGeneration==active->activeGeneration);
+    std::atomic<int> imports{0};
+    auto task=[&](const SourceMetadata& s,const IptvRefreshOperationRuntime::Admission& allow) {
+        assert(allow()&&s.sourceId==source->sourceId);
+        ++imports;
+        return NativeImportResult{NativeImportState::verified,"I-1-10001-1",3};
+    };
+    auto submit=[&](const std::string& fingerprint) {
+        return worker.start("backend","actor",source->sourceId,1,1,"first",[]{return true;},task,fingerprint);
+    };
+    auto imported=submit("entry-a");
+    for(int i=0;i<100&&imported.statusCode==409;++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));imported=submit("entry-a");
+    }
+    assert(imported.statusCode==202);
+    const auto verified=wait(imported.operation.operationId);
+    assert(verified.state==MutationOperationState::succeeded&&verified.resultReference=="I-1-10001-1");
+    assert(submit("entry-a").operation.operationId==verified.operationId&&imports==1);
+    assert(submit("entry-b").statusCode==409);
     worker.stop();
     assert(notifications>=5);
     assert(worker.start("backend","actor",source->sourceId,1,1,"third",[]{return true;}).statusCode==503);

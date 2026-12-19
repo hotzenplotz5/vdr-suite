@@ -58,6 +58,12 @@ async function run(){
   assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',sourceId,expectedRevision:1});
   assert.throws(()=>api.refreshIptvSource(options,{sourceId,expectedRevision:1}));
   assert.throws(()=>api.refreshIptvSource(refreshOptions,{sourceId,expectedRevision:0}));
+  const native={sourceId,expectedRevision:1,generation,entryId:'iptv_'+'f'.repeat(32),selectionVersion:0};
+  await api.importIptvChannel(refreshOptions,native);
+  assert.equal(calls.at(-1).url,'https://suite.invalid/vdr-suite/api/v1/addons/iptv/import');
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...native});
+  assert.equal(calls.at(-1).init.headers['Idempotency-Key'],'fixture-refresh');
+  assert.throws(()=>api.importIptvChannel(refreshOptions,{...native,url:'http://example.test/'}));
   status=409;
   const count=calls.length;
   await assert.rejects(api.saveIptvSource(options,{...body,sourceId,expectedRevision:1}),e=>e.status===409);

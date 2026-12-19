@@ -974,5 +974,13 @@ test-addon-iptv-m3u:
 		core/daemon/src/IptvRefreshOperationRuntime.cpp addons/iptv/tests/test_iptv_refresh_operations.cpp -lsqlite3 \
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_refresh_operations"
 	"$(BUILD_DIR)/addons/test_iptv_refresh_operations"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include -I core/agent/include $$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp \
+		addons/iptv/src/XtreamProvider.cpp addons/iptv/src/IptvLiveHttpInput.cpp addons/iptv/src/IptvNativeRelay.cpp \
+		addons/iptv/src/IptvNativeImport.cpp addons/iptv/tests/test_native_import.cpp \
+		-lsqlite3 $$($(PKG_CONFIG) --libs libcurl) -lcrypto -o "$(BUILD_DIR)/addons/test_native_import"
+	python3 addons/iptv/tests/test_native_vdr.py "$(BUILD_DIR)/addons/test_native_import"
 	node --check web/frontend/modules/iptv.js
 	node web/frontend/tests/test_iptv_mount.js
