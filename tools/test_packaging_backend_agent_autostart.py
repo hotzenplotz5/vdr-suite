@@ -344,6 +344,27 @@ class AutostartTests(unittest.TestCase):
                         subject.preflight()
 
 
+    def test_distribution_timeout_abort_dropin_is_compatible_with_first_run(self):
+        fedora = "/usr/lib/systemd/system/service.d/10-timeout-abort.conf"
+        valid = ("# This file is part of the systemd package.\n#\n"
+                 "[Service]\nTimeoutStopFailureMode=abort\n")
+        with patch.object(subject, "read_root_owned_media_dropin", return_value=valid):
+            self.assertTrue(subject.reviewed_media_dropins({"DropInPaths": fedora}))
+            self.assertFalse(subject.reviewed_media_dropins(
+                {"DropInPaths": fedora + " /etc/systemd/system/custom.conf"}))
+        for invalid in ("[Service]\nTimeoutStopFailureMode=abort\nUser=root\n",
+                        "[Service]\nExecStartPre=/bin/sh\n",
+                        "[Unit]\nTimeoutStopFailureMode=abort\n"):
+            with patch.object(subject, "read_root_owned_media_dropin", return_value=invalid):
+                self.assertFalse(subject.reviewed_media_dropins({"DropInPaths": fedora}))
+        with patch.object(subject, "read_root_owned_media_dropin",
+                          side_effect=subject.NotReady("unsafe owner")):
+            self.assertFalse(subject.reviewed_media_dropins({"DropInPaths": fedora}))
+        # Only that exact vendor path is exempt.
+        with patch.object(subject, "read_root_owned_media_dropin", return_value=valid):
+            self.assertFalse(subject.reviewed_media_dropins(
+                {"DropInPaths": "/etc/systemd/system/service.d/10-timeout-abort.conf"}))
+
     def test_only_reviewed_media_path_override_is_compatible_with_first_run(self):
         path = subject.MEDIA_DROPINS[0]
         for valid in ("[Service]\nReadWritePaths=-/data/tv\n",

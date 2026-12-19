@@ -514,8 +514,32 @@ def reconcile_optional_media_policy():
               file=sys.stderr)
 
 
+# Global vendor drop-ins that a distribution's systemd applies to every
+# service. Each sets exactly one option the reviewed unit does not rely on.
+DISTRIBUTION_DROPINS = {
+    # Fedora: crash services that fail to stop in time (coredump on timeout).
+    "/usr/lib/systemd/system/service.d/10-timeout-abort.conf":
+        "TimeoutStopFailureMode=abort",
+}
+
+
+def distribution_dropin(path):
+    """A root-owned global vendor drop-in that sets only its one option."""
+    expected = DISTRIBUTION_DROPINS.get(path)
+    if expected is None:
+        return False
+    try:
+        content = read_root_owned_media_dropin(Path(path))
+    except (NotReady, OSError, UnicodeError):
+        return False
+    lines = [line.strip() for line in content.splitlines()
+             if line.strip() and not line.lstrip().startswith(("#", ";"))]
+    return lines == ["[Service]", expected]
+
+
 def reviewed_media_dropins(unit):
-    actual = unit["DropInPaths"].split()
+    actual = [path for path in unit["DropInPaths"].split()
+              if not distribution_dropin(path)]
     if not actual:
         return True
     trusted = set(MEDIA_DROPINS) | {str(MEDIA_RUNTIME)}
