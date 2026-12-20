@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import http.server
+import json
 from pathlib import Path
 import sqlite3
 import struct
@@ -38,6 +39,14 @@ class GuideTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extepg.plan(bad, mapping, {}, 0)
 
+    def test_coverage(self):
+        old = {'x': [[0, 20], [30, 40]]}
+        self.assertTrue(extepg.preserves(old, {'x': [[10, 20], [30, 50]]}, 10))
+        self.assertFalse(extepg.preserves(old, {'x': [[10, 19], [30, 50]]}, 10))
+        self.assertFalse(extepg.preserves(old, {'x': [[11, 40]]}, 10))
+        self.assertFalse(extepg.preserves(old, {'x': [[10, 39]]}, 10))
+        self.assertFalse(extepg.preserves(old, old, 40))
+
     def test_handoff(self):
         requests = []
 
@@ -47,7 +56,7 @@ class GuideTest(unittest.TestCase):
 
             def do_POST(self):
                 requests.append((self.path, self.rfile.read(int(self.headers['Content-Length']))))
-                self.send_response(204 if len(requests) == 1 else 503)
+                self.send_response(204 if len(requests) <= 2 else 503)
                 self.end_headers()
 
         with tempfile.TemporaryDirectory() as tmp, http.server.HTTPServer(('127.0.0.1', 0), Owner) as server:
@@ -56,6 +65,10 @@ class GuideTest(unittest.TestCase):
             base = Path(tmp)
             db = sqlite3.connect(base / 'suite.db')
             db.executescript(f"""
+                CREATE TABLE addon_activation_intents AS SELECT 'iptv' module_id,'local' backend_id,
+                    1 desired_enabled,1 revision;
+                CREATE TABLE iptv_guide AS SELECT 'local' backend_id,'{SOURCE}' source_id,
+                    1 revision,1 version,'6|0|' settings;
                 CREATE TABLE iptv_sources AS SELECT 'local' backend_id,'{SOURCE}' source_id,
                     '{GEN}' active_generation,1 revision,1 active_revision,'m3u-file' kind;
                 CREATE TABLE iptv_catalog_entries AS SELECT 'local' backend_id,'{SOURCE}' source_id,
@@ -73,7 +86,8 @@ class GuideTest(unittest.TestCase):
             playlist.write_bytes(b'#EXTM3U x-tvg-url="https://private/guide"\n')
             playlist.chmod(0o600)
             guide = base / 'guide.xml'
-            guide.write_bytes(GUIDE)
+            future = GUIDE.replace(b'2026', b'2099')
+            guide.write_bytes(future)
 
             def run(code, *extra):
                 result = subprocess.run([sys.executable, extepg.__file__, base / 'suite.db',
@@ -83,6 +97,7 @@ class GuideTest(unittest.TestCase):
                 self.assertNotIn('private', result.stdout + result.stderr)
                 return result
 
+            run(1, '--scheduled')
             preview = run(0)
             self.assertIn('XMLTV-Verweis', preview.stderr)
             self.assertIn(f'iptv-{SOURCE}:One.de:1 = {ID}', preview.stdout)
@@ -92,10 +107,41 @@ class GuideTest(unittest.TestCase):
             run(0, '--publish', digest)
             self.assertEqual(requests[0][0], '/extepg/insertxmltvepg?src=iptv-' + SOURCE)
             self.assertNotIn(b'Other', requests[0][1])
-            run(1, '--publish', digest)
+            state_path = root / (SOURCE + '.guide-state')
+
+            def due():
+                state = json.loads(state_path.read_bytes())
+                state['checked'] = 1
+                extepg.save_state(state_path, state)
+
+            due()
+            run(0, '--scheduled')
+            self.assertEqual(len(requests), 1)
+            guide.write_bytes(future.replace(b'News', b'Sport'))
+            run(0, '--scheduled')
+            self.assertEqual(len(requests), 1)
+            due()
+            db.executescript('UPDATE addon_activation_intents SET desired_enabled=0;')
+            run(1, '--scheduled')
+            db.executescript('UPDATE addon_activation_intents SET desired_enabled=1;')
+            db.executescript("UPDATE iptv_guide SET settings='0|0|';")
+            run(0, '--scheduled')
+            db.executescript("UPDATE iptv_guide SET settings='6|0|';")
+            guide.write_bytes(future.replace(b'021500', b'020000'))
+            run(1, '--scheduled')
+            self.assertEqual(len(requests), 1)
+            guide.write_bytes(future.replace(b'News', b'Sport'))
+            run(0, '--scheduled')
+            self.assertEqual(len(requests), 2)
+            self.assertIn(b'Sport', requests[-1][1])
+            due()
+            guide.write_bytes(future)
+            run(1, '--scheduled')
+            run(1, '--scheduled')
+            self.assertEqual(len(requests), 3)
             db.executescript('UPDATE iptv_sources SET revision=2;')
             run(1, '--publish', digest)
-            self.assertEqual(len(requests), 2)
+            self.assertEqual(len(requests), 3)
             db.close()
 
 

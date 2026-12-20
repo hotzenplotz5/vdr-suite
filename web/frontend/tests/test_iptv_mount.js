@@ -32,7 +32,7 @@ async function run(){
     getEpgNowNext:async({query:q})=>({backendId:q.backendId,channelId:q.channelId,
       items:[{channelId:q.channelId,startTime:String(q.fromTime-30),endTime:String(q.fromTime+90),title:'<Live>'}]}),
     getIptvChannels:async(o)=>{reads.push(o.query);return {sourceId,generation,items:[{name:'<News>',nativeChannelId:'I-1-10001-1',entryId:'iptv_'+'d'.repeat(32),kind:'unknown'}],nextAfter:0};},
-    getIptvSources:async o=>o.query?{sourceId,generation,version:0,choices:'*|*|*',items:[
+    getIptvSources:async o=>o.query?{sourceId,generation,version:0,guide:'6|-60|',guideVersion:3,choices:'*|*|*',items:[
       {tag:'ATsp:de:en:',group:'Sport',count:2,correction:''},
       {tag:'DEne:de:',group:'News',count:1,correction:''},
       {tag:'ZZot:xx:',group:'Other',count:1,correction:''}]}:({backendId:'local',sources:[source]}),
@@ -117,6 +117,13 @@ async function run(){
   const planner=window.VdrSuiteIptv.renderSettings(plan,{api:planning,backendId:'local',activation:{desiredEnabled:true,revision:1}});
   await flush();
   const pick=plan.find(e=>e.tagName==='select');pick.value=sourceId;pick.emit('change');await flush();
+  const manual=plan.find(e=>e.tagName==='textarea');
+  const applyGuide=plan.find(e=>e.textContent==='EPG-Einstellungen speichern');
+  manual.value='http://private';applyGuide.emit('click');await flush();assert.equal(writes.length,0);
+  manual.value='I-1-10001-1=One.de';applyGuide.emit('click');await flush();
+  const savedGuide=writes.pop().b;
+  assert.equal(savedGuide.kind,'guide');assert.equal(savedGuide.version,3);
+  assert.equal(savedGuide.input,'6|-60|I-1-10001-1=One.de');
   const panel=plan.find(e=>e.tagName==='details'&&e.children.some(c=>c.textContent==='VDR-Import vorbereiten'));
   assert(!panel.hidden);panel.open=true;panel.emit('toggle');await flush();
   const contains=s=>panel.find(e=>e.textContent.includes(s));

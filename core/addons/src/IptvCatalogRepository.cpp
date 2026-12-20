@@ -66,6 +66,8 @@ bool IptvCatalogRepository::ensureSchema() {
         "revision INTEGER NOT NULL,active_revision INTEGER NOT NULL DEFAULT 0,"
         "active_generation TEXT NOT NULL DEFAULT '',pending_generation TEXT NOT NULL DEFAULT '',"
         "PRIMARY KEY(backend_id,source_id));"
+        "CREATE TABLE IF NOT EXISTS iptv_guide (backend_id TEXT,source_id TEXT,revision INTEGER NOT NULL,"
+        "version INTEGER NOT NULL,settings TEXT NOT NULL,PRIMARY KEY(backend_id,source_id));"
         "CREATE TABLE IF NOT EXISTS iptv_selection (backend_id TEXT,source_id TEXT,version INTEGER NOT NULL,"
         "choices TEXT NOT NULL,PRIMARY KEY(backend_id,source_id));"
         "CREATE TABLE IF NOT EXISTS iptv_language (backend_id TEXT,source_id TEXT,group_name TEXT,language TEXT NOT NULL,"
@@ -260,6 +262,13 @@ std::optional<IptvSelection> IptvCatalogRepository::selection(const SourceMetada
     IptvSelection result;
     if(!current||current->activeGeneration!=e.activeGeneration||e.activeGeneration.empty()||
         !preferences(db_,e,result))return {};
+    Statement guide(db_,"SELECT version,settings FROM iptv_guide WHERE backend_id=?1 AND source_id=?2 AND revision=?3");
+    if(!key(guide,e)||!guide.number(3,current->revision))return {};
+    const int state=guide.step();
+    if(state==SQLITE_ROW) {
+        result.guideVersion=guide.integer(0);
+        result.guide=guide.value(1);
+    } else if(state!=SQLITE_DONE)return {};
     Statement rows(db_,"SELECT classification,c.group_name,coalesce(l.language,''),count(*) FROM iptv_catalog_entries c "
         "LEFT JOIN iptv_language l ON l.backend_id=c.backend_id AND l.source_id=c.source_id AND l.group_name=c.group_name "
         "WHERE c.backend_id=?1 AND c.source_id=?2 AND c.generation=?3 GROUP BY classification,c.group_name LIMIT 8193");
@@ -278,6 +287,49 @@ std::optional<IptvSelection> IptvCatalogRepository::selection(const SourceMetada
     }
     if(rc!=SQLITE_DONE)return {};
     return result;
+}
+bool IptvCatalogRepository::saveGuide(const SourceMetadata& e,std::int64_t version,const std::string& settings) {
+    if(version<0||version==INT64_MAX||settings.size()>32768||e.activeGeneration.empty())return false;
+    const auto first=settings.find('|'),second=settings.find('|',first+1);
+    if(first==settings.npos||second==settings.npos)return false;
+    const auto hours=settings.substr(0,first),minutes=settings.substr(first+1,second-first-1);
+    if(minutes.empty())return false;
+    if(hours!="0"&&hours!="6"&&hours!="12"&&hours!="24")return false;
+    const auto digits=minutes.substr(minutes.front()=='-'?1:0);
+    if(digits.empty()||digits.size()>4||digits.find_first_not_of("0123456789")!=digits.npos||
+       (digits.size()==4&&digits>"1440"))return false;
+    std::vector<std::string> ids;
+    std::istringstream pairs(settings.substr(second+1));
+    std::string pair;
+    while(std::getline(pairs,pair,',')) {
+        const auto id=pair.substr(0,11);
+        if(pair.size()<13||pair.size()>140||id.substr(0,4)!="I-1-"||id.substr(9)!="-1"||
+           id.substr(4,5).find_first_not_of("0123456789")!=id.npos||pair[11]!='='||
+           pair.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-",12)!=pair.npos||
+           pair[12]=='.'||pair[12]=='-'||ids.size()>=256||std::find(ids.begin(),ids.end(),id)!=ids.end())return false;
+        ids.push_back(id);
+    }
+    if(settings.back()==',')return false;
+    auto lease=db_.acquireTransactionLease();
+    Transaction tx(db_);
+    if(!tx.active())return false;
+    const auto current=read(e.backendId,e.sourceId);
+    if(!current||current->revision!=e.revision||current->activeRevision!=e.revision||
+       current->activeGeneration!=e.activeGeneration)return false;
+    if(!ids.empty()) {
+        Statement bound(db_,"SELECT 1 FROM iptv_native_binding WHERE backend=?1 AND source=?2 "
+            "AND revision=?3 AND verified=1 AND tid=?4");
+        for(const auto& id:ids) {
+            if(!key(bound,e)||!bound.number(3,e.revision)||!bound.number(4,std::stoi(id.substr(4,5)))||
+               bound.step()!=SQLITE_ROW||!bound.reset())return false;
+        }
+    }
+    Statement save(db_,"INSERT INTO iptv_guide(backend_id,source_id,revision,version,settings) "
+        "SELECT ?1,?2,?3,?4+1,?5 WHERE ?4=COALESCE((SELECT version FROM iptv_guide "
+        "WHERE backend_id=?1 AND source_id=?2 AND revision=?3),0) "
+        "ON CONFLICT(backend_id,source_id) DO UPDATE SET revision=?3,version=?4+1,settings=?5");
+    return key(save,e)&&save.number(3,e.revision)&&save.number(4,version)&&save.text(5,settings)&&
+           changed(db_,save)&&tx.commit();
 }
 bool IptvCatalogRepository::saveSelection(const SourceMetadata& e,std::int64_t version,
     const std::string& choices,const std::vector<std::pair<std::string,std::string>>& corrections) {

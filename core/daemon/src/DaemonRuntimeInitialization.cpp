@@ -8050,7 +8050,12 @@ bool DaemonRuntime::initialize()
                 if (!existing) return browse_detail::error(404,"iptv_source_unavailable");
                 if (existing->revision!=q.expectedRevision)
                     return browse_detail::error(409,"iptv_source_revision_conflict");
-                if(q.kind=="selection") {
+                if(q.kind=="guide") {
+                    if(!enabled||existing->activeGeneration!=q.generation||
+                        !repository->saveGuide(*existing,q.version,q.input))
+                        return browse_detail::error(409,"iptv_guide_conflict");
+                    saved=existing;
+                } else if(q.kind=="selection") {
                     if(existing->activeGeneration!=q.generation ||
                         !repository->saveSelection(*existing,q.version,q.input,q.corrections))
                         return browse_detail::error(409,"iptv_selection_conflict");

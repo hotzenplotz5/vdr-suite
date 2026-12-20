@@ -140,6 +140,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
         const auto view=repository->selection(*source);
         if(!view)return error(422,"iptv_selection_unavailable");
         std::string body="{\"sourceId\":"+quote(q.sourceId)+",\"generation\":"+quote(q.generation)+
+            ",\"guide\":"+quote(view->guide)+",\"guideVersion\":"+std::to_string(view->guideVersion)+
             ",\"version\":"+std::to_string(view->version)+",\"choices\":"+quote(view->choices)+",\"items\":[";
         bool first=true;
         for(const auto& item:view->facets) {

@@ -305,3 +305,36 @@ See [Extepg server](https://github.com/Zabrimus/extepg-server#etcextepgchannelma
 Pending: production Extepg/VDR round trip, integrated administration,
 automatic acquisition, unchanged/partial schedule detection across imports,
 and archive eligibility. No service activation or second guide database.
+
+### IPTV.6b — source administration and scheduled local XMLTV updates
+
+Under IPTV settings select a current source and open **Fernsehprogramm
+(XMLTV)**. Configure Off (default), 6, 12 or 24 hours, a signed minute offset
+and optional one-per-line overrides such as I-1-10001-1=One.de. Only verified
+imports from this source are accepted. Source replacement resets the settings.
+The existing admin sources endpoint exposes guide and guideVersion on the
+source detail only. The guide mutation pins revision, generation and its own
+settings version. The wire format is hours|minutes|id=key,id=key.
+
+An operator must supply a trusted, atomically replaced XMLTV file and run
+the 6a preview and initial publish **after** enabling the interval. Use the
+saved settings without --minutes or --map. Confirm the mappings in Extepg.
+Run this command periodically as the daemon user (e.g. hourly from the
+existing grabber job, using the same port as the preview):
+
+```sh
+python3 addons/iptv/extepg.py "$SUITE_DB" "$BACKEND_ID" "$SOURCE_ID" "$XMLTV" --scheduled
+```
+
+The scheduler is external. No new daemon or timer is installed. It can run
+while the Suite process is stopped and checks durable IPTV activation, not
+live backend availability. Disable the job before backend maintenance.
+A per-source lock serializes publishers. A private checkpoint records the
+approved scope, content digest, last check and merged time intervals.
+Unchanged input skips the POST. Missing channels, lost future coverage,
+expired schedules, changed mappings, offset, port, source or activation
+revision and uncertain HTTP outcomes require investigation. For a changed
+scope or pending outcome check Extepg first, then preview and explicitly
+publish again. Schedule coverage cannot verify editorial correctness.
+Still pending are provider acquisition, server job status in the UI and
+validation with an installed Extepg and VDR.

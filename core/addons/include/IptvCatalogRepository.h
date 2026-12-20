@@ -35,11 +35,14 @@ struct IptvSelection {
     std::string choices="*|*|*";
     std::int64_t version=0;
     std::vector<IptvFacet> facets;
+    std::string guide="0|0|";
+    std::int64_t guideVersion=0;
 };
 class IptvCatalogRepository final {
 public:
     explicit IptvCatalogRepository(Database& db) : db_(db) {}
     bool ensureSchema();
+    bool saveGuide(const SourceMetadata&, std::int64_t version, const std::string& settings);
     std::optional<IptvSelection> selection(const SourceMetadata& source);
     bool saveSelection(const SourceMetadata& expected, std::int64_t version,
         const std::string& choices, const std::vector<std::pair<std::string,std::string>>& corrections);

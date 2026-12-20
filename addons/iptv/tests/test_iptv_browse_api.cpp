@@ -46,6 +46,16 @@ int main() {
     assert(result.body.find("nativeChannelId")==std::string::npos);
     assert(db.execute("CREATE TABLE iptv_native_binding AS SELECT backend_id backend,source_id source,"
         "entry_id entry,1 revision,10001 tid,entry_id='id1' verified FROM iptv_catalog_entries"));
+    const auto active=*repo.read("a",source->sourceId);
+    assert(repo.saveGuide(active,0,"6|-60|I-1-10001-1=One.de"));
+    assert(!repo.saveGuide(active,0,"12|0|"));
+    assert(!repo.saveGuide(active,1,"6|0|I-1-10002-1=Unknown"));
+    assert(!repo.saveGuide(active,1,"6|0|I-1-10001-1=https://provider"));
+    assert(!repo.saveGuide(active,1,"6||"));
+    assert(!repo.saveGuide(active,1,"1|0|"));
+    assert(!repo.saveGuide(active,1,"6|1441|"));
+    assert(read("sources"+scope).body.find("6|-60|I-1-10001-1=One.de")!=std::string::npos);
+    assert(repo.saveGuide(active,1,"0|0|"));
     result=read("channels"+scope);
     assert(result.body.find("I-1-10001-1")!=std::string::npos);
     assert(result.body.find("nativeChannelId")==result.body.rfind("nativeChannelId"));

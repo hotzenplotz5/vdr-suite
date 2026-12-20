@@ -534,9 +534,50 @@
     const reloadButton=button(doc,'Quellen neu laden',()=>{if(operationId)void readOperation();else void reload(selected&&selected.sourceId);});const opStatus=element(doc,'p','');opStatus.setAttribute('role','status');
     const filters=element(doc,'details'),panel=element(doc,'fieldset');
     filters.appendChild(element(doc,'summary','Senderauswahl anpassen'));filters.appendChild(panel);
+    const guide=element(doc,'details'),guidePanel=element(doc,'fieldset');
+    guide.hidden=true;
+    guide.appendChild(element(doc,'summary','Fernsehprogramm (XMLTV)'));
+    guide.appendChild(guidePanel);
+    function showGuide(data,item,valid){
+      if(!activation.desiredEnabled||typeof data.guide!=='string'||!Number.isSafeInteger(data.guideVersion))return;
+      const [interval,shift,pairs]=data.guide.split('|');
+      const hours=element(doc,'select'),minutes=element(doc,'input'),manual=element(doc,'textarea');
+      for(const h of ['0','6','12','24'])hours.appendChild(option(doc,h,h==='0'?'Aus':'Alle '+h+' Stunden'));
+      hours.value=interval;
+      minutes.type='number';minutes.min='-1440';minutes.max='1440';minutes.value=shift;
+      manual.rows=4;manual.maxLength=32768;manual.value=pairs.split(',').join('\n');
+      manual.placeholder='I-1-10001-1=One.de';
+      const feedback=element(doc,'p');feedback.setAttribute('role','status');
+      const apply=button(doc,'EPG-Einstellungen speichern',async()=>{
+        if(!valid()||busy||operationId)return;
+        const lines=manual.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+        if(!/^-?\d{1,4}$/.test(minutes.value)||Math.abs(Number(minutes.value))>1440){
+          feedback.textContent='Zeitkorrektur zwischen −1440 und 1440 Minuten eingeben.';return;
+        }
+        if(lines.length>256||lines.some(s=>!/^I-1-\d{5}-1=[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(s))||
+          new Set(lines.map(s=>s.split('=')[0])).size!==lines.length){
+          feedback.textContent='Pro Zeile einen VDR-Sender genau einmal angeben, z. B. I-1-10001-1=One.de';return;
+        }
+        const input=[hours.value,Number(minutes.value),lines.join(',')].join('|');
+        busy=true;controls();
+        try{
+          await api.saveIptvSource({...clientOptions(options),headers:headers()},{sourceId:item.sourceId,
+            expectedRevision:item.revision,name:item.name,kind:'guide',input,generation:item.generation,version:data.guideVersion});
+          if(!valid())return;
+          opStatus.textContent='EPG-Einstellungen gespeichert. Der Server prüft sie beim nächsten geplanten Lauf.';
+          await readSelection(item,filters.open);
+        }catch(_){if(valid())feedback.textContent='Speichern fehlgeschlagen. Zuordnung prüfen und Quelle neu laden.';}
+        finally{busy=false;if(current())controls();}
+      });
+      guidePanel.replaceChildren(element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
+        element(doc,'p','Quellen-ID · '+item.sourceId),field(doc,'Aktualisierung',hours),field(doc,'Zeitkorrektur in Minuten',minutes),
+        element(doc,'p','Die Zuordnung erfolgt über tvg-id. Nur Abweichungen für importierte Sender eintragen.'),
+        field(doc,'Manuelle Zuordnungen',manual),apply,feedback);
+      guide.hidden=false;
+    }
     let filterEpoch=0;
     const account=element(doc,'p');account.setAttribute('role','status');
-    for(const node of [title,activate,status,field(doc,'Quelle',picker),account,field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus,filters])parent.appendChild(node);
+    for(const node of [title,activate,status,field(doc,'Quelle',picker),account,field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus,filters,guide])parent.appendChild(node);
     let activation=options.activation,sources=[],selected=null,busy=false,operationId='',operationStream=null,disposed=false,epoch=0;
     const current=()=>!disposed&&parent.isConnected!==false;
     let importing=false;
@@ -546,12 +587,13 @@
         return submit({generation:source.generation,entryId:item.entryId,selectionVersion:version});
     });parent.appendChild(preview.host);
     const headers=()=>options.mutationHeaders?options.mutationHeaders():{};
-    function controls(){panel.disabled=busy||!!operationId;activate.textContent=activation.desiredEnabled?'Deaktivieren':'Aktivieren';activate.disabled=busy;save.disabled=busy;refresh.disabled=busy||!selected||!activation.desiredEnabled||!!operationId;for(const e of [picker,mode,name,url,server,user,password,output,reloadButton])e.disabled=busy;picker.disabled=save.disabled=busy||!!operationId;}
+    function controls(){guidePanel.disabled=panel.disabled=busy||!!operationId;activate.textContent=activation.desiredEnabled?'Deaktivieren':'Aktivieren';activate.disabled=busy;save.disabled=busy;refresh.disabled=busy||!selected||!activation.desiredEnabled||!!operationId;for(const e of [picker,mode,name,url,server,user,password,output,reloadButton])e.disabled=busy;picker.disabled=save.disabled=busy||!!operationId;}
     async function readSelection(item,open){
       preview.reset(null);
       const request=++filterEpoch;
       const valid=()=>current()&&request===filterEpoch&&selected===item;
       filters.hidden=!item||!item.generation||!item.catalogCurrent;
+      guide.hidden=true;guidePanel.replaceChildren();
       filters.open=false;panel.replaceChildren();
       if(filters.hidden)return;
       panel.appendChild(element(doc,'p','Sender werden gezählt …'));
@@ -559,6 +601,7 @@
         const data=await api.getIptvSources({...clientOptions(options),query:{sourceId:item.sourceId,generation:item.generation}});
         if(!valid())return;
         if(data.sourceId!==item.sourceId||data.generation!==item.generation)throw new Error('Stale IPTV selection');
+        showGuide(data,item,valid);
         if(activation.desiredEnabled)preview.reset(item,data.version);
         filters.open=open||filters.open;
         renderSelection(doc,panel,data,async(input,corrections)=>{

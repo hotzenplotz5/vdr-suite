@@ -3,7 +3,11 @@
 import argparse
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+import fcntl
 import hashlib
+import json
+import tempfile
+import time
 import http.client
 import os
 from pathlib import Path
@@ -129,6 +133,84 @@ def send(port, src, body):
         conn.close()
 
 
+def settings(db, args, rev):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='iptv_guide'").fetchone():
+        check(not args.scheduled)
+        return '0|0|', 0
+    row = db.execute("""SELECT settings, version FROM iptv_guide WHERE backend_id=?
+        AND source_id=? AND revision=?""", (args.backend, args.source, rev)).fetchone()
+    return tuple(row or ('0|0|', 0))
+
+
+def snapshot(dbpath, root, args):
+    db = sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True)
+    try:
+        db.execute('BEGIN')
+        channels, gen, rev = bindings(db, root, args.backend, args.source)
+        config, version = settings(db, args, rev)
+        activation = None
+        if args.scheduled or not config.startswith('0|'):
+            row = db.execute("""SELECT revision FROM addon_activation_intents
+                WHERE module_id='iptv' AND backend_id=? AND desired_enabled=1""",
+                             (args.backend,)).fetchone()
+            check(row)
+            activation = row[0]
+        return channels, gen, rev, config, version, activation
+    finally:
+        db.close()
+
+
+def coverage(body):
+    # Store only merged intervals, never programme text or stream URLs.
+    ranges = {}
+    for event in ET.fromstring(body).findall('programme'):
+        span = [int(stamp(event.get(k)).timestamp()) for k in ('start', 'stop')]
+        ranges.setdefault(event.get('channel'), []).append(span)
+    for key, spans in ranges.items():
+        merged = []
+        for start, end in sorted(spans):
+            if merged and start <= merged[-1][1]:
+                merged[-1][1] = max(end, merged[-1][1])
+            else:
+                merged.append([start, end])
+        ranges[key] = merged
+    return ranges
+
+
+def preserves(previous, current, now):
+    if not current or previous.keys() != current.keys():
+        return False
+    for key, spans in current.items():
+        if not spans or spans[-1][1] <= now:
+            return False
+        i = 0
+        for start, end in previous[key]:
+            if end <= now:
+                continue
+            while i < len(spans) and spans[i][1] <= max(now, start):
+                i += 1
+            if i == len(spans) or spans[i][0] > max(now, start) or spans[i][1] < end:
+                return False
+    return True
+
+
+def save_state(path, state):
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as out:
+        try:
+            json.dump(state, out, separators=(',', ':'))
+            out.flush()
+            check(out.tell() <= 16 << 20)
+            os.fsync(out.fileno())
+            os.replace(out.name, path)
+        finally:
+            Path(out.name).unlink(missing_ok=True)
+    directory = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('database', type=Path)
@@ -137,18 +219,60 @@ def main():
     parser.add_argument('xmltv', type=Path)
     parser.add_argument('--playlist', type=Path)
     parser.add_argument('--map', action='append', default=[], metavar='VDR-ID=XMLTV-ID')
-    parser.add_argument('--minutes', type=int, default=0)
+    parser.add_argument('--minutes', type=int)
     parser.add_argument('--port', type=int, default=8080)
-    parser.add_argument('--publish', metavar='PREVIEW_SHA256')
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument('--publish', metavar='PREVIEW_SHA256')
+    action.add_argument('--scheduled', action='store_true',
+                        help='Run one due update after an approved initial publish')
     args = parser.parse_args()
     check(1 <= args.port <= 65535)
     dbpath = args.database.resolve(strict=True)
     root = dbpath.parent / 'secrets' / 'iptv'
-    db = sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True)
-    db.execute('BEGIN')
-    channels, gen, rev = bindings(db, root, args.backend, args.source)
-    db.close()
-    if not args.playlist and (root / f'{args.source}.{rev}.source').is_file():
+    check(re.fullmatch('[a-f0-9]{32}', args.source))
+    if args.scheduled:
+        # Avoid opening large locator files when the source has no due work.
+        db = sqlite3.connect(dbpath.as_uri() + '?mode=ro', uri=True)
+        try:
+            row = db.execute('''SELECT g.settings FROM iptv_guide g JOIN iptv_sources s
+                ON s.backend_id=g.backend_id AND s.source_id=g.source_id AND s.revision=g.revision
+                WHERE s.backend_id=? AND s.source_id=?''', (args.backend, args.source)).fetchone()
+        finally:
+            db.close()
+        if not row or row[0].startswith('0|'):
+            return 0
+    info = root.lstat()
+    check(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+          and stat.S_IMODE(info.st_mode) == 0o700)
+    state_path = root / (args.source + '.guide-state')
+    now = int(time.time())
+    if args.scheduled or args.publish:
+        lock = os.open(root / (args.source + '.guide-lock'),
+                       os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            interval = int(row[0].split('|')[0]) if args.scheduled else 0
+            return process(args, root, dbpath, state_path, now, interval)
+        finally:
+            os.close(lock)
+    return process(args, root, dbpath, state_path, now)
+
+
+def process(args, root, dbpath, state_path, now, interval=0):
+    if args.scheduled:
+        check(not args.map and args.minutes is None and not args.playlist)
+        previous = json.loads(private(state_path, 16 << 20))
+        check(isinstance(previous, dict) and not previous.get('pending'))
+        check(interval in (6, 12, 24))
+        if now < previous['checked'] + interval * 3600:
+            return 0
+    initial = snapshot(dbpath, root, args)
+    channels, gen, rev, config, version, activation = initial
+    hours, minutes, pairs = config.split('|')
+    check(hours in ('0', '6', '12', '24'))
+    if args.scheduled and (hours == '0' or now < previous['checked'] + int(hours) * 3600):
+        return 0
+    if not args.scheduled and not args.playlist and (root / f'{args.source}.{rev}.source').is_file():
         if guide_hint(private(root / f'{args.source}.{rev}.source', 64 << 20)[:65536]):
             print('XMLTV-Verweis in der Playlist erkannt.', file=sys.stderr)
     if args.playlist:
@@ -157,8 +281,11 @@ def main():
                 print('XMLTV-Verweis in der Playlist erkannt.', file=sys.stderr)
     overrides = dict(pair.split('=', 1) for pair in args.map)
     check(len(overrides) == len(args.map))
+    configured = dict(pair.split('=', 1) for pair in pairs.split(',') if pair)
+    overrides = {**configured, **overrides}
+    offset = int(minutes) if args.minutes is None else args.minutes
     with args.xmltv.open('rb') as guide:
-        mapping, body = plan(guide.read((64 << 20) + 1), channels, overrides, args.minutes)
+        mapping, body = plan(guide.read((64 << 20) + 1), channels, overrides, offset)
     src = 'iptv-' + args.source
     lines = []
     for native in channels:
@@ -167,10 +294,24 @@ def main():
         else:
             print(f'{native} offen, bitte --map verwenden', file=sys.stderr)
     fragment = '\n'.join(lines)
-    digest = hashlib.sha256(f'{args.port}/{gen}/{rev}/{fragment}\n'.encode() + body).hexdigest()
-    if args.publish:
-        check(mapping and len(mapping) == len(channels) and args.publish == digest)
+    digest = hashlib.sha256(f'{args.port}/{gen}/{rev}/{activation}/{version}/{fragment}\n'.encode() + body).hexdigest()
+    if args.publish or args.scheduled:
+        check(mapping and len(mapping) == len(channels))
+        scope = hashlib.sha256(f'{args.backend}/{args.port}/{rev}/{activation}/{offset}/{fragment}'.encode()).hexdigest()
+        state = dict(scope=scope, checked=now, content=hashlib.sha256(body).hexdigest(),
+                     coverage=coverage(body))
+        if args.scheduled:
+            check(previous['scope'] == scope)
+            check(preserves(previous['coverage'], state['coverage'], now))
+            if previous['content'] == state['content']:
+                save_state(state_path, state)
+                return 0
+        else:
+            check(args.publish == digest)
+        check(snapshot(dbpath, root, args) == initial)
+        save_state(state_path, {'pending': True})
         send(args.port, src, body)
+        save_state(state_path, state)
         print('Extepg hat die XMLTV-Anfrage angenommen.', file=sys.stderr)
     else:
         if fragment:
@@ -185,6 +326,6 @@ def main():
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except (ValueError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
+    except (ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
             OverflowError, http.client.HTTPException):
         sys.exit('IPTV-EPG nicht bestätigt. Quelle, Zuordnung, XMLTV und Extepg prüfen.')

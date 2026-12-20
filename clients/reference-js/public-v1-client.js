@@ -945,6 +945,14 @@
   }
   function iptvSourcePayload(options,body) {
     iptvPath(options,'sources');
+    if(body&&body.kind==='guide'){
+      const {generation,version,...fields}=body;
+      if(!fields.sourceId||typeof generation!=='string'||!/^[0-9a-f]{32}$/.test(generation)||
+         !Number.isSafeInteger(version)||version<0||typeof fields.input!=='string'||fields.input.length>32768||
+         !/^(0|6|12|24)\|-?[0-9]{1,4}\|[A-Za-z0-9_=.,-]*$/.test(fields.input))throw new Error('Invalid IPTV guide');
+      const base=iptvSourcePayload(options,{...fields,kind:'m3u-url'});
+      return {...base,kind:'guide',generation,version};
+    }
     if(body&&body.kind==='selection'){
       const {generation,version,corrections,...fields}=body;
       if(!fields.sourceId||typeof generation!=='string'||!/^[0-9a-f]{32}$/.test(generation)||
