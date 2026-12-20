@@ -40,6 +40,8 @@ int main(int argc, char** argv) {
     assert(owner.refreshStream(*active,next).state==PersistentRefreshState::published);
     const auto latest=repo.read("backend-a",source->sourceId);
     assert(latest&&latest->activeGeneration!=active->activeGeneration);
+    assert(!locators.readAll(source->sourceId,active->activeGeneration));
+    assert(repo.pruneInactive(*active,active->activeGeneration)==0);
     const auto nextPage=repo.page(*latest,{});
     assert(nextPage&&nextPage->size()==3&&nextPage->at(1).entryId==id);
     assert(nextPage->at(0).entryId!=page->at(1).entryId);

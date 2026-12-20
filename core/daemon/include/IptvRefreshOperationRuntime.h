@@ -4,6 +4,7 @@
 #include "MutationOperationRepository.h"
 #include "../../../addons/iptv/include/IptvNativeImport.h"
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -31,6 +32,9 @@ public:
         const std::string& sourceId,std::int64_t revision,std::uint64_t backendGeneration,
         const std::string& idempotencyKey,Admission admission,
         Import importTask={},std::string fingerprint={});
+    using Check=std::function<std::uint64_t(const PlaylistSchedule&)>;
+    void schedule(std::string backend,Check check);
+    void runDue(const std::string& backend,const Check& check);
     void stop();
 private:
     using Operation=operations::MutationOperation;
@@ -46,7 +50,9 @@ private:
     Notify notify_;
     std::function<void()> catalogChanged_;
     std::mutex mutex_;
-    std::thread worker_;
+    std::thread worker_,timer_;
+    std::mutex timerMutex_;
+    std::condition_variable wake_;
     std::atomic<bool> stopping_{false},running_{false};
     bool available_=false;
 };

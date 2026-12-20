@@ -96,6 +96,13 @@ struct Reader {
     }
 };
 }
+void M3uPrivateLocators::retire(const std::string& source,const std::string& generation) const {
+    const auto name=filename(source,generation);
+    if(name.empty())return;
+    Fd dir(::open(directory_.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+    struct stat st{};
+    if(privateType(dir.value,true,st))::unlinkat(dir.value,name.c_str(),0);
+}
 bool M3uPrivateLocators::prepare(const std::string& source,const std::string& generation,
                                 const std::vector<PrivateLocator>& entries) const {
     const auto name=filename(source,generation);

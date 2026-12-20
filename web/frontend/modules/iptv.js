@@ -534,6 +534,31 @@
     const reloadButton=button(doc,'Quellen neu laden',()=>{if(operationId)void readOperation();else void reload(selected&&selected.sourceId);});const opStatus=element(doc,'p','');opStatus.setAttribute('role','status');
     const filters=element(doc,'details'),panel=element(doc,'fieldset');
     filters.appendChild(element(doc,'summary','Senderauswahl anpassen'));filters.appendChild(panel);
+    const schedule=element(doc,'fieldset');
+    schedule.hidden=true;
+    function showSchedule(data,item,valid){
+      if(!activation.desiredEnabled||!Number.isSafeInteger(data.refreshVersion))return;
+      const hours=element(doc,'select');
+      for(const h of ['0','6','12','24'])hours.appendChild(option(doc,h,h==='0'?'Aus':'Alle '+h+' Stunden'));
+      hours.value=String(data.refreshHours);
+      const note=element(doc,'p',data.refreshDue?'Geplant ab '+new Date(data.refreshDue*1000).toLocaleString('de-DE'):'Automatik ausgeschaltet.');
+      const apply=button(doc,'Zeitplan speichern',async()=>{
+        if(!valid()||busy||operationId)return;
+        busy=true;controls();
+        try{
+          await api.saveIptvSource({...clientOptions(options),headers:headers()},{sourceId:item.sourceId,
+            expectedRevision:item.revision,name:item.name,kind:'schedule',input:hours.value,
+            generation:item.generation,version:data.refreshVersion});
+          if(!valid())return;
+          opStatus.textContent='Zeitplan für die Playlist gespeichert.';
+          await readSelection(item,filters.open);
+        }catch(_){if(valid())note.textContent='Zeitplan nicht gespeichert. Bitte Quellen neu laden.';}
+        finally{busy=false;if(current())controls();}
+      });
+      schedule.replaceChildren(field(doc,'Playlist automatisch aktualisieren',hours),note,
+        element(doc,'p','Neue Sender erscheinen in der Playlist. VDR-Sender werden weder angelegt noch gelöscht.'),apply);
+      schedule.hidden=false;
+    }
     const guide=element(doc,'details'),guidePanel=element(doc,'fieldset');
     guide.hidden=true;
     guide.appendChild(element(doc,'summary','Fernsehprogramm (XMLTV)'));
@@ -582,7 +607,7 @@
     }
     let filterEpoch=0;
     const account=element(doc,'p');account.setAttribute('role','status');
-    for(const node of [title,activate,status,field(doc,'Quelle',picker),account,field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus,filters,guide])parent.appendChild(node);
+    for(const node of [title,activate,status,field(doc,'Quelle',picker),account,field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus,schedule,filters,guide])parent.appendChild(node);
     let activation=options.activation,sources=[],selected=null,busy=false,operationId='',operationStream=null,disposed=false,epoch=0;
     const current=()=>!disposed&&parent.isConnected!==false;
     let importing=false;
@@ -592,12 +617,13 @@
         return submit({generation:source.generation,entryId:item.entryId,selectionVersion:version});
     });parent.appendChild(preview.host);
     const headers=()=>options.mutationHeaders?options.mutationHeaders():{};
-    function controls(){guidePanel.disabled=panel.disabled=busy||!!operationId;activate.textContent=activation.desiredEnabled?'Deaktivieren':'Aktivieren';activate.disabled=busy;save.disabled=busy;refresh.disabled=busy||!selected||!activation.desiredEnabled||!!operationId;for(const e of [picker,mode,name,url,server,user,password,output,reloadButton])e.disabled=busy;picker.disabled=save.disabled=busy||!!operationId;}
+    function controls(){schedule.disabled=guidePanel.disabled=panel.disabled=busy||!!operationId;activate.textContent=activation.desiredEnabled?'Deaktivieren':'Aktivieren';activate.disabled=busy;save.disabled=busy;refresh.disabled=busy||!selected||!activation.desiredEnabled||!!operationId;for(const e of [picker,mode,name,url,server,user,password,output,reloadButton])e.disabled=busy;picker.disabled=save.disabled=busy||!!operationId;}
     async function readSelection(item,open){
       preview.reset(null);
       const request=++filterEpoch;
       const valid=()=>current()&&request===filterEpoch&&selected===item;
       filters.hidden=!item||!item.generation||!item.catalogCurrent;
+      schedule.hidden=true;schedule.replaceChildren();
       guide.hidden=true;guidePanel.replaceChildren();
       filters.open=false;panel.replaceChildren();
       if(filters.hidden)return;
@@ -606,6 +632,7 @@
         const data=await api.getIptvSources({...clientOptions(options),query:{sourceId:item.sourceId,generation:item.generation}});
         if(!valid())return;
         if(data.sourceId!==item.sourceId||data.generation!==item.generation)throw new Error('Stale IPTV selection');
+        showSchedule(data,item,valid);
         showGuide(data,item,valid);
         if(activation.desiredEnabled)preview.reset(item,data.version);
         filters.open=open||filters.open;

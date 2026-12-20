@@ -945,6 +945,14 @@
   }
   function iptvSourcePayload(options,body) {
     iptvPath(options,'sources');
+    if(body&&body.kind==='schedule'){
+      const {generation,version,...fields}=body;
+      if(!fields.sourceId||typeof generation!=='string'||!/^[0-9a-f]{32}$/.test(generation)||
+         !Number.isSafeInteger(version)||version<0||!['0','6','12','24'].includes(fields.input))
+        throw new Error('Invalid playlist schedule');
+      const base=iptvSourcePayload(options,{...fields,kind:'m3u-url'});
+      return {...base,kind:'schedule',generation,version};
+    }
     if(body&&body.kind==='guide'){
       const {generation,version,...fields}=body;
       if(!fields.sourceId||typeof generation!=='string'||!/^[0-9a-f]{32}$/.test(generation)||

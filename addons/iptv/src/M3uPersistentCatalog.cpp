@@ -13,8 +13,21 @@ struct Pending {
     IptvCatalogRepository& repository;
     const SourceMetadata& source;
     const std::string& generation;
+    const M3uPrivateLocators& locators;
     bool published=false;
-    ~Pending() { if(!published) repository.abandon(source,generation); }
+    ~Pending() {
+        try {
+            if(!published&&!repository.abandon(source,generation))return;
+            const auto& retired=published?source.activeGeneration:generation;
+            if(retired.empty()||(published&&retired==generation))return;
+            // begin() allocates a fresh generation. Retired IDs cannot be reactivated.
+            locators.retire(source.sourceId,retired);
+            for(;;) {
+                const auto removed=repository.pruneInactive(source,retired);
+                if(!removed||*removed<1000)break;
+            }
+        } catch(...) { /* Cleanup cannot roll back a completed publication. */ }
+    }
 };
 std::string randomEntryId() {
     std::array<unsigned char,16> bytes{};
@@ -73,7 +86,7 @@ PersistentRefreshResult M3uPersistentCatalog::publishLive(const SourceMetadata& 
         return {PersistentRefreshState::acquisitionFailed};
     const auto generation=repository_.begin(source);
     if(!generation)return {PersistentRefreshState::stale};
-    Pending pending{repository_,source,*generation};
+    Pending pending{repository_,source,*generation,locators_};
     const auto result=persist(source,*generation,catalog,cancellation,mayPublish);
     pending.published=result==PersistentRefreshState::published;
     return {result,M3uRefreshResult::published,200,pending.published?*generation:std::string{}};
@@ -84,7 +97,7 @@ PersistentRefreshResult M3uPersistentCatalog::refreshStream(const SourceMetadata
     if(cancellation&&cancellation()) return {PersistentRefreshState::acquisitionFailed,M3uRefreshResult::cancelled};
     const auto generation=repository_.begin(source);
     if(!generation) return {PersistentRefreshState::stale};
-    Pending pending{repository_,source,*generation};
+    Pending pending{repository_,source,*generation,locators_};
     M3uSourceCatalog candidate;
     const auto acquired=refreshM3uStream(candidate,candidate.beginRefresh(cancellation),input,limits);
     if(acquired!=M3uRefreshResult::published) return {PersistentRefreshState::acquisitionFailed,acquired};
@@ -100,7 +113,7 @@ PersistentRefreshResult M3uPersistentCatalog::refreshHttp(const SourceMetadata& 
     if(cancellation&&cancellation()) return {PersistentRefreshState::acquisitionFailed,M3uRefreshResult::cancelled};
     const auto generation=repository_.begin(source);
     if(!generation) return {PersistentRefreshState::stale};
-    Pending pending{repository_,source,*generation};
+    Pending pending{repository_,source,*generation,locators_};
     M3uSourceCatalog candidate;
     const auto acquired=refreshM3uHttp(candidate,candidate.beginRefresh(cancellation),url,limits);
     if(acquired.catalog!=M3uRefreshResult::published)

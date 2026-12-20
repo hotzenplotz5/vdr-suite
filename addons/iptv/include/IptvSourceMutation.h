@@ -68,7 +68,7 @@ inline bool parseSourceMutation(const std::string& body, SourceMutationRequest& 
         !c.consume(',') || !c.key("name") || !c.string(q.name,256) ||
         !c.consume(',') || !c.key("kind") || !c.string(q.kind,16) ||
         !c.consume(',') || !c.key("input") || !c.string(q.input,64*1024)) return false;
-    if(q.kind=="guide") {
+    if(q.kind=="guide"||q.kind=="schedule") {
         if(q.sourceId.empty()||!c.consume(',')||!c.key("generation")||!c.string(q.generation,32)||q.generation.size()!=32||
             !c.consume(',')||!c.key("version")||!c.signedInteger(q.version)||q.version<0)return false;
     }
@@ -95,9 +95,10 @@ inline bool parseSourceMutation(const std::string& body, SourceMutationRequest& 
         if(q.expectedRevision!=0) return false;
     } else if (q.expectedRevision<=0 || q.sourceId.size()!=32 ||
         !std::all_of(q.sourceId.begin(),q.sourceId.end(),[](char ch){return (ch>='0'&&ch<='9')||(ch>='a'&&ch<='f');})) return false;
-    if ((q.kind!="m3u-url" && q.kind!="xtream" && q.kind!="xtream-live" && q.kind!="selection" && q.kind!="guide") || q.name.empty() || q.input.empty() ||
+    if ((q.kind!="m3u-url" && q.kind!="xtream" && q.kind!="xtream-live" && q.kind!="selection" && q.kind!="guide" && q.kind!="schedule") || q.name.empty() || q.input.empty() ||
         std::any_of(q.name.begin(),q.name.end(),[](unsigned char ch){return ch<0x20||ch==0x7f;}) ||
         std::any_of(q.input.begin(),q.input.end(),[](unsigned char ch){return ch<=0x20||ch==0x7f;})) return false;
+    if(q.kind=="schedule"&&q.input!="0"&&q.input!="6"&&q.input!="12"&&q.input!="24")return false;
     out=std::move(q);
     return true;
 }

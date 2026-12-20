@@ -31,7 +31,12 @@ struct CatalogGroup {
 // storage and entry identity reconciliation. No URLs, credentials or raw
 // provider options belong in this repository. No network I/O under its lease.
 struct IptvFacet { std::string tag, group, correction; std::int64_t count; };
+struct PlaylistSchedule {
+    std::string source,actor;
+    std::int64_t revision=0,activation=0,version=0,due=0,hours=0;
+};
 struct IptvSelection {
+    PlaylistSchedule schedule;
     std::string choices="*|*|*";
     std::int64_t version=0;
     std::vector<IptvFacet> facets;
@@ -42,6 +47,10 @@ class IptvCatalogRepository final {
 public:
     explicit IptvCatalogRepository(Database& db) : db_(db) {}
     bool ensureSchema();
+    bool saveSchedule(const SourceMetadata&,const PlaylistSchedule&);
+    std::optional<PlaylistSchedule> nextSchedule(const std::string& backend,std::int64_t time);
+    bool scheduleCurrent(const std::string& backend,const PlaylistSchedule&);
+    void deferSchedule(const std::string& backend,const PlaylistSchedule&,std::int64_t next);
     bool saveGuide(const SourceMetadata&, std::int64_t version, const std::string& settings);
     std::optional<IptvSelection> selection(const SourceMetadata& source);
     bool saveSelection(const SourceMetadata& expected, std::int64_t version,

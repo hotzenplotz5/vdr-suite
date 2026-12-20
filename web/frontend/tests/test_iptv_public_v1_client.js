@@ -30,6 +30,10 @@ async function run(){
   const post=calls.at(-1);
   await api.getIptvSources({...options,query:{sourceId,generation}});
   assert.equal(new URL(calls.at(-1).url).searchParams.get('generation'),generation);
+  const schedule={sourceId,expectedRevision:1,name:'Test',kind:'schedule',input:'12',generation,version:0};
+  await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},schedule);
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...schedule});
+  assert.throws(()=>api.saveIptvSource(options,{...schedule,input:'1'}));
   const guide={sourceId,expectedRevision:1,name:'Test',kind:'guide',input:'6|0|',generation,version:0};
   await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},guide);
   assert.deepEqual(JSON.parse(calls.at(-1).init.body),{backendId:'local',...guide});

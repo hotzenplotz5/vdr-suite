@@ -66,6 +66,9 @@ bool IptvCatalogRepository::ensureSchema() {
         "revision INTEGER NOT NULL,active_revision INTEGER NOT NULL DEFAULT 0,"
         "active_generation TEXT NOT NULL DEFAULT '',pending_generation TEXT NOT NULL DEFAULT '',"
         "PRIMARY KEY(backend_id,source_id));"
+        "CREATE TABLE IF NOT EXISTS iptv_schedule (backend_id TEXT,source_id TEXT,revision INTEGER NOT NULL,"
+        "actor TEXT NOT NULL,activation INTEGER NOT NULL,version INTEGER NOT NULL,hours INTEGER NOT NULL,"
+        "due INTEGER NOT NULL,PRIMARY KEY(backend_id,source_id));"
         "CREATE TABLE IF NOT EXISTS iptv_guide (backend_id TEXT,source_id TEXT,revision INTEGER NOT NULL,"
         "version INTEGER NOT NULL,settings TEXT NOT NULL,PRIMARY KEY(backend_id,source_id));"
         "CREATE TABLE IF NOT EXISTS iptv_selection (backend_id TEXT,source_id TEXT,version INTEGER NOT NULL,"
@@ -262,6 +265,14 @@ std::optional<IptvSelection> IptvCatalogRepository::selection(const SourceMetada
     IptvSelection result;
     if(!current||current->activeGeneration!=e.activeGeneration||e.activeGeneration.empty()||
         !preferences(db_,e,result))return {};
+    Statement schedule(db_,"SELECT version,hours,due FROM iptv_schedule WHERE backend_id=?1 AND source_id=?2 AND revision=?3");
+    if(!key(schedule,e)||!schedule.number(3,current->revision))return {};
+    const int scheduled=schedule.step();
+    if(scheduled==SQLITE_ROW) {
+        result.schedule.version=schedule.integer(0);
+        result.schedule.hours=schedule.integer(1);
+        result.schedule.due=schedule.integer(2);
+    } else if(scheduled!=SQLITE_DONE)return {};
     Statement guide(db_,"SELECT version,settings FROM iptv_guide WHERE backend_id=?1 AND source_id=?2 AND revision=?3");
     if(!key(guide,e)||!guide.number(3,current->revision))return {};
     const int state=guide.step();
@@ -287,6 +298,54 @@ std::optional<IptvSelection> IptvCatalogRepository::selection(const SourceMetada
     }
     if(rc!=SQLITE_DONE)return {};
     return result;
+}
+bool IptvCatalogRepository::saveSchedule(const SourceMetadata& e,const PlaylistSchedule& p) {
+    if(p.actor.empty()||p.actor.size()>160||p.activation<=0||p.version<0||p.version==INT64_MAX||
+       (p.hours!=0&&p.hours!=6&&p.hours!=12&&p.hours!=24)||e.activeGeneration.empty())return false;
+    auto lease=db_.acquireTransactionLease();
+    Statement save(db_,"INSERT INTO iptv_schedule SELECT ?1,?2,?3,?4,?5,?6+1,?7,"
+        "CASE WHEN ?7=0 THEN 0 ELSE CAST(strftime('%s','now') AS INTEGER)+?7*3600 END "
+        "FROM iptv_sources WHERE backend_id=?1 AND source_id=?2 AND revision=?3 AND active_revision=?3 "
+        "AND active_generation=?8 AND ?6=COALESCE((SELECT version FROM iptv_schedule "
+        "WHERE backend_id=?1 AND source_id=?2 AND revision=?3),0) "
+        "ON CONFLICT(backend_id,source_id) DO UPDATE SET revision=?3,actor=?4,activation=?5,"
+        "version=?6+1,hours=?7,due=excluded.due");
+    return key(save,e)&&save.number(3,e.revision)&&save.text(4,p.actor)&&save.number(5,p.activation)&&
+        save.number(6,p.version)&&save.number(7,p.hours)&&save.text(8,e.activeGeneration)&&changed(db_,save);
+}
+std::optional<PlaylistSchedule> IptvCatalogRepository::nextSchedule(const std::string& backend,std::int64_t time) {
+    auto lease=db_.acquireTransactionLease();
+    Statement s(db_,"SELECT p.source_id,p.actor,p.revision,p.activation,p.version,p.due,p.hours "
+        "FROM iptv_schedule p JOIN iptv_sources c USING(backend_id,source_id,revision) "
+        "WHERE p.backend_id=?1 AND p.hours IN (6,12,24) AND p.due<=?2 AND c.active_revision=p.revision "
+        "ORDER BY p.due,p.source_id LIMIT 1");
+    if(!s.text(1,backend)||!s.number(2,time)||s.step()!=SQLITE_ROW)return {};
+    return PlaylistSchedule{s.value(0),s.value(1),s.integer(2),s.integer(3),s.integer(4),s.integer(5),s.integer(6)};
+}
+void IptvCatalogRepository::deferSchedule(const std::string& backend,const PlaylistSchedule& p,std::int64_t next) {
+    auto lease=db_.acquireTransactionLease();
+    Statement s(db_,"UPDATE iptv_schedule SET due=?1 WHERE backend_id=?2 AND source_id=?3 "
+        "AND revision=?4 AND version=?5 AND due=?6");
+    if(s.number(1,next)&&s.text(2,backend)&&s.text(3,p.source)&&s.number(4,p.revision)&&
+       s.number(5,p.version)&&s.number(6,p.due))s.step();
+}
+bool IptvCatalogRepository::scheduleCurrent(const std::string& backend,const PlaylistSchedule& p) {
+    auto lease=db_.acquireTransactionLease();
+    Statement s(db_,"SELECT c.pending_generation FROM iptv_schedule p JOIN iptv_sources c "
+        "USING(backend_id,source_id,revision) WHERE backend_id=?1 AND source_id=?2 AND revision=?3 "
+        "AND p.version=?4 AND p.hours>0");
+    if(!s.text(1,backend)||!s.text(2,p.source)||!s.number(3,p.revision)||!s.number(4,p.version)||
+       s.step()!=SQLITE_ROW)return false;
+    const auto pending=s.value(0);
+    if(pending.empty())return true;
+    Statement table(db_,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='iptv_native_binding'");
+    if(table.step()!=SQLITE_ROW)return false;
+    if(!table.integer(0))return true;
+    Statement lost(db_,"SELECT 1 FROM iptv_native_binding b WHERE backend=?1 AND source=?2 "
+        "AND revision=?3 AND verified=1 AND NOT EXISTS (SELECT 1 FROM iptv_catalog_entries c "
+        "WHERE c.backend_id=?1 AND c.source_id=?2 AND c.generation=?4 AND c.entry_id=b.entry AND c.kind='live') LIMIT 1");
+    return lost.text(1,backend)&&lost.text(2,p.source)&&lost.number(3,p.revision)&&lost.text(4,pending)&&
+        lost.step()==SQLITE_DONE;
 }
 bool IptvCatalogRepository::saveGuide(const SourceMetadata& e,std::int64_t version,const std::string& settings) {
     if(version<0||version==INT64_MAX||settings.size()>32768||e.activeGeneration.empty())return false;

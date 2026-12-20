@@ -25,9 +25,43 @@ IptvRefreshOperationRuntime::IptvRefreshOperationRuntime(Database& database,
   : database_(database),operations_(operations),repository_(repository),sourceRuntime_(sourceRuntime),
     notify_(std::move(notify)),catalogChanged_(std::move(catalogChanged)) {available_=recover(Family)&&recover(Native);}
 IptvRefreshOperationRuntime::~IptvRefreshOperationRuntime(){stop();}
+void IptvRefreshOperationRuntime::runDue(const std::string& backend,const Check& check) {
+    if(stopping_||running_)return;
+    const auto time=now();
+    const auto due=repository_.nextSchedule(backend,time);
+    if(!due)return;
+    const auto p=*due;
+    const auto generation=check(p);
+    bool accepted=false;
+    if(generation) {
+        const auto result=start(backend,p.actor,p.source,p.revision,generation,
+            "scheduled-"+std::to_string(p.revision)+"-"+std::to_string(p.version)+"-"+std::to_string(p.due),
+            [this,backend,p,generation,check] {
+                return !stopping_&&check(p)==generation&&repository_.scheduleCurrent(backend,p);
+            });
+        accepted=result.statusCode==202;
+    }
+    repository_.deferSchedule(backend,p,time+(accepted?p.hours*3600:300));
+}
+void IptvRefreshOperationRuntime::schedule(std::string backend,Check check) {
+    if(!available_||backend.empty()||timer_.joinable())return;
+    timer_=std::thread([this,backend=std::move(backend),check=std::move(check)] {
+        std::unique_lock<std::mutex> lock(timerMutex_);
+        while(!wake_.wait_for(lock,std::chrono::minutes(1),[this]{return stopping_.load();})) {
+            lock.unlock();
+            try {runDue(backend,check);} catch (...) { /* Retry admission on the next tick. */ }
+            lock.lock();
+        }
+    });
+}
 void IptvRefreshOperationRuntime::stop() {
+    {
+        std::lock_guard<std::mutex> lock(timerMutex_);
+        stopping_.store(true);
+    }
+    wake_.notify_all();
+    if(timer_.joinable())timer_.join();
     std::lock_guard<std::mutex> lock(mutex_);
-    stopping_.store(true);
     if(worker_.joinable()) worker_.join();
 }
 bool IptvRefreshOperationRuntime::advance(Operation& op,State next,const std::string& result) {

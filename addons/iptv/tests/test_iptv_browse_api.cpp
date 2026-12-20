@@ -47,6 +47,19 @@ int main() {
     assert(db.execute("CREATE TABLE iptv_native_binding AS SELECT backend_id backend,source_id source,"
         "entry_id entry,1 revision,10001 tid,entry_id='id1' verified FROM iptv_catalog_entries"));
     const auto active=*repo.read("a",source->sourceId);
+    PlaylistSchedule schedule;
+    schedule.actor="admin";schedule.activation=3;schedule.hours=6;
+    assert(repo.saveSchedule(active,schedule)&&!repo.saveSchedule(active,schedule));
+    const auto plan=repo.nextSchedule("a",INT64_MAX);
+    assert(plan&&plan->hours==6&&plan->version==1&&repo.scheduleCurrent("a",*plan));
+    assert(!repo.nextSchedule("b",INT64_MAX));
+    const auto next=repo.begin(active);
+    assert(next&&!repo.scheduleCurrent("a",*plan));
+    assert(repo.append(active,*next,{{"id1","News","News","live","",0}}));
+    assert(repo.scheduleCurrent("a",*plan)&&repo.abandon(active,*next));
+    schedule.hours=0;schedule.version=1;
+    assert(repo.saveSchedule(active,schedule)&&!repo.scheduleCurrent("a",*plan));
+    assert(!repo.nextSchedule("a",INT64_MAX));
     assert(repo.saveGuide(active,0,"6|-60|I-1-10001-1=One.de"));
     assert(!repo.saveGuide(active,0,"12|0|"));
     assert(!repo.saveGuide(active,1,"6|0|I-1-10002-1=Unknown"));

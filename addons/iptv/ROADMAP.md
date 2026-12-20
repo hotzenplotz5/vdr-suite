@@ -378,3 +378,29 @@ to see the last recorded result and time for this revision. This indicates
 Extepg HTTP acceptance, unchanged data, failure or uncertain delivery.
 Check the service journal for errors before a source snapshot is available
 or when the timer is inactive. No live timer health or VDR readback is implied.
+
+### IPTV.3 — scheduled playlist reconciliation
+
+In IPTV settings select a current source and save a playlist interval
+(Off by default, 6, 12 or 24 hours). This schedule is independent of the
+XMLTV timer. The daemon checks one due local source per minute and submits
+through the existing single refresh worker and operation journal. The first
+attempt is due one interval after saving. Overdue work is checked on startup
+after the first minute. Admission failures postpone the attempt five minutes.
+Accepted attempts advance the due time even if the provider subsequently fails.
+The setting shows the due time, not evidence of successful publication.
+
+Admin sources detail includes refreshHours, refreshVersion and refreshDue
+(Unix seconds). Save with kind schedule, input as a decimal interval string,
+current generation, source revision and schedule version. Replacing the
+source resets the schedule. Re-save after reactivation or changing the
+responsible admin. Dispatch and publication check actor, grant, activation
+revision, schedule version and backend generation. The timer never edits
+the VDR channel list. Stable identities pick up rotated locators. A scheduled
+candidate missing a verified native binding is rejected in full. Check
+provider changes before a manual refresh, which retains its existing policy.
+No disappearance protection is provided for unbound catalog entries.
+Ordinary retired generations and abandoned candidates are cleaned up in
+bounded SQL batches. Crash-orphan recovery remains separate work.
+
+IPTV.7 remains reserved for native timer and recording integration.

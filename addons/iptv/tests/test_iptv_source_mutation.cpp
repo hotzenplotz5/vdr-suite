@@ -11,6 +11,12 @@ int main() {
     const std::string id(32,'a');
     const std::string url="https://example.test/playlist?token=fixture";
     SourceMutationRequest q;
+    for(const std::string interval:{"0","6","12","24","1","junk"}) {
+        auto request=body("backend-a",id,"2","schedule",interval);
+        request.pop_back();
+        request+=",\"generation\":\""+id+"\",\"version\":0}";
+        assert(parseSourceMutation(request,q)==(interval!="1"&&interval!="junk"));
+    }
     auto guide=body("backend-a",id,"2","guide","12|0|");
     assert(!parseSourceMutation(guide,q));
     guide.pop_back();

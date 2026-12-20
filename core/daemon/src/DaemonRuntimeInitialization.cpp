@@ -7903,6 +7903,21 @@ bool DaemonRuntime::initialize()
         enabled = repository && intent.intent.desiredEnabled;
         return std::nullopt;
     };
+    const auto authorizeRefresh=[this](const std::string& backend,const std::string& actorId,
+        std::int64_t activationRevision)->std::uint64_t {
+                auto lease=database_.acquireTransactionLease();
+                if(!backendAgentIdentityRepository_||!mediaImportGrantRepository_||!mediaImportActivationIntents_)
+                    return 0;
+                const auto identity=backendAgentIdentityRepository_->findActor(actorId);
+                if(!identity||!identity->active||identity->revoked||identity->type!=ActorType::User)return 0;
+                const auto grants=mediaImportGrantRepository_->findActiveGrantsForActor(actorId);
+                if(!grants.available||std::none_of(grants.grants.begin(),grants.grants.end(),
+                    [](const PermissionGrant& g){return g.permission=="role.admin"&&g.backendId=="*";}))return 0;
+                const auto current=mediaImportActivationIntents_->readForAdmission("iptv",backend);
+                return current.status==vdrsuite::addons::IntentStatus::ok&&current.intent.desiredEnabled&&
+                    current.intent.revision==activationRevision ?
+                    BackendRuntimeGenerationRepository(database_).latestGeneration(backend) : 0;
+    };
     if (iptvSourceRuntime_ && iptvCatalogRepository_ && mutationOperationRepository_) {
         const auto bridge=config_.suiteBridge();
         if(bridge.enabled&&(bridge.host=="127.0.0.1"||bridge.host=="localhost")) {
@@ -7921,6 +7936,10 @@ bool DaemonRuntime::initialize()
             [hub=deviceLiveEventHub_](const std::string& operationId) {
                 if(hub)hub->publishOperation(operationId);
             },[this] {recordingCompletionWakeup_.notifyPending(iptvCatalogChangedHint_);});
+        iptvRefreshOperations_->schedule(bridge.backendId,
+            [authorizeRefresh,iptvPayloadAvailable,backend=bridge.backendId](const vdrsuite::iptv::PlaylistSchedule& p) {
+                return iptvPayloadAvailable()?authorizeRefresh(backend,p.actor,p.activation):0;
+            });
     }
     browserHttpServer->setIptvPlaybackMutation(
         [this,iptvAdmission](const RequestSecurityContext& actor,const std::string& body,
@@ -7959,8 +7978,8 @@ bool DaemonRuntime::initialize()
                 liveMediaSessionController_->handleIptvRequest(
                     body,actor.actor.actorId,authorizedBackend,resolve),true);
         });
-    const auto sourceOperation=[this,iptvAdmission](bool native) {
-        return [this,iptvAdmission,native](const RequestSecurityContext& actor,const std::string& body,
+    const auto sourceOperation=[this,iptvAdmission,authorizeRefresh](bool native) {
+        return [this,iptvAdmission,native,authorizeRefresh](const RequestSecurityContext& actor,const std::string& body,
             const std::string& idempotencyKey)->ApiResponse {
             using namespace vdrsuite::iptv;
             NativeImportRequest q;
@@ -7987,20 +8006,9 @@ bool DaemonRuntime::initialize()
             // Durable actor grants and activation are re-read before dispatch
             // and under the same DB lease as catalog publication. Do not read
             // the mutable in-memory backend registry on the worker thread.
-            const auto admission=[this,backend=q.backendId,actorId=actor.actor.actorId,
+            const auto admission=[authorizeRefresh,backend=q.backendId,actorId=actor.actor.actorId,
                 activationRevision,generation] {
-                auto lease=database_.acquireTransactionLease();
-                if(!backendAgentIdentityRepository_||!mediaImportGrantRepository_||!mediaImportActivationIntents_)
-                    return false;
-                const auto identity=backendAgentIdentityRepository_->findActor(actorId);
-                if(!identity||!identity->active||identity->revoked||identity->type!=ActorType::User)return false;
-                const auto grants=mediaImportGrantRepository_->findActiveGrantsForActor(actorId);
-                if(!grants.available||std::none_of(grants.grants.begin(),grants.grants.end(),
-                    [](const PermissionGrant& g){return g.permission=="role.admin"&&g.backendId=="*";}))return false;
-                const auto current=mediaImportActivationIntents_->readForAdmission("iptv",backend);
-                return current.status==vdrsuite::addons::IntentStatus::ok&&current.intent.desiredEnabled&&
-                    current.intent.revision==activationRevision&&
-                    BackendRuntimeGenerationRepository(database_).latestGeneration(backend)==generation;
+                return authorizeRefresh(backend,actorId,activationRevision)==generation;
             };
             IptvRefreshOperationRuntime::Import work;
             std::string fingerprint;
@@ -8024,7 +8032,7 @@ bool DaemonRuntime::initialize()
     browserHttpServer->setIptvRefreshMutation(sourceOperation(false));
     browserHttpServer->setIptvImportMutation(sourceOperation(true));
     browserHttpServer->setIptvSourceMutation(
-        [this,iptvAdmission](const RequestSecurityContext&,const std::string& body)->ApiResponse {
+        [this,iptvAdmission](const RequestSecurityContext& actor,const std::string& body)->ApiResponse {
             using namespace vdrsuite::iptv;
             SourceMutationRequest q;
             if (!parseSourceMutation(body,q))
@@ -8050,7 +8058,16 @@ bool DaemonRuntime::initialize()
                 if (!existing) return browse_detail::error(404,"iptv_source_unavailable");
                 if (existing->revision!=q.expectedRevision)
                     return browse_detail::error(409,"iptv_source_revision_conflict");
-                if(q.kind=="guide") {
+                if(q.kind=="schedule") {
+                    PlaylistSchedule plan;
+                    plan.activation=activationRevision;
+                    plan.actor=actor.actor.actorId;
+                    plan.hours=std::stoi(q.input);
+                    plan.version=q.version;
+                    if(!enabled||existing->activeGeneration!=q.generation||!repository->saveSchedule(*existing,plan))
+                        return browse_detail::error(409,"iptv_schedule_conflict");
+                    saved=existing;
+                } else if(q.kind=="guide") {
                     if(!enabled||existing->activeGeneration!=q.generation||
                         !repository->saveGuide(*existing,q.version,q.input))
                         return browse_detail::error(409,"iptv_guide_conflict");

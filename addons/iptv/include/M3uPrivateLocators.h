@@ -14,6 +14,7 @@ struct PrivateLocator {
 class M3uPrivateLocators final {
 public:
     explicit M3uPrivateLocators(std::string directory) : directory_(std::move(directory)) {}
+    void retire(const std::string& source,const std::string& generation) const;
     bool prepare(const std::string& source, const std::string& generation,
                  const std::vector<PrivateLocator>& entries) const;
     std::optional<PrivateLocator> read(const std::string& source, const std::string& generation,

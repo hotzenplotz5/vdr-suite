@@ -77,6 +77,21 @@ int main() {
     assert(verified.state==MutationOperationState::succeeded&&verified.resultReference=="I-1-10001-1");
     assert(submit("entry-a").operation.operationId==verified.operationId&&imports==1);
     assert(submit("entry-b").statusCode==409);
+    const auto before=*repository.read("backend",source->sourceId);
+    PlaylistSchedule plan;
+    plan.actor="actor";plan.activation=7;plan.hours=6;
+    assert(repository.saveSchedule(before,plan));
+    assert(db.execute("UPDATE iptv_schedule SET due=1"));
+    const auto allow=[](const PlaylistSchedule& p){return p.activation==7?1u:0u;};
+    for(int i=0;i<200&&repository.nextSchedule("backend",2);++i) {
+        worker.runDue("backend",allow);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(!repository.nextSchedule("backend",2));
+    for(int i=0;i<200&&repository.read("backend",source->sourceId)->activeGeneration==before.activeGeneration;++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(repository.read("backend",source->sourceId)->activeGeneration!=before.activeGeneration);
+    worker.schedule("backend",allow);
     worker.stop();
     assert(notifications>=5);
     assert(worker.start("backend","actor",source->sourceId,1,1,"third",[]{return true;}).statusCode==503);
