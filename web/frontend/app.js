@@ -1760,6 +1760,10 @@ function createEpgTimerFromDetail(container, event, channel, button) {
   // An uncertain POST must never become another CREATE with a fresh key
   // just because the browser did not receive the backend outcome.
   container.dataset.epgTimerSubmissionPending = 'true';
+  if(container.iptvProgrammeCurrent){
+    payload.expectedProgramme={startTime:event.startTime,endTime:event.endTime,title:event.title,
+      current:container.iptvProgrammeCurrent};
+  }
   return api.fetchClientEpgTimerIntentCreate(payload)
     .then(result => {
       if (container.dataset.epgTimerState === 'present') return result;
@@ -4556,10 +4560,41 @@ document.addEventListener('vdr-suite:hevc-activity-changed', function () {
   if (selectedModule === 'overview') renderHevcHomeActivity();
 });
 
+async function iptvProgrammeDetail(event,channel,backend,valid) {
+  const active=()=>valid()&&selectedModule==='iptv'&&browserSessionFrontendActive&&
+    selectedEpgBackendId()===backend&&iptvBackend===backend;
+  if(!active()||event.channelId!==channel.channelId)return null;
+  const loader=window.VdrSuiteDeferredFrontendRuntimes;
+  if(loader&&typeof loader.loadEpgDetail==='function')await loader.loadEpgDetail();
+  if(!active())return null;
+  const detail=createEpgEventDetailCard(event,channel);
+  detail.iptvProgrammeCurrent=()=>active()&&Number(event.endTime)>Date.now()/1000;
+  if(!event.eventId){
+    const create=detail.querySelector('[data-epg-create-timer-action="true"]');
+    if(create)create.remove();
+    detail.appendChild(addText(document.createElement('p'),'Direkter Timer nicht verfügbar. Die VDR-Ereignis-ID fehlt.'));
+  }
+  detail.addEventListener('click',click=>{
+    if(!active()||Number(event.endTime)<=Date.now()/1000){
+      click.preventDefault();
+      click.stopImmediatePropagation();
+      showEpgTimerStatus(detail,false,'Programm aktualisieren','Die Auswahl ist nicht mehr aktuell.');
+    }
+  },true);
+  return detail;
+}
+
 function renderSelectedModule(data) {
   if(selectedModule==='iptv'){
     if(!iptvMount&&iptvBackend===selectedBackendId&&window.VdrSuiteIptv&&iptvClient)
       iptvMount=window.VdrSuiteIptv.mount(detailDataElement,{api:iptvClient,backendId:iptvBackend,
+        programmeDetail:iptvProgrammeDetail,
+        openModule:name=>{
+          if(selectedModule==='iptv'&&['timers','searchtimers','recordings2'].includes(name)){
+            const tab=document.querySelector('.module-tab[data-module="'+name+'"]');
+            if(tab&&!tab.hidden&&!tab.disabled)tab.click();
+          }
+        },
         createSource:window.VdrSuiteIptv.catalogEvents,onRevoked:()=>refreshIptvVisibility(selectedBackendId)});
     return;
   }

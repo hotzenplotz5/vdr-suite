@@ -588,6 +588,11 @@
               !(Number(event.endTime) > Number(event.startTime))) {
             throw new Error('EPG-Ereignis oder revisionssicherer ETag fehlt. Kein Timer gesendet.');
           }
+          const expected = input.expectedProgramme;
+          if (expected && (!expected.current() || Number(event.startTime) !== expected.startTime ||
+              Number(event.endTime) !== expected.endTime || event.title !== expected.title)) {
+            throw new Error('Das Programm hat sich geändert. Bitte die Sendung erneut auswählen.');
+          }
           return requestJson('/api/v1/epg/timer-intents',
             queryMutationOptions(jsonPostOptions({
               payload: {backendId, channelId, eventId},

@@ -404,3 +404,20 @@ Ordinary retired generations and abandoned candidates are cleaned up in
 bounded SQL batches. Crash-orphan recovery remains separate work.
 
 IPTV.7 remains reserved for native timer and recording integration.
+
+### IPTV.7a — native EPG recording actions
+
+For a verified IPTV channel choose **Aufnahme planen**. The browser requests
+a single public v1 EPG window (12 hours, up to 192 entries) on demand.
+Select a programme to open the existing EPG detail and search timer editor.
+Opening the panel never submits a timer. The direct timer action requires
+an eventId from the native cache. Before the existing ETag-protected intent
+POST the client checks the selected backend, channel, event ID, title,
+start and end against the fresh event and checks that the selection is
+still live. No fallback to a provider ID, title match or manual timer.
+Timer readback, conflicts, search timers, recordings and playback remain
+in their existing modules. Navigation opens the respective module without
+assuming that a matching recording exists.
+
+Still pending: installed VDR proof of timer assignment, IPTV device capacity
+and conflicts, search timer execution, actual recording and playback.

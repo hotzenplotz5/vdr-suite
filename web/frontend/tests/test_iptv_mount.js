@@ -39,7 +39,35 @@ async function run(){
     saveIptvSource:async(o,b)=>{writes.push({o,b});return {sourceId};},
     refreshIptvSource:async(o,b)=>{writes.push({o,b});return {operationId};},
     getOperation:async()=>({data:{operationId,backendId:'local',state}})};
-  const view=window.VdrSuiteIptv.mount(parent,{api,backendId:'local',createSource:()=>stream});await flush();
+  const opened=[],cards=[];
+  let windows=0,partial=false;
+  api.getEpgWindow=async({query:q})=>{
+    ++windows;
+    assert.equal(q.untilTime-q.fromTime,43200);
+    assert.equal(q.channelId,'I-1-10001-1');
+    const base={channelId:q.channelId,startTime:String(q.fromTime),endTime:String(q.fromTime+3600)};
+    return {backendId:q.backendId,channelId:q.channelId,meta:{partial},items:[
+      {...base,title:'Movie',eventId:'81234'},{...base,title:'No ID',id:'secret'},
+      {...base,title:'Foreign',channelId:'C-1'}]};
+  };
+  const view=window.VdrSuiteIptv.mount(parent,{api,backendId:'local',createSource:()=>stream,
+    openModule:name=>opened.push(name),programmeDetail:async(event,channel,backend,valid)=>{
+      cards.push({event,channel,backend,valid});return doc.createElement('article');
+    }});await flush();
+  assert.equal(windows,0);
+  const pressProgramme=async label=>{parent.find(e=>e.textContent.endsWith(label)).emit('click');await flush();};
+  await pressProgramme('Aufnahme planen');
+  assert(!parent.find(e=>e.textContent.endsWith('Foreign')));
+  await pressProgramme('· Movie');
+  assert.equal(cards[0].event.eventId,'81234');assert.equal(cards[0].channel.channelId,'I-1-10001-1');
+  assert.equal(cards[0].backend,'local');assert(cards[0].valid());
+  await pressProgramme('· No ID');assert.equal(cards[1].event.eventId,'');assert(!cards[0].valid());
+  await pressProgramme('Timer und Konflikte');await pressProgramme('Suchtimer');await pressProgramme('Aufnahmen');
+  assert.deepEqual(opened,['timers','searchtimers','recordings2']);
+  await pressProgramme('Programm schließen');assert(!cards[1].valid());
+  partial=true;await pressProgramme('Aufnahme planen');
+  assert(parent.find(e=>e.textContent==='Programm nicht verfügbar.'));
+  assert(!parent.find(e=>e.textContent.endsWith('· Movie')));
   parent.find(e=>e.textContent==='Jetzt und danach').emit('click');await flush();
   assert(parent.find(e=>e.textContent==='Jetzt · <Live>'));
   assert(parent.find(e=>e.textContent==='<News>'));assert.equal(reads[0].limit,50);

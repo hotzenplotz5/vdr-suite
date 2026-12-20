@@ -157,6 +157,64 @@
       } catch(error) {if(current()&&epoch===pageEpoch&&request===groupEpoch)status.textContent=message(error);}
       finally{if(current()&&request===groupEpoch){groupsBack.disabled=groupPages.length<2;groupsNext.disabled=groupCursor===null;}}
     }
+    function addProgramme(row,item,valid) {
+      if(typeof api.getEpgWindow!=='function'||typeof options.programmeDetail!=='function')return;
+      const backendId=options.backendId,channelId=item.nativeChannelId;
+      const box=element(doc,'section'),notice=element(doc,'p'),events=element(doc,'div'),detail=element(doc,'div');
+      notice.setAttribute('role','status');
+      box.hidden=true;
+      let serial=0,selection=0;
+      const toggle=button(doc,'Aufnahme planen',async()=>{
+        if(!valid())return;
+        const request=++serial;
+        box.hidden=!box.hidden;
+        toggle.setAttribute('aria-expanded',String(!box.hidden));
+        toggle.textContent=box.hidden?'Aufnahme planen':'Programm schließen';
+        events.replaceChildren();detail.replaceChildren();
+        if(box.hidden)return;
+        const live=()=>valid()&&request===serial;
+        const fromTime=Math.floor(Date.now()/1000),untilTime=fromTime+12*3600;
+        notice.textContent='Lade Programm …';
+        try{
+          const data=await api.getEpgWindow({...clientOptions(options,pageAbort.signal),
+            query:{backendId,channelId,fromTime,untilTime,limit:192}});
+          if(!live())return;
+          if(data.backendId!==backendId||data.channelId!==channelId||data.meta?.partial!==false||
+             !Array.isArray(data.items)||data.items.length>192)throw new Error();
+          const entries=[];
+          for(const event of data.items){
+            const start=Number(event.startTime),end=Number(event.endTime);
+            if(event.channelId!==channelId||typeof event.title!=='string'||!event.title.trim()||
+              !Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<=0||end<=start||
+              start>=untilTime||end<=fromTime)continue;
+            // Only project the API's native ID. Never substitute a cache key or provider ID.
+            const eventId=typeof event.eventId==='string'&&/^[A-Za-z0-9._:-]{1,160}$/.test(event.eventId)?
+              event.eventId:'';
+            const programme={channelId,eventId,title:event.title,subtitle:typeof event.subtitle==='string'?event.subtitle:'',
+              startTime:start,endTime:end,durationSeconds:end-start};
+            const time=new Date(start*1000).toLocaleString('de-DE',{weekday:'short',hour:'2-digit',minute:'2-digit'});
+            entries.push(button(doc,time+' · '+event.title,async()=>{
+              if(!live())return;
+              const chosen=++selection;
+              const current=()=>live()&&chosen===selection;
+              detail.replaceChildren();
+              if(end<=Date.now()/1000){notice.textContent='Sendung beendet. Programm erneut öffnen.';return;}
+              try{
+                const card=await options.programmeDetail(programme,{channelId,name:item.name},backendId,current);
+                if(current()&&card)detail.replaceChildren(card);
+              }catch(_){if(current())notice.textContent='Sendungsdetails nicht verfügbar.';}
+            }));
+          }
+          notice.textContent=entries.length?(data.page?.hasMore?'Programmausschnitt · erste 192 Einträge':'Nächste 12 Stunden'):'Keine Sendungen im EPG.';
+          events.replaceChildren(...entries);
+        }catch(_){if(live())notice.textContent='Programm nicht verfügbar.';}
+      });
+      toggle.setAttribute('aria-expanded','false');
+      box.appendChild(notice);box.appendChild(detail);box.appendChild(events);
+      if(options.openModule)for(const [name,label] of [['timers','Timer und Konflikte'],['searchtimers','Suchtimer'],['recordings2','Aufnahmen']])
+        box.appendChild(button(doc,label,()=>{if(valid())options.openModule(name);}));
+      row.appendChild(toggle);row.appendChild(box);
+    }
     function addGuide(row,item,valid) {
       const channelId=item.nativeChannelId,backendId=options.backendId;
       if(!/^I-1-[1-6][0-9]{4}-1$/.test(channelId)||typeof api.getEpgNowNext!=='function')return;
@@ -182,6 +240,7 @@
         finally{show.disabled=false;}
       });
       row.appendChild(show);row.appendChild(info);
+      addProgramme(row,item,valid);
     }
     async function loadChannels(after,direction=0,tune=false) {
       if(!current()||!selected||!selected.generation)return;
