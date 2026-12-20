@@ -212,3 +212,34 @@ Beim Entfernen einer Quelle entfällt beim nächsten erfolgreichen Abgleich die 
 dynamische systemd-Freigabe. Eine vorhandene ACL bleibt bestehen.
 Der Abgleich startet keinen Import- oder Löschauftrag.
 Reale Tests mit den von der Distribution ausgewählten Ordnern bleiben offen.
+
+## PERM.15 – Native Aufnahmefreigabe ohne Paket-Pfadvorgabe
+
+Fehlt auf einer bestehenden lokalen Installation jede Medienpfadvorgabe,
+wird das gespeicherte Inventar trotzdem beim First-Run und beim Speichern
+abgeglichen. Das Aufnahmeziel muss mit der vorhandenen Hostautorität
+übereinstimmen: explizite native Recording-Root-Zuordnung oder der
+tatsächliche VDR-Dienstprozess mit eindeutigem `-v` / `--video`.
+Bei einem ohne Argumente gestarteten VDR wird die root-eigene native
+Konfiguration unter `/etc/vdr/conf.d` berücksichtigt.
+Die bestehende Dienstidentität und der lokale Backend-Bezug bleiben erhalten.
+
+Ohne explizite Medienrichtlinie erhält der bereits nativ beschreibbare
+Aufnahmeordner die passende dynamische systemd-Freigabe. Zusätzliche ACLs
+für das Aufnahmeziel und den vorhandenen VDR-Refresh-Marker setzen eine
+privilegierte native Pfadautorität voraus. Alte restriktive ACLs bleiben
+wirksam. Gespeicherte Quellen auf demselben separaten Datenmount werden
+nur dann automatisch freigegeben, wenn der Agent sie bereits nach
+nativen Dateisystemrechten lesen, traversieren und beschreiben kann.
+Kein neuer ACL-Grant allein aufgrund einer Webeingabe.
+
+Explizite Host-/Paketpfadvorgaben bleiben unverändert maßgeblich; separate
+Quellmounts, nicht verifizierbare VDR-Pfade und fehlende native Quellrechte
+sind ohne solche Vorgaben nicht automatisch bestätigt. Der alte exakt
+bekannte yaVDR-Media-Tools-Drop-in wird beim Abgleich akzeptiert, aber
+nicht geändert. Die Suite-eigene Runtime-Freigabe bleibt getrennt.
+
+Die fokussierten Tests überprüfen den Bestands-First-Run ohne Paketpfade,
+eine abweichende Inventar-Zielangabe, fehlende native Rechte, fremde Mounts,
+Vorrang expliziter Richtlinien sowie den alten Drop-in. Die reale Abnahme
+auf MLD und yaVDR bleibt separat erforderlich.

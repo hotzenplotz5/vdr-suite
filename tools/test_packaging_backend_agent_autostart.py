@@ -9,7 +9,7 @@ import stat
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from unittest.mock import Mock, patch
 
 SOURCE = Path(__file__).resolve().parent / "vdr_suite_backend_agent_autostart.py"
@@ -110,6 +110,138 @@ class AutostartTests(unittest.TestCase):
                 self.assertEqual([x.args[0] for x in opened.call_args_list], ["/srv/a", "/srv/tv"])
                 self.assertEqual(acl.call_count, 1)
                 self.assertEqual(acl.call_args.args[1:], (42, True))
+
+    def test_native_video_directory_parser(self):
+        for args in (["-v", "/data/tv"], ["--video=/data/tv"],
+                     ["-v/data/tv"], ["--video", "/data/tv"]):
+            self.assertEqual(subject.native_video_argument(args), "/data/tv")
+        for args in ([], ["-v"], ["-v", "/etc/../data/tv"], ["--video=/"],
+                     ["-v/data/tv", "--video=/srv/tv"], ["--", "-v/data/tv"]):
+            self.assertIsNone(subject.native_video_argument(args))
+        with patch.dict(os.environ, {"VDR_SUITE_RECORDING_VIDEO_ROOTS":
+                                      "default=/data/tv;remote=/srv/tv"}, clear=True):
+            self.assertEqual(subject.native_recording_root("default"), ("/data/tv", True))
+            self.assertEqual(subject.native_recording_root("unknown"), (None, False))
+
+    def test_native_video_conf_d_ignores_plugin_options_and_rejects_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "conf.d"
+            directory.mkdir()
+            main = directory / "00-vdr.conf"
+            main.write_text("[vdr]\n# ignored\n--video=/srv/vdr/video.00\n")
+            plugin = directory / "50-plugin.conf"
+            plugin.write_text("[plugin]\n-v /etc/systemd\n")
+            real_lstat = Path.lstat
+            def root_lstat(path):
+                info = real_lstat(path)
+                return Mock(st_uid=0, st_mode=stat.S_IFDIR | 0o755 if
+                            path == directory or path in directory.parents else info.st_mode)
+            with (patch.object(Path, "lstat", root_lstat),
+                  patch.object(subject, "read_root_owned_media_dropin", side_effect=lambda p: p.read_text())):
+                self.assertEqual(subject.native_video_configuration(directory), "/srv/vdr/video.00")
+                (directory / "90-vdr.conf").write_text("[vdr]\n-v /data/tv\n")
+                self.assertIsNone(subject.native_video_configuration(directory))
+
+    def test_native_source_only_on_separate_recording_mount_with_dac(self):
+        account = Mock(pw_uid=42, pw_gid=42, pw_name="vdr")
+        with (patch.object(subject, "media_directory",
+                           side_effect=lambda *a, **k: os.open("/", os.O_RDONLY)) as opened,
+              patch.object(subject, "mount_id") as mount,
+              patch.object(subject, "native_account_writable", return_value=True) as dac):
+            mount.side_effect = [1, 2, 2]
+            self.assertTrue(subject.automatic_source_writable("/data/movies", "/data/tv", account))
+            opened.assert_called_with("/data/movies", same_mount=True)
+            dac.assert_called_once_with("/data/movies", account)
+            mount.side_effect = [1, 2, 3]
+            self.assertFalse(subject.automatic_source_writable("/etc/systemd", "/data/tv", account))
+            mount.side_effect = [1, 1]
+            self.assertFalse(subject.automatic_source_writable("/srv/movies", "/srv/tv", account))
+            mount.side_effect = [1, 2, 2]
+            dac.return_value = False
+            self.assertFalse(subject.automatic_source_writable("/data/movies", "/data/tv", account))
+            self.assertFalse(subject.automatic_source_writable("/data/tv/sub", "/data/tv", account))
+            self.assertFalse(subject.automatic_source_writable("/data", "/data/tv", account))
+
+    def test_first_run_discovers_native_paths_without_packaged_media_policy(self):
+        account = Mock(pw_uid=42, pw_gid=42, pw_name="vdr")
+        unit = dict(User="vdr", Group="vdr", FragmentPath="/usr/lib/systemd/system/" + subject.UNIT,
+                    DropInPaths="", ExecStart=subject.AGENT_BIN + " --config " + str(subject.CONFIG))
+        rows = ("default\tlocal-media-import\t/data/movies\t/data/tv\t*\tMovies\n"
+                "default\tlocal-media-root-0001\t/etc/systemd\t/data/tv\t*\tR\n")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            ledger = root / "inventory"
+            ledger.write_text(rows)
+            lock = root / "lock"
+            lock.touch()
+            with ExitStack() as stack:
+                for name, value in (("MEDIA_LOCK", lock), ("MEDIA_LEDGER", ledger),
+                                    ("MEDIA_LOCAL", root / "local"), ("MEDIA_VENDOR", root / "vendor"),
+                                    ("MEDIA_RUNTIME", root / "runtime")):
+                    stack.enter_context(patch.object(subject, name, value))
+                for name, value in (("read_config", "default"), ("properties", unit),
+                                    ("local_control_plane_configured", True),
+                                    ("first_run_agent_state", "IDENTITY_PRESENT")):
+                    stack.enter_context(patch.object(subject, name, return_value=value))
+                stack.enter_context(patch.object(subject.pwd, "getpwnam", return_value=account))
+                stack.enter_context(patch.object(subject.os, "fstat", return_value=Mock(
+                    st_uid=0, st_mode=stat.S_IFREG | 0o644)))
+                stack.enter_context(patch.object(subject.os, "geteuid", return_value=0))
+                stack.enter_context(patch.object(subject, "read_root_owned_media_dropin",
+                                                 side_effect=lambda p: p.read_text()))
+                stack.enter_context(patch.object(subject, "media_directory",
+                                                 side_effect=lambda path: os.open(tmp, os.O_RDONLY)))
+                native = stack.enter_context(patch.object(subject, "native_recording_root",
+                                                          return_value=("/data/tv", True)))
+                writable = stack.enter_context(patch.object(subject, "native_account_writable",
+                                                            return_value=True))
+                source = stack.enter_context(patch.object(subject, "automatic_source_writable",
+                                                          side_effect=lambda path, *_: path == "/data/movies"))
+                acl = stack.enter_context(patch.object(subject, "apply_directory_acl"))
+                marker = stack.enter_context(patch.object(subject, "apply_recording_marker_acl"))
+                sync = stack.enter_context(patch.object(subject, "sync_media_namespace"))
+                stack.enter_context(patch.object(subject, "apply_native_media_policy"))
+                self.assertEqual(subject.automatic_first_run(), "ALREADY_CONFIGURED")
+                sync.assert_called_once_with({"/data/tv", "/data/movies"})
+                acl.assert_not_called()  # Native DAC was already sufficient.
+                marker.assert_called_once()
+                self.assertEqual(source.call_count, 2)
+                # A web-supplied target is never native authority.
+                native.return_value = ("/srv/other", True)
+                subject.reconcile_media_paths()
+                sync.assert_called_with(set())
+                marker.assert_called_once()
+                # Unprivileged VDR may not authorize a new recording ACL.
+                native.return_value = ("/data/tv", False)
+                writable.return_value = False
+                subject.reconcile_media_paths()
+                sync.assert_called_with({"/data/movies"})
+                acl.assert_not_called()
+                # Explicit host policy, including an empty one, still wins.
+                (root / "local").touch()
+                native.reset_mock()
+                subject.reconcile_media_paths()
+                sync.assert_called_with(set())
+                native.assert_not_called()
+                acl.assert_not_called()
+
+    def test_legacy_media_tools_override_is_reviewed_only_for_reconciliation(self):
+        unit = {"DropInPaths": subject.MEDIA_DROPINS[0]}
+        legacy = ("[Service]\nReadWritePaths=/srv/vdr/video.00\nExecStart=\nExecStart=" +
+                  subject.AGENT_BIN + " --config " + str(subject.CONFIG) +
+                  " --enable-media-import --enable-media-shrink"
+                  " --media-shrink-state-dir /var/lib/vdr-suite/backend-agent/media-shrink\n")
+        with patch.object(subject, "read_root_owned_media_dropin", return_value=legacy) as read:
+            self.assertTrue(subject.reviewed_media_dropins(unit, allow_legacy=True))
+            self.assertFalse(subject.reviewed_media_dropins(unit))
+            read.return_value = legacy.replace(" --enable-media-import", " --unexpected")
+            self.assertFalse(subject.reviewed_media_dropins(unit, allow_legacy=True))
+
+    def test_recording_marker_acl_does_not_grant_execute(self):
+        import struct
+        acl = subject.directory_acl(None, 0o644, 12345, grant=6)
+        entries = list(struct.iter_unpack("<HHI", acl[4:]))
+        self.assertIn((2, 6, 12345), entries)
 
     def test_media_acl_never_unmasks_existing_permissions(self):
         import struct
