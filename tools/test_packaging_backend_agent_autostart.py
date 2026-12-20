@@ -142,6 +142,41 @@ class AutostartTests(unittest.TestCase):
                 (directory / "90-vdr.conf").write_text("[vdr]\n-v /data/tv\n")
                 self.assertIsNone(subject.native_video_configuration(directory))
 
+    def test_yaVDR_native_alias_and_namespace_only_media_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            video = base / "video.00"
+            video.mkdir()
+            alias = base / "video"
+            alias.symlink_to(video, target_is_directory=True)
+            other = base / "other"
+            other.mkdir()
+            self.assertEqual(subject.verified_native_recording_root(str(alias), str(video)),
+                             str(video))
+            self.assertEqual(subject.verified_native_recording_root(str(video), str(alias)),
+                             str(video))
+            self.assertIsNone(subject.verified_native_recording_root(str(alias), str(other)))
+            # The temp directory lies below a non-root-owned or world-
+            # writable parent. Namespace inspection works, ACL inspection
+            # remains forbidden.
+            fd = subject.media_directory(str(video), namespace_only=True)
+            os.close(fd)
+            with self.assertRaises((subject.NotReady, OSError)):
+                subject.media_directory(str(video))
+            with self.assertRaises(OSError):
+                subject.media_directory(str(alias), namespace_only=True)
+            account = Mock(pw_uid=42, pw_gid=42, pw_name="vdr")
+            with (patch.object(subject, "native_account_writable", return_value=True) as dac,
+                  patch.object(subject, "apply_directory_acl") as acl,
+                  patch.object(subject, "apply_recording_marker_acl") as marker):
+                self.assertTrue(subject.prepare_native_recording_namespace(str(video), account, True))
+                acl.assert_not_called()
+                marker.assert_not_called()
+                dac.return_value = False
+                self.assertFalse(subject.prepare_native_recording_namespace(str(video), account, True))
+                acl.assert_not_called()
+                marker.assert_not_called()
+
     def test_native_source_only_on_separate_recording_mount_with_dac(self):
         account = Mock(pw_uid=42, pw_gid=42, pw_name="vdr")
         with (patch.object(subject, "media_directory",
@@ -150,7 +185,7 @@ class AutostartTests(unittest.TestCase):
               patch.object(subject, "native_account_writable", return_value=True) as dac):
             mount.side_effect = [1, 2, 2]
             self.assertTrue(subject.automatic_source_writable("/data/movies", "/data/tv", account))
-            opened.assert_called_with("/data/movies", same_mount=True)
+            opened.assert_called_with("/data/movies", same_mount=True, namespace_only=True)
             dac.assert_called_once_with("/data/movies", account)
             mount.side_effect = [1, 2, 3]
             self.assertFalse(subject.automatic_source_writable("/etc/systemd", "/data/tv", account))
@@ -180,7 +215,7 @@ class AutostartTests(unittest.TestCase):
                                     ("MEDIA_RUNTIME", root / "runtime")):
                     stack.enter_context(patch.object(subject, name, value))
                 for name, value in (("read_config", "default"), ("properties", unit),
-                                    ("local_control_plane_configured", True),
+                                    ("local_control_plane_configured", False),
                                     ("first_run_agent_state", "IDENTITY_PRESENT")):
                     stack.enter_context(patch.object(subject, name, return_value=value))
                 stack.enter_context(patch.object(subject.pwd, "getpwnam", return_value=account))
@@ -190,7 +225,10 @@ class AutostartTests(unittest.TestCase):
                 stack.enter_context(patch.object(subject, "read_root_owned_media_dropin",
                                                  side_effect=lambda p: p.read_text()))
                 stack.enter_context(patch.object(subject, "media_directory",
-                                                 side_effect=lambda path: os.open(tmp, os.O_RDONLY)))
+                                                 side_effect=lambda path, **kw: os.open(tmp, os.O_RDONLY)))
+                stack.enter_context(patch.object(subject, "verified_native_recording_root",
+                                                 side_effect=lambda configured, target:
+                                                 target if configured == target or configured == "/data/video" else None))
                 native = stack.enter_context(patch.object(subject, "native_recording_root",
                                                           return_value=("/data/tv", True)))
                 writable = stack.enter_context(patch.object(subject, "native_account_writable",
@@ -206,6 +244,13 @@ class AutostartTests(unittest.TestCase):
                 acl.assert_not_called()  # Native DAC was already sufficient.
                 marker.assert_called_once()
                 self.assertEqual(source.call_count, 2)
+                # A native alias is sufficient for namespace only, without
+                # any new DAC or marker grant through the alias.
+                native.return_value = ("/data/video", True)
+                subject.reconcile_media_paths()
+                sync.assert_called_with({"/data/tv", "/data/movies"})
+                acl.assert_not_called()
+                marker.assert_called_once()
                 # A web-supplied target is never native authority.
                 native.return_value = ("/srv/other", True)
                 subject.reconcile_media_paths()

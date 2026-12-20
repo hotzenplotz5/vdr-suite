@@ -383,16 +383,18 @@ def mount_id(fd):
     raise NotReady("media mount identity unavailable")
 
 
-def media_directory(path, *, same_mount=False):
-    # A writable ancestor could swap a directory after checking it. Reject
-    # symlinks, mutable ancestors and unexpected owners before any ACL write.
+def media_directory(path, *, same_mount=False, namespace_only=False):
+    # DAC mutations always require stable root-owned ancestors. A namespace-
+    # only check may inspect directories owned by the native media accounts;
+    # callers must independently confirm native DAC and media scope.
+    # Neither mode follows symlinks during directory traversal.
     flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_RDONLY
     fd = os.open("/", flags)
     try:
         components = Path(path).parts[1:]
         for index, component in enumerate(components):
             info = os.fstat(fd)
-            if info.st_uid or info.st_mode & 0o022:
+            if not namespace_only and (info.st_uid or info.st_mode & 0o022):
                 raise NotReady("untrusted media parent")
             child = os.open(component, flags, dir_fd=fd)
             if same_mount and index == len(components) - 1:
@@ -595,6 +597,65 @@ def native_account_writable(path, account):
         return False
 
 
+def verified_native_recording_root(configured, target):
+    """Match the native VDR path and saved target by canonical directory.
+
+    yaVDR may use video and video.00 as aliases. Only the same resolved
+    directory is authorized; a different user-supplied target is not.
+    """
+    if not configured:
+        return None
+    try:
+        if media_roots(configured) != {configured} or media_roots(target) != {target}:
+            return None
+        native = str(Path(configured).resolve(strict=True))
+        saved = str(Path(target).resolve(strict=True))
+        if native != saved or media_roots(native) != {native}:
+            return None
+        fd = media_directory(native, namespace_only=True)
+        os.close(fd)
+        return native
+    except (NotReady, OSError, RuntimeError):
+        return None
+
+
+def prepare_native_recording_namespace(path, account, allow_acl):
+    """Select an already writable directory without changing native DAC.
+
+    A new ACL (including on the refresh marker) is still only permitted
+    on a directly configured path with stable root-owned ancestors.
+    """
+    if native_account_writable(path, account):
+        if allow_acl:
+            try:
+                fd = media_directory(path)
+                try:
+                    apply_recording_marker_acl(fd, account.pw_uid)
+                finally:
+                    os.close(fd)
+            except (NotReady, OSError):
+                # Existing native DAC is sufficient for namespace access.
+                print("Recording refresh marker ACL not applicable", file=sys.stderr)
+        return True
+    if not allow_acl:
+        return False
+    try:
+        fd = media_directory(path)
+        try:
+            apply_directory_acl(fd, account.pw_uid, False)
+            if not native_account_writable(path, account):
+                return False
+            try:
+                apply_recording_marker_acl(fd, account.pw_uid)
+            except (NotReady, OSError):
+                print("Recording refresh marker ACL not applicable", file=sys.stderr)
+            return True
+        finally:
+            os.close(fd)
+    except (NotReady, OSError):
+        return False
+
+
 def automatic_source_writable(path, video, account):
     """Restore namespace access only to already writable native media.
 
@@ -614,14 +675,14 @@ def automatic_source_writable(path, video, account):
             root_mount = mount_id(with_root)
         finally:
             os.close(with_root)
-        fd = media_directory(video)
+        fd = media_directory(video, namespace_only=True)
         try:
             video_mount = mount_id(fd)
         finally:
             os.close(fd)
         if video_mount == root_mount:
             return False
-        fd = media_directory(path, same_mount=True)
+        fd = media_directory(path, same_mount=True, namespace_only=True)
         try:
             if mount_id(fd) != video_mount:
                 return False
@@ -668,28 +729,33 @@ def reconcile_media_paths():
                 time.sleep(0.05)
         inventory = read_root_owned_media_dropin(MEDIA_LEDGER)
         selected = selected_media_roots(inventory, backend, allowed, children)
-        native, native_acl = None, False
-        # Keep explicit managed policy authoritative, including an
-        # explicitly empty policy. Use native discovery only as a fallback.
+        ready = set()
+        # Explicit managed policy wins. Without one, the root-owned local
+        # inventory, matching configured backend ID and verified native VDR
+        # path establish locality. A public HTTPS control-plane URL does not
+        # make these local filesystem resources remote.
         explicit_policy = any(key in os.environ for key in (
             "VDR_SUITE_MEDIA_WRITE_ROOTS", "VDR_SUITE_MEDIA_ACL_ROOTS",
             "VDR_SUITE_MEDIA_INHERIT_ROOTS")) or any(
                 p.exists() or p.is_symlink() for p in (MEDIA_LOCAL, MEDIA_VENDOR))
-        if not explicit_policy and backend == "default" and local_control_plane_configured():
-            native, native_acl = native_recording_root(backend)
-            if native and native == inventory.splitlines()[0].split("\t")[3]:
-                if native_acl or native_account_writable(native, account):
-                    selected.add(native)
-                    allowed.add(native)
+        if not explicit_policy:
+            configured, native_acl = native_recording_root(backend)
+            native = verified_native_recording_root(
+                configured, inventory.splitlines()[0].split("\t")[3])
+            if native:
+                # A canonical alias is enough for namespace-only access,
+                # never a reason to grant new DAC rights via a mutable link.
+                if prepare_native_recording_namespace(
+                        native, account, native_acl and native == configured):
+                    ready.add(native)
+                else:
+                    print("MEDIA_NATIVE_RECORDING_ROOT=NOT_WRITABLE", file=sys.stderr)
                 for row in inventory.splitlines():
                     source = row.split("\t")[2]
                     if automatic_source_writable(source, native, account):
-                        selected.add(source)
-                        allowed.add(source)
+                        ready.add(source)
             else:
-                native = None
                 print("MEDIA_NATIVE_RECORDING_ROOT=NOT_VERIFIED", file=sys.stderr)
-        ready = set()
         for path in sorted(selected):
             try:
                 child = path not in allowed
@@ -697,16 +763,6 @@ def reconcile_media_paths():
                 try:
                     if child or path in acl:
                         apply_directory_acl(fd, uid, path in inherit)
-                    if path == native:
-                        if native_acl and not native_account_writable(path, account):
-                            apply_directory_acl(fd, uid, False)
-                        if not native_account_writable(path, account):
-                            raise NotReady("native recording directory not writable")
-                        if native_acl:
-                            try:
-                                apply_recording_marker_acl(fd, uid)
-                            except (NotReady, OSError):
-                                print("Recording refresh marker ACL not applicable", file=sys.stderr)
                     ready.add(path)
                 finally:
                     os.close(fd)

@@ -243,3 +243,33 @@ Die fokussierten Tests überprüfen den Bestands-First-Run ohne Paketpfade,
 eine abweichende Inventar-Zielangabe, fehlende native Rechte, fremde Mounts,
 Vorrang expliziter Richtlinien sowie den alten Drop-in. Die reale Abnahme
 auf MLD und yaVDR bleibt separat erforderlich.
+
+### PERM.15 – Korrektur nach yaVDR-Hostdiagnose
+
+Die Aufnahme- und Importverzeichnisse auf dem yaVDR-Testsystem waren
+für `vdr` bereits nativ beschreibbar. Drei bisherige Prüfungen verhinderten
+den Namespace-Abgleich: öffentliche HTTPS-Adresse des Control Plane,
+abweichende Schreibweise `video` / `video.00` und nicht root-eigene bzw.
+gruppenbeschreibbare Medien-Elternverzeichnisse.
+
+Der Abgleich nutzt nun das vorhandene lokale root-eigene Inventar,
+den passenden konfigurierten Backend-Identifier und den nativen VDR-Pfad
+als Lokalitätsnachweis, unabhängig von der Control-Plane-URL. Zwei
+Aufnahmepfad-Schreibweisen gelten nur dann als identisch, wenn sie sich
+auf dasselbe kanonische Verzeichnis auflösen. Der Runtime-Drop-in
+verwendet dieses kanonische Ziel. Ein anderes Inventarziel bleibt
+unzulässig.
+
+Die reine Namespace-Freigabe bereits nativ beschreibbarer Verzeichnisse
+benötigt keine ACL-Änderung und akzeptiert native Medien-Elternverzeichnisse
+auch ohne root-Eigentum. Der Quellpfad muss weiterhin ohne Symlinks
+traversierbar sein, auf demselben separaten Datenmount liegen und darf
+das Aufnahmeziel nicht überlappen. Für jede neue ACL bleibt die strenge
+Prüfung der root-eigenen Elternverzeichnisse erhalten; über einen
+Aufnahmealias wird keine neue ACL vergeben. Explizite Hostrichtlinien
+haben weiterhin Vorrang.
+
+Die drei Diagnosebefunde werden in den isolierten Regressionstests
+abgedeckt. Ob beide Aufnahmepfade auf dem realen yaVDR-System tatsächlich
+identisch sind und der neue Runtime-Drop-in beide Freigaben enthält,
+muss der anschließende Hosttest bestätigen.
