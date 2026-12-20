@@ -273,3 +273,43 @@ Die drei Diagnosebefunde werden in den isolierten Regressionstests
 abgedeckt. Ob beide Aufnahmepfade auf dem realen yaVDR-System tatsächlich
 identisch sind und der neue Runtime-Drop-in beide Freigaben enthält,
 muss der anschließende Hosttest bestätigen.
+
+### PERM.15 – MLD-Neuinstallation und native Videoquellen
+
+Die MLD-Abnahme vom 20.12. zeigte weiterhin einen fehlenden
+Runtime-Drop-in; die ältere MLD-Diagnose belegte zudem den root-eigenen,
+für vdr nur lesbaren Importordner. Die frühere yaVDR-Abnahme deckte
+diesen DAC-Fall nicht ab.
+
+Ohne explizite Medienrichtlinie wird das verifizierte native VDR-Ziel
+nun schon vor dem ersten Speichern einer Quelle freigegeben. Ein
+vorhandenes Inventar muss weiterhin dem konfigurierten Backend und dem
+nativen Aufnahmeziel entsprechen. Bei fehlender Übereinstimmung
+werden keine Inventarpfade freigegeben.
+
+Für das native tv/video-Verzeichnislayout, wie es bei MLD verwendet
+wird, kann die Suite eine einzelne Access-ACL für eine gespeicherte
+direkte Video-Unterquelle vergeben. Der Container wird relativ zum
+privilegiert bestätigten Aufnahmeziel ermittelt; weder ein individueller
+Pfad noch ein Gerätepfad wird im Rezept hinterlegt. Die Quelle muss
+root gehören, bereits für vdr les- und traversierbar sein und stabile
+root-eigene Eltern besitzen. Mounts des eigentlichen Quellenordners,
+Symlinks, Überlappungen und Quellen außerhalb des Video-Containers werden
+nicht als neue ACL-Ziele akzeptiert. Auf dem System-Mount benötigt
+der Abgleich außerdem die root-eigene MLD-Paket-Layoutdeklaration.
+Explizite Hostrichtlinien bleiben vorrangig. Keine rekursiven ACLs,
+keine Änderungen an Quelldateien oder ihren Eigentümern.
+
+Das MLD-Staging und bbappend liefern jetzt die Wants-Verknüpfungen
+des Daemons auf die bestehende First-Run-Service- und Path-Unit sowie
+die native Layoutdeklaration. Bei einer laufenden Suite werden die
+vorhandenen First-Run-Units nach einem Live-Paketupgrade automatisch
+eingeplant. Der Paket-Hook startet keinen deaktivierten Daemon und
+erzwingt keinen Agent-Neustart. Fehlender Helper oder fehlende
+Konfiguration werden im First-Run-Journal ausdrücklich gemeldet.
+
+Isolierte Tests decken die Neuinstallation ohne Inventar, den ACL-Fall
+mit und ohne MLD-Layoutdeklaration, getrennte Datenmounts, die
+Paketabhängigkeiten und den Live-Upgrade-Hook ab. Die tatsächliche
+Übernahme in das externe MLD-Rezept und der Import-/Löschtest auf
+Skippys System bleiben offen.

@@ -197,6 +197,62 @@ class AutostartTests(unittest.TestCase):
             self.assertFalse(subject.automatic_source_writable("/data/tv/sub", "/data/tv", account))
             self.assertFalse(subject.automatic_source_writable("/data", "/data/tv", account))
 
+    def test_mld_native_layout_requires_exact_trusted_package_marker(self):
+        with patch.object(subject, "read_root_owned_media_dropin", return_value="mld-tv-video\n") as read:
+            self.assertTrue(subject.mld_native_video_layout())
+            read.assert_called_once_with(subject.MLD_MEDIA_LAYOUT)
+            read.return_value = "other"
+            self.assertFalse(subject.mld_native_video_layout())
+            read.side_effect = subject.NotReady("untrusted media path override")
+            self.assertFalse(subject.mld_native_video_layout())
+
+    def test_mld_root_owned_source_acl_uses_verified_native_video_container(self):
+        account = Mock(pw_uid=42, pw_gid=42, pw_name="vdr")
+        video = "/data/tv"
+        source = "/data/video/Filme"
+        with (patch.object(subject, "media_directory",
+                           side_effect=lambda *a, **k: os.open("/", os.O_RDONLY)) as opened,
+              patch.object(subject, "mount_id") as mount,
+              patch.object(subject.os, "fstat", return_value=Mock(st_uid=0)),
+              patch.object(subject, "native_account_access", return_value=True) as readable,
+              patch.object(subject, "native_account_writable", return_value=True) as writable,
+              patch.object(subject, "apply_directory_acl") as acl,
+              patch.object(subject, "mld_native_video_layout", return_value=False) as mld_layout):
+            mount.side_effect = [1, 2]
+            self.assertTrue(subject.automatic_native_source_acl(source, video, account, True))
+            opened.assert_called_with(source, same_mount=True)
+            readable.assert_called_with(source, account, os.R_OK | os.X_OK)
+            self.assertEqual(acl.call_args.args[1:], (42, False))
+            writable.assert_called_with(source, account)
+            acl.reset_mock()
+            # No native authority, no arbitrary path, no container itself,
+            # no nested path or source on the system mount.
+            for path, target, authority in (
+                    (source, video, False), ("/etc/systemd", video, True),
+                    ("/data/video", video, True), ("/data/video/Filme/extra", video, True),
+                    (source, "/data/other", True), ("/data/video/..", video, True)):
+                self.assertFalse(subject.automatic_native_source_acl(path, target, account, authority))
+            mount.side_effect = [1, 1]
+            self.assertFalse(subject.automatic_native_source_acl(source, video, account, True))
+            # The root-owned package declaration also covers MLD layouts
+            # sharing the system filesystem, within the same exact scope.
+            mld_layout.return_value = True
+            mount.side_effect = [1, 1]
+            self.assertTrue(subject.automatic_native_source_acl(source, video, account, True))
+            acl.reset_mock()
+            self.assertFalse(subject.automatic_native_source_acl("/etc/systemd", video, account, True))
+            mount.side_effect = [1, 2]
+            readable.return_value = False
+            self.assertFalse(subject.automatic_native_source_acl(source, video, account, True))
+            acl.assert_not_called()
+            # Traversal rejection covers symlinks, untrusted parents and
+            # nested mounts; no new ACL may be written in those cases.
+            opened.side_effect = subject.NotReady("unsafe media path")
+            mount.side_effect = [1]
+            readable.return_value = True
+            self.assertFalse(subject.automatic_native_source_acl(source, video, account, True))
+            acl.assert_not_called()
+
     def test_first_run_discovers_native_paths_without_packaged_media_policy(self):
         account = Mock(pw_uid=42, pw_gid=42, pw_name="vdr")
         unit = dict(User="vdr", Group="vdr", FragmentPath="/usr/lib/systemd/system/" + subject.UNIT,
@@ -262,6 +318,23 @@ class AutostartTests(unittest.TestCase):
                 subject.reconcile_media_paths()
                 sync.assert_called_with({"/data/movies"})
                 acl.assert_not_called()
+                # Exercise the new MLD fallback for a natively read-only
+                # source while the native recording root is authoritative.
+                native.return_value = ("/data/tv", True)
+                writable.return_value = True
+                ledger.write_text("default\tlocal-media-import\t/data/video/Filme\t/data/tv\t*\tMovies\n")
+                with patch.object(subject, "automatic_native_source_acl", return_value=True) as native_source:
+                    subject.reconcile_media_paths()
+                    native_source.assert_called_once_with("/data/video/Filme", "/data/tv", account, True)
+                    sync.assert_called_with({"/data/tv", "/data/video/Filme"})
+                # Before any inventory exists a fresh install still gets
+                # its native recording namespace, never source rights.
+                ledger.unlink()
+                with patch.object(subject, "automatic_native_source_acl") as native_source:
+                    subject.reconcile_media_paths()
+                    sync.assert_called_with({"/data/tv"})
+                    native_source.assert_not_called()
+                ledger.write_text(rows)
                 # Explicit host policy, including an empty one, still wins.
                 (root / "local").touch()
                 native.reset_mock()

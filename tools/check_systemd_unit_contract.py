@@ -173,7 +173,7 @@ def main() -> int:
             "Type=oneshot",
             "EnvironmentFile=-/etc/default/vdr-suite-daemon",
             "ExecStart=-/usr/bin/vdr-suite-media-calibrate --first-run --real-seconds 15",
-            "ExecStart=/bin/sh -c 'if [ -x /usr/sbin/vdr-suite-backend-agent-autostart ] && [ -f /etc/vdr-suite/backend-agent.conf ]; then exec /usr/sbin/vdr-suite-backend-agent-autostart --auto-first-run; fi'",
+            "ExecStart=/bin/sh -c 'if [ ! -x /usr/sbin/vdr-suite-backend-agent-autostart ]; then echo FIRST_RUN_HELPER=NOT_INSTALLED; elif [ ! -f /etc/vdr-suite/backend-agent.conf ]; then echo FIRST_RUN_HELPER=CONFIGURATION_REQUIRED; else exec /usr/sbin/vdr-suite-backend-agent-autostart --auto-first-run; fi'",
             "TimeoutStartSec=3h",
         ]),
         (FIRST_RUN_PATH_PATH, [

@@ -671,6 +671,14 @@ print("allowed" if allowed else "denied")
                       self.agent.read_text())
         self.assertIn("CHANNELS_CONF_PATH=/etc/vdr/channels.conf",
                       self.agent.read_text())
+        wants = self.package / "usr/lib/systemd/system/vdr-suite-daemon.service.wants"
+        for name in ("vdr-suite-first-run.service", "vdr-suite-first-run.path"):
+            self.assertEqual((wants / name).readlink(), Path("..") / name)
+        marker = self.package / "usr/lib/vdr-suite/native-media-layout.conf"
+        self.assertEqual(marker.read_text(), "mld-tv-video\n")
+        # Repeated package staging preserves the same links.
+        again = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(again.returncode, 0, again.stderr)
 
     def test_mld_bitbake_overlay_stages_unprivileged_agent_and_helper(self):
         # Reproduce do_install:append into an isolated DESTDIR, not a real
@@ -743,6 +751,10 @@ print("allowed" if allowed else "denied")
             for name in ("vdr-suite-first-run.path", "vdr-suite-first-run.service"):
                 self.assertEqual((unit_target.parent / name).read_bytes(),
                                  (unit_source.parent / name).read_bytes())
+                dependency = unit_target.parent / "vdr-suite-daemon.service.wants" / name
+                self.assertEqual(dependency.readlink(), Path("..") / name)
+            self.assertEqual((destination / "usr/lib/vdr-suite/native-media-layout.conf").read_text(),
+                             "mld-tv-video\n")
             # Native recipe variables drive the real shared staging tool.
             shutil.copyfile(ROOT / "tools/distribution_first_run_stage.py",
                             source_root / "tools/distribution_first_run_stage.py")
@@ -794,6 +806,23 @@ print("allowed" if allowed else "denied")
                 "systemd-tmpfiles --create vdr-suite-media-tools.conf",
                 "systemctl daemon-reload"])
             self.assertEqual(daemon_unit.read_bytes(), unchanged)
+            # Without any configured media root, the live upgrade still
+            # reloads unit definitions and queues the existing first-run.
+            acl.unlink()
+            trace.unlink()
+            subprocess.run(["sh", "-c", body], env=env, check=True)
+            self.assertEqual(trace.read_text().splitlines(), ["systemctl daemon-reload"])
+            after = re.search(r"(?ms)^pkg_postinst:\$\{PN\}:append\(\) \{\n(.*?)^\}", overlay)
+            self.assertIsNotNone(after)
+            upgrade = after.group(1).replace("/run/systemd/system", str(running))
+            subprocess.run(["sh", "-c", upgrade], env=env, check=True)
+            self.assertEqual(trace.read_text().splitlines()[-2:], [
+                "systemctl is-active --quiet vdr-suite-daemon.service",
+                "systemctl --no-block start vdr-suite-first-run.path vdr-suite-first-run.service"])
+            env["D"] = str(destination)
+            before = trace.read_bytes()
+            subprocess.run(["sh", "-c", upgrade], env=env, check=True)
+            self.assertEqual(trace.read_bytes(), before)
 
             # A stale SRCREV lacking either source must block package staging.
             for source, target, marker in (
@@ -841,6 +870,8 @@ print("allowed" if allowed else "denied")
         self.assertIn("ExecStart=-/usr/bin/vdr-suite-media-calibrate --first-run --real-seconds 15",
                       first_run_unit)
         self.assertIn("EnvironmentFile=-/etc/default/vdr-suite-daemon", first_run_unit)
+        self.assertIn("FIRST_RUN_HELPER=NOT_INSTALLED", first_run_unit)
+        self.assertIn("FIRST_RUN_HELPER=CONFIGURATION_REQUIRED", first_run_unit)
         self.assertNotIn("ConditionPathExists=", first_run_unit)
         self.assertIn("usr/bin/vdr-suite-media-calibrate", manifest)
         self.assertIn("After=network-online.target vdr.service vdr-suite-daemon.service",

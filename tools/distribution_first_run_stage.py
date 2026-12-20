@@ -307,7 +307,8 @@ def stage(root, origin, channels, ca_certificate_path=None,
     update_atomically(daemon, next_daemon)
 
 
-def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
+def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None,
+         package_finalize=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage-root", required=True)
     parser.add_argument("--control-plane-url", default="",
@@ -341,6 +342,8 @@ def main(status_prefix="DISTRIBUTION_FIRST_RUN_STAGE", package_preflight=None):
             stage(args.stage_root, args.control_plane_url, args.channels_source,
                   args.ca_certificate_path, args.media_write_root, args.media_acl_root,
                   args.media_recording_root, args.media_managed_root)
+            if package_finalize is not None:
+                package_finalize(args.stage_root)
     except (NotReady, OSError, UnicodeError) as exc:
         print(status_prefix + "=BLOCKED: " + str(exc), file=sys.stderr)
         return 1

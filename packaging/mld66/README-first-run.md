@@ -701,3 +701,35 @@ automatisch ab, auch für schon vorhandene Quellen. Bei gemischten Beständen
 mit reinen Lesequellen nur einzelne Schreibpfade freigeben. Das Löschen von
 Quelldateien benötigt weiterhin eine ausdrückliche Bestätigung. Einzelheiten und Grenzen im
 [PERM-Vertrag](../../docs/planning/media-path-permissions.md#perm14--automatischer-zugriff-auf-importquellen).
+
+### PERM.15 – MLD-Neuinstallation ohne individuelle Medienpfade
+
+Alle vier optionalen Werte `MLD_MEDIA_MANAGED_ROOTS`,
+`MLD_MEDIA_WRITE_ROOTS`, `MLD_MEDIA_ACL_ROOTS` und
+`MLD_MEDIA_RECORDING_ROOT` können für das native tv/video-Layout leer
+bleiben. Keine persönlichen Verzeichnisse im Rezept eintragen.
+
+Der gemeinsame Helper erkennt den nativen VDR-Aufnahmepfad auch
+vor dem ersten Speichern einer Importquelle. Für eine bereits
+lesbare, root-eigene direkte Unterquelle des nativen Video-Containers
+(z. B. Filme) kann er die fehlende Access-ACL hinzufügen. Die
+Paketdatei `/usr/lib/vdr-suite/native-media-layout.conf` deklariert
+lediglich das MLD-Layout `mld-tv-video`; sie enthält keinen absoluten
+Pfad. Der Container ergibt sich erst zur Laufzeit aus dem privilegiert
+verifizierten VDR-Aufnahmeziel. Abweichende Verzeichnislayouts bleiben
+über die bestehende Host-/Paketpfadrichtlinie konfigurierbar.
+
+Beim Übernehmen der aktualisierten generischen bbappend-Integration
+darauf achten, dass auch die beiden relativen Wants-Links unter
+`vdr-suite-daemon.service.wants/`, die Layoutdeklaration und der
+Live-Upgrade-Hook ins MLD-Paket gelangen. Der bestehende MLD-Staging-
+Aufruf erzeugt die beiden Links und die Layoutdeklaration ebenfalls.
+Dies funktioniert auch bei einer eigenen MLD-Daemon-Unit, ohne diese
+zu ersetzen oder VDR als anderen Benutzer starten zu müssen.
+
+Nach dem Paketupdate im First-Run-Journal nach
+`MEDIA_PATH_RECONCILIATION=APPLIED` und ggf.
+`MEDIA_NATIVE_SOURCE_ACL=APPLIED` suchen. Im Runtime-Drop-in müssen
+das Aufnahmeziel und die gespeicherte Importquelle erscheinen;
+der tatsächliche Zugriff des Agents ist im Webfrontend zu prüfen.
+`findmnt` ist dafür keine Voraussetzung.

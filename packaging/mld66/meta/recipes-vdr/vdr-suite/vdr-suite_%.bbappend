@@ -57,9 +57,33 @@ do_install:append() {
     install -d "${D}${systemd_system_unitdir}"
     install -m 0644 "${S}/packaging/systemd/vdr-suite-backend-agent.service" \
         "${D}${systemd_system_unitdir}/vdr-suite-backend-agent.service"
+    # The MLD recipe can supply its own daemon unit. Vendor Wants links
+    # preserve the shared boot and source-editor lifecycle in that case.
+    wants="${D}${systemd_system_unitdir}/vdr-suite-daemon.service.wants"
+    if [ -L "$wants" ]; then
+        exit 1
+    fi
+    install -d "$wants"
     for unit in vdr-suite-first-run.path vdr-suite-first-run.service; do
         install -m 0644 "${S}/packaging/systemd/$unit" "${D}${systemd_system_unitdir}/$unit" || exit 1
+        if [ -L "$wants/$unit" ]; then
+            [ "$(readlink "$wants/$unit")" = "../$unit" ] || exit 1
+        else
+            ln -s "../$unit" "$wants/$unit" || exit 1
+        fi
     done
+    # MLD owns this native layout, not specific customer directories.
+    # The helper derives its video container from the verified VDR root.
+    install -d "${D}/usr/lib/vdr-suite"
+    marker="${D}/usr/lib/vdr-suite/native-media-layout.conf"
+    if [ -L "$marker" ]; then
+        exit 1
+    elif [ -e "$marker" ]; then
+        [ "$(cat "$marker")" = "mld-tv-video" ] || exit 1
+    else
+        printf '%s\n' mld-tv-video > "$marker" || exit 1
+        chmod 0644 "$marker" || exit 1
+    fi
     # First-run enrollment needs this clean private directory before the
     # Agent's StateDirectory lifecycle has ever been entered. The helper
     # changes ownership from root to vdr only after checking its state.
@@ -101,10 +125,21 @@ pkg_postinst:${PN}:prepend() {
            command -v systemd-tmpfiles >/dev/null 2>&1; then
             systemd-tmpfiles --create vdr-suite-media-tools.conf || true
         fi
-        if [ -f "${systemd_system_unitdir}/vdr-suite-backend-agent.service.d/20-media-tools.conf" ] &&
-           [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        # Automatic media rights have no static 20-media-tools.conf.
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
             systemctl daemon-reload || true
         fi
+    fi
+}
+
+# An already running daemon will not automatically reevaluate its new
+# Wants dependencies at upgrade. Queue the existing path and oneshot only
+# for a live active daemon; do not start an administratively stopped daemon.
+pkg_postinst:${PN}:append() {
+    if [ -z "$D" ] && [ -d /run/systemd/system ] &&
+       command -v systemctl >/dev/null 2>&1 &&
+       systemctl is-active --quiet vdr-suite-daemon.service; then
+        systemctl --no-block start vdr-suite-first-run.path vdr-suite-first-run.service || true
     fi
 }
 
@@ -116,7 +151,7 @@ FILES:${PN}:append = " ${datadir}/vdr-suite/channel-logos/vdr-suite-brand ${sbin
 # The optional do_install step above reuses the shared package staging code.
 # Optional native policy is packaged alongside the existing Agent, not a
 # separate executable, service or first-run path.
-FILES:${PN}:append = " /usr/lib/vdr-suite/media-paths.conf ${systemd_system_unitdir}/vdr-suite-first-run.service ${systemd_system_unitdir}/vdr-suite-first-run.path ${systemd_system_unitdir}/vdr-suite-backend-agent.service.d/20-media-tools.conf /usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
+FILES:${PN}:append = " /usr/lib/vdr-suite/native-media-layout.conf /usr/lib/vdr-suite/media-paths.conf ${systemd_system_unitdir}/vdr-suite-first-run.service ${systemd_system_unitdir}/vdr-suite-first-run.path ${systemd_system_unitdir}/vdr-suite-daemon.service.wants/vdr-suite-first-run.service ${systemd_system_unitdir}/vdr-suite-daemon.service.wants/vdr-suite-first-run.path ${systemd_system_unitdir}/vdr-suite-backend-agent.service.d/20-media-tools.conf /usr/lib/tmpfiles.d/vdr-suite-media-tools.conf"
 
 # The helper imports stdlib modules (json, subprocess, tempfile, urllib...).
 # Explicit Python runtime availability is required on minimal MLD images.
