@@ -193,7 +193,9 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
             if(!first)body+=',';
             first=false;
             body+="{\"entryId\":"+quote(row.entryId)+",\"name\":"+quote(row.name)+",\"group\":"+quote(row.group)+
-                ",\"kind\":"+quote(row.kind)+",\"position\":"+std::to_string(row.position)+'}';
+                ",\"kind\":"+quote(row.kind)+",\"position\":"+std::to_string(row.position);
+            if(row.verifiedTid)body+=",\"nativeChannelId\":"+quote("I-1-"+std::to_string(row.verifiedTid)+"-1");
+            body+='}';
         }
         if(rows->size()==static_cast<std::size_t>(q.limit))next=std::to_string(rows->back().position);
     }

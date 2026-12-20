@@ -43,6 +43,12 @@ int main() {
     assert(read("sources?backendId=a",false).body.find("\"revision\":1")!=std::string::npos);
     result=read("channels"+scope+"&group=News&limit=1");
     assert(result.statusCode==200&&result.body.find("id1")!=std::string::npos&&result.body.find("id2")==std::string::npos&&result.body.find("SECRET_HINT")==std::string::npos&&result.body.find("\"nextAfter\":0")!=std::string::npos);
+    assert(result.body.find("nativeChannelId")==std::string::npos);
+    assert(db.execute("CREATE TABLE iptv_native_binding AS SELECT backend_id backend,source_id source,"
+        "entry_id entry,1 revision,10001 tid,entry_id='id1' verified FROM iptv_catalog_entries"));
+    result=read("channels"+scope);
+    assert(result.body.find("I-1-10001-1")!=std::string::npos);
+    assert(result.body.find("nativeChannelId")==result.body.rfind("nativeChannelId"));
     result=read("channels"+scope+"&group=News&after=0&search=RADIO");
     assert(result.statusCode==200&&result.body.find("id3")!=std::string::npos&&result.body.find("\"nextAfter\":null")!=std::string::npos);
     assert(read("groups"+scope+"&limit=1").body.find("\"count\":2")!=std::string::npos);

@@ -269,3 +269,39 @@ The worker probes the private input and uses the configured local SuiteBridge SV
 The daemon owns an IPv4 loopback-only relay on 127.0.0.1:18992, started on demand or restored for verified bindings. Linux /proc/net/tcp must identify the connecting socket as the local vdr user. No external service or provider secret in the VDR channel. Up to four simultaneous relay connections. The relay resolves the current private locator by backend, source, source revision and stable entry ID. Changing a source definition or losing its stable entry identity requires manual review. Disabling the add-on stops forwarding. Port conflicts, missing local VDR identity, non-local SuiteBridge or missing activation prevent use.
 
 First supported inputs are clear single-program MPEG-TS with complete single-packet PAT/PMT and recognized video and audio PIDs. No fMP4 conversion. Unknown, radio, VOD, ambiguous, unsafe or duplicate channel names are excluded or rejected. A changed PID layout requires review. Automated tests use simulated VDR replies and synthetic TS tables, including lost acknowledgment, missing LIPT, mismatched readback, duplicate submission, restart and uid denial. Actual packaged plugin tune, timers and recording acceptance remain open.
+
+### IPTV.6a — verified channel readback and local Extepg handoff
+
+The IPTV channels page optionally includes nativeChannelId for a verified current
+live binding. The web module asks public v1 epg/now-next only on demand for
+that backend/channel. Existing EPG authorization, VDR and cache remain owners.
+A stored binding does not guarantee that the channel still exists in VDR.
+
+For a local operator running as the daemon user, with a trusted plain UTF-8
+XMLTV file (64 MiB maximum, no DTD, full timestamps with UTC offsets):
+
+```sh
+python3 addons/iptv/extepg.py "$SUITE_DB" "$BACKEND_ID" "$SOURCE_ID" "$XMLTV"
+```
+
+Use the source ID from the admin sources response. Preview reads the SQLite
+catalog and private locator index beside it, and prints a **fragment** for
+review. Check VDR IDs against the current channel list. Never replace
+channelmap.conf with this fragment. Use --map I-1-10001-1=One.de for a manual
+override (repeatable), --minutes for an optional uniform correction and
+--port for the local Extepg HTTP port. The M3U header hint is informational
+for stored files or an explicit --playlist file. Network playlists require a
+local copy for this hint. The operator supplies XMLTV separately.
+
+After reviewing completeness, repeat with the printed --publish digest.
+This sends the selected schedule to the loopback Extepg insertxmltvepg
+endpoint under a dedicated iptv-<sourceId> source. Reimport can replace
+existing data for that source. Review coverage before each publish, as a
+shortened schedule can still be valid XMLTV. No retries on uncertain results.
+Configure the proposed mappings in Extepg's web interface after ingestion.
+A changed channelmap.conf can overwrite GUI mappings at server restart.
+See [Extepg server](https://github.com/Zabrimus/extepg-server#etcextepgchannelmapconf).
+
+Pending: production Extepg/VDR round trip, integrated administration,
+automatic acquisition, unchanged/partial schedule detection across imports,
+and archive eligibility. No service activation or second guide database.

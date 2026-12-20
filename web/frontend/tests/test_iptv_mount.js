@@ -29,7 +29,9 @@ async function run(){
   const source={sourceId,generation,name:'Test',revision:1,catalogCurrent:true};
   const api={getIptvLibrary:async()=>{++libraryReads;return {backendId:'local',enabled:true,sources:[source]};},
     getIptvGroups:async()=>({sourceId,generation,items:[{name:'News',count:2},{name:'',count:1}],nextAfter:null}),
-    getIptvChannels:async(o)=>{reads.push(o.query);return {sourceId,generation,items:[{name:'<News>',entryId:'iptv_'+'d'.repeat(32),kind:'unknown'}],nextAfter:0};},
+    getEpgNowNext:async({query:q})=>({backendId:q.backendId,channelId:q.channelId,
+      items:[{channelId:q.channelId,startTime:String(q.fromTime-30),endTime:String(q.fromTime+90),title:'<Live>'}]}),
+    getIptvChannels:async(o)=>{reads.push(o.query);return {sourceId,generation,items:[{name:'<News>',nativeChannelId:'I-1-10001-1',entryId:'iptv_'+'d'.repeat(32),kind:'unknown'}],nextAfter:0};},
     getIptvSources:async o=>o.query?{sourceId,generation,version:0,choices:'*|*|*',items:[
       {tag:'ATsp:de:en:',group:'Sport',count:2,correction:''},
       {tag:'DEne:de:',group:'News',count:1,correction:''},
@@ -38,6 +40,8 @@ async function run(){
     refreshIptvSource:async(o,b)=>{writes.push({o,b});return {operationId};},
     getOperation:async()=>({data:{operationId,backendId:'local',state}})};
   const view=window.VdrSuiteIptv.mount(parent,{api,backendId:'local',createSource:()=>stream});await flush();
+  parent.find(e=>e.textContent==='Jetzt und danach').emit('click');await flush();
+  assert(parent.find(e=>e.textContent==='Jetzt · <Live>'));
   assert(parent.find(e=>e.textContent==='<News>'));assert.equal(reads[0].limit,50);
   parent.find(e=>e.textContent==='<News>').emit('click');await flush();
   assert.equal(plays[0].started,1);assert.equal(plays[0].backend,'local');assert.equal(plays[0].opts.iptv,true);

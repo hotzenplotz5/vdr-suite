@@ -157,6 +157,32 @@
       } catch(error) {if(current()&&epoch===pageEpoch&&request===groupEpoch)status.textContent=message(error);}
       finally{if(current()&&request===groupEpoch){groupsBack.disabled=groupPages.length<2;groupsNext.disabled=groupCursor===null;}}
     }
+    function addGuide(row,item,valid) {
+      const channelId=item.nativeChannelId,backendId=options.backendId;
+      if(!/^I-1-[1-6][0-9]{4}-1$/.test(channelId)||typeof api.getEpgNowNext!=='function')return;
+      const info=element(doc,'p');
+      info.setAttribute('role','status');
+      const show=button(doc,'Jetzt und danach',async()=>{
+        if(!valid()||show.disabled)return;
+        show.disabled=true;
+        info.textContent='Programm wird geladen …';
+        const fromTime=Math.floor(Date.now()/1000);
+        try {
+          const data=await api.getEpgNowNext({...clientOptions(options,pageAbort.signal),
+            query:{backendId,channelId,fromTime,limit:2}});
+          if(!valid())return;
+          if(data.backendId!==backendId||data.channelId!==channelId||!Array.isArray(data.items))throw new Error();
+          const titles=data.items.map(e=>({...e,startTime:Number(e.startTime),endTime:Number(e.endTime)}))
+            .filter(e=>e.channelId===channelId&&typeof e.title==='string'&&
+            Number.isSafeInteger(e.startTime)&&Number.isSafeInteger(e.endTime)&&e.endTime>fromTime)
+            .slice(0,2).map(e=>(e.startTime<=fromTime?'Jetzt':new Date(e.startTime*1000)
+              .toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}))+' · '+e.title);
+          info.textContent=titles.join('  /  ')||'Noch keine Programmdaten vorhanden.';
+        }catch(_){if(valid())info.textContent='Programmdaten nicht verfügbar.';}
+        finally{show.disabled=false;}
+      });
+      row.appendChild(show);row.appendChild(info);
+    }
     async function loadChannels(after,direction=0,tune=false) {
       if(!current()||!selected||!selected.generation)return;
       const epoch=pageEpoch,request=++channelEpoch,selection=selected,tuneEpoch=playbackEpoch;reading=true;navigation();
@@ -173,6 +199,7 @@
             const node=button(doc,item.name,()=>void play(selection,item));
             visible.push({item,node});row.appendChild(node);
           }else row.appendChild(element(doc,'span',item.name));
+          addGuide(row,item,()=>current()&&epoch===pageEpoch&&request===channelEpoch&&selected===selection);
           return row;
         }));
         channelCursor=data.nextAfter;

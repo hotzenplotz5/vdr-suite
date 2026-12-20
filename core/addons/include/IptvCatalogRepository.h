@@ -19,6 +19,7 @@ struct CatalogRow {
     std::string entryId, name, group, kind, providerHint;
     std::int64_t position = 0;
     std::string classification = "ZZot:xx:";
+    int verifiedTid = 0;
 };
 
 struct CatalogGroup {

@@ -330,6 +330,18 @@ std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceM
     int rc;
     while ((rc=s.step())==SQLITE_ROW) result.push_back({s.value(0),s.value(1),s.value(2),s.value(3),s.value(4),s.integer(5),s.value(6)});
     if (rc!=SQLITE_DONE) return std::nullopt;
+    // Bindings are optional until the first import. Only enrich a visible page.
+    if (filtered && !result.empty() && current->activeRevision == current->revision) {
+        Statement binding(db_, "SELECT tid FROM iptv_native_binding WHERE backend=?1 AND source=?2 "
+            "AND entry=?3 AND revision=?4 AND verified=1 AND tid BETWEEN 10000 AND 65535");
+        for (auto& row : result) {
+            if (row.kind != "live") continue;
+            if (!binding.text(1,e.backendId) || !binding.text(2,e.sourceId) ||
+                !binding.text(3,row.entryId) || !binding.number(4,current->revision)) break;
+            if (binding.step()==SQLITE_ROW) row.verifiedTid=static_cast<int>(binding.integer(0));
+            if (!binding.reset()) break;
+        }
+    }
     return result;
 }
 std::optional<std::vector<CatalogGroup>> IptvCatalogRepository::groups(const SourceMetadata& e,
