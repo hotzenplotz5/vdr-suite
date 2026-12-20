@@ -19,6 +19,14 @@ int main(int argc,char** argv) {
     IptvCatalogRepository repo(db);
     M3uSourceRuntime owner(repo,privateDir);
     assert(owner.initialize());
+    const std::string statusId(32,'a'),statusFile=privateDir+"/"+statusId+".guide-status";
+    std::ofstream(statusFile) << R"("1|sent|1791565200")";
+    assert(::chmod(statusFile.c_str(),0600)==0);
+    assert(owner.guideStatus(statusId,1)=="sent|1791565200");
+    assert(owner.guideStatus(statusId,2).empty());
+    std::ofstream(statusFile) << R"("1|private|1791565200")";
+    assert(owner.guideStatus(statusId,1).empty());
+    std::filesystem::remove(statusFile);
     assert(!owner.create("a","bad","m3u-url","file:///etc/passwd"));
     assert(!owner.create("a","bad","unknown","fixture"));
     assert(repo.list("a")->empty());

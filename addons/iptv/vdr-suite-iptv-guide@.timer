@@ -1,0 +1,10 @@
+[Unit]
+Description=Check VDR Suite IPTV guide %i every hour
+
+[Timer]
+OnCalendar=hourly
+Persistent=yes
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

@@ -569,8 +569,13 @@
         }catch(_){if(valid())feedback.textContent='Speichern fehlgeschlagen. Zuordnung prüfen und Quelle neu laden.';}
         finally{busy=false;if(current())controls();}
       });
-      guidePanel.replaceChildren(element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
-        element(doc,'p','Quellen-ID · '+item.sourceId),field(doc,'Aktualisierung',hours),field(doc,'Zeitkorrektur in Minuten',minutes),
+      const [code,stamp]=String(data.guideStatus||'').split('|');
+      const labels={sent:'An Extepg übergeben',unchanged:'Geprüft, keine Änderungen',
+        failed:'Aktualisierung fehlgeschlagen',pending:'Übergabe unbestätigt, Extepg prüfen'};
+      const last=Object.prototype.hasOwnProperty.call(labels,code)&&/^\d{10}$/.test(stamp)?
+        labels[code]+' · '+new Date(Number(stamp)*1000).toLocaleString('de-DE'):'Noch kein Ergebnis vom Serverauftrag.';
+      guidePanel.replaceChildren(element(doc,'p',last),element(doc,'p','Für automatische Updates muss der Serverauftrag eingerichtet sein. Neue Zuordnungen und Zeitkorrekturen am Server per Vorschau bestätigen.'),
+        element(doc,'p','Quellen-ID · '+item.sourceId+' · Revision '+item.revision),field(doc,'Aktualisierung',hours),field(doc,'Zeitkorrektur in Minuten',minutes),
         element(doc,'p','Die Zuordnung erfolgt über tvg-id. Nur Abweichungen für importierte Sender eintragen.'),
         field(doc,'Manuelle Zuordnungen',manual),apply,feedback);
       guide.hidden=false;

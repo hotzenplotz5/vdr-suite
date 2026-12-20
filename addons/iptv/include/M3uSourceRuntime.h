@@ -16,6 +16,7 @@ public:
     M3uSourceRuntime(const M3uSourceRuntime&) = delete;
     M3uSourceRuntime& operator=(const M3uSourceRuntime&) = delete;
     bool initialize();
+    std::string guideStatus(const std::string& source, std::int64_t revision) const;
     const XtreamStatus& accounts() const { return accounts_; }
     std::optional<SourceMetadata> create(const std::string& backend, const std::string& name,
         const std::string& kind, std::string_view input);

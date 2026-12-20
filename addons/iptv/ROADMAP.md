@@ -338,3 +338,43 @@ scope or pending outcome check Extepg first, then preview and explicitly
 publish again. Schedule coverage cannot verify editorial correctness.
 Still pending are provider acquisition, server job status in the UI and
 validation with an installed Extepg and VDR.
+
+### IPTV.6c — HTTPS provider, optional user timer and last result
+
+The local XMLTV file path remains supported. For provider mode, select an
+interval in the web settings. As the account owning the private IPTV files,
+store a single trusted HTTPS URL in the database sibling directory
+`secrets/iptv/<sourceId>.<revision>.guide-url` (0600, directory 0700).
+Use the source ID and revision shown in IPTV settings. Never put a provider
+URL in a unit, command line or log. Playlist suggestions are not followed.
+Only public IP addresses on HTTPS port 443 are accepted. No redirects.
+Plain or gzip XMLTV, max 64 MiB each before and after decompression.
+
+Set GUIDE_SCRIPT to the absolute path of extepg.py, SUITE_DB to the absolute
+database path, BACKEND_ID to the local backend and EXTEPG_PORT to the
+loopback HTTP port (typically 8080). With SOURCE_ID set, run:
+
+```sh
+python3 -I -B "$GUIDE_SCRIPT" "$SUITE_DB" "$BACKEND_ID" "$SOURCE_ID" --provider --port "$EXTEPG_PORT"
+```
+
+Review the mapping and repeat with the printed --publish digest. A changed
+feed requires a new preview. Check Extepg mappings as in 6a. A provider URL
+change requires fresh approval. To automate with a running systemd user
+manager for the same account, create a private environment file
+`~/.config/vdr-suite/iptv-guide-<sourceId>.env` containing the four literal
+assignments above (one per line). From the repository root:
+
+```sh
+install -Dm644 -t "$HOME/.config/systemd/user" addons/iptv/vdr-suite-iptv-guide@.{service,timer}
+systemctl --user daemon-reload
+systemctl --user enable --now "vdr-suite-iptv-guide@${SOURCE_ID}.timer"
+```
+
+The optional timer checks hourly with jitter. Only due updates fetch data.
+For unattended operation the account needs an active user manager after
+logout. Do not run both cron and the timer. Reload sources in the web UI
+to see the last recorded result and time for this revision. This indicates
+Extepg HTTP acceptance, unchanged data, failure or uncertain delivery.
+Check the service journal for errors before a source snapshot is available
+or when the timer is inactive. No live timer health or VDR readback is implied.

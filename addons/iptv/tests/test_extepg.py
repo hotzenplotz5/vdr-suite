@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import http.server
+import gzip
+import io
+from unittest.mock import patch
 import json
 from pathlib import Path
 import sqlite3
@@ -24,6 +27,31 @@ GUIDE = b'''<tv>
 
 
 class GuideTest(unittest.TestCase):
+    def test_provider(self):
+        for url in ['http://example.org/a', 'https://user:pass@example.org/',
+                    'https://example.org:8080/a', 'https://example.org/a#token']:
+            with self.assertRaises(ValueError):
+                extepg.provider_request(url)
+        with patch.object(extepg.socket, 'getaddrinfo', return_value=[
+                (2, 1, 6, '', ('127.0.0.1', 443))]):
+            with self.assertRaises(ValueError):
+                extepg.download('https://example.org/a')
+        with patch.object(extepg, 'ProviderConnection') as conn:
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.getheader.side_effect = lambda name, default=None: default
+            response.read.return_value = gzip.compress(GUIDE)
+            self.assertEqual(extepg.download('https://example.org/x?key=test'), GUIDE)
+            conn.return_value.request.assert_called_once_with('GET', '/x?key=test',
+                                                              headers={'Accept-Encoding': 'gzip'})
+            response.status = 302
+            with self.assertRaises(ValueError):
+                extepg.download('https://example.org/a')
+            response.status = 200
+            with patch.object(extepg, 'LIMIT', len(GUIDE)-1):
+                with self.assertRaises(ValueError):
+                    extepg.download('https://example.org/a')
+
     def test_selection(self):
         mapping, xml = extepg.plan(GUIDE, {ID: 'One.de'}, {}, -60)
         self.assertEqual(mapping, {ID: 'One.de'})
@@ -97,6 +125,26 @@ class GuideTest(unittest.TestCase):
                 self.assertNotIn('private', result.stdout + result.stderr)
                 return result
 
+            provider = root / (SOURCE + '.1.guide-url')
+            provider.write_text('https://example.org/xml?key=private')
+            provider.chmod(0o600)
+            argv = ['extepg.py', str(base / 'suite.db'), 'local', SOURCE, '--provider']
+            with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', io.StringIO()) as log, \
+                    patch.object(sys, 'stdout', io.StringIO()) as out, \
+                    patch.object(extepg, 'download', return_value=future) as fetch, \
+                    patch.object(extepg, 'send') as send:
+                self.assertEqual(extepg.main(), 0)
+                approval = log.getvalue().split()[-1]
+                argv.extend(['--publish', approval])
+                self.assertEqual(extepg.main(), 0)
+                argv[-2:] = ['--scheduled']
+                with patch.object(extepg.time, 'time', return_value=extepg.time.time()+86400):
+                    fetch.return_value = future.replace(b'News', b'Sport')
+                    self.assertEqual(extepg.main(), 0)
+                self.assertEqual(send.call_count, 2)
+                self.assertIn(b'Sport', send.call_args.args[2])
+                self.assertNotIn('private', log.getvalue() + out.getvalue())
+            (root / (SOURCE + '.guide-state')).unlink()
             run(1, '--scheduled')
             preview = run(0)
             self.assertIn('XMLTV-Verweis', preview.stderr)
@@ -107,6 +155,9 @@ class GuideTest(unittest.TestCase):
             run(0, '--publish', digest)
             self.assertEqual(requests[0][0], '/extepg/insertxmltvepg?src=iptv-' + SOURCE)
             self.assertNotIn(b'Other', requests[0][1])
+            status = root / (SOURCE + '.guide-status')
+            self.assertIn('|sent|', status.read_text())
+            self.assertEqual(status.stat().st_mode & 0o777, 0o600)
             state_path = root / (SOURCE + '.guide-state')
 
             def due():
@@ -116,6 +167,7 @@ class GuideTest(unittest.TestCase):
 
             due()
             run(0, '--scheduled')
+            self.assertIn('|unchanged|', status.read_text())
             self.assertEqual(len(requests), 1)
             guide.write_bytes(future.replace(b'News', b'Sport'))
             run(0, '--scheduled')
@@ -133,11 +185,13 @@ class GuideTest(unittest.TestCase):
             guide.write_bytes(future.replace(b'News', b'Sport'))
             run(0, '--scheduled')
             self.assertEqual(len(requests), 2)
+            self.assertIn('|sent|', status.read_text())
             self.assertIn(b'Sport', requests[-1][1])
             due()
             guide.write_bytes(future)
             run(1, '--scheduled')
             run(1, '--scheduled')
+            self.assertIn('|pending|', status.read_text())
             self.assertEqual(len(requests), 3)
             db.executescript('UPDATE iptv_sources SET revision=2;')
             run(1, '--publish', digest)

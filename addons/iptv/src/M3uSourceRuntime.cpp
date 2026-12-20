@@ -97,6 +97,24 @@ std::optional<std::string> readDefinition(int dir,const SourceMetadata& source,s
     return validInput(source.kind,input)?std::optional<std::string>{std::move(input)}:std::nullopt;
 }
 }
+std::string M3uSourceRuntime::guideStatus(const std::string& source,std::int64_t revision) const {
+    if(!safeId(source)||revision<=0)return {};
+    Fd dir(::open(directory_.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+    struct stat st{};
+    if(!privateType(dir.value,true,st))return {};
+    Fd file(::openat(dir.value,(source+".guide-status").c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
+    if(!privateType(file.value,false,st)||st.st_size<1||st.st_size>80)return {};
+    std::string data(st.st_size,'\0');
+    if(::read(file.value,data.data(),data.size())!=st.st_size||data.back()!='"')return {};
+    const auto prefix="\""+std::to_string(revision)+"|";
+    if(data.compare(0,prefix.size(),prefix)!=0)return {};
+    const auto value=data.substr(prefix.size(),data.size()-prefix.size()-1);
+    const auto split=value.find('|');
+    const auto code=value.substr(0,split);
+    if(code!="sent"&&code!="unchanged"&&code!="failed"&&code!="pending")return {};
+    if(split==value.npos||value.size()!=split+11||value.find_first_not_of("0123456789",split+1)!=value.npos)return {};
+    return value;
+}
 bool M3uSourceRuntime::initialize() {
     Fd dir(openDirectory(directory_));
     return privateDirectory(dir.value)&&repository_.ensureSchema();

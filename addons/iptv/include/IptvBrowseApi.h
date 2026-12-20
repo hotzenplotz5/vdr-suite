@@ -126,7 +126,8 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
 // Caller supplies the authorized backend, actual installed/runtime state and
 // persisted activation. This projection never resolves private stream locators.
 inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepository* repository,
-    const XtreamStatus* accounts=nullptr) {
+    const XtreamStatus* accounts=nullptr,
+    const std::function<std::string(const std::string&,std::int64_t)>& guideStatus={}) {
     using namespace browse_detail;
     const bool inventory=q.endpoint==BrowseEndpoint::Sources;
     if(!enabled&&!inventory) {
@@ -140,6 +141,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
         const auto view=repository->selection(*source);
         if(!view)return error(422,"iptv_selection_unavailable");
         std::string body="{\"sourceId\":"+quote(q.sourceId)+",\"generation\":"+quote(q.generation)+
+            ",\"guideStatus\":"+quote(enabled&&guideStatus?guideStatus(q.sourceId,source->revision):"")+
             ",\"guide\":"+quote(view->guide)+",\"guideVersion\":"+std::to_string(view->guideVersion)+
             ",\"version\":"+std::to_string(view->version)+",\"choices\":"+quote(view->choices)+",\"items\":[";
         bool first=true;

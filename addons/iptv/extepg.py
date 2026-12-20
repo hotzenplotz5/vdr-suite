@@ -4,7 +4,14 @@ import argparse
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import fcntl
+import gzip
 import hashlib
+import io
+import ipaddress
+import socket
+import ssl
+import urllib.parse
+import zlib
 import json
 import tempfile
 import time
@@ -123,6 +130,60 @@ def plan(data, bindings, overrides, shift):
     return mapping, ET.tostring(output, encoding='utf-8')
 
 
+LIMIT = 64 << 20
+
+
+def provider_request(url):
+    check(url.isascii() and all(32 < ord(c) < 127 for c in url))
+    parsed = urllib.parse.urlsplit(url)
+    check(parsed.scheme == 'https' and parsed.hostname and parsed.port in (None, 443)
+          and not parsed.fragment and parsed.username is None and '\\' not in url
+          and re.fullmatch('[a-zA-Z0-9.-]+', parsed.hostname))
+    target = parsed.path or '/'
+    check(not target.startswith('//'))
+    if parsed.query:
+        target += '?' + parsed.query
+    return parsed.hostname, target
+
+
+class ProviderConnection(http.client.HTTPSConnection):
+    def connect(self):
+        # Connect to the checked sockaddr, retaining the hostname for certificate verification.
+        addresses = socket.getaddrinfo(self.host, 443, type=socket.SOCK_STREAM)
+        check(addresses)
+        for _, _, _, _, addr in addresses:
+            ip = ipaddress.ip_address(addr[0])
+            check(ip.is_global and not ip.is_multicast and not ip.is_reserved
+                  and not getattr(ip, 'ipv4_mapped', None))
+        family, kind, proto, _, addr = addresses[0]
+        with socket.socket(family, kind, proto) as raw:
+            raw.settimeout(self.timeout)
+            raw.connect(addr)
+            self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host)
+
+
+def download(url):
+    host, target = provider_request(url)
+    conn = ProviderConnection(host, timeout=20)
+    try:
+        conn.request('GET', target, headers={'Accept-Encoding': 'gzip'})
+        response = conn.getresponse()
+        check(response.status == 200 and response.getheader('Content-Encoding', 'identity').lower()
+              in ('gzip', 'identity'))
+        size = response.getheader('Content-Length')
+        if size is not None:
+            check(0 < int(size) <= LIMIT)
+        data = response.read(LIMIT + 1)
+        check(0 < len(data) <= LIMIT and (size is None or len(data) == int(size)))
+        if data.startswith(b'\x1f\x8b') or response.getheader('Content-Encoding', '').lower() == 'gzip':
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+                data = stream.read(LIMIT + 1)
+            check(0 < len(data) <= LIMIT)
+        return data
+    finally:
+        conn.close()
+
+
 def send(port, src, body):
     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=30)
     try:
@@ -216,7 +277,8 @@ def main():
     parser.add_argument('database', type=Path)
     parser.add_argument('backend')
     parser.add_argument('source')
-    parser.add_argument('xmltv', type=Path)
+    parser.add_argument('xmltv', type=Path, nargs='?')
+    parser.add_argument('--provider', action='store_true', help='Read private per-source HTTPS guide URL')
     parser.add_argument('--playlist', type=Path)
     parser.add_argument('--map', action='append', default=[], metavar='VDR-ID=XMLTV-ID')
     parser.add_argument('--minutes', type=int)
@@ -226,7 +288,7 @@ def main():
     action.add_argument('--scheduled', action='store_true',
                         help='Run one due update after an approved initial publish')
     args = parser.parse_args()
-    check(1 <= args.port <= 65535)
+    check(1 <= args.port <= 65535 and args.provider == (args.xmltv is None))
     dbpath = args.database.resolve(strict=True)
     root = dbpath.parent / 'secrets' / 'iptv'
     check(re.fullmatch('[a-f0-9]{32}', args.source))
@@ -252,7 +314,13 @@ def main():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             interval = int(row[0].split('|')[0]) if args.scheduled else 0
-            return process(args, root, dbpath, state_path, now, interval)
+            args.status = 'failed'
+            try:
+                return process(args, root, dbpath, state_path, now, interval)
+            finally:
+                if args.status and hasattr(args, 'revision'):
+                    save_state(root / (args.source + '.guide-status'),
+                               f'{args.revision}|{args.status}|{int(time.time())}')
         finally:
             os.close(lock)
     return process(args, root, dbpath, state_path, now)
@@ -268,6 +336,7 @@ def process(args, root, dbpath, state_path, now, interval=0):
             return 0
     initial = snapshot(dbpath, root, args)
     channels, gen, rev, config, version, activation = initial
+    args.revision = rev
     hours, minutes, pairs = config.split('|')
     check(hours in ('0', '6', '12', '24'))
     if args.scheduled and (hours == '0' or now < previous['checked'] + int(hours) * 3600):
@@ -284,8 +353,17 @@ def process(args, root, dbpath, state_path, now, interval=0):
     configured = dict(pair.split('=', 1) for pair in pairs.split(',') if pair)
     overrides = {**configured, **overrides}
     offset = int(minutes) if args.minutes is None else args.minutes
-    with args.xmltv.open('rb') as guide:
-        mapping, body = plan(guide.read((64 << 20) + 1), channels, overrides, offset)
+    provider = ''
+    if args.provider:
+        url = private(root / f'{args.source}.{rev}.guide-url', 8192).decode('ascii').rstrip('\r\n')
+        provider = hashlib.sha256(url.encode()).hexdigest()
+        if args.scheduled:
+            check(previous.get('provider') == provider)
+        data = download(url)
+    else:
+        with args.xmltv.open('rb') as guide:
+            data = guide.read(LIMIT + 1)
+    mapping, body = plan(data, channels, overrides, offset)
     src = 'iptv-' + args.source
     lines = []
     for native in channels:
@@ -294,24 +372,29 @@ def process(args, root, dbpath, state_path, now, interval=0):
         else:
             print(f'{native} offen, bitte --map verwenden', file=sys.stderr)
     fragment = '\n'.join(lines)
-    digest = hashlib.sha256(f'{args.port}/{gen}/{rev}/{activation}/{version}/{fragment}\n'.encode() + body).hexdigest()
+    digest = hashlib.sha256(f'{args.port}/{gen}/{rev}/{activation}/{version}/{provider}/{fragment}\n'.encode() + body).hexdigest()
     if args.publish or args.scheduled:
         check(mapping and len(mapping) == len(channels))
         scope = hashlib.sha256(f'{args.backend}/{args.port}/{rev}/{activation}/{offset}/{fragment}'.encode()).hexdigest()
-        state = dict(scope=scope, checked=now, content=hashlib.sha256(body).hexdigest(),
+        state = dict(provider=provider, scope=scope, checked=now, content=hashlib.sha256(body).hexdigest(),
                      coverage=coverage(body))
         if args.scheduled:
             check(previous['scope'] == scope)
             check(preserves(previous['coverage'], state['coverage'], now))
             if previous['content'] == state['content']:
+                check(snapshot(dbpath, root, args) == initial)
                 save_state(state_path, state)
+                args.status = 'unchanged'
                 return 0
         else:
             check(args.publish == digest)
         check(snapshot(dbpath, root, args) == initial)
         save_state(state_path, {'pending': True})
+        args.status = 'pending'
+        save_state(root / (args.source + '.guide-status'), f'{rev}|pending|{now}')
         send(args.port, src, body)
         save_state(state_path, state)
+        args.status = 'sent'
         print('Extepg hat die XMLTV-Anfrage angenommen.', file=sys.stderr)
     else:
         if fragment:
@@ -326,6 +409,6 @@ def process(args, root, dbpath, state_path, now, interval=0):
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except (ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
+    except (EOFError, zlib.error, ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
             OverflowError, http.client.HTTPException):
         sys.exit('IPTV-EPG nicht bestätigt. Quelle, Zuordnung, XMLTV und Extepg prüfen.')

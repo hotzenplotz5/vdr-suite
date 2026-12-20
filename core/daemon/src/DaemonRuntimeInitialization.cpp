@@ -8085,7 +8085,11 @@ bool DaemonRuntime::initialize()
             if (auto failure=iptvAdmission(q,enabled,revision,repository)) return *failure;
             if (!repository || (!enabled && !inventory)) return browseApi(q,enabled,repository);
             const auto* accounts=inventory && enabled && iptvSourceRuntime_ ? &iptvSourceRuntime_->accounts() : nullptr;
-            const auto acquire=[q,enabled,repository,accounts]{return browseApi(q,enabled,repository,accounts);};
+            const auto acquire=[q,enabled,repository,accounts,runtime=iptvSourceRuntime_.get()]{
+                return browseApi(q,enabled,repository,accounts,[runtime](const std::string& id,std::int64_t rev){
+                    return runtime?runtime->guideStatus(id,rev):std::string{};
+                });
+            };
             // Reuse the existing foreground backend read lane for potentially
             // large group/search queries, rather than doing provider work on HTTP.
             if (deferred && providerPollingAsync_ && backendPollingCoordinator_) {
