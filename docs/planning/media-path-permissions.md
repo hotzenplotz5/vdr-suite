@@ -313,3 +313,28 @@ mit und ohne MLD-Layoutdeklaration, getrennte Datenmounts, die
 Paketabhängigkeiten und den Live-Upgrade-Hook ab. Die tatsächliche
 Übernahme in das externe MLD-Rezept und der Import-/Löschtest auf
 Skippys System bleiben offen.
+
+### PERM.15 – VDR ohne Kommandozeilenargumente (MLD)
+
+Die MLD-Abnahme vom 21.12. bestätigt einen direkt gestarteten
+`/usr/bin/vdr` ohne Argumente, aktiven First-Run-Pfadwächter und
+`MEDIA_NATIVE_RECORDING_ROOT=NOT_VERIFIED`. Der laufende VDR darf
+seine Argumente aus distributionsspezifischen Dateien oder einem
+Build-Default beziehen. Deshalb fragt der Helper in diesem Fall
+das tatsächliche Aufnahmeziel mit dem vorhandenen lesenden
+SuiteBridge-Befehl `VPATH 1` ab. Dessen Funktion unter MLD war
+bereits im Oktober bestätigt worden. Die Loopback-TCP-Verbindung
+muss vor und nach der Anfrage mit dem Socket-Inode des per systemd
+identifizierten VDR-Prozesses übereinstimmen. Ein anderer lokaler
+SVDRP-Listener ist keine ACL-Autorität.
+
+Die vorhandene explizite Hostrichtlinie bleibt vorrangig; die
+bisherige vertrauenswürdige conf.d-Erkennung bleibt bei nicht
+verfügbarem VPATH erhalten. Neue DAC-Rechte aus der Live-Antwort
+setzen weiterhin einen root-laufenden VDR und die bestehenden
+nativen Pfad-/ACL-Regeln voraus. Die Abfrage benötigt weder
+`findmnt` noch zusätzliche Pakete oder feste Medienpfade. Der
+Journalmarker `MEDIA_NATIVE_RECORDING_ROOT=VPATH_VERIFIED` zeigt
+den erfolgreich verwendeten Live-Pfadnachweis an. Der MLD-Hosttest
+muss anschließend die tatsächlich erzeugte Freigabe und den
+Import-/Löschvorgang bestätigen.

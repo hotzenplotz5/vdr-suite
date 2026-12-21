@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import stat
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
@@ -141,6 +142,89 @@ class AutostartTests(unittest.TestCase):
                 self.assertEqual(subject.native_video_configuration(directory), "/srv/vdr/video.00")
                 (directory / "90-vdr.conf").write_text("[vdr]\n-v /data/tv\n")
                 self.assertIsNone(subject.native_video_configuration(directory))
+
+    def test_native_vpath_peer_and_response(self):
+        # A real local TCP exchange exercises the Linux socket-inode
+        # ownership check, not just a mocked successful reply.
+        sock = subject.socket
+        for reply, owner, expected in (
+                (b"900 /data/tv\r\n", "self", "/data/tv"),
+                (b"900 /mnt/other/recordings\r\n", "self", "/mnt/other/recordings"),
+                (b"900 /data/tv\r\n", "1", None),
+                (b"900 /etc/../data/tv\r\n", "self", None),
+                (b"900-/data/tv\r\n900 /srv/tv\r\n", "self", None),
+                (b"451 unavailable\r\n", "self", None)):
+            with self.subTest(reply=reply, owner=owner), sock.socket() as server:
+                server.bind(("127.0.0.1", 0))
+                server.listen(1)
+                server.settimeout(3)
+                commands = []
+                def serve():
+                    with server.accept()[0] as client:
+                        client.settimeout(3)
+                        client.sendall(b"220 test SVDRP\r\n")
+                        request = client.recv(4096)
+                        if request:
+                            commands.append(request)
+                            client.sendall(reply)
+                            # Keep the accepted socket in the owning process
+                            # until the client has verified the reply.
+                            client.recv(4096)
+                thread = threading.Thread(target=serve)
+                thread.start()
+                try:
+                    with patch.dict(os.environ, {"VDR_SUITE_SUITE_BRIDGE_PORT":
+                                                 str(server.getsockname()[1])}):
+                        self.assertEqual(subject.native_vpath(Path("/proc") / owner), expected)
+                finally:
+                    thread.join(4)
+                self.assertFalse(thread.is_alive())
+                self.assertEqual(commands, [b"PLUG suitebridge VPATH 1\r\n"] if owner == "self" else [])
+
+    def test_native_vpath_ipv4_mapped_kernel_endpoint(self):
+        # Linux tcp6 encodes each 32-bit word in native byte order.
+        packed = subject.socket.inet_pton(subject.socket.AF_INET6, "::ffff:127.0.0.1")
+        encoded = "".join(f"{word:08X}" for word in subject.struct.unpack("=IIII", packed))
+        self.assertEqual(subject.tcp_endpoint(encoded + ":1913"), ("127.0.0.1", 6419))
+
+    def test_native_vpath_fallback_for_mld_no_args(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            process = Path(tmp) / "96618"
+            process.mkdir()
+            binary = Path(tmp) / "vdr"
+            binary.touch()
+            (process / "exe").symlink_to(binary)
+            (process / "status").write_text("Uid:\t0\t0\t0\t0\n")
+            (process / "cmdline").write_bytes(b"/usr/bin/vdr\0")
+            real_stat = Path.stat
+            def binary_stat(path, *args, **kwargs):
+                if path == process / "exe":
+                    return Mock(st_uid=0, st_mode=stat.S_IFREG | 0o755)
+                return real_stat(path, *args, **kwargs)
+            with (patch.object(subject, "Path", side_effect=lambda *p: Path(tmp) if p == ("/proc",) else Path(*p)),
+                  patch.object(Path, "stat", binary_stat),
+                  patch.object(subject, "command", return_value="96618") as command,
+                  patch.object(subject, "native_video_configuration", return_value=None) as config,
+                  patch.object(subject, "native_vpath", return_value="/data/tv") as vpath):
+                self.assertEqual(subject.native_recording_root("default"), ("/data/tv", True))
+                vpath.assert_called_once_with(process)
+                # VDR running unprivileged cannot authorize a new DAC grant.
+                (process / "status").write_text("Uid:\t42\t42\t42\t42\n")
+                self.assertEqual(subject.native_recording_root("default"), ("/data/tv", False))
+                command.side_effect = ["96618", "96618", "96619"]
+                self.assertEqual(subject.native_recording_root("default"), (None, False))
+                command.side_effect = None
+                vpath.reset_mock()
+                config.return_value = "/srv/vdr/video.00"
+                # The actual running root wins over a stale conf.d file.
+                self.assertEqual(subject.native_recording_root("default"), ("/data/tv", False))
+                vpath.return_value = None
+                self.assertEqual(subject.native_recording_root("default"), ("/srv/vdr/video.00", True))
+                vpath.reset_mock()
+                config.return_value = None
+                (process / "cmdline").write_bytes(b"/usr/bin/vdr\0--video=/srv/native/tv\0")
+                self.assertEqual(subject.native_recording_root("default"), ("/srv/native/tv", False))
+                vpath.assert_not_called()
 
     def test_yaVDR_native_alias_and_namespace_only_media_parent(self):
         with tempfile.TemporaryDirectory() as tmp:

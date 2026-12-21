@@ -733,3 +733,12 @@ Nach dem Paketupdate im First-Run-Journal nach
 das Aufnahmeziel und die gespeicherte Importquelle erscheinen;
 der tatsächliche Zugriff des Agents ist im Webfrontend zu prüfen.
 `findmnt` ist dafür keine Voraussetzung.
+
+Startet MLD VDR direkt ohne Kommandozeilenargumente, ermittelt der
+Helper das laufende Aufnahmeziel zunächst über die vorhandene
+SuiteBridge-Abfrage `VPATH 1` auf dem lokalen SVDRP-Port (Standard
+6419). Die Verbindung wird dem tatsächlichen VDR-Prozess zugeordnet;
+ein zusätzlicher Eintrag des Aufnahmeverzeichnisses im BitBake-Rezept
+ist nicht erforderlich. Ein erfolgreicher Live-Nachweis erscheint
+als `MEDIA_NATIVE_RECORDING_ROOT=VPATH_VERIFIED` im First-Run-Journal.
+Die bestehende conf.d-Erkennung bleibt als Fallback erhalten.

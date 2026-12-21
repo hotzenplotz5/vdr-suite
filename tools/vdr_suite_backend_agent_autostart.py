@@ -9,6 +9,7 @@ The intended caller is the installed distribution's trusted first-run setup;
 package wiring is not yet complete for all supported distributions.
 """
 import argparse
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import pwd
 import re
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -515,6 +517,100 @@ def native_video_configuration(directory=Path("/etc/vdr/conf.d")):
         return None
 
 
+def tcp_endpoint(value):
+    """Decode a Linux /proc/net/tcp{,6} endpoint, including mapped IPv4."""
+    address, port = value.split(":")
+    packed = b"".join(struct.pack("=I", int(address[i:i + 8], 16))
+                      for i in range(0, len(address), 8))
+    ip = ipaddress.ip_address(packed)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return str(ip), int(port, 16)
+
+
+def native_vdr_peer(proc, connection):
+    """Prove the connected server endpoint belongs to the verified VDR PID.
+
+    Loopback by itself is not authority for ACL changes: an unrelated local
+    listener could impersonate SVDRP. Match the exact established TCP tuple
+    to an inode held by VDR, also for IPv4-mapped IPv6 sockets.
+    """
+    if not os.path.samefile(proc / "ns/net", "/proc/self/ns/net"):
+        return False
+    local = connection.getsockname()[:2]
+    remote = connection.getpeername()[:2]
+    inodes = set()
+    for table in ("tcp", "tcp6"):
+        try:
+            lines = (proc / "net" / table).read_text().splitlines()[1:]
+        except FileNotFoundError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if (len(fields) >= 10 and fields[3] == "01" and
+                    tcp_endpoint(fields[1]) == remote and
+                    tcp_endpoint(fields[2]) == local and fields[9] != "0"):
+                inodes.add("socket:[" + fields[9] + "]")
+    if not inodes:
+        return False
+    for fd in (proc / "fd").iterdir():
+        try:
+            if os.readlink(fd) in inodes:
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
+def native_svdrp_line(connection):
+    deadline = time.monotonic() + 2
+    data = b""
+    while len(data) < 8192:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        connection.settimeout(remaining)
+        chunk = connection.recv(8192 - len(data))
+        if not chunk:
+            break
+        data += chunk
+        if b"\n" in data:
+            if data.count(b"\n") == 1 and data.endswith(b"\n"):
+                return data.rstrip(b"\r\n").decode("ascii")
+            break
+    raise NotReady("invalid native SVDRP reply")
+
+
+def native_vpath(proc):
+    """Discover the actual runtime root when VDR options omit it.
+
+    Reuse SuiteBridge's read-only VPATH 1, never a user path or guessed
+    distribution directory. Only query the local verified VDR process.
+    """
+    port = os.environ.get("VDR_SUITE_SUITE_BRIDGE_PORT", "6419")
+    if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+        return None
+    for host in ("127.0.0.1", "::1"):
+        try:
+            with socket.create_connection((host, int(port)), timeout=2) as connection:
+                if not native_svdrp_line(connection).startswith("220 "):
+                    continue
+                # The greeting confirms accept() has run; authenticate the
+                # connection before the query and again before using its reply.
+                if not native_vdr_peer(proc, connection):
+                    continue
+                connection.sendall(b"PLUG suitebridge VPATH 1\r\n")
+                reply = native_svdrp_line(connection)
+                if not reply.startswith("900 ") or not native_vdr_peer(proc, connection):
+                    continue
+                path = reply[4:]
+                if media_roots(path) == {path}:
+                    return path
+        except (NotReady, OSError, UnicodeError, ValueError):
+            continue
+    return None
+
+
 def native_recording_root(backend):
     """Read the host's existing recording-root authority, not a web path.
 
@@ -551,6 +647,15 @@ def native_recording_root(backend):
         if command(["systemctl", "show", "vdr.service", "-p", "MainPID", "--value"]) != raw:
             return None, False
         if len(args) == 1:
+            # VDR may use a distribution-specific argument directory or a
+            # compiled default; even readable conf.d can be stale. Prefer
+            # the running plugin's answer to assumptions about that build.
+            root = native_vpath(proc)
+            if command(["systemctl", "show", "vdr.service", "-p", "MainPID", "--value"]) != raw:
+                return None, False
+            if root:
+                print("MEDIA_NATIVE_RECORDING_ROOT=VPATH_VERIFIED")
+                return root, uids == ["0"] * 4
             root = native_video_configuration()
             return root, bool(root)
         return native_video_argument(args[1:]), uids == ["0"] * 4
