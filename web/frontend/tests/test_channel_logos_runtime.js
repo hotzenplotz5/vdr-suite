@@ -32,3 +32,14 @@ assert(candidates('Nick/Comedy Channel').includes(
 assert.deepStrictEqual(candidates(''), []);
 assert.strictEqual(context.channelLogoInitial('ZDF HD'), 'Z');
 console.log('channel logo candidates: PASS');
+
+for(const [title,wanted,wrong] of [
+  ['SWR Fernsehen Rheinland-Pfalz','swr rp hd','swr bw hd'],
+  ['SWR Fernsehen Baden-Württemberg','swr bw hd','swr rp hd'],
+  ['rbb Fernsehen Brandenburg','rbb brandenburg hd','rbb berlin hd'],
+  ['rbb Fernsehen Berlin','rbb berlin hd','rbb brandenburg hd']
+]){
+  const urls=candidates(title).map(decodeURIComponent);
+  assert(urls.includes('/channel-logos/'+wanted+'.png'));
+  assert(!urls.includes('/channel-logos/'+wrong+'.png'));
+}

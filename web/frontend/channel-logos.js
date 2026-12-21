@@ -122,14 +122,26 @@ function uniqueChannelLogoCandidates(title, channelId) {
   // Prefer region-specific artwork before trying the network logo.
   const network=normalizedTitle.match(/^(ndr|wdr|mdr|br|rbb|swr|hr|sr)[ -]fernsehen(?:\s+.+)?$/);
   if(network){
-    addChannelLogoNameVariants(names,network[1]+' fernsehen');
-    addChannelLogoNameVariants(names,network[1]+' fernsehen hd');
-    addChannelLogoNameVariants(names,network[1]);
-    const aliases={
-      swr:['swr fernsehen bw hd','swr fernsehen rp hd','swr bw hd','swr rp hd','swr hd'],
-      rbb:['rbb berlin hd','rbb brandenburg hd','rbb fernsehen berlin hd','rbb hd']
-    };
-    for(const alias of aliases[network[1]]||[])addChannelLogoNameVariants(names,alias);
+    const prefix=network[1];
+    if(prefix==='swr'){
+      const region=/rheinland[ -]?pfalz|\brp\b/.test(normalizedTitle)?'rp':
+        /baden[ -]?württemberg|baden[ -]?wurttemberg|\bbw\b/.test(normalizedTitle)?'bw':'';
+      if(region){
+        addChannelLogoNameVariants(names,'swr fernsehen '+region+' hd');
+        addChannelLogoNameVariants(names,'swr '+region+' hd');
+      }
+    }
+    if(prefix==='rbb'){
+      const region=normalizedTitle.match(/\b(berlin|brandenburg)\b/);
+      if(region){
+        addChannelLogoNameVariants(names,'rbb '+region[1]+' hd');
+        addChannelLogoNameVariants(names,'rbb fernsehen '+region[1]+' hd');
+      }
+    }
+    addChannelLogoNameVariants(names,prefix+' fernsehen');
+    addChannelLogoNameVariants(names,prefix+' fernsehen hd');
+    addChannelLogoNameVariants(names,prefix);
+    if(prefix==='rbb'||prefix==='swr')addChannelLogoNameVariants(names,prefix+' hd');
   }
   if(normalizedTitle==='rtl zwei'||normalizedTitle==='rtl zwei hd')addChannelLogoNameVariants(names,'rtl2');
   if(normalizedTitle==='arte (germany) hd')addChannelLogoNameVariants(names,'arte');

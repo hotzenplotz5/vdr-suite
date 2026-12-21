@@ -25,7 +25,10 @@ async function run(){
   const parent=doc.createElement('main'),stream=events(),opStream=events();
   const sourceId='a'.repeat(32),generation='b'.repeat(32),operationId='op_'+'c'.repeat(32);
   let libraryReads=0,state='dispatching';const reads=[],writes=[],plays=[];
-  window.VdrSuiteLivePlayback={createLivePanel(channel,backend,opts){const play={channel,backend,opts,started:0,destroyed:0};plays.push(play);return {element:doc.createElement('video'),start(){++play.started;},destroy(){++play.destroyed;return play.release||Promise.resolve();}};}};
+  window.VdrSuiteLivePlayback={createLivePanel(channel,backend,opts){const play={channel,backend,opts,started:0,destroyed:0};plays.push(play);
+    const video=doc.createElement('video');video.volume=1;video.muted=false;video.requestFullscreen=()=>{play.full=true;};
+    play.video=video;video.querySelector=q=>q==='video'?video:null;
+    return {element:video,start(){++play.started;},destroy(){++play.destroyed;return play.release||Promise.resolve();}};}};
   const source={sourceId,generation,name:'Test',revision:1,catalogCurrent:true};
   const api={getIptvLibrary:async()=>{++libraryReads;return {backendId:'local',enabled:true,sources:[source]};},
     getIptvGroups:async()=>({sourceId,generation,items:[{name:'News',count:2},{name:'',count:1}],nextAfter:null}),
@@ -97,16 +100,22 @@ async function run(){
   partial=true;await pressProgramme('Aufnahme planen');
   assert(parent.find(e=>e.textContent==='Programm nicht verfügbar.'));
   assert(!parent.find(e=>e.textContent.endsWith('· Movie')));
-  parent.find(e=>e.textContent==='Jetzt und danach').emit('click');await flush();
+  assert.equal(parent.find(e=>e.tagName==='progress').max,120);
   assert(parent.find(e=>e.textContent==='Jetzt · <Live>'));
   assert(parent.find(e=>e.textContent==='<News>'));assert.equal(reads[0].limit,50);
   parent.find(e=>e.textContent==='<News>').emit('click');await flush();
   assert(parent.find(e=>e.className==='iptv-player').find(e=>e.textContent==='Jetzt · <Live>'));
+  const slider=parent.find(e=>e.type==='range');
+  slider.value='36';slider.emit('input');plays[0].video.emit('volumechange');
+  assert.equal(plays[0].video.volume,0.36);
+  parent.find(e=>e.textContent==='Ton aus').emit('click');assert(plays[0].video.muted);
+  parent.find(e=>e.textContent==='Vollbild').emit('click');assert(plays[0].full);
   assert.equal(plays[0].started,1);assert.equal(plays[0].backend,'local');assert.equal(plays[0].opts.iptv,true);
   assert.equal(plays[0].channel.channelId,'iptv:'+sourceId+':'+generation+':iptv_'+'d'.repeat(32));
   parent.find(e=>e.textContent==='Wiedergabe stoppen').emit('click');await flush();
   assert.equal(plays[0].destroyed,1);
   parent.find(e=>e.textContent==='<News>').emit('click');await flush();
+  assert.equal(plays[1].video.volume,0.36);
   assert.equal(plays[1].started,1);
   const quality=parent.find(e=>e.tagName==='select'&&e.children.some(x=>x.value==='720p'));
   assert.equal(plays[0].opts.hlsQuality,'auto');
@@ -184,6 +193,7 @@ async function run(){
   let initialFavorite;
   await window.VdrSuiteIptv.homeFavorites(preview,{api:favoriteApi,backendId:'local',current:()=>true},
     value=>{initialFavorite=value;});
+  assert.equal(preview.children[0].className,'iptv-home-tile');
   preview.children[0].emit('click');
   assert.equal(initialFavorite.entryId,station.entryId);
   browser.dispose();
@@ -204,6 +214,22 @@ async function run(){
   failure('iptv_hls_no_segments');await flush();
   assert(!byName('Alternative starten · ZDF'));
   browser.dispose();
+  const guideApi={...api,getChannels:async()=>({meta:{partial:false},page:{hasMore:false},
+    items:[{backendId:'local',channelId:'C-1',name:'ZDF HD'}]}),
+    getIptvChannels:async()=>({sourceId,generation,nextAfter:null,items:[row('ZDF (540p)','1')]}),
+    getEpgNowNext:async({query:q})=>({backendId:'local',channelId:q.channelId,
+      items:[{channelId:'C-1',startTime:q.fromTime-10,endTime:q.fromTime+90,title:'Heute'},
+        {channelId:'C-1',startTime:q.fromTime+90,endTime:q.fromTime+300,title:'Wetter'}]})};
+  browser=window.VdrSuiteIptv.mount(parent,{api:guideApi,backendId:'local'});await flush();
+  assert(byName('Jetzt · Heute')&&byName('VDR-Programm nach Sendername'));
+  assert(parent.find(e=>e.textContent.endsWith(' · Wetter')));
+  assert.equal(parent.find(e=>e.tagName==='progress').max,100);
+  browser.dispose();
+  const original=guideApi.getChannels;
+  guideApi.getChannels=async()=>{const data=await original();
+    data.items.push({backendId:'local',channelId:'C-2',name:'ZDF'});return data;};
+  browser=window.VdrSuiteIptv.mount(parent,{api:guideApi,backendId:'local'});await flush();
+  assert(!byName('Jetzt · Heute'));browser.dispose();
   // A read-only native comparison must never infer a binding from a display name.
   const plan=doc.createElement('article'),nativeReads=[];
   let scenario='normal',revision=0,unblock;
