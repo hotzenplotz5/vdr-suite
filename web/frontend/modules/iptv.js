@@ -157,6 +157,87 @@
       } catch(error) {if(current()&&epoch===pageEpoch&&request===groupEpoch)status.textContent=message(error);}
       finally{if(current()&&request===groupEpoch){groupsBack.disabled=groupPages.length<2;groupsNext.disabled=groupCursor===null;}}
     }
+    function timerInterval(timer) {
+      if(timer.weekdays&&timer.weekdays!=='-------')return null;
+      const start=String(timer.startTime),end=String(timer.endTime);
+      if(/^\d{10}$/.test(start)&&/^\d{10}$/.test(end)&&Number(start)<Number(end))
+        return [Number(start),Number(end)];
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(timer.day)||!/^\d{1,4}$/.test(start)||!/^\d{1,4}$/.test(end))return null;
+      const [year,month,day]=timer.day.split('-').map(Number);
+      function clock(value,offset){
+        const hour=Math.floor(Number(value)/100),minute=Number(value)%100;
+        const date=new Date(year,month-1,day+offset,hour,minute);
+        if(date.getHours()!==hour||date.getMinutes()!==minute||
+           (!offset&&(date.getDate()!==day||date.getMonth()!==month-1))||
+           new Date(date.getTime()+3600000).getHours()===hour)return NaN;
+        return date.getTime()/1000;
+      }
+      const a=clock(start,0),b=clock(end,Number(end)<Number(start)?1:0);
+      return a<b?[a,b]:null;
+    }
+    function timerSummary(data,event){
+      if(!data||(data.backendId&&data.backendId!==options.backendId)||data.meta?.partial||data.page?.hasMore)
+        throw new Error();
+      const timers=Array.isArray(data)?data:(data.timers||data.items);
+      if(!Array.isArray(timers))throw new Error();
+      const changes=[];
+      let unknown=0,recording=false,scheduled=false;
+      for(const timer of timers){
+        if(!timer||(timer.backendId&&timer.backendId!==options.backendId))throw new Error();
+        const id=timer.channelId;
+        if(typeof id!=='string'||!id.startsWith('I-'))continue;
+        const running=timer.recording===true||Boolean(Number(timer.flags)&8);
+        if(!running&&!(timer.enabled??timer.active??(Number(timer.flags)&1)))continue;
+        const range=timerInterval(timer);
+        if(!range){++unknown;continue;}
+        const from=Math.max(event.startTime,range[0]),to=Math.min(event.endTime,range[1]);
+        if(from>=to)continue;
+        if(id===event.channelId){
+          if(event.eventId&&String(timer.eventId)===event.eventId){
+            scheduled=true;recording=recording||running;
+          }
+          continue;
+        }
+        changes.push([from,1,id],[to,-1,id]);
+      }
+      // Half-open intervals. Multiple timers on one channel share a stream.
+      changes.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+      const active=new Map();
+      let peak=1;
+      for(const [,delta,id] of changes){
+        const count=(active.get(id)||0)+delta;
+        if(count)active.set(id,count);else active.delete(id);
+        peak=Math.max(peak,1+active.size);
+      }
+      return (recording?'VDR nimmt diese Sendung auf. ':scheduled?'Aktiver Timer vorhanden. ':'')+
+        'Mit dieser Sendung bis zu '+peak+' IPTV-Sender gleichzeitig (Einzeltimer, Ortszeit des Browsers). '+
+        (unknown?unknown+' Timer nicht auswertbar. ':'')+'Freie Tuner und Anbieterlimit unbekannt.';
+    }
+    function addTimerCheck(host,event,current){
+      if(typeof api.getLiveNativeTimers!=='function'||typeof api.getNativeTimerConflicts!=='function')return;
+      const result=element(doc,'p');result.setAttribute('role','status');
+      const check=button(doc,'Aufnahmestatus und Konflikte prüfen',async()=>{
+        if(!current()||check.disabled)return;
+        check.disabled=true;result.textContent='VDR wird abgefragt …';
+        const opts=clientOptions(options,pageAbort.signal);
+        try{
+          const [timers,conflicts]=await Promise.allSettled([api.getLiveNativeTimers(opts),api.getNativeTimerConflicts(opts)]);
+          if(!current())return;
+          let summary='Timerdaten nicht verfügbar.';
+          try{summary=timerSummary(timers.value,event);}catch(_){}
+          const report=conflicts.value;
+          const reliable=report&&report.available===true&&!report.checkAdvised&&
+            (!report.backendId||report.backendId===options.backendId)&&!report.meta?.partial&&
+            Array.isArray(report.conflicts)&&report.count===report.conflicts.length&&
+            (report.total===undefined||report.total===report.count);
+          const status=reliable?'VDR meldet insgesamt '+report.count+(report.count===1?' Konflikt':' Konflikte')+' für bestehende Timer.':
+            'Konfliktbericht nicht verfügbar oder unvollständig.';
+          result.textContent=summary+' '+status;
+        }catch(_){if(current())result.textContent='Prüfung nicht verfügbar.';}
+        finally{check.disabled=false;}
+      });
+      host.appendChild(check);host.appendChild(result);
+    }
     function addProgramme(row,item,valid) {
       if(typeof api.getEpgWindow!=='function'||typeof options.programmeDetail!=='function')return;
       const backendId=options.backendId,channelId=item.nativeChannelId;
@@ -201,7 +282,10 @@
               if(end<=Date.now()/1000){notice.textContent='Sendung beendet. Programm erneut öffnen.';return;}
               try{
                 const card=await options.programmeDetail(programme,{channelId,name:item.name},backendId,current);
-                if(current()&&card)detail.replaceChildren(card);
+                if(current()&&card){
+                  detail.replaceChildren(card);
+                  addTimerCheck(detail,programme,current);
+                }
               }catch(_){if(current())notice.textContent='Sendungsdetails nicht verfügbar.';}
             }));
           }

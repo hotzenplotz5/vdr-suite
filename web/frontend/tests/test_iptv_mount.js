@@ -40,6 +40,20 @@ async function run(){
     refreshIptvSource:async(o,b)=>{writes.push({o,b});return {operationId};},
     getOperation:async()=>({data:{operationId,backendId:'local',state}})};
   const opened=[],cards=[];
+  let unavailable=false,midnight=false;
+  api.getLiveNativeTimers=async opts=>{
+    assert.equal(opts.backendId,'local');
+    const event=cards.at(-1).event,start=event.startTime;
+    if(midnight)return {timers:[{channelId:'I-1-77-1',enabled:true,day:'2035-01-03',
+      startTime:'2350',endTime:'0030',weekdays:'-------'}]};
+    const timer=(channelId,a,b)=>({channelId,enabled:true,startTime:start+a,endTime:start+b});
+    return {timers:[{...timer(event.channelId,0,3600),recording:true,eventId:'81234'},
+      timer('I-1-2-1',0,600),timer('I-1-2-1',1,600),timer('I-1-3-1',600,900),
+      timer('C-1',1,500),{...timer('I-1-4-1',0,500),enabled:false},
+      {...timer('I-1-5-1',1,20),weekdays:'MTWTFSS'}]};
+  };
+  api.getNativeTimerConflicts=async()=>{if(unavailable)throw new Error();
+    return {available:true,count:1,conflicts:[{conflictTime:1}]};};
   let windows=0,partial=false;
   api.getEpgWindow=async({query:q})=>{
     ++windows;
@@ -61,6 +75,21 @@ async function run(){
   await pressProgramme('· Movie');
   assert.equal(cards[0].event.eventId,'81234');assert.equal(cards[0].channel.channelId,'I-1-10001-1');
   assert.equal(cards[0].backend,'local');assert(cards[0].valid());
+  await pressProgramme('Aufnahmestatus und Konflikte prüfen');
+  assert(parent.find(e=>e.textContent.includes('VDR nimmt diese Sendung auf.')&&
+    e.textContent.includes('bis zu 2 IPTV-Sender')&&e.textContent.includes('1 Timer nicht auswertbar')&&
+    e.textContent.includes('insgesamt 1 Konflikt')));
+  midnight=true;
+  const previousStart=cards[0].event.startTime;
+  cards[0].event.startTime=new Date(2035,0,4,0,5).getTime()/1000;
+  cards[0].event.endTime=cards[0].event.startTime+3600;
+  await pressProgramme('Aufnahmestatus und Konflikte prüfen');
+  assert(parent.find(e=>e.textContent.startsWith('Mit dieser Sendung bis zu 2 IPTV-Sender')));
+  cards[0].event.startTime=previousStart;cards[0].event.endTime=previousStart+3600;
+  midnight=false;
+  unavailable=true;
+  await pressProgramme('Aufnahmestatus und Konflikte prüfen');
+  assert(parent.find(e=>e.textContent.includes('Konfliktbericht nicht verfügbar')));
   await pressProgramme('· No ID');assert.equal(cards[1].event.eventId,'');assert(!cards[0].valid());
   await pressProgramme('Timer und Konflikte');await pressProgramme('Suchtimer');await pressProgramme('Aufnahmen');
   assert.deepEqual(opened,['timers','searchtimers','recordings2']);

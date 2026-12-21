@@ -421,3 +421,30 @@ assuming that a matching recording exists.
 
 Still pending: installed VDR proof of timer assignment, IPTV device capacity
 and conflicts, search timer execution, actual recording and playback.
+
+### IPTV.7b — recording status and capacity evidence
+
+In an imported channel's programme detail, use **Aufnahmestatus und Konflikte
+prüfen**. The two existing backend-scoped live reads run only on request.
+Timer recording status requires matching native channel and event IDs and an
+overlapping interval. The estimate counts concurrent distinct IPTV channel IDs
+during the selected programme, excluding disabled timers and treating touching
+intervals as disjoint. HHMM assumes browser and backend share local time.
+Weekly timers and unsupported times are counted as unresolved. This excludes
+live viewing, provider limits and future padding for a proposed recording.
+The VDR conflict count is for existing timers across the backend. It does
+not simulate a new timer or establish that a device is free.
+
+Local read-only check, run as an account with journal and recording access:
+
+```sh
+python3 -B addons/iptv/check_recording.py
+python3 -B addons/iptv/check_recording.py --channel "$VDR_CHANNEL_ID" --recording "$VDR_RECORDING_DIR"
+```
+
+The first command counts unique IPTV CardIndex startup messages for the
+current vdr.service invocation. Missing journal data means unknown. The
+second also checks the recording info channel and uses ffmpeg to decode a
+short video and audio sample from 00001.ts. It cannot certify full duration,
+end-to-end playback or tuner availability. No timer or service changes.
+Real VDR acceptance and provider-specific concurrency limits remain open.
