@@ -135,7 +135,7 @@ async function run(){
   const star=parent.find(e=>e['aria-label']==='Favorit · One');
   assert.equal(star['aria-pressed'],'false');
   star.emit('click');assert.equal(star['aria-pressed'],'true');
-  assert(byName('Favoriten (1) · diese Sitzung'));
+  assert(byName('Favoriten (1)'));
   star.emit('click');assert.equal(star['aria-pressed'],'false');
   assert(parent.find(e=>e.className==='iptv-badge'));
   await click('Weitere Gruppen');assert(byName('B (1)'));
@@ -149,7 +149,7 @@ async function run(){
   const before=plays.length;
   parent.find(e=>e['aria-label']==='Favorit · One').emit('click');
   await click('Weitere Sender');
-  assert(byName('Favoriten (1) · diese Sitzung'));
+  assert(byName('Favoriten (1)'));
   await click('Vorherige Sender');assert.equal(plays.length,before);
   const restored=parent.find(e=>e['aria-label']==='Favorit · One');
   assert.equal(restored['aria-pressed'],'true');restored.emit('click');
@@ -163,6 +163,24 @@ async function run(){
   await click('Nächster Sender');await click('Wiedergabe stoppen');finish(second);await flush();
   assert.equal(plays.length,before+2);assert(plays.every(play=>play.destroyed===1));nav.dispose();
 
+  // Reload in the same browser without storing names, provider URLs or guide data.
+  const store=new Map(),requests=[];
+  window.localStorage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
+  const station={...row('WDR Fernsehen Bonn (720p) [Geo-blocked]','8'),group:'General'};
+  const favoriteApi={...api,getIptvChannels:async o=>{
+    requests.push(o.query);
+    return {sourceId,generation,items:[station],total:o.query.entries?1:65,nextAfter:1};
+  }};
+  let browser=window.VdrSuiteIptv.mount(parent,{api:favoriteApi,backendId:'local'});await flush();
+  assert(byName('Seite 1 von 2 · 65 Sender'));
+  assert(byName('WDR Fernsehen Bonn')&&byName('720p')&&byName('Regional beschränkt')&&byName('Allgemein'));
+  await click('☆');assert.equal([...store.values()][0],JSON.stringify([station.entryId]));
+  browser.dispose();
+  browser=window.VdrSuiteIptv.mount(parent,{api:favoriteApi,backendId:'local'});await flush();
+  await click('Favoriten (1)');assert.equal(requests.at(-1).entries,'8'.repeat(32));
+  assert(byName('Seite 1 von 1 · 1 Sender'));
+  await click('★');assert(!requests.at(-1).entries);assert(byName('Favoriten (0)').disabled);
+  browser.dispose();
   // A read-only native comparison must never infer a binding from a display name.
   const plan=doc.createElement('article'),nativeReads=[];
   let scenario='normal',revision=0,unblock;

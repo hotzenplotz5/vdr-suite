@@ -27,7 +27,7 @@ int main() {
     assert(source&&repo.create("b","Other backend","m3u-url"));
     const auto gen=repo.begin(*source);
     assert(gen&&repo.append(*source,*gen,{{"id1","News \"HD\"","News","live","SECRET_HINT",0},
-        {"id2","Sport","Sport","live","SECRET_HINT",1},{"id3","News radio","News","radio","SECRET_HINT",2}}));
+        {"iptv_0123456789abcdef0123456789abcdef","Sport","Sport","live","SECRET_HINT",1},{"id3","News radio","News","radio","SECRET_HINT",2}}));
     assert(repo.publish(*source,*gen,3));
     const auto base=std::string("/api/v1/addons/iptv/");
     const auto scope="?backendId=a&sourceId="+source->sourceId+"&generation="+*gen;
@@ -42,8 +42,14 @@ int main() {
     assert(result.body.find("My \\\"source\\\"")!=std::string::npos&&result.headers.at("Cache-Control")=="no-store");
     assert(read("sources?backendId=a",false).body.find("\"revision\":1")!=std::string::npos);
     result=read("channels"+scope+"&group=News&limit=1");
-    assert(result.statusCode==200&&result.body.find("id1")!=std::string::npos&&result.body.find("id2")==std::string::npos&&result.body.find("SECRET_HINT")==std::string::npos&&result.body.find("\"nextAfter\":0")!=std::string::npos);
+    assert(result.statusCode==200&&result.body.find("id1")!=std::string::npos&&result.body.find("iptv_0123456789abcdef0123456789abcdef")==std::string::npos&&result.body.find("SECRET_HINT")==std::string::npos&&result.body.find("\"nextAfter\":0")!=std::string::npos);
     assert(result.body.find("nativeChannelId")==std::string::npos);
+    assert(result.body.find(R"("total":2)")!=std::string::npos);
+    const auto fav="channels"+scope+"&entries=0123456789abcdef0123456789abcdef";
+    assert(read(fav).body.find("Sport")!=std::string::npos);
+    assert(read(fav).body.find(R"("total":1)")!=std::string::npos);
+    assert(read(fav+"&group=News").body.find(R"("total":0)")!=std::string::npos);
+    assert(read(fav+"&search=News").body.find("Sport")==std::string::npos);
     assert(db.execute("CREATE TABLE iptv_native_binding AS SELECT backend_id backend,source_id source,"
         "entry_id entry,1 revision,10001 tid,entry_id='id1' verified FROM iptv_catalog_entries"));
     const auto active=*repo.read("a",source->sourceId);
@@ -79,7 +85,7 @@ int main() {
     assert(read("channels"+scope,false).statusCode==404);
     BrowseRequest q;
     for(const auto& invalid : {base+"library?backendId=a&backendId=b",base+"library?backendId=%61",base+"library?backendId=*",
-         base+"channels"+scope+"&limit=101",base+"channels"+scope+"&limit=0",base+"channels"+scope+"&search=%00",
+         base+"channels"+scope+"&entries=invalid",base+"channels"+scope+"&limit=101",base+"channels"+scope+"&limit=0",base+"channels"+scope+"&search=%00",
          base+"channels"+scope+"&search=%ff",base+"channels"+scope+"&after=-1",base+"channels"+scope+"&url=secret",
          base+"groups"+scope+"&group=News",base+"channels?backendId=a&sourceId="+source->sourceId})
         assert(!parseBrowseRequest(invalid,q));

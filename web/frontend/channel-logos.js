@@ -119,6 +119,16 @@ function uniqueChannelLogoCandidates(title, channelId) {
     addChannelLogoNameVariants(names, normalizedChannelId);
   }
 
+  // Prefer region-specific artwork before trying the network logo.
+  const network=normalizedTitle.match(/^(ndr|wdr|mdr|br|rbb|swr|hr|sr)[ -]fernsehen(?:\s+.+)?$/);
+  if(network){
+    addChannelLogoNameVariants(names,network[1]+' fernsehen');
+    addChannelLogoNameVariants(names,network[1]+' fernsehen hd');
+    addChannelLogoNameVariants(names,network[1]);
+  }
+  if(normalizedTitle==='rtl zwei'||normalizedTitle==='rtl zwei hd')addChannelLogoNameVariants(names,'rtl2');
+  if(normalizedTitle==='arte (germany) hd')addChannelLogoNameVariants(names,'arte');
+
   const candidates = [];
 
   names.forEach(name => {

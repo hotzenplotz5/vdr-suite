@@ -921,7 +921,7 @@
     if(!query||typeof query!=='object'||Array.isArray(query)) throw new Error('Invalid IPTV query');
     const paged=resource==='groups'||resource==='channels';
     const selection=resource==='sources'&&Object.keys(query).length>0;
-    const allowed=selection?['sourceId','generation']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group']:[])]:[];
+    const allowed=selection?['sourceId','generation']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries']:[])]:[];
     if(Object.keys(query).some(key=>!allowed.includes(key))) throw new Error('Unknown IPTV query field');
     const pairs=['backendId='+options.backendId];
     if(paged||selection) {
@@ -929,9 +929,11 @@
         if(typeof query[field]!=='string'||!/^[0-9a-f]{32}$/.test(query[field])) throw new Error('Invalid IPTV identity');
         pairs.push(field+'='+query[field]);
       }
-      for(const key of ['search','group','limit','after']) {
+      for(const key of ['search','group','limit','after','entries']) {
         if(!Object.prototype.hasOwnProperty.call(query,key)) continue;
         const value=query[key];
+        if(key==='entries'&&(typeof value!=='string'||value.length>3299||!/^[a-f0-9]{32}(,[a-f0-9]{32}){0,99}$/.test(value)))
+          throw new Error('Invalid IPTV entries');
         if(key==='limit'||(key==='after'&&resource==='channels')) {
           if(!Number.isSafeInteger(value)||value<(key==='limit'?1:0)||(key==='limit'&&value>100))
             throw new Error('Invalid IPTV page');

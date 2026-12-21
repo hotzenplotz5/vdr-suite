@@ -1239,7 +1239,9 @@
       stopActive(false);
       if (iptv) {
         const detail = text(error && (error.code || error.message));
-        const message = detail.includes('iptv_hls_input_not_available')
+        const message = detail.includes('iptv_hls_no_segments')
+          ? 'Die Quelle liefert momentan keine Videosegmente. Bitte später erneut verbinden oder einen anderen Sender wählen.'
+          : detail.includes('iptv_hls_input_not_available')
           ? 'Diese HLS-Quelle wird noch nicht unterstützt.'
           : detail.includes('iptv_stream_tls_verification_failed')
             ? 'Das Zertifikat der IPTV-Quelle konnte nicht bestätigt werden.'

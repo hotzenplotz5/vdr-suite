@@ -15,6 +15,7 @@ enum class BrowseEndpoint { Sources, Library, Groups, Channels };
 struct BrowseRequest {
     BrowseEndpoint endpoint = BrowseEndpoint::Library;
     std::string backendId, sourceId, generation, search;
+    std::vector<std::string> entryIds;
     std::optional<std::string> group, afterGroup;
     std::int64_t after = -1, limit = 50;
 };
@@ -111,6 +112,17 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
     std::string value;
     if(take("limit",value)&&(!decimal(value,100,q.limit)||q.limit==0))return false;
     if(take("search",value)&&!decode(value,q.search,256))return false;
+    if(take("entries",value)){
+        std::string ids;
+        if(q.endpoint!=BrowseEndpoint::Channels||!decode(value,ids,3299))return false;
+        for(std::size_t offset=0;;offset+=33){
+            const auto id=ids.substr(offset,32);
+            if(!opaque(id))return false;
+            q.entryIds.push_back("iptv_"+id);
+            if(offset+32==ids.size())break;
+            if(ids[offset+32]!=',')return false;
+        }
+    }
     if(take("group",value)) {
         if(q.endpoint!=BrowseEndpoint::Channels)return false;
         std::string group;if(!decode(value,group,4096))return false;q.group=std::move(group);
@@ -178,7 +190,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
     if(source->activeGeneration!=q.generation)return error(409,"iptv_catalog_changed");
     std::string body="{\"sourceId\":"+quote(q.sourceId)+",\"generation\":"+quote(q.generation)+",\"items\":[";
     bool first=true;
-    std::string next="null";
+    std::string next="null", totals;
     if(q.endpoint==BrowseEndpoint::Groups) {
         const auto rows=repository->groups(*source,q.afterGroup,q.limit,q.search,true);
         if(!rows)return error(409,"iptv_catalog_read_failed");
@@ -192,7 +204,10 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
         }
         if(rows->size()==static_cast<std::size_t>(q.limit))next=quote(rows->back().name);
     } else {
-        const auto rows=repository->page(*source,q.group,q.after,q.limit,q.search,true);
+        std::int64_t total=0;
+        const auto rows=repository->page(*source,q.group,q.after,q.limit,q.search,true,
+            q.entryIds,q.after<0?&total:nullptr);
+        if(q.after<0)totals=",\"total\":"+std::to_string(total);
         if(!rows)return error(409,"iptv_catalog_read_failed");
         for(const auto& row:*rows) {
             if(!first)body+=',';
@@ -202,8 +217,8 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
             if(row.verifiedTid)body+=",\"nativeChannelId\":"+quote("I-1-"+std::to_string(row.verifiedTid)+"-1");
             body+='}';
         }
-        if(rows->size()==static_cast<std::size_t>(q.limit))next=std::to_string(rows->back().position);
+        if((q.after>=0||total>q.limit)&&rows->size()==static_cast<std::size_t>(q.limit))next=std::to_string(rows->back().position);
     }
-    return json(200,body+"],\"nextAfter\":"+next+'}');
+    return json(200,body+"],\"nextAfter\":"+next+totals+'}');
 }
 }

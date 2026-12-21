@@ -28,7 +28,7 @@
 namespace vdrsuite::iptv {
 namespace {
 
-enum class Result { pending, streaming, complete, tlsFailed, httpFailed, hlsUnsupported, cancelled };
+enum class Result { pending, streaming, complete, tlsFailed, httpFailed, hlsEmpty, hlsUnsupported, cancelled };
 enum class Transfer { detect, playlist, key, init, segment, direct };
 constexpr std::size_t MaxPlaylistBytes = 2 * 1024 * 1024;
 constexpr std::size_t TsPacketBytes = 188;
@@ -198,7 +198,7 @@ std::optional<Playlist> parsePlaylist(std::string_view text, const Quality& qual
             candidate = variantInfo(line.substr(std::string_view("#EXT-X-STREAM-INF:").size()));
             variantPending = true;
         } else if (starts(line, "#EXT-X-TARGETDURATION:")) {
-            if (master || !number(line.substr(22), out.duration) || !out.duration ||
+            if (master || !number(line.substr(22), out.duration) ||
                 out.duration > static_cast<std::uint64_t>(std::chrono::milliseconds::max().count()/1000))
                 return {};
             media = true;
@@ -251,7 +251,7 @@ std::optional<Playlist> parsePlaylist(std::string_view text, const Quality& qual
     if (first || segmentPending || variantPending) return {};
     if (master) out.variant = std::move(selected.uri);
     if (master) return !out.variant.empty() && !media ? std::optional<Playlist>(std::move(out)) : std::nullopt;
-    if (!media || !out.duration || out.sequence > std::numeric_limits<std::uint64_t>::max() - out.segments.size())
+    if (!media || (!out.duration && !out.segments.empty()) || out.sequence > std::numeric_limits<std::uint64_t>::max() - out.segments.size())
         return {};
     return out;
 }
@@ -508,6 +508,23 @@ struct IptvLiveHttpInput::State {
             if (!parsed || !parsed->variant.empty()) return unsupported();
         }
 
+        // Some live origins publish an empty window before their first segment.
+        // Wait for media before choosing a demuxer or fixing the first sequence.
+        for (unsigned attempt = 0; parsed->segments.empty(); ++attempt) {
+            if (parsed->ended || !parsed->duration || attempt == 3) {
+                result = Result::hlsEmpty;
+                return false;
+            }
+            {
+                std::unique_lock<std::mutex> lock(waitMutex);
+                const auto delay = std::chrono::milliseconds(std::min<std::uint64_t>(parsed->duration,4)*500);
+                if (wake.wait_until(lock, requested+delay, [this] { return cancelled.load(); })) return false;
+            }
+            requested = Clock::now();
+            if (!fetch(requestUrl, Transfer::playlist, playlistUrl)) return false;
+            parsed = parsePlaylist(playlistBytes, quality);
+            if (!parsed || !parsed->variant.empty()) return unsupported();
+        }
         const auto initUri = parsed->initUri;
         if (!initUri.empty()) {
             // Publish the demuxer before a slow initialization request can
@@ -541,6 +558,7 @@ struct IptvLiveHttpInput::State {
         bool sent = false;
         for (;;) {
             if (cancelled.load()) return false;
+            if (!parsed->duration) return unsupported();
             if (parsed->initUri != initUri) return unsupported();
             if (next < parsed->sequence) return false; // producer window moved beyond unread data
             const auto end = parsed->sequence + parsed->segments.size();
@@ -604,7 +622,7 @@ struct IptvLiveHttpInput::State {
         handle = nullptr;
         if (cancelled.load()) result = Result::cancelled;
         else if (result.load() != Result::complete && result.load() != Result::tlsFailed &&
-                 result.load() != Result::hlsUnsupported)
+                 result.load() != Result::hlsEmpty && result.load() != Result::hlsUnsupported)
             result = Result::httpFailed;
         ::shutdown(writeFd, SHUT_WR);
     }
@@ -642,6 +660,7 @@ bool IptvLiveHttpInput::fragmentedMp4() const {
 
 std::string IptvLiveHttpInput::failureReason() const {
     switch (state_->result.load()) {
+    case Result::hlsEmpty: return "iptv_hls_no_segments";
     case Result::hlsUnsupported: return "iptv_hls_input_not_available";
     case Result::tlsFailed: return "iptv_stream_tls_verification_failed";
     case Result::httpFailed: return "iptv_stream_http_failed";

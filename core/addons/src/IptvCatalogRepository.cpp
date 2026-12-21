@@ -419,7 +419,8 @@ bool IptvCatalogRepository::saveSelection(const SourceMetadata& e,std::int64_t v
 }
 
 std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceMetadata& e,
-    const std::optional<std::string>& group, std::int64_t after, std::int64_t limit, const std::string& search, bool filtered) {
+    const std::optional<std::string>& group, std::int64_t after, std::int64_t limit, const std::string& search, bool filtered,
+    const std::vector<std::string>& entryIds, std::int64_t* total) {
     auto lease = db_.acquireTransactionLease();
     const auto current = read(e.backendId,e.sourceId);
     if (!current || current->activeGeneration!=e.activeGeneration || limit<0 ||
@@ -428,16 +429,34 @@ std::optional<std::vector<CatalogRow>> IptvCatalogRepository::page(const SourceM
     if (e.activeGeneration.empty()) return result;
     const auto where=predicate(db_,e,filtered);
     if(!where)return {};
-    const std::string sql=std::string(group ?
-        "SELECT entry_id,name,group_name,kind,provider_hint,position,classification FROM iptv_catalog_entries "
-        "WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND position>?4 AND group_name=?6 "
-        "AND (?7='' OR instr(lower(name),lower(?7))>0 OR instr(lower(group_name),lower(?7))>0) " :
-        "SELECT entry_id,name,group_name,kind,provider_hint,position,classification FROM iptv_catalog_entries "
-        "WHERE backend_id=?1 AND source_id=?2 AND generation=?3 AND position>?4 "
-        "AND (?7='' OR instr(lower(name),lower(?7))>0 OR instr(lower(group_name),lower(?7))>0) ") + *where + " ORDER BY position LIMIT ?5;";
+    if(entryIds.size()>100)return {};
+    std::string scope=" FROM iptv_catalog_entries WHERE backend_id=?1 AND source_id=?2 AND generation=?3 ";
+    if(group)scope+="AND group_name=?6 ";
+    scope+="AND (?7='' OR instr(lower(name),lower(?7))>0 OR instr(lower(group_name),lower(?7))>0) ";
+    scope+=*where;
+    if(!entryIds.empty()){
+        scope+=" AND entry_id IN (";
+        for(std::size_t i=0;i<entryIds.size();++i)
+            scope+=(i?",?":"?")+std::to_string(8+i);
+        scope+=")";
+    }
+    auto bindScope=[&](Statement& query){
+        if(!key(query,e)||!query.text(3,e.activeGeneration)||(group&&!query.text(6,*group))||
+           !query.text(7,search))return false;
+        for(std::size_t i=0;i<entryIds.size();++i)
+            if(!query.text(static_cast<int>(8+i),entryIds[i]))return false;
+        return true;
+    };
+    // Count only on the first page. Both queries use the same source, filters and lease.
+    if(total){
+        Statement count(db_,("SELECT count(*)"+scope).c_str());
+        if(!bindScope(count)||count.step()!=SQLITE_ROW)return {};
+        *total=count.integer(0);
+    }
+    const auto sql="SELECT entry_id,name,group_name,kind,provider_hint,position,classification"+
+        scope+" AND position>?4 ORDER BY position LIMIT ?5;";
     Statement s(db_,sql.c_str());
-    if (!key(s,e) || !s.text(3,e.activeGeneration) || !s.number(4,after) || !s.number(5,std::min<std::int64_t>(100,limit)) ||
-        (group && !s.text(6,*group)) || !s.text(7,search)) return std::nullopt;
+    if(!bindScope(s)||!s.number(4,after)||!s.number(5,std::min<std::int64_t>(100,limit)))return {};
     int rc;
     while ((rc=s.step())==SQLITE_ROW) result.push_back({s.value(0),s.value(1),s.value(2),s.value(3),s.value(4),s.integer(5),s.value(6)});
     if (rc!=SQLITE_DONE) return std::nullopt;

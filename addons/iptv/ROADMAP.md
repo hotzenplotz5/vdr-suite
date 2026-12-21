@@ -448,3 +448,23 @@ second also checks the recording info channel and uses ffmpeg to decode a
 short video and audio sample from 00001.ts. It cannot certify full duration,
 end-to-end playback or tuner availability. No timer or service changes.
 Real VDR acceptance and provider-specific concurrency limits remain open.
+
+### IPTV browser update (21.12.2026)
+
+The channel endpoint accepts an optional `entries` list of 1–100 comma-separated
+lowercase hex entry identifiers (32 digits each, without the `iptv_` prefix).
+The server intersects this list with the existing authorized backend, active
+source generation, saved selection, group and search. The initial channel
+page includes `total` for that intersection. Later pages use the existing
+position cursor. Group names in requests retain the provider spelling.
+
+The star stores only opaque entry identifiers in this browser, scoped by backend
+and source. Accounts sharing the same browser profile share the list. A changed
+entry identity requires marking that station again. Storage failures are shown
+and keep the selection in memory. Refresh the playlist to regenerate language
+estimates. Explicit language tags take precedence over title hints.
+
+Empty HLS startup windows may be refreshed three times before reporting
+`iptv_hls_no_segments`. An ended empty window or zero target duration with no
+segments returns the same reason immediately. This behavior was tested with
+local synthetic playlists. Real-provider availability is still unverified.

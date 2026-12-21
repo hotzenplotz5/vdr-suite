@@ -1280,6 +1280,30 @@ int main()
             return "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:" +
                 std::to_string(seq) + "\n" + segments + (ended ? "#EXT-X-ENDLIST\n" : "");
         };
+        {
+            IptvHttpFixture cold(std::vector<IptvHttpFixture::Reply>{
+                {"/live?token=synthetic-secret", playlist(0,"",false),false,200,{}},
+                {"/live?token=synthetic-secret", playlist(42,"#EXTINF:1,\n42.ts\n",true),false,200,{}},
+                {"/42.ts",iptvBytes,false,200,{}}
+            });
+            auto warmed = vdrsuite::iptv::IptvLiveHttpInput::open(cold.locator());
+            assert(warmed);
+            const int coldFd = warmed->takeReadFd();
+            assert(readIptvInput(coldFd,iptvBytes.size()*2)==iptvBytes);
+            ::close(coldFd);
+            cold.verifyRequests(3);
+        }
+        {
+            const IptvHttpFixture::Reply waiting{"/live?token=synthetic-secret",playlist(0,"",false),false,200,{}};
+            IptvHttpFixture empty(std::vector<IptvHttpFixture::Reply>(4,waiting));
+            auto stalled = vdrsuite::iptv::IptvLiveHttpInput::open(empty.locator());
+            assert(stalled);
+            const int emptyFd = stalled->takeReadFd();
+            assert(readIptvInput(emptyFd,188).empty());
+            assert(stalled->failureReason()=="iptv_hls_no_segments");
+            ::close(emptyFd);
+            empty.verifyRequests(4);
+        }
         // Refresh a sliding live window exactly once; repeated segment 101
         // is not downloaded twice even though its URI changed on refresh.
         IptvHttpFixture fixture(std::vector<IptvHttpFixture::Reply>{

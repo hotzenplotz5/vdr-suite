@@ -23,6 +23,10 @@ async function run(){
   url=new URL(calls.at(-1).url);
   assert.equal(url.searchParams.get('group'),'');
   assert.equal(url.searchParams.get('after'),'0');
+  const entries=sourceId+','+generation;
+  await api.getIptvChannels({...options,query:{sourceId,generation,entries}});
+  assert.equal(new URL(calls.at(-1).url).searchParams.get('entries'),entries);
+  assert.throws(()=>api.getIptvChannels({...options,query:{sourceId,generation,entries:'bad'}}));
   assert.equal(calls.at(-1).init.method,'GET');
   const body={sourceId:'',expectedRevision:0,name:'My IPTV',kind:'m3u-url',input:'https://example.test/p?token=fixture'};
   status=201;

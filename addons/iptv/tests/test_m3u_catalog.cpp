@@ -8,6 +8,16 @@ using vdrsuite::iptv::parseM3u;
 int main() {
     using namespace vdrsuite::iptv;
     M3uEntry station;
+    station.name="Sophia TV Espanol (720p)";
+    assert(classifyIptv(station)=="ZZot:es:");
+    station.name="Sophia TV Francais (720p)";
+    assert(classifyIptv(station)=="ZZot:fr:");
+    station.name="Hope Channel German (1080p)";
+    assert(classifyIptv(station)=="ZZot:de:");
+    station.name="WDR Fernsehen Bonn (720p)";
+    assert(classifyIptv(station)=="ZZot:de:");
+    station.name="NDR Fernsehen English (720p)";
+    assert(classifyIptv(station)=="ZZot:en:");
     station.name="Das Erste HD (1080p)";
     assert(classifyIptv(station)=="ZZot:de:");
     station.name="Unknown";

@@ -74,6 +74,9 @@ SnapshotUpdatePlan SnapshotRefreshPlanner::createPlan(
                 plan.markSelectiveEventRefresh(query);
             }
             break;
+        case VdrChangeType::IptvChanged:
+            // IPTV has its own generation-scoped catalog and change feed.
+            break;
         case VdrChangeType::WeatherChanged:
             // Optional weather snapshot only, never VDR media/EPG refresh.
             break;

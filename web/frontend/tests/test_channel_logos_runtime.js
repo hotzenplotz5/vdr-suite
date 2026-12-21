@@ -15,6 +15,11 @@ function candidates(name, channelId = '') {
   return Array.from(context.uniqueChannelLogoCandidates(name, channelId));
 }
 
+for(const name of ['WDR Fernsehen Bonn','NDR Fernsehen Niedersachsen','MDR Fernsehen Thuringen','BR Fernsehen Sud','rbb Fernsehen Berlin']){
+  const paths=candidates(name);
+  const generic='/channel-logos/'+name.split(' ')[0].toLowerCase()+'%20fernsehen.png';
+  assert(paths.indexOf(generic)>0,name);
+}
 assert(candidates('Das Erste HD').includes('/channel-logos/das%20erste%20hd.png'));
 assert(candidates('Das Erste HD').includes('/channel-logos/das%20erste.svg'));
 assert(candidates('ZDFneo HD').includes('/channel-logos/zdf_neo.png'));

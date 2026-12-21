@@ -5786,8 +5786,8 @@ body.channel-sorter-dragging * {
 }
 .iptv-browser > :not(button) { grid-column: 1 / -1; min-width: 0; }
 .iptv-browser :is(h3,p) { margin: 0; }
-.iptv-browser > label { display: grid; gap: .35rem; color: #cbd5e1; }
-.iptv-browser > label :is(input,select) {
+.iptv-toolbar label { display: grid; gap: .35rem; color: #cbd5e1; }
+.iptv-toolbar :is(input,select) {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -5800,14 +5800,33 @@ body.channel-sorter-dragging * {
   font: inherit;
 }
 .iptv-browser button { white-space: normal; min-width: 0; max-width: 100%; }
-.iptv-browser > button, .iptv-controls button { padding: .55rem; min-height: 2.75rem; }
-.iptv-browser > label:has(input[type="search"]) { grid-column: 1 / -1; }
-.iptv-browser > label:has(input[type="search"]) + button { grid-column: 1 / -1; }
+.iptv-browser button:not(.iptv-tune,.iptv-star) { padding: .55rem; min-height: 2.75rem; }
+.iptv-toolbar, .iptv-groups, .iptv-pagination {
+  display: grid;
+  align-items: end;
+  gap: .65rem;
+  grid-template-columns: minmax(0,1fr);
+}
+.iptv-toolbar label { min-width: 0; }
+.iptv-toolbar button[aria-pressed="false"] { background: #243650; }
+.iptv-toolbar button[aria-pressed="true"] { background: #facc65; color: #141d2e; }
+.iptv-groups { grid-column: 1 / -1; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.iptv-pagination { grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; }
+.iptv-pagination span { font-variant-numeric: tabular-nums; color: #bfdbfe; }
+@media (min-width: 48rem) {
+  .iptv-toolbar { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .iptv-pagination, .iptv-controls { width: min(100%,36rem); justify-self: center; }
+  .iptv-groups { max-width: 32rem; }
+}
+@media (min-width: 76rem) {
+  .iptv-toolbar { grid-template-columns: 1fr 1.15fr 1.5fr auto 1fr auto; }
+  .iptv-toolbar button { padding-inline: 1rem; }
+}
 .iptv-browser [hidden] { display: none; }
 .iptv-player { scroll-margin-top: 5rem; }
 .iptv-player video { width: 100%; max-height: 56vh; background: #000; border-radius: .7rem; }
 .iptv-player > p { padding: .6rem; background: #16263e; }
-.iptv-controls, .iptv-browser > details > div {
+.iptv-controls {
   display: grid;
   grid-template-columns: repeat(2,minmax(0,1fr));
   gap: .5rem;
@@ -5834,7 +5853,14 @@ body.channel-sorter-dragging * {
 }
 .iptv-stations > li:has([aria-current="true"]) { border-color: #60a5fa; background: #16315b; }
 .iptv-stations > li > :nth-child(n+4) { grid-column: 1 / -1; }
-.iptv-stations > li > small { grid-column: 2 / -1; color: #a9bed9; }
+.iptv-stations > li > small.iptv-meta {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: .35rem;
+  color: #b8cce4;
+}
+.iptv-meta span { font-size: .79rem; padding: .18rem .48rem; background: #203450; border-radius: .4rem; }
 .iptv-stations > li > p:empty { display: none; }
 .iptv-badge .channel-logo-frame { width: 100%; height: 2.4rem; box-sizing: border-box; }
 .iptv-stations button:is(.iptv-tune,.iptv-star) {

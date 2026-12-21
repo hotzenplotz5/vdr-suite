@@ -18,7 +18,7 @@ inline std::string classifyIptv(const M3uEntry& entry) {
     static const std::map<std::string,std::string> languages={
         {"DEU","de"},{"GER","de"},{"GERMAN","de"},{"DEUTSCH","de"},
         {"ENG","en"},{"ENGLISH","en"},{"ENGLISCH","en"},{"FRANÇAIS","fr"},{"FRANçAIS","fr"},{"FRANZÖSISCH","fr"},{"FRANZöSISCH","fr"},{"FRENCH","fr"},{"FRA","fr"},{"FRE","fr"},
-        {"ITA","it"},{"ITALIAN","it"},{"ITALIANO","it"},{"SPA","es"},{"SPANISH","es"},{"ESPAÑOL","es"},{"ESPAñOL","es"},
+        {"ITA","it"},{"ITALIAN","it"},{"ITALIANO","it"},{"SPA","es"},{"SPANISH","es"},{"ESPANOL","es"},{"FRANCAIS","fr"},{"ESPAÑOL","es"},{"ESPAñOL","es"},
         {"TUR","tr"},{"TURKISH","tr"},{"TÜRKÇE","tr"},{"TüRKçE","tr"},{"TüRKISCH","tr"},{"POL","pl"},{"POLISH","pl"},{"POLSKI","pl"},
         {"RUS","ru"},{"RUSSIAN","ru"},{"ARABIC","ar"},{"ARA","ar"},{"NLD","nl"},{"DUT","nl"},{"DUTCH","nl"},
         {"POR","pt"},{"PORTUGUESE","pt"},{"GREEK","el"},{"ELL","el"},{"UKR","uk"},{"RON","ro"},{"SWE","sv"},
@@ -70,6 +70,8 @@ inline std::string classifyIptv(const M3uEntry& entry) {
         "ALEXBERLIN","ALLGAUTV","ALTENBURGTV","ANIXE+","ANIXEHDSERIE","AUGSBURGTV","BADENTV",
         "BIBELTV","BIBELTVIMPULS","BIBELTVMUSIK","BLKREGIONALTV","DOKUSAT","DIENEUEZEITTV",
         "MÜNCHENTV","MüNCHENTV","HAMBURG1","TVBERLIN","WELT","NTV","RTLZWEI","PROSIEBEN",
+        "FRANKENFERNSEHEN","MDF1","NACHRICHTEN360","MCLEODSTOCHTER","ALLEHASSENCHRIS",
+        "ERZTVSTOLLBERG","ECHTJETZTV","HANDYSTAR","GERMANYSHORE","NARUTOGERMANY",
         "KABELEINS","SAT1","TELE5","SUPERRTL","ORF1","ORF2","ORFIII","SRF1","SRFZWEI"};
     auto known=[&](const std::string& key) {
         if(key=="DWRUSSIAN")langs.insert("ru");
@@ -77,13 +79,31 @@ inline std::string classifyIptv(const M3uEntry& entry) {
         else if(key=="DWARABIC")langs.insert("ar");
         else if(key=="DWDEUTSCH"||german.count(key))langs.insert("de");
     };
+    // A full language name at the end of a title identifies a feed even
+    // when several languages share the same network and country suffix.
+    if(langs.empty()){
+        auto title=name.substr(0,name.find_first_of("(["));
+        const auto end=title.find_last_not_of(" ");
+        if(end!=title.npos){
+            title.resize(end+1);
+            const auto space=title.rfind(' ');
+            if(space!=title.npos){
+                const auto word=title.substr(space+1);
+                if(word.size()>3&&languages.count(word))add(word);
+            }
+        }
+    }
     if(langs.empty()&&country==region&&(region=="DE"||region=="AT"||region=="CH"))
         known(compact(id.substr(0,dot)));
     if(langs.empty()){
         const auto key=compact(name.substr(0,name.find_first_of("([")));
         if(key=="DWENGLISH"||key=="DWRUSSIAN"||key=="DWARABIC"||key=="DWDEUTSCH")known(key);
         else if(country.empty()||country=="DE"||country=="AT"||country=="CH"){
-            if(key=="ARTE"||key=="DMAX"){if(country=="DE")langs.insert("de");}
+            static const std::set<std::string> regional={
+                "WDRFERNSEHEN","NDRFERNSEHEN","MDRFERNSEHEN","RBBFERNSEHEN","BRFERNSEHEN","SWRFERNSEHEN"};
+            const auto network=name.find("FERNSEHEN ");
+            if(network!=name.npos&&regional.count(compact(name.substr(0,network+9))))langs.insert("de");
+            else if(key=="ARTE"||key=="DMAX"){if(country=="DE")langs.insert("de");}
             else if(country=="DE"&&(key=="AXNBLACK"||key=="AXNWHITE"||key=="COMEDYCENTRAL"||
                     key=="BECKER"||key=="AUCTIONHUNTERS"||key=="AWKWARD"))langs.insert("de");
             else if(country=="DE"||(key!="PHOENIX"&&key!="NTV"&&key!="SPORT1"&&key!="TELE5"))known(key);
