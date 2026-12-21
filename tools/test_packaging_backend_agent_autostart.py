@@ -869,12 +869,15 @@ class AutostartTests(unittest.TestCase):
             patch.object(subject, "preflight",
                          return_value=("enabled", "agt_existing", "default")),
             patch.object(subject, "check_channel_observation") as observe,
+            # Media discovery has its own tests and may query the host VDR.
+            patch.object(subject, "reconcile_media_paths") as media,
             patch.object(subject, "command", side_effect=systemctl),
         ):
             self.assertEqual(subject.installer_onboard_local(), "READY")
             prepare.assert_not_called()
             activate.assert_not_called()
             observe.assert_called_once_with("default", "agt_existing")
+            media.assert_called_once_with()
             self.assertEqual(calls, [
                 ["systemctl", "is-enabled", subject.UNIT],
                 ["systemctl", "is-active", subject.UNIT]
@@ -912,6 +915,8 @@ class AutostartTests(unittest.TestCase):
             patch.object(subject, "preflight",
                          return_value=("disabled", "agt_original", "default")) as live,
             patch.object(subject, "check_channel_observation") as channels,
+            # Media discovery has its own tests and may query the host VDR.
+            patch.object(subject, "reconcile_media_paths") as media,
             patch.object(subject, "command", side_effect=execute),
         ):
             self.assertEqual(subject.installer_onboard_local(), "READY")
@@ -919,6 +924,7 @@ class AutostartTests(unittest.TestCase):
             activate.assert_not_called()
             self.assertEqual(live.call_count, 2)
             self.assertEqual(channels.call_count, 2)
+            media.assert_called_once_with()
             self.assertEqual(calls, [
                 ["systemctl", "start", subject.UNIT],
                 ["systemctl", "enable", subject.UNIT],
