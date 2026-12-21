@@ -205,16 +205,36 @@ def media_paths_only(text):
     return True
 
 
+def check_runtime_media_directory(*, create=False):
+    for parent in reversed(MEDIA_RUNTIME.parents):
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            if not create or parent != MEDIA_RUNTIME.parent:
+                raise
+            parent.mkdir(mode=0o755, exist_ok=True)
+            info = parent.lstat()
+        # MLD uses a root-owned sticky /run. Its root-owned systemd
+        # child cannot be replaced by an unprivileged user.
+        sticky_run = parent == Path("/run") and bool(info.st_mode & stat.S_ISVTX)
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid or
+                (info.st_mode & 0o022 and not sticky_run)):
+            raise NotReady("untrusted runtime unit directory")
+
+
 def read_root_owned_media_dropin(path):
     if path.is_symlink() or path.parent.is_symlink():
         raise NotReady("linked media path override")
-    # /lib may legitimately alias /usr/lib on usr-merged distributions.
-    # Check every resolved ancestor for root ownership and writable bits.
-    resolved = path.resolve(strict=True)
-    for parent in resolved.parents:
-        info = parent.stat()
-        if info.st_uid != 0 or info.st_mode & 0o022:
-            raise NotReady("untrusted media path override directory")
+    if path == MEDIA_RUNTIME:
+        check_runtime_media_directory()
+    else:
+        # /lib may legitimately alias /usr/lib on usr-merged distributions.
+        # Check every resolved ancestor for root ownership and writable bits.
+        resolved = path.resolve(strict=True)
+        for parent in resolved.parents:
+            info = parent.stat()
+            if info.st_uid != 0 or info.st_mode & 0o022:
+                raise NotReady("untrusted media path override directory")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     with os.fdopen(fd, "r", encoding="utf-8") as stream:
         info = os.fstat(stream.fileno())
@@ -386,6 +406,10 @@ def mount_id(fd):
     raise NotReady("media mount identity unavailable")
 
 
+class UntrustedMediaParent(NotReady):
+    pass
+
+
 def media_directory(path, *, same_mount=False, namespace_only=False):
     # DAC mutations always require stable root-owned ancestors. A namespace-
     # only check may inspect directories owned by the native media accounts;
@@ -398,7 +422,7 @@ def media_directory(path, *, same_mount=False, namespace_only=False):
         for index, component in enumerate(components):
             info = os.fstat(fd)
             if not namespace_only and (info.st_uid or info.st_mode & 0o022):
-                raise NotReady("untrusted media parent")
+                raise UntrustedMediaParent("untrusted media parent")
             child = os.open(component, flags, dir_fd=fd)
             if same_mount and index == len(components) - 1:
                 try:
@@ -436,15 +460,7 @@ def sync_media_namespace(selected):
                                      for name in sorted(selected))) if selected else ""
     if old == desired:
         return
-    MEDIA_RUNTIME.parent.mkdir(mode=0o755, exist_ok=True)
-    for parent in reversed(MEDIA_RUNTIME.parents):
-        info = parent.lstat()
-        # MLD uses a root-owned sticky /run. Its root-owned systemd
-        # child cannot be replaced by an unprivileged user.
-        sticky_run = parent == Path("/run") and bool(info.st_mode & stat.S_ISVTX)
-        if (not stat.S_ISDIR(info.st_mode) or info.st_uid or
-                (info.st_mode & 0o022 and not sticky_run)):
-            raise NotReady("untrusted runtime unit directory")
+    check_runtime_media_directory(create=True)
     invocation = command(["systemctl", "show", UNIT, "-p", "InvocationID", "--value"])
     if desired:
         atomic_media_file(MEDIA_RUNTIME, desired)
@@ -655,13 +671,20 @@ def native_recording_root(backend):
             # compiled default; even readable conf.d can be stale. Prefer
             # the running plugin's answer to assumptions about that build.
             root = native_vpath(proc)
+            fallback = native_video_configuration() if not root else None
+            if not root and not fallback:
+                # Type=simple can be active before SuiteBridge accepts SVDRP.
+                # One startup retry, with the same peer and PID checks.
+                time.sleep(1)
+                if command(["systemctl", "show", "vdr.service", "-p", "MainPID", "--value"]) != raw:
+                    return None, False
+                root = native_vpath(proc)
             if command(["systemctl", "show", "vdr.service", "-p", "MainPID", "--value"]) != raw:
                 return None, False
             if root:
                 print("MEDIA_NATIVE_RECORDING_ROOT=VPATH_VERIFIED")
                 return root, uids == ["0"] * 4
-            root = native_video_configuration()
-            return root, bool(root)
+            return fallback, bool(fallback)
         return native_video_argument(args[1:]), uids == ["0"] * 4
     except (NotReady, OSError, UnicodeError, StopIteration):
         return None, False
@@ -748,6 +771,8 @@ def prepare_native_recording_namespace(path, account, allow_acl):
                     apply_recording_marker_acl(fd, account.pw_uid)
                 finally:
                     os.close(fd)
+            except UntrustedMediaParent:
+                print("MEDIA_REFRESH_ACL=UNTRUSTED_PARENT", file=sys.stderr)
             except (NotReady, OSError):
                 # Existing native DAC is sufficient for namespace access.
                 print("Recording refresh marker ACL not applicable", file=sys.stderr)
@@ -861,7 +886,13 @@ def automatic_native_source_acl(path, video, account, native_authority):
             return True
         finally:
             os.close(fd)
-    except (NotReady, OSError, subprocess.SubprocessError):
+    except UntrustedMediaParent:
+        print("MEDIA_NATIVE_SOURCE_ACL=UNTRUSTED_PARENT", file=sys.stderr)
+        return False
+    except OSError as error:
+        print(f"MEDIA_NATIVE_SOURCE_ACL=OS_ERROR errno={error.errno}", file=sys.stderr)
+        return False
+    except (NotReady, subprocess.SubprocessError):
         return False
 
 

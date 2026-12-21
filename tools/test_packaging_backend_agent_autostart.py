@@ -208,6 +208,13 @@ class AutostartTests(unittest.TestCase):
                   patch.object(subject, "native_vpath", return_value="/data/tv") as vpath):
                 self.assertEqual(subject.native_recording_root("default"), ("/data/tv", True))
                 vpath.assert_called_once_with(process)
+                with patch.object(subject.time, "sleep") as pause:
+                    vpath.side_effect = [None, "/data/tv"]
+                    self.assertEqual(subject.native_recording_root("default"), ("/data/tv", True))
+                    pause.assert_called_once_with(1)
+                    vpath.side_effect = [None, None]
+                    self.assertEqual(subject.native_recording_root("default"), (None, False))
+                    vpath.side_effect = None
                 # VDR running unprivileged cannot authorize a new DAC grant.
                 (process / "status").write_text("Uid:\t42\t42\t42\t42\n")
                 self.assertEqual(subject.native_recording_root("default"), ("/data/tv", False))
@@ -496,6 +503,65 @@ class AutostartTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(restricted.stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(before.stat().st_mode), 0o700)
             self.assertNotIn("system.posix_acl_access", os.listxattr(before))
+
+    def test_runtime_parent_trust_is_limited_to_sticky_run(self):
+        for path, uid, mode, accepted in (
+                ("/run", 0, 0o755, True), ("/run", 0, 0o1777, True),
+                ("/run", 0, 0o777, False), ("/run", 42, 0o1777, False),
+                ("/run/systemd", 0, 0o1777, False),
+                ("/run/systemd", 0, stat.S_IFLNK | 0o755, False)):
+            def metadata(parent):
+                if str(parent) == path:
+                    return Mock(st_uid=uid, st_mode=mode if stat.S_ISLNK(mode) else stat.S_IFDIR | mode)
+                return Mock(st_uid=0, st_mode=stat.S_IFDIR | 0o755)
+            with self.subTest(path=path, uid=uid, mode=mode), patch.object(Path, "lstat", metadata):
+                if accepted:
+                    subject.check_runtime_media_directory()
+                else:
+                    with self.assertRaises(subject.NotReady):
+                        subject.check_runtime_media_directory(create=True)
+
+    def test_sticky_run_overlay_roundtrip(self):
+        # Use real atomic writes and reads. Simulate only privileged metadata
+        # and the mapping of the temporary directory to the system run root.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            overlay = root / "unit.d" / "media.conf"
+            real_stat = os.fstat
+            def metadata(parent):
+                if parent == overlay.parent and not parent.exists():
+                    raise FileNotFoundError
+                return Mock(st_uid=0, st_mode=stat.S_IFDIR | (0o1777 if parent == root else 0o755))
+            def root_file(fd):
+                return Mock(wraps=real_stat(fd), st_uid=0, st_mode=stat.S_IFREG | 0o644,
+                            st_nlink=1, st_size=real_stat(fd).st_size)
+            with (patch.object(subject, "MEDIA_RUNTIME", overlay),
+                  patch.object(subject, "Path", side_effect=lambda p: root if p == "/run" else Path(p)),
+                  patch.object(Path, "lstat", metadata),
+                  patch.object(os, "fstat", root_file),
+                  patch.object(subject, "command", return_value="") as execute):
+                subject.sync_media_namespace({"/data/tv"})
+                execute.reset_mock()
+                self.assertTrue(subject.reviewed_media_dropins({"DropInPaths": str(overlay)}))
+                subject.sync_media_namespace({"/data/tv"})
+                execute.assert_not_called()
+                subject.sync_media_namespace(set())
+                self.assertFalse(overlay.exists())
+
+    def test_unstable_media_parent_never_gets_a_grant(self):
+        with (patch.object(subject, "media_directory", side_effect=subject.UntrustedMediaParent()),
+              patch.object(subject, "native_account_writable", return_value=True),
+              patch.object(subject, "apply_recording_marker_acl") as marker,
+              patch.object(subject, "apply_directory_acl") as acl,
+              redirect_stderr(io.StringIO()) as log):
+            account = Mock(pw_uid=42)
+            self.assertTrue(subject.prepare_native_recording_namespace("/data/tv", account, True))
+            self.assertFalse(subject.automatic_native_source_acl(
+                "/data/video/Filme", "/data/tv", account, True))
+            self.assertIn("MEDIA_REFRESH_ACL=UNTRUSTED_PARENT", log.getvalue())
+            self.assertIn("MEDIA_NATIVE_SOURCE_ACL=UNTRUSTED_PARENT", log.getvalue())
+            marker.assert_not_called()
+            acl.assert_not_called()
 
     def test_runtime_overlay_no_restart_for_identical_paths(self):
         with patch.object(subject, "read_root_owned_media_dropin",
