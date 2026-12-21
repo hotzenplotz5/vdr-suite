@@ -5933,3 +5933,21 @@ body.channel-sorter-dragging * {
 .iptv-settings label > input[type="checkbox"] { order: -1; flex: none; }
 .iptv-settings button + button { margin-inline-start: .25rem; }
 .iptv-settings > button + button { margin-inline-start: 0; }
+
+.iptv-views, .iptv-moves { display: flex; flex-wrap: wrap; gap: .45rem; }
+.iptv-views button[aria-pressed="false"], .iptv-moves button { background: #243650; }
+.iptv-moves { grid-column: 1 / -1; justify-content: flex-end; }
+.iptv-moves button { min-width: 2.75rem; }
+.iptv-stations[data-compact="true"] { grid-template-columns: minmax(0,1fr); gap: .25rem; }
+.iptv-stations[data-compact="true"] > li { padding: .25rem .55rem; }
+.iptv-stations[data-compact="true"] .iptv-guide { gap: .15rem; padding: .25rem; }
+@media (min-width: 60rem) {
+  .iptv-stations[data-compact="true"] > li {
+    grid-template-columns: 3.25rem minmax(10rem,1fr) minmax(8rem,.7fr) minmax(12rem,1.5fr) auto 2.75rem;
+  }
+  .iptv-stations[data-compact="true"] > li > :is(.iptv-meta,.iptv-guide,.iptv-star,.iptv-moves) { grid-row: 1; }
+  .iptv-stations[data-compact="true"] > li > .iptv-meta { grid-column: 3; }
+  .iptv-stations[data-compact="true"] > li > .iptv-guide { grid-column: 4; border: 0; }
+  .iptv-stations[data-compact="true"] > li > .iptv-moves { grid-column: 5; }
+  .iptv-stations[data-compact="true"] > li > .iptv-star { grid-column: 6; }
+}

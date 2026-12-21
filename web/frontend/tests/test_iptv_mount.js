@@ -248,6 +248,37 @@ async function run(){
   regional.name='NDR Fernsehen Niedersachsen';
   browser=window.VdrSuiteIptv.mount(parent,{api:regionalApi,backendId:'local'});await flush();
   assert(!byName('Jetzt · Heute'));browser.dispose();
+  const orderKey='vdr-suite.iptv.favorites.v1.local.'+sourceId;
+  const stations=Array.from({length:51},(_,i)=>({name:'Sender '+i,kind:'live',
+    entryId:'iptv_'+i.toString(16).padStart(32,'0')}));
+  const sortedApi={...api,getIptvChannels:async({query})=>{
+    const ids=query.entries?.split(',');
+    assert(!ids||ids.length<=50);
+    const items=stations.filter(x=>!ids||ids.includes(x.entryId.slice(5))).slice(0,50);
+    return {sourceId,generation,items,total:items.length,nextAfter:null};
+  }};
+  store.set(orderKey,JSON.stringify(stations.map(x=>x.entryId).reverse()));
+  browser=window.VdrSuiteIptv.mount(parent,{api:sortedApi,backendId:'local'});await flush();
+  await click('Listenansicht');await click('Favoriten (51)');
+  const stationList=()=>parent.find(e=>e.className==='iptv-stations');
+  assert.equal(stationList()['data-compact'],'true');
+  assert.equal(stationList().children.length,51);
+  assert(stationList().children[0].find(e=>e.textContent==='Sender 50'));
+  await click('↓');
+  assert(stationList().children[0].find(e=>e.textContent==='Sender 49'));
+  assert.equal(JSON.parse(store.get(orderKey))[0],stations[49].entryId);
+  const rail=doc.createElement('div');
+  await window.VdrSuiteIptv.homeFavorites(rail,{api:sortedApi,backendId:'local',current:()=>true},()=>{});
+  assert.equal(rail.children.length,51);
+  assert(rail.children[0].find(e=>e.textContent==='Sender 49'));
+  await click('Sender 49');
+  assert(byName('Zuletzt gesehen (0)').disabled);
+  const played=plays.at(-1).video;played.emit('playing');
+  await click('Zuletzt gesehen (1)');
+  assert.equal(stationList().children.length,1);
+  assert(byName('Sender 49'));await click('Verlauf leeren');
+  played.emit('playing');assert(byName('Zuletzt gesehen (0)').disabled);
+  browser.dispose();store.delete(orderKey);
   // A read-only native comparison must never infer a binding from a display name.
   const plan=doc.createElement('article'),nativeReads=[];
   let scenario='normal',revision=0,unblock;

@@ -468,3 +468,17 @@ Empty HLS startup windows may be refreshed three times before reporting
 `iptv_hls_no_segments`. An ended empty window or zero target duration with no
 segments returns the same reason immediately. This behavior was tested with
 local synthetic playlists. Real-provider availability is still unverified.
+
+### IPTV.3/4 · Browser navigation and ordered favorites
+
+The browser remembers list or grid mode per backend. In the favorites view,
+move buttons exchange adjacent visible stations in the saved order for that
+backend and playlist. Home and the browser resolve up to 100 opaque IDs in
+batches of 50 through authorized catalog reads and apply the order after
+filtering. This does not reorder native VDR channels.
+
+Recent viewing keeps up to 20 distinct IDs per playlist in the mounted view.
+Only the active video playing event counts. Clearing history, revocation or
+leaving the module removes the corresponding history. No history is persisted.
+The mock DOM regression includes 51 favorites, Home order and playback events.
+Real-device keyboard, touch and playback acceptance remain open.

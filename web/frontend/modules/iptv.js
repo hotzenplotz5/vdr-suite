@@ -52,6 +52,22 @@
     }catch(_){}
     return [];
   }
+  // The catalog sorts by provider position. Reassemble only authorized results
+  // in the browser's order, even when favorites span two API pages.
+  async function orderedStations(options,query,ids,signal,valid){
+    const found=new Map();
+    for(let i=0;i<ids.length;i+=50){
+      const batch=ids.slice(i,i+50);
+      const data=await options.api.getIptvChannels({...clientOptions(options,signal),
+        query:{...query,limit:50,entries:batch.map(id=>id.slice(5)).join(',')}});
+      if(!valid()||signal?.aborted)return null;
+      if(data.sourceId!==query.sourceId||data.generation!==query.generation)return null;
+      for(const item of data.items)if(batch.includes(item.entryId)&&['live','unknown'].includes(item.kind))
+        found.set(item.entryId,item);
+    }
+    const items=ids.map(id=>found.get(id)).filter(Boolean);
+    return {sourceId:query.sourceId,generation:query.generation,items,total:items.length,nextAfter:null};
+  }
   async function homeFavorites(host,options,open){
     const api=options.api,doc=host.ownerDocument;
     const valid=()=>host.isConnected!==false&&options.current()&&!options.signal?.aborted;
@@ -66,10 +82,8 @@
         const {sourceId,generation}=source;
         const ids=storedIds('vdr-suite.iptv.favorites.v1.'+options.backendId+'.'+sourceId);
         if(!ids.length)continue;
-        const data=await api.getIptvChannels({...clientOptions(options,options.signal),query:{
-          sourceId,generation,entries:ids.map(id=>id.slice(5)).join(','),limit:50}});
-        if(!valid())return;
-        if(data.sourceId!==sourceId||data.generation!==generation)continue;
+        const data=await orderedStations(options,{sourceId,generation},[...new Set(ids)],options.signal,valid);
+        if(!data||!valid())return;
         for(const item of data.items){
           if(!ids.includes(item.entryId)||!['live','unknown'].includes(item.kind))continue;
           const link=button(doc,'',()=>{if(valid())open({sourceId,generation,entryId:item.entryId});});
@@ -251,7 +265,7 @@
     toolbar.className='iptv-toolbar';pages.className='iptv-groups';
     pages.appendChild(groupsBack);pages.appendChild(groupsNext);pages.hidden=true;
     const favoriteFilter=button(doc,'Favoriten',()=>{
-      onlyFavorites=!onlyFavorites;renderFavorites();resetChannels();void loadChannels(null);
+      onlyRecent=false;onlyFavorites=!onlyFavorites;renderFavorites();resetChannels();void loadChannels(null);
     });
     const favoriteNotice=element(doc,'p');favoriteNotice.setAttribute('role','status');
     favoriteNotice.hidden=true;
@@ -259,6 +273,28 @@
       field(doc,'Suche',search),apply,field(doc,'HLS-Qualität',quality),favoriteFilter,pages])
       toolbar.appendChild(node);
     root.appendChild(heading);root.appendChild(status);root.appendChild(toolbar);
+    const views=element(doc,'div');views.className='iptv-views';
+    const layoutKey='vdr-suite.iptv.list.v1.'+options.backendId;
+    let compact=false,onlyRecent=false,recent=[];
+    const histories=new Map();
+    try{compact=global.localStorage.getItem(layoutKey)==='1';}catch(_){}
+    function layout(){
+      list.setAttribute('data-compact',String(compact));
+      layoutButton.setAttribute('aria-pressed',String(compact));
+    }
+    const layoutButton=button(doc,'Listenansicht',()=>{
+      compact=!compact;layout();
+      try{global.localStorage.setItem(layoutKey,compact?'1':'0');}catch(_){}
+    });
+    const recentButton=button(doc,'Zuletzt gesehen',()=>{
+      onlyFavorites=false;onlyRecent=!onlyRecent;renderFavorites();resetChannels();void loadChannels(null);
+    });
+    const clearHistory=button(doc,'Verlauf leeren',()=>{
+      recent=[];histories.delete(storageKey);onlyRecent=false;
+      renderFavorites();resetChannels();void loadChannels(null);
+    });
+    for(const node of [layoutButton,recentButton,clearHistory])views.appendChild(node);
+    layout();root.appendChild(views);
     root.appendChild(favoriteNotice);
     const badges=new WeakMap();
     const observer=typeof global.IntersectionObserver==='function'?new global.IntersectionObserver(entries=>{
@@ -270,7 +306,7 @@
     const memory=new Map();
     function restoreFavorites(selection){
       const key=selection?'vdr-suite.iptv.favorites.v1.'+options.backendId+'.'+selection.sourceId:'';
-      if(key!==storageKey){onlyFavorites=false;favoriteNotice.hidden=true;}
+      if(key!==storageKey){recent=histories.get(key)||[];onlyRecent=false;onlyFavorites=false;favoriteNotice.hidden=true;}
       storageKey=key;
       saved=memory.get(key)||new Set();
       if(key&&!memory.has(key)){
@@ -280,11 +316,44 @@
       renderFavorites();
     }
     function renderFavorites(){
+      recentButton.textContent='Zuletzt gesehen ('+recent.length+')';
+      recentButton.disabled=!recent.length;
+      recentButton.title='Nur während dieser IPTV-Ansicht und je Playlist';
+      recentButton.setAttribute('aria-pressed',String(onlyRecent));
+      clearHistory.hidden=!onlyRecent;
       if(!saved.size)onlyFavorites=false;
       favoriteFilter.textContent='Favoriten ('+saved.size+')';
       favoriteFilter.title='Nur Favoriten dieses Browsers anzeigen';
       favoriteFilter.disabled=!saved.size;
       favoriteFilter.setAttribute('aria-pressed',String(onlyFavorites));
+    }
+    function saveFavorites(){
+        try{global.localStorage.setItem(storageKey,JSON.stringify([...saved]));}
+        catch(_){
+          favoriteNotice.textContent='Browserspeicher nicht verfügbar. Favoriten gelten nur für diese Ansicht.';
+          favoriteNotice.hidden=false;
+        }
+    }
+    function reorder(row,item,items,index,valid){
+      const moves=element(doc,'div');moves.className='iptv-moves';
+      for(const delta of [-1,1]){
+        const peer=items[index+delta];
+        const move=button(doc,delta<0?'↑':'↓',async()=>{
+          if(!valid()||reading||!onlyFavorites||!peer)return;
+          const order=[...saved],a=order.indexOf(item.entryId),b=order.indexOf(peer.entryId);
+          if(a<0||b<0)return;
+          [order[a],order[b]]=[order[b],order[a]];
+          saved=new Set(order);memory.set(storageKey,saved);saveFavorites();
+          const selection=selected;
+          await loadChannels(null);
+          if(current()&&selected===selection&&onlyFavorites)
+            visible.find(x=>x.item.entryId===item.entryId)?.node.focus?.();
+        });
+        move.disabled=!peer;
+        move.setAttribute('aria-label',item.name+(delta<0?' nach oben':' nach unten'));
+        moves.appendChild(move);
+      }
+      row.appendChild(moves);
     }
     function favorite(row,item,selection){
       const star=button(doc,'',()=>{
@@ -297,11 +366,7 @@
           favoriteNotice.textContent='Bis zu 100 Favoriten pro Playlist. Entferne zuerst einen Stern.';
           favoriteNotice.hidden=false;return;
         }
-        try{global.localStorage.setItem(storageKey,JSON.stringify([...saved]));}
-        catch(_){
-          favoriteNotice.textContent='Browserspeicher nicht verfügbar. Favoriten gelten nur für diese Ansicht.';
-          favoriteNotice.hidden=false;
-        }
+        saveFavorites();
         paint();renderFavorites();
         if(refresh){resetChannels();void loadChannels(null);}
       });
@@ -401,6 +466,13 @@
       playerHost.replaceChildren(playback.element);transport.hidden=false;active=item;failed.delete(item.entryId);navigation();
       const video=playback.element.querySelector&&playback.element.querySelector('video');
       if(video){
+        const key=storageKey;let counted=false;
+        listen(video,'playing',()=>{
+          if(counted||!current()||epoch!==playbackEpoch||key!==storageKey||failed.has(item.entryId))return;
+          counted=true;
+          recent=[item.entryId,...recent.filter(id=>id!==item.entryId)].slice(0,20);
+          histories.set(key,recent);renderFavorites();
+        });
         const describe=()=>{
           if(current()&&epoch===playbackEpoch)format.textContent=video.videoWidth&&video.videoHeight?
             ' · '+video.videoWidth+' × '+video.videoHeight:'';
@@ -639,15 +711,19 @@
       if(!current()||!selected||!selected.generation)return;
       const epoch=pageEpoch,request=++channelEpoch,selection=selected,tuneEpoch=playbackEpoch;reading=true;navigation();
       try {
-        const data=await api.getIptvChannels({...clientOptions(options,pageAbort.signal),query:{...pageQuery(),
-          ...(onlyFavorites?{entries:[...saved].map(id=>id.slice(5)).join(',')}:{}),...(filter!==null?{group:filter}:{}),...(after!==null?{after}:{})}});
-        if(!current()||epoch!==pageEpoch||request!==channelEpoch||selected!==selection)return;
+        const valid=()=>current()&&epoch===pageEpoch&&request===channelEpoch&&selected===selection;
+        const params={...pageQuery(),...(filter!==null?{group:filter}:{})};
+        const data=onlyFavorites||onlyRecent?
+          await orderedStations(options,params,onlyFavorites?[...saved]:recent,pageAbort.signal,valid):
+          await api.getIptvChannels({...clientOptions(options,pageAbort.signal),
+            query:{...params,...(after!==null?{after}:{})}});
+        if(!valid()||!data)return;
         if(data.sourceId!==selection.sourceId||data.generation!==selection.generation)return;
         if(direction>0&&!data.items.length){channelCursor=null;status.textContent='Ende der Senderliste.';return;}
         if(after===null)total=Number.isSafeInteger(data.total)&&data.total>=0?data.total:null;
         channelPages=pageHistory(channelPages,after,direction);
         observer?.disconnect();visible=[];
-        list.replaceChildren(...data.items.map(item=>{
+        list.replaceChildren(...data.items.map((item,index)=>{
           const row=element(doc,'li');
           const title=item.name.replace(/(?:\s*(?:\(\d+p\)|\[Geo-blocked\]|\[Not 24\/7\]))+$/i,'').trim();
           const details=[];
@@ -674,14 +750,15 @@
           if(item.group&&item.group.toLowerCase()!=='undefined')meta.appendChild(element(doc,'span',groupLabel(item.group)));
           for(const tag of details)meta.appendChild(element(doc,'span',tag));
           if(meta.children.length)row.appendChild(meta);
-          addGuide(row,item,()=>current()&&epoch===pageEpoch&&request===channelEpoch&&selected===selection);
+          if(onlyFavorites&&data.items.length>1)reorder(row,item,data.items,index,valid);
+          addGuide(row,item,valid);
           return row;
         }));
-        counter.textContent=data.items.length?channelPages.length+(total===null?'':' / '+Math.ceil(total/50)):'';
+        counter.textContent=data.items.length?channelPages.length+(total===null?'':' / '+(onlyFavorites?1:Math.ceil(total/50))):'';
         channelCursor=total!==null&&channelPages.length*50>=total?null:data.nextAfter;
         status.textContent=(selection.catalogCurrent?'':'Bisheriger Katalog – Aktualisierung erforderlich. ')+
-          (data.items.length?'Seite '+channelPages.length+(total===null?' · '+data.items.length:' von '+Math.ceil(total/50)+' · '+total)+' Sender':
-          onlyFavorites?'Keine passenden Favoriten. Suche und Gruppe prüfen.':'Keine Sender auf dieser Seite');
+          (data.items.length?'Seite '+channelPages.length+(total===null?' · '+data.items.length:' von '+(onlyFavorites?1:Math.ceil(total/50))+' · '+total)+' Sender':
+          onlyRecent?'Keine passenden zuletzt gesehenen Sender.':onlyFavorites?'Keine passenden Favoriten. Suche und Gruppe prüfen.':'Keine Sender auf dieser Seite');
         if(initial){
           const target=visible.find(row=>row.item.entryId===initial.entryId);
           initial=null;
@@ -704,7 +781,7 @@
       try {
         const data=await api.getIptvLibrary(clientOptions(options,libraryAbort.signal));
         if(!current()||epoch!==libraryEpoch||data.backendId!==options.backendId)return;
-        if(!data.enabled){restoreFavorites(null);void stopPlayback();clearPages();source.replaceChildren();sources=[];selected=null;status.textContent='IPTV ist deaktiviert.';if(options.onRevoked)options.onRevoked();return;}
+        if(!data.enabled){histories.clear();restoreFavorites(null);void stopPlayback();clearPages();source.replaceChildren();sources=[];selected=null;status.textContent='IPTV ist deaktiviert.';if(options.onRevoked)options.onRevoked();return;}
         const previous=selected;sources=data.sources;selected=sources.find(item=>initial&&item.sourceId===initial.sourceId)||sources.find(item=>previous&&item.sourceId===previous.sourceId)||sources[0]||null;
         restoreFavorites(selected);
         if(initial&&selected&&selected.generation===initial.generation&&selected.sourceId===initial.sourceId&&saved.has(initial.entryId))onlyFavorites=true;
@@ -716,7 +793,7 @@
           (previous.sourceId!==selected.sourceId||previous.generation!==selected.generation))void stopPlayback();
         source.replaceChildren(...sources.map(item=>option(doc,item.sourceId,item.name)));source.value=selected?selected.sourceId:'';
         loadPages();
-      } catch(error) {if(current()&&epoch===libraryEpoch){clearPages();status.textContent=message(error);if([401,403,404].includes(error.status)){restoreFavorites(null);void stopPlayback();if(options.onRevoked)options.onRevoked();}}}
+      } catch(error) {if(current()&&epoch===libraryEpoch){clearPages();status.textContent=message(error);if([401,403,404].includes(error.status)){histories.clear();restoreFavorites(null);void stopPlayback();if(options.onRevoked)options.onRevoked();}}}
     }
     source.addEventListener('change',()=>{initial=null;failed.clear();void stopPlayback();selected=sources.find(item=>item.sourceId===source.value)||null;restoreFavorites(selected);filter=null;loadPages();});
     group.addEventListener('change',()=>{filter=group.value==='all'?null:group.value.slice(2);resetChannels();void loadChannels(null);});
