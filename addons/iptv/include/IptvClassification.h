@@ -44,6 +44,54 @@ inline std::string classifyIptv(const M3uEntry& entry) {
     for(auto& c:explicitLang)if(std::string_view(",;/|+").find(c)!=std::string_view::npos)c=' ';
     std::istringstream input(explicitLang);
     for(std::string s;input>>s;)add(s.substr(0,s.find_first_of("-_")));
+    // A feed's origin and its spoken language are separate hints. A .de
+    // suffix alone is insufficient (e.g. DW's international programmes).
+    const bool declaredCountry=!country.empty();
+    auto id=attr("tvg-id");
+    if(id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-@")!=id.npos)id.clear();
+    id=id.substr(0,id.find('@'));
+    const auto dot=id.rfind('.');
+    const auto region=dot==id.npos?std::string{}:id.substr(dot+1);
+    const bool regionKnown=defaults.count(region)||region=="CH"||region=="BE"||region=="CA";
+    auto name=upper(entry.name.substr(0,256));
+    const auto suffix=name.find(" (GERMANY)");
+    if(country.empty()&&regionKnown)country=region;
+    if(country.empty()&&suffix!=name.npos)country="DE";
+    auto compact=[](std::string value) {
+        std::string key;
+        for(char c:value)if(c!=' '&&c!='-'&&c!='.'&&c!='_')key+=c;
+        if(key.size()>2&&key.compare(key.size()-2,2,"HD")==0)key.resize(key.size()-2);
+        return key;
+    };
+    static const std::set<std::string> german={
+        "3SAT","DASERSTE","ARDALPHA","TAGESSCHAU24","ZDF","ZDFNEO","ZDFINFO","KIKA","PHOENIX",
+        "BRFERNSEHEN","HRFERNSEHEN","NDRFERNSEHEN","MDRFERNSEHEN","WDRFERNSEHEN","SRFERNSEHEN",
+        "RADIOBREMENTV","SWRFERNSEHEN","RBBFERNSEHEN","ARTEGERMANY","DMAXGERMANY","SPORT1",
+        "ALEXBERLIN","ALLGAUTV","ALTENBURGTV","ANIXE+","ANIXEHDSERIE","AUGSBURGTV","BADENTV",
+        "BIBELTV","BIBELTVIMPULS","BIBELTVMUSIK","BLKREGIONALTV","DOKUSAT","DIENEUEZEITTV",
+        "MÜNCHENTV","MüNCHENTV","HAMBURG1","TVBERLIN","WELT","NTV","RTLZWEI","PROSIEBEN",
+        "KABELEINS","SAT1","TELE5","SUPERRTL","ORF1","ORF2","ORFIII","SRF1","SRFZWEI"};
+    auto known=[&](const std::string& key) {
+        if(key=="DWRUSSIAN")langs.insert("ru");
+        else if(key=="DWENGLISH")langs.insert("en");
+        else if(key=="DWARABIC")langs.insert("ar");
+        else if(key=="DWDEUTSCH"||german.count(key))langs.insert("de");
+    };
+    if(langs.empty()&&country==region&&(region=="DE"||region=="AT"||region=="CH"))
+        known(compact(id.substr(0,dot)));
+    if(langs.empty()){
+        const auto key=compact(name.substr(0,name.find_first_of("([")));
+        if(key=="DWENGLISH"||key=="DWRUSSIAN"||key=="DWARABIC"||key=="DWDEUTSCH")known(key);
+        else if(country.empty()||country=="DE"||country=="AT"||country=="CH"){
+            if(key=="ARTE"||key=="DMAX"){if(country=="DE")langs.insert("de");}
+            else if(country=="DE"&&(key=="AXNBLACK"||key=="AXNWHITE"||key=="COMEDYCENTRAL"||
+                    key=="BECKER"||key=="AUCTIONHUNTERS"||key=="AWKWARD"))langs.insert("de");
+            else if(country=="DE"||(key!="PHOENIX"&&key!="NTV"&&key!="SPORT1"&&key!="TELE5"))known(key);
+        }
+    }
+    // An explicit language marker in the group outranks a name estimate.
+    const auto stationHint=langs;
+    if(explicitLang.empty())langs.clear();
     const auto group=upper(entry.group.substr(0,256));
     for(auto s:{group,upper(entry.name.substr(0,64))}) {
         const auto start=s.find_first_not_of(" [|(");
@@ -61,17 +109,18 @@ inline std::string classifyIptv(const M3uEntry& entry) {
             break;
         }
     }
-    if(langs.empty()&&defaults.count(country))langs.insert(defaults.at(country));
+    if(langs.empty())langs=stationHint;
+    if(langs.empty()&&defaults.count(country)&&(declaredCountry||(!regionKnown&&suffix==name.npos)))langs.insert(defaults.at(country));
     if(country.empty())country="ZZ";
     if(langs.empty())langs.insert("xx");
     std::string category="ot";
     static const std::map<std::string,std::string> types={
         {"NEWS","ne"},{"NACHRICHTEN","ne"},{"SPORT","sp"},{"SPORTS","sp"},{"FILM","fi"},{"FILME","fi"},
         {"MOVIES","fi"},{"CINEMA","fi"},{"SERIEN","se"},{"SERIES","se"},{"DOKU","do"},{"DOKUS","do"},
-        {"DOCUMENTARIES","do"},{"SHOPPING","sh"},{"ADULT","ad"},{"XXX","ad"},{"18+","ad"},{"KIDS","ki"},
+        {"DOCUMENTARY","do"},{"DOCUMENTARIES","do"},{"SHOPPING","sh"},{"ADULT","ad"},{"XXX","ad"},{"18+","ad"},{"KIDS","ki"},
         {"KINDER","ki"},{"MUSIC","mu"},{"MUSIK","mu"}};
     auto words=group;
-    for(auto& c:words)if(std::string_view("|:/-[]()._").find(c)!=std::string_view::npos)c=' ';
+    for(auto& c:words)if(std::string_view("|:;/-[]()._").find(c)!=std::string_view::npos)c=' ';
     std::istringstream tokens(words);
     for(std::string s;tokens>>s;)if(types.count(s)){category=types.at(s);break;}
     std::string result=country+category+":";

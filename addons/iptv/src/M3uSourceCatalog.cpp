@@ -37,6 +37,16 @@ M3uContentKind classifyM3uEntry(const M3uEntry& entry) {
     if (media == true) return M3uContentKind::vod;
     if (radio == true) return M3uContentKind::radio;
     if (media == false) return M3uContentKind::live;
+    // Only explicit content types, never infer from a genre or URL.
+    auto hint=entry.attributes.find("tvg-type");
+    if(hint==entry.attributes.end())hint=entry.attributes.find("stream-type");
+    if(hint!=entry.attributes.end()){
+        auto type=hint->second;
+        std::transform(type.begin(),type.end(),type.begin(),asciiLower);
+        if(type=="live"||type=="tv")return M3uContentKind::live;
+        if(type=="radio"&&radio!=false)return M3uContentKind::radio;
+        if(type=="movie"||type=="vod"||type=="series")return M3uContentKind::vod;
+    }
     // Without an explicit source/content hint a URL alone cannot establish
     // live versus VOD (including .m3u8).
     return M3uContentKind::unknown;

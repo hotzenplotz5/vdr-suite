@@ -1,3 +1,4 @@
+#include "IptvClassification.h"
 #include "M3uCatalog.h"
 #include "M3uSourceCatalog.h"
 #include <cassert>
@@ -5,6 +6,33 @@
 #include <iostream>
 using vdrsuite::iptv::parseM3u;
 int main() {
+    using namespace vdrsuite::iptv;
+    M3uEntry station;
+    station.name="Das Erste HD (1080p)";
+    assert(classifyIptv(station)=="ZZot:de:");
+    station.name="Unknown";
+    station.attributes["tvg-id"]="ZDF.de@HD";
+    assert(classifyIptv(station)=="DEot:de:");
+    station.group="English | News";
+    assert(classifyIptv(station)=="DEne:en:");
+    station.group.clear();
+    station.attributes["tvg-language"]="fr,en";
+    assert(classifyIptv(station)=="DEot:en:fr:");
+    station.attributes.clear();
+    station.attributes["tvg-id"]="Foreign.de@SD";
+    assert(classifyIptv(station)=="DEot:xx:");
+    station.name="DW Russian (1080p)";
+    assert(classifyIptv(station)=="DEot:ru:");
+    station.attributes.clear();
+    station.group="Animation;Kids";
+    station.name="arte (Germany) (720p)";
+    assert(classifyIptv(station)=="DEki:de:");
+    station.attributes["tvg-type"]="Live";
+    assert(classifyM3uEntry(station)==M3uContentKind::live);
+    station.attributes["tvg-type"]="series";
+    assert(classifyM3uEntry(station)==M3uContentKind::vod);
+    station.attributes["tvg-type"]="radio";
+    assert(classifyM3uEntry(station)==M3uContentKind::radio);
     std::istringstream input("\xef\xbb\xbf#EXTM3U url-tvg=\"https://example.test/guide.xml\"\r\n"
         "#EXTINF:-1 tvg-id=\"news\" group-title='News, HD' catchup=shift,News, Live\r\n"
         "#EXTVLCOPT:http-user-agent=Test Agent\r\nhttps://example.test/live?token=one\r\n"

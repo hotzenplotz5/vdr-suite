@@ -101,6 +101,7 @@ async function run(){
   assert(parent.find(e=>e.textContent==='Jetzt · <Live>'));
   assert(parent.find(e=>e.textContent==='<News>'));assert.equal(reads[0].limit,50);
   parent.find(e=>e.textContent==='<News>').emit('click');await flush();
+  assert(parent.find(e=>e.className==='iptv-player').find(e=>e.textContent==='Jetzt · <Live>'));
   assert.equal(plays[0].started,1);assert.equal(plays[0].backend,'local');assert.equal(plays[0].opts.iptv,true);
   assert.equal(plays[0].channel.channelId,'iptv:'+sourceId+':'+generation+':iptv_'+'d'.repeat(32));
   parent.find(e=>e.textContent==='Wiedergabe stoppen').emit('click');await flush();
@@ -131,6 +132,12 @@ async function run(){
   const nav=window.VdrSuiteIptv.mount(parent,{api:paged,backendId:'local'});await flush();
   const byName=text=>parent.find(e=>e.textContent===text);
   const click=async text=>{const el=byName(text);assert(el&&!el.disabled,text);el.emit('click');await flush();};
+  const star=parent.find(e=>e['aria-label']==='Favorit · One');
+  assert.equal(star['aria-pressed'],'false');
+  star.emit('click');assert.equal(star['aria-pressed'],'true');
+  assert(byName('Favoriten (1) · diese Sitzung'));
+  star.emit('click');assert.equal(star['aria-pressed'],'false');
+  assert(parent.find(e=>e.className==='iptv-badge'));
   await click('Weitere Gruppen');assert(byName('B (1)'));
   await click('Vorherige Gruppen');assert(byName('A (2)'));
   await click('One');assert.equal(byName('One')['aria-current'],'true');
@@ -140,7 +147,12 @@ async function run(){
   assert(byName('Nächster Sender').disabled);
   await click('Vorheriger Sender');assert.equal(plays.at(-1).channel.name,'Two');
   const before=plays.length;
-  await click('Weitere Sender');await click('Vorherige Sender');assert.equal(plays.length,before);
+  parent.find(e=>e['aria-label']==='Favorit · One').emit('click');
+  await click('Weitere Sender');
+  assert(byName('Favoriten (1) · diese Sitzung'));
+  await click('Vorherige Sender');assert.equal(plays.length,before);
+  const restored=parent.find(e=>e['aria-label']==='Favorit · One');
+  assert.equal(restored['aria-pressed'],'true');restored.emit('click');
   let release;
   plays.at(-1).release=new Promise(resolve=>{release=resolve;});
   await click('One');await click('Two');assert.equal(plays.length,before);

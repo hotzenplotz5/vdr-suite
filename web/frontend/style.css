@@ -5776,3 +5776,90 @@ body.channel-sorter-dragging * {
   margin-block: .3rem;
 }
 .iptv-settings > button { width: 100%; min-height: 2.75rem; }
+
+/* IPTV · keep controls and guide details inside narrow layouts. */
+.iptv-browser {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem;
+  overflow-wrap: anywhere;
+}
+.iptv-browser > :not(button) { grid-column: 1 / -1; min-width: 0; }
+.iptv-browser :is(h3,p) { margin: 0; }
+.iptv-browser > label { display: grid; gap: .35rem; color: #cbd5e1; }
+.iptv-browser > label :is(input,select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.8rem;
+  padding: .55rem .7rem;
+  color: #f1f5f9;
+  background: #101c30;
+  border: 1px solid #475569;
+  border-radius: .65rem;
+  font: inherit;
+}
+.iptv-browser button { white-space: normal; min-width: 0; max-width: 100%; }
+.iptv-browser > button, .iptv-controls button { padding: .55rem; min-height: 2.75rem; }
+.iptv-browser > label:has(input[type="search"]) { grid-column: 1 / -1; }
+.iptv-browser > label:has(input[type="search"]) + button { grid-column: 1 / -1; }
+.iptv-browser [hidden] { display: none; }
+.iptv-player { scroll-margin-top: 5rem; }
+.iptv-player video { width: 100%; max-height: 56vh; background: #000; border-radius: .7rem; }
+.iptv-player > p { padding: .6rem; background: #16263e; }
+.iptv-controls, .iptv-browser > details > div {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: .5rem;
+}
+.iptv-controls span { grid-column: 1 / -1; color: #94a3b8; }
+.iptv-stations {
+  list-style: none;
+  padding: 0;
+  margin: .4rem 0;
+  display: grid;
+  gap: .6rem;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,21rem),1fr));
+  align-items: start;
+}
+.iptv-stations > li {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0,1fr) 2.75rem;
+  gap: .25rem .4rem;
+  align-items: center;
+  background: #101c30;
+  border: 1px solid #2d405b;
+  border-radius: .85rem;
+  padding: .55rem;
+}
+.iptv-stations > li:has([aria-current="true"]) { border-color: #60a5fa; background: #16315b; }
+.iptv-stations > li > :nth-child(n+4) { grid-column: 1 / -1; }
+.iptv-stations > li > small { grid-column: 2 / -1; color: #a9bed9; }
+.iptv-stations > li > p:empty { display: none; }
+.iptv-badge .channel-logo-frame { width: 100%; height: 2.4rem; box-sizing: border-box; }
+.iptv-stations button:is(.iptv-tune,.iptv-star) {
+  background: transparent;
+  color: #f1f5f9;
+  border: 0;
+  border-radius: .5rem;
+  padding: .35rem;
+  min-height: 2.75rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.iptv-stations button.iptv-star { font-size: 1.4rem; text-align: center; }
+.iptv-stations .iptv-star[aria-pressed="true"] { color: #fbc75d; }
+.iptv-stations .iptv-tune[aria-current="true"]::before { content: '▶ '; color: #93c5fd; }
+.iptv-browser button:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+.iptv-settings fieldset { border: 1px solid #334155; border-radius: .7rem; margin: .7rem 0; }
+.iptv-settings summary, .iptv-browser summary { cursor: pointer; padding: .7rem 0; font-weight: 600; }
+.iptv-settings label:has(> input[type="checkbox"]):not([hidden]) {
+  display: flex;
+  gap: .65rem;
+  align-items: center;
+  min-height: 2.75rem;
+  margin: 0;
+}
+.iptv-settings label > input[type="checkbox"] { order: -1; flex: none; }
+.iptv-settings button + button { margin-inline-start: .25rem; }
+.iptv-settings > button + button { margin-inline-start: 0; }

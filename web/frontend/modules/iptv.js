@@ -36,7 +36,7 @@
   function clientOptions(options,signal) {return {backendId:options.backendId,cache:'no-store',signal};}
   function mount(parent,options) {
     const doc=parent.ownerDocument,api=options.api;
-    const root=element(doc,'section');root.className='module-placeholder';
+    const root=element(doc,'section');root.className='module-placeholder iptv-browser';
     const heading=element(doc,'h3','IPTV'),status=element(doc,'p','Lade IPTV …');status.setAttribute('role','status');
     const source=element(doc,'select'),group=element(doc,'select'),search=element(doc,'input');
     search.type='search';search.maxLength=256;search.placeholder='Sender suchen';
@@ -62,12 +62,47 @@
     root.appendChild(field(doc,'Gruppe',group));root.appendChild(groupsBack);root.appendChild(groupsNext);
     root.appendChild(field(doc,'Suche',search));root.appendChild(apply);
     root.appendChild(field(doc,'HLS-Qualität beim Senderstart',quality));
+    const favorites=element(doc,'details'),favoriteTitle=element(doc,'summary'),quick=element(doc,'div');
+    favorites.appendChild(favoriteTitle);favorites.appendChild(quick);favorites.hidden=true;
+    const badges=new WeakMap();
+    const observer=typeof global.IntersectionObserver==='function'?new global.IntersectionObserver(entries=>{
+      for(const entry of entries)if(entry.isIntersecting&&entry.target.isConnected){
+        observer.unobserve(entry.target);badges.get(entry.target)?.();
+      }
+    },{rootMargin:'120px'}):null;
+    const saved=new Map();
+    function renderFavorites(){
+      favorites.hidden=!saved.size;
+      favoriteTitle.textContent='Favoriten ('+saved.size+') · diese Sitzung';
+      quick.replaceChildren(...Array.from(saved.values(),item=>{
+        const selection=selected;
+        return button(doc,item.name,()=>void play(selection,item));
+      }));
+    }
+    function favorite(row,item,selection){
+      const star=button(doc,'',()=>{
+        if(!current()||selection!==selected)return;
+        if(saved.has(item.entryId))saved.delete(item.entryId);
+        else saved.set(item.entryId,item);
+        paint();renderFavorites();
+      });
+      function paint(){
+        const marked=saved.has(item.entryId);
+        star.textContent=marked?'★':'☆';
+        star.setAttribute('aria-label','Favorit · '+item.name);
+        star.setAttribute('aria-pressed',String(marked));
+      }
+      star.className='iptv-star';paint();row.appendChild(star);
+    }
+    transport.className='iptv-controls';list.className='iptv-stations';
+    playerHost.className='iptv-player';
+    root.appendChild(favorites);
     root.appendChild(playerHost);root.appendChild(transport);root.appendChild(list);root.appendChild(channelsBack);root.appendChild(channelsNext);
     parent.replaceChildren(root);
     let disposed=false,libraryEpoch=0,pageEpoch=0,groupEpoch=0,channelEpoch=0,libraryAbort=null,pageAbort=null;
     let sources=[],selected=null,filter=null,query='',groupCursor=null,channelCursor=null;
     const current=()=>!disposed&&root.isConnected!==false;
-    let playback=null,playbackEpoch=0,closing=Promise.resolve();
+    let playerGuide=null,playback=null,playbackEpoch=0,closing=Promise.resolve();
     let groupPages=[],channelPages=[],visible=[],active=null,reading=false;
     function adjacent(direction){
       const index=visible.findIndex(row=>active&&row.item.entryId===active.entryId);
@@ -88,6 +123,7 @@
       else if(direction<0&&channelPages.length>1)void loadChannels(channelPages[channelPages.length-2],-1,true);
     }
     function stopPlayback() {
+      playerGuide?.abort();playerGuide=null;
       ++playbackEpoch;
       const old=playback;playback=null;playerHost.replaceChildren();transport.hidden=true;active=null;format.textContent='';navigation();
       if(old)closing=Promise.resolve(old.destroy()).catch(()=>null);
@@ -121,6 +157,12 @@
         for(const event of ['loadedmetadata','resize','emptied'])listen(video,event,describe);
         describe();
       }
+      if(typeof playerHost.scrollIntoView==='function')playerHost.scrollIntoView({block:'nearest'});
+      if(/^I-1-[1-6][0-9]{4}-1$/.test(item.nativeChannelId)&&typeof api.getEpgNowNext==='function'){
+        const info=element(doc,'p');playerHost.appendChild(info);
+        playerGuide=new AbortController();
+        void nowNext(info,item.nativeChannelId,()=>current()&&epoch===playbackEpoch,playerGuide.signal);
+      }
       try{await playback.start();}
       catch(_){if(current()&&epoch===playbackEpoch)status.textContent='Start fehlgeschlagen. Bitte neu verbinden.';}
     }
@@ -131,7 +173,7 @@
       resetChannels();
     }
     function resetChannels(){
-      ++channelEpoch;visible=[];reading=false;channelCursor=null;channelPages=[];list.replaceChildren();navigation();
+      observer?.disconnect();++channelEpoch;visible=[];reading=false;channelCursor=null;channelPages=[];list.replaceChildren();navigation();
     }
     function pageQuery() {return {sourceId:selected.sourceId,generation:selected.generation,search:query,limit:50};}
     function pageHistory(pages,after,direction){
@@ -299,18 +341,12 @@
         box.appendChild(button(doc,label,()=>{if(valid())options.openModule(name);}));
       row.appendChild(toggle);row.appendChild(box);
     }
-    function addGuide(row,item,valid) {
-      const channelId=item.nativeChannelId,backendId=options.backendId;
-      if(!/^I-1-[1-6][0-9]{4}-1$/.test(channelId)||typeof api.getEpgNowNext!=='function')return;
-      const info=element(doc,'p');
-      info.setAttribute('role','status');
-      const show=button(doc,'Jetzt und danach',async()=>{
-        if(!valid()||show.disabled)return;
-        show.disabled=true;
+    async function nowNext(info,channelId,valid,signal){
+      const backendId=options.backendId;
         info.textContent='Programm wird geladen …';
         const fromTime=Math.floor(Date.now()/1000);
         try {
-          const data=await api.getEpgNowNext({...clientOptions(options,pageAbort.signal),
+          const data=await api.getEpgNowNext({...clientOptions(options,signal),
             query:{backendId,channelId,fromTime,limit:2}});
           if(!valid())return;
           if(data.backendId!==backendId||data.channelId!==channelId||!Array.isArray(data.items))throw new Error();
@@ -321,6 +357,16 @@
               .toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}))+' · '+e.title);
           info.textContent=titles.join('  /  ')||'Noch keine Programmdaten vorhanden.';
         }catch(_){if(valid())info.textContent='Programmdaten nicht verfügbar.';}
+    }
+    function addGuide(row,item,valid) {
+      const channelId=item.nativeChannelId;
+      if(!/^I-1-[1-6][0-9]{4}-1$/.test(channelId)||typeof api.getEpgNowNext!=='function')return;
+      const info=element(doc,'p');
+      info.setAttribute('role','status');
+      const show=button(doc,'Jetzt und danach',async()=>{
+        if(!valid()||show.disabled)return;
+        show.disabled=true;
+        try{await nowNext(info,channelId,valid,pageAbort.signal);}
         finally{show.disabled=false;}
       });
       row.appendChild(show);row.appendChild(info);
@@ -335,13 +381,26 @@
         if(data.sourceId!==selection.sourceId||data.generation!==selection.generation)return;
         if(direction>0&&!data.items.length){channelCursor=null;status.textContent='Ende der Senderliste.';return;}
         channelPages=pageHistory(channelPages,after,direction);
-        visible=[];
+        observer?.disconnect();visible=[];
         list.replaceChildren(...data.items.map(item=>{
           const row=element(doc,'li');
-          if(playable(selection,item)){
+          const title=item.name.replace(/(?:\s*(?:\(\d+p\)|\[Geo-blocked\]|\[Not 24\/7\]))+$/i,'').trim();
+          const badge=element(doc,'div');badge.className='iptv-badge';
+          badge.setAttribute('aria-hidden','true');
+          badge.textContent=title.slice(0,2).toUpperCase();
+          if(typeof global.createChannelLogoElement==='function'){
+            const load=()=>badge.replaceChildren(global.createChannelLogoElement(title,item.nativeChannelId||''));
+            if(observer){badges.set(badge,load);observer.observe(badge);}
+            else load();
+          }
+          row.appendChild(badge);
+          const playableHere=playable(selection,item);
+          if(playableHere){
             const node=button(doc,item.name,()=>void play(selection,item));
-            visible.push({item,node});row.appendChild(node);
+            node.className="iptv-tune";visible.push({item,node});row.appendChild(node);
           }else row.appendChild(element(doc,'span',item.name));
+          if(playableHere)favorite(row,item,selection);
+          if(item.group)row.appendChild(element(doc,'small',item.group));
           addGuide(row,item,()=>current()&&epoch===pageEpoch&&request===channelEpoch&&selected===selection);
           return row;
         }));
@@ -365,16 +424,19 @@
       try {
         const data=await api.getIptvLibrary(clientOptions(options,libraryAbort.signal));
         if(!current()||epoch!==libraryEpoch||data.backendId!==options.backendId)return;
-        if(!data.enabled){void stopPlayback();clearPages();source.replaceChildren();sources=[];selected=null;status.textContent='IPTV ist deaktiviert.';if(options.onRevoked)options.onRevoked();return;}
+        if(!data.enabled){saved.clear();renderFavorites();void stopPlayback();clearPages();source.replaceChildren();sources=[];selected=null;status.textContent='IPTV ist deaktiviert.';if(options.onRevoked)options.onRevoked();return;}
         const previous=selected;sources=data.sources;selected=sources.find(item=>previous&&item.sourceId===previous.sourceId)||sources[0]||null;
+        if(!previous||!selected||previous.sourceId!==selected.sourceId||previous.generation!==selected.generation||!selected.catalogCurrent){
+          saved.clear();renderFavorites();
+        }else renderFavorites();
         if(!previous||!selected||previous.sourceId!==selected.sourceId)filter=null;
         if(!selected||!selected.catalogCurrent||previous&&
           (previous.sourceId!==selected.sourceId||previous.generation!==selected.generation))void stopPlayback();
         source.replaceChildren(...sources.map(item=>option(doc,item.sourceId,item.name)));source.value=selected?selected.sourceId:'';
         loadPages();
-      } catch(error) {if(current()&&epoch===libraryEpoch){clearPages();status.textContent=message(error);if([401,403,404].includes(error.status)){void stopPlayback();if(options.onRevoked)options.onRevoked();}}}
+      } catch(error) {if(current()&&epoch===libraryEpoch){clearPages();status.textContent=message(error);if([401,403,404].includes(error.status)){saved.clear();renderFavorites();void stopPlayback();if(options.onRevoked)options.onRevoked();}}}
     }
-    source.addEventListener('change',()=>{void stopPlayback();selected=sources.find(item=>item.sourceId===source.value)||null;filter=null;loadPages();});
+    source.addEventListener('change',()=>{void stopPlayback();saved.clear();renderFavorites();selected=sources.find(item=>item.sourceId===source.value)||null;filter=null;loadPages();});
     group.addEventListener('change',()=>{filter=group.value==='all'?null:group.value.slice(2);resetChannels();void loadChannels(null);});
     search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();loadPages();}});
     const stream=options.createSource?options.createSource():null;
@@ -488,7 +550,7 @@
       });
       update();
     }
-    host.replaceChildren(element(doc,'p','Sprachen werden aus Listenangaben und Namen geschätzt. Mehrsprachige Sender zählen im Ergebnis nur einmal.'),
+    host.replaceChildren(element(doc,'p','Sprachen sind Schätzungen aus Playlist, Senderkennung und Namen. Die Tonspur wird nicht geprüft. Mehrsprachige Sender zählen nur einmal.'),
       ...boxes.map(b=>b.section),manual,preview,save);
     draw();
   }
@@ -575,7 +637,7 @@
         }
         list.replaceChildren(...page.map(({item,check})=>{
           const line=element(doc,'div');
-          line.appendChild(field(doc,item.name+(item.group?' · '+item.group:'')+(item.kind==='unknown'?' (Typ ungeklärt)':''),check));
+          line.appendChild(field(doc,item.name+(item.group?' · '+item.group:'')+(item.kind==='unknown'?' (Typ nicht angegeben)':''),check));
           return line;
         }));
         status.textContent=page.length+' Kandidaten auf dieser Seite';
