@@ -230,6 +230,24 @@ async function run(){
     data.items.push({backendId:'local',channelId:'C-2',name:'ZDF'});return data;};
   browser=window.VdrSuiteIptv.mount(parent,{api:guideApi,backendId:'local'});await flush();
   assert(!byName('Jetzt · Heute'));browser.dispose();
+  const regional={...station,name:'NDR Fernsehen Hamburg (720p)'};
+  const regionalApi={...guideApi,
+    getIptvChannels:async()=>({sourceId,generation,items:[regional],nextAfter:null}),
+    getChannels:async()=>({meta:{partial:false},page:{hasMore:false},items:[
+      {backendId:'local',channelId:'C-2',name:'NDR FS SH HD'},
+      {backendId:'local',channelId:'C-1',name:'NDR FS HH HD'}]})};
+  store.set('vdr-suite.iptv.favorites.v1.local.'+sourceId,JSON.stringify([regional.entryId]));
+  const home=doc.createElement('div'),homeOwner=new AbortController();
+  await window.VdrSuiteIptv.homeFavorites(home,{api:regionalApi,backendId:'local',
+    current:()=>true,signal:homeOwner.signal},()=>{throw new Error('stale favorite');});
+  await flush();
+  assert(home.find(e=>e.textContent==='Jetzt · Heute'));
+  assert(home.find(e=>e.tagName==='progress'));
+  assert(!home.find(e=>e.textContent.endsWith(' · Wetter')));
+  homeOwner.abort();home.children[0].emit('click');
+  regional.name='NDR Fernsehen Niedersachsen';
+  browser=window.VdrSuiteIptv.mount(parent,{api:regionalApi,backendId:'local'});await flush();
+  assert(!byName('Jetzt · Heute'));browser.dispose();
   // A read-only native comparison must never infer a binding from a display name.
   const plan=doc.createElement('article'),nativeReads=[];
   let scenario='normal',revision=0,unblock;

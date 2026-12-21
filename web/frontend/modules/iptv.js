@@ -54,9 +54,11 @@
   }
   async function homeFavorites(host,options,open){
     const api=options.api,doc=host.ownerDocument;
-    const valid=()=>host.isConnected!==false&&options.current();
+    const valid=()=>host.isConnected!==false&&options.current()&&!options.signal?.aborted;
+    const guide=guidePreview(options,doc,valid,true);
+    options.signal?.addEventListener('abort',guide.disposeGuide,{once:true});
     try{
-      const library=await api.getIptvLibrary(clientOptions(options));
+      const library=await api.getIptvLibrary(clientOptions(options,options.signal));
       if(!valid()||!library.enabled||library.backendId!==options.backendId)return;
       for(const source of library.sources){
         if(!valid())return;
@@ -64,7 +66,7 @@
         const {sourceId,generation}=source;
         const ids=storedIds('vdr-suite.iptv.favorites.v1.'+options.backendId+'.'+sourceId);
         if(!ids.length)continue;
-        const data=await api.getIptvChannels({...clientOptions(options),query:{
+        const data=await api.getIptvChannels({...clientOptions(options,options.signal),query:{
           sourceId,generation,entries:ids.map(id=>id.slice(5)).join(','),limit:50}});
         if(!valid())return;
         if(data.sourceId!==sourceId||data.generation!==generation)continue;
@@ -76,20 +78,149 @@
           const logo=element(doc,'span',title.slice(0,1));
           logo.className='iptv-badge';logo.setAttribute('aria-hidden','true');
           if(typeof global.createChannelLogoElement==='function')
-            logo.replaceChildren(global.createChannelLogoElement(title,item.nativeChannelId||''));
+            logo.replaceChildren(global.createChannelLogoElement(title,item.nativeChannelId||'',true));
           link.appendChild(logo);
           const caption=element(doc,'span',title);
           caption.appendChild(element(doc,'small',source.name));
           link.appendChild(caption);
           link.appendChild(element(doc,'span','★'));
           link.title=source.name;
+          const info=element(doc,'span');info.className='iptv-guide';
+          link.appendChild(info);
           host.appendChild(link);
+          options.onFavorites?.();
+          guide.enqueue(info,item,valid);
         }
       }
     }catch(_){/* The IPTV shortcut remains available when the preview cannot load. */}
   }
   function stationKey(name){
     return name.replace(/(?:\s+(?:HD|SD|UHD|\(\d+p\)|\[Geo-blocked\]|\[Not 24\/7\]))+$/i,'').trim().toLowerCase();
+  }
+  const nativeGuide=item=>/^I-1-[1-6][0-9]{4}-1$/.test(item.nativeChannelId);
+  function guideKey(name){
+    const key=stationKey(name).normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+      .replace(/ß/g,'ss').replace(/\s*\(germany\)$/,'').replace(/[-.\s]+/g,' ').trim();
+    const regional=key.match(/^(swr|rbb|ndr|wdr|mdr|br|hr)(?: fernsehen| fs)?(?: hd| sd)?(?: (.+))?$/);
+    if(regional){
+      const [,network,region='']=regional;
+      const aliases={
+        swr:{'baden wurttemberg':'bw','rheinland pfalz':'rp'},
+        ndr:{'mecklenburg vorpommern':'mv','schleswig holstein':'sh',niedersachsen:'nds',hamburg:'hh'},
+        wdr:{koln:'koeln',dusseldorf:'duesseldorf',munster:'muenster'},
+        mdr:{'sachsen anhalt':'st','s anhalt':'st',sachsen:'sn',thuringen:'th'},
+        br:{sud:'sued'}
+      };
+      const names=aliases[network];
+      return network+' '+(names&&Object.prototype.hasOwnProperty.call(names,region)?names[region]:region);
+    }
+    const aliases={'rtl zwei':'rtl2','rtl ii':'rtl2','pro sieben':'prosieben','kabel 1':'kabel eins',
+      'ard alpha':'ardalpha','n tv':'ntv','zdf neo':'zdfneo','zdf info':'zdfinfo','tagesschau 24':'tagesschau24'};
+    return Object.prototype.hasOwnProperty.call(aliases,key)?aliases[key]:key;
+  }
+  function guidePreview(options,doc,current,compact=false){
+    // A name match is only a display hint. Never pass it to timer or import actions.
+    const api=options.api;
+    const enqueue=(info,item,valid,signal=guideOwner.signal)=>{
+      if(typeof api.getEpgNowNext!=='function'||!valid())return;
+      queue.push({valid,args:[info,item,valid,signal]});drain();
+    };
+    let channelIndex=null;
+    const guideOwner=new AbortController(),pending=new Map(),queue=[];
+    let running=0;
+    async function indexChannels(){
+      const names=new Map(),seen=new Set(),cursors=new Set();
+      let cursor;
+      do{
+        const page=await api.getChannels({...clientOptions(options,guideOwner.signal),
+          query:{backendIds:[options.backendId],limit:100,sort:'backendId,channelNumber,channelId',order:'asc',cursor}});
+        if(!current()||page.meta?.partial!==false||
+          (page.meta.sources&&(!Array.isArray(page.meta.sources)||page.meta.sources.length!==1||
+            page.meta.sources[0].backendId!==options.backendId||page.meta.sources[0].state!=='ok'))||typeof page.page?.hasMore!=='boolean'||
+          !Array.isArray(page.items)||page.items.length>100)return null;
+        for(const row of page.items){
+          if(row.backendId!==options.backendId||typeof row.channelId!=='string'||!row.channelId||
+            seen.has(row.channelId)||typeof row.name!=='string')return null;
+          seen.add(row.channelId);
+          const key=guideKey(row.name);
+          if(key)names.set(key,names.has(key)?null:row.channelId);
+        }
+        if(!page.page.hasMore)return names;
+        cursor=page.page.nextCursor;
+        if(!cursor||typeof cursor!=='string'||cursors.has(cursor))return null;
+        cursors.add(cursor);
+      }while(current()&&cursors.size<500);
+      return null;
+    }
+    function drain(){
+      while(running<3&&queue.length){
+        const job=queue.shift();
+        if(!job.valid())continue;
+        running++;
+        preview(...job.args).finally(()=>{running--;drain();});
+      }
+    }
+    const clock=time=>new Date(time*1000).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+    async function preview(info,item,valid,signal){
+      const backendId=options.backendId;
+      try{
+        let channelId=item.nativeChannelId;
+        if(!nativeGuide(item)){
+          if(item.nativeChannelId||typeof api.getChannels!=='function')return;
+          channelIndex ||= indexChannels().catch(()=>null);
+          channelId=(await channelIndex)?.get(guideKey(item.name));
+        }
+        if(!channelId||!valid()||signal.aborted)return;
+        const fromTime=Math.floor(Date.now()/1000);
+        if(!pending.has(channelId)){
+          pending.set(channelId,api.getEpgNowNext({...clientOptions(options,guideOwner.signal),
+            query:{backendId,channelId,fromTime,limit:2}}).finally(()=>pending.delete(channelId)));
+        }
+        const data=await pending.get(channelId);
+        if(!valid()||signal.aborted)return;
+        if(data.backendId!==backendId||data.channelId!==channelId||!Array.isArray(data.items))throw new Error();
+        const events=data.items.map(e=>({...e,startTime:Number(e.startTime),endTime:Number(e.endTime)}))
+          .filter(e=>e.channelId===channelId&&typeof e.title==='string'&&e.title.trim()&&
+            Number.isSafeInteger(e.startTime)&&Number.isSafeInteger(e.endTime)&&
+            e.endTime>e.startTime&&e.endTime>fromTime).sort((a,b)=>a.startTime-b.startTime);
+        const live=events.find(e=>e.startTime<=fromTime);
+        const next=events.find(e=>e.startTime>fromTime);
+        info.replaceChildren();
+        if(compact&&!nativeGuide(item))info.title="VDR-Programm nach Sendername";
+        if(!live&&!next){
+          if(nativeGuide(item))info.textContent='Noch keine Programmdaten vorhanden.';
+          return;
+        }
+        if(!nativeGuide(item)&&!compact)info.appendChild(element(doc,'small','VDR-Programm nach Sendername'));
+        if(live){
+          info.appendChild(element(doc,'strong','Jetzt · '+live.title));
+          const bar=element(doc,'progress');
+          bar.max=live.endTime-live.startTime;
+          bar.value=fromTime-live.startTime;
+          bar.setAttribute('aria-label','Sendungsfortschritt '+clock(live.startTime)+' – '+clock(live.endTime));
+          info.appendChild(bar);
+          if(!compact)info.appendChild(element(doc,'small',clock(live.startTime)+' – '+clock(live.endTime)));
+        }
+        if(next&&!compact)info.appendChild(element(doc,'span','Danach · '+clock(next.startTime)+' · '+next.title));
+        if(global.setTimeout&&Date.now()/1000<(live?live.endTime:next.startTime)){
+          const boundary=live?live.endTime:next.startTime;
+          const bar=live?info.querySelector?.('progress'):null;
+          const tick=()=>{
+            if(!valid()||signal.aborted)return;
+            const now=Math.floor(Date.now()/1000);
+            if(now>=boundary){
+              info.replaceChildren();
+              queue.push({valid,args:[info,item,valid,signal]});drain();
+              return;
+            }
+            if(bar)bar.value=now-live.startTime;
+            global.setTimeout(tick,Math.min(30,boundary-now)*1000);
+          };
+          tick();
+        }
+      }catch(_){if(valid()&&!signal.aborted&&nativeGuide(item))info.textContent='Programmdaten nicht verfügbar.';}
+    }
+    return {preview,enqueue,disposeGuide(){guideOwner.abort();queue.length=0;}};
   }
   function mount(parent,options) {
     let initial=options.initialFavorite;
@@ -494,106 +625,11 @@
         box.appendChild(button(doc,label,()=>{if(valid())options.openModule(name);}));
       row.appendChild(toggle);row.appendChild(box);
     }
-    // A name match is only a display hint. Never pass it to timer or import actions.
-    const nativeGuide=item=>/^I-1-[1-6][0-9]{4}-1$/.test(item.nativeChannelId);
-    let channelIndex=null;
-    const guideOwner=new AbortController(),pending=new Map(),queue=[];
-    let running=0;
-    async function indexChannels(){
-      const names=new Map(),seen=new Set(),cursors=new Set();
-      let cursor;
-      do{
-        const page=await api.getChannels({...clientOptions(options,guideOwner.signal),
-          query:{backendIds:[options.backendId],limit:100,sort:'backendId,channelNumber,channelId',order:'asc',cursor}});
-        if(!current()||page.meta?.partial!==false||
-          (page.meta.sources&&(!Array.isArray(page.meta.sources)||page.meta.sources.length!==1||
-            page.meta.sources[0].backendId!==options.backendId||page.meta.sources[0].state!=='ok'))||typeof page.page?.hasMore!=='boolean'||
-          !Array.isArray(page.items)||page.items.length>100)return null;
-        for(const row of page.items){
-          if(row.backendId!==options.backendId||typeof row.channelId!=='string'||!row.channelId||
-            seen.has(row.channelId)||typeof row.name!=='string')return null;
-          seen.add(row.channelId);
-          const key=stationKey(row.name);
-          if(key)names.set(key,names.has(key)?null:row.channelId);
-        }
-        if(!page.page.hasMore)return names;
-        cursor=page.page.nextCursor;
-        if(!cursor||typeof cursor!=='string'||cursors.has(cursor))return null;
-        cursors.add(cursor);
-      }while(current()&&cursors.size<500);
-      return null;
-    }
-    function drain(){
-      while(running<3&&queue.length){
-        const job=queue.shift();
-        if(!job.valid())continue;
-        running++;
-        preview(...job.args).finally(()=>{running--;drain();});
-      }
-    }
-    const clock=time=>new Date(time*1000).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
-    async function preview(info,item,valid,signal){
-      const backendId=options.backendId;
-      try{
-        let channelId=item.nativeChannelId;
-        if(!nativeGuide(item)){
-          if(item.nativeChannelId||typeof api.getChannels!=='function')return;
-          channelIndex ||= indexChannels().catch(()=>null);
-          channelId=(await channelIndex)?.get(stationKey(item.name));
-        }
-        if(!channelId||!valid()||signal.aborted)return;
-        const fromTime=Math.floor(Date.now()/1000);
-        if(!pending.has(channelId)){
-          pending.set(channelId,api.getEpgNowNext({...clientOptions(options,guideOwner.signal),
-            query:{backendId,channelId,fromTime,limit:2}}).finally(()=>pending.delete(channelId)));
-        }
-        const data=await pending.get(channelId);
-        if(!valid()||signal.aborted)return;
-        if(data.backendId!==backendId||data.channelId!==channelId||!Array.isArray(data.items))throw new Error();
-        const events=data.items.map(e=>({...e,startTime:Number(e.startTime),endTime:Number(e.endTime)}))
-          .filter(e=>e.channelId===channelId&&typeof e.title==='string'&&e.title.trim()&&
-            Number.isSafeInteger(e.startTime)&&Number.isSafeInteger(e.endTime)&&
-            e.endTime>e.startTime&&e.endTime>fromTime).sort((a,b)=>a.startTime-b.startTime);
-        const live=events.find(e=>e.startTime<=fromTime);
-        const next=events.find(e=>e.startTime>fromTime);
-        info.replaceChildren();
-        if(!live&&!next){
-          if(nativeGuide(item))info.textContent='Noch keine Programmdaten vorhanden.';
-          return;
-        }
-        if(!nativeGuide(item))info.appendChild(element(doc,'small','VDR-Programm nach Sendername'));
-        if(live){
-          info.appendChild(element(doc,'strong','Jetzt · '+live.title));
-          const bar=element(doc,'progress');
-          bar.max=live.endTime-live.startTime;
-          bar.value=fromTime-live.startTime;
-          bar.setAttribute('aria-label','Sendungsfortschritt '+clock(live.startTime)+' – '+clock(live.endTime));
-          info.appendChild(bar);
-          info.appendChild(element(doc,'small',clock(live.startTime)+' – '+clock(live.endTime)));
-        }
-        if(next)info.appendChild(element(doc,'span','Danach · '+clock(next.startTime)+' · '+next.title));
-        if(global.setTimeout&&Date.now()/1000<(live?live.endTime:next.startTime)){
-          const boundary=live?live.endTime:next.startTime;
-          const bar=live?info.querySelector?.('progress'):null;
-          const tick=()=>{
-            if(!valid()||signal.aborted)return;
-            const now=Math.floor(Date.now()/1000);
-            if(now>=boundary){
-              info.replaceChildren();
-              queue.push({valid,args:[info,item,valid,signal]});drain();
-              return;
-            }
-            if(bar)bar.value=now-live.startTime;
-            global.setTimeout(tick,Math.min(30,boundary-now)*1000);
-          };
-          tick();
-        }
-      }catch(_){if(valid()&&!signal.aborted&&nativeGuide(item))info.textContent='Programmdaten nicht verfügbar.';}
-    }
+    const {preview,enqueue,disposeGuide}=guidePreview(options,doc,current);
     function addGuide(row,item,valid) {
       if(typeof api.getEpgNowNext!=='function'||!['live','unknown'].includes(item.kind))return;
       const info=element(doc,'div');info.className='iptv-guide';
-      const load=()=>{queue.push({valid,args:[info,item,valid,pageAbort.signal]});drain();};
+      const load=()=>enqueue(info,item,valid,pageAbort.signal);
       if(observer){badges.set(row,load);observer.observe(row);}
       else load();
       row.appendChild(info);
@@ -623,7 +659,7 @@
           badge.setAttribute('aria-hidden','true');
           badge.textContent=title.slice(0,2).toUpperCase();
           if(typeof global.createChannelLogoElement==='function'){
-            const load=()=>badge.replaceChildren(global.createChannelLogoElement(title,item.nativeChannelId||''));
+            const load=()=>badge.replaceChildren(global.createChannelLogoElement(title,item.nativeChannelId||'',true));
             if(observer){badges.set(badge,load);observer.observe(badge);}
             else load();
           }
@@ -689,7 +725,7 @@
     listen(stream,'update',event=>{try{const data=JSON.parse(event.data);if(data.backendId===options.backendId&&data.changedDomains.includes('iptv'))void reload();}catch(_){}});
     listen(stream,'resync',()=>void reload());
     void reload();
-    return {dispose(){disposed=true;guideOwner.abort();queue.length=0;++libraryEpoch;void stopPlayback();clearPages();if(libraryAbort)libraryAbort.abort();close(stream);parent.replaceChildren();},reload};
+    return {dispose(){disposed=true;disposeGuide();++libraryEpoch;void stopPlayback();clearPages();if(libraryAbort)libraryAbort.abort();close(stream);parent.replaceChildren();},reload};
   }
   // Xtream's playlist export uses the existing private M3U source contract.
   function xtreamExport(server,user,password,output) {

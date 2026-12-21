@@ -170,7 +170,7 @@ function renderIptvHome() {
   let card = host.querySelector('[data-home-iptv]');
   if (!browserSessionFrontendActive || selectedModule !== 'overview' ||
       !iptvClient || iptvBackend !== selectedBackendId || !iptvTab || iptvTab.hidden) {
-    if (card) card.remove();
+    if (card) {card.guideOwner?.abort();card.remove();}
     return;
   }
   if (!card) {
@@ -190,22 +190,29 @@ function renderIptvHome() {
     card.appendChild(open);
     host.appendChild(card);
   }
+  if(iptvNeedsSetup||card.favoriteClient!==iptvClient){
+    card.guideOwner?.abort();
+    card.favoriteClient=null;
+    card.querySelector('.iptv-home-favorites')?.remove();
+  }
   if(!iptvNeedsSetup&&window.VdrSuiteIptv?.homeFavorites&&card.favoriteClient!==iptvClient){
     const api=iptvClient,backendId=iptvBackend;
     card.favoriteClient=api;
-    card.querySelector('.iptv-home-favorites')?.remove();
+    card.guideOwner=new AbortController();
     const host=document.createElement('div');
     host.className='iptv-home-favorites';
     card.appendChild(host);
     const current=()=>browserSessionFrontendActive&&selectedModule==='overview'&&
       api===iptvClient&&backendId===selectedBackendId&&!iptvTab.hidden;
-    window.VdrSuiteIptv.homeFavorites(host,{api,backendId,current},favorite=>{
+    const onFavorites=()=>{if(current())card.querySelector('button').textContent='IPTV-Favoriten';};
+    window.VdrSuiteIptv.homeFavorites(host,{api,backendId,current,onFavorites,signal:card.guideOwner.signal},favorite=>{
       if(!current())return;
       iptvTab.initialFavorite=favorite;
       selectModule('iptv');
     });
   }
-  card.querySelector('button').textContent = iptvNeedsSetup ? 'IPTV einrichten' : 'IPTV';
+  card.querySelector('button').textContent = iptvNeedsSetup ? 'IPTV einrichten' :
+    card.querySelector('.iptv-home-tile') ? 'IPTV-Favoriten' : 'IPTV';
 }
 function disposeIptv() {if(iptvMount)iptvMount.dispose();iptvMount=null;}
 function disposeIptvSettings(){if(iptvSettings)iptvSettings.dispose();iptvSettings=null;}

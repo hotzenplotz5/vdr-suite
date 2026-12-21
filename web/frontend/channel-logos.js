@@ -170,17 +170,23 @@ function channelLogoInitial(title) {
   return Array.from(text)[0].toLocaleUpperCase('de-DE');
 }
 
-function createChannelLogoElement(title, channelId) {
+function createChannelLogoElement(title, channelId, iptv = false) {
   const frame = document.createElement('div');
   frame.className = 'channel-logo-frame';
   frame.title = 'Logo-Kandidaten: ' + uniqueChannelLogoCandidates(title, channelId).slice(0, 4).join(' | ');
 
-  const fallback = addText(document.createElement('div'), channelLogoInitial(title));
+  const neutral=iptv&&/^(swr|rbb) fernsehen( hd)?$/i.test(title);
+  const fallback = addText(document.createElement('div'), neutral ? title.slice(0,3) : channelLogoInitial(title));
   fallback.className = 'channel-logo-fallback';
   frame.appendChild(fallback);
 
   const candidates = uniqueChannelLogoCandidates(title, channelId);
 
+  if(iptv){
+    const name=normalizeChannelLogoName(title);
+    if(/^[a-z0-9äöüß ()+._-]{1,100}$/.test(name))
+      candidates.push('/channel-logos/iptv/'+encodeURIComponent(name)+'.png');
+  }
   if (candidates.length === 0) {
     return frame;
   }
