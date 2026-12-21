@@ -437,9 +437,13 @@ def sync_media_namespace(selected):
     if old == desired:
         return
     MEDIA_RUNTIME.parent.mkdir(mode=0o755, exist_ok=True)
-    for parent in MEDIA_RUNTIME.parents:
+    for parent in reversed(MEDIA_RUNTIME.parents):
         info = parent.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid or info.st_mode & 0o022:
+        # MLD uses a root-owned sticky /run. Its root-owned systemd
+        # child cannot be replaced by an unprivileged user.
+        sticky_run = parent == Path("/run") and bool(info.st_mode & stat.S_ISVTX)
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid or
+                (info.st_mode & 0o022 and not sticky_run)):
             raise NotReady("untrusted runtime unit directory")
     invocation = command(["systemctl", "show", UNIT, "-p", "InvocationID", "--value"])
     if desired:
