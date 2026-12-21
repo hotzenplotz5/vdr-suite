@@ -234,6 +234,9 @@ function refreshIptvVisibility(backendId){
     }
     if(!window.VdrSuiteIptv)await window.VdrSuiteDeferredFrontendRuntimes.loadIptv();
     if(!current()||!window.VdrSuiteIptv)return;
+    const recordingsTab = document.querySelector('#module-nav .module-tab[data-module="recordings2"]');
+    if (recordingsTab && iptvTab.parentNode === recordingsTab.parentNode && iptvTab.nextElementSibling !== recordingsTab)
+      recordingsTab.parentNode.insertBefore(iptvTab, recordingsTab);
     iptvClient=api;iptvBackend=backendId;iptvTab.hidden=false;iptvTab.disabled=false;
     iptvNeedsSetup=Array.isArray(data.sources)&&data.sources.length===0;
     renderIptvHome();
