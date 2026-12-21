@@ -190,6 +190,21 @@ function renderIptvHome() {
     card.appendChild(open);
     host.appendChild(card);
   }
+  if(!iptvNeedsSetup&&window.VdrSuiteIptv?.homeFavorites&&card.favoriteClient!==iptvClient){
+    const api=iptvClient,backendId=iptvBackend;
+    card.favoriteClient=api;
+    card.querySelector('.iptv-home-favorites')?.remove();
+    const host=document.createElement('div');
+    host.className='iptv-home-favorites';
+    card.appendChild(host);
+    const current=()=>browserSessionFrontendActive&&selectedModule==='overview'&&
+      api===iptvClient&&backendId===selectedBackendId&&!iptvTab.hidden;
+    window.VdrSuiteIptv.homeFavorites(host,{api,backendId,current},favorite=>{
+      if(!current())return;
+      iptvTab.initialFavorite=favorite;
+      selectModule('iptv');
+    });
+  }
   card.querySelector('button').textContent = iptvNeedsSetup ? 'IPTV einrichten' : 'IPTV';
 }
 function disposeIptv() {if(iptvMount)iptvMount.dispose();iptvMount=null;}
@@ -4622,6 +4637,7 @@ function renderSelectedModule(data) {
   if(selectedModule==='iptv'){
     if(!iptvMount&&iptvBackend===selectedBackendId&&window.VdrSuiteIptv&&iptvClient)
       iptvMount=window.VdrSuiteIptv.mount(detailDataElement,{api:iptvClient,backendId:iptvBackend,
+        initialFavorite:iptvTab.initialFavorite,
         programmeDetail:iptvProgrammeDetail,
         openModule:name=>{
           if(selectedModule==='iptv'&&['timers','searchtimers','recordings2'].includes(name)){
@@ -4630,6 +4646,7 @@ function renderSelectedModule(data) {
           }
         },
         createSource:window.VdrSuiteIptv.catalogEvents,onRevoked:()=>refreshIptvVisibility(selectedBackendId)});
+    if(iptvTab)iptvTab.initialFavorite=null;
     return;
   }
   if(selectedModule==='weather') {renderWeather();return;}
@@ -4822,6 +4839,7 @@ function selectModule(moduleName) {
   }
 
   selectedModule = moduleName;
+  if(previousModule==='overview'&&moduleName!=='overview')renderIptvHome();
   if(weatherOwner)weatherOwner.setView(false,null);
   if (moduleName !== 'overview') { closeHomeHevcStream(); clearMusicHome(); clearImageGalleryHome(); }
   renderMediaToolsHomeShortcut();

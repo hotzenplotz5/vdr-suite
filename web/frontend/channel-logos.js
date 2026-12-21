@@ -125,6 +125,11 @@ function uniqueChannelLogoCandidates(title, channelId) {
     addChannelLogoNameVariants(names,network[1]+' fernsehen');
     addChannelLogoNameVariants(names,network[1]+' fernsehen hd');
     addChannelLogoNameVariants(names,network[1]);
+    const aliases={
+      swr:['swr fernsehen bw hd','swr fernsehen rp hd','swr bw hd','swr rp hd','swr hd'],
+      rbb:['rbb berlin hd','rbb brandenburg hd','rbb fernsehen berlin hd','rbb hd']
+    };
+    for(const alias of aliases[network[1]]||[])addChannelLogoNameVariants(names,alias);
   }
   if(normalizedTitle==='rtl zwei'||normalizedTitle==='rtl zwei hd')addChannelLogoNameVariants(names,'rtl2');
   if(normalizedTitle==='arte (germany) hd')addChannelLogoNameVariants(names,'arte');

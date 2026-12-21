@@ -179,7 +179,30 @@ async function run(){
   browser=window.VdrSuiteIptv.mount(parent,{api:favoriteApi,backendId:'local'});await flush();
   await click('Favoriten (1)');assert.equal(requests.at(-1).entries,'8'.repeat(32));
   assert(byName('Seite 1 von 1 · 1 Sender'));
+  assert(parent.find(e=>e.className==='iptv-pagination').hidden);
+  const preview=doc.createElement('div');
+  let initialFavorite;
+  await window.VdrSuiteIptv.homeFavorites(preview,{api:favoriteApi,backendId:'local',current:()=>true},
+    value=>{initialFavorite=value;});
+  preview.children[0].emit('click');
+  assert.equal(initialFavorite.entryId,station.entryId);
+  browser.dispose();
+  browser=window.VdrSuiteIptv.mount(parent,{api:favoriteApi,backendId:'local',initialFavorite});await flush();
+  assert(plays.at(-1).channel.channelId.endsWith(station.entryId));
   await click('★');assert(!requests.at(-1).entries);assert(byName('Favoriten (0)').disabled);
+  browser.dispose();
+  const zdfApi={...api,getIptvChannels:async()=>({sourceId,generation,nextAfter:null,
+    items:[row('ZDF HD (540p)','1'),row('ZDF','2'),row('ZDFneo','3'),row('ZDF SD','4','vod')]})};
+  browser=window.VdrSuiteIptv.mount(parent,{api:zdfApi,backendId:'local'});await flush();
+  await click('ZDF HD');
+  const failure=plays.at(-1).opts.onIptvFailure;
+  failure('iptv_hls_no_segments');await flush();
+  assert.equal(byName('ZDF HD')['aria-current'],'false');
+  assert(!byName('Alternative starten · ZDFneo')&&!byName('Alternative starten · ZDF SD'));
+  await click('Alternative starten · ZDF');
+  assert.equal(plays.at(-1).channel.name,'ZDF');
+  failure('iptv_hls_no_segments');await flush();
+  assert(!byName('Alternative starten · ZDF'));
   browser.dispose();
   // A read-only native comparison must never infer a binding from a display name.
   const plan=doc.createElement('article'),nativeReads=[];

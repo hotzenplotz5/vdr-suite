@@ -1249,6 +1249,8 @@
             ? 'Die Playlist wurde geändert. Bitte den Sender erneut auswählen.'
             : 'IPTV konnte nicht wiedergegeben werden' + (detail ? ': ' + detail : '.');
         setStatus(message, true);
+        video.hidden = true;
+        if (typeof settings.onIptvFailure === 'function') settings.onIptvFailure(detail);
         return;
       }
       const kind = liveFailureKind(error, channel);
