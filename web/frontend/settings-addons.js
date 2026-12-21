@@ -907,7 +907,7 @@
     });
     return card;
   }
-  function renderIptv(parent,backendId){
+  function renderIptv(parent,backendId,focusSetup=false){
     const card=node('article');card.className='module-placeholder settings-card settings-addons-card';card.hidden=true;parent.appendChild(card);
     let disposed=false,owner=null;
     request(backendId,false,undefined,undefined,'iptv').then(async activation=>{
@@ -918,12 +918,18 @@
       if(!global.VdrSuiteIptv)await global.VdrSuiteDeferredFrontendRuntimes.loadIptv();
       if(disposed||!card.isConnected||!global.VdrSuiteIptv)return;
       const api=global.VdrSuitePublicV1Client.createClient({baseUrl:global.location.origin+(global.VdrSuitePublicUrl?global.VdrSuitePublicUrl.basePath:''),credentials:'same-origin'});
+      card.classList.add('iptv-settings');
       owner=global.VdrSuiteIptv.renderSettings(card,{api,backendId,activation,
         mutationHeaders:()=>{const session=global.VdrSuiteBrowserSession;return session&&session.csrfHeaders?session.csrfHeaders():{};},
         setActivation:(revision,enabled)=>request(backendId,true,revision,enabled,'iptv'),
         createOperationSource:global.VdrSuiteIptv.operationEvents,
         onActivationChanged:()=>global.dispatchEvent(new global.CustomEvent('vdr-suite:iptv-activation-changed',{detail:{backendId}}))});
       card.hidden=false;
+      if(focusSetup && !card.closest('[hidden]')){
+        card.tabIndex=-1;
+        card.focus({preventScroll:true});
+        card.scrollIntoView({block:'start'});
+      }
     }).catch(error=>{
       if(disposed||!card.isConnected||[401,403,404].includes(error.httpStatus))return;
       card.appendChild(node('p','IPTV-Einstellungen nicht verfügbar'));card.hidden=false;

@@ -5747,3 +5747,32 @@ body.channel-sorter-dragging * {
     grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
   }
 }
+
+.settings-card.iptv-settings {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 5rem;
+}
+.iptv-settings label:not([hidden]) {
+  display: block;
+  margin-block: .8rem;
+}
+.iptv-settings fieldset { min-inline-size: 0; }
+.iptv-settings :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  margin-top: .35rem;
+  padding: .5rem .65rem;
+  font: inherit;
+}
+.iptv-settings [hidden] { display: none; }
+.iptv-settings button {
+  max-width: 100%;
+  white-space: normal;
+  margin-block: .3rem;
+}
+.iptv-settings > button { width: 100%; min-height: 2.75rem; }

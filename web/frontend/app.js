@@ -162,11 +162,42 @@ if(typeof window.addEventListener==='function') window.addEventListener('vdr-sui
 });
 const iptvTab=document.querySelector('.module-tab[data-module="iptv"]');
 let iptvMount=null,iptvSettings=null,iptvEpoch=0,iptvClient=null,iptvBackend='';
+let iptvNeedsSetup = false;
+let iptvSetupBackend = '';
+function renderIptvHome() {
+  const host = document.querySelector('[data-home-zone="additional-sections"]');
+  if (!host) return;
+  let card = host.querySelector('[data-home-iptv]');
+  if (!browserSessionFrontendActive || selectedModule !== 'overview' ||
+      !iptvClient || iptvBackend !== selectedBackendId || !iptvTab || iptvTab.hidden) {
+    if (card) card.remove();
+    return;
+  }
+  if (!card) {
+    card = document.createElement('section');
+    card.className = 'home-media-tools-shortcut';
+    card.setAttribute('data-home-iptv', '');
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'home-media-tools-open';
+    open.addEventListener('click', () => {
+      if (!iptvClient || iptvBackend !== selectedBackendId || selectedModule !== 'overview') return;
+      if (!iptvNeedsSetup) return selectModule('iptv');
+      settingsCategory = 'addons';
+      iptvSetupBackend = selectedBackendId;
+      selectModule('settings');
+    });
+    card.appendChild(open);
+    host.appendChild(card);
+  }
+  card.querySelector('button').textContent = iptvNeedsSetup ? 'IPTV einrichten' : 'IPTV';
+}
 function disposeIptv() {if(iptvMount)iptvMount.dispose();iptvMount=null;}
 function disposeIptvSettings(){if(iptvSettings)iptvSettings.dispose();iptvSettings=null;}
 function resetIptvVisibility(){
   ++iptvEpoch;disposeIptv();disposeIptvSettings();iptvClient=null;iptvBackend='';
   if(iptvTab){iptvTab.hidden=true;iptvTab.disabled=true;}
+  iptvSetupBackend='';renderIptvHome();
 }
 function refreshIptvVisibility(backendId){
   const factory=window.VdrSuitePublicV1Client;
@@ -176,16 +207,18 @@ function refreshIptvVisibility(backendId){
   api.getIptvLibrary({backendId,cache:'no-store'}).then(async data=>{
     if(!current()||data.backendId!==backendId)return;
     if(data.enabled!==true){
-      disposeIptv();iptvClient=null;iptvBackend='';iptvTab.hidden=true;iptvTab.disabled=true;
+      disposeIptv();iptvClient=null;iptvBackend='';iptvTab.hidden=true;iptvTab.disabled=true;renderIptvHome();
       if(selectedModule==='iptv')selectModule('overview');return;
     }
     if(!window.VdrSuiteIptv)await window.VdrSuiteDeferredFrontendRuntimes.loadIptv();
     if(!current()||!window.VdrSuiteIptv)return;
     iptvClient=api;iptvBackend=backendId;iptvTab.hidden=false;iptvTab.disabled=false;
+    iptvNeedsSetup=Array.isArray(data.sources)&&data.sources.length===0;
+    renderIptvHome();
     if(selectedModule==='iptv')renderSelectedModule(currentSnapshot);
   }).catch(error=>{
     if(current()&&[401,403,404].includes(error.status)){
-      disposeIptv();iptvClient=null;iptvBackend='';iptvTab.hidden=true;iptvTab.disabled=true;
+      disposeIptv();iptvClient=null;iptvBackend='';iptvTab.hidden=true;iptvTab.disabled=true;renderIptvHome();
       if(selectedModule==='iptv')selectModule('overview');
     }
   });
@@ -4258,7 +4291,8 @@ function renderSettingsView(data) {
       if (typeof addonsSettings.renderImageGallery === 'function') addonsSettings.renderImageGallery(panel, selectedBackendId);
       if (typeof addonsSettings.renderMusic === 'function') addonsSettings.renderMusic(panel, selectedBackendId);
       if (typeof addonsSettings.renderWeather === 'function') addonsSettings.renderWeather(panel, selectedBackendId);
-      if (typeof addonsSettings.renderIptv === 'function') iptvSettings=addonsSettings.renderIptv(panel,selectedBackendId);
+      if (typeof addonsSettings.renderIptv === 'function') iptvSettings=addonsSettings.renderIptv(panel,selectedBackendId,iptvSetupBackend===selectedBackendId);
+      iptvSetupBackend='';
     });
   }
 
@@ -4623,6 +4657,7 @@ function renderSelectedModule(data) {
     renderSnapshotMetrics(data);
     renderHevcHomeActivity();
     renderMediaToolsHomeShortcut();
+    renderIptvHome();
     renderMusicHome();
     renderImageGalleryHome();
     renderWeather();

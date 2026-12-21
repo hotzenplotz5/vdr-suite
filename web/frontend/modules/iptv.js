@@ -807,6 +807,7 @@
       busy=true;controls();try{
       const result=await api.saveIptvSource({...clientOptions(options),headers:headers()},{sourceId:selected?selected.sourceId:'',expectedRevision:selected?selected.revision:0,name:name.value,kind:useXtream?mode.value:'m3u-url',input});
       clearInputs();if(!current())return;await reload(result.sourceId);
+      if(current()&&options.onActivationChanged)options.onActivationChanged();
     }catch(error){if(current())status.textContent=message(error);}finally{busy=false;if(current())controls();}}
     async function readOperation(){const id=operationId;if(!current()||!id)return;try{const response=await api.getOperation({operationId:id,cache:'no-store'});if(!current()||operationId!==id)return;const data=response.data;
       if(!data||data.operationId!==id||data.backendId!==options.backendId)return;
