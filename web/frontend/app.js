@@ -4839,7 +4839,7 @@ function selectModule(moduleName) {
   }
 
   selectedModule = moduleName;
-  if(previousModule==='overview'&&moduleName!=='overview')renderIptvHome();
+  if(previousModule==='overview'&&moduleName!=='overview'&&typeof renderIptvHome==='function')renderIptvHome();
   if(weatherOwner)weatherOwner.setView(false,null);
   if (moduleName !== 'overview') { closeHomeHevcStream(); clearMusicHome(); clearImageGalleryHome(); }
   renderMediaToolsHomeShortcut();
