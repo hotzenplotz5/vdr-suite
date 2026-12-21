@@ -133,7 +133,8 @@ function values() {
       deactivate() { if (key === 'DeviceAdmin') disposed += 1; }
     };
   }
-  window.VdrSuiteAddonSettings.renderIptv = (parent, backendId) => {
+  window.VdrSuiteAddonSettings.renderIptv = (parent, backendId, focusSetup) => {
+    assert.strictEqual(focusSetup, iptvMounted === 0, 'Home setup focus is consumed once');
     assert.strictEqual(parent.dataset.settingsCategory, 'addons');
     assert.strictEqual(backendId, 'default');
     iptvMounted += 1;
@@ -147,7 +148,7 @@ function values() {
     'appendSettingsLine', 'settingsBoolean', 'selectedBackend', 'selectedBackendId',
     'selectedEpgBackendId', 'moduleLabels', 'selectedModule', 'epgTimeAxisMode',
     'epgChannelOffset', 'epgTimeWindowPageOffset', 'firstValue',
-    'let iptvSettings = null;\n' + appSource.slice(disposeStart, disposeEnd) +
+    'let iptvSettings = null, iptvSetupBackend = selectedBackendId;\n' + appSource.slice(disposeStart, disposeEnd) +
     appSource.slice(viewStart, viewEnd) + '\nreturn renderSettingsView;')(
     window, document, detail, addText, (_, fallback) => fallback, () => {}, () => {},
     appendSettingsLine, String, {}, 'default', () => 'default', {}, 'settings',
