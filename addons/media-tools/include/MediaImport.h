@@ -73,7 +73,17 @@ inline constexpr ImportWorkerDiagnostic kImportWorkerDiagnostics[] = {
     {93, "symlinked VDR folder is prohibited", "destination_symlink"},
     {94, "VDR destination is not a directory", "destination_not_directory"},
     {95, "recording promotion no space", "promotion_no_space"},
-    {96, "filesystem no space", "filesystem_no_space"}
+    {96, "filesystem no space", "filesystem_no_space"},
+    {97, "import output missing or empty", "output_missing"},
+    {98, "import output reached size limit; incomplete recording rejected", "output_size_limit"},
+    {99, "import duration differs from source; incomplete output rejected", "output_duration_mismatch"},
+    {100, "import output video codec verification failed", "output_video_codec_mismatch"},
+    {101, "import output is not VDR-compatible H.264 Main 8-bit", "output_video_profile_mismatch"},
+    {102, "import output has incompatible MPEG-TS or audio", "output_transport_audio_invalid"},
+    {103, "bitmap subtitle staging budget exhausted", "subtitle_budget_exhausted"},
+    {104, "bitmap subtitle track count mismatch", "subtitle_track_count_mismatch"},
+    {105, "invalid VDR destination hierarchy", "destination_hierarchy_invalid"},
+    {106, "invalid VDR destination component", "destination_component_invalid"}
 };
 inline int importWorkerDiagnosticExitCode(const std::string& message) {
     for (const auto& entry : kImportWorkerDiagnostics)
