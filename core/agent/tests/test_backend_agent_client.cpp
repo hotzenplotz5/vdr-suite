@@ -1398,6 +1398,12 @@ public:
         return vdrsuite::mediatools::IMediaImportAgentExecutor::listTrustedSourceObservation(
             ids, labels, partial, selectedSourceId, preview);
     }
+    std::vector<std::string> probed;
+    bool sourceProvablyUnpublished(const std::string& id) override
+    {
+        probed.push_back(id);
+        return true;
+    }
     bool authorize(const BackendAgentCommandAssignment& value,
                    const std::string& backend,
                    std::uint64_t generation) override
@@ -1554,6 +1560,50 @@ void test_media_import_actual_agent_runtime_no_double_dispatch()
         "Media Import source observation: sources_reported") == 2);
     assert(executor.executions == 1);
     assert(transport.responses.empty());
+
+    // Core's probe request is answered by the next observation, only for
+    // sources that observation itself lists.
+    const auto round = [&](int sequence, const std::string& mediaResponse) {
+        transport.responses.push_back(success(
+            200, "{\"heartbeatSequence\":" + std::to_string(sequence) +
+                 ",\"leaseExpiresAt\":183,\"duplicate\":false}"));
+        transport.responses.push_back(observationSuccess(1, sequence));
+        transport.responses.push_back(success(200, mediaResponse));
+        transport.responses.push_back(success(
+            200, "{\"hasAssignment\":false,"
+                 "\"reasonCode\":\"no_command_available\"}"));
+        assert(runtime.heartbeat(reason));
+    };
+    round(6, "{\"outcome\":\"accepted\",\"probeSourceIds\":"
+             "\"source_00000000001,scan_not_listed\"}");
+    assert(executor.probed.empty());
+    round(7, "{\"outcome\":\"accepted\"}");
+    assert(executor.probed ==
+        std::vector<std::string>{"source_00000000001"});
+    assert(std::any_of(transport.bodies.begin(), transport.bodies.end(),
+        [](const std::string& body) {
+            return body.find("\"unpublishedSourceIds\":[\"source_00000000001\"]") !=
+                std::string::npos;
+        }));
+
+    // A long import renews the lease AND takes a fresh source observation,
+    // throttled so that it cannot replace the heartbeat cadence.
+    const auto renew = [&](int sequence, bool observes) {
+        transport.responses.push_back(success(
+            200, "{\"heartbeatSequence\":" + std::to_string(sequence) +
+                 ",\"leaseExpiresAt\":183,\"duplicate\":false}"));
+        if (observes)
+            transport.responses.push_back(
+                success(200, "{\"outcome\":\"accepted\"}"));
+        const auto before = transport.paths.size();
+        assert(runtime.keepMediaImportAlive(reason));
+        assert(transport.paths.size() == before + (observes ? 2 : 1));
+    };
+    const int observationsBefore = executor.observations;
+    renew(8, true);
+    renew(9, false);
+    assert(executor.observations == observationsBefore + 1);
+    assert(executor.executions == 1 && transport.responses.empty());
     removeTree(root);
 }
 

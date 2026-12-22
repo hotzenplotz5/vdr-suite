@@ -2492,6 +2492,15 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
          << "\",\"handlerVersion\":\"" << jsonEscape(installed.version)
          << "\",\"handlerSha256\":\"" << jsonEscape(installed.sha256)
          << "\"";
+    // Answer Core's last recovery request. Only IDs of this very snapshot.
+    std::string unpublished;
+    std::istringstream probes(pendingMediaImportProbeSourceIds_);
+    for (std::string id; scanError.empty() && std::getline(probes, id, ',');)
+        if (std::find(ids.begin(), ids.end(), id) != ids.end() &&
+            config_.mediaImportExecutor->sourceProvablyUnpublished(id))
+            unpublished += (unpublished.empty() ? "\"" : ",\"") + id + "\"";
+    if (!unpublished.empty())
+        body << ",\"unpublishedSourceIds\":[" << unpublished << "]";
     if (!scanError.empty())
         body << ",\"scanError\":\"" << scanError << "\"";
     // The Core may request ONE previously authorized opaque source ID in
@@ -2543,6 +2552,11 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
     pendingMediaImportPreviewSourceId_.clear();
     pendingMediaImportPreviewCodecHint_.clear();
     pendingMediaImportPreviewDurationHint_ = 0;
+    pendingMediaImportProbeSourceIds_.clear();
+    std::string probeRequest;
+    if (jsonString(response.body, "probeSourceIds", probeRequest) &&
+        probeRequest.size() <= 16U * 65U)
+        pendingMediaImportProbeSourceIds_ = probeRequest;
     std::string requestedPreview;
     if (jsonString(response.body, "previewSourceId", requestedPreview) &&
         requestedPreview.size() >= 16U && requestedPreview.size() <= 64U &&
@@ -2611,6 +2625,20 @@ bool BackendAgentClientRuntime::renewLeaseDuringMediaImport(
     {
         synchronized_ = false;
         return false;
+    }
+    return true;
+}
+
+bool BackendAgentClientRuntime::keepMediaImportAlive(std::string& reasonCode)
+{
+    if (!renewLeaseDuringMediaImport(reasonCode)) return false;
+    // Core drops the source catalog after 90 s without an observation. Take a
+    // real, fresh read-only scan; never re-send an earlier snapshot.
+    if (std::chrono::steady_clock::now() - lastImportObservation_ >=
+            std::chrono::seconds(30)) {
+        lastImportObservation_ = std::chrono::steady_clock::now();
+        std::string observationReason;
+        publishMediaImportSourceObservation(observationReason);
     }
     return true;
 }

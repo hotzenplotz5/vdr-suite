@@ -279,6 +279,12 @@ ImportPreview inspectImportPreview(const ImportRequest& request,
 // Identical path/source validation, but returns duplicate status for a
 // read-only browser preview instead of rejecting it as a write attempt.
 ImportPlan inspectImportPreview(const ImportRequest& request);
+
+// Read-only recovery proof for an import with an uncertain result. True only
+// while no worker holds this video root's import lock AND a complete walk of
+// the video root finds no recording published from this source. Any doubt
+// (lock busy or missing, unreadable entry, matching recording) returns false.
+bool mediaImportProvablyUnpublished(const ImportRequest& request) noexcept;
 // Read-only reinspection of an explicitly selected .duplicate source.
 // Reconstruct the pre-marker title and require a matching complete VDR recording.
 ImportPlan inspectMarkedDuplicatePreview(const ImportRequest& request);

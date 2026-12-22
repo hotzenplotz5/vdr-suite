@@ -427,11 +427,11 @@ int main(int argc, char** argv)
                 "/", config.backendId, config.commandStatePath, transport,
                 currentCommandContext,
                 [&]() {
-                    // Renew only the existing lease while this one import
-                    // command is executing; never poll a second command.
+                    // Keep the lease and source catalog current while this one
+                    // import command runs; never poll a second command.
                     if (!runtimeAccess) return;
                     std::string reason;
-                    if (!runtimeAccess->renewLeaseDuringMediaImport(reason))
+                    if (!runtimeAccess->keepMediaImportAlive(reason))
                         std::cerr << "MEDIA_IMPORT_HEARTBEAT_UNAVAILABLE="
                                   << reason << std::endl;
                 }, mediaTools, currentMediaEncoding);

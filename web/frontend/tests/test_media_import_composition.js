@@ -4020,6 +4020,41 @@ function renderHevcHomeActivity() {}
     'no new deletion while the file operation is uncertain');
   delete recordingStatuses[SOURCE];
 
+  // Unresolved import: reason and GET-only check sit at the button; a
+  // verified failure unlocks exactly one new explicit import.
+  context.resetMediaImportVisibility(true);
+  batchSources = [SOURCE];
+  markedSources = [];
+  delete recordingStatuses[SOURCE];
+  state = 'outcome_unknown';
+  submitMode = 'accepted';
+  previewMode = 'ready';
+  previewInspectionStatus = 'ready';
+  assert.strictEqual(await context.refreshMediaImportVisibility('backend-a'), true);
+  context.selectModule('media-import');
+  await settle();
+  const pick = findClass(mount, 'media-import-source');
+  pick.value = SOURCE;
+  await pick.listeners.change();
+  await settle();
+  const startNew = findClass(mount, 'media-import-start');
+  const beforeImport = submits;
+  await startNew.listeners.click();
+  await settle();
+  assert.strictEqual(submits, beforeImport + 1);
+  const lockCheck = findClass(mount, 'media-import-lock-check');
+  assert(lockCheck, 'locked import offers its status check at the button');
+  assert(startNew.hidden || startNew.disabled);
+  state = 'failed_verified';
+  await lockCheck.listeners.click();
+  await settle();
+  assert.strictEqual(submits, beforeImport + 1, 'status check never submits');
+  assert(!findClass(mount, 'media-import-lock-check'));
+  assert(!startNew.disabled, 'verified failure releases the import button');
+  await startNew.listeners.click();
+  await settle();
+  assert.strictEqual(submits, beforeImport + 2);
+
   // MT.REC6 regression: an uncertain S01E01 delete must NOT disable
   // S01E06's independently validated import. The old operation stays
   // source-pinned and can be queried using GET without a second delete POST.

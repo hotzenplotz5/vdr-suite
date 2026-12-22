@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MutationOperation.h"
 #include "BackendAgentCommand.h"
 #include "VdrRecordingCacheRepository.h"
 
@@ -94,6 +95,17 @@ public:
         const std::vector<std::string>& observedSourceIds,
         std::int64_t observedAt) const;
 
+    // Source IDs of uncertain imports whose publication the Agent may probe.
+    std::vector<std::string> unpublishedImportCandidates(
+        const std::string& backendId) const;
+
+    // Closes imports the live Agent proved unpublished AFTER Core received the
+    // uncertain result. Never replays a command or touches a file.
+    std::size_t reconcileUnpublishedImports(
+        const std::string& backendId,
+        const std::vector<std::string>& unpublishedSourceIds,
+        std::int64_t observedAt) const;
+
     std::size_t reconcileRecordingCache(
         const std::string& backendId,
         const VdrRecordingCacheStatus& cacheStatus,
@@ -101,6 +113,9 @@ public:
         std::int64_t now) const;
 
 private:
+    bool uncertainImport(
+        const vdrsuite::operations::MutationOperation& operation) const;
+
     bool checkCore(const BackendAgentCommandAssignment& assignment,
                    std::int64_t now, bool requireDispatching,
                    std::string& reason) const;

@@ -38,6 +38,8 @@ namespace {
 
 constexpr auto kMiB = std::uint64_t{1024} * 1024;
 constexpr auto kMaxProcessOutput = std::size_t{4096};
+// Capture ceiling; individual probes keep their own tighter checks.
+constexpr auto kMaxCapturedOutput = std::size_t{1} << 20;
 
 void require(bool condition, const std::string& message) {
     if (!condition) throw std::runtime_error(message);
@@ -450,6 +452,37 @@ double probeDuration(ProcessRunner& runner, const fs::path& file) {
             std::string::npos && std::isfinite(seconds) && seconds > 0.0,
             "invalid media duration");
     return seconds;
+}
+
+// End of the video/audio timeline near `from`. A container duration also
+// covers subtitle tracks, which are not muxed into the recording. Reads only
+// the tail; returns 0 when it cannot be established.
+double audioVideoEnd(ProcessRunner& runner, const fs::path& file, double from) {
+    double end = 0.0;
+    for (const char* streams : {"v:0", "a"}) {
+        const auto result = runner.run({
+            runner.executable(MediaTool::ffprobe), "-v", "error",
+            "-select_streams", streams,
+            "-read_intervals", std::to_string(std::max(0.0, from)) + "%",
+            "-show_entries", "packet=pts_time,duration_time",
+            "-of", "default=nw=1", file.string()
+        }, true);
+        // A full capture buffer means the tail was not completely observed.
+        if (result.exitCode != 0 || result.output.size() >= kMaxCapturedOutput) return 0.0;
+        std::istringstream lines(result.output);
+        double pts = -1.0;
+        for (std::string line; std::getline(lines, line);) {
+            try {
+                if (line.rfind("pts_time=", 0) == 0) {
+                    pts = std::stod(line.substr(9));
+                    end = std::max(end, pts);
+                } else if (pts >= 0.0 && line.rfind("duration_time=", 0) == 0) {
+                    end = std::max(end, pts + std::stod(line.substr(14)));
+                }
+            } catch (...) {} // N/A fields carry no timing.
+        }
+    }
+    return std::isfinite(end) ? end : 0.0;
 }
 
 void runRequired(ProcessRunner& runner, MediaTool tool,
@@ -1058,6 +1091,70 @@ static std::string nativeImportOrigin(const ImportPlan& plan)
         std::to_string(plan.sourceMtimeNanoseconds) + "\n";
 }
 
+bool mediaImportProvablyUnpublished(const ImportRequest& request) noexcept
+{
+    try {
+        const ImportPlan plan = inspectImportPreview(request);
+        // Never create the lock: its absence gives no exclusion proof (for
+        // example an unmounted video root).
+        const auto lockName = plan.videoRoot / ".vdr-suite-media-import.lock";
+        FdGuard lock(::open(lockName.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+        if (lock.fd < 0 || ::flock(lock.fd, LOCK_EX | LOCK_NB) != 0)
+            return false;
+        const std::string origin = nativeImportOrigin(plan);
+        // Throws on any unreadable directory: an incomplete walk proves nothing.
+        // Private staging directories were never published.
+        for (auto it = fs::recursive_directory_iterator(plan.videoRoot);
+             it != fs::recursive_directory_iterator(); ++it) {
+            const auto status = it->symlink_status();
+            // An external directory may contain published recordings.
+            if (fs::is_symlink(status)) return false;
+            if (!fs::is_directory(status)) continue;
+            const auto& path = it->path();
+            // lost+found is root-only and never a publication target.
+            if ((path.parent_path() == plan.videoRoot &&
+                 path.filename() == "lost+found") ||
+                path.filename().string().rfind(".vdr-suite-import-", 0) == 0) {
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (path.extension() != ".rec" && path.extension() != ".del")
+                continue;
+            it.disable_recursion_pending();
+            const auto originPath = path / ".vdr-suite-import-origin";
+            if (fs::exists(fs::symlink_status(originPath))) {
+                std::ifstream input(originPath, std::ios::binary);
+                const std::string content(
+                    (std::istreambuf_iterator<char>(input)),
+                    std::istreambuf_iterator<char>());
+                if (!input || content == origin ||
+                    content == "vdr-suite-import-origin/legacy-title " +
+                        plan.title + "\n")
+                    return false;
+            }
+            const auto infoPath = path / "info";
+            if (!fs::exists(fs::symlink_status(infoPath))) return false;
+            std::ifstream info(infoPath, std::ios::binary);
+            if (!info) return false;
+            std::string line;
+            bool sameTitle = false, broadcast = false, hasTitle = false;
+            while (std::getline(info, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.rfind("T ", 0) == 0) {
+                    hasTitle = hasTitle || line.size() > 2;
+                    sameTitle = sameTitle || line.substr(2) == plan.title;
+                }
+                // The importer writes no channel record; VDR recordings do.
+                if (line.rfind("C ", 0) == 0) broadcast = true;
+            }
+            if (info.bad() || !hasTitle || (sameTitle && !broadcast)) return false;
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
 bool confirmedMediaImportDuplicate(const ImportPlan& plan)
 {
     if (!plan.duplicateTarget) return false;
@@ -1442,8 +1539,15 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     // FFmpeg can exit 0 after writing a partial TS. Compare independently
     // probed output duration before generating a VDR index or publishing.
     const double outputDuration = probeDuration(runner, output);
-    require(std::fabs(inputDuration - outputDuration) <=
-            std::max(4.0, inputDuration * 0.02),
+    const double tolerance = std::max(4.0, inputDuration * 0.02);
+    bool complete = std::fabs(inputDuration - outputDuration) <= tolerance;
+    if (!complete && outputDuration < inputDuration) {
+        const double mediaEnd =
+            audioVideoEnd(runner, stagedSource, outputDuration - 30.0);
+        complete = mediaEnd > 0.0 &&
+            std::fabs(mediaEnd - outputDuration) <= tolerance;
+    }
+    require(complete,
             "import duration differs from source; incomplete output rejected");
     const auto encodedVideo = runner.run({
         runner.executable(MediaTool::ffprobe), "-v", "error", "-select_streams", "v:0",
@@ -1620,7 +1724,7 @@ ProcessResult NativeProcessRunner::run(const std::vector<std::string>& args,
                 const ssize_t count = ::read(pipefd[0], buffer.data(), buffer.size());
                 if (count > 0) {
                     if (result.output.size() +
-                        static_cast<std::size_t>(count) <= kMaxProcessOutput)
+                        static_cast<std::size_t>(count) <= kMaxCapturedOutput)
                         result.output.append(buffer.data(), static_cast<std::size_t>(count));
                     else failed = true;
                 } else if (count == 0) {

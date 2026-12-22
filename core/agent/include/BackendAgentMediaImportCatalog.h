@@ -469,6 +469,12 @@ public:
     std::function<void(const std::string&, const std::vector<std::string>&,
                        std::int64_t)> sourcesObserved;
 
+    // Takes the source IDs the Agent just proved unpublished and returns the
+    // IDs Core wants probed for the next observation.
+    std::function<std::vector<std::string>(
+        const std::string&, const std::vector<std::string>&, std::int64_t)>
+        unpublishedObserved;
+
     // Installed once before the Agent HTTP listener starts. The local
     // observer returns only a change key, never path data for the feed.
     std::function<std::string(const std::string&)> localAccessKey;

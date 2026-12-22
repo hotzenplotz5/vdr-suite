@@ -734,6 +734,11 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
         !jsonString(request.body, "handlerVersion", handlerVersion) ||
         !jsonString(request.body, "handlerSha256", handlerSha256))
         return errorResponse(400, "invalid_media_import_sources_observation");
+    std::vector<std::string> unpublishedIds;
+    if (request.body.find("\"unpublishedSourceIds\"") != std::string::npos &&
+        !jsonStringArray(request.body, "unpublishedSourceIds",
+                         unpublishedIds, 16U, 64U))
+        return errorResponse(400, "invalid_media_import_probe_result");
     BackendAgentMediaImportCatalog::Preview preview;
     if (request.body.find("\"previewFailureCode\"") != std::string::npos &&
         !jsonString(request.body, "previewFailureCode", preview.failureCode))
@@ -784,6 +789,18 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
     mediaImportCatalog_->observeLocalAccess(backendId);
     if (scanError.empty() && mediaImportCatalog_->sourcesObserved)
         mediaImportCatalog_->sourcesObserved(backendId, sourceIds, now);
+    std::string probe;
+    if (scanError.empty() && mediaImportCatalog_->unpublishedObserved) {
+        std::vector<std::string> proven;
+        for (const auto& id : unpublishedIds)
+            if (std::find(sourceIds.begin(), sourceIds.end(), id) != sourceIds.end())
+                proven.push_back(id);
+        for (const auto& id :
+             mediaImportCatalog_->unpublishedObserved(backendId, proven, now))
+            probe += (probe.empty() ? "" : ",") + id;
+    }
+    const std::string probeField = probe.empty()
+        ? std::string{} : ",\"probeSourceIds\":\"" + probe + "\"";
     // A user may choose film B while the Agent is still inspecting film A.
     // Ignore the stale A result rather than wedging the Agent's normal
     // observation loop with HTTP 409. Never put stale details in the catalog.
@@ -795,7 +812,8 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
         return errorResponse(409, "media_import_preview_invalid");
     const std::string next = mediaImportCatalog_->nextPreviewRequest(
         *live, backendId, now);
-    if (next.empty()) return jsonResponse(200, "{\"outcome\":\"accepted\"}");
+    if (next.empty())
+        return jsonResponse(200, "{\"outcome\":\"accepted\"" + probeField + "}");
     std::string codec;
     std::uint64_t duration = 0;
     const bool known = mediaImportCatalog_->cachedTechnical(
@@ -805,7 +823,7 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
         "\"" + (known
             ? ",\"previewCodecHint\":\"" + codec +
               "\",\"previewDurationHint\":" + std::to_string(duration)
-            : std::string{}) + "}");
+            : std::string{}) + probeField + "}");
 }
 
 HttpServerResponse BackendAgentHttpServer::handleCommandPoll(

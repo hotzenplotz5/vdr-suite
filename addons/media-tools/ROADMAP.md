@@ -121,3 +121,19 @@ Die ursprünglichen detaillierten Produktverträge gelten unverändert, soweit s
 <a name="mtenc32--encoding-konfiguration-14112026"></a>[MT.ENC3.2 – Encoding-Konfiguration (14.11.2026)](ROADMAP-HISTORY-202610-202611.md#mtenc32--encoding-konfiguration-14112026)
 
 </details>
+
+## MT.REC7 – Fehlgeschlagene Direktimporte sicher abschließen
+
+- Core nennt dem Agent in der Antwort der Quellenmeldung ungeklärte Importquellen
+  (`probeSourceIds`). Der Agent meldet nur dann `unpublishedSourceIds`, wenn er
+  die Importsperre des Aufnahmeverzeichnisses exklusiv erhält und ein
+  vollständiger Durchlauf keine Aufnahme dieser Quelle findet. Core schließt den
+  Vorgang dann als `failed_verified`. Gilt auch für Altaufträge. Kein Replay.
+- Jeder Zweifel (Sperre belegt oder fehlt, Lesefehler, passende Aufnahme) lässt
+  den Vorgang ungeklärt. Wurde veröffentlicht und die Rückmeldung verloren,
+  bleibt er ebenfalls ungeklärt.
+- Laufzeitprüfung: Überragt nur eine Untertitelspur Bild und Ton, zählt das Ende
+  der Video-/Audiopakete statt der Containerdauer.
+- Während eines Imports meldet der Agent die Quellen alle 30 s neu, damit der
+  Katalog im Core (90 s) nicht verfällt.
+- Offen: Die Ursache von Mickey 17 und Rebel Moon ist nicht belegt.

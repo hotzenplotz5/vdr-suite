@@ -3,6 +3,7 @@
 #include "BackendAgentCommandClient.h"
 #include "MediaImport.h"
 #include "BackendAgentOsdObservation.h"
+#include <chrono>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -193,6 +194,8 @@ public:
     // Renewal while a single durable Media Import command is executing.
     // Does not poll, reconcile, or execute another command.
     bool renewLeaseDuringMediaImport(std::string& reasonCode);
+    // Running import only: lease renewal plus a throttled source observation.
+    bool keepMediaImportAlive(std::string& reasonCode);
     int run(const std::function<bool()>& stopRequested);
 
     const BackendAgentClientState& state() const;
@@ -256,6 +259,8 @@ private:
     std::string agentInstanceId_;
     std::string lastMediaImportObservationStatus_; // path-free transition log only
     std::string pendingMediaImportPreviewSourceId_; // ephemeral one-source read
+    std::string pendingMediaImportProbeSourceIds_; // comma separated, from Core
+    std::chrono::steady_clock::time_point lastImportObservation_{};
     std::string pendingMediaImportPreviewCodecHint_;
     std::uint64_t pendingMediaImportPreviewDurationHint_ = 0;
     BackendAgentCommandAvailabilitySnapshot commandAvailability_;

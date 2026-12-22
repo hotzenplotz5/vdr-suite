@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cassert>
 #include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -349,6 +351,43 @@ int main(int argc, char** argv) {
            convertedCheck.transportErrors == 0);
     std::cout << "MEDIA_IMPORT_REAL_CODEC_FALLBACK=PASS"
               << " video=h264 audio=aac source_preserved=YES\n";
+
+    // A subtitle event after the last video frame lengthens only the source
+    // container. The complete recording must still be published, and the
+    // recovery proof must distinguish published from unpublished sources.
+    const auto srt = fixture.root / "late.srt";
+    std::ofstream(srt) << "1\n00:00:20,000 --> 00:00:21,000\nlate\n";
+    const auto lateSource = fixture.input / "LateSubtitle.mkv";
+    const auto lateMux = runner.tools.run({
+        "/usr/bin/ffmpeg", "-nostdin", "-v", "error",
+        "-i", fixture.source.string(), "-i", srt.string(),
+        "-map", "0", "-map", "1", "-c", "copy", "-c:s", "srt",
+        "-y", lateSource.string()}, false);
+    assert(lateMux.exitCode == 0);
+    const ImportRequest lateRequest{fixture.input, fixture.video, lateSource};
+    assert(mediaImportProvablyUnpublished(lateRequest));
+    const auto linked = fixture.video / "linked-recordings";
+    fs::create_directory_symlink(fixture.root, linked);
+    assert(!mediaImportProvablyUnpublished(lateRequest));
+    fs::remove(linked);
+    const auto incomplete = fixture.video / "incomplete.rec";
+    fs::create_directory(incomplete);
+    assert(!mediaImportProvablyUnpublished(lateRequest));
+    fs::remove(incomplete);
+    const int heldLock = ::open(
+        (fixture.video / ".vdr-suite-media-import.lock").c_str(), O_RDWR);
+    assert(heldLock >= 0 && ::flock(heldLock, LOCK_EX | LOCK_NB) == 0);
+    assert(!mediaImportProvablyUnpublished(lateRequest)); // worker running
+    ::close(heldLock);
+    const auto lateRecording = executeRemuxImport(
+        inspectImport(lateRequest), runner, [](const ImportPlan&) {});
+    assert(fs::exists(lateRecording / "00001.ts"));
+    assert(!mediaImportProvablyUnpublished(lateRequest)); // published
+    fs::rename(fixture.video / ".vdr-suite-media-import.lock",
+               fixture.root / "lock.moved");
+    assert(!mediaImportProvablyUnpublished(lateRequest)); // no exclusion proof
+    fs::rename(fixture.root / "lock.moved",
+               fixture.video / ".vdr-suite-media-import.lock");
 
     std::cout << "MEDIA_SHRINK_REAL_FFMPEG_SMOKE=PASS"
               << " original_preserved=YES candidate_published_new=YES"

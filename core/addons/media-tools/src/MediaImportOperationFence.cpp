@@ -413,8 +413,10 @@ bool MediaImportOperationFence::applyResult(
         reason = "media_import_result_already_verified";
         return true;
     }
-    // Same lost-ACK case after the source observation closed this deletion.
-    if (choice == vdrsuite::mediatools::MediaImportDecision::deleteDuplicate &&
+    // Same lost-ACK case after a source observation closed this operation.
+    if ((choice == vdrsuite::mediatools::MediaImportDecision::deleteDuplicate ||
+         choice == vdrsuite::mediatools::MediaImportDecision::import ||
+         choice == vdrsuite::mediatools::MediaImportDecision::local) &&
         op.state == State::failedVerified &&
         op.resultReference == reference && target == State::outcomeUnknown)
     {
@@ -600,6 +602,89 @@ std::size_t MediaImportOperationFence::reconcileUnremovedSources(
         ++closed;
         if (operationChanged_)
             operationChanged_(op.backendId, op.operationId);
+    }
+    return closed;
+}
+
+bool MediaImportOperationFence::uncertainImport(
+    const vdrsuite::operations::MutationOperation& op) const
+{
+    static const std::string prefix = "agent.media.import:";
+    if (op.resourceType != "MediaImportSource" ||
+        op.resourceId.compare(0, 5, "scan_") != 0 ||
+        op.resultReference.compare(0, prefix.size(), prefix) != 0)
+        return false;
+    const auto commandId = op.resultReference.substr(prefix.size());
+    if (!backendAgentCommandSafeIdentifier(commandId)) return false;
+    const auto assignment = commands_.findAssignment(commandId);
+    const auto result = commands_.resultForCommand(commandId);
+    // "accepted_by_executor" means the worker published; only the recording
+    // readback may finish that. Here the worker did not report success.
+    if (!assignment || !result ||
+        assignment->commandId != result->commandId ||
+        assignment->operationId != op.operationId ||
+        assignment->backendId != op.backendId ||
+        assignment->backendGeneration != op.backendGeneration ||
+        assignment->commandType != vdrsuite::mediatools::kMediaImportCommandType ||
+        result->requestFingerprint != assignment->requestFingerprint ||
+        result->backendGeneration != assignment->backendGeneration ||
+        result->claimEpoch != assignment->claimEpoch ||
+        result->resultCategory != "outcome_unknown" ||
+        result->verificationState != "outcome_unknown" ||
+        result->retryClassification != "reconcile_only" ||
+        result->dispatchState != "starting" ||
+        !result->resultEvidence.empty())
+        return false;
+    const auto payload = operations_.findPayloadByOperationId(op.operationId);
+    std::string sourceId;
+    vdrsuite::mediatools::MediaImportDecision choice;
+    return payload.ok() &&
+        payload.payload.payloadType == "addon.media.import" &&
+        payload.payload.payload == assignment->payload &&
+        vdrsuite::mediatools::parseMediaImportSelection(
+            assignment->payload, sourceId, choice) &&
+        (choice == vdrsuite::mediatools::MediaImportDecision::import ||
+         choice == vdrsuite::mediatools::MediaImportDecision::local) &&
+        sourceId == op.resourceId;
+}
+
+std::vector<std::string> MediaImportOperationFence::unpublishedImportCandidates(
+    const std::string& backendId) const
+{
+    std::vector<std::string> ids;
+    const auto pending = operations_.listByActionFamilyAndStates("media.import",
+        {vdrsuite::operations::MutationOperationState::outcomeUnknown}, 256);
+    if (!pending.ok()) return ids;
+    for (const auto& op : pending.operations)
+        if (ids.size() < 16U && op.backendId == backendId && uncertainImport(op) &&
+            std::find(ids.begin(), ids.end(), op.resourceId) == ids.end())
+            ids.push_back(op.resourceId);
+    return ids;
+}
+
+std::size_t MediaImportOperationFence::reconcileUnpublishedImports(
+    const std::string& backendId,
+    const std::vector<std::string>& unpublishedSourceIds,
+    std::int64_t observedAt) const
+{
+    using State = vdrsuite::operations::MutationOperationState;
+    if (backendId.empty() || unpublishedSourceIds.empty()) return 0;
+    const auto pending = operations_.listByActionFamilyAndStates(
+        "media.import", {State::outcomeUnknown}, 256);
+    if (!pending.ok()) return 0;
+    std::size_t closed = 0;
+    for (const auto& op : pending.operations) {
+        if (op.backendId != backendId || observedAt <= op.updatedAt ||
+            std::find(unpublishedSourceIds.begin(), unpublishedSourceIds.end(),
+                      op.resourceId) == unpublishedSourceIds.end() ||
+            !uncertainImport(op))
+            continue;
+        if (!operations_.transition(op.operationId, op.operationRevision,
+                State::outcomeUnknown, State::failedVerified,
+                op.resultReference, observedAt).ok())
+            continue;
+        ++closed;
+        if (operationChanged_) operationChanged_(op.backendId, op.operationId);
     }
     return closed;
 }

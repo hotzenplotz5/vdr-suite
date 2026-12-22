@@ -720,6 +720,54 @@
       ['failed_verified', 'failed_before_dispatch'].includes(attempt.state));
   }
 
+  // Core verified that this import published nothing. Only a new explicit
+  // click imports again; nothing is replayed automatically.
+  function releaseFailedImport(view, sourceId) {
+    const attempt = view.attempt;
+    if (!attempt || !sourceId || attempt.sourceId !== sourceId ||
+        !['', 'import', 'local'].includes(attempt.videoDecision || '') ||
+        !['failed_verified', 'failed_before_dispatch'].includes(attempt.state) ||
+        view.batch || view.reading) return false;
+    if (activeAttempts[view.backendId] === attempt)
+      delete activeAttempts[view.backendId];
+    view.attempt = null;
+    view.reads = 0;
+    view.refreshButton.hidden = true;
+    view.newButton.hidden = true;
+    view.operationDetail.textContent = '';
+    renderImportFeedback(view);
+    updateOperationDiagnostics(view);
+    return true;
+  }
+
+  function canRetryImport(view, sourceId) {
+    const attempt = view.attempt;
+    return Boolean(attempt && attempt.sourceId === sourceId &&
+      ['', 'import', 'local'].includes(attempt.videoDecision || '') &&
+      ['failed_verified', 'failed_before_dispatch'].includes(attempt.state) &&
+      !view.batch);
+  }
+
+  // Lock reason and the existing GET-only status read, next to the button.
+  function importLockNotice(view, sourceId) {
+    const notice = element('div', 'media-import-lock');
+    notice.appendChild(element('p', 'media-import-lock-reason',
+      'Import gesperrt: Ein früherer Auftrag für diese Datei ist ungeklärt. ' +
+      'Die technische Eignung ist davon unabhängig. Der Backend-Agent prüft ' +
+      'im Hintergrund, ob dabei eine Aufnahme entstanden ist.'));
+    const check = element('button', 'media-import-lock-check',
+      'Diesen Vorgang prüfen');
+    check.type = 'button';
+    check.addEventListener('click', function () {
+      const key = unresolvedKey(view, sourceId);
+      if (unresolvedAttempts[key])
+        return readUnresolvedAttempt(view, key, unresolvedAttempts[key], true);
+      return readOperation(view, true);
+    });
+    notice.appendChild(check);
+    return notice;
+  }
+
   // A failed or uncertain deletion is source-scoped. Do not disable every
   // other episode's cleanup button merely because view.attempt is populated.
   // The original source remains locked to its exact durable Operation.
@@ -2141,6 +2189,10 @@
           operationLabel(operation.state, view.attempt.videoDecision);
       }
       renderImportFeedback(view);
+      // Lock reason, status check and button follow an unresolved or
+      // verified-failed result immediately.
+      if (operation.state === 'outcome_unknown' ||
+          operation.state === 'failed_verified') updatePreview(view);
       const recordingConfirmed = operation.state === 'succeeded' &&
         (!view.attempt.videoDecision || view.attempt.videoDecision === 'local');
       if (recordingConfirmed && !view.batch &&
@@ -4980,6 +5032,10 @@
     view.startButton.hidden = operationActive || !selected || !plan ||
       !['ready', 'insufficient'].includes(plan.status);
     actions.appendChild(view.startButton);
+    if (selected && sourceUnresolved(view, view.select.value)) {
+      view.startButton.hidden = true;
+      actions.appendChild(importLockNotice(view, view.select.value));
+    }
     // An already imported film may still exist as an unmarked source.
     // Offer the existing explicit cleanup Operation without forcing a rename
     // to .duplicate first. The Agent independently verifies the recording.
@@ -5275,7 +5331,9 @@
           '. ' + outcome;
       }
     }
-    const nextStep = view.attempt && view.attempt.sourceId === id
+    const nextStep = sourceUnresolved(view, id)
+      ? 'Import gesperrt, bis der frühere Auftrag geklärt ist.'
+      : view.attempt && view.attempt.sourceId === id && !canRetryImport(view, id)
       ? 'Der bestehende Auftrag wird im Vorgangsstatus angezeigt.'
       : view.submitting ? 'Die Import-Anfrage wird übermittelt.'
       : !plan
@@ -5309,7 +5367,8 @@
       : optionalHevcEncode && view.localReencode.checked
         ? 'Auf VDR nach H.264 umkodieren'
       : ready ? 'Diesen Film importieren' : 'Import nicht möglich';
-    if (view.batch || view.attempt || view.submitting) {
+    if (view.batch || view.submitting ||
+        (view.attempt && !canRetryImport(view, id))) {
       view.startButton.disabled = true;
     } else {
       view.startButton.disabled = sourceUnresolved(view, id) || (needsEncode
@@ -5320,6 +5379,8 @@
   }
 
   function startImport(view, releaseMode, forcedDecision, automaticDuplicate) {
+    if (isCurrent(view) && !view.submitting && !releaseMode && !forcedDecision)
+      releaseFailedImport(view, view.select.value);
     if (!isCurrent(view) || view.submitting || view.attempt ||
         (view.inspectingBatch && !view.batch)) return Promise.resolve();
     const batchDelete = Boolean(view.batch && view.batch.kind === 'delete');

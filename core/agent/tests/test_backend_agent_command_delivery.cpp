@@ -20,6 +20,7 @@
 #include "BackendAccessPolicy.h"
 #include "Database.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -1394,6 +1395,75 @@ int main()
         assert(assignment && coreFence.applyResult(
             *assignment, deletion.second, 170, replayReason));
         assert(state(deletion.first) == State::failedVerified);
+    }
+
+    // Failed direct import: closed only by the Agent's newer "unpublished"
+    // proof; an unproven or published source stays locked. No replay.
+    {
+        using State = vdrsuite::operations::MutationOperationState;
+        const std::string id = "scan_33333333333333333333333333333333";
+        apiInput.idempotencyKey = "stuck_import_01";
+        apiInput.sourceId = id;
+        apiInput.videoDecision.clear();
+        apiInput.approveVideoReencode = false;
+        const auto created = admission.admit(apiInput);
+        assert(created.status ==
+            vdrsuite::addons::MediaImportOperationAdmissionStatus::accepted);
+        const auto assigned = assigner.assign(
+            context(ActorType::System, "system_admin"),
+            created.operation.operationId, 171);
+        assert(assigned.accepted);
+        const auto& a = assigned.assignment;
+        auto ack = mediaReceipt;
+        ack.commandId = a.commandId;
+        ack.requestFingerprint = a.requestFingerprint;
+        ack.jobId = a.jobId;
+        ack.attemptId = a.attemptId;
+        ack.claimEpoch = a.claimEpoch;
+        ack.receivedAt = 172;
+        assert(service.receipt(
+            context(ActorType::Agent, "actor_agent"), ack, 172).accepted);
+        auto unknown = mediaOutcome;
+        unknown.commandId = a.commandId;
+        unknown.requestFingerprint = a.requestFingerprint;
+        unknown.jobId = a.jobId;
+        unknown.attemptId = a.attemptId;
+        unknown.claimEpoch = a.claimEpoch;
+        unknown.dispatchState = "starting";
+        unknown.errorCategory = "executor_unknown";
+        unknown.resultEvidence.clear();
+        unknown.boundedDiagnostics = "media_import_failure:worker_failed";
+        unknown.completedAt = 180;
+        service.setMediaImportResultApply(
+            [&](const BackendAgentCommandAssignment& original,
+                const BackendAgentCommandResult& outcome, std::string& applied) {
+                return coreFence.applyResult(original, outcome, 180, applied);
+            });
+        assert(service.result(
+            context(ActorType::Agent, "actor_agent"), unknown, 180).accepted);
+        const auto state = [&] {
+            return operations.findById(a.operationId).operation.state;
+        };
+        assert(state() == State::outcomeUnknown);
+        const auto candidates = coreFence.unpublishedImportCandidates("default");
+        assert(std::find(candidates.begin(), candidates.end(), id) !=
+            candidates.end());
+        assert(coreFence.reconcileUnremovedSources("default", {id}, 190) == 0);
+        assert(coreFence.reconcileUnpublishedImports("default", {}, 190) == 0);
+        assert(coreFence.reconcileUnpublishedImports("default", {id}, 180) == 0);
+        assert(coreFence.reconcileUnpublishedImports("other", {id}, 190) == 0);
+        assert(state() == State::outcomeUnknown);
+        assert(coreFence.reconcileUnpublishedImports("default", {id}, 190) == 1);
+        assert(state() == State::failedVerified);
+        std::string replayReason;
+        assert(coreFence.applyResult(a, unknown, 200, replayReason));
+        assert(state() == State::failedVerified);
+        // A new explicit import of the same source is a new Operation.
+        apiInput.idempotencyKey = "retry_import_01";
+        const auto retried = admission.admit(apiInput);
+        assert(retried.status ==
+            vdrsuite::addons::MediaImportOperationAdmissionStatus::accepted);
+        assert(retried.operation.operationId != a.operationId);
     }
 
     // Poll isolation: a long SQLite statement on the main daemon handle
