@@ -29,6 +29,15 @@ Rechte und systemd-Schreibpfade getrennt prüfen; vorhandene Dienstidentität, n
 
 [Installationsanleitung](README.install.md) · [Migration](../../docs/planning/packaging-mt-i44-manual-adoption.md) · [PPA-Vertrag](../../docs/planning/packaging-launchpad-ppa.md).
 
+## MT.UPDATE — Konsistente Worker-Updates und Kompatibilitätsdiagnose (22.12.2026)
+
+**Geplant nach Behebung und Abnahme des aktuellen Import-/MLD-Fehlers.** Auf yaVDR blieb beim Suite-Update auf `a2793a2ff` ein Import-Worker vom 10.11. installiert; ein Import endete mit Exit 1. Der Versionsunterschied ist belegt, seine Ursächlichkeit für den Importfehler noch nicht.
+
+- MT.UPDATE.1: Bestehende Paket-/Stage-/Installationsverträge und Worker-Aufruf-/Ergebnisverträge inventarisieren; kompatible Versionen von Agent und Import-, Shrink- und Check-Worker nachvollziehbar kennzeichnen. Unterschiedliche Build-SHAs allein sind kein Inkompatibilitätsnachweis.
+- MT.UPDATE.2: Bei Suite-Updates installierte optionale Worker automatisch auf Vertragskompatibilität prüfen und erforderliche Aktualisierungen über den bestehenden distributionsgerechten Installer anbieten bzw. im autorisierten Update konsistent übernehmen. Keine stillschweigende Migration manueller Installationen, keine automatische Aktivierung, keine Umgehung der Prüfsummenbindung; vorhandene Builds wiederverwenden.
+- MT.UPDATE.3: Versions-/Vertragsabweichungen verständlich mit betroffener Komponente und konkreter Abhilfe in bestehender Diagnose ausweisen; vorhandene datenschutzgerechte Worker-Fehlerkategorien verbessern. Keine neuen Sperren oder Freigabeverfahren ohne ausdrückliche Maintainer-Genehmigung.
+- MT.UPDATE.4: Regressionstests für kompatible ältere Worker, inkompatible Mischstände, vollständige Updates, fehlende optionale Add-ons und laufende Aufträge; bestehende Autorisierung, Originalschutz und Recovery erhalten. Reale Update-/Import-/Shrink-/Check-Abnahme auf yaVDR und MLD, Paketpfad separat prüfen.
+
 ## Konsolidierte Statusmatrix – 11.11.2026
 
 | Funktion | Belegter Umfang / Rest |
