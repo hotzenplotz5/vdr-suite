@@ -1261,6 +1261,8 @@ class AutostartTests(unittest.TestCase):
                          return_value="IDENTITY_PRESENT"),
             patch.object(subject, "read_config", return_value="default"),
             patch.object(subject, "channel_observation_source"),
+            patch.object(subject, "apply_native_media_policy"),
+            patch.object(subject, "reconcile_optional_media_policy"),
             patch.object(subject, "properties", return_value=unit),
             patch.object(subject, "check_identity",
                          return_value=("agt_existing", "default")),
@@ -1304,6 +1306,8 @@ class AutostartTests(unittest.TestCase):
                          return_value="IDENTITY_PRESENT"),
             patch.object(subject, "read_config", return_value="default"),
             patch.object(subject, "channel_observation_source"),
+            patch.object(subject, "apply_native_media_policy"),
+            patch.object(subject, "reconcile_optional_media_policy"),
             patch.object(subject, "properties", return_value=unit),
             patch.object(subject, "check_identity",
                          return_value=("agt_original", "default")),
@@ -1586,6 +1590,88 @@ class AutostartTests(unittest.TestCase):
                 subject.automatic_first_run()
             detect.assert_not_called()
             onboard.assert_not_called()
+
+
+class RegisteredSourceNamespaceTest(unittest.TestCase):
+    """Saved, freely named sources that the service can already write."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(dir=Path.cwd())
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name).resolve()
+        self.video = self.base / "tv"
+        self.source = self.base / "Meine-Filme"
+        self.video.mkdir()
+        self.source.mkdir()
+
+    def check(self, path, writable=True, trees=()):
+        with patch.object(subject, "native_account_writable",
+                               return_value=writable), \
+             patch.object(subject, "UNGRANTABLE_SOURCE_TREES",
+                               tuple(map(Path, trees))), \
+             patch.object(subject.os, "setxattr") as acl, \
+             patch.object(subject.os, "chmod") as mode:
+            result = subject.registered_source_writable(
+                str(path), str(self.video), object())
+        acl.assert_not_called()
+        mode.assert_not_called()
+        return result
+
+    def test_only_already_writable_registered_directory(self):
+        self.assertTrue(self.check(self.source))
+        self.assertFalse(self.check(self.source, writable=False))
+        self.assertFalse(self.check(self.base / "missing"))
+
+    def test_recording_overlap_and_symlinks_are_refused(self):
+        self.assertFalse(self.check(self.video))
+        self.assertFalse(self.check(self.base))
+        (self.video / "inner").mkdir()
+        self.assertFalse(self.check(self.video / "inner"))
+        link = self.base / "link"
+        link.symlink_to(self.source)
+        self.assertFalse(self.check(link))
+
+    def test_system_and_state_trees_and_shallow_paths_are_refused(self):
+        with patch.object(subject, "native_account_writable",
+                               return_value=True):
+            for name in ("/data", "/etc/vdr", "/var/lib/vdr", "/var/lib",
+                         "/var/lib/vdr-suite/backend-agent", "/usr/share"):
+                self.assertFalse(subject.registered_source_writable(
+                    name, str(self.video), object()), name)
+        self.assertFalse(self.check(self.source, trees=(self.base,)))
+
+    def test_reconciliation_publishes_only_the_registered_source(self):
+        account = Mock(pw_uid=42, pw_gid=42, pw_name="vdr")
+        unit = dict(User="vdr", Group="vdr", DropInPaths="",
+                    FragmentPath="/usr/lib/systemd/system/" + subject.UNIT,
+                    ExecStart=subject.AGENT_BIN + " --config " + str(subject.CONFIG))
+        rows = "default\tlocal-media-import\t/mnt/disk/Meine-Filme\t/srv/vdr/tv\t*\tA\n"
+        ledger = self.base / "inventory"
+        ledger.write_text(rows)
+        with patch.dict(os.environ, {}, clear=True), ExitStack() as stack:
+            for name, value in (("MEDIA_LOCK", ledger), ("MEDIA_LEDGER", ledger),
+                                ("MEDIA_LOCAL", self.base / "local"),
+                                ("MEDIA_VENDOR", self.base / "vendor")):
+                stack.enter_context(patch.object(subject, name, value))
+            for name, value in (
+                    ("read_config", "default"), ("properties", unit),
+                    ("read_root_owned_media_dropin", rows),
+                    ("native_recording_root", ("/srv/vdr/tv", False)),
+                    ("verified_native_recording_root", "/srv/vdr/tv"),
+                    ("prepare_native_recording_namespace", True),
+                    ("automatic_source_writable", False),
+                    ("automatic_native_source_acl", False),
+                    ("native_account_writable", True)):
+                stack.enter_context(patch.object(subject, name, return_value=value))
+            stack.enter_context(patch.object(
+                subject, "media_directory",
+                side_effect=lambda path, **kw: os.open(self.base, os.O_RDONLY)))
+            stack.enter_context(patch.object(subject.pwd, "getpwnam", return_value=account))
+            stack.enter_context(patch.object(subject.os, "fstat", return_value=Mock(
+                st_uid=0, st_mode=stat.S_IFREG | 0o644)))
+            sync = stack.enter_context(patch.object(subject, "sync_media_namespace"))
+            subject.reconcile_media_paths()
+        sync.assert_called_once_with({"/srv/vdr/tv", "/mnt/disk/Meine-Filme"})
 
 
 if __name__ == "__main__":

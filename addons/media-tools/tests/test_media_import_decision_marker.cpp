@@ -1,5 +1,7 @@
 #include "MediaImportDecisionMarker.h"
 
+#include <fcntl.h>
+#include <cstdarg>
 #include <cassert>
 #include <cerrno>
 #include <cstdlib>
@@ -20,6 +22,28 @@ static int unlinkError = 0;
 static int syncError = 0;
 extern "C" int __real_unlinkat(int, const char*, int);
 extern "C" int __real_fsync(int);
+// Fail only the named source, not the directory walk.
+static std::string openFail, statFail;
+static int lookupError = 0;
+extern "C" int __real_openat(int, const char*, int, ...);
+extern "C" int __wrap_openat(int fd, const char* name, int flags, ...)
+{
+    if (openFail == name) { errno = lookupError; return -1; }
+    int mode = 0;
+    if (flags & O_CREAT) {
+        va_list args;
+        va_start(args, flags);
+        mode = va_arg(args, int);
+        va_end(args);
+    }
+    return __real_openat(fd, name, flags, mode);
+}
+extern "C" int __real_fstatat(int, const char*, struct stat*, int);
+extern "C" int __wrap_fstatat(int fd, const char* name, struct stat* st, int flags)
+{
+    if (statFail == name) { errno = lookupError; return -1; }
+    return __real_fstatat(fd, name, st, flags);
+}
 extern "C" int __wrap_unlinkat(int fd, const char* name, int flags)
 {
     if (!unlinkError) return __real_unlinkat(fd, name, flags);
@@ -225,7 +249,35 @@ int main() {
         unlinkError = 0;
         assert(std::string(detail.step) == "unlinkat" && detail.error == error);
         assert(!detail.unlinked && fs::exists(dupMarked));
+        assert(mediaImportCleanupProvablyWithoutEffect(detail));
     }
+    for (std::string* target : {&openFail, &statFail}) {
+        *target = dupSource.sourceFile.filename().string();
+        for (int error : {EACCES, EIO}) {
+            lookupError = error;
+            unlinkError = 0;
+            assert(cleanupConfirmedDuplicateSource(dupSource, dupProof, &detail) ==
+                   MediaImportCleanupOutcome::failed);
+            assert(std::string(detail.step) ==
+                   (target == &openFail ? "open_source" : "fstatat"));
+            assert(!detail.unlinked && fs::exists(dupMarked));
+            assert(mediaImportCleanupProvablyWithoutEffect(detail));
+        }
+        target->clear();
+    }
+    assert(!mediaImportCleanupProvablyWithoutEffect({nullptr, EACCES, false}));
+    unlinkError = EBUSY;
+    assert(cleanupConfirmedDuplicateSource(dupSource, dupProof, &detail) ==
+           MediaImportCleanupOutcome::failed);
+    assert(mediaImportCleanupProvablyWithoutEffect(detail));
+    unlinkError = EIO;
+    assert(cleanupConfirmedDuplicateSource(dupSource, dupProof, &detail) ==
+           MediaImportCleanupOutcome::failed);
+    assert(!mediaImportCleanupProvablyWithoutEffect(detail));
+    unlinkError = 0;
+    assert(!mediaImportCleanupProvablyWithoutEffect(
+        {"directory_fsync", EIO, true}));
+    assert(fs::exists(dupMarked));
     assert(cleanupConfirmedDuplicateSource(dupSource, dupProof, &detail) ==
            MediaImportCleanupOutcome::removed);
     assert(detail.error == 0 && detail.unlinked);

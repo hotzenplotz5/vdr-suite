@@ -1,10 +1,12 @@
 #include "PinnedMediaImportAgentExecutor.h"
 #include "MediaImportRecordingEvidence.h"
 #include "MediaToolsImportRunLock.h"
+#include "MediaImport.h"
 
 #include <openssl/evp.h>
 
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <cstdio>
@@ -22,6 +24,24 @@
 
 namespace fs = std::filesystem;
 using namespace vdrsuite::mediatools;
+
+// Linked with --wrap=unlinkat to inject a kernel refusal into the real cleanup.
+static int unlinkError = 0;
+extern "C" int __real_unlinkat(int, const char*, int);
+static int syncError = 0;
+extern "C" int __real_fsync(int);
+extern "C" int __wrap_fsync(int fd)
+{
+    if (!syncError) return __real_fsync(fd);
+    errno = syncError;
+    return -1;
+}
+extern "C" int __wrap_unlinkat(int fd, const char* name, int flags)
+{
+    if (!unlinkError) return __real_unlinkat(fd, name, flags);
+    errno = unlinkError;
+    return -1;
+}
 
 namespace {
 std::int64_t nowSeconds()
@@ -177,6 +197,48 @@ struct Grants final : ILocalMediaImportAuthorization {
             assignment.claimEpoch == 5 && assignment.backendGeneration == 19;
     }
 };
+// Real files under TMPDIR: a source plus its confirmed complete recording.
+struct DeleteInventory final : ILocalMediaImportInventory {
+    fs::path base;
+    LocalMediaImportSource source;
+    DeleteInventory()
+    {
+        std::string pattern = "/root/vdr-a6-delete-XXXXXX";
+        std::vector<char> name(pattern.begin(), pattern.end());
+        name.push_back('\0');
+        if (!::mkdtemp(name.data())) throw std::runtime_error("mkdtemp");
+        base = name.data();
+        fs::create_directories(base / "in");
+        fs::create_directories(base / "video");
+        const auto file = base / "in" / "Sample.ts";
+        std::ofstream(file) << "source bytes";
+        const auto plan = inspectImportPreview(
+            {base / "in", base / "video", file});
+        const auto rec = plan.titleDirectory / "2026-10-21.18.00.00-0.rec";
+        fs::create_directories(rec);
+        std::ofstream(rec / "info") << "S Imported via VDR-Suite Media Tools\n";
+        std::ofstream(rec / "index") << "index";
+        std::ofstream(rec / "00001.ts") << "recording";
+        source = {base / "in", base / "video", file};
+        source.sourceDevice = plan.sourceDevice;
+        source.sourceInode = plan.sourceInode;
+        source.sourceBytes = plan.sourceBytes;
+        source.sourceMtimeSeconds = plan.sourceMtimeSeconds;
+        source.sourceMtimeNanoseconds = plan.sourceMtimeNanoseconds;
+    }
+    ~DeleteInventory()
+    {
+        std::error_code error;
+        fs::remove_all(base, error);
+    }
+    bool resolve(const std::string&, const std::string&,
+                 LocalMediaImportSource& out) override
+    {
+        out = source;
+        return true;
+    }
+};
+
 BackendAgentCommandAssignment command()
 {
     BackendAgentCommandAssignment a;
@@ -367,6 +429,53 @@ int main()
     fixture.writeApproval(true);
     assert(executor.execute(a) == MediaImportAgentOutcome::rejected);
     fixture.writeApproval(false);
+
+    // delete_duplicate: a refused unlink is a rejection without effect, an
+    // I/O error stays uncertain, and success returns the marker evidence.
+    {
+        DeleteInventory deleteInventory;
+        Grants deleteGrants;
+        PinnedMediaImportAgentExecutor deleter(
+            fixture.root.string(), "backend", 19,
+            deleteInventory, deleteGrants);
+        auto request = command();
+        request.payload = mediaImportSelectionJson(
+            "inventory_17_opaque", MediaImportDecision::deleteDuplicate);
+        request.payloadVersion = mediaImportSelectionVersion(
+            MediaImportDecision::deleteDuplicate, request.payload);
+        request.requestFingerprint = backendAgentCommandFingerprint(request);
+        const auto run = [&](int error) {
+            unlinkError = error;
+            assert(deleter.authorize(request, "backend", 19));
+            const auto outcome = deleter.execute(request);
+            unlinkError = 0;
+            return outcome;
+        };
+        for (int error : {EROFS, EACCES, EPERM, EBUSY}) {
+            assert(run(error) == MediaImportAgentOutcome::rejected);
+            assert(fs::exists(deleteInventory.source.sourceFile));
+            assert(deleter.takeMarkerEvidence().empty());
+            assert(deleter.takeFailureCode().empty());
+        }
+        for (int error : {EIO, ENOENT}) {
+            assert(run(error) == MediaImportAgentOutcome::unknown);
+            assert(deleter.takeFailureCode() == "source_removal_uncertain");
+        }
+        assert(fs::exists(deleteInventory.source.sourceFile));
+        syncError = EIO;
+        assert(run(0) == MediaImportAgentOutcome::unknown);
+        syncError = 0;
+        assert(!fs::exists(deleteInventory.source.sourceFile));
+        assert(deleter.takeFailureCode() == "source_removal_uncertain");
+        assert(deleter.takeMarkerEvidence().empty());
+        DeleteInventory success;
+        PinnedMediaImportAgentExecutor remover(
+            fixture.root.string(), "backend", 19, success, deleteGrants);
+        assert(remover.authorize(request, "backend", 19));
+        assert(remover.execute(request) == MediaImportAgentOutcome::marked);
+        assert(!fs::exists(success.source.sourceFile));
+        assert(!remover.takeMarkerEvidence().empty());
+    }
 
     // A previously authorized opaque inventory token must not be remapped
     // to different source bytes or a different output directory before exec.

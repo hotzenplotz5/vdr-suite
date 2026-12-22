@@ -833,6 +833,35 @@ def automatic_source_writable(path, video, account):
         return False
 
 
+# OS, service state and ProtectHome trees never receive the registered-source
+# namespace grant below. Removable media under /run/media remains eligible.
+UNGRANTABLE_SOURCE_TREES = tuple(map(Path, (
+    "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/proc",
+    "/root", "/run", "/sbin", "/sys", "/usr", "/var/lib/vdr",
+    "/var/lib/vdr-suite")))
+
+
+def registered_source_writable(path, video, account):
+    """Open the sandbox for exactly one saved source the service can already
+    write. Adds no DAC right: no ACL, mode or ownership change, and only the
+    registered directory itself, never its parent."""
+    source, target = Path(path), Path(video)
+    if source == target or source in target.parents or target in source.parents:
+        return False
+    if Path("/run/media") not in source.parents and any(
+            source == tree or tree in source.parents or source in tree.parents
+            for tree in UNGRANTABLE_SOURCE_TREES):
+        return False
+    try:
+        if media_roots(path) != {path}:
+            return False
+        # Rejects symlinks in every component.
+        os.close(media_directory(path, namespace_only=True))
+        return native_account_writable(path, account)
+    except (NotReady, OSError, subprocess.SubprocessError):
+        return False
+
+
 def mld_native_video_layout():
     # The MLD package declares a layout, not an absolute media path.
     # This root-owned marker is never supplied by a browser or source row.
@@ -972,7 +1001,8 @@ def reconcile_media_paths():
                     if (automatic_source_writable(source, native, account) or
                             automatic_native_source_acl(
                                 source, native, account,
-                                native_acl and native == configured)):
+                                native_acl and native == configured) or
+                            registered_source_writable(source, native, account)):
                         ready.add(source)
             else:
                 print("MEDIA_NATIVE_RECORDING_ROOT=NOT_VERIFIED", file=sys.stderr)

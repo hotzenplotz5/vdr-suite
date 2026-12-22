@@ -352,7 +352,7 @@ test-addon-media-import-decision-markers:
 		-I core/addons/include -I core/security/include -I core/vdr/include \
 		addons/media-tools/src/MediaImportDecisionMarker.cpp \
 		addons/media-tools/tests/test_media_import_decision_marker.cpp \
-		-Wl,--wrap=unlinkat,--wrap=fsync -lcrypto -o "$(BUILD_DIR)/addons/test_media_import_decision_marker"
+		-Wl,--wrap=unlinkat,--wrap=fsync,--wrap=openat,--wrap=fstatat -lcrypto -o "$(BUILD_DIR)/addons/test_media_import_decision_marker"
 	"$(BUILD_DIR)/addons/test_media_import_decision_marker"
 
 test-ci-fast: test-addon-media-import-decision-markers
@@ -708,7 +708,7 @@ build-media-tools-pinned-agent-executor-test:
 		addons/media-tools/src/MediaImport.cpp \
 		addons/media-tools/src/MediaImportDecisionMarker.cpp \
 		addons/media-tools/tests/test_pinned_media_import_agent_executor.cpp \
-		-lcrypto -o "$(BUILD_DIR)/addons/test_pinned_media_import_agent_executor"
+		-Wl,--wrap=unlinkat,--wrap=fsync -lcrypto -o "$(BUILD_DIR)/addons/test_pinned_media_import_agent_executor"
 
 # A6.1: root-owned backend-local opaque source map. Only CI runs this test
 # as root in a disposable /run fixture; no productive import is performed.

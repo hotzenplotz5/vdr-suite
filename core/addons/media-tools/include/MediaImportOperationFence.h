@@ -84,6 +84,16 @@ public:
     // No new scheduler, readback database, or daemon-side media filesystem IO.
     // Only a fresh ready cache with one correlated native recording may
     // promote the canonical ADR-0042 operation to succeeded.
+    // Closes uncertain source DELETIONS that provably removed nothing. The
+    // caller passes IDs from a live, fenced Agent observation just received.
+    // A content-identity scan_ ID binds path, device, inode, size and mtime,
+    // so its presence after the durable result proves the exact file remains.
+    // Absence proves nothing. Never replays or dispatches a command.
+    std::size_t reconcileUnremovedSources(
+        const std::string& backendId,
+        const std::vector<std::string>& observedSourceIds,
+        std::int64_t observedAt) const;
+
     std::size_t reconcileRecordingCache(
         const std::string& backendId,
         const VdrRecordingCacheStatus& cacheStatus,

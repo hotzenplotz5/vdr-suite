@@ -2,6 +2,9 @@
 
 #include "PinnedMediaImportAgentExecutor.h"
 
+#include <cerrno>
+#include <cstring>
+
 namespace vdrsuite::mediatools {
 
 // The caller must supply a source resolved by the trusted, backend-local
@@ -21,6 +24,21 @@ struct MediaImportCleanupDiagnostic {
     int error = 0;
     bool unlinked = false;
 };
+
+// Classifies a `failed` cleanup. True only if the source was provably not
+// unlinked: the failure preceded unlinkat, or the kernel refused unlinkat
+// itself. EIO and other errors stay uncertain and must be reconciled.
+inline bool mediaImportCleanupProvablyWithoutEffect(
+    const MediaImportCleanupDiagnostic& detail)
+{
+    if (detail.unlinked || !detail.step) return false;
+    if (std::strcmp(detail.step, "open_source") == 0 ||
+        std::strcmp(detail.step, "fstatat") == 0)
+        return true;
+    return std::strcmp(detail.step, "unlinkat") == 0 &&
+        (detail.error == EACCES || detail.error == EPERM ||
+         detail.error == EROFS || detail.error == EBUSY);
+}
 
 // Uses the confirmed import source identity, not a pathname from the API.
 MediaImportCleanupOutcome cleanupMediaImportSource(

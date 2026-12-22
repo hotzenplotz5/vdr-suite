@@ -1288,6 +1288,114 @@ int main()
 
 
 
+    // Uncertain source deletion: only a newer live observation containing the
+    // exact content-identity ID closes it. Nothing is replayed.
+    {
+        using State = vdrsuite::operations::MutationOperationState;
+        const std::string sourceId = "scan_0123456789abcdef0123456789abcdef";
+        const auto stuck = [&](const std::string& key,
+                               const std::string& id,
+                               const std::string& decision,
+                               const std::string& diagnostics = "interrupted",
+                               bool rejected = false) {
+            apiInput.idempotencyKey = key;
+            apiInput.sourceId = id;
+            apiInput.videoDecision = decision;
+            const auto created = admission.admit(apiInput);
+            assert(created.status ==
+                vdrsuite::addons::MediaImportOperationAdmissionStatus::accepted);
+            const auto assigned = assigner.assign(
+                context(ActorType::System, "system_admin"),
+                created.operation.operationId, 141);
+            assert(assigned.accepted);
+            const auto& a = assigned.assignment;
+            service.setMediaImportReceiptFenceCheck(
+                [](const BackendAgentCommandAssignment&,
+                   const BackendAgentCommandReceipt&, std::string&) {
+                    return true;
+                });
+            auto ack = mediaReceipt;
+            ack.commandId = a.commandId;
+            ack.requestFingerprint = a.requestFingerprint;
+            ack.jobId = a.jobId;
+            ack.attemptId = a.attemptId;
+            ack.claimEpoch = a.claimEpoch;
+            ack.receivedAt = 142;
+            assert(service.receipt(
+                context(ActorType::Agent, "actor_agent"), ack, 142).accepted);
+            auto unknown = mediaOutcome;
+            unknown.commandId = a.commandId;
+            unknown.requestFingerprint = a.requestFingerprint;
+            unknown.jobId = a.jobId;
+            unknown.attemptId = a.attemptId;
+            unknown.claimEpoch = a.claimEpoch;
+            unknown.dispatchState = "starting";
+            unknown.errorCategory = "executor_unknown";
+            unknown.resultEvidence.clear();
+            unknown.completedAt = 150;
+            unknown.boundedDiagnostics = diagnostics;
+            if (rejected) {
+                unknown.resultCategory = "rejected";
+                unknown.errorCategory = "fenced";
+                unknown.retryClassification = "none";
+            }
+            service.setMediaImportResultApply(
+                [&](const BackendAgentCommandAssignment& original,
+                    const BackendAgentCommandResult& outcome,
+                    std::string& applied) {
+                    return coreFence.applyResult(original, outcome, 150, applied);
+                });
+            assert(service.result(
+                context(ActorType::Agent, "actor_agent"), unknown, 150).accepted);
+            assert(operations.findById(a.operationId).operation.state ==
+                (rejected ? State::failedVerified : State::outcomeUnknown));
+            return std::make_pair(a.operationId, unknown);
+        };
+        const auto deletion = stuck("stuck_delete_1", sourceId, "delete_duplicate");
+        // A marker rename is not a deletion; a fixed ID is not content bound.
+        const std::string otherId = "scan_fedcba9876543210fedcba9876543210";
+        const auto marker = stuck("stuck_marker_1", otherId, "skip");
+        const std::string fixedId = "local-media-import";
+        const auto fixed = stuck("stuck_fixed_01", fixedId, "delete_duplicate");
+        const auto state = [&](const std::string& id) {
+            return operations.findById(id).operation.state;
+        };
+        // EIO/fsync uncertainty is never closed, even with the file visible.
+        const std::string ioId = "scan_11111111111111111111111111111111";
+        const auto io = stuck("stuck_io_00001", ioId, "delete_duplicate",
+            "media_import_failure:source_removal_uncertain");
+        assert(coreFence.reconcileUnremovedSources("default", {ioId}, 160) == 0);
+        assert(state(io.first) == State::outcomeUnknown);
+        // The Agent's "rejected" shape becomes failed_verified.
+        const auto refused = stuck("refused_delete1",
+            "scan_22222222222222222222222222222222", "delete_duplicate",
+            "Media import rejected without effect", true);
+        assert(state(refused.first) == State::failedVerified);
+        assert(std::string(vdrsuite::operations::mutationOperationStateName(
+            state(refused.first))) == "failed_verified");
+        // Absent, not newer, or another backend: stays uncertain.
+        assert(coreFence.reconcileUnremovedSources(
+            "default", {"scan_ffffffffffffffffffffffffffffffff"}, 160) == 0);
+        assert(coreFence.reconcileUnremovedSources(
+            "default", {sourceId}, 150) == 0);
+        assert(coreFence.reconcileUnremovedSources(
+            "other-backend", {sourceId}, 160) == 0);
+        assert(state(deletion.first) == State::outcomeUnknown);
+        assert(coreFence.reconcileUnremovedSources(
+            "default", {sourceId, otherId, fixedId}, 160) == 1);
+        assert(state(deletion.first) == State::failedVerified);
+        assert(state(marker.first) == State::outcomeUnknown);
+        assert(state(fixed.first) == State::outcomeUnknown);
+        assert(coreFence.reconcileUnremovedSources(
+            "default", {sourceId}, 161) == 0);
+        // A re-sent Agent result after a lost ACK must not loop or reopen.
+        const auto assignment = commands.findAssignment(deletion.second.commandId);
+        std::string replayReason;
+        assert(assignment && coreFence.applyResult(
+            *assignment, deletion.second, 170, replayReason));
+        assert(state(deletion.first) == State::failedVerified);
+    }
+
     // Poll isolation: a long SQLite statement on the main daemon handle
     // must not stall an idle command poll on its separate connection. The
     // authenticated Agent binding is checked via the existing read handle.

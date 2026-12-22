@@ -13,6 +13,7 @@
 #include "SecurityIdentityRepository.h"
 #include "SecurityPermissionGrantRepository.h"
 
+#include <algorithm>
 #include <utility>
 #include <filesystem>
 #include <system_error>
@@ -412,6 +413,14 @@ bool MediaImportOperationFence::applyResult(
         reason = "media_import_result_already_verified";
         return true;
     }
+    // Same lost-ACK case after the source observation closed this deletion.
+    if (choice == vdrsuite::mediatools::MediaImportDecision::deleteDuplicate &&
+        op.state == State::failedVerified &&
+        op.resultReference == reference && target == State::outcomeUnknown)
+    {
+        reason = "media_import_result_already_verified";
+        return true;
+    }
     if (markerVerified && op.state == State::executedUnverified &&
         op.resultReference == reference) {
         const auto finished = operations_.transition(
@@ -517,6 +526,82 @@ bool exactRecordingIdentity(
     }
     return matches == 1;
 }
+}
+
+std::size_t MediaImportOperationFence::reconcileUnremovedSources(
+    const std::string& backendId,
+    const std::vector<std::string>& observedSourceIds,
+    std::int64_t observedAt) const
+{
+    using State = vdrsuite::operations::MutationOperationState;
+    if (backendId.empty() || backendId == "*" || observedSourceIds.empty() ||
+        observedAt <= 0)
+        return 0;
+    const auto pending = operations_.listByActionFamilyAndStates(
+        "media.import", {State::outcomeUnknown}, 256);
+    if (!pending.ok()) return 0;
+
+    std::size_t closed = 0;
+    static const std::string prefix = "agent.media.import:";
+    for (const auto& op : pending.operations)
+    {
+        // Only content-identity IDs; a fixed configured ID could name a
+        // replaced file. The observation must be strictly newer than Core's
+        // receipt of the uncertain result (one clock, no Agent timestamps).
+        if (op.backendId != backendId ||
+            op.resourceType != "MediaImportSource" ||
+            op.resourceId.compare(0, 5, "scan_") != 0 ||
+            observedAt <= op.updatedAt ||
+            std::find(observedSourceIds.begin(), observedSourceIds.end(),
+                      op.resourceId) == observedSourceIds.end() ||
+            op.resultReference.compare(0, prefix.size(), prefix) != 0)
+            continue;
+        const auto commandId = op.resultReference.substr(prefix.size());
+        if (!backendAgentCommandSafeIdentifier(commandId)) continue;
+        const auto assignment = commands_.findAssignment(commandId);
+        const auto result = commands_.resultForCommand(commandId);
+        if (!assignment || !result ||
+            assignment->commandId != result->commandId ||
+            assignment->operationId != op.operationId ||
+            assignment->backendId != backendId ||
+            assignment->backendGeneration != op.backendGeneration ||
+            assignment->commandType !=
+                vdrsuite::mediatools::kMediaImportCommandType ||
+            result->requestFingerprint != assignment->requestFingerprint ||
+            result->backendGeneration != assignment->backendGeneration ||
+            result->claimEpoch != assignment->claimEpoch ||
+            result->resultCategory != "outcome_unknown" ||
+            result->verificationState != "outcome_unknown" ||
+            result->retryClassification != "reconcile_only" ||
+            (result->dispatchState != "starting" &&
+             result->dispatchState != "accepted_by_executor") ||
+            !result->resultEvidence.empty() ||
+            // A reported I/O uncertainty stays for explicit investigation.
+            result->boundedDiagnostics ==
+                "media_import_failure:source_removal_uncertain")
+            continue;
+
+        const auto payload = operations_.findPayloadByOperationId(op.operationId);
+        std::string sourceId;
+        vdrsuite::mediatools::MediaImportDecision choice;
+        if (!payload.ok() ||
+            payload.payload.payloadType != "addon.media.import" ||
+            payload.payload.payload != assignment->payload ||
+            !vdrsuite::mediatools::parseMediaImportSelection(
+                assignment->payload, sourceId, choice) ||
+            choice != vdrsuite::mediatools::MediaImportDecision::deleteDuplicate ||
+            sourceId != op.resourceId)
+            continue;
+
+        const auto finished = operations_.transition(
+            op.operationId, op.operationRevision, State::outcomeUnknown,
+            State::failedVerified, op.resultReference, observedAt);
+        if (!finished.ok()) continue;
+        ++closed;
+        if (operationChanged_)
+            operationChanged_(op.backendId, op.operationId);
+    }
+    return closed;
 }
 
 std::size_t MediaImportOperationFence::reconcileRecordingCache(

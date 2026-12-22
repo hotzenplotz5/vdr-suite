@@ -994,6 +994,16 @@ bool DaemonRuntime::initialize()
     // Avoid waiting on the main connection while holding the catalog mutex.
     mediaImportCatalog_ = std::make_unique<BackendAgentMediaImportCatalog>(
         backendAgentHeartbeatDatabase_);
+    mediaImportCatalog_->sourcesObserved = [this](
+        const std::string& backend, const std::vector<std::string>& ids,
+        std::int64_t observedAt) {
+        if (!mediaImportOperationFence_) return;
+        const auto closed = mediaImportOperationFence_->reconcileUnremovedSources(
+            backend, ids, observedAt);
+        if (closed != 0)
+            std::cout << "Media Import deletion closed as not performed: backend="
+                      << backend << ", operations=" << closed << std::endl;
+    };
     mediaImportCatalog_->localAccessKey = [](const std::string& backend) -> std::string {
         namespace paths = vdrsuite::mediatools::paths;
         std::string local;
@@ -2427,7 +2437,8 @@ bool DaemonRuntime::initialize()
                                         "worker_launch_failed", "worker_signaled",
                                         "worker_failed", "worker_interrupted",
                                         "worker_time_limit", "ffmpeg_timeout",
-                                        "ffmpeg_failed", "vdr_index_failed"})
+                                        "ffmpeg_failed", "vdr_index_failed",
+                                        "source_removal_uncertain"})
                                         if (code == allowed)
                                             result.operation.failureCode = code;
                                 }

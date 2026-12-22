@@ -338,3 +338,15 @@ Journalmarker `MEDIA_NATIVE_RECORDING_ROOT=VPATH_VERIFIED` zeigt
 den erfolgreich verwendeten Live-Pfadnachweis an. Der MLD-Hosttest
 muss anschließend die tatsächlich erzeugte Freigabe und den
 Import-/Löschvorgang bestätigen.
+
+## PERM.16 – Gespeicherte, bereits beschreibbare Importquellen
+
+Ohne explizite Host-/Paketpolicy erhält der Backend-Agent `ReadWritePaths=` für
+jede gespeicherte Importquelle, die der Dienstbenutzer (`vdr`) bereits lesen,
+schreiben und betreten darf, unabhängig von Name und Datenmount. Freigegeben wird
+genau dieses Verzeichnis (samt darunterliegender Pfade), nie sein Elternpfad.
+Es werden keine ACLs, Modi oder Eigentümer geändert. Symlink-Komponenten,
+Überschneidungen mit dem Aufnahmeverzeichnis und System-/Dienstzustandsbäume
+(`UNGRANTABLE_SOURCE_TREES`) bleiben ausgeschlossen. Eine vorhandene
+`media-paths.conf` ersetzt diese Automatik wie bisher vollständig.
+Nachträglich geänderte Dateirechte wirken erst beim nächsten Abgleich.

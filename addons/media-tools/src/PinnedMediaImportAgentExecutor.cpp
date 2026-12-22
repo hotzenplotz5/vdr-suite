@@ -498,15 +498,26 @@ MediaImportAgentOutcome PinnedMediaImportAgentExecutor::execute(
                 sourceId, MediaImportDecision::deleteDuplicate);
             return MediaImportAgentOutcome::marked;
         }
-        // A failed directory sync can follow an effective unlink.
-        // Journal evidence never authorizes a retry or changes the outcome.
+        // A failed directory sync can follow an effective unlink and stays
+        // uncertain. A refused unlink (read-only namespace, missing DAC) had
+        // no effect and must not leave the Operation waiting forever.
+        // ENOENT from unlinkat itself can follow an effective (retransmitted)
+        // unlink, so it is uncertain too.
+        const bool uncertain =
+            (removed == MediaImportCleanupOutcome::failed &&
+             !mediaImportCleanupProvablyWithoutEffect(detail)) ||
+            (removed == MediaImportCleanupOutcome::alreadyAbsent &&
+             (!detail.step || std::strcmp(detail.step, "unlinkat") == 0));
+        // Persisted with the result: Core never closes this from observation.
+        if (uncertain) failureCode_ = "source_removal_uncertain";
         logDuplicateDelete(assignment, "cleanup",
-            removed == MediaImportCleanupOutcome::failed
-                ? "filesystem_operation_unconfirmed"
+            uncertain ? "filesystem_operation_unconfirmed"
+                : removed == MediaImportCleanupOutcome::failed
+                ? "filesystem_operation_refused"
                 : removed == MediaImportCleanupOutcome::alreadyAbsent
                     ? "source_already_absent"
                     : "cleanup_not_performed", detail);
-        return removed == MediaImportCleanupOutcome::failed
+        return uncertain
             ? MediaImportAgentOutcome::unknown
             : MediaImportAgentOutcome::rejected;
     }

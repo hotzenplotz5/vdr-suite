@@ -558,6 +558,73 @@ public:
     }
 };
 
+class DeleteOutcomeExecutor final : public vdrsuite::mediatools::IMediaImportAgentExecutor
+{
+public:
+    vdrsuite::mediatools::MediaImportAgentOutcome outcome =
+        vdrsuite::mediatools::MediaImportAgentOutcome::rejected;
+    std::string failure;
+    bool available() override { return true; }
+    bool authorize(const BackendAgentCommandAssignment&,
+                   const std::string&, std::uint64_t) override { return true; }
+    vdrsuite::mediatools::MediaImportAgentOutcome execute(
+        const BackendAgentCommandAssignment&) override { return outcome; }
+    std::string takeFailureCode() override { return failure; }
+};
+
+// Executor outcome -> durable wire result for a confirmed source deletion.
+void testDeleteOutcomeResultMapping()
+{
+    using namespace vdrsuite::mediatools;
+    const std::string path = "/tmp/vdr-suite-delete-outcome-state";
+    const BackendAgentCommandClientContext context{
+        "agt_client", "secret-material-at-least-thirty-two-bytes",
+        "default", "agi_current", 8};
+    for (const bool uncertain : {false, true}) {
+        std::remove(path.c_str());
+        DeleteOutcomeExecutor executor;
+        if (uncertain) {
+            executor.outcome = MediaImportAgentOutcome::unknown;
+            executor.failure = "source_removal_uncertain";
+        }
+        BackendAgentCommandClientConfig config;
+        config.statePath = path;
+        config.mediaImportExecutor = &executor;
+        config.commandTypes = {
+            kMediaImportCommandType, kMediaImportReadbackCommandType};
+        ReadbackNoticeTransport transport;
+        transport.dropFirstResultAck = false;
+        auto& a = transport.notice;
+        a = assignment();
+        a.agentInstanceId = context.agentInstanceId;
+        a.backendGeneration = context.backendGeneration;
+        a.commandType = kMediaImportCommandType;
+        a.payload = mediaImportSelectionJson(
+            "scan_0123456789abcdef0123456789abcdef",
+            MediaImportDecision::deleteDuplicate);
+        a.payloadVersion = mediaImportSelectionVersion(
+            MediaImportDecision::deleteDuplicate, a.payload);
+        a.verificationPolicy = "reconciliation_required";
+        a.assignedAt = commandNow() - 1;
+        a.deadline = commandNow() + 240;
+        a.requestFingerprint = backendAgentCommandFingerprint(a);
+        assert(backendAgentCommandValidAssignment(a));
+        std::string reason;
+        pollBackendAgentCommand(config, context, transport, reason);
+        assert(transport.results == 1);
+        const auto& r = transport.lastResult;
+        assert(r.dispatchState == "starting");
+        assert(r.verificationState == "outcome_unknown");
+        assert(r.resultCategory == (uncertain ? "outcome_unknown" : "rejected"));
+        assert(r.errorCategory == (uncertain ? "executor_unknown" : "fenced"));
+        assert(r.retryClassification == (uncertain ? "reconcile_only" : "none"));
+        assert(r.boundedDiagnostics == (uncertain
+            ? "media_import_failure:source_removal_uncertain"
+            : "Media import rejected without effect"));
+    }
+    std::remove(path.c_str());
+}
+
 void testReadbackNoticeAgentRestartDoesNotExecuteImport()
 {
     using namespace vdrsuite::mediatools;
@@ -962,6 +1029,7 @@ int main()
 {
     testMediaToolsPollAcceptsReviewedShrinkTypes();
     testReadbackCommandContract();
+    testDeleteOutcomeResultMapping();
     testReadbackNoticeAgentRestartDoesNotExecuteImport();
     testReadbackCleanupResultIsDurable();
     testAddonCommandsNeverSelfAdvertise();

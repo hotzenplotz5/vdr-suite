@@ -464,6 +464,11 @@ public:
         return true;
     }
 
+    // Installed with localAccessKey. Receives only the IDs of an observation
+    // that publish() just accepted; never a cached or stale listing.
+    std::function<void(const std::string&, const std::vector<std::string>&,
+                       std::int64_t)> sourcesObserved;
+
     // Installed once before the Agent HTTP listener starts. The local
     // observer returns only a change key, never path data for the feed.
     std::function<std::string(const std::string&)> localAccessKey;

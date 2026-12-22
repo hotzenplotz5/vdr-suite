@@ -713,6 +713,13 @@
         view.attempt.state === 'outcome_unknown')));
   }
 
+  // Core confirmed that this deletion ended without removing the source.
+  // A new explicit click may submit again; Core revalidates it. Never automatic.
+  function deleteFailedWithoutEffect(attempt) {
+    return Boolean(attempt && attempt.videoDecision === 'delete_duplicate' &&
+      ['failed_verified', 'failed_before_dispatch'].includes(attempt.state));
+  }
+
   // A failed or uncertain deletion is source-scoped. Do not disable every
   // other episode's cleanup button merely because view.attempt is populated.
   // The original source remains locked to its exact durable Operation.
@@ -731,6 +738,7 @@
     if (terminalState(attempt.state)) {
       // A verified import is no longer a same-source UI lock after its
       // automatic fresh inventory read. Core revalidates any later delete.
+      if (deleteFailedWithoutEffect(attempt)) return '';
       if (attempt.sourceId === sourceId &&
           attempt.state === 'succeeded' &&
           (!attempt.videoDecision || attempt.videoDecision === 'local') &&
@@ -772,6 +780,7 @@
       pinUnknownOnSourceChange(view, sourceId);
     else if (attempt && terminalState(attempt.state) &&
              (attempt.sourceId !== sourceId ||
+              deleteFailedWithoutEffect(attempt) ||
               (attempt.state === 'succeeded' &&
                (!attempt.videoDecision || attempt.videoDecision === 'local') &&
                attempt.inventoryRefreshCompleted &&
@@ -2691,6 +2700,7 @@
       expired_before_start: 'Auftrag vor Beginn der Verarbeitung abgelaufen.',
       worker_launch_failed: 'Der Import-/Encoder-Prozess konnte nicht gestartet werden.',
       worker_signaled: 'Der Import-/Encoder-Prozess wurde durch ein Signal beendet.',
+      source_removal_uncertain: 'Das Dateisystem hat das Löschen nicht bestätigt. Quelle und Datenträger prüfen; es wird nicht erneut gelöscht.',
       worker_failed: 'Der Import-/Encoder-Prozess wurde mit einem Fehler beendet. Technische Details stehen im Agent-Journal.',
       worker_interrupted: 'Die Überwachung des Import-/Encoder-Prozesses wurde unerwartet unterbrochen.',
       worker_time_limit: 'Die maximale Verarbeitungszeit wurde erreicht (24 Stunden).',

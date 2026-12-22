@@ -782,6 +782,8 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
             sourceLabels, partial, sourceFolders, sourceStatuses, scanError))
         return errorResponse(409, "media_import_sources_agent_fenced");
     mediaImportCatalog_->observeLocalAccess(backendId);
+    if (scanError.empty() && mediaImportCatalog_->sourcesObserved)
+        mediaImportCatalog_->sourcesObserved(backendId, sourceIds, now);
     // A user may choose film B while the Agent is still inspecting film A.
     // Ignore the stale A result rather than wedging the Agent's normal
     // observation loop with HTTP 409. Never put stale details in the catalog.

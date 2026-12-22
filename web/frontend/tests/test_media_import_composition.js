@@ -3974,6 +3974,52 @@ function renderHevcHomeActivity() {}
     'once the Agent observes the removal the catalog is reconciled');
   delete recordingStatuses[SOURCE];
 
+  // A verified no-effect deletion (e.g. read-only source namespace) must not
+  // keep its source locked; only a new explicit click submits again.
+  context.resetMediaImportVisibility(true);
+  batchSources = [SOURCE];
+  markedSources = [];
+  recordingStatuses[SOURCE] = 'recording_present';
+  state = 'failed_verified';
+  submitMode = 'accepted';
+  previewMode = 'ready';
+  previewInspectionStatus = 'ready';
+  assert.strictEqual(await context.refreshMediaImportVisibility('backend-a'), true);
+  context.selectModule('media-import');
+  await settle();
+  const refusedDelete = function () {
+    return findClass(findClass(mount, 'media-import-selection').children.find(
+      function (row) { return row.dataset.sourceId === SOURCE; }),
+    'media-import-delete-duplicate-inline');
+  };
+  const beforeRefusedDelete = submits;
+  await refusedDelete().listeners.click();
+  await settle();
+  assert.strictEqual(submits, beforeRefusedDelete + 1,
+    'refused deletion is not replayed automatically');
+  assert(!refusedDelete().disabled,
+    'verified no-effect deletion must not leave its source locked');
+  await refusedDelete().listeners.click();
+  await settle();
+  assert.strictEqual(submits, beforeRefusedDelete + 2,
+    'a second explicit click submits exactly one new deletion');
+  // EIO / failed fsync arrive as outcome_unknown: no second deletion.
+  context.resetMediaImportVisibility(true);
+  state = 'outcome_unknown';
+  assert.strictEqual(await context.refreshMediaImportVisibility('backend-a'), true);
+  context.selectModule('media-import');
+  await settle();
+  const beforeUncertain = submits;
+  await refusedDelete().listeners.click();
+  await settle();
+  assert.strictEqual(submits, beforeUncertain + 1);
+  assert(refusedDelete().disabled, 'uncertain deletion keeps its source locked');
+  await refusedDelete().listeners.click();
+  await settle();
+  assert.strictEqual(submits, beforeUncertain + 1,
+    'no new deletion while the file operation is uncertain');
+  delete recordingStatuses[SOURCE];
+
   // MT.REC6 regression: an uncertain S01E01 delete must NOT disable
   // S01E06's independently validated import. The old operation stays
   // source-pinned and can be queried using GET without a second delete POST.
