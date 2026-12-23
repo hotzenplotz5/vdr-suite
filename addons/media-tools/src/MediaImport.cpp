@@ -1398,7 +1398,7 @@ std::vector<ImportBitmapTrack> probeImportBitmapTracks(
         "-of", "compact=p=0:nk=0", path.string()});
     const auto report = runner.run(argv, true);
     require(report.exitCode == 0 && !report.timedOut &&
-            report.output.size() < kMaxProcessOutput,
+            report.output.size() < kMaxCapturedOutput,
             "cannot inspect bitmap subtitle inventory");
     std::vector<ImportBitmapTrack> tracks;
     std::istringstream lines(report.output);
@@ -1442,7 +1442,14 @@ void stageEmbeddedBitmapSubtitles(ProcessRunner& runner, const fs::path& source,
     auto extension = source.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
         [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    if (extension != ".mkv") return;
+    // A Matroska file may carry any accepted name; recognise its EBML header.
+    if (extension != ".mkv") {
+        char magic[4]{};
+        std::ifstream input(source, std::ios::binary);
+        if (!input.read(magic, sizeof magic) ||
+            std::string(magic, sizeof magic) != "\x1a\x45\xdf\xa3")
+            return;
+    }
     const auto tracks = probeImportBitmapTracks(runner, source, false);
     if (tracks.empty()) return;
     require(remainingOutputBytes > 0, "bitmap subtitle staging budget exhausted");
@@ -1482,6 +1489,12 @@ void stageEmbeddedBitmapSubtitles(ProcessRunner& runner, const fs::path& source,
         require(actual[i].hasPackets, "bitmap subtitle packet readback empty on track " + track);
     }
 }
+// Fixed stage names on stderr for diagnostics only.
+bool reportStage(const char* stage) {
+    const std::string line = std::string("MEDIA_IMPORT_STAGE=") + stage + "\n";
+    return ::write(STDERR_FILENO, line.data(), line.size()) ==
+        static_cast<ssize_t>(line.size());
+}
 } // namespace
 
 fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
@@ -1503,6 +1516,7 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     const auto before = signature(plan.sourceFile);
     require(static_cast<std::uintmax_t>(before.size) == plan.sourceBytes, "source changed");
 
+    reportStage("start");
     // Per-VDR-root interprocess exclusion. The lock file remains owned by the
     // backend worker; no stale-PID guessing or global /tmp 0777 job directory.
     const auto lockName = plan.videoRoot / ".vdr-suite-media-import.lock";
@@ -1532,7 +1546,9 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     // The reserve accounts for this complete source snapshot plus remux.
     const auto stagedSource =
         stage.path / ("input" + plan.sourceFile.extension().string());
+    reportStage("copy");
     stageVerifiedSource(plan, before, stagedSource);
+    reportStage("probe");
     const auto probe = runner.run({
         runner.executable(MediaTool::ffprobe), "-v", "error", "-select_streams", "v:0",
         "-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1",
@@ -1620,7 +1636,9 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
         "-fs", std::to_string(outputLimit), "-f", "mpegts",
         "-y", output.string()
     });
+    reportStage("remux");
     runRequired(runner, MediaTool::ffmpeg, encode);
+    reportStage("verify");
     require(nonemptyRegular(output), "import output missing or empty");
     require(fs::file_size(output) < outputLimit,
             "import output reached size limit; incomplete recording rejected");
@@ -1667,8 +1685,10 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
             "import output has incompatible MPEG-TS or audio");
     // Share the established output budget with the sidecar. Both outputs
     // stay private and are promoted together only after readback and indexing.
+    reportStage("subtitles");
     stageEmbeddedBitmapSubtitles(runner, stagedSource, stagedRecording,
         outputLimit - fs::file_size(output));
+    reportStage("index");
     runRequired(runner, MediaTool::vdr,
                 {runner.executable(MediaTool::vdr), "--genindex=" + stagedRecording.string()});
     require(nonemptyRegular(stagedRecording / "index"), "VDR index missing or empty");
@@ -1704,6 +1724,7 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     require(!fs::exists(destination), "destination recording already exists");
     // Prefer the kernel's atomic no-replace operation. Older kernels and
     // some filesystems do not implement its flags.
+    reportStage("publish");
     promoteImportRecording(stagedRecording, destination);
     newDirectories.paths.clear(); // retain directories only after visible .rec exists
     notifyVdrRecordingsChanged(plan.videoRoot);
@@ -1740,9 +1761,13 @@ bool NativeProcessRunner::refreshForNextJob() {
 ProcessResult NativeProcessRunner::run(const std::vector<std::string>& args,
                                        bool captureOutput) {
     // Only the packet-tail probe may return more than the small default.
-    const bool packetProbe = std::find(args.begin(),
-        args.end(), "-read_intervals") !=
-        args.end();
+    // Subtitle inventories grow with the track count (Blu-ray and web
+    // releases carry dozens), so they share the larger bounded ceiling.
+    const auto selected = std::find(args.begin(), args.end(), "-select_streams");
+    const bool packetProbe =
+        std::find(args.begin(), args.end(), "-read_intervals") != args.end() ||
+        (selected != args.end() && selected + 1 != args.end() &&
+         *(selected + 1) == "s");
     const std::size_t captureLimit =
         packetProbe ? kMaxCapturedOutput : kMaxProcessOutput;
     require(!args.empty() && !args[0].empty() && args[0][0] == '/',

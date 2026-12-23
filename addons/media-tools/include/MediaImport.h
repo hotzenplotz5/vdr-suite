@@ -83,11 +83,27 @@ inline constexpr ImportWorkerDiagnostic kImportWorkerDiagnostics[] = {
     {103, "bitmap subtitle staging budget exhausted", "subtitle_budget_exhausted"},
     {104, "bitmap subtitle track count mismatch", "subtitle_track_count_mismatch"},
     {105, "invalid VDR destination hierarchy", "destination_hierarchy_invalid"},
-    {106, "invalid VDR destination component", "destination_component_invalid"}
+    {106, "invalid VDR destination component", "destination_component_invalid"},
+    {107, "cannot inspect bitmap subtitle inventory", "subtitle_inventory_failed"},
+    {108, "bitmap subtitle sidecar missing or reached output limit", "subtitle_output_invalid"},
+    {109, "ffprobe failed", "source_probe_failed"},
+    {110, "cannot inspect source video codec", "source_probe_failed"},
+    {111, "cannot inspect source audio codecs", "source_probe_failed"},
+    {112, "cannot verify media duration", "duration_probe_failed"},
+    {113, "invalid media duration", "duration_probe_failed"},
+    {114, "another import owns the backend lock", "import_lock_busy"},
+    {115, "unsupported source extension", "source_extension_unsupported"},
+    {116, "bitmap subtitle readback mismatch", "subtitle_readback_mismatch"},
+    {117, "source resolves outside import root", "source_outside_root"},
+    {118, "NFO title changed during import", "metadata_changed"},
+    {119, "cannot create private staging directory", "staging_create_failed"}
 };
 inline int importWorkerDiagnosticExitCode(const std::string& message) {
     for (const auto& entry : kImportWorkerDiagnostics)
         if (message == entry.message) return entry.status;
+    // Readback messages end in the track number.
+    if (message.rfind("bitmap subtitle ", 0) == 0 &&
+        message.find(" on track ") != std::string::npos) return 116;
     return 1;
 }
 inline const char* importWorkerDiagnosticReason(int status) {

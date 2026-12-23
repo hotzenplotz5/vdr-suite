@@ -25,6 +25,56 @@
 
 namespace vdrsuite::mediatools {
 namespace {
+// Bounded view of the Worker's stderr. Only fixed stage names and fixed
+// keywords ever leave this class; raw text is never journalled or persisted.
+struct WorkerStderr {
+    std::string tail;
+    const char* stage = "unknown";
+    bool started = false;
+    bool publishing = false;
+
+    void drain(int fd) {
+        char bytes[1024];
+        // Bounded per call so a chatty child cannot starve supervision.
+        for (int round = 0; round < 256; ++round) {
+            const ssize_t count = ::read(fd, bytes, sizeof bytes);
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) break;
+            tail.append(bytes, static_cast<std::size_t>(count));
+            for (const char* name : {"start", "copy", "probe", "remux",
+                     "verify", "subtitles", "index", "publish"}) {
+                const std::string marker =
+                    std::string("MEDIA_IMPORT_STAGE=") + name + "\n";
+                const auto at = tail.find(marker);
+                if (at == std::string::npos) continue;
+                stage = name;
+                if (std::string(name) == "start") started = true;
+                if (std::string(name) == "publish") publishing = true;
+                tail.erase(at, marker.size());
+            }
+            if (tail.size() > 8192) tail.erase(0, tail.size() - 8192);
+        }
+    }
+
+    const char* detail() const {
+        static constexpr const char* known[][2] = {
+            {"No space left", "no_space"},
+            {"Permission denied", "permission_denied"},
+            {"Read-only file system", "read_only"},
+            {"Input/output error", "io_error"},
+            {"Unsupported channel layout", "audio_channel_layout"},
+            {"Error while opening encoder", "encoder_open_failed"},
+            {"Could not write header", "mux_header_failed"},
+            {"Invalid data found", "invalid_data"}};
+        for (const auto& entry : known)
+            if (tail.find(entry[0]) != std::string::npos) return entry[1];
+        return "none";
+    }
+};
+
+} // namespace
+
+namespace {
 std::int64_t unixNow()
 {
     return std::chrono::duration_cast<std::chrono::seconds>(
@@ -182,10 +232,22 @@ MediaImportAgentOutcome runPinned(
     }
     (void)::fcntl(capture[0], F_SETFD, FD_CLOEXEC);
     (void)::fcntl(capture[1], F_SETFD, FD_CLOEXEC);
-    if (::fcntl(capture[0], F_SETFL, O_NONBLOCK) != 0)
+    int diagnostics[2] = {-1, -1};
+    if (::pipe(diagnostics) != 0) {
+        ::close(capture[0]);
+        ::close(capture[1]);
+        failureCode = "worker_launch_failed";
+        return MediaImportAgentOutcome::unknown;
+    }
+    (void)::fcntl(diagnostics[0], F_SETFD, FD_CLOEXEC);
+    (void)::fcntl(diagnostics[1], F_SETFD, FD_CLOEXEC);
+    if (::fcntl(capture[0], F_SETFL, O_NONBLOCK) != 0 ||
+        ::fcntl(diagnostics[0], F_SETFL, O_NONBLOCK) != 0)
     {
         ::close(capture[0]);
         ::close(capture[1]);
+        ::close(diagnostics[0]);
+        ::close(diagnostics[1]);
         failureCode = "worker_launch_failed";
         return MediaImportAgentOutcome::unknown;
     }
@@ -194,6 +256,8 @@ MediaImportAgentOutcome runPinned(
     {
         ::close(capture[0]);
         ::close(capture[1]);
+        ::close(diagnostics[0]);
+        ::close(diagnostics[1]);
         failureCode = "worker_launch_failed";
         return MediaImportAgentOutcome::unknown;
     }
@@ -203,20 +267,22 @@ MediaImportAgentOutcome runPinned(
         // This shared kernel lock must live for the *handler* lifetime,
         // including ffmpeg descendants if the Agent parent crashes.
         if (!runLock.inheritInExecChild() || ::setsid() < 0) ::_exit(127);
-        const int devnull = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
-        if (devnull < 0 ||
-            ::dup2(capture[1], STDOUT_FILENO) < 0 ||
-            ::dup2(devnull, STDERR_FILENO) < 0)
+        if (::dup2(capture[1], STDOUT_FILENO) < 0 ||
+            ::dup2(diagnostics[1], STDERR_FILENO) < 0)
             ::_exit(127);
         ::close(capture[1]);
-        ::close(devnull);
+        ::close(diagnostics[0]);
+        ::close(diagnostics[1]);
         ::fexecve(fd, argv.data(), environment);
         ::_exit(127);
     }
     ::close(capture[1]);
+    ::close(diagnostics[1]);
+    WorkerStderr errors;
     std::string output;
     bool overflow = false;
     const auto drain = [&]() {
+        errors.drain(diagnostics[0]);
         char bytes[1024];
         while (true)
         {
@@ -257,6 +323,7 @@ MediaImportAgentOutcome runPinned(
         {
             drain();
             ::close(capture[0]);
+            ::close(diagnostics[0]);
             if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
                 failureCode = WIFSIGNALED(status)
                     ? "worker_signaled" :
@@ -277,9 +344,10 @@ MediaImportAgentOutcome runPinned(
                 const char* diagnostic = importWorkerDiagnosticReason(exitStatus);
                 if (backendAgentCommandValidAssignment(assignment)) {
                     std::fprintf(stderr,
-                        "MEDIA_IMPORT_WORKER_DIAG operation=%s backend=%s exit=%d reason=%s\n",
+                        "MEDIA_IMPORT_WORKER_DIAG operation=%s backend=%s exit=%d reason=%s stage=%s detail=%s\n",
                         assignment.operationId.c_str(), assignment.backendId.c_str(),
-                        exitStatus, diagnostic ? diagnostic : failureCode.c_str());
+                        exitStatus, diagnostic ? diagnostic : failureCode.c_str(),
+                        errors.stage, errors.detail());
                 }
                 return MediaImportAgentOutcome::unknown;
             }
@@ -291,6 +359,7 @@ MediaImportAgentOutcome runPinned(
         if (waited < 0)
         {
             ::close(capture[0]);
+            ::close(diagnostics[0]);
             failureCode = "worker_interrupted";
             return MediaImportAgentOutcome::unknown;
         }
@@ -300,6 +369,7 @@ MediaImportAgentOutcome runPinned(
     ::kill(pid, SIGKILL);
     while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     ::close(capture[0]);
+    ::close(diagnostics[0]);
     failureCode = "worker_time_limit";
     return MediaImportAgentOutcome::unknown;
 }

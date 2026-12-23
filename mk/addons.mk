@@ -98,12 +98,14 @@ test-addon-media-import-ffmpeg:
 	test -x /usr/bin/ffprobe
 	mkdir -p "$(BUILD_DIR)/addons"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread \
-		-I addons/media-tools/include \
+		-I addons/media-tools/include -I core/agent/include \
+		-I core/addons/include -I core/security/include -I core/vdr/include \
 		addons/media-tools/src/MediaImport.cpp \
 		addons/media-tools/src/MediaCheck.cpp \
 		addons/media-tools/src/MediaShrink.cpp \
 		addons/media-tools/tests/test_media_import_ffmpeg.cpp \
-		-o "$(BUILD_DIR)/addons/test_media_import_ffmpeg"
+		addons/media-tools/src/MediaImportDecisionMarker.cpp \
+		-lcrypto -o "$(BUILD_DIR)/addons/test_media_import_ffmpeg"
 	"$(BUILD_DIR)/addons/test_media_import_ffmpeg" $(MEDIA_TOOLS_FFMPEG_TEST_ARGS)
 
 # Production source for the non-destructive HEVC review workflow.

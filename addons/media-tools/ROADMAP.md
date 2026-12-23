@@ -145,3 +145,20 @@ Die ursprünglichen detaillierten Produktverträge gelten unverändert, soweit s
   einzeln gedrosselt. Generationswechsel und unvollständige Archive bleiben
   bewusst gesperrt, bis ein sicherer Nachweis verfügbar ist.
   Core und Agent gemeinsam aktualisieren; keine Legacy-Quell-ID-Freigabe.
+
+## MT.REC8 (V5) – Diagnose, reale Importfehler, Altaufträge
+
+V4-Praxis (yaVDR): gebaut und installiert, drei Dublettenlöschungen erfolgreich;
+zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
+`test-phase63-command-delivery-runtime` schlug auf `41b82029` fehl (offen).
+
+- Mehr als etwa 45 eingebettete Untertitelspuren sprengten die 4096-Byte-Grenze
+  der Untertitelabfrage (reproduziert; Abbruch nach dem Remux mit Exitcode 1).
+- Matroska mit fremder Endung (`.php`) verlor PGS/DVD-Untertitel; maßgeblich ist
+  jetzt der EBML-Kopf (reproduziert).
+- Der Agent liest Worker-STDERR begrenzt (8 KiB), protokolliert nur Phase und
+  feste Kategorien. STDERR ist ausschließlich Diagnose, kein Freigabenachweis.
+- Altaufträge mit worker_failed bleiben gesperrt; V4-Nachweispflicht bleibt.
+- Offen: Ursache des Sofortabbruchs bei Mickey 17 nicht reproduziert; Textspuren
+  aus dem Container werden weiterhin nicht übernommen; reale Abnahme auf yaVDR
+  und MLD ausstehend.

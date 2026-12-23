@@ -3,6 +3,7 @@
 #include "MediaToolsImportRunLock.h"
 #include "MediaImport.h"
 
+#include <ctime>
 #include <openssl/evp.h>
 
 #include <cassert>
@@ -572,6 +573,42 @@ int main()
     int status = 0;
     assert(::waitpid(child, &status, 0) == child);
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+    // Worker failures: bounded stderr, fixed categories, no deadlock.
+    {
+        struct Scenario final : ILocalMediaImportInventory {
+            Inventory base;
+            std::string name;
+            bool resolve(const std::string& backend, const std::string& id,
+                         LocalMediaImportSource& out) override
+            {
+                if (!base.resolve(backend, id, out)) return false;
+                out.sourceFile = "/ci-only/media-in/scenario-" + name + ".ts";
+                return true;
+            }
+        } scenario;
+        Fixture failing(std::getenv("MEDIA_IMPORT_TEST_RECEIPT_BINARY"));
+        Grants failingGrants;
+        PinnedMediaImportAgentExecutor runner(
+            failing.root.string(), "backend", 19, scenario, failingGrants);
+        const auto run = [&](const char* name, int seconds) {
+            scenario.name = name;
+            auto request = command();
+            if (seconds) {
+                request.deadline = std::time(nullptr) + seconds;
+                request.requestFingerprint =
+                    backendAgentCommandFingerprint(request);
+            }
+            assert(runner.authorize(request, "backend", 19));
+            assert(runner.execute(request) == MediaImportAgentOutcome::unknown);
+            return runner.takeFailureCode();
+        };
+        assert(run("silent", 0) == "worker_failed");      // old Worker
+        assert(run("publishing", 0) == "worker_failed");  // may have published
+        assert(run("noisy", 0) == "worker_failed");
+        assert(run("subtitle", 0) == "worker_failed");
+        assert(run("hang", 3) == "worker_time_limit");
+    }
 
     // This separate reviewed synthetic ELF outputs a committed .rec receipt
     // but writes no files. It proves the actual pinned fd/pipe parser.

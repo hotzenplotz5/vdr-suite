@@ -1,3 +1,4 @@
+#include "MediaImportDecisionMarker.h"
 #include "MediaImport.h"
 #include "MediaCheck.h"
 #include "MediaShrink.h"
@@ -267,6 +268,61 @@ int main(int argc, char** argv) {
            metadata.output.find("Deutsch Forced") != std::string::npos &&
            metadata.output.find("language=deu") != std::string::npos &&
            metadata.output.find("forced=1") != std::string::npos);
+    // The same Matroska content under a foreign extension keeps its bitmap
+    // tracks, is never executed, and can be cleaned up as a duplicate.
+    {
+        const auto disguised = fixture.input / "Disguised Film.php";
+        fs::copy_file(bitmapSource, disguised);
+        const auto recording = executeRemuxImport(
+            inspectImport({fixture.input, fixture.video, disguised}),
+            runner, [](const ImportPlan&) {});
+        assert(fs::is_regular_file(recording / "00001.ts") &&
+               fs::is_regular_file(recording / "subtitles.bitmap.mks") &&
+               fs::is_regular_file(recording / "index") &&
+               fs::is_regular_file(recording / "info"));
+        for (const auto& entry : fs::directory_iterator(recording))
+            assert(entry.path().extension() != ".php");
+        const auto plan = inspectImportPreview(
+            {fixture.input, fixture.video, disguised});
+        assert(confirmedMediaImportDuplicate(plan));
+        // The duplicate marker precedes deletion, exactly as in production.
+        const auto marked = fixture.input / "Disguised Film.duplicate.php";
+        fs::rename(disguised, marked);
+        LocalMediaImportSource source{fixture.input, fixture.video, marked};
+        source.sourceDevice = plan.sourceDevice;
+        source.sourceInode = plan.sourceInode;
+        source.sourceBytes = plan.sourceBytes;
+        source.sourceMtimeSeconds = plan.sourceMtimeSeconds;
+        source.sourceMtimeNanoseconds = plan.sourceMtimeNanoseconds;
+        const auto evidence = mediaImportSourceEvidence(
+            marked, plan.sourceDevice, plan.sourceInode, plan.sourceBytes,
+            plan.sourceMtimeSeconds, plan.sourceMtimeNanoseconds);
+        assert(cleanupConfirmedDuplicateSource(source, evidence) ==
+               MediaImportCleanupOutcome::removed);
+        assert(!fs::exists(marked) && fs::exists(recording / "00001.ts"));
+    }
+
+    // Dozens of text subtitle tracks must not overflow the inventory probe.
+    {
+        const auto srt = fixture.root / "many.srt";
+        std::ofstream(srt) << "1\n00:00:00,100 --> 00:00:00,900\nhi\n";
+        const auto many = fixture.input / "Many Subtitles.mkv";
+        std::vector<std::string> mux{"/usr/bin/ffmpeg", "-nostdin", "-v",
+            "error", "-i", fixture.source.string(), "-i", srt.string(),
+            "-map", "0"};
+        for (int i = 0; i < 50; ++i) mux.insert(mux.end(), {"-map", "1"});
+        mux.insert(mux.end(), {"-c", "copy", "-c:s", "srt"});
+        for (int i = 0; i < 50; ++i)
+            mux.insert(mux.end(), {"-metadata:s:s:" + std::to_string(i),
+                "language=ger"});
+        mux.insert(mux.end(), {"-y", many.string()});
+        assert(runner.tools.run(mux, false).exitCode == 0);
+        const auto recording = executeRemuxImport(
+            inspectImport({fixture.input, fixture.video, many}),
+            runner, [](const ImportPlan&) {});
+        assert(fs::is_regular_file(recording / "00001.ts"));
+    }
+
     std::cout << "MEDIA_IMPORT_BITMAP_SUBTITLES=PASS codecs=PGS,DVD packets_and_timestamps_preserved=YES\n";
 
     if (bitmapOnly) return 0;
