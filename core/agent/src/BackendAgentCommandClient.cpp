@@ -1034,7 +1034,8 @@ bool reconcileBackendAgentCommandState(
                 failure == "ffmpeg_timeout" ||
                 failure == "ffmpeg_failed" ||
                 failure == "vdr_index_failed" ||
-                failure == "source_removal_uncertain";
+                failure == "source_removal_uncertain" ||
+                failure == "publication_uncertain";
             createResult(
                 state,
                 outcome == vdrsuite::mediatools::MediaImportAgentOutcome::submitted

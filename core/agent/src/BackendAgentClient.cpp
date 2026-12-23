@@ -2492,15 +2492,40 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
          << "\",\"handlerVersion\":\"" << jsonEscape(installed.version)
          << "\",\"handlerSha256\":\"" << jsonEscape(installed.sha256)
          << "\"";
-    // Answer Core's last recovery request. Only IDs of this very snapshot.
-    std::string unpublished;
-    std::istringstream probes(pendingMediaImportProbeSourceIds_);
-    for (std::string id; scanError.empty() && std::getline(probes, id, ',');)
-        if (std::find(ids.begin(), ids.end(), id) != ids.end() &&
-            config_.mediaImportExecutor->sourceProvablyUnpublished(id))
-            unpublished += (unpublished.empty() ? "\"" : ",\"") + id + "\"";
-    if (!unpublished.empty())
-        body << ",\"unpublishedSourceIds\":[" << unpublished << "]";
+    // Answer Core's last recovery request with one archive walk, only for IDs
+    // of this very snapshot. An unchanged negative answer waits 5 minutes.
+    const auto probeNow = std::chrono::steady_clock::now();
+    unprovenProbeTokens_.erase(std::remove_if(unprovenProbeTokens_.begin(),
+        unprovenProbeTokens_.end(), [&](const auto& entry) {
+            return probeNow - entry.second >= std::chrono::minutes(5);
+        }), unprovenProbeTokens_.end());
+    if (scanError.empty() && !pendingMediaImportProbeTokens_.empty()) {
+        std::istringstream probes(pendingMediaImportProbeTokens_);
+        std::vector<std::string> tokens, wanted;
+        for (std::string token; std::getline(probes, token, ',');) {
+            if (std::any_of(unprovenProbeTokens_.begin(),
+                    unprovenProbeTokens_.end(), [&](const auto& entry) {
+                        return entry.first == token;
+                    })) continue;
+            const auto id = token.substr(token.rfind('|') + 1);
+            if (std::find(ids.begin(), ids.end(), id) == ids.end()) continue;
+            tokens.push_back(token);
+            if (std::find(wanted.begin(), wanted.end(), id) == wanted.end())
+                wanted.push_back(id);
+        }
+        const auto proven = wanted.empty() ? std::vector<std::string>{}
+            : config_.mediaImportExecutor->unpublishedSources(wanted);
+        std::string answer;
+        for (const auto& token : tokens)
+            if (std::find(proven.begin(), proven.end(),
+                    token.substr(token.rfind('|') + 1)) != proven.end())
+                answer += (answer.empty() ? "\"" : ",\"") +
+                    jsonEscape(token) + "\"";
+            else
+                unprovenProbeTokens_.emplace_back(token, probeNow);
+        if (!answer.empty())
+            body << ",\"unpublishedTokens\":[" << answer << "]";
+    }
     if (!scanError.empty())
         body << ",\"scanError\":\"" << scanError << "\"";
     // The Core may request ONE previously authorized opaque source ID in
@@ -2552,11 +2577,11 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
     pendingMediaImportPreviewSourceId_.clear();
     pendingMediaImportPreviewCodecHint_.clear();
     pendingMediaImportPreviewDurationHint_ = 0;
-    pendingMediaImportProbeSourceIds_.clear();
+    pendingMediaImportProbeTokens_.clear();
     std::string probeRequest;
-    if (jsonString(response.body, "probeSourceIds", probeRequest) &&
-        probeRequest.size() <= 16U * 65U)
-        pendingMediaImportProbeSourceIds_ = probeRequest;
+    if (jsonString(response.body, "probeTokens", probeRequest) &&
+        probeRequest.size() <= 16U * 321U)
+        pendingMediaImportProbeTokens_ = probeRequest;
     std::string requestedPreview;
     if (jsonString(response.body, "previewSourceId", requestedPreview) &&
         requestedPreview.size() >= 16U && requestedPreview.size() <= 64U &&
@@ -2637,8 +2662,20 @@ bool BackendAgentClientRuntime::keepMediaImportAlive(std::string& reasonCode)
     if (std::chrono::steady_clock::now() - lastImportObservation_ >=
             std::chrono::seconds(30)) {
         lastImportObservation_ = std::chrono::steady_clock::now();
+        // Listing only: no preview ffprobe or archive walk while the worker
+        // is being supervised. Pending requests are kept for later.
+        const auto preview = pendingMediaImportPreviewSourceId_;
+        const auto codec = pendingMediaImportPreviewCodecHint_;
+        const auto duration = pendingMediaImportPreviewDurationHint_;
+        const auto probes = pendingMediaImportProbeTokens_;
+        pendingMediaImportPreviewSourceId_.clear();
+        pendingMediaImportProbeTokens_.clear();
         std::string observationReason;
         publishMediaImportSourceObservation(observationReason);
+        pendingMediaImportPreviewSourceId_ = preview;
+        pendingMediaImportPreviewCodecHint_ = codec;
+        pendingMediaImportPreviewDurationHint_ = duration;
+        pendingMediaImportProbeTokens_ = probes;
     }
     return true;
 }

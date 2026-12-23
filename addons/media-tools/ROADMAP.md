@@ -124,16 +124,24 @@ Die ursprünglichen detaillierten Produktverträge gelten unverändert, soweit s
 
 ## MT.REC7 – Fehlgeschlagene Direktimporte sicher abschließen
 
-- Core nennt dem Agent in der Antwort der Quellenmeldung ungeklärte Importquellen
-  (`probeSourceIds`). Der Agent meldet nur dann `unpublishedSourceIds`, wenn er
-  die Importsperre des Aufnahmeverzeichnisses exklusiv erhält und ein
-  vollständiger Durchlauf keine Aufnahme dieser Quelle findet. Core schließt den
-  Vorgang dann als `failed_verified`. Gilt auch für Altaufträge. Kein Replay.
-- Jeder Zweifel (Sperre belegt oder fehlt, Lesefehler, passende Aufnahme) lässt
-  den Vorgang ungeklärt. Wurde veröffentlicht und die Rückmeldung verloren,
-  bleibt er ebenfalls ungeklärt.
-- Laufzeitprüfung: Überragt nur eine Untertitelspur Bild und Ton, zählt das Ende
-  der Video-/Audiopakete statt der Containerdauer.
-- Während eines Imports meldet der Agent die Quellen alle 30 s neu, damit der
-  Katalog im Core (90 s) nicht verfällt.
-- Offen: Die Ursache von Mickey 17 und Rebel Moon ist nicht belegt.
+- Freigabe nur mit zwei Nachweisen: (1) der Agent hat ein Worker-Ende vor der
+  Veröffentlichung gemeldet (`ffmpeg_failed`, `ffmpeg_timeout`,
+  `vdr_index_failed`, `worker_launch_failed`) und (2) ein Durchlauf unter
+  exklusiver Importsperre findet bei unveränderter Quelle keine Spur.
+- Signal, Unterbrechung, Zeitlimit, Agent-Absturz und Exitcode 81
+  (`publication_uncertain`) bleiben `outcome_unknown`.
+- Nachweise (`probeTokens`/`unpublishedTokens`) sind an Operation, Revision,
+  Command, Backend-Generation und Quelle gebunden. Kein Replay.
+- Jeder Symlink, jede Aufnahme ohne lesbaren Titel, eine fehlende, belegte oder
+  ersetzte Sperre verhindert die Freigabe.
+- Ein Archivdurchlauf für alle Quellen, höchstens 250000 Einträge; 16 Nachweise
+  je Runde rotierend; negative Ergebnisse frühestens nach 5 Minuten erneut.
+- Laufzeit: Die Ausnahme für überlange Untertitel verlangt eine Untertitelspur,
+  berücksichtigt `start_time` und erlaubt höchstens 4 s Abweichung.
+- Während eines Imports nur Quellenliste (alle 30 s), keine Vorschau oder Prüfung.
+- Offen: Ursache von Mickey 17 und Rebel Moon nicht belegt; yaVDR- und
+  MLD-Abnahme ausstehend.
+- V4: unbekannte Worker-Fehler bleiben gesperrt; negative Nachweise werden
+  einzeln gedrosselt. Generationswechsel und unvollständige Archive bleiben
+  bewusst gesperrt, bis ein sicherer Nachweis verfügbar ist.
+  Core und Agent gemeinsam aktualisieren; keine Legacy-Quell-ID-Freigabe.

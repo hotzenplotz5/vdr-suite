@@ -5,6 +5,7 @@
 #include "VdrRecordingCacheRepository.h"
 
 #include <vector>
+#include <atomic>
 #include <functional>
 #include <utility>
 
@@ -95,15 +96,18 @@ public:
         const std::vector<std::string>& observedSourceIds,
         std::int64_t observedAt) const;
 
-    // Source IDs of uncertain imports whose publication the Agent may probe.
+    // Proof requests "operation|revision|command|generation|source" for
+    // uncertain imports whose Agent saw a pre-publication failure. Rotates so
+    // unprovable older operations cannot starve others.
     std::vector<std::string> unpublishedImportCandidates(
-        const std::string& backendId) const;
+        const std::string& backendId, std::uint64_t backendGeneration) const;
 
-    // Closes imports the live Agent proved unpublished AFTER Core received the
-    // uncertain result. Never replays a command or touches a file.
+    // Accepts only tokens that still match the operation exactly, from the
+    // same backend generation, observed after Core received the result.
+    // Never replays a command or touches a file.
     std::size_t reconcileUnpublishedImports(
-        const std::string& backendId,
-        const std::vector<std::string>& unpublishedSourceIds,
+        const std::string& backendId, std::uint64_t backendGeneration,
+        const std::vector<std::string>& provenTokens,
         std::int64_t observedAt) const;
 
     std::size_t reconcileRecordingCache(
@@ -115,6 +119,10 @@ public:
 private:
     bool uncertainImport(
         const vdrsuite::operations::MutationOperation& operation) const;
+    // Empty when the operation is not eligible for an unpublished proof.
+    std::string unpublishedProofToken(
+        const vdrsuite::operations::MutationOperation& operation) const;
+    mutable std::atomic<std::size_t> proofRotation_{0};
 
     bool checkCore(const BackendAgentCommandAssignment& assignment,
                    std::int64_t now, bool requireDispatching,

@@ -1445,16 +1445,38 @@ int main()
             return operations.findById(a.operationId).operation.state;
         };
         assert(state() == State::outcomeUnknown);
-        const auto candidates = coreFence.unpublishedImportCandidates("default");
-        assert(std::find(candidates.begin(), candidates.end(), id) !=
-            candidates.end());
+        const auto generation = a.backendGeneration;
+        const auto candidates =
+            coreFence.unpublishedImportCandidates("default", generation);
+        assert(candidates.size() == 1);
+        const auto token = candidates.front();
+        assert(token.find(a.operationId + "|") == 0 &&
+               token.find("|" + a.commandId + "|") != std::string::npos &&
+               token.substr(token.rfind('|') + 1) == id);
+        assert(coreFence.unpublishedImportCandidates(
+            "default", generation + 1).empty());
+        const auto close = [&](const std::string& proof, std::uint64_t gen,
+                               std::int64_t at) {
+            return coreFence.reconcileUnpublishedImports(
+                "default", gen, {proof}, at);
+        };
+        // Bare source, other revision/command, old clock or other generation.
+        std::string stale = token;
+        stale.insert(stale.find('|') + 1, "9");
+        std::string otherCommand = token;
+        otherCommand.insert(otherCommand.rfind('|'), "x");
+        assert(close(id, generation, 190) == 0);
+        assert(close(stale, generation, 190) == 0);
+        assert(close(otherCommand, generation, 190) == 0);
+        assert(close(token, generation + 1, 190) == 0);
+        assert(close(token, generation, 180) == 0);
+        assert(coreFence.reconcileUnpublishedImports(
+            "other", generation, {token}, 190) == 0);
         assert(coreFence.reconcileUnremovedSources("default", {id}, 190) == 0);
-        assert(coreFence.reconcileUnpublishedImports("default", {}, 190) == 0);
-        assert(coreFence.reconcileUnpublishedImports("default", {id}, 180) == 0);
-        assert(coreFence.reconcileUnpublishedImports("other", {id}, 190) == 0);
         assert(state() == State::outcomeUnknown);
-        assert(coreFence.reconcileUnpublishedImports("default", {id}, 190) == 1);
+        assert(close(token, generation, 190) == 1);
         assert(state() == State::failedVerified);
+        assert(close(token, generation, 191) == 0); // replayed proof
         std::string replayReason;
         assert(coreFence.applyResult(a, unknown, 200, replayReason));
         assert(state() == State::failedVerified);
@@ -1464,6 +1486,48 @@ int main()
         assert(retried.status ==
             vdrsuite::addons::MediaImportOperationAdmissionStatus::accepted);
         assert(retried.operation.operationId != a.operationId);
+
+        // A killed or interrupted Worker may have published and the recording
+        // may since have moved: never eligible, whatever the filesystem says.
+        for (const char* failure : {"worker_failed", "worker_signaled", "worker_interrupted",
+                 "worker_time_limit", "publication_uncertain"}) {
+            apiInput.idempotencyKey = std::string("uncertain_") + failure;
+            const auto next = admission.admit(apiInput);
+            const auto again = assigner.assign(
+                context(ActorType::System, "system_admin"),
+                next.operation.operationId, 201);
+            assert(again.accepted);
+            const auto& b = again.assignment;
+            auto received = ack;
+            received.commandId = b.commandId;
+            received.requestFingerprint = b.requestFingerprint;
+            received.jobId = b.jobId;
+            received.attemptId = b.attemptId;
+            received.claimEpoch = b.claimEpoch;
+            received.receivedAt = 202;
+            assert(service.receipt(context(ActorType::Agent, "actor_agent"),
+                received, 202).accepted);
+            auto lost = unknown;
+            lost.commandId = b.commandId;
+            lost.requestFingerprint = b.requestFingerprint;
+            lost.jobId = b.jobId;
+            lost.attemptId = b.attemptId;
+            lost.claimEpoch = b.claimEpoch;
+            lost.completedAt = 203;
+            lost.boundedDiagnostics =
+                std::string("media_import_failure:") + failure;
+            service.setMediaImportResultApply(
+                [&](const BackendAgentCommandAssignment& original,
+                    const BackendAgentCommandResult& outcome, std::string& why) {
+                    return coreFence.applyResult(original, outcome, 203, why);
+                });
+            assert(service.result(context(ActorType::Agent, "actor_agent"),
+                lost, 203).accepted);
+            assert(operations.findById(b.operationId).operation.state ==
+                State::outcomeUnknown);
+            assert(coreFence.unpublishedImportCandidates(
+                "default", generation).empty());
+        }
     }
 
     // Poll isolation: a long SQLite statement on the main daemon handle

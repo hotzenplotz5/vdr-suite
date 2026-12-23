@@ -98,7 +98,8 @@ public:
     std::string takeRecordingEvidence() override;
     std::string takeMarkerEvidence() override;
     std::string takeFailureCode() override;
-    bool sourceProvablyUnpublished(const std::string& sourceId) override;
+    std::vector<std::string> unpublishedSources(
+        const std::vector<std::string>& sourceIds) override;
 private:
     bool inspectResolvedSource(
         const std::string& sourceId,

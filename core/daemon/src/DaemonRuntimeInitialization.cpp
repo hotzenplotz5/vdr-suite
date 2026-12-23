@@ -1005,15 +1005,16 @@ bool DaemonRuntime::initialize()
                       << backend << ", operations=" << closed << std::endl;
     };
     mediaImportCatalog_->unpublishedObserved = [this](
-        const std::string& backend, const std::vector<std::string>& proven,
-        std::int64_t observedAt) {
+        const std::string& backend, std::uint64_t generation,
+        const std::vector<std::string>& proven, std::int64_t observedAt) {
         if (!mediaImportOperationFence_) return std::vector<std::string>{};
         const auto closed = mediaImportOperationFence_->reconcileUnpublishedImports(
-            backend, proven, observedAt);
+            backend, generation, proven, observedAt);
         if (closed != 0)
             std::cout << "Media Import closed as not published: backend="
                       << backend << ", operations=" << closed << std::endl;
-        return mediaImportOperationFence_->unpublishedImportCandidates(backend);
+        return mediaImportOperationFence_->unpublishedImportCandidates(
+            backend, generation);
     };
     mediaImportCatalog_->localAccessKey = [](const std::string& backend) -> std::string {
         namespace paths = vdrsuite::mediatools::paths;
@@ -2449,7 +2450,8 @@ bool DaemonRuntime::initialize()
                                         "worker_failed", "worker_interrupted",
                                         "worker_time_limit", "ffmpeg_timeout",
                                         "ffmpeg_failed", "vdr_index_failed",
-                                        "source_removal_uncertain"})
+                                        "source_removal_uncertain",
+                                        "publication_uncertain"})
                                         if (code == allowed)
                                             result.operation.failureCode = code;
                                 }

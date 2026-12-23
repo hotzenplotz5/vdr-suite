@@ -734,10 +734,10 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
         !jsonString(request.body, "handlerVersion", handlerVersion) ||
         !jsonString(request.body, "handlerSha256", handlerSha256))
         return errorResponse(400, "invalid_media_import_sources_observation");
-    std::vector<std::string> unpublishedIds;
-    if (request.body.find("\"unpublishedSourceIds\"") != std::string::npos &&
-        !jsonStringArray(request.body, "unpublishedSourceIds",
-                         unpublishedIds, 16U, 64U))
+    std::vector<std::string> provenTokens;
+    if (request.body.find("\"unpublishedTokens\"") != std::string::npos &&
+        !jsonStringArray(request.body, "unpublishedTokens",
+                         provenTokens, 16U, 320U))
         return errorResponse(400, "invalid_media_import_probe_result");
     BackendAgentMediaImportCatalog::Preview preview;
     if (request.body.find("\"previewFailureCode\"") != std::string::npos &&
@@ -792,15 +792,17 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
     std::string probe;
     if (scanError.empty() && mediaImportCatalog_->unpublishedObserved) {
         std::vector<std::string> proven;
-        for (const auto& id : unpublishedIds)
+        for (const auto& token : provenTokens) {
+            const auto id = token.substr(token.rfind('|') + 1);
             if (std::find(sourceIds.begin(), sourceIds.end(), id) != sourceIds.end())
-                proven.push_back(id);
-        for (const auto& id :
-             mediaImportCatalog_->unpublishedObserved(backendId, proven, now))
-            probe += (probe.empty() ? "" : ",") + id;
+                proven.push_back(token);
+        }
+        for (const auto& token : mediaImportCatalog_->unpublishedObserved(
+                 backendId, generation, proven, now))
+            probe += (probe.empty() ? "" : ",") + token;
     }
     const std::string probeField = probe.empty()
-        ? std::string{} : ",\"probeSourceIds\":\"" + probe + "\"";
+        ? std::string{} : ",\"probeTokens\":\"" + probe + "\"";
     // A user may choose film B while the Agent is still inspecting film A.
     // Ignore the stale A result rather than wedging the Agent's normal
     // observation loop with HTTP 409. Never put stale details in the catalog.

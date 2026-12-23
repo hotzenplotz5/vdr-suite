@@ -280,11 +280,19 @@ ImportPreview inspectImportPreview(const ImportRequest& request,
 // read-only browser preview instead of rejecting it as a write attempt.
 ImportPlan inspectImportPreview(const ImportRequest& request);
 
-// Read-only recovery proof for an import with an uncertain result. True only
-// while no worker holds this video root's import lock AND a complete walk of
-// the video root finds no recording published from this source. Any doubt
-// (lock busy or missing, unreadable entry, matching recording) returns false.
-bool mediaImportProvablyUnpublished(const ImportRequest& request) noexcept;
+// Read-only consistency check for an import that already has positive evidence
+// of a pre-publication failure; absence of a recording alone proves nothing.
+// True only for an unchanged source while this video root's import lock is held
+// exclusively and ONE complete walk finds no trace of its publication. Any
+// doubt returns false. One walk serves all requests of one video root.
+std::vector<bool> mediaImportProvablyUnpublished(
+    const std::vector<ImportRequest>& requests) noexcept;
+inline bool mediaImportProvablyUnpublished(const ImportRequest& request) noexcept
+{
+    const auto result = mediaImportProvablyUnpublished(
+        std::vector<ImportRequest>{request});
+    return result.size() == 1 && result[0];
+}
 // Read-only reinspection of an explicitly selected .duplicate source.
 // Reconstruct the pre-marker title and require a matching complete VDR recording.
 ImportPlan inspectMarkedDuplicatePreview(const ImportRequest& request);

@@ -489,7 +489,8 @@ public:
     // Fixed, path-free failure code from the single native worker execution.
     // Never expose raw FFmpeg stderr or filesystem paths through the API.
     // Read-only; see mediaImportProvablyUnpublished().
-    virtual bool sourceProvablyUnpublished(const std::string&) { return false; }
+    virtual std::vector<std::string> unpublishedSources(
+        const std::vector<std::string>&) { return {}; }
     virtual std::string takeFailureCode() { return {}; }
     // A confirmed Core readback may cleanup the same backend-local source.
     // Default fails closed; no browser-supplied filesystem paths.

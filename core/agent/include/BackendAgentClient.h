@@ -259,7 +259,9 @@ private:
     std::string agentInstanceId_;
     std::string lastMediaImportObservationStatus_; // path-free transition log only
     std::string pendingMediaImportPreviewSourceId_; // ephemeral one-source read
-    std::string pendingMediaImportProbeSourceIds_; // comma separated, from Core
+    std::string pendingMediaImportProbeTokens_; // comma separated, from Core
+    std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>>
+        unprovenProbeTokens_; // per-token negative result
     std::chrono::steady_clock::time_point lastImportObservation_{};
     std::string pendingMediaImportPreviewCodecHint_;
     std::uint64_t pendingMediaImportPreviewDurationHint_ = 0;

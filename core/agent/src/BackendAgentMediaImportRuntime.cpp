@@ -152,16 +152,27 @@ bool BackendAgentMediaImportRuntime::listTrustedSourceObservationCached(
         codecHint, durationHint, preview, installed);
 }
 
-bool BackendAgentMediaImportRuntime::sourceProvablyUnpublished(
-    const std::string& sourceId)
+std::vector<std::string> BackendAgentMediaImportRuntime::unpublishedSources(
+    const std::vector<std::string>& sourceIds)
 {
     try {
-        vdrsuite::mediatools::LocalMediaImportSource local;
-        return inventory_.resolve(backendId_, sourceId, local) &&
-            vdrsuite::mediatools::mediaImportProvablyUnpublished(
+        std::vector<std::string> ids;
+        std::vector<vdrsuite::mediatools::ImportRequest> requests;
+        for (const auto& id : sourceIds) {
+            vdrsuite::mediatools::LocalMediaImportSource local;
+            if (!inventory_.resolve(backendId_, id, local)) continue;
+            ids.push_back(id);
+            requests.push_back(
                 {local.sourceRoot, local.videoRoot, local.sourceFile});
+        }
+        const auto proven =
+            vdrsuite::mediatools::mediaImportProvablyUnpublished(requests);
+        std::vector<std::string> result;
+        for (std::size_t i = 0; i < ids.size(); ++i)
+            if (proven[i]) result.push_back(ids[i]);
+        return result;
     } catch (...) {
-        return false;
+        return {};
     }
 }
 

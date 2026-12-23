@@ -1,5 +1,6 @@
 #include "MediaImport.h"
 
+#include <map>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -457,7 +458,27 @@ double probeDuration(ProcessRunner& runner, const fs::path& file) {
 // End of the video/audio timeline near `from`. A container duration also
 // covers subtitle tracks, which are not muxed into the recording. Reads only
 // the tail; returns 0 when it cannot be established.
-double audioVideoEnd(ProcessRunner& runner, const fs::path& file, double from) {
+double audioVideoEnd(ProcessRunner& runner, const fs::path& file,
+                     double outputDuration) {
+    // Packet timestamps are absolute: a source may start far from zero. The
+    // relaxation also requires a stream that is not muxed into the recording.
+    const auto extra = runner.run({
+        runner.executable(MediaTool::ffprobe), "-v", "error",
+        "-select_streams", "s", "-show_entries", "stream=index",
+        "-of", "default=nw=1", file.string()}, true);
+    if (extra.exitCode != 0 || extra.output.find("index=") == std::string::npos)
+        return 0.0;
+    const auto first = runner.run({
+        runner.executable(MediaTool::ffprobe), "-v", "error",
+        "-show_entries", "format=start_time",
+        "-of", "default=nw=1:nk=1", file.string()}, true);
+    double start = 0.0;
+    try {
+        if (first.exitCode != 0) return 0.0;
+        start = std::stod(first.output);
+    } catch (...) { return 0.0; }
+    if (!std::isfinite(start)) return 0.0;
+    const double from = start + outputDuration - 30.0;
     double end = 0.0;
     for (const char* streams : {"v:0", "a"}) {
         const auto result = runner.run({
@@ -482,7 +503,7 @@ double audioVideoEnd(ProcessRunner& runner, const fs::path& file, double from) {
             } catch (...) {} // N/A fields carry no timing.
         }
     }
-    return std::isfinite(end) ? end : 0.0;
+    return std::isfinite(end) && end > start ? end - start : 0.0;
 }
 
 void runRequired(ProcessRunner& runner, MediaTool tool,
@@ -1091,68 +1112,135 @@ static std::string nativeImportOrigin(const ImportPlan& plan)
         std::to_string(plan.sourceMtimeNanoseconds) + "\n";
 }
 
-bool mediaImportProvablyUnpublished(const ImportRequest& request) noexcept
+namespace {
+constexpr std::size_t kMaxProofEntries = 250000;
+
+bool sameObject(const struct stat& a, const struct stat& b)
 {
-    try {
-        const ImportPlan plan = inspectImportPreview(request);
-        // Never create the lock: its absence gives no exclusion proof (for
-        // example an unmounted video root).
-        const auto lockName = plan.videoRoot / ".vdr-suite-media-import.lock";
-        FdGuard lock(::open(lockName.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
-        if (lock.fd < 0 || ::flock(lock.fd, LOCK_EX | LOCK_NB) != 0)
-            return false;
-        const std::string origin = nativeImportOrigin(plan);
-        // Throws on any unreadable directory: an incomplete walk proves nothing.
-        // Private staging directories were never published.
-        for (auto it = fs::recursive_directory_iterator(plan.videoRoot);
-             it != fs::recursive_directory_iterator(); ++it) {
-            const auto status = it->symlink_status();
-            // An external directory may contain published recordings.
-            if (fs::is_symlink(status)) return false;
-            if (!fs::is_directory(status)) continue;
-            const auto& path = it->path();
-            // lost+found is root-only and never a publication target.
-            if ((path.parent_path() == plan.videoRoot &&
-                 path.filename() == "lost+found") ||
-                path.filename().string().rfind(".vdr-suite-import-", 0) == 0) {
-                it.disable_recursion_pending();
-                continue;
-            }
-            if (path.extension() != ".rec" && path.extension() != ".del")
-                continue;
-            it.disable_recursion_pending();
-            const auto originPath = path / ".vdr-suite-import-origin";
-            if (fs::exists(fs::symlink_status(originPath))) {
-                std::ifstream input(originPath, std::ios::binary);
-                const std::string content(
-                    (std::istreambuf_iterator<char>(input)),
-                    std::istreambuf_iterator<char>());
-                if (!input || content == origin ||
-                    content == "vdr-suite-import-origin/legacy-title " +
-                        plan.title + "\n")
-                    return false;
-            }
-            const auto infoPath = path / "info";
-            if (!fs::exists(fs::symlink_status(infoPath))) return false;
-            std::ifstream info(infoPath, std::ios::binary);
-            if (!info) return false;
-            std::string line;
-            bool sameTitle = false, broadcast = false, hasTitle = false;
-            while (std::getline(info, line)) {
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                if (line.rfind("T ", 0) == 0) {
-                    hasTitle = hasTitle || line.size() > 2;
-                    sameTitle = sameTitle || line.substr(2) == plan.title;
-                }
-                // The importer writes no channel record; VDR recordings do.
-                if (line.rfind("C ", 0) == 0) broadcast = true;
-            }
-            if (info.bad() || !hasTitle || (sameTitle && !broadcast)) return false;
-        }
-        return true;
-    } catch (...) {
-        return false;
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+// Marks every plan for which this recording is, or might be, its publication.
+void matchRecording(const fs::path& path, const std::vector<ImportPlan>& plans,
+                    std::vector<bool>& clean)
+{
+    std::vector<std::string> titles;
+    std::string origin;
+    bool hasOrigin = false, broadcast = false;
+    const auto originPath = path / ".vdr-suite-import-origin";
+    if (fs::exists(fs::symlink_status(originPath))) {
+        require(fs::is_regular_file(fs::symlink_status(originPath)),
+                "unproven recording origin");
+        std::ifstream input(originPath, std::ios::binary);
+        origin.assign(std::istreambuf_iterator<char>(input),
+                      std::istreambuf_iterator<char>());
+        require(input && !origin.empty(), "unreadable recording origin");
+        hasOrigin = true;
     }
+    // Missing or damaged metadata anywhere leaves the proof incomplete.
+    const auto infoPath = path / "info";
+    require(fs::is_regular_file(fs::symlink_status(infoPath)),
+            "recording without info");
+    std::ifstream info(infoPath, std::ios::binary);
+    require(static_cast<bool>(info), "unreadable recording info");
+    for (std::string line; std::getline(info, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.size() > 2 && line.rfind("T ", 0) == 0)
+            titles.push_back(line.substr(2));
+        // The importer writes no channel record; VDR recordings do.
+        if (line.rfind("C ", 0) == 0) broadcast = true;
+    }
+    require(!info.bad() && !titles.empty(), "damaged recording info");
+    for (std::size_t i = 0; i < plans.size(); ++i) {
+        const auto& plan = plans[i];
+        const bool sameTitle = !broadcast &&
+            std::find(titles.begin(), titles.end(), plan.title) != titles.end();
+        const bool sameOrigin = hasOrigin &&
+            (origin == nativeImportOrigin(plan) ||
+             origin == "vdr-suite-import-origin/legacy-title " +
+                 plan.title + "\n");
+        if (sameTitle || sameOrigin) clean[i] = false;
+    }
+}
+
+// All plans share one video root.
+std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans)
+{
+    std::vector<bool> clean(plans.size(), false);
+    const fs::path root = plans.front().videoRoot;
+    // Never create the lock: its absence gives no exclusion proof.
+    const auto lockName = root / ".vdr-suite-media-import.lock";
+    FdGuard lock(::open(lockName.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    struct stat rootBefore{}, held{};
+    if (lock.fd < 0 || ::lstat(root.c_str(), &rootBefore) != 0 ||
+        ::fstat(lock.fd, &held) != 0 || !S_ISREG(held.st_mode) ||
+        held.st_nlink != 1 || held.st_dev != rootBefore.st_dev ||
+        ::flock(lock.fd, LOCK_EX | LOCK_NB) != 0)
+        return clean;
+    clean.assign(plans.size(), true);
+    std::size_t entries = 0;
+    // Throws on any unreadable directory: an incomplete walk proves nothing.
+    for (auto it = fs::recursive_directory_iterator(root);
+         it != fs::recursive_directory_iterator(); ++it) {
+        require(++entries <= kMaxProofEntries, "recording walk too large");
+        const auto& path = it->path();
+        const auto status = it->symlink_status();
+        // A linked directory may hold or hide a published recording.
+        require(!fs::is_symlink(status), "linked entry in video root");
+        if (!fs::is_directory(status)) continue;
+        // Root-only, and private staging was never published.
+        if ((path.parent_path() == root && path.filename() == "lost+found") ||
+            path.filename().string().rfind(".vdr-suite-import-", 0) == 0) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (path.extension() != ".rec" && path.extension() != ".del") continue;
+        it.disable_recursion_pending();
+        matchRecording(path, plans, clean);
+    }
+    // The lock name, the root and every source must still be the same objects.
+    struct stat rootAfter{}, named{};
+    require(::lstat(root.c_str(), &rootAfter) == 0 &&
+            sameObject(rootBefore, rootAfter) &&
+            ::lstat(lockName.c_str(), &named) == 0 && sameObject(held, named),
+            "video root changed during proof");
+    for (std::size_t i = 0; i < plans.size(); ++i) {
+        struct stat source{};
+        if (::lstat(plans[i].sourceFile.c_str(), &source) != 0 ||
+            !S_ISREG(source.st_mode) ||
+            static_cast<std::uint64_t>(source.st_dev) != plans[i].sourceDevice ||
+            static_cast<std::uint64_t>(source.st_ino) != plans[i].sourceInode ||
+            static_cast<std::uint64_t>(source.st_size) != plans[i].sourceBytes ||
+            source.st_mtim.tv_sec != plans[i].sourceMtimeSeconds ||
+            source.st_mtim.tv_nsec != plans[i].sourceMtimeNanoseconds)
+            clean[i] = false;
+    }
+    return clean;
+}
+} // namespace
+
+std::vector<bool> mediaImportProvablyUnpublished(
+    const std::vector<ImportRequest>& requests) noexcept
+{
+    std::vector<bool> result(requests.size(), false);
+    std::map<fs::path, std::pair<std::vector<ImportPlan>,
+                                 std::vector<std::size_t>>> roots;
+    for (std::size_t i = 0; i < requests.size(); ++i) {
+        try {
+            auto plan = inspectImportPreview(requests[i]);
+            auto& group = roots[plan.videoRoot];
+            group.second.push_back(i);
+            group.first.push_back(std::move(plan));
+        } catch (...) {} // That source stays unproven.
+    }
+    for (const auto& entry : roots) {
+        try {
+            const auto clean = proveRoot(entry.second.first);
+            for (std::size_t i = 0; i < clean.size(); ++i)
+                result[entry.second.second[i]] = clean[i];
+        } catch (...) {} // The whole root stays unproven.
+    }
+    return result;
 }
 
 bool confirmedMediaImportDuplicate(const ImportPlan& plan)
@@ -1543,9 +1631,10 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     bool complete = std::fabs(inputDuration - outputDuration) <= tolerance;
     if (!complete && outputDuration < inputDuration) {
         const double mediaEnd =
-            audioVideoEnd(runner, stagedSource, outputDuration - 30.0);
+            audioVideoEnd(runner, stagedSource, outputDuration);
         complete = mediaEnd > 0.0 &&
-            std::fabs(mediaEnd - outputDuration) <= tolerance;
+            // Absolute bound: the 2 % container tolerance does not apply here.
+            std::fabs(mediaEnd - outputDuration) <= 4.0;
     }
     require(complete,
             "import duration differs from source; incomplete output rejected");
@@ -1650,6 +1739,12 @@ bool NativeProcessRunner::refreshForNextJob() {
 
 ProcessResult NativeProcessRunner::run(const std::vector<std::string>& args,
                                        bool captureOutput) {
+    // Only the packet-tail probe may return more than the small default.
+    const bool packetProbe = std::find(args.begin(),
+        args.end(), "-read_intervals") !=
+        args.end();
+    const std::size_t captureLimit =
+        packetProbe ? kMaxCapturedOutput : kMaxProcessOutput;
     require(!args.empty() && !args[0].empty() && args[0][0] == '/',
             "absolute external command required");
     int pipefd[2]{-1, -1};
@@ -1724,7 +1819,7 @@ ProcessResult NativeProcessRunner::run(const std::vector<std::string>& args,
                 const ssize_t count = ::read(pipefd[0], buffer.data(), buffer.size());
                 if (count > 0) {
                     if (result.output.size() +
-                        static_cast<std::size_t>(count) <= kMaxCapturedOutput)
+                        static_cast<std::size_t>(count) <= captureLimit)
                         result.output.append(buffer.data(), static_cast<std::size_t>(count));
                     else failed = true;
                 } else if (count == 0) {

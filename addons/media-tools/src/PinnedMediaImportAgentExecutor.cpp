@@ -269,7 +269,10 @@ MediaImportAgentOutcome runPinned(
                     WIFEXITED(status) && WEXITSTATUS(status) == 74
                         ? "vdr_incompatible_video_profile" :
                     WIFEXITED(status) && WEXITSTATUS(status) == 75
-                        ? "invalid_media_encoding_settings" : "worker_failed";
+                        ? "invalid_media_encoding_settings" :
+                    // The rename itself failed without a definitive errno.
+                    WIFEXITED(status) && WEXITSTATUS(status) == 81
+                        ? "publication_uncertain" : "worker_failed";
                 const int exitStatus = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
                 const char* diagnostic = importWorkerDiagnosticReason(exitStatus);
                 if (backendAgentCommandValidAssignment(assignment)) {

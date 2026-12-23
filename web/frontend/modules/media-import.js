@@ -753,8 +753,9 @@
     const notice = element('div', 'media-import-lock');
     notice.appendChild(element('p', 'media-import-lock-reason',
       'Import gesperrt: Ein früherer Auftrag für diese Datei ist ungeklärt. ' +
-      'Die technische Eignung ist davon unabhängig. Der Backend-Agent prüft ' +
-      'im Hintergrund, ob dabei eine Aufnahme entstanden ist.'));
+      'Die technische Eignung ist davon unabhängig. Freigegeben wird nur, ' +
+      'wenn der Abbruch vor der Veröffentlichung nachweisbar ist; sonst ' +
+      'bleibt die Sperre bestehen.'));
     const check = element('button', 'media-import-lock-check',
       'Diesen Vorgang prüfen');
     check.type = 'button';

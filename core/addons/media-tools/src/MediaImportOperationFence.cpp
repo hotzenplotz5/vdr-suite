@@ -648,37 +648,71 @@ bool MediaImportOperationFence::uncertainImport(
         sourceId == op.resourceId;
 }
 
-std::vector<std::string> MediaImportOperationFence::unpublishedImportCandidates(
-    const std::string& backendId) const
+std::string MediaImportOperationFence::unpublishedProofToken(
+    const vdrsuite::operations::MutationOperation& op) const
 {
-    std::vector<std::string> ids;
+    if (!uncertainImport(op)) return {};
+    static const std::string prefix = "agent.media.import:";
+    const auto commandId = op.resultReference.substr(prefix.size());
+    const auto result = commands_.resultForCommand(commandId);
+    // Absence of a recording is not proof (it may have been moved). Require
+    // the Agent's own observation that the Worker ended before publishing.
+    static const std::string category = "media_import_failure:";
+    if (!result || result->boundedDiagnostics.compare(0, category.size(),
+                                                      category) != 0)
+        return {};
+    const auto failure = result->boundedDiagnostics.substr(category.size());
+    if (failure != "ffmpeg_failed" &&
+        failure != "ffmpeg_timeout" && failure != "vdr_index_failed" &&
+        failure != "worker_launch_failed")
+        return {};
+    return op.operationId + "|" + op.operationRevision + "|" +
+        commandId + "|" + std::to_string(op.backendGeneration) + "|" +
+        op.resourceId;
+}
+
+std::vector<std::string> MediaImportOperationFence::unpublishedImportCandidates(
+    const std::string& backendId, std::uint64_t backendGeneration) const
+{
+    std::vector<std::string> all;
     const auto pending = operations_.listByActionFamilyAndStates("media.import",
         {vdrsuite::operations::MutationOperationState::outcomeUnknown}, 256);
-    if (!pending.ok()) return ids;
-    for (const auto& op : pending.operations)
-        if (ids.size() < 16U && op.backendId == backendId && uncertainImport(op) &&
-            std::find(ids.begin(), ids.end(), op.resourceId) == ids.end())
-            ids.push_back(op.resourceId);
-    return ids;
+    if (!pending.ok()) return all;
+    for (const auto& op : pending.operations) {
+        if (op.backendId != backendId ||
+            op.backendGeneration != backendGeneration)
+            continue;
+        const auto token = unpublishedProofToken(op);
+        if (!token.empty()) all.push_back(token);
+    }
+    if (all.size() <= 16U) return all;
+    const auto start = proofRotation_.fetch_add(16U) % all.size();
+    std::vector<std::string> page;
+    for (std::size_t i = 0; i < 16U; ++i)
+        page.push_back(all[(start + i) % all.size()]);
+    return page;
 }
 
 std::size_t MediaImportOperationFence::reconcileUnpublishedImports(
-    const std::string& backendId,
-    const std::vector<std::string>& unpublishedSourceIds,
-    std::int64_t observedAt) const
+    const std::string& backendId, std::uint64_t backendGeneration,
+    const std::vector<std::string>& provenTokens, std::int64_t observedAt) const
 {
     using State = vdrsuite::operations::MutationOperationState;
-    if (backendId.empty() || unpublishedSourceIds.empty()) return 0;
+    if (backendId.empty() || provenTokens.empty()) return 0;
     const auto pending = operations_.listByActionFamilyAndStates(
         "media.import", {State::outcomeUnknown}, 256);
     if (!pending.ok()) return 0;
     std::size_t closed = 0;
     for (const auto& op : pending.operations) {
-        if (op.backendId != backendId || observedAt <= op.updatedAt ||
-            std::find(unpublishedSourceIds.begin(), unpublishedSourceIds.end(),
-                      op.resourceId) == unpublishedSourceIds.end() ||
-            !uncertainImport(op))
+        if (op.backendId != backendId ||
+            op.backendGeneration != backendGeneration ||
+            observedAt <= op.updatedAt)
             continue;
+        const auto token = unpublishedProofToken(op);
+        if (token.empty() || std::find(provenTokens.begin(), provenTokens.end(),
+                                       token) == provenTokens.end())
+            continue;
+        // Compare-and-swap on the revision named in the token.
         if (!operations_.transition(op.operationId, op.operationRevision,
                 State::outcomeUnknown, State::failedVerified,
                 op.resultReference, observedAt).ok())

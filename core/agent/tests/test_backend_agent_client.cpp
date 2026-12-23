@@ -1399,10 +1399,11 @@ public:
             ids, labels, partial, selectedSourceId, preview);
     }
     std::vector<std::string> probed;
-    bool sourceProvablyUnpublished(const std::string& id) override
+    std::vector<std::string> unpublishedSources(
+        const std::vector<std::string>& ids) override
     {
-        probed.push_back(id);
-        return true;
+        probed.insert(probed.end(), ids.begin(), ids.end());
+        return ids;
     }
     bool authorize(const BackendAgentCommandAssignment& value,
                    const std::string& backend,
@@ -1574,15 +1575,15 @@ void test_media_import_actual_agent_runtime_no_double_dispatch()
                  "\"reasonCode\":\"no_command_available\"}"));
         assert(runtime.heartbeat(reason));
     };
-    round(6, "{\"outcome\":\"accepted\",\"probeSourceIds\":"
-             "\"source_00000000001,scan_not_listed\"}");
+    round(6, "{\"outcome\":\"accepted\",\"probeTokens\":"
+             "\"op_a|3|cmd_a|8|source_00000000001,op_b|3|cmd_b|8|scan_not_listed\"}");
     assert(executor.probed.empty());
     round(7, "{\"outcome\":\"accepted\"}");
     assert(executor.probed ==
         std::vector<std::string>{"source_00000000001"});
     assert(std::any_of(transport.bodies.begin(), transport.bodies.end(),
         [](const std::string& body) {
-            return body.find("\"unpublishedSourceIds\":[\"source_00000000001\"]") !=
+            return body.find("\"unpublishedTokens\":[\"op_a|3|cmd_a|8|source_00000000001\"]") !=
                 std::string::npos;
         }));
 

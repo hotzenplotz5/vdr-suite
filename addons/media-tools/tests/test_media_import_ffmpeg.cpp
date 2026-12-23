@@ -389,6 +389,82 @@ int main(int argc, char** argv) {
     fs::rename(fixture.root / "lock.moved",
                fixture.video / ".vdr-suite-media-import.lock");
 
+    // Recovery consistency check: one walk, several sources, doubts stay.
+    {
+        const auto other = fixture.input / "Unpublished.mkv";
+        fs::copy_file(lateSource, other);
+        const ImportRequest fresh{fixture.input, fixture.video, other};
+        const auto batch = mediaImportProvablyUnpublished(
+            std::vector<ImportRequest>{lateRequest, fresh});
+        assert(batch.size() == 2 && !batch[0] && batch[1]);
+        for (int i = 0; i < 3000; ++i) {
+            const auto rec = fixture.video / "archive" / std::to_string(i) /
+                "2020-01-01.00.00.0-0.rec";
+            fs::create_directories(rec);
+            std::ofstream(rec / "info") << "T Programme " << i << "\n";
+        }
+        assert(mediaImportProvablyUnpublished(fresh));
+        const auto same = fixture.video / "tv" / "2020-01-01.00.00.0-0.rec";
+        fs::create_directories(same);
+        std::ofstream(same / "info") << "C S19.2E-1 x\nT Unpublished\n";
+        assert(mediaImportProvablyUnpublished(fresh)); // broadcast, same title
+        std::ofstream(same / "info") << "T Unpublished\n";
+        assert(!mediaImportProvablyUnpublished(fresh));
+        fs::remove_all(same.parent_path());
+        const auto damaged = inspectImportPreview(fresh).titleDirectory /
+            "2020-01-01.00.00.0-0.rec";
+        fs::create_directories(damaged);
+        assert(!mediaImportProvablyUnpublished(fresh)); // metadata missing
+        fs::remove_all(damaged.parent_path());
+        fs::create_directory_symlink(fixture.input,
+            fixture.video / "linked.rec");
+        assert(!mediaImportProvablyUnpublished(fresh));
+        fs::remove(fixture.video / "linked.rec");
+        assert(mediaImportProvablyUnpublished(fresh));
+    }
+
+    // Non-zero start timestamps must not defeat the subtitle correction, and a
+    // really truncated recording must still be rejected.
+    {
+        const auto offset = fixture.input / "OffsetLate.mkv";
+        assert(runner.tools.run({
+            "/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-i",
+            lateSource.string(), "-map", "0", "-c", "copy",
+            "-output_ts_offset", "100", "-y", offset.string()},
+            false).exitCode == 0);
+        const auto published = executeRemuxImport(
+            inspectImport({fixture.input, fixture.video, offset}), runner,
+            [](const ImportPlan&) {});
+        assert(fs::exists(published / "00001.ts"));
+        struct Truncating final : ProcessRunner {
+            ProcessRunner& inner;
+            explicit Truncating(ProcessRunner& r) : inner(r) {}
+            std::string executable(MediaTool tool) const override {
+                return inner.executable(tool);
+            }
+            ProcessResult run(const std::vector<std::string>& args,
+                              bool capture) override {
+                auto changed = args;
+                if (std::find(args.begin(), args.end(), "mpegts") != args.end() &&
+                    std::find(args.begin(), args.end(), "-i") != args.end())
+                    changed.insert(changed.end() - 1, {"-t", "1"});
+                return inner.run(changed, capture);
+            }
+        } truncating(runner);
+        const auto cut = fixture.input / "Truncated.mkv";
+        fs::copy_file(lateSource, cut);
+        bool rejected = false;
+        try {
+            executeRemuxImport(inspectImport({fixture.input, fixture.video, cut}),
+                truncating, [](const ImportPlan&) {});
+        } catch (const std::exception& error) {
+            rejected = std::string(error.what()).find("duration differs") !=
+                std::string::npos;
+        }
+        assert(rejected);
+        assert(mediaImportProvablyUnpublished({fixture.input, fixture.video, cut}));
+    }
+
     std::cout << "MEDIA_SHRINK_REAL_FFMPEG_SMOKE=PASS"
               << " original_preserved=YES candidate_published_new=YES"
               << " hevc_packets=" << shrinkingResult.packets << "\n";
