@@ -1,0 +1,507 @@
+diff --git a/addons/media-tools/ROADMAP.md b/addons/media-tools/ROADMAP.md
+index 7eb0673f8..63bd97a1d 100644
+--- a/addons/media-tools/ROADMAP.md
++++ b/addons/media-tools/ROADMAP.md
+@@ -145,3 +145,20 @@ Die ursprünglichen detaillierten Produktverträge gelten unverändert, soweit s
+   einzeln gedrosselt. Generationswechsel und unvollständige Archive bleiben
+   bewusst gesperrt, bis ein sicherer Nachweis verfügbar ist.
+   Core und Agent gemeinsam aktualisieren; keine Legacy-Quell-ID-Freigabe.
++
++## MT.REC8 (V5) – Diagnose, reale Importfehler, Altaufträge
++
++V4-Praxis (yaVDR): gebaut und installiert, drei Dublettenlöschungen erfolgreich;
++zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
++`test-phase63-command-delivery-runtime` schlug auf `41b82029` fehl (offen).
++
++- Mehr als etwa 45 eingebettete Untertitelspuren sprengten die 4096-Byte-Grenze
++  der Untertitelabfrage (reproduziert; Abbruch nach dem Remux mit Exitcode 1).
++- Matroska mit fremder Endung (`.php`) verlor PGS/DVD-Untertitel; maßgeblich ist
++  jetzt der EBML-Kopf (reproduziert).
++- Der Agent liest Worker-STDERR begrenzt (8 KiB), protokolliert nur Phase und
++  feste Kategorien. STDERR ist ausschließlich Diagnose, kein Freigabenachweis.
++- Altaufträge mit worker_failed bleiben gesperrt; V4-Nachweispflicht bleibt.
++- Offen: Ursache des Sofortabbruchs bei Mickey 17 nicht reproduziert; Textspuren
++  aus dem Container werden weiterhin nicht übernommen; reale Abnahme auf yaVDR
++  und MLD ausstehend.
+diff --git a/addons/media-tools/include/MediaImport.h b/addons/media-tools/include/MediaImport.h
+index 33d614d33..897910ba1 100644
+--- a/addons/media-tools/include/MediaImport.h
++++ b/addons/media-tools/include/MediaImport.h
+@@ -83,11 +83,27 @@ inline constexpr ImportWorkerDiagnostic kImportWorkerDiagnostics[] = {
+     {103, "bitmap subtitle staging budget exhausted", "subtitle_budget_exhausted"},
+     {104, "bitmap subtitle track count mismatch", "subtitle_track_count_mismatch"},
+     {105, "invalid VDR destination hierarchy", "destination_hierarchy_invalid"},
+-    {106, "invalid VDR destination component", "destination_component_invalid"}
++    {106, "invalid VDR destination component", "destination_component_invalid"},
++    {107, "cannot inspect bitmap subtitle inventory", "subtitle_inventory_failed"},
++    {108, "bitmap subtitle sidecar missing or reached output limit", "subtitle_output_invalid"},
++    {109, "ffprobe failed", "source_probe_failed"},
++    {110, "cannot inspect source video codec", "source_probe_failed"},
++    {111, "cannot inspect source audio codecs", "source_probe_failed"},
++    {112, "cannot verify media duration", "duration_probe_failed"},
++    {113, "invalid media duration", "duration_probe_failed"},
++    {114, "another import owns the backend lock", "import_lock_busy"},
++    {115, "unsupported source extension", "source_extension_unsupported"},
++    {116, "bitmap subtitle readback mismatch", "subtitle_readback_mismatch"},
++    {117, "source resolves outside import root", "source_outside_root"},
++    {118, "NFO title changed during import", "metadata_changed"},
++    {119, "cannot create private staging directory", "staging_create_failed"}
+ };
+ inline int importWorkerDiagnosticExitCode(const std::string& message) {
+     for (const auto& entry : kImportWorkerDiagnostics)
+         if (message == entry.message) return entry.status;
++    // Readback messages end in the track number.
++    if (message.rfind("bitmap subtitle ", 0) == 0 &&
++        message.find(" on track ") != std::string::npos) return 116;
+     return 1;
+ }
+ inline const char* importWorkerDiagnosticReason(int status) {
+diff --git a/addons/media-tools/src/MediaImport.cpp b/addons/media-tools/src/MediaImport.cpp
+index 66f0d04c8..ec2a20118 100644
+--- a/addons/media-tools/src/MediaImport.cpp
++++ b/addons/media-tools/src/MediaImport.cpp
+@@ -1398,7 +1398,7 @@ std::vector<ImportBitmapTrack> probeImportBitmapTracks(
+         "-of", "compact=p=0:nk=0", path.string()});
+     const auto report = runner.run(argv, true);
+     require(report.exitCode == 0 && !report.timedOut &&
+-            report.output.size() < kMaxProcessOutput,
++            report.output.size() < kMaxCapturedOutput,
+             "cannot inspect bitmap subtitle inventory");
+     std::vector<ImportBitmapTrack> tracks;
+     std::istringstream lines(report.output);
+@@ -1442,7 +1442,14 @@ void stageEmbeddedBitmapSubtitles(ProcessRunner& runner, const fs::path& source,
+     auto extension = source.extension().string();
+     std::transform(extension.begin(), extension.end(), extension.begin(),
+         [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+-    if (extension != ".mkv") return;
++    // A Matroska file may carry any accepted name; recognise its EBML header.
++    if (extension != ".mkv") {
++        char magic[4]{};
++        std::ifstream input(source, std::ios::binary);
++        if (!input.read(magic, sizeof magic) ||
++            std::string(magic, sizeof magic) != "\x1a\x45\xdf\xa3")
++            return;
++    }
+     const auto tracks = probeImportBitmapTracks(runner, source, false);
+     if (tracks.empty()) return;
+     require(remainingOutputBytes > 0, "bitmap subtitle staging budget exhausted");
+@@ -1482,6 +1489,12 @@ void stageEmbeddedBitmapSubtitles(ProcessRunner& runner, const fs::path& source,
+         require(actual[i].hasPackets, "bitmap subtitle packet readback empty on track " + track);
+     }
+ }
++// Fixed stage names on stderr for diagnostics only.
++bool reportStage(const char* stage) {
++    const std::string line = std::string("MEDIA_IMPORT_STAGE=") + stage + "\n";
++    return ::write(STDERR_FILENO, line.data(), line.size()) ==
++        static_cast<ssize_t>(line.size());
++}
+ } // namespace
+ 
+ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+@@ -1503,6 +1516,7 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+     const auto before = signature(plan.sourceFile);
+     require(static_cast<std::uintmax_t>(before.size) == plan.sourceBytes, "source changed");
+ 
++    reportStage("start");
+     // Per-VDR-root interprocess exclusion. The lock file remains owned by the
+     // backend worker; no stale-PID guessing or global /tmp 0777 job directory.
+     const auto lockName = plan.videoRoot / ".vdr-suite-media-import.lock";
+@@ -1532,7 +1546,9 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+     // The reserve accounts for this complete source snapshot plus remux.
+     const auto stagedSource =
+         stage.path / ("input" + plan.sourceFile.extension().string());
++    reportStage("copy");
+     stageVerifiedSource(plan, before, stagedSource);
++    reportStage("probe");
+     const auto probe = runner.run({
+         runner.executable(MediaTool::ffprobe), "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1",
+@@ -1620,7 +1636,9 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+         "-fs", std::to_string(outputLimit), "-f", "mpegts",
+         "-y", output.string()
+     });
++    reportStage("remux");
+     runRequired(runner, MediaTool::ffmpeg, encode);
++    reportStage("verify");
+     require(nonemptyRegular(output), "import output missing or empty");
+     require(fs::file_size(output) < outputLimit,
+             "import output reached size limit; incomplete recording rejected");
+@@ -1667,8 +1685,10 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+             "import output has incompatible MPEG-TS or audio");
+     // Share the established output budget with the sidecar. Both outputs
+     // stay private and are promoted together only after readback and indexing.
++    reportStage("subtitles");
+     stageEmbeddedBitmapSubtitles(runner, stagedSource, stagedRecording,
+         outputLimit - fs::file_size(output));
++    reportStage("index");
+     runRequired(runner, MediaTool::vdr,
+                 {runner.executable(MediaTool::vdr), "--genindex=" + stagedRecording.string()});
+     require(nonemptyRegular(stagedRecording / "index"), "VDR index missing or empty");
+@@ -1704,6 +1724,7 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+     require(!fs::exists(destination), "destination recording already exists");
+     // Prefer the kernel's atomic no-replace operation. Older kernels and
+     // some filesystems do not implement its flags.
++    reportStage("publish");
+     promoteImportRecording(stagedRecording, destination);
+     newDirectories.paths.clear(); // retain directories only after visible .rec exists
+     notifyVdrRecordingsChanged(plan.videoRoot);
+@@ -1740,9 +1761,13 @@ bool NativeProcessRunner::refreshForNextJob() {
+ ProcessResult NativeProcessRunner::run(const std::vector<std::string>& args,
+                                        bool captureOutput) {
+     // Only the packet-tail probe may return more than the small default.
+-    const bool packetProbe = std::find(args.begin(),
+-        args.end(), "-read_intervals") !=
+-        args.end();
++    // Subtitle inventories grow with the track count (Blu-ray and web
++    // releases carry dozens), so they share the larger bounded ceiling.
++    const auto selected = std::find(args.begin(), args.end(), "-select_streams");
++    const bool packetProbe =
++        std::find(args.begin(), args.end(), "-read_intervals") != args.end() ||
++        (selected != args.end() && selected + 1 != args.end() &&
++         *(selected + 1) == "s");
+     const std::size_t captureLimit =
+         packetProbe ? kMaxCapturedOutput : kMaxProcessOutput;
+     require(!args.empty() && !args[0].empty() && args[0][0] == '/',
+diff --git a/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp b/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
+index 3c76177db..398bbcba3 100644
+--- a/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
++++ b/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
+@@ -24,6 +24,56 @@
+ #include <vector>
+ 
+ namespace vdrsuite::mediatools {
++namespace {
++// Bounded view of the Worker's stderr. Only fixed stage names and fixed
++// keywords ever leave this class; raw text is never journalled or persisted.
++struct WorkerStderr {
++    std::string tail;
++    const char* stage = "unknown";
++    bool started = false;
++    bool publishing = false;
++
++    void drain(int fd) {
++        char bytes[1024];
++        // Bounded per call so a chatty child cannot starve supervision.
++        for (int round = 0; round < 256; ++round) {
++            const ssize_t count = ::read(fd, bytes, sizeof bytes);
++            if (count < 0 && errno == EINTR) continue;
++            if (count <= 0) break;
++            tail.append(bytes, static_cast<std::size_t>(count));
++            for (const char* name : {"start", "copy", "probe", "remux",
++                     "verify", "subtitles", "index", "publish"}) {
++                const std::string marker =
++                    std::string("MEDIA_IMPORT_STAGE=") + name + "\n";
++                const auto at = tail.find(marker);
++                if (at == std::string::npos) continue;
++                stage = name;
++                if (std::string(name) == "start") started = true;
++                if (std::string(name) == "publish") publishing = true;
++                tail.erase(at, marker.size());
++            }
++            if (tail.size() > 8192) tail.erase(0, tail.size() - 8192);
++        }
++    }
++
++    const char* detail() const {
++        static constexpr const char* known[][2] = {
++            {"No space left", "no_space"},
++            {"Permission denied", "permission_denied"},
++            {"Read-only file system", "read_only"},
++            {"Input/output error", "io_error"},
++            {"Unsupported channel layout", "audio_channel_layout"},
++            {"Error while opening encoder", "encoder_open_failed"},
++            {"Could not write header", "mux_header_failed"},
++            {"Invalid data found", "invalid_data"}};
++        for (const auto& entry : known)
++            if (tail.find(entry[0]) != std::string::npos) return entry[1];
++        return "none";
++    }
++};
++
++} // namespace
++
+ namespace {
+ std::int64_t unixNow()
+ {
+@@ -182,10 +232,22 @@ MediaImportAgentOutcome runPinned(
+     }
+     (void)::fcntl(capture[0], F_SETFD, FD_CLOEXEC);
+     (void)::fcntl(capture[1], F_SETFD, FD_CLOEXEC);
++    int diagnostics[2] = {-1, -1};
++    if (::pipe(diagnostics) != 0) {
++        ::close(capture[0]);
++        ::close(capture[1]);
++        failureCode = "worker_launch_failed";
++        return MediaImportAgentOutcome::unknown;
++    }
++    (void)::fcntl(diagnostics[0], F_SETFD, FD_CLOEXEC);
++    (void)::fcntl(diagnostics[1], F_SETFD, FD_CLOEXEC);
+-    if (::fcntl(capture[0], F_SETFL, O_NONBLOCK) != 0)
++    if (::fcntl(capture[0], F_SETFL, O_NONBLOCK) != 0 ||
++        ::fcntl(diagnostics[0], F_SETFL, O_NONBLOCK) != 0)
+     {
+         ::close(capture[0]);
+         ::close(capture[1]);
++        ::close(diagnostics[0]);
++        ::close(diagnostics[1]);
+         failureCode = "worker_launch_failed";
+         return MediaImportAgentOutcome::unknown;
+     }
+@@ -194,6 +256,8 @@ MediaImportAgentOutcome runPinned(
+     {
+         ::close(capture[0]);
+         ::close(capture[1]);
++        ::close(diagnostics[0]);
++        ::close(diagnostics[1]);
+         failureCode = "worker_launch_failed";
+         return MediaImportAgentOutcome::unknown;
+     }
+@@ -203,20 +267,22 @@ MediaImportAgentOutcome runPinned(
+         // This shared kernel lock must live for the *handler* lifetime,
+         // including ffmpeg descendants if the Agent parent crashes.
+         if (!runLock.inheritInExecChild() || ::setsid() < 0) ::_exit(127);
+-        const int devnull = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
+-        if (devnull < 0 ||
+-            ::dup2(capture[1], STDOUT_FILENO) < 0 ||
+-            ::dup2(devnull, STDERR_FILENO) < 0)
++        if (::dup2(capture[1], STDOUT_FILENO) < 0 ||
++            ::dup2(diagnostics[1], STDERR_FILENO) < 0)
+             ::_exit(127);
+         ::close(capture[1]);
+-        ::close(devnull);
++        ::close(diagnostics[0]);
++        ::close(diagnostics[1]);
+         ::fexecve(fd, argv.data(), environment);
+         ::_exit(127);
+     }
+     ::close(capture[1]);
++    ::close(diagnostics[1]);
++    WorkerStderr errors;
+     std::string output;
+     bool overflow = false;
+     const auto drain = [&]() {
++        errors.drain(diagnostics[0]);
+         char bytes[1024];
+         while (true)
+         {
+@@ -257,6 +323,7 @@ MediaImportAgentOutcome runPinned(
+         {
+             drain();
+             ::close(capture[0]);
++            ::close(diagnostics[0]);
+             if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+                 failureCode = WIFSIGNALED(status)
+                     ? "worker_signaled" :
+@@ -275,11 +342,12 @@ MediaImportAgentOutcome runPinned(
+                         ? "publication_uncertain" : "worker_failed";
+                 const int exitStatus = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+                 const char* diagnostic = importWorkerDiagnosticReason(exitStatus);
+                 if (backendAgentCommandValidAssignment(assignment)) {
+                     std::fprintf(stderr,
+-                        "MEDIA_IMPORT_WORKER_DIAG operation=%s backend=%s exit=%d reason=%s\n",
++                        "MEDIA_IMPORT_WORKER_DIAG operation=%s backend=%s exit=%d reason=%s stage=%s detail=%s\n",
+                         assignment.operationId.c_str(), assignment.backendId.c_str(),
+-                        exitStatus, diagnostic ? diagnostic : failureCode.c_str());
++                        exitStatus, diagnostic ? diagnostic : failureCode.c_str(),
++                        errors.stage, errors.detail());
+                 }
+                 return MediaImportAgentOutcome::unknown;
+             }
+@@ -291,6 +359,7 @@ MediaImportAgentOutcome runPinned(
+         if (waited < 0)
+         {
+             ::close(capture[0]);
++            ::close(diagnostics[0]);
+             failureCode = "worker_interrupted";
+             return MediaImportAgentOutcome::unknown;
+         }
+@@ -300,6 +369,7 @@ MediaImportAgentOutcome runPinned(
+     ::kill(pid, SIGKILL);
+     while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+     ::close(capture[0]);
++    ::close(diagnostics[0]);
+     failureCode = "worker_time_limit";
+     return MediaImportAgentOutcome::unknown;
+ }
+diff --git a/addons/media-tools/tests/fake_pinned_media_import_receipt.cpp b/addons/media-tools/tests/fake_pinned_media_import_receipt.cpp
+index f587bedf3..31565cdde 100644
+--- a/addons/media-tools/tests/fake_pinned_media_import_receipt.cpp
++++ b/addons/media-tools/tests/fake_pinned_media_import_receipt.cpp
+@@ -1,6 +1,7 @@
+ // Executable-only isolated CI fixture. It NEVER creates a recording and
+ // intentionally simulates just the pinned importer's commit output contract.
+ #include <iostream>
++#include <unistd.h>
+ #include <string>
+ 
+ int main(int argc, char** argv)
+@@ -11,6 +12,22 @@ int main(int argc, char** argv)
+         std::cerr << "MEDIA_IMPORT_ERROR=/private/fixture-source.mp4\n";
+         return 76; // fixed missing-index diagnostic, no actual file writes
+     }
++    // Failure scenarios selected by the synthetic source name.
++    if (argc == 6 && std::string(argv[4]).find("scenario-") != std::string::npos) {
++        const std::string name = argv[4];
++        if (name.find("silent") != std::string::npos) return 1;
++        std::cerr << "MEDIA_IMPORT_STAGE=start\nMEDIA_IMPORT_STAGE=remux\n";
++        if (name.find("publishing") != std::string::npos) {
++            std::cerr << "MEDIA_IMPORT_STAGE=publish\n";
++            return 1;
++        }
++        // Far more than a pipe holds: the Agent must keep draining.
++        for (int i = 0; i < 20000; ++i)
++            std::cerr << "private /secret/path noise " << std::string(200, 'x') << "\n";
++        std::cerr << "Unsupported channel layout\n";
++        if (name.find("hang") != std::string::npos) ::sleep(60);
++        return name.find("subtitle") != std::string::npos ? 107 : 1;
++    }
+     if (argc != 6 || std::string(argv[1]) != "import" ||
+         std::string(argv[5]) != "--confirm-writes")
+         return 2;
+diff --git a/addons/media-tools/tests/test_media_import_ffmpeg.cpp b/addons/media-tools/tests/test_media_import_ffmpeg.cpp
+index 2d1c819a8..864e090e4 100644
+--- a/addons/media-tools/tests/test_media_import_ffmpeg.cpp
++++ b/addons/media-tools/tests/test_media_import_ffmpeg.cpp
+@@ -1,3 +1,4 @@
++#include "MediaImportDecisionMarker.h"
+ #include "MediaImport.h"
+ #include "MediaCheck.h"
+ #include "MediaShrink.h"
+@@ -267,6 +268,61 @@ int main(int argc, char** argv) {
+            metadata.output.find("Deutsch Forced") != std::string::npos &&
+            metadata.output.find("language=deu") != std::string::npos &&
+            metadata.output.find("forced=1") != std::string::npos);
++    // The same Matroska content under a foreign extension keeps its bitmap
++    // tracks, is never executed, and can be cleaned up as a duplicate.
++    {
++        const auto disguised = fixture.input / "Disguised Film.php";
++        fs::copy_file(bitmapSource, disguised);
++        const auto recording = executeRemuxImport(
++            inspectImport({fixture.input, fixture.video, disguised}),
++            runner, [](const ImportPlan&) {});
++        assert(fs::is_regular_file(recording / "00001.ts") &&
++               fs::is_regular_file(recording / "subtitles.bitmap.mks") &&
++               fs::is_regular_file(recording / "index") &&
++               fs::is_regular_file(recording / "info"));
++        for (const auto& entry : fs::directory_iterator(recording))
++            assert(entry.path().extension() != ".php");
++        const auto plan = inspectImportPreview(
++            {fixture.input, fixture.video, disguised});
++        assert(confirmedMediaImportDuplicate(plan));
++        // The duplicate marker precedes deletion, exactly as in production.
++        const auto marked = fixture.input / "Disguised Film.duplicate.php";
++        fs::rename(disguised, marked);
++        LocalMediaImportSource source{fixture.input, fixture.video, marked};
++        source.sourceDevice = plan.sourceDevice;
++        source.sourceInode = plan.sourceInode;
++        source.sourceBytes = plan.sourceBytes;
++        source.sourceMtimeSeconds = plan.sourceMtimeSeconds;
++        source.sourceMtimeNanoseconds = plan.sourceMtimeNanoseconds;
++        const auto evidence = mediaImportSourceEvidence(
++            marked, plan.sourceDevice, plan.sourceInode, plan.sourceBytes,
++            plan.sourceMtimeSeconds, plan.sourceMtimeNanoseconds);
++        assert(cleanupConfirmedDuplicateSource(source, evidence) ==
++               MediaImportCleanupOutcome::removed);
++        assert(!fs::exists(marked) && fs::exists(recording / "00001.ts"));
++    }
++
++    // Dozens of text subtitle tracks must not overflow the inventory probe.
++    {
++        const auto srt = fixture.root / "many.srt";
++        std::ofstream(srt) << "1\n00:00:00,100 --> 00:00:00,900\nhi\n";
++        const auto many = fixture.input / "Many Subtitles.mkv";
++        std::vector<std::string> mux{"/usr/bin/ffmpeg", "-nostdin", "-v",
++            "error", "-i", fixture.source.string(), "-i", srt.string(),
++            "-map", "0"};
++        for (int i = 0; i < 50; ++i) mux.insert(mux.end(), {"-map", "1"});
++        mux.insert(mux.end(), {"-c", "copy", "-c:s", "srt"});
++        for (int i = 0; i < 50; ++i)
++            mux.insert(mux.end(), {"-metadata:s:s:" + std::to_string(i),
++                "language=ger"});
++        mux.insert(mux.end(), {"-y", many.string()});
++        assert(runner.tools.run(mux, false).exitCode == 0);
++        const auto recording = executeRemuxImport(
++            inspectImport({fixture.input, fixture.video, many}),
++            runner, [](const ImportPlan&) {});
++        assert(fs::is_regular_file(recording / "00001.ts"));
++    }
++
+     std::cout << "MEDIA_IMPORT_BITMAP_SUBTITLES=PASS codecs=PGS,DVD packets_and_timestamps_preserved=YES\n";
+ 
+     if (bitmapOnly) return 0;
+diff --git a/addons/media-tools/tests/test_pinned_media_import_agent_executor.cpp b/addons/media-tools/tests/test_pinned_media_import_agent_executor.cpp
+index 69e8117ec..ac8aa67a3 100644
+--- a/addons/media-tools/tests/test_pinned_media_import_agent_executor.cpp
++++ b/addons/media-tools/tests/test_pinned_media_import_agent_executor.cpp
+@@ -3,6 +3,7 @@
+ #include "MediaToolsImportRunLock.h"
+ #include "MediaImport.h"
+ 
++#include <ctime>
+ #include <openssl/evp.h>
+ 
+ #include <cassert>
+@@ -573,6 +574,42 @@ int main()
+     assert(::waitpid(child, &status, 0) == child);
+     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+ 
++    // Worker failures: bounded stderr, fixed categories, no deadlock.
++    {
++        struct Scenario final : ILocalMediaImportInventory {
++            Inventory base;
++            std::string name;
++            bool resolve(const std::string& backend, const std::string& id,
++                         LocalMediaImportSource& out) override
++            {
++                if (!base.resolve(backend, id, out)) return false;
++                out.sourceFile = "/ci-only/media-in/scenario-" + name + ".ts";
++                return true;
++            }
++        } scenario;
++        Fixture failing(std::getenv("MEDIA_IMPORT_TEST_RECEIPT_BINARY"));
++        Grants failingGrants;
++        PinnedMediaImportAgentExecutor runner(
++            failing.root.string(), "backend", 19, scenario, failingGrants);
++        const auto run = [&](const char* name, int seconds) {
++            scenario.name = name;
++            auto request = command();
++            if (seconds) {
++                request.deadline = std::time(nullptr) + seconds;
++                request.requestFingerprint =
++                    backendAgentCommandFingerprint(request);
++            }
++            assert(runner.authorize(request, "backend", 19));
++            assert(runner.execute(request) == MediaImportAgentOutcome::unknown);
++            return runner.takeFailureCode();
++        };
++        assert(run("silent", 0) == "worker_failed");      // old Worker
++        assert(run("publishing", 0) == "worker_failed");  // may have published
++        assert(run("noisy", 0) == "worker_failed");
++        assert(run("subtitle", 0) == "worker_failed");
++        assert(run("hang", 3) == "worker_time_limit");
++    }
++
+     // This separate reviewed synthetic ELF outputs a committed .rec receipt
+     // but writes no files. It proves the actual pinned fd/pipe parser.
+     const char* receiptBinary = std::getenv(
+diff --git a/mk/addons.mk b/mk/addons.mk
+index 0a82ab655..3c95b2dcc 100644
+--- a/mk/addons.mk
++++ b/mk/addons.mk
+@@ -98,12 +98,14 @@ test-addon-media-import-ffmpeg:
+ 	test -x /usr/bin/ffprobe
+ 	mkdir -p "$(BUILD_DIR)/addons"
+ 	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread \
+-		-I addons/media-tools/include \
++		-I addons/media-tools/include -I core/agent/include \
++		-I core/addons/include -I core/security/include -I core/vdr/include \
+ 		addons/media-tools/src/MediaImport.cpp \
+ 		addons/media-tools/src/MediaCheck.cpp \
+ 		addons/media-tools/src/MediaShrink.cpp \
+ 		addons/media-tools/tests/test_media_import_ffmpeg.cpp \
+-		-o "$(BUILD_DIR)/addons/test_media_import_ffmpeg"
++		addons/media-tools/src/MediaImportDecisionMarker.cpp \
++		-lcrypto -o "$(BUILD_DIR)/addons/test_media_import_ffmpeg"
+ 	"$(BUILD_DIR)/addons/test_media_import_ffmpeg" $(MEDIA_TOOLS_FFMPEG_TEST_ARGS)
+ 
+ # Production source for the non-destructive HEVC review workflow.
