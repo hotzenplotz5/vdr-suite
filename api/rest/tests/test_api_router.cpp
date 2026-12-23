@@ -2475,5 +2475,49 @@ int main()
         << "test_api_router passed"
         << std::endl;
 
+
+    // Public metadata artwork must reach the existing artwork
+    // service only with an authenticated exact backend scope.
+    {
+        const std::string backend = "metadata-artwork-test";
+        const std::string target =
+            "/api/v1/backends/" + backend +
+            "/metadata/artwork"
+            "?externalNamespace=movie&externalId=13"
+            "&posterReference=%2Fexample.jpg";
+
+        auto getArtwork = [&](const std::string& actor,
+                              const std::string& scope,
+                              const std::vector<std::string>& scopes)
+        {
+            return router.handleClientGet(
+                target, actor, "", "", "", "", scope, scopes);
+        };
+
+        const auto admitted = getArtwork(
+            "test-actor", backend, {backend});
+
+        assert(admitted.statusCode == 404);
+        assert(admitted.body.find(
+            "backend_artwork_settings_not_found") !=
+            std::string::npos);
+
+        assert(getArtwork(
+            "", backend, {backend}).statusCode == 403);
+
+        assert(getArtwork(
+            "test-actor", "", {}).statusCode == 403);
+
+        assert(getArtwork(
+            "test-actor", "foreign", {"foreign"}).statusCode == 403);
+
+        assert(getArtwork(
+            "test-actor", backend, {"foreign"}).statusCode == 403);
+
+        assert(getArtwork(
+            "test-actor", backend,
+            {backend, "foreign"}).statusCode == 403);
+    }
+
     return 0;
 }

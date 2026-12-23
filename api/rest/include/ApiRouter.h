@@ -444,6 +444,52 @@ public:
             return response;
         }
 
+        // Reuse the existing TMDB artwork owner within the
+        // explicitly authorized backend scope.
+        {
+            const std::string prefix = "/api/v1/backends/";
+            const std::string suffix = "/metadata/artwork";
+            const auto query = requestTarget.find('?');
+            const auto path = requestTarget.substr(0, query);
+
+            if (path.compare(0, prefix.size(), prefix) == 0 &&
+                path.size() > prefix.size() + suffix.size() &&
+                path.compare(path.size() - suffix.size(),
+                             suffix.size(), suffix) == 0)
+            {
+                const auto backendId = path.substr(
+                    prefix.size(),
+                    path.size() - prefix.size() - suffix.size());
+
+                if (!actorRef.empty() &&
+                    !backendId.empty() &&
+                    backendId != "*" &&
+                    authorizedBackendRef == backendId &&
+                    authorizedBackendRefs.size() == 1U &&
+                    authorizedBackendRefs.front() == backendId)
+                {
+                    const auto target =
+                        "/api/backends/" + backendId +
+                        "/settings/series-artwork/candidate-image" +
+                        (query == std::string::npos
+                            ? std::string()
+                            : requestTarget.substr(query));
+
+                    if (SeriesArtworkSettingsApiRuntime::instance()
+                            .tryHandleGet(target, response))
+                    {
+                        return response;
+                    }
+                }
+
+                response.statusCode = 403;
+                response.contentType = "application/json";
+                response.body =
+                    R"({"error":"metadata_artwork_scope_denied"})";
+                return response;
+            }
+        }
+
         if (PublicApiRuntime::instance().tryHandleGet(
                 requestTarget,
                 actorRef,

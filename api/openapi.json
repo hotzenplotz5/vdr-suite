@@ -8439,6 +8439,91 @@
         }
       }
     },
+    "/api/v1/backends/{backendId}/metadata/artwork": {
+      "get": {
+        "tags": [
+          "Recording metadata"
+        ],
+        "operationId": "getPublicRecordingMetadataArtwork",
+        "x-vdr-suite-authentication": {
+          "actorRequired": true,
+          "authorization": "authenticated Actor and existing recordings.view@backendId"
+        },
+        "summary": "Read TMDb candidate artwork",
+        "description": "Reuses the existing backend-scoped TMDb candidate image service and artwork cache. Does not assign or import Recording metadata.",
+        "parameters": [
+          {
+            "name": "backendId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "externalNamespace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "movie",
+                "tv",
+                "tv-season",
+                "tv-episode"
+              ],
+              "default": "tv"
+            }
+          },
+          {
+            "name": "externalId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "posterReference",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate artwork image",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Backend scope not authorized"
+          },
+          "404": {
+            "description": "Backend artwork service unavailable"
+          },
+          "502": {
+            "description": "Artwork could not be materialized"
+          },
+          "503": {
+            "description": "Security service unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/backends/{backendId}/metadata/resolve": {
       "post": {
         "tags": [

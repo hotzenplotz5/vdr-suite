@@ -241,6 +241,57 @@ int main()
         assert(fixture.grants.revokeGrant(ActorId, "timers.modify", "default"));
         assert(fixture.grants.revokeGrant(ActorId, "timers.delete", "default"));
 
+
+        // Public metadata artwork uses the existing device credential
+        // and the exact backend-scoped recordings.view permission.
+        const std::string artworkTarget =
+            "/api/v1/backends/default/metadata/artwork"
+            "?externalNamespace=movie&externalId=13"
+            "&posterReference=%2Fexample.jpg";
+
+        const auto artworkAnonymous =
+            fixture.evaluate(artworkTarget);
+        assert(!artworkAnonymous.allowed);
+        assert(artworkAnonymous.rejection.statusCode == 401);
+
+        const auto artworkDenied = fixture.evaluate(
+            artworkTarget, fixture.validAuthorization());
+        assert(!artworkDenied.allowed);
+        assert(artworkDenied.rejection.statusCode == 403);
+
+        assert(fixture.grants.ensureGrant(
+            ActorId, "recordings.view", "default"));
+
+        const auto artworkAllowed = fixture.evaluate(
+            artworkTarget, fixture.validAuthorization());
+
+        assert(artworkAllowed.allowed);
+        assert(artworkAllowed.deviceAuthenticated);
+        assert(!artworkAllowed.protectedMutation);
+        assert(artworkAllowed.authorizationDecision.permission ==
+            "recordings.view");
+        assert(artworkAllowed.authorizationDecision.backendId ==
+            "default");
+        assert(artworkAllowed.authorizedBackendIds ==
+            (std::vector<std::string>{"default"}));
+
+        const auto artworkForeign = fixture.evaluate(
+            "/api/v1/backends/foreign/metadata/artwork"
+            "?externalNamespace=movie&externalId=13"
+            "&posterReference=%2Fexample.jpg",
+            fixture.validAuthorization());
+
+        assert(!artworkForeign.allowed);
+        assert(artworkForeign.rejection.statusCode == 403);
+
+        assert(fixture.grants.revokeGrant(
+            ActorId, "recordings.view", "default"));
+
+        const auto artworkRevoked = fixture.evaluate(
+            artworkTarget, fixture.validAuthorization());
+        assert(!artworkRevoked.allowed);
+        assert(artworkRevoked.rejection.statusCode == 403);
+
         // Pairing authenticates identity; it does not grant Recording access.
         const auto recordingsDenied = fixture.evaluate(
             "/api/v1/recordings?backendId=default",

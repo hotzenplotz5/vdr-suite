@@ -297,5 +297,75 @@ int main()
         assert(different.grantRepository.ensureGrant(different.actorId, "epg.view", "backend-b"));
         assert(!different.gate.evaluate(browserGet(different, path)).allowed);
     }
+
+    // Public metadata artwork is read-only and backend-scoped.
+    const std::string metadataArtworkTarget =
+        "/api/v1/backends/backend-a/metadata/artwork"
+        "?externalNamespace=movie&externalId=13"
+        "&posterReference=%2Fexample.jpg";
+
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+
+        assert(fixture.grantRepository.ensureGrant(
+            fixture.actorId, Permission, "backend-a"));
+
+        const auto decision = fixture.gate.evaluate(
+            browserGet(fixture, metadataArtworkTarget));
+
+        assert(decision.allowed);
+        assert(decision.authorizedBackendIds ==
+            (std::vector<std::string>{"backend-a"}));
+    }
+
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+
+        assert(fixture.grantRepository.ensureGrant(
+            fixture.actorId, Permission, "backend-b"));
+
+        const auto decision = fixture.gate.evaluate(
+            browserGet(fixture, metadataArtworkTarget));
+
+        assert(!decision.allowed);
+        assert(decision.rejection.statusCode == 403);
+    }
+
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+
+        assert(fixture.grantRepository.ensureGrant(
+            fixture.actorId, "channels.view", "backend-a"));
+
+        const auto decision = fixture.gate.evaluate(
+            browserGet(fixture, metadataArtworkTarget));
+
+        assert(!decision.allowed);
+        assert(decision.rejection.statusCode == 403);
+    }
+
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+
+        const auto decision = fixture.gate.evaluate(
+            browserGet(fixture, metadataArtworkTarget));
+
+        assert(!decision.allowed);
+        assert(decision.rejection.statusCode == 403);
+    }
+
+    {
+        SecurityHttpGateBrowserTestFixture fixture;
+
+        HttpServerRequest anonymous;
+        anonymous.method = "GET";
+        anonymous.path = metadataArtworkTarget;
+
+        const auto decision = fixture.gate.evaluate(anonymous);
+
+        assert(!decision.allowed);
+        assert(decision.rejection.statusCode == 401);
+    }
+
     return 0;
 }

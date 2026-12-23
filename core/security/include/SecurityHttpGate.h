@@ -624,6 +624,33 @@ public:
                         ch == '_' || ch == '.';
                 });
 
+        const std::string metadataArtworkSuffix = "/metadata/artwork";
+        const bool metadataArtworkPrefix =
+            path.compare(0, mediaImportCapabilityPrefix.size(),
+                         mediaImportCapabilityPrefix) == 0 &&
+            path.size() > mediaImportCapabilityPrefix.size() +
+                metadataArtworkSuffix.size() &&
+            path.compare(path.size() - metadataArtworkSuffix.size(),
+                         metadataArtworkSuffix.size(),
+                         metadataArtworkSuffix) == 0;
+        const std::string publicMetadataArtworkBackendId =
+            metadataArtworkPrefix
+                ? path.substr(mediaImportCapabilityPrefix.size(),
+                    path.size() - mediaImportCapabilityPrefix.size() -
+                    metadataArtworkSuffix.size())
+                : std::string();
+        const bool isPublicMetadataArtwork = request.method == "GET" &&
+            !publicMetadataArtworkBackendId.empty() &&
+            publicMetadataArtworkBackendId.size() <= 128U &&
+            publicMetadataArtworkBackendId != "*" &&
+            publicMetadataArtworkBackendId != "." &&
+            publicMetadataArtworkBackendId != ".." &&
+            std::all_of(publicMetadataArtworkBackendId.begin(),
+                publicMetadataArtworkBackendId.end(), [](unsigned char ch) {
+                    return std::isalnum(ch) || ch == '-' ||
+                        ch == '_' || ch == '.';
+                });
+
         const std::string mediaImportSourcesSuffix = "/media-import-sources";
         const bool isPublicMediaImportSourcesResource =
             path.compare(0, mediaImportCapabilityPrefix.size(),
@@ -1413,6 +1440,7 @@ public:
              isPublicEpgNowNext ||
              isPublicRecordingDetail ||
              isPublicRecordingArtwork ||
+             isPublicMetadataArtwork ||
              path == "/api/v1/search" ||
              path == "/api/v1/native-timers" ||
              path == "/api/v1/native-timers/conflicts/live" ||
@@ -2056,6 +2084,52 @@ public:
 
             gate.authorizationDecision = decision;
             gate.authorizedBackendIds = {checkRead.backendId};
+            gate.allowed = true;
+            return gate;
+        }
+
+        if (isPublicMetadataArtwork)
+        {
+            if (!gate.context.authenticated())
+                return rejectAuthentication(gate);
+
+            AuthorizationRequest artworkRequest;
+            artworkRequest.permission = "recordings.view";
+            artworkRequest.action = "metadata.recording.artwork";
+            artworkRequest.backendId = publicMetadataArtworkBackendId;
+
+            const AuthorizationDecision decision =
+                authorizationService_.authorize(
+                    gate.context, artworkRequest);
+
+            if (!appendDecisionEvent(gate.context, decision, ""))
+            {
+                gate.rejection = errorResponse(
+                    503,
+                    "accountability_unavailable",
+                    "Security accountability persistence is unavailable",
+                    gate.context,
+                    false,
+                    gate.publicApiV1);
+                return gate;
+            }
+
+            if (!decision.allowed)
+            {
+                gate.rejection = errorResponse(
+                    authenticationFailure(decision) ? 401 : 403,
+                    decision.reasonCode,
+                    messageForReason(decision.reasonCode),
+                    gate.context,
+                    authenticationFailure(decision),
+                    gate.publicApiV1);
+                return gate;
+            }
+
+            gate.authorizationDecision = decision;
+            gate.authorizedBackendIds = {
+                publicMetadataArtworkBackendId
+            };
             gate.allowed = true;
             return gate;
         }

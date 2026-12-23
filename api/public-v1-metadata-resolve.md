@@ -124,3 +124,37 @@ Quellcode ist noch nicht als reales yaVDR-Deployment von META7.2 abgenommen.
 Die Samsung- und VIDAA-Repositorys müssen den neuen API-v1-Aufruf selbst
 integrieren und auf echten TVs abnehmen; die Server-Schnittstelle ist dafür
 nun zentral definiert.
+
+
+## Public-v1-Kandidaten-Artwork
+
+`GET /api/v1/backends/{backendId}/metadata/artwork`
+
+Der authentifizierte Client verwendet seine vorhandene
+`recordings.view`-Berechtigung für den angeforderten Backendkontext.
+
+Query-Parameter:
+
+- `externalNamespace` (optional, Standard: tv)
+- `externalId`
+- `posterReference`
+
+Die Werte stammen aus dem vorhandenen Metadata-Kandidaten.
+
+Beispiel:
+
+    GET /api/v1/backends/default/metadata/artwork?externalNamespace=movie&externalId=13&posterReference=%2Fexample.jpg
+
+Der Endpunkt liefert bei Erfolg die Bilddaten mit dem vom
+vorhandenen Artwork-Service ermittelten Content-Type.
+
+Browser-Sessions und gekoppelte Geräte verwenden denselben
+Backend-Scope. Es werden keine neuen Grants benötigt.
+
+Der vorhandene TMDb-Provider und Artwork-Cache bleiben
+die einzigen Eigentümer der Bildmaterialisierung.
+Keine Metadatenzuweisung, kein Import, keine zweite Datenbank.
+
+Die bisherige Artwork-Settings-Route bleibt unverändert.
+
+Status: Quellcode-Slice; produktive Laufzeitabnahme ausstehend.
