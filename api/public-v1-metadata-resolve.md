@@ -146,7 +146,7 @@ Beispiel:
     GET /api/v1/backends/default/metadata/artwork?externalNamespace=movie&externalId=13&posterReference=%2Fexample.jpg
 
 Der Endpunkt liefert bei Erfolg die Bilddaten mit dem vom
-vorhandenen Artwork-Service ermittelten Content-Type.
+vorhandenen Artwork-Service ermittelten Content-Type. Erfolgreiche JPEG-, PNG- und WebP-Antworten erhalten wie die Aufnahme-Artwork-API `Cache-Control: private, max-age=300`. Clients dürfen nur nach aktueller autorisierter Kandidatenauflösung exakt referenzierte Bilder im selben Credential-/Backend-Kontext wiederverwenden. Resolver-JSON bleibt `no-store`; Fehler werden nicht als Bilder gecacht.
 
 Browser-Sessions und gekoppelte Geräte verwenden denselben
 Backend-Scope. Es werden keine neuen Grants benötigt.

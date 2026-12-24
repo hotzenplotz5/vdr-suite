@@ -478,6 +478,17 @@ public:
                     if (SeriesArtworkSettingsApiRuntime::instance()
                             .tryHandleGet(target, response))
                     {
+                        // Same bounded private image policy as recording
+                        // artwork, only after the existing actor/backend
+                        // authorization and successful materialization.
+                        if (response.statusCode == 200 && !response.body.empty() &&
+                            (response.contentType == "image/jpeg" ||
+                             response.contentType == "image/png" ||
+                             response.contentType == "image/webp"))
+                        {
+                            response.headers.emplace("Cache-Control", "private, max-age=300");
+                            response.headers.emplace("X-Content-Type-Options", "nosniff");
+                        }
                         return response;
                     }
                 }
