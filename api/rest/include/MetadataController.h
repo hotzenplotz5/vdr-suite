@@ -80,7 +80,8 @@ public:
         int seasonNumber,
         int episodeNumber,
         int releaseYear = 0,
-        const std::string& episodeTitle = "");
+        const std::string& episodeTitle = "",
+        bool includeCast = false);
 
     ApiResponse getRecordingMetadataTrailer(
         const std::string& backendId,

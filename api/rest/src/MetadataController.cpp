@@ -401,7 +401,8 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     int seasonNumber,
     int episodeNumber,
     int releaseYear,
-    const std::string& episodeTitle)
+    const std::string& episodeTitle,
+    bool includeCast)
 {
     auto outcome = [](const char* status) {
         ApiResponse response;
@@ -578,7 +579,47 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     if (kind == RecordingMetadataCandidateKind::Movie)
     {
         response.body = "{\"status\":\"matched\",\"mediaType\":\"movie\","
-            "\"movie\":" + serializeCandidate(found) + "}";
+            "\"movie\":" + serializeCandidate(found);
+
+        if (includeCast)
+        {
+            constexpr int VisibleMovieCast = 12;
+            const auto page = provider.movieCredits(
+                found.externalId, VisibleMovieCast);
+
+            const bool available =
+                page.providerAvailable && page.error.empty();
+
+            response.body += ",\"castAvailable\":";
+            response.body += available ? "true" : "false";
+            response.body += ",\"cast\":[";
+
+            bool first = true;
+            if (available)
+            {
+                for (const auto& member : page.cast)
+                {
+                    if (!member.valid()) continue;
+                    if (!first) response.body += ",";
+                    first = false;
+
+                    response.body +=
+                        "{\"externalId\":\"" +
+                        jsonEscape(member.externalId) +
+                        "\",\"name\":\"" +
+                        jsonEscape(member.name) +
+                        "\",\"role\":\"actor\"" +
+                        ",\"characterName\":\"" +
+                        jsonEscape(member.characterName) +
+                        "\",\"profileReference\":\"" +
+                        jsonEscape(member.profileReference) +
+                        "\",\"order\":" +
+                        std::to_string(member.order) + "}";
+                }
+            }
+            response.body += "]";
+        }
+        response.body += "}";
         return response;
     }
 
