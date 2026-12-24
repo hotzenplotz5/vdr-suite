@@ -247,3 +247,30 @@ zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
   Komposition und gepinnter Executor-Build. Reale yaVDR-Regression und
   produktive Abnahme mit Mickey 17/Rebel Moon bleiben offen. Kein
   produktiver Eingriff und keine Änderung am separaten MLD-V9-Stand.
+
+## MT.REC12 – yaVDR-Abnahme und Installationsregression (24.12.2026)
+
+- V8.3: yaVDR meldete PUBLIC_API_ADMISSION, PINNED_EXECUTOR_BUILD,
+  HISTORICAL_IMPORT_CONTROLLED_RETRY, FRONTEND, DEFAULT_BUILD und
+  V83_VALIDATION jeweils PASS. Anschließend produktiv installiert, ohne
+  VDR-Neustart. Historische Wiederholung von Mickey 17 erfolgreich:
+  VDR-Aufnahme bestätigt, in der Aufnahmeliste sichtbar. Rebel Moon wurde
+  nicht erneut importiert; Wiedergabe und Quellenbestand nicht separat geprüft.
+- Konsolidierter getesteter Quellcode V7 bis V8.3 auf
+  `work/media-import-recovery-v7`, Commit
+  `b09ff7cec5ee902c79b6750e099b67f38ad901f3`; SOURCE_IDENTITY=PASS.
+- Installationsbefund: globale und backendbezogene Handler-Freigaben
+  divergierten; vorhandener Abgleich stellte Konsistenz wieder her.
+  Ein älterer API-Client überschrieb IPTV-Methoden; manuelle
+  Quellzusammenführung und PWA-Aktualisierung stellten das Frontend wieder her.
+- Neuer expliziter Modus live-update-approved kombiniert geprüfte
+  Runtime-Installation und Abgleich vorhandener Freigaben. Der
+  Methodenvergleich verweigert Kandidaten mit fehlenden öffentlichen
+  Client-Methoden. Keine automatische JavaScript-Zusammenführung.
+- yaVDR-Test auf `00172e8b3ae8f38f4f43afda69dd9a3c2e06fe02`:
+  INSTALLER_SYNTAX=PASS, FRONTEND_REGRESSION=PASS (11 Tests),
+  APPROVAL_REGRESSION=PASS (13 Tests), INSTALLATION_REGRESSION=PASS.
+  Keine Installation, kein Build, kein Neustart, keine produktive DB-Änderung.
+- Offen: vollständiger kombinierter Runtime-/Freigabe-Rollback bei
+  Rotationsfehler, produktive Abnahme des neuen Installationsmodus,
+  Integration und Praxisabnahme MLD V9.1. Kein Merge nach main.
