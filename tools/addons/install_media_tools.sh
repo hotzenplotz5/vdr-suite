@@ -38,11 +38,20 @@ PYTHON
     --previous-stage "$2" --new-stage "$3" --live-root / \
     --previous-approved-sha256 "$4" --new-approved-sha256 "$5" \
     --backup-dir "$6" --confirm LIVE-UPDATE-REVIEWED
-  # The transaction leaves both services stopped. Never start them if
-  # approval reconciliation fails; retain the transaction and approval backups.
-  python3 "$SCRIPT_DIR/reconcile_media_tools_approvals.py" \
-    --backend-id "$7" --approved-sha256 "$5" --confirm EXISTING-APPROVALS-ONLY ||
-    stop "runtime updated; approval reconciliation failed; services must remain stopped; backup=$6"
+  # Restore the verified previous runtime on rotation failure, then reconcile
+  # only the same existing approvals against the restored handler.
+  if ! python3 "$SCRIPT_DIR/reconcile_media_tools_approvals.py" \
+    --backend-id "$7" --approved-sha256 "$5" --confirm EXISTING-APPROVALS-ONLY; then
+    python3 "$SCRIPT_DIR/media_tools_runtime_transaction.py" live-rollback \
+      --live-root / --backup-dir "$6" \
+      --previous-approved-sha256 "$4" --new-approved-sha256 "$5" \
+      --confirm LIVE-ROLLBACK-REVIEWED ||
+      stop "approval rotation failed; runtime rollback failed; services must remain stopped; backup=$6"
+    python3 "$SCRIPT_DIR/reconcile_media_tools_approvals.py" \
+      --backend-id "$7" --approved-sha256 "$4" --confirm EXISTING-APPROVALS-ONLY ||
+      stop "runtime restored; approval rollback failed; services must remain stopped; backup=$6"
+    stop "approval rotation failed; runtime and approvals restored; services remain stopped; backup=$6"
+  fi
   echo 'MEDIA_TOOLS_APPROVED_UPDATE=PASS SERVICES=STOPPED'
   exit 0
 fi
