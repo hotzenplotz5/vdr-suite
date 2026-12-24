@@ -33,6 +33,7 @@ struct MediaImportOperationAdmissionRequest
     std::string videoDecision; // "desktop", "skip", "duplicate" or "release"
     std::string metadata; // optional immutable pre-found TMDb values; no lookup
     std::int64_t now = 0;
+    std::string historicalRetry; // explicit prior-operation ID and revision
 };
 
 struct MediaImportOperationAdmissionResult

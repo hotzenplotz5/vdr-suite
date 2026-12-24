@@ -162,3 +162,169 @@ zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
 - Offen: Ursache des Sofortabbruchs bei Mickey 17 nicht reproduziert; Textspuren
   aus dem Container werden weiterhin nicht übernommen; reale Abnahme auf yaVDR
   und MLD ausstehend.
+
+## MT.REC9 (V7-Kandidat) – Aufnahmebestätigung
+
+- yaVDR-Befund: veröffentlichte Aufnahme erschien erst nach `UPDR`. Der Agent
+  sendet `UPDR` über seine vorhandene SVDRP-Verbindung nach jeder
+  Veröffentlichung; solange eine Bestätigung aussteht, fordert Core dies
+  höchstens einmal pro Minute je Backend erneut an. `.update`
+  bleibt zusätzlich. Warum `.update` nicht wirkte, ist nicht belegt.
+- Jede neue Agent-Instanz erhält eine neue Backend-Generation. Die
+  V3-Generationstrennung bleibt bis zum Identitätsnachweis erhalten.
+  Build, Regression und reale Abnahme sind noch offen.
+- Verstrichene Importzeit läuft lokal weiter, ohne Anfragen.
+- Offen: MLD `UNTRUSTED_PARENT` (`/data` 0777, Entscheidung nötig),
+  Einrichtungsstatus in der Oberfläche, alte Löschaufträge, Nachweis für
+  `worker_failed`, Freigabe der `pre_publication_*`-Fehler (nicht auf main).
+
+
+## MT.REC10 (V8.2a/b) – Identitätsgebundene automatische Recovery
+
+- Die bestehende `scan_`-Quell-ID bleibt bytegleich. Neu wird ausschließlich
+  bei einem vom gepinnten Worker ausdrücklich bestätigten Vorveröffentlichungsfehler
+  ein separater SHA-256-Beleg der kanonischen Archivwurzel (Pfad, Dateisystemtyp,
+  Dateisystem-ID, Gerät und Inode) zusammen mit dem Quellenbeleg im vorhandenen
+  unveränderlichen Agent-Ergebnisjournal gespeichert. Fehlender Dateisystembeleg,
+  Pfad-/Quellwechsel, nicht bestätigter Worker-Ausgang oder Legacy-Worker
+  ergeben keinen automatischen Freigabenachweis.
+- Neue V2-Prüftokens binden Originalauftrag, Revision, Resultatidentität,
+  ursprüngliche und aktuelle Agent-Instanz/Generation, Backend und beide
+  Belege. Ein vollständiger neuer Archivscan unter exklusivem Import-Lock
+  muss denselben Archiv- und Quellenbeleg bestätigen. Der stabile Agent muss
+  identisch und aktuell authentifiziert sein; Originalgeneration und
+  Originalresultat werden nicht umgeschrieben. Ein altes Token kann keine
+  neuere Generation oder Revision freigeben. Getrennte feste Worker-Diagnosen
+  bleiben auch bei ungewisser Veröffentlichung im Agent-Journal erhalten.
+- V8.2c-Archivprüfung bleibt erhalten. Alte Ergebnisse ohne beide Belege,
+  einschließlich `worker_failed`, bleiben ausdrücklich ungeklärt; weder eine
+  neue ID noch eine negative Archivsuche allein hebt ihre Sperre auf.
+- Abnahme: isolierter Worker-Build, C++-Import-, FFmpeg-, Agent-Client-,
+  Command-Client- und Command-Delivery-C++-Tests in der Rekonstruktion
+  bestanden. Keine Produktivinstallation. Makefile-Gesamtbuild samt
+  Architekturprüfungen und vollständige Regression im gepatchten yaVDR-
+  Worktree sind noch erforderlich.
+- Nächster eigener Schritt: ausdrücklich autorisierte Wiederholungsfreigabe
+  historischer Aufträge mit nachvollziehbarer Historie und aktueller
+  Quellen-/Archiv-/Staging-Prüfung; **nicht** Bestandteil der automatischen
+  V8.2a/b-Freigabe. Mickey 17 und Rebel Moon bleiben bis dahin gesperrt.
+
+## MT.REC11 (V8.3-Kandidat) – bewusst autorisierte historische Wiederholung
+
+- V8.2a/b: yaVDR-Meldung vom 24.12.2026
+  `PINNED_EXECUTOR_BUILD=PASS`, `FRONTEND=PASS`, `DEFAULT_BUILD=PASS`,
+  `V82AB_VALIDATION=PASS`; keine Produktivinstallation, kein Neustart.
+- Die alte Operation und ihr unveränderliches Agent-Resultat bleiben
+  `outcome_unknown`. Bei einem alten Importfehler ohne Archivbeleg (auch
+  `worker_failed`) kann ausschließlich der ursprüngliche berechtigte
+  Akteur eine **neue** Einzeloperation mit der exakten früheren
+  Operations-ID und Revision bestätigen. Die Erklärung, dass auch das
+  frühere Zielarchiv geprüft wurde, ist keine technische Aussage über
+  das damalige Ergebnis. Die vorhandene Quellen-ID bleibt unverändert.
+  Die API nutzt `historicalRetry: "op_…:Revision"`; keine neue Queue,
+  Tabelle, Berechtigung oder automatische Wiederholung.
+- Die unveränderliche frühere Encoding-Entscheidung und gegebenenfalls
+  Metadaten bleiben erhalten; lokales Encodieren erfordert erneute
+  Zustimmung. Atomare Reservierung und erneute Prüfung im Core schützen
+  vor konkurrierenden Operationen derselben Quelle, falschen IDs,
+  veralteter Revision und Wiederholungen nach bestätigtem Erfolg.
+- Gepinnter Agent und Worker verwenden die gesonderte Worker-Aktion
+  `import-historical-retry`. Aktuelle Quellen-/Archividentität sowie
+  vollständiger Scan unter demselben exklusiven Import-Lock vor
+  Staging und erneut vor Veröffentlichung; alte Staging-Daten, passende
+  Titel/Herkunftsmarker, unverifizierbare Einträge und Identitätswechsel
+  verhindern neue Veröffentlichung. Keine automatische Entfernung alter
+  Staging-Daten. Ein ausdrücklich nonce-gebunden bestätigter
+  Preflight-Abbruch beendet nur die neue Operation als `failed_verified`.
+  Ungewisse neue Ergebnisse bleiben wie bisher gesperrt.
+- Keine automatische Quellenlöschung, auch nach bestätigter neuer
+  Aufnahme. Agent lässt den Löschbeleg weg; Core erzwingt zusätzlich
+  Readback ohne Löschbeleg. Erfolgsnachweis ausschließlich über VDR-Readback.
+  Der frühere Auftrag bleibt weiterhin als ungeklärt sichtbar.
+- Lokale Abnahme in der Rekonstruktion: Worker-Build, FFmpeg-Test mit
+  simuliertem VDR-Index, Core-Command-Delivery inklusive neuer
+  Wiederholungs-/Löschbelegtests, Public-API-Admission, Frontend-
+  Komposition und gepinnter Executor-Build. Reale yaVDR-Regression und
+  produktive Abnahme mit Mickey 17/Rebel Moon bleiben offen. Kein
+  produktiver Eingriff und keine Änderung am separaten MLD-V9-Stand.
+
+## MT.REC12 – yaVDR-Abnahme und Installationsregression (24.12.2026)
+
+- V8.3: yaVDR meldete PUBLIC_API_ADMISSION, PINNED_EXECUTOR_BUILD,
+  HISTORICAL_IMPORT_CONTROLLED_RETRY, FRONTEND, DEFAULT_BUILD und
+  V83_VALIDATION jeweils PASS. Anschließend produktiv installiert, ohne
+  VDR-Neustart. Historische Wiederholung von Mickey 17 erfolgreich:
+  VDR-Aufnahme bestätigt, in der Aufnahmeliste sichtbar. Rebel Moon wurde
+  nicht erneut importiert; Wiedergabe und Quellenbestand nicht separat geprüft.
+- Konsolidierter getesteter Quellcode V7 bis V8.3 auf
+  `work/media-import-recovery-v7`, Commit
+  `b09ff7cec5ee902c79b6750e099b67f38ad901f3`; SOURCE_IDENTITY=PASS.
+- Installationsbefund: globale und backendbezogene Handler-Freigaben
+  divergierten; vorhandener Abgleich stellte Konsistenz wieder her.
+  Ein älterer API-Client überschrieb IPTV-Methoden; manuelle
+  Quellzusammenführung und PWA-Aktualisierung stellten das Frontend wieder her.
+- Neuer expliziter Modus live-update-approved kombiniert geprüfte
+  Runtime-Installation und Abgleich vorhandener Freigaben. Der
+  Methodenvergleich verweigert Kandidaten mit fehlenden öffentlichen
+  Client-Methoden. Keine automatische JavaScript-Zusammenführung.
+- yaVDR-Test auf `00172e8b3ae8f38f4f43afda69dd9a3c2e06fe02`:
+  INSTALLER_SYNTAX=PASS, FRONTEND_REGRESSION=PASS (11 Tests),
+  APPROVAL_REGRESSION=PASS (13 Tests), INSTALLATION_REGRESSION=PASS.
+  Keine Installation, kein Build, kein Neustart, keine produktive DB-Änderung.
+- Kombinierter Runtime-/Freigabe-Rollback implementiert in `2131a5e7`.
+  yaVDR-Test auf `3b3e9dfc126d61c5d21a4a6c491b5f9b54fa7466`:
+  APPROVED_UPDATE_ROLLBACK=PASS (ein Test mit sechs simulierten
+  Ablaufvarianten). Keine produktiven Schreibzugriffe oder Neustarts.
+  Die Ablaufprüfung ersetzt keine reale kombinierte Rollback-Abnahme.
+- Offen: produktive Abnahme des neuen Installationsmodus,
+  Praxisabnahme MLD V9.1. Kein Merge nach main.
+
+
+## MT.MLD9.1 – Autorisierte, identitätsgebundene und rücknehmbare MLD-ACLs
+
+- Integriert auf dem yaVDR-validierten V8.3-Entwicklungszweig. Lokales
+  root-eigenes Inventar, verifiziertes natives Aufnahmeziel, root-laufender VDR
+  und MLD-Paketlayout sind weiterhin Voraussetzung für **neue** ACLs;
+  explizite Hostpolicy und bereits beschreibbare Quellen bleiben unabhängig.
+  Ursache beim MLD-Tester: gemeinsames Datenverzeichnis mit Modus 0777.
+- Nur die bereits gespeicherten Medienquellen unter dem Elternverzeichnis
+  des Aufnahmeziels, nicht das Datenverzeichnis, Aufnahmeziel oder
+  System-/Konfigurationsbäume. Keine Links, fremden Mounts oder
+  Veränderungen an Dateien. Mediennachweis bis Tiefe 2; höchstens 64
+  Medien-Unterordner pro Quelle, Scanbudget 4000 Einträge wie im V9.1-Patch.
+- Identität aus dem tatsächlich geöffneten Verzeichnis beim Scan und
+  beim ACL-Schreiben, zusätzlich persistente Dateisystem-UUID und Inode.
+  Der Suite-eigene Grant wird vor dem Setzen dauerhaft protokolliert.
+  Entfernen der Quelle nimmt ausschließlich eigene ACLs zurück; mit
+  mehreren Quellen bleibt ein gemeinsamer Grant bis zum letzten Besitzer
+  gültig. Unveränderte fremde ACL inklusive Maske exakt wiederherstellen.
+- Pfade mit Leerzeichen, Umlauten und Prozentzeichen werden im bestehenden
+  Runtime-Drop-in passend quotiert; keine neue API, kein Neustart durch
+  die Entwicklung. V8.3-Import- und historische Retry-Logik unverändert.
+- Importierter V9.1-Patch wurde bei der Integration korrigiert: kein
+  Scan-/Grant-Verzeichnistausch, keine Dateiöffnung über einen ersetzbaren
+  Namen, dauerhafte Speicherung vor DAC-Mutation, ursprüngliche ACL-Maske
+  beim Widerruf, eigenes Grant-Leselimit getrennt vom Unit-Drop-in.
+- Isolierte Python-Autostart-Suite: 86 Tests, 76 bestanden, 10 Root-/ACL-
+  Fälle in der unprivilegierten Entwicklungsumgebung übersprungen.
+  Frontend-Syntax und reale Webkomposition einschließlich
+  HISTORICAL_IMPORT_CONTROLLED_RETRY=PASS. Kein C++-Build erforderlich.
+- Grenzen: Bindung erst beim ersten Abgleich, nicht beim Speichern der
+  Quelle; andere Inode/UUID erhält keinen zusätzlichen DAC-Grant.
+  Inode-Wiederverwendung nicht erkennbar. Ohne eindeutig verfügbare UUID
+  kein neuer Grant. Verschobene Ordner behalten den Grant und die
+  Widerrufsaufzeichnung bis zur eindeutigen Wiederauffindung am alten
+  Pfad; bloßes Neuregistrieren am alten Pfad löscht diese Aufzeichnung
+  nicht. Deinstallation und früher nicht protokollierte ACLs bleiben
+  unverändert. Neue Unterordner werden erst beim nächsten Abgleich
+  berücksichtigt. Echte MLD-Import-/Löschabnahme bleibt offen;
+  kein produktiver Eingriff, kein main-Merge.
+- yaVDR-Abnahme der isolierten Root-/ACL-Regression am 24.12.2026 auf
+  `dc74cb8782a77c0a46d94c0e4fe261ffed4bfddc`: 86 Tests in 4,389 s,
+  alle bestanden, keine übersprungen; darunter alle neun
+  `MldSharedDataDirectoryTest`-Fälle. Das nachgelagerte Shell-Grep meldete
+  fälschlich 0/9, weil die Klassennamen samt Methodennamen und teilweise
+  mehrzeiligen Diagnoseausgaben nicht zum Muster passten. Maßgeblich ist
+  die vollständige unittest-Ausgabe (OK). Kein Build, keine produktive
+  Installation, keine Dienst- oder Datenbankänderung. Nicht mit echter
+  Abnahme auf MLD gleichsetzen.

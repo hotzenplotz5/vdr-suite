@@ -147,6 +147,52 @@ inline bool parseMediaImportSelection(const std::string& payload,
     return true;
 }
 
+// An explicit historical retry is a NEW operation, never a reinterpretation
+// of the previous result. The suffix is part of the immutable Agent payload.
+inline bool mediaImportHistoricalRefusalDiagnostic(const std::string& code)
+{
+    return code == "historical_retry_preflight_refused" ||
+        code == "historical_retry_staging" || code == "historical_retry_archive_changed" ||
+        code == "historical_retry_source_changed" || code == "historical_retry_recording_or_source" ||
+        code == "historical_retry_lock_busy";
+}
+
+inline bool validMediaImportHistoricalReference(const std::string& reference)
+{
+    const auto split = reference.find(':');
+    if (split != 35 || reference.rfind("op_", 0) != 0 ||
+        reference.size() < 37 || reference.size() > 55) return false;
+    return std::all_of(reference.begin() + 3, reference.begin() + 35,
+               [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }) &&
+        reference[36] >= '1' && reference[36] <= '9' &&
+        std::all_of(reference.begin() + 36, reference.end(),
+               [](char c) { return c >= '0' && c <= '9'; });
+}
+
+inline bool splitMediaImportHistoricalRetry(const std::string& payload,
+    std::string& originalSelection, std::string& reference)
+{
+    originalSelection.clear();
+    reference.clear();
+    const std::string marker = ",\"historicalRetry\":\"";
+    const auto at = payload.find(marker);
+    if (at == std::string::npos || payload.size() < at + marker.size() + 2 ||
+        payload.substr(payload.size() - 2) != "\"}" ||
+        payload.find(marker, at + marker.size()) != std::string::npos) return false;
+    reference = payload.substr(at + marker.size(),
+        payload.size() - at - marker.size() - 2);
+    if (!validMediaImportHistoricalReference(reference)) return false;
+    originalSelection = payload.substr(0, at) + "}";
+    return true;
+}
+
+inline std::string mediaImportHistoricalReference(const std::string& payload)
+{
+    std::string selection, reference;
+    return splitMediaImportHistoricalRetry(payload, selection, reference)
+        ? reference : std::string{};
+}
+
 // Reuse the one Media Import command; versions 3/4 represent a verified
 // backend-local source marker, NOT a VDR recording.
 enum class MediaImportDecision { import, local, desktop, skip, release, duplicate, deleteDuplicate };
@@ -155,6 +201,11 @@ inline bool parseMediaImportSelection(
     MediaImportDecision& decision)
 {
     decision = MediaImportDecision::import;
+    std::string originalSelection, historicalReference;
+    if (splitMediaImportHistoricalRetry(payload, originalSelection, historicalReference)) {
+        return parseMediaImportSelection(originalSelection, sourceId, decision) &&
+            (decision == MediaImportDecision::import || decision == MediaImportDecision::local);
+    }
     bool encode = false;
     if (parseMediaImportSelection(payload, sourceId, encode)) {
         decision = encode ? MediaImportDecision::local
@@ -250,6 +301,9 @@ inline std::string mediaImportSelectionMetadata(const std::string& payload)
     std::string id;
     MediaImportDecision decision;
     if (!parseMediaImportSelection(payload, id, decision)) return {};
+    std::string originalSelection, historicalReference;
+    if (splitMediaImportHistoricalRetry(payload, originalSelection, historicalReference))
+        return mediaImportSelectionMetadata(originalSelection);
     const std::string marker = "\",\"metadata\":\"";
     const auto at = payload.find(marker);
     if (at == std::string::npos) return {};
@@ -259,6 +313,9 @@ inline std::string mediaImportSelectionMetadata(const std::string& payload)
 inline unsigned mediaImportSelectionVersion(
     MediaImportDecision decision, const std::string& payload)
 {
+    if (!mediaImportHistoricalReference(payload).empty())
+        return decision == MediaImportDecision::import ? 10U
+             : decision == MediaImportDecision::local ? 11U : 0U;
     const bool withMetadata = !mediaImportSelectionMetadata(payload).empty();
     if (withMetadata)
         return decision == MediaImportDecision::import ? 8U
@@ -317,6 +374,20 @@ inline std::string mediaImportSelectionJson(
     return original.substr(0, original.size() - 1U) +
            ",\"metadata\":\"" + metadata + "\"}";
 }
+inline std::string mediaImportHistoricalSelectionJson(
+    const std::string& selection, const std::string& reference)
+{
+    std::string source;
+    MediaImportDecision choice;
+    if (!validMediaImportHistoricalReference(reference) ||
+        !mediaImportHistoricalReference(selection).empty() ||
+        !parseMediaImportSelection(selection, source, choice) ||
+        (choice != MediaImportDecision::import && choice != MediaImportDecision::local))
+        return {};
+    return selection.substr(0, selection.size() - 1) +
+        ",\"historicalRetry\":\"" + reference + "\"}";
+}
+
 inline std::string mediaImportMarkerEvidence(
     const std::string& sourceId, MediaImportDecision choice)
 {
@@ -489,8 +560,11 @@ public:
     // Fixed, path-free failure code from the single native worker execution.
     // Never expose raw FFmpeg stderr or filesystem paths through the API.
     // Read-only; see mediaImportProvablyUnpublished().
-    virtual std::vector<std::string> unpublishedSources(
+    virtual std::vector<std::string> unpublishedArchiveTokens(
         const std::vector<std::string>&) { return {}; }
+    virtual std::string takeFailureArchiveEvidence() { return {}; }
+    // Ask the native VDR to re-read its recordings; best effort, idempotent.
+    virtual void refreshRecordings() {}
     virtual std::string takeFailureCode() { return {}; }
     // A confirmed Core readback may cleanup the same backend-local source.
     // Default fails closed; no browser-supplied filesystem paths.

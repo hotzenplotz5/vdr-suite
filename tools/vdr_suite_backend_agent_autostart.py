@@ -222,7 +222,7 @@ def check_runtime_media_directory(*, create=False):
             raise NotReady("untrusted runtime unit directory")
 
 
-def read_root_owned_media_dropin(path):
+def read_root_owned_media_dropin(path, *, max_bytes=32768):
     if path.is_symlink() or path.parent.is_symlink():
         raise NotReady("linked media path override")
     if path == MEDIA_RUNTIME:
@@ -239,9 +239,10 @@ def read_root_owned_media_dropin(path):
     with os.fdopen(fd, "r", encoding="utf-8") as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or
-                info.st_nlink != 1 or info.st_mode & 0o022 or info.st_size > 32768):
+                info.st_nlink != 1 or info.st_mode & 0o022 or
+                (max_bytes is not None and info.st_size > max_bytes)):
             raise NotReady("untrusted media path override")
-        return stream.read(32769)
+        return stream.read() if max_bytes is None else stream.read(max_bytes + 1)
 
 
 # Native host authority only. The ledger selects paths but cannot authorize
@@ -439,13 +440,21 @@ def media_directory(path, *, same_mount=False, namespace_only=False):
         raise
 
 
-def atomic_media_file(path, data):
+def atomic_media_file(path, data, *, durable=False):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         try:
-            out.write(data.encode("ascii"))
+            out.write(data.encode("utf-8"))
             out.flush()
             os.fchmod(out.fileno(), 0o644)
+            if durable:
+                os.fsync(out.fileno())
             os.replace(out.name, path)
+            if durable:
+                directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_CLOEXEC)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
         finally:
             Path(out.name).unlink(missing_ok=True)
 
@@ -456,8 +465,13 @@ def sync_media_namespace(selected):
         old = read_root_owned_media_dropin(MEDIA_RUNTIME)
         if not old.startswith(MEDIA_HEADER) or not media_paths_only(old[len(MEDIA_HEADER):]):
             raise NotReady("unexpected runtime media override")
-    desired = (MEDIA_HEADER + "[Service]\n" + "".join("ReadWritePaths=-" + name + "\n"
-                                     for name in sorted(selected))) if selected else ""
+    def directive(name):
+        if re.fullmatch(r"/[A-Za-z0-9._/-]+", name):
+            return "ReadWritePaths=-" + name + "\n"
+        return 'ReadWritePaths="-' + name.replace("%", "%%") + '"\n'
+
+    desired = (MEDIA_HEADER + "[Service]\n" + "".join(
+        directive(name) for name in sorted(selected))) if selected else ""
     if old == desired:
         return
     check_runtime_media_directory(create=True)
@@ -853,7 +867,7 @@ def registered_source_writable(path, video, account):
             for tree in UNGRANTABLE_SOURCE_TREES):
         return False
     try:
-        if media_roots(path) != {path}:
+        if not source_path_ok(path):
             return False
         # Rejects symlinks in every component.
         os.close(media_directory(path, namespace_only=True))
@@ -925,6 +939,377 @@ def automatic_native_source_acl(path, video, account, native_authority):
         return False
 
 
+# --- MLD shared data directory: authorised, identity-bound, revocable ACLs ---
+#
+# Authorisation is the saved source row, written by the authenticated source
+# editor. On first use the directory is pinned to filesystem UUID and inode;
+# a different object at that path never receives a grant. Every ACL entry the
+# Suite adds is recorded BEFORE it is set, so only those are ever removed.
+MEDIA_ACL_GRANTS = Path("/etc/vdr-suite/addon-sources/media-acl-grants.json")
+VIDEO_SUFFIXES = (".mkv", ".mp4", ".m4v", ".mov", ".avi", ".ts", ".m2ts",
+                  ".mpg", ".mpeg", ".iso", ".webm")
+ACL_KEY = "system.posix_acl_access"
+
+
+def source_path_ok(path):
+    """Saved source names may contain spaces and any printable Unicode."""
+    name = Path(path)
+    return (path.startswith("/") and not path.startswith("//") and
+            str(name) == path and len(path) <= 512 and len(name.parts) >= 3 and
+            ".." not in name.parts and path.isprintable() and
+            '"' not in path and "\\" not in path)
+
+
+def acl_entries(fd):
+    import errno
+    import struct
+    try:
+        raw = os.getxattr(fd, ACL_KEY)
+    except OSError as error:
+        if error.errno != errno.ENODATA:
+            raise
+        return None
+    if len(raw) < 28 or raw[:4] != b"\x02\0\0\0" or len(raw) % 8 != 4:
+        raise NotReady("invalid ACL")
+    return list(struct.iter_unpack("<HHI", raw[4:]))
+
+
+def others_can_write(fd, uid):
+    """Write access for anyone except root and the service account."""
+    mode = os.fstat(fd).st_mode
+    entries = acl_entries(fd)
+    if entries is None:
+        return bool(mode & 0o022)
+    mask = next((p for t, p, _ in entries if t == 16), 7)
+    return any(p & mask & 2 for t, p, i in entries
+               if t in (4, 8) or (t == 2 and i != uid)) or bool(mode & 0o002)
+
+
+def open_below_data(path, data, uid):
+    """Descriptor for a root directory below the data directory. Only the data
+    directory itself may be writable by others; no symlink, no other mount."""
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_RDONLY
+    target, root = Path(path), Path(data)
+    if root == Path("/") or root not in target.parents:
+        raise NotReady("outside media data directory")
+    fd = os.open("/", flags)
+    data_mount = None
+    try:
+        current = Path("/")
+        for component in target.parts[1:]:
+            child = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            current = current / component
+            info = os.fstat(fd)
+            if (info.st_uid != 0 or
+                    (current in root.parents and info.st_mode & 0o022) or
+                    (root in current.parents and others_can_write(fd, uid))):
+                raise UntrustedMediaParent("untrusted media directory")
+            if current == root:
+                data_mount = mount_id(fd)
+            elif data_mount is not None and mount_id(fd) != data_mount:
+                raise NotReady("mounted below the data directory")
+        # Parents above the data directory follow the strict rule.
+        os.close(media_directory(str(root.parent)) if root.parent != Path("/")
+                 else os.open("/", flags))
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def filesystem_identity(fd):
+    """Filesystem UUID: stable across restarts, unlike device or mount numbers."""
+    device = os.fstat(fd).st_dev
+    nodes = {}
+    for entry in Path("/dev/disk/by-uuid").glob("*"):
+        nodes[entry.name] = entry.stat().st_rdev
+    wanted = {device}
+    mount = str(mount_id(fd))
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        head, _, tail = line.partition(" - ")
+        if head.split()[0] == mount:
+            source = Path(tail.split()[1])
+            if source.is_block_device():
+                wanted.add(source.stat().st_rdev)
+    found = [name for name, node in nodes.items() if node in wanted]
+    if len(found) != 1:
+        raise NotReady("no unambiguous filesystem identity")
+    return found[0]
+
+
+def descriptor_identity(fd):
+    info = os.fstat(fd)
+    return (info.st_dev, info.st_ino, mount_id(fd))
+
+
+def video_folders(fd, uid, depth=2, limit=64):
+    """Media folders and the exact inspected identity, without following
+    links, crossing mounts or reading a device/FIFO substituted for a file."""
+    found, budget, pending = {}, 4000, [("", os.dup(fd), 0)]
+    source_mount = mount_id(fd)
+    try:
+        while pending:
+            relative, current, level = pending.pop(0)
+            try:
+                holds = False
+                for name in sorted(os.listdir(current)):
+                    budget -= 1
+                    if budget < 0:
+                        raise NotReady("media source too large to inspect")
+                    try:
+                        handle = os.open(name, os.O_PATH | os.O_NOFOLLOW |
+                                         os.O_CLOEXEC, dir_fd=current)
+                    except FileNotFoundError:
+                        continue
+                    try:
+                        info = os.fstat(handle)
+                        if mount_id(handle) != source_mount:
+                            continue
+                        if stat.S_ISREG(info.st_mode):
+                            holds = holds or name.lower().endswith(VIDEO_SUFFIXES)
+                            if not holds:
+                                # Open the already inspected regular file, not
+                                # a pathname that could now name a FIFO/device.
+                                try:
+                                    content = os.open(f"/proc/self/fd/{handle}",
+                                                      os.O_RDONLY | os.O_NONBLOCK |
+                                                      os.O_CLOEXEC)
+                                    try:
+                                        holds = os.read(content, 4) == b"\x1a\x45\xdf\xa3"
+                                    finally:
+                                        os.close(content)
+                                except OSError:
+                                    continue
+                        elif (stat.S_ISDIR(info.st_mode) and level < depth and
+                              not name.startswith(".")):
+                            child = os.open(".", os.O_DIRECTORY | os.O_NOFOLLOW |
+                                            os.O_RDONLY | os.O_CLOEXEC, dir_fd=handle)
+                            try:
+                                if os.fstat(child).st_uid != 0 or others_can_write(child, uid):
+                                    continue
+                                pending.append((os.path.join(relative, name),
+                                                os.dup(child), level + 1))
+                            finally:
+                                os.close(child)
+                    finally:
+                        os.close(handle)
+                if holds:
+                    found[relative] = descriptor_identity(current)
+            finally:
+                os.close(current)
+        return dict(list(found.items())[:limit])
+    finally:
+        for _, handle, _ in pending:
+            os.close(handle)
+
+
+def load_acl_grants():
+    if not MEDIA_ACL_GRANTS.exists() and not MEDIA_ACL_GRANTS.is_symlink():
+        return {}
+    data = json.loads(read_root_owned_media_dropin(MEDIA_ACL_GRANTS, max_bytes=None))
+    if (not isinstance(data, dict) or data.get("version") != 1 or
+            not isinstance(data.get("grants"), dict)):
+        raise NotReady("unknown ACL grant record")
+    return data["grants"]
+
+
+def save_acl_grants(grants):
+    atomic_media_file(MEDIA_ACL_GRANTS, json.dumps(
+        {"version": 1, "grants": grants}, sort_keys=True) + "\n", durable=True)
+
+
+def acl_bytes(entries):
+    return b"\x02\0\0\0" + b"".join(struct.pack("<HHI", *e) for e in entries)
+
+
+def remove_own_acl(fd, record):
+    """Restore the previous ACL when unchanged; retain foreign edits."""
+    uid = record["uid"]
+    entries = acl_entries(fd)
+    if entries is None or (2, 7, uid) not in entries:
+        return
+    if entries == [tuple(e) for e in record["installed"]]:
+        rest = [tuple(e) for e in record["previous"]]
+    else:
+        rest = [e for e in entries if not (e[0] == 2 and e[2] == uid)]
+        if not any(t in (2, 8) for t, _, _ in rest):
+            rest = [e for e in rest if e[0] != 16]
+    if acl_entries(fd) != entries:
+        raise NotReady("media ACL changed during inspection")
+    os.setxattr(fd, ACL_KEY, acl_bytes(rest), os.XATTR_REPLACE)
+
+
+def revoke_mld_grants(grants, registered):
+    """Withdraw grants whose source is no longer saved. A directory that cannot
+    be identified keeps its record and is retried; nothing else is touched."""
+    for path, record in list(grants.items()):
+        record["sources"] = [s for s in record["sources"] if s in registered]
+        if record["sources"]:
+            continue
+        try:
+            fd = open_below_data(path, record["data"], record["uid"])
+            try:
+                if (os.fstat(fd).st_ino != record["inode"] or
+                        filesystem_identity(fd) != record["filesystem"]):
+                    raise NotReady("directory identity changed")
+                remove_own_acl(fd, record)
+            finally:
+                os.close(fd)
+            del grants[path]
+            print("MEDIA_MLD_SOURCE_ACL=REVOKED")
+        except (NotReady, OSError):
+            print("MEDIA_MLD_SOURCE_ACL=REVOKE_PENDING", file=sys.stderr)
+
+
+def grant_mld_directory(grants, path, source, data, account, expected):
+    uid = account.pw_uid
+    fd = open_below_data(path, data, uid)
+    try:
+        info = os.fstat(fd)
+        identity = {"inode": info.st_ino, "filesystem": filesystem_identity(fd),
+                    "data": data}
+        if descriptor_identity(fd) != expected:
+            print("MEDIA_MLD_SOURCE_ACL=IDENTITY_CHANGED", file=sys.stderr)
+            return False
+        record = grants.get(path)
+        if record and (any(record[k] != identity[k] for k in ("inode", "filesystem")) or
+                       record["uid"] != uid):
+            print("MEDIA_MLD_SOURCE_ACL=IDENTITY_CHANGED", file=sys.stderr)
+            return False
+        if not native_account_access(path, account, os.R_OK | os.X_OK):
+            return False
+        entries = acl_entries(fd)
+        present = entries and any(t == 2 and i == uid for t, _, i in entries)
+        if present and not record:
+            # A foreign grant for this account is left exactly as it is.
+            return native_account_writable(path, account)
+        original = acl_bytes(entries) if entries is not None else None
+        replacement = directory_acl(original, info.st_mode, uid)
+        if record:
+            old_sources = record["sources"]
+            updated_sources = sorted(set(old_sources) | {source})
+            changed = updated_sources != record["sources"]
+            # A crash before applying the recorded ACL may be retried, but
+            # never claim ownership of a different administrator ACL.
+            if not present:
+                prior = [tuple(e) for e in record["previous"]]
+                current = entries if entries is not None else [
+                    (1, (info.st_mode >> 6) & 7, 0xffffffff),
+                    (4, (info.st_mode >> 3) & 7, 0xffffffff),
+                    (32, info.st_mode & 7, 0xffffffff)]
+                if current != prior:
+                    return False
+            record["sources"] = updated_sources
+        else:
+            changed = True
+            previous = entries if entries is not None else [
+                (1, (info.st_mode >> 6) & 7, 0xffffffff),
+                (4, (info.st_mode >> 3) & 7, 0xffffffff),
+                (32, info.st_mode & 7, 0xffffffff)]
+            granted = list(struct.iter_unpack("<HHI", replacement[4:]))
+            grants[path] = dict(identity, sources=[source], uid=uid,
+                                previous=previous, installed=granted)
+        # Persist ownership before touching DAC, also across a power loss.
+        if changed:
+            try:
+                save_acl_grants(grants)
+            except OSError:
+                if record is None:
+                    del grants[path]
+                else:
+                    record["sources"] = old_sources
+                raise
+        if replacement != original:
+            if acl_entries(fd) != entries:
+                raise NotReady("media ACL changed during inspection")
+            os.setxattr(fd, ACL_KEY, replacement,
+                        os.XATTR_CREATE if original is None else os.XATTR_REPLACE)
+    finally:
+        os.close(fd)
+    # The path must still name the inspected directory before publication.
+    again = open_below_data(path, data, uid)
+    try:
+        return (descriptor_identity(again) == expected and
+                filesystem_identity(again) == identity["filesystem"] and
+                native_account_writable(path, account))
+    finally:
+        os.close(again)
+
+
+def mld_data_source_acls(sources, video, account, native_authority):
+    """Reconcile the Suite's own MLD ACLs; returns the sources now writable.
+    video=None only withdraws grants of removed sources."""
+    ready = set()
+    try:
+        grants = load_acl_grants()
+        if not grants and (video is None or not mld_native_video_layout()):
+            return ready
+        before = json.dumps(grants, sort_keys=True)
+        revoke_mld_grants(grants, set(sources))
+        if json.dumps(grants, sort_keys=True) != before:
+            save_acl_grants(grants)
+    except (NotReady, OSError, ValueError, KeyError, TypeError, UnicodeError):
+        print("MEDIA_MLD_SOURCE_ACL=RECORD_UNAVAILABLE", file=sys.stderr)
+        return ready
+    if video is None or not native_authority or not mld_native_video_layout():
+        return ready
+    data = str(Path(video).parent)
+    for source in sources:
+        target, path = Path(video), Path(source)
+        # Preserve the existing exclusion of system/state trees and V9's
+        # native MLD configuration directory; a filename is not authority.
+        protected = UNGRANTABLE_SOURCE_TREES + (Path(data) / "etc",)
+        if (not source_path_ok(source) or path == target or
+                path in target.parents or target in path.parents or
+                any(path == tree or tree in path.parents or path in tree.parents
+                    for tree in protected)):
+            continue
+        try:
+            fd = open_below_data(source, data, account.pw_uid)
+            try:
+                expected = descriptor_identity(fd)
+                folders = video_folders(fd, account.pw_uid)
+            finally:
+                os.close(fd)
+            if not folders and source not in grants:
+                print("MEDIA_MLD_SOURCE_ACL=NO_VIDEOS", file=sys.stderr)
+                continue
+            # The pinned source first; a changed source grants nothing below.
+            if not grant_mld_directory(grants, source, source, data, account, expected):
+                continue
+            ready.add(source)
+            print("MEDIA_MLD_SOURCE_ACL=APPLIED")
+            for relative, expected_child in folders.items():
+                if relative:
+                    # Re-opening must confirm the same inspected child.
+                    grant_mld_directory(grants, os.path.join(source, relative),
+                                        source, data, account, expected_child)
+        except UntrustedMediaParent:
+            print("MEDIA_MLD_SOURCE_ACL=UNTRUSTED_PARENT", file=sys.stderr)
+        except (NotReady, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            print("MEDIA_MLD_SOURCE_ACL=NOT_PROVEN", file=sys.stderr)
+    return ready
+
+
+def revoke_after_inventory_removal(account):
+    if not MEDIA_ACL_GRANTS.exists() and not MEDIA_ACL_GRANTS.is_symlink():
+        return
+    import fcntl
+    try:
+        with os.fdopen(os.open(MEDIA_LOCK, os.O_RDONLY | os.O_NOFOLLOW |
+                               os.O_NONBLOCK), "rb") as lock:
+            info = os.fstat(lock.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_mode & 0o022:
+                raise NotReady("invalid media lock")
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not MEDIA_LEDGER.exists() and not MEDIA_LEDGER.is_symlink():
+                mld_data_source_acls([], None, account, False)
+    except (NotReady, OSError):
+        print("MEDIA_MLD_SOURCE_ACL=REVOKE_PENDING", file=sys.stderr)
+
+
 def reconcile_media_paths():
     import fcntl
     children = set()
@@ -934,7 +1319,8 @@ def reconcile_media_paths():
         "VDR_SUITE_MEDIA_INHERIT_ROOTS")) or any(
             p.exists() or p.is_symlink() for p in (MEDIA_LOCAL, MEDIA_VENDOR))
     if (explicit_policy and not allowed and not children and
-            not MEDIA_RUNTIME.exists() and not MEDIA_LEDGER.exists()):
+            not MEDIA_RUNTIME.exists() and not MEDIA_LEDGER.exists() and
+            not MEDIA_ACL_GRANTS.exists() and not MEDIA_ACL_GRANTS.is_symlink()):
         return
     backend = read_config()
     unit = properties()
@@ -961,6 +1347,7 @@ def reconcile_media_paths():
                 ready.add(native)
             else:
                 print("MEDIA_NATIVE_RECORDING_ROOT=NOT_READY", file=sys.stderr)
+        revoke_after_inventory_removal(account)
         sync_media_namespace(ready)
         print(f"MEDIA_PATH_RECONCILIATION=APPLIED selected={len(ready)} inventory=absent")
         return
@@ -980,6 +1367,9 @@ def reconcile_media_paths():
         inventory = read_root_owned_media_dropin(MEDIA_LEDGER)
         selected = selected_media_roots(inventory, backend, allowed, children)
         ready = set()
+        sources = [row.split("\t")[2] for row in inventory.splitlines()]
+        # Removed sources lose the Suite's own grant under every policy.
+        mld_data_source_acls(sources, None, account, False)
         # Explicit managed policy wins. Without one, the root-owned local
         # inventory, matching configured backend ID and verified native VDR
         # path establish locality. A public HTTPS control-plane URL does not
@@ -996,12 +1386,16 @@ def reconcile_media_paths():
                     ready.add(native)
                 else:
                     print("MEDIA_NATIVE_RECORDING_ROOT=NOT_WRITABLE", file=sys.stderr)
-                for row in inventory.splitlines():
-                    source = row.split("\t")[2]
-                    if (automatic_source_writable(source, native, account) or
-                            automatic_native_source_acl(
+                granted = mld_data_source_acls(
+                    sources, native, account, native_acl and native == configured)
+                # On MLD every new source ACL must be recorded and revocable.
+                mld = mld_native_video_layout()
+                for source in sources:
+                    if (source in granted or
+                            automatic_source_writable(source, native, account) or
+                            (not mld and automatic_native_source_acl(
                                 source, native, account,
-                                native_acl and native == configured) or
+                                native_acl and native == configured)) or
                             registered_source_writable(source, native, account)):
                         ready.add(source)
             else:

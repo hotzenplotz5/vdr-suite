@@ -1,6 +1,7 @@
 #include "BackendAgentMediaImportRuntime.h"
 #include "AddonInstallSnapshot.h"
 #include "MediaImport.h"
+#include "MediaImportRecordingEvidence.h"
 #include "MediaToolsImportRunLock.h"
 #include <utility>
 #include <algorithm>
@@ -152,24 +153,57 @@ bool BackendAgentMediaImportRuntime::listTrustedSourceObservationCached(
         codecHint, durationHint, preview, installed);
 }
 
-std::vector<std::string> BackendAgentMediaImportRuntime::unpublishedSources(
-    const std::vector<std::string>& sourceIds)
+std::vector<std::string> BackendAgentMediaImportRuntime::unpublishedArchiveTokens(
+    const std::vector<std::string>& tokens)
 {
+    using namespace vdrsuite::mediatools;
     try {
-        std::vector<std::string> ids;
-        std::vector<vdrsuite::mediatools::ImportRequest> requests;
-        for (const auto& id : sourceIds) {
-            vdrsuite::mediatools::LocalMediaImportSource local;
+        auto maintenance = MediaToolsImportRunLock::tryAcquire(
+            trustedRoot_, MediaToolsImportRunLock::Mode::sharedExecution);
+        if (!maintenance) return {};
+        std::vector<std::string> probes, proofs;
+        std::vector<ImportRequest> requests;
+        std::vector<ImportPlan> expected;
+        for (const auto& token : tokens) {
+            std::string id, proof;
+            if (!parseMediaImportArchiveProbe(token, id, proof)) continue;
+            LocalMediaImportSource local;
             if (!inventory_.resolve(backendId_, id, local)) continue;
-            ids.push_back(id);
-            requests.push_back(
-                {local.sourceRoot, local.videoRoot, local.sourceFile});
+            probes.push_back(token);
+            proofs.push_back(proof);
+            requests.push_back({local.sourceRoot, local.videoRoot, local.sourceFile});
+            ImportPlan plan;
+            plan.sourceFile = local.sourceFile;
+            plan.sourceDevice = local.sourceDevice;
+            plan.sourceInode = local.sourceInode;
+            plan.sourceBytes = local.sourceBytes;
+            plan.sourceMtimeSeconds = local.sourceMtimeSeconds;
+            plan.sourceMtimeNanoseconds = local.sourceMtimeNanoseconds;
+            expected.push_back(std::move(plan));
         }
-        const auto proven =
-            vdrsuite::mediatools::mediaImportProvablyUnpublished(requests);
+        const auto identities = mediaImportUnpublishedArchiveIdentities(requests, expected);
         std::vector<std::string> result;
-        for (std::size_t i = 0; i < ids.size(); ++i)
-            if (proven[i]) result.push_back(ids[i]);
+        for (std::size_t i = 0; i < probes.size(); ++i) {
+            const auto& source = expected[i];
+            const auto observed = mediaImportFailureEvidence(
+                mediaImportArchiveProof(identities[i]),
+                mediaImportSourceEvidence(source.sourceFile, source.sourceDevice,
+                    source.sourceInode, source.sourceBytes,
+                    source.sourceMtimeSeconds, source.sourceMtimeNanoseconds));
+            if (observed.empty() || observed != proofs[i]) continue;
+            // Do not respond for a source mapping that changed while walking
+            // the archive. Re-resolve only successful probes (rare).
+            std::string id, proof;
+            LocalMediaImportSource current;
+            if (parseMediaImportArchiveProbe(probes[i], id, proof) &&
+                inventory_.resolve(backendId_, id, current) &&
+                mediaImportFailureEvidence(
+                    mediaImportArchiveProof(mediaImportArchiveIdentity(current.videoRoot)),
+                    mediaImportSourceEvidence(current.sourceFile, current.sourceDevice,
+                        current.sourceInode, current.sourceBytes,
+                        current.sourceMtimeSeconds, current.sourceMtimeNanoseconds)) == proof)
+                result.push_back(probes[i]);
+        }
         return result;
     } catch (...) {
         return {};
@@ -418,8 +452,20 @@ BackendAgentMediaImportRuntime::execute(
             return Outcome::rejected;
         // A changed root approval, source or effective server grant is denied
         // again inside the pinned executor immediately before fexecve.
-        return currentExecution_->execute(assignment);
+        const auto outcome = currentExecution_->execute(assignment);
+        // VDR does not reliably notice the .update marker; tell it directly.
+        if (outcome == Outcome::submitted) {
+            try { refreshRecordings(); } catch (...) {}
+        }
+        return outcome;
     } catch (...) { return Outcome::unknown; }
+}
+
+std::string BackendAgentMediaImportRuntime::takeFailureArchiveEvidence()
+{
+    if (!executionConsumed_ || !currentExecution_) return {};
+    try { return currentExecution_->takeFailureArchiveEvidence(); }
+    catch (...) { return {}; }
 }
 
 std::string BackendAgentMediaImportRuntime::takeFailureCode()

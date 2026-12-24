@@ -1,0 +1,82 @@
+diff --git a/addons/media-tools/src/MediaImport.cpp b/addons/media-tools/src/MediaImport.cpp
+--- a/addons/media-tools/src/MediaImport.cpp
++++ b/addons/media-tools/src/MediaImport.cpp
+@@ -1134,4 +1134,42 @@
+-        std::ifstream input(originPath, std::ios::binary);
+-        origin.assign(std::istreambuf_iterator<char>(input),
+-                      std::istreambuf_iterator<char>());
+-        require(input && !origin.empty(), "unreadable recording origin");
++        // Bound the read even if the file grows after the size check.
++        require(fs::file_size(originPath) <= 512U, "oversized recording origin");
++        std::ifstream input(originPath, std::ios::binary);
++        char bytes[513]{};
++        input.read(bytes, sizeof(bytes));
++        require(input.eof() && !input.bad() && input.gcount() > 0 &&
++                input.gcount() <= 512, "unreadable recording origin");
++        origin.assign(bytes, static_cast<std::size_t>(input.gcount()));
++        const std::string native = "vdr-suite-import-origin/1 ";
++        const std::string legacy = "vdr-suite-import-origin/legacy-title ";
++        bool valid = false;
++        if (origin.back() == '\n' && origin.rfind(native, 0) == 0) {
++            const auto body = origin.substr(native.size(),
++                                            origin.size() - native.size() - 1);
++            std::istringstream fields(body);
++            std::string field;
++            unsigned count = 0;
++            valid = !body.empty() && body.back() != ':';
++            while (valid && std::getline(fields, field, ':')) {
++                const bool signedTime = count == 3 && !field.empty() &&
++                    field.front() == '-';
++                const auto digits = field.substr(signedTime ? 1 : 0);
++                valid = !digits.empty() && digits.size() <= 20 &&
++                    std::all_of(digits.begin(), digits.end(),
++                        [](char c) { return c >= '0' && c <= '9'; });
++                if (valid) {
++                    try {
++                        const auto value = std::stoull(digits);
++                        if (count == 4 && value > 999999999ULL) valid = false;
++                    } catch (...) { valid = false; }
++                }
++                ++count;
++            }
++            valid = valid && count == 5;
++        } else if (origin.back() == '\n' && origin.rfind(legacy, 0) == 0) {
++            const auto title = origin.substr(legacy.size(),
++                                             origin.size() - legacy.size() - 1);
++            valid = !title.empty() &&
++                std::none_of(title.begin(), title.end(),
++                    [](unsigned char c) { return c < 32 || c == 127; });
++        }
++        require(valid, "malformed recording origin");
+@@ -1191,3 +1229,4 @@
+-        // Root-only, and private staging was never published.
+-        if ((path.parent_path() == root && path.filename() == "lost+found") ||
+-            path.filename().string().rfind(".vdr-suite-import-", 0) == 0) {
++        // Never hide recordings merely because a directory has a staging-like
++        // name. Only root lost+found is excluded; residual staging is walked
++        // conservatively, without deleting or modifying it.
++        if (path.parent_path() == root && path.filename() == "lost+found") {
+diff --git a/addons/media-tools/tests/test_media_import_ffmpeg.cpp b/addons/media-tools/tests/test_media_import_ffmpeg.cpp
+--- a/addons/media-tools/tests/test_media_import_ffmpeg.cpp
++++ b/addons/media-tools/tests/test_media_import_ffmpeg.cpp
+@@ -425,1 +425,19 @@
+-    const auto linked = fixture.video / "linked-recordings";
++    // A staging-like name cannot hide a recording anywhere in the archive.
++    const auto hidden = fixture.video / "archive" / ".vdr-suite-import-hidden" /
++        "2020-01-01.00.00.0-0.rec";
++    fs::create_directories(hidden);
++    std::ofstream(hidden / "info") << "T " << inspectImportPreview(lateRequest).title << "\n";
++    assert(!mediaImportProvablyUnpublished(lateRequest));
++    std::ofstream(hidden / "info") << "T Unrelated\n";
++    assert(mediaImportProvablyUnpublished(lateRequest));
++    for (const std::string marker : {"garbage\n",
++            "vdr-suite-import-origin/1 1:2:3:4\n",
++            "vdr-suite-import-origin/1 1:2:3:4:1000000000\n"}) {
++        std::ofstream(hidden / ".vdr-suite-import-origin") << marker;
++        assert(!mediaImportProvablyUnpublished(lateRequest));
++    }
++    std::ofstream(hidden / ".vdr-suite-import-origin")
++        << "vdr-suite-import-origin/1 1:2:3:4:5\n";
++    assert(mediaImportProvablyUnpublished(lateRequest));
++    fs::remove_all(hidden.parent_path());
++    const auto linked = fixture.video / "linked-recordings";

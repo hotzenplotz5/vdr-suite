@@ -774,6 +774,41 @@ MutationOperationRepository::listByActionFamilyAndStates(
 }
 
 MutationOperationRepositoryListResult
+MutationOperationRepository::listMediaImportSourceOperations(
+    const std::string& backendId, const std::string& sourceId) const
+{
+    MutationOperationRepositoryListResult result;
+    if (!safeIdentity(backendId) || !safeIdentity(sourceId)) {
+        result.status = MutationOperationRepositoryStatus::invalid;
+        return result;
+    }
+    const std::string sql = std::string("SELECT ") + kColumns +
+        " FROM mutation_operations WHERE backend_id=? AND resource_type='MediaImportSource'"
+        " AND resource_id=? AND action_family='media.import' ORDER BY requested_at DESC,operation_id LIMIT 257;";
+    sqlite3_stmt* statement = nullptr;
+    if (sqlite3_prepare_v2(database_.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK ||
+        !bindText(statement, 1, backendId) || !bindText(statement, 2, sourceId)) {
+        if (statement) sqlite3_finalize(statement);
+        return result;
+    }
+    for (;;) {
+        const auto step = sqlite3_step(statement);
+        if (step == SQLITE_DONE) break;
+        MutationOperation op;
+        if (step != SQLITE_ROW || !readOperation(statement, op) ||
+            result.operations.size() >= 256) {
+            sqlite3_finalize(statement);
+            result.operations.clear();
+            return result;
+        }
+        result.operations.push_back(std::move(op));
+    }
+    sqlite3_finalize(statement);
+    result.status = MutationOperationRepositoryStatus::ok;
+    return result;
+}
+
+MutationOperationRepositoryListResult
 MutationOperationRepository::listRecentForActorBackendActionFamily(
     const std::string& actorId, const std::string& backendId,
     const std::string& actionFamily, std::size_t limit) const

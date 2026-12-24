@@ -55,6 +55,8 @@ struct PublicMediaImportRecentItem
     std::int64_t requestedAt = 0;
     std::string batchId;
     int batchIndex = -1;
+    std::string historicalRetry; // current eligible original operation + revision
+    std::string historicalRetryOf; // durable ancestry on the new operation
 };
 
 struct PublicMediaImportRecentResult
@@ -1637,6 +1639,7 @@ struct PublicMediaImportAdmissionRequest
     std::string videoDecision; // optional "desktop", "skip", "duplicate" or "release"
     std::string metadata; // already-found, immutable percent-encoded TMDb snapshot
     std::vector<PublicMediaImportBatchSource> batchSources;
+    std::string historicalRetry;
 };
 
 struct PublicMediaImportAdmissionResult

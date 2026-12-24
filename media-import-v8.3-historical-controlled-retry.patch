@@ -1,0 +1,1603 @@
+diff --git a/addons/media-tools/ROADMAP.md b/addons/media-tools/ROADMAP.md
+index be31e6b..bf29c52 100644
+--- a/addons/media-tools/ROADMAP.md
++++ b/addons/media-tools/ROADMAP.md
+@@ -208,3 +208,42 @@ zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
+   historischer Aufträge mit nachvollziehbarer Historie und aktueller
+   Quellen-/Archiv-/Staging-Prüfung; **nicht** Bestandteil der automatischen
+   V8.2a/b-Freigabe. Mickey 17 und Rebel Moon bleiben bis dahin gesperrt.
++
++## MT.REC11 (V8.3-Kandidat) – bewusst autorisierte historische Wiederholung
++
++- V8.2a/b: yaVDR-Meldung vom 24.12.2026
++  `PINNED_EXECUTOR_BUILD=PASS`, `FRONTEND=PASS`, `DEFAULT_BUILD=PASS`,
++  `V82AB_VALIDATION=PASS`; keine Produktivinstallation, kein Neustart.
++- Die alte Operation und ihr unveränderliches Agent-Resultat bleiben
++  `outcome_unknown`. Bei einem alten Importfehler ohne Archivbeleg (auch
++  `worker_failed`) kann ausschließlich der ursprüngliche berechtigte
++  Akteur eine **neue** Einzeloperation mit der exakten früheren
++  Operations-ID und Revision bestätigen. Die Erklärung, dass auch das
++  frühere Zielarchiv geprüft wurde, ist keine technische Aussage über
++  das damalige Ergebnis. Die vorhandene Quellen-ID bleibt unverändert.
++  Die API nutzt `historicalRetry: "op_…:Revision"`; keine neue Queue,
++  Tabelle, Berechtigung oder automatische Wiederholung.
++- Die unveränderliche frühere Encoding-Entscheidung und gegebenenfalls
++  Metadaten bleiben erhalten; lokales Encodieren erfordert erneute
++  Zustimmung. Atomare Reservierung und erneute Prüfung im Core schützen
++  vor konkurrierenden Operationen derselben Quelle, falschen IDs,
++  veralteter Revision und Wiederholungen nach bestätigtem Erfolg.
++- Gepinnter Agent und Worker verwenden die gesonderte Worker-Aktion
++  `import-historical-retry`. Aktuelle Quellen-/Archividentität sowie
++  vollständiger Scan unter demselben exklusiven Import-Lock vor
++  Staging und erneut vor Veröffentlichung; alte Staging-Daten, passende
++  Titel/Herkunftsmarker, unverifizierbare Einträge und Identitätswechsel
++  verhindern neue Veröffentlichung. Keine automatische Entfernung alter
++  Staging-Daten. Ein ausdrücklich nonce-gebunden bestätigter
++  Preflight-Abbruch beendet nur die neue Operation als `failed_verified`.
++  Ungewisse neue Ergebnisse bleiben wie bisher gesperrt.
++- Keine automatische Quellenlöschung, auch nach bestätigter neuer
++  Aufnahme. Agent lässt den Löschbeleg weg; Core erzwingt zusätzlich
++  Readback ohne Löschbeleg. Erfolgsnachweis ausschließlich über VDR-Readback.
++  Der frühere Auftrag bleibt weiterhin als ungeklärt sichtbar.
++- Lokale Abnahme in der Rekonstruktion: Worker-Build, FFmpeg-Test mit
++  simuliertem VDR-Index, Core-Command-Delivery inklusive neuer
++  Wiederholungs-/Löschbelegtests, Public-API-Admission, Frontend-
++  Komposition und gepinnter Executor-Build. Reale yaVDR-Regression und
++  produktive Abnahme mit Mickey 17/Rebel Moon bleiben offen. Kein
++  produktiver Eingriff und keine Änderung am separaten MLD-V9-Stand.
+diff --git a/addons/media-tools/include/MediaImport.h b/addons/media-tools/include/MediaImport.h
+index 02b34d9..0e85203 100644
+--- a/addons/media-tools/include/MediaImport.h
++++ b/addons/media-tools/include/MediaImport.h
+@@ -96,8 +96,17 @@ inline constexpr ImportWorkerDiagnostic kImportWorkerDiagnostics[] = {
+     {116, "bitmap subtitle readback mismatch", "subtitle_readback_mismatch"},
+     {117, "source resolves outside import root", "source_outside_root"},
+     {118, "NFO title changed during import", "metadata_changed"},
+-    {119, "cannot create private staging directory", "staging_create_failed"}
++    {119, "cannot create private staging directory", "staging_create_failed"},
++    {121, "historical retry preflight refused", "historical_retry_preflight_refused"},
++    {122, "historical retry residual staging found", "historical_retry_staging"},
++    {123, "historical retry archive identity changed", "historical_retry_archive_changed"},
++    {124, "historical retry source identity changed", "historical_retry_source_changed"},
++    {125, "historical retry matching recording or changed source", "historical_retry_recording_or_source"},
++    {126, "historical retry lock unavailable", "historical_retry_lock_busy"}
+ };
++inline bool historicalImportPreflightExitCode(int code) {
++    return code >= 121 && code <= 126;
++}
+ inline int importWorkerDiagnosticExitCode(const std::string& message) {
+     for (const auto& entry : kImportWorkerDiagnostics)
+         if (message == entry.message) return entry.status;
+@@ -473,6 +482,20 @@ bool confirmedMediaImportDuplicate(const ImportPlan& plan);
+ std::string probeImportVideoCodec(const ImportPlan& plan, ProcessRunner& runner);
+ bool importVideoNeedsReencode(const std::string& codec);
+ 
++// Agent-pinned current identities (not proof of the historical archive).
++struct HistoricalImportCheck {
++    std::string archiveIdentity;
++    std::string sourceSnapshot;
++};
++inline std::string mediaImportSourceSnapshotIdentity(
++    std::uint64_t device, std::uint64_t inode, std::uintmax_t bytes,
++    std::int64_t seconds, std::int64_t nanos)
++{
++    if (!device || !inode || !bytes || nanos < 0 || nanos > 999999999) return {};
++    return std::to_string(device) + ":" + std::to_string(inode) + ":" +
++        std::to_string(bytes) + ":" + std::to_string(seconds) + ":" + std::to_string(nanos);
++}
++
+ // Import is intentionally a separate call. Preflight is supplied by the
+ // backend-local caller; the CLI always passes the hard reserve policy.
+ // Video re-encoding is opt-in. Agent callers get fail-closed by default;
+@@ -482,7 +505,8 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+                             bool allowVideoReencode = false,
+                             const ImportConfirmedMetadata* confirmedMetadata = nullptr,
+                             bool* publicationStarted = nullptr,
+-                            std::string* archiveIdentity = nullptr);
++                            std::string* archiveIdentity = nullptr,
++                            const HistoricalImportCheck* historical = nullptr);
+ 
+ // Read-only capacity calculation using the exact same budget as production
+ // admission. A preview can report insufficient space without staging files.
+diff --git a/addons/media-tools/include/MediaToolsAgentExecutor.h b/addons/media-tools/include/MediaToolsAgentExecutor.h
+index f065c35..8fc2158 100644
+--- a/addons/media-tools/include/MediaToolsAgentExecutor.h
++++ b/addons/media-tools/include/MediaToolsAgentExecutor.h
+@@ -147,6 +147,52 @@ inline bool parseMediaImportSelection(const std::string& payload,
+     return true;
+ }
+ 
++// An explicit historical retry is a NEW operation, never a reinterpretation
++// of the previous result. The suffix is part of the immutable Agent payload.
++inline bool mediaImportHistoricalRefusalDiagnostic(const std::string& code)
++{
++    return code == "historical_retry_preflight_refused" ||
++        code == "historical_retry_staging" || code == "historical_retry_archive_changed" ||
++        code == "historical_retry_source_changed" || code == "historical_retry_recording_or_source" ||
++        code == "historical_retry_lock_busy";
++}
++
++inline bool validMediaImportHistoricalReference(const std::string& reference)
++{
++    const auto split = reference.find(':');
++    if (split != 35 || reference.rfind("op_", 0) != 0 ||
++        reference.size() < 37 || reference.size() > 55) return false;
++    return std::all_of(reference.begin() + 3, reference.begin() + 35,
++               [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }) &&
++        reference[36] >= '1' && reference[36] <= '9' &&
++        std::all_of(reference.begin() + 36, reference.end(),
++               [](char c) { return c >= '0' && c <= '9'; });
++}
++
++inline bool splitMediaImportHistoricalRetry(const std::string& payload,
++    std::string& originalSelection, std::string& reference)
++{
++    originalSelection.clear();
++    reference.clear();
++    const std::string marker = ",\"historicalRetry\":\"";
++    const auto at = payload.find(marker);
++    if (at == std::string::npos || payload.size() < at + marker.size() + 2 ||
++        payload.substr(payload.size() - 2) != "\"}" ||
++        payload.find(marker, at + marker.size()) != std::string::npos) return false;
++    reference = payload.substr(at + marker.size(),
++        payload.size() - at - marker.size() - 2);
++    if (!validMediaImportHistoricalReference(reference)) return false;
++    originalSelection = payload.substr(0, at) + "}";
++    return true;
++}
++
++inline std::string mediaImportHistoricalReference(const std::string& payload)
++{
++    std::string selection, reference;
++    return splitMediaImportHistoricalRetry(payload, selection, reference)
++        ? reference : std::string{};
++}
++
+ // Reuse the one Media Import command; versions 3/4 represent a verified
+ // backend-local source marker, NOT a VDR recording.
+ enum class MediaImportDecision { import, local, desktop, skip, release, duplicate, deleteDuplicate };
+@@ -155,6 +201,11 @@ inline bool parseMediaImportSelection(
+     MediaImportDecision& decision)
+ {
+     decision = MediaImportDecision::import;
++    std::string originalSelection, historicalReference;
++    if (splitMediaImportHistoricalRetry(payload, originalSelection, historicalReference)) {
++        return parseMediaImportSelection(originalSelection, sourceId, decision) &&
++            (decision == MediaImportDecision::import || decision == MediaImportDecision::local);
++    }
+     bool encode = false;
+     if (parseMediaImportSelection(payload, sourceId, encode)) {
+         decision = encode ? MediaImportDecision::local
+@@ -250,6 +301,9 @@ inline std::string mediaImportSelectionMetadata(const std::string& payload)
+     std::string id;
+     MediaImportDecision decision;
+     if (!parseMediaImportSelection(payload, id, decision)) return {};
++    std::string originalSelection, historicalReference;
++    if (splitMediaImportHistoricalRetry(payload, originalSelection, historicalReference))
++        return mediaImportSelectionMetadata(originalSelection);
+     const std::string marker = "\",\"metadata\":\"";
+     const auto at = payload.find(marker);
+     if (at == std::string::npos) return {};
+@@ -259,6 +313,9 @@ inline std::string mediaImportSelectionMetadata(const std::string& payload)
+ inline unsigned mediaImportSelectionVersion(
+     MediaImportDecision decision, const std::string& payload)
+ {
++    if (!mediaImportHistoricalReference(payload).empty())
++        return decision == MediaImportDecision::import ? 10U
++             : decision == MediaImportDecision::local ? 11U : 0U;
+     const bool withMetadata = !mediaImportSelectionMetadata(payload).empty();
+     if (withMetadata)
+         return decision == MediaImportDecision::import ? 8U
+@@ -317,6 +374,20 @@ inline std::string mediaImportSelectionJson(
+     return original.substr(0, original.size() - 1U) +
+            ",\"metadata\":\"" + metadata + "\"}";
+ }
++inline std::string mediaImportHistoricalSelectionJson(
++    const std::string& selection, const std::string& reference)
++{
++    std::string source;
++    MediaImportDecision choice;
++    if (!validMediaImportHistoricalReference(reference) ||
++        !mediaImportHistoricalReference(selection).empty() ||
++        !parseMediaImportSelection(selection, source, choice) ||
++        (choice != MediaImportDecision::import && choice != MediaImportDecision::local))
++        return {};
++    return selection.substr(0, selection.size() - 1) +
++        ",\"historicalRetry\":\"" + reference + "\"}";
++}
++
+ inline std::string mediaImportMarkerEvidence(
+     const std::string& sourceId, MediaImportDecision choice)
+ {
+diff --git a/addons/media-tools/src/MediaImport.cpp b/addons/media-tools/src/MediaImport.cpp
+index 9b0c330..ef36ff6 100644
+--- a/addons/media-tools/src/MediaImport.cpp
++++ b/addons/media-tools/src/MediaImport.cpp
+@@ -1241,20 +1241,21 @@ void matchRecording(const fs::path& path, const std::vector<ImportPlan>& plans,
+ }
+ 
+ // All plans share one video root.
+-std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans,
+-                            std::string& archiveIdentity)
++std::vector<bool> proveRootLocked(const std::vector<ImportPlan>& plans,
++                                  std::string& archiveIdentity, int lockFd,
++                                  bool refuseStaging = false,
++                                  const fs::path& ownStage = {})
+ {
+     archiveIdentity.clear();
+     std::vector<bool> clean(plans.size(), false);
+     const fs::path root = plans.front().videoRoot;
+-    // Never create the lock: its absence gives no exclusion proof.
+     const auto lockName = root / ".vdr-suite-media-import.lock";
+-    FdGuard lock(::open(lockName.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+-    struct stat rootBefore{}, held{};
+-    if (lock.fd < 0 || ::lstat(root.c_str(), &rootBefore) != 0 ||
+-        ::fstat(lock.fd, &held) != 0 || !S_ISREG(held.st_mode) ||
++    struct stat rootBefore{}, held{}, namedBefore{};
++    if (lockFd < 0 || ::lstat(root.c_str(), &rootBefore) != 0 ||
++        ::fstat(lockFd, &held) != 0 || !S_ISREG(held.st_mode) ||
+         held.st_nlink != 1 || held.st_dev != rootBefore.st_dev ||
+-        ::flock(lock.fd, LOCK_EX | LOCK_NB) != 0)
++        ::lstat(lockName.c_str(), &namedBefore) != 0 ||
++        !sameObject(held, namedBefore))
+         return clean;
+     const auto identity = mediaImportArchiveIdentity(root);
+     if (identity.empty()) return clean;
+@@ -1268,6 +1269,14 @@ std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans,
+         const auto status = it->symlink_status();
+         // A linked directory may hold or hide a published recording.
+         require(!fs::is_symlink(status), "linked entry in video root");
++        if (refuseStaging && path.filename().string().rfind(".vdr-suite-import-", 0) == 0) {
++            // The one private directory created by this execution is excluded
++            // in the second walk. All pre-existing staging blocks new writes.
++            require(!ownStage.empty() && path == ownStage && fs::is_directory(status),
++                    "historical retry residual staging found");
++            it.disable_recursion_pending();
++            continue;
++        }
+         if (!fs::is_directory(status)) continue;
+         // Never hide recordings merely because a directory has a staging-like
+         // name. Only root lost+found is excluded; residual staging is walked
+@@ -1305,6 +1314,56 @@ std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans,
+     archiveIdentity = identity;
+     return clean;
+ }
++
++std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans,
++                            std::string& archiveIdentity)
++{
++    archiveIdentity.clear();
++    // Never create a lock for read-only historical reconciliation.
++    const auto lockName = plans.front().videoRoot / ".vdr-suite-media-import.lock";
++    FdGuard lock(::open(lockName.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
++    if (lock.fd < 0 || ::flock(lock.fd, LOCK_EX | LOCK_NB) != 0)
++        return std::vector<bool>(plans.size(), false);
++    return proveRootLocked(plans, archiveIdentity, lock.fd);
++}
++
++void checkHistoricalImportLocked(const ImportPlan& plan, int lockFd,
++                                 const HistoricalImportCheck& check,
++                                 const ImportConfirmedMetadata* metadata,
++                                 const fs::path& ownStage = {})
++{
++    try {
++        require(!check.archiveIdentity.empty() &&
++            check.archiveIdentity == mediaImportArchiveIdentity(plan.videoRoot),
++            "historical retry archive identity changed");
++        require(!check.sourceSnapshot.empty() &&
++            check.sourceSnapshot == mediaImportSourceSnapshotIdentity(
++                plan.sourceDevice, plan.sourceInode, plan.sourceBytes,
++                plan.sourceMtimeSeconds, plan.sourceMtimeNanoseconds),
++            "historical retry source identity changed");
++        std::vector<ImportPlan> plans{plan};
++        // Check the previous immutable provider title as well as the raw
++        // source title and origin marker. An ambiguous legacy episode is
++        // deliberately blocked, not automatically overwritten.
++        if (metadata) {
++            const auto title = vdrInfoSingleLine(metadata->mediaType == "episode"
++                ? metadata->seriesTitle : metadata->title);
++            if (!title.empty() && title != plan.title) {
++                auto projected = plan;
++                projected.title = title;
++                plans.push_back(std::move(projected));
++            }
++        }
++        std::string identity;
++        const auto clean = proveRootLocked(plans, identity, lockFd, true, ownStage);
++        require(identity == check.archiveIdentity, "historical retry preflight refused");
++        require(std::all_of(clean.begin(), clean.end(), [](bool value) { return value; }),
++            "historical retry matching recording or changed source");
++    } catch (const std::exception& e) {
++        if (historicalImportPreflightExitCode(importWorkerDiagnosticExitCode(e.what()))) throw;
++        throw std::runtime_error("historical retry preflight refused");
++    }
++}
+ } // namespace
+ 
+ std::vector<std::string> mediaImportUnpublishedArchiveIdentities(
+@@ -1614,13 +1673,16 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+                             bool allowVideoReencode,
+                             const ImportConfirmedMetadata* confirmedMetadata,
+                             bool* publicationStarted,
+-                            std::string* archiveIdentity) {
++                            std::string* archiveIdentity,
++                            const HistoricalImportCheck* historical) {
+     if (publicationStarted) *publicationStarted = false;
+     // Freeze backend-local settings for the whole job, including FFmpeg retries.
+     const auto encoding = runner.encodingSettings();
+     require(encoding.valid(), "invalid_media_encoding_settings");
+     // Re-inspect at execution time: no untrusted request may reuse a stale plan.
+-    const auto fresh = inspectImport({plan.sourceRoot, plan.videoRoot, plan.sourceFile});
++    const auto fresh = historical
++        ? inspectImportPreview({plan.sourceRoot, plan.videoRoot, plan.sourceFile})
++        : inspectImport({plan.sourceRoot, plan.videoRoot, plan.sourceFile});
+     require(fresh.titleDirectory == plan.titleDirectory &&
+             fresh.sourceBytes == plan.sourceBytes && fresh.title == plan.title &&
+             fresh.sourceDevice == plan.sourceDevice &&
+@@ -1637,12 +1699,13 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+     const auto lockName = plan.videoRoot / ".vdr-suite-media-import.lock";
+     FdGuard lock(::open(lockName.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600));
+     require(lock.fd >= 0 && ::flock(lock.fd, LOCK_EX | LOCK_NB) == 0,
+-            "another import owns the backend lock");
++            historical ? "historical retry lock unavailable" : "another import owns the backend lock");
+     // A changed archive does not prevent an otherwise authorized import;
+     // it invalidates only the optional proof about this execution.
+     if (archiveIdentity &&
+         *archiveIdentity != mediaImportArchiveIdentity(plan.videoRoot))
+         archiveIdentity->clear();
++    if (historical) checkHistoricalImportLocked(plan, lock.fd, *historical, confirmedMetadata);
+     require(!containsRecording(plan.titleDirectory), "target appeared during import");
+     capacityPreflight(plan);
+ 
+@@ -1716,7 +1779,7 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+         info.flush();
+         require(static_cast<bool>(info), "metadata write failed");
+     }
+-    if (confirmedMetadata != nullptr) {
++    if (confirmedMetadata != nullptr || historical != nullptr) {
+         std::ofstream origin(stagedRecording / ".vdr-suite-import-origin",
+             std::ios::binary | std::ios::trunc);
+         require(static_cast<bool>(origin), "cannot write import origin");
+@@ -1814,6 +1877,8 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+     require(nonemptyRegular(stagedRecording / "index"), "VDR index missing or empty");
+     require(same(before, signature(plan.sourceFile)), "source changed during media processing");
+     require(fs::remove(stagedSource), "cannot remove private source snapshot");
++    if (historical) checkHistoricalImportLocked(plan, lock.fd, *historical,
++                                                confirmedMetadata, stage.path);
+     rejectSymlinkComponents(plan.titleDirectory);
+     require(!containsRecording(plan.titleDirectory), "duplicate appeared before commit");
+ 
+@@ -1842,6 +1907,10 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+             "duplicate appeared before recording publication");
+     const auto destination = plan.titleDirectory / leaf;
+     require(!fs::exists(destination), "destination recording already exists");
++    // Historical retry also fences against an archive switch while the
++    // destination hierarchy was created.
++    if (historical) require(historical->archiveIdentity ==
++        mediaImportArchiveIdentity(plan.videoRoot), "historical retry archive identity changed");
+     // Prefer the kernel's atomic no-replace operation. Older kernels and
+     // some filesystems do not implement its flags.
+     if (publicationStarted) *publicationStarted = true;
+diff --git a/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp b/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
+index b76d623..9bb25da 100644
+--- a/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
++++ b/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
+@@ -189,7 +189,8 @@ MediaImportAgentOutcome runPinned(
+         return MediaImportAgentOutcome::rejected;
+ 
+     std::string executable = "vdr-suite-media-import";
+-    std::string action = "import";
++    const bool historical = !mediaImportHistoricalReference(assignment.payload).empty();
++    std::string action = historical ? "import-historical-retry" : "import";
+     std::string sourceRoot = source.sourceRoot.string();
+     std::string videoRoot = source.videoRoot.string();
+     std::string sourceFile = source.sourceFile.string();
+@@ -228,10 +229,18 @@ MediaImportAgentOutcome runPinned(
+         ? mediaImportProofDigest(std::string(reinterpret_cast<const char*>(random),
+                                             sizeof random)) : std::string{};
+     std::string proofEnv = "VDR_SUITE_MEDIA_IMPORT_PROOF_NONCE=" + nonce;
++    const auto sourceIdentity = mediaImportSourceSnapshotIdentity(
++        source.sourceDevice, source.sourceInode, source.sourceBytes,
++        source.sourceMtimeSeconds, source.sourceMtimeNanoseconds);
++    if (historical && (archiveIdentity.empty() || sourceIdentity.empty() || nonce.empty()))
++        return MediaImportAgentOutcome::rejected;
++    std::string expectedArchive = "VDR_SUITE_MEDIA_IMPORT_EXPECTED_ARCHIVE=" + archiveIdentity;
++    std::string expectedSource = "VDR_SUITE_MEDIA_IMPORT_EXPECTED_SOURCE=" + sourceIdentity;
+     char* const environment[] = {
+         environmentPath, environmentLocale, ffmpegEnv.data(),
+         ffprobeEnv.data(), vdrEnv.data(), h264Crf.data(), h264Preset.data(),
+-        h265Crf.data(), h265Preset.data(), vaapiDevice.data(), proofEnv.data(), nullptr
++        h265Crf.data(), h265Preset.data(), vaapiDevice.data(), proofEnv.data(),
++        expectedArchive.data(), expectedSource.data(), nullptr
+     };
+ 
+     int capture[2] = {-1, -1};
+@@ -371,6 +380,18 @@ MediaImportAgentOutcome runPinned(
+                     if (failureCode == "worker_failed")
+                         failureCode = "pre_publication_failed";
+                 }
++                // Refusal applies only to this new attempt. The pinned
++                // worker's nonce-bound preflight assertion is phase evidence,
++                // independent of the unverifiable historical archive.
++                const std::string refusalLine = "MEDIA_IMPORT_HISTORICAL_REFUSED=" +
++                    nonce + ":" + std::to_string(exitStatus) + "\n";
++                const bool refused = historical && historicalImportPreflightExitCode(exitStatus) &&
++                    !nonce.empty() && !overflow && output.size() >= refusalLine.size() &&
++                    output.compare(output.size() - refusalLine.size(), refusalLine.size(), refusalLine) == 0;
++                if (refused) {
++                    failureCode = importWorkerDiagnosticReason(exitStatus);
++                    failureArchiveEvidence.clear();
++                }
+                 int diagnosticExit = exitStatus;
+                 if (exitStatus == 81 && !nonce.empty() && !overflow) {
+                     for (int code = 71; code <= 119; ++code) {
+@@ -391,7 +412,7 @@ MediaImportAgentOutcome runPinned(
+                         exitStatus, diagnostic ? diagnostic : failureCode.c_str(),
+                         errors.stage, errors.detail(), diagnosticExit);
+                 }
+-                return MediaImportAgentOutcome::unknown;
++                return refused ? MediaImportAgentOutcome::rejected : MediaImportAgentOutcome::unknown;
+             }
+             if (!overflow)
+                 recordingEvidence = parseCommittedRecording(output, source);
+@@ -684,6 +705,7 @@ MediaImportAgentOutcome PinnedMediaImportAgentExecutor::execute(
+         mediaImportSelectionMetadata(assignment.payload),
+         executables_, keepAlive_, failureCode_, assignment, failureArchiveEvidence_);
+     if (outcome == MediaImportAgentOutcome::submitted &&
++        mediaImportHistoricalReference(assignment.payload).empty() &&
+         validRecordingPathEvidence(recordingEvidence_)) {
+         const auto sourceProof = mediaImportSourceEvidence(
+             local.sourceFile, local.sourceDevice, local.sourceInode,
+diff --git a/addons/media-tools/src/main.cpp b/addons/media-tools/src/main.cpp
+index 36c38d7..4f16e4f 100644
+--- a/addons/media-tools/src/main.cpp
++++ b/addons/media-tools/src/main.cpp
+@@ -18,20 +18,21 @@ int main(int argc, char* argv[]) {
+     std::string archiveIdentity;
+     fs::path archiveRoot;
+     const char* proofNonce = std::getenv("VDR_SUITE_MEDIA_IMPORT_PROOF_NONCE");
+-    const bool importAction = std::string(argv[1]) == "import";
++    const bool historicalAction = std::string(argv[1]) == "import-historical-retry";
++    const bool importAction = std::string(argv[1]) == "import" || historicalAction;
+     try {
+         const std::string action(argv[1]);
+-        if (action != "plan" && action != "import")
++        if (action != "plan" && !importAction)
+             throw std::invalid_argument("unknown action");
+         // Existing command syntax remains unchanged when the one-shot
+         // metadata snapshot is absent (offline/local NFO fallback).
+-        const bool localReencode = action == "import" && argc >= 7 &&
++        const bool localReencode = importAction && argc >= 7 &&
+             std::string(argv[6]) == "--approve-video-reencode";
+         const int metadataIndex = localReencode ? 7 : 6;
+-        const bool withMetadata = action == "import" && argc > metadataIndex &&
++        const bool withMetadata = importAction && argc > metadataIndex &&
+             std::string(argv[metadataIndex]).compare(0, 11, "--metadata=") == 0;
+         if ((action == "plan" && argc != 5) ||
+-            (action == "import" &&
++            (importAction &&
+              (argc < 6 || std::string(argv[5]) != "--confirm-writes" ||
+               argc != 6 + (localReencode ? 1 : 0) + (withMetadata ? 1 : 0)))) {
+             throw std::invalid_argument("invalid import arguments or missing write confirmation");
+@@ -76,9 +77,27 @@ int main(int argc, char* argv[]) {
+             archiveRoot = argv[3];
+             archiveIdentity = mediaImportArchiveIdentity(archiveRoot);
+         }
+-        const auto plan = action == "plan"
+-            ? inspectImportPreview(ImportRequest{argv[2], argv[3], argv[4]})
+-            : inspectImport(ImportRequest{argv[2], argv[3], argv[4]});
++        HistoricalImportCheck historical;
++        if (historicalAction) {
++            const auto* archive = std::getenv("VDR_SUITE_MEDIA_IMPORT_EXPECTED_ARCHIVE");
++            const auto* source = std::getenv("VDR_SUITE_MEDIA_IMPORT_EXPECTED_SOURCE");
++            if (!archive || !source || !*archive || !*source || !proofNonce || !*proofNonce)
++                throw std::runtime_error("historical retry preflight refused");
++            if (archiveIdentity != archive)
++                throw std::runtime_error("historical retry archive identity changed");
++            historical = {archive, source};
++        }
++        const auto plan = [&] {
++            try {
++                return (action == "plan" || historicalAction)
++                    ? inspectImportPreview(ImportRequest{argv[2], argv[3], argv[4]})
++                    : inspectImport(ImportRequest{argv[2], argv[3], argv[4]});
++            } catch (...) {
++                if (historicalAction)
++                    throw std::runtime_error("historical retry preflight refused");
++                throw;
++            }
++        }();
+         std::cout << "SOURCE=" << plan.sourceFile << "\n"
+                   << "TITLE=" << plan.title << "\n"
+                   << "SOURCE_BYTES=" << plan.sourceBytes << "\n"
+@@ -100,7 +119,7 @@ int main(int argc, char* argv[]) {
+                       << "IMPORT_STATUS=PLAN_ONLY\n";
+             return 0;
+         }
+-        if (!localReencode) {
++        if (!localReencode && !historicalAction) {
+             // Fail before copying gigabytes into private staging. The
+             // executor repeats this check on the immutable staged snapshot
+             // in case the source or codec changes after the plan.
+@@ -119,7 +138,8 @@ int main(int argc, char* argv[]) {
+         NativeProcessRunner runner(std::chrono::seconds(24 * 3600), tools);
+         const auto result = executeRemuxImport(
+             plan, runner, requireProductionCapacity, localReencode,
+-            withMetadata ? &frozenMetadata : nullptr, &publicationStarted, &archiveIdentity);
++            withMetadata ? &frozenMetadata : nullptr, &publicationStarted, &archiveIdentity,
++            historicalAction ? &historical : nullptr);
+         std::cout << "IMPORT_STATUS=COMMITTED\nRECORDING=" << result << "\n"
+                   << "SOURCE_PRESERVED=YES\n"
+                   << "SUITE_RECONCILIATION=NOT_CONNECTED\n";
+@@ -146,6 +166,14 @@ int main(int argc, char* argv[]) {
+                           << ":" << detailed << "\n";
+             return 81;
+         }
++        // This is only a phase assertion for the NEW attempt, even if its
++        // expected archive no longer exists. Never use it to settle the old
++        // operation. A legacy worker cannot emit this nonce-bound status.
++        if (historicalAction && proofNonce && historicalImportPreflightExitCode(detailed)) {
++            std::cout << "MEDIA_IMPORT_HISTORICAL_REFUSED=" << proofNonce
++                      << ":" << detailed << "\n";
++            return detailed;
++        }
+         if (importAction && proofNonce && !archiveIdentity.empty() &&
+             archiveIdentity == mediaImportArchiveIdentity(archiveRoot))
+             std::cout << "MEDIA_IMPORT_PREPUBLICATION=" << proofNonce
+diff --git a/addons/media-tools/tests/test_media_import_ffmpeg.cpp b/addons/media-tools/tests/test_media_import_ffmpeg.cpp
+index 6dc94f7..8d4df5b 100644
+--- a/addons/media-tools/tests/test_media_import_ffmpeg.cpp
++++ b/addons/media-tools/tests/test_media_import_ffmpeg.cpp
+@@ -486,9 +486,38 @@ int main(int argc, char** argv) {
+     assert(heldLock >= 0 && ::flock(heldLock, LOCK_EX | LOCK_NB) == 0);
+     assert(!mediaImportProvablyUnpublished(lateRequest)); // worker running
+     ::close(heldLock);
++    const HistoricalImportCheck checked{archiveIdentity,
++        mediaImportSourceSnapshotIdentity(expected.sourceDevice, expected.sourceInode,
++            expected.sourceBytes, expected.sourceMtimeSeconds, expected.sourceMtimeNanoseconds)};
++    const auto refused = [&](const HistoricalImportCheck& check) {
++        bool published = false;
++        bool rejected = false;
++        try {
++            executeRemuxImport(inspectImportPreview(lateRequest), runner,
++                [](const ImportPlan&) {}, false, nullptr, &published, nullptr, &check);
++        } catch (const std::exception& e) {
++            rejected = historicalImportPreflightExitCode(importWorkerDiagnosticExitCode(e.what()));
++        }
++        assert(rejected && !published && fs::exists(lateSource));
++    };
++    auto wrong = checked;
++    wrong.archiveIdentity += "x";
++    refused(wrong);
++    wrong = checked;
++    wrong.sourceSnapshot += "x";
++    refused(wrong);
++    const auto residual = fixture.video / ".vdr-suite-import-leftover";
++    fs::create_directory(residual);
++    refused(checked);
++    assert(fs::is_directory(residual)); // never remove old staging automatically
++    fs::remove(residual);
+     const auto lateRecording = executeRemuxImport(
+-        inspectImport(lateRequest), runner, [](const ImportPlan&) {});
++        inspectImport(lateRequest), runner, [](const ImportPlan&) {},
++        false, nullptr, nullptr, nullptr, &checked);
+     assert(fs::exists(lateRecording / "00001.ts"));
++    assert(fs::exists(lateSource));
++    assert(fs::exists(lateRecording / ".vdr-suite-import-origin"));
++    refused(checked);
+     assert(!mediaImportProvablyUnpublished(lateRequest)); // published
+     fs::rename(fixture.video / ".vdr-suite-media-import.lock",
+                fixture.root / "lock.moved");
+diff --git a/api/rest/include/PublicApiRuntime.h b/api/rest/include/PublicApiRuntime.h
+index a48e875..a17f367 100644
+--- a/api/rest/include/PublicApiRuntime.h
++++ b/api/rest/include/PublicApiRuntime.h
+@@ -55,6 +55,8 @@ struct PublicMediaImportRecentItem
+     std::int64_t requestedAt = 0;
+     std::string batchId;
+     int batchIndex = -1;
++    std::string historicalRetry; // current eligible original operation + revision
++    std::string historicalRetryOf; // durable ancestry on the new operation
+ };
+ 
+ struct PublicMediaImportRecentResult
+@@ -1637,6 +1639,7 @@ struct PublicMediaImportAdmissionRequest
+     std::string videoDecision; // optional "desktop", "skip", "duplicate" or "release"
+     std::string metadata; // already-found, immutable percent-encoded TMDb snapshot
+     std::vector<PublicMediaImportBatchSource> batchSources;
++    std::string historicalRetry;
+ };
+ 
+ struct PublicMediaImportAdmissionResult
+diff --git a/api/rest/src/PublicApiRuntime.cpp b/api/rest/src/PublicApiRuntime.cpp
+index 1b4d5a5..9dd91f6 100644
+--- a/api/rest/src/PublicApiRuntime.cpp
++++ b/api/rest/src/PublicApiRuntime.cpp
+@@ -3449,7 +3449,7 @@ bool parsePublicSearchTimerCreateBody(
+ bool parseMediaImportAdmissionBody(
+     const std::string& input, std::string& sourceId,
+     bool& approveVideoReencode, std::string& videoDecision,
+-    std::string& metadata)
++    std::string& metadata, std::string& historicalRetry)
+ {
+     std::size_t position = 0U;
+     skipAccountMutationWhitespace(input, position);
+@@ -3466,6 +3466,7 @@ bool parseMediaImportAdmissionBody(
+     approveVideoReencode = false;
+     videoDecision.clear();
+     metadata.clear();
++    historicalRetry.clear();
+     skipAccountMutationWhitespace(input, position);
+     bool seenDecision = false;
+     while (position < input.size() && input[position] == ',') {
+@@ -3487,8 +3488,20 @@ bool parseMediaImportAdmissionBody(
+             seenDecision = true;
+             approveVideoReencode = value == "local";
+             if (!approveVideoReencode) videoDecision = value;
++        } else if (field == "historicalRetry" && historicalRetry.empty() &&
++                   metadata.empty() && videoDecision.empty()) {
++            const auto split = value.find(':');
++            if (split != 35 || value.rfind("op_", 0) != 0 ||
++                value.size() < 37U || value.size() > 55U ||
++                !std::all_of(value.begin() + 3, value.begin() + 35,
++                    [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }) ||
++                value[36] < '1' || value[36] > '9' ||
++                !std::all_of(value.begin() + 36, value.end(),
++                    [](char c) { return c >= '0' && c <= '9'; }))
++                return false;
++            historicalRetry = std::move(value);
+         } else if (field == "metadata" && metadata.empty() &&
+-                   (videoDecision.empty()) &&
++                   historicalRetry.empty() && (videoDecision.empty()) &&
+                    (!seenDecision || approveVideoReencode)) {
+             // Same immutable import selection contract used by Core/Agent.
+             // META6 v2 adds the already-selected TMDb identity and poster;
+@@ -3507,6 +3520,7 @@ bool parseMediaImportAdmissionBody(
+     if (position >= input.size() || input[position++] != '}') return false;
+     skipAccountMutationWhitespace(input, position);
+     if (position != input.size() ||
++        (!historicalRetry.empty() && (!metadata.empty() || !videoDecision.empty())) ||
+         sourceId.size() < 16U || sourceId.size() > 64U)
+         return false;
+     return std::all_of(sourceId.begin(), sourceId.end(),
+@@ -10574,6 +10588,10 @@ bool PublicApiRuntime::tryHandleGet(
+                 (item.batchId.empty() ? std::string{} :
+                     ",\"batchId\":\"" + jsonEscape(item.batchId) +
+                     "\",\"batchIndex\":" + std::to_string(item.batchIndex)) +
++                (item.historicalRetry.empty() ? std::string{} :
++                    ",\"historicalRetry\":\"" + jsonEscape(item.historicalRetry) + "\"") +
++                (item.historicalRetryOf.empty() ? std::string{} :
++                    ",\"historicalRetryOf\":\"" + jsonEscape(item.historicalRetryOf) + "\"") +
+                 "}";
+         }
+         body += "],\"links\":{\"self\":\"" + jsonEscape(path) + "\"}}";
+@@ -13741,12 +13759,12 @@ bool PublicApiRuntime::tryHandlePost(
+         std::string sourceId;
+         bool approveVideoReencode = false;
+         std::string videoDecision;
+-        std::string metadata;
++        std::string metadata, historicalRetry;
+         std::vector<PublicMediaImportBatchSource> batch;
+         const bool isBatch = parseMediaImportBatchBody(body, batch);
+         if (!isBatch && (body.size() > 4608U ||
+             !parseMediaImportAdmissionBody(
+-                body, sourceId, approveVideoReencode, videoDecision, metadata)))
++                body, sourceId, approveVideoReencode, videoDecision, metadata, historicalRetry)))
+         {
+             response = problemResponse(422, "validation_error",
+                 "Validation failed",
+@@ -13779,6 +13797,7 @@ bool PublicApiRuntime::tryHandlePost(
+         input.approveVideoReencode = approveVideoReencode;
+         input.videoDecision = videoDecision;
+         input.metadata = metadata;
++        input.historicalRetry = historicalRetry;
+         input.batchSources = std::move(batch);
+         if (isBatch && (idempotencyKey.size() != 36U ||
+             idempotencyKey.compare(0U, 4U, "mb1_") != 0)) {
+diff --git a/api/rest/tests/test_public_media_import_admission.cpp b/api/rest/tests/test_public_media_import_admission.cpp
+index eb9cc53..0b69c25 100644
+--- a/api/rest/tests/test_public_media_import_admission.cpp
++++ b/api/rest/tests/test_public_media_import_admission.cpp
+@@ -27,7 +27,7 @@ int main()
+ 
+     unsigned int admissions = 0;
+     std::string expectedDecision;
+-    std::string expectedMetadata;
++    std::string expectedMetadata, expectedHistoricalRetry;
+     api.registerMediaImportAdmission(
+         [&](const PublicMediaImportAdmissionRequest& input)
+         {
+@@ -70,6 +70,7 @@ int main()
+                    (expectedDecision == "local" ? "" : expectedDecision));
+             assert(input.approveVideoReencode == (expectedDecision == "local"));
+             assert(input.metadata == expectedMetadata);
++            assert(input.historicalRetry == expectedHistoricalRetry);
+             PublicMediaImportAdmissionResult r;
+             r.status = PublicMediaImportAdmissionStatus::accepted;
+             r.operation.operationId = "op_12345678901234567890123456789012";
+@@ -172,6 +173,27 @@ int main()
+                    "actor:alice", "backend-a", batchKey).statusCode == 422);
+     assert(admissions == 10);
+ 
++    const std::string historical = "op_12345678901234567890123456789012:4";
++    const std::string prefix = "{\"sourceId\":\"opaque_source_123456\",";
++    const std::string retryField = "\"historicalRetry\":\"" + historical + "\"";
++    expectedHistoricalRetry = historical;
++    assert(request(prefix + retryField + "}", "actor:alice", "backend-a",
++                   "a7-idem").statusCode == 202);
++    expectedDecision = "local";
++    assert(request(prefix + "\"videoDecision\":\"local\"," + retryField + "}",
++                   "actor:alice", "backend-a", "a7-idem").statusCode == 202);
++    expectedDecision.clear();
++    expectedHistoricalRetry.clear();
++    const auto rejectedAt = admissions;
++    for (const auto& input : {
++            prefix + retryField + "," + retryField + "}",
++            prefix + retryField + ",\"metadata\":\"" + snapshotV1 + "\"}",
++            prefix + retryField + ",\"videoDecision\":\"delete_duplicate\"}",
++            prefix + "\"historicalRetry\":\"op_12345678901234567890123456789012:0\"}"}) {
++        assert(request(input, "actor:alice", "backend-a", "a7-idem").statusCode == 422);
++    }
++    assert(admissions == rejectedAt);
++
+     ApiResponse get;
+     assert(api.tryHandleGet(path, "actor:alice", "", "", get));
+     // An actor without backend read scope cannot enumerate imports.
+diff --git a/clients/reference-js/public-v1-client.js b/clients/reference-js/public-v1-client.js
+index 988214d..42f0dd4 100644
+--- a/clients/reference-js/public-v1-client.js
++++ b/clients/reference-js/public-v1-client.js
+@@ -1245,6 +1245,12 @@
+            requestOptions.metadata.length > 4096 ||
+            !/^v(?:1|2)\|(episode|movie)\|/.test(requestOptions.metadata)))
+         throw new Error('Invalid Media Import metadata snapshot');
++      if (requestOptions.historicalRetry !== undefined &&
++          (typeof requestOptions.historicalRetry !== 'string' ||
++           !/^op_[0-9a-f]{32}:[1-9][0-9]{0,18}$/.test(requestOptions.historicalRetry) ||
++           requestOptions.metadata !== undefined ||
++           (requestOptions.videoDecision !== undefined && requestOptions.videoDecision !== 'local')))
++        throw new Error('Invalid historical Media Import repeat confirmation');
+       const headers = Object.assign(
+         {Accept: 'application/json'},
+         defaultHeaders,
+@@ -1264,7 +1270,9 @@
+           requestOptions.videoDecision
+             ? {videoDecision: requestOptions.videoDecision} : {},
+           requestOptions.metadata
+-            ? {metadata: requestOptions.metadata} : {}))
++            ? {metadata: requestOptions.metadata} : {},
++          requestOptions.historicalRetry
++            ? {historicalRetry: requestOptions.historicalRetry} : {}))
+       }).then(function (response) {
+         const location = headerValue(response, 'Location');
+         const entityTag = headerValue(response, 'ETag');
+diff --git a/core/addons/media-tools/include/MediaImportOperationAdmission.h b/core/addons/media-tools/include/MediaImportOperationAdmission.h
+index c0df084..dc087b3 100644
+--- a/core/addons/media-tools/include/MediaImportOperationAdmission.h
++++ b/core/addons/media-tools/include/MediaImportOperationAdmission.h
+@@ -33,6 +33,7 @@ struct MediaImportOperationAdmissionRequest
+     std::string videoDecision; // "desktop", "skip", "duplicate" or "release"
+     std::string metadata; // optional immutable pre-found TMDb values; no lookup
+     std::int64_t now = 0;
++    std::string historicalRetry; // explicit prior-operation ID and revision
+ };
+ 
+ struct MediaImportOperationAdmissionResult
+diff --git a/core/addons/media-tools/include/MediaImportOperationFence.h b/core/addons/media-tools/include/MediaImportOperationFence.h
+index 0f73513..f9c5561 100644
+--- a/core/addons/media-tools/include/MediaImportOperationFence.h
++++ b/core/addons/media-tools/include/MediaImportOperationFence.h
+@@ -56,6 +56,14 @@ public:
+     // A7: backend- and actor-specific live discovery. The same authoritative
+     // Agent capability, Core actor/grant and audited activation gates as
+     // dispatch; no manifest, stored intent or administrator role is enough.
++    // Returns the exact immutable original selection only for legacy,
++    // outcome-unknown imports with an authenticated, non-published result
++    // and no original archive proof. Does not close or modify the old job.
++    std::string historicalRetrySelection(
++        const std::string& actorId, const std::string& backendId,
++        const std::string& sourceId, const std::string& reference,
++        std::int64_t now, const std::string& retryOperationId = {}) const;
++
+     bool effectiveMediaImportCapability(const std::string& actorId,
+                                         const std::string& backendId,
+                                         std::int64_t now,
+diff --git a/core/addons/media-tools/src/MediaImportOperationAdmission.cpp b/core/addons/media-tools/src/MediaImportOperationAdmission.cpp
+index 569712b..7b6e7b6 100644
+--- a/core/addons/media-tools/src/MediaImportOperationAdmission.cpp
++++ b/core/addons/media-tools/src/MediaImportOperationAdmission.cpp
+@@ -122,7 +122,18 @@ MediaImportOperationAdmissionResult
+ MediaImportOperationAdmissionService::admit(
+     const MediaImportOperationAdmissionRequest& req)
+ {
+-    return admitInternal(req, false);
++    // Source-history checks and reservation share the existing SQLite
++    // transaction; no separate retry queue or volatile permit.
++    auto* db = const_cast<Database*>(operations_.databaseIdentity());
++    if (!db) return output(Status::unavailable);
++    auto lease = db->acquireTransactionLease();
++    if (!db->execute("BEGIN IMMEDIATE TRANSACTION;")) return output(Status::unavailable);
++    const auto result = admitInternal(req, true);
++    if ((result.status == Status::accepted || result.status == Status::replayed) &&
++        db->execute("COMMIT;")) return result;
++    db->execute("ROLLBACK;");
++    return (result.status == Status::accepted || result.status == Status::replayed)
++        ? output(Status::unavailable) : result;
+ }
+ 
+ MediaImportOperationAdmissionResult
+@@ -145,8 +156,29 @@ MediaImportOperationAdmissionService::admitInternal(
+                     ? Decision::duplicate : req.videoDecision == "delete_duplicate"
+                     ? Decision::deleteDuplicate : req.approveVideoReencode
+                     ? Decision::local : Decision::import;
+-    const std::string serialized = serializeSelection(
+-        req.sourceId, choice, req.metadata);
++    std::string metadata = req.metadata;
++    std::string serialized = serializeSelection(req.sourceId, choice, metadata);
++    if (!req.historicalRetry.empty()) {
++        // The user explicitly chooses this recovery path and the original
++        // encoding decision. Never accept a replacement metadata snapshot.
++        if (!vdrsuite::mediatools::validMediaImportHistoricalReference(req.historicalRetry) ||
++            !req.metadata.empty() || !req.videoDecision.empty())
++            return output(Status::invalid);
++        const auto previous = operations_.findPayloadByOperationId(
++            req.historicalRetry.substr(0, 35));
++        if (!previous.ok()) return output(Status::conflict);
++        std::string originalSource;
++        Decision originalChoice;
++        if (previous.payload.payloadType != "addon.media.import" ||
++            !vdrsuite::mediatools::parseMediaImportSelection(
++                previous.payload.payload, originalSource, originalChoice) ||
++            originalSource != req.sourceId || originalChoice != choice ||
++            (choice != Decision::import && choice != Decision::local))
++            return output(Status::conflict);
++        metadata = vdrsuite::mediatools::mediaImportSelectionMetadata(previous.payload.payload);
++        serialized = vdrsuite::mediatools::mediaImportHistoricalSelectionJson(
++            previous.payload.payload, req.historicalRetry);
++    }
+     std::string checkedSource;
+     Decision checkedDecision = Decision::import;
+     if (req.now <= 0 || req.now > std::numeric_limits<std::int64_t>::max() -
+@@ -176,7 +208,8 @@ MediaImportOperationAdmissionService::admitInternal(
+ 
+     const std::string fingerprint =
+         requestFingerprint(
+-            req.backendId, req.sourceId, choice, req.metadata);
++            req.backendId, req.sourceId, choice, metadata) +
++        (req.historicalRetry.empty() ? std::string{} : "|historical-retry:" + req.historicalRetry);
+     if (fingerprint.size() > 512U) return output(Status::invalid);
+ 
+     const auto previous = operations_.findByIdempotencyScope(
+@@ -193,6 +226,23 @@ MediaImportOperationAdmissionService::admitInternal(
+     if (previous.status != MutationOperationRepositoryStatus::notFound)
+         return output(Status::unavailable);
+ 
++    if (!req.historicalRetry.empty()) {
++        const auto previousSelection = fence_.historicalRetrySelection(
++            req.actorId, req.backendId, req.sourceId, req.historicalRetry, req.now);
++        if (previousSelection.empty() ||
++            vdrsuite::mediatools::mediaImportHistoricalSelectionJson(
++                previousSelection, req.historicalRetry) != serialized)
++            return output(Status::conflict);
++    } else if (req.sourceId.rfind("scan_", 0) == 0) {
++        const auto history = operations_.listMediaImportSourceOperations(req.backendId, req.sourceId);
++        if (!history.ok()) return output(Status::unavailable);
++        if (std::any_of(history.operations.begin(), history.operations.end(),
++                [](const MutationOperation& op) {
++                    return op.state == MutationOperationState::outcomeUnknown;
++                }))
++            return output(Status::conflict);
++    }
++
+     MutationOperation op;
+     op.operationId = generateMutationOperationId();
+     if (!mutationOperationIdCanonical(op.operationId))
+diff --git a/core/addons/media-tools/src/MediaImportOperationFence.cpp b/core/addons/media-tools/src/MediaImportOperationFence.cpp
+index e28d682..01fc05d 100644
+--- a/core/addons/media-tools/src/MediaImportOperationFence.cpp
++++ b/core/addons/media-tools/src/MediaImportOperationFence.cpp
+@@ -287,7 +287,15 @@ bool MediaImportOperationFence::checkCore(
+ 
+     if (!actorBackendAllowed(op.actorId, assignment.backendId, now, reason))
+         return false;
+-
++    const auto reference = vdrsuite::mediatools::mediaImportHistoricalReference(assignment.payload);
++    if (!reference.empty()) {
++        const auto originalSelection = historicalRetrySelection(
++            op.actorId, op.backendId, op.resourceId, reference, now, op.operationId);
++        if (originalSelection.empty() ||
++            vdrsuite::mediatools::mediaImportHistoricalSelectionJson(originalSelection, reference)
++                != assignment.payload)
++            return denied(reason, "media_import_historical_retry_fenced");
++    }
+     reason = "media_import_operation_and_grant_verified";
+     return true;
+ }
+@@ -671,6 +679,93 @@ bool MediaImportOperationFence::uncertainImport(
+         sourceId == op.resourceId;
+ }
+ 
++std::string MediaImportOperationFence::historicalRetrySelection(
++    const std::string& actorId, const std::string& backendId,
++    const std::string& sourceId, const std::string& reference,
++    std::int64_t now, const std::string& retryOperationId) const
++{
++    using namespace vdrsuite::mediatools;
++    using State = vdrsuite::operations::MutationOperationState;
++    if (!validMediaImportHistoricalReference(reference) ||
++        sourceId.size() != 37 || sourceId.rfind("scan_", 0) != 0 ||
++        !std::all_of(sourceId.begin() + 5, sourceId.end(),
++            [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
++        return {};
++    std::string reason;
++    if (!effectiveMediaImportCapability(actorId, backendId, now, reason)) return {};
++    const auto previous = operations_.findById(reference.substr(0, 35));
++    if (!previous.ok()) return {};
++    const auto& op = previous.operation;
++    static const std::string prefix = "agent.media.import:";
++    if (op.actorId != actorId || op.backendId != backendId ||
++        op.resourceId != sourceId || op.resourceType != "MediaImportSource" ||
++        op.actionFamily != "media.import" || op.state != State::outcomeUnknown ||
++        op.operationRevision != reference.substr(36) || op.updatedAt > now ||
++        op.resultReference.rfind(prefix, 0) != 0) return {};
++    const auto commandId = op.resultReference.substr(prefix.size());
++    const auto original = commands_.findAssignment(commandId);
++    const auto result = commands_.resultForCommand(commandId);
++    const auto live = agents_.findAgentForBackend(backendId);
++    if (!original || !result || !live ||
++        !backendAgentCommandValidAssignment(*original) ||
++        !backendAgentCommandValidResult(*result) ||
++        original->operationId != op.operationId ||
++        original->commandId != commandId || result->commandId != commandId ||
++        original->backendId != backendId || result->backendId != backendId ||
++        original->backendGeneration != op.backendGeneration ||
++        result->backendGeneration != original->backendGeneration ||
++        original->agentId != result->agentId || original->agentId != live->agentId ||
++        original->agentInstanceId != result->agentInstanceId ||
++        live->backendGeneration < original->backendGeneration ||
++        (live->backendGeneration == original->backendGeneration &&
++         live->agentInstanceId != original->agentInstanceId) ||
++        original->commandType != kMediaImportCommandType ||
++        original->requestFingerprint != result->requestFingerprint ||
++        original->jobId != result->jobId || original->attemptId != result->attemptId ||
++        original->claimEpoch != result->claimEpoch ||
++        result->dispatchState != "starting" ||
++        result->verificationState != "outcome_unknown" ||
++        result->resultCategory != "outcome_unknown" ||
++        result->errorCategory != "executor_unknown" ||
++        result->retryClassification != "reconcile_only" ||
++        !result->resultEvidence.empty() || result->completedAt > op.updatedAt ||
++        (result->boundedDiagnostics != "media_import_failure:worker_failed" &&
++         result->boundedDiagnostics != "media_import_failure:worker_signaled" &&
++         result->boundedDiagnostics != "media_import_failure:worker_interrupted" &&
++         result->boundedDiagnostics != "media_import_failure:worker_time_limit" &&
++         result->boundedDiagnostics != "media_import_failure:publication_uncertain" &&
++         result->boundedDiagnostics != "Media import recovered after start; reconcile recording" &&
++         !mediaImportPrePublicationDiagnostic(result->boundedDiagnostics)))
++        return {};
++    const auto payload = operations_.findPayloadByOperationId(op.operationId);
++    std::string originalSource;
++    MediaImportDecision originalChoice;
++    if (!payload.ok() || payload.payload.payloadType != "addon.media.import" ||
++        payload.payload.payload != original->payload ||
++        payload.payload.payloadVersion != original->payloadVersion ||
++        !mediaImportHistoricalReference(original->payload).empty() ||
++        !parseMediaImportSelection(original->payload, originalSource, originalChoice) ||
++        originalSource != sourceId ||
++        original->payloadVersion != mediaImportSelectionVersion(originalChoice, original->payload) ||
++        payload.payload.payloadFingerprint != op.requestFingerprint ||
++        (originalChoice != MediaImportDecision::import && originalChoice != MediaImportDecision::local))
++        return {};
++
++    // This read is inside BEGIN IMMEDIATE at admission, and rechecked for
++    // the exact reserved retry at assignment/receipt. Never bypass another
++    // unresolved operation, running attempt or a more recent success.
++    const auto history = operations_.listMediaImportSourceOperations(backendId, sourceId);
++    if (!history.ok()) return {};
++    for (const auto& other : history.operations) {
++        if (other.operationId == op.operationId || other.operationId == retryOperationId)
++            continue;
++        if (!vdrsuite::operations::mutationOperationStateTerminal(other.state) ||
++            (other.state == State::succeeded && other.requestedAt >= op.requestedAt))
++            return {};
++    }
++    return original->payload;
++}
++
+ std::string MediaImportOperationFence::unpublishedProofToken(
+     const vdrsuite::operations::MutationOperation& op,
+     std::uint64_t currentGeneration, std::int64_t observedAt) const
+@@ -871,6 +966,8 @@ std::size_t MediaImportOperationFence::reconcileRecordingCache(
+         if (now > std::numeric_limits<std::int64_t>::max() - 24 * 3600 ||
+             !commands_.ensureMediaImportAssignmentSchema())
+             continue;
++        if (!vdrsuite::mediatools::mediaImportHistoricalReference(assignment->payload).empty())
++            sourceProof.clear(); // never authorize source cleanup for a historical retry
+         const auto notificationPayload = vdrsuite::mediatools::mediaImportReadbackPayload(
+             sourceId, commandId, recordingProof, sourceProof);
+         const auto existing = commands_.findAssignmentForOperation(
+diff --git a/core/agent/src/BackendAgentCommandClient.cpp b/core/agent/src/BackendAgentCommandClient.cpp
+index d545ba5..7bf2314 100644
+--- a/core/agent/src/BackendAgentCommandClient.cpp
++++ b/core/agent/src/BackendAgentCommandClient.cpp
+@@ -1017,9 +1017,18 @@ bool reconcileBackendAgentCommandState(
+         auto outcome = vdrsuite::mediatools::MediaImportAgentOutcome::unknown;
+         try { outcome = config.mediaImportExecutor->execute(state.assignment); }
+         catch (...) {} // Side effect unknown; do not retry.
+-        if (outcome == vdrsuite::mediatools::MediaImportAgentOutcome::rejected)
++        if (outcome == vdrsuite::mediatools::MediaImportAgentOutcome::rejected) {
++            std::string diagnostic = "Media import rejected without effect";
++            if (!vdrsuite::mediatools::mediaImportHistoricalReference(state.assignment.payload).empty()) {
++                try {
++                    const auto failure = config.mediaImportExecutor->takeFailureCode();
++                    if (vdrsuite::mediatools::mediaImportHistoricalRefusalDiagnostic(failure))
++                        diagnostic = "media_import_failure:" + failure;
++                } catch (...) {}
++            }
+             createResult(state, "starting", "outcome_unknown", "rejected",
+-                         "fenced", "none", "Media import rejected without effect");
++                         "fenced", "none", diagnostic);
++        }
+         else if (outcome == vdrsuite::mediatools::MediaImportAgentOutcome::marked)
+         {
+             createResult(state, "accepted_by_executor", "verified", "succeeded",
+diff --git a/core/agent/tests/test_backend_agent_command_delivery.cpp b/core/agent/tests/test_backend_agent_command_delivery.cpp
+index e8616e6..9f62894 100644
+--- a/core/agent/tests/test_backend_agent_command_delivery.cpp
++++ b/core/agent/tests/test_backend_agent_command_delivery.cpp
+@@ -1519,10 +1519,12 @@ int main()
+             vdrsuite::addons::MediaImportOperationAdmissionStatus::accepted);
+         assert(retried.operation.operationId != a.operationId);
+ 
+-        // A killed or interrupted Worker may have published and the recording
+-        // may since have moved: never eligible, whatever the filesystem says.
++        // Independent source histories: no old failure is automatically
++        // closed without archive-bound positive evidence from its execution.
++        char sourceSuffix = '4';
+         for (const char* failure : {"worker_failed", "worker_signaled", "worker_interrupted",
+                  "worker_time_limit", "publication_uncertain", "pre_publication_failed"}) {
++            apiInput.sourceId = "scan_" + std::string(32, sourceSuffix++);
+             apiInput.idempotencyKey = std::string("uncertain_") + failure;
+             const auto next = admission.admit(apiInput);
+             const auto again = assigner.assign(
+@@ -1560,7 +1562,105 @@ int main()
+                 State::outcomeUnknown);
+             assert(coreFence.unpublishedImportCandidates(
+                 "default", generation).empty());
++            const auto prior = operations.findById(b.operationId).operation;
++            const auto ref = prior.operationId + ":" + prior.operationRevision;
++            auto retry = apiInput;
++            retry.now = 204;
++            retry.idempotencyKey = "historical_controlled";
++            using Admission = vdrsuite::addons::MediaImportOperationAdmissionStatus;
++            // Direct admission of the unresolved source may not bypass recovery.
++            assert(admission.admit(retry).status == Admission::conflict);
++            retry.historicalRetry = ref;
++            // The six legacy failure modes are deliberately NOT automatic
++            // proof. All require a separate explicitly authorized retry.
++            assert(!coreFence.historicalRetrySelection(retry.actorId, retry.backendId,
++                retry.sourceId, ref, retry.now).empty());
++            assert(coreFence.historicalRetrySelection("unprivileged_actor", retry.backendId,
++                retry.sourceId, ref, retry.now).empty());
++            assert(coreFence.historicalRetrySelection(retry.actorId, "another-backend",
++                retry.sourceId, ref, retry.now).empty());
++            auto wrong = retry;
++            wrong.historicalRetry += "9";
++            assert(admission.admit(wrong).status == Admission::conflict);
++            wrong = retry;
++            wrong.approveVideoReencode = true;
++            assert(admission.admit(wrong).status == Admission::conflict);
++            wrong = retry;
++            wrong.sourceId = "scan_" + std::string(32, 'f');
++            assert(admission.admit(wrong).status == Admission::conflict);
++            const auto recovery = admission.admit(retry);
++            assert(recovery.status == Admission::accepted);
++            assert(recovery.operation.operationId != prior.operationId);
++            const auto payload = operations.findPayloadByOperationId(recovery.operation.operationId);
++            assert(payload.ok() && payload.payload.payloadVersion == 10);
++            assert(vdrsuite::mediatools::mediaImportHistoricalReference(payload.payload.payload) == ref);
++            const auto replay = admission.admit(retry);
++            assert(replay.status == Admission::replayed &&
++                replay.operation.operationId == recovery.operation.operationId);
++            retry.idempotencyKey += "_two";
++            assert(admission.admit(retry).status == Admission::conflict);
++            const auto recoveryAssignment = assigner.assign(
++                context(ActorType::System, "system_admin"),
++                recovery.operation.operationId, 205);
++            assert(recoveryAssignment.accepted);
++            assert(operations.findById(prior.operationId).operation.state == State::outcomeUnknown);
++            assert(operations.findById(prior.operationId).operation.operationRevision ==
++                prior.operationRevision);
++            if (std::string(failure) == "worker_failed") {
++                const auto& c = recoveryAssignment.assignment;
++                auto retryReceipt = ack;
++                retryReceipt.commandId = c.commandId;
++                retryReceipt.requestFingerprint = c.requestFingerprint;
++                retryReceipt.jobId = c.jobId;
++                retryReceipt.attemptId = c.attemptId;
++                retryReceipt.claimEpoch = c.claimEpoch;
++                retryReceipt.receivedAt = 206;
++                assert(service.receipt(context(ActorType::Agent, "actor_agent"),
++                    retryReceipt, 206).accepted);
++                char rootTemplate[] = "/tmp/vdr-suite-historical-XXXXXX";
++                assert(::mkdtemp(rootTemplate));
++                const auto recordingDir = std::filesystem::path(rootTemplate) / "new.rec";
++                assert(std::filesystem::create_directory(recordingDir));
++                auto recovered = mediaOutcome;
++                recovered.commandId = c.commandId;
++                recovered.requestFingerprint = c.requestFingerprint;
++                recovered.jobId = c.jobId;
++                recovered.attemptId = c.attemptId;
++                recovered.claimEpoch = c.claimEpoch;
++                recovered.completedAt = 207;
++                // Even if an Agent erroneously includes cleanup evidence,
++                // the Core readback notice for a historical retry cannot delete.
++                recovered.resultEvidence = vdrsuite::mediatools::mediaImportResultEvidence(
++                    vdrsuite::mediatools::recordingPathEvidence(recordingDir.string()), sourceProof);
++                service.setMediaImportResultApply(
++                    [&](const BackendAgentCommandAssignment& original,
++                        const BackendAgentCommandResult& outcome, std::string& why) {
++                        return coreFence.applyResult(original, outcome, 207, why);
++                    });
++                assert(service.result(context(ActorType::Agent, "actor_agent"),
++                    recovered, 207).accepted);
++                auto newReadback = readback;
++                newReadback.startedAt = "1970-01-01 00:03:28";
++                newReadback.finishedAt = "1970-01-01 00:03:29";
++                auto newRecording = imported;
++                newRecording.backendNativeId = recordingDir.string();
++                newRecording.path = recordingDir.string();
++                assert(coreFence.reconcileRecordingCache(
++                    "default", newReadback, {newRecording}, 210) == 1);
++                const auto notification = commands.findAssignmentForOperation(
++                    "default", c.operationId, vdrsuite::mediatools::kMediaImportReadbackCommandType);
++                assert(notification && notification->payloadVersion == 1);
++                std::string selected, command, proof, cleanup;
++                assert(vdrsuite::mediatools::parseMediaImportReadbackPayload(
++                    notification->payload, selected, command, proof, cleanup) && cleanup.empty());
++                assert(operations.findById(prior.operationId).operation.state == State::outcomeUnknown);
++                assert(operations.findById(c.operationId).operation.state == State::succeeded);
++                assert(coreFence.historicalRetrySelection(retry.actorId, retry.backendId,
++                    retry.sourceId, ref, 211).empty());
++                std::filesystem::remove_all(rootTemplate);
++            }
+         }
++        std::cout << "HISTORICAL_IMPORT_RETRY_LEDGER_AND_CLEANUP=PASS\n";
+     }
+ 
+     // Poll isolation: a long SQLite statement on the main daemon handle
+diff --git a/core/daemon/src/DaemonRuntimeInitialization.cpp b/core/daemon/src/DaemonRuntimeInitialization.cpp
+index f8a0cbc..05f77c2 100644
+--- a/core/daemon/src/DaemonRuntimeInitialization.cpp
++++ b/core/daemon/src/DaemonRuntimeInitialization.cpp
+@@ -1199,6 +1199,19 @@ bool DaemonRuntime::initialize()
+                 item.state =
+                     vdrsuite::operations::mutationOperationStateName(op.state);
+                 item.requestedAt = op.requestedAt;
++                item.historicalRetryOf = vdrsuite::mediatools::mediaImportHistoricalReference(
++                    payload.payload.payload);
++                if (!item.historicalRetryOf.empty())
++                    item.historicalRetryOf = item.historicalRetryOf.substr(0, 35);
++                if (op.state == vdrsuite::operations::MutationOperationState::outcomeUnknown &&
++                    mediaImportOperationFence_) {
++                    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
++                        std::chrono::system_clock::now().time_since_epoch()).count();
++                    const auto reference = op.operationId + ":" + op.operationRevision;
++                    if (!mediaImportOperationFence_->historicalRetrySelection(
++                            actor, backend, sourceId, reference, now).empty())
++                        item.historicalRetry = reference;
++                }
+                 // Recognize durable batches by exact closed-form operation
+                 // idempotency keys; no second source of job truth.
+                 const auto& key = op.idempotencyKey;
+@@ -2462,6 +2475,8 @@ bool DaemonRuntime::initialize()
+                                         "publication_uncertain"})
+                                         if (code == allowed)
+                                             result.operation.failureCode = code;
++                                    if (vdrsuite::mediatools::mediaImportHistoricalRefusalDiagnostic(code))
++                                        result.operation.failureCode = code;
+                                 }
+                                 if (!result.operation.failureCode.empty())
+                                     result.operation.resourceRevision +=
+@@ -8288,6 +8303,7 @@ PublicMediaImportAdmissionResult DaemonRuntime::admitMediaImport(
+             input.approveVideoReencode = request.approveVideoReencode;
+             input.videoDecision = request.videoDecision;
+             input.metadata = request.metadata;
++            input.historicalRetry = request.historicalRetry;
+             input.now = now;
+             if (!request.batchSources.empty()) {
+                 vdrsuite::addons::MediaImportBatchAdmissionRequest batch;
+diff --git a/core/operations/include/MutationOperationRepository.h b/core/operations/include/MutationOperationRepository.h
+index 8a50557..dfee5a8 100644
+--- a/core/operations/include/MutationOperationRepository.h
++++ b/core/operations/include/MutationOperationRepository.h
+@@ -123,6 +123,11 @@ public:
+         std::size_t limit,
+         bool deferOnContention = false) const;
+ 
++    // Cross-actor source history, bounded and fail-closed on overflow. Used
++    // inside the media import reservation transaction; no new state table.
++    MutationOperationRepositoryListResult listMediaImportSourceOperations(
++        const std::string& backendId, const std::string& sourceId) const;
++
+     // Read-only actor/backend-scoped recovery from the existing operation journal.
+     MutationOperationRepositoryListResult listRecentForActorBackendActionFamily(
+         const std::string& actorId, const std::string& backendId,
+diff --git a/core/operations/src/MutationOperationRepository.cpp b/core/operations/src/MutationOperationRepository.cpp
+index 5817adb..1858369 100644
+--- a/core/operations/src/MutationOperationRepository.cpp
++++ b/core/operations/src/MutationOperationRepository.cpp
+@@ -773,6 +773,41 @@ MutationOperationRepository::listByActionFamilyAndStates(
+     return result;
+ }
+ 
++MutationOperationRepositoryListResult
++MutationOperationRepository::listMediaImportSourceOperations(
++    const std::string& backendId, const std::string& sourceId) const
++{
++    MutationOperationRepositoryListResult result;
++    if (!safeIdentity(backendId) || !safeIdentity(sourceId)) {
++        result.status = MutationOperationRepositoryStatus::invalid;
++        return result;
++    }
++    const std::string sql = std::string("SELECT ") + kColumns +
++        " FROM mutation_operations WHERE backend_id=? AND resource_type='MediaImportSource'"
++        " AND resource_id=? AND action_family='media.import' ORDER BY requested_at DESC,operation_id LIMIT 257;";
++    sqlite3_stmt* statement = nullptr;
++    if (sqlite3_prepare_v2(database_.handle(), sql.c_str(), -1, &statement, nullptr) != SQLITE_OK ||
++        !bindText(statement, 1, backendId) || !bindText(statement, 2, sourceId)) {
++        if (statement) sqlite3_finalize(statement);
++        return result;
++    }
++    for (;;) {
++        const auto step = sqlite3_step(statement);
++        if (step == SQLITE_DONE) break;
++        MutationOperation op;
++        if (step != SQLITE_ROW || !readOperation(statement, op) ||
++            result.operations.size() >= 256) {
++            sqlite3_finalize(statement);
++            result.operations.clear();
++            return result;
++        }
++        result.operations.push_back(std::move(op));
++    }
++    sqlite3_finalize(statement);
++    result.status = MutationOperationRepositoryStatus::ok;
++    return result;
++}
++
+ MutationOperationRepositoryListResult
+ MutationOperationRepository::listRecentForActorBackendActionFamily(
+     const std::string& actorId, const std::string& backendId,
+diff --git a/web/frontend/modules/media-import.js b/web/frontend/modules/media-import.js
+index 9533ccc..d219e13 100644
+--- a/web/frontend/modules/media-import.js
++++ b/web/frontend/modules/media-import.js
+@@ -350,6 +350,7 @@
+         sourceLabel: readableImportLabel(item.title) ||
+           readableImportLabel(view.sourceTitles[item.sourceId]) || item.sourceId,
+         videoDecision: item.videoDecision,
++        historicalRetryOf: item.historicalRetryOf || '',
+         key: '', operationId: item.operationId, state: item.state,
+         startedAt: Number.isFinite(item.requestedAt) && item.requestedAt > 0
+           ? item.requestedAt * 1000 : Date.now(),
+@@ -902,6 +903,7 @@
+       requestedAt: previous && Number.isFinite(previous.requestedAt)
+         ? previous.requestedAt : Math.floor(attempt.startedAt / 1000)
+     });
++    if (attempt.historicalRetryOf) item.historicalRetryOf = attempt.historicalRetryOf;
+     view.recentImportRecords = [item].concat(records.filter(function (entry) {
+       return entry.operationId !== item.operationId;
+     }));
+@@ -1110,6 +1112,24 @@
+     });
+   }
+ 
++  function eligibleHistoricalReference(view, attempt) {
++    if (!attempt || attempt.state !== 'outcome_unknown' ||
++        !isRecordingImport(attempt)) return '';
++    const records = view.recentImportRecords || [];
++    const original = records.find(function (item) {
++      return item.operationId === attempt.operationId && item.sourceId === attempt.sourceId &&
++        item.state === 'outcome_unknown';
++    });
++    if (!original || typeof original.historicalRetry !== 'string' ||
++        !/^op_[0-9a-f]{32}:[1-9][0-9]{0,18}$/.test(original.historicalRetry) ||
++        original.historicalRetry.split(':')[0] !== attempt.operationId ||
++        records.some(function (item) {
++          return item.historicalRetryOf === attempt.operationId &&
++            (!terminalState(item.state) || item.state === 'succeeded');
++        })) return '';
++    return original.historicalRetry;
++  }
++
+   function renderUnresolvedAttempts(view) {
+     if (!isCurrent(view)) return;
+     view.unresolvedList.replaceChildren();
+@@ -1141,13 +1161,34 @@
+         return readUnresolvedAttempt(view, key, attempt, true);
+       });
+       row.appendChild(check);
++      const reference = eligibleHistoricalReference(view, attempt);
++      const retrySucceeded = (view.recentImportRecords || []).some(function (item) {
++        return item.historicalRetryOf === attempt.operationId && item.state === 'succeeded';
++      });
++      if (reference && view.allOrdinary.some(function (item) {
++            return item.sourceId === attempt.sourceId && !item.recordingPresent;
++          })) {
++        const retry = element('button', 'media-import-historical-retry',
++          'Historischen Import kontrolliert wiederholen');
++        retry.type = 'button';
++        retry.disabled = Boolean(view.attempt || view.submitting || view.batch || view.inspectingBatch);
++        retry.addEventListener('click', function () {
++          return startImport(view, false, 'import', false, attempt);
++        });
++        row.appendChild(retry);
++      }
+       const diag = element('p', 'media-import-unresolved-diagnostic',
+         attempt.lastStatusError
+           ? 'Statusabfrage fehlgeschlagen: ' + attempt.lastStatusError
+           : isDelete
+             ? 'Die Quelldatei kann noch vorhanden oder bereits entfernt sein. ' +
+               'Nicht erneut löschen.'
+-            : 'Ergebnis noch nicht bestätigt. Nicht erneut starten.');
++            : retrySucceeded
++              ? 'Die neue Wiederholung wurde bestätigt. Der historische Ausgang bleibt ungeklärt.'
++              : reference
++                ? 'Das frühere Zielarchiv ist nicht nachweisbar. Nur eine ausdrücklich ' +
++                  'bestätigte Wiederholung nach Prüfung aller früheren Archive ist möglich.'
++                : 'Ergebnis noch nicht bestätigt. Nicht erneut starten.');
+       row.appendChild(diag);
+       const technical = element('details', 'media-import-unresolved-technical');
+       technical.appendChild(element('summary', '',
+@@ -1320,6 +1361,7 @@
+             return item && item.backendId === view.backendId &&
+               item.sourceId === attempt.sourceId &&
+               item.videoDecision === attempt.videoDecision &&
++              (!attempt.historicalRetryOf || item.historicalRetryOf === attempt.historicalRetryOf) &&
+               /^op_[A-Za-z0-9_-]+$/.test(item.operationId) &&
+               Number.isFinite(item.requestedAt) &&
+               item.requestedAt >= startSecond - 10 &&
+@@ -2103,6 +2145,7 @@
+           idempotencyKey: attempt.key,
+           ...(attempt.videoDecision ? {videoDecision: attempt.videoDecision} : {}),
+           ...(attempt.frozenMetadata ? {metadata: attempt.frozenMetadata} : {}),
++          ...(attempt.historicalReference ? {historicalRetry: attempt.historicalReference} : {}),
+           credentials: 'same-origin', headers: session.csrfHeaders()
+         });
+       });
+@@ -2757,6 +2800,12 @@
+       worker_failed: 'Der Import-/Encoder-Prozess wurde mit einem Fehler beendet. Technische Details stehen im Agent-Journal.',
+       pre_publication_failed: 'Der Worker meldet einen Fehler vor der Veröffentlichung. Eine automatische Freigabe erfordert einen gültigen Archiv- und Quellenbeleg.',
+       publication_uncertain: 'Die Veröffentlichung wurde versucht; ihr Ergebnis ist nicht bestätigt.',
++      historical_retry_preflight_refused: 'Kontrollierte Wiederholung gestoppt: Quelle oder Archiv konnten nicht vollständig geprüft werden. Der frühere Auftrag bleibt ungeklärt.',
++      historical_retry_staging: 'Kontrollierte Wiederholung gestoppt: verbliebene Import-Arbeitsverzeichnisse gefunden. Nichts davon wurde gelöscht.',
++      historical_retry_archive_changed: 'Kontrollierte Wiederholung gestoppt: das aktuelle Zielarchiv hat sich geändert.',
++      historical_retry_source_changed: 'Kontrollierte Wiederholung gestoppt: die Quelldatei hat sich geändert.',
++      historical_retry_recording_or_source: 'Kontrollierte Wiederholung gestoppt: möglicherweise passende Aufnahme gefunden oder Quelle geändert. Bitte prüfen.',
++      historical_retry_lock_busy: 'Kontrollierte Wiederholung gestoppt: Import-Lock nicht verfügbar (anderer Worker oder Zugriffsproblem).',
+       vdr_incompatible_video_profile: 'Das erzeugte Video entspricht nicht dem erforderlichen VDR-Profil.',
+       invalid_media_encoding_settings: 'Die lokalen Encoder-Einstellungen sind ungültig.',
+       worker_interrupted: 'Die Überwachung des Import-/Encoder-Prozesses wurde unerwartet unterbrochen.',
+@@ -5394,7 +5443,12 @@
+     }
+   }
+ 
+-  function startImport(view, releaseMode, forcedDecision, automaticDuplicate) {
++  function startImport(view, releaseMode, forcedDecision, automaticDuplicate, historicalAttempt) {
++    const historicalReference = historicalAttempt ? eligibleHistoricalReference(view, historicalAttempt) : '';
++    if (historicalAttempt && (!historicalReference || view.batch || view.inspectingBatch ||
++        !view.allOrdinary.some(function (item) {
++          return item.sourceId === historicalAttempt.sourceId && !item.recordingPresent;
++        }))) return Promise.resolve();
+     if (isCurrent(view) && !view.submitting && !releaseMode && !forcedDecision)
+       releaseFailedImport(view, view.select.value);
+     if (!isCurrent(view) || view.submitting || view.attempt ||
+@@ -5409,10 +5463,11 @@
+         Boolean(view.previewResult &&
+           view.previewResult.sourceId === view.select.value &&
+           view.previewResult.status === 'duplicate'));
+-    const sourceId = view.batch ? view.batch.remaining[0] :
++    const sourceId = historicalAttempt ? historicalAttempt.sourceId :
++      view.batch ? view.batch.remaining[0] :
+       releaseMode || (deleteDuplicate && !deleteUnmarked)
+         ? view.markedSelect.value : view.select.value;
+-    if (sourceUnresolved(view, sourceId)) {
++    if (!historicalAttempt && sourceUnresolved(view, sourceId)) {
+       report(view, 'Für diese Quelldatei besteht bereits ein ungewisser Auftrag. ' +
+         'Bitte ausschließlich dessen Status prüfen; keine erneute Mutation.', true);
+       return Promise.resolve();
+@@ -5430,7 +5485,7 @@
+           }))) return Promise.resolve();
+     const previewPlan = view.previewResult &&
+       view.previewResult.sourceId === sourceId ? view.previewResult : null;
+-    if (!releaseMode && !deleteDuplicate && !view.batch) {
++    if (!historicalAttempt && !releaseMode && !deleteDuplicate && !view.batch) {
+       // Pending/failed preview never admits an import. A marker needs the
+       // currently inspected source too; only reencode-required video can
+       // be delegated to an external encoder.
+@@ -5443,7 +5498,8 @@
+           (selected === 'duplicate' && previewPlan.status !== 'duplicate'))
+         return Promise.resolve();
+     }
+-    const approveVideoReencode = selected === 'import' &&
++    const approveVideoReencode = historicalAttempt
++      ? historicalAttempt.videoDecision === 'local' : selected === 'import' &&
+       !view.batch && previewPlan && previewPlan.status === 'ready' &&
+       (previewPlan.videoReencodeRequired ||
+        previewPlan.videoCodec === 'hevc') &&
+@@ -5451,7 +5507,17 @@
+     const videoDecision = selected === 'import'
+       ? (approveVideoReencode ? 'local' : '') : selected;
+     // Import alone is NEVER local FFmpeg encoding consent.
+-    const confirmation = approveVideoReencode
++    const confirmation = historicalAttempt
++      ? 'Historischen Import kontrolliert wiederholen: „' +
++        (knownRecoveryTitle(view, historicalAttempt) || historicalAttempt.sourceId) +
++        '“. Das ursprüngliche Zielarchiv ist nicht nachweisbar; eine frühere Veröffentlichung kann nicht ausgeschlossen werden. ' +
++        'Ich habe auch frühere Zielarchive geprüft und dort keine passende Aufnahme gefunden. ' +
++        'Ein neuer Auftrag prüft die unveränderte Quelle, das aktuelle Archiv und verbliebene ' +
++        'Importverzeichnisse vor dem Schreiben. Der alte Auftrag bleibt ungeklärt; ' +
++        'die Quelldatei wird nicht gelöscht. ' + (approveVideoReencode
++          ? 'Ich erlaube erneut die lokale H.264-Umkodierung für diesen Film.' :
++            'Keine lokale Video-Umkodierung freigegeben.')
++      : approveVideoReencode
+       ? 'Media Tools: Diesen Film bei Bedarf lokal mit FFmpeg in H.264 umkodieren? ' +
+         'Die Originaldatei bleibt unverändert. Diese Zustimmung gilt nur für diesen Film.'
+       : selected === 'delete_duplicate'
+@@ -5484,7 +5550,7 @@
+     if (confirmation &&
+         (typeof global.confirm !== 'function' || !global.confirm(confirmation)))
+       return Promise.resolve();
+-    if (!(releaseMode || (deleteDuplicate && !deleteUnmarked)
++    if (!historicalAttempt && !(releaseMode || (deleteDuplicate && !deleteUnmarked)
+           ? view.markedSources : view.sources).includes(sourceId)) {
+       if (view.batch) stopBatch(view, 'Quellauswahl nicht mehr verfügbar.');
+       return Promise.resolve();
+@@ -5494,24 +5560,25 @@
+     const selectedSource = view.allOrdinary.find(function (item) {
+       return item.sourceId === sourceId;
+     });
+-    const metadataSelection = !view.batch && selected === 'import'
++    const metadataSelection = !historicalAttempt && !view.batch && selected === 'import'
+       ? importMetadataSelection(view, previewPlan, selectedSource) : null;
+     const batchRow = view.batch && view.batch.review &&
+       view.batch.review.rows.find(function (row) {
+         return row.sourceId === sourceId;
+       });
+-    const frozenMetadata = view.batch
++    const frozenMetadata = historicalAttempt ? '' : view.batch
+       ? batchRow && batchRow.frozenMetadata || ''
+       : frozenImportMetadata(view, metadataSelection);
+     // Explicit provider selection must never silently become an import
+     // without metadata when its immutable snapshot cannot be created.
+-    if (!view.batch && selected === 'import' && view.onlineSelected &&
++    if (!historicalAttempt && !view.batch && selected === 'import' && view.onlineSelected &&
+         (!metadataSelection || !frozenMetadata)) {
+       report(view, 'Die ausgewählten TMDb-Metadaten konnten nicht in den ' +
+         'Importauftrag übernommen werden. Import nicht gestartet.', true);
+       return Promise.resolve();
+     }
+     view.submitting = true;
++    if (historicalAttempt) renderUnresolvedAttempts(view);
+     updateInlineDeleteAvailability(view);
+     view.startButton.disabled = true;
+     renderImportFeedback(view);
+@@ -5545,7 +5612,9 @@
+                 return item.sourceId === sourceId;
+               }) || {}).label || sourceId,
+             videoDecision: videoDecision,
+-            pcReturn: !releaseMode && Boolean(possiblePcReturn(view, selectedSource)),
++            historicalReference: historicalReference,
++            historicalRetryOf: historicalAttempt ? historicalAttempt.operationId : '',
++            pcReturn: !historicalAttempt && !releaseMode && Boolean(possiblePcReturn(view, selectedSource)),
+             metadataSelection: metadataSelection,
+             frozenMetadata: frozenMetadata,
+             metadataStarted: false, metadataFeedback: '',
+@@ -5557,6 +5626,7 @@
+           return publicClient().submitMediaImport({
+             backendId: view.backendId, sourceId: sourceId, idempotencyKey: key,
+             ...(videoDecision ? {videoDecision: videoDecision} : {}),
++            ...(historicalReference ? {historicalRetry: historicalReference} : {}),
+             ...(view.attempt.frozenMetadata
+               ? {metadata: view.attempt.frozenMetadata} : {}),
+             credentials: 'same-origin', headers: session.csrfHeaders()
+@@ -5644,9 +5714,9 @@
+           // A missing HTTP reply can follow a successful Core reservation.
+           // Reattach the uniquely matching Operation via GET only. Advance the
+           // already confirmed batch only after its normal Core readback succeeds.
+-          if (target && target.batch)
++          if (target && (target.batch || attempt.historicalRetryOf))
+             return recoverBatchAdmission(target, attempt,
+-              target.batch.kind === 'delete').then(function (found) {
++              Boolean(attempt.historicalRetryOf || (target.batch && target.batch.kind === 'delete'))).then(function (found) {
+               const ownerView = currentAttemptView(view, attempt);
+               if (found) {
+                 recoveredBatchAdmission = true;
+@@ -5718,6 +5788,7 @@
+           showAttempt(owner);
+         }
+         if (isCurrent(view)) {
++          if (historicalAttempt) renderUnresolvedAttempts(view);
+           updateInlineDeleteAvailability(view);
+           renderImportFeedback(view);
+         }
+diff --git a/web/frontend/tests/test_media_import_composition.js b/web/frontend/tests/test_media_import_composition.js
+index b1b2133..1b67dd4 100644
+--- a/web/frontend/tests/test_media_import_composition.js
++++ b/web/frontend/tests/test_media_import_composition.js
+@@ -380,6 +380,16 @@ function transport(url, options) {
+         return Promise.resolve(reply(403, {detail: 'Permission denied'}));
+       return Promise.resolve(reply(202, body));
+     }
++    if (submittedBody.historicalRetry) {
++      assert.strictEqual(submittedBody.historicalRetry, OP + ':4');
++      assert(!submittedBody.metadata);
++      assert.strictEqual(submittedBody.videoDecision, 'local');
++      recentImports.push({operationId: BATCH_OP_A, sourceId: submittedBody.sourceId,
++        backendId: 'backend-a', state: 'dispatching', videoDecision: 'local',
++        historicalRetryOf: OP, requestedAt: Math.floor(Date.now() / 1000)});
++      return Promise.resolve(reply(202, {operationId: BATCH_OP_A,
++        backendId: 'backend-a', state: 'dispatching'}));
++    }
+     if (submittedBody.videoDecision === 'delete_duplicate') {
+       const targetId = JSON.parse(options.body).sourceId;
+       if (submitMode === 'delete-batch' ||
+@@ -5158,6 +5168,57 @@ function renderHevcHomeActivity() {}
+   assert.strictEqual(submits, beforeMldPosts, 'all reviews and readbacks are non-mutating');
+   context.VdrSuiteMediaImport.clearSession();
+ 
++  // Historical retry: explicit consent, unique new operation and original
++  // uncertainty preserved. No automatic POST after a page reload or cancel.
++  context.selectModule('overview');
++  context.VdrSuiteMediaImport.clearSession();
++  context.resetMediaImportVisibility(true);
++  batchSources = [SOURCE, SOURCE_B];
++  markedSources = [];
++  delete recordingStatuses[SOURCE];
++  state = 'outcome_unknown';
++  submitMode = 'accepted';
++  batchStates[BATCH_OP_A] = 'dispatching';
++  recentImports = [{operationId: OP, sourceId: SOURCE, backendId: 'backend-a',
++    state: 'outcome_unknown', videoDecision: 'local', historicalRetry: OP + ':4',
++    requestedAt: Math.floor(Date.now() / 1000) - 86400}];
++  const beforeHistorical = submits;
++  assert.strictEqual(await context.refreshMediaImportVisibility('backend-a'), true);
++  context.selectModule('media-import');
++  await settle();
++  const historicalButton = findClass(mount, 'media-import-historical-retry');
++  assert(historicalButton && !historicalButton.disabled);
++  assert.strictEqual(submits, beforeHistorical);
++  confirmLocal = false;
++  await historicalButton.listeners.click();
++  await settle();
++  assert(lastConfirmation.includes('frühere Veröffentlichung kann nicht ausgeschlossen') &&
++    lastConfirmation.includes('Quelldatei wird nicht gelöscht') &&
++    lastConfirmation.includes('H.264-Umkodierung'));
++  assert.strictEqual(submits, beforeHistorical);
++  confirmLocal = true;
++  await historicalButton.listeners.click();
++  await settle();
++  assert.strictEqual(submits, beforeHistorical + 1);
++  assert(findClass(mount, 'media-import-operation').textContent.includes(BATCH_OP_A));
++  assert(findClass(mount, 'media-import-unresolved-technical-text').textContent.includes(OP));
++  await historicalButton.listeners.click(); // old detached button cannot re-submit
++  assert.strictEqual(submits, beforeHistorical + 1);
++  // A later reload retains both original and newly proven history.
++  context.selectModule('overview');
++  context.VdrSuiteMediaImport.clearSession();
++  context.resetMediaImportVisibility(true);
++  batchStates[BATCH_OP_A] = 'succeeded';
++  recentImports[1].state = 'succeeded';
++  assert.strictEqual(await context.refreshMediaImportVisibility('backend-a'), true);
++  context.selectModule('media-import');
++  await settle();
++  assert(!findClass(mount, 'media-import-historical-retry'));
++  assert(findClass(mount, 'media-import-unresolved-diagnostic').textContent.includes('historische Ausgang bleibt ungeklärt'));
++  assert.strictEqual(submits, beforeHistorical + 1);
++  context.VdrSuiteMediaImport.clearSession();
++
++  console.log('HISTORICAL_IMPORT_CONTROLLED_RETRY=PASS');
+   console.log('A7.5 real web composition and media import lifecycle: PASS');
+ }()).catch(function (error) {
+   console.error(error);

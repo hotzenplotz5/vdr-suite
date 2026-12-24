@@ -1,5 +1,6 @@
 #include "MediaImportDecisionMarker.h"
 #include "MediaImport.h"
+#include "MediaImportRecordingEvidence.h"
 #include "MediaCheck.h"
 #include "MediaShrink.h"
 
@@ -422,6 +423,56 @@ int main(int argc, char** argv) {
     assert(lateMux.exitCode == 0);
     const ImportRequest lateRequest{fixture.input, fixture.video, lateSource};
     assert(mediaImportProvablyUnpublished(lateRequest));
+    // Same source ID, same actual archive, regardless of Agent generation.
+    const auto expected = inspectImportPreview(lateRequest);
+    const auto archiveIdentity = mediaImportArchiveIdentity(fixture.video);
+    const auto archiveProof = mediaImportArchiveProof(archiveIdentity);
+    assert(validMediaImportArchiveProof(archiveProof));
+    assert(mediaImportUnpublishedArchiveIdentities({lateRequest}, {expected}) ==
+           std::vector<std::string>{archiveIdentity});
+    const auto differentArchive = fixture.root / "different-video";
+    fs::create_directory(differentArchive);
+    std::ofstream(differentArchive / ".vdr-suite-media-import.lock");
+    const auto otherProof = mediaImportUnpublishedArchiveIdentities(
+        {{fixture.input, differentArchive, lateSource}}, {expected});
+    assert(!otherProof[0].empty() && mediaImportArchiveProof(otherProof[0]) != archiveProof);
+    fs::remove_all(differentArchive);
+    // Same path but a replacement directory (keep the old inode alive).
+    const auto originalArchive = fixture.root / "original-video";
+    fs::rename(fixture.video, originalArchive);
+    fs::create_directory(fixture.video);
+    std::ofstream(fixture.video / ".vdr-suite-media-import.lock");
+    const auto replacement = mediaImportUnpublishedArchiveIdentities(
+        {lateRequest}, {expected});
+    assert(!replacement[0].empty() && mediaImportArchiveProof(replacement[0]) != archiveProof);
+    fs::remove_all(fixture.video);
+    fs::create_directory_symlink(originalArchive, fixture.video);
+    assert(mediaImportArchiveIdentity(fixture.video).empty());
+    assert(mediaImportUnpublishedArchiveIdentities({lateRequest}, {expected})[0].empty());
+    fs::remove(fixture.video);
+    fs::rename(originalArchive, fixture.video);
+    assert(mediaImportArchiveIdentity(fixture.video) == archiveIdentity);
+    auto changed = expected;
+    ++changed.sourceMtimeNanoseconds;
+    assert(mediaImportUnpublishedArchiveIdentities({lateRequest}, {changed})[0].empty());
+    // A staging-like name cannot hide a recording anywhere in the archive.
+    const auto hidden = fixture.video / "archive" / ".vdr-suite-import-hidden" /
+        "2020-01-01.00.00.0-0.rec";
+    fs::create_directories(hidden);
+    std::ofstream(hidden / "info") << "T " << inspectImportPreview(lateRequest).title << "\n";
+    assert(!mediaImportProvablyUnpublished(lateRequest));
+    std::ofstream(hidden / "info") << "T Unrelated\n";
+    assert(mediaImportProvablyUnpublished(lateRequest));
+    for (const std::string marker : {"garbage\n",
+            "vdr-suite-import-origin/1 1:2:3:4\n",
+            "vdr-suite-import-origin/1 1:2:3:4:1000000000\n"}) {
+        std::ofstream(hidden / ".vdr-suite-import-origin") << marker;
+        assert(!mediaImportProvablyUnpublished(lateRequest));
+    }
+    std::ofstream(hidden / ".vdr-suite-import-origin")
+        << "vdr-suite-import-origin/1 1:2:3:4:5\n";
+    assert(mediaImportProvablyUnpublished(lateRequest));
+    fs::remove_all(hidden.parent_path());
     const auto linked = fixture.video / "linked-recordings";
     fs::create_directory_symlink(fixture.root, linked);
     assert(!mediaImportProvablyUnpublished(lateRequest));
@@ -435,9 +486,38 @@ int main(int argc, char** argv) {
     assert(heldLock >= 0 && ::flock(heldLock, LOCK_EX | LOCK_NB) == 0);
     assert(!mediaImportProvablyUnpublished(lateRequest)); // worker running
     ::close(heldLock);
+    const HistoricalImportCheck checked{archiveIdentity,
+        mediaImportSourceSnapshotIdentity(expected.sourceDevice, expected.sourceInode,
+            expected.sourceBytes, expected.sourceMtimeSeconds, expected.sourceMtimeNanoseconds)};
+    const auto refused = [&](const HistoricalImportCheck& check) {
+        bool published = false;
+        bool rejected = false;
+        try {
+            executeRemuxImport(inspectImportPreview(lateRequest), runner,
+                [](const ImportPlan&) {}, false, nullptr, &published, nullptr, &check);
+        } catch (const std::exception& e) {
+            rejected = historicalImportPreflightExitCode(importWorkerDiagnosticExitCode(e.what()));
+        }
+        assert(rejected && !published && fs::exists(lateSource));
+    };
+    auto wrong = checked;
+    wrong.archiveIdentity += "x";
+    refused(wrong);
+    wrong = checked;
+    wrong.sourceSnapshot += "x";
+    refused(wrong);
+    const auto residual = fixture.video / ".vdr-suite-import-leftover";
+    fs::create_directory(residual);
+    refused(checked);
+    assert(fs::is_directory(residual)); // never remove old staging automatically
+    fs::remove(residual);
     const auto lateRecording = executeRemuxImport(
-        inspectImport(lateRequest), runner, [](const ImportPlan&) {});
+        inspectImport(lateRequest), runner, [](const ImportPlan&) {},
+        false, nullptr, nullptr, nullptr, &checked);
     assert(fs::exists(lateRecording / "00001.ts"));
+    assert(fs::exists(lateSource));
+    assert(fs::exists(lateRecording / ".vdr-suite-import-origin"));
+    refused(checked);
     assert(!mediaImportProvablyUnpublished(lateRequest)); // published
     fs::rename(fixture.video / ".vdr-suite-media-import.lock",
                fixture.root / "lock.moved");

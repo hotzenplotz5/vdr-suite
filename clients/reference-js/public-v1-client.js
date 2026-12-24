@@ -1245,6 +1245,12 @@
            requestOptions.metadata.length > 4096 ||
            !/^v(?:1|2)\|(episode|movie)\|/.test(requestOptions.metadata)))
         throw new Error('Invalid Media Import metadata snapshot');
+      if (requestOptions.historicalRetry !== undefined &&
+          (typeof requestOptions.historicalRetry !== 'string' ||
+           !/^op_[0-9a-f]{32}:[1-9][0-9]{0,18}$/.test(requestOptions.historicalRetry) ||
+           requestOptions.metadata !== undefined ||
+           (requestOptions.videoDecision !== undefined && requestOptions.videoDecision !== 'local')))
+        throw new Error('Invalid historical Media Import repeat confirmation');
       const headers = Object.assign(
         {Accept: 'application/json'},
         defaultHeaders,
@@ -1264,7 +1270,9 @@
           requestOptions.videoDecision
             ? {videoDecision: requestOptions.videoDecision} : {},
           requestOptions.metadata
-            ? {metadata: requestOptions.metadata} : {}))
+            ? {metadata: requestOptions.metadata} : {},
+          requestOptions.historicalRetry
+            ? {historicalRetry: requestOptions.historicalRetry} : {}))
       }).then(function (response) {
         const location = headerValue(response, 'Location');
         const entityTag = headerValue(response, 'ETag');

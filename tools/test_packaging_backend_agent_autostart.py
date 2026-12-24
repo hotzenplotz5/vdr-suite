@@ -27,6 +27,10 @@ class AutostartTests(unittest.TestCase):
                               Path(tmp.name) / "vdr-suite-media-tools.conf")
         policy.start()
         self.addCleanup(policy.stop)
+        grants = patch.object(subject, "MEDIA_ACL_GRANTS",
+                              Path(tmp.name) / "media-acl-grants.json")
+        grants.start()
+        self.addCleanup(grants.stop)
 
     def test_managed_policy_host_precedence_on_upgrade(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
@@ -1599,6 +1603,10 @@ class RegisteredSourceNamespaceTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name).resolve()
+        grants = patch.object(subject, "MEDIA_ACL_GRANTS",
+                              self.base / "media-acl-grants.json")
+        grants.start()
+        self.addCleanup(grants.stop)
         self.video = self.base / "tv"
         self.source = self.base / "Meine-Filme"
         self.video.mkdir()
@@ -1672,6 +1680,332 @@ class RegisteredSourceNamespaceTest(unittest.TestCase):
             sync = stack.enter_context(patch.object(subject, "sync_media_namespace"))
             subject.reconcile_media_paths()
         sync.assert_called_once_with({"/srv/vdr/tv", "/mnt/disk/Meine-Filme"})
+
+
+@unittest.skipUnless(os.geteuid() == 0 and Path("/srv").is_dir(),
+                     "needs root for real ownership, ACLs and service user")
+class MldSharedDataDirectoryTest(unittest.TestCase):
+    """Real tree, ACLs and service user below a 0777 data directory like MLD.
+    Only the filesystem UUID is simulated (no udev in test containers)."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(dir="/srv")
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.base.chmod(0o755)
+        self.data = self.base / "data"
+        self.video = self.data / "tv"
+        self.video.mkdir(parents=True)
+        self.data.chmod(0o777)
+        self.video.chmod(0o777)
+        self.source = self.folder("Eigene Filme \u00c4/Kino")
+        self.account = subject.pwd.getpwnam("nobody")
+        self.uuid = "uuid-1"
+        for name, value in (("MEDIA_ACL_GRANTS", self.base / "grants.json"),
+                            ("filesystem_identity", lambda fd: self.uuid),
+                            ("mld_native_video_layout", lambda: True)):
+            patcher = patch.object(subject, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def folder(self, name, film="film.mkv"):
+        path = self.data / name
+        path.mkdir(parents=True)
+        for part in [path] + list(path.parents):
+            if part == self.data:
+                break
+            part.chmod(0o755)
+        if film:
+            (path / film).write_bytes(b"\x1a\x45\xdf\xa3")
+            (path / film).chmod(0o644)
+        return path
+
+    def run_grants(self, *sources, video=True, authority=True):
+        return subject.mld_data_source_acls(
+            [str(p) for p in sources], str(self.video) if video else None,
+            self.account, authority)
+
+    def writable(self, path):
+        return subject.native_account_writable(str(path), self.account)
+
+    def acl(self, path):
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            return subject.acl_entries(fd)
+        finally:
+            os.close(fd)
+
+    def test_grant_and_revoke_restores_the_original_permissions(self):
+        sub = self.folder("Eigene Filme \u00c4/Kino/SciFi", "Mickey.php")
+        other = self.folder("Eigene Filme \u00c4/Kino/Texte", None)
+        (other / "a.txt").write_text("x")
+        self.assertEqual(self.run_grants(self.source), {str(self.source)})
+        self.assertTrue(self.writable(self.source) and self.writable(sub))
+        self.assertFalse(self.writable(other))
+        self.assertFalse(self.writable(self.source.parent))
+        self.assertEqual(self.run_grants(self.source), {str(self.source)})
+        self.assertEqual(self.run_grants(), set())  # source removed
+        for path in (self.source, sub):
+            self.assertIsNone(self.acl(path))
+            self.assertEqual(path.stat().st_mode & 0o7777, 0o755)
+        self.assertEqual(self.data.stat().st_mode & 0o7777, 0o777)
+        self.assertEqual(subject.load_acl_grants(), {})
+
+    def test_nested_sources_keep_a_grant_until_the_last_owner_leaves(self):
+        inner = self.folder("Eigene Filme \u00c4/Kino/SciFi")
+        self.assertEqual(self.run_grants(self.source, inner),
+                         {str(self.source), str(inner)})
+        self.assertEqual(self.run_grants(inner), {str(inner)})
+        self.assertIsNone(self.acl(self.source))
+        self.assertTrue(self.writable(inner))
+
+    def test_foreign_acl_is_never_changed_or_removed(self):
+        foreign = (2, 5, 12345)
+        raw = subject.directory_acl(None, 0o755, 12345, grant=5)
+        os.setxattr(self.source, subject.ACL_KEY, raw)
+        self.run_grants(self.source)
+        self.run_grants()
+        self.assertIn(foreign, self.acl(self.source))
+        self.assertFalse(any(e[0] == 2 and e[2] == self.account.pw_uid
+                             for e in self.acl(self.source)))
+        # A foreign entry for the service account itself stays as it is.
+        own = self.folder("Fremd")
+        os.setxattr(own, subject.ACL_KEY, subject.directory_acl(
+            None, 0o755, self.account.pw_uid, grant=5))
+        before = os.getxattr(own, subject.ACL_KEY)
+        self.assertEqual(self.run_grants(own), set())
+        self.run_grants()
+        self.assertEqual(os.getxattr(own, subject.ACL_KEY), before)
+
+    def test_original_extended_acl_is_restored_exactly(self):
+        original = subject.acl_bytes([
+            (1, 7, 0xffffffff), (2, 5, 12345), (4, 5, 0xffffffff),
+            (16, 5, 0xffffffff), (32, 5, 0xffffffff)])
+        os.setxattr(self.source, subject.ACL_KEY, original)
+        self.assertEqual(self.run_grants(self.source), {str(self.source)})
+        self.assertNotEqual(os.getxattr(self.source, subject.ACL_KEY), original)
+        self.run_grants()
+        self.assertEqual(os.getxattr(self.source, subject.ACL_KEY), original)
+
+    def test_large_grant_record_roundtrip_uses_root_owned_reader(self):
+        grants = {f"/data/detail/{index}": {"detail": "x" * 512}
+                  for index in range(100)}
+        subject.save_acl_grants(grants)
+        self.assertGreater(subject.MEDIA_ACL_GRANTS.stat().st_size, 32768)
+        self.assertEqual(subject.load_acl_grants(), grants)
+
+    def test_swapped_directory_or_changed_filesystem_gets_nothing(self):
+        self.run_grants(self.source)
+        parent = self.source.parent
+        parent.rename(self.data / "weg")  # anyone may do this in a 0777 /data
+        victim = self.folder("Eigene Filme \u00c4/Kino")
+        self.assertEqual(self.run_grants(self.source), set())
+        self.assertIsNone(self.acl(victim))
+        self.assertEqual(self.run_grants(), set())  # revoke cannot identify
+        self.assertIsNone(self.acl(victim))
+        self.assertTrue(subject.load_acl_grants())  # kept for a later retry
+        fresh = self.folder("Neu")
+        self.run_grants(fresh)
+        self.uuid = "uuid-2"  # another filesystem mounted at the same place
+        self.assertEqual(self.run_grants(fresh), set())
+
+    def test_links_system_folders_and_unprovable_identity_are_refused(self):
+        etc = self.folder("etc", None)
+        (etc / "passwd").write_text("x")
+        (etc / "looks-like-video.mkv").write_text("not media")
+        link = self.data / "link"
+        link.symlink_to(self.source)
+        shared = self.folder("offen/Kino")
+        shared.parent.chmod(0o777)
+        for path in (etc, link, shared, self.data, self.video):
+            self.assertEqual(self.run_grants(path), set(), path)
+        self.assertEqual(self.run_grants(self.source, authority=False), set())
+        with patch.object(subject, "filesystem_identity",
+                          side_effect=subject.NotReady("unknown")):
+            self.assertEqual(self.run_grants(self.source), set())
+        self.assertIsNone(self.acl(self.source))
+
+    def test_reconciliation_publishes_quoted_paths_and_revokes(self):
+        video, source = str(self.video), str(self.source)
+        unit = dict(User="vdr", Group="vdr", DropInPaths="",
+                    FragmentPath="/usr/lib/systemd/system/" + subject.UNIT,
+                    ExecStart=subject.AGENT_BIN + " --config " + str(subject.CONFIG))
+        ledger = self.base / "inventory"
+        ledger.write_text(
+            f"default\tlocal-media-import\t{source}\t{video}\t*\tKino\n")
+        with patch.dict(os.environ, {}, clear=True), ExitStack() as stack:
+            for name, value in (("MEDIA_LOCK", ledger), ("MEDIA_LEDGER", ledger),
+                                ("MEDIA_LOCAL", self.base / "local"),
+                                ("MEDIA_VENDOR", self.base / "vendor")):
+                stack.enter_context(patch.object(subject, name, value))
+            for name, value in (
+                    ("read_config", "default"), ("properties", unit),
+                    ("native_recording_root", (video, True)),
+                    ("verified_native_recording_root", video)):
+                stack.enter_context(patch.object(subject, name, return_value=value))
+            stack.enter_context(patch.object(
+                subject.pwd, "getpwnam", return_value=self.account))
+            sync = stack.enter_context(patch.object(subject, "sync_media_namespace"))
+            subject.reconcile_media_paths()
+        sync.assert_called_once_with({video, source})
+        self.assertTrue(self.writable(self.source))
+
+    def test_drop_in_quotes_names_and_is_accepted_again(self):
+        written = []
+        with patch.object(subject, "MEDIA_RUNTIME", self.base / "drop.conf"), \
+             patch.object(subject, "check_runtime_media_directory"), \
+             patch.object(subject, "atomic_media_file",
+                          side_effect=lambda p, d: written.append(d)), \
+             patch.object(subject, "command", return_value=""):
+            subject.sync_media_namespace({"/data/Meine Filme \u00c4 100%"})
+        self.assertIn('ReadWritePaths="-/data/Meine Filme \u00c4 100%%"', written[0])
+        self.assertTrue(subject.media_paths_only(
+            written[0][len(subject.MEDIA_HEADER):]))
+
+class MldGrantProtocolTest(unittest.TestCase):
+    """Actual descriptor/ledger flow; emulate DAC because CI may be unprivileged."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.data = self.base / "data"
+        self.data.mkdir()
+        self.video = self.data / "tv"
+        self.video.mkdir()
+        self.source = self.data / "Kino"
+        self.source.mkdir(mode=0o755)
+        (self.source / "film.mkv").write_bytes(b"fixture")
+        self.account = subject.pwd.getpwnam("nobody")
+        self.acls = {}
+        self.record = self.base / "grants.json"
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        for name, value in (
+                ("MEDIA_ACL_GRANTS", self.record),
+                ("mld_native_video_layout", lambda: True),
+                ("filesystem_identity", lambda fd: "fixture-uuid"),
+                ("open_below_data", lambda path, data, uid: os.open(
+                    path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)),
+                ("read_root_owned_media_dropin", lambda path, **kwargs: path.read_text()),
+                ("native_account_access", lambda *args: True),
+                ("native_account_writable", self.writable),
+                ("acl_entries", self.entries)):
+            stack.enter_context(patch.object(subject, name, value))
+        self.set_acl = stack.enter_context(patch.object(subject.os, "setxattr",
+                                                       side_effect=self.write_acl))
+
+    def entries(self, fd):
+        blob = self.acls.get(subject.descriptor_identity(fd))
+        return list(subject.struct.iter_unpack("<HHI", blob[4:])) if blob else None
+
+    def write_acl(self, fd, key, blob, flags):
+        self.assertEqual(key, subject.ACL_KEY)
+        identity = subject.descriptor_identity(fd)
+        # The ownership record must exist before the first actual ACL write.
+        self.assertTrue(self.record.is_file())
+        self.acls[identity] = blob
+
+    def identity(self, path):
+        fd = os.open(path, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            return subject.descriptor_identity(fd)
+        finally:
+            os.close(fd)
+
+    def writable(self, path, account):
+        identity = self.identity(path)
+        blob = self.acls.get(identity, b"")
+        return (2, 7, account.pw_uid) in list(
+            subject.struct.iter_unpack("<HHI", blob[4:]))
+
+    def run_grants(self, *sources):
+        return subject.mld_data_source_acls(
+            [str(p) for p in sources], str(self.video), self.account, True)
+
+    def test_descriptor_swap_between_scan_and_grant(self):
+        original = subject.video_folders
+        def swapped(fd, uid):
+            result = original(fd, uid)
+            self.source.rename(self.data / "old")
+            self.source.mkdir()
+            (self.source / "new.mkv").write_bytes(b"fixture")
+            return result
+        with patch.object(subject, "video_folders", side_effect=swapped):
+            self.assertEqual(self.run_grants(self.source), set())
+        self.set_acl.assert_not_called()
+        self.assertFalse(self.record.exists())
+
+    def test_revoke_exact_original_mask_and_foreign_entries(self):
+        original = subject.acl_bytes([
+            (1, 7, 0xffffffff), (2, 5, 12345), (4, 5, 0xffffffff),
+            (16, 5, 0xffffffff), (32, 5, 0xffffffff)])
+        identity = self.identity(self.source)
+        self.acls[identity] = original
+        # The narrower original ACL mask must survive a complete grant cycle.
+        self.assertEqual(self.run_grants(self.source), {str(self.source)})
+        self.assertNotEqual(self.acls[identity], original)
+        self.assertEqual(self.run_grants(), set())
+        self.assertEqual(self.acls[identity], original)
+        self.assertEqual(subject.load_acl_grants(), {})
+
+    def test_record_write_failure_never_authorizes_acl(self):
+        with patch.object(subject, "save_acl_grants", side_effect=OSError("disk")):
+            self.assertEqual(self.run_grants(self.source), set())
+        self.set_acl.assert_not_called()
+        self.assertFalse(self.record.exists())
+
+    def test_record_pending_after_acl_failure_is_retried(self):
+        with patch.object(subject.os, "setxattr", side_effect=OSError("temporary")):
+            self.assertEqual(self.run_grants(self.source), set())
+        self.assertIn(str(self.source), subject.load_acl_grants())
+        self.assertEqual(self.run_grants(self.source), {str(self.source)})
+
+    def test_record_larger_than_dropin_is_read_completely(self):
+        grants = {f"/data/detail/{index}": {"detail": "x" * 512}
+                  for index in range(100)}
+        subject.save_acl_grants(grants)
+        self.assertGreater(self.record.stat().st_size, 32768)
+        with patch.object(subject, "read_root_owned_media_dropin",
+                          wraps=lambda path, **kwargs: path.read_text()) as reader:
+            self.assertEqual(subject.load_acl_grants(), grants)
+            reader.assert_called_once_with(self.record, max_bytes=None)
+
+    def test_replaced_child_never_gets_the_inspected_acl(self):
+        child = self.source / "SciFi"
+        child.mkdir()
+        expected = self.identity(child)
+        child.rename(self.source / "old")
+        child.mkdir()
+        self.assertFalse(subject.grant_mld_directory(
+            {}, str(child), str(self.source), str(self.data), self.account, expected))
+        self.set_acl.assert_not_called()
+
+    def test_corrupt_record_does_not_grant_dac(self):
+        self.record.write_text("[]")
+        self.assertEqual(self.run_grants(self.source), set())
+        self.set_acl.assert_not_called()
+
+    def test_system_directory_with_video_suffix_still_excluded(self):
+        protected = self.data / "etc"
+        protected.mkdir()
+        (protected / "fake.mkv").write_bytes(b"fixture")
+        self.assertEqual(self.run_grants(protected), set())
+        self.set_acl.assert_not_called()
+
+    def test_scan_detects_misnamed_video_never_follows_link_or_fifo(self):
+        (self.source / "film.mkv").unlink()
+        (self.source / "film.php").write_bytes(b"\x1a\x45\xdf\xa3")
+        os.mkfifo(self.source / "fifo")
+        (self.source / "link.mkv").symlink_to(self.source / "film.php")
+        fd = os.open(self.source, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            self.assertEqual(subject.video_folders(fd, self.account.pw_uid),
+                             {"": subject.descriptor_identity(fd)})
+            (self.source / "film.php").unlink()
+            self.assertEqual(subject.video_folders(fd, self.account.pw_uid), {})
+        finally:
+            os.close(fd)
 
 
 if __name__ == "__main__":

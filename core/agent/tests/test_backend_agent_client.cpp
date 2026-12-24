@@ -1385,7 +1385,7 @@ public:
     {
         ++listings;
         if (failSources) return false;
-        ids = {"source_00000000001"};
+        ids = {"scan_00000000000000000000000000000001"};
         return true;
     }
     bool listTrustedSourceObservation(
@@ -1399,7 +1399,9 @@ public:
             ids, labels, partial, selectedSourceId, preview);
     }
     std::vector<std::string> probed;
-    std::vector<std::string> unpublishedSources(
+    int refreshes = 0;
+    void refreshRecordings() override { ++refreshes; }
+    std::vector<std::string> unpublishedArchiveTokens(
         const std::vector<std::string>& ids) override
     {
         probed.insert(probed.end(), ids.begin(), ids.end());
@@ -1510,7 +1512,7 @@ void test_media_import_actual_agent_runtime_no_double_dispatch()
     assert(transport.paths.size() == 8);
     assert(transport.paths[4] ==
         "/api/agent/v1/observations/media-import-sources");
-    assert(transport.bodies[4].find("\"source_00000000001\"") !=
+    assert(transport.bodies[4].find("\"scan_00000000000000000000000000000001\"") !=
         std::string::npos);
     assert(transport.bodies[4].find("/media/input") == std::string::npos);
     assert(transport.bodies[4].find("\"handlerVersion\":\"0.1.0\"") !=
@@ -1575,15 +1577,25 @@ void test_media_import_actual_agent_runtime_no_double_dispatch()
                  "\"reasonCode\":\"no_command_available\"}"));
         assert(runtime.heartbeat(reason));
     };
-    round(6, "{\"outcome\":\"accepted\",\"probeTokens\":"
-             "\"op_a|3|cmd_a|8|source_00000000001,op_b|3|cmd_b|8|scan_not_listed\"}");
+    const std::string archive = "media-import-archive-sha256-v1:" + std::string(64, 'b') +
+        "|media-import-source-sha256-v1:" + std::string(64, 'd');
+    const std::string token = "v2|" + std::string(64, 'a') + "|scan_00000000000000000000000000000001|" + archive;
+    const std::string unknownToken = "v2|" + std::string(64, 'c') + "|scan_00000000000000000000000000000002|" + archive;
+    // A full page of V2 tokens exceeds the generic 4096-byte JSON
+    // string limit, while remaining within the dedicated probe limit.
+    std::string fullPage = token;
+    for (int i = 0; i < 14; ++i) fullPage += "," + unknownToken;
+    assert(fullPage.size() > 4096);
+    round(6, "{\"outcome\":\"accepted\",\"probeTokens\":\"" +
+             fullPage + ",op_a|3|cmd_a|8|scan_00000000000000000000000000000001,refresh-recordings\"}");
     assert(executor.probed.empty());
+    assert(executor.refreshes == 1); // VDR re-read requested by Core
     round(7, "{\"outcome\":\"accepted\"}");
     assert(executor.probed ==
-        std::vector<std::string>{"source_00000000001"});
+        std::vector<std::string>{token});
     assert(std::any_of(transport.bodies.begin(), transport.bodies.end(),
-        [](const std::string& body) {
-            return body.find("\"unpublishedTokens\":[\"op_a|3|cmd_a|8|source_00000000001\"]") !=
+        [&](const std::string& body) {
+            return body.find("\"unpublishedTokens\":[\"" + token + "\"]") !=
                 std::string::npos;
         }));
 

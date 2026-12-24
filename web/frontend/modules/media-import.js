@@ -350,6 +350,7 @@
         sourceLabel: readableImportLabel(item.title) ||
           readableImportLabel(view.sourceTitles[item.sourceId]) || item.sourceId,
         videoDecision: item.videoDecision,
+        historicalRetryOf: item.historicalRetryOf || '',
         key: '', operationId: item.operationId, state: item.state,
         startedAt: Number.isFinite(item.requestedAt) && item.requestedAt > 0
           ? item.requestedAt * 1000 : Date.now(),
@@ -902,6 +903,7 @@
       requestedAt: previous && Number.isFinite(previous.requestedAt)
         ? previous.requestedAt : Math.floor(attempt.startedAt / 1000)
     });
+    if (attempt.historicalRetryOf) item.historicalRetryOf = attempt.historicalRetryOf;
     view.recentImportRecords = [item].concat(records.filter(function (entry) {
       return entry.operationId !== item.operationId;
     }));
@@ -1110,6 +1112,24 @@
     });
   }
 
+  function eligibleHistoricalReference(view, attempt) {
+    if (!attempt || attempt.state !== 'outcome_unknown' ||
+        !isRecordingImport(attempt)) return '';
+    const records = view.recentImportRecords || [];
+    const original = records.find(function (item) {
+      return item.operationId === attempt.operationId && item.sourceId === attempt.sourceId &&
+        item.state === 'outcome_unknown';
+    });
+    if (!original || typeof original.historicalRetry !== 'string' ||
+        !/^op_[0-9a-f]{32}:[1-9][0-9]{0,18}$/.test(original.historicalRetry) ||
+        original.historicalRetry.split(':')[0] !== attempt.operationId ||
+        records.some(function (item) {
+          return item.historicalRetryOf === attempt.operationId &&
+            (!terminalState(item.state) || item.state === 'succeeded');
+        })) return '';
+    return original.historicalRetry;
+  }
+
   function renderUnresolvedAttempts(view) {
     if (!isCurrent(view)) return;
     view.unresolvedList.replaceChildren();
@@ -1141,13 +1161,34 @@
         return readUnresolvedAttempt(view, key, attempt, true);
       });
       row.appendChild(check);
+      const reference = eligibleHistoricalReference(view, attempt);
+      const retrySucceeded = (view.recentImportRecords || []).some(function (item) {
+        return item.historicalRetryOf === attempt.operationId && item.state === 'succeeded';
+      });
+      if (reference && view.allOrdinary.some(function (item) {
+            return item.sourceId === attempt.sourceId && !item.recordingPresent;
+          })) {
+        const retry = element('button', 'media-import-historical-retry',
+          'Historischen Import kontrolliert wiederholen');
+        retry.type = 'button';
+        retry.disabled = Boolean(view.attempt || view.submitting || view.batch || view.inspectingBatch);
+        retry.addEventListener('click', function () {
+          return startImport(view, false, 'import', false, attempt);
+        });
+        row.appendChild(retry);
+      }
       const diag = element('p', 'media-import-unresolved-diagnostic',
         attempt.lastStatusError
           ? 'Statusabfrage fehlgeschlagen: ' + attempt.lastStatusError
           : isDelete
             ? 'Die Quelldatei kann noch vorhanden oder bereits entfernt sein. ' +
               'Nicht erneut löschen.'
-            : 'Ergebnis noch nicht bestätigt. Nicht erneut starten.');
+            : retrySucceeded
+              ? 'Die neue Wiederholung wurde bestätigt. Der historische Ausgang bleibt ungeklärt.'
+              : reference
+                ? 'Das frühere Zielarchiv ist nicht nachweisbar. Nur eine ausdrücklich ' +
+                  'bestätigte Wiederholung nach Prüfung aller früheren Archive ist möglich.'
+                : 'Ergebnis noch nicht bestätigt. Nicht erneut starten.');
       row.appendChild(diag);
       const technical = element('details', 'media-import-unresolved-technical');
       technical.appendChild(element('summary', '',
@@ -1320,6 +1361,7 @@
             return item && item.backendId === view.backendId &&
               item.sourceId === attempt.sourceId &&
               item.videoDecision === attempt.videoDecision &&
+              (!attempt.historicalRetryOf || item.historicalRetryOf === attempt.historicalRetryOf) &&
               /^op_[A-Za-z0-9_-]+$/.test(item.operationId) &&
               Number.isFinite(item.requestedAt) &&
               item.requestedAt >= startSecond - 10 &&
@@ -2103,6 +2145,7 @@
           idempotencyKey: attempt.key,
           ...(attempt.videoDecision ? {videoDecision: attempt.videoDecision} : {}),
           ...(attempt.frozenMetadata ? {metadata: attempt.frozenMetadata} : {}),
+          ...(attempt.historicalReference ? {historicalRetry: attempt.historicalReference} : {}),
           credentials: 'same-origin', headers: session.csrfHeaders()
         });
       });
@@ -2755,6 +2798,16 @@
       worker_signaled: 'Der Import-/Encoder-Prozess wurde durch ein Signal beendet.',
       source_removal_uncertain: 'Das Dateisystem hat das Löschen nicht bestätigt. Quelle und Datenträger prüfen; es wird nicht erneut gelöscht.',
       worker_failed: 'Der Import-/Encoder-Prozess wurde mit einem Fehler beendet. Technische Details stehen im Agent-Journal.',
+      pre_publication_failed: 'Der Worker meldet einen Fehler vor der Veröffentlichung. Eine automatische Freigabe erfordert einen gültigen Archiv- und Quellenbeleg.',
+      publication_uncertain: 'Die Veröffentlichung wurde versucht; ihr Ergebnis ist nicht bestätigt.',
+      historical_retry_preflight_refused: 'Kontrollierte Wiederholung gestoppt: Quelle oder Archiv konnten nicht vollständig geprüft werden. Der frühere Auftrag bleibt ungeklärt.',
+      historical_retry_staging: 'Kontrollierte Wiederholung gestoppt: verbliebene Import-Arbeitsverzeichnisse gefunden. Nichts davon wurde gelöscht.',
+      historical_retry_archive_changed: 'Kontrollierte Wiederholung gestoppt: das aktuelle Zielarchiv hat sich geändert.',
+      historical_retry_source_changed: 'Kontrollierte Wiederholung gestoppt: die Quelldatei hat sich geändert.',
+      historical_retry_recording_or_source: 'Kontrollierte Wiederholung gestoppt: möglicherweise passende Aufnahme gefunden oder Quelle geändert. Bitte prüfen.',
+      historical_retry_lock_busy: 'Kontrollierte Wiederholung gestoppt: Import-Lock nicht verfügbar (anderer Worker oder Zugriffsproblem).',
+      vdr_incompatible_video_profile: 'Das erzeugte Video entspricht nicht dem erforderlichen VDR-Profil.',
+      invalid_media_encoding_settings: 'Die lokalen Encoder-Einstellungen sind ungültig.',
       worker_interrupted: 'Die Überwachung des Import-/Encoder-Prozesses wurde unerwartet unterbrochen.',
       worker_time_limit: 'Die maximale Verarbeitungszeit wurde erreicht (24 Stunden).',
       ffmpeg_timeout: 'FFmpeg hat die maximale Laufzeit überschritten.',
@@ -2799,6 +2852,17 @@
         ? ' · Kein laufender Fortschritt bestätigt; vorhandenen Auftrag prüfen'
         : ' · Verstrichen: ' + duration +
           (completed ? '' : ' · Restzeit unbekannt'));
+    if (!completed && !uncertain) scheduleElapsedTick(view);
+  }
+
+  // Local clock only: no request is made. One timer per view, which ends with
+  // the running phase or when the view is replaced.
+  function scheduleElapsedTick(view) {
+    if (view.elapsedTimer) return;
+    view.elapsedTimer = global.setTimeout(function () {
+      view.elapsedTimer = null;
+      if (isCurrent(view)) renderOperationProgress(view);
+    }, 1000);
   }
 
   // Display the established Core operation in ordinary language, right
@@ -4915,7 +4979,7 @@
       ffprobe_failed: 'FFprobe konnte den Videocodec nicht bestimmen (möglicherweise Zeitüberschreitung).',
       capacity_failed: 'Die Berechnung des freien Speicherplatzes ist fehlgeschlagen.',
       target_not_writable: 'Der VDR-Zielordner ist nicht beschreibbar. Linux-Dateirechte und Dienst-Schreibpfade prüfen.',
-      target_read_only: 'Das Aufnahmeverzeichnis ist für den Backend-Agent schreibgeschützt eingehängt. systemd-Schreibpfade und Dateisystem-Mount prüfen.',
+      target_read_only: 'Die automatische Einrichtung läuft möglicherweise noch. Bleibt die Meldung bestehen: Das Aufnahmeverzeichnis ist für den Backend-Agent schreibgeschützt eingehängt. systemd-Schreibpfade und Dateisystem-Mount prüfen.',
       target_access_denied: 'Der Backend-Agent hat keinen Schreib- oder Durchgangszugriff auf das Aufnahmeverzeichnis. Linux-Benutzer, Gruppen, ACLs und weitere Zugriffsbeschränkungen prüfen.',
       inspection_failed: 'Die Backend-Vorschau ist ohne nähere Fehlerdiagnose fehlgeschlagen.'
     };
@@ -5379,7 +5443,12 @@
     }
   }
 
-  function startImport(view, releaseMode, forcedDecision, automaticDuplicate) {
+  function startImport(view, releaseMode, forcedDecision, automaticDuplicate, historicalAttempt) {
+    const historicalReference = historicalAttempt ? eligibleHistoricalReference(view, historicalAttempt) : '';
+    if (historicalAttempt && (!historicalReference || view.batch || view.inspectingBatch ||
+        !view.allOrdinary.some(function (item) {
+          return item.sourceId === historicalAttempt.sourceId && !item.recordingPresent;
+        }))) return Promise.resolve();
     if (isCurrent(view) && !view.submitting && !releaseMode && !forcedDecision)
       releaseFailedImport(view, view.select.value);
     if (!isCurrent(view) || view.submitting || view.attempt ||
@@ -5394,10 +5463,11 @@
         Boolean(view.previewResult &&
           view.previewResult.sourceId === view.select.value &&
           view.previewResult.status === 'duplicate'));
-    const sourceId = view.batch ? view.batch.remaining[0] :
+    const sourceId = historicalAttempt ? historicalAttempt.sourceId :
+      view.batch ? view.batch.remaining[0] :
       releaseMode || (deleteDuplicate && !deleteUnmarked)
         ? view.markedSelect.value : view.select.value;
-    if (sourceUnresolved(view, sourceId)) {
+    if (!historicalAttempt && sourceUnresolved(view, sourceId)) {
       report(view, 'Für diese Quelldatei besteht bereits ein ungewisser Auftrag. ' +
         'Bitte ausschließlich dessen Status prüfen; keine erneute Mutation.', true);
       return Promise.resolve();
@@ -5415,7 +5485,7 @@
           }))) return Promise.resolve();
     const previewPlan = view.previewResult &&
       view.previewResult.sourceId === sourceId ? view.previewResult : null;
-    if (!releaseMode && !deleteDuplicate && !view.batch) {
+    if (!historicalAttempt && !releaseMode && !deleteDuplicate && !view.batch) {
       // Pending/failed preview never admits an import. A marker needs the
       // currently inspected source too; only reencode-required video can
       // be delegated to an external encoder.
@@ -5428,7 +5498,8 @@
           (selected === 'duplicate' && previewPlan.status !== 'duplicate'))
         return Promise.resolve();
     }
-    const approveVideoReencode = selected === 'import' &&
+    const approveVideoReencode = historicalAttempt
+      ? historicalAttempt.videoDecision === 'local' : selected === 'import' &&
       !view.batch && previewPlan && previewPlan.status === 'ready' &&
       (previewPlan.videoReencodeRequired ||
        previewPlan.videoCodec === 'hevc') &&
@@ -5436,7 +5507,17 @@
     const videoDecision = selected === 'import'
       ? (approveVideoReencode ? 'local' : '') : selected;
     // Import alone is NEVER local FFmpeg encoding consent.
-    const confirmation = approveVideoReencode
+    const confirmation = historicalAttempt
+      ? 'Historischen Import kontrolliert wiederholen: „' +
+        (knownRecoveryTitle(view, historicalAttempt) || historicalAttempt.sourceId) +
+        '“. Das ursprüngliche Zielarchiv ist nicht nachweisbar; eine frühere Veröffentlichung kann nicht ausgeschlossen werden. ' +
+        'Ich habe auch frühere Zielarchive geprüft und dort keine passende Aufnahme gefunden. ' +
+        'Ein neuer Auftrag prüft die unveränderte Quelle, das aktuelle Archiv und verbliebene ' +
+        'Importverzeichnisse vor dem Schreiben. Der alte Auftrag bleibt ungeklärt; ' +
+        'die Quelldatei wird nicht gelöscht. ' + (approveVideoReencode
+          ? 'Ich erlaube erneut die lokale H.264-Umkodierung für diesen Film.' :
+            'Keine lokale Video-Umkodierung freigegeben.')
+      : approveVideoReencode
       ? 'Media Tools: Diesen Film bei Bedarf lokal mit FFmpeg in H.264 umkodieren? ' +
         'Die Originaldatei bleibt unverändert. Diese Zustimmung gilt nur für diesen Film.'
       : selected === 'delete_duplicate'
@@ -5469,7 +5550,7 @@
     if (confirmation &&
         (typeof global.confirm !== 'function' || !global.confirm(confirmation)))
       return Promise.resolve();
-    if (!(releaseMode || (deleteDuplicate && !deleteUnmarked)
+    if (!historicalAttempt && !(releaseMode || (deleteDuplicate && !deleteUnmarked)
           ? view.markedSources : view.sources).includes(sourceId)) {
       if (view.batch) stopBatch(view, 'Quellauswahl nicht mehr verfügbar.');
       return Promise.resolve();
@@ -5479,24 +5560,25 @@
     const selectedSource = view.allOrdinary.find(function (item) {
       return item.sourceId === sourceId;
     });
-    const metadataSelection = !view.batch && selected === 'import'
+    const metadataSelection = !historicalAttempt && !view.batch && selected === 'import'
       ? importMetadataSelection(view, previewPlan, selectedSource) : null;
     const batchRow = view.batch && view.batch.review &&
       view.batch.review.rows.find(function (row) {
         return row.sourceId === sourceId;
       });
-    const frozenMetadata = view.batch
+    const frozenMetadata = historicalAttempt ? '' : view.batch
       ? batchRow && batchRow.frozenMetadata || ''
       : frozenImportMetadata(view, metadataSelection);
     // Explicit provider selection must never silently become an import
     // without metadata when its immutable snapshot cannot be created.
-    if (!view.batch && selected === 'import' && view.onlineSelected &&
+    if (!historicalAttempt && !view.batch && selected === 'import' && view.onlineSelected &&
         (!metadataSelection || !frozenMetadata)) {
       report(view, 'Die ausgewählten TMDb-Metadaten konnten nicht in den ' +
         'Importauftrag übernommen werden. Import nicht gestartet.', true);
       return Promise.resolve();
     }
     view.submitting = true;
+    if (historicalAttempt) renderUnresolvedAttempts(view);
     updateInlineDeleteAvailability(view);
     view.startButton.disabled = true;
     renderImportFeedback(view);
@@ -5530,7 +5612,9 @@
                 return item.sourceId === sourceId;
               }) || {}).label || sourceId,
             videoDecision: videoDecision,
-            pcReturn: !releaseMode && Boolean(possiblePcReturn(view, selectedSource)),
+            historicalReference: historicalReference,
+            historicalRetryOf: historicalAttempt ? historicalAttempt.operationId : '',
+            pcReturn: !historicalAttempt && !releaseMode && Boolean(possiblePcReturn(view, selectedSource)),
             metadataSelection: metadataSelection,
             frozenMetadata: frozenMetadata,
             metadataStarted: false, metadataFeedback: '',
@@ -5542,6 +5626,7 @@
           return publicClient().submitMediaImport({
             backendId: view.backendId, sourceId: sourceId, idempotencyKey: key,
             ...(videoDecision ? {videoDecision: videoDecision} : {}),
+            ...(historicalReference ? {historicalRetry: historicalReference} : {}),
             ...(view.attempt.frozenMetadata
               ? {metadata: view.attempt.frozenMetadata} : {}),
             credentials: 'same-origin', headers: session.csrfHeaders()
@@ -5629,9 +5714,9 @@
           // A missing HTTP reply can follow a successful Core reservation.
           // Reattach the uniquely matching Operation via GET only. Advance the
           // already confirmed batch only after its normal Core readback succeeds.
-          if (target && target.batch)
+          if (target && (target.batch || attempt.historicalRetryOf))
             return recoverBatchAdmission(target, attempt,
-              target.batch.kind === 'delete').then(function (found) {
+              Boolean(attempt.historicalRetryOf || (target.batch && target.batch.kind === 'delete'))).then(function (found) {
               const ownerView = currentAttemptView(view, attempt);
               if (found) {
                 recoveredBatchAdmission = true;
@@ -5703,6 +5788,7 @@
           showAttempt(owner);
         }
         if (isCurrent(view)) {
+          if (historicalAttempt) renderUnresolvedAttempts(view);
           updateInlineDeleteAvailability(view);
           renderImportFeedback(view);
         }

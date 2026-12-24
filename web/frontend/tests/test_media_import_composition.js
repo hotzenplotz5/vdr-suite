@@ -380,6 +380,16 @@ function transport(url, options) {
         return Promise.resolve(reply(403, {detail: 'Permission denied'}));
       return Promise.resolve(reply(202, body));
     }
+    if (submittedBody.historicalRetry) {
+      assert.strictEqual(submittedBody.historicalRetry, OP + ':4');
+      assert(!submittedBody.metadata);
+      assert.strictEqual(submittedBody.videoDecision, 'local');
+      recentImports.push({operationId: BATCH_OP_A, sourceId: submittedBody.sourceId,
+        backendId: 'backend-a', state: 'dispatching', videoDecision: 'local',
+        historicalRetryOf: OP, requestedAt: Math.floor(Date.now() / 1000)});
+      return Promise.resolve(reply(202, {operationId: BATCH_OP_A,
+        backendId: 'backend-a', state: 'dispatching'}));
+    }
     if (submittedBody.videoDecision === 'delete_duplicate') {
       const targetId = JSON.parse(options.body).sourceId;
       if (submitMode === 'delete-batch' ||
@@ -4055,6 +4065,38 @@ function renderHevcHomeActivity() {}
   await settle();
   assert.strictEqual(submits, beforeImport + 2);
 
+  // The elapsed time advances while a command runs, without any request.
+  context.resetMediaImportVisibility(true);
+  batchSources = [SOURCE];
+  markedSources = [];
+  delete recordingStatuses[SOURCE];
+  state = 'dispatching';
+  submitMode = 'accepted';
+  assert.strictEqual(await context.refreshMediaImportVisibility('backend-a'), true);
+  context.selectModule('media-import');
+  await settle();
+  const elapsedPick = findClass(mount, 'media-import-source');
+  elapsedPick.value = SOURCE;
+  await elapsedPick.listeners.change();
+  await settle();
+  const vmDate = require('vm').runInContext('Date', context);
+  const realNow = vmDate.now;
+  const clockStart = realNow();
+  vmDate.now = function () { return clockStart; };
+  await findClass(mount, 'media-import-start').listeners.click();
+  await settle();
+  const submitsWhileRunning = submits;
+  vmDate.now = function () { return clockStart + 65000; };
+  timerCallbacks.filter(function (fn) {
+    return String(fn).indexOf('elapsedTimer') >= 0;
+  }).forEach(function (fn) { fn(); });
+  assert(/Verstrichen: 1:05/.test(
+    findClass(mount, 'media-import-operation-progress-text').textContent),
+    'elapsed time must advance');
+  assert.strictEqual(submits, submitsWhileRunning);
+  vmDate.now = realNow;
+  context.resetMediaImportVisibility(true);
+
   // MT.REC6 regression: an uncertain S01E01 delete must NOT disable
   // S01E06's independently validated import. The old operation stays
   // source-pinned and can be queried using GET without a second delete POST.
@@ -5126,6 +5168,57 @@ function renderHevcHomeActivity() {}
   assert.strictEqual(submits, beforeMldPosts, 'all reviews and readbacks are non-mutating');
   context.VdrSuiteMediaImport.clearSession();
 
+  // Historical retry: explicit consent, unique new operation and original
+  // uncertainty preserved. No automatic POST after a page reload or cancel.
+  context.selectModule('overview');
+  context.VdrSuiteMediaImport.clearSession();
+  context.resetMediaImportVisibility(true);
+  batchSources = [SOURCE, SOURCE_B];
+  markedSources = [];
+  delete recordingStatuses[SOURCE];
+  state = 'outcome_unknown';
+  submitMode = 'accepted';
+  batchStates[BATCH_OP_A] = 'dispatching';
+  recentImports = [{operationId: OP, sourceId: SOURCE, backendId: 'backend-a',
+    state: 'outcome_unknown', videoDecision: 'local', historicalRetry: OP + ':4',
+    requestedAt: Math.floor(Date.now() / 1000) - 86400}];
+  const beforeHistorical = submits;
+  assert.strictEqual(await context.refreshMediaImportVisibility('backend-a'), true);
+  context.selectModule('media-import');
+  await settle();
+  const historicalButton = findClass(mount, 'media-import-historical-retry');
+  assert(historicalButton && !historicalButton.disabled);
+  assert.strictEqual(submits, beforeHistorical);
+  confirmLocal = false;
+  await historicalButton.listeners.click();
+  await settle();
+  assert(lastConfirmation.includes('frühere Veröffentlichung kann nicht ausgeschlossen') &&
+    lastConfirmation.includes('Quelldatei wird nicht gelöscht') &&
+    lastConfirmation.includes('H.264-Umkodierung'));
+  assert.strictEqual(submits, beforeHistorical);
+  confirmLocal = true;
+  await historicalButton.listeners.click();
+  await settle();
+  assert.strictEqual(submits, beforeHistorical + 1);
+  assert(findClass(mount, 'media-import-operation').textContent.includes(BATCH_OP_A));
+  assert(findClass(mount, 'media-import-unresolved-technical-text').textContent.includes(OP));
+  await historicalButton.listeners.click(); // old detached button cannot re-submit
+  assert.strictEqual(submits, beforeHistorical + 1);
+  // A later reload retains both original and newly proven history.
+  context.selectModule('overview');
+  context.VdrSuiteMediaImport.clearSession();
+  context.resetMediaImportVisibility(true);
+  batchStates[BATCH_OP_A] = 'succeeded';
+  recentImports[1].state = 'succeeded';
+  assert.strictEqual(await context.refreshMediaImportVisibility('backend-a'), true);
+  context.selectModule('media-import');
+  await settle();
+  assert(!findClass(mount, 'media-import-historical-retry'));
+  assert(findClass(mount, 'media-import-unresolved-diagnostic').textContent.includes('historische Ausgang bleibt ungeklärt'));
+  assert.strictEqual(submits, beforeHistorical + 1);
+  context.VdrSuiteMediaImport.clearSession();
+
+  console.log('HISTORICAL_IMPORT_CONTROLLED_RETRY=PASS');
   console.log('A7.5 real web composition and media import lifecycle: PASS');
 }()).catch(function (error) {
   console.error(error);
