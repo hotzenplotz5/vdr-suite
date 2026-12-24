@@ -277,6 +277,10 @@ RECORDING_METADATA_AUDITED = {
     }
     for operation in ("search", "seasons", "episodes", "assign", "withdraw")
 }
+METADATA_CANDIDATE_ARTWORK_PATH = "/api/v1/backends/{backendId}/metadata/artwork"
+RECORDING_METADATA_AUDITED[METADATA_CANDIDATE_ARTWORK_PATH] = {
+    "get": 'const std::string suffix = "/metadata/artwork";',
+}
 RECORDING_METADATA_AUDITED["/api/v1/backends/{backendId}/recordings/metadata/trailer"] = {
     "get": 'const auto identity = trailerLookup(route.backendId, native);',
 }
@@ -770,6 +774,31 @@ def validate(
                     {"deviceCredential": []}, {"managedBasic": []}
                 ]:
                     errors.append(f"{where}: series hierarchy actor/CSRF contract drifted")
+            elif path == METADATA_CANDIDATE_ARTWORK_PATH:
+                # The candidate route is not a recording-ID resource. Audit the
+                # actual GET owner and existing backend-scoped read authorization.
+                router_markers = (
+                    marker, "!actorRef.empty()", "authorizedBackendRef == backendId",
+                    "authorizedBackendRefs.size() == 1U",
+                    "authorizedBackendRefs.front() == backendId",
+                    '"/settings/series-artwork/candidate-image"',
+                    "SeriesArtworkSettingsApiRuntime::instance()",
+                    ".tryHandleGet(target, response)", "metadata_artwork_scope_denied",
+                )
+                gate_markers = (
+                    'const bool isPublicMetadataArtwork = request.method == "GET"',
+                    "if (isPublicMetadataArtwork)",
+                    'artworkRequest.permission = "recordings.view"',
+                    "artworkRequest.backendId = publicMetadataArtworkBackendId",
+                    "gate.authorizedBackendIds = {\n                publicMetadataArtworkBackendId",
+                    "authorizationService_.authorize(\n                    gate.context, artworkRequest)",
+                )
+                if (any(anchor not in native_router_source for anchor in router_markers) or
+                    any(anchor not in security_source for anchor in gate_markers)):
+                    errors.append(f"{where}: public candidate artwork owner/scope missing")
+                if ("recordings.view@backendId" not in data.get(method, {}).get(
+                        "x-vdr-suite-authentication", {}).get("authorization", "")):
+                    errors.append(f"{where}: candidate artwork documented grant missing")
             elif path in RECORDING_METADATA_AUDITED:
                 router_marker = "ManualRecordingMetadataApiRuntime::instance().tryHandle" + (
                     "Get(" if method == "get" else "Post(")

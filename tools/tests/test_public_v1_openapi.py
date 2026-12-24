@@ -38,6 +38,21 @@ class OpenApiDriftTests(unittest.TestCase):
     def test_current_audited_contract_and_handlers(self):
         self.assertEqual([], self.errors_for())
 
+    def test_public_candidate_artwork_scope(self):
+        changed = copy.deepcopy(self.document)
+        del changed["paths"][guard.METADATA_CANDIDATE_ARTWORK_PATH]
+        self.assert_rejected(changed, reason="audited path inventory changed")
+        self.assert_rejected(
+            security_source=self.security_source.replace(
+                'artworkRequest.permission = "recordings.view"', 'artworkRequest.permission = "epg.view"'),
+            reason="public candidate artwork owner/scope missing")
+        router = (ROOT / "api/rest/include/ApiRouter.h").read_text(encoding="utf-8")
+        errors = guard.validate(
+            self.document, self.source, self.device_source, self.security_source,
+            self.recording_router, native_router_source=router.replace(
+                "authorizedBackendRefs.front() == backendId", "authorizedBackendRefs.front() != backendId"))
+        self.assertTrue(any("public candidate artwork owner/scope missing" in e for e in errors), errors)
+
     def test_media_import_contract_and_idempotency(self):
         path = "/api/v1/backends/{backendId}/media-imports"
         changed = copy.deepcopy(self.document)
