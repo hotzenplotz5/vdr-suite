@@ -220,5 +220,47 @@ class FrontendApiCompatibilityTests(unittest.TestCase):
             self.check(self.old, self.new)
 
 
+
+class ApprovedUpdateRollbackTests(unittest.TestCase):
+    def test_shell_orchestration(self):
+        import subprocess
+        script = Path(__file__).with_name("install_media_tools.sh")
+        for failures, expected, success in (
+            ("", ["preflight", "live-update", "new"], True),
+            ("preflight", ["preflight"], False),
+            ("live-update", ["preflight", "live-update"], False),
+            ("new", ["preflight", "live-update", "new", "live-rollback", "old"], False),
+            ("new live-rollback", ["preflight", "live-update", "new", "live-rollback"], False),
+            ("new old", ["preflight", "live-update", "new", "live-rollback", "old"], False),
+        ):
+            with self.subTest(failures=failures), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                log = root / "calls"
+                fake = root / "python3"
+                fake.write_text(
+                    "#!/bin/bash\n"
+                    "case \"$1\" in\n"
+                    " -) cat >/dev/null; action=preflight;;\n"
+                    " */media_tools_runtime_transaction.py) action=$2;;\n"
+                    " */reconcile_media_tools_approvals.py) action=$5;;\n"
+                    " *) exit 99;;\n"
+                    "esac\n"
+                    "printf '%s\\n' \"$action\" >> \"$CALL_LOG\"\n"
+                    "case \" $FAILURES \" in *\" $action \"*) exit 1;; esac\n"
+                    "exit 0\n", encoding="utf-8")
+                fake.chmod(0o755)
+                env = dict(os.environ, PATH=str(root) + ":" + os.environ["PATH"],
+                           CALL_LOG=str(log), FAILURES=failures)
+                result = subprocess.run(
+                    ["bash", str(script), "live-update-approved", "old-stage",
+                     "new-stage", "old", "new", "backup", "default",
+                     "LIVE-UPDATE-AND-ROTATE-REVIEWED"],
+                    env=env, capture_output=True, text=True)
+                self.assertEqual(log.read_text().splitlines(), expected)
+                self.assertEqual(result.returncode == 0, success)
+                self.assertEqual("MEDIA_TOOLS_APPROVED_UPDATE=PASS" in result.stdout,
+                                 success)
+
+
 if __name__ == "__main__":
     unittest.main()
