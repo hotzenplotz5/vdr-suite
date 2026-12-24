@@ -177,7 +177,7 @@ class InstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(mod.Rejected, "SOURCE_CANDIDATE_CODE_CHANGED"):
             mod.verify_source(self.root, pinned)
 
-    def test_unversioned_legacy_requires_exact_hash_and_reports_backup(self):
+    def test_unversioned_legacy_requires_exact_hash_and_reports_review(self):
         import hashlib
         new = commit(self.root, "core/daemon/src/DeviceTrack.cpp", "// changed\\n")
         self.live.write_bytes(b"unversioned old daemon fixture")
@@ -189,7 +189,7 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(mod.main(args), 0)
         self.assertIn("INSTALLED_SOURCE_SHA=legacy-unversioned", output.getvalue())
         self.assertIn("DB_BACKUP_DECISION=REVIEW_REQUIRED", output.getvalue())
-        self.assertIn("DATABASE_BACKUP_REQUIRED=YES", output.getvalue())
+        self.assertIn("DATABASE_BACKUP_DECISION_REQUIRED=YES", output.getvalue())
         self.assertFalse((self.root / ".build").exists())
 
         stderr = io.StringIO()
@@ -209,22 +209,59 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(mod.main(args[:-1] + [versioned_hash]), 1)
         self.assertIn("LEGACY_FLAG_REFUSES_VERSIONED_BINARY", stderr.getvalue())
 
-    def test_unversioned_legacy_apply_refuses_no_backup_before_service_actions(self):
+    def test_unversioned_legacy_apply_requires_explicit_review_before_service_actions(self):
         import hashlib
         new = commit(self.root, "core/daemon/src/DeviceTrack.cpp", "// changed\\n")
         self.live.write_bytes(b"unversioned old daemon fixture")
         old_hash = hashlib.sha256(self.live.read_bytes()).hexdigest()
         args = argparse.Namespace(confirm_apply=True, live=self.live,
             service="vdr-suite-daemon.service", legacy_live_sha256=old_hash,
-            db_review="no-backup", db_review_reason="never skip a required legacy backup",
+            db_review=None, db_review_reason=None,
             database=None)
         with (mock.patch.object(mod.os, "geteuid", return_value=0),
               mock.patch.object(mod, "LIVE_PATH", self.live.resolve())):
             with mock.patch.object(mod, "verified_candidate", return_value=self.live):
                 with mock.patch.object(mod, "service_bin_identity",
                                        side_effect=AssertionError("service must not be accessed")):
-                    with self.assertRaisesRegex(mod.Rejected, "LEGACY_DATABASE_BACKUP_REQUIRED"):
+                    with self.assertRaisesRegex(mod.Rejected, "DB_REVIEW_DECISION_REQUIRED"):
                         mod.apply(self.root, new, args, mod.LEGACY_SOURCE, "REVIEW_REQUIRED")
+
+    def test_legacy_explicit_no_backup_retry_preserves_binary_rollback(self):
+        new = commit(self.root, "core/daemon/src/DeviceTrack.cpp", "// changed\\n")
+        binary = self._sealed_binary(new)
+        self.live.write_bytes(b"unversioned old daemon fixture")
+        before = self.live.read_bytes()
+        args = argparse.Namespace(confirm_apply=True, live=self.live,
+            service="vdr-suite-daemon.service", legacy_live_sha256=mod.digest(self.live),
+            db_review="backup", db_review_reason="Initial reviewed database snapshot attempt",
+            database=Path(self.tmp.name) / "database")
+        with (mock.patch.object(mod.os, "geteuid", return_value=0),
+              mock.patch.object(mod, "LIVE_PATH", self.live.resolve()),
+              mock.patch.object(mod, "INSTALL_LOCK", Path(self.tmp.name) / "lock"),
+              mock.patch.object(mod, "service_bin_identity"),
+              mock.patch.object(mod, "run", return_value=""),
+              mock.patch.object(mod.time, "sleep"),
+              mock.patch.object(mod, "backup_database_offline",
+                                side_effect=mod.Rejected("DATABASE_BACKUP_TIMEOUT")) as backup):
+            with self.assertRaisesRegex(mod.Rejected, "DATABASE_BACKUP_TIMEOUT"):
+                mod.apply(self.root, new, args, mod.LEGACY_SOURCE, "REVIEW_REQUIRED")
+            self.assertEqual(self.live.read_bytes(), before)
+            args.db_review = "no-backup"
+            args.db_review_reason = "Maintainer explicitly accepted unknown database provenance without backup"
+            args.database = None
+            mod.apply(self.root, new, args, mod.LEGACY_SOURCE, "REVIEW_REQUIRED")
+            self.assertEqual(backup.call_count, 1)
+            self.assertEqual(self.live.read_bytes(), binary.read_bytes())
+            self.assertFalse((binary.parent / "database-before.sqlite").exists())
+            receipt = __import__("json").loads((binary.parent / "previous-daemon.json").read_text())
+            self.assertEqual(receipt["db_review"], "no-backup")
+            self.assertEqual(receipt["previous_sha256"], args.legacy_live_sha256)
+            self.assertEqual(len(list(binary.parent.glob("previous-attempt.*"))), 1)
+            rollback_args = argparse.Namespace(confirm_rollback=True, live=self.live,
+                service="vdr-suite-daemon.service", db_review="no-backup",
+                db_review_reason="Explicit binary rollback; no database restoration was authorized")
+            mod.rollback(self.root, new, rollback_args, new, "NOT_REQUIRED")
+            self.assertEqual(self.live.read_bytes(), before)
 
     def test_legacy_apply_backs_up_database_and_explicit_rollback_restores_binary(self):
         import hashlib
