@@ -317,5 +317,14 @@ zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
   Pfad; bloßes Neuregistrieren am alten Pfad löscht diese Aufzeichnung
   nicht. Deinstallation und früher nicht protokollierte ACLs bleiben
   unverändert. Neue Unterordner werden erst beim nächsten Abgleich
-  berücksichtigt. Reale Root-/ACL-Tests auf yaVDR und anschließend echte
-  MLD-Import-/Löschabnahme offen; kein produktiver Eingriff, kein main-Merge.
+  berücksichtigt. Echte MLD-Import-/Löschabnahme bleibt offen;
+  kein produktiver Eingriff, kein main-Merge.
+- yaVDR-Abnahme der isolierten Root-/ACL-Regression am 24.12.2026 auf
+  `dc74cb8782a77c0a46d94c0e4fe261ffed4bfddc`: 86 Tests in 4,389 s,
+  alle bestanden, keine übersprungen; darunter alle neun
+  `MldSharedDataDirectoryTest`-Fälle. Das nachgelagerte Shell-Grep meldete
+  fälschlich 0/9, weil die Klassennamen samt Methodennamen und teilweise
+  mehrzeiligen Diagnoseausgaben nicht zum Muster passten. Maßgeblich ist
+  die vollständige unittest-Ausgabe (OK). Kein Build, keine produktive
+  Installation, keine Dienst- oder Datenbankänderung. Nicht mit echter
+  Abnahme auf MLD gleichsetzen.
