@@ -277,4 +277,45 @@ zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
   Ablaufvarianten). Keine produktiven Schreibzugriffe oder Neustarts.
   Die Ablaufprüfung ersetzt keine reale kombinierte Rollback-Abnahme.
 - Offen: produktive Abnahme des neuen Installationsmodus,
-  Integration und Praxisabnahme MLD V9.1. Kein Merge nach main.
+  Praxisabnahme MLD V9.1. Kein Merge nach main.
+
+
+## MT.MLD9.1 – Autorisierte, identitätsgebundene und rücknehmbare MLD-ACLs
+
+- Integriert auf dem yaVDR-validierten V8.3-Entwicklungszweig. Lokales
+  root-eigenes Inventar, verifiziertes natives Aufnahmeziel, root-laufender VDR
+  und MLD-Paketlayout sind weiterhin Voraussetzung für **neue** ACLs;
+  explizite Hostpolicy und bereits beschreibbare Quellen bleiben unabhängig.
+  Ursache beim MLD-Tester: gemeinsames Datenverzeichnis mit Modus 0777.
+- Nur die bereits gespeicherten Medienquellen unter dem Elternverzeichnis
+  des Aufnahmeziels, nicht das Datenverzeichnis, Aufnahmeziel oder
+  System-/Konfigurationsbäume. Keine Links, fremden Mounts oder
+  Veränderungen an Dateien. Mediennachweis bis Tiefe 2; höchstens 64
+  Medien-Unterordner pro Quelle, Scanbudget 4000 Einträge wie im V9.1-Patch.
+- Identität aus dem tatsächlich geöffneten Verzeichnis beim Scan und
+  beim ACL-Schreiben, zusätzlich persistente Dateisystem-UUID und Inode.
+  Der Suite-eigene Grant wird vor dem Setzen dauerhaft protokolliert.
+  Entfernen der Quelle nimmt ausschließlich eigene ACLs zurück; mit
+  mehreren Quellen bleibt ein gemeinsamer Grant bis zum letzten Besitzer
+  gültig. Unveränderte fremde ACL inklusive Maske exakt wiederherstellen.
+- Pfade mit Leerzeichen, Umlauten und Prozentzeichen werden im bestehenden
+  Runtime-Drop-in passend quotiert; keine neue API, kein Neustart durch
+  die Entwicklung. V8.3-Import- und historische Retry-Logik unverändert.
+- Importierter V9.1-Patch wurde bei der Integration korrigiert: kein
+  Scan-/Grant-Verzeichnistausch, keine Dateiöffnung über einen ersetzbaren
+  Namen, dauerhafte Speicherung vor DAC-Mutation, ursprüngliche ACL-Maske
+  beim Widerruf, eigenes Grant-Leselimit getrennt vom Unit-Drop-in.
+- Isolierte Python-Autostart-Suite: 86 Tests, 76 bestanden, 10 Root-/ACL-
+  Fälle in der unprivilegierten Entwicklungsumgebung übersprungen.
+  Frontend-Syntax und reale Webkomposition einschließlich
+  HISTORICAL_IMPORT_CONTROLLED_RETRY=PASS. Kein C++-Build erforderlich.
+- Grenzen: Bindung erst beim ersten Abgleich, nicht beim Speichern der
+  Quelle; andere Inode/UUID erhält keinen zusätzlichen DAC-Grant.
+  Inode-Wiederverwendung nicht erkennbar. Ohne eindeutig verfügbare UUID
+  kein neuer Grant. Verschobene Ordner behalten den Grant und die
+  Widerrufsaufzeichnung bis zur eindeutigen Wiederauffindung am alten
+  Pfad; bloßes Neuregistrieren am alten Pfad löscht diese Aufzeichnung
+  nicht. Deinstallation und früher nicht protokollierte ACLs bleiben
+  unverändert. Neue Unterordner werden erst beim nächsten Abgleich
+  berücksichtigt. Reale Root-/ACL-Tests auf yaVDR und anschließend echte
+  MLD-Import-/Löschabnahme offen; kein produktiver Eingriff, kein main-Merge.

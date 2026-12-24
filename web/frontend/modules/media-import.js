@@ -4979,7 +4979,7 @@
       ffprobe_failed: 'FFprobe konnte den Videocodec nicht bestimmen (möglicherweise Zeitüberschreitung).',
       capacity_failed: 'Die Berechnung des freien Speicherplatzes ist fehlgeschlagen.',
       target_not_writable: 'Der VDR-Zielordner ist nicht beschreibbar. Linux-Dateirechte und Dienst-Schreibpfade prüfen.',
-      target_read_only: 'Das Aufnahmeverzeichnis ist für den Backend-Agent schreibgeschützt eingehängt. systemd-Schreibpfade und Dateisystem-Mount prüfen.',
+      target_read_only: 'Die automatische Einrichtung läuft möglicherweise noch. Bleibt die Meldung bestehen: Das Aufnahmeverzeichnis ist für den Backend-Agent schreibgeschützt eingehängt. systemd-Schreibpfade und Dateisystem-Mount prüfen.',
       target_access_denied: 'Der Backend-Agent hat keinen Schreib- oder Durchgangszugriff auf das Aufnahmeverzeichnis. Linux-Benutzer, Gruppen, ACLs und weitere Zugriffsbeschränkungen prüfen.',
       inspection_failed: 'Die Backend-Vorschau ist ohne nähere Fehlerdiagnose fehlgeschlagen.'
     };

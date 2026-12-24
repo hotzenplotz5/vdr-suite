@@ -350,3 +350,26 @@ Es werden keine ACLs, Modi oder Eigentümer geändert. Symlink-Komponenten,
 (`UNGRANTABLE_SOURCE_TREES`) bleiben ausgeschlossen. Eine vorhandene
 `media-paths.conf` ersetzt diese Automatik wie bisher vollständig.
 Nachträglich geänderte Dateirechte wirken erst beim nächsten Abgleich.
+
+
+## PERM.17 – MLD: identitätsgebundene Quell-ACLs (V9.1, Entwicklung)
+
+Die MLD-Erweiterung zu PERM.15 behandelt auch gespeicherte Medienquellen
+in einem gemeinsam beschreibbaren nativen Datenverzeichnis. Nur dieses
+Elternverzeichnis des verifizierten Aufnahmeziels darf fremd beschreibbar
+sein; neue ACLs bleiben an MLD-Paketlayout, privilegierte VDR-Pfadautorität,
+root-eigene Verzeichnisse, vorhandenen Lesezugriff und Mediennachweis
+gebunden. Keine System-/Konfigurationsbäume, keine Dateigrants, keine
+rekursive ACL, keine pauschale Änderung der Dateimodi. Explizite
+Hostrichtlinien haben unverändert Vorrang. PERM.16 bleibt ein unabhängiger,
+rein namespace-bezogener Pfad ohne zusätzliche DAC-Rechte.
+
+Der vorhandene First-Run-Abgleich verwaltet ausschließlich eigene,
+vor der Mutation dauerhaft protokollierte ACL-Einträge unter
+`/etc/vdr-suite/addon-sources/media-acl-grants.json`. Quelle und Unterordner
+sind an die bei der Medienprüfung geöffneten Verzeichnisidentitäten
+gebunden; Dateisystem-UUID und Inode identifizieren den Grant über
+Neustarts. Bei Quellenentfernung und unter dem bestehenden Inventarlock
+werden eigene ACLs widerrufen, solange das ursprüngliche Objekt
+nachweisbar bleibt. Keine neue Benutzerfreigabe. Die Grenzen und
+Abnahme stehen in [MT.MLD9.1](../../addons/media-tools/ROADMAP.md#mtmld91--autorisierte-identitätsgebundene-und-rücknehmbare-mld-acls).
