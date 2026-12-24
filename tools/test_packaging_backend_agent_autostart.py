@@ -27,6 +27,10 @@ class AutostartTests(unittest.TestCase):
                               Path(tmp.name) / "vdr-suite-media-tools.conf")
         policy.start()
         self.addCleanup(policy.stop)
+        grants = patch.object(subject, "MEDIA_ACL_GRANTS",
+                              Path(tmp.name) / "media-acl-grants.json")
+        grants.start()
+        self.addCleanup(grants.stop)
 
     def test_managed_policy_host_precedence_on_upgrade(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
@@ -1599,6 +1603,10 @@ class RegisteredSourceNamespaceTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name).resolve()
+        grants = patch.object(subject, "MEDIA_ACL_GRANTS",
+                              self.base / "media-acl-grants.json")
+        grants.start()
+        self.addCleanup(grants.stop)
         self.video = self.base / "tv"
         self.source = self.base / "Meine-Filme"
         self.video.mkdir()
