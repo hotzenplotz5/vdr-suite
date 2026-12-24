@@ -249,8 +249,8 @@ def check_frontend_api_compatibility(old: Path, new: Path) -> None:
         body = source[start:]
         start = body.index("    return Object.freeze({")
         body = body[start:]
-        end = body.index("\\n    });")
-        names = set(re.findall(r"^      ([A-Za-z_$][\\w$]*)\\([^\\n]*\\) \\{", body[:end], re.M))
+        end = body.index("\n    });")
+        names = set(re.findall(r"^      ([A-Za-z_$][\w$]*)\([^\n]*\) \{", body[:end], re.M))
         if not {"getApiRoot", "getCapabilities", "getBackends"} <= names:
             raise PreflightError("public client method inventory unavailable")
         return names
