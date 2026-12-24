@@ -271,6 +271,10 @@ zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
   INSTALLER_SYNTAX=PASS, FRONTEND_REGRESSION=PASS (11 Tests),
   APPROVAL_REGRESSION=PASS (13 Tests), INSTALLATION_REGRESSION=PASS.
   Keine Installation, kein Build, kein Neustart, keine produktive DB-Änderung.
-- Offen: vollständiger kombinierter Runtime-/Freigabe-Rollback bei
-  Rotationsfehler, produktive Abnahme des neuen Installationsmodus,
+- Kombinierter Runtime-/Freigabe-Rollback implementiert in `2131a5e7`.
+  yaVDR-Test auf `3b3e9dfc126d61c5d21a4a6c491b5f9b54fa7466`:
+  APPROVED_UPDATE_ROLLBACK=PASS (ein Test mit sechs simulierten
+  Ablaufvarianten). Keine produktiven Schreibzugriffe oder Neustarts.
+  Die Ablaufprüfung ersetzt keine reale kombinierte Rollback-Abnahme.
+- Offen: produktive Abnahme des neuen Installationsmodus,
   Integration und Praxisabnahme MLD V9.1. Kein Merge nach main.
