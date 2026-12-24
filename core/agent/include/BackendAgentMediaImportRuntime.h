@@ -98,9 +98,16 @@ public:
     std::string takeRecordingEvidence() override;
     std::string takeMarkerEvidence() override;
     std::string takeFailureCode() override;
-    std::vector<std::string> unpublishedSources(
-        const std::vector<std::string>& sourceIds) override;
+    // Installed once by the Agent with its existing local VDR connection.
+    void setRecordingsRefresh(std::function<void()> refresh)
+    { recordingsRefresh_ = std::move(refresh); }
+    void refreshRecordings() override
+    { if (recordingsRefresh_) recordingsRefresh_(); }
+    std::vector<std::string> unpublishedArchiveTokens(
+        const std::vector<std::string>& tokens) override;
+    std::string takeFailureArchiveEvidence() override;
 private:
+    std::function<void()> recordingsRefresh_;
     bool inspectResolvedSource(
         const std::string& sourceId,
         const vdrsuite::mediatools::LocalMediaImportSource& local,

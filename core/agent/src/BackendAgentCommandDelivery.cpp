@@ -16,6 +16,8 @@
 #include "BackendAgentRecordingCutPayload.h"
 #include "LegacyOsdInputDomain.h"
 #include "MediaShrinkAgentExecutor.h"
+#include "MediaToolsAgentExecutor.h"
+#include "MediaImportRecordingEvidence.h"
 #include "Database.h"
 
 #include <sqlite3.h>
@@ -1536,6 +1538,44 @@ BackendAgentCommandResultAck BackendAgentCommandDeliveryService::result(
             value.completedAt >= original->assignedAt &&
             value.completedAt <= now &&
             original->deadline < now;
+        // A durable pre-publication receipt may arrive after reconnect.
+        // Match the exact original assignment, and the SAME currently
+        // authenticated stable Agent. acceptResult still requires its
+        // durable receipt and checks the full immutable result identity.
+        std::string importSource;
+        vdrsuite::mediatools::MediaImportDecision importChoice;
+        const bool historicalArchiveFailure =
+            context.authenticated() &&
+            context.actor.type == ActorType::Agent &&
+            current.has_value() && !current->revoked &&
+            !current->incompatible && current->leaseExpiresAt >= now &&
+            current->actorId == context.actor.actorId &&
+            current->agentId == value.agentId &&
+            current->backendGeneration > value.backendGeneration &&
+            original.has_value() &&
+            original->backendId == value.backendId &&
+            original->agentId == value.agentId &&
+            original->agentInstanceId == value.agentInstanceId &&
+            original->backendGeneration == value.backendGeneration &&
+            original->requestFingerprint == value.requestFingerprint &&
+            original->jobId == value.jobId &&
+            original->attemptId == value.attemptId &&
+            original->claimEpoch == value.claimEpoch &&
+            original->commandType == vdrsuite::mediatools::kMediaImportCommandType &&
+            vdrsuite::mediatools::parseMediaImportSelection(
+                original->payload, importSource, importChoice) &&
+            (importChoice == vdrsuite::mediatools::MediaImportDecision::import ||
+             importChoice == vdrsuite::mediatools::MediaImportDecision::local) &&
+            value.dispatchState == "starting" &&
+            value.verificationState == "outcome_unknown" &&
+            value.resultCategory == "outcome_unknown" &&
+            value.errorCategory == "executor_unknown" &&
+            value.retryClassification == "reconcile_only" &&
+            value.completedAt >= original->assignedAt &&
+            value.completedAt <= now &&
+            vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
+                value.boundedDiagnostics) &&
+            vdrsuite::mediatools::validMediaImportFailureEvidence(value.resultEvidence);
         // Historical HEVC result recovery is result-only. Exact original
         // command identity, durable receipt and Core operation are checked
         // again below; this never authorizes stale poll/receipt/dispatch.
@@ -1581,7 +1621,7 @@ BackendAgentCommandResultAck BackendAgentCommandDeliveryService::result(
                  value.errorCategory == "expired") &&
                 original->deadline < now))));
         if (!historicalModifyResult && !historicalUndispatchedMediaImport &&
-            !historicalMediaShrink)
+            !historicalArchiveFailure && !historicalMediaShrink)
         {
             result.reasonCode =
                 reason.empty() ? "command_generation_fenced" : reason;

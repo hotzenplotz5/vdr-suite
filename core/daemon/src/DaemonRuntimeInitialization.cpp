@@ -1013,8 +1013,13 @@ bool DaemonRuntime::initialize()
         if (closed != 0)
             std::cout << "Media Import closed as not published: backend="
                       << backend << ", operations=" << closed << std::endl;
-        return mediaImportOperationFence_->unpublishedImportCandidates(
+        auto requests = mediaImportOperationFence_->unpublishedImportCandidates(
             backend, generation);
+        if (mediaImportOperationFence_->recordingReadbackDue(backend, observedAt)) {
+            // Ask VDR to re-read; normal inventory refresh confirms later.
+            requests.push_back("refresh-recordings");
+        }
+        return requests;
     };
     mediaImportCatalog_->localAccessKey = [](const std::string& backend) -> std::string {
         namespace paths = vdrsuite::mediatools::paths;
@@ -1194,6 +1199,19 @@ bool DaemonRuntime::initialize()
                 item.state =
                     vdrsuite::operations::mutationOperationStateName(op.state);
                 item.requestedAt = op.requestedAt;
+                item.historicalRetryOf = vdrsuite::mediatools::mediaImportHistoricalReference(
+                    payload.payload.payload);
+                if (!item.historicalRetryOf.empty())
+                    item.historicalRetryOf = item.historicalRetryOf.substr(0, 35);
+                if (op.state == vdrsuite::operations::MutationOperationState::outcomeUnknown &&
+                    mediaImportOperationFence_) {
+                    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count();
+                    const auto reference = op.operationId + ":" + op.operationRevision;
+                    if (!mediaImportOperationFence_->historicalRetrySelection(
+                            actor, backend, sourceId, reference, now).empty())
+                        item.historicalRetry = reference;
+                }
                 // Recognize durable batches by exact closed-form operation
                 // idempotency keys; no second source of job truth.
                 const auto& key = op.idempotencyKey;
@@ -2447,13 +2465,18 @@ bool DaemonRuntime::initialize()
                                     const auto code = message.substr(prefix.size());
                                     for (const char* allowed : {
                                         "worker_launch_failed", "worker_signaled",
-                                        "worker_failed", "worker_interrupted",
+                                        "worker_failed", "pre_publication_failed",
+                                        "worker_interrupted",
                                         "worker_time_limit", "ffmpeg_timeout",
                                         "ffmpeg_failed", "vdr_index_failed",
+                                        "vdr_incompatible_video_profile",
+                                        "invalid_media_encoding_settings",
                                         "source_removal_uncertain",
                                         "publication_uncertain"})
                                         if (code == allowed)
                                             result.operation.failureCode = code;
+                                    if (vdrsuite::mediatools::mediaImportHistoricalRefusalDiagnostic(code))
+                                        result.operation.failureCode = code;
                                 }
                                 if (!result.operation.failureCode.empty())
                                     result.operation.resourceRevision +=
@@ -8280,6 +8303,7 @@ PublicMediaImportAdmissionResult DaemonRuntime::admitMediaImport(
             input.approveVideoReencode = request.approveVideoReencode;
             input.videoDecision = request.videoDecision;
             input.metadata = request.metadata;
+            input.historicalRetry = request.historicalRetry;
             input.now = now;
             if (!request.batchSources.empty()) {
                 vdrsuite::addons::MediaImportBatchAdmissionRequest batch;

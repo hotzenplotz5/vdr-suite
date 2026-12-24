@@ -114,6 +114,8 @@ const char* commandText(SuiteBridgeLocalCommand command)
             return "PLUG suitebridge OSDSNAP\r\n";
         case SuiteBridgeLocalCommand::VideoDirectory:
             return "PLUG suitebridge VPATH 1\r\n";
+        case SuiteBridgeLocalCommand::UpdateRecordings:
+            return "UPDR\r\n";
     }
     return nullptr;
 }

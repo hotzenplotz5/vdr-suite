@@ -1,6 +1,7 @@
 #include "BackendAgentHttpServer.h"
 #include "BackendAgentPhaseTiming.h"
 #include "BackendAgentMediaImportCatalog.h"
+#include "MediaImportRecordingEvidence.h"
 #include "BackendAgentChannelObservationJson.h"
 #include "BackendAgentCommandJson.h"
 
@@ -793,8 +794,9 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
     if (scanError.empty() && mediaImportCatalog_->unpublishedObserved) {
         std::vector<std::string> proven;
         for (const auto& token : provenTokens) {
-            const auto id = token.substr(token.rfind('|') + 1);
-            if (std::find(sourceIds.begin(), sourceIds.end(), id) != sourceIds.end())
+            std::string id, proof;
+            if (vdrsuite::mediatools::parseMediaImportArchiveProbe(token, id, proof) &&
+                std::find(sourceIds.begin(), sourceIds.end(), id) != sourceIds.end())
                 proven.push_back(token);
         }
         for (const auto& token : mediaImportCatalog_->unpublishedObserved(

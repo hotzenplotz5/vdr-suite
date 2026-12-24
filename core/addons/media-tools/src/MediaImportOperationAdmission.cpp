@@ -122,7 +122,18 @@ MediaImportOperationAdmissionResult
 MediaImportOperationAdmissionService::admit(
     const MediaImportOperationAdmissionRequest& req)
 {
-    return admitInternal(req, false);
+    // Source-history checks and reservation share the existing SQLite
+    // transaction; no separate retry queue or volatile permit.
+    auto* db = const_cast<Database*>(operations_.databaseIdentity());
+    if (!db) return output(Status::unavailable);
+    auto lease = db->acquireTransactionLease();
+    if (!db->execute("BEGIN IMMEDIATE TRANSACTION;")) return output(Status::unavailable);
+    const auto result = admitInternal(req, true);
+    if ((result.status == Status::accepted || result.status == Status::replayed) &&
+        db->execute("COMMIT;")) return result;
+    db->execute("ROLLBACK;");
+    return (result.status == Status::accepted || result.status == Status::replayed)
+        ? output(Status::unavailable) : result;
 }
 
 MediaImportOperationAdmissionResult
@@ -145,8 +156,29 @@ MediaImportOperationAdmissionService::admitInternal(
                     ? Decision::duplicate : req.videoDecision == "delete_duplicate"
                     ? Decision::deleteDuplicate : req.approveVideoReencode
                     ? Decision::local : Decision::import;
-    const std::string serialized = serializeSelection(
-        req.sourceId, choice, req.metadata);
+    std::string metadata = req.metadata;
+    std::string serialized = serializeSelection(req.sourceId, choice, metadata);
+    if (!req.historicalRetry.empty()) {
+        // The user explicitly chooses this recovery path and the original
+        // encoding decision. Never accept a replacement metadata snapshot.
+        if (!vdrsuite::mediatools::validMediaImportHistoricalReference(req.historicalRetry) ||
+            !req.metadata.empty() || !req.videoDecision.empty())
+            return output(Status::invalid);
+        const auto previous = operations_.findPayloadByOperationId(
+            req.historicalRetry.substr(0, 35));
+        if (!previous.ok()) return output(Status::conflict);
+        std::string originalSource;
+        Decision originalChoice;
+        if (previous.payload.payloadType != "addon.media.import" ||
+            !vdrsuite::mediatools::parseMediaImportSelection(
+                previous.payload.payload, originalSource, originalChoice) ||
+            originalSource != req.sourceId || originalChoice != choice ||
+            (choice != Decision::import && choice != Decision::local))
+            return output(Status::conflict);
+        metadata = vdrsuite::mediatools::mediaImportSelectionMetadata(previous.payload.payload);
+        serialized = vdrsuite::mediatools::mediaImportHistoricalSelectionJson(
+            previous.payload.payload, req.historicalRetry);
+    }
     std::string checkedSource;
     Decision checkedDecision = Decision::import;
     if (req.now <= 0 || req.now > std::numeric_limits<std::int64_t>::max() -
@@ -176,7 +208,8 @@ MediaImportOperationAdmissionService::admitInternal(
 
     const std::string fingerprint =
         requestFingerprint(
-            req.backendId, req.sourceId, choice, req.metadata);
+            req.backendId, req.sourceId, choice, metadata) +
+        (req.historicalRetry.empty() ? std::string{} : "|historical-retry:" + req.historicalRetry);
     if (fingerprint.size() > 512U) return output(Status::invalid);
 
     const auto previous = operations_.findByIdempotencyScope(
@@ -192,6 +225,23 @@ MediaImportOperationAdmissionService::admitInternal(
     }
     if (previous.status != MutationOperationRepositoryStatus::notFound)
         return output(Status::unavailable);
+
+    if (!req.historicalRetry.empty()) {
+        const auto previousSelection = fence_.historicalRetrySelection(
+            req.actorId, req.backendId, req.sourceId, req.historicalRetry, req.now);
+        if (previousSelection.empty() ||
+            vdrsuite::mediatools::mediaImportHistoricalSelectionJson(
+                previousSelection, req.historicalRetry) != serialized)
+            return output(Status::conflict);
+    } else if (req.sourceId.rfind("scan_", 0) == 0) {
+        const auto history = operations_.listMediaImportSourceOperations(req.backendId, req.sourceId);
+        if (!history.ok()) return output(Status::unavailable);
+        if (std::any_of(history.operations.begin(), history.operations.end(),
+                [](const MutationOperation& op) {
+                    return op.state == MutationOperationState::outcomeUnknown;
+                }))
+            return output(Status::conflict);
+    }
 
     MutationOperation op;
     op.operationId = generateMutationOperationId();

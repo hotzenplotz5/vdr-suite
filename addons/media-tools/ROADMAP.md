@@ -162,3 +162,88 @@ zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
 - Offen: Ursache des Sofortabbruchs bei Mickey 17 nicht reproduziert; Textspuren
   aus dem Container werden weiterhin nicht übernommen; reale Abnahme auf yaVDR
   und MLD ausstehend.
+
+## MT.REC9 (V7-Kandidat) – Aufnahmebestätigung
+
+- yaVDR-Befund: veröffentlichte Aufnahme erschien erst nach `UPDR`. Der Agent
+  sendet `UPDR` über seine vorhandene SVDRP-Verbindung nach jeder
+  Veröffentlichung; solange eine Bestätigung aussteht, fordert Core dies
+  höchstens einmal pro Minute je Backend erneut an. `.update`
+  bleibt zusätzlich. Warum `.update` nicht wirkte, ist nicht belegt.
+- Jede neue Agent-Instanz erhält eine neue Backend-Generation. Die
+  V3-Generationstrennung bleibt bis zum Identitätsnachweis erhalten.
+  Build, Regression und reale Abnahme sind noch offen.
+- Verstrichene Importzeit läuft lokal weiter, ohne Anfragen.
+- Offen: MLD `UNTRUSTED_PARENT` (`/data` 0777, Entscheidung nötig),
+  Einrichtungsstatus in der Oberfläche, alte Löschaufträge, Nachweis für
+  `worker_failed`, Freigabe der `pre_publication_*`-Fehler (nicht auf main).
+
+
+## MT.REC10 (V8.2a/b) – Identitätsgebundene automatische Recovery
+
+- Die bestehende `scan_`-Quell-ID bleibt bytegleich. Neu wird ausschließlich
+  bei einem vom gepinnten Worker ausdrücklich bestätigten Vorveröffentlichungsfehler
+  ein separater SHA-256-Beleg der kanonischen Archivwurzel (Pfad, Dateisystemtyp,
+  Dateisystem-ID, Gerät und Inode) zusammen mit dem Quellenbeleg im vorhandenen
+  unveränderlichen Agent-Ergebnisjournal gespeichert. Fehlender Dateisystembeleg,
+  Pfad-/Quellwechsel, nicht bestätigter Worker-Ausgang oder Legacy-Worker
+  ergeben keinen automatischen Freigabenachweis.
+- Neue V2-Prüftokens binden Originalauftrag, Revision, Resultatidentität,
+  ursprüngliche und aktuelle Agent-Instanz/Generation, Backend und beide
+  Belege. Ein vollständiger neuer Archivscan unter exklusivem Import-Lock
+  muss denselben Archiv- und Quellenbeleg bestätigen. Der stabile Agent muss
+  identisch und aktuell authentifiziert sein; Originalgeneration und
+  Originalresultat werden nicht umgeschrieben. Ein altes Token kann keine
+  neuere Generation oder Revision freigeben. Getrennte feste Worker-Diagnosen
+  bleiben auch bei ungewisser Veröffentlichung im Agent-Journal erhalten.
+- V8.2c-Archivprüfung bleibt erhalten. Alte Ergebnisse ohne beide Belege,
+  einschließlich `worker_failed`, bleiben ausdrücklich ungeklärt; weder eine
+  neue ID noch eine negative Archivsuche allein hebt ihre Sperre auf.
+- Abnahme: isolierter Worker-Build, C++-Import-, FFmpeg-, Agent-Client-,
+  Command-Client- und Command-Delivery-C++-Tests in der Rekonstruktion
+  bestanden. Keine Produktivinstallation. Makefile-Gesamtbuild samt
+  Architekturprüfungen und vollständige Regression im gepatchten yaVDR-
+  Worktree sind noch erforderlich.
+- Nächster eigener Schritt: ausdrücklich autorisierte Wiederholungsfreigabe
+  historischer Aufträge mit nachvollziehbarer Historie und aktueller
+  Quellen-/Archiv-/Staging-Prüfung; **nicht** Bestandteil der automatischen
+  V8.2a/b-Freigabe. Mickey 17 und Rebel Moon bleiben bis dahin gesperrt.
+
+## MT.REC11 (V8.3-Kandidat) – bewusst autorisierte historische Wiederholung
+
+- V8.2a/b: yaVDR-Meldung vom 24.12.2026
+  `PINNED_EXECUTOR_BUILD=PASS`, `FRONTEND=PASS`, `DEFAULT_BUILD=PASS`,
+  `V82AB_VALIDATION=PASS`; keine Produktivinstallation, kein Neustart.
+- Die alte Operation und ihr unveränderliches Agent-Resultat bleiben
+  `outcome_unknown`. Bei einem alten Importfehler ohne Archivbeleg (auch
+  `worker_failed`) kann ausschließlich der ursprüngliche berechtigte
+  Akteur eine **neue** Einzeloperation mit der exakten früheren
+  Operations-ID und Revision bestätigen. Die Erklärung, dass auch das
+  frühere Zielarchiv geprüft wurde, ist keine technische Aussage über
+  das damalige Ergebnis. Die vorhandene Quellen-ID bleibt unverändert.
+  Die API nutzt `historicalRetry: "op_…:Revision"`; keine neue Queue,
+  Tabelle, Berechtigung oder automatische Wiederholung.
+- Die unveränderliche frühere Encoding-Entscheidung und gegebenenfalls
+  Metadaten bleiben erhalten; lokales Encodieren erfordert erneute
+  Zustimmung. Atomare Reservierung und erneute Prüfung im Core schützen
+  vor konkurrierenden Operationen derselben Quelle, falschen IDs,
+  veralteter Revision und Wiederholungen nach bestätigtem Erfolg.
+- Gepinnter Agent und Worker verwenden die gesonderte Worker-Aktion
+  `import-historical-retry`. Aktuelle Quellen-/Archividentität sowie
+  vollständiger Scan unter demselben exklusiven Import-Lock vor
+  Staging und erneut vor Veröffentlichung; alte Staging-Daten, passende
+  Titel/Herkunftsmarker, unverifizierbare Einträge und Identitätswechsel
+  verhindern neue Veröffentlichung. Keine automatische Entfernung alter
+  Staging-Daten. Ein ausdrücklich nonce-gebunden bestätigter
+  Preflight-Abbruch beendet nur die neue Operation als `failed_verified`.
+  Ungewisse neue Ergebnisse bleiben wie bisher gesperrt.
+- Keine automatische Quellenlöschung, auch nach bestätigter neuer
+  Aufnahme. Agent lässt den Löschbeleg weg; Core erzwingt zusätzlich
+  Readback ohne Löschbeleg. Erfolgsnachweis ausschließlich über VDR-Readback.
+  Der frühere Auftrag bleibt weiterhin als ungeklärt sichtbar.
+- Lokale Abnahme in der Rekonstruktion: Worker-Build, FFmpeg-Test mit
+  simuliertem VDR-Index, Core-Command-Delivery inklusive neuer
+  Wiederholungs-/Löschbelegtests, Public-API-Admission, Frontend-
+  Komposition und gepinnter Executor-Build. Reale yaVDR-Regression und
+  produktive Abnahme mit Mickey 17/Rebel Moon bleiben offen. Kein
+  produktiver Eingriff und keine Änderung am separaten MLD-V9-Stand.

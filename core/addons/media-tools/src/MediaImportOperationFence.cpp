@@ -287,7 +287,15 @@ bool MediaImportOperationFence::checkCore(
 
     if (!actorBackendAllowed(op.actorId, assignment.backendId, now, reason))
         return false;
-
+    const auto reference = vdrsuite::mediatools::mediaImportHistoricalReference(assignment.payload);
+    if (!reference.empty()) {
+        const auto originalSelection = historicalRetrySelection(
+            op.actorId, op.backendId, op.resourceId, reference, now, op.operationId);
+        if (originalSelection.empty() ||
+            vdrsuite::mediatools::mediaImportHistoricalSelectionJson(originalSelection, reference)
+                != assignment.payload)
+            return denied(reason, "media_import_historical_retry_fenced");
+    }
     reason = "media_import_operation_and_grant_verified";
     return true;
 }
@@ -302,6 +310,14 @@ bool MediaImportOperationFence::applyResult(
     std::string recordingProof, sourceProof;
     const bool recordedPath = vdrsuite::mediatools::parseMediaImportResultEvidence(
         result.resultEvidence, recordingProof, sourceProof);
+    const bool archiveFailure =
+        vdrsuite::mediatools::validMediaImportFailureEvidence(result.resultEvidence) &&
+        vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(result.boundedDiagnostics) &&
+        result.dispatchState == "starting" &&
+        result.verificationState == "outcome_unknown" &&
+        result.resultCategory == "outcome_unknown" &&
+        result.errorCategory == "executor_unknown" &&
+        result.retryClassification == "reconcile_only";
     if (now <= 0 || !backendAgentCommandValidAssignment(assignment) ||
         !backendAgentCommandValidResult(result) ||
         assignment.commandType != vdrsuite::mediatools::kMediaImportCommandType ||
@@ -318,7 +334,7 @@ bool MediaImportOperationFence::applyResult(
         result.completedAt < assignment.assignedAt ||
         result.completedAt > now ||
         (!result.resultEvidence.empty() &&
-         !recordedPath &&
+         !recordedPath && !archiveFailure &&
          result.resultEvidence.compare(0, 17, "media-tools-mark:") != 0))
         return denied(reason, "media_import_result_fence_invalid");
 
@@ -352,6 +368,11 @@ bool MediaImportOperationFence::applyResult(
         payload.payload.payloadVersion != assignment.payloadVersion ||
         payload.payload.payload != assignment.payload)
         return denied(reason, "media_import_result_operation_conflict");
+
+    if (archiveFailure &&
+        choice != vdrsuite::mediatools::MediaImportDecision::import &&
+        choice != vdrsuite::mediatools::MediaImportDecision::local)
+        return denied(reason, "media_import_archive_proof_choice_invalid");
 
     using State = vdrsuite::operations::MutationOperationState;
     State target = State::outcomeUnknown;
@@ -628,12 +649,20 @@ bool MediaImportOperationFence::uncertainImport(
         assignment->commandType != vdrsuite::mediatools::kMediaImportCommandType ||
         result->requestFingerprint != assignment->requestFingerprint ||
         result->backendGeneration != assignment->backendGeneration ||
+        result->backendId != assignment->backendId ||
+        result->agentId != assignment->agentId ||
+        result->agentInstanceId != assignment->agentInstanceId ||
+        result->jobId != assignment->jobId ||
+        result->attemptId != assignment->attemptId ||
         result->claimEpoch != assignment->claimEpoch ||
         result->resultCategory != "outcome_unknown" ||
         result->verificationState != "outcome_unknown" ||
         result->retryClassification != "reconcile_only" ||
         result->dispatchState != "starting" ||
-        !result->resultEvidence.empty())
+        result->errorCategory != "executor_unknown" ||
+        !vdrsuite::mediatools::validMediaImportFailureEvidence(result->resultEvidence) ||
+        !vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
+            result->boundedDiagnostics))
         return false;
     const auto payload = operations_.findPayloadByOperationId(op.operationId);
     std::string sourceId;
@@ -641,6 +670,8 @@ bool MediaImportOperationFence::uncertainImport(
     return payload.ok() &&
         payload.payload.payloadType == "addon.media.import" &&
         payload.payload.payload == assignment->payload &&
+        payload.payload.payloadVersion == assignment->payloadVersion &&
+        result->completedAt <= op.updatedAt &&
         vdrsuite::mediatools::parseMediaImportSelection(
             assignment->payload, sourceId, choice) &&
         (choice == vdrsuite::mediatools::MediaImportDecision::import ||
@@ -648,27 +679,130 @@ bool MediaImportOperationFence::uncertainImport(
         sourceId == op.resourceId;
 }
 
-std::string MediaImportOperationFence::unpublishedProofToken(
-    const vdrsuite::operations::MutationOperation& op) const
+std::string MediaImportOperationFence::historicalRetrySelection(
+    const std::string& actorId, const std::string& backendId,
+    const std::string& sourceId, const std::string& reference,
+    std::int64_t now, const std::string& retryOperationId) const
 {
+    using namespace vdrsuite::mediatools;
+    using State = vdrsuite::operations::MutationOperationState;
+    if (!validMediaImportHistoricalReference(reference) ||
+        sourceId.size() != 37 || sourceId.rfind("scan_", 0) != 0 ||
+        !std::all_of(sourceId.begin() + 5, sourceId.end(),
+            [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
+        return {};
+    std::string reason;
+    if (!effectiveMediaImportCapability(actorId, backendId, now, reason)) return {};
+    const auto previous = operations_.findById(reference.substr(0, 35));
+    if (!previous.ok()) return {};
+    const auto& op = previous.operation;
+    static const std::string prefix = "agent.media.import:";
+    if (op.actorId != actorId || op.backendId != backendId ||
+        op.resourceId != sourceId || op.resourceType != "MediaImportSource" ||
+        op.actionFamily != "media.import" || op.state != State::outcomeUnknown ||
+        op.operationRevision != reference.substr(36) || op.updatedAt > now ||
+        op.resultReference.rfind(prefix, 0) != 0) return {};
+    const auto commandId = op.resultReference.substr(prefix.size());
+    const auto original = commands_.findAssignment(commandId);
+    const auto result = commands_.resultForCommand(commandId);
+    const auto live = agents_.findAgentForBackend(backendId);
+    if (!original || !result || !live ||
+        !backendAgentCommandValidAssignment(*original) ||
+        !backendAgentCommandValidResult(*result) ||
+        original->operationId != op.operationId ||
+        original->commandId != commandId || result->commandId != commandId ||
+        original->backendId != backendId || result->backendId != backendId ||
+        original->backendGeneration != op.backendGeneration ||
+        result->backendGeneration != original->backendGeneration ||
+        original->agentId != result->agentId || original->agentId != live->agentId ||
+        original->agentInstanceId != result->agentInstanceId ||
+        live->backendGeneration < original->backendGeneration ||
+        (live->backendGeneration == original->backendGeneration &&
+         live->agentInstanceId != original->agentInstanceId) ||
+        original->commandType != kMediaImportCommandType ||
+        original->requestFingerprint != result->requestFingerprint ||
+        original->jobId != result->jobId || original->attemptId != result->attemptId ||
+        original->claimEpoch != result->claimEpoch ||
+        result->dispatchState != "starting" ||
+        result->verificationState != "outcome_unknown" ||
+        result->resultCategory != "outcome_unknown" ||
+        result->errorCategory != "executor_unknown" ||
+        result->retryClassification != "reconcile_only" ||
+        !result->resultEvidence.empty() || result->completedAt > op.updatedAt ||
+        (result->boundedDiagnostics != "media_import_failure:worker_failed" &&
+         result->boundedDiagnostics != "media_import_failure:worker_signaled" &&
+         result->boundedDiagnostics != "media_import_failure:worker_interrupted" &&
+         result->boundedDiagnostics != "media_import_failure:worker_time_limit" &&
+         result->boundedDiagnostics != "media_import_failure:publication_uncertain" &&
+         result->boundedDiagnostics != "Media import recovered after start; reconcile recording" &&
+         !mediaImportPrePublicationDiagnostic(result->boundedDiagnostics)))
+        return {};
+    const auto payload = operations_.findPayloadByOperationId(op.operationId);
+    std::string originalSource;
+    MediaImportDecision originalChoice;
+    if (!payload.ok() || payload.payload.payloadType != "addon.media.import" ||
+        payload.payload.payload != original->payload ||
+        payload.payload.payloadVersion != original->payloadVersion ||
+        !mediaImportHistoricalReference(original->payload).empty() ||
+        !parseMediaImportSelection(original->payload, originalSource, originalChoice) ||
+        originalSource != sourceId ||
+        original->payloadVersion != mediaImportSelectionVersion(originalChoice, original->payload) ||
+        payload.payload.payloadFingerprint != op.requestFingerprint ||
+        (originalChoice != MediaImportDecision::import && originalChoice != MediaImportDecision::local))
+        return {};
+
+    // This read is inside BEGIN IMMEDIATE at admission, and rechecked for
+    // the exact reserved retry at assignment/receipt. Never bypass another
+    // unresolved operation, running attempt or a more recent success.
+    const auto history = operations_.listMediaImportSourceOperations(backendId, sourceId);
+    if (!history.ok()) return {};
+    for (const auto& other : history.operations) {
+        if (other.operationId == op.operationId || other.operationId == retryOperationId)
+            continue;
+        if (!vdrsuite::operations::mutationOperationStateTerminal(other.state) ||
+            (other.state == State::succeeded && other.requestedAt >= op.requestedAt))
+            return {};
+    }
+    return original->payload;
+}
+
+std::string MediaImportOperationFence::unpublishedProofToken(
+    const vdrsuite::operations::MutationOperation& op,
+    std::uint64_t currentGeneration, std::int64_t observedAt) const
+{
+    using namespace vdrsuite::mediatools;
     if (!uncertainImport(op)) return {};
     static const std::string prefix = "agent.media.import:";
     const auto commandId = op.resultReference.substr(prefix.size());
+    const auto original = commands_.findAssignment(commandId);
     const auto result = commands_.resultForCommand(commandId);
-    // Absence of a recording is not proof (it may have been moved). Require
-    // the Agent's own observation that the Worker ended before publishing.
-    static const std::string category = "media_import_failure:";
-    if (!result || result->boundedDiagnostics.compare(0, category.size(),
-                                                      category) != 0)
+    const auto live = agents_.findAgentForBackend(op.backendId);
+    if (!original || !result || !live ||
+        live->revoked || live->incompatible ||
+        live->backendId != original->backendId ||
+        live->agentId != original->agentId ||
+        live->agentInstanceId.empty() ||
+        live->backendGeneration != currentGeneration ||
+        currentGeneration < original->backendGeneration ||
+        (currentGeneration == original->backendGeneration &&
+         live->agentInstanceId != original->agentInstanceId) ||
+        (observedAt > 0 && live->leaseExpiresAt < observedAt))
         return {};
-    const auto failure = result->boundedDiagnostics.substr(category.size());
-    if (failure != "ffmpeg_failed" &&
-        failure != "ffmpeg_timeout" && failure != "vdr_index_failed" &&
-        failure != "worker_launch_failed")
-        return {};
-    return op.operationId + "|" + op.operationRevision + "|" +
-        commandId + "|" + std::to_string(op.backendGeneration) + "|" +
-        op.resourceId;
+
+    // Length-prefixed identity avoids ambiguous concatenation. The original
+    // assignment/result stay immutable; only the proof generation is current.
+    std::string binding;
+    for (const auto& part : {op.operationId, op.operationRevision, commandId,
+             original->backendId, original->agentId, original->agentInstanceId,
+             std::to_string(original->backendGeneration),
+             original->requestFingerprint, backendAgentCommandResultIdentity(*result),
+             live->agentId, live->agentInstanceId, std::to_string(currentGeneration),
+             op.resourceId, result->resultEvidence})
+        binding += std::to_string(part.size()) + ":" + part;
+    const auto token = "v2|" + mediaImportProofDigest(binding) + "|" +
+        op.resourceId + "|" + result->resultEvidence;
+    std::string source, proof;
+    return parseMediaImportArchiveProbe(token, source, proof) ? token : std::string{};
 }
 
 std::vector<std::string> MediaImportOperationFence::unpublishedImportCandidates(
@@ -679,10 +813,8 @@ std::vector<std::string> MediaImportOperationFence::unpublishedImportCandidates(
         {vdrsuite::operations::MutationOperationState::outcomeUnknown}, 256);
     if (!pending.ok()) return all;
     for (const auto& op : pending.operations) {
-        if (op.backendId != backendId ||
-            op.backendGeneration != backendGeneration)
-            continue;
-        const auto token = unpublishedProofToken(op);
+        if (op.backendId != backendId) continue;
+        const auto token = unpublishedProofToken(op, backendGeneration, 0);
         if (!token.empty()) all.push_back(token);
     }
     if (all.size() <= 16U) return all;
@@ -704,11 +836,9 @@ std::size_t MediaImportOperationFence::reconcileUnpublishedImports(
     if (!pending.ok()) return 0;
     std::size_t closed = 0;
     for (const auto& op : pending.operations) {
-        if (op.backendId != backendId ||
-            op.backendGeneration != backendGeneration ||
-            observedAt <= op.updatedAt)
+        if (op.backendId != backendId || observedAt <= op.updatedAt)
             continue;
-        const auto token = unpublishedProofToken(op);
+        const auto token = unpublishedProofToken(op, backendGeneration, observedAt);
         if (token.empty() || std::find(provenTokens.begin(), provenTokens.end(),
                                        token) == provenTokens.end())
             continue;
@@ -721,6 +851,33 @@ std::size_t MediaImportOperationFence::reconcileUnpublishedImports(
         if (operationChanged_) operationChanged_(op.backendId, op.operationId);
     }
     return closed;
+}
+
+bool MediaImportOperationFence::recordingReadbackDue(
+    const std::string& backendId, std::int64_t now) const
+{
+    using State = vdrsuite::operations::MutationOperationState;
+    std::lock_guard<std::mutex> lock(readbackMutex_);
+    const auto last = readbackNudgedAt_.find(backendId);
+    if (last != readbackNudgedAt_.end() && now >= last->second &&
+        now - last->second < 60) return false;
+    const auto pending = operations_.listByActionFamilyAndStates(
+        "media.import", {State::outcomeUnknown, State::executedUnverified}, 256);
+    if (!pending.ok()) return false;
+    for (const auto& op : pending.operations) {
+        if (op.backendId != backendId ||
+            op.resultReference.compare(0, 19, "agent.media.import:") != 0)
+            continue;
+        const auto result = commands_.resultForCommand(
+            op.resultReference.substr(19));
+        if (result && result->dispatchState == "accepted_by_executor" &&
+            vdrsuite::mediatools::validMediaImportResultRecordingEvidence(
+                result->resultEvidence)) {
+            readbackNudgedAt_[backendId] = now;
+            return true;
+        }
+    }
+    return false;
 }
 
 std::size_t MediaImportOperationFence::reconcileRecordingCache(
@@ -809,6 +966,8 @@ std::size_t MediaImportOperationFence::reconcileRecordingCache(
         if (now > std::numeric_limits<std::int64_t>::max() - 24 * 3600 ||
             !commands_.ensureMediaImportAssignmentSchema())
             continue;
+        if (!vdrsuite::mediatools::mediaImportHistoricalReference(assignment->payload).empty())
+            sourceProof.clear(); // never authorize source cleanup for a historical retry
         const auto notificationPayload = vdrsuite::mediatools::mediaImportReadbackPayload(
             sourceId, commandId, recordingProof, sourceProof);
         const auto existing = commands_.findAssignmentForOperation(

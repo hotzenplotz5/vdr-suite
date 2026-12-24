@@ -62,6 +62,7 @@ public:
     std::string takeRecordingEvidence() override;
     std::string takeMarkerEvidence() override;
     std::string takeFailureCode() override;
+    std::string takeFailureArchiveEvidence() override;
     MediaImportCleanupOutcome cleanupConfirmedSource(
         const std::string& sourceId,
         const std::string& sourceEvidence) override;
@@ -83,6 +84,7 @@ private:
     std::string recordingEvidence_;
     std::string markerEvidence_;
     std::string failureCode_;
+    std::string failureArchiveEvidence_;
 };
 
 } // namespace vdrsuite::mediatools

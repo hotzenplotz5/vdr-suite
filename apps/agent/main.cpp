@@ -435,6 +435,20 @@ int main(int argc, char** argv)
                         std::cerr << "MEDIA_IMPORT_HEARTBEAT_UNAVAILABLE="
                                   << reason << std::endl;
                 }, mediaTools, currentMediaEncoding);
+        if (!config.suiteBridgeHost.empty()) {
+            vdrsuite::agent::SuiteBridgeSvdrpTransportConfig refreshConfig;
+            refreshConfig.host = config.suiteBridgeHost;
+            refreshConfig.port = config.suiteBridgePort;
+            auto refreshTransport = std::make_shared<
+                vdrsuite::agent::SuiteBridgeSvdrpTransport>(refreshConfig);
+            mediaImportRuntime->setRecordingsRefresh([refreshTransport] {
+                const auto reply = refreshTransport->execute(
+                    vdrsuite::agent::SuiteBridgeLocalCommand::UpdateRecordings);
+                if (reply.replyCode != 250)
+                    std::cerr << "MEDIA_IMPORT_VDR_REFRESH=FAILED code="
+                              << reply.replyCode << std::endl;
+            });
+        }
         config.mediaImportExecutor = mediaImportRuntime.get();
         config.commandTypes.push_back(
             vdrsuite::mediatools::kMediaImportCommandType);

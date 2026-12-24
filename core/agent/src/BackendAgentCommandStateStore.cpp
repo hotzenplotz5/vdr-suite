@@ -196,18 +196,30 @@ const std::vector<std::string>& mediaImportKeys()
 }
 
 bool validImportEvidenceForAssignment(
-    const BackendAgentCommandAssignment& assignment, const std::string& evidence)
+    const BackendAgentCommandAssignment& assignment, const BackendAgentCommandResult& result)
 {
+    const auto& evidence = result.resultEvidence;
     if (evidence.empty()) return true;
     std::string recording, source;
     if (vdrsuite::mediatools::parseMediaImportResultEvidence(
             evidence, recording, source)) return true;
     std::string sourceId;
     vdrsuite::mediatools::MediaImportDecision choice;
-    return vdrsuite::mediatools::parseMediaImportSelection(
-            assignment.payload, sourceId, choice) &&
-        evidence == vdrsuite::mediatools::mediaImportMarkerEvidence(
-            sourceId, choice);
+    if (!vdrsuite::mediatools::parseMediaImportSelection(
+            assignment.payload, sourceId, choice)) return false;
+    // The existing version-4 field is the immutable result-evidence slot;
+    // its distinct prefixes keep failure proofs separate from recordings.
+    if (vdrsuite::mediatools::validMediaImportFailureEvidence(evidence))
+        return (choice == vdrsuite::mediatools::MediaImportDecision::import ||
+                choice == vdrsuite::mediatools::MediaImportDecision::local) &&
+            result.dispatchState == "starting" &&
+            result.verificationState == "outcome_unknown" &&
+            result.resultCategory == "outcome_unknown" &&
+            result.errorCategory == "executor_unknown" &&
+            result.retryClassification == "reconcile_only" &&
+            vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
+                result.boundedDiagnostics);
+    return evidence == vdrsuite::mediatools::mediaImportMarkerEvidence(sourceId, choice);
 }
 
 bool validCleanupEvidence(const std::string& evidence)
@@ -433,7 +445,7 @@ bool load(const std::string& path, LocalState& state, std::string& reason)
             result.resultEvidence = values["media_import_recording_evidence"];
             if (!(assignment.commandType ==
                     vdrsuite::mediatools::kMediaImportCommandType
-                    ? validImportEvidenceForAssignment(assignment, result.resultEvidence)
+                    ? validImportEvidenceForAssignment(assignment, result)
                     : validCleanupEvidence(result.resultEvidence)))
             {
                 reason = "command_state_invalid_media_recording_evidence";
@@ -670,7 +682,7 @@ bool persist(const std::string& path, const LocalState& state, std::string& reas
         assignment.commandType == vdrsuite::mediatools::kMediaImportReadbackCommandType;
     if (state.resultPresent &&
         !(mediaImport ? validImportEvidenceForAssignment(
-             assignment, result.resultEvidence) :
+             assignment, result) :
           !mediaImportReadback || validCleanupEvidence(result.resultEvidence)))
     {
         reason = "command_state_invalid_media_recording_evidence";

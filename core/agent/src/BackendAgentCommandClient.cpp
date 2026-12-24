@@ -798,6 +798,33 @@ bool reconcileBackendAgentCommandState(
             return true;
         }
 
+        // V8.2: an already durable pre-publication result can survive a
+        // reconnect before its ACK. Send the original result, never execute.
+        const bool historicalArchiveFailure =
+            mediaImportCommand &&
+            state.receiptAcknowledged &&
+            state.resultPresent && !state.resultAcknowledged &&
+            state.assignment.backendId == context.backendId &&
+            state.assignment.agentId == context.agentId &&
+            state.assignment.backendGeneration < context.backendGeneration &&
+            !state.stateExtensionPresent &&
+            state.result.dispatchState == "starting" &&
+            state.result.verificationState == "outcome_unknown" &&
+            state.result.resultCategory == "outcome_unknown" &&
+            state.result.errorCategory == "executor_unknown" &&
+            state.result.retryClassification == "reconcile_only" &&
+            vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
+                state.result.boundedDiagnostics) &&
+            vdrsuite::mediatools::validMediaImportFailureEvidence(
+                state.result.resultEvidence);
+        if (historicalArchiveFailure)
+        {
+            if (!sendResult(config, context, transport, state, reason))
+                return false;
+            reason = "historical_media_import_archive_failure_reconciled";
+            return true;
+        }
+
         // A prior-generation HEVC command may already have crossed the
         // durable mutation boundary. Report ONLY the original immutable
         // command's result to Core; never dispatch it in this generation.
@@ -990,9 +1017,18 @@ bool reconcileBackendAgentCommandState(
         auto outcome = vdrsuite::mediatools::MediaImportAgentOutcome::unknown;
         try { outcome = config.mediaImportExecutor->execute(state.assignment); }
         catch (...) {} // Side effect unknown; do not retry.
-        if (outcome == vdrsuite::mediatools::MediaImportAgentOutcome::rejected)
+        if (outcome == vdrsuite::mediatools::MediaImportAgentOutcome::rejected) {
+            std::string diagnostic = "Media import rejected without effect";
+            if (!vdrsuite::mediatools::mediaImportHistoricalReference(state.assignment.payload).empty()) {
+                try {
+                    const auto failure = config.mediaImportExecutor->takeFailureCode();
+                    if (vdrsuite::mediatools::mediaImportHistoricalRefusalDiagnostic(failure))
+                        diagnostic = "media_import_failure:" + failure;
+                } catch (...) {}
+            }
             createResult(state, "starting", "outcome_unknown", "rejected",
-                         "fenced", "none", "Media import rejected without effect");
+                         "fenced", "none", diagnostic);
+        }
         else if (outcome == vdrsuite::mediatools::MediaImportAgentOutcome::marked)
         {
             createResult(state, "accepted_by_executor", "verified", "succeeded",
@@ -1029,11 +1065,14 @@ bool reconcileBackendAgentCommandState(
                 failure == "worker_launch_failed" ||
                 failure == "worker_signaled" ||
                 failure == "worker_failed" ||
+                failure == "pre_publication_failed" ||
                 failure == "worker_interrupted" ||
                 failure == "worker_time_limit" ||
                 failure == "ffmpeg_timeout" ||
                 failure == "ffmpeg_failed" ||
                 failure == "vdr_index_failed" ||
+                failure == "vdr_incompatible_video_profile" ||
+                failure == "invalid_media_encoding_settings" ||
                 failure == "source_removal_uncertain" ||
                 failure == "publication_uncertain";
             createResult(
@@ -1046,6 +1085,22 @@ bool reconcileBackendAgentCommandState(
                 "reconcile_only",
                 knownFailure ? "media_import_failure:" + failure :
                     "Media import requires recording reconciliation");
+            std::string importSource;
+            vdrsuite::mediatools::MediaImportDecision importChoice;
+            if (outcome == vdrsuite::mediatools::MediaImportAgentOutcome::unknown &&
+                vdrsuite::mediatools::parseMediaImportSelection(
+                    state.assignment.payload, importSource, importChoice) &&
+                (importChoice == vdrsuite::mediatools::MediaImportDecision::import ||
+                 importChoice == vdrsuite::mediatools::MediaImportDecision::local) &&
+                vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
+                    state.result.boundedDiagnostics)) {
+                try {
+                    const auto proof =
+                        config.mediaImportExecutor->takeFailureArchiveEvidence();
+                    if (vdrsuite::mediatools::validMediaImportFailureEvidence(proof))
+                        state.result.resultEvidence = proof;
+                } catch (...) {} // Missing proof always leaves the fence intact.
+            }
         }
         if (outcome == vdrsuite::mediatools::MediaImportAgentOutcome::submitted)
         {

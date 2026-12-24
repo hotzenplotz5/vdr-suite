@@ -123,6 +123,11 @@ public:
         std::size_t limit,
         bool deferOnContention = false) const;
 
+    // Cross-actor source history, bounded and fail-closed on overflow. Used
+    // inside the media import reservation transaction; no new state table.
+    MutationOperationRepositoryListResult listMediaImportSourceOperations(
+        const std::string& backendId, const std::string& sourceId) const;
+
     // Read-only actor/backend-scoped recovery from the existing operation journal.
     MutationOperationRepositoryListResult listRecentForActorBackendActionFamily(
         const std::string& actorId, const std::string& backendId,

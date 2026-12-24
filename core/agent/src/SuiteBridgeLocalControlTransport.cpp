@@ -763,6 +763,10 @@ SuiteBridgeCommandReply SuiteBridgeLocalControlTransport::execute(
    return fail(
        SuiteBridgeTransportStatus::Unavailable,
        "local control operation not migrated");
+  case SuiteBridgeLocalCommand::UpdateRecordings:
+   return fail(
+       SuiteBridgeTransportStatus::Unavailable,
+       "recording refresh requires SVDRP transport");
   case SuiteBridgeLocalCommand::VideoDirectory:
    // VPATH 1 is a read-only SVDRP command, not a local control operation.
    return fail(
