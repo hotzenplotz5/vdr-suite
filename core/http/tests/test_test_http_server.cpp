@@ -659,6 +659,78 @@ int main()
         assert(response.headers.count("X-VDR-Suite-Home-History-Scope") == 1);
         assert(response.headers.count("X-VDR-Suite-Home-Recording-Scope") == 0);
     }
+    // NP.1: device scopes are derived only from authenticated Public-v1 reads.
+    {
+        RequestSecurityContext device;
+        device.authenticationState = AuthenticationState::Authenticated;
+        device.actor = {"native-actor", ActorType::Service, "native", true};
+        device.device = DeviceIdentity{"native-device"};
+        device.credential = CredentialIdentity{"native-credential"};
+        device.permissionGrantResolution = PermissionGrantResolutionState::Resolved;
+        device.grants = {{"recordings.view", "default"}, {"epg.view", "default"}};
+        HttpServerRequest read;
+        read.method = "GET";
+        read.path = "/api/v1/recordings?backendId=default&view=movies";
+        auto scopeFor = [&](bool admitted = true, const std::string& backend = "default",
+                            int status = 200) {
+            HttpServerResponse result;
+            result.statusCode = status;
+            result.body = "{}";
+            vdrsuite::http::addHomeCacheScope(read, result, device, false, backend, admitted);
+            assert(result.statusCode == status && result.body == "{}");
+            if (result.headers.empty()) return std::string{};
+            assert(result.headers.at("Cache-Control") == "private, no-store");
+            assert(result.headers.at("X-VDR-Suite-Home-Backend") == backend);
+            assert(!result.headers.count("X-VDR-Suite-Home-History-Scope"));
+            assert(!result.headers.count("X-VDR-Suite-Home-Epg-Scope"));
+            return result.headers.at("X-VDR-Suite-Home-Recording-Scope");
+        };
+        const auto initial = scopeFor();
+        assert(!initial.empty());
+        assert(vdrsuite::http::browserHomeCacheScope(device, "default").empty());
+        auto browser = device;
+        browser.actor.type = ActorType::User;
+        browser.session = SessionIdentity{"browser"};
+        assert(initial != vdrsuite::http::browserHomeCacheScope(browser, "default"));
+        std::reverse(device.grants.begin(), device.grants.end());
+        assert(initial == scopeFor());
+        device.credential->credentialId = "rotated";
+        assert(initial != scopeFor() && !scopeFor().empty());
+        device.credential->credentialId = "native-credential";
+        device.device->deviceId = "different-device";
+        assert(initial != scopeFor());
+        device.device->deviceId = "native-device";
+        device.grants.push_back({"timers.view", "default"});
+        assert(initial != scopeFor());
+        device.grants.pop_back();
+        assert(scopeFor(false).empty() && scopeFor(true, "other").empty());
+        assert(scopeFor(true, "default", 403).empty());
+        device.permissionGrantResolution = PermissionGrantResolutionState::Unavailable;
+        assert(scopeFor().empty());
+        device.permissionGrantResolution = PermissionGrantResolutionState::Resolved;
+        device.credential->revoked = true;
+        assert(scopeFor().empty());
+        device.credential->revoked = false;
+        device.device->active = false;
+        assert(scopeFor().empty());
+        device.device->active = true;
+        device.grants = {{"epg.view", "default"}};
+        assert(scopeFor().empty());
+        device.grants = {{"recordings.view", "default"}};
+        for (const auto* target : {
+                 "/api/vdr/recordings/query?backend=default",
+                 "/api/v1/browser/epg/now-next?backend=default",
+                 "/api/v1/recordings?backendId=default&backendId=other&view=movies",
+                 "/api/v1/recordings?backendId=default&backend=default&view=movies",
+                 "/api/v1/recordings?backendId=default&view=unknown"}) {
+            read.path = target;
+            assert(scopeFor().empty());
+        }
+        read.path = "/api/v1/genres?backendId=default";
+        assert(!scopeFor().empty());
+        read.method = "POST";
+        assert(scopeFor().empty());
+    }
     Database db;
     if (!db.open(vdrSuiteTestDatabasePath()))
     {

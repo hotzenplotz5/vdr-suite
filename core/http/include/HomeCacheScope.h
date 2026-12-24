@@ -7,6 +7,21 @@
 
 namespace vdrsuite::http
 {
+// Shared grant partition; the caller must first establish the authenticated identity.
+inline std::string homeCacheGrantScope(const RequestSecurityContext& context,
+                                       const std::string& backend,
+                                       const std::string& identity)
+{
+    std::vector<std::string> grants;
+    for (const auto& grant : context.grants) {
+        std::string tuple;
+        appendArtworkField(tuple, grant.permission);
+        appendArtworkField(tuple, grant.backendId);
+        grants.push_back(std::move(tuple));
+    }
+    return artworkCacheScope(identity, backend, std::move(grants));
+}
+
 // F8: an opaque media-cache partition, not a credential or permission.
 // Stable for the same authenticated actor, backend and resolved grants.
 // Current session authentication and client session fences remain mandatory.
@@ -18,14 +33,24 @@ inline std::string browserHomeCacheScope(const RequestSecurityContext& context,
         context.permissionGrantResolution != PermissionGrantResolutionState::Resolved) return {};
     std::string identity = "browser-media-v3";
     appendArtworkField(identity, context.actor.actorId);
-    std::vector<std::string> grants;
-    for (const auto& grant : context.grants) {
-        std::string tuple;
-        appendArtworkField(tuple, grant.permission);
-        appendArtworkField(tuple, grant.backendId);
-        grants.push_back(std::move(tuple));
-    }
-    return artworkCacheScope(identity, backend, std::move(grants));
+    return homeCacheGrantScope(context, backend, identity);
+}
+
+// Device-app proof is separate from the browser partition and bound to the
+// canonical device and credential. Never use a secret or a pairing token.
+inline std::string deviceHomeCacheScope(const RequestSecurityContext& context,
+                                        const std::string& backend)
+{
+    if (!context.authenticated() || context.session ||
+        context.actor.type != ActorType::Service ||
+        !context.device || context.device->deviceId.empty() ||
+        !context.credential || context.credential->credentialId.empty() ||
+        context.permissionGrantResolution != PermissionGrantResolutionState::Resolved) return {};
+    std::string identity = "device-media-v1";
+    appendArtworkField(identity, context.actor.actorId);
+    appendArtworkField(identity, context.device->deviceId);
+    appendArtworkField(identity, context.credential->credentialId);
+    return homeCacheGrantScope(context, backend, identity);
 }
 
 // Cache-only canonical query scope. Ambiguous query identities stay online.
@@ -321,14 +346,23 @@ inline void addMusicArtworkScope(const HttpServerRequest& request,
 // decision remain untouched. The opaque scope is not an access credential.
 inline void addHomeCacheScope(const HttpServerRequest& request, HttpServerResponse& response,
                               const RequestSecurityContext& context, bool browserAuthenticated,
-                              const std::string& authorizedBackend)
+                              const std::string& authorizedBackend,
+                              bool deviceAuthenticated = false)
 {
-    if (!browserAuthenticated || !context.authenticated() || !context.session ||
-        context.actor.type != ActorType::User ||
+    if (!context.authenticated() ||
         context.permissionGrantResolution != PermissionGrantResolutionState::Resolved ||
         response.statusCode != 200) return;
     const auto at = request.path.find('?');
     const auto path = request.path.substr(0, at);
+    const bool native = !browserAuthenticated && deviceAuthenticated;
+    if (native) {
+        // Only canonical Public-v1 recording projections; no browser routes,
+        // legacy aliases, history POSTs, or cache permission from local peer trust.
+        if (request.method != "GET" || at == std::string::npos ||
+            (path != "/api/v1/genres" && path != "/api/v1/recordings" &&
+             path != "/api/v1/genres/recordings")) return;
+    } else if (!browserAuthenticated || !context.session ||
+               context.actor.type != ActorType::User) return;
     std::string backend;
     bool recording = false, history = false, epg = false;
     const bool publicSnapshot = path.rfind("/api/v1/backends/", 0) == 0;
@@ -391,7 +425,8 @@ inline void addHomeCacheScope(const HttpServerRequest& request, HttpServerRespon
     epg = epg && authorization.authorize(context,
         {"epg.view", backend, "epg.view"}).allowed;
     if (!recording && !history && !epg) return;
-    const auto scope = browserHomeCacheScope(context, backend);
+    const auto scope = native ? deviceHomeCacheScope(context, backend)
+                              : browserHomeCacheScope(context, backend);
     if (scope.empty()) return;
     response.headers["X-VDR-Suite-Home-Backend"] = backend;
     if (recording) response.headers["X-VDR-Suite-Home-Recording-Scope"] = scope;
