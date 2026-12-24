@@ -26,6 +26,7 @@ public:
     int lastSeason = 0;
     int lastLimit = 0;
     int creditCalls = 0;
+    int searchCalls = 0;
     bool emptyCredits = false;
     bool ambiguousResolve = false;
     bool identicalEpisodes = false;
@@ -41,6 +42,7 @@ public:
         RecordingMetadataCandidateKind kind,
         int limit) override
     {
+        ++searchCalls;
         lastQuery = query;
         lastKind = kind;
         lastLimit = limit;
@@ -331,8 +333,57 @@ std::string assignmentBody(const std::string& resourceKey)
 }
 }
 
+static void testMovieMatchCache()
+{
+    using Cache = MovieMetadataMatchCache;
+    Cache cache;
+    const auto now = Cache::Clock::time_point{};
+    std::array<unsigned char, 32> credential{};
+    const Cache::Key key{"backend-a", "de-DE", credential, "Film", 2024};
+    RecordingMetadataCandidate original, read;
+    original.externalId = "42";
+    original.overview = "metadata";
+    cache.put(key, original, now);
+    assert(cache.get(key, read, now) && read.externalId == "42");
+    auto foreign = key;
+    std::get<0>(foreign) = "backend-b";
+    assert(!cache.get(foreign, read, now));
+    foreign = key;
+    std::get<2>(foreign)[0] = 1;
+    assert(!cache.get(foreign, read, now));
+    foreign = key;
+    std::get<1>(foreign) = "fr-FR";
+    assert(!cache.get(foreign, read, now));
+    foreign = key;
+    std::get<4>(foreign) = 2025;
+    assert(!cache.get(foreign, read, now));
+    assert(cache.get(key, read, now + Cache::Lifetime - std::chrono::seconds(1)));
+    cache.put(key, original, now + std::chrono::seconds(30));
+    assert(!cache.get(key, read, now + Cache::Lifetime));
+
+    Cache bounded;
+    for (std::size_t i = 0; i < Cache::MaximumEntries; ++i)
+    {
+        auto item = key;
+        std::get<3>(item) = std::to_string(i);
+        bounded.put(item, original, now);
+    }
+    auto first = key, second = key, extra = key;
+    std::get<3>(first) = "0";
+    std::get<3>(second) = "1";
+    std::get<3>(extra) = "extra";
+    assert(bounded.get(first, read, now));
+    bounded.put(extra, original, now);
+    assert(!bounded.get(second, read, now));
+    assert(bounded.get(first, read, now));
+    original.overview.assign(Cache::MaximumTextBytes + 1U, 'x');
+    bounded.put(key, original, now);
+    assert(!bounded.get(key, read, now));
+}
+
 int main()
 {
+    testMovieMatchCache();
     Database database;
     assert(database.open(":memory:"));
     assert(database.execute(
@@ -607,6 +658,23 @@ int main()
         assert(nativeUpdateCalls == 0);
     }
 
+    // Reopening a native film library still enters the authenticated resolver
+    // but reuses the already matched provider result inside Core.
+    {
+        const int before = provider.searchCalls;
+        ApiResponse first, warm, foreign, denied;
+        const std::string request = R"({"title":"Forrest Gump","kind":"movie"})";
+        assert(runtime.resolveReadOnly("living-room", request, "user:test-admin", first));
+        assert(runtime.resolveReadOnly("living-room", request, "user:test-admin", warm));
+        assert(first.statusCode == 200 && first.body == warm.body);
+        assert(warm.headers.at("Cache-Control") == "no-store");
+        assert(provider.searchCalls == before); // previous film lookup warmed it
+        assert(runtime.resolveReadOnly("bedroom", request, "", denied));
+        assert(denied.statusCode == 401 && provider.searchCalls == before);
+        assert(runtime.resolveReadOnly("bedroom", request, "user:test-admin", foreign));
+        assert(foreign.statusCode == 200 && provider.searchCalls > before);
+    }
+
     // MT.META7.2: different languages and instalment markers must be
     // resolved by the ONE Core endpoint; the prefix query is only candidate
     // discovery and cannot pick Part One when Part Two was requested.
@@ -635,7 +703,7 @@ int main()
     {
         provider.ambiguousResolve = true;
         ApiResponse response;
-        assert(runtime.resolveReadOnly("living-room",
+        assert(runtime.resolveReadOnly("bedroom",
             "{\"title\":\"Solar Voyage Deel 2 The Red Horizon\",\"kind\":\"movie\"}",
             "user:test-admin", response));
         assert(response.statusCode == 200);

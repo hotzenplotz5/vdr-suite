@@ -4,6 +4,7 @@
 #include "ManualRecordingMetadataAssignmentRepository.h"
 #include "MetadataRepository.h"
 #include "RecordingMetadataCandidateProvider.h"
+#include "MovieMetadataMatchCache.h"
 
 #include <functional>
 #include <map>
@@ -148,4 +149,5 @@ private:
     MetadataRepository& metadataRepository_;
     IRecordingMetadataCandidateProvider* candidateProvider_;
     NativeInfoUpdate nativeInfoUpdate_;
+    MovieMetadataMatchCache movieMatches_;
 };

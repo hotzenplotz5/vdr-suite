@@ -8,6 +8,8 @@
 #include "TmdbRecordingMetadataCredentialResolver.h"
 
 #include <algorithm>
+#include <optional>
+#include <openssl/sha.h>
 #include <cctype>
 #include <map>
 #include <set>
@@ -422,10 +424,25 @@ ApiResponse MetadataController::resolveRecordingMetadata(
         return errorResponse(400, "invalid_metadata_resolve_request",
             "A series needs an exact season and episode; title is required");
 
+    const auto config = providerConfig(backendId);
     TmdbRecordingMetadataCandidateProvider defaultProvider(
-        defaultTransport(), providerConfig(backendId));
+        defaultTransport(), config);
     IRecordingMetadataCandidateProvider& provider = candidateProvider_
         ? *candidateProvider_ : defaultProvider;
+
+    // Reuse only matched film identities inside the existing authenticated
+    // resolver. A revoked device must still pass the normal API gate.
+    std::optional<MovieMetadataMatchCache::Key> movieKey;
+    if (kind == RecordingMetadataCandidateKind::Movie &&
+        (candidateProvider_ || !config.readAccessToken.empty()))
+    {
+        std::array<unsigned char, 32> credentialDigest{};
+        if (SHA256(reinterpret_cast<const unsigned char*>(
+                       config.readAccessToken.data()),
+                   config.readAccessToken.size(), credentialDigest.data()))
+            movieKey.emplace(backendId, config.language, credentialDigest,
+                             title, releaseYear);
+    }
 
     const std::vector<std::string> queries =
         recordingMetadataTitleMatch::searchQueries(title);
@@ -435,7 +452,8 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     RecordingMetadataCandidate found;
     RecordingMetadataCandidate selectedEpisode;
     bool hasSelectedEpisode = false;
-    bool hasMatch = false;
+    bool hasMatch = movieKey && movieMatches_.get(*movieKey, found);
+    const bool cachedMovie = hasMatch;
 
     // The same provider-identity and exact-coordinate validation is used
     // for ordinary episode lookup and for tie-breaking equal series titles.
@@ -456,6 +474,7 @@ ApiResponse MetadataController::resolveRecordingMetadata(
 
     for (const std::string& query : queries)
     {
+        if (hasMatch) break;
         const RecordingMetadataCandidatePage page =
             provider.search(query, kind, 12);
         if (!page.providerAvailable || !page.error.empty())
@@ -572,6 +591,7 @@ ApiResponse MetadataController::resolveRecordingMetadata(
         }
     }
     if (!hasMatch) return outcome("not_found");
+    if (movieKey && !cachedMovie) movieMatches_.put(*movieKey, found);
     ApiResponse response;
     response.statusCode = 200;
     response.contentType = "application/json";
