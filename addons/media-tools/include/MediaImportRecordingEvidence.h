@@ -95,6 +95,94 @@ inline bool validMediaImportSourceEvidence(const std::string& proof)
             });
 }
 
+inline std::string mediaImportProofDigest(const std::string& input)
+{
+    unsigned char digest[SHA256_DIGEST_LENGTH];
+    SHA256(reinterpret_cast<const unsigned char*>(input.data()), input.size(), digest);
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string value;
+    for (const auto byte : digest) {
+        value += hex[byte >> 4];
+        value += hex[byte & 15];
+    }
+    return value;
+}
+
+inline bool validMediaImportProofDigest(const std::string& value)
+{
+    return value.size() == 64 && std::all_of(value.begin(), value.end(),
+        [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+inline constexpr const char* kMediaImportArchiveProofPrefix = "media-import-archive-sha256-v1:";
+inline std::string mediaImportArchiveProof(const std::string& identity)
+{
+    return identity.empty() ? std::string{} :
+        kMediaImportArchiveProofPrefix + mediaImportProofDigest(identity);
+}
+
+inline bool validMediaImportArchiveProof(const std::string& value)
+{
+    const std::string prefix(kMediaImportArchiveProofPrefix);
+    return value.rfind(prefix, 0) == 0 &&
+        validMediaImportProofDigest(value.substr(prefix.size()));
+}
+
+// Source and archive are independent identities; a fixed legacy source ID
+// (even if it happens to start with scan_) cannot substitute for them.
+inline std::string mediaImportFailureEvidence(const std::string& archive,
+    const std::string& source)
+{
+    if (!validMediaImportArchiveProof(archive) ||
+        !validMediaImportSourceEvidence(source)) return {};
+    return archive + "|" + source;
+}
+
+inline bool validMediaImportFailureEvidence(const std::string& evidence)
+{
+    const auto split = evidence.find('|');
+    return split != std::string::npos &&
+        validMediaImportArchiveProof(evidence.substr(0, split)) &&
+        validMediaImportSourceEvidence(evidence.substr(split + 1));
+}
+
+// The source and archive digests follow the ID, so legacy source-only Agents cannot
+// accidentally respond to a V2 token (they require the last field as ID).
+inline bool parseMediaImportArchiveProbe(const std::string& token,
+    std::string& sourceId, std::string& archiveProof)
+{
+    sourceId.clear();
+    archiveProof.clear();
+    if (token.rfind("v2|", 0) != 0) return false;
+    const auto first = token.find('|', 3);
+    if (first == std::string::npos ||
+        !validMediaImportProofDigest(token.substr(3, first - 3))) return false;
+    const auto second = token.find('|', first + 1);
+    if (second == std::string::npos) return false;
+    const auto id = token.substr(first + 1, second - first - 1);
+    const auto proof = token.substr(second + 1);
+    if (id.size() != 37 || id.rfind("scan_", 0) != 0 ||
+        !std::all_of(id.begin() + 5, id.end(), [](unsigned char ch) {
+            return (ch >= 'a' && ch <= 'f') || (ch >= '0' && ch <= '9');
+        }) || !validMediaImportFailureEvidence(proof)) return false;
+    sourceId = id;
+    archiveProof = proof;
+    return true;
+}
+
+// Only the new worker's pre-publication evidence can bind an archive.
+// Keep existing detailed failure categories, not generic worker_failed.
+inline bool mediaImportPrePublicationDiagnostic(const std::string& value)
+{
+    return value == "media_import_failure:pre_publication_failed" ||
+        value == "media_import_failure:ffmpeg_failed" ||
+        value == "media_import_failure:ffmpeg_timeout" ||
+        value == "media_import_failure:vdr_index_failed" ||
+        value == "media_import_failure:worker_launch_failed" ||
+        value == "media_import_failure:vdr_incompatible_video_profile" ||
+        value == "media_import_failure:invalid_media_encoding_settings";
+}
+
 // Retain the original recording proof, adding an independently checked
 // local source snapshot only for imports produced by the new Agent.
 inline std::string mediaImportResultEvidence(

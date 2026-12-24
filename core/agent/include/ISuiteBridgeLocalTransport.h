@@ -10,7 +10,8 @@ enum class SuiteBridgeLocalCommand
     DiscoverSchema1,
     Snapshot,
     OsdSnapshot,
-    VideoDirectory // Optional read-only VPATH 1, independent of CAPS schemas.
+    VideoDirectory, // Optional read-only VPATH 1, independent of CAPS schemas.
+    UpdateRecordings // Native VDR recording-list refresh (UPDR).
 };
 
 enum class SuiteBridgeTransportStatus

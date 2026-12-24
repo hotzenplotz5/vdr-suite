@@ -122,5 +122,76 @@ class ApprovalEvidenceTests(unittest.TestCase):
         self.assertEqual(before, self.record.read_bytes())
 
 
+
+class ApprovalReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        import reconcile_media_tools_approvals as sync
+        self.sync = sync
+        tmp = tempfile.TemporaryDirectory(prefix="mt-sync-test-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.old = "a" * 64
+        self.new = "b" * 64
+        self.global_file, self.backend_file = sync.approval_paths(self.root, "default")
+        self.records = {self.global_file: {"sha256": self.old},
+                        self.backend_file: {"sha256": self.old}}
+        for path in self.records:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(self.old)
+        self.addCleanup(patch.stopall)
+        patch.object(sync, "read_existing", side_effect=self.read).start()
+        self.evidence = patch.object(sync, "examine_handler",
+                                    return_value={"consistent": True}).start()
+        self.rotation = patch.object(sync, "rotate", side_effect=self.rotate).start()
+
+    def read(self, path, backend_id=""):
+        if path not in self.records:
+            raise self.sync.ReconcileError("missing or revoked approval")
+        return self.records[path].copy()
+
+    def rotate(self, root, module, version, old, new, origin, **kwargs):
+        path = self.backend_file if kwargs.get("backend_id") else self.global_file
+        self.assertEqual(self.records[path]["sha256"], old)
+        self.records[path]["sha256"] = new
+
+    def reconcile(self):
+        return self.sync.reconcile(self.root, "default", self.new, self.root)
+
+    def test_both_existing_approvals_rotate(self):
+        self.assertIn("MT_APPROVALS=CONSISTENT", self.reconcile())
+        self.assertEqual(self.rotation.call_count, 2)
+        self.assertFalse(self.sync.plan(self.root, "default", self.new))
+
+    def test_missing_approval_never_created(self):
+        del self.records[self.backend_file]
+        with self.assertRaises(self.sync.ReconcileError):
+            self.reconcile()
+        self.rotation.assert_not_called()
+
+    def test_wrong_installed_digest_never_rotates(self):
+        self.evidence.return_value = {"consistent": False, "reason": "digest-mismatch"}
+        with self.assertRaises(self.sync.ReconcileError):
+            self.reconcile()
+        self.rotation.assert_not_called()
+
+    def test_already_consistent_is_idempotent(self):
+        for record in self.records.values():
+            record["sha256"] = self.new
+        self.assertEqual(self.reconcile(), "MT_APPROVALS=ALREADY_CONSISTENT")
+        self.rotation.assert_not_called()
+
+    def test_failed_global_rotation_compensates_backend(self):
+        def fail_global(*args, **kwargs):
+            if not kwargs.get("backend_id"):
+                raise self.sync.ReconcileError("simulated global rotation failure")
+            self.rotate(*args, **kwargs)
+        self.rotation.side_effect = fail_global
+        with self.assertRaisesRegex(self.sync.ReconcileError, "rotation-failed"):
+            self.reconcile()
+        self.assertEqual(self.records[self.backend_file]["sha256"], self.old)
+        self.assertEqual(self.records[self.global_file]["sha256"], self.old)
+        self.assertEqual(self.rotation.call_count, 3)
+
+
 if __name__ == "__main__":
     unittest.main()

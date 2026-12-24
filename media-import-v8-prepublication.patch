@@ -1,0 +1,77 @@
+diff --git a/addons/media-tools/include/MediaImport.h b/addons/media-tools/include/MediaImport.h
+--- a/addons/media-tools/include/MediaImport.h
++++ b/addons/media-tools/include/MediaImport.h
+@@ -472,1 +472,2 @@
+-                            const ImportConfirmedMetadata* confirmedMetadata = nullptr);
++                            const ImportConfirmedMetadata* confirmedMetadata = nullptr,
++                            bool* publicationStarted = nullptr);
+diff --git a/addons/media-tools/src/MediaImport.cpp b/addons/media-tools/src/MediaImport.cpp
+--- a/addons/media-tools/src/MediaImport.cpp
++++ b/addons/media-tools/src/MediaImport.cpp
+@@ -1503,2 +1503,4 @@
+-                            const ImportConfirmedMetadata* confirmedMetadata) {
+-    // Freeze backend-local settings for the whole job, including FFmpeg retries.
++                            const ImportConfirmedMetadata* confirmedMetadata,
++                            bool* publicationStarted) {
++    if (publicationStarted) *publicationStarted = false;
++    // Freeze backend-local settings for the whole job, including FFmpeg retries.
+@@ -1727,2 +1729,3 @@
+-    reportStage("publish");
+-    promoteImportRecording(stagedRecording, destination);
++    if (publicationStarted) *publicationStarted = true;
++    reportStage("publish");
++    promoteImportRecording(stagedRecording, destination);
+diff --git a/addons/media-tools/src/main.cpp b/addons/media-tools/src/main.cpp
+--- a/addons/media-tools/src/main.cpp
++++ b/addons/media-tools/src/main.cpp
+@@ -17,2 +17,4 @@
+-    try {
+-        const std::string action(argv[1]);
++    bool publicationStarted = false;
++    const bool importAction = std::string(argv[1]) == "import";
++    try {
++        const std::string action(argv[1]);
+@@ -113,1 +115,1 @@
+-            withMetadata ? &frozenMetadata : nullptr);
++            withMetadata ? &frozenMetadata : nullptr, &publicationStarted);
+@@ -120,1 +122,3 @@
+-        // Fixed native worker exit codes, interpreted by the owning Agent.
++        // Once promotion is attempted, even an exception cannot prove absence.
++        if (importAction && publicationStarted) return 81;
++        // Fixed native worker exit codes, interpreted by the owning Agent.
+@@ -125,2 +129,5 @@
+-        if (std::string(exc.what()) ==
+-                "import output is not VDR-compatible H.264 Main 8-bit") return 74;
++        // A normal exception before promotion is positive worker-side proof.
++        // Preserve the detailed diagnostic on stderr; do not infer from it.
++        if (importAction) return 120;
++        if (std::string(exc.what()) ==
++                "import output is not VDR-compatible H.264 Main 8-bit") return 74;
+diff --git a/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp b/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
+--- a/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
++++ b/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
+@@ -340,1 +340,3 @@
+-                    // The rename itself failed without a definitive errno.
++                    WIFEXITED(status) && WEXITSTATUS(status) == 120
++                        ? "pre_publication_failed" :
++                    // The rename itself failed without a definitive errno.
+diff --git a/core/agent/src/BackendAgentCommandClient.cpp b/core/agent/src/BackendAgentCommandClient.cpp
+--- a/core/agent/src/BackendAgentCommandClient.cpp
++++ b/core/agent/src/BackendAgentCommandClient.cpp
+@@ -1031,1 +1031,2 @@
+-                failure == "worker_failed" ||
++                failure == "worker_failed" ||
++                failure == "pre_publication_failed" ||
+diff --git a/core/addons/media-tools/src/MediaImportOperationFence.cpp b/core/addons/media-tools/src/MediaImportOperationFence.cpp
+--- a/core/addons/media-tools/src/MediaImportOperationFence.cpp
++++ b/core/addons/media-tools/src/MediaImportOperationFence.cpp
+@@ -667,1 +667,2 @@
+-        failure != "worker_launch_failed")
++        failure != "worker_launch_failed" &&
++        failure != "pre_publication_failed")
+diff --git a/core/agent/tests/test_backend_agent_command_delivery.cpp b/core/agent/tests/test_backend_agent_command_delivery.cpp
+--- a/core/agent/tests/test_backend_agent_command_delivery.cpp
++++ b/core/agent/tests/test_backend_agent_command_delivery.cpp
+@@ -1435,1 +1435,1 @@
+-        unknown.boundedDiagnostics = "media_import_failure:worker_failed";
++        unknown.boundedDiagnostics = "media_import_failure:pre_publication_failed";

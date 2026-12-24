@@ -96,8 +96,17 @@ inline constexpr ImportWorkerDiagnostic kImportWorkerDiagnostics[] = {
     {116, "bitmap subtitle readback mismatch", "subtitle_readback_mismatch"},
     {117, "source resolves outside import root", "source_outside_root"},
     {118, "NFO title changed during import", "metadata_changed"},
-    {119, "cannot create private staging directory", "staging_create_failed"}
+    {119, "cannot create private staging directory", "staging_create_failed"},
+    {121, "historical retry preflight refused", "historical_retry_preflight_refused"},
+    {122, "historical retry residual staging found", "historical_retry_staging"},
+    {123, "historical retry archive identity changed", "historical_retry_archive_changed"},
+    {124, "historical retry source identity changed", "historical_retry_source_changed"},
+    {125, "historical retry matching recording or changed source", "historical_retry_recording_or_source"},
+    {126, "historical retry lock unavailable", "historical_retry_lock_busy"}
 };
+inline bool historicalImportPreflightExitCode(int code) {
+    return code >= 121 && code <= 126;
+}
 inline int importWorkerDiagnosticExitCode(const std::string& message) {
     for (const auto& entry : kImportWorkerDiagnostics)
         if (message == entry.message) return entry.status;
@@ -298,6 +307,17 @@ ImportPlan inspectImportPreview(const ImportRequest& request);
 
 // Read-only consistency check for an import that already has positive evidence
 // of a pre-publication failure; absence of a recording alone proves nothing.
+// Backend-local, canonical archive identity (path, device, inode, filesystem).
+// Never send the raw identity over the network; the Agent hashes it.
+std::string mediaImportArchiveIdentity(const fs::path& root) noexcept;
+
+// Return the exact identity observed INSIDE the exclusive archive proof,
+// or empty for an unproven request. Expected plans bind the inventory's
+// original source snapshot to the subsequent archive walk.
+std::vector<std::string> mediaImportUnpublishedArchiveIdentities(
+    const std::vector<ImportRequest>& requests,
+    const std::vector<ImportPlan>& expectedSources = {}) noexcept;
+
 // True only for an unchanged source while this video root's import lock is held
 // exclusively and ONE complete walk finds no trace of its publication. Any
 // doubt returns false. One walk serves all requests of one video root.
@@ -462,6 +482,20 @@ bool confirmedMediaImportDuplicate(const ImportPlan& plan);
 std::string probeImportVideoCodec(const ImportPlan& plan, ProcessRunner& runner);
 bool importVideoNeedsReencode(const std::string& codec);
 
+// Agent-pinned current identities (not proof of the historical archive).
+struct HistoricalImportCheck {
+    std::string archiveIdentity;
+    std::string sourceSnapshot;
+};
+inline std::string mediaImportSourceSnapshotIdentity(
+    std::uint64_t device, std::uint64_t inode, std::uintmax_t bytes,
+    std::int64_t seconds, std::int64_t nanos)
+{
+    if (!device || !inode || !bytes || nanos < 0 || nanos > 999999999) return {};
+    return std::to_string(device) + ":" + std::to_string(inode) + ":" +
+        std::to_string(bytes) + ":" + std::to_string(seconds) + ":" + std::to_string(nanos);
+}
+
 // Import is intentionally a separate call. Preflight is supplied by the
 // backend-local caller; the CLI always passes the hard reserve policy.
 // Video re-encoding is opt-in. Agent callers get fail-closed by default;
@@ -469,7 +503,10 @@ bool importVideoNeedsReencode(const std::string& codec);
 fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
                             const std::function<void(const ImportPlan&)>& capacityPreflight,
                             bool allowVideoReencode = false,
-                            const ImportConfirmedMetadata* confirmedMetadata = nullptr);
+                            const ImportConfirmedMetadata* confirmedMetadata = nullptr,
+                            bool* publicationStarted = nullptr,
+                            std::string* archiveIdentity = nullptr,
+                            const HistoricalImportCheck* historical = nullptr);
 
 // Read-only capacity calculation using the exact same budget as production
 // admission. A preview can report insufficient space without staging files.

@@ -168,5 +168,99 @@ class ObservedRuntimeSnapshotTests(unittest.TestCase):
         assert (self.new / "usr/sbin/vdr-suite-daemon").read_bytes() == before
 
 
+
+class FrontendApiCompatibilityTests(unittest.TestCase):
+    def setUp(self):
+        from media_tools_runtime_transaction import check_frontend_api_compatibility
+        self.check = check_frontend_api_compatibility
+        tmp = tempfile.TemporaryDirectory(prefix="mt-api-compat-")
+        self.addCleanup(tmp.cleanup)
+        self.old = Path(tmp.name) / "old"
+        self.new = Path(tmp.name) / "new"
+        self.base = ("getApiRoot", "getCapabilities", "getBackends")
+        self.iptv = ("getIptvLibrary", "getIptvSources", "getIptvGroups",
+                     "getIptvChannels", "saveIptvSource", "importIptvChannel",
+                     "refreshIptvSource")
+
+    def client(self, stage, names):
+        source = "  function createClient(config) {\n    return Object.freeze({\n"
+        source += "".join("      " + name + "(options) {\n        return options;\n      },\n"
+                          for name in names)
+        source += "    });\n  }\n"
+        return write(stage, str(FRONTEND_ROOT / "api/public-v1-client.js"), source)
+
+    def test_iptv_methods_cannot_disappear(self):
+        self.client(self.old, self.base + self.iptv)
+        self.client(self.new, self.base)
+        with self.assertRaisesRegex(PreflightError, "getIptvLibrary"):
+            self.check(self.old, self.new)
+
+    def test_additive_media_recovery_update(self):
+        self.client(self.old, self.base + self.iptv)
+        candidate = self.client(self.new, self.base + self.iptv +
+                                ("getMediaImportCapability",))
+        before = candidate.read_bytes()
+        self.check(self.old, self.new)
+        self.assertEqual(candidate.read_bytes(), before)
+
+    def test_identical_api_is_accepted(self):
+        self.client(self.old, self.base)
+        self.client(self.new, self.base)
+        self.check(self.old, self.new)
+
+    def test_unrecognized_client_fails_closed(self):
+        self.client(self.old, self.base)
+        self.client(self.new, ("getApiRoot",))
+        with self.assertRaises(PreflightError):
+            self.check(self.old, self.new)
+
+    def test_missing_client_fails_closed(self):
+        self.client(self.old, self.base)
+        with self.assertRaises(OSError):
+            self.check(self.old, self.new)
+
+
+
+class ApprovedUpdateRollbackTests(unittest.TestCase):
+    def test_shell_orchestration(self):
+        import subprocess
+        script = Path(__file__).with_name("install_media_tools.sh")
+        for failures, expected, success in (
+            ("", ["preflight", "live-update", "new"], True),
+            ("preflight", ["preflight"], False),
+            ("live-update", ["preflight", "live-update"], False),
+            ("new", ["preflight", "live-update", "new", "live-rollback", "old"], False),
+            ("new live-rollback", ["preflight", "live-update", "new", "live-rollback"], False),
+            ("new old", ["preflight", "live-update", "new", "live-rollback", "old"], False),
+        ):
+            with self.subTest(failures=failures), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                log = root / "calls"
+                fake = root / "python3"
+                fake.write_text(
+                    "#!/bin/bash\n"
+                    "case \"$1\" in\n"
+                    " -) cat >/dev/null; action=preflight;;\n"
+                    " */media_tools_runtime_transaction.py) action=$2;;\n"
+                    " */reconcile_media_tools_approvals.py) action=$5;;\n"
+                    " *) exit 99;;\n"
+                    "esac\n"
+                    "printf '%s\\n' \"$action\" >> \"$CALL_LOG\"\n"
+                    "case \" $FAILURES \" in *\" $action \"*) exit 1;; esac\n"
+                    "exit 0\n", encoding="utf-8")
+                fake.chmod(0o755)
+                env = dict(os.environ, PATH=str(root) + ":" + os.environ["PATH"],
+                           CALL_LOG=str(log), FAILURES=failures)
+                result = subprocess.run(
+                    ["bash", str(script), "live-update-approved", "old-stage",
+                     "new-stage", "old", "new", "backup", "default",
+                     "LIVE-UPDATE-AND-ROTATE-REVIEWED"],
+                    env=env, capture_output=True, text=True)
+                self.assertEqual(log.read_text().splitlines(), expected)
+                self.assertEqual(result.returncode == 0, success)
+                self.assertEqual("MEDIA_TOOLS_APPROVED_UPDATE=PASS" in result.stdout,
+                                 success)
+
+
 if __name__ == "__main__":
     unittest.main()

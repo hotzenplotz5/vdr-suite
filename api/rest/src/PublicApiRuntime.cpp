@@ -3449,7 +3449,7 @@ bool parsePublicSearchTimerCreateBody(
 bool parseMediaImportAdmissionBody(
     const std::string& input, std::string& sourceId,
     bool& approveVideoReencode, std::string& videoDecision,
-    std::string& metadata)
+    std::string& metadata, std::string& historicalRetry)
 {
     std::size_t position = 0U;
     skipAccountMutationWhitespace(input, position);
@@ -3466,6 +3466,7 @@ bool parseMediaImportAdmissionBody(
     approveVideoReencode = false;
     videoDecision.clear();
     metadata.clear();
+    historicalRetry.clear();
     skipAccountMutationWhitespace(input, position);
     bool seenDecision = false;
     while (position < input.size() && input[position] == ',') {
@@ -3487,8 +3488,20 @@ bool parseMediaImportAdmissionBody(
             seenDecision = true;
             approveVideoReencode = value == "local";
             if (!approveVideoReencode) videoDecision = value;
+        } else if (field == "historicalRetry" && historicalRetry.empty() &&
+                   metadata.empty() && videoDecision.empty()) {
+            const auto split = value.find(':');
+            if (split != 35 || value.rfind("op_", 0) != 0 ||
+                value.size() < 37U || value.size() > 55U ||
+                !std::all_of(value.begin() + 3, value.begin() + 35,
+                    [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }) ||
+                value[36] < '1' || value[36] > '9' ||
+                !std::all_of(value.begin() + 36, value.end(),
+                    [](char c) { return c >= '0' && c <= '9'; }))
+                return false;
+            historicalRetry = std::move(value);
         } else if (field == "metadata" && metadata.empty() &&
-                   (videoDecision.empty()) &&
+                   historicalRetry.empty() && (videoDecision.empty()) &&
                    (!seenDecision || approveVideoReencode)) {
             // Same immutable import selection contract used by Core/Agent.
             // META6 v2 adds the already-selected TMDb identity and poster;
@@ -3507,6 +3520,7 @@ bool parseMediaImportAdmissionBody(
     if (position >= input.size() || input[position++] != '}') return false;
     skipAccountMutationWhitespace(input, position);
     if (position != input.size() ||
+        (!historicalRetry.empty() && (!metadata.empty() || !videoDecision.empty())) ||
         sourceId.size() < 16U || sourceId.size() > 64U)
         return false;
     return std::all_of(sourceId.begin(), sourceId.end(),
@@ -10574,6 +10588,10 @@ bool PublicApiRuntime::tryHandleGet(
                 (item.batchId.empty() ? std::string{} :
                     ",\"batchId\":\"" + jsonEscape(item.batchId) +
                     "\",\"batchIndex\":" + std::to_string(item.batchIndex)) +
+                (item.historicalRetry.empty() ? std::string{} :
+                    ",\"historicalRetry\":\"" + jsonEscape(item.historicalRetry) + "\"") +
+                (item.historicalRetryOf.empty() ? std::string{} :
+                    ",\"historicalRetryOf\":\"" + jsonEscape(item.historicalRetryOf) + "\"") +
                 "}";
         }
         body += "],\"links\":{\"self\":\"" + jsonEscape(path) + "\"}}";
@@ -13741,12 +13759,12 @@ bool PublicApiRuntime::tryHandlePost(
         std::string sourceId;
         bool approveVideoReencode = false;
         std::string videoDecision;
-        std::string metadata;
+        std::string metadata, historicalRetry;
         std::vector<PublicMediaImportBatchSource> batch;
         const bool isBatch = parseMediaImportBatchBody(body, batch);
         if (!isBatch && (body.size() > 4608U ||
             !parseMediaImportAdmissionBody(
-                body, sourceId, approveVideoReencode, videoDecision, metadata)))
+                body, sourceId, approveVideoReencode, videoDecision, metadata, historicalRetry)))
         {
             response = problemResponse(422, "validation_error",
                 "Validation failed",
@@ -13779,6 +13797,7 @@ bool PublicApiRuntime::tryHandlePost(
         input.approveVideoReencode = approveVideoReencode;
         input.videoDecision = videoDecision;
         input.metadata = metadata;
+        input.historicalRetry = historicalRetry;
         input.batchSources = std::move(batch);
         if (isBatch && (idempotencyKey.size() != 36U ||
             idempotencyKey.compare(0U, 4U, "mb1_") != 0)) {

@@ -231,11 +231,42 @@ def stable_sha(path: Path) -> str:
     return digest.hexdigest()
 
 
+def check_frontend_api_compatibility(old: Path, new: Path) -> None:
+    """Reject removal of callable public client methods in a live update.
+
+    Compare declarations in independently reviewed staged clients. This is
+    a compatibility check, not a
+    substitute for the frontend composition regression suite.
+    """
+    import re
+    relative = Path("usr/share/vdr-suite/web/frontend/api/public-v1-client.js")
+    # The canonical reference client declares its public methods at this
+    # indentation inside createClient's frozen return object. Avoid executing
+    # staged JavaScript as root; compare the declared method names instead.
+    def methods(stage: Path) -> set[str]:
+        source = (stage / relative).read_text(encoding="utf-8")
+        start = source.index("  function createClient(config) {")
+        body = source[start:]
+        start = body.index("    return Object.freeze({")
+        body = body[start:]
+        end = body.index("\n    });")
+        names = set(re.findall(r"^      ([A-Za-z_$][\w$]*)\([^\n]*\) \{", body[:end], re.M))
+        if not {"getApiRoot", "getCapabilities", "getBackends"} <= names:
+            raise PreflightError("public client method inventory unavailable")
+        return names
+    removed = methods(old) - methods(new)
+    if removed:
+        raise PreflightError("candidate removes public frontend API methods: " +
+                             ", ".join(sorted(removed)) +
+                             "; integrate current frontend source before staging")
+
+
 def live_update(old: Path, new: Path, old_digest: str, new_digest: str,
                 backup_dir: Path) -> str:
     if os.geteuid() != 0:
         raise PreflightError("live update requires separately approved root invocation")
     check_stage_pair(old, new, old_digest, new_digest)
+    check_frontend_api_compatibility(old, new)
     live_services_quiescent()
     # A full exact previous deployment is required: never guess backup bytes.
     check(old, Path("/"))
@@ -252,6 +283,7 @@ def live_update(old: Path, new: Path, old_digest: str, new_digest: str,
             shutil.copytree(old, previous)
             shutil.copytree(new, candidate)
             check_stage_pair(previous, candidate, old_digest, new_digest)
+            check_frontend_api_compatibility(previous, candidate)
             database = Path("/") / DB_REL
             backup_db = root_backup / "vdr-suite.db"
             with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as source:

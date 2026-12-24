@@ -1,0 +1,1520 @@
+diff --git a/addons/media-tools/ROADMAP.md b/addons/media-tools/ROADMAP.md
+index cda7399aa9f3b826b5220aef9c16a4f8201084dc..be31e6bfb6fd3124c7bcc0243debd205de57258a 100644
+--- a/addons/media-tools/ROADMAP.md
++++ b/addons/media-tools/ROADMAP.md
+@@ -177,3 +177,34 @@ zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
+ - Offen: MLD `UNTRUSTED_PARENT` (`/data` 0777, Entscheidung nötig),
+   Einrichtungsstatus in der Oberfläche, alte Löschaufträge, Nachweis für
+   `worker_failed`, Freigabe der `pre_publication_*`-Fehler (nicht auf main).
++
++
++## MT.REC10 (V8.2a/b) – Identitätsgebundene automatische Recovery
++
++- Die bestehende `scan_`-Quell-ID bleibt bytegleich. Neu wird ausschließlich
++  bei einem vom gepinnten Worker ausdrücklich bestätigten Vorveröffentlichungsfehler
++  ein separater SHA-256-Beleg der kanonischen Archivwurzel (Pfad, Dateisystemtyp,
++  Dateisystem-ID, Gerät und Inode) zusammen mit dem Quellenbeleg im vorhandenen
++  unveränderlichen Agent-Ergebnisjournal gespeichert. Fehlender Dateisystembeleg,
++  Pfad-/Quellwechsel, nicht bestätigter Worker-Ausgang oder Legacy-Worker
++  ergeben keinen automatischen Freigabenachweis.
++- Neue V2-Prüftokens binden Originalauftrag, Revision, Resultatidentität,
++  ursprüngliche und aktuelle Agent-Instanz/Generation, Backend und beide
++  Belege. Ein vollständiger neuer Archivscan unter exklusivem Import-Lock
++  muss denselben Archiv- und Quellenbeleg bestätigen. Der stabile Agent muss
++  identisch und aktuell authentifiziert sein; Originalgeneration und
++  Originalresultat werden nicht umgeschrieben. Ein altes Token kann keine
++  neuere Generation oder Revision freigeben. Getrennte feste Worker-Diagnosen
++  bleiben auch bei ungewisser Veröffentlichung im Agent-Journal erhalten.
++- V8.2c-Archivprüfung bleibt erhalten. Alte Ergebnisse ohne beide Belege,
++  einschließlich `worker_failed`, bleiben ausdrücklich ungeklärt; weder eine
++  neue ID noch eine negative Archivsuche allein hebt ihre Sperre auf.
++- Abnahme: isolierter Worker-Build, C++-Import-, FFmpeg-, Agent-Client-,
++  Command-Client- und Command-Delivery-C++-Tests in der Rekonstruktion
++  bestanden. Keine Produktivinstallation. Makefile-Gesamtbuild samt
++  Architekturprüfungen und vollständige Regression im gepatchten yaVDR-
++  Worktree sind noch erforderlich.
++- Nächster eigener Schritt: ausdrücklich autorisierte Wiederholungsfreigabe
++  historischer Aufträge mit nachvollziehbarer Historie und aktueller
++  Quellen-/Archiv-/Staging-Prüfung; **nicht** Bestandteil der automatischen
++  V8.2a/b-Freigabe. Mickey 17 und Rebel Moon bleiben bis dahin gesperrt.
+diff --git a/addons/media-tools/include/MediaImport.h b/addons/media-tools/include/MediaImport.h
+index cca70966aa3c0364077fa30921d85f8d09a378ee..02b34d90686b47545e9d736883291e4dae7d8ca0 100644
+--- a/addons/media-tools/include/MediaImport.h
++++ b/addons/media-tools/include/MediaImport.h
+@@ -298,6 +298,17 @@ ImportPlan inspectImportPreview(const ImportRequest& request);
+ 
+ // Read-only consistency check for an import that already has positive evidence
+ // of a pre-publication failure; absence of a recording alone proves nothing.
++// Backend-local, canonical archive identity (path, device, inode, filesystem).
++// Never send the raw identity over the network; the Agent hashes it.
++std::string mediaImportArchiveIdentity(const fs::path& root) noexcept;
++
++// Return the exact identity observed INSIDE the exclusive archive proof,
++// or empty for an unproven request. Expected plans bind the inventory's
++// original source snapshot to the subsequent archive walk.
++std::vector<std::string> mediaImportUnpublishedArchiveIdentities(
++    const std::vector<ImportRequest>& requests,
++    const std::vector<ImportPlan>& expectedSources = {}) noexcept;
++
+ // True only for an unchanged source while this video root's import lock is held
+ // exclusively and ONE complete walk finds no trace of its publication. Any
+ // doubt returns false. One walk serves all requests of one video root.
+@@ -470,7 +481,8 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+                             const std::function<void(const ImportPlan&)>& capacityPreflight,
+                             bool allowVideoReencode = false,
+                             const ImportConfirmedMetadata* confirmedMetadata = nullptr,
+-                            bool* publicationStarted = nullptr);
++                            bool* publicationStarted = nullptr,
++                            std::string* archiveIdentity = nullptr);
+ 
+ // Read-only capacity calculation using the exact same budget as production
+ // admission. A preview can report insufficient space without staging files.
+diff --git a/addons/media-tools/include/MediaImportRecordingEvidence.h b/addons/media-tools/include/MediaImportRecordingEvidence.h
+index ad0e32d4f4912e83acb67d13c0a3ee3ebe1e7b59..bdbad31de8d93858023e6f22294d7f5ba76fbf2e 100644
+--- a/addons/media-tools/include/MediaImportRecordingEvidence.h
++++ b/addons/media-tools/include/MediaImportRecordingEvidence.h
+@@ -95,6 +95,94 @@ inline bool validMediaImportSourceEvidence(const std::string& proof)
+             });
+ }
+ 
++inline std::string mediaImportProofDigest(const std::string& input)
++{
++    unsigned char digest[SHA256_DIGEST_LENGTH];
++    SHA256(reinterpret_cast<const unsigned char*>(input.data()), input.size(), digest);
++    static constexpr char hex[] = "0123456789abcdef";
++    std::string value;
++    for (const auto byte : digest) {
++        value += hex[byte >> 4];
++        value += hex[byte & 15];
++    }
++    return value;
++}
++
++inline bool validMediaImportProofDigest(const std::string& value)
++{
++    return value.size() == 64 && std::all_of(value.begin(), value.end(),
++        [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
++}
++
++inline constexpr const char* kMediaImportArchiveProofPrefix = "media-import-archive-sha256-v1:";
++inline std::string mediaImportArchiveProof(const std::string& identity)
++{
++    return identity.empty() ? std::string{} :
++        kMediaImportArchiveProofPrefix + mediaImportProofDigest(identity);
++}
++
++inline bool validMediaImportArchiveProof(const std::string& value)
++{
++    const std::string prefix(kMediaImportArchiveProofPrefix);
++    return value.rfind(prefix, 0) == 0 &&
++        validMediaImportProofDigest(value.substr(prefix.size()));
++}
++
++// Source and archive are independent identities; a fixed legacy source ID
++// (even if it happens to start with scan_) cannot substitute for them.
++inline std::string mediaImportFailureEvidence(const std::string& archive,
++    const std::string& source)
++{
++    if (!validMediaImportArchiveProof(archive) ||
++        !validMediaImportSourceEvidence(source)) return {};
++    return archive + "|" + source;
++}
++
++inline bool validMediaImportFailureEvidence(const std::string& evidence)
++{
++    const auto split = evidence.find('|');
++    return split != std::string::npos &&
++        validMediaImportArchiveProof(evidence.substr(0, split)) &&
++        validMediaImportSourceEvidence(evidence.substr(split + 1));
++}
++
++// The source and archive digests follow the ID, so legacy source-only Agents cannot
++// accidentally respond to a V2 token (they require the last field as ID).
++inline bool parseMediaImportArchiveProbe(const std::string& token,
++    std::string& sourceId, std::string& archiveProof)
++{
++    sourceId.clear();
++    archiveProof.clear();
++    if (token.rfind("v2|", 0) != 0) return false;
++    const auto first = token.find('|', 3);
++    if (first == std::string::npos ||
++        !validMediaImportProofDigest(token.substr(3, first - 3))) return false;
++    const auto second = token.find('|', first + 1);
++    if (second == std::string::npos) return false;
++    const auto id = token.substr(first + 1, second - first - 1);
++    const auto proof = token.substr(second + 1);
++    if (id.size() != 37 || id.rfind("scan_", 0) != 0 ||
++        !std::all_of(id.begin() + 5, id.end(), [](unsigned char ch) {
++            return (ch >= 'a' && ch <= 'f') || (ch >= '0' && ch <= '9');
++        }) || !validMediaImportFailureEvidence(proof)) return false;
++    sourceId = id;
++    archiveProof = proof;
++    return true;
++}
++
++// Only the new worker's pre-publication evidence can bind an archive.
++// Keep existing detailed failure categories, not generic worker_failed.
++inline bool mediaImportPrePublicationDiagnostic(const std::string& value)
++{
++    return value == "media_import_failure:pre_publication_failed" ||
++        value == "media_import_failure:ffmpeg_failed" ||
++        value == "media_import_failure:ffmpeg_timeout" ||
++        value == "media_import_failure:vdr_index_failed" ||
++        value == "media_import_failure:worker_launch_failed" ||
++        value == "media_import_failure:vdr_incompatible_video_profile" ||
++        value == "media_import_failure:invalid_media_encoding_settings";
++}
++
+ // Retain the original recording proof, adding an independently checked
+ // local source snapshot only for imports produced by the new Agent.
+ inline std::string mediaImportResultEvidence(
+diff --git a/addons/media-tools/include/MediaToolsAgentExecutor.h b/addons/media-tools/include/MediaToolsAgentExecutor.h
+index faa3e1fac682dfe4a6c825df339ac4822da5570e..f065c35e27da261cae7429e127330bdc363c0e7c 100644
+--- a/addons/media-tools/include/MediaToolsAgentExecutor.h
++++ b/addons/media-tools/include/MediaToolsAgentExecutor.h
+@@ -489,8 +489,9 @@ public:
+     // Fixed, path-free failure code from the single native worker execution.
+     // Never expose raw FFmpeg stderr or filesystem paths through the API.
+     // Read-only; see mediaImportProvablyUnpublished().
+-    virtual std::vector<std::string> unpublishedSources(
++    virtual std::vector<std::string> unpublishedArchiveTokens(
+         const std::vector<std::string>&) { return {}; }
++    virtual std::string takeFailureArchiveEvidence() { return {}; }
+     // Ask the native VDR to re-read its recordings; best effort, idempotent.
+     virtual void refreshRecordings() {}
+     virtual std::string takeFailureCode() { return {}; }
+diff --git a/addons/media-tools/include/PinnedMediaImportAgentExecutor.h b/addons/media-tools/include/PinnedMediaImportAgentExecutor.h
+index 42c3d9898f4e12d64bdad76628b0bd7cfc6c4a4f..ea3656f751633e5ec5d09300070c3dadc35dd28d 100644
+--- a/addons/media-tools/include/PinnedMediaImportAgentExecutor.h
++++ b/addons/media-tools/include/PinnedMediaImportAgentExecutor.h
+@@ -62,6 +62,7 @@ public:
+     std::string takeRecordingEvidence() override;
+     std::string takeMarkerEvidence() override;
+     std::string takeFailureCode() override;
++    std::string takeFailureArchiveEvidence() override;
+     MediaImportCleanupOutcome cleanupConfirmedSource(
+         const std::string& sourceId,
+         const std::string& sourceEvidence) override;
+@@ -83,6 +84,7 @@ private:
+     std::string recordingEvidence_;
+     std::string markerEvidence_;
+     std::string failureCode_;
++    std::string failureArchiveEvidence_;
+ };
+ 
+ } // namespace vdrsuite::mediatools
+diff --git a/addons/media-tools/src/MediaImport.cpp b/addons/media-tools/src/MediaImport.cpp
+index abd170e0b96d3dc5374dd0776ceb882b19720b94..9b0c3301d4f816dd85dae291beb4e8abb699d6e3 100644
+--- a/addons/media-tools/src/MediaImport.cpp
++++ b/addons/media-tools/src/MediaImport.cpp
+@@ -27,6 +27,7 @@
+ #include <sys/file.h>
+ #include <sys/stat.h>
+ #include <sys/statvfs.h>
++#include <sys/vfs.h>
+ #include <sys/types.h>
+ #include <sys/wait.h>
+ #include <sys/syscall.h>
+@@ -1112,6 +1113,44 @@ static std::string nativeImportOrigin(const ImportPlan& plan)
+         std::to_string(plan.sourceMtimeNanoseconds) + "\n";
+ }
+ 
++std::string mediaImportArchiveIdentity(const fs::path& requested) noexcept
++{
++    try {
++        const auto root = checkedRoot(requested);
++        FdGuard fd(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
++        struct stat opened{}, named{};
++        struct statfs filesystem{};
++        if (fd.fd < 0 || ::fstat(fd.fd, &opened) != 0 ||
++            ::fstatfs(fd.fd, &filesystem) != 0 ||
++            ::lstat(root.c_str(), &named) != 0 ||
++            !S_ISDIR(opened.st_mode) || opened.st_dev != named.st_dev ||
++            opened.st_ino != named.st_ino || checkedRoot(requested) != root)
++            return {};
++        // Encode path bytes so the private worker proof is one line, even
++        // for an unusual configured directory name. No path reaches Core.
++        static constexpr char hex[] = "0123456789abcdef";
++        std::string path;
++        for (const unsigned char ch : root.generic_string()) {
++            path += hex[ch >> 4];
++            path += hex[ch & 15];
++        }
++        // fsid may be opaque: preserve its complete object representation.
++        std::string fsid;
++        const auto* raw = reinterpret_cast<const unsigned char*>(&filesystem.f_fsid);
++        // Some virtual filesystems expose no stable filesystem identifier.
++        // Device/inode alone are insufficient after a mount or reboot.
++        if (std::all_of(raw, raw + sizeof(filesystem.f_fsid),
++                        [](unsigned char ch) { return ch == 0; })) return {};
++        for (std::size_t i = 0; i < sizeof(filesystem.f_fsid); ++i) {
++            fsid += hex[raw[i] >> 4];
++            fsid += hex[raw[i] & 15];
++        }
++        return "archive-v1:" + path + ":" + std::to_string(opened.st_dev) +
++            ":" + std::to_string(opened.st_ino) + ":" +
++            std::to_string(filesystem.f_type) + ":" + fsid;
++    } catch (...) { return {}; }
++}
++
+ namespace {
+ constexpr std::size_t kMaxProofEntries = 250000;
+ 
+@@ -1202,8 +1241,10 @@ void matchRecording(const fs::path& path, const std::vector<ImportPlan>& plans,
+ }
+ 
+ // All plans share one video root.
+-std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans)
++std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans,
++                            std::string& archiveIdentity)
+ {
++    archiveIdentity.clear();
+     std::vector<bool> clean(plans.size(), false);
+     const fs::path root = plans.front().videoRoot;
+     // Never create the lock: its absence gives no exclusion proof.
+@@ -1215,6 +1256,8 @@ std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans)
+         held.st_nlink != 1 || held.st_dev != rootBefore.st_dev ||
+         ::flock(lock.fd, LOCK_EX | LOCK_NB) != 0)
+         return clean;
++    const auto identity = mediaImportArchiveIdentity(root);
++    if (identity.empty()) return clean;
+     clean.assign(plans.size(), true);
+     std::size_t entries = 0;
+     // Throws on any unreadable directory: an incomplete walk proves nothing.
+@@ -1241,10 +1284,12 @@ std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans)
+     struct stat rootAfter{}, named{};
+     require(::lstat(root.c_str(), &rootAfter) == 0 &&
+             sameObject(rootBefore, rootAfter) &&
++            identity == mediaImportArchiveIdentity(root) &&
+             ::lstat(lockName.c_str(), &named) == 0 && sameObject(held, named),
+             "video root changed during proof");
+     for (std::size_t i = 0; i < plans.size(); ++i) {
+         struct stat source{};
++        rejectSymlinkComponents(plans[i].sourceFile);
+         if (::lstat(plans[i].sourceFile.c_str(), &source) != 0 ||
+             !S_ISREG(source.st_mode) ||
+             static_cast<std::uint64_t>(source.st_dev) != plans[i].sourceDevice ||
+@@ -1254,19 +1299,36 @@ std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans)
+             source.st_mtim.tv_nsec != plans[i].sourceMtimeNanoseconds)
+             clean[i] = false;
+     }
++    require(identity == mediaImportArchiveIdentity(root) &&
++            ::lstat(lockName.c_str(), &named) == 0 && sameObject(held, named),
++            "video root changed during source verification");
++    archiveIdentity = identity;
+     return clean;
+ }
+ } // namespace
+ 
+-std::vector<bool> mediaImportProvablyUnpublished(
+-    const std::vector<ImportRequest>& requests) noexcept
++std::vector<std::string> mediaImportUnpublishedArchiveIdentities(
++    const std::vector<ImportRequest>& requests,
++    const std::vector<ImportPlan>& expectedSources) noexcept
+ {
+-    std::vector<bool> result(requests.size(), false);
++    std::vector<std::string> result(requests.size());
++    if (!expectedSources.empty() && expectedSources.size() != requests.size())
++        return result;
+     std::map<fs::path, std::pair<std::vector<ImportPlan>,
+                                  std::vector<std::size_t>>> roots;
+     for (std::size_t i = 0; i < requests.size(); ++i) {
+         try {
+             auto plan = inspectImportPreview(requests[i]);
++            if (!expectedSources.empty()) {
++                const auto& expected = expectedSources[i];
++                if (plan.sourceFile != expected.sourceFile ||
++                    plan.sourceDevice != expected.sourceDevice ||
++                    plan.sourceInode != expected.sourceInode ||
++                    plan.sourceBytes != expected.sourceBytes ||
++                    plan.sourceMtimeSeconds != expected.sourceMtimeSeconds ||
++                    plan.sourceMtimeNanoseconds != expected.sourceMtimeNanoseconds)
++                    continue;
++            }
+             auto& group = roots[plan.videoRoot];
+             group.second.push_back(i);
+             group.first.push_back(std::move(plan));
+@@ -1274,14 +1336,25 @@ std::vector<bool> mediaImportProvablyUnpublished(
+     }
+     for (const auto& entry : roots) {
+         try {
+-            const auto clean = proveRoot(entry.second.first);
++            std::string identity;
++            const auto clean = proveRoot(entry.second.first, identity);
+             for (std::size_t i = 0; i < clean.size(); ++i)
+-                result[entry.second.second[i]] = clean[i];
++                if (clean[i]) result[entry.second.second[i]] = identity;
+         } catch (...) {} // The whole root stays unproven.
+     }
+     return result;
+ }
+ 
++std::vector<bool> mediaImportProvablyUnpublished(
++    const std::vector<ImportRequest>& requests) noexcept
++{
++    const auto identities = mediaImportUnpublishedArchiveIdentities(requests);
++    std::vector<bool> result;
++    result.reserve(identities.size());
++    for (const auto& identity : identities) result.push_back(!identity.empty());
++    return result;
++}
++
+ bool confirmedMediaImportDuplicate(const ImportPlan& plan)
+ {
+     if (!plan.duplicateTarget) return false;
+@@ -1540,7 +1613,8 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+                             const std::function<void(const ImportPlan&)>& capacityPreflight,
+                             bool allowVideoReencode,
+                             const ImportConfirmedMetadata* confirmedMetadata,
+-                            bool* publicationStarted) {
++                            bool* publicationStarted,
++                            std::string* archiveIdentity) {
+     if (publicationStarted) *publicationStarted = false;
+     // Freeze backend-local settings for the whole job, including FFmpeg retries.
+     const auto encoding = runner.encodingSettings();
+@@ -1564,6 +1638,11 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
+     FdGuard lock(::open(lockName.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600));
+     require(lock.fd >= 0 && ::flock(lock.fd, LOCK_EX | LOCK_NB) == 0,
+             "another import owns the backend lock");
++    // A changed archive does not prevent an otherwise authorized import;
++    // it invalidates only the optional proof about this execution.
++    if (archiveIdentity &&
++        *archiveIdentity != mediaImportArchiveIdentity(plan.videoRoot))
++        archiveIdentity->clear();
+     require(!containsRecording(plan.titleDirectory), "target appeared during import");
+     capacityPreflight(plan);
+ 
+diff --git a/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp b/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
+index 87cfae1d1789c8931ae93ee787cbf2af71ebc82c..b76d6233277721b221eb372e22d830bcd508300a 100644
+--- a/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
++++ b/addons/media-tools/src/PinnedMediaImportAgentExecutor.cpp
+@@ -7,6 +7,7 @@
+ #include "MediaImportDecisionMarker.h"
+ #include "MediaImport.h"
+ 
++#include <openssl/rand.h>
+ #include <algorithm>
+ #include <cctype>
+ #include <cerrno>
+@@ -174,10 +175,12 @@ MediaImportAgentOutcome runPinned(
+     bool approveVideoReencode, const std::string& frozenMetadata,
+     const MediaToolExecutables& executables,
+     const std::function<void()>& keepAlive, std::string& failureCode,
+-    const BackendAgentCommandAssignment& assignment)
++    const BackendAgentCommandAssignment& assignment,
++    std::string& failureArchiveEvidence)
+ {
+     recordingEvidence.clear();
+     failureCode.clear();
++    failureArchiveEvidence.clear();
+     if (fd < 0 || !executables.valid() || !safePath(source.sourceRoot) ||
+         !safePath(source.videoRoot) || !safePath(source.sourceFile))
+         return MediaImportAgentOutcome::rejected;
+@@ -219,10 +222,16 @@ MediaImportAgentOutcome runPinned(
+         executables.encoding.shrinkH265Preset;
+     std::string vaapiDevice = "VDR_SUITE_MEDIA_VAAPI_RENDER_DEVICE=" +
+         executables.encoding.vaapiRenderDevice;
++    const auto archiveIdentity = mediaImportArchiveIdentity(source.videoRoot);
++    unsigned char random[16]{};
++    const std::string nonce = RAND_bytes(random, sizeof random) == 1
++        ? mediaImportProofDigest(std::string(reinterpret_cast<const char*>(random),
++                                            sizeof random)) : std::string{};
++    std::string proofEnv = "VDR_SUITE_MEDIA_IMPORT_PROOF_NONCE=" + nonce;
+     char* const environment[] = {
+         environmentPath, environmentLocale, ffmpegEnv.data(),
+         ffprobeEnv.data(), vdrEnv.data(), h264Crf.data(), h264Preset.data(),
+-        h265Crf.data(), h265Preset.data(), vaapiDevice.data(), nullptr
++        h265Crf.data(), h265Preset.data(), vaapiDevice.data(), proofEnv.data(), nullptr
+     };
+ 
+     int capture[2] = {-1, -1};
+@@ -343,13 +352,44 @@ MediaImportAgentOutcome runPinned(
+                     WIFEXITED(status) && WEXITSTATUS(status) == 81
+                         ? "publication_uncertain" : "worker_failed";
+                 const int exitStatus = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+-                const char* diagnostic = importWorkerDiagnosticReason(exitStatus);
++                // Only a nonce-bound assertion by the pinned Worker on its
++                // normal pre-promotion exception is evidence. Raw stderr and
++                // an old Worker's numeric exit code alone are not.
++                const std::string proofLine = "MEDIA_IMPORT_PREPUBLICATION=" +
++                    nonce + ":" + archiveIdentity + "\n";
++                if (WIFEXITED(status) && exitStatus != 81 && !overflow &&
++                    !nonce.empty() && !archiveIdentity.empty() &&
++                    output.size() >= proofLine.size() &&
++                    output.compare(output.size() - proofLine.size(),
++                                   proofLine.size(), proofLine) == 0 &&
++                    archiveIdentity == mediaImportArchiveIdentity(source.videoRoot)) {
++                    failureArchiveEvidence = mediaImportFailureEvidence(
++                        mediaImportArchiveProof(archiveIdentity),
++                        mediaImportSourceEvidence(source.sourceFile, source.sourceDevice,
++                            source.sourceInode, source.sourceBytes,
++                            source.sourceMtimeSeconds, source.sourceMtimeNanoseconds));
++                    if (failureCode == "worker_failed")
++                        failureCode = "pre_publication_failed";
++                }
++                int diagnosticExit = exitStatus;
++                if (exitStatus == 81 && !nonce.empty() && !overflow) {
++                    for (int code = 71; code <= 119; ++code) {
++                        const std::string line = "MEDIA_IMPORT_POSTPUBLICATION=" +
++                            nonce + ":" + std::to_string(code) + "\n";
++                        if (output.size() >= line.size() &&
++                            output.compare(output.size() - line.size(), line.size(), line) == 0) {
++                            diagnosticExit = code;
++                            break;
++                        }
++                    }
++                }
++                const char* diagnostic = importWorkerDiagnosticReason(diagnosticExit);
+                 if (backendAgentCommandValidAssignment(assignment)) {
+                     std::fprintf(stderr,
+-                        "MEDIA_IMPORT_WORKER_DIAG operation=%s backend=%s exit=%d reason=%s stage=%s detail=%s\n",
++                        "MEDIA_IMPORT_WORKER_DIAG operation=%s backend=%s exit=%d reason=%s stage=%s detail=%s diagnostic_exit=%d\n",
+                         assignment.operationId.c_str(), assignment.backendId.c_str(),
+                         exitStatus, diagnostic ? diagnostic : failureCode.c_str(),
+-                        errors.stage, errors.detail());
++                        errors.stage, errors.detail(), diagnosticExit);
+                 }
+                 return MediaImportAgentOutcome::unknown;
+             }
+@@ -414,6 +454,7 @@ bool PinnedMediaImportAgentExecutor::authorize(
+     pendingDecision_ = MediaImportDecision::import;
+     markerEvidence_.clear();
+     failureCode_.clear();
++    failureArchiveEvidence_.clear();
+     std::string sourceId;
+     MediaImportDecision decision = MediaImportDecision::import;
+     if (backendId != backendId_ || generation != generation_ ||
+@@ -471,6 +512,7 @@ MediaImportAgentOutcome PinnedMediaImportAgentExecutor::execute(
+     pendingDecision_ = MediaImportDecision::import;
+     markerEvidence_.clear();
+     failureCode_.clear();
++    failureArchiveEvidence_.clear();
+     if (!matching) {
+         if (approvedDecision == MediaImportDecision::deleteDuplicate)
+             logDuplicateDelete(assignment, "authorization", "pinned_request_mismatch");
+@@ -640,7 +682,7 @@ MediaImportAgentOutcome PinnedMediaImportAgentExecutor::execute(
+         *runLock, recordingEvidence_,
+         requestedDecision == MediaImportDecision::local,
+         mediaImportSelectionMetadata(assignment.payload),
+-        executables_, keepAlive_, failureCode_, assignment);
++        executables_, keepAlive_, failureCode_, assignment, failureArchiveEvidence_);
+     if (outcome == MediaImportAgentOutcome::submitted &&
+         validRecordingPathEvidence(recordingEvidence_)) {
+         const auto sourceProof = mediaImportSourceEvidence(
+@@ -685,6 +727,11 @@ MediaImportCleanupOutcome PinnedMediaImportAgentExecutor::cleanupConfirmedSource
+     return cleanupMediaImportSource(source, sourceEvidence);
+ }
+ 
++std::string PinnedMediaImportAgentExecutor::takeFailureArchiveEvidence()
++{
++    return std::exchange(failureArchiveEvidence_, {});
++}
++
+ std::string PinnedMediaImportAgentExecutor::takeFailureCode()
+ {
+     return std::exchange(failureCode_, {});
+diff --git a/addons/media-tools/src/main.cpp b/addons/media-tools/src/main.cpp
+index d2cd56a732ebe71291125dce46abb27f64aa41ca..36c38d73e3c345cf285e253e22d734aed095f621 100644
+--- a/addons/media-tools/src/main.cpp
++++ b/addons/media-tools/src/main.cpp
+@@ -15,6 +15,9 @@ int main(int argc, char* argv[]) {
+         return 2;
+     }
+     bool publicationStarted = false;
++    std::string archiveIdentity;
++    fs::path archiveRoot;
++    const char* proofNonce = std::getenv("VDR_SUITE_MEDIA_IMPORT_PROOF_NONCE");
+     const bool importAction = std::string(argv[1]) == "import";
+     try {
+         const std::string action(argv[1]);
+@@ -29,7 +32,7 @@ int main(int argc, char* argv[]) {
+             std::string(argv[metadataIndex]).compare(0, 11, "--metadata=") == 0;
+         if ((action == "plan" && argc != 5) ||
+             (action == "import" &&
+-             (std::string(argv[5]) != "--confirm-writes" ||
++             (argc < 6 || std::string(argv[5]) != "--confirm-writes" ||
+               argc != 6 + (localReencode ? 1 : 0) + (withMetadata ? 1 : 0)))) {
+             throw std::invalid_argument("invalid import arguments or missing write confirmation");
+         }
+@@ -69,6 +72,10 @@ int main(int argc, char* argv[]) {
+             tools.encoding.vaapiRenderDevice = v;
+         if (!tools.valid())
+             throw std::invalid_argument("invalid backend media tool or encoding settings");
++        if (importAction) {
++            archiveRoot = argv[3];
++            archiveIdentity = mediaImportArchiveIdentity(archiveRoot);
++        }
+         const auto plan = action == "plan"
+             ? inspectImportPreview(ImportRequest{argv[2], argv[3], argv[4]})
+             : inspectImport(ImportRequest{argv[2], argv[3], argv[4]});
+@@ -112,29 +119,38 @@ int main(int argc, char* argv[]) {
+         NativeProcessRunner runner(std::chrono::seconds(24 * 3600), tools);
+         const auto result = executeRemuxImport(
+             plan, runner, requireProductionCapacity, localReencode,
+-            withMetadata ? &frozenMetadata : nullptr, &publicationStarted);
++            withMetadata ? &frozenMetadata : nullptr, &publicationStarted, &archiveIdentity);
+         std::cout << "IMPORT_STATUS=COMMITTED\nRECORDING=" << result << "\n"
+                   << "SOURCE_PRESERVED=YES\n"
+                   << "SUITE_RECONCILIATION=NOT_CONNECTED\n";
+         return 0;
+     } catch (const std::exception& exc) {
+         std::cerr << "MEDIA_IMPORT_ERROR=" << exc.what() << "\n";
+-        // Once promotion is attempted, even an exception cannot prove absence.
+-        if (importAction && publicationStarted) return 81;
+-        // Fixed native worker exit codes, interpreted by the owning Agent.
++        // Preserve the fixed detailed diagnostic separately from the safety
++        // phase. A post-promotion error can NEVER carry pre-publication proof.
++        const int detailed = [&]() {
++            const std::string message(exc.what());
++            if (message == "ffmpeg_timeout") return 71;
++            if (message == "ffmpeg_failed") return 72;
++            if (message == "vdr_index_failed") return 73;
++            if (message == "import output is not VDR-compatible H.264 Main 8-bit")
++                return 74;
++            if (message == "invalid_media_encoding_settings") return 75;
++            if (const auto* error = dynamic_cast<const fs::filesystem_error*>(&exc))
++                return importWorkerFilesystemExitCode(error->code());
++            return importWorkerDiagnosticExitCode(message);
++        }();
++        if (importAction && publicationStarted) {
++            if (proofNonce)
++                std::cout << "MEDIA_IMPORT_POSTPUBLICATION=" << proofNonce
++                          << ":" << detailed << "\n";
++            return 81;
++        }
++        if (importAction && proofNonce && !archiveIdentity.empty() &&
++            archiveIdentity == mediaImportArchiveIdentity(archiveRoot))
++            std::cout << "MEDIA_IMPORT_PREPUBLICATION=" << proofNonce
++                      << ":" << archiveIdentity << "\n";
+         // Never infer an FFmpeg error from untrusted source filenames.
+-        if (std::string(exc.what()) == "ffmpeg_timeout") return 71;
+-        if (std::string(exc.what()) == "ffmpeg_failed") return 72;
+-        if (std::string(exc.what()) == "vdr_index_failed") return 73;
+-        // A normal exception before promotion is positive worker-side proof.
+-        // Preserve the detailed diagnostic on stderr; do not infer from it.
+-        if (importAction) return 120;
+-        if (std::string(exc.what()) ==
+-                "import output is not VDR-compatible H.264 Main 8-bit") return 74;
+-        if (std::string(exc.what()) ==
+-                "invalid_media_encoding_settings") return 75;
+-        if (const auto* filesystem = dynamic_cast<const fs::filesystem_error*>(&exc))
+-            return importWorkerFilesystemExitCode(filesystem->code());
+-        return importWorkerDiagnosticExitCode(exc.what());
++        return importAction && detailed == 1 ? 120 : detailed;
+     }
+ }
+diff --git a/addons/media-tools/tests/test_media_import_ffmpeg.cpp b/addons/media-tools/tests/test_media_import_ffmpeg.cpp
+index 3c7d55896c5df2336c6966a126533b9c60f91d39..6dc94f7a5c957da88bdd3f3c52bbc6a7068f16fc 100644
+--- a/addons/media-tools/tests/test_media_import_ffmpeg.cpp
++++ b/addons/media-tools/tests/test_media_import_ffmpeg.cpp
+@@ -1,5 +1,6 @@
+ #include "MediaImportDecisionMarker.h"
+ #include "MediaImport.h"
++#include "MediaImportRecordingEvidence.h"
+ #include "MediaCheck.h"
+ #include "MediaShrink.h"
+ 
+@@ -422,6 +423,38 @@ int main(int argc, char** argv) {
+     assert(lateMux.exitCode == 0);
+     const ImportRequest lateRequest{fixture.input, fixture.video, lateSource};
+     assert(mediaImportProvablyUnpublished(lateRequest));
++    // Same source ID, same actual archive, regardless of Agent generation.
++    const auto expected = inspectImportPreview(lateRequest);
++    const auto archiveIdentity = mediaImportArchiveIdentity(fixture.video);
++    const auto archiveProof = mediaImportArchiveProof(archiveIdentity);
++    assert(validMediaImportArchiveProof(archiveProof));
++    assert(mediaImportUnpublishedArchiveIdentities({lateRequest}, {expected}) ==
++           std::vector<std::string>{archiveIdentity});
++    const auto differentArchive = fixture.root / "different-video";
++    fs::create_directory(differentArchive);
++    std::ofstream(differentArchive / ".vdr-suite-media-import.lock");
++    const auto otherProof = mediaImportUnpublishedArchiveIdentities(
++        {{fixture.input, differentArchive, lateSource}}, {expected});
++    assert(!otherProof[0].empty() && mediaImportArchiveProof(otherProof[0]) != archiveProof);
++    fs::remove_all(differentArchive);
++    // Same path but a replacement directory (keep the old inode alive).
++    const auto originalArchive = fixture.root / "original-video";
++    fs::rename(fixture.video, originalArchive);
++    fs::create_directory(fixture.video);
++    std::ofstream(fixture.video / ".vdr-suite-media-import.lock");
++    const auto replacement = mediaImportUnpublishedArchiveIdentities(
++        {lateRequest}, {expected});
++    assert(!replacement[0].empty() && mediaImportArchiveProof(replacement[0]) != archiveProof);
++    fs::remove_all(fixture.video);
++    fs::create_directory_symlink(originalArchive, fixture.video);
++    assert(mediaImportArchiveIdentity(fixture.video).empty());
++    assert(mediaImportUnpublishedArchiveIdentities({lateRequest}, {expected})[0].empty());
++    fs::remove(fixture.video);
++    fs::rename(originalArchive, fixture.video);
++    assert(mediaImportArchiveIdentity(fixture.video) == archiveIdentity);
++    auto changed = expected;
++    ++changed.sourceMtimeNanoseconds;
++    assert(mediaImportUnpublishedArchiveIdentities({lateRequest}, {changed})[0].empty());
+     // A staging-like name cannot hide a recording anywhere in the archive.
+     const auto hidden = fixture.video / "archive" / ".vdr-suite-import-hidden" /
+         "2020-01-01.00.00.0-0.rec";
+diff --git a/core/addons/media-tools/include/MediaImportOperationFence.h b/core/addons/media-tools/include/MediaImportOperationFence.h
+index 5fabb96791dcb34383b914619e3315b437c45eed..0f73513df494fa516938cb25ddd4023ca05374a3 100644
+--- a/core/addons/media-tools/include/MediaImportOperationFence.h
++++ b/core/addons/media-tools/include/MediaImportOperationFence.h
+@@ -98,14 +98,14 @@ public:
+         const std::vector<std::string>& observedSourceIds,
+         std::int64_t observedAt) const;
+ 
+-    // Proof requests "operation|revision|command|generation|source" for
++    // Versioned proof requests bound to the operation, source, archive and both Agent generations for
+     // uncertain imports whose Agent saw a pre-publication failure. Rotates so
+     // unprovable older operations cannot starve others.
+     std::vector<std::string> unpublishedImportCandidates(
+         const std::string& backendId, std::uint64_t backendGeneration) const;
+ 
+     // Accepts only tokens that still match the operation exactly, from the
+-    // same backend generation, observed after Core received the result.
++    // current authenticated generation of the original Agent, after Core received the result.
+     // Never replays a command or touches a file.
+     std::size_t reconcileUnpublishedImports(
+         const std::string& backendId, std::uint64_t backendGeneration,
+@@ -128,7 +128,8 @@ private:
+         const vdrsuite::operations::MutationOperation& operation) const;
+     // Empty when the operation is not eligible for an unpublished proof.
+     std::string unpublishedProofToken(
+-        const vdrsuite::operations::MutationOperation& operation) const;
++        const vdrsuite::operations::MutationOperation& operation,
++        std::uint64_t currentGeneration, std::int64_t observedAt) const;
+     mutable std::atomic<std::size_t> proofRotation_{0};
+     mutable std::mutex readbackMutex_;
+     mutable std::map<std::string, std::int64_t> readbackNudgedAt_;
+diff --git a/core/addons/media-tools/src/MediaImportOperationFence.cpp b/core/addons/media-tools/src/MediaImportOperationFence.cpp
+index fd334c4afc32e1cfb26fc4f03d6911752602fdb2..e28d68276aa38a074775528b5683760f77e7b28d 100644
+--- a/core/addons/media-tools/src/MediaImportOperationFence.cpp
++++ b/core/addons/media-tools/src/MediaImportOperationFence.cpp
+@@ -302,6 +302,14 @@ bool MediaImportOperationFence::applyResult(
+     std::string recordingProof, sourceProof;
+     const bool recordedPath = vdrsuite::mediatools::parseMediaImportResultEvidence(
+         result.resultEvidence, recordingProof, sourceProof);
++    const bool archiveFailure =
++        vdrsuite::mediatools::validMediaImportFailureEvidence(result.resultEvidence) &&
++        vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(result.boundedDiagnostics) &&
++        result.dispatchState == "starting" &&
++        result.verificationState == "outcome_unknown" &&
++        result.resultCategory == "outcome_unknown" &&
++        result.errorCategory == "executor_unknown" &&
++        result.retryClassification == "reconcile_only";
+     if (now <= 0 || !backendAgentCommandValidAssignment(assignment) ||
+         !backendAgentCommandValidResult(result) ||
+         assignment.commandType != vdrsuite::mediatools::kMediaImportCommandType ||
+@@ -318,7 +326,7 @@ bool MediaImportOperationFence::applyResult(
+         result.completedAt < assignment.assignedAt ||
+         result.completedAt > now ||
+         (!result.resultEvidence.empty() &&
+-         !recordedPath &&
++         !recordedPath && !archiveFailure &&
+          result.resultEvidence.compare(0, 17, "media-tools-mark:") != 0))
+         return denied(reason, "media_import_result_fence_invalid");
+ 
+@@ -353,6 +361,11 @@ bool MediaImportOperationFence::applyResult(
+         payload.payload.payload != assignment.payload)
+         return denied(reason, "media_import_result_operation_conflict");
+ 
++    if (archiveFailure &&
++        choice != vdrsuite::mediatools::MediaImportDecision::import &&
++        choice != vdrsuite::mediatools::MediaImportDecision::local)
++        return denied(reason, "media_import_archive_proof_choice_invalid");
++
+     using State = vdrsuite::operations::MutationOperationState;
+     State target = State::outcomeUnknown;
+     // The authenticated backend Agent verifies a source rename with fsync
+@@ -628,12 +641,20 @@ bool MediaImportOperationFence::uncertainImport(
+         assignment->commandType != vdrsuite::mediatools::kMediaImportCommandType ||
+         result->requestFingerprint != assignment->requestFingerprint ||
+         result->backendGeneration != assignment->backendGeneration ||
++        result->backendId != assignment->backendId ||
++        result->agentId != assignment->agentId ||
++        result->agentInstanceId != assignment->agentInstanceId ||
++        result->jobId != assignment->jobId ||
++        result->attemptId != assignment->attemptId ||
+         result->claimEpoch != assignment->claimEpoch ||
+         result->resultCategory != "outcome_unknown" ||
+         result->verificationState != "outcome_unknown" ||
+         result->retryClassification != "reconcile_only" ||
+         result->dispatchState != "starting" ||
+-        !result->resultEvidence.empty())
++        result->errorCategory != "executor_unknown" ||
++        !vdrsuite::mediatools::validMediaImportFailureEvidence(result->resultEvidence) ||
++        !vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
++            result->boundedDiagnostics))
+         return false;
+     const auto payload = operations_.findPayloadByOperationId(op.operationId);
+     std::string sourceId;
+@@ -641,6 +662,8 @@ bool MediaImportOperationFence::uncertainImport(
+     return payload.ok() &&
+         payload.payload.payloadType == "addon.media.import" &&
+         payload.payload.payload == assignment->payload &&
++        payload.payload.payloadVersion == assignment->payloadVersion &&
++        result->completedAt <= op.updatedAt &&
+         vdrsuite::mediatools::parseMediaImportSelection(
+             assignment->payload, sourceId, choice) &&
+         (choice == vdrsuite::mediatools::MediaImportDecision::import ||
+@@ -649,27 +672,42 @@ bool MediaImportOperationFence::uncertainImport(
+ }
+ 
+ std::string MediaImportOperationFence::unpublishedProofToken(
+-    const vdrsuite::operations::MutationOperation& op) const
++    const vdrsuite::operations::MutationOperation& op,
++    std::uint64_t currentGeneration, std::int64_t observedAt) const
+ {
++    using namespace vdrsuite::mediatools;
+     if (!uncertainImport(op)) return {};
+     static const std::string prefix = "agent.media.import:";
+     const auto commandId = op.resultReference.substr(prefix.size());
++    const auto original = commands_.findAssignment(commandId);
+     const auto result = commands_.resultForCommand(commandId);
+-    // Absence of a recording is not proof (it may have been moved). Require
+-    // the Agent's own observation that the Worker ended before publishing.
+-    static const std::string category = "media_import_failure:";
+-    if (!result || result->boundedDiagnostics.compare(0, category.size(),
+-                                                      category) != 0)
+-        return {};
+-    const auto failure = result->boundedDiagnostics.substr(category.size());
+-    if (failure != "ffmpeg_failed" &&
+-        failure != "ffmpeg_timeout" && failure != "vdr_index_failed" &&
+-        failure != "worker_launch_failed" &&
+-        failure != "pre_publication_failed")
++    const auto live = agents_.findAgentForBackend(op.backendId);
++    if (!original || !result || !live ||
++        live->revoked || live->incompatible ||
++        live->backendId != original->backendId ||
++        live->agentId != original->agentId ||
++        live->agentInstanceId.empty() ||
++        live->backendGeneration != currentGeneration ||
++        currentGeneration < original->backendGeneration ||
++        (currentGeneration == original->backendGeneration &&
++         live->agentInstanceId != original->agentInstanceId) ||
++        (observedAt > 0 && live->leaseExpiresAt < observedAt))
+         return {};
+-    return op.operationId + "|" + op.operationRevision + "|" +
+-        commandId + "|" + std::to_string(op.backendGeneration) + "|" +
+-        op.resourceId;
++
++    // Length-prefixed identity avoids ambiguous concatenation. The original
++    // assignment/result stay immutable; only the proof generation is current.
++    std::string binding;
++    for (const auto& part : {op.operationId, op.operationRevision, commandId,
++             original->backendId, original->agentId, original->agentInstanceId,
++             std::to_string(original->backendGeneration),
++             original->requestFingerprint, backendAgentCommandResultIdentity(*result),
++             live->agentId, live->agentInstanceId, std::to_string(currentGeneration),
++             op.resourceId, result->resultEvidence})
++        binding += std::to_string(part.size()) + ":" + part;
++    const auto token = "v2|" + mediaImportProofDigest(binding) + "|" +
++        op.resourceId + "|" + result->resultEvidence;
++    std::string source, proof;
++    return parseMediaImportArchiveProbe(token, source, proof) ? token : std::string{};
+ }
+ 
+ std::vector<std::string> MediaImportOperationFence::unpublishedImportCandidates(
+@@ -680,10 +718,8 @@ std::vector<std::string> MediaImportOperationFence::unpublishedImportCandidates(
+         {vdrsuite::operations::MutationOperationState::outcomeUnknown}, 256);
+     if (!pending.ok()) return all;
+     for (const auto& op : pending.operations) {
+-        if (op.backendId != backendId ||
+-            op.backendGeneration != backendGeneration)
+-            continue;
+-        const auto token = unpublishedProofToken(op);
++        if (op.backendId != backendId) continue;
++        const auto token = unpublishedProofToken(op, backendGeneration, 0);
+         if (!token.empty()) all.push_back(token);
+     }
+     if (all.size() <= 16U) return all;
+@@ -705,11 +741,9 @@ std::size_t MediaImportOperationFence::reconcileUnpublishedImports(
+     if (!pending.ok()) return 0;
+     std::size_t closed = 0;
+     for (const auto& op : pending.operations) {
+-        if (op.backendId != backendId ||
+-            op.backendGeneration != backendGeneration ||
+-            observedAt <= op.updatedAt)
++        if (op.backendId != backendId || observedAt <= op.updatedAt)
+             continue;
+-        const auto token = unpublishedProofToken(op);
++        const auto token = unpublishedProofToken(op, backendGeneration, observedAt);
+         if (token.empty() || std::find(provenTokens.begin(), provenTokens.end(),
+                                        token) == provenTokens.end())
+             continue;
+diff --git a/core/agent/include/BackendAgentMediaImportRuntime.h b/core/agent/include/BackendAgentMediaImportRuntime.h
+index 2beb23f45c9b07ac4647026837d3f92892ef8a2f..e1a756f3b61445db13c8a627fb1b6e260513ef97 100644
+--- a/core/agent/include/BackendAgentMediaImportRuntime.h
++++ b/core/agent/include/BackendAgentMediaImportRuntime.h
+@@ -103,8 +103,9 @@ public:
+     { recordingsRefresh_ = std::move(refresh); }
+     void refreshRecordings() override
+     { if (recordingsRefresh_) recordingsRefresh_(); }
+-    std::vector<std::string> unpublishedSources(
+-        const std::vector<std::string>& sourceIds) override;
++    std::vector<std::string> unpublishedArchiveTokens(
++        const std::vector<std::string>& tokens) override;
++    std::string takeFailureArchiveEvidence() override;
+ private:
+     std::function<void()> recordingsRefresh_;
+     bool inspectResolvedSource(
+diff --git a/core/agent/src/BackendAgentClient.cpp b/core/agent/src/BackendAgentClient.cpp
+index d3f311d45bc927b0de2cb66f79709fdbeefeccab..9cb52f301ecb2e29ae074c8255504cc3aada6caf 100644
+--- a/core/agent/src/BackendAgentClient.cpp
++++ b/core/agent/src/BackendAgentClient.cpp
+@@ -3,6 +3,7 @@
+ #include "BackendAgentBasicAuthorization.h"
+ #include "MediaToolsAgentExecutor.h"
+ #include "MediaImport.h"
++#include "MediaImportRecordingEvidence.h"
+ #include "SuiteBridgeControlSocketPath.h"
+ #include "BackendAgentChannelObservation.h"
+ #include "BackendAgentChannelObservationJson.h"
+@@ -429,7 +430,8 @@ std::size_t skipSpace(const std::string& body, std::size_t position)
+     return position;
+ }
+ 
+-bool jsonString(const std::string& body, const std::string& key, std::string& value)
++bool jsonString(const std::string& body, const std::string& key, std::string& value,
++                std::size_t maximumBytes = 4096)
+ {
+     value.clear();
+     const std::string needle = "\"" + key + "\"";
+@@ -446,7 +448,7 @@ bool jsonString(const std::string& body, const std::string& key, std::string& va
+         if (character == '"') return true;
+         if (character == '\\' || static_cast<unsigned char>(character) < 0x20U) return false;
+         value.push_back(character);
+-        if (value.size() > 4096) return false;
++        if (value.size() > maximumBytes) return false;
+     }
+     return false;
+ }
+@@ -2501,24 +2503,23 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
+         }), unprovenProbeTokens_.end());
+     if (scanError.empty() && !pendingMediaImportProbeTokens_.empty()) {
+         std::istringstream probes(pendingMediaImportProbeTokens_);
+-        std::vector<std::string> tokens, wanted;
++        std::vector<std::string> tokens;
+         for (std::string token; std::getline(probes, token, ',');) {
+             if (std::any_of(unprovenProbeTokens_.begin(),
+                     unprovenProbeTokens_.end(), [&](const auto& entry) {
+                         return entry.first == token;
+                     })) continue;
+-            const auto id = token.substr(token.rfind('|') + 1);
+-            if (std::find(ids.begin(), ids.end(), id) == ids.end()) continue;
++            std::string id, proof;
++            if (!vdrsuite::mediatools::parseMediaImportArchiveProbe(token, id, proof) ||
++                std::find(ids.begin(), ids.end(), id) == ids.end()) continue;
+             tokens.push_back(token);
+-            if (std::find(wanted.begin(), wanted.end(), id) == wanted.end())
+-                wanted.push_back(id);
+         }
+-        const auto proven = wanted.empty() ? std::vector<std::string>{}
+-            : config_.mediaImportExecutor->unpublishedSources(wanted);
++        const auto proven = tokens.empty() ? std::vector<std::string>{}
++            : config_.mediaImportExecutor->unpublishedArchiveTokens(tokens);
+         std::string answer;
+         for (const auto& token : tokens)
+             if (std::find(proven.begin(), proven.end(),
+-                    token.substr(token.rfind('|') + 1)) != proven.end())
++                    token) != proven.end())
+                 answer += (answer.empty() ? "\"" : ",\"") +
+                     jsonEscape(token) + "\"";
+             else
+@@ -2579,7 +2580,7 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
+     pendingMediaImportPreviewDurationHint_ = 0;
+     pendingMediaImportProbeTokens_.clear();
+     std::string probeRequest;
+-    if (jsonString(response.body, "probeTokens", probeRequest) &&
++    if (jsonString(response.body, "probeTokens", probeRequest, 17U * 321U) &&
+         probeRequest.size() <= 17U * 321U)
+     {
+         pendingMediaImportProbeTokens_ = probeRequest;
+diff --git a/core/agent/src/BackendAgentCommandClient.cpp b/core/agent/src/BackendAgentCommandClient.cpp
+index 41295c25281e718783bd3352b820f54f9c070813..d545ba55e1c9ccbcad33b1e1a338c32d428ed003 100644
+--- a/core/agent/src/BackendAgentCommandClient.cpp
++++ b/core/agent/src/BackendAgentCommandClient.cpp
+@@ -798,6 +798,33 @@ bool reconcileBackendAgentCommandState(
+             return true;
+         }
+ 
++        // V8.2: an already durable pre-publication result can survive a
++        // reconnect before its ACK. Send the original result, never execute.
++        const bool historicalArchiveFailure =
++            mediaImportCommand &&
++            state.receiptAcknowledged &&
++            state.resultPresent && !state.resultAcknowledged &&
++            state.assignment.backendId == context.backendId &&
++            state.assignment.agentId == context.agentId &&
++            state.assignment.backendGeneration < context.backendGeneration &&
++            !state.stateExtensionPresent &&
++            state.result.dispatchState == "starting" &&
++            state.result.verificationState == "outcome_unknown" &&
++            state.result.resultCategory == "outcome_unknown" &&
++            state.result.errorCategory == "executor_unknown" &&
++            state.result.retryClassification == "reconcile_only" &&
++            vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
++                state.result.boundedDiagnostics) &&
++            vdrsuite::mediatools::validMediaImportFailureEvidence(
++                state.result.resultEvidence);
++        if (historicalArchiveFailure)
++        {
++            if (!sendResult(config, context, transport, state, reason))
++                return false;
++            reason = "historical_media_import_archive_failure_reconciled";
++            return true;
++        }
++
+         // A prior-generation HEVC command may already have crossed the
+         // durable mutation boundary. Report ONLY the original immutable
+         // command's result to Core; never dispatch it in this generation.
+@@ -1035,6 +1062,8 @@ bool reconcileBackendAgentCommandState(
+                 failure == "ffmpeg_timeout" ||
+                 failure == "ffmpeg_failed" ||
+                 failure == "vdr_index_failed" ||
++                failure == "vdr_incompatible_video_profile" ||
++                failure == "invalid_media_encoding_settings" ||
+                 failure == "source_removal_uncertain" ||
+                 failure == "publication_uncertain";
+             createResult(
+@@ -1047,6 +1076,22 @@ bool reconcileBackendAgentCommandState(
+                 "reconcile_only",
+                 knownFailure ? "media_import_failure:" + failure :
+                     "Media import requires recording reconciliation");
++            std::string importSource;
++            vdrsuite::mediatools::MediaImportDecision importChoice;
++            if (outcome == vdrsuite::mediatools::MediaImportAgentOutcome::unknown &&
++                vdrsuite::mediatools::parseMediaImportSelection(
++                    state.assignment.payload, importSource, importChoice) &&
++                (importChoice == vdrsuite::mediatools::MediaImportDecision::import ||
++                 importChoice == vdrsuite::mediatools::MediaImportDecision::local) &&
++                vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
++                    state.result.boundedDiagnostics)) {
++                try {
++                    const auto proof =
++                        config.mediaImportExecutor->takeFailureArchiveEvidence();
++                    if (vdrsuite::mediatools::validMediaImportFailureEvidence(proof))
++                        state.result.resultEvidence = proof;
++                } catch (...) {} // Missing proof always leaves the fence intact.
++            }
+         }
+         if (outcome == vdrsuite::mediatools::MediaImportAgentOutcome::submitted)
+         {
+diff --git a/core/agent/src/BackendAgentCommandDelivery.cpp b/core/agent/src/BackendAgentCommandDelivery.cpp
+index 2a6991cca432d0229043c56a669b61c3233731ab..bc8a06dec529fe7746c4cca2cb3c16e1ba695373 100644
+--- a/core/agent/src/BackendAgentCommandDelivery.cpp
++++ b/core/agent/src/BackendAgentCommandDelivery.cpp
+@@ -16,6 +16,8 @@
+ #include "BackendAgentRecordingCutPayload.h"
+ #include "LegacyOsdInputDomain.h"
+ #include "MediaShrinkAgentExecutor.h"
++#include "MediaToolsAgentExecutor.h"
++#include "MediaImportRecordingEvidence.h"
+ #include "Database.h"
+ 
+ #include <sqlite3.h>
+@@ -1536,6 +1538,44 @@ BackendAgentCommandResultAck BackendAgentCommandDeliveryService::result(
+             value.completedAt >= original->assignedAt &&
+             value.completedAt <= now &&
+             original->deadline < now;
++        // A durable pre-publication receipt may arrive after reconnect.
++        // Match the exact original assignment, and the SAME currently
++        // authenticated stable Agent. acceptResult still requires its
++        // durable receipt and checks the full immutable result identity.
++        std::string importSource;
++        vdrsuite::mediatools::MediaImportDecision importChoice;
++        const bool historicalArchiveFailure =
++            context.authenticated() &&
++            context.actor.type == ActorType::Agent &&
++            current.has_value() && !current->revoked &&
++            !current->incompatible && current->leaseExpiresAt >= now &&
++            current->actorId == context.actor.actorId &&
++            current->agentId == value.agentId &&
++            current->backendGeneration > value.backendGeneration &&
++            original.has_value() &&
++            original->backendId == value.backendId &&
++            original->agentId == value.agentId &&
++            original->agentInstanceId == value.agentInstanceId &&
++            original->backendGeneration == value.backendGeneration &&
++            original->requestFingerprint == value.requestFingerprint &&
++            original->jobId == value.jobId &&
++            original->attemptId == value.attemptId &&
++            original->claimEpoch == value.claimEpoch &&
++            original->commandType == vdrsuite::mediatools::kMediaImportCommandType &&
++            vdrsuite::mediatools::parseMediaImportSelection(
++                original->payload, importSource, importChoice) &&
++            (importChoice == vdrsuite::mediatools::MediaImportDecision::import ||
++             importChoice == vdrsuite::mediatools::MediaImportDecision::local) &&
++            value.dispatchState == "starting" &&
++            value.verificationState == "outcome_unknown" &&
++            value.resultCategory == "outcome_unknown" &&
++            value.errorCategory == "executor_unknown" &&
++            value.retryClassification == "reconcile_only" &&
++            value.completedAt >= original->assignedAt &&
++            value.completedAt <= now &&
++            vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
++                value.boundedDiagnostics) &&
++            vdrsuite::mediatools::validMediaImportFailureEvidence(value.resultEvidence);
+         // Historical HEVC result recovery is result-only. Exact original
+         // command identity, durable receipt and Core operation are checked
+         // again below; this never authorizes stale poll/receipt/dispatch.
+@@ -1581,7 +1621,7 @@ BackendAgentCommandResultAck BackendAgentCommandDeliveryService::result(
+                  value.errorCategory == "expired") &&
+                 original->deadline < now))));
+         if (!historicalModifyResult && !historicalUndispatchedMediaImport &&
+-            !historicalMediaShrink)
++            !historicalArchiveFailure && !historicalMediaShrink)
+         {
+             result.reasonCode =
+                 reason.empty() ? "command_generation_fenced" : reason;
+diff --git a/core/agent/src/BackendAgentCommandStateStore.cpp b/core/agent/src/BackendAgentCommandStateStore.cpp
+index 07948c20e3180b583f8ff245ec8377f990d583e9..49eabcd5e9a51111c1ea5f52f3ebf1bd1287fbb1 100644
+--- a/core/agent/src/BackendAgentCommandStateStore.cpp
++++ b/core/agent/src/BackendAgentCommandStateStore.cpp
+@@ -196,18 +196,30 @@ const std::vector<std::string>& mediaImportKeys()
+ }
+ 
+ bool validImportEvidenceForAssignment(
+-    const BackendAgentCommandAssignment& assignment, const std::string& evidence)
++    const BackendAgentCommandAssignment& assignment, const BackendAgentCommandResult& result)
+ {
++    const auto& evidence = result.resultEvidence;
+     if (evidence.empty()) return true;
+     std::string recording, source;
+     if (vdrsuite::mediatools::parseMediaImportResultEvidence(
+             evidence, recording, source)) return true;
+     std::string sourceId;
+     vdrsuite::mediatools::MediaImportDecision choice;
+-    return vdrsuite::mediatools::parseMediaImportSelection(
+-            assignment.payload, sourceId, choice) &&
+-        evidence == vdrsuite::mediatools::mediaImportMarkerEvidence(
+-            sourceId, choice);
++    if (!vdrsuite::mediatools::parseMediaImportSelection(
++            assignment.payload, sourceId, choice)) return false;
++    // The existing version-4 field is the immutable result-evidence slot;
++    // its distinct prefixes keep failure proofs separate from recordings.
++    if (vdrsuite::mediatools::validMediaImportFailureEvidence(evidence))
++        return (choice == vdrsuite::mediatools::MediaImportDecision::import ||
++                choice == vdrsuite::mediatools::MediaImportDecision::local) &&
++            result.dispatchState == "starting" &&
++            result.verificationState == "outcome_unknown" &&
++            result.resultCategory == "outcome_unknown" &&
++            result.errorCategory == "executor_unknown" &&
++            result.retryClassification == "reconcile_only" &&
++            vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
++                result.boundedDiagnostics);
++    return evidence == vdrsuite::mediatools::mediaImportMarkerEvidence(sourceId, choice);
+ }
+ 
+ bool validCleanupEvidence(const std::string& evidence)
+@@ -433,7 +445,7 @@ bool load(const std::string& path, LocalState& state, std::string& reason)
+             result.resultEvidence = values["media_import_recording_evidence"];
+             if (!(assignment.commandType ==
+                     vdrsuite::mediatools::kMediaImportCommandType
+-                    ? validImportEvidenceForAssignment(assignment, result.resultEvidence)
++                    ? validImportEvidenceForAssignment(assignment, result)
+                     : validCleanupEvidence(result.resultEvidence)))
+             {
+                 reason = "command_state_invalid_media_recording_evidence";
+@@ -670,7 +682,7 @@ bool persist(const std::string& path, const LocalState& state, std::string& reas
+         assignment.commandType == vdrsuite::mediatools::kMediaImportReadbackCommandType;
+     if (state.resultPresent &&
+         !(mediaImport ? validImportEvidenceForAssignment(
+-             assignment, result.resultEvidence) :
++             assignment, result) :
+           !mediaImportReadback || validCleanupEvidence(result.resultEvidence)))
+     {
+         reason = "command_state_invalid_media_recording_evidence";
+diff --git a/core/agent/src/BackendAgentHttpServer.cpp b/core/agent/src/BackendAgentHttpServer.cpp
+index 5db5f444cf2c8ecdb6a66352e8aa8818a4898f31..e51c3ad1a5c2aac395395368795f81907d69b731 100644
+--- a/core/agent/src/BackendAgentHttpServer.cpp
++++ b/core/agent/src/BackendAgentHttpServer.cpp
+@@ -1,6 +1,7 @@
+ #include "BackendAgentHttpServer.h"
+ #include "BackendAgentPhaseTiming.h"
+ #include "BackendAgentMediaImportCatalog.h"
++#include "MediaImportRecordingEvidence.h"
+ #include "BackendAgentChannelObservationJson.h"
+ #include "BackendAgentCommandJson.h"
+ 
+@@ -793,8 +794,9 @@ HttpServerResponse BackendAgentHttpServer::handleMediaImportSourceObservation(
+     if (scanError.empty() && mediaImportCatalog_->unpublishedObserved) {
+         std::vector<std::string> proven;
+         for (const auto& token : provenTokens) {
+-            const auto id = token.substr(token.rfind('|') + 1);
+-            if (std::find(sourceIds.begin(), sourceIds.end(), id) != sourceIds.end())
++            std::string id, proof;
++            if (vdrsuite::mediatools::parseMediaImportArchiveProbe(token, id, proof) &&
++                std::find(sourceIds.begin(), sourceIds.end(), id) != sourceIds.end())
+                 proven.push_back(token);
+         }
+         for (const auto& token : mediaImportCatalog_->unpublishedObserved(
+diff --git a/core/agent/src/BackendAgentMediaImportRuntime.cpp b/core/agent/src/BackendAgentMediaImportRuntime.cpp
+index a2bc03758d3770b118c64fbc9e550d22e2ebe575..f17b94159ce95d47c65c4ecf712f5eb4d7d69fb4 100644
+--- a/core/agent/src/BackendAgentMediaImportRuntime.cpp
++++ b/core/agent/src/BackendAgentMediaImportRuntime.cpp
+@@ -1,6 +1,7 @@
+ #include "BackendAgentMediaImportRuntime.h"
+ #include "AddonInstallSnapshot.h"
+ #include "MediaImport.h"
++#include "MediaImportRecordingEvidence.h"
+ #include "MediaToolsImportRunLock.h"
+ #include <utility>
+ #include <algorithm>
+@@ -152,24 +153,57 @@ bool BackendAgentMediaImportRuntime::listTrustedSourceObservationCached(
+         codecHint, durationHint, preview, installed);
+ }
+ 
+-std::vector<std::string> BackendAgentMediaImportRuntime::unpublishedSources(
+-    const std::vector<std::string>& sourceIds)
++std::vector<std::string> BackendAgentMediaImportRuntime::unpublishedArchiveTokens(
++    const std::vector<std::string>& tokens)
+ {
++    using namespace vdrsuite::mediatools;
+     try {
+-        std::vector<std::string> ids;
+-        std::vector<vdrsuite::mediatools::ImportRequest> requests;
+-        for (const auto& id : sourceIds) {
+-            vdrsuite::mediatools::LocalMediaImportSource local;
++        auto maintenance = MediaToolsImportRunLock::tryAcquire(
++            trustedRoot_, MediaToolsImportRunLock::Mode::sharedExecution);
++        if (!maintenance) return {};
++        std::vector<std::string> probes, proofs;
++        std::vector<ImportRequest> requests;
++        std::vector<ImportPlan> expected;
++        for (const auto& token : tokens) {
++            std::string id, proof;
++            if (!parseMediaImportArchiveProbe(token, id, proof)) continue;
++            LocalMediaImportSource local;
+             if (!inventory_.resolve(backendId_, id, local)) continue;
+-            ids.push_back(id);
+-            requests.push_back(
+-                {local.sourceRoot, local.videoRoot, local.sourceFile});
++            probes.push_back(token);
++            proofs.push_back(proof);
++            requests.push_back({local.sourceRoot, local.videoRoot, local.sourceFile});
++            ImportPlan plan;
++            plan.sourceFile = local.sourceFile;
++            plan.sourceDevice = local.sourceDevice;
++            plan.sourceInode = local.sourceInode;
++            plan.sourceBytes = local.sourceBytes;
++            plan.sourceMtimeSeconds = local.sourceMtimeSeconds;
++            plan.sourceMtimeNanoseconds = local.sourceMtimeNanoseconds;
++            expected.push_back(std::move(plan));
+         }
+-        const auto proven =
+-            vdrsuite::mediatools::mediaImportProvablyUnpublished(requests);
++        const auto identities = mediaImportUnpublishedArchiveIdentities(requests, expected);
+         std::vector<std::string> result;
+-        for (std::size_t i = 0; i < ids.size(); ++i)
+-            if (proven[i]) result.push_back(ids[i]);
++        for (std::size_t i = 0; i < probes.size(); ++i) {
++            const auto& source = expected[i];
++            const auto observed = mediaImportFailureEvidence(
++                mediaImportArchiveProof(identities[i]),
++                mediaImportSourceEvidence(source.sourceFile, source.sourceDevice,
++                    source.sourceInode, source.sourceBytes,
++                    source.sourceMtimeSeconds, source.sourceMtimeNanoseconds));
++            if (observed.empty() || observed != proofs[i]) continue;
++            // Do not respond for a source mapping that changed while walking
++            // the archive. Re-resolve only successful probes (rare).
++            std::string id, proof;
++            LocalMediaImportSource current;
++            if (parseMediaImportArchiveProbe(probes[i], id, proof) &&
++                inventory_.resolve(backendId_, id, current) &&
++                mediaImportFailureEvidence(
++                    mediaImportArchiveProof(mediaImportArchiveIdentity(current.videoRoot)),
++                    mediaImportSourceEvidence(current.sourceFile, current.sourceDevice,
++                        current.sourceInode, current.sourceBytes,
++                        current.sourceMtimeSeconds, current.sourceMtimeNanoseconds)) == proof)
++                result.push_back(probes[i]);
++        }
+         return result;
+     } catch (...) {
+         return {};
+@@ -427,6 +461,13 @@ BackendAgentMediaImportRuntime::execute(
+     } catch (...) { return Outcome::unknown; }
+ }
+ 
++std::string BackendAgentMediaImportRuntime::takeFailureArchiveEvidence()
++{
++    if (!executionConsumed_ || !currentExecution_) return {};
++    try { return currentExecution_->takeFailureArchiveEvidence(); }
++    catch (...) { return {}; }
++}
++
+ std::string BackendAgentMediaImportRuntime::takeFailureCode()
+ {
+     if (!executionConsumed_ || !currentExecution_) return {};
+diff --git a/core/agent/tests/test_backend_agent_client.cpp b/core/agent/tests/test_backend_agent_client.cpp
+index 92976b9344de7c484cd23977a1e30c9436fb7faf..448f0f923daaf6af9adc0b82a27f1af84dfe014b 100644
+--- a/core/agent/tests/test_backend_agent_client.cpp
++++ b/core/agent/tests/test_backend_agent_client.cpp
+@@ -1385,7 +1385,7 @@ public:
+     {
+         ++listings;
+         if (failSources) return false;
+-        ids = {"source_00000000001"};
++        ids = {"scan_00000000000000000000000000000001"};
+         return true;
+     }
+     bool listTrustedSourceObservation(
+@@ -1401,7 +1401,7 @@ public:
+     std::vector<std::string> probed;
+     int refreshes = 0;
+     void refreshRecordings() override { ++refreshes; }
+-    std::vector<std::string> unpublishedSources(
++    std::vector<std::string> unpublishedArchiveTokens(
+         const std::vector<std::string>& ids) override
+     {
+         probed.insert(probed.end(), ids.begin(), ids.end());
+@@ -1512,7 +1512,7 @@ void test_media_import_actual_agent_runtime_no_double_dispatch()
+     assert(transport.paths.size() == 8);
+     assert(transport.paths[4] ==
+         "/api/agent/v1/observations/media-import-sources");
+-    assert(transport.bodies[4].find("\"source_00000000001\"") !=
++    assert(transport.bodies[4].find("\"scan_00000000000000000000000000000001\"") !=
+         std::string::npos);
+     assert(transport.bodies[4].find("/media/input") == std::string::npos);
+     assert(transport.bodies[4].find("\"handlerVersion\":\"0.1.0\"") !=
+@@ -1577,16 +1577,25 @@ void test_media_import_actual_agent_runtime_no_double_dispatch()
+                  "\"reasonCode\":\"no_command_available\"}"));
+         assert(runtime.heartbeat(reason));
+     };
+-    round(6, "{\"outcome\":\"accepted\",\"probeTokens\":"
+-             "\"op_a|3|cmd_a|8|source_00000000001,op_b|3|cmd_b|8|scan_not_listed,refresh-recordings\"}");
++    const std::string archive = "media-import-archive-sha256-v1:" + std::string(64, 'b') +
++        "|media-import-source-sha256-v1:" + std::string(64, 'd');
++    const std::string token = "v2|" + std::string(64, 'a') + "|scan_00000000000000000000000000000001|" + archive;
++    const std::string unknownToken = "v2|" + std::string(64, 'c') + "|scan_00000000000000000000000000000002|" + archive;
++    // A full page of V2 tokens exceeds the generic 4096-byte JSON
++    // string limit, while remaining within the dedicated probe limit.
++    std::string fullPage = token;
++    for (int i = 0; i < 14; ++i) fullPage += "," + unknownToken;
++    assert(fullPage.size() > 4096);
++    round(6, "{\"outcome\":\"accepted\",\"probeTokens\":\"" +
++             fullPage + ",op_a|3|cmd_a|8|scan_00000000000000000000000000000001,refresh-recordings\"}");
+     assert(executor.probed.empty());
+     assert(executor.refreshes == 1); // VDR re-read requested by Core
+     round(7, "{\"outcome\":\"accepted\"}");
+     assert(executor.probed ==
+-        std::vector<std::string>{"source_00000000001"});
++        std::vector<std::string>{token});
+     assert(std::any_of(transport.bodies.begin(), transport.bodies.end(),
+-        [](const std::string& body) {
+-            return body.find("\"unpublishedTokens\":[\"op_a|3|cmd_a|8|source_00000000001\"]") !=
++        [&](const std::string& body) {
++            return body.find("\"unpublishedTokens\":[\"" + token + "\"]") !=
+                 std::string::npos;
+         }));
+ 
+diff --git a/core/agent/tests/test_backend_agent_command_client.cpp b/core/agent/tests/test_backend_agent_command_client.cpp
+index 3cbe314063a81b6d20bcfd83ccde3da7fea91400..93250b9f690d3ea9ef4ebc48fbc5d7ce595ea57f 100644
+--- a/core/agent/tests/test_backend_agent_command_client.cpp
++++ b/core/agent/tests/test_backend_agent_command_client.cpp
+@@ -564,12 +564,15 @@ public:
+     vdrsuite::mediatools::MediaImportAgentOutcome outcome =
+         vdrsuite::mediatools::MediaImportAgentOutcome::rejected;
+     std::string failure;
++    std::string archiveEvidence;
++    int executions = 0;
+     bool available() override { return true; }
+     bool authorize(const BackendAgentCommandAssignment&,
+                    const std::string&, std::uint64_t) override { return true; }
+     vdrsuite::mediatools::MediaImportAgentOutcome execute(
+-        const BackendAgentCommandAssignment&) override { return outcome; }
++        const BackendAgentCommandAssignment&) override { ++executions; return outcome; }
+     std::string takeFailureCode() override { return failure; }
++    std::string takeFailureArchiveEvidence() override { return archiveEvidence; }
+ };
+ 
+ // Executor outcome -> durable wire result for a confirmed source deletion.
+@@ -625,6 +628,67 @@ void testDeleteOutcomeResultMapping()
+     std::remove(path.c_str());
+ }
+ 
++// The proof travels through the actual Agent journal/result serialization
++// and is replayed with the original identity after a lost ACK, not executed.
++void testPrePublicationArchiveEvidence()
++{
++    using namespace vdrsuite::mediatools;
++    const std::string path = "/tmp/vdr-suite-import-archive-proof-state";
++    const BackendAgentCommandClientContext context{
++        "agt_client", "secret-material-at-least-thirty-two-bytes",
++        "default", "agi_current", 8};
++    for (const bool proven : {false, true}) {
++        std::remove(path.c_str());
++        DeleteOutcomeExecutor executor;
++        executor.outcome = MediaImportAgentOutcome::unknown;
++        executor.failure = proven ? "ffmpeg_failed" : "worker_failed";
++        executor.archiveEvidence = mediaImportFailureEvidence(
++            mediaImportArchiveProof("fixture archive"),
++            mediaImportSourceEvidence("/ci-only/media-in/Film.mp4", 17, 42, 2048, 100, 1234));
++        BackendAgentCommandClientConfig config;
++        config.statePath = path;
++        config.mediaImportExecutor = &executor;
++        config.commandTypes = {kMediaImportCommandType, kMediaImportReadbackCommandType};
++        ReadbackNoticeTransport transport;
++        auto& a = transport.notice;
++        a = assignment();
++        a.agentInstanceId = context.agentInstanceId;
++        a.backendGeneration = context.backendGeneration;
++        a.commandType = kMediaImportCommandType;
++        a.payload = mediaImportSelectionJson(
++            "scan_0123456789abcdef0123456789abcdef", MediaImportDecision::import);
++        a.payloadVersion = mediaImportSelectionVersion(MediaImportDecision::import, a.payload);
++        a.verificationPolicy = "reconciliation_required";
++        a.assignedAt = commandNow() - 1;
++        a.deadline = commandNow() + 240;
++        a.requestFingerprint = backendAgentCommandFingerprint(a);
++        assert(backendAgentCommandValidAssignment(a));
++        std::string reason;
++        assert(!pollBackendAgentCommand(config, context, transport, reason));
++        assert(executor.executions == 1 && transport.results == 1);
++        const auto result = transport.lastResult;
++        assert(result.resultEvidence == (proven ? executor.archiveEvidence : std::string{}));
++        assert(result.boundedDiagnostics == "media_import_failure:" + executor.failure);
++        vdrsuite::agent::commandstate::LocalState saved;
++        assert(vdrsuite::agent::commandstate::load(path, saved, reason));
++        assert(saved.resultPresent && !saved.resultAcknowledged);
++        assert(saved.result.resultEvidence == result.resultEvidence);
++        if (proven) {
++            auto current = context;
++            current.agentInstanceId = "agi_restarted";
++            ++current.backendGeneration;
++            DeleteOutcomeExecutor restarted;
++            config.mediaImportExecutor = &restarted;
++            assert(reconcileBackendAgentCommandState(config, current, transport, reason));
++            assert(reason == "historical_media_import_archive_failure_reconciled");
++            assert(transport.results == 2 && restarted.executions == 0);
++            assert(backendAgentCommandResultIdentity(transport.lastResult) ==
++                   backendAgentCommandResultIdentity(result));
++        }
++        std::remove(path.c_str());
++    }
++}
++
+ void testReadbackNoticeAgentRestartDoesNotExecuteImport()
+ {
+     using namespace vdrsuite::mediatools;
+@@ -1030,6 +1094,7 @@ int main()
+     testMediaToolsPollAcceptsReviewedShrinkTypes();
+     testReadbackCommandContract();
+     testDeleteOutcomeResultMapping();
++    testPrePublicationArchiveEvidence();
+     testReadbackNoticeAgentRestartDoesNotExecuteImport();
+     testReadbackCleanupResultIsDurable();
+     testAddonCommandsNeverSelfAdvertise();
+diff --git a/core/agent/tests/test_backend_agent_command_delivery.cpp b/core/agent/tests/test_backend_agent_command_delivery.cpp
+index b8e9c5e40b66cfe6b11729554aebafd3ff260981..e8616e6dbf66b34cb32cfb5a39d19cd2e4fa54e1 100644
+--- a/core/agent/tests/test_backend_agent_command_delivery.cpp
++++ b/core/agent/tests/test_backend_agent_command_delivery.cpp
+@@ -1436,7 +1436,10 @@ int main()
+         unknown.claimEpoch = a.claimEpoch;
+         unknown.dispatchState = "starting";
+         unknown.errorCategory = "executor_unknown";
+-        unknown.resultEvidence.clear();
++        unknown.resultEvidence = vdrsuite::mediatools::mediaImportFailureEvidence(
++            vdrsuite::mediatools::mediaImportArchiveProof("original archive"),
++            vdrsuite::mediatools::mediaImportSourceEvidence(
++                "/source/movie.mkv", 1, 2, 3, 4, 5));
+         unknown.boundedDiagnostics = "media_import_failure:pre_publication_failed";
+         unknown.completedAt = 180;
+         service.setMediaImportResultApply(
+@@ -1455,9 +1458,10 @@ int main()
+             coreFence.unpublishedImportCandidates("default", generation);
+         assert(candidates.size() == 1);
+         const auto token = candidates.front();
+-        assert(token.find(a.operationId + "|") == 0 &&
+-               token.find("|" + a.commandId + "|") != std::string::npos &&
+-               token.substr(token.rfind('|') + 1) == id);
++        std::string proofSource, archive;
++        assert(vdrsuite::mediatools::parseMediaImportArchiveProbe(
++            token, proofSource, archive));
++        assert(proofSource == id && archive == unknown.resultEvidence);
+         assert(coreFence.unpublishedImportCandidates(
+             "default", generation + 1).empty());
+         const auto close = [&](const std::string& proof, std::uint64_t gen,
+@@ -1479,9 +1483,32 @@ int main()
+             "other", generation, {token}, 190) == 0);
+         assert(coreFence.reconcileUnremovedSources("default", {id}, 190) == 0);
+         assert(state() == State::outcomeUnknown);
+-        assert(close(token, generation, 190) == 1);
++        // The original identity and revision remain in the token after a
++        // Generation switch; a different Agent cannot issue the proof.
++        assert(db.execute("UPDATE backend_agents SET agent_instance_id='inst_after_restart',"
++                          "backend_generation=8 WHERE agent_id='agt_test';"));
++        assert(close(token, generation, 190) == 0);
++        // Lost ACK: old exact result is delivered, not executed again.
++        assert(service.result(context(ActorType::Agent, "actor_agent"), unknown, 190).accepted);
++        const auto nextGeneration =
++            coreFence.unpublishedImportCandidates("default", generation + 1);
++        assert(nextGeneration.size() == 1 && nextGeneration.front() != token);
++        const auto freshToken = nextGeneration.front();
++        assert(close(token, generation + 1, 190) == 0);
++        assert(db.execute("UPDATE backend_agents SET agent_id='agt_other' "
++                          "WHERE agent_id='agt_test';"));
++        assert(coreFence.unpublishedImportCandidates("default", generation + 1).empty());
++        assert(close(freshToken, generation + 1, 190) == 0);
++        assert(db.execute("UPDATE backend_agents SET agent_id='agt_test',"
++                          "agent_instance_id='inst_changed' WHERE agent_id='agt_other';"));
++        assert(close(freshToken, generation + 1, 190) == 0);
++        assert(db.execute("UPDATE backend_agents SET agent_instance_id='inst_after_restart' "
++                          "WHERE agent_id='agt_test';"));
++        assert(close(freshToken, generation + 1, 190) == 1);
+         assert(state() == State::failedVerified);
+-        assert(close(token, generation, 191) == 0); // replayed proof
++        assert(close(freshToken, generation + 1, 191) == 0); // replayed proof
++        assert(db.execute("UPDATE backend_agents SET agent_instance_id='inst_test',"
++                          "backend_generation=7 WHERE agent_id='agt_test';"));
+         std::string replayReason;
+         assert(coreFence.applyResult(a, unknown, 200, replayReason));
+         assert(state() == State::failedVerified);
+@@ -1495,7 +1522,7 @@ int main()
+         // A killed or interrupted Worker may have published and the recording
+         // may since have moved: never eligible, whatever the filesystem says.
+         for (const char* failure : {"worker_failed", "worker_signaled", "worker_interrupted",
+-                 "worker_time_limit", "publication_uncertain"}) {
++                 "worker_time_limit", "publication_uncertain", "pre_publication_failed"}) {
+             apiInput.idempotencyKey = std::string("uncertain_") + failure;
+             const auto next = admission.admit(apiInput);
+             const auto again = assigner.assign(
+@@ -1519,6 +1546,7 @@ int main()
+             lost.attemptId = b.attemptId;
+             lost.claimEpoch = b.claimEpoch;
+             lost.completedAt = 203;
++            lost.resultEvidence.clear(); // historical result without an archive proof
+             lost.boundedDiagnostics =
+                 std::string("media_import_failure:") + failure;
+             service.setMediaImportResultApply(
+diff --git a/core/daemon/src/DaemonRuntimeInitialization.cpp b/core/daemon/src/DaemonRuntimeInitialization.cpp
+index 9f0e333185b1808689a7b094cb09b9757c3c85e1..f8a0cbc2b62b291c0b5ede64d40335110ba71909 100644
+--- a/core/daemon/src/DaemonRuntimeInitialization.cpp
++++ b/core/daemon/src/DaemonRuntimeInitialization.cpp
+@@ -2452,9 +2452,12 @@ bool DaemonRuntime::initialize()
+                                     const auto code = message.substr(prefix.size());
+                                     for (const char* allowed : {
+                                         "worker_launch_failed", "worker_signaled",
+-                                        "worker_failed", "worker_interrupted",
++                                        "worker_failed", "pre_publication_failed",
++                                        "worker_interrupted",
+                                         "worker_time_limit", "ffmpeg_timeout",
+                                         "ffmpeg_failed", "vdr_index_failed",
++                                        "vdr_incompatible_video_profile",
++                                        "invalid_media_encoding_settings",
+                                         "source_removal_uncertain",
+                                         "publication_uncertain"})
+                                         if (code == allowed)
+diff --git a/web/frontend/modules/media-import.js b/web/frontend/modules/media-import.js
+index cc1b5b4d55296730b2c942e7305169c1b4edaa87..9533cccc9414a5cc22a9e5dc7b914ead1d6f140f 100644
+--- a/web/frontend/modules/media-import.js
++++ b/web/frontend/modules/media-import.js
+@@ -2755,6 +2755,10 @@
+       worker_signaled: 'Der Import-/Encoder-Prozess wurde durch ein Signal beendet.',
+       source_removal_uncertain: 'Das Dateisystem hat das Löschen nicht bestätigt. Quelle und Datenträger prüfen; es wird nicht erneut gelöscht.',
+       worker_failed: 'Der Import-/Encoder-Prozess wurde mit einem Fehler beendet. Technische Details stehen im Agent-Journal.',
++      pre_publication_failed: 'Der Worker meldet einen Fehler vor der Veröffentlichung. Eine automatische Freigabe erfordert einen gültigen Archiv- und Quellenbeleg.',
++      publication_uncertain: 'Die Veröffentlichung wurde versucht; ihr Ergebnis ist nicht bestätigt.',
++      vdr_incompatible_video_profile: 'Das erzeugte Video entspricht nicht dem erforderlichen VDR-Profil.',
++      invalid_media_encoding_settings: 'Die lokalen Encoder-Einstellungen sind ungültig.',
+       worker_interrupted: 'Die Überwachung des Import-/Encoder-Prozesses wurde unerwartet unterbrochen.',
+       worker_time_limit: 'Die maximale Verarbeitungszeit wurde erreicht (24 Stunden).',
+       ffmpeg_timeout: 'FFmpeg hat die maximale Laufzeit überschritten.',

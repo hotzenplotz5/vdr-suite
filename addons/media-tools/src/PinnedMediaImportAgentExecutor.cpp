@@ -7,6 +7,7 @@
 #include "MediaImportDecisionMarker.h"
 #include "MediaImport.h"
 
+#include <openssl/rand.h>
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -174,10 +175,12 @@ MediaImportAgentOutcome runPinned(
     bool approveVideoReencode, const std::string& frozenMetadata,
     const MediaToolExecutables& executables,
     const std::function<void()>& keepAlive, std::string& failureCode,
-    const BackendAgentCommandAssignment& assignment)
+    const BackendAgentCommandAssignment& assignment,
+    std::string& failureArchiveEvidence)
 {
     recordingEvidence.clear();
     failureCode.clear();
+    failureArchiveEvidence.clear();
     if (fd < 0 || !executables.valid() || !safePath(source.sourceRoot) ||
         !safePath(source.videoRoot) || !safePath(source.sourceFile))
         return MediaImportAgentOutcome::rejected;
@@ -186,7 +189,8 @@ MediaImportAgentOutcome runPinned(
         return MediaImportAgentOutcome::rejected;
 
     std::string executable = "vdr-suite-media-import";
-    std::string action = "import";
+    const bool historical = !mediaImportHistoricalReference(assignment.payload).empty();
+    std::string action = historical ? "import-historical-retry" : "import";
     std::string sourceRoot = source.sourceRoot.string();
     std::string videoRoot = source.videoRoot.string();
     std::string sourceFile = source.sourceFile.string();
@@ -219,10 +223,24 @@ MediaImportAgentOutcome runPinned(
         executables.encoding.shrinkH265Preset;
     std::string vaapiDevice = "VDR_SUITE_MEDIA_VAAPI_RENDER_DEVICE=" +
         executables.encoding.vaapiRenderDevice;
+    const auto archiveIdentity = mediaImportArchiveIdentity(source.videoRoot);
+    unsigned char random[16]{};
+    const std::string nonce = RAND_bytes(random, sizeof random) == 1
+        ? mediaImportProofDigest(std::string(reinterpret_cast<const char*>(random),
+                                            sizeof random)) : std::string{};
+    std::string proofEnv = "VDR_SUITE_MEDIA_IMPORT_PROOF_NONCE=" + nonce;
+    const auto sourceIdentity = mediaImportSourceSnapshotIdentity(
+        source.sourceDevice, source.sourceInode, source.sourceBytes,
+        source.sourceMtimeSeconds, source.sourceMtimeNanoseconds);
+    if (historical && (archiveIdentity.empty() || sourceIdentity.empty() || nonce.empty()))
+        return MediaImportAgentOutcome::rejected;
+    std::string expectedArchive = "VDR_SUITE_MEDIA_IMPORT_EXPECTED_ARCHIVE=" + archiveIdentity;
+    std::string expectedSource = "VDR_SUITE_MEDIA_IMPORT_EXPECTED_SOURCE=" + sourceIdentity;
     char* const environment[] = {
         environmentPath, environmentLocale, ffmpegEnv.data(),
         ffprobeEnv.data(), vdrEnv.data(), h264Crf.data(), h264Preset.data(),
-        h265Crf.data(), h265Preset.data(), vaapiDevice.data(), nullptr
+        h265Crf.data(), h265Preset.data(), vaapiDevice.data(), proofEnv.data(),
+        expectedArchive.data(), expectedSource.data(), nullptr
     };
 
     int capture[2] = {-1, -1};
@@ -337,19 +355,64 @@ MediaImportAgentOutcome runPinned(
                         ? "vdr_incompatible_video_profile" :
                     WIFEXITED(status) && WEXITSTATUS(status) == 75
                         ? "invalid_media_encoding_settings" :
+                    WIFEXITED(status) && WEXITSTATUS(status) == 120
+                        ? "pre_publication_failed" :
                     // The rename itself failed without a definitive errno.
                     WIFEXITED(status) && WEXITSTATUS(status) == 81
                         ? "publication_uncertain" : "worker_failed";
                 const int exitStatus = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-                const char* diagnostic = importWorkerDiagnosticReason(exitStatus);
+                // Only a nonce-bound assertion by the pinned Worker on its
+                // normal pre-promotion exception is evidence. Raw stderr and
+                // an old Worker's numeric exit code alone are not.
+                const std::string proofLine = "MEDIA_IMPORT_PREPUBLICATION=" +
+                    nonce + ":" + archiveIdentity + "\n";
+                if (WIFEXITED(status) && exitStatus != 81 && !overflow &&
+                    !nonce.empty() && !archiveIdentity.empty() &&
+                    output.size() >= proofLine.size() &&
+                    output.compare(output.size() - proofLine.size(),
+                                   proofLine.size(), proofLine) == 0 &&
+                    archiveIdentity == mediaImportArchiveIdentity(source.videoRoot)) {
+                    failureArchiveEvidence = mediaImportFailureEvidence(
+                        mediaImportArchiveProof(archiveIdentity),
+                        mediaImportSourceEvidence(source.sourceFile, source.sourceDevice,
+                            source.sourceInode, source.sourceBytes,
+                            source.sourceMtimeSeconds, source.sourceMtimeNanoseconds));
+                    if (failureCode == "worker_failed")
+                        failureCode = "pre_publication_failed";
+                }
+                // Refusal applies only to this new attempt. The pinned
+                // worker's nonce-bound preflight assertion is phase evidence,
+                // independent of the unverifiable historical archive.
+                const std::string refusalLine = "MEDIA_IMPORT_HISTORICAL_REFUSED=" +
+                    nonce + ":" + std::to_string(exitStatus) + "\n";
+                const bool refused = historical && historicalImportPreflightExitCode(exitStatus) &&
+                    !nonce.empty() && !overflow && output.size() >= refusalLine.size() &&
+                    output.compare(output.size() - refusalLine.size(), refusalLine.size(), refusalLine) == 0;
+                if (refused) {
+                    failureCode = importWorkerDiagnosticReason(exitStatus);
+                    failureArchiveEvidence.clear();
+                }
+                int diagnosticExit = exitStatus;
+                if (exitStatus == 81 && !nonce.empty() && !overflow) {
+                    for (int code = 71; code <= 119; ++code) {
+                        const std::string line = "MEDIA_IMPORT_POSTPUBLICATION=" +
+                            nonce + ":" + std::to_string(code) + "\n";
+                        if (output.size() >= line.size() &&
+                            output.compare(output.size() - line.size(), line.size(), line) == 0) {
+                            diagnosticExit = code;
+                            break;
+                        }
+                    }
+                }
+                const char* diagnostic = importWorkerDiagnosticReason(diagnosticExit);
                 if (backendAgentCommandValidAssignment(assignment)) {
                     std::fprintf(stderr,
-                        "MEDIA_IMPORT_WORKER_DIAG operation=%s backend=%s exit=%d reason=%s stage=%s detail=%s\n",
+                        "MEDIA_IMPORT_WORKER_DIAG operation=%s backend=%s exit=%d reason=%s stage=%s detail=%s diagnostic_exit=%d\n",
                         assignment.operationId.c_str(), assignment.backendId.c_str(),
                         exitStatus, diagnostic ? diagnostic : failureCode.c_str(),
-                        errors.stage, errors.detail());
+                        errors.stage, errors.detail(), diagnosticExit);
                 }
-                return MediaImportAgentOutcome::unknown;
+                return refused ? MediaImportAgentOutcome::rejected : MediaImportAgentOutcome::unknown;
             }
             if (!overflow)
                 recordingEvidence = parseCommittedRecording(output, source);
@@ -412,6 +475,7 @@ bool PinnedMediaImportAgentExecutor::authorize(
     pendingDecision_ = MediaImportDecision::import;
     markerEvidence_.clear();
     failureCode_.clear();
+    failureArchiveEvidence_.clear();
     std::string sourceId;
     MediaImportDecision decision = MediaImportDecision::import;
     if (backendId != backendId_ || generation != generation_ ||
@@ -469,6 +533,7 @@ MediaImportAgentOutcome PinnedMediaImportAgentExecutor::execute(
     pendingDecision_ = MediaImportDecision::import;
     markerEvidence_.clear();
     failureCode_.clear();
+    failureArchiveEvidence_.clear();
     if (!matching) {
         if (approvedDecision == MediaImportDecision::deleteDuplicate)
             logDuplicateDelete(assignment, "authorization", "pinned_request_mismatch");
@@ -638,8 +703,9 @@ MediaImportAgentOutcome PinnedMediaImportAgentExecutor::execute(
         *runLock, recordingEvidence_,
         requestedDecision == MediaImportDecision::local,
         mediaImportSelectionMetadata(assignment.payload),
-        executables_, keepAlive_, failureCode_, assignment);
+        executables_, keepAlive_, failureCode_, assignment, failureArchiveEvidence_);
     if (outcome == MediaImportAgentOutcome::submitted &&
+        mediaImportHistoricalReference(assignment.payload).empty() &&
         validRecordingPathEvidence(recordingEvidence_)) {
         const auto sourceProof = mediaImportSourceEvidence(
             local.sourceFile, local.sourceDevice, local.sourceInode,
@@ -681,6 +747,11 @@ MediaImportCleanupOutcome PinnedMediaImportAgentExecutor::cleanupConfirmedSource
             root_, snapshot.approvedVersion))
         return MediaImportCleanupOutcome::notPerformed;
     return cleanupMediaImportSource(source, sourceEvidence);
+}
+
+std::string PinnedMediaImportAgentExecutor::takeFailureArchiveEvidence()
+{
+    return std::exchange(failureArchiveEvidence_, {});
 }
 
 std::string PinnedMediaImportAgentExecutor::takeFailureCode()

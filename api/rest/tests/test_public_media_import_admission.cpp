@@ -27,7 +27,7 @@ int main()
 
     unsigned int admissions = 0;
     std::string expectedDecision;
-    std::string expectedMetadata;
+    std::string expectedMetadata, expectedHistoricalRetry;
     api.registerMediaImportAdmission(
         [&](const PublicMediaImportAdmissionRequest& input)
         {
@@ -70,6 +70,7 @@ int main()
                    (expectedDecision == "local" ? "" : expectedDecision));
             assert(input.approveVideoReencode == (expectedDecision == "local"));
             assert(input.metadata == expectedMetadata);
+            assert(input.historicalRetry == expectedHistoricalRetry);
             PublicMediaImportAdmissionResult r;
             r.status = PublicMediaImportAdmissionStatus::accepted;
             r.operation.operationId = "op_12345678901234567890123456789012";
@@ -171,6 +172,27 @@ int main()
                    "\"opaque_source_654321\"}]}",
                    "actor:alice", "backend-a", batchKey).statusCode == 422);
     assert(admissions == 10);
+
+    const std::string historical = "op_12345678901234567890123456789012:4";
+    const std::string prefix = "{\"sourceId\":\"opaque_source_123456\",";
+    const std::string retryField = "\"historicalRetry\":\"" + historical + "\"";
+    expectedHistoricalRetry = historical;
+    assert(request(prefix + retryField + "}", "actor:alice", "backend-a",
+                   "a7-idem").statusCode == 202);
+    expectedDecision = "local";
+    assert(request(prefix + "\"videoDecision\":\"local\"," + retryField + "}",
+                   "actor:alice", "backend-a", "a7-idem").statusCode == 202);
+    expectedDecision.clear();
+    expectedHistoricalRetry.clear();
+    const auto rejectedAt = admissions;
+    for (const auto& input : {
+            prefix + retryField + "," + retryField + "}",
+            prefix + retryField + ",\"metadata\":\"" + snapshotV1 + "\"}",
+            prefix + retryField + ",\"videoDecision\":\"delete_duplicate\"}",
+            prefix + "\"historicalRetry\":\"op_12345678901234567890123456789012:0\"}"}) {
+        assert(request(input, "actor:alice", "backend-a", "a7-idem").statusCode == 422);
+    }
+    assert(admissions == rejectedAt);
 
     ApiResponse get;
     assert(api.tryHandleGet(path, "actor:alice", "", "", get));

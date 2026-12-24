@@ -27,6 +27,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/vfs.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/syscall.h>
@@ -1112,6 +1113,44 @@ static std::string nativeImportOrigin(const ImportPlan& plan)
         std::to_string(plan.sourceMtimeNanoseconds) + "\n";
 }
 
+std::string mediaImportArchiveIdentity(const fs::path& requested) noexcept
+{
+    try {
+        const auto root = checkedRoot(requested);
+        FdGuard fd(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+        struct stat opened{}, named{};
+        struct statfs filesystem{};
+        if (fd.fd < 0 || ::fstat(fd.fd, &opened) != 0 ||
+            ::fstatfs(fd.fd, &filesystem) != 0 ||
+            ::lstat(root.c_str(), &named) != 0 ||
+            !S_ISDIR(opened.st_mode) || opened.st_dev != named.st_dev ||
+            opened.st_ino != named.st_ino || checkedRoot(requested) != root)
+            return {};
+        // Encode path bytes so the private worker proof is one line, even
+        // for an unusual configured directory name. No path reaches Core.
+        static constexpr char hex[] = "0123456789abcdef";
+        std::string path;
+        for (const unsigned char ch : root.generic_string()) {
+            path += hex[ch >> 4];
+            path += hex[ch & 15];
+        }
+        // fsid may be opaque: preserve its complete object representation.
+        std::string fsid;
+        const auto* raw = reinterpret_cast<const unsigned char*>(&filesystem.f_fsid);
+        // Some virtual filesystems expose no stable filesystem identifier.
+        // Device/inode alone are insufficient after a mount or reboot.
+        if (std::all_of(raw, raw + sizeof(filesystem.f_fsid),
+                        [](unsigned char ch) { return ch == 0; })) return {};
+        for (std::size_t i = 0; i < sizeof(filesystem.f_fsid); ++i) {
+            fsid += hex[raw[i] >> 4];
+            fsid += hex[raw[i] & 15];
+        }
+        return "archive-v1:" + path + ":" + std::to_string(opened.st_dev) +
+            ":" + std::to_string(opened.st_ino) + ":" +
+            std::to_string(filesystem.f_type) + ":" + fsid;
+    } catch (...) { return {}; }
+}
+
 namespace {
 constexpr std::size_t kMaxProofEntries = 250000;
 
@@ -1131,10 +1170,48 @@ void matchRecording(const fs::path& path, const std::vector<ImportPlan>& plans,
     if (fs::exists(fs::symlink_status(originPath))) {
         require(fs::is_regular_file(fs::symlink_status(originPath)),
                 "unproven recording origin");
+        // Bound the read even if the file grows after the size check.
+        require(fs::file_size(originPath) <= 512U, "oversized recording origin");
         std::ifstream input(originPath, std::ios::binary);
-        origin.assign(std::istreambuf_iterator<char>(input),
-                      std::istreambuf_iterator<char>());
-        require(input && !origin.empty(), "unreadable recording origin");
+        char bytes[513]{};
+        input.read(bytes, sizeof(bytes));
+        require(input.eof() && !input.bad() && input.gcount() > 0 &&
+                input.gcount() <= 512, "unreadable recording origin");
+        origin.assign(bytes, static_cast<std::size_t>(input.gcount()));
+        const std::string native = "vdr-suite-import-origin/1 ";
+        const std::string legacy = "vdr-suite-import-origin/legacy-title ";
+        bool valid = false;
+        if (origin.back() == '\n' && origin.rfind(native, 0) == 0) {
+            const auto body = origin.substr(native.size(),
+                                            origin.size() - native.size() - 1);
+            std::istringstream fields(body);
+            std::string field;
+            unsigned count = 0;
+            valid = !body.empty() && body.back() != ':';
+            while (valid && std::getline(fields, field, ':')) {
+                const bool signedTime = count == 3 && !field.empty() &&
+                    field.front() == '-';
+                const auto digits = field.substr(signedTime ? 1 : 0);
+                valid = !digits.empty() && digits.size() <= 20 &&
+                    std::all_of(digits.begin(), digits.end(),
+                        [](char c) { return c >= '0' && c <= '9'; });
+                if (valid) {
+                    try {
+                        const auto value = std::stoull(digits);
+                        if (count == 4 && value > 999999999ULL) valid = false;
+                    } catch (...) { valid = false; }
+                }
+                ++count;
+            }
+            valid = valid && count == 5;
+        } else if (origin.back() == '\n' && origin.rfind(legacy, 0) == 0) {
+            const auto title = origin.substr(legacy.size(),
+                                             origin.size() - legacy.size() - 1);
+            valid = !title.empty() &&
+                std::none_of(title.begin(), title.end(),
+                    [](unsigned char c) { return c < 32 || c == 127; });
+        }
+        require(valid, "malformed recording origin");
         hasOrigin = true;
     }
     // Missing or damaged metadata anywhere leaves the proof incomplete.
@@ -1164,19 +1241,24 @@ void matchRecording(const fs::path& path, const std::vector<ImportPlan>& plans,
 }
 
 // All plans share one video root.
-std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans)
+std::vector<bool> proveRootLocked(const std::vector<ImportPlan>& plans,
+                                  std::string& archiveIdentity, int lockFd,
+                                  bool refuseStaging = false,
+                                  const fs::path& ownStage = {})
 {
+    archiveIdentity.clear();
     std::vector<bool> clean(plans.size(), false);
     const fs::path root = plans.front().videoRoot;
-    // Never create the lock: its absence gives no exclusion proof.
     const auto lockName = root / ".vdr-suite-media-import.lock";
-    FdGuard lock(::open(lockName.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
-    struct stat rootBefore{}, held{};
-    if (lock.fd < 0 || ::lstat(root.c_str(), &rootBefore) != 0 ||
-        ::fstat(lock.fd, &held) != 0 || !S_ISREG(held.st_mode) ||
+    struct stat rootBefore{}, held{}, namedBefore{};
+    if (lockFd < 0 || ::lstat(root.c_str(), &rootBefore) != 0 ||
+        ::fstat(lockFd, &held) != 0 || !S_ISREG(held.st_mode) ||
         held.st_nlink != 1 || held.st_dev != rootBefore.st_dev ||
-        ::flock(lock.fd, LOCK_EX | LOCK_NB) != 0)
+        ::lstat(lockName.c_str(), &namedBefore) != 0 ||
+        !sameObject(held, namedBefore))
         return clean;
+    const auto identity = mediaImportArchiveIdentity(root);
+    if (identity.empty()) return clean;
     clean.assign(plans.size(), true);
     std::size_t entries = 0;
     // Throws on any unreadable directory: an incomplete walk proves nothing.
@@ -1187,10 +1269,19 @@ std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans)
         const auto status = it->symlink_status();
         // A linked directory may hold or hide a published recording.
         require(!fs::is_symlink(status), "linked entry in video root");
+        if (refuseStaging && path.filename().string().rfind(".vdr-suite-import-", 0) == 0) {
+            // The one private directory created by this execution is excluded
+            // in the second walk. All pre-existing staging blocks new writes.
+            require(!ownStage.empty() && path == ownStage && fs::is_directory(status),
+                    "historical retry residual staging found");
+            it.disable_recursion_pending();
+            continue;
+        }
         if (!fs::is_directory(status)) continue;
-        // Root-only, and private staging was never published.
-        if ((path.parent_path() == root && path.filename() == "lost+found") ||
-            path.filename().string().rfind(".vdr-suite-import-", 0) == 0) {
+        // Never hide recordings merely because a directory has a staging-like
+        // name. Only root lost+found is excluded; residual staging is walked
+        // conservatively, without deleting or modifying it.
+        if (path.parent_path() == root && path.filename() == "lost+found") {
             it.disable_recursion_pending();
             continue;
         }
@@ -1202,10 +1293,12 @@ std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans)
     struct stat rootAfter{}, named{};
     require(::lstat(root.c_str(), &rootAfter) == 0 &&
             sameObject(rootBefore, rootAfter) &&
+            identity == mediaImportArchiveIdentity(root) &&
             ::lstat(lockName.c_str(), &named) == 0 && sameObject(held, named),
             "video root changed during proof");
     for (std::size_t i = 0; i < plans.size(); ++i) {
         struct stat source{};
+        rejectSymlinkComponents(plans[i].sourceFile);
         if (::lstat(plans[i].sourceFile.c_str(), &source) != 0 ||
             !S_ISREG(source.st_mode) ||
             static_cast<std::uint64_t>(source.st_dev) != plans[i].sourceDevice ||
@@ -1215,19 +1308,86 @@ std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans)
             source.st_mtim.tv_nsec != plans[i].sourceMtimeNanoseconds)
             clean[i] = false;
     }
+    require(identity == mediaImportArchiveIdentity(root) &&
+            ::lstat(lockName.c_str(), &named) == 0 && sameObject(held, named),
+            "video root changed during source verification");
+    archiveIdentity = identity;
     return clean;
+}
+
+std::vector<bool> proveRoot(const std::vector<ImportPlan>& plans,
+                            std::string& archiveIdentity)
+{
+    archiveIdentity.clear();
+    // Never create a lock for read-only historical reconciliation.
+    const auto lockName = plans.front().videoRoot / ".vdr-suite-media-import.lock";
+    FdGuard lock(::open(lockName.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    if (lock.fd < 0 || ::flock(lock.fd, LOCK_EX | LOCK_NB) != 0)
+        return std::vector<bool>(plans.size(), false);
+    return proveRootLocked(plans, archiveIdentity, lock.fd);
+}
+
+void checkHistoricalImportLocked(const ImportPlan& plan, int lockFd,
+                                 const HistoricalImportCheck& check,
+                                 const ImportConfirmedMetadata* metadata,
+                                 const fs::path& ownStage = {})
+{
+    try {
+        require(!check.archiveIdentity.empty() &&
+            check.archiveIdentity == mediaImportArchiveIdentity(plan.videoRoot),
+            "historical retry archive identity changed");
+        require(!check.sourceSnapshot.empty() &&
+            check.sourceSnapshot == mediaImportSourceSnapshotIdentity(
+                plan.sourceDevice, plan.sourceInode, plan.sourceBytes,
+                plan.sourceMtimeSeconds, plan.sourceMtimeNanoseconds),
+            "historical retry source identity changed");
+        std::vector<ImportPlan> plans{plan};
+        // Check the previous immutable provider title as well as the raw
+        // source title and origin marker. An ambiguous legacy episode is
+        // deliberately blocked, not automatically overwritten.
+        if (metadata) {
+            const auto title = vdrInfoSingleLine(metadata->mediaType == "episode"
+                ? metadata->seriesTitle : metadata->title);
+            if (!title.empty() && title != plan.title) {
+                auto projected = plan;
+                projected.title = title;
+                plans.push_back(std::move(projected));
+            }
+        }
+        std::string identity;
+        const auto clean = proveRootLocked(plans, identity, lockFd, true, ownStage);
+        require(identity == check.archiveIdentity, "historical retry preflight refused");
+        require(std::all_of(clean.begin(), clean.end(), [](bool value) { return value; }),
+            "historical retry matching recording or changed source");
+    } catch (const std::exception& e) {
+        if (historicalImportPreflightExitCode(importWorkerDiagnosticExitCode(e.what()))) throw;
+        throw std::runtime_error("historical retry preflight refused");
+    }
 }
 } // namespace
 
-std::vector<bool> mediaImportProvablyUnpublished(
-    const std::vector<ImportRequest>& requests) noexcept
+std::vector<std::string> mediaImportUnpublishedArchiveIdentities(
+    const std::vector<ImportRequest>& requests,
+    const std::vector<ImportPlan>& expectedSources) noexcept
 {
-    std::vector<bool> result(requests.size(), false);
+    std::vector<std::string> result(requests.size());
+    if (!expectedSources.empty() && expectedSources.size() != requests.size())
+        return result;
     std::map<fs::path, std::pair<std::vector<ImportPlan>,
                                  std::vector<std::size_t>>> roots;
     for (std::size_t i = 0; i < requests.size(); ++i) {
         try {
             auto plan = inspectImportPreview(requests[i]);
+            if (!expectedSources.empty()) {
+                const auto& expected = expectedSources[i];
+                if (plan.sourceFile != expected.sourceFile ||
+                    plan.sourceDevice != expected.sourceDevice ||
+                    plan.sourceInode != expected.sourceInode ||
+                    plan.sourceBytes != expected.sourceBytes ||
+                    plan.sourceMtimeSeconds != expected.sourceMtimeSeconds ||
+                    plan.sourceMtimeNanoseconds != expected.sourceMtimeNanoseconds)
+                    continue;
+            }
             auto& group = roots[plan.videoRoot];
             group.second.push_back(i);
             group.first.push_back(std::move(plan));
@@ -1235,11 +1395,22 @@ std::vector<bool> mediaImportProvablyUnpublished(
     }
     for (const auto& entry : roots) {
         try {
-            const auto clean = proveRoot(entry.second.first);
+            std::string identity;
+            const auto clean = proveRoot(entry.second.first, identity);
             for (std::size_t i = 0; i < clean.size(); ++i)
-                result[entry.second.second[i]] = clean[i];
+                if (clean[i]) result[entry.second.second[i]] = identity;
         } catch (...) {} // The whole root stays unproven.
     }
+    return result;
+}
+
+std::vector<bool> mediaImportProvablyUnpublished(
+    const std::vector<ImportRequest>& requests) noexcept
+{
+    const auto identities = mediaImportUnpublishedArchiveIdentities(requests);
+    std::vector<bool> result;
+    result.reserve(identities.size());
+    for (const auto& identity : identities) result.push_back(!identity.empty());
     return result;
 }
 
@@ -1500,12 +1671,18 @@ bool reportStage(const char* stage) {
 fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
                             const std::function<void(const ImportPlan&)>& capacityPreflight,
                             bool allowVideoReencode,
-                            const ImportConfirmedMetadata* confirmedMetadata) {
+                            const ImportConfirmedMetadata* confirmedMetadata,
+                            bool* publicationStarted,
+                            std::string* archiveIdentity,
+                            const HistoricalImportCheck* historical) {
+    if (publicationStarted) *publicationStarted = false;
     // Freeze backend-local settings for the whole job, including FFmpeg retries.
     const auto encoding = runner.encodingSettings();
     require(encoding.valid(), "invalid_media_encoding_settings");
     // Re-inspect at execution time: no untrusted request may reuse a stale plan.
-    const auto fresh = inspectImport({plan.sourceRoot, plan.videoRoot, plan.sourceFile});
+    const auto fresh = historical
+        ? inspectImportPreview({plan.sourceRoot, plan.videoRoot, plan.sourceFile})
+        : inspectImport({plan.sourceRoot, plan.videoRoot, plan.sourceFile});
     require(fresh.titleDirectory == plan.titleDirectory &&
             fresh.sourceBytes == plan.sourceBytes && fresh.title == plan.title &&
             fresh.sourceDevice == plan.sourceDevice &&
@@ -1522,7 +1699,13 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     const auto lockName = plan.videoRoot / ".vdr-suite-media-import.lock";
     FdGuard lock(::open(lockName.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600));
     require(lock.fd >= 0 && ::flock(lock.fd, LOCK_EX | LOCK_NB) == 0,
-            "another import owns the backend lock");
+            historical ? "historical retry lock unavailable" : "another import owns the backend lock");
+    // A changed archive does not prevent an otherwise authorized import;
+    // it invalidates only the optional proof about this execution.
+    if (archiveIdentity &&
+        *archiveIdentity != mediaImportArchiveIdentity(plan.videoRoot))
+        archiveIdentity->clear();
+    if (historical) checkHistoricalImportLocked(plan, lock.fd, *historical, confirmedMetadata);
     require(!containsRecording(plan.titleDirectory), "target appeared during import");
     capacityPreflight(plan);
 
@@ -1596,7 +1779,7 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
         info.flush();
         require(static_cast<bool>(info), "metadata write failed");
     }
-    if (confirmedMetadata != nullptr) {
+    if (confirmedMetadata != nullptr || historical != nullptr) {
         std::ofstream origin(stagedRecording / ".vdr-suite-import-origin",
             std::ios::binary | std::ios::trunc);
         require(static_cast<bool>(origin), "cannot write import origin");
@@ -1694,6 +1877,8 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
     require(nonemptyRegular(stagedRecording / "index"), "VDR index missing or empty");
     require(same(before, signature(plan.sourceFile)), "source changed during media processing");
     require(fs::remove(stagedSource), "cannot remove private source snapshot");
+    if (historical) checkHistoricalImportLocked(plan, lock.fd, *historical,
+                                                confirmedMetadata, stage.path);
     rejectSymlinkComponents(plan.titleDirectory);
     require(!containsRecording(plan.titleDirectory), "duplicate appeared before commit");
 
@@ -1722,8 +1907,13 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
             "duplicate appeared before recording publication");
     const auto destination = plan.titleDirectory / leaf;
     require(!fs::exists(destination), "destination recording already exists");
+    // Historical retry also fences against an archive switch while the
+    // destination hierarchy was created.
+    if (historical) require(historical->archiveIdentity ==
+        mediaImportArchiveIdentity(plan.videoRoot), "historical retry archive identity changed");
     // Prefer the kernel's atomic no-replace operation. Older kernels and
     // some filesystems do not implement its flags.
+    if (publicationStarted) *publicationStarted = true;
     reportStage("publish");
     promoteImportRecording(stagedRecording, destination);
     newDirectories.paths.clear(); // retain directories only after visible .rec exists

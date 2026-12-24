@@ -564,12 +564,15 @@ public:
     vdrsuite::mediatools::MediaImportAgentOutcome outcome =
         vdrsuite::mediatools::MediaImportAgentOutcome::rejected;
     std::string failure;
+    std::string archiveEvidence;
+    int executions = 0;
     bool available() override { return true; }
     bool authorize(const BackendAgentCommandAssignment&,
                    const std::string&, std::uint64_t) override { return true; }
     vdrsuite::mediatools::MediaImportAgentOutcome execute(
-        const BackendAgentCommandAssignment&) override { return outcome; }
+        const BackendAgentCommandAssignment&) override { ++executions; return outcome; }
     std::string takeFailureCode() override { return failure; }
+    std::string takeFailureArchiveEvidence() override { return archiveEvidence; }
 };
 
 // Executor outcome -> durable wire result for a confirmed source deletion.
@@ -623,6 +626,67 @@ void testDeleteOutcomeResultMapping()
             : "Media import rejected without effect"));
     }
     std::remove(path.c_str());
+}
+
+// The proof travels through the actual Agent journal/result serialization
+// and is replayed with the original identity after a lost ACK, not executed.
+void testPrePublicationArchiveEvidence()
+{
+    using namespace vdrsuite::mediatools;
+    const std::string path = "/tmp/vdr-suite-import-archive-proof-state";
+    const BackendAgentCommandClientContext context{
+        "agt_client", "secret-material-at-least-thirty-two-bytes",
+        "default", "agi_current", 8};
+    for (const bool proven : {false, true}) {
+        std::remove(path.c_str());
+        DeleteOutcomeExecutor executor;
+        executor.outcome = MediaImportAgentOutcome::unknown;
+        executor.failure = proven ? "ffmpeg_failed" : "worker_failed";
+        executor.archiveEvidence = mediaImportFailureEvidence(
+            mediaImportArchiveProof("fixture archive"),
+            mediaImportSourceEvidence("/ci-only/media-in/Film.mp4", 17, 42, 2048, 100, 1234));
+        BackendAgentCommandClientConfig config;
+        config.statePath = path;
+        config.mediaImportExecutor = &executor;
+        config.commandTypes = {kMediaImportCommandType, kMediaImportReadbackCommandType};
+        ReadbackNoticeTransport transport;
+        auto& a = transport.notice;
+        a = assignment();
+        a.agentInstanceId = context.agentInstanceId;
+        a.backendGeneration = context.backendGeneration;
+        a.commandType = kMediaImportCommandType;
+        a.payload = mediaImportSelectionJson(
+            "scan_0123456789abcdef0123456789abcdef", MediaImportDecision::import);
+        a.payloadVersion = mediaImportSelectionVersion(MediaImportDecision::import, a.payload);
+        a.verificationPolicy = "reconciliation_required";
+        a.assignedAt = commandNow() - 1;
+        a.deadline = commandNow() + 240;
+        a.requestFingerprint = backendAgentCommandFingerprint(a);
+        assert(backendAgentCommandValidAssignment(a));
+        std::string reason;
+        assert(!pollBackendAgentCommand(config, context, transport, reason));
+        assert(executor.executions == 1 && transport.results == 1);
+        const auto result = transport.lastResult;
+        assert(result.resultEvidence == (proven ? executor.archiveEvidence : std::string{}));
+        assert(result.boundedDiagnostics == "media_import_failure:" + executor.failure);
+        vdrsuite::agent::commandstate::LocalState saved;
+        assert(vdrsuite::agent::commandstate::load(path, saved, reason));
+        assert(saved.resultPresent && !saved.resultAcknowledged);
+        assert(saved.result.resultEvidence == result.resultEvidence);
+        if (proven) {
+            auto current = context;
+            current.agentInstanceId = "agi_restarted";
+            ++current.backendGeneration;
+            DeleteOutcomeExecutor restarted;
+            config.mediaImportExecutor = &restarted;
+            assert(reconcileBackendAgentCommandState(config, current, transport, reason));
+            assert(reason == "historical_media_import_archive_failure_reconciled");
+            assert(transport.results == 2 && restarted.executions == 0);
+            assert(backendAgentCommandResultIdentity(transport.lastResult) ==
+                   backendAgentCommandResultIdentity(result));
+        }
+        std::remove(path.c_str());
+    }
 }
 
 void testReadbackNoticeAgentRestartDoesNotExecuteImport()
@@ -1030,6 +1094,7 @@ int main()
     testMediaToolsPollAcceptsReviewedShrinkTypes();
     testReadbackCommandContract();
     testDeleteOutcomeResultMapping();
+    testPrePublicationArchiveEvidence();
     testReadbackNoticeAgentRestartDoesNotExecuteImport();
     testReadbackCleanupResultIsDurable();
     testAddonCommandsNeverSelfAdvertise();

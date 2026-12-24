@@ -1050,6 +1050,11 @@ int main()
            recordingPart);
     std::vector<VdrRecording> actualRecordings{imported};
     auto readbackStatus = readback;
+    // A published but unconfirmed import asks for a VDR re-read, throttled.
+    assert(!coreFence.recordingReadbackDue("other-backend", 1000));
+    assert(coreFence.recordingReadbackDue("default", 1000));
+    assert(!coreFence.recordingReadbackDue("default", 1030));
+    assert(coreFence.recordingReadbackDue("default", 1061));
     readbackStatus.state = "stale";
     assert(coreFence.reconcileRecordingCache(
         "default", readbackStatus, actualRecordings, 128) == 0);
@@ -1431,8 +1436,11 @@ int main()
         unknown.claimEpoch = a.claimEpoch;
         unknown.dispatchState = "starting";
         unknown.errorCategory = "executor_unknown";
-        unknown.resultEvidence.clear();
-        unknown.boundedDiagnostics = "media_import_failure:worker_failed";
+        unknown.resultEvidence = vdrsuite::mediatools::mediaImportFailureEvidence(
+            vdrsuite::mediatools::mediaImportArchiveProof("original archive"),
+            vdrsuite::mediatools::mediaImportSourceEvidence(
+                "/source/movie.mkv", 1, 2, 3, 4, 5));
+        unknown.boundedDiagnostics = "media_import_failure:pre_publication_failed";
         unknown.completedAt = 180;
         service.setMediaImportResultApply(
             [&](const BackendAgentCommandAssignment& original,
@@ -1450,9 +1458,10 @@ int main()
             coreFence.unpublishedImportCandidates("default", generation);
         assert(candidates.size() == 1);
         const auto token = candidates.front();
-        assert(token.find(a.operationId + "|") == 0 &&
-               token.find("|" + a.commandId + "|") != std::string::npos &&
-               token.substr(token.rfind('|') + 1) == id);
+        std::string proofSource, archive;
+        assert(vdrsuite::mediatools::parseMediaImportArchiveProbe(
+            token, proofSource, archive));
+        assert(proofSource == id && archive == unknown.resultEvidence);
         assert(coreFence.unpublishedImportCandidates(
             "default", generation + 1).empty());
         const auto close = [&](const std::string& proof, std::uint64_t gen,
@@ -1474,9 +1483,32 @@ int main()
             "other", generation, {token}, 190) == 0);
         assert(coreFence.reconcileUnremovedSources("default", {id}, 190) == 0);
         assert(state() == State::outcomeUnknown);
-        assert(close(token, generation, 190) == 1);
+        // The original identity and revision remain in the token after a
+        // Generation switch; a different Agent cannot issue the proof.
+        assert(db.execute("UPDATE backend_agents SET agent_instance_id='inst_after_restart',"
+                          "backend_generation=8 WHERE agent_id='agt_test';"));
+        assert(close(token, generation, 190) == 0);
+        // Lost ACK: old exact result is delivered, not executed again.
+        assert(service.result(context(ActorType::Agent, "actor_agent"), unknown, 190).accepted);
+        const auto nextGeneration =
+            coreFence.unpublishedImportCandidates("default", generation + 1);
+        assert(nextGeneration.size() == 1 && nextGeneration.front() != token);
+        const auto freshToken = nextGeneration.front();
+        assert(close(token, generation + 1, 190) == 0);
+        assert(db.execute("UPDATE backend_agents SET agent_id='agt_other' "
+                          "WHERE agent_id='agt_test';"));
+        assert(coreFence.unpublishedImportCandidates("default", generation + 1).empty());
+        assert(close(freshToken, generation + 1, 190) == 0);
+        assert(db.execute("UPDATE backend_agents SET agent_id='agt_test',"
+                          "agent_instance_id='inst_changed' WHERE agent_id='agt_other';"));
+        assert(close(freshToken, generation + 1, 190) == 0);
+        assert(db.execute("UPDATE backend_agents SET agent_instance_id='inst_after_restart' "
+                          "WHERE agent_id='agt_test';"));
+        assert(close(freshToken, generation + 1, 190) == 1);
         assert(state() == State::failedVerified);
-        assert(close(token, generation, 191) == 0); // replayed proof
+        assert(close(freshToken, generation + 1, 191) == 0); // replayed proof
+        assert(db.execute("UPDATE backend_agents SET agent_instance_id='inst_test',"
+                          "backend_generation=7 WHERE agent_id='agt_test';"));
         std::string replayReason;
         assert(coreFence.applyResult(a, unknown, 200, replayReason));
         assert(state() == State::failedVerified);
@@ -1487,10 +1519,12 @@ int main()
             vdrsuite::addons::MediaImportOperationAdmissionStatus::accepted);
         assert(retried.operation.operationId != a.operationId);
 
-        // A killed or interrupted Worker may have published and the recording
-        // may since have moved: never eligible, whatever the filesystem says.
+        // Independent source histories: no old failure is automatically
+        // closed without archive-bound positive evidence from its execution.
+        char sourceSuffix = '4';
         for (const char* failure : {"worker_failed", "worker_signaled", "worker_interrupted",
-                 "worker_time_limit", "publication_uncertain"}) {
+                 "worker_time_limit", "publication_uncertain", "pre_publication_failed"}) {
+            apiInput.sourceId = "scan_" + std::string(32, sourceSuffix++);
             apiInput.idempotencyKey = std::string("uncertain_") + failure;
             const auto next = admission.admit(apiInput);
             const auto again = assigner.assign(
@@ -1514,6 +1548,7 @@ int main()
             lost.attemptId = b.attemptId;
             lost.claimEpoch = b.claimEpoch;
             lost.completedAt = 203;
+            lost.resultEvidence.clear(); // historical result without an archive proof
             lost.boundedDiagnostics =
                 std::string("media_import_failure:") + failure;
             service.setMediaImportResultApply(
@@ -1527,7 +1562,105 @@ int main()
                 State::outcomeUnknown);
             assert(coreFence.unpublishedImportCandidates(
                 "default", generation).empty());
+            const auto prior = operations.findById(b.operationId).operation;
+            const auto ref = prior.operationId + ":" + prior.operationRevision;
+            auto retry = apiInput;
+            retry.now = 204;
+            retry.idempotencyKey = "historical_controlled";
+            using Admission = vdrsuite::addons::MediaImportOperationAdmissionStatus;
+            // Direct admission of the unresolved source may not bypass recovery.
+            assert(admission.admit(retry).status == Admission::conflict);
+            retry.historicalRetry = ref;
+            // The six legacy failure modes are deliberately NOT automatic
+            // proof. All require a separate explicitly authorized retry.
+            assert(!coreFence.historicalRetrySelection(retry.actorId, retry.backendId,
+                retry.sourceId, ref, retry.now).empty());
+            assert(coreFence.historicalRetrySelection("unprivileged_actor", retry.backendId,
+                retry.sourceId, ref, retry.now).empty());
+            assert(coreFence.historicalRetrySelection(retry.actorId, "another-backend",
+                retry.sourceId, ref, retry.now).empty());
+            auto wrong = retry;
+            wrong.historicalRetry += "9";
+            assert(admission.admit(wrong).status == Admission::conflict);
+            wrong = retry;
+            wrong.approveVideoReencode = true;
+            assert(admission.admit(wrong).status == Admission::conflict);
+            wrong = retry;
+            wrong.sourceId = "scan_" + std::string(32, 'f');
+            assert(admission.admit(wrong).status == Admission::conflict);
+            const auto recovery = admission.admit(retry);
+            assert(recovery.status == Admission::accepted);
+            assert(recovery.operation.operationId != prior.operationId);
+            const auto payload = operations.findPayloadByOperationId(recovery.operation.operationId);
+            assert(payload.ok() && payload.payload.payloadVersion == 10);
+            assert(vdrsuite::mediatools::mediaImportHistoricalReference(payload.payload.payload) == ref);
+            const auto replay = admission.admit(retry);
+            assert(replay.status == Admission::replayed &&
+                replay.operation.operationId == recovery.operation.operationId);
+            retry.idempotencyKey += "_two";
+            assert(admission.admit(retry).status == Admission::conflict);
+            const auto recoveryAssignment = assigner.assign(
+                context(ActorType::System, "system_admin"),
+                recovery.operation.operationId, 205);
+            assert(recoveryAssignment.accepted);
+            assert(operations.findById(prior.operationId).operation.state == State::outcomeUnknown);
+            assert(operations.findById(prior.operationId).operation.operationRevision ==
+                prior.operationRevision);
+            if (std::string(failure) == "worker_failed") {
+                const auto& c = recoveryAssignment.assignment;
+                auto retryReceipt = ack;
+                retryReceipt.commandId = c.commandId;
+                retryReceipt.requestFingerprint = c.requestFingerprint;
+                retryReceipt.jobId = c.jobId;
+                retryReceipt.attemptId = c.attemptId;
+                retryReceipt.claimEpoch = c.claimEpoch;
+                retryReceipt.receivedAt = 206;
+                assert(service.receipt(context(ActorType::Agent, "actor_agent"),
+                    retryReceipt, 206).accepted);
+                char rootTemplate[] = "/tmp/vdr-suite-historical-XXXXXX";
+                assert(::mkdtemp(rootTemplate));
+                const auto recordingDir = std::filesystem::path(rootTemplate) / "new.rec";
+                assert(std::filesystem::create_directory(recordingDir));
+                auto recovered = mediaOutcome;
+                recovered.commandId = c.commandId;
+                recovered.requestFingerprint = c.requestFingerprint;
+                recovered.jobId = c.jobId;
+                recovered.attemptId = c.attemptId;
+                recovered.claimEpoch = c.claimEpoch;
+                recovered.completedAt = 207;
+                // Even if an Agent erroneously includes cleanup evidence,
+                // the Core readback notice for a historical retry cannot delete.
+                recovered.resultEvidence = vdrsuite::mediatools::mediaImportResultEvidence(
+                    vdrsuite::mediatools::recordingPathEvidence(recordingDir.string()), sourceProof);
+                service.setMediaImportResultApply(
+                    [&](const BackendAgentCommandAssignment& original,
+                        const BackendAgentCommandResult& outcome, std::string& why) {
+                        return coreFence.applyResult(original, outcome, 207, why);
+                    });
+                assert(service.result(context(ActorType::Agent, "actor_agent"),
+                    recovered, 207).accepted);
+                auto newReadback = readback;
+                newReadback.startedAt = "1970-01-01 00:03:28";
+                newReadback.finishedAt = "1970-01-01 00:03:29";
+                auto newRecording = imported;
+                newRecording.backendNativeId = recordingDir.string();
+                newRecording.path = recordingDir.string();
+                assert(coreFence.reconcileRecordingCache(
+                    "default", newReadback, {newRecording}, 210) == 1);
+                const auto notification = commands.findAssignmentForOperation(
+                    "default", c.operationId, vdrsuite::mediatools::kMediaImportReadbackCommandType);
+                assert(notification && notification->payloadVersion == 1);
+                std::string selected, command, proof, cleanup;
+                assert(vdrsuite::mediatools::parseMediaImportReadbackPayload(
+                    notification->payload, selected, command, proof, cleanup) && cleanup.empty());
+                assert(operations.findById(prior.operationId).operation.state == State::outcomeUnknown);
+                assert(operations.findById(c.operationId).operation.state == State::succeeded);
+                assert(coreFence.historicalRetrySelection(retry.actorId, retry.backendId,
+                    retry.sourceId, ref, 211).empty());
+                std::filesystem::remove_all(rootTemplate);
+            }
         }
+        std::cout << "HISTORICAL_IMPORT_RETRY_LEDGER_AND_CLEANUP=PASS\n";
     }
 
     // Poll isolation: a long SQLite statement on the main daemon handle

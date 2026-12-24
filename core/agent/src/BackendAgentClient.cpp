@@ -3,6 +3,7 @@
 #include "BackendAgentBasicAuthorization.h"
 #include "MediaToolsAgentExecutor.h"
 #include "MediaImport.h"
+#include "MediaImportRecordingEvidence.h"
 #include "SuiteBridgeControlSocketPath.h"
 #include "BackendAgentChannelObservation.h"
 #include "BackendAgentChannelObservationJson.h"
@@ -429,7 +430,8 @@ std::size_t skipSpace(const std::string& body, std::size_t position)
     return position;
 }
 
-bool jsonString(const std::string& body, const std::string& key, std::string& value)
+bool jsonString(const std::string& body, const std::string& key, std::string& value,
+                std::size_t maximumBytes = 4096)
 {
     value.clear();
     const std::string needle = "\"" + key + "\"";
@@ -446,7 +448,7 @@ bool jsonString(const std::string& body, const std::string& key, std::string& va
         if (character == '"') return true;
         if (character == '\\' || static_cast<unsigned char>(character) < 0x20U) return false;
         value.push_back(character);
-        if (value.size() > 4096) return false;
+        if (value.size() > maximumBytes) return false;
     }
     return false;
 }
@@ -2501,24 +2503,23 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
         }), unprovenProbeTokens_.end());
     if (scanError.empty() && !pendingMediaImportProbeTokens_.empty()) {
         std::istringstream probes(pendingMediaImportProbeTokens_);
-        std::vector<std::string> tokens, wanted;
+        std::vector<std::string> tokens;
         for (std::string token; std::getline(probes, token, ',');) {
             if (std::any_of(unprovenProbeTokens_.begin(),
                     unprovenProbeTokens_.end(), [&](const auto& entry) {
                         return entry.first == token;
                     })) continue;
-            const auto id = token.substr(token.rfind('|') + 1);
-            if (std::find(ids.begin(), ids.end(), id) == ids.end()) continue;
+            std::string id, proof;
+            if (!vdrsuite::mediatools::parseMediaImportArchiveProbe(token, id, proof) ||
+                std::find(ids.begin(), ids.end(), id) == ids.end()) continue;
             tokens.push_back(token);
-            if (std::find(wanted.begin(), wanted.end(), id) == wanted.end())
-                wanted.push_back(id);
         }
-        const auto proven = wanted.empty() ? std::vector<std::string>{}
-            : config_.mediaImportExecutor->unpublishedSources(wanted);
+        const auto proven = tokens.empty() ? std::vector<std::string>{}
+            : config_.mediaImportExecutor->unpublishedArchiveTokens(tokens);
         std::string answer;
         for (const auto& token : tokens)
             if (std::find(proven.begin(), proven.end(),
-                    token.substr(token.rfind('|') + 1)) != proven.end())
+                    token) != proven.end())
                 answer += (answer.empty() ? "\"" : ",\"") +
                     jsonEscape(token) + "\"";
             else
@@ -2579,9 +2580,15 @@ bool BackendAgentClientRuntime::publishMediaImportSourceObservation(
     pendingMediaImportPreviewDurationHint_ = 0;
     pendingMediaImportProbeTokens_.clear();
     std::string probeRequest;
-    if (jsonString(response.body, "probeTokens", probeRequest) &&
-        probeRequest.size() <= 16U * 321U)
+    if (jsonString(response.body, "probeTokens", probeRequest, 17U * 321U) &&
+        probeRequest.size() <= 17U * 321U)
+    {
         pendingMediaImportProbeTokens_ = probeRequest;
+        // Core still waits for a published recording to appear.
+        if (("," + probeRequest + ",").find(",refresh-recordings,") !=
+            std::string::npos)
+            try { config_.mediaImportExecutor->refreshRecordings(); } catch (...) {}
+    }
     std::string requestedPreview;
     if (jsonString(response.body, "previewSourceId", requestedPreview) &&
         requestedPreview.size() >= 16U && requestedPreview.size() <= 64U &&
