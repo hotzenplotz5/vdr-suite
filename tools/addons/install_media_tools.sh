@@ -13,6 +13,39 @@ if [ "${1:-}" = reconcile-handler-approvals ]; then
   exec python3 "$SCRIPT_DIR/reconcile_media_tools_approvals.py" \
     --backend-id "$2" --approved-sha256 "$3" --confirm "$4"
 fi
+# Explicit reviewed update of an existing local installation. The existing
+# transaction checks the complete previous runtime, including frontend bytes.
+# Both stages must be assembled from the integrated Suite revision, not an
+# older feature branch. Approval rotation remains an explicit operator choice.
+if [ "${1:-}" = live-update-approved ]; then
+  [ "$#" -eq 8 ] ||
+    stop 'Usage: install_media_tools.sh live-update-approved OLD_STAGE NEW_STAGE OLD_SHA256 NEW_SHA256 NEW_ROOT_BACKUP_DIR BACKEND LIVE-UPDATE-AND-ROTATE-REVIEWED'
+  [ "$8" = LIVE-UPDATE-AND-ROTATE-REVIEWED ] || stop 'explicit update and rotation review required'
+  SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P) || stop 'script path unavailable'
+  # Refuse missing/revoked approvals before changing runtime files.
+  python3 - "$SCRIPT_DIR" "$7" "$4" "$5" <<'PYTHON'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from reconcile_media_tools_approvals import approval_paths, read_existing
+backend, old, new = sys.argv[2:]
+for index, path in enumerate(approval_paths(Path("/"), backend)):
+    record = read_existing(path, backend if index else "")
+    if record["sha256"] != old:
+        raise SystemExit("existing approval differs from reviewed previous digest")
+PYTHON
+  python3 "$SCRIPT_DIR/media_tools_runtime_transaction.py" live-update \
+    --previous-stage "$2" --new-stage "$3" --live-root / \
+    --previous-approved-sha256 "$4" --new-approved-sha256 "$5" \
+    --backup-dir "$6" --confirm LIVE-UPDATE-REVIEWED
+  # The transaction leaves both services stopped. Never start them if
+  # approval reconciliation fails; retain the transaction and approval backups.
+  python3 "$SCRIPT_DIR/reconcile_media_tools_approvals.py" \
+    --backend-id "$7" --approved-sha256 "$5" --confirm EXISTING-APPROVALS-ONLY ||
+    stop "runtime updated; approval reconciliation failed; services must remain stopped; backup=$6"
+  echo 'MEDIA_TOOLS_APPROVED_UPDATE=PASS SERVICES=STOPPED'
+  exit 0
+fi
 # Explicit offline rollback from the immutable root-owned update backup.
 if [ "${1:-}" = live-rollback ]; then
   [ "$#" -eq 5 ] ||
@@ -75,6 +108,7 @@ if [ "$#" -eq 1 ] && { [ "$1" = "--help" ] || [ "$1" = "-h" ]; }; then
   echo 'Usage: install_media_tools.sh COMMIT (--prepare|REVIEWED_SHA256) BACKEND [SOURCE_ROOT VIDEO_ROOT] [PREPARED_WORKDIR]'
   echo 'Reuse prepared: install_media_tools.sh prepare ABSOLUTE_WORKDIR REVIEWED_SHA256'
   echo 'Handler-only: install_media_tools.sh reconcile-handler-approvals BACKEND REVIEWED_SHA256 EXISTING-APPROVALS-ONLY'
+  echo 'Reviewed update with existing approval rotation: install_media_tools.sh live-update-approved OLD_STAGE NEW_STAGE OLD_SHA256 NEW_SHA256 NEW_ROOT_BACKUP_DIR BACKEND LIVE-UPDATE-AND-ROTATE-REVIEWED'
   echo 'Explicit offline live update: install_media_tools.sh live-update OLD_STAGE NEW_STAGE OLD_SHA256 NEW_SHA256 NEW_ROOT_BACKUP_DIR LIVE-UPDATE-REVIEWED'
   echo 'Explicit offline live rollback: install_media_tools.sh live-rollback BACKUP_DIR OLD_SHA256 NEW_SHA256 LIVE-ROLLBACK-REVIEWED'
   echo 'Isolated test only: install_media_tools.sh (update|rollback) OLD_STAGE NEW_STAGE SYNTHETIC_ROOT OLD_SHA256 NEW_SHA256 ISOLATED-ONLY'
