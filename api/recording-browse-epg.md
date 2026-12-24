@@ -274,4 +274,20 @@ Kodi/Plex and real TV collection presentation have not yet been verified.
 
 `GET /api/v1/recordings?backendId=...&view=new&limit=12&offset=0` uses the same newest-recording query as Web Home. `view=movies` requires `movieReleaseYearFrom` and `movieReleaseYearTo` (inclusive) and reuses the Web owner's release-date order and manual metadata overlay. Both return the existing offset browse response with recording-only items and optional subtitle. Movie items additionally expose the effective `releaseDate` from the same native/manual query selection. Home cards optionally carry the existing opaque `preferredArtworkId`; a locked manual assignment takes precedence over cached artwork, with no fallback to old artwork when the selected manual poster is absent. No native path or extra permission. The legacy keyset and folder views remain unchanged.
 
+### Optional native match proof (NP.3b)
+
+`nativeMatch=1` adds `nativeMatchProof` (64 lowercase hex characters) to each
+recording card of `view=folders` (recording items and single-recording leaves),
+`view=new`, `view=movies`, `view=movie-collection` and
+`GET /api/v1/genres/recordings`. The value is identical to the one returned by
+`GET /api/v1/recordings/{recordingId}?backendId=...&nativeMatch=1`, so a local
+VDR integration needs no per-card detail read. It is computed from the row the
+card was projected from. Folder groups, their representative cover, genre
+facets and the flat cursor collection carry no proof; the latter two reject the
+parameter, as do repeated or other values. Offset paging is unchanged; send the
+parameter with every page. Without it the representation is unchanged.
+Authentication and the exact backend `recordings.view` grant are the existing
+ones, and no cache header is required for admission. The proof only shows
+equality; it never authorizes playback, deletion or another action.
+
 The Web recent-movies rail uses `view=movies`, passes original response pages to its existing Home cache ticket, and preserves its year labels, release-date order, load-more/prefetch, and the existing recording detail owner. Only missing older-route support or a first page lacking the additive release date uses the established legacy query; HTTP authorization and provider failures never trigger fallback. Poster requests use the existing `variant=home` preview. The optional persisted card cache admits only scoped, authenticated page evidence; its public artwork URLs are backend-bound, not credentials. Public artwork byte responses remain subject to the existing preview cache policy.
