@@ -108,6 +108,24 @@ class RecordingCacheWiringTest(unittest.TestCase):
         self.assertIn("resolveOrCreatePage(", section)
         self.assertIn("projectPublicGenreRecordingCard(", section)
 
+    def test_detail_and_cards_share_one_native_match_proof_without_extra_reads(self):
+        source = (ROOT / "core/daemon/src/DaemonRuntimeInitialization.cpp").read_text()
+        self.assertNotIn("suiteosd-native-match/1", source)
+        detail = source.split("registerRecordingDetailLookup(", 1)[1].split(
+            "registerGenreCollectionLookup(", 1)[0]
+        self.assertIn("publicRecordingNativeMatchProof(", detail)
+        cards = source.split("registerRecordingCollectionLookup(", 1)[1].split(
+            "// M1: the same warmed backend cache", 1)[0]
+        # Folder leaf, folder recording, movie collection and New/Movies.
+        self.assertEqual(cards.count("addPublicNativeMatchProof("), 4)
+        self.assertNotIn("child.representativeRecording,\n                                entry", cards)
+        genre = source.split("registerGenreCollectionLookup(", 1)[1].split(
+            "registerEpgGenreLookup(", 1)[0]
+        self.assertEqual(genre.count("addPublicNativeMatchProof("), 1)
+        helper = source.split("bool addPublicNativeMatchProof(", 1)[1].split("\n}", 1)[0]
+        for lookup in ("find", "Repository", "Controller", "resolve"):
+            self.assertNotIn(lookup, helper)
+
     def test_startup_snapshot_stays_lightweight(self):
         source = (ROOT / "core/vdr/include/VdrSnapshotBuilder.h").read_text()
         startup = source.split("VdrSnapshot buildStartupSnapshot() const", 1)[1].split(

@@ -29,6 +29,8 @@ PublicRecordingCollectionItem recording(const char* id)
     value.durationKnown = true;
     value.description = "Kurzbeschreibung";
     value.sizeMb = 2048;
+    // Set unconditionally: the serializer must honour the opt-in.
+    value.nativeMatchProof = std::string(64U, id[35]);
     return value;
 }
 }
@@ -259,13 +261,57 @@ int main()
     assert(newly.body.find("backendNativeId") == std::string::npos);
     assert(newly.body.find("releaseDate") == std::string::npos);
     assert(newly.body.find("movieCollection") == std::string::npos);
-    for (const std::string& query : {"view=movies", "view=new&movieReleaseYearFrom=2022",
+    for (const std::string query : {"view=movies", "view=new&movieReleaseYearFrom=2022",
                                     "view=movies&movieReleaseYearFrom=2026&movieReleaseYearTo=2022"}) {
         ApiResponse invalidHome;
         assert(runtime.tryHandleGet("/api/v1/recordings?backendId=backend-a&" + query,
             "actor:tv", "home-invalid", "", invalidHome, "", "", {"backend-a"}));
         assert(invalidHome.statusCode == 400);
     }
+    const std::string proofField = "\"nativeMatchProof\":\"";
+    for (const auto* plain : {&folders, &children, &direct, &movies, &newly, &groupFirst})
+        assert(plain->body.find("nativeMatchProof") == std::string::npos);
+    const std::vector<std::pair<std::string, char>> provenViews = {
+        {"view=folders&limit=1&offset=1", '1'},
+        {"view=folders&limit=1&offset=2", '2'},
+        {"view=new&limit=1", '3'},
+        {"view=movies&movieReleaseYearFrom=2022&movieReleaseYearTo=2026&limit=1", '3'},
+        {"view=movie-collection&limit=1&movieCollectionOf=rec_00000000000000000000000000000003"
+         "&movieCollectionKey=mc1_0123456789abcdef0123456789abcdef", '1'}};
+    for (const auto& view : provenViews) {
+        ApiResponse proven;
+        assert(runtime.tryHandleGet(
+            "/api/v1/recordings?backendId=backend-a&" + view.first + "&nativeMatch=1",
+            "actor:tv", "browse-proof", "", proven, "", "", {"backend-a"}));
+        assert(proven.statusCode == 200);
+        assert(proven.headers.at("Cache-Control") == "no-store");
+        assert(proven.body.find(proofField + std::string(64U, view.second) + "\"") !=
+            std::string::npos);
+        assert(proven.body.find("backendNativeId") == std::string::npos);
+    }
+    // A folder group and its representative cover are not recording cards.
+    ApiResponse provenGroups;
+    assert(runtime.tryHandleGet(
+        "/api/v1/recordings?backendId=backend-a&view=folders&limit=1&nativeMatch=1",
+        "actor:tv", "browse-proof-group", "", provenGroups, "", "", {"backend-a"}));
+    assert(provenGroups.statusCode == 200 && provenGroups.body == folders.body);
+    for (const std::string query : {
+        "nativeMatch=1", "view=new&nativeMatch=0", "view=new&nativeMatch=true",
+        "view=new&nativeMatch=", "view=new&nativeMatch=1&nativeMatch=1"}) {
+        ApiResponse bad;
+        assert(runtime.tryHandleGet("/api/v1/recordings?backendId=backend-a&" + query,
+            "actor:tv", "browse-proof-invalid", "", bad, "", "", {"backend-a"}));
+        assert(bad.statusCode == 400);
+    }
+    ApiResponse proofScope, proofAnonymous;
+    assert(runtime.tryHandleGet(
+        "/api/v1/recordings?backendId=backend-a&view=new&nativeMatch=1",
+        "actor:tv", "browse-proof-scope", "", proofScope, "", "", {"backend-b"}));
+    assert(proofScope.statusCode == 400);
+    assert(runtime.tryHandleGet(
+        "/api/v1/recordings?backendId=backend-a&view=new&nativeMatch=1",
+        "", "browse-proof-anon", "", proofAnonymous, "", "", {"backend-a"}));
+    assert(proofAnonymous.statusCode == 401);
     ApiResponse invalidFolder;
     assert(runtime.tryHandleGet(
         "/api/v1/recordings?backendId=backend-a&view=folders&folderId=/srv/private",
@@ -309,7 +355,7 @@ int main()
         {"backend-b"}));
     assert(wrongScope.statusCode == 409);
 
-    for (const std::string& invalid : {
+    for (const std::string invalid : {
              "limit=0", "limit=101", "sort=startTime",
              "order=desc", "offset=5", "backendId=backend-b"})
     {
@@ -452,14 +498,14 @@ int main()
         "/api/v1/search?backendId=backend-a&query=Hobbit&limit=50&from=1791565200&until=1791572400",
         "actor:tv", "combined-wide", "", wideCombined, "", "", {"backend-a"}));
     assert(wideCombined.statusCode == 200 && combinedLookups == 2);
-    for (const std::string& invalid : {"limit=51", "from=abc", "from=1&from=2", "until=1234567890123"}) {
+    for (const std::string invalid : {"limit=51", "from=abc", "from=1&from=2", "until=1234567890123"}) {
         ApiResponse response;
         assert(runtime.tryHandleGet(
             "/api/v1/search?backendId=backend-a&query=Hobbit&" + invalid,
             "actor:tv", "invalid-combined", "", response, "", "", {"backend-a"}));
         assert(response.statusCode == 400 && combinedLookups == 2);
     }
-    for (const std::string& invalid : {
+    for (const std::string invalid : {
         "backendId=backend-a&query=Hobbit&from=1791565200",
         "backendId=backend-a&query=%GG",
         "backendId=backend-a&query=a",
