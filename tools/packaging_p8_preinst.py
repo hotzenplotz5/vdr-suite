@@ -71,7 +71,10 @@ def manifest_entries(repo, package):
             continue
         parts = Path(entry).parts
         if (entry.startswith("/") or ".." in parts or
-                not SAFE_PATH.fullmatch(entry) or
+                not (SAFE_PATH.fullmatch(entry) or
+                     re.fullmatch(
+                         r"usr/lib/systemd/system/[a-zA-Z0-9_.+\-]+@\.service",
+                         entry)) or
                 ("*" in entry and (entry.count("*") != 1 or
                                    not entry.endswith(".*"))) or
                 "?" in entry or "[" in entry):
