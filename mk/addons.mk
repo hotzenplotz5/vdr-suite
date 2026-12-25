@@ -1009,3 +1009,10 @@ test-addon-media-fileop: addon-media-fileop
 		addons/media-tools/tests/test_media_fileop.cpp -lcrypto \
 		-o "$(BUILD_DIR)/addons/test_media_fileop"
 	"$(BUILD_DIR)/addons/test_media_fileop" "$(BUILD_DIR)/addons/vdr-suite-media-fileop"
+
+# Shared package staging for Debian and MLD.
+.PHONY: install-addon-media-fileop
+install-addon-media-fileop:
+	install -D -m 0755 "$(BUILD_DIR)/addons/vdr-suite-media-fileop" "$(DESTDIR)/usr/libexec/vdr-suite/vdr-suite-media-fileop"
+	install -D -m 0644 packaging/systemd/vdr-suite-media-fileop.socket "$(DESTDIR)$(SYSTEMDUNITDIR)/vdr-suite-media-fileop.socket"
+	install -D -m 0644 packaging/systemd/vdr-suite-media-fileop@.service "$(DESTDIR)$(SYSTEMDUNITDIR)/vdr-suite-media-fileop@.service"

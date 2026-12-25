@@ -158,11 +158,15 @@ FILES:${PN}:append = " /usr/lib/vdr-suite/native-media-layout.conf /usr/lib/vdr-
 RDEPENDS:${PN}:append = " python3-core python3-modules"
 
 # MPERM fileop helper and socket units (MLD 6.6)
-do_install:append:mperm_fileop() {
-    install -d ${D}${libexecdir}/vdr-suite ${D}${systemd_system_unitdir}
-    if [ -f "${B}/build/addons/vdr-suite-media-fileop" ]; then
-        install -m 0755 "${B}/build/addons/vdr-suite-media-fileop" ${D}${libexecdir}/vdr-suite/vdr-suite-media-fileop
-    fi
-    install -m 0644 "${S}/packaging/systemd/vdr-suite-media-fileop.socket" ${D}${systemd_system_unitdir}/
-    install -m 0644 "${S}/packaging/systemd/vdr-suite-media-fileop@.service" ${D}${systemd_system_unitdir}/
+do_compile:append() {
+    oe_runmake -C "${S}" addon-media-fileop BUILD_DIR="${B}/mperm-build"
 }
+
+do_install:append() {
+    oe_runmake -C "${S}" install-addon-media-fileop \
+        BUILD_DIR="${B}/mperm-build" \
+        DESTDIR="${D}" \
+        SYSTEMDUNITDIR="${systemd_system_unitdir}"
+}
+
+FILES:${PN}:append = " /usr/libexec/vdr-suite/vdr-suite-media-fileop ${systemd_system_unitdir}/vdr-suite-media-fileop.socket ${systemd_system_unitdir}/vdr-suite-media-fileop@.service"
