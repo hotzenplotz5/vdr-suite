@@ -1399,7 +1399,49 @@ def reconcile_media_paths():
               f"sources_direct={direct}/{len(set(sources))}")
 
 
+def reconcile_media_fileop_socket():
+    """Configure the optional file helper for the Agent account."""
+    socket = "vdr-suite-media-fileop.socket"
+    helper = Path("/usr/libexec/vdr-suite/vdr-suite-media-fileop")
+
+    if not helper.is_file():
+        return
+
+    unit = properties()
+    user = unit["User"]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", user):
+        raise NotReady("invalid fileop Agent account")
+
+    account = pwd.getpwnam(user)
+    if account.pw_uid == 0:
+        raise NotReady("privileged fileop Agent account")
+
+    directory = Path("/run/systemd/system") / (socket + ".d")
+    directory.mkdir(mode=0o755, exist_ok=True)
+
+    override = directory / "30-agent-owner.conf"
+    desired = (
+        "[Socket]\n"
+        "SocketUser=" + user + "\n"
+        "SocketMode=0600\n"
+    )
+
+    changed = not override.exists() or override.read_text() != desired
+
+    if changed:
+        atomic_media_file(override, desired)
+        command(["systemctl", "daemon-reload"])
+        command(["systemctl", "restart", socket])
+    else:
+        command(["systemctl", "start", socket])
+
+
 def reconcile_optional_media_policy():
+    try:
+        reconcile_media_fileop_socket()
+    except (NotReady, OSError, KeyError) as error:
+        print("MEDIA_FILEOP_SOCKET=DEFERRED: " + type(error).__name__,
+              file=sys.stderr)
     try:
         reconcile_media_paths()
     except (NotReady, OSError, UnicodeError, KeyError) as error:

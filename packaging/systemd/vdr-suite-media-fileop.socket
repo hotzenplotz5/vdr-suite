@@ -3,7 +3,7 @@ Description=VDR-Suite media file operation socket
 
 [Socket]
 ListenStream=/run/vdr-suite-media-fileop.sock
-SocketMode=0660
+SocketMode=0600
 Accept=yes
 MaxConnections=4
 
