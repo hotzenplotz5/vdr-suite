@@ -10,3 +10,6 @@ usr/share/man/man8/vdr-suite-backend-agent-command-admin.8
 usr/share/man/man8/vdr-suite-backend-agent-autostart.8
 usr/lib/systemd/system/vdr-suite-backend-agent.service
 etc/vdr-suite/backend-agent.conf
+usr/libexec/vdr-suite/vdr-suite-media-fileop
+usr/lib/systemd/system/vdr-suite-media-fileop.socket
+usr/lib/systemd/system/vdr-suite-media-fileop@.service
