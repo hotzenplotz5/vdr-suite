@@ -84,7 +84,8 @@ inline std::optional<std::vector<std::string>> call(const std::vector<std::strin
     while (answer.size() < 4096 && (count = ::read(fd, buffer, sizeof(buffer))) > 0)
         answer.append(buffer, static_cast<std::size_t>(count));
     ::close(fd);
-    if (answer.empty())
+    // Only a complete response terminated by EOF is authoritative.
+    if (count != 0 || answer.empty() || answer.back() != '\0')
         return std::vector<std::string>{};
     return split(answer);
 #endif
