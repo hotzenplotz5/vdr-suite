@@ -1,0 +1,11 @@
+[Unit]
+Description=VDR-Suite media file operation socket
+
+[Socket]
+ListenStream=/run/vdr-suite-media-fileop.sock
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

@@ -1266,7 +1266,6 @@ class AutostartTests(unittest.TestCase):
             patch.object(subject, "read_config", return_value="default"),
             patch.object(subject, "channel_observation_source"),
             patch.object(subject, "apply_native_media_policy"),
-            patch.object(subject, "reconcile_optional_media_policy"),
             patch.object(subject, "properties", return_value=unit),
             patch.object(subject, "check_identity",
                          return_value=("agt_existing", "default")),
@@ -1314,7 +1313,6 @@ class AutostartTests(unittest.TestCase):
             patch.object(subject, "read_config", return_value="default"),
             patch.object(subject, "channel_observation_source"),
             patch.object(subject, "apply_native_media_policy"),
-            patch.object(subject, "reconcile_optional_media_policy"),
             patch.object(subject, "properties", return_value=unit),
             patch.object(subject, "check_identity",
                          return_value=("agt_original", "default")),
@@ -1706,9 +1704,7 @@ class MldSharedDataDirectoryTest(unittest.TestCase):
         self.video.chmod(0o777)
         self.source = self.folder("Eigene Filme \u00c4/Kino")
         self.account = subject.pwd.getpwnam("nobody")
-        self.uuid = "uuid-1"
         for name, value in (("MEDIA_ACL_GRANTS", self.base / "grants.json"),
-                            ("filesystem_identity", lambda fd: self.uuid),
                             ("mld_native_video_layout", lambda: True)):
             patcher = patch.object(subject, name, value)
             patcher.start()
@@ -1812,10 +1808,8 @@ class MldSharedDataDirectoryTest(unittest.TestCase):
         self.assertTrue(subject.load_acl_grants())  # kept for a later retry
         fresh = self.folder("Neu")
         self.run_grants(fresh)
-        self.uuid = "uuid-2"  # another filesystem mounted at the same place
-        self.assertEqual(self.run_grants(fresh), set())
 
-    def test_links_system_folders_and_unprovable_identity_are_refused(self):
+    def test_links_system_folders_and_missing_authority_are_refused(self):
         etc = self.folder("etc", None)
         (etc / "passwd").write_text("x")
         (etc / "looks-like-video.mkv").write_text("not media")
@@ -1826,9 +1820,6 @@ class MldSharedDataDirectoryTest(unittest.TestCase):
         for path in (etc, link, shared, self.data, self.video):
             self.assertEqual(self.run_grants(path), set(), path)
         self.assertEqual(self.run_grants(self.source, authority=False), set())
-        with patch.object(subject, "filesystem_identity",
-                          side_effect=subject.NotReady("unknown")):
-            self.assertEqual(self.run_grants(self.source), set())
         self.assertIsNone(self.acl(self.source))
 
     def test_reconciliation_publishes_quoted_paths_and_revokes(self):
@@ -1890,7 +1881,6 @@ class MldGrantProtocolTest(unittest.TestCase):
         for name, value in (
                 ("MEDIA_ACL_GRANTS", self.record),
                 ("mld_native_video_layout", lambda: True),
-                ("filesystem_identity", lambda fd: "fixture-uuid"),
                 ("open_below_data", lambda path, data, uid: os.open(
                     path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)),
                 ("read_root_owned_media_dropin", lambda path, **kwargs: path.read_text()),

@@ -373,3 +373,5 @@ Neustarts. Bei Quellenentfernung und unter dem bestehenden Inventarlock
 werden eigene ACLs widerrufen, solange das ursprüngliche Objekt
 nachweisbar bleibt. Keine neue Benutzerfreigabe. Die Grenzen und
 Abnahme stehen in [MT.MLD9.1](../../addons/media-tools/ROADMAP.md#mtmld91--autorisierte-identitätsgebundene-und-rücknehmbare-mld-acls).
+
+- MPERM: Dynamische Agent-Gruppe über systemd-Drop-in (`10-agent-group.conf`), keine fest codierten Medienpfade, Diagnose ohne `findmnt`-Pflicht.

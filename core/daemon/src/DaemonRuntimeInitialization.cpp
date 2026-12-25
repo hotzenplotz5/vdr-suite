@@ -1025,8 +1025,10 @@ bool DaemonRuntime::initialize()
         auto requests = mediaImportOperationFence_->unpublishedImportCandidates(
             backend, generation);
         if (mediaImportOperationFence_->recordingReadbackDue(backend, observedAt)) {
-            // Ask VDR to re-read; normal inventory refresh confirms later.
+            // Ask VDR to re-read, and re-read the inventory ourselves: VDR
+            // sends no change event if it already knew the recording.
             requests.push_back("refresh-recordings");
+            recordingCacheRefreshQueue_.request(backend);
         }
         return requests;
     };
