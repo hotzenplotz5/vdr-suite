@@ -110,6 +110,11 @@
 +    unittest.main()
 --- a/tools/vdr_suite_backend_agent_autostart.py
 +++ b/tools/vdr_suite_backend_agent_autostart.py
+@@ -11,3 +11,4 @@
+ import argparse
++import errno
+ import ipaddress
+ import json
 @@ -1018,25 +1018,6 @@
          os.close(fd)
          raise
@@ -209,6 +214,14 @@
  def reconcile_optional_media_policy():
 --- a/tools/test_packaging_backend_agent_autostart.py
 +++ b/tools/test_packaging_backend_agent_autostart.py
+@@ -1268,3 +1268,2 @@
+             patch.object(subject, "apply_native_media_policy"),
+-            patch.object(subject, "reconcile_optional_media_policy"),
+             patch.object(subject, "properties", return_value=unit),
+@@ -1316,3 +1315,2 @@
+             patch.object(subject, "apply_native_media_policy"),
+-            patch.object(subject, "reconcile_optional_media_policy"),
+             patch.object(subject, "properties", return_value=unit),
 @@ -1706,9 +1706,7 @@
          self.video.chmod(0o777)
          self.source = self.folder("Eigene Filme \u00c4/Kino")
