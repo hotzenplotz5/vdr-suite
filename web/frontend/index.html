@@ -313,7 +313,7 @@
     /* Match Image Gallery's runtime order (100), before metrics (110/120). */
     #detail:has(.module-tab.active[data-module="overview"]) > [data-home-zone="music"] { order: 90; min-width: 0; }
     #detail:has(.module-tab.active[data-module="overview"]) > [data-home-zone="image-gallery"] { order: 100; min-width: 0; }
-    #detail:has(.module-tab.active[data-module="overview"]) > [data-home-zone="weather"] { order: 130; min-width: 0; }
+    #detail:has(.module-tab.active[data-module="overview"]) > [data-home-zone="weather"] { order: 105; min-width: 0; }
     #detail [data-home-zone="weather"][hidden] { display: none; }
     .suite-music-home-status { padding: .25rem 1rem .75rem; color: #94a3b8; }
     #detail [data-home-zone="image-gallery"][hidden], #detail [data-home-zone="music"][hidden] { display: none; }
@@ -912,6 +912,7 @@
         <nav id="module-nav" class="module-nav" aria-label="Backend-Module" data-i18n-aria-label="shell.backendModules">
           <button type="button" class="module-tab active" data-module="overview" data-i18n="module.overview">Home</button>
           <button type="button" class="module-tab" data-module="channels2" data-i18n="module.channels">Kanäle</button>
+          <button type="button" class="module-tab" data-module="iptv" hidden disabled>IPTV</button>
           <button type="button" class="module-tab" data-module="recordings2" data-i18n="module.recordings">Aufnahmen</button>
           <button type="button" class="module-tab media-import-tab" data-module="media-import" hidden disabled>Media Tools</button>
           <button type="button" class="module-tab" data-module="genres">Genres</button>

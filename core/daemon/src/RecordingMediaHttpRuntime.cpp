@@ -89,6 +89,7 @@ int runRecordingMediaHttpRuntime(
     const HttpListenerWakeup& lifecycleWakeup,
     std::function<void(const std::string&)> onIndexCompleted,
     MusicMediaSessionRuntime*& musicRuntime,
+    LiveMediaSessionController*& liveController,
     std::shared_ptr<DeviceLiveEventHub> eventHub,
     std::function<bool(const vdrsuite::agent::native_replay::Observation&)> consumeNativeReplay)
 {
@@ -1044,7 +1045,8 @@ int runRecordingMediaHttpRuntime(
         mediaHlsArtifactReader,
         MediaSessionWorkspaceRoot,
         &recordingDirectSourceRegistry,
-        [&deviceSessions, &recordingMediaSessionController, &musicFileSources, &mediaSessionRepository](const std::string& sessionId,
+        [&deviceSessions, &recordingMediaSessionController, &liveMediaSessionController,
+         &musicFileSources, &mediaSessionRepository](const std::string& sessionId,
             const std::string& actorId,
             const std::string& backendId, bool publicV1Path) {
             // Music is a Browser-issued Public-v1 session, not a Device
@@ -1060,6 +1062,11 @@ int runRecordingMediaHttpRuntime(
             // (including revocation checks on legacy URLs) stays unchanged.
             if (recordingMediaSessionController.usesPublicBrowserTransport(sessionId))
                 return publicV1Path;
+            if (liveMediaSessionController.usesIptvBrowserTransport(sessionId)) {
+                const auto stored=mediaSessionRepository.findSession(sessionId);
+                return publicV1Path && stored && stored->resourceKind=="live-channel" &&
+                    stored->actorId==actorId && stored->backendId==backendId;
+            }
             return deviceSessions.authorized(
                 sessionId, actorId, backendId, publicV1Path);
         }, &musicFileSources);
@@ -1086,7 +1093,12 @@ int runRecordingMediaHttpRuntime(
         MusicMediaSessionRuntime*& target;
         ~MusicBinding() {target=nullptr;}
     } musicBinding{musicRuntime};
+    struct LiveBinding {
+        LiveMediaSessionController*& target;
+        ~LiveBinding() {target=nullptr;}
+    } liveBinding{liveController};
     musicRuntime=&musicSessions;
+    liveController=&liveMediaSessionController;
     const int result = httpListener->runUntilStopped();
 
     httpListener.reset();

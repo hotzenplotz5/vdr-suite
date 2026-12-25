@@ -197,6 +197,7 @@ int DaemonRuntime::run()
             reportPhase("hbbtv_publish");
             publishPendingMusicChanges();
             reportPhase("music_publish");
+            publishPendingIptvChanges();
             publishPendingSuiteBridgeRecordingHints();
             reportPhase("suitebridge_hint_publish");
             // Every completion wake drains on the serial owner, independently
@@ -225,7 +226,7 @@ int DaemonRuntime::run()
                 backendId);
             liveTransportService_->publishChangeFeedEntry(
                 snapshotChangeFeed_->entries().back());
-        }, musicMediaSessionRuntime_, deviceLiveEventHub_,
+        }, musicMediaSessionRuntime_, liveMediaSessionController_, deviceLiveEventHub_,
         [this](const auto& evidence) { return consumeNativeReplayEvidence(evidence); });
     } catch (...) {
         stopProviderPolling();

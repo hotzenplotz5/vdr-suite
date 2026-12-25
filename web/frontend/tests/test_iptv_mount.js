@@ -1,0 +1,393 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+class El {
+  constructor(doc,tag){this.ownerDocument=doc;this.tagName=tag;this.children=[];this.handlers={};this.textContent='';this.value='';}
+  appendChild(e){this.children.push(e);return e;}
+  replaceChildren(...e){this.children=e;}
+  setAttribute(k,v){this[k]=v;}
+  addEventListener(k,f){(this.handlers[k]||=[]).push(f);}
+  emit(k,event={}){for(const f of this.handlers[k]||[])f(event);}
+  find(fn){if(fn(this))return this;for(const e of this.children){const found=e.find(fn);if(found)return found;}return null;}
+}
+const doc={createElement(tag){return new El(this,tag);}};
+const window={crypto:{randomUUID:()=> 'fixture-key'}};
+vm.runInNewContext(fs.readFileSync(process.argv[2]||'web/frontend/modules/iptv.js','utf8'),{window,AbortController,URL});
+const flush=()=>new Promise(r=>setImmediate(r));
+function events(){return {handlers:{},addEventListener(k,f){this.handlers[k]=f;},close(){this.closed=true;},emit(k,data){this.handlers[k]({data:JSON.stringify(data)});}};}
+async function run(){
+  const urls=[];window.EventSource=class{constructor(url){urls.push(url);}};
+  const shared=events();window.VdrSuiteClientApi={createClientLiveUpdateSource:()=>shared};
+  assert.equal(window.VdrSuiteIptv.catalogEvents(),shared);assert.equal(urls.length,0);
+  delete window.VdrSuiteClientApi;
+  window.VdrSuiteIptv.catalogEvents();window.VdrSuiteIptv.operationEvents('op_'+'c'.repeat(32));
+  assert.equal(window.VdrSuiteIptv.operationEvents('../bad'),null);
+  assert.deepEqual(urls,['/api/v1/browser/events','/api/v1/operations/op_'+'c'.repeat(32)+'/events']);
+  const parent=doc.createElement('main'),stream=events(),opStream=events();
+  const sourceId='a'.repeat(32),generation='b'.repeat(32),operationId='op_'+'c'.repeat(32);
+  let libraryReads=0,state='dispatching';const reads=[],writes=[],plays=[];
+  window.VdrSuiteLivePlayback={createLivePanel(channel,backend,opts){const play={channel,backend,opts,started:0,destroyed:0};plays.push(play);
+    const video=doc.createElement('video');video.volume=1;video.muted=false;video.requestFullscreen=()=>{play.full=true;};
+    play.video=video;video.querySelector=q=>q==='video'?video:null;
+    return {element:video,start(){++play.started;},destroy(){++play.destroyed;return play.release||Promise.resolve();}};}};
+  const source={sourceId,generation,name:'Test',revision:1,catalogCurrent:true};
+  const api={getIptvLibrary:async()=>{++libraryReads;return {backendId:'local',enabled:true,sources:[source]};},
+    getIptvGroups:async()=>({sourceId,generation,items:[{name:'News',count:2},{name:'',count:1}],nextAfter:null}),
+    getEpgNowNext:async({query:q})=>({backendId:q.backendId,channelId:q.channelId,
+      items:[{channelId:q.channelId,startTime:String(q.fromTime-30),endTime:String(q.fromTime+90),title:'<Live>'}]}),
+    getIptvChannels:async(o)=>{reads.push(o.query);return {sourceId,generation,items:[{name:'<News>',nativeChannelId:'I-1-10001-1',entryId:'iptv_'+'d'.repeat(32),kind:'unknown'}],nextAfter:0};},
+    getIptvSources:async o=>o.query?{sourceId,generation,version:0,refreshVersion:1,refreshHours:6,refreshDue:0,guide:'6|-60|',guideStatus:'sent|1791565200',guideVersion:3,choices:'*|*|*',items:[
+      {tag:'ATsp:de:en:',group:'Sport',count:2,correction:''},
+      {tag:'DEne:de:',group:'News',count:1,correction:''},
+      {tag:'ZZot:xx:',group:'Other',count:1,correction:''}]}:({backendId:'local',sources:[source]}),
+    saveIptvSource:async(o,b)=>{writes.push({o,b});return {sourceId};},
+    refreshIptvSource:async(o,b)=>{writes.push({o,b});return {operationId};},
+    getOperation:async()=>({data:{operationId,backendId:'local',state}})};
+  const opened=[],cards=[];
+  let unavailable=false,midnight=false;
+  api.getLiveNativeTimers=async opts=>{
+    assert.equal(opts.backendId,'local');
+    const event=cards.at(-1).event,start=event.startTime;
+    if(midnight)return {timers:[{channelId:'I-1-77-1',enabled:true,day:'2035-01-03',
+      startTime:'2350',endTime:'0030',weekdays:'-------'}]};
+    const timer=(channelId,a,b)=>({channelId,enabled:true,startTime:start+a,endTime:start+b});
+    return {timers:[{...timer(event.channelId,0,3600),recording:true,eventId:'81234'},
+      timer('I-1-2-1',0,600),timer('I-1-2-1',1,600),timer('I-1-3-1',600,900),
+      timer('C-1',1,500),{...timer('I-1-4-1',0,500),enabled:false},
+      {...timer('I-1-5-1',1,20),weekdays:'MTWTFSS'}]};
+  };
+  api.getNativeTimerConflicts=async()=>{if(unavailable)throw new Error();
+    return {available:true,count:1,conflicts:[{conflictTime:1}]};};
+  let windows=0,partial=false;
+  api.getEpgWindow=async({query:q})=>{
+    ++windows;
+    assert.equal(q.untilTime-q.fromTime,43200);
+    assert.equal(q.channelId,'I-1-10001-1');
+    const base={channelId:q.channelId,startTime:String(q.fromTime),endTime:String(q.fromTime+3600)};
+    return {backendId:q.backendId,channelId:q.channelId,meta:{partial},items:[
+      {...base,title:'Movie',eventId:'81234'},{...base,title:'No ID',id:'secret'},
+      {...base,title:'Foreign',channelId:'C-1'}]};
+  };
+  const view=window.VdrSuiteIptv.mount(parent,{api,backendId:'local',createSource:()=>stream,
+    openModule:name=>opened.push(name),programmeDetail:async(event,channel,backend,valid)=>{
+      cards.push({event,channel,backend,valid});return doc.createElement('article');
+    }});await flush();
+  assert.equal(windows,0);
+  const pressProgramme=async label=>{parent.find(e=>e.textContent.endsWith(label)).emit('click');await flush();};
+  await pressProgramme('Aufnahme planen');
+  assert(!parent.find(e=>e.textContent.endsWith('Foreign')));
+  await pressProgramme('· Movie');
+  assert.equal(cards[0].event.eventId,'81234');assert.equal(cards[0].channel.channelId,'I-1-10001-1');
+  assert.equal(cards[0].backend,'local');assert(cards[0].valid());
+  await pressProgramme('Aufnahmestatus und Konflikte prüfen');
+  assert(parent.find(e=>e.textContent.includes('VDR nimmt diese Sendung auf.')&&
+    e.textContent.includes('bis zu 2 IPTV-Sender')&&e.textContent.includes('1 Timer nicht auswertbar')&&
+    e.textContent.includes('insgesamt 1 Konflikt')));
+  midnight=true;
+  const previousStart=cards[0].event.startTime;
+  cards[0].event.startTime=new Date(2035,0,4,0,5).getTime()/1000;
+  cards[0].event.endTime=cards[0].event.startTime+3600;
+  await pressProgramme('Aufnahmestatus und Konflikte prüfen');
+  assert(parent.find(e=>e.textContent.startsWith('Mit dieser Sendung bis zu 2 IPTV-Sender')));
+  cards[0].event.startTime=previousStart;cards[0].event.endTime=previousStart+3600;
+  midnight=false;
+  unavailable=true;
+  await pressProgramme('Aufnahmestatus und Konflikte prüfen');
+  assert(parent.find(e=>e.textContent.includes('Konfliktbericht nicht verfügbar')));
+  await pressProgramme('· No ID');assert.equal(cards[1].event.eventId,'');assert(!cards[0].valid());
+  await pressProgramme('Timer und Konflikte');await pressProgramme('Suchtimer');await pressProgramme('Aufnahmen');
+  assert.deepEqual(opened,['timers','searchtimers','recordings2']);
+  await pressProgramme('Programm schließen');assert(!cards[1].valid());
+  partial=true;await pressProgramme('Aufnahme planen');
+  assert(parent.find(e=>e.textContent==='Programm nicht verfügbar.'));
+  assert(!parent.find(e=>e.textContent.endsWith('· Movie')));
+  assert.equal(parent.find(e=>e.tagName==='progress').max,120);
+  assert(parent.find(e=>e.textContent==='Jetzt · <Live>'));
+  assert(parent.find(e=>e.textContent==='<News>'));assert.equal(reads[0].limit,50);
+  parent.find(e=>e.textContent==='<News>').emit('click');await flush();
+  assert(parent.find(e=>e.className==='iptv-player').find(e=>e.textContent==='Jetzt · <Live>'));
+  const slider=parent.find(e=>e.type==='range');
+  slider.value='36';slider.emit('input');plays[0].video.emit('volumechange');
+  assert.equal(plays[0].video.volume,0.36);
+  parent.find(e=>e.textContent==='Ton aus').emit('click');assert(plays[0].video.muted);
+  parent.find(e=>e.textContent==='Vollbild').emit('click');assert(plays[0].full);
+  assert.equal(plays[0].started,1);assert.equal(plays[0].backend,'local');assert.equal(plays[0].opts.iptv,true);
+  assert.equal(plays[0].channel.channelId,'iptv:'+sourceId+':'+generation+':iptv_'+'d'.repeat(32));
+  parent.find(e=>e.textContent==='Wiedergabe stoppen').emit('click');await flush();
+  assert.equal(plays[0].destroyed,1);
+  parent.find(e=>e.textContent==='<News>').emit('click');await flush();
+  assert.equal(plays[1].video.volume,0.36);
+  assert.equal(plays[1].started,1);
+  const quality=parent.find(e=>e.tagName==='select'&&e.children.some(x=>x.value==='720p'));
+  assert.equal(plays[0].opts.hlsQuality,'auto');
+  quality.value='720p';quality.emit('change');await flush();
+  assert.equal(plays.length,2);
+  parent.find(e=>e.textContent==='<News>').emit('click');await flush();
+  assert.equal(plays[1].destroyed,1);
+  assert.equal(plays[2].opts.hlsQuality,'720p');
+  const group=parent.find(e=>e.tagName==='select'&&e.children.some(x=>x.value==='g:'));
+  group.value='g:';group.emit('change');await flush();assert.equal(reads.at(-1).group,'');
+  parent.find(e=>e.textContent==='Weitere Sender').emit('click');await flush();assert.equal(reads.at(-1).after,0);
+  stream.emit('update',{backendId:'foreign',changedDomains:['iptv']});await flush();assert.equal(libraryReads,1);
+  stream.emit('update',{backendId:'local',changedDomains:['iptv']});await flush();assert.equal(libraryReads,2);
+  view.dispose();assert(stream.closed&&parent.children.length===0);assert.equal(plays[2].destroyed,1);
+  // Page cursors and switching follow the filtered catalog, skipping VOD.
+  const row=(name,id,kind='live')=>({name,entryId:'iptv_'+id.repeat(32),kind});
+  const first={sourceId,generation,items:[row('One','1'),row('Movie','9','vod'),row('Two','2')],nextAfter:2};
+  const second={sourceId,generation,items:[row('Three','3')],nextAfter:null};
+  let delayed=null;
+  const paged={...api,getIptvChannels:async o=>o.query.after===2?(delayed||second):first,
+    getIptvGroups:async o=>o.query.after==='A'?{sourceId,generation,items:[{name:'B',count:1}],nextAfter:null}:
+      {sourceId,generation,items:[{name:'A',count:2}],nextAfter:'A'}};
+  const nav=window.VdrSuiteIptv.mount(parent,{api:paged,backendId:'local'});await flush();
+  const byName=text=>parent.find(e=>e.textContent===text);
+  const click=async text=>{const el=byName(text);assert(el&&!el.disabled,text);el.emit('click');await flush();};
+  const star=parent.find(e=>e['aria-label']==='Favorit · One');
+  assert.equal(star['aria-pressed'],'false');
+  star.emit('click');assert.equal(star['aria-pressed'],'true');
+  assert(byName('Favoriten (1)'));
+  star.emit('click');assert.equal(star['aria-pressed'],'false');
+  assert(parent.find(e=>e.className==='iptv-badge'));
+  await click('Weitere Gruppen');assert(byName('B (1)'));
+  await click('Vorherige Gruppen');assert(byName('A (2)'));
+  await click('One');assert.equal(byName('One')['aria-current'],'true');
+  assert(byName('Vorheriger Sender').disabled);
+  await click('Nächster Sender');assert.equal(plays.at(-1).channel.name,'Two');
+  await click('Nächster Sender');assert.equal(plays.at(-1).channel.name,'Three');
+  assert(byName('Nächster Sender').disabled);
+  await click('Vorheriger Sender');assert.equal(plays.at(-1).channel.name,'Two');
+  const before=plays.length;
+  parent.find(e=>e['aria-label']==='Favorit · One').emit('click');
+  await click('Weitere Sender');
+  assert(byName('Favoriten (1)'));
+  await click('Vorherige Sender');assert.equal(plays.length,before);
+  const restored=parent.find(e=>e['aria-label']==='Favorit · One');
+  assert.equal(restored['aria-pressed'],'true');restored.emit('click');
+  let release;
+  plays.at(-1).release=new Promise(resolve=>{release=resolve;});
+  await click('One');await click('Two');assert.equal(plays.length,before);
+  release();await flush();assert.equal(plays.length,before+1);assert.equal(plays.at(-1).channel.name,'Two');
+  await click('Neu verbinden');assert.equal(plays.length,before+2);
+  let finish;
+  delayed=new Promise(resolve=>{finish=resolve;});
+  await click('Nächster Sender');await click('Wiedergabe stoppen');finish(second);await flush();
+  assert.equal(plays.length,before+2);assert(plays.every(play=>play.destroyed===1));nav.dispose();
+
+  // Reload in the same browser without storing names, provider URLs or guide data.
+  const store=new Map(),requests=[];
+  window.localStorage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};
+  const station={...row('WDR Fernsehen Bonn (720p) [Geo-blocked]','8'),group:'General'};
+  const favoriteApi={...api,getIptvChannels:async o=>{
+    requests.push(o.query);
+    return {sourceId,generation,items:[station],total:o.query.entries?1:65,nextAfter:1};
+  }};
+  let browser=window.VdrSuiteIptv.mount(parent,{api:favoriteApi,backendId:'local'});await flush();
+  assert(byName('Seite 1 von 2 · 65 Sender'));
+  assert(byName('WDR Fernsehen Bonn')&&byName('720p')&&byName('Regional beschränkt')&&byName('Allgemein'));
+  await click('☆');assert.equal([...store.values()][0],JSON.stringify([station.entryId]));
+  browser.dispose();
+  browser=window.VdrSuiteIptv.mount(parent,{api:favoriteApi,backendId:'local'});await flush();
+  await click('Favoriten (1)');assert.equal(requests.at(-1).entries,'8'.repeat(32));
+  assert(byName('Seite 1 von 1 · 1 Sender'));
+  assert(parent.find(e=>e.className==='iptv-pagination').hidden);
+  const preview=doc.createElement('div');
+  let initialFavorite;
+  await window.VdrSuiteIptv.homeFavorites(preview,{api:favoriteApi,backendId:'local',current:()=>true},
+    value=>{initialFavorite=value;});
+  assert.equal(preview.children[0].className,'iptv-home-tile');
+  preview.children[0].emit('click');
+  assert.equal(initialFavorite.entryId,station.entryId);
+  browser.dispose();
+  browser=window.VdrSuiteIptv.mount(parent,{api:favoriteApi,backendId:'local',initialFavorite});await flush();
+  assert(plays.at(-1).channel.channelId.endsWith(station.entryId));
+  await click('★');assert(!requests.at(-1).entries);assert(byName('Favoriten (0)').disabled);
+  browser.dispose();
+  const zdfApi={...api,getIptvChannels:async()=>({sourceId,generation,nextAfter:null,
+    items:[row('ZDF HD (540p)','1'),row('ZDF','2'),row('ZDFneo','3'),row('ZDF SD','4','vod')]})};
+  browser=window.VdrSuiteIptv.mount(parent,{api:zdfApi,backendId:'local'});await flush();
+  await click('ZDF HD');
+  const failure=plays.at(-1).opts.onIptvFailure;
+  failure('iptv_hls_no_segments');await flush();
+  assert.equal(byName('ZDF HD')['aria-current'],'false');
+  assert(!byName('Alternative starten · ZDFneo')&&!byName('Alternative starten · ZDF SD'));
+  await click('Alternative starten · ZDF');
+  assert.equal(plays.at(-1).channel.name,'ZDF');
+  failure('iptv_hls_no_segments');await flush();
+  assert(!byName('Alternative starten · ZDF'));
+  browser.dispose();
+  const guideApi={...api,getChannels:async()=>({meta:{partial:false},page:{hasMore:false},
+    items:[{backendId:'local',channelId:'C-1',name:'ZDF HD'}]}),
+    getIptvChannels:async()=>({sourceId,generation,nextAfter:null,items:[row('ZDF (540p)','1')]}),
+    getEpgNowNext:async({query:q})=>({backendId:'local',channelId:q.channelId,
+      items:[{channelId:'C-1',startTime:q.fromTime-10,endTime:q.fromTime+90,title:'Heute'},
+        {channelId:'C-1',startTime:q.fromTime+90,endTime:q.fromTime+300,title:'Wetter'}]})};
+  browser=window.VdrSuiteIptv.mount(parent,{api:guideApi,backendId:'local'});await flush();
+  assert(byName('Jetzt · Heute')&&byName('VDR-Programm nach Sendername'));
+  assert(parent.find(e=>e.textContent.endsWith(' · Wetter')));
+  assert.equal(parent.find(e=>e.tagName==='progress').max,100);
+  browser.dispose();
+  const original=guideApi.getChannels;
+  guideApi.getChannels=async()=>{const data=await original();
+    data.items.push({backendId:'local',channelId:'C-2',name:'ZDF'});return data;};
+  browser=window.VdrSuiteIptv.mount(parent,{api:guideApi,backendId:'local'});await flush();
+  assert(!byName('Jetzt · Heute'));browser.dispose();
+  const regional={...station,name:'NDR Fernsehen Hamburg (720p)'};
+  const regionalApi={...guideApi,
+    getIptvChannels:async()=>({sourceId,generation,items:[regional],nextAfter:null}),
+    getChannels:async()=>({meta:{partial:false},page:{hasMore:false},items:[
+      {backendId:'local',channelId:'C-2',name:'NDR FS SH HD'},
+      {backendId:'local',channelId:'C-1',name:'NDR FS HH HD'}]})};
+  store.set('vdr-suite.iptv.favorites.v1.local.'+sourceId,JSON.stringify([regional.entryId]));
+  const home=doc.createElement('div'),homeOwner=new AbortController();
+  await window.VdrSuiteIptv.homeFavorites(home,{api:regionalApi,backendId:'local',
+    current:()=>true,signal:homeOwner.signal},()=>{throw new Error('stale favorite');});
+  await flush();
+  assert(home.find(e=>e.textContent==='Jetzt · Heute'));
+  assert(home.find(e=>e.tagName==='progress'));
+  assert(!home.find(e=>e.textContent.endsWith(' · Wetter')));
+  homeOwner.abort();home.children[0].emit('click');
+  regional.name='NDR Fernsehen Niedersachsen';
+  browser=window.VdrSuiteIptv.mount(parent,{api:regionalApi,backendId:'local'});await flush();
+  assert(!byName('Jetzt · Heute'));browser.dispose();
+  const orderKey='vdr-suite.iptv.favorites.v1.local.'+sourceId;
+  const stations=Array.from({length:51},(_,i)=>({name:'Sender '+i,kind:'live',
+    entryId:'iptv_'+i.toString(16).padStart(32,'0')}));
+  const sortedApi={...api,getIptvChannels:async({query})=>{
+    const ids=query.entries?.split(',');
+    assert(!ids||ids.length<=50);
+    const items=stations.filter(x=>!ids||ids.includes(x.entryId.slice(5))).slice(0,50);
+    return {sourceId,generation,items,total:items.length,nextAfter:null};
+  }};
+  store.set(orderKey,JSON.stringify(stations.map(x=>x.entryId).reverse()));
+  browser=window.VdrSuiteIptv.mount(parent,{api:sortedApi,backendId:'local'});await flush();
+  await click('Listenansicht');await click('Favoriten (51)');
+  const stationList=()=>parent.find(e=>e.className==='iptv-stations');
+  assert.equal(stationList()['data-compact'],'true');
+  assert.equal(stationList().children.length,51);
+  assert(stationList().children[0].find(e=>e.textContent==='Sender 50'));
+  await click('↓');
+  assert(stationList().children[0].find(e=>e.textContent==='Sender 49'));
+  assert.equal(JSON.parse(store.get(orderKey))[0],stations[49].entryId);
+  const rail=doc.createElement('div');
+  await window.VdrSuiteIptv.homeFavorites(rail,{api:sortedApi,backendId:'local',current:()=>true},()=>{});
+  assert.equal(rail.children.length,51);
+  assert(rail.children[0].find(e=>e.textContent==='Sender 49'));
+  await click('Sender 49');
+  assert(byName('Zuletzt gesehen (0)').disabled);
+  const played=plays.at(-1).video;played.emit('playing');
+  await click('Zuletzt gesehen (1)');
+  assert.equal(stationList().children.length,1);
+  assert(byName('Sender 49'));await click('Verlauf leeren');
+  played.emit('playing');assert(byName('Zuletzt gesehen (0)').disabled);
+  browser.dispose();store.delete(orderKey);
+  // A read-only native comparison must never infer a binding from a display name.
+  const plan=doc.createElement('article'),nativeReads=[];
+  let scenario='normal',revision=0,unblock;
+  const local=(channelId,channelNumber,name)=>({backendId:'local',channelId,channelNumber,name});
+  const imports=[];
+  const planning={
+    importIptvChannel:async(o,b)=>{imports.push({o,b});return {operationId};},
+    ...api,
+    getIptvSources:async o=>({...await api.getIptvSources(o),version:revision}),
+    getIptvChannels:async o=>({sourceId,generation,items:o.query.after===1?
+      [row('  NEWS  ','5'),row('Jazz','6','unknown')]:[row('News','1'),row('Film','2','vod'),row('Radio','3','radio'),row('Music','4')],nextAfter:o.query.after===1?null:1}),
+    getChannels:async o=>{
+      nativeReads.push(o);assert.equal(o.query.backendIds.join(','),'local');assert.equal(o.cache,'no-store');
+      if(scenario==='delay')await new Promise(resolve=>{unblock=resolve;});
+      const items=o.query.cursor?[local('I-1-2-3',5,'news')]:
+        scenario==='changed'?[local('D-1',4,'Regional'),local('D-3',8,'New')]:[local('D-1',1,'Local'),local('D-2',2,'Other')];
+      if(scenario==='foreign')items[0].backendId='wrong';
+      return {items,meta:{partial:scenario==='partial'},page:{hasMore:!o.query.cursor||scenario==='cycle',nextCursor:'ch2_next'}};
+    }
+  };
+  const planner=window.VdrSuiteIptv.renderSettings(plan,{api:planning,backendId:'local',activation:{desiredEnabled:true,revision:1}});
+  await flush();
+  const pick=plan.find(e=>e.tagName==='select');pick.value=sourceId;pick.emit('change');await flush();
+  assert(plan.find(e=>e.textContent.startsWith('An Extepg übergeben')));
+  plan.find(e=>e.textContent==='Zeitplan speichern').emit('click');await flush();
+  const scheduled=writes.pop().b;
+  assert.equal(scheduled.kind,'schedule');assert.equal(scheduled.version,1);assert.equal(scheduled.input,'6');
+  const manual=plan.find(e=>e.tagName==='textarea');
+  const applyGuide=plan.find(e=>e.textContent==='EPG-Einstellungen speichern');
+  manual.value='http://private';applyGuide.emit('click');await flush();assert.equal(writes.length,0);
+  manual.value='I-1-10001-1=One.de';applyGuide.emit('click');await flush();
+  const savedGuide=writes.pop().b;
+  assert.equal(savedGuide.kind,'guide');assert.equal(savedGuide.version,3);
+  assert.equal(savedGuide.input,'6|-60|I-1-10001-1=One.de');
+  const panel=plan.find(e=>e.tagName==='details'&&e.children.some(c=>c.textContent==='VDR-Import vorbereiten'));
+  assert(!panel.hidden);panel.open=true;panel.emit('toggle');await flush();
+  const contains=s=>panel.find(e=>e.textContent.includes(s));
+  const press=async s=>{const el=panel.find(e=>e.textContent===s);assert(el&&!el.disabled,s);el.emit('click');await flush();};
+  assert(!contains('Film')&&!contains('Radio'));await press('Seite auswählen');await press('Weitere Kandidaten');await press('Seite auswählen');
+  assert(contains('4 von maximal 100'));
+  await press('Mit VDR abgleichen');assert.equal(nativeReads.length,2);
+  assert(contains('3 VDR-Sender geprüft · 3 von 4'));assert(contains('Nr. 5 news'));assert(contains('Live-Typ prüfen'));
+  assert(contains('Name mehrfach ausgewählt'));assert(contains('Music — Kein gleicher Name'));
+  assert(!contains('An VDR anhängen: News'));assert(!contains('An VDR anhängen: Jazz'));
+  window.confirm=()=>false;
+  await press('An VDR anhängen: Music');assert.equal(imports.length,0);
+  scenario='changed';await press('Mit VDR abgleichen');assert(contains('1 neu, 1 entfernt, 1 umbenannt'));
+  await press('Entfernen: Music');assert(!contains('Kein gleicher Name'));
+  for(scenario of ['partial','cycle','foreign']){
+    await press('Mit VDR abgleichen');assert(contains('Abgleich unvollständig'));assert(!contains('Nr. 5 news'));
+  }
+  scenario='normal';revision=1;await press('Mit VDR abgleichen');assert(contains('Katalog geändert'));
+  assert(contains('0 von maximal 100'));
+  pick.emit('change');await flush();panel.open=true;panel.emit('toggle');await flush();await press('Seite auswählen');
+  scenario='delay';await press('Mit VDR abgleichen');pick.value='';pick.emit('change');unblock();await flush();
+  assert(nativeReads.at(-1).signal.aborted);assert(panel.hidden);assert(!contains('VDR-Sender geprüft'));
+  scenario='normal';pick.value=sourceId;pick.emit('change');await flush();panel.open=true;panel.emit('toggle');await flush();
+  await press('Seite auswählen');await press('Mit VDR abgleichen');
+  window.confirm=()=>true;state='succeeded';await press('An VDR anhängen: Music');
+  assert.equal(imports.length,1);assert.equal(imports[0].b.entryId,'iptv_'+'4'.repeat(32));
+  assert.equal(imports[0].b.selectionVersion,1);assert(plan.find(e=>e.textContent==='VDR-Kanal bestätigt.'));
+  state='dispatching';
+  assert.equal(writes.length,0);planner.dispose();
+
+  const card=doc.createElement('article');const owner=window.VdrSuiteIptv.renderSettings(card,{api,backendId:'local',activation:{desiredEnabled:true,revision:1},mutationHeaders:()=>({'X-CSRF-Token':'fixture'}),createOperationSource:()=>opStream});await flush();
+  const picker=card.find(e=>e.tagName==='select');picker.value=sourceId;picker.emit('change');
+  const url=card.find(e=>e.type==='password');assert.equal(url.value,'');url.value='https://example.test/playlist?token=fixture';
+  card.find(e=>e.textContent==='Quelle speichern').emit('click');await flush();assert.equal(writes[0].b.expectedRevision,1);assert.equal(url.value,'');
+  assert.equal(writes[0].o.headers['X-CSRF-Token'],'fixture');
+  card.find(e=>e.textContent==='Playlist aktualisieren').emit('click');await flush();assert.equal(writes[1].o.idempotencyKey,'fixture-key');assert.equal(writes[1].b.sourceId,sourceId);
+  state='succeeded';opStream.emit('operation',{operationId});await flush();assert(card.find(e=>e.textContent==='Playlist aktualisiert.'));assert(opStream.closed);
+  assert(card.find(e=>e.tagName==='details'&&e.open));
+  assert(card.find(e=>e.textContent==='4 von 4 Sendern ausgewählt'));
+  const control=label=>card.find(e=>e.tagName==='label'&&e.textContent===label+' ').children[0];
+  const mode=control('Eingabe'),server=control('Server-Adresse'),user=control('Benutzername'),password=control('Passwort');
+  const save=card.find(e=>e.textContent==='Quelle speichern');
+  url.value='private';mode.value='xtream';mode.emit('change');assert.equal(url.value,'');
+  assert.equal(password.type,'password');assert.equal(user.type,'password');
+  user.value='ä+ &';password.value='p?#/=';
+  for(const invalid of ['ftp://example.test','https://a@b','https://example.test?a','https://example.test#x','https://host:99999']){
+    server.value=invalid;save.emit('click');await flush();assert.equal(writes.length,2);
+  }
+  server.value='https://example.test:8443/path/';control('Ausgabe').value='m3u8';
+  save.emit('click');await flush();assert.equal(writes.length,3);
+  assert.equal(writes[2].b.input,'https://example.test:8443/path/get.php?username=%C3%A4%2B%20%26&password=p%3F%23%2F%3D&type=m3u_plus&output=m3u8');
+  assert.equal(writes[2].b.sourceId,sourceId);assert.equal(writes[2].b.expectedRevision,1);
+  assert.equal(writes[2].b.kind,'xtream');assert.equal(user.value+password.value+server.value,'');
+  source.kind='xtream';source.account={state:'active',activeConnections:0,maxConnections:3,categoryCount:7,ts:true,hls:true,checkedAt:1700000000};
+  picker.value=sourceId;picker.emit('change');assert.equal(mode.value,'xtream');
+  const summary=card.find(e=>e.textContent.includes('Xtream-Konto: Aktiv'));
+  assert(summary.textContent.includes('Verbindungen: 0 von 3')&&summary.textContent.includes('Live-Kategorien: 7'));
+  source.account={state:'denied'};picker.emit('change');assert(summary.textContent.includes('Anmeldung abgelehnt'));
+  picker.value='';picker.emit('change');assert.equal(summary.textContent,'');control('Name').value='Sport';
+  mode.value='xtream-live';mode.emit('change');server.value='http://example.test';user.value='u';password.value='p';
+  save.emit('click');await flush();assert.equal(writes[3].b.expectedRevision,0);assert.equal(writes[3].b.kind,'xtream-live');
+  assert.equal(writes[3].b.input,'http://example.test/get.php?username=u&password=p&type=m3u_plus&output=ts');
+  const unknown=card.find(e=>e.type==='checkbox'&&e.value==='xx');
+  unknown.checked=false;unknown.emit('change');
+  assert(card.find(e=>e.textContent==='3 von 4 Sendern ausgewählt'));
+  const country=card.find(e=>e.type==='checkbox'&&e.value==='AT');
+  country.checked=false;country.emit('change');
+  assert(card.find(e=>e.textContent==='1 von 4 Sendern ausgewählt'));
+  const groups=control('Anbietergruppe');groups.value='Other';groups.emit('change');
+  const override=control('Sprache der Gruppe');override.value='de';override.emit('change');
+  assert(card.find(e=>e.textContent==='2 von 4 Sendern ausgewählt'));
+  card.find(e=>e.textContent==='Auswahl speichern').emit('click');await flush();
+  assert.equal(writes[4].b.kind,'selection');assert.equal(writes[4].b.input,'de,en|DE,ZZ|*');
+  assert.equal(writes[4].b.corrections[0][0],'Other');assert.equal(writes[4].b.corrections[0][1],'de');
+  password.value='private';picker.emit('change');assert.equal(password.value,'');
+  password.value='private';owner.dispose();assert.equal(password.value,'');console.log('IPTV mount and settings: PASS');
+}
+run().catch(e=>{console.error(e);process.exitCode=1;});

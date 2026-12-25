@@ -25,6 +25,7 @@ Current inert module manifest identities:
 | [image](image/README.md) | [Image Gallery](../addons/image-gallery/README.md) | inert metadata; optional runtime implemented separately |
 | [music](music/README.md) | Audio library/playlists | scaffold |
 | [weather](weather/README.md) | Native weather and forecast display | inert metadata; runtime integration in development |
+| [iptv](iptv/README.md) | [IPTV](../addons/iptv/README.md): user sources, catalog and shared playback | inert source metadata; runtime integration in development |
 The VDR `tvscraper` plugin is **not a Suite add-on**. Native recording/EPG
 metadata flows through the existing SuiteBridge adapter and Suite Core
 provider/evidence model (ADR-0036); it must not be independently staged or

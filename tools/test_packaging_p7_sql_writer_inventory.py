@@ -42,6 +42,8 @@ PENDING = frozenset({
     # C++ unit tests, but are NOT exercised in the historical P7 migration
     # rehearsal; keep their real-package upgrade evidence outstanding.
     "core/addons/src/AddonActivationIntentRepository.cpp",
+    # Focused IPTV catalog C++ coverage does not prove a real package upgrade.
+    "core/addons/src/IptvCatalogRepository.cpp",
     "core/addons/media-tools/src/MediaShrinkReviewRepository.cpp",
     "core/agent/src/BackendAgentMediaImportAssignment.cpp",
     "core/agent/src/BackendAgentMediaShrinkAssignment.cpp",

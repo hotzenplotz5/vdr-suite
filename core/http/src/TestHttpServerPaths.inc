@@ -66,6 +66,7 @@ const FrontendAsset FRONTEND_ASSETS[] = {
     {"/frontend/modules/image-gallery.js", "modules/image-gallery.js", "application/javascript; charset=utf-8", nullptr},
     {"/frontend/modules/music.js", "modules/music.js", "application/javascript; charset=utf-8", nullptr},
     {"/frontend/modules/weather.js", "modules/weather.js", "application/javascript; charset=utf-8", nullptr},
+    {"/frontend/modules/iptv.js", "modules/iptv.js", "application/javascript; charset=utf-8", nullptr},
     {"/frontend/modules/genres.js", "modules/genres.js", "application/javascript; charset=utf-8", nullptr},
     {"/frontend/modules/global-search.js", "modules/global-search.js", "application/javascript; charset=utf-8", nullptr},
     {"/frontend/style.css", "style.css", "text/css; charset=utf-8", nullptr},

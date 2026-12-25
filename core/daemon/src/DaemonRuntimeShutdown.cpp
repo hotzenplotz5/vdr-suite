@@ -68,6 +68,8 @@ void DaemonRuntime::shutdown()
 
     httpListener_.reset();
     httpServer_.reset();
+    iptvRefreshOperations_.reset();
+    iptvNativeRelay_.reset();
     PublicApiRuntime::instance().resetRecordingArtworkLookup();
     recordingArtworkService_.reset();
     apiRouter_.reset();
@@ -253,6 +255,8 @@ void DaemonRuntime::shutdown()
     std::cout << "REST controller runtime stopped" << std::endl;
     std::cout << "dashboard runtime stopped" << std::endl;
 
+    iptvSourceRuntime_.reset();
+    iptvCatalogRepository_.reset();
     database_.close();
 
     std::cout << "database closed" << std::endl;

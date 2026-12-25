@@ -57,7 +57,7 @@ int main()
         "updated_by_actor_id TEXT NOT NULL);"));
 
     auto result = service.read(admin, "backend-a");
-    assert(result.status == CatalogReadStatus::ok && result.modules.size() == 4);
+    assert(result.status == CatalogReadStatus::ok && result.modules.size() == 5);
     assert(result.modules[0].moduleId == "rectools");
     assert(result.modules[0].packageName == "vdr-suite-addon-media-tools");
     assert(result.modules[1].moduleId == "image");
@@ -66,6 +66,8 @@ int main()
     assert(result.modules[2].packageName == "vdr-suite-addon-music");
     assert(result.modules[3].moduleId == "weather");
     assert(result.modules[3].packageName == "vdr-suite-addon-weather");
+    assert(result.modules[4].moduleId == "iptv");
+    assert(result.modules[4].packageName == "vdr-suite-addon-iptv");
     for (const auto& module : result.modules)
         assert(!module.desiredEnabled && !module.active && module.revision == 0);
 
@@ -90,7 +92,7 @@ int main()
         admin, {"rectools", "backend-a", true, 0}, backend, evidence);
     assert(enabled.status == IntentStatus::ok);
     result = service.read(admin, "backend-a");
-    assert(result.status == CatalogReadStatus::ok && result.modules.size() == 4);
+    assert(result.status == CatalogReadStatus::ok && result.modules.size() == 5);
     assert(result.modules[0].desiredEnabled && result.modules[0].revision == 1);
     for (const auto& module : result.modules)
         assert(!module.active);

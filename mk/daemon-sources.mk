@@ -1,4 +1,18 @@
+# IPTV implementation is compiled with Core, but instantiated only for an
+# installed optional UI payload and protected state.
+CXXFLAGS += -Iaddons/iptv/include
 DAEMON_SRC := \
+        core/addons/src/IptvCatalogRepository.cpp \
+        addons/iptv/src/M3uCatalog.cpp \
+        addons/iptv/src/M3uSourceCatalog.cpp \
+        addons/iptv/src/M3uHttpSource.cpp \
+        addons/iptv/src/IptvNativeImport.cpp \
+        addons/iptv/src/IptvNativeRelay.cpp \
+        addons/iptv/src/IptvLiveHttpInput.cpp \
+        addons/iptv/src/M3uPrivateLocators.cpp \
+        addons/iptv/src/M3uPersistentCatalog.cpp \
+        addons/iptv/src/XtreamProvider.cpp \
+        addons/iptv/src/M3uSourceRuntime.cpp \
         addons/image-gallery/src/ImageGalleryCatalog.cpp \
         addons/image-gallery/src/ImageGallerySourceSettings.cpp \
         addons/image-gallery/src/LocalImageGalleryProvider.cpp \
@@ -226,6 +240,7 @@ DAEMON_SRC := \
         core/daemon/src/SeriesArtworkBackendSettingsService.cpp \
         core/daemon/src/MediaTranscodeBackendSettingsService.cpp \
         core/daemon/src/MediaCalibrationOperationRuntime.cpp \
+        core/daemon/src/IptvRefreshOperationRuntime.cpp \
         core/daemon/src/RecordingArtworkHttpServer.cpp \
         core/daemon/src/RestfulApiEventStreamClient.cpp \
         core/daemon/src/EmbeddedBackendLifecycle.cpp \
@@ -247,6 +262,7 @@ DAEMON_SRC := \
         core/daemon/src/DaemonRuntimeBackendContext.cpp \
         core/daemon/src/DaemonRuntimeHbbtvEvents.cpp \
         core/daemon/src/DaemonRuntimeMusicEvents.cpp \
+        core/daemon/src/DaemonRuntimeIptvEvents.cpp \
         core/daemon/src/DaemonRuntimeWeatherEvents.cpp \
         core/daemon/src/DaemonRuntimeInitialization.cpp \
         core/daemon/src/DaemonRuntimePolling.cpp \

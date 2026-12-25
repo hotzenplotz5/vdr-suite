@@ -513,6 +513,9 @@ int main()
         assertDomains(combined,{"music","musicPlayback","musicCatalog"});
         const auto weather=service.createEntry(4,2,{VdrChangeEvent(VdrChangeType::WeatherChanged)},"backend-weather");
         assertDomains(weather,{"weather"});
+        const auto iptv=service.createEntry(5,2,{VdrChangeEvent(VdrChangeType::IptvChanged)},"backend-iptv");
+        assertDomains(iptv,{"iptv"});
+        assert(iptv.backendId()=="backend-iptv");
     }
     test_epg_metadata_completion_uses_narrow_domain();
     test_feed_retention_limits_and_monotonic_cursor();

@@ -1,0 +1,177 @@
+#include "M3uSourceRuntime.h"
+#include <algorithm>
+#include <cerrno>
+#include <curl/curl.h>
+#include <fcntl.h>
+#include <limits>
+#include <sstream>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace vdrsuite::iptv {
+namespace {
+constexpr std::size_t MaxFile=64*1024*1024, MaxUrl=64*1024;
+struct Fd {
+    int value;
+    explicit Fd(int fd):value(fd){}
+    ~Fd(){if(value>=0)::close(value);}
+    Fd(const Fd&)=delete;
+    Fd& operator=(const Fd&)=delete;
+};
+bool privateType(int fd,bool dir,struct stat& st) {
+    return fd>=0&&::fstat(fd,&st)==0&&st.st_uid==::geteuid()&&
+        (dir?S_ISDIR(st.st_mode)&&(st.st_mode&07777)==0700:
+             S_ISREG(st.st_mode)&&(st.st_mode&07777)==0600&&st.st_nlink==1);
+}
+bool privateDirectory(int fd) {struct stat st{}; return privateType(fd,true,st);}
+int openDirectory(const std::string& path) {return ::open(path.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);}
+bool safeId(const std::string& id) {
+    return id.size()==32&&std::all_of(id.begin(),id.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
+}
+std::string definitionName(const std::string& id,std::int64_t revision) {
+    return safeId(id)&&revision>0?id+"."+std::to_string(revision)+".source":std::string{};
+}
+bool validUrl(std::string_view input) {
+    if(input.empty()||input.size()>MaxUrl||std::any_of(input.begin(),input.end(),[](unsigned char c){return c<=0x20||c==0x7f;}))return false;
+    const std::string url(input);
+    auto* parsed=curl_url(); if(!parsed)return false;
+    char *scheme=nullptr,*host=nullptr;
+    const bool valid=curl_url_set(parsed,CURLUPART_URL,url.c_str(),0)==CURLUE_OK&&
+        curl_url_get(parsed,CURLUPART_SCHEME,&scheme,0)==CURLUE_OK&&
+        (std::string_view(scheme)=="http"||std::string_view(scheme)=="https")&&
+        curl_url_get(parsed,CURLUPART_HOST,&host,0)==CURLUE_OK&&host&&*host;
+    curl_free(scheme);curl_free(host);curl_url_cleanup(parsed);return valid;
+}
+bool validInput(const std::string& kind,std::string_view input) {
+    if(kind=="xtream"||kind=="xtream-live")return validUrl(input)&&validXtreamExport(std::string(input));
+    if(kind=="m3u-url")return validUrl(input);
+    return kind=="m3u-file"&&!input.empty()&&input.size()<=MaxFile&&input.find('\0')==input.npos;
+}
+bool validName(const std::string& name) {
+    return !name.empty()&&name.size()<=256&&std::none_of(name.begin(),name.end(),[](unsigned char c){return c<0x20||c==0x7f;});
+}
+bool writeAll(int fd,std::string_view input) {
+    while(!input.empty()){
+        const auto n=::write(fd,input.data(),input.size());
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0)return false;
+        input.remove_prefix(static_cast<std::size_t>(n));
+    }
+    return true;
+}
+// Caller holds the directory's exclusive flock and has checked that the next
+// revision is unpublished. Recover only the well-known incomplete temp file.
+// A crash after rename and before SQL leaves an unpublished candidate, which
+// a later edit of that same next revision may replace. Never edit active bytes.
+bool prepare(int dir,const std::string& name,std::string_view input,bool replaceUnpublished) {
+    if(name.empty())return false;
+    const auto temp=name+".tmp";
+    if(::unlinkat(dir,temp.c_str(),0)!=0&&errno!=ENOENT)return false;
+    Fd file(::openat(dir,temp.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600));
+    if(file.value<0)return false;
+    bool ok=::fchmod(file.value,0600)==0&&writeAll(file.value,input)&&::fsync(file.value)==0;
+    if(ok) {
+        if(replaceUnpublished)ok=::renameat(dir,temp.c_str(),dir,name.c_str())==0;
+        else ok=::linkat(dir,temp.c_str(),dir,name.c_str(),0)==0;
+    }
+    const bool removed=::unlinkat(dir,temp.c_str(),0)==0||errno==ENOENT;
+    const bool synced=::fsync(dir)==0;
+    return ok&&removed&&synced;
+}
+std::optional<std::string> readDefinition(int dir,const SourceMetadata& source,std::size_t budget) {
+    const auto name=definitionName(source.sourceId,source.revision);
+    if(name.empty())return {};
+    Fd file(::openat(dir,name.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
+    struct stat st{};
+    const auto limit=source.kind!="m3u-file"?MaxUrl:std::min(MaxFile,budget);
+    if(!privateType(file.value,false,st)||st.st_size<=0||static_cast<std::uint64_t>(st.st_size)>limit)return {};
+    std::string input(static_cast<std::size_t>(st.st_size),'\0');
+    std::size_t offset=0;
+    while(offset<input.size()){
+        const auto n=::read(file.value,input.data()+offset,input.size()-offset);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0)return {};
+        offset+=static_cast<std::size_t>(n);
+    }
+    return validInput(source.kind,input)?std::optional<std::string>{std::move(input)}:std::nullopt;
+}
+}
+std::string M3uSourceRuntime::guideStatus(const std::string& source,std::int64_t revision) const {
+    if(!safeId(source)||revision<=0)return {};
+    Fd dir(::open(directory_.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC));
+    struct stat st{};
+    if(!privateType(dir.value,true,st))return {};
+    Fd file(::openat(dir.value,(source+".guide-status").c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
+    if(!privateType(file.value,false,st)||st.st_size<1||st.st_size>80)return {};
+    std::string data(st.st_size,'\0');
+    if(::read(file.value,data.data(),data.size())!=st.st_size||data.back()!='"')return {};
+    const auto prefix="\""+std::to_string(revision)+"|";
+    if(data.compare(0,prefix.size(),prefix)!=0)return {};
+    const auto value=data.substr(prefix.size(),data.size()-prefix.size()-1);
+    const auto split=value.find('|');
+    const auto code=value.substr(0,split);
+    if(code!="sent"&&code!="unchanged"&&code!="failed"&&code!="pending")return {};
+    if(split==value.npos||value.size()!=split+11||value.find_first_not_of("0123456789",split+1)!=value.npos)return {};
+    return value;
+}
+bool M3uSourceRuntime::initialize() {
+    Fd dir(openDirectory(directory_));
+    return privateDirectory(dir.value)&&repository_.ensureSchema();
+}
+std::optional<SourceMetadata> M3uSourceRuntime::create(const std::string& backend,const std::string& name,
+    const std::string& kind,std::string_view input) {
+    if(backend.empty()||!validName(name)||!validInput(kind,input))return {};
+    Fd dir(openDirectory(directory_));
+    if(!privateDirectory(dir.value)||::flock(dir.value,LOCK_EX|LOCK_NB)!=0)return {};
+    const auto id=repository_.allocateSourceId();
+    if(!id||!prepare(dir.value,definitionName(*id,1),input,false))return {};
+    return repository_.createPrepared(backend,*id,name,kind);
+}
+bool M3uSourceRuntime::update(const SourceMetadata& expected,const std::string& name,
+    const std::string& kind,std::string_view input) {
+    if(!validName(name)||!validInput(kind,input)||expected.revision<=0||
+        expected.revision==std::numeric_limits<std::int64_t>::max())return false;
+    Fd dir(openDirectory(directory_));
+    if(!privateDirectory(dir.value)||::flock(dir.value,LOCK_EX|LOCK_NB)!=0)return false;
+    const auto current=repository_.read(expected.backendId,expected.sourceId);
+    if(!current||current->revision!=expected.revision)return false;
+    if(!prepare(dir.value,definitionName(current->sourceId,current->revision+1),input,true))return false;
+    return repository_.update(*current,name,kind);
+}
+PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected,const M3uLimits& limits,
+    const M3uCancellationCheck& cancellation,const std::function<bool()>& mayPublish) {
+    if(cancellation&&cancellation())return {PersistentRefreshState::acquisitionFailed,M3uRefreshResult::cancelled};
+    const auto current=repository_.read(expected.backendId,expected.sourceId);
+    if(!current||current->revision!=expected.revision||current->activeGeneration!=expected.activeGeneration)
+        return {PersistentRefreshState::stale};
+    Fd dir(openDirectory(directory_));
+    if(!privateDirectory(dir.value))return {PersistentRefreshState::privateStorageFailed};
+    auto input=readDefinition(dir.value,*current,limits.maxBytes);
+    if(!input)return {PersistentRefreshState::privateStorageFailed};
+    if(current->kind=="xtream"||current->kind=="xtream-live") {
+        const auto allowed=[&]{return !(cancellation&&cancellation())&&(!mayPublish||mayPublish());};
+        if(!allowed())return {PersistentRefreshState::stale};
+        auto info=inspectXtream(*input,cancellation);
+        if(!allowed())return {PersistentRefreshState::stale};
+        const auto latest=repository_.read(current->backendId,current->sourceId);
+        if(!latest||latest->revision!=current->revision||latest->activeGeneration!=current->activeGeneration)
+            return {PersistentRefreshState::stale};
+        accounts_.record(*current,info);
+        if(current->kind=="xtream-live") {
+            if(!info)return {PersistentRefreshState::acquisitionFailed};
+            const auto live=fetchXtreamLive(*input,*info,limits,cancellation);
+            if(!live)return {PersistentRefreshState::acquisitionFailed};
+            if(!allowed())return {PersistentRefreshState::stale};
+            return catalog_.publishLive(*current,*live,cancellation,mayPublish);
+        }
+        // Playlist-only providers can still publish when player_api.php is absent.
+    }
+    if(current->kind=="m3u-url"||current->kind=="xtream")return catalog_.refreshHttp(*current,*input,limits,cancellation,mayPublish);
+    std::istringstream stream(std::move(*input));
+    return catalog_.refreshStream(*current,stream,limits,cancellation,mayPublish);
+}
+std::optional<std::string> M3uSourceRuntime::resolve(const SourceMetadata& expected,const std::string& entryId) {
+    return catalog_.resolve(expected,entryId);
+}
+}

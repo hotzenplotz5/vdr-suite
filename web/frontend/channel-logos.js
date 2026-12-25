@@ -119,6 +119,33 @@ function uniqueChannelLogoCandidates(title, channelId) {
     addChannelLogoNameVariants(names, normalizedChannelId);
   }
 
+  // Prefer region-specific artwork before trying the network logo.
+  const network=normalizedTitle.match(/^(ndr|wdr|mdr|br|rbb|swr|hr|sr)[ -]fernsehen(?:\s+.+)?$/);
+  if(network){
+    const prefix=network[1];
+    if(prefix==='swr'){
+      const region=/rheinland[ -]?pfalz|\brp\b/.test(normalizedTitle)?'rp':
+        /baden[ -]?württemberg|baden[ -]?wurttemberg|\bbw\b/.test(normalizedTitle)?'bw':'';
+      if(region){
+        addChannelLogoNameVariants(names,'swr fernsehen '+region+' hd');
+        addChannelLogoNameVariants(names,'swr '+region+' hd');
+      }
+    }
+    if(prefix==='rbb'){
+      const region=normalizedTitle.match(/\b(berlin|brandenburg)\b/);
+      if(region){
+        addChannelLogoNameVariants(names,'rbb '+region[1]+' hd');
+        addChannelLogoNameVariants(names,'rbb fernsehen '+region[1]+' hd');
+      }
+    }
+    addChannelLogoNameVariants(names,prefix+' fernsehen');
+    addChannelLogoNameVariants(names,prefix+' fernsehen hd');
+    addChannelLogoNameVariants(names,prefix);
+    if(prefix==='rbb'||prefix==='swr')addChannelLogoNameVariants(names,prefix+' hd');
+  }
+  if(normalizedTitle==='rtl zwei'||normalizedTitle==='rtl zwei hd')addChannelLogoNameVariants(names,'rtl2');
+  if(normalizedTitle==='arte (germany) hd')addChannelLogoNameVariants(names,'arte');
+
   const candidates = [];
 
   names.forEach(name => {
@@ -143,17 +170,23 @@ function channelLogoInitial(title) {
   return Array.from(text)[0].toLocaleUpperCase('de-DE');
 }
 
-function createChannelLogoElement(title, channelId) {
+function createChannelLogoElement(title, channelId, iptv = false) {
   const frame = document.createElement('div');
   frame.className = 'channel-logo-frame';
   frame.title = 'Logo-Kandidaten: ' + uniqueChannelLogoCandidates(title, channelId).slice(0, 4).join(' | ');
 
-  const fallback = addText(document.createElement('div'), channelLogoInitial(title));
+  const neutral=iptv&&/^(swr|rbb) fernsehen( hd)?$/i.test(title);
+  const fallback = addText(document.createElement('div'), neutral ? title.slice(0,3) : channelLogoInitial(title));
   fallback.className = 'channel-logo-fallback';
   frame.appendChild(fallback);
 
   const candidates = uniqueChannelLogoCandidates(title, channelId);
 
+  if(iptv){
+    const name=normalizeChannelLogoName(title);
+    if(/^[a-z0-9äöüß ()+._-]{1,100}$/.test(name))
+      candidates.push('/channel-logos/iptv/'+encodeURIComponent(name)+'.png');
+  }
   if (candidates.length === 0) {
     return frame;
   }

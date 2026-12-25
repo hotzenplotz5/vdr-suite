@@ -124,6 +124,8 @@ function values() {
   const mounted = [];
   const visibility = [];
   let disposed = 0;
+  let iptvDisposed = 0;
+  let iptvMounted = 0;
   for (const key of ['DeviceAdmin', 'AccountAdmin', 'Addon']) {
     window['VdrSuite' + key + 'Settings'] = {
       render(parent) { mounted.push([key, parent]); },
@@ -131,11 +133,22 @@ function values() {
       deactivate() { if (key === 'DeviceAdmin') disposed += 1; }
     };
   }
+  window.VdrSuiteAddonSettings.renderIptv = (parent, backendId, focusSetup) => {
+    assert.strictEqual(focusSetup, iptvMounted === 0, 'Home setup focus is consumed once');
+    assert.strictEqual(parent.dataset.settingsCategory, 'addons');
+    assert.strictEqual(backendId, 'default');
+    iptvMounted += 1;
+    return {dispose() { iptvDisposed += 1; }};
+  };
+  const disposeStart = appSource.indexOf('function disposeIptvSettings(');
+  const disposeEnd = appSource.indexOf('function resetIptvVisibility(', disposeStart);
+  assert(disposeStart >= 0 && disposeEnd > disposeStart);
   const view = new Function('window', 'document', 'detailDataElement', 'addText',
     'frontendTranslate', 'appendSettingsLanguageCard', 'appendSettingsBuildIdentityCard',
     'appendSettingsLine', 'settingsBoolean', 'selectedBackend', 'selectedBackendId',
     'selectedEpgBackendId', 'moduleLabels', 'selectedModule', 'epgTimeAxisMode',
     'epgChannelOffset', 'epgTimeWindowPageOffset', 'firstValue',
+    'let iptvSettings = null, iptvSetupBackend = selectedBackendId;\n' + appSource.slice(disposeStart, disposeEnd) +
     appSource.slice(viewStart, viewEnd) + '\nreturn renderSettingsView;')(
     window, document, detail, addText, (_, fallback) => fallback, () => {}, () => {},
     appendSettingsLine, String, {}, 'default', () => 'default', {}, 'settings',
@@ -156,6 +169,11 @@ function values() {
   assert.strictEqual(mounted.find(x => x[0] === 'DeviceAdmin')[1], section('devices'));
   assert.strictEqual(mounted.find(x => x[0] === 'AccountAdmin')[1], section('accounts'));
   assert.strictEqual(mounted.find(x => x[0] === 'Addon')[1], section('addons'));
+  assert.strictEqual(iptvMounted, 1, 'IPTV Settings owner is mounted once across category switches');
+  assert.strictEqual(iptvDisposed, 0);
+  view(null);
+  assert.strictEqual(iptvDisposed, 1, 'replaced IPTV Settings owner is disposed');
+  assert.strictEqual(iptvMounted, 2);
   console.log('test_settings_build_identity passed');
 })().catch(function(error) {
   console.error(error);

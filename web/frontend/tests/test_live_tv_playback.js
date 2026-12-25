@@ -140,7 +140,7 @@ const window = {
             resourceKind: 'live-channel',
             state: 'ready',
             presentationProfileId: 'live-progressive-fmp4',
-            mediaPath: '/api/media/sessions/live_session_test/live/stream.mp4'
+            mediaPath: (path === '/api/v1/addons/iptv/playback-sessions' ? '/api/v1' : '/api') + '/media/sessions/live_session_test/live/stream.mp4'
           }
         });
       }
@@ -735,6 +735,60 @@ assert.strictEqual(
 
   requests.length = 0;
   videos.length = 0;
+  const iptvIdentity='iptv:'+'a'.repeat(32)+':'+'b'.repeat(32)+':iptv_'+'c'.repeat(32);
+  // Exercise the real catalog button, quality setting, shared Live TV owner
+  // and public browser request together, including teardown through the UI.
+  context.AbortController = AbortController;
+  vm.runInContext(fs.readFileSync('web/frontend/modules/iptv.js','utf8'), context);
+  const root = node('main');
+  root.ownerDocument = window.document;
+  root.replaceChildren = function (...children) { this.children = children; };
+  const makeElement = window.document.createElement;
+  window.document.createElement = function (tag) {
+    const el = makeElement(tag);
+    el.replaceChildren = root.replaceChildren;
+    el.querySelector = selector=>selector==='video'?find(el,child=>child.tagName==='VIDEO'):null;
+    return el;
+  };
+  const find = (el, matches) => matches(el) ? el :
+    el.children.map(child=>find(child,matches)).find(Boolean);
+  const catalog = {sourceId:'a'.repeat(32),generation:'b'.repeat(32),catalogCurrent:true,name:'Provider'};
+  const mounted = window.VdrSuiteIptv.mount(root, {backendId:'living-room',api:{
+    getIptvLibrary:async()=>({backendId:'living-room',enabled:true,sources:[catalog]}),
+    getIptvGroups:async()=>({...catalog,items:[],nextAfter:null}),
+    getIptvChannels:async()=>({...catalog,items:[{name:'IPTV fixture',entryId:'iptv_'+'c'.repeat(32),kind:'live'}],nextAfter:null})
+  }});
+  await new Promise(resolve=>setImmediate(resolve));
+  const selectQuality = find(root,el=>el.tagName==='SELECT' && el.children.some(item=>item.value==='720p'));
+  selectQuality.value='720p';
+  find(root,el=>el.textContent==='IPTV fixture').dispatch('click');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(requests.some(entry=>entry.path==='/api/v1/addons/iptv/playback-sessions' &&
+    JSON.parse(entry.options.body).channelId===iptvIdentity &&
+    JSON.parse(entry.options.body).hlsQuality==='720p' &&
+    JSON.parse(entry.options.body).capabilities.maxVideoHeight===1080 &&
+    entry.options.headers['X-CSRF-Token']==='csrf-live-token'));
+  assert.ok(requests.some(entry=>entry.path==='/vdr-suite/api/v1/media/sessions/live_session_test/live/stream.mp4' &&
+    entry.options.credentials==='same-origin'));
+  const iptvVideo=videos.at(-1);
+  iptvVideo.videoWidth=1280;iptvVideo.videoHeight=720;iptvVideo.dispatch('loadedmetadata');
+  assert.ok(find(root,el=>el.textContent===' · 1280 × 720'));
+  iptvVideo.videoWidth=854;iptvVideo.videoHeight=480;iptvVideo.dispatch('resize');
+  assert.ok(find(root,el=>el.textContent===' · 854 × 480'));
+  find(root,el=>el.textContent==='Neu verbinden').dispatch('click');
+  await new Promise(resolve=>setImmediate(resolve));
+  const actions=requests.filter(entry=>entry.path==='/api/v1/addons/iptv/playback-sessions')
+    .map(entry=>JSON.parse(entry.options.body));
+  assert.equal(actions.length,3);
+  assert.equal(actions[1].operation,'stop');
+  assert.equal(actions[2].channelId,iptvIdentity);
+  find(root,el=>el.textContent==='Wiedergabe stoppen').dispatch('click');
+  await new Promise(resolve=>setImmediate(resolve));
+  mounted.dispose();
+  window.document.createElement = makeElement;
+  assert.ok(requests.some(entry=>entry.path==='/api/v1/addons/iptv/playback-sessions' &&
+    JSON.parse(entry.options.body).operation==='stop'));
+  requests.length=0;videos.length=0;continuousFetchCalls=1;
   const mseRecordingPlayback = window.VdrSuiteRecordings2Playback.createPanel(
     {id: 'rec_66666666666666666666666666666666', title: 'MSE Aufnahme'},
     'living-room'

@@ -2347,6 +2347,22 @@ HttpServerResponse TestHttpServer::handleRequest(
                 ? weatherActivationLookup_(gate.context,request.path)
                 : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/activation")
+        {
+            apiResponse=iptvActivationLookup_
+                ? iptvActivationLookup_(gate.context,request.path)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/sources" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/iptv/library" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/iptv/groups" ||
+                 pathWithoutQuery(request.path) == "/api/v1/addons/iptv/channels")
+        {
+            apiResponse=iptvBrowseLookup_
+                ? iptvBrowseLookup_(gate.context,request.path,gate.authorizationDecision.backendId,
+                    request.deferLiveTimerRead?&deferredProviderRead:nullptr)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_runtime_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/weather/forecast" ||
                  pathWithoutQuery(request.path) == "/api/v1/addons/weather/settings")
         {
@@ -2462,6 +2478,36 @@ HttpServerResponse TestHttpServer::handleRequest(
             apiResponse=weatherActivationMutation_
                 ? weatherActivationMutation_(gate.context,request.body)
                 : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/activation")
+        {
+            apiResponse=iptvActivationMutation_
+                ? iptvActivationMutation_(gate.context,request.body)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"activation_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (request.path == "/api/v1/addons/iptv/playback-sessions")
+        {
+            apiResponse=iptvPlaybackMutation_
+                ? iptvPlaybackMutation_(gate.context,request.body,gate.authorizationDecision.backendId)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_stream_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/import")
+        {
+            apiResponse=iptvImportMutation_
+                ? iptvImportMutation_(gate.context,request.body,requestHeaderValue(request,"Idempotency-Key"))
+                : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_import_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/refresh")
+        {
+            apiResponse=iptvRefreshMutation_
+                ? iptvRefreshMutation_(gate.context,request.body,requestHeaderValue(request,"Idempotency-Key"))
+                : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_refresh_unavailable"}})",{{"Cache-Control","no-store"}}};
+        }
+        else if (pathWithoutQuery(request.path) == "/api/v1/addons/iptv/sources")
+        {
+            apiResponse=iptvSourceMutation_
+                ? iptvSourceMutation_(gate.context,request.body)
+                : ApiResponse{503,"application/json",R"({"error":{"code":"iptv_runtime_unavailable"}})",{{"Cache-Control","no-store"}}};
         }
         else if (pathWithoutQuery(request.path) == "/api/v1/addons/weather/settings")
         {
@@ -2682,6 +2728,7 @@ HttpServerResponse TestHttpServer::handleRequest(
     if (request.method == "POST" &&
         (request.path == "/api/media/sessions" ||
          request.path == "/api/v1/browser/recording-playback-sessions" ||
+         request.path == "/api/v1/addons/iptv/playback-sessions" ||
          pathWithoutQuery(request.path) == "/api/v1/addons/music/session") &&
         response.statusCode == 201)
     {

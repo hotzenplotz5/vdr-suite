@@ -22,7 +22,8 @@ enum class VdrChangeType {
     MediaCheckCompleted,
     MusicChanged,
     MusicPlaybackChanged,
-    WeatherChanged
+    WeatherChanged,
+    IptvChanged
 };
 
 class VdrChangeEvent {

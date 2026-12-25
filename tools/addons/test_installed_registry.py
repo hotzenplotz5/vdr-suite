@@ -23,7 +23,7 @@ class InstalledAddonRegistryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="addon-registry-test-") as tmp:
             result = registry.inspect(Path(tmp))
             self.assertEqual(result["registrySchemaVersion"], 1)
-            self.assertEqual(len(result["modules"]), 4)
+            self.assertEqual(len(result["modules"]), 5)
             self.assertTrue(all(not m["installed"] and not m["active"] for m in result["modules"]))
             self.assertEqual(registry.plan_enable(Path(tmp), "rectools")["reason"], "missing-package")
 
@@ -130,7 +130,7 @@ class InstalledAddonRegistryTests(unittest.TestCase):
                 ["python3", str(script), "inventory", "--root", str(root)],
                 text=True, capture_output=True, check=True)
             payload = json.loads(result.stdout)
-            self.assertEqual(len(payload["modules"]), 4)
+            self.assertEqual(len(payload["modules"]), 5)
             self.assertFalse(any(m["active"] for m in payload["modules"]))
             before = sorted(str(p) for p in root.rglob("*"))
             decision = subprocess.run(

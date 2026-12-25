@@ -25,7 +25,7 @@ const context={window, URLSearchParams, Uint8Array, Promise, Error, Array, Objec
       headers:{get(name){return name==='ETag'?etag:null;}},
       text(){return Promise.resolve(JSON.stringify(read
         ? (readStatus===200 ? {backendId:'home',channelId:channel,eventId:'81234',
-            startTime:'1792222800',endTime:'1792226400'} : {detail:'EPG offline'})
+            title:'News',startTime:'1792222800',endTime:'1792226400'} : {detail:'EPG offline'})
         : (createStatus===202
             ? {operation:{operationId:'op_0123456789abcdef0123456789abcdef',state:'accepted'}}
             : {detail:'revision conflict'})));
@@ -207,6 +207,25 @@ async function testNestedTechnicalDisclosureDoesNotBreakCreateFeedback() {
 }
 
 (async()=>{
+  const start=appSource.indexOf('async function iptvProgrammeDetail(');
+  const end=appSource.indexOf('function renderSelectedModule(',start);
+  assert(start>=0&&end>start);
+  let removed=0,loaded=0;
+  const scope={selectedModule:'iptv',browserSessionFrontendActive:true,iptvBackend:'home',
+    selectedEpgBackendId:()=> 'home',document:{createElement:()=>({})},addText:()=>({}),
+    window:{VdrSuiteDeferredFrontendRuntimes:{loadEpgDetail:async()=>{++loaded;}}},
+    createEpgEventDetailCard:()=>({querySelector:()=>({remove(){++removed;}}),appendChild(){},addEventListener(){}})};
+  vm.runInNewContext(appSource.slice(start,end),scope);
+  const native={channelId:'I-1-10001-1'};
+  const programme={...native,eventId:'81234',endTime:Math.floor(Date.now()/1000)+3600};
+  assert.strictEqual(await scope.iptvProgrammeDetail(programme,native,'other',()=>true),null);
+  assert.strictEqual(loaded,0);
+  const card=await scope.iptvProgrammeDetail(programme,native,'home',()=>true);
+  assert(card.iptvProgrammeCurrent());assert.strictEqual(removed,0);
+  await scope.iptvProgrammeDetail({...programme,eventId:''},native,'home',()=>true);
+  assert.strictEqual(removed,1);
+  scope.selectedModule='overview';
+  assert(!card.iptvProgrammeCurrent());
   const result=await client.fetchClientEpgTimerIntentCreate(identity);
   assert.strictEqual(result.operation.state,'accepted');
   assert.strictEqual(calls.length,2);
@@ -229,6 +248,15 @@ async function testNestedTechnicalDisclosureDoesNotBreakCreateFeedback() {
   await assert.rejects(client.fetchClientEpgTimerIntentCreate({...identity,eventId:''}));
   assert.strictEqual(calls.length,0);
 
+  calls.length=0;
+  const expectedProgramme={startTime:1792222800,endTime:1792226400,title:'News',current:()=>true};
+  for(const change of [{title:'Other'},{startTime:1792222900},{endTime:1792226500},{current:()=>false}]){
+    await assert.rejects(client.fetchClientEpgTimerIntentCreate({...identity,expectedProgramme:{...expectedProgramme,...change}}),/Programm/);
+    assert.strictEqual(calls.length,1);
+    calls.length=0;
+  }
+  await client.fetchClientEpgTimerIntentCreate({...identity,expectedProgramme});
+  assert.deepStrictEqual(JSON.parse(calls[1].options.body),identity);
   calls.length=0;
   readStatus=503;
   await assert.rejects(client.fetchClientEpgTimerIntentCreate(identity),/EPG offline/);

@@ -36,6 +36,7 @@ class DebianAddonTests(unittest.TestCase):
             "image": "vdr-suite-addon-image",
             "music": "vdr-suite-addon-music",
             "weather": "vdr-suite-addon-weather",
+            "iptv": "vdr-suite-addon-iptv",
         }
         for module, package_name in expected.items():
             with self.subTest(module=module):

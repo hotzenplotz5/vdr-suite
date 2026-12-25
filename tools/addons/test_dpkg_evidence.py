@@ -53,7 +53,8 @@ class DpkgEvidenceTests(unittest.TestCase):
 
     def _evidence(self):
         inventory = inspect(self.root, verify_dpkg=True)
-        self.assertEqual(len(inventory["modules"]), 4)
+        self.assertEqual({m["id"] for m in inventory["modules"]},
+                         {"rectools", "image", "music", "weather", "iptv"})
         record = next(m for m in inventory["modules"] if m["id"] == "rectools")
         self.assertFalse(record["active"])
         self.assertEqual(record["capabilities"], [])

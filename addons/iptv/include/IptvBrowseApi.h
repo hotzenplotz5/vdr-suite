@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "DashboardController.h"
+#include "IptvCatalogRepository.h"
+#include "OsdJsonCursor.h"
+#include "XtreamStatus.h"
+#include <algorithm>
+#include <limits>
+#include <map>
+#include <string_view>
+#include <utility>
+
+namespace vdrsuite::iptv {
+enum class BrowseEndpoint { Sources, Library, Groups, Channels };
+struct BrowseRequest {
+    BrowseEndpoint endpoint = BrowseEndpoint::Library;
+    std::string backendId, sourceId, generation, search;
+    std::vector<std::string> entryIds;
+    std::optional<std::string> group, afterGroup;
+    std::int64_t after = -1, limit = 50;
+};
+namespace browse_detail {
+inline bool token(const std::string& value, std::size_t maximum) {
+    return !value.empty() && value.size()<=maximum && value!="." && value!=".." &&
+        std::all_of(value.begin(),value.end(),[](unsigned char c){
+            return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.';
+        });
+}
+inline bool opaque(const std::string& value) {
+    return value.size()==32 && std::all_of(value.begin(),value.end(),[](char c){
+        return (c>='a'&&c<='f')||(c>='0'&&c<='9');
+    });
+}
+inline bool decode(const std::string& wire,std::string& out,std::size_t maximum) {
+    const auto hex=[](char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c>='A'&&c<='F'?c-'A'+10:-1;};
+    out.clear();
+    for(std::size_t i=0;i<wire.size();++i) {
+        char c=wire[i];
+        if(c=='%') {
+            if(i+2>=wire.size())return false;
+            const int a=hex(wire[i+1]),b=hex(wire[i+2]);
+            if(a<0||b<0)return false;
+            c=static_cast<char>(a*16+b);i+=2;
+        } else if(c=='+')c=' ';
+        if(c=='\0'||out.size()==maximum)return false;
+        out+=c;
+    }
+    return agent::osd_json::validUtf8(out);
+}
+inline bool decimal(const std::string& value,std::int64_t max,std::int64_t& result) {
+    if(value.empty()||(value.size()>1&&value.front()=='0'))return false;
+    std::int64_t n=0;
+    for(char c:value) {
+        if(c<'0'||c>'9'||n>(max-(c-'0'))/10)return false;
+        n=n*10+(c-'0');
+    }
+    result=n;return true;
+}
+inline std::string quote(const std::string& value) {
+    constexpr char hex[]="0123456789abcdef";
+    // Provider labels are untrusted bytes. Invalid UTF-8 is not forwarded as JSON.
+    if(!agent::osd_json::validUtf8(value))return "\"[invalid text]\"";
+    std::string out="\"";
+    for(unsigned char c:value) {
+        if(c=='"'||c=='\\'){out+='\\';out+=static_cast<char>(c);}
+        else if(c<32){out+="\\u00";out+=hex[c>>4];out+=hex[c&15];}
+        else out+=static_cast<char>(c);
+    }
+    return out+'"';
+}
+inline ApiResponse json(int status,std::string body) {
+    return {status,"application/json",std::move(body),{{"Cache-Control","no-store"},{"X-Content-Type-Options","nosniff"}}};
+}
+inline ApiResponse error(int status,const char* code) {return json(status,std::string("{\"error\":{\"code\":\"")+code+"\"}}");}
+}
+inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
+    using namespace browse_detail;
+    constexpr std::string_view base="/api/v1/addons/iptv/";
+    const auto at=uri.find('?');
+    if(uri.size()>16384||at==std::string::npos||uri.rfind(base,0)!=0||at<base.size())return false;
+    BrowseRequest q;
+    const auto endpoint=uri.substr(base.size(),at-base.size());
+    if(endpoint=="sources")q.endpoint=BrowseEndpoint::Sources;
+    else if(endpoint=="library")q.endpoint=BrowseEndpoint::Library;
+    else if(endpoint=="groups")q.endpoint=BrowseEndpoint::Groups;
+    else if(endpoint=="channels")q.endpoint=BrowseEndpoint::Channels;
+    else return false;
+    std::map<std::string,std::string> args;
+    for(auto pos=at+1;;) {
+        const auto end=uri.find('&',pos);
+        const auto part=uri.substr(pos,end==std::string::npos?end:end-pos);
+        const auto eq=part.find('=');
+        if(eq==std::string::npos||eq==0||!args.emplace(part.substr(0,eq),part.substr(eq+1)).second)return false;
+        if(end==std::string::npos)break;
+        pos=end+1;
+    }
+    auto take=[&](const char* name,std::string& value){
+        const auto it=args.find(name);if(it==args.end())return false;
+        value=std::move(it->second);args.erase(it);return true;
+    };
+    // Raw backend ID matches the exact canonical SecurityHttpGate scope.
+    if(!take("backendId",q.backendId)||!token(q.backendId,128))return false;
+    if(q.endpoint==BrowseEndpoint::Library||(q.endpoint==BrowseEndpoint::Sources&&args.empty())) {
+        if(!args.empty())return false;
+        out=std::move(q);return true;
+    }
+    if(!take("sourceId",q.sourceId)||!opaque(q.sourceId)||!take("generation",q.generation)||!opaque(q.generation))return false;
+    if(q.endpoint==BrowseEndpoint::Sources) {
+        if(!args.empty())return false;
+        out=std::move(q);return true;
+    }
+    std::string value;
+    if(take("limit",value)&&(!decimal(value,100,q.limit)||q.limit==0))return false;
+    if(take("search",value)&&!decode(value,q.search,256))return false;
+    if(take("entries",value)){
+        std::string ids;
+        if(q.endpoint!=BrowseEndpoint::Channels||!decode(value,ids,3299))return false;
+        for(std::size_t offset=0;;offset+=33){
+            const auto id=ids.substr(offset,32);
+            if(!opaque(id))return false;
+            q.entryIds.push_back("iptv_"+id);
+            if(offset+32==ids.size())break;
+            if(ids[offset+32]!=',')return false;
+        }
+    }
+    if(take("group",value)) {
+        if(q.endpoint!=BrowseEndpoint::Channels)return false;
+        std::string group;if(!decode(value,group,4096))return false;q.group=std::move(group);
+    }
+    if(take("after",value)) {
+        if(q.endpoint==BrowseEndpoint::Groups) {
+            std::string group;if(!decode(value,group,4096))return false;q.afterGroup=std::move(group);
+        } else if(!decimal(value,std::numeric_limits<std::int64_t>::max(),q.after))return false;
+    }
+    if(!args.empty())return false;
+    out=std::move(q);return true;
+}
+// Caller supplies the authorized backend, actual installed/runtime state and
+// persisted activation. This projection never resolves private stream locators.
+inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepository* repository,
+    const XtreamStatus* accounts=nullptr,
+    const std::function<std::string(const std::string&,std::int64_t)>& guideStatus={}) {
+    using namespace browse_detail;
+    const bool inventory=q.endpoint==BrowseEndpoint::Sources;
+    if(!enabled&&!inventory) {
+        if(q.endpoint!=BrowseEndpoint::Library)return error(404,"iptv_disabled");
+        return json(200,"{\"backendId\":"+quote(q.backendId)+",\"enabled\":false,\"sources\":[]}");
+    }
+    if(!repository)return error(503,"iptv_runtime_unavailable");
+    if(inventory&&!q.sourceId.empty()) {
+        const auto source=repository->read(q.backendId,q.sourceId);
+        if(!source||source->activeGeneration!=q.generation)return error(409,"iptv_catalog_changed");
+        const auto view=repository->selection(*source);
+        if(!view)return error(422,"iptv_selection_unavailable");
+        std::string body="{\"sourceId\":"+quote(q.sourceId)+",\"generation\":"+quote(q.generation)+
+            ",\"refreshHours\":"+std::to_string(view->schedule.hours)+",\"refreshDue\":"+std::to_string(view->schedule.due)+
+            ",\"refreshVersion\":"+std::to_string(view->schedule.version)+
+            ",\"guideStatus\":"+quote(enabled&&guideStatus?guideStatus(q.sourceId,source->revision):"")+
+            ",\"guide\":"+quote(view->guide)+",\"guideVersion\":"+std::to_string(view->guideVersion)+
+            ",\"version\":"+std::to_string(view->version)+",\"choices\":"+quote(view->choices)+",\"items\":[";
+        bool first=true;
+        for(const auto& item:view->facets) {
+            if(!first)body+=',';
+            first=false;
+            body+="{\"tag\":"+quote(item.tag)+",\"group\":"+quote(item.group)+",\"correction\":"+
+                quote(item.correction)+",\"count\":"+std::to_string(item.count)+"}";
+        }
+        return json(200,body+"]}");
+    }
+    if(inventory||q.endpoint==BrowseEndpoint::Library) {
+        const auto sources=repository->list(q.backendId);
+        if(!sources)return error(503,"iptv_sources_unavailable");
+        std::string body="{\"backendId\":"+quote(q.backendId)+",\"enabled\":"+(enabled?"true":"false")+",\"sources\":[";
+        bool first=true;
+        for(const auto& source:*sources) {
+            if(!first)body+=',';
+            first=false;
+            body+="{\"sourceId\":"+quote(source.sourceId)+",\"name\":"+quote(source.name)+",\"kind\":"+quote(source.kind)+
+                ",\"generation\":"+quote(source.activeGeneration)+",\"catalogCurrent\":"+
+                (!source.activeGeneration.empty()&&source.revision==source.activeRevision?"true":"false");
+            if(inventory)body+=",\"revision\":"+std::to_string(source.revision);
+            if(inventory && enabled && accounts && (source.kind=="xtream"||source.kind=="xtream-live"))
+                body+=",\"account\":"+accounts->json(source);
+            body+='}';
+        }
+        return json(200,body+"]}");
+    }
+    const auto source=repository->read(q.backendId,q.sourceId);
+    if(!source)return error(404,"iptv_source_unavailable");
+    if(source->activeGeneration!=q.generation)return error(409,"iptv_catalog_changed");
+    std::string body="{\"sourceId\":"+quote(q.sourceId)+",\"generation\":"+quote(q.generation)+",\"items\":[";
+    bool first=true;
+    std::string next="null", totals;
+    if(q.endpoint==BrowseEndpoint::Groups) {
+        const auto rows=repository->groups(*source,q.afterGroup,q.limit,q.search,true);
+        if(!rows)return error(409,"iptv_catalog_read_failed");
+        for(const auto& row:*rows) {
+            // Group is also the exact filter/cursor, not merely display text.
+            if(row.name.size()>4096||row.name.find('\0')!=row.name.npos||!agent::osd_json::validUtf8(row.name))
+                return error(422,"iptv_group_unsupported");
+            if(!first)body+=',';
+            first=false;
+            body+="{\"name\":"+quote(row.name)+",\"count\":"+std::to_string(row.count)+'}';
+        }
+        if(rows->size()==static_cast<std::size_t>(q.limit))next=quote(rows->back().name);
+    } else {
+        std::int64_t total=0;
+        const auto rows=repository->page(*source,q.group,q.after,q.limit,q.search,true,
+            q.entryIds,q.after<0?&total:nullptr);
+        if(q.after<0)totals=",\"total\":"+std::to_string(total);
+        if(!rows)return error(409,"iptv_catalog_read_failed");
+        for(const auto& row:*rows) {
+            if(!first)body+=',';
+            first=false;
+            body+="{\"entryId\":"+quote(row.entryId)+",\"name\":"+quote(row.name)+",\"group\":"+quote(row.group)+
+                ",\"kind\":"+quote(row.kind)+",\"position\":"+std::to_string(row.position);
+            if(row.verifiedTid)body+=",\"nativeChannelId\":"+quote("I-1-"+std::to_string(row.verifiedTid)+"-1");
+            body+='}';
+        }
+        if((q.after>=0||total>q.limit)&&rows->size()==static_cast<std::size_t>(q.limit))next=std::to_string(rows->back().position);
+    }
+    return json(200,body+"],\"nextAfter\":"+next+totals+'}');
+}
+}
