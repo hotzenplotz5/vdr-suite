@@ -238,7 +238,7 @@
          self.assertEqual(self.run_grants(self.source, authority=False), set())
 -        with patch.object(subject, "filesystem_identity",
 -                          side_effect=subject.NotReady("unknown")):
--            self.assertEqual(self.run_grants(self.source), set())
+             self.assertEqual(self.run_grants(self.source), set())
          self.assertIsNone(self.acl(self.source))
  
      def test_reconciliation_publishes_quoted_paths_and_revokes(self):
@@ -250,25 +250,25 @@
                  ("open_below_data", lambda path, data, uid: os.open(
                      path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)),
                  ("read_root_owned_media_dropin", lambda path, **kwargs: path.read_text()),
-@@ -1938,7 +1930,6 @@
+@@ -1938,7 +1930,7 @@
              (self.source / "new.mkv").write_bytes(b"fixture")
              return result
          with patch.object(subject, "video_folders", side_effect=swapped):
--            self.assertEqual(self.run_grants(self.source), set())
+             self.assertEqual(self.run_grants(self.source), set())
          self.set_acl.assert_not_called()
          self.assertFalse(self.record.exists())
  
-@@ -1957,13 +1948,11 @@
+@@ -1957,13 +1949,13 @@
  
      def test_record_write_failure_never_authorizes_acl(self):
          with patch.object(subject, "save_acl_grants", side_effect=OSError("disk")):
--            self.assertEqual(self.run_grants(self.source), set())
+             self.assertEqual(self.run_grants(self.source), set())
          self.set_acl.assert_not_called()
          self.assertFalse(self.record.exists())
  
      def test_record_pending_after_acl_failure_is_retried(self):
          with patch.object(subject.os, "setxattr", side_effect=OSError("temporary")):
--            self.assertEqual(self.run_grants(self.source), set())
+             self.assertEqual(self.run_grants(self.source), set())
          self.assertIn(str(self.source), subject.load_acl_grants())
          self.assertEqual(self.run_grants(self.source), {str(self.source)})
  
