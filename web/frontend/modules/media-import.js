@@ -773,8 +773,27 @@
   // A failed or uncertain deletion is source-scoped. Do not disable every
   // other episode's cleanup button merely because view.attempt is populated.
   // The original source remains locked to its exact durable Operation.
+  function duplicateDeleteUnresolved(view, sourceId) {
+    if (!sourceUnresolved(view, sourceId)) return false;
+
+    const pending = [
+      unresolvedAttempts[unresolvedKey(view, sourceId)],
+      view.attempt && view.attempt.sourceId === sourceId &&
+        view.attempt.state === 'outcome_unknown' ? view.attempt : null
+    ].filter(Boolean);
+
+    const confirmedDuplicate = view.allOrdinary.some(function (item) {
+      return item.sourceId === sourceId && item.recordingPresent;
+    });
+
+    return !confirmedDuplicate || !pending.length ||
+      pending.some(function (item) {
+        return !['', 'import', 'local'].includes(item.videoDecision);
+      });
+  }
+
   function deleteBlockReason(view, sourceId) {
-    if (sourceUnresolved(view, sourceId))
+    if (duplicateDeleteUnresolved(view, sourceId))
       return 'Löschen gesperrt: Die vorherige Dateiaktion für diese Quelle ist ' +
         'ungeklärt. Ihr Ergebnis muss über „Diesen Vorgang prüfen“ geklärt ' +
         'werden. Kein zweiter Löschauftrag.';
@@ -1968,7 +1987,7 @@
     if (!isCurrent(view) || view.batch || view.submitting || view.inspectingBatch)
       return Promise.resolve();
     const ids = visibleDuplicateIds(view).filter(function (id) {
-      return view.checkedDuplicateIds.has(id) && !sourceUnresolved(view, id);
+      return view.checkedDuplicateIds.has(id) && !duplicateDeleteUnresolved(view, id);
     });
     if (!ids.length) return Promise.resolve();
     if (typeof global.confirm !== 'function' ||
@@ -3599,7 +3618,10 @@
   }
 
   function sourceSelectionBlocked(view, id) {
-    return Boolean(view.batch || sourceUnresolved(view, id) ||
+    return Boolean(view.batch ||
+      (visibleDuplicateIds(view).includes(id)
+        ? duplicateDeleteUnresolved(view, id)
+        : sourceUnresolved(view, id)) ||
       (view.attempt && !terminalState(view.attempt.state) &&
         !mayBrowseWithUnknownOutcome(view)));
   }
@@ -3616,8 +3638,10 @@
       checkbox.disabled = sourceSelectionBlocked(view, id);
       if (sourceUnresolved(view, id)) {
         view.checkedSourceIds.delete(id);
-        view.checkedDuplicateIds.delete(id);
-        checkbox.checked = false;
+        if (duplicateDeleteUnresolved(view, id)) {
+          view.checkedDuplicateIds.delete(id);
+          checkbox.checked = false;
+        }
       }
     });
     updateSelectionCount(view);
@@ -3629,7 +3653,7 @@
       return view.checkedSourceIds.has(id);
     }).length;
     const duplicates = visibleDuplicateIds(view).filter(function (id) {
-      return !sourceUnresolved(view, id);
+      return !duplicateDeleteUnresolved(view, id);
     });
     const deleteCount = duplicates.filter(function (id) {
       return view.checkedDuplicateIds.has(id);
@@ -5467,7 +5491,9 @@
       view.batch ? view.batch.remaining[0] :
       releaseMode || (deleteDuplicate && !deleteUnmarked)
         ? view.markedSelect.value : view.select.value;
-    if (!historicalAttempt && sourceUnresolved(view, sourceId)) {
+    if (!historicalAttempt && (deleteDuplicate
+        ? duplicateDeleteUnresolved(view, sourceId)
+        : sourceUnresolved(view, sourceId))) {
       report(view, 'Für diese Quelldatei besteht bereits ein ungewisser Auftrag. ' +
         'Bitte ausschließlich dessen Status prüfen; keine erneute Mutation.', true);
       return Promise.resolve();
