@@ -26,5 +26,6 @@ LockPersonality=true
 MemoryDenyWriteExecute=true
 RestrictAddressFamilies=AF_UNIX
 SystemCallArchitectures=native
-SystemCallFilter=@system-service ~@mount ~@reboot ~@swap ~@raw-io ~@module
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount @reboot @swap @raw-io @module
 CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER
