@@ -395,6 +395,39 @@ bool parseArray(
 }
 }
 
+bool parseTmdbRecordingMovieFacets(const std::string& body,
+    std::size_t maximumBytes, RecordingMetadataCandidate& movie)
+{
+    Value root;
+    if (!Parser(body, maximumBytes).parse(root) ||
+        root.type != Value::Type::Object ||
+        std::to_string(integer(root, "id")) != movie.externalId) return false;
+    const auto* genres = root.member("genres");
+    const auto* collection = root.member("belongs_to_collection");
+    if (!genres || genres->type != Value::Type::Array || genres->array.size() > 64 ||
+        !collection) return false;
+    std::vector<std::string> names;
+    for (const auto& genre : genres->array)
+    {
+        const auto name = text(genre, "name");
+        if (name.empty() || name.size() > 256 || integer(genre, "id") <= 0) return false;
+        if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+    }
+    std::string id, name;
+    if (collection->type != Value::Type::Null)
+    {
+        const auto identifier = integer(*collection, "id");
+        name = text(*collection, "name");
+        if (identifier <= 0 || name.empty() || name.size() > 512) return false;
+        id = std::to_string(identifier);
+    }
+    movie.genres = std::move(names);
+    movie.collectionId = std::move(id);
+    movie.collectionName = std::move(name);
+    movie.facetsAvailable = true;
+    return true;
+}
+
 bool parseTmdbRecordingCandidateSearch(
     const std::string& body,
     std::size_t maximumBytes,

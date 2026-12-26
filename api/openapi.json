@@ -8582,6 +8582,11 @@
                     "minimum": 1,
                     "maximum": 10000
                   },
+                  "includeFacets": {
+                    "type": "integer",
+                    "enum": [0, 1],
+                    "description": "Optional film genres and collection after an exact match; no extra provider lookup by default."
+                  },
                   "year": {
                     "type": "integer",
                     "minimum": 0,

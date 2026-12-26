@@ -48,6 +48,8 @@ public:
         int seasonNumber,
         int limit) override;
 
+    bool movieFacets(RecordingMetadataCandidate& movie) override;
+
     RecordingMetadataCastPage movieCredits(
         const std::string& movieExternalId,
         int limit) override;

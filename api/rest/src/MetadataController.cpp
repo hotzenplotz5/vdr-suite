@@ -133,6 +133,17 @@ std::string serializeCandidate(
     json << "\"seasonNumber\":" << candidate.seasonNumber << ",";
     json << "\"episodeNumber\":" << candidate.episodeNumber << ",";
     json << "\"rating\":" << candidate.rating;
+    if (candidate.facetsAvailable)
+    {
+        json << ",\"genres\":[";
+        for (std::size_t i = 0; i < candidate.genres.size(); ++i)
+        {
+            if (i) json << ",";
+            json << "\"" << jsonEscape(candidate.genres[i]) << "\"";
+        }
+        json << "],\"collectionId\":\"" << jsonEscape(candidate.collectionId)
+             << "\",\"collectionName\":\"" << jsonEscape(candidate.collectionName) << "\"";
+    }
     json << "}";
     return json.str();
 }
@@ -404,7 +415,7 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     int episodeNumber,
     int releaseYear,
     const std::string& episodeTitle,
-    bool includeCast)
+    bool includeCast, bool includeFacets)
 {
     auto outcome = [](const char* status) {
         ApiResponse response;
@@ -591,7 +602,11 @@ ApiResponse MetadataController::resolveRecordingMetadata(
         }
     }
     if (!hasMatch) return outcome("not_found");
-    if (movieKey && !cachedMovie) movieMatches_.put(*movieKey, found);
+    if (kind == RecordingMetadataCandidateKind::Movie &&
+        includeFacets && !found.facetsAvailable)
+        provider.movieFacets(found);
+    if (movieKey && (!cachedMovie || (includeFacets && found.facetsAvailable)))
+        movieMatches_.put(*movieKey, found);
     ApiResponse response;
     response.statusCode = 200;
     response.contentType = "application/json";

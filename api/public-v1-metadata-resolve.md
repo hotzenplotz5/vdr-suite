@@ -158,3 +158,7 @@ Keine Metadatenzuweisung, kein Import, keine zweite Datenbank.
 Die bisherige Artwork-Settings-Route bleibt unverändert.
 
 Status: Quellcode-Slice; produktive Laufzeitabnahme ausstehend.
+
+## MP.9 – optionale Film-Facetten
+
+`includeFacets: 1` fordert nach eindeutigem Film-Match die Genres und Sammlung beim vorhandenen TMDb-Provider an. Ein erfolgreicher Detailabruf liefert im Filmobjekt `genres` (Liste lokalisierter Namen), `collectionId` und `collectionName` (leer bei keiner Sammlung). Fehlende Felder bedeuten nicht verfügbar, nicht „keine Genres“. Der Match bleibt bei einem Detailfehler gültig. Ohne Parameter keine neue Provider-Abfrage; der bestätigte Film-Matching-Cache kann die bereits vorhandenen Facetten mitliefern. Keine neue Route, Rolle oder Metadatenmutation.

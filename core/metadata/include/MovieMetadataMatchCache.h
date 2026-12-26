@@ -42,7 +42,9 @@ public:
     void put(const Key& key, const RecordingMetadataCandidate& candidate,
              Clock::time_point now = Clock::now())
     {
-        const auto bytes = candidate.providerId.size() +
+        auto bytes = candidate.collectionId.size() + candidate.collectionName.size();
+        for (const auto& genre : candidate.genres) bytes += genre.size();
+        bytes += candidate.providerId.size() +
             candidate.externalNamespace.size() + candidate.externalId.size() +
             candidate.parentExternalId.size() + candidate.title.size() +
             candidate.originalTitle.size() + candidate.overview.size() +
@@ -58,7 +60,22 @@ public:
         }
         // Keep the first completed result's fixed expiry, even if another
         // concurrent resolver finished the same search after it.
-        if (entries_.find(key) != entries_.end()) return;
+        const auto existing = entries_.find(key);
+        if (existing != entries_.end())
+        {
+            // Enrich the same confirmed identity without extending its expiry.
+            auto& current = existing->second.candidate;
+            if (candidate.facetsAvailable && !current.facetsAvailable &&
+                current.externalId == candidate.externalId &&
+                current.externalNamespace == candidate.externalNamespace)
+            {
+                current.facetsAvailable = true;
+                current.genres = candidate.genres;
+                current.collectionId = candidate.collectionId;
+                current.collectionName = candidate.collectionName;
+            }
+            return;
+        }
         if (entries_.size() >= MaximumEntries)
         {
             const auto oldest = std::min_element(entries_.begin(), entries_.end(),

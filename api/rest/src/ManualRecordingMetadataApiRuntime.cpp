@@ -576,7 +576,8 @@ bool ManualRecordingMetadataApiRuntime::resolveReadOnly(
         intValue(integers, "episodeNumber", 0),
         intValue(integers, "year", 0),
         stringValue(strings, "episodeTitle"),
-        intValue(integers, "includeCast", 0) == 1);
+        intValue(integers, "includeCast", 0) == 1,
+        intValue(integers, "includeFacets", 0) == 1);
     return true;
 }
 

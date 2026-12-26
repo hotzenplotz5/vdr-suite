@@ -26,6 +26,11 @@ public:
     int lastSeason = 0;
     int lastLimit = 0;
     int creditCalls = 0;
+    int facetCalls = 0;
+    bool movieFacets(RecordingMetadataCandidate& movie) override {
+        ++facetCalls; movie.facetsAvailable = true; movie.genres = {"Drama"};
+        movie.collectionId = "42"; movie.collectionName = "Test Collection"; return true;
+    }
     int searchCalls = 0;
     bool emptyCredits = false;
     bool ambiguousResolve = false;
@@ -468,6 +473,16 @@ int main()
         assert(provider.creditCalls == 0);
     }
 
+    {
+        ApiResponse response;
+        const std::string request = R"({"title":"Forrest Gump","kind":"movie","includeFacets":1})";
+        assert(runtime.resolveReadOnly("facet-test", request, "user:test-admin", response));
+        assert(response.statusCode == 200);
+        assert(response.body.find("\"genres\":[\"Drama\"]") != std::string::npos);
+        assert(response.body.find("\"collectionId\":\"42\"") != std::string::npos);
+        assert(runtime.resolveReadOnly("facet-test", request, "user:test-admin", response));
+        assert(provider.facetCalls == 1);
+    }
     // CORE1: one deterministic, read-only TMDb resolution shared by all
     // frontends. No metadata assignment, native writer or video import.
     {
