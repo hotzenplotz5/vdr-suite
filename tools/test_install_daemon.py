@@ -427,10 +427,49 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(binary.is_file())
         self.assertEqual(counts["start"], 2)
 
+    def test_large_backup_can_progress_beyond_120_seconds(self):
+        import sqlite3
+        database = Path(self.tmp.name) / "state.db"
+        database.touch()
+        destination = Path(self.tmp.name) / "backup.db"
+        source = mock.Mock()
+        dest = mock.Mock()
+        dest.execute.return_value.fetchone.return_value = ("ok",)
+        def simulated_backup(_dest, *, pages, progress):
+            progress(sqlite3.SQLITE_BUSY, 0, 0)
+            for remaining in (900, 600, 300, 0):
+                progress(sqlite3.SQLITE_OK, remaining, 1000)
+        source.backup.side_effect = simulated_backup
+        with (mock.patch.object(mod.sqlite3, "connect", side_effect=[source, dest]),
+              mock.patch.object(mod.time, "monotonic", side_effect=[0, 1, 60, 120, 180, 240])):
+            mod.backup_database_offline(database, destination)
+        dest.execute.assert_called_once_with("PRAGMA quick_check")
+
+    def test_backup_stall_times_out_and_removes_partial_copy(self):
+        import sqlite3
+        database = Path(self.tmp.name) / "state.db"
+        database.touch()
+        destination = Path(self.tmp.name) / "backup.db"
+        destination.touch()
+        source = mock.Mock()
+        dest = mock.Mock()
+        def simulated_backup(_dest, *, pages, progress):
+            progress(sqlite3.SQLITE_OK, 900, 1000)
+            progress(sqlite3.SQLITE_BUSY, 900, 1000)
+        source.backup.side_effect = simulated_backup
+        with (mock.patch.object(mod.sqlite3, "connect", side_effect=[source, dest]),
+              mock.patch.object(mod.time, "monotonic", side_effect=[0, 1, 122])):
+            with self.assertRaisesRegex(mod.Rejected, "DATABASE_BACKUP_TIMEOUT"):
+                mod.backup_database_offline(database, destination)
+        self.assertFalse(destination.exists())
+        source.close.assert_called_once()
+        dest.close.assert_called_once()
+
     def test_retry_after_backup_timeout_reuses_verified_binary_and_receipt(self):
         new = commit(self.root, "core/daemon/src/DeviceTrack.cpp", "// candidate\n")
         binary = self._sealed_binary(new)
         old_bytes = self.live.read_bytes()
+        old_inode = self.live.stat().st_ino
         args = argparse.Namespace(confirm_apply=True, live=self.live,
                                   service="vdr-suite-daemon.service", db_review="backup",
                                   db_review_reason="Explicit reviewed database backup request",
@@ -448,6 +487,7 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(mod.Rejected, "DATABASE_BACKUP_TIMEOUT"):
                 mod.apply(self.root, new, args, self.old, "REVIEW_REQUIRED")
             self.assertEqual(self.live.read_bytes(), old_bytes)
+            self.assertEqual(self.live.stat().st_ino, old_inode)
             args.db_review = None
             args.db_review_reason = None
             mod.apply(self.root, new, args, self.old, "NOT_REQUIRED")

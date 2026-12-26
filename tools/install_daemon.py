@@ -316,16 +316,28 @@ def atomic_replace(source: Path, target: Path, owner: os.stat_result) -> None:
 
 def backup_database_offline(database: Path, destination: Path) -> None:
     require(database.is_file() and not database.is_symlink(), "DATABASE_PATH_UNSAFE")
-    started = time.monotonic()
-    def bounded_progress(_status: int, _remaining: int, _total: int) -> None:
-        if time.monotonic() - started > 120:
+    last_progress = last_report = time.monotonic()
+    best_remaining = None
+    def bounded_progress(_status: int, remaining: int, total: int) -> None:
+        nonlocal last_progress, last_report, best_remaining
+        now = time.monotonic()
+        # A large offline copy may take minutes. Limit stalls, not total
+        # runtime; a busy retry or a restarted copy is not forward progress.
+        if total > 0 and (best_remaining is None or remaining < best_remaining):
+            best_remaining = remaining
+            last_progress = now
+        elif now - last_progress > 120:
             raise Rejected("DATABASE_BACKUP_TIMEOUT")
+        if (total > 0 and remaining == 0) or now - last_report >= 15:
+            print(f"DATABASE_BACKUP_PROGRESS={total - remaining}/{total} pages", flush=True)
+            last_report = now
     try:
         source = sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=5)
         try:
             dest = sqlite3.connect(destination, timeout=5)
             try:
                 source.backup(dest, pages=256, progress=bounded_progress)
+                print("DATABASE_BACKUP_VERIFY=START", flush=True)
                 require(dest.execute("PRAGMA quick_check").fetchone()[0] == "ok", "BACKUP_INVALID")
             finally:
                 dest.close()
@@ -453,9 +465,15 @@ def apply(root: Path, sha: str, args: argparse.Namespace,
                 print("DAEMON_ROLLBACK=START", flush=True)
                 try:
                     run("systemctl", "stop", args.service)
-                    atomic_replace(backup_binary, args.live, before)
+                    # A failed backup precedes replacement. Do not replace
+                    # the original inode unnecessarily during recovery.
+                    if not args.live.is_file() or digest(args.live) != receipt["previous_sha256"]:
+                        atomic_replace(backup_binary, args.live, before)
                     run("systemctl", "start", args.service)
+                    time.sleep(3)
                     service_bin_identity(args.service, args.live)
+                    require(digest(args.live) == receipt["previous_sha256"],
+                            "DAEMON_ROLLBACK_MISMATCH")
                     print("DAEMON_ROLLBACK=PASS", flush=True)
                 except Exception as exc:
                     print(f"DAEMON_ROLLBACK=FAILED:{exc}", flush=True)
