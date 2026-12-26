@@ -363,7 +363,13 @@ static void testMovieMatchCache()
     std::get<4>(foreign) = 2025;
     assert(!cache.get(foreign, read, now));
     assert(cache.get(key, read, now + Cache::Lifetime - std::chrono::seconds(1)));
-    cache.put(key, original, now + std::chrono::seconds(30));
+    auto enriched = original;
+    enriched.facetsAvailable = true;
+    enriched.genres = {"Drama"};
+    enriched.collectionId = "77";
+    cache.put(key, enriched, now + std::chrono::seconds(30));
+    assert(cache.get(key, read, now + std::chrono::seconds(31)));
+    assert(read.facetsAvailable && read.collectionId == "77");
     assert(!cache.get(key, read, now + Cache::Lifetime));
 
     Cache bounded;
@@ -475,13 +481,16 @@ int main()
 
     {
         ApiResponse response;
+        assert(runtime.resolveReadOnly("facet-test", R"({"title":"Forrest Gump","kind":"movie"})", "user:test-admin", response));
+        assert(response.statusCode == 200 && provider.facetCalls == 0);
+        const int beforeFacetSearch = provider.searchCalls;
         const std::string request = R"({"title":"Forrest Gump","kind":"movie","includeFacets":1})";
         assert(runtime.resolveReadOnly("facet-test", request, "user:test-admin", response));
         assert(response.statusCode == 200);
         assert(response.body.find("\"genres\":[\"Drama\"]") != std::string::npos);
         assert(response.body.find("\"collectionId\":\"42\"") != std::string::npos);
         assert(runtime.resolveReadOnly("facet-test", request, "user:test-admin", response));
-        assert(provider.facetCalls == 1);
+        assert(provider.facetCalls == 1 && provider.searchCalls == beforeFacetSearch);
     }
     // CORE1: one deterministic, read-only TMDb resolution shared by all
     // frontends. No metadata assignment, native writer or video import.

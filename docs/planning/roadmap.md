@@ -25,6 +25,7 @@ Work on a proven gap in existing code and deliver the smallest coherent product 
 
 | Implemented scope | Remaining verification owner |
 | --- | --- |
+| MP.9 (native Videothek) | Optional film facets on the existing metadata resolver, no schema migration; provider regression passed; API runtime and yaVDR/TV verification pending. [Contract](../../api/public-v1-metadata-resolve.md) · [SuiteOSD roadmap](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/blob/work/mediaplayer-library/docs/roadmap.md). |
 | Public API v1 | [F8 delta acceptance](../development/public-v1-final-hardware-acceptance.md), not a development phase. |
 | Multiuser / Device | MU.8A and MU.10C1–E3 actual runtime verification. [Workstream](../development/post-phase69-multiuser-workstream.md). |
 | Image Gallery | Local source merged; remaining browser/CEF/device and package acceptance. [Gallery](../../addons/image-gallery/ROADMAP.md). |
