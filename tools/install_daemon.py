@@ -358,17 +358,15 @@ def apply(root: Path, sha: str, args: argparse.Namespace,
             require(args.database is not None, "EXPLICIT_DATABASE_PATH_REQUIRED")
     else:
         require(args.db_review is None, "DB_BACKUP_NOT_NEEDED_REVIEW_FLAG_REFUSED")
-    if prior == LEGACY_SOURCE:
-        require(args.db_review == "backup" and args.database is not None,
-                "LEGACY_DATABASE_BACKUP_REQUIRED")
+    # A legacy source remains unknown. Only an explicitly reviewed decision
+    # (including a maintainer-authorized no-backup exception) may proceed;
+    # the exact old binary hash and rollback receipt remain mandatory.
     service_bin_identity(args.service, args.live)
     if prior == LEGACY_SOURCE:
         require(args.legacy_live_sha256 and
                 digest(args.live) == args.legacy_live_sha256 and
                 not VERSION.findall(args.live.read_bytes()),
                 "LEGACY_LIVE_IDENTITY_CHANGED")
-        require(args.db_review == "backup" and args.database is not None,
-                "LEGACY_DATABASE_BACKUP_REQUIRED")
     else:
         require(embedded_source(args.live, root) == prior, "LIVE_SOURCE_CHANGED")
     require(digest(args.live) != digest(built), "CANDIDATE_ALREADY_INSTALLED")
@@ -439,7 +437,10 @@ def apply(root: Path, sha: str, args: argparse.Namespace,
                 require(not db_backup.exists(), "DATABASE_BACKUP_COLLISION")
                 backup_database_offline(args.database, db_backup)
             else:
-                print("DATABASE_BACKUP=NOT_REQUIRED", flush=True)
+                print("DATABASE_BACKUP=SKIPPED_EXPLICIT_REVIEW" if risk == "REVIEW_REQUIRED"
+                      else "DATABASE_BACKUP=NOT_REQUIRED", flush=True)
+                if risk == "REVIEW_REQUIRED":
+                    print("DB_REVIEW_REASON=" + args.db_review_reason, flush=True)
             atomic_replace(built, args.live, before)
             require(digest(args.live) == digest(built), "DAEMON_INSTALL_MISMATCH")
             run("systemctl", "start", args.service)
@@ -492,7 +493,7 @@ def rollback(root: Path, sha: str, args: argparse.Namespace,
         require(not VERSION.findall(old.read_bytes()),
                 "ROLLBACK_LEGACY_BINARY_MISMATCH")
         require(record.get("db_risk") == "REVIEW_REQUIRED" and
-                record.get("db_review") == "backup",
+                record.get("db_review") in ("backup", "no-backup"),
                 "ROLLBACK_LEGACY_RECEIPT_INVALID")
     else:
         require(old_source == embedded_source(old, root),
@@ -518,7 +519,7 @@ def rollback(root: Path, sha: str, args: argparse.Namespace,
              record["db_review"] == "no-backup"),
             "ROLLBACK_DB_RISK_MISMATCH")
     if original_risk == "REVIEW_REQUIRED":
-        require(record["db_review"] in (("backup",) if old_source == LEGACY_SOURCE else ("no-backup",)) and
+        require(record["db_review"] in (("backup", "no-backup") if old_source == LEGACY_SOURCE else ("no-backup",)) and
                 args.db_review == "no-backup" and
                 args.db_review_reason and
                 len(args.db_review_reason.strip()) >= 20,
@@ -572,7 +573,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--confirm-rollback", action="store_true")
     parser.add_argument("--db-review", choices=("backup", "no-backup"))
     parser.add_argument("--legacy-live-sha256",
-                        help="SHA-256 pin for unversioned previous daemon; requires explicit database backup")
+                        help="SHA-256 pin for unversioned previous daemon; requires explicit database review")
     parser.add_argument("--db-review-reason")
     parser.add_argument("--database", type=Path)
     args = parser.parse_args(argv)
@@ -609,7 +610,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"DB_RISK_SCOPE={'current-to-target' if args.action != 'rollback' else 'target-to-target; original risk rechecked from receipt'}", flush=True)
         print(f"DB_BACKUP_DECISION={risk}", flush=True)
         if current == LEGACY_SOURCE:
-            print("LEGACY_SOURCE_ID=UNKNOWN; DATABASE_BACKUP_REQUIRED=YES", flush=True)
+            print("LEGACY_SOURCE_ID=UNKNOWN; DATABASE_BACKUP_DECISION_REQUIRED=YES", flush=True)
             print("LEGACY_SOURCE_SHA256=" + args.legacy_live_sha256, flush=True)
         for entry in flagged:
             print(f"DB_REVIEW_PATH={entry}", flush=True)

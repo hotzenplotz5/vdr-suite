@@ -990,6 +990,7 @@ struct PublicRecordingCollectionQuery
     std::string homeView;
     int movieReleaseYearFrom = 0, movieReleaseYearTo = 0;
     std::string movieCollectionOf, movieCollectionKey;
+    bool nativeMatch = false;
 };
 
 bool parsePublicRecordingCollectionQuery(
@@ -1089,6 +1090,11 @@ bool parsePublicRecordingCollectionQuery(
                 query.offset > 1000000U) return false;
             offsetSeen = true;
         }
+        else if (key == "nativeMatch")
+        {
+            if (query.nativeMatch || value != "1") return false;
+            query.nativeMatch = true;
+        }
         else if (key == "sort")
         {
             if (sortSeen || value != PublicRecordingCollectionSort)
@@ -1110,6 +1116,8 @@ bool parsePublicRecordingCollectionQuery(
         position = separator + 1U;
     }
     const bool yearsSeen = query.movieReleaseYearFrom != 0 || query.movieReleaseYearTo != 0;
+    // Only the compact card views carry the proof, not the flat cursor list.
+    if (query.nativeMatch && !query.browseFolders && query.homeView.empty()) return false;
     if (query.homeView == "movie-collection")
         return backendSeen && !folderSeen && !cursorSeen && !sortSeen && !orderSeen &&
             !yearsSeen && !query.movieCollectionOf.empty() && !query.movieCollectionKey.empty();
@@ -1358,6 +1366,7 @@ struct PublicGenreCollectionQuery
     std::size_t limit = PublicGenreMaximumLimit;
     std::size_t offset = 0U;
     bool recordings = false;
+    bool nativeMatch = false;
 };
 
 bool parsePublicGenreCollectionQuery(
@@ -1417,6 +1426,12 @@ bool parsePublicGenreCollectionQuery(
             if (offsetSeen || !decimalSize(value, query.offset) ||
                 query.offset > 1000000U) return false;
             offsetSeen = true;
+        }
+        else if (key == "nativeMatch")
+        {
+            // Genre facets have no Recording identity to prove.
+            if (!recordings || query.nativeMatch || value != "1") return false;
+            query.nativeMatch = true;
         }
         else return false;
         if (sep == std::string::npos) break;
@@ -4990,6 +5005,8 @@ void appendPublicRecordingBrowseItem(std::string& body,
             }
             body += "]";
         }
+        if (query.nativeMatch && !item.nativeMatchProof.empty())
+            body += ",\"nativeMatchProof\":\"" + jsonEscape(item.nativeMatchProof) + "\"";
     }
     body += "}";
 }
@@ -5169,6 +5186,8 @@ ApiResponse publicGenreCollectionResponse(
                 }
                 body += "]";
             }
+            if (query.nativeMatch && !item.nativeMatchProof.empty())
+                body += ",\"nativeMatchProof\":\"" + jsonEscape(item.nativeMatchProof) + "\"";
             body += "}";
         }
     }
@@ -8384,6 +8403,7 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
         read.movieReleaseYearTo = query.movieReleaseYearTo;
         read.movieCollectionOf = query.movieCollectionOf;
         read.movieCollectionKey = query.movieCollectionKey;
+        read.nativeMatch = query.nativeMatch;
         const auto page = lookupRecordingCollection(read);
 
         switch (page.status)
@@ -8617,6 +8637,7 @@ bool PublicApiRuntime::tryHandleBrowseReadGet(
         read.limit = query.limit;
         read.offset = query.offset;
         read.recordings = recordings;
+        read.nativeMatch = query.nativeMatch;
         const auto page = lookupGenreCollection(read);
         switch (page.status)
         {

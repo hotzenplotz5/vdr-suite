@@ -17564,6 +17564,18 @@
               "default": 0
             },
             "description": "Offset in backend-scoped folder/genre view. Not a cursor."
+          },
+          {
+            "name": "nativeMatch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            },
+            "description": "Opt-in nativeMatchProof on recording cards of view=folders, new, movies and movie-collection only. Repeat it on every page. Folder groups carry no proof."
           }
         ],
         "responses": {
@@ -18154,6 +18166,18 @@
               ],
               "default": "de"
             }
+          },
+          {
+            "name": "nativeMatch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            },
+            "description": "Opt-in nativeMatchProof on each recording card. Repeat it on every page."
           }
         ],
         "responses": {
@@ -28145,6 +28169,11 @@
               "kind"
             ],
             "properties": {
+              "nativeMatchProof": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "Present only with nativeMatch=1. Same equality proof as the Recording detail; not an authorization or identity token."
+              },
               "subtitle": {
                 "type": "string"
               },
@@ -28489,6 +28518,11 @@
           "durationKnown"
         ],
         "properties": {
+          "nativeMatchProof": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Present only with nativeMatch=1. Same equality proof as the Recording detail; not an authorization or identity token."
+          },
           "recordingId": {
             "type": "string",
             "pattern": "^rec_[0-9a-f]{32}$"

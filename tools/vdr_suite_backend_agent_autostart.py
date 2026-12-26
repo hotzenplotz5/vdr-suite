@@ -9,6 +9,7 @@ The intended caller is the installed distribution's trusted first-run setup;
 package wiring is not yet complete for all supported distributions.
 """
 import argparse
+import errno
 import ipaddress
 import json
 import os
@@ -1019,25 +1020,6 @@ def open_below_data(path, data, uid):
         raise
 
 
-def filesystem_identity(fd):
-    """Filesystem UUID: stable across restarts, unlike device or mount numbers."""
-    device = os.fstat(fd).st_dev
-    nodes = {}
-    for entry in Path("/dev/disk/by-uuid").glob("*"):
-        nodes[entry.name] = entry.stat().st_rdev
-    wanted = {device}
-    mount = str(mount_id(fd))
-    for line in Path("/proc/self/mountinfo").read_text().splitlines():
-        head, _, tail = line.partition(" - ")
-        if head.split()[0] == mount:
-            source = Path(tail.split()[1])
-            if source.is_block_device():
-                wanted.add(source.stat().st_rdev)
-    found = [name for name, node in nodes.items() if node in wanted]
-    if len(found) != 1:
-        raise NotReady("no unambiguous filesystem identity")
-    return found[0]
-
 
 def descriptor_identity(fd):
     info = os.fstat(fd)
@@ -1151,8 +1133,7 @@ def revoke_mld_grants(grants, registered):
         try:
             fd = open_below_data(path, record["data"], record["uid"])
             try:
-                if (os.fstat(fd).st_ino != record["inode"] or
-                        filesystem_identity(fd) != record["filesystem"]):
+                if os.fstat(fd).st_ino != record["inode"]:
                     raise NotReady("directory identity changed")
                 remove_own_acl(fd, record)
             finally:
@@ -1168,14 +1149,11 @@ def grant_mld_directory(grants, path, source, data, account, expected):
     fd = open_below_data(path, data, uid)
     try:
         info = os.fstat(fd)
-        identity = {"inode": info.st_ino, "filesystem": filesystem_identity(fd),
-                    "data": data}
         if descriptor_identity(fd) != expected:
             print("MEDIA_MLD_SOURCE_ACL=IDENTITY_CHANGED", file=sys.stderr)
             return False
         record = grants.get(path)
-        if record and (any(record[k] != identity[k] for k in ("inode", "filesystem")) or
-                       record["uid"] != uid):
+        if record and (record["inode"] != info.st_ino or record["uid"] != uid):
             print("MEDIA_MLD_SOURCE_ACL=IDENTITY_CHANGED", file=sys.stderr)
             return False
         if not native_account_access(path, account, os.R_OK | os.X_OK):
@@ -1209,8 +1187,8 @@ def grant_mld_directory(grants, path, source, data, account, expected):
                 (4, (info.st_mode >> 3) & 7, 0xffffffff),
                 (32, info.st_mode & 7, 0xffffffff)]
             granted = list(struct.iter_unpack("<HHI", replacement[4:]))
-            grants[path] = dict(identity, sources=[source], uid=uid,
-                                previous=previous, installed=granted)
+            grants[path] = dict(inode=info.st_ino, data=data, sources=[source],
+                                uid=uid, previous=previous, installed=granted)
         # Persist ownership before touching DAC, also across a power loss.
         if changed:
             try:
@@ -1232,7 +1210,6 @@ def grant_mld_directory(grants, path, source, data, account, expected):
     again = open_below_data(path, data, uid)
     try:
         return (descriptor_identity(again) == expected and
-                filesystem_identity(again) == identity["filesystem"] and
                 native_account_writable(path, account))
     finally:
         os.close(again)
@@ -1288,8 +1265,11 @@ def mld_data_source_acls(sources, video, account, native_authority):
                                         source, data, account, expected_child)
         except UntrustedMediaParent:
             print("MEDIA_MLD_SOURCE_ACL=UNTRUSTED_PARENT", file=sys.stderr)
-        except (NotReady, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-            print("MEDIA_MLD_SOURCE_ACL=NOT_PROVEN", file=sys.stderr)
+        except (NotReady, OSError, ValueError, KeyError, TypeError,
+                subprocess.SubprocessError) as error:
+            unsupported = getattr(error, "errno", None) == errno.EOPNOTSUPP
+            print("MEDIA_MLD_SOURCE_ACL=" +
+                  ("ACL_UNSUPPORTED" if unsupported else "NOT_PROVEN"), file=sys.stderr)
     return ready
 
 
@@ -1413,10 +1393,55 @@ def reconcile_media_paths():
             except (NotReady, OSError):
                 print("Media root unavailable or ACL policy not applicable", file=sys.stderr)
         sync_media_namespace(ready)
-        print(f"MEDIA_PATH_RECONCILIATION=APPLIED selected={len(ready)}")
+        direct = len(ready.intersection(sources))
+        state = "APPLIED" if direct == len(set(sources)) else "INCOMPLETE"
+        print(f"MEDIA_PATH_RECONCILIATION={state} selected={len(ready)} "
+              f"sources_direct={direct}/{len(set(sources))}")
+
+
+def reconcile_media_fileop_socket():
+    """Configure the optional file helper for the Agent account."""
+    socket = "vdr-suite-media-fileop.socket"
+    helper = Path("/usr/libexec/vdr-suite/vdr-suite-media-fileop")
+
+    if not helper.is_file():
+        return
+
+    unit = properties()
+    user = unit["User"]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", user):
+        raise NotReady("invalid fileop Agent account")
+
+    account = pwd.getpwnam(user)
+    if account.pw_uid == 0:
+        raise NotReady("privileged fileop Agent account")
+
+    directory = Path("/run/systemd/system") / (socket + ".d")
+    directory.mkdir(mode=0o755, exist_ok=True)
+
+    override = directory / "30-agent-owner.conf"
+    desired = (
+        "[Socket]\n"
+        "SocketUser=" + user + "\n"
+        "SocketMode=0600\n"
+    )
+
+    changed = not override.exists() or override.read_text() != desired
+
+    if changed:
+        atomic_media_file(override, desired)
+        command(["systemctl", "daemon-reload"])
+        command(["systemctl", "restart", socket])
+    else:
+        command(["systemctl", "start", socket])
 
 
 def reconcile_optional_media_policy():
+    try:
+        reconcile_media_fileop_socket()
+    except (NotReady, OSError, KeyError) as error:
+        print("MEDIA_FILEOP_SOCKET=DEFERRED: " + type(error).__name__,
+              file=sys.stderr)
     try:
         reconcile_media_paths()
     except (NotReady, OSError, UnicodeError, KeyError) as error:

@@ -398,6 +398,8 @@ struct PublicRecordingCollectionItem
     std::string preferredArtworkId = {};
     PublicRecordingCardPresentation card = {};
     std::vector<std::string> seriesCoverGroupKeys = {};
+    // Filled only for an explicit nativeMatch=1 recording card.
+    std::string nativeMatchProof = {};
 };
 
 struct PublicRecordingFolderItem
@@ -436,6 +438,7 @@ struct PublicRecordingCollectionRequest
     std::string homeView;
     int movieReleaseYearFrom = 0, movieReleaseYearTo = 0;
     std::string movieCollectionOf, movieCollectionKey;
+    bool nativeMatch = false;
 };
 
 struct PublicRecordingCollectionResult
@@ -628,6 +631,7 @@ struct PublicGenreCollectionRequest
     std::size_t limit = 30U;
     std::size_t offset = 0U;
     bool recordings = false;
+    bool nativeMatch = false;
 };
 
 struct PublicGenreItem
@@ -681,6 +685,8 @@ struct PublicGenreRecordingItem
     int seriesHierarchyEpisodeStart = 0;
     int seriesHierarchyEpisodeEnd = 0;
     int seriesHierarchyRevision = 0;
+    // Filled only for an explicit nativeMatch=1 recording card.
+    std::string nativeMatchProof = {};
 };
 
 struct PublicGenreCollectionResult

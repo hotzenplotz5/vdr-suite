@@ -1,4 +1,5 @@
 #include "PublicRecordingCollectionProjection.h"
+#include "PublicRecordingNativeMatchProof.h"
 #include "PublicRecordingIdentityRepository.h"
 #include "Database.h"
 
@@ -9,6 +10,19 @@
 
 int main()
 {
+    {
+        // Fixed contract vector shared with SuiteOSD matchNativeRecording().
+        const std::string rec = "rec_00000000000000000000000000000001";
+        const std::string path = "/video/Film/2026-10-09.20.15.1-0.rec";
+        const auto proof = publicRecordingNativeMatchProof("default", rec, path);
+        assert(proof == "93d8f5e187dd8d5ea1e45f5ce1451c799399b6c4db582084c2310eff5870d8f2");
+        assert(proof == publicRecordingNativeMatchProof("default", rec, path));
+        assert(proof != publicRecordingNativeMatchProof("other", rec, path));
+        assert(proof != publicRecordingNativeMatchProof("default", rec, path + "x"));
+        assert(proof != publicRecordingNativeMatchProof(
+            "default", "rec_00000000000000000000000000000002", path));
+    }
+
     Database db;
     assert(db.open(":memory:"));
     PublicRecordingIdentityRepository identities(db);

@@ -30,6 +30,8 @@ int main()
                 item.recordedAt = "2026-10-09";
                 item.sizeMb = 2048;
                 item.genreIds = {"crime", "series"};
+                // Set unconditionally: the serializer must honour the opt-in.
+                item.nativeMatchProof = std::string(64U, i == 0U ? 'a' : 'b');
                 item.cardTitle = "Testserie";
                 item.cardMediaType = "series";
                 if (i == 0U)
@@ -132,6 +134,35 @@ int main()
     assert(artworkPos != std::string::npos);
     assert(recordings.body.find("\"preferredArtworkId\"", artworkPos + artworkField.size()) ==
         std::string::npos);
+    assert(recordings.body.find("nativeMatchProof") == std::string::npos);
+    assert(genres.body.find("nativeMatchProof") == std::string::npos);
+    ApiResponse proven;
+    assert(api.tryHandleGet(
+        "/api/v1/genres/recordings?backendId=home&genreId=crime&limit=2&offset=0&nativeMatch=1",
+        "actor:tv","members-proof","",proven,"","",{"home"}));
+    assert(proven.statusCode == 200);
+    assert(proven.headers.at("Cache-Control") == "no-store");
+    assert(proven.body.find("\"nativeMatchProof\":\"" + std::string(64U, 'a') + "\"") != std::string::npos);
+    assert(proven.body.find("\"nativeMatchProof\":\"" + std::string(64U, 'b') + "\"") != std::string::npos);
+    assert(proven.body.find("backendNativeId") == std::string::npos);
+    assert(proven.body.find("\"limit\":2,\"offset\":0,\"totalCount\":1033,\"hasMore\":true") != std::string::npos);
+    for (const auto& invalid : {
+        "/api/v1/genres/recordings?backendId=home&genreId=crime&nativeMatch=0",
+        "/api/v1/genres/recordings?backendId=home&genreId=crime&nativeMatch=true",
+        "/api/v1/genres/recordings?backendId=home&genreId=crime&nativeMatch=",
+        "/api/v1/genres/recordings?backendId=home&genreId=crime&nativeMatch=1&nativeMatch=1",
+        "/api/v1/genres/recordings?backendId=outside&genreId=crime&nativeMatch=1",
+        "/api/v1/genres?backendId=home&nativeMatch=1"})
+    {
+        ApiResponse bad;
+        assert(api.tryHandleGet(invalid,"actor:tv","proof-invalid","",bad,"","",{"home"}));
+        assert(bad.statusCode == 400);
+    }
+    ApiResponse anonymousProof;
+    assert(api.tryHandleGet(
+        "/api/v1/genres/recordings?backendId=home&genreId=crime&nativeMatch=1",
+        "","proof-anon","",anonymousProof,"","",{"home"}));
+    assert(anonymousProof.statusCode == 401);
     ApiResponse largePage;
     assert(api.tryHandleGet(
         "/api/v1/genres/recordings?backendId=home&genreId=crime&limit=100&offset=100",

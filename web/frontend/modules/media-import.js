@@ -477,7 +477,11 @@
           return item.state === 'outcome_unknown';
         }).forEach(function (item) {
           const key = unresolvedKey(view, item.sourceId);
-          if (unresolvedAttempts[key]) return;
+          // An uncertain deletion (or marker) must not be hidden behind an
+          // uncertain import of the same source: it keeps delete locked.
+          const known = unresolvedAttempts[key];
+          if (known && !(isRecordingImport(known) && !isRecordingImport(item)))
+            return;
           unresolvedAttempts[key] = {
             sourceId: item.sourceId,
             sourceLabel: readableImportLabel(item.title) ||
@@ -773,8 +777,25 @@
   // A failed or uncertain deletion is source-scoped. Do not disable every
   // other episode's cleanup button merely because view.attempt is populated.
   // The original source remains locked to its exact durable Operation.
+  function duplicateDeleteUnresolved(view, sourceId) {
+    if (!sourceUnresolved(view, sourceId)) return false;
+
+    const pending = [
+      unresolvedAttempts[unresolvedKey(view, sourceId)],
+      view.attempt && view.attempt.sourceId === sourceId &&
+        view.attempt.state === 'outcome_unknown' ? view.attempt : null
+    ].filter(Boolean);
+
+    const confirmedDuplicate = visibleDuplicateIds(view).includes(sourceId);
+
+    return !confirmedDuplicate || !pending.length ||
+      pending.some(function (item) {
+        return !['', 'import', 'local'].includes(item.videoDecision);
+      });
+  }
+
   function deleteBlockReason(view, sourceId) {
-    if (sourceUnresolved(view, sourceId))
+    if (duplicateDeleteUnresolved(view, sourceId))
       return 'Löschen gesperrt: Die vorherige Dateiaktion für diese Quelle ist ' +
         'ungeklärt. Ihr Ergebnis muss über „Diesen Vorgang prüfen“ geklärt ' +
         'werden. Kein zweiter Löschauftrag.';
@@ -827,7 +848,9 @@
     if (!isCurrent(view) || deleteBlockReason(view, sourceId)) return false;
     const attempt = view.attempt;
     if (attempt && attempt.state === 'outcome_unknown')
-      pinUnknownOnSourceChange(view, sourceId);
+      // Pin it even for the same source: deleteBlockReason() already allowed
+      // this deletion, and the old import stays recorded as unresolved.
+      pinUnknownOnSourceChange(view, '');
     else if (attempt && terminalState(attempt.state) &&
              (attempt.sourceId !== sourceId ||
               deleteFailedWithoutEffect(attempt) ||
@@ -1968,7 +1991,7 @@
     if (!isCurrent(view) || view.batch || view.submitting || view.inspectingBatch)
       return Promise.resolve();
     const ids = visibleDuplicateIds(view).filter(function (id) {
-      return view.checkedDuplicateIds.has(id) && !sourceUnresolved(view, id);
+      return view.checkedDuplicateIds.has(id) && !duplicateDeleteUnresolved(view, id);
     });
     if (!ids.length) return Promise.resolve();
     if (typeof global.confirm !== 'function' ||
@@ -3599,7 +3622,10 @@
   }
 
   function sourceSelectionBlocked(view, id) {
-    return Boolean(view.batch || sourceUnresolved(view, id) ||
+    return Boolean(view.batch ||
+      (visibleDuplicateIds(view).includes(id)
+        ? duplicateDeleteUnresolved(view, id)
+        : sourceUnresolved(view, id)) ||
       (view.attempt && !terminalState(view.attempt.state) &&
         !mayBrowseWithUnknownOutcome(view)));
   }
@@ -3616,8 +3642,10 @@
       checkbox.disabled = sourceSelectionBlocked(view, id);
       if (sourceUnresolved(view, id)) {
         view.checkedSourceIds.delete(id);
-        view.checkedDuplicateIds.delete(id);
-        checkbox.checked = false;
+        if (duplicateDeleteUnresolved(view, id)) {
+          view.checkedDuplicateIds.delete(id);
+          checkbox.checked = false;
+        }
       }
     });
     updateSelectionCount(view);
@@ -3629,7 +3657,7 @@
       return view.checkedSourceIds.has(id);
     }).length;
     const duplicates = visibleDuplicateIds(view).filter(function (id) {
-      return !sourceUnresolved(view, id);
+      return !duplicateDeleteUnresolved(view, id);
     });
     const deleteCount = duplicates.filter(function (id) {
       return view.checkedDuplicateIds.has(id);
@@ -5110,7 +5138,8 @@
       Boolean(deleteBlockReason(view, view.select.value));
     if (unmarkedDuplicate) actions.appendChild(view.deleteDuplicateButton);
     if (unmarkedDuplicate && view.attempt &&
-        view.attempt.state === 'outcome_unknown') {
+        view.attempt.state === 'outcome_unknown' &&
+        deleteBlockReason(view, view.select.value)) {
       actions.appendChild(element('p', 'media-import-delete-blocked',
         'Löschen derzeit gesperrt: Der vorherige Importauftrag ist noch ' +
         '„Ergebnis ungewiss“. Bitte zuerst den bestehenden Vorgang ' +
@@ -5467,7 +5496,9 @@
       view.batch ? view.batch.remaining[0] :
       releaseMode || (deleteDuplicate && !deleteUnmarked)
         ? view.markedSelect.value : view.select.value;
-    if (!historicalAttempt && sourceUnresolved(view, sourceId)) {
+    if (!historicalAttempt && (deleteDuplicate
+        ? duplicateDeleteUnresolved(view, sourceId)
+        : sourceUnresolved(view, sourceId))) {
       report(view, 'Für diese Quelldatei besteht bereits ein ungewisser Auftrag. ' +
         'Bitte ausschließlich dessen Status prüfen; keine erneute Mutation.', true);
       return Promise.resolve();
@@ -6312,6 +6343,7 @@
     startButton.addEventListener('click', function () { return startImport(view); });
     skipButton.addEventListener('click', function () { return startImport(view, false, 'skip'); });
     deleteDuplicateButton.addEventListener('click', function () {
+      if (!prepareIndependentDelete(view, view.select.value)) return;
       return startImport(view, false, 'delete_duplicate');
     });
     markedSelect.addEventListener('change', function () {

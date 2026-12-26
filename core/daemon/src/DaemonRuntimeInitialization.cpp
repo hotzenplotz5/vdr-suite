@@ -73,6 +73,7 @@
 #include "PublicRecordingCollectionProjection.h"
 #include "PublicRecordingMetadataDetailProjection.h"
 #include "PublicRecordingPlaybackTargetResolver.h"
+#include "PublicRecordingNativeMatchProof.h"
 #include "DaemonMediaRecordingSourceResolution.h"
 #include "PublicRecordingActionReadback.h"
 #include "RestfulApiRecordingMapper.h"
@@ -220,6 +221,17 @@ void projectPublicRecordingCard(const std::string& backendId,
     entry.card.seriesHierarchyEpisodeStart = std::move(card.seriesHierarchyEpisodeStart);
     entry.card.seriesHierarchyEpisodeEnd = std::move(card.seriesHierarchyEpisodeEnd);
     entry.card.seriesHierarchyRevision = std::move(card.seriesHierarchyRevision);
+}
+
+// Proves the card against the same row it was projected from; no extra read.
+template <typename Request, typename Card>
+bool addPublicNativeMatchProof(const Request& request,
+    const VdrRecording& recording, Card& card)
+{
+    if (!request.nativeMatch) return true;
+    card.nativeMatchProof = publicRecordingNativeMatchProof(
+        request.backendId, card.recordingId, recording.backendNativeId);
+    return !card.nativeMatchProof.empty();
 }
 
 // The existing settings service owns persisted selections and image validation.
@@ -1025,8 +1037,10 @@ bool DaemonRuntime::initialize()
         auto requests = mediaImportOperationFence_->unpublishedImportCandidates(
             backend, generation);
         if (mediaImportOperationFence_->recordingReadbackDue(backend, observedAt)) {
-            // Ask VDR to re-read; normal inventory refresh confirms later.
+            // Ask VDR to re-read, and re-read the inventory ourselves: VDR
+            // sends no change event if it already knew the recording.
             requests.push_back("refresh-recordings");
+            recordingCacheRefreshQueue_.request(backend);
         }
         return requests;
     };
@@ -3851,7 +3865,9 @@ bool DaemonRuntime::initialize()
                     entry.singleRecordingLeaf = child.singleRecordingLeaf;
                     if (child.singleRecordingLeaf)
                     {
-                        if (!project(child.singleRecording, entry.singleRecording)) return result;
+                        if (!project(child.singleRecording, entry.singleRecording) ||
+                            !addPublicNativeMatchProof(request, child.singleRecording,
+                                entry.singleRecording)) return result;
                     }
                     else if (child.hasRepresentativeRecording)
                     {
@@ -3862,7 +3878,8 @@ bool DaemonRuntime::initialize()
                 for (const auto& recording : page.recordings)
                 {
                     PublicRecordingCollectionItem entry;
-                    if (!project(recording, entry)) return result;
+                    if (!project(recording, entry) ||
+                        !addPublicNativeMatchProof(request, recording, entry)) return result;
                     result.recordings.push_back(std::move(entry));
                 }
                 result.totalEntries = static_cast<std::size_t>(page.folderCount) +
@@ -3945,6 +3962,8 @@ bool DaemonRuntime::initialize()
                     entry.description = item.description;
                     entry.sizeMb = item.sizeMb;
                     projectPublicRecordingCard(request.backendId, *found, {}, members, entry);
+                    if (!addPublicNativeMatchProof(request, *found, entry))
+                        return PublicRecordingCollectionResult{};
                     if (entry.preferredArtworkId.empty())
                         entry.preferredArtworkId = resolveContinueWatchingPreferredArtwork(*found, {});
                     result.recordings.push_back(std::move(entry));
@@ -4006,6 +4025,8 @@ bool DaemonRuntime::initialize()
                     entry.edited = item.edited;
                     entry.description = item.description;
                     entry.sizeMb = item.sizeMb;
+                    if (!addPublicNativeMatchProof(request, row.recording, entry))
+                        return PublicRecordingCollectionResult{};
                     result.recordings.push_back(std::move(entry));
                 }
                 result.totalEntries = static_cast<std::size_t>(std::max(0, page.totalCount));
@@ -4179,20 +4200,11 @@ bool DaemonRuntime::initialize()
             out.recording.sizeMb = source.recording.sizeMb;
             if (request.nativeMatch) {
                 // Opt-in equality proof; never return the native path itself.
-                // Not a credential or an alternate public Recording identity.
-                const std::string input = "suiteosd-native-match/1\n" +
-                    request.backendId + "\n" + request.recordingId + "\n" +
-                    found.recording.backendNativeId;
-                unsigned char digest[EVP_MAX_MD_SIZE];
-                unsigned int length = 0;
-                if (EVP_Digest(input.data(), input.size(), digest, &length,
-                               EVP_sha256(), nullptr) != 1 || length != 32U)
+                out.nativeMatchProof = publicRecordingNativeMatchProof(
+                    request.backendId, request.recordingId,
+                    found.recording.backendNativeId);
+                if (out.nativeMatchProof.empty())
                     return PublicRecordingDetailResult{};
-                static constexpr char hex[] = "0123456789abcdef";
-                for (unsigned int i = 0; i < length; ++i) {
-                    out.nativeMatchProof.push_back(hex[digest[i] >> 4U]);
-                    out.nativeMatchProof.push_back(hex[digest[i] & 15U]);
-                }
             }
             out.metadataState = source.metadataState;
             out.metadataSettled = source.metadataSettled;
@@ -4358,6 +4370,8 @@ bool DaemonRuntime::initialize()
                             found, {});
                     if (!view.seriesGroupKey.empty() && view.seriesAncestorFolderIds.empty() &&
                         found.backendNativeId.empty()) return PublicGenreCollectionResult{};
+                    if (!addPublicNativeMatchProof(request, found, view))
+                        return PublicGenreCollectionResult{};
                     result.recordings.push_back(std::move(view));
                 }
                 result.totalCount = static_cast<std::size_t>(page.totalCount);

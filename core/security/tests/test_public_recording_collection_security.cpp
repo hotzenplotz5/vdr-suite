@@ -119,6 +119,43 @@ int main()
         assert(decision.rejection.statusCode == 401);
     }
 
+    // nativeMatch=1 is a projection option: the existing exact backend
+    // recordings.view admission decides, with and without it.
+    for (const std::string& target : {
+        std::string(Route) + "?backendId=backend-a&view=new&nativeMatch=1",
+        std::string("/api/v1/genres/recordings"
+            "?backendId=backend-a&genreId=crime&nativeMatch=1")})
+    {
+        {
+            SecurityHttpGateBrowserTestFixture fixture;
+            assert(fixture.grantRepository.ensureGrant(
+                fixture.actorId, Permission, "backend-a"));
+            assert(fixture.gate.evaluate(browserGet(fixture, target)).allowed);
+        }
+        {
+            SecurityHttpGateBrowserTestFixture fixture;
+            assert(fixture.grantRepository.ensureGrant(
+                fixture.actorId, "channels.view", "backend-a"));
+            const auto denied = fixture.gate.evaluate(browserGet(fixture, target));
+            assert(!denied.allowed && denied.rejection.statusCode == 403);
+        }
+        {
+            SecurityHttpGateBrowserTestFixture fixture;
+            assert(fixture.grantRepository.ensureGrant(
+                fixture.actorId, Permission, "backend-b"));
+            const auto denied = fixture.gate.evaluate(browserGet(fixture, target));
+            assert(!denied.allowed && denied.rejection.statusCode == 403);
+        }
+        {
+            SecurityHttpGateBrowserTestFixture fixture;
+            HttpServerRequest anonymous;
+            anonymous.method = "GET";
+            anonymous.path = target;
+            const auto denied = fixture.gate.evaluate(anonymous);
+            assert(!denied.allowed && denied.rejection.statusCode == 401);
+        }
+    }
+
     // M1 detail is authenticated and requires the same per-backend
     // recordings.view grant as the flat Recording collection.
     const std::string detail =
@@ -233,7 +270,7 @@ int main()
     }
 
     // Public-v1 Genre collections use the same recordings.view authorization.
-    for (const std::string& target : {
+    for (const std::string target : {
         "/api/v1/genres?backendId=backend-a&limit=30",
         "/api/v1/genres/recordings?backendId=backend-a&genreId=crime&limit=30"
     })

@@ -5,6 +5,7 @@
 #include "VdrRecordingCacheRepository.h"
 
 #include <vector>
+#include <optional>
 #include <atomic>
 #include <mutex>
 #include <map>
@@ -63,6 +64,13 @@ public:
         const std::string& actorId, const std::string& backendId,
         const std::string& sourceId, const std::string& reference,
         std::int64_t now, const std::string& retryOperationId = {}) const;
+
+    // True only for an uncertain import whose worker demonstrably ended and
+    // whose source was later imported and confirmed. Admission uses it for
+    // duplicate deletion only; the old operation is never changed.
+    bool endedImportSuperseded(
+        const vdrsuite::operations::MutationOperation& pending,
+        const std::vector<vdrsuite::operations::MutationOperation>& history) const;
 
     bool effectiveMediaImportCapability(const std::string& actorId,
                                         const std::string& backendId,
@@ -132,6 +140,9 @@ public:
         std::int64_t now) const;
 
 private:
+    // Durable result bound to this uncertain import or local encode.
+    std::optional<BackendAgentCommandResult> boundImportResult(
+        const vdrsuite::operations::MutationOperation& operation) const;
     bool uncertainImport(
         const vdrsuite::operations::MutationOperation& operation) const;
     // Empty when the operation is not eligible for an unpublished proof.

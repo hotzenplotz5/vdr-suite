@@ -156,3 +156,17 @@ FILES:${PN}:append = " /usr/lib/vdr-suite/native-media-layout.conf /usr/lib/vdr-
 # The helper imports stdlib modules (json, subprocess, tempfile, urllib...).
 # Explicit Python runtime availability is required on minimal MLD images.
 RDEPENDS:${PN}:append = " python3-core python3-modules"
+
+# MPERM fileop helper and socket units (MLD 6.6)
+do_compile:append() {
+    oe_runmake -C "${S}" addon-media-fileop BUILD_DIR="${B}/mperm-build"
+}
+
+do_install:append() {
+    oe_runmake -C "${S}" install-addon-media-fileop \
+        BUILD_DIR="${B}/mperm-build" \
+        DESTDIR="${D}" \
+        SYSTEMDUNITDIR="${systemd_system_unitdir}"
+}
+
+FILES:${PN}:append = " /usr/libexec/vdr-suite/vdr-suite-media-fileop ${systemd_system_unitdir}/vdr-suite-media-fileop.socket ${systemd_system_unitdir}/vdr-suite-media-fileop@.service"

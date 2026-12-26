@@ -134,7 +134,7 @@ From the exact, clean source checkout (normally /home/yavdr/vdr-suite), select a
     # and actual product changes demand it: build once in the existing root shell.
     # After rechecking the sealed result and DB gate, root applies explicitly.
 
-**check** is read-only. It requires an exact clean source HEAD, determines the old commit from the running binary's embedded git-version marker, evaluates database migration risk across the verified old and target sources. If source identity or history is unknown, it refuses installation instead of creating an unrequested backup.
+**check** is read-only. It requires an exact clean source HEAD, determines the old commit from the running binary's embedded git-version marker, evaluates database migration risk across the verified old and target sources. If source identity or history is unknown, it refuses installation unless an unversioned binary is explicitly hash-pinned and database risk is explicitly reviewed; it never creates an unrequested backup.
 
 **build** is **not** a mandatory step in every installation. Use it once
 only when the no-duplicate-build gate proves there is no reusable artifact.
@@ -148,7 +148,7 @@ There is **no automatic database backup** for an ordinary daemon update. Databas
 
 - **DB_BACKUP_DECISION=NOT_REQUIRED**: No detected schema/migration-risk source changes. Apply makes no database backup and does not access SQLite.
 - **DB_BACKUP_DECISION=REVIEW_REQUIRED**: Actual schema SQL changes, migration dispatch changes or explicit schema/migration files changed. Ordinary repository edits, test fixtures and additive plain non-unique indexes do not by themselves require a review. Installation refuses to proceed until the listed DB_REVIEW_PATH files have been evaluated.
-- **Unknown installed provenance or missing Git history**: Stop. Neither guess nor perform a speculative backup.
+- **Unknown installed provenance or missing Git history**: Stop unless the actual unversioned binary is explicitly pinned by its verified SHA-256 using `--legacy-live-sha256` and the maintainer explicitly decides database risk. No source SHA is inferred. A database backup remains available; an expressly authorized `--db-review no-backup` with recorded rationale is permitted for this exact old binary. The binary-only rollback does not restore SQLite changes.
 
 After reviewing the relevant files, explicitly select one decision with a documented reason:
 

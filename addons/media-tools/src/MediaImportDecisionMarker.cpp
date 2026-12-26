@@ -1,4 +1,5 @@
 #include "MediaImportDecisionMarker.h"
+#include "MediaFileOpClient.h"
 #include "MediaImportRecordingEvidence.h"
 
 #include <algorithm>
@@ -111,6 +112,57 @@ bool markedBefore(const std::string& stem)
     };
     return has(".pc_encode") || has(".skipped") || has(".duplicate");
 }
+
+std::optional<std::vector<std::string>> askHelper(
+    const char* operation, const LocalMediaImportSource& s)
+{
+    return fileop::call({"1", operation, s.sourceRoot.string(), s.videoRoot.string(),
+        s.sourceFile.string(), std::to_string(s.sourceDevice),
+        std::to_string(s.sourceInode), std::to_string(s.sourceBytes),
+        std::to_string(s.sourceMtimeSeconds),
+        std::to_string(s.sourceMtimeNanoseconds), "end"});
+}
+
+struct RenameFallbackResult {
+    long status = -1;
+    bool usedFallback = false;
+    bool rollbackFailed = false;
+};
+
+RenameFallbackResult renameNoReplace(int directory, const char* before, const char* after)
+{
+    if (::syscall(SYS_renameat2, directory, before, directory, after,
+                  RENAME_NOREPLACE) == 0)
+        return {0, false, false};
+    if (errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP)
+        return {-1, false, false};
+    if (::linkat(directory, before, directory, after, 0) != 0)
+        return {-1, true, false};
+    if (::unlinkat(directory, before, 0) == 0)
+        return {0, true, false};
+    const int error = errno;
+    struct stat beforeSt{}, afterSt{};
+    const bool beforeExists = ::fstatat(directory, before, &beforeSt, AT_SYMLINK_NOFOLLOW) == 0;
+    const bool afterExists = ::fstatat(directory, after, &afterSt, AT_SYMLINK_NOFOLLOW) == 0;
+    bool rollbackFailed = false;
+    if (beforeExists && afterExists && beforeSt.st_dev == afterSt.st_dev &&
+        beforeSt.st_ino == afterSt.st_ino && afterSt.st_nlink >= 2) {
+        if (::unlinkat(directory, after, 0) != 0) rollbackFailed = true;
+    } else {
+        rollbackFailed = true;
+    }
+    errno = rollbackFailed ? EIO : error;
+    return {-1, true, rollbackFailed};
+}
+
+const char* knownStep(const std::string& step)
+{
+    for (const char* known : {"validation", "open_root", "open_directory",
+             "open_source", "fstat", "opened_identity", "flock", "fstatat",
+             "path_identity", "unlinkat", "directory_fsync", "complete"})
+        if (step == known) return known;
+    return "helper";
+}
 } // namespace
 
 
@@ -177,8 +229,21 @@ MediaImportCleanupOutcome cleanupMediaImportSourceImpl(
         return failed("fstatat", errno);
     if (!sameIdentity(atName, source))
         return report("path_identity", 0, Outcome::notPerformed);
-    if (::unlinkat(directory.get(), name.c_str(), 0) != 0)
-        return failed("unlinkat", errno);
+    if (::unlinkat(directory.get(), name.c_str(), 0) != 0) {
+        const int error = errno;
+        if (!fileop::refused(error)) return failed("unlinkat", error);
+        input = Fd{};
+        const auto answer = askHelper(
+            markedDuplicate ? "delete_duplicate" : "delete", source);
+        if (!answer) return failed("unlinkat", error);
+        if (answer->empty()) return report("helper_disconnect", EIO, Outcome::failed, false);
+        if (answer->size() == 1 && (*answer)[0] == "denied")
+            return failed("unlinkat", error);
+        if (answer->size() != 4) return report("helper", EIO, Outcome::failed);
+        return report(knownStep((*answer)[1]), std::atoi((*answer)[2].c_str()),
+            static_cast<Outcome>(std::atoi((*answer)[0].c_str())),
+            (*answer)[3] == "1");
+    }
     if (::fsync(directory.get()) != 0)
         return report("directory_fsync", errno, Outcome::failed, true);
     return report("complete", 0, Outcome::removed, true);
@@ -276,24 +341,46 @@ MediaImportMarkerOutcome markMediaImportSource(
 
     // The target is in the SAME directory. RENAME_NOREPLACE means neither a
     // pre-existing skipped item nor a symlink nor a duplicate is overwritten.
-    const long renamed = ::syscall(SYS_renameat2,
-        directory.get(), beforeName.c_str(), directory.get(),
-        afterName.c_str(), RENAME_NOREPLACE);
-    if (renamed != 0)
-        // Interruption / filesystem I/O can make the exact final state
-        // unknowable. Never treat those as permission for a blind retry.
-        return errno == EINTR || errno == EIO
-            ? MediaImportMarkerOutcome::outcomeUnknown
-            : MediaImportMarkerOutcome::rejected;
-
-    // A rename is the sole intentional mutation, never a delete or remux.
-    // After the rename there is NO safe blind retry: an unexpected file
-    // mutation or fsync error is an uncertain outcome requiring readback.
-    if (::fstatat(directory.get(), afterName.c_str(), &fresh,
-                  AT_SYMLINK_NOFOLLOW) != 0 ||
-        !sameIdentity(fresh, source) ||
-        ::fsync(directory.get()) != 0)
+    RenameFallbackResult renameRes = renameNoReplace(
+        directory.get(), beforeName.c_str(), afterName.c_str());
+    if (renameRes.status != 0 && fileop::refused(errno)) {
+        input = Fd{};
+        const auto answer = askHelper(
+            decision == MediaImportMarkerDecision::desktop ? "desktop" :
+            decision == MediaImportMarkerDecision::skip ? "skip" :
+            decision == MediaImportMarkerDecision::duplicate ? "duplicate" : "release",
+            source);
+        if (!answer) return MediaImportMarkerOutcome::rejected;
+        if (answer->empty()) return MediaImportMarkerOutcome::outcomeUnknown;
+        if (answer->size() == 1 && (*answer)[0] == "denied")
+            return MediaImportMarkerOutcome::rejected;
+        return answer->size() == 1
+            ? static_cast<MediaImportMarkerOutcome>(std::atoi((*answer)[0].c_str()))
+            : MediaImportMarkerOutcome::outcomeUnknown;
+    }
+    if (renameRes.status != 0) {
+        if (renameRes.rollbackFailed || errno == EINTR || errno == EIO)
+            return MediaImportMarkerOutcome::outcomeUnknown;
+        return MediaImportMarkerOutcome::rejected;
+    }
+    const bool found = ::fstatat(directory.get(), afterName.c_str(), &fresh,
+                                 AT_SYMLINK_NOFOLLOW) == 0;
+    if (!found || ::fsync(directory.get()) != 0)
         return MediaImportMarkerOutcome::outcomeUnknown;
+    if (!sameIdentity(fresh, source)) {
+        // Only tolerate FUSE link+unlink st_nlink==2 when no extra hardlink
+        // existed before (first.st_nlink == 1) and all other identity fields match.
+        const bool fallbackTolerated = renameRes.usedFallback &&
+            first.st_nlink == 1 && fresh.st_nlink == 2 &&
+            S_ISREG(fresh.st_mode) &&
+            fresh.st_dev == source.sourceDevice &&
+            fresh.st_ino == source.sourceInode &&
+            static_cast<std::uintmax_t>(fresh.st_size) == source.sourceBytes &&
+            fresh.st_mtim.tv_sec == source.sourceMtimeSeconds &&
+            fresh.st_mtim.tv_nsec == source.sourceMtimeNanoseconds;
+        if (!fallbackTolerated)
+            return MediaImportMarkerOutcome::outcomeUnknown;
+    }
     return MediaImportMarkerOutcome::marked;
 }
 } // namespace vdrsuite::mediatools

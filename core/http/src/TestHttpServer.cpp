@@ -2685,7 +2685,8 @@ HttpServerResponse TestHttpServer::handleRequest(
     vdrsuite::http::addMusicArtworkScope(request,response,gate.context,
         gate.browserAuthenticated,gate.authorizationDecision.backendId);
     vdrsuite::http::addHomeCacheScope(request, response, gate.context,
-        gate.browserAuthenticated, gate.authorizationDecision.backendId);
+        gate.browserAuthenticated, gate.authorizationDecision.backendId,
+        gate.deviceAuthenticated);
     vdrsuite::http::addDirectHomeArtworkFallbackScope(request, response,
         gate.context, gate.browserAuthenticated);
     vdrsuite::http::addSeriesHomeArtworkScope(request, response,

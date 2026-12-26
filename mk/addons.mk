@@ -988,3 +988,31 @@ test-addon-iptv-m3u:
 	python3 -B addons/iptv/tests/test_check_recording.py
 	node --check web/frontend/modules/iptv.js
 	node web/frontend/tests/test_iptv_mount.js
+
+# Narrow privileged delete/marker helper (systemd socket activated).
+MEDIA_FILEOP_SRC = addons/media-tools/src/media_fileop_main.cpp \
+	addons/media-tools/src/MediaImportDecisionMarker.cpp
+MEDIA_FILEOP_INC = -I addons/media-tools/include -I core/agent/include \
+	-I core/addons/include -I core/security/include -I core/vdr/include
+
+.PHONY: addon-media-fileop test-addon-media-fileop
+addon-media-fileop:
+	mkdir -p "$(BUILD_DIR)/addons"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -DVDR_SUITE_FILEOP_SERVER \
+		$(MEDIA_FILEOP_INC) $(MEDIA_FILEOP_SRC) -lcrypto \
+		-o "$(BUILD_DIR)/addons/vdr-suite-media-fileop"
+
+test-addon-media-fileop: addon-media-fileop
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread \
+		-DVDR_SUITE_FILEOP_SOCKET='"/run/vdr-suite-fileop-test.sock"' \
+		$(MEDIA_FILEOP_INC) addons/media-tools/src/MediaImportDecisionMarker.cpp \
+		addons/media-tools/tests/test_media_fileop.cpp -lcrypto \
+		-o "$(BUILD_DIR)/addons/test_media_fileop"
+	"$(BUILD_DIR)/addons/test_media_fileop" "$(BUILD_DIR)/addons/vdr-suite-media-fileop"
+
+# Shared package staging for Debian and MLD.
+.PHONY: install-addon-media-fileop
+install-addon-media-fileop:
+	install -D -m 0755 "$(BUILD_DIR)/addons/vdr-suite-media-fileop" "$(DESTDIR)/usr/libexec/vdr-suite/vdr-suite-media-fileop"
+	install -D -m 0644 packaging/systemd/vdr-suite-media-fileop.socket "$(DESTDIR)$(SYSTEMDUNITDIR)/vdr-suite-media-fileop.socket"
+	install -D -m 0644 packaging/systemd/vdr-suite-media-fileop@.service "$(DESTDIR)$(SYSTEMDUNITDIR)/vdr-suite-media-fileop@.service"

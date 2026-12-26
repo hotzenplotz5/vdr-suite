@@ -328,3 +328,7 @@ zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
   die vollständige unittest-Ausgabe (OK). Kein Build, keine produktive
   Installation, keine Dienst- oder Datenbankänderung. Nicht mit echter
   Abnahme auf MLD gleichsetzen.
+
+## MPERM (2026-12)
+- Dateisystem-UUID-Bindung entfernt, Inventar-Readback beschleunigt.
+- Privilegierter Dateihelfer (`vdr-suite-media-fileop`) mit `SO_PEERCRED`, `SocketMode=0660` + dynamischer Agent-Gruppe, Debian- & MLD-Paketierung, TOCTOU-Härtung und sicherem `linkat`+`unlinkat`-Rollback integriert.

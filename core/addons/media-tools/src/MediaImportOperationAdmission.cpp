@@ -236,11 +236,12 @@ MediaImportOperationAdmissionService::admitInternal(
     } else if (req.sourceId.rfind("scan_", 0) == 0) {
         const auto history = operations_.listMediaImportSourceOperations(req.backendId, req.sourceId);
         if (!history.ok()) return output(Status::unavailable);
-        if (std::any_of(history.operations.begin(), history.operations.end(),
-                [](const MutationOperation& op) {
-                    return op.state == MutationOperationState::outcomeUnknown;
-                }))
-            return output(Status::conflict);
+        for (const auto& pending : history.operations) {
+            if (pending.state == MutationOperationState::outcomeUnknown &&
+                !(choice == Decision::deleteDuplicate &&
+                  fence_.endedImportSuperseded(pending, history.operations)))
+                return output(Status::conflict);
+        }
     }
 
     MutationOperation op;

@@ -20,13 +20,14 @@ override_dh_auto_build:
 ifeq ($(PLUGIN_ONLY),)
 	# Build the small HEIF helper before the daemon; staging reuses it.
 	$(MAKE) addon-image-heif PREFIX=/usr
-	$(MAKE) build-installable bitmap-subtitle-worker addon-media-import addon-media-shrink addon-media-check PREFIX=/usr
+	$(MAKE) build-installable bitmap-subtitle-worker addon-media-import addon-media-shrink addon-media-check addon-media-fileop PREFIX=/usr
 endif
 	$(MAKE) -C vdr-plugin-suite-bridge
 
 override_dh_auto_install:
 ifeq ($(PLUGIN_ONLY),)
 	$(MAKE) install DESTDIR=$(STAGE) PREFIX=/usr SYSTEMDUNITDIR=/usr/lib/systemd/system CACHEDIR=/usr/share/vdr-suite
+	$(MAKE) install-addon-media-fileop DESTDIR=$(STAGE) PREFIX=/usr SYSTEMDUNITDIR=/usr/lib/systemd/system
 endif
 	$(MAKE) -C vdr-plugin-suite-bridge install DESTDIR=$(STAGE)
 	# SuiteBridge owns private /run transport roots even in plugin-only packages.
