@@ -14,6 +14,8 @@ Maintainer approved this roadmap update on main. The former work/iptv-addon bran
 - IPTV.2d: browse country/language/category and alternative authorized streams; no silent switching.
 - IPTV.2e: incremental refresh, last-good snapshot, stable mappings across upstream ID changes, bounded reads and existing SSE invalidation.
 
+**IPTV.2a status 26.12.2026:** IPTV-org JSON selected; bounded read-only adapter `IptvOrgCatalog` with synthetic fixtures implemented (UNIT/CONTRACT only, see [EVALUATION.md](EVALUATION.md)). No daemon, API or frontend caller yet, so PRODUCTION-INTEGRATION and REAL-VDR are NOT_VERIFIED. The opt-in caller (source choice, countries, background refresh) is wired with the first consumer in IPTV.2b.
+
 ### IPTV.6 — shared EPG direction (26.12.2026, epgd alternative)
 
 - IPTV.6a–c: retain existing Extepg handoff, scheduling and provider acquisition; real VDR round trip remains open.

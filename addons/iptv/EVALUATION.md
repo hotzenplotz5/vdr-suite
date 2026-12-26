@@ -235,3 +235,33 @@ Maintainer confirmed the dedicated IPTV media area, source settings, group/searc
 - Product `6a1a7a3463d23775939810b273f25275bdebd908`: optional `vdr-suite-addon-iptv` Debian payload with existing metadata staging and separate JS asset, daemon version dependency, excluded from plugin-only, no native provider dependency/start. Existing installed metadata registry recognizes package identity (not an execution grant); existing collision allowlist extended only to that package. Existing package tests assert exact staged files, optional package profile and upgrade co-owner behavior. Package build/staging not locally executed (no checkout); existing CI remains required evidence. No new gate, permission, service or schema.
 - Product `c4ddae4f55bc56c91023b5a74eed6be5100d3e3c`: found main and branch share exact `client-api.js` blob `de5ffec85f608a49f5d0905057690390300b77c4` without referenced createClientLiveUpdateSource/createClientOperationUpdateSource helpers. Reuse shared adapters if present; otherwise optional view uses existing authenticated SSE routes via native EventSource and existing public URL mapping. No changes to unrelated modules or new endpoint/polling. **UNIT/DOM CONTRACT PASS** rerun with actual new source hash `4193287d84e29df54d559ca94b8c8d128dbca102` and test hash `1984c900942967cb2b58352e99a4cf3239be59b5`, matched exact remote tree. Added shared-adapter preference, exact fallback URLs and invalid operation ID denial. Secure random fallback for non-secure local HTTP context. Full shell, shared client transport and browser session actual integration not locally run; DNS for GitHub/raw still unavailable, archive download also unavailable. No claim of productive playback.
 - **CI / PRODUCTION-INTEGRATION / REAL-VDR:** product-head [CI #14251](https://github.com/hotzenplotz5/vdr-suite/actions/runs/50277720477) queued at inspection; VIDAA #3793 successful, recording/public/package pending. No new required gate; existing focused IPTV target contains the DOM fixture. Source create/edit via URL, active source import and browse still need real daemon/browser proof; public file upload/removal, refresh reattachment after remount, MediaSession/play/stop and optional VDR integration remain open. No install or host mutation performed.
+
+## IPTV.2a catalog source decision — 26.12.2026
+
+**Selected: documented IPTV-org JSON API** (`channels`, `feeds`, `logos`, optional `streams`, `guides`), read by `IptvOrgCatalog`. There is no default URL and no caller fetches it yet.
+
+| | IPTV-org | Zabrimus iptvdb |
+| --- | --- | --- |
+| Structure | separate JSON documents; documented fields | one SQLite: channels, streams, epg_channels |
+| Identity | upstream string channel ID plus feed ID | autoincrement row IDs, partly generated XMLTV IDs (gen_xmltvid) |
+| License (files inspected) | Unlicense in api@370fe0a9 and database@609d9473; iptv/epg checked earlier | no license file at 4722414 |
+| Update | database commit of 26.12.2026 | release 2026-12-26.1, rebuilt from the IPTV-org repositories |
+| Resource use | fetch only wanted documents | one 59 MB database download |
+| Quality, measured | 32306 channels in CSV; 330 (name or alias, country) pairs map to more than one ID | 32305 channels, no duplicate xmltv_id; 18740 streams; 180967 EPG rows |
+
+iptvdb adds name alignment between the repositories. No code or data of it or of Eismann was copied. Licenses cover the catalog files, not rights to streams, logos or programme data.
+
+**Measurement** (build container, not yaVDR, not the published API files): channels/feeds/logos converted locally from database@609d9473 CSV; streams (18740) and guides (180967) synthetic with that record count, guides 25.8 MB. Local files, two refreshes, the first snapshot still held by a reader during the second. Peak RSS of the whole test process.
+
+| Documents, filter | Time -O0 / -O2 | Peak first / with held snapshot |
+| --- | --- | --- |
+| default (no guides), all countries (31931 channels) | 1.0 s / 0.26 s | 53 / 94 MB |
+| default, DE (696) | 0.7 s / 0.18 s | 17 / 23 MB |
+| with guides, all countries | 2.1-2.4 s / 0.41 s | 114 / 195 MB |
+| with guides, DE | 1.7-1.8 s / 0.29 s | 40 / 40 MB |
+
+**Behaviour:** one document in memory at a time; 32 MiB (the existing transport's response limit) and 500000 records per document; guides is opt-in. Publication only after every wanted document succeeded. A wanted source document that is empty (`emptyCatalog`) or has no record with its required fields (`invalidDocument`) is a failure; a valid source whose country/adult filter matches nothing publishes an empty snapshot. Repeated channel IDs and repeated feed IDs within a channel are ambiguous: none of them is retained, nor logos, streams or guides referring to such a feed. M3U and Xtream code paths are unchanged.
+
+**HTTP contract:** `iptvOrgHttpReader` uses the existing `IExternalArtworkHttpTransport`; `CurlExternalArtworkHttpTransport` enforces HTTPS, an allowed-host list supplied by the future caller, no redirects and refusal of private addresses. A LAN mirror of the catalog is therefore not supported. Oversized responses surface as `readError`, and a running transfer is not cancellable (at most 30 s per document). Observed in that owner, not changed: its private-address check does not cover IPv4-mapped IPv6 addresses, unlike `extepg.py`. User-configured M3U/Xtream providers keep their own transport.
+
+**Limits / open:** snapshot in memory only (no last-good copy across a restart); a source that is partly but not wholly incomplete is published, with `rejected()` counting the dropped records; country filtering uses the channel's country, not feed broadcast areas; no conditional HTTP requests (IPTV.2e); real published JSON sizes and a real HTTPS fetch are NOT_VERIFIED. Test: `make test-addon-iptv-catalog` (also run by `test-addon-iptv-m3u`).

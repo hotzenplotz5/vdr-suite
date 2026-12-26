@@ -915,8 +915,17 @@ test-ci-frontend: test-addon-weather-frontend
 test-frontend-contracts: test-addon-weather-frontend
 
 # Standalone IPTV parser, local HTTP fixture and SQLite repository tests.
+# Optional public channel catalog: synthetic fixtures, no external network.
+.PHONY: test-addon-iptv-catalog
+test-addon-iptv-catalog:
+	mkdir -p "$(BUILD_DIR)/addons"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/agent/include -I core/http/include $$($(PKG_CONFIG) --cflags libcurl) \
+		addons/iptv/src/IptvOrgCatalog.cpp core/http/src/CurlExternalArtworkHttpTransport.cpp addons/iptv/tests/test_iptv_org_catalog.cpp \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_org_catalog"
+	"$(BUILD_DIR)/addons/test_iptv_org_catalog"
+
 .PHONY: test-addon-iptv-m3u
-test-addon-iptv-m3u:
+test-addon-iptv-m3u: test-addon-iptv-catalog
 	mkdir -p "$(BUILD_DIR)/addons"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include \
 		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp \
