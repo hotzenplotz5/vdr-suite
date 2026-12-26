@@ -1,8 +1,31 @@
 # IPTV — VDR-Suite IPTV Add-on
 
-**Status 17.12.2026:** independent optional add-on on `work/iptv-addon`, [draft PR #568](https://github.com/hotzenplotz5/vdr-suite/pull/568). Main fully integrated at `ce4abf1472b54d5a4fd1655c5dfec7d50fc785dc` through merge `bed083cb3029c3231f9839ff6ebd3b66878e0dde`. IPTV.0 remains partially accepted (native package, tune/TS, timer/recording and visible recording playback; see latest evidence). IPTV.3 now has a tested backend-internal M3U parse/refresh/browse/selection path, not a connected API/MediaSession feature. IPTV package activation remains unverified. This workstream is not numbered Phase 70.
+**Historical status 17.12.2026:** independent optional add-on on `work/iptv-addon`, [draft PR #568](https://github.com/hotzenplotz5/vdr-suite/pull/568). Main fully integrated at `ce4abf1472b54d5a4fd1655c5dfec7d50fc785dc` through merge `bed083cb3029c3231f9839ff6ebd3b66878e0dde`. IPTV.0 remains partially accepted (native package, tune/TS, timer/recording and visible recording playback; see latest evidence). IPTV.3 now has a tested backend-internal M3U parse/refresh/browse/selection path, not a connected API/MediaSession feature. IPTV package activation remains unverified. This workstream is not numbered Phase 70.
 
-## Direction and execution priority
+## Current direction and next work — 26.12.2026
+
+Maintainer approved this roadmap update on main. The former work/iptv-addon branch instructions and historical next-work list below are superseded; retain historical evidence. Continue from current main, no new branch without approval.
+
+### IPTV.2 — optional channel catalog (next implementation priority)
+
+- IPTV.2a: inspect existing catalog owner and compare documented IPTV-org JSON with [iptvdb schema](https://github.com/Zabrimus/iptvdb/blob/master/README.md). Select a permitted optional input; first deliver a bounded read-only catalog adapter and fixtures, without mandatory external services or changes to user playlists.
+- IPTV.2b: suggest matches using XMLTV ID, country, aliases and regional variants; preserve explicit mappings and unresolved ambiguity. Never infer identity from name alone.
+- IPTV.2c: resolve missing logos through existing artwork owner; no bundled third-party logos, verify usage rights and retain user overrides.
+- IPTV.2d: browse country/language/category and alternative authorized streams; no silent switching.
+- IPTV.2e: incremental refresh, last-good snapshot, stable mappings across upstream ID changes, bounded reads and existing SSE invalidation.
+
+### IPTV.6 — shared EPG direction
+
+- IPTV.6a–c: retain existing Extepg handoff, scheduling and provider acquisition; real VDR round trip remains open.
+- IPTV.6d: provider selection and mapping preview inspired by [Eismann](https://github.com/Zabrimus/eismann/tree/1a8856fbfbd49321766b8dd1b6f43be266c481c3); reuse IPTV.2 identity.
+- IPTV.6e: evaluate automatic XMLTV acquisition including iptv-org/epg; reuse existing acquisition and scheduling owners where applicable.
+- IPTV.6f: compare actual Extepg, epgd/epg2vdr and native VDR import contracts; Eismann exports mappings/configuration but does not implement the complete VDR guide import. No assumption that epg2vdr alone imports XMLTV.
+- IPTV.6g: design common DVB/IPTV guide administration preserving DVB EIT, native VDR authority, API v1 and existing timer paths. Test timezone/DST, incomplete feeds, duplicates and source conflicts.
+- IPTV.6h: make Extepg optional only if an alternative proves channel mapping, guide acquisition, native EPG readback, timer and recording end to end; retain existing installation until separately authorized.
+
+Eismann Java/Vaadin and iptvdb are reference projects, not mandatory dependencies. No unlicensed source or data copying; verify upstream data and logo rights before reuse. No new persistent tables, services, permissions or gates without existing required approval. Prioritize IPTV.2a–e, then IPTV.6d–h and IPTV.7 real acceptance, followed by IPTV.8–13 (VOD, acquisition, catch-up, additional providers, clients and packaging). Independent existing verticals remain usable; this order is not a new gate.
+
+## Direction and execution priority (historical)
 
 Maintainer direction 17.12: develop independently on the existing IPTV branch, regularly merge **complete main** (not just selected fixes), preserve IPTV changes and adopt current AGENTS and owner contracts. Recheck exact refs and three-way diff; no new branch, force push, PR-state change or write to main without explicit authorization. A completed full-main merge does not prove CI or runtime. Continue independent authorized work without waiting for unrelated workstreams or intermediate CI.
 
@@ -47,7 +70,7 @@ Phase IDs are retained so existing evidence and chats remain traceable. Start wi
 
 **First vertical:** M3U source -> parsed catalog -> bounded page -> selected stream -> existing player -> stop/release. **Second:** selected channel -> native tune -> EPG -> timer -> VDR recording -> playback. **Third:** VOD -> authorized acquisition -> Media Tools -> real recording. No artificial all-phase dependency; preserve existing usable verticals during further work.
 
-### Next work on this branch
+### Historical next work on the former branch
 
 1. Read current `AGENTS.md` and applicable owner rules after each relevant ref change; use complete main sync. Current root blob `6f39da2b41d21391c628125ae62874736f70477d`. Read ADR-0069 and playback contract for runtime work.
 2. Check [SUITE-IDEAS.md](SUITE-IDEAS.md) for independent high-value handoff candidates, especially existing PERF-FINAL and playback work; only implement approved scope in the respective owners. IPTV need not wait.
