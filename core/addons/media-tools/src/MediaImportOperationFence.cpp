@@ -627,16 +627,17 @@ std::size_t MediaImportOperationFence::reconcileUnremovedSources(
     return closed;
 }
 
-bool MediaImportOperationFence::uncertainImport(
+std::optional<BackendAgentCommandResult>
+MediaImportOperationFence::boundImportResult(
     const vdrsuite::operations::MutationOperation& op) const
 {
     static const std::string prefix = "agent.media.import:";
     if (op.resourceType != "MediaImportSource" ||
         op.resourceId.compare(0, 5, "scan_") != 0 ||
         op.resultReference.compare(0, prefix.size(), prefix) != 0)
-        return false;
+        return std::nullopt;
     const auto commandId = op.resultReference.substr(prefix.size());
-    if (!backendAgentCommandSafeIdentifier(commandId)) return false;
+    if (!backendAgentCommandSafeIdentifier(commandId)) return std::nullopt;
     const auto assignment = commands_.findAssignment(commandId);
     const auto result = commands_.resultForCommand(commandId);
     // "accepted_by_executor" means the worker published; only the recording
@@ -660,23 +661,72 @@ bool MediaImportOperationFence::uncertainImport(
         result->retryClassification != "reconcile_only" ||
         result->dispatchState != "starting" ||
         result->errorCategory != "executor_unknown" ||
-        !vdrsuite::mediatools::validMediaImportFailureEvidence(result->resultEvidence) ||
-        !vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
-            result->boundedDiagnostics))
-        return false;
+        result->completedAt > op.updatedAt)
+        return std::nullopt;
     const auto payload = operations_.findPayloadByOperationId(op.operationId);
     std::string sourceId;
     vdrsuite::mediatools::MediaImportDecision choice;
-    return payload.ok() &&
-        payload.payload.payloadType == "addon.media.import" &&
-        payload.payload.payload == assignment->payload &&
-        payload.payload.payloadVersion == assignment->payloadVersion &&
-        result->completedAt <= op.updatedAt &&
-        vdrsuite::mediatools::parseMediaImportSelection(
-            assignment->payload, sourceId, choice) &&
-        (choice == vdrsuite::mediatools::MediaImportDecision::import ||
-         choice == vdrsuite::mediatools::MediaImportDecision::local) &&
-        sourceId == op.resourceId;
+    if (!payload.ok() ||
+        payload.payload.payloadType != "addon.media.import" ||
+        payload.payload.payload != assignment->payload ||
+        payload.payload.payloadVersion != assignment->payloadVersion ||
+        !vdrsuite::mediatools::parseMediaImportSelection(
+            assignment->payload, sourceId, choice) ||
+        (choice != vdrsuite::mediatools::MediaImportDecision::import &&
+         choice != vdrsuite::mediatools::MediaImportDecision::local) ||
+        sourceId != op.resourceId)
+        return std::nullopt;
+    return result;
+}
+
+bool MediaImportOperationFence::uncertainImport(
+    const vdrsuite::operations::MutationOperation& op) const
+{
+    const auto result = boundImportResult(op);
+    return result &&
+        vdrsuite::mediatools::validMediaImportFailureEvidence(result->resultEvidence) &&
+        vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
+            result->boundedDiagnostics);
+}
+
+bool MediaImportOperationFence::endedImportSuperseded(
+    const vdrsuite::operations::MutationOperation& pending,
+    const std::vector<vdrsuite::operations::MutationOperation>& history) const
+{
+    using State = vdrsuite::operations::MutationOperationState;
+    if (pending.state != State::outcomeUnknown) return false;
+    const auto result = boundImportResult(pending);
+    // Only results the Agent records after it has reaped (or never started)
+    // the worker. "worker_interrupted" (waitpid failed) and a result
+    // synthesized after an Agent restart do not prove that it ended.
+    if (!result ||
+        (result->boundedDiagnostics != "media_import_failure:worker_failed" &&
+         result->boundedDiagnostics != "media_import_failure:worker_signaled" &&
+         result->boundedDiagnostics != "media_import_failure:worker_time_limit" &&
+         result->boundedDiagnostics != "media_import_failure:publication_uncertain" &&
+         !vdrsuite::mediatools::mediaImportPrePublicationDiagnostic(
+             result->boundedDiagnostics)))
+        return false;
+    // A later import of the same source that Core confirmed by VDR readback.
+    for (const auto& newer : history) {
+        if (newer.state != State::succeeded ||
+            newer.requestedAt <= pending.updatedAt ||
+            newer.backendId != pending.backendId ||
+            newer.resourceId != pending.resourceId)
+            continue;
+        const auto payload = operations_.findPayloadByOperationId(newer.operationId);
+        std::string sourceId;
+        vdrsuite::mediatools::MediaImportDecision choice;
+        if (payload.ok() &&
+            payload.payload.payloadType == "addon.media.import" &&
+            vdrsuite::mediatools::parseMediaImportSelection(
+                payload.payload.payload, sourceId, choice) &&
+            sourceId == pending.resourceId &&
+            (choice == vdrsuite::mediatools::MediaImportDecision::import ||
+             choice == vdrsuite::mediatools::MediaImportDecision::local))
+            return true;
+    }
+    return false;
 }
 
 std::string MediaImportOperationFence::historicalRetrySelection(

@@ -237,36 +237,9 @@ MediaImportOperationAdmissionService::admitInternal(
         const auto history = operations_.listMediaImportSourceOperations(req.backendId, req.sourceId);
         if (!history.ok()) return output(Status::unavailable);
         for (const auto& pending : history.operations) {
-            if (pending.state != MutationOperationState::outcomeUnknown)
-                continue;
-
-            bool superseded = false;
-            if (choice == vdrsuite::mediatools::MediaImportDecision::deleteDuplicate) {
-                const auto isImport = [&](const MutationOperation& op) {
-                    const auto payload = operations_.findPayloadByOperationId(op.operationId);
-                    std::string source;
-                    vdrsuite::mediatools::MediaImportDecision decision;
-                    return payload.ok() &&
-                        payload.payload.payloadType == "addon.media.import" &&
-                        vdrsuite::mediatools::parseMediaImportSelection(
-                            payload.payload.payload, source, decision) &&
-                        source == req.sourceId &&
-                        (decision == vdrsuite::mediatools::MediaImportDecision::import ||
-                         decision == vdrsuite::mediatools::MediaImportDecision::local);
-                };
-
-                if (isImport(pending)) {
-                    superseded = std::any_of(
-                        history.operations.begin(), history.operations.end(),
-                        [&](const MutationOperation& newer) {
-                            return newer.state == MutationOperationState::succeeded &&
-                                newer.requestedAt > pending.updatedAt &&
-                                isImport(newer);
-                        });
-                }
-            }
-
-            if (!superseded)
+            if (pending.state == MutationOperationState::outcomeUnknown &&
+                !(choice == Decision::deleteDuplicate &&
+                  fence_.endedImportSuperseded(pending, history.operations)))
                 return output(Status::conflict);
         }
     }

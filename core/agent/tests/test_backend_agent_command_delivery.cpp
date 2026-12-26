@@ -1659,8 +1659,44 @@ int main()
                     retry.sourceId, ref, 211).empty());
                 std::filesystem::remove_all(rootTemplate);
             }
+
+            // MPERM duplicate cleanup: a later confirmed import releases the
+            // deletion only if the old worker demonstrably ended.
+            const auto step = [&](const std::string& operationId, State to,
+                                  std::int64_t at) {
+                const auto now = operations.findById(operationId).operation;
+                assert(operations.transition(operationId, now.operationRevision,
+                    now.state, to, now.resultReference, at).ok());
+            };
+            auto deletion = apiInput;
+            deletion.now = 220;
+            deletion.videoDecision = "delete_duplicate";
+            deletion.idempotencyKey = std::string("cleanup_") + failure;
+            if (std::string(failure) != "worker_failed") {
+                assert(admission.admit(deletion).status == Admission::conflict);
+                step(recovery.operation.operationId, State::executedUnverified, 211);
+                step(recovery.operation.operationId, State::succeeded, 212);
+            }
+            if (std::string(failure) == "worker_interrupted") {
+                assert(admission.admit(deletion).status == Admission::conflict);
+                continue;
+            }
+            auto importAgain = deletion;
+            importAgain.videoDecision.clear();
+            assert(admission.admit(importAgain).status == Admission::conflict);
+            const auto cleanup = admission.admit(deletion);
+            assert(cleanup.status == Admission::accepted);
+            assert(operations.findById(prior.operationId).operation.state ==
+                State::outcomeUnknown);
+            // An uncertain deletion keeps the source locked.
+            step(cleanup.operation.operationId, State::dispatching, 221);
+            step(cleanup.operation.operationId, State::outcomeUnknown, 222);
+            deletion.now = 223;
+            deletion.idempotencyKey += "_again";
+            assert(admission.admit(deletion).status == Admission::conflict);
         }
         std::cout << "HISTORICAL_IMPORT_RETRY_LEDGER_AND_CLEANUP=PASS\n";
+        std::cout << "MPERM_DUPLICATE_DELETE_ADMISSION=PASS\n";
     }
 
     // Poll isolation: a long SQLite statement on the main daemon handle

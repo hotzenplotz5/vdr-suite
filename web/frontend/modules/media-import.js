@@ -477,7 +477,11 @@
           return item.state === 'outcome_unknown';
         }).forEach(function (item) {
           const key = unresolvedKey(view, item.sourceId);
-          if (unresolvedAttempts[key]) return;
+          // An uncertain deletion (or marker) must not be hidden behind an
+          // uncertain import of the same source: it keeps delete locked.
+          const known = unresolvedAttempts[key];
+          if (known && !(isRecordingImport(known) && !isRecordingImport(item)))
+            return;
           unresolvedAttempts[key] = {
             sourceId: item.sourceId,
             sourceLabel: readableImportLabel(item.title) ||
@@ -782,9 +786,7 @@
         view.attempt.state === 'outcome_unknown' ? view.attempt : null
     ].filter(Boolean);
 
-    const confirmedDuplicate = view.allOrdinary.some(function (item) {
-      return item.sourceId === sourceId && item.recordingPresent;
-    });
+    const confirmedDuplicate = visibleDuplicateIds(view).includes(sourceId);
 
     return !confirmedDuplicate || !pending.length ||
       pending.some(function (item) {
@@ -846,7 +848,9 @@
     if (!isCurrent(view) || deleteBlockReason(view, sourceId)) return false;
     const attempt = view.attempt;
     if (attempt && attempt.state === 'outcome_unknown')
-      pinUnknownOnSourceChange(view, sourceId);
+      // Pin it even for the same source: deleteBlockReason() already allowed
+      // this deletion, and the old import stays recorded as unresolved.
+      pinUnknownOnSourceChange(view, '');
     else if (attempt && terminalState(attempt.state) &&
              (attempt.sourceId !== sourceId ||
               deleteFailedWithoutEffect(attempt) ||
@@ -5134,7 +5138,8 @@
       Boolean(deleteBlockReason(view, view.select.value));
     if (unmarkedDuplicate) actions.appendChild(view.deleteDuplicateButton);
     if (unmarkedDuplicate && view.attempt &&
-        view.attempt.state === 'outcome_unknown') {
+        view.attempt.state === 'outcome_unknown' &&
+        deleteBlockReason(view, view.select.value)) {
       actions.appendChild(element('p', 'media-import-delete-blocked',
         'Löschen derzeit gesperrt: Der vorherige Importauftrag ist noch ' +
         '„Ergebnis ungewiss“. Bitte zuerst den bestehenden Vorgang ' +
@@ -6338,6 +6343,7 @@
     startButton.addEventListener('click', function () { return startImport(view); });
     skipButton.addEventListener('click', function () { return startImport(view, false, 'skip'); });
     deleteDuplicateButton.addEventListener('click', function () {
+      if (!prepareIndependentDelete(view, view.select.value)) return;
       return startImport(view, false, 'delete_duplicate');
     });
     markedSelect.addEventListener('change', function () {
