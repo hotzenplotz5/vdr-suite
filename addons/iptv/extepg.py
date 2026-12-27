@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import fcntl
+from functools import partial
 import gzip
 import hashlib
 import io
@@ -194,6 +195,38 @@ def send(port, src, body):
         conn.close()
 
 
+class ExtEpgPublication:
+    """Backend projection of a validated, source-scoped XMLTV plan.
+
+    Acquisition, native binding validation, scheduling and checkpoint lifecycle
+    stay in process(). Preserve the original ExtEPG digest/scope format so that
+    existing approved previews and scheduled updates survive this extraction.
+    A future backend must bind its own target and effective mapping to both
+    fingerprints and must distinguish acceptance from native EPG readback.
+    """
+
+    def __init__(self, port, source, mapping, body):
+        self.port = port
+        self.source = 'iptv-' + source
+        self.body = body
+        lines = []
+        for native, key in mapping.items():
+            lines.extend([f'vdr:0:0 = {native}', f'{self.source}:{key}:1 = {native}'])
+        self.fragment = '\n'.join(lines)
+
+    def preview_digest(self, generation, revision, activation, version, provider):
+        prefix = f'{self.port}/{generation}/{revision}/{activation}/{version}/{provider}/{self.fragment}\n'
+        return hashlib.sha256(prefix.encode() + self.body).hexdigest()
+
+    def scope_digest(self, backend, revision, activation, offset):
+        scope = f'{backend}/{self.port}/{revision}/{activation}/{offset}/{self.fragment}'
+        return hashlib.sha256(scope.encode()).hexdigest()
+
+    def publish(self):
+        send(self.port, self.source, self.body)
+        return 'Extepg hat die XMLTV-Anfrage angenommen.'
+
+
 def settings(db, args, rev):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='iptv_guide'").fetchone():
         check(not args.scheduled)
@@ -289,6 +322,7 @@ def main():
                         help='Run one due update after an approved initial publish')
     args = parser.parse_args()
     check(1 <= args.port <= 65535 and args.provider == (args.xmltv is None))
+    publication_factory = partial(ExtEpgPublication, args.port)
     dbpath = args.database.resolve(strict=True)
     root = dbpath.parent / 'secrets' / 'iptv'
     check(re.fullmatch('[a-f0-9]{32}', args.source))
@@ -316,17 +350,18 @@ def main():
             interval = int(row[0].split('|')[0]) if args.scheduled else 0
             args.status = 'failed'
             try:
-                return process(args, root, dbpath, state_path, now, interval)
+                return process(args, root, dbpath, state_path, now, interval,
+                               publication_factory=publication_factory)
             finally:
                 if args.status and hasattr(args, 'revision'):
                     save_state(root / (args.source + '.guide-status'),
                                f'{args.revision}|{args.status}|{int(time.time())}')
         finally:
             os.close(lock)
-    return process(args, root, dbpath, state_path, now)
+    return process(args, root, dbpath, state_path, now, publication_factory=publication_factory)
 
 
-def process(args, root, dbpath, state_path, now, interval=0):
+def process(args, root, dbpath, state_path, now, interval=0, *, publication_factory):
     if args.scheduled:
         check(not args.map and args.minutes is None and not args.playlist)
         previous = json.loads(private(state_path, 16 << 20))
@@ -364,18 +399,15 @@ def process(args, root, dbpath, state_path, now, interval=0):
         with args.xmltv.open('rb') as guide:
             data = guide.read(LIMIT + 1)
     mapping, body = plan(data, channels, overrides, offset)
-    src = 'iptv-' + args.source
-    lines = []
+    # Keep unresolved native IDs visible regardless of the publication backend.
     for native in channels:
-        if native in mapping:
-            lines.extend([f'vdr:0:0 = {native}', f'{src}:{mapping[native]}:1 = {native}'])
-        else:
+        if native not in mapping:
             print(f'{native} offen, bitte --map verwenden', file=sys.stderr)
-    fragment = '\n'.join(lines)
-    digest = hashlib.sha256(f'{args.port}/{gen}/{rev}/{activation}/{version}/{provider}/{fragment}\n'.encode() + body).hexdigest()
+    publication = publication_factory(args.source, mapping, body)
+    digest = publication.preview_digest(gen, rev, activation, version, provider)
     if args.publish or args.scheduled:
         check(mapping and len(mapping) == len(channels))
-        scope = hashlib.sha256(f'{args.backend}/{args.port}/{rev}/{activation}/{offset}/{fragment}'.encode()).hexdigest()
+        scope = publication.scope_digest(args.backend, rev, activation, offset)
         state = dict(provider=provider, scope=scope, checked=now, content=hashlib.sha256(body).hexdigest(),
                      coverage=coverage(body))
         if args.scheduled:
@@ -392,13 +424,13 @@ def process(args, root, dbpath, state_path, now, interval=0):
         save_state(state_path, {'pending': True})
         args.status = 'pending'
         save_state(root / (args.source + '.guide-status'), f'{rev}|pending|{now}')
-        send(args.port, src, body)
+        accepted_message = publication.publish()
         save_state(state_path, state)
         args.status = 'sent'
-        print('Extepg hat die XMLTV-Anfrage angenommen.', file=sys.stderr)
+        print(accepted_message, file=sys.stderr)
     else:
-        if fragment:
-            print(fragment)
+        if publication.fragment:
+            print(publication.fragment)
         if len(mapping) == len(channels):
             print('Vorschau geprüft. Zur Übergabe erneut mit --publish ' + digest, file=sys.stderr)
         else:

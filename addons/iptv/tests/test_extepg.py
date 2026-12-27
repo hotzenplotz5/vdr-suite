@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import http.server
 import gzip
+import hashlib
 import io
 from unittest.mock import patch
 import json
@@ -67,6 +68,29 @@ class GuideTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extepg.plan(bad, mapping, {}, 0)
 
+    def test_publication_compatibility(self):
+        # The old inline serialization is a wire/checkpoint contract, not
+        # merely an implementation detail of the new adapter.
+        mapping = {ID: 'One.de', 'I-1-10002-1': 'Other'}
+        body = b'<tv/>'
+        fragment = (f'vdr:0:0 = {ID}\niptv-{SOURCE}:One.de:1 = {ID}\n'
+                    f'vdr:0:0 = I-1-10002-1\niptv-{SOURCE}:Other:1 = I-1-10002-1')
+        publication = extepg.ExtEpgPublication(8080, SOURCE, mapping, body)
+        self.assertEqual(publication.fragment, fragment)
+        expected = hashlib.sha256(f'8080/{GEN}/1/2/3/provider/{fragment}\n'.encode() + body).hexdigest()
+        self.assertEqual(publication.preview_digest(GEN, 1, 2, 3, 'provider'), expected)
+        expected_scope = hashlib.sha256(f'local/8080/1/2/-60/{fragment}'.encode()).hexdigest()
+        self.assertEqual(publication.scope_digest('local', 1, 2, -60), expected_scope)
+        # A different endpoint or mapping must not reuse the previous approval.
+        for other in (extepg.ExtEpgPublication(8081, SOURCE, mapping, body),
+                      extepg.ExtEpgPublication(8080, 'c' * 32, mapping, body),
+                      extepg.ExtEpgPublication(8080, SOURCE, {ID: 'Other'}, body)):
+            self.assertNotEqual(other.preview_digest(GEN, 1, 2, 3, 'provider'), expected)
+            self.assertNotEqual(other.scope_digest('local', 1, 2, -60), expected_scope)
+        with patch.object(extepg, 'send') as send:
+            self.assertEqual(publication.publish(), 'Extepg hat die XMLTV-Anfrage angenommen.')
+            send.assert_called_once_with(8080, 'iptv-' + SOURCE, body)
+
     def test_coverage(self):
         old = {'x': [[0, 20], [30, 40]]}
         self.assertTrue(extepg.preserves(old, {'x': [[10, 20], [30, 50]]}, 10))
@@ -118,7 +142,7 @@ class GuideTest(unittest.TestCase):
             guide.write_bytes(future)
 
             def run(code, *extra):
-                result = subprocess.run([sys.executable, extepg.__file__, base / 'suite.db',
+                result = subprocess.run([sys.executable, "-I", "-B", extepg.__file__, base / 'suite.db',
                                          'local', SOURCE, guide, '--port', str(server.server_port),
                                          *extra], capture_output=True, text=True, timeout=5)
                 self.assertEqual(result.returncode, code, result.stderr)
@@ -159,6 +183,20 @@ class GuideTest(unittest.TestCase):
             self.assertIn('|sent|', status.read_text())
             self.assertEqual(status.stat().st_mode & 0o777, 0o600)
             state_path = root / (SOURCE + '.guide-state')
+            # Write a checkpoint in the pre-extraction format, independently of
+            # the adapter, and exercise the real scheduled CLI against it.
+            fragment = f'vdr:0:0 = {ID}\niptv-{SOURCE}:One.de:1 = {ID}'
+            _, legacy_body = extepg.plan(future, {ID: 'One.de'}, {}, 0)
+            legacy_digest = hashlib.sha256(
+                f'{server.server_port}/{GEN}/1/1/1//{fragment}\n'.encode() + legacy_body).hexdigest()
+            self.assertEqual(digest, legacy_digest)
+            legacy_scope = hashlib.sha256(
+                f'local/{server.server_port}/1/1/0/{fragment}'.encode()).hexdigest()
+            legacy_state = dict(provider='', scope=legacy_scope, checked=1,
+                                content=hashlib.sha256(legacy_body).hexdigest(),
+                                coverage=extepg.coverage(legacy_body))
+            self.assertEqual(json.loads(state_path.read_bytes())['scope'], legacy_scope)
+            extepg.save_state(state_path, legacy_state)
 
             def due():
                 state = json.loads(state_path.read_bytes())

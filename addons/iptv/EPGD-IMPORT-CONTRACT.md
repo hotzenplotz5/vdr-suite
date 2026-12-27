@@ -53,3 +53,95 @@ Reuse extepg.py's private source acquisition, SSRF protections, revision/activat
 Next: IPTV.6g common guide design, then 6h–l as already planned. Required focused fixtures include independent provider ID collisions and length limits, manual/foreign channelmap rows and priorities, MLD first-N removal and concurrent writers, unchanged XML vs changed map/hash, corrupt/empty/partial input, rejected channels despite hash, restart-free reload ordering, DVB EIT and timer preservation, DST and provider switching. Installed versions/schema, effective paths/permissions, signal handling, source-owner coordination and native EPG/timer/recording acceptance on MLD and yaVDR remain NOT_VERIFIED. No installation or daemon build in this source-only investigation.
 
 Status: IPTV.6f source-contract investigation complete; runtime backend support NOT_IMPLEMENTED / NOT_VERIFIED. No change to IPTV.2b.
+
+## 6. Common guide administration and publication boundary (IPTV.6g / 6i)
+
+Design and source implementation checkpoint, 27.12.2026. Baseline
+`7365e52a849ec7d52546df51be67a5a675e3a015`. No new user-visible API,
+storage schema, worker, service, permission, or deployment.
+
+### Common owner and identity
+
+- The existing guide settings and native VDR EPG owner are the administration
+  and readback boundaries. DVB EIT stays enabled/authoritative as configured;
+  the external guide is optional and its merge policy belongs to the chosen
+  backend. Do not copy external events into a separate Suite event store or
+  invent new event IDs for timers. API v1 reads existing native event IDs;
+  timer, recording and playback owners remain unchanged.
+- Common input: backend ID, source identity/revision, verified native channel
+  identity, explicit provider XMLTV key and shift. The provider key is scoped
+  to its source; equal keys in different sources need not describe the same
+  station. Existing IPTV bindings use verified native IDs, unique playlist
+  hints and explicit guide overrides. IPTV.2b catalog suggestions are not
+  automatically authoritative guide bindings, and feed IDs need a verified
+  projection to actual XMLTV keys. Manual guide overrides retain precedence.
+  The current executable scope is IPTV; for DVB reuse the native channel
+  inventory and existing mapping owner, never fabricate IPTV TIDs or
+  reassign DVB IDs. DVB administration UI and a verified DVB mapping input
+  are future integration work, not claimed by this slice.
+- Acquisition, strict XMLTV parse/filter, UTC normalization (including DST),
+  shift, coverage, snapshot recheck and existing due/unchanged/uncertain
+  workflow remain common in `extepg.py`. The current normalized body uses
+  provider-local IDs. No name-only match, no implicit source replacement.
+  Distinct sources targeting the same native channel require explicit
+  backend-defined merge policy; don't infer ordering from arrival time.
+  Duplicate channel IDs remain unresolved; duplicate programme reconciliation
+  and cross-source conflicts still need backend-specific fixtures and native
+  readback in 6l. Current coverage checks protect scheduled future intervals
+  but do not certify editorial correctness or native import.
+- User-facing future administration shows provider, bound native channel,
+  unresolved mappings, last known result and next due time. Reuse existing
+  settings/status/SSE owners and API v1; no new polling, duplicate scheduler
+  or mandatory external backend. Backend selection is per source (6h/k);
+  preserve configured choice and existing ExtEPG behavior. Do not publish
+  to both backends as an automatic fallback.
+
+### Minimal publication seam implemented in the existing script
+
+`main()` binds the existing ExtEPG port to `ExtEpgPublication` and passes
+the factory into the same `process()` used for previews and scheduled
+updates. The factory takes source ID, ordered native-to-provider mapping
+and the already validated XML bytes; construction is side-effect free.
+It supplies the preview fragment, backend-specific preview/scope fingerprints,
+and one publication operation that returns a truthful acceptance message.
+The common workflow owns pending state, coverage, content digest, snapshot
+recheck, scheduling and checkpoint/status writes. The adapter does not fetch
+the provider, write mapping files or manage checkpoints. Keeping it in the
+same script preserves the existing isolated Python `-I -B` entrypoint and
+does not require new packaging.
+
+ExtEPG uses the exact previous wire XML, source name, mapping ordering,
+loopback POST, timeout and 2xx handling. Existing preview SHA-256 values,
+checkpoint scope/content, status strings and private path formats are
+unchanged. A legacy checkpoint remains valid for the same approved scope;
+an uncertain send remains pending rather than being replayed. A successful
+send means HTTP acceptance only, not confirmation of server processing or
+native VDR events.
+
+For epgd (6j), construct a separate projection from the same validated plan:
+qualify IDs by provider and respect the installed external-ID width; combine
+with other owned and foreign input through the single configured acquisition
+owner. Its fingerprints must cover the selected backend/target, effective
+qualified map, merge priorities and publication bytes. The current common
+content digest is of the source-local normalized body, not the combined epgd
+file: 6j must account for independent combined-input/map changes and owner
+coordination before using unchanged suppression. Reuse the current
+checkpoint lifecycle rather than treating an epgd hash as native success.
+Do not add a competing channelmap writer, modify MLD's first-N management
+blindly, or send reload/import signals without the verified owner contract
+in sections 2–4. File placement, map application, importer acceptance and
+native readback must stay distinct. No epgd writes or discovery in 6g/i.
+
+### Evidence and remaining work
+
+- Existing four Python tests pass on the baseline and on the extracted
+  adapter. The added compatibility test and legacy checkpoint fixture
+  verify the old fragment, preview digest, scope digest, target/identity
+  sensitivity, HTTP handoff, scheduled unchanged update and pending failure
+  behavior. The disposable SQLite/loopback fixture invokes the real CLI
+  under isolated Python `-I -B`. Five tests pass, UNIT/CONTRACT and
+  source-level CLI composition only.
+- Existing native mapping authorization/activation, API v1 and timers are
+  untouched. No real ExtEPG/epgd/VDR imported events, service performance,
+  DVB UI or installed MLD/yaVDR acceptance verified. 6h, 6j, 6k and 6l
+  remain open; the new adapter seam is not a claim of epgd support.
