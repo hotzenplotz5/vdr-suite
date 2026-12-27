@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Local administrator preview and explicit XMLTV handoff to Extepg."""
 import argparse
+import base64
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import fcntl
@@ -225,6 +226,96 @@ class ExtEpgPublication:
     def publish(self):
         send(self.port, self.source, self.body)
         return 'Extepg hat die XMLTV-Anfrage angenommen.'
+
+
+def epgd_external_id(backend, source, key):
+    """Stable ASCII ID fitting both known epgd extid widths (10 and 50)."""
+    identity = json.dumps([backend, source, key], ensure_ascii=True,
+                          separators=(',', ':')).encode('ascii')
+    digest = base64.b32encode(hashlib.sha256(identity).digest()).decode('ascii').lower()
+    return 's' + digest[:9]
+
+
+def project_epgd(backend, source, mapping, body, merge):
+    """Pure projection of the common validated IPTV plan; no host writes.
+
+    Merge priorities are supplied by the mapping owner, not inferred from
+    ExtEPG source order. The returned fragment is a proposal, not a map edit.
+    """
+    check(backend and re.fullmatch('[a-f0-9]{32}', source))
+    check(mapping and merge.keys() == mapping.keys())
+    ids = {key: epgd_external_id(backend, source, key) for key in mapping.values()}
+    check(len(set(ids.values())) == len(ids))
+    root = ET.fromstring(body)
+    check(root.tag == 'tv')
+    check(Counter(c.get('id') for c in root.findall('channel')) ==
+          Counter(ids.keys()))
+    check({event.get('channel') for event in root.findall('programme')} == ids.keys())
+    groups = {}
+    for native, key in mapping.items():
+        check(re.fullmatch(r'I-1-[0-9]+-1', native))
+        check(10000 <= int(native.split('-')[2]) <= 65535)
+        priority = merge[native]
+        check(type(priority) is int and priority in (0, 1, 2, 3))
+        groups.setdefault((ids[key], priority), []).append(native)
+    for channel in root.findall('channel'):
+        channel.set('id', ids[channel.get('id')])
+    for event in root.findall('programme'):
+        event.set('channel', ids[event.get('channel')])
+    lines = [f'xmltv:{external}:{priority} = {",".join(natives)}'
+             for (external, priority), natives in groups.items()]
+    return ET.tostring(root, encoding='utf-8'), '\n'.join(lines)
+
+
+def combine_epgd(projections, foreign_body=None, reserved_ids=()):
+    """Combine complete source projections and an owner-supplied foreign feed.
+
+    Reserved IDs include foreign channelmap IDs even without current events.
+    No prior Suite source is implicitly replaced or deleted: the caller must
+    supply the complete desired source set and the separate foreign snapshot.
+    Collision checking is case-insensitive to cover DB collation differences.
+    """
+    if foreign_body is None:
+        root = ET.Element('tv')
+    else:
+        check(len(foreign_body) <= LIMIT and b'\0' not in foreign_body
+              and b'<!DOCTYPE' not in foreign_body)
+        parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
+        root = ET.fromstring(foreign_body.decode('utf-8-sig'), parser=parser)
+        check(root.tag == 'tv')
+    foreign_ids = [channel.get('id', '').casefold() for channel in root.findall('channel')]
+    check(all(foreign_ids) and len(foreign_ids) == len(set(foreign_ids)))
+    occupied = set(foreign_ids) | {value.casefold() for value in reserved_ids}
+    # A foreign programme referencing a missing definition still reserves its ID.
+    occupied.update(event.get('channel', '').casefold() for event in root.findall('programme'))
+    fragments = []
+    native_ids = set()
+    channels, programmes = [], []
+    total = len(foreign_body or b'')
+    for body, fragment in projections:
+        total += len(body)
+        check(total <= LIMIT)
+        source = ET.fromstring(body)
+        check(source.tag == 'tv')
+        ids = [channel.get('id', '').casefold() for channel in source.findall('channel')]
+        check(all(ids) and len(ids) == len(set(ids)) and not occupied.intersection(ids))
+        occupied.update(ids)
+        for line in fragment.splitlines():
+            natives = line.split(' = ', 1)[1].split(',')
+            check(not native_ids.intersection(natives))
+            native_ids.update(natives)
+        channels.extend(source.findall('channel'))
+        programmes.extend(source.findall('programme'))
+        fragments.append(fragment)
+    # Insert definitions in one batch before the first foreign programme.
+    # Preserve the relative order and content of all foreign elements.
+    index = next((i for i, element in enumerate(root) if element.tag == 'programme'), len(root))
+    root[index:index] = channels
+    root.extend(programmes)
+    # Bound the shared output just like the common XMLTV acquisition limit.
+    body = ET.tostring(root, encoding='utf-8')
+    check(len(body) <= LIMIT)
+    return body, '\n'.join(fragments)
 
 
 def settings(db, args, rev):

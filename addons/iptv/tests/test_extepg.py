@@ -91,6 +91,53 @@ class GuideTest(unittest.TestCase):
             self.assertEqual(publication.publish(), 'Extepg hat die XMLTV-Anfrage angenommen.')
             send.assert_called_once_with(8080, 'iptv-' + SOURCE, body)
 
+    def test_epgd_projection(self):
+        mapping, body = extepg.plan(GUIDE, {ID: 'One.de'}, {}, -60)
+        first = extepg.project_epgd('local', SOURCE, mapping, body, {ID: 1})
+        external = extepg.epgd_external_id('local', SOURCE, 'One.de')
+        self.assertRegex(external, r'^s[a-z2-7]{9}$')
+        self.assertEqual(first[1], f'xmltv:{external}:1 = {ID}')
+        result = extepg.ET.fromstring(first[0])
+        self.assertEqual(result.find('channel').get('id'), external)
+        event = result.find('programme')
+        self.assertEqual(event.get('channel'), external)
+        self.assertEqual(event.get('start'), '20261024234500 +0000')
+        self.assertEqual(event.findtext('title'), 'News')
+        self.assertEqual(extepg.project_epgd('local', SOURCE, mapping, body, {ID: 1}), first)
+        other = 'I-1-10002-1'
+        second = extepg.project_epgd('local', 'c' * 32, {other: 'One.de'}, body, {other: 2})
+        self.assertNotEqual(first[1].split(':')[1], second[1].split(':')[1])
+        self.assertNotEqual(external, extepg.epgd_external_id('remote', SOURCE, 'One.de'))
+        # Two native IDs intentionally mapped to the same external station.
+        same = extepg.project_epgd('local', SOURCE, {ID: 'One.de', other: 'One.de'},
+                                  body, {ID: 1, other: 1})
+        self.assertEqual(same[1], f'xmltv:{external}:1 = {ID},{other}')
+        foreign = b'<tv generator-info-name="Foreign"><!--manual--><channel id="foreign"><display-name>Original</display-name></channel><programme channel="foreign"><title>Keep</title></programme></tv>'
+        combined, fragment = extepg.combine_epgd([first, second], foreign, ['reserved'])
+        self.assertIn(b'<!--manual-->', combined)
+        root = extepg.ET.fromstring(combined)
+        self.assertEqual(root.get('generator-info-name'), 'Foreign')
+        self.assertEqual(len(root.findall('channel')), 3)
+        self.assertEqual(len(root.findall('programme')), 3)
+        self.assertEqual(root.find('programme[@channel="foreign"]').findtext('title'), 'Keep')
+        self.assertEqual(fragment, first[1] + '\n' + second[1])
+        self.assertEqual(extepg.combine_epgd([first, second], foreign, ['reserved']), (combined, fragment))
+        # Never silently overwrite a foreign, reserved or colliding source ID.
+        for projections, foreign_input, reserved in [
+                ([first, first], None, []),
+                ([first], None, [external.upper()]),
+                ([first], foreign.replace(b'foreign', external.encode()), []),
+                ([first, extepg.project_epgd('local', 'c' * 32, mapping, body, {ID: 2})], None, [])]:
+            with self.assertRaises(ValueError):
+                extepg.combine_epgd(projections, foreign_input, reserved)
+        with patch.object(extepg, 'epgd_external_id', return_value=external):
+            with self.assertRaises(ValueError):
+                extepg.project_epgd('local', SOURCE, {ID: 'One.de', other: 'Other'},
+                                    body, {ID: 1, other: 1})
+        with patch.object(extepg, 'LIMIT', len(first[0])):
+            with self.assertRaises(ValueError):
+                extepg.combine_epgd([first, second])
+
     def test_coverage(self):
         old = {'x': [[0, 20], [30, 40]]}
         self.assertTrue(extepg.preserves(old, {'x': [[10, 20], [30, 50]]}, 10))

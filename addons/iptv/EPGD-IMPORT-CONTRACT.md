@@ -145,3 +145,53 @@ native readback must stay distinct. No epgd writes or discovery in 6g/i.
   untouched. No real ExtEPG/epgd/VDR imported events, service performance,
   DVB UI or installed MLD/yaVDR acceptance verified. 6h, 6j, 6k and 6l
   remain open; the new adapter seam is not a claim of epgd support.
+
+## 7. epgd projection: first slice (IPTV.6j)
+
+The side-effect-free `project_epgd(backend, source, mapping, body, merge)`
+consumes the already validated, shifted and filtered common IPTV plan.
+It rewrites channel definitions and programme references to a stable
+10-character ASCII external ID: `s` plus the first nine lowercase base32
+characters of SHA-256 over an unambiguous JSON tuple of backend, source
+and provider channel ID. This is compatible with both documented database
+widths, without schema migration. It is not a guarantee of mathematical
+uniqueness: collision detection fails closed, not by changing established
+IDs. The map proposal uses the fixed `xmltv` source and explicit per-native
+merge priorities (0–3); same external ID/priority mappings can share a row.
+The existing ExtEPG source and wire format are unchanged.
+
+`combine_epgd(projections, foreign_body, reserved_ids)` assembles a complete
+desired set of projected sources into a single XMLTV document with an
+optional owner-supplied foreign XML snapshot. Foreign XML content, root
+attributes and in-document comments/processing instructions are retained
+semantically, not byte-for-byte; the output is UTF-8. IDs from foreign
+definitions, programme references and owner-supplied reservations are
+checked case-insensitively against all projected sources. Duplicate native
+targets across Suite projections are rejected pending explicit conflict
+handling. Input and output have the common 64 MiB bound. The result is XML
+bytes and a proposed Suite map fragment, not a replacement channelmap.
+The live owner must supply the complete source set and authoritative
+foreign reservations and check foreign native-target conflicts, existing
+manual rows, VPS settings and priorities. No inference of ownership from
+an ID prefix; no silent deletion of another source.
+
+Focused synthetic fixtures cover stable and source-distinct IDs, shifted
+timestamps, multiple native targets, explicit priority, preserved foreign
+XML, reserved and case-folded ID collisions, forced hash collisions,
+duplicate native targets and the size limit. Existing ExtEPG compatibility
+and isolated CLI handoff still pass (six tests total, UNIT/CONTRACT).
+
+### Remaining 6j integration
+
+No epgd publication is wired into the live workflow yet. Resolve and
+verify the installed XMLTV acquisition owner and effective schema/paths;
+coordinate channelmap changes with its existing writer (particularly the
+MLD first-N rule in section 4). Verify ownership and permissions without
+introducing new privileges. An owner-approved atomic replacement and
+recovery protocol must cover the combined XML, effective mapping and
+checkpoint fingerprints; a source-local unchanged hash alone is insufficient.
+Only then apply the supported map reload and EPG import mechanisms in
+order, confirm their results, and read back native events. Foreign mapping
+preservation, concurrent updates, failure recovery and real MLD/yaVDR
+acceptance remain NOT_VERIFIED. No host files, services or signals are
+changed by this slice.
