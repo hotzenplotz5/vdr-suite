@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include "IExternalArtworkHttpTransport.h"
-
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -18,6 +16,9 @@
 // Optional, read-only adapter for the public iptv-org JSON API. It never
 // touches user playlists, VDR, SQLite or activation, and nothing is fetched
 // unless a backend owner calls it. No upstream data is bundled.
+// The existing external HTTPS transport (core/http).
+class IExternalArtworkHttpTransport;
+
 namespace vdrsuite::iptv {
 
 struct OrgFeed {

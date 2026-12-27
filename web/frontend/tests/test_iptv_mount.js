@@ -255,7 +255,9 @@ async function run(){
     const ids=query.entries?.split(',');
     assert(!ids||ids.length<=50);
     const items=stations.filter(x=>!ids||ids.includes(x.entryId.slice(5))).slice(0,50);
-    return {sourceId,generation,items,total:items.length,nextAfter:null};
+    const catalog={match:'ambiguous',total:2,candidates:[{channelId:'A.de',name:'<A>',feedName:''},{channelId:'B.de',name:'B',feedName:'Nord'}]};
+    return {sourceId,generation,items:query.matches?items.map(x=>({...x,catalog})):items,
+      total:items.length,nextAfter:null,...(query.matches?{catalogState:'ready'}:{})};
   }};
   store.set(orderKey,JSON.stringify(stations.map(x=>x.entryId).reverse()));
   browser=window.VdrSuiteIptv.mount(parent,{api:sortedApi,backendId:'local'});await flush();
@@ -271,6 +273,11 @@ async function run(){
   await window.VdrSuiteIptv.homeFavorites(rail,{api:sortedApi,backendId:'local',current:()=>true},()=>{});
   assert.equal(rail.children.length,51);
   assert(rail.children[0].find(e=>e.textContent==='Sender 49'));
+  assert(!stationList().find(e=>e.className==='iptv-match'));
+  await click('Senderzuordnung');
+  assert.equal(stationList().find(e=>e.className==='iptv-match').textContent,'Mehrdeutig: <A> (A.de), B · Nord (B.de)');
+  await click('Senderzuordnung');
+  assert(!stationList().find(e=>e.className==='iptv-match'));
   await click('Sender 49');
   assert(byName('Zuletzt gesehen (0)').disabled);
   const played=plays.at(-1).video;played.emit('playing');

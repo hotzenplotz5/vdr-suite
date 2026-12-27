@@ -23,6 +23,14 @@ int main() {
     const std::string m3u="#EXTM3U\n#EXTINF:-1,News\nhttps://example.test/stream?token=fixture\n";
     const auto source=runtime.create("backend","Source","m3u-file",m3u);
     assert(source);
+    // The optional catalog is loaded on this worker after a published refresh.
+    struct Catalog final : ICatalogSuggestions {
+        std::atomic<int> loads{0};
+        void refreshIfStale(const OrgCancellation&) override {++loads;throw 1;}
+        std::optional<std::vector<std::string>> suggest(const std::vector<CatalogMatchInput>&) const override {return {};}
+    };
+    const auto catalog=std::make_shared<Catalog>();
+    runtime.setCatalog(catalog);
     std::atomic<int> notifications{0};
     IptvRefreshOperationRuntime worker(db,ops,repository,runtime,[&](const std::string&){++notifications;});
     const auto wait=[&](const std::string& id) {
@@ -42,6 +50,8 @@ int main() {
     assert(start.statusCode==202&&!start.operation.operationId.empty());
     const auto done=wait(start.operation.operationId);
     assert(done.state==MutationOperationState::succeeded);
+    for(int i=0;i<1000&&!catalog->loads;++i)std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(catalog->loads==1);  // its failure leaves the playlist result intact
     const auto active=repository.read("backend",source->sourceId);
     assert(active&&active->activeGeneration==done.resultReference);
     assert(repository.page(*active,{})->size()==1);

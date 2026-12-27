@@ -18,7 +18,10 @@ struct BrowseRequest {
     std::vector<std::string> entryIds;
     std::optional<std::string> group, afterGroup;
     std::int64_t after = -1, limit = 50;
+    bool matches = false;
 };
+using CatalogSuggest = std::function<std::optional<std::vector<std::string>>(
+    const SourceMetadata&, const std::vector<CatalogRow>&)>;
 namespace browse_detail {
 inline bool token(const std::string& value, std::size_t maximum) {
     return !value.empty() && value.size()<=maximum && value!="." && value!=".." &&
@@ -132,6 +135,10 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
             std::string group;if(!decode(value,group,4096))return false;q.afterGroup=std::move(group);
         } else if(!decimal(value,std::numeric_limits<std::int64_t>::max(),q.after))return false;
     }
+    if(take("matches",value)) {
+        if(q.endpoint!=BrowseEndpoint::Channels||value!="1")return false;
+        q.matches=true;
+    }
     if(!args.empty())return false;
     out=std::move(q);return true;
 }
@@ -139,7 +146,8 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
 // persisted activation. This projection never resolves private stream locators.
 inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepository* repository,
     const XtreamStatus* accounts=nullptr,
-    const std::function<std::string(const std::string&,std::int64_t)>& guideStatus={}) {
+    const std::function<std::string(const std::string&,std::int64_t)>& guideStatus={},
+    const CatalogSuggest& suggest={}) {
     using namespace browse_detail;
     const bool inventory=q.endpoint==BrowseEndpoint::Sources;
     if(!enabled&&!inventory) {
@@ -209,12 +217,20 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
             q.entryIds,q.after<0?&total:nullptr);
         if(q.after<0)totals=",\"total\":"+std::to_string(total);
         if(!rows)return error(409,"iptv_catalog_read_failed");
+        std::optional<std::vector<std::string>> suggestions;
+        if(q.matches) {
+            if(suggest)suggestions=suggest(*source,*rows);
+            totals+=std::string(",\"catalogState\":\"")+(!suggest?"disabled":suggestions?"ready":"unavailable")+'"';
+        }
+        std::size_t index=0;
         for(const auto& row:*rows) {
             if(!first)body+=',';
             first=false;
             body+="{\"entryId\":"+quote(row.entryId)+",\"name\":"+quote(row.name)+",\"group\":"+quote(row.group)+
                 ",\"kind\":"+quote(row.kind)+",\"position\":"+std::to_string(row.position);
             if(row.verifiedTid)body+=",\"nativeChannelId\":"+quote("I-1-"+std::to_string(row.verifiedTid)+"-1");
+            if(suggestions&&index<suggestions->size())body+=",\"catalog\":"+(*suggestions)[index];
+            ++index;
             body+='}';
         }
         if((q.after>=0||total>q.limit)&&rows->size()==static_cast<std::size_t>(q.limit))next=std::to_string(rows->back().position);

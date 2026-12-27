@@ -16,6 +16,8 @@ Maintainer approved this roadmap update on main. The former work/iptv-addon bran
 
 **IPTV.2a status 26.12.2026:** IPTV-org JSON selected; bounded read-only adapter `IptvOrgCatalog` with synthetic fixtures implemented (UNIT/CONTRACT only, see [EVALUATION.md](EVALUATION.md)). No daemon, API or frontend caller yet, so PRODUCTION-INTEGRATION and REAL-VDR are NOT_VERIFIED. The opt-in caller (source choice, countries, background refresh) is wired with the first consumer in IPTV.2b.
 
+**IPTV.2b status 27.12.2026:** read-only match suggestions implemented and connected: existing channels route (`matches=1`), source-refresh worker (opt-in catalog load) and IPTV view (Senderzuordnung). UNIT/CONTRACT and source-level composition with real SQLite/source owner PASS; full daemon build/link, real HTTPS catalog fetch, CI, browser and REAL-VDR are NOT_VERIFIED. **Open:** accepting a suggestion as a persistent user mapping needs new stored state and therefore maintainer approval; existing manual XMLTV mappings are shown as `manual` and never changed. IPTV.2b is not closed before that decision and real acceptance. See [EVALUATION.md](EVALUATION.md).
+
 ### IPTV.6 — shared EPG direction (26.12.2026, epgd alternative)
 
 - IPTV.6a–c: retain existing Extepg handoff, scheduling and provider acquisition; real VDR round trip remains open.

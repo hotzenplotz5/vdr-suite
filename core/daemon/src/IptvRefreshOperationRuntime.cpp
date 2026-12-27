@@ -199,5 +199,10 @@ void IptvRefreshOperationRuntime::execute(Operation op,const SourceMetadata& sou
         current->activeRevision==source.revision)
         advance(op,State::succeeded,result.publishedGeneration);
     else advance(op,State::outcomeUnknown,"iptv_refresh_readback_changed");
+    // Optional catalog, only after the playlist result is durable. It never
+    // changes that result and keeps its last good data on any failure.
+    if(auto* catalog=sourceRuntime_.catalog()) {
+        try {catalog->refreshIfStale([this]{return stopping_.load();});} catch (...) {}
+    }
 }
 }

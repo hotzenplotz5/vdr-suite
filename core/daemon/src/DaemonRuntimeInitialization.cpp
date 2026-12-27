@@ -7600,6 +7600,14 @@ bool DaemonRuntime::initialize()
                 iptvCatalogRepository_.reset();
             }
         }
+        // Optional channel catalog: unset means no catalog and no request.
+        if (iptvSourceRuntime_) {
+            const char* url = std::getenv("VDR_SUITE_IPTV_CATALOG_URL");
+            const char* countries = std::getenv("VDR_SUITE_IPTV_CATALOG_COUNTRIES");
+            if (url)
+                iptvSourceRuntime_->setCatalog(vdrsuite::iptv::makeIptvCatalogSuggestions(
+                    url, countries ? countries : ""));
+        }
         if (!iptvSourceRuntime_)
             std::cerr << "IPTV private state unavailable" << std::endl;
     }
@@ -8164,9 +8172,14 @@ bool DaemonRuntime::initialize()
             if (!repository || (!enabled && !inventory)) return browseApi(q,enabled,repository);
             const auto* accounts=inventory && enabled && iptvSourceRuntime_ ? &iptvSourceRuntime_->accounts() : nullptr;
             const auto acquire=[q,enabled,repository,accounts,runtime=iptvSourceRuntime_.get()]{
+                CatalogSuggest suggest;
+                if (q.matches && runtime && runtime->catalog())
+                    suggest=[runtime](const SourceMetadata& source,const std::vector<CatalogRow>& rows){
+                        return runtime->suggest(source,rows);
+                    };
                 return browseApi(q,enabled,repository,accounts,[runtime](const std::string& id,std::int64_t rev){
                     return runtime?runtime->guideStatus(id,rev):std::string{};
-                });
+                },suggest);
             };
             // Reuse the existing foreground backend read lane for potentially
             // large group/search queries, rather than doing provider work on HTTP.

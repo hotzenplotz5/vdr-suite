@@ -265,3 +265,24 @@ iptvdb adds name alignment between the repositories. No code or data of it or of
 **HTTP contract:** `iptvOrgHttpReader` uses the existing `IExternalArtworkHttpTransport`; `CurlExternalArtworkHttpTransport` enforces HTTPS, an allowed-host list supplied by the future caller, no redirects and refusal of private addresses. A LAN mirror of the catalog is therefore not supported. Oversized responses surface as `readError`, and a running transfer is not cancellable (at most 30 s per document). Observed in that owner, not changed: its private-address check does not cover IPv4-mapped IPv6 addresses, unlike `extepg.py`. User-configured M3U/Xtream providers keep their own transport.
 
 **Limits / open:** snapshot in memory only (no last-good copy across a restart); a source that is partly but not wholly incomplete is published, with `rejected()` counting the dropped records; country filtering uses the channel's country, not feed broadcast areas; no conditional HTTP requests (IPTV.2e); real published JSON sizes and a real HTTPS fetch are NOT_VERIFIED. Test: `make test-addon-iptv-catalog` (also run by `test-addon-iptv-m3u`).
+
+## IPTV.2b channel match suggestions — 27.12.2026
+
+`CatalogMatcher` proposes upstream channel/feed IDs per playlist entry. Inputs: title, private `tvg-id`, derived country, existing manual XMLTV mapping of a verified channel. Nothing is bound or stored.
+
+| State | Rule |
+| --- | --- |
+| manual | existing guide mapping wins; no other proposal |
+| strong | exact-case XMLTV ID, title agrees, country does not conflict |
+| suggested | one candidate with weaker or partly conflicting evidence, or unique name in a known country |
+| weak | unique name only, country unknown |
+| ambiguous | several candidates, ID against title, or ambiguous feed ID |
+| none | no candidate |
+
+Titles ignore country prefixes, stream status tags, separators, umlaut spelling and HD/SD/UHD unless a catalog channel carries that quality in its name; `+1` and regional words remain. A region selects a feed, quality never does.
+
+**Wiring:** `VDR_SUITE_IPTV_CATALOG_URL` (HTTPS, unset = off), optional `VDR_SUITE_IPTV_CATALOG_COUNTRIES`. The existing source worker loads channels and feeds after a published playlist refresh, at most once per 24 h, after failure at most hourly; last good data is kept. No new route, grant, table, thread or status polling. Without `matches=1` the channels response is unchanged.
+
+**Measured** (build container, converted database CSV, not published API files; 50 entries): all countries load 0.26 s -O2 / 1.7 s -O0, peak 46 MB; DE 0.12 / 0.75 s, 17 MB; matching 50 entries below 1 ms.
+
+**Limits:** catalog is in memory only and empty after a daemon restart until the next playlist refresh; while it loads the single source worker stays busy and shutdown can wait for the running download (at most 30 s per document); native Xtream live entries keep stream IDs as hints, so they match by name only; a country filter loads channels by their home country only; matching is exact after normalisation, not fuzzy; no accuracy figure on real provider playlists. Test: `make test-addon-iptv-match` (part of `test-addon-iptv-m3u`).

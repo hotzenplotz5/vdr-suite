@@ -45,6 +45,12 @@
       return Object.prototype.hasOwnProperty.call(labels,key)?labels[key]:part.trim();
     }).join(' · ');
   }
+  function matchText(match){
+    const labels={manual:'Manuell zugeordnet',strong:'Treffer',suggested:'Vorschlag',
+      weak:'Unsicher, nur Name',ambiguous:'Mehrdeutig',none:'Kein Katalogtreffer'};
+    const names=match.candidates.map(c=>c.name+(c.feedName?' · '+c.feedName:'')+' ('+c.channelId+')');
+    return (labels[match.match]||'Unbekannt')+(names.length?': '+names.join(', '):'');
+  }
   function storedIds(key){
     try{
       const ids=JSON.parse(global.localStorage.getItem(key)||'[]');
@@ -275,7 +281,7 @@
     root.appendChild(heading);root.appendChild(status);root.appendChild(toolbar);
     const views=element(doc,'div');views.className='iptv-views';
     const layoutKey='vdr-suite.iptv.list.v1.'+options.backendId;
-    let compact=false,onlyRecent=false,recent=[];
+    let compact=false,onlyRecent=false,recent=[],showMatches=false;
     const histories=new Map();
     try{compact=global.localStorage.getItem(layoutKey)==='1';}catch(_){}
     function layout(){
@@ -293,7 +299,13 @@
       recent=[];histories.delete(storageKey);onlyRecent=false;
       renderFavorites();resetChannels();void loadChannels(null);
     });
-    for(const node of [layoutButton,recentButton,clearHistory])views.appendChild(node);
+    // Off by default: suggestions are requested only while this is pressed.
+    const matchButton=button(doc,'Senderzuordnung',()=>{
+      showMatches=!showMatches;matchButton.setAttribute('aria-pressed',String(showMatches));
+      resetChannels();void loadChannels(null);
+    });
+    matchButton.setAttribute('aria-pressed','false');
+    for(const node of [layoutButton,recentButton,clearHistory,matchButton])views.appendChild(node);
     layout();root.appendChild(views);
     root.appendChild(favoriteNotice);
     const badges=new WeakMap();
@@ -531,7 +543,8 @@
     function resetChannels(){
       counter.textContent='';total=null;observer?.disconnect();++channelEpoch;visible=[];reading=false;channelCursor=null;channelPages=[];list.replaceChildren();navigation();
     }
-    function pageQuery() {return {sourceId:selected.sourceId,generation:selected.generation,search:query,limit:50};}
+    function pageQuery() {return {sourceId:selected.sourceId,generation:selected.generation,search:query,limit:50,
+      ...(showMatches?{matches:'1'}:{})};}
     function pageHistory(pages,after,direction){
       if(direction<0)pages.pop();
       else if(direction>0)pages.push(after);
@@ -750,13 +763,18 @@
           if(item.group&&item.group.toLowerCase()!=='undefined')meta.appendChild(element(doc,'span',groupLabel(item.group)));
           for(const tag of details)meta.appendChild(element(doc,'span',tag));
           if(meta.children.length)row.appendChild(meta);
+          if(item.catalog){
+            const info=element(doc,'small',matchText(item.catalog));info.className='iptv-match';row.appendChild(info);
+          }
           if(onlyFavorites&&data.items.length>1)reorder(row,item,data.items,index,valid);
           addGuide(row,item,valid);
           return row;
         }));
         counter.textContent=data.items.length?channelPages.length+(total===null?'':' / '+(onlyFavorites?1:Math.ceil(total/50))):'';
         channelCursor=total!==null&&channelPages.length*50>=total?null:data.nextAfter;
-        status.textContent=(selection.catalogCurrent?'':'Bisheriger Katalog – Aktualisierung erforderlich. ')+
+        const catalogNote=data.catalogState==='disabled'?'Senderkatalog ist nicht eingerichtet. ':
+          data.catalogState==='unavailable'?'Senderkatalog noch nicht geladen. Playlist aktualisieren. ':'';
+        status.textContent=catalogNote+(selection.catalogCurrent?'':'Bisheriger Katalog – Aktualisierung erforderlich. ')+
           (data.items.length?'Seite '+channelPages.length+(total===null?' · '+data.items.length:' von '+(onlyFavorites?1:Math.ceil(total/50))+' · '+total)+' Sender':
           onlyRecent?'Keine passenden zuletzt gesehenen Sender.':onlyFavorites?'Keine passenden Favoriten. Suche und Gruppe prüfen.':'Keine Sender auf dieser Seite');
         if(initial){

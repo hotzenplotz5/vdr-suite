@@ -171,6 +171,41 @@ PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected
     std::istringstream stream(std::move(*input));
     return catalog_.refreshStream(*current,stream,limits,cancellation,mayPublish);
 }
+std::optional<std::vector<std::string>> M3uSourceRuntime::suggest(const SourceMetadata& source,
+    const std::vector<CatalogRow>& rows) {
+    if(!suggestions_)return {};
+    // Existing manual guide mappings ("hours|minutes|channelId=key,...").
+    std::map<std::string,std::string> manual;
+    // selection() also aggregates the whole catalog, so ask only when a row can
+    // actually carry a manual mapping.
+    const bool mapped=std::any_of(rows.begin(),rows.end(),[](const CatalogRow& r){return r.verifiedTid!=0;});
+    if(const auto view=mapped?repository_.selection(source):std::nullopt) {
+        const auto at=view->guide.find('|',view->guide.find('|')+1);
+        if(at!=std::string::npos) {
+            std::istringstream pairs(view->guide.substr(at+1));
+            for(std::string pair;std::getline(pairs,pair,',');) {
+                const auto eq=pair.find('=');
+                if(eq!=std::string::npos)manual[pair.substr(0,eq)]=pair.substr(eq+1);
+            }
+        }
+    }
+    std::vector<CatalogMatchInput> inputs;
+    inputs.reserve(rows.size());
+    for(const auto& row:rows) {
+        CatalogMatchInput input{row.name,{},row.classification.substr(0,2),{}};
+        if(row.position>=0) {
+            const auto locator=locators_.read(source.sourceId,source.activeGeneration,
+                static_cast<std::size_t>(row.position));
+            if(locator)input.hint=locator->hint;
+        }
+        if(row.verifiedTid) {
+            const auto it=manual.find("I-1-"+std::to_string(row.verifiedTid)+"-1");
+            if(it!=manual.end())input.explicitKey=it->second;
+        }
+        inputs.push_back(std::move(input));
+    }
+    return suggestions_->suggest(inputs);
+}
 std::optional<std::string> M3uSourceRuntime::resolve(const SourceMetadata& expected,const std::string& entryId) {
     return catalog_.resolve(expected,entryId);
 }

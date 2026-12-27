@@ -924,8 +924,21 @@ test-addon-iptv-catalog:
 		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_org_catalog"
 	"$(BUILD_DIR)/addons/test_iptv_org_catalog"
 
+.PHONY: test-addon-iptv-match
+test-addon-iptv-match:
+	mkdir -p "$(BUILD_DIR)/addons"
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pthread -I addons/iptv/include -I core/sqlite/include -I core/addons/include -I core/agent/include -I core/http/include -I api/rest/include \
+		$$($(PKG_CONFIG) --cflags libcurl) \
+		core/sqlite/src/Database.cpp core/addons/src/IptvCatalogRepository.cpp core/http/src/CurlExternalArtworkHttpTransport.cpp \
+		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp addons/iptv/src/M3uHttpSource.cpp \
+		addons/iptv/src/M3uPrivateLocators.cpp addons/iptv/src/M3uPersistentCatalog.cpp addons/iptv/src/M3uSourceRuntime.cpp addons/iptv/src/XtreamProvider.cpp \
+		addons/iptv/src/IptvOrgCatalog.cpp addons/iptv/src/IptvCatalogMatch.cpp addons/iptv/src/IptvCatalogSuggestions.cpp \
+		addons/iptv/tests/test_iptv_catalog_match.cpp -lsqlite3 \
+		$$($(PKG_CONFIG) --libs libcurl) -o "$(BUILD_DIR)/addons/test_iptv_catalog_match"
+	"$(BUILD_DIR)/addons/test_iptv_catalog_match"
+
 .PHONY: test-addon-iptv-m3u
-test-addon-iptv-m3u: test-addon-iptv-catalog
+test-addon-iptv-m3u: test-addon-iptv-catalog test-addon-iptv-match
 	mkdir -p "$(BUILD_DIR)/addons"
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -I addons/iptv/include \
 		addons/iptv/src/M3uCatalog.cpp addons/iptv/src/M3uSourceCatalog.cpp \

@@ -13,6 +13,9 @@ DAEMON_SRC := \
         addons/iptv/src/M3uPersistentCatalog.cpp \
         addons/iptv/src/XtreamProvider.cpp \
         addons/iptv/src/M3uSourceRuntime.cpp \
+        addons/iptv/src/IptvOrgCatalog.cpp \
+        addons/iptv/src/IptvCatalogMatch.cpp \
+        addons/iptv/src/IptvCatalogSuggestions.cpp \
         addons/image-gallery/src/ImageGalleryCatalog.cpp \
         addons/image-gallery/src/ImageGallerySourceSettings.cpp \
         addons/image-gallery/src/LocalImageGalleryProvider.cpp \

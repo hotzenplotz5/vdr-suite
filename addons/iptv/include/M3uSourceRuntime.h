@@ -1,4 +1,5 @@
 #pragma once
+#include "IptvCatalogSuggestions.h"
 #include "M3uPersistentCatalog.h"
 #include "XtreamStatus.h"
 #include <string_view>
@@ -25,7 +26,14 @@ public:
     PersistentRefreshResult refresh(const SourceMetadata& expected, const M3uLimits& limits = {},
         const M3uCancellationCheck& cancellation = {}, const std::function<bool()>& mayPublish = {});
     std::optional<std::string> resolve(const SourceMetadata& expected, const std::string& entryId);
+    // Optional catalog, set once before workers start.
+    void setCatalog(std::shared_ptr<ICatalogSuggestions> catalog) { suggestions_=std::move(catalog); }
+    ICatalogSuggestions* catalog() const { return suggestions_.get(); }
+    // Read-only, one JSON object per row. Hints and manual keys stay here.
+    std::optional<std::vector<std::string>> suggest(const SourceMetadata& source,
+        const std::vector<CatalogRow>& rows);
 private:
+    std::shared_ptr<ICatalogSuggestions> suggestions_;
     IptvCatalogRepository& repository_;
     std::string directory_;
     XtreamStatus accounts_;
