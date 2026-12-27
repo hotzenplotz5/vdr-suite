@@ -13,6 +13,10 @@
 #include <cstdlib>
 #include <ctime>
 #include <sys/stat.h>
+#include <sys/xattr.h>
+#include <linux/posix_acl_xattr.h>
+#include <linux/posix_acl.h>
+#include <endian.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <linux/filter.h>
@@ -158,6 +162,10 @@ struct FakeProcess : ProcessRunner {
             assert(param.rfind("--genindex=", 0) == 0);
             const auto recording = fs::path(param.substr(11));
             assert(recording.extension() == ".rec");
+            // Even with a shared destination, the expensive work stays private.
+            struct stat stageStat{};
+            assert(::stat(recording.parent_path().c_str(), &stageStat) == 0);
+            assert((stageStat.st_mode & 0077) == 0);
             assert(fs::exists(recording / "00001.ts") &&
                    fs::exists(recording / "info"));
             if (!omitIndex) std::ofstream(recording / "index") << "synthetic index";
@@ -172,6 +180,64 @@ void mustFail(F&& f) {
     bool threw = false;
     try { f(); } catch (const std::exception&) { threw = true; }
     assert(threw);
+}
+
+mode_t modeOf(const fs::path& path) {
+    struct stat st{};
+    assert(::stat(path.c_str(), &st) == 0);
+    return st.st_mode & 0777;
+}
+
+void assertPublishedPermissions(const fs::path& result, mode_t directoryMode,
+                                mode_t fileMode) {
+    assert(modeOf(result.parent_path()) == directoryMode);
+    assert(modeOf(result) == directoryMode);
+    for (const auto& name : {"00001.ts", "index", "info"})
+        assert(modeOf(result / name) == fileMode);
+}
+
+void exercisePublicationPermissions(mode_t parentMode) {
+    Fixture f;
+    assert(::chmod(f.video.c_str(), parentMode) == 0);
+    const mode_t old = ::umask(0077);
+    FakeProcess runner;
+    const auto plan = inspectImport(f.request());
+    const auto result = executeRemuxImport(plan, runner, [](const ImportPlan&) {});
+    assertPublishedPermissions(result, parentMode & 0775, parentMode & 0664);
+    assert(modeOf(f.video) == parentMode);
+    ::umask(old);
+}
+
+// Use the kernel's own POSIX ACL xattr format, without a new libacl
+// dependency. The destination ACL deliberately differs from the video root.
+void exercisePublicationDefaultAcl() {
+    Fixture f;
+    const auto title = f.video / "Sample";
+    fs::create_directory(title);
+    assert(::chmod(title.c_str(), 0755) == 0);
+    struct DefaultAcl {
+        posix_acl_xattr_header header;
+        posix_acl_xattr_entry entry[3];
+    } acl{};
+    acl.header.a_version = htole32(POSIX_ACL_XATTR_VERSION);
+    acl.entry[0] = {htole16(ACL_USER_OBJ), htole16(7), htole32(static_cast<uint32_t>(ACL_UNDEFINED_ID))};
+    acl.entry[1] = {htole16(ACL_GROUP_OBJ), htole16(5), htole32(static_cast<uint32_t>(ACL_UNDEFINED_ID))};
+    acl.entry[2] = {htole16(ACL_OTHER), htole16(0), htole32(static_cast<uint32_t>(ACL_UNDEFINED_ID))};
+    if (::setxattr(title.c_str(), "system.posix_acl_default", &acl, sizeof(acl), 0) != 0) {
+        assert(errno == ENOTSUP || errno == EOPNOTSUPP);
+        std::cout << "default ACL test skipped: filesystem does not support POSIX ACLs\n";
+        return;
+    }
+    const mode_t old = ::umask(0077);
+    FakeProcess runner;
+    const auto result = executeRemuxImport(inspectImport(f.request()), runner,
+                                           [](const ImportPlan&) {});
+    assert(modeOf(title) == 0755); // Existing folders are never adjusted.
+    assert(modeOf(result) == 0750);
+    for (const auto& name : {"00001.ts", "index", "info"})
+        assert(modeOf(result / name) == 0640);
+    assert(::getxattr(result.c_str(), "system.posix_acl_default", nullptr, 0) > 0);
+    ::umask(old);
 }
 
 // Test the real production import path on a disposable directory with only
@@ -193,6 +259,8 @@ void exercisePromotionFallback(int nativeError) {
             static_cast<unsigned short>(sizeof(filter) / sizeof(filter[0])), filter};
         assert(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0);
         assert(::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0);
+        assert(::chmod(f.video.c_str(), 0750) == 0);
+        ::umask(0077);
         FakeProcess runner;
         const auto plan = inspectImport(f.request());
         const auto result = executeRemuxImport(plan, runner,
@@ -200,6 +268,7 @@ void exercisePromotionFallback(int nativeError) {
         assert(fs::is_regular_file(result / "00001.ts"));
         assert(fs::is_regular_file(result / "index"));
         assert(fs::is_regular_file(result / "info"));
+        assertPublishedPermissions(result, 0750, 0640);
         assert(fs::exists(f.source));
         mustFail([&]() { (void)inspectImport(f.request()); });
         assert(fs::is_regular_file(result / "00001.ts"));
@@ -215,6 +284,12 @@ void exercisePromotionFallback(int nativeError) {
 
 int main() {
     int checks = 0;
+    for (const mode_t mode : {0700, 0750, 0755, 0770, 0777}) {
+        exercisePublicationPermissions(mode);
+        ++checks;
+    }
+    exercisePublicationDefaultAcl();
+    ++checks;
     exercisePromotionFallback(ENOSYS);
     exercisePromotionFallback(EINVAL);
     exercisePromotionFallback(EOPNOTSUPP);

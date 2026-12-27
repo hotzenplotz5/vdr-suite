@@ -30,6 +30,7 @@
 #include <sys/vfs.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <signal.h>
@@ -159,6 +160,120 @@ struct FdGuard {
     FdGuard(const FdGuard&) = delete;
     FdGuard& operator=(const FdGuard&) = delete;
 };
+
+// Publication permissions are a property of the native target, not the
+// intentionally restrictive Agent process umask. Keep temporary input and
+// staging private; only newly created title folders and verified .rec output
+// inherit the current destination's directory policy. Linux default POSIX
+// ACLs, when present, are the explicit native creation policy.
+constexpr const char* kDefaultAcl = "system.posix_acl_default";
+constexpr const char* kAccessAcl = "system.posix_acl_access";
+
+bool absentAcl(int error) {
+    return error == ENODATA || error == ENOTSUP || error == EOPNOTSUPP;
+}
+
+bool removeInheritedAcl(int fd, const char* name) {
+    return ::fremovexattr(fd, name) == 0 || absentAcl(errno);
+}
+
+struct PublicationPermissions {
+    mode_t directoryMode = 0700;
+    mode_t fileMode = 0600;
+    gid_t group{};
+    std::vector<char> defaultAcl;
+    bool available = false;
+};
+
+PublicationPermissions publicationPermissions(const fs::path& parent) {
+    PublicationPermissions policy;
+    FdGuard fd(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (fd.fd < 0) return policy;
+    struct stat st{};
+    if (::fstat(fd.fd, &st) != 0) return policy;
+    policy.group = (st.st_mode & S_ISGID) ? st.st_gid : ::getegid();
+    // Without an explicit inherited ACL, use the containing native media
+    // directory's sharing bits. Do not copy execute bits onto media files.
+    // A writable public parent is not authority for world-writable media.
+    // An explicit default ACL, if present, takes precedence over this fallback.
+    policy.directoryMode = 0700 | (st.st_mode & (S_ISGID | 0075));
+    policy.fileMode = 0600 | (st.st_mode & 0064);
+    const ssize_t size = ::fgetxattr(fd.fd, kDefaultAcl, nullptr, 0);
+    if (size < 0) {
+        if (!absentAcl(errno)) return policy;
+    } else if (size > 0) {
+        policy.defaultAcl.resize(static_cast<std::size_t>(size));
+        if (::fgetxattr(fd.fd, kDefaultAcl, policy.defaultAcl.data(),
+                       policy.defaultAcl.size()) != size) return policy;
+    }
+    policy.available = true;
+    return policy;
+}
+
+bool applyPublicationPermissions(int fd, const PublicationPermissions& policy,
+                                 bool directory) {
+    if (!policy.available) return false;
+    struct stat st{};
+    if (::fstat(fd, &st) != 0) return false;
+    // The staging filesystem can have a different setgid parent. Never
+    // widen group rights on an unrelated inherited group.
+    if (st.st_gid != policy.group && ::fchown(fd, static_cast<uid_t>(-1), policy.group) != 0)
+        return false;
+    if (policy.defaultAcl.empty()) {
+        // An ACL inherited from the video root must not be reactivated by
+        // chmod if the actual destination has a different native policy.
+        if (directory && !removeInheritedAcl(fd, kDefaultAcl)) return false;
+        if (!removeInheritedAcl(fd, kAccessAcl)) return false;
+        return ::fchmod(fd, directory ? policy.directoryMode : policy.fileMode) == 0;
+    }
+    if (directory &&
+        ::fsetxattr(fd, kDefaultAcl, policy.defaultAcl.data(),
+                    policy.defaultAcl.size(), 0) != 0) return false;
+    if (::fsetxattr(fd, kAccessAcl, policy.defaultAcl.data(),
+                   policy.defaultAcl.size(), 0) != 0) return false;
+    if (::fstat(fd, &st) != 0) return false;
+    // Limit a native default ACL as mkdir(0777)/open(0666) would.
+    const mode_t mode = directory
+        ? (st.st_mode & 0777) | (policy.directoryMode & S_ISGID)
+        : st.st_mode & 0666;
+    return ::fchmod(fd, mode) == 0;
+}
+
+void applyNewTitlePermissions(const fs::path& path) {
+    const auto policy = publicationPermissions(path.parent_path());
+    FdGuard fd(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (fd.fd < 0 || !applyPublicationPermissions(fd.fd, policy, true))
+        std::fprintf(stderr, "media import: cannot inherit native title permissions\n");
+}
+
+void applyRecordingPublicationPermissions(const fs::path& staged,
+                                           const fs::path& parent) {
+    const auto policy = publicationPermissions(parent);
+    FdGuard dir(::open(staged.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (dir.fd < 0 || !policy.available) {
+        std::fprintf(stderr, "media import: native recording permissions unavailable\n");
+        return;
+    }
+    // Apply permissions before the atomic rename, while the outer 0700
+    // stage still prevents access. No traversal of existing recordings.
+    for (const auto& entry : fs::directory_iterator(staged)) {
+        const auto name = entry.path().filename().string();
+        if (!fs::is_regular_file(entry.symlink_status())) continue;
+        FdGuard file(::openat(dir.fd, name.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+        if (file.fd < 0) continue;
+        struct stat st{};
+        if (::fstat(file.fd, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        // The Suite-private identity sidecar is not native recording data.
+        if (name == ".vdr-suite-import-origin") {
+            (void)::fchmod(file.fd, 0600);
+            continue;
+        }
+        if (!applyPublicationPermissions(file.fd, policy, false))
+            std::fprintf(stderr, "media import: cannot inherit native file permissions\n");
+    }
+    if (!applyPublicationPermissions(dir.fd, policy, true))
+        std::fprintf(stderr, "media import: cannot inherit native recording permissions\n");
+}
 
 [[noreturn]] void throwPromotionError(int error) {
     switch (error) {
@@ -1901,6 +2016,7 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
         } else {
             require(fs::create_directory(current), "cannot create VDR folder");
             newDirectories.paths.push_back(current);
+            applyNewTitlePermissions(current);
         }
     }
     require(!containsRecording(plan.titleDirectory),
@@ -1913,6 +2029,7 @@ fs::path executeRemuxImport(const ImportPlan& plan, ProcessRunner& runner,
         mediaImportArchiveIdentity(plan.videoRoot), "historical retry archive identity changed");
     // Prefer the kernel's atomic no-replace operation. Older kernels and
     // some filesystems do not implement its flags.
+    applyRecordingPublicationPermissions(stagedRecording, plan.titleDirectory);
     if (publicationStarted) *publicationStarted = true;
     reportStage("publish");
     promoteImportRecording(stagedRecording, destination);
