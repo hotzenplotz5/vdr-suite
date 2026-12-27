@@ -772,6 +772,15 @@ def verified_native_recording_root(configured, target):
         return None
 
 
+def report_recording_marker_acl_error(error):
+    # The worker's marker is optional; the Agent also requests native UPDR.
+    # No chmod/chown or replacement of VDR's existing marker.
+    if isinstance(error, OSError) and error.errno == errno.EOPNOTSUPP:
+        print("MEDIA_REFRESH_ACL=ACL_UNSUPPORTED", file=sys.stderr)
+    else:
+        print("Recording refresh marker ACL not applicable", file=sys.stderr)
+
+
 def prepare_native_recording_namespace(path, account, allow_acl):
     """Select an already writable directory without changing native DAC.
 
@@ -788,9 +797,9 @@ def prepare_native_recording_namespace(path, account, allow_acl):
                     os.close(fd)
             except UntrustedMediaParent:
                 print("MEDIA_REFRESH_ACL=UNTRUSTED_PARENT", file=sys.stderr)
-            except (NotReady, OSError):
+            except (NotReady, OSError) as error:
                 # Existing native DAC is sufficient for namespace access.
-                print("Recording refresh marker ACL not applicable", file=sys.stderr)
+                report_recording_marker_acl_error(error)
         return True
     if not allow_acl:
         return False
@@ -802,8 +811,8 @@ def prepare_native_recording_namespace(path, account, allow_acl):
                 return False
             try:
                 apply_recording_marker_acl(fd, account.pw_uid)
-            except (NotReady, OSError):
-                print("Recording refresh marker ACL not applicable", file=sys.stderr)
+            except (NotReady, OSError) as error:
+                report_recording_marker_acl_error(error)
             return True
         finally:
             os.close(fd)
@@ -1268,8 +1277,16 @@ def mld_data_source_acls(sources, video, account, native_authority):
         except (NotReady, OSError, ValueError, KeyError, TypeError,
                 subprocess.SubprocessError) as error:
             unsupported = getattr(error, "errno", None) == errno.EOPNOTSUPP
-            print("MEDIA_MLD_SOURCE_ACL=" +
-                  ("ACL_UNSUPPORTED" if unsupported else "NOT_PROVEN"), file=sys.stderr)
+            # An unsupported ACL is not a missing DAC permission. Reuse exactly
+            # the existing namespace-only admission paths; do not grant any DAC
+            # rights or claim that nested folders / existing files are writable.
+            if unsupported and (automatic_source_writable(source, video, account) or
+                                registered_source_writable(source, video, account)):
+                ready.add(source)
+                print("MEDIA_MLD_SOURCE_ACL=DIRECT_DAC_NO_ACL")
+            else:
+                print("MEDIA_MLD_SOURCE_ACL=" +
+                      ("ACL_UNSUPPORTED" if unsupported else "NOT_PROVEN"), file=sys.stderr)
     return ready
 
 

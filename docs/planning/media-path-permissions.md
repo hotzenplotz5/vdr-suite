@@ -380,3 +380,38 @@ Abnahme stehen in [MT.MLD9.1](../../addons/media-tools/ROADMAP.md#mtmld91--autor
 ### Rückmeldung 27.12.2026 – MLD-Import/Löschen bestätigt, Veröffentlichungsrechte offen
 
 Skippy bestätigt MP4-Import und Löschen aus dem Importordner mit `0.14.1+git-14960-341c6d7b7`. Die noch offenen Veröffentlichungsrechte (Eigentümer vdr, keine Gruppen-/Sonstige-Rechte) sind von Quell-ACL und systemd-Schreibpfaden zu unterscheiden. [Quellbefund, nächste Schritte und Abnahme](../../addons/media-tools/ROADMAP.md#mld-rückmeldung-skippy--27122026). Keine pauschale Rechteänderung oder Wiederholung des bestätigten Import-/Löschfalls ohne relevante Änderung.
+
+### Rückmeldung 27.12.2026 – Emma53 (MLD 6.6, XFS ohne ACL-Unterstützung)
+
+Diagnose: 14 PASS / 4 FAIL / 2 UNTESTED. VDR (root) und Agent (vdr) können
+in `/data/tv` lesen, schreiben und eigene Testdateien löschen; 40 vorhandene
+Aufnahmen sind aus VDR-Sicht lesbar. Beide Quellen `/data/video/Filme`
+und `/data/mkv` bestehen die direkten Agent-Tests. Der Abgleich meldet
+`APPLIED selected=3 sources_direct=2/2`. Das ist kein Nachweis der
+Schreib-/Löschrechte für alle vorhandenen Dateien oder Unterordner.
+Die root-eigene `.update` (0644) ist nicht für den Agent beschreibbar.
+Die ACL-Elternprüfung endet mit EOPNOTSUPP (95); kein allgemeiner
+XFS-Befund, sondern Beobachtung dieses Hosts. Das leere Image-Inventar
+ist für den Media-Import kein Fehler.
+
+- MT.REC9: Der Worker meldet einen fehlgeschlagenen Marker-Touch, ohne
+  die veröffentlichte Aufnahme zurückzunehmen (`MediaImport.cpp`,
+  `notifyVdrRecordingsChanged`). Der Agent sendet bei submitted über
+  die vorhandene SVDRP-Verbindung bereits natives UPDR
+  (`BackendAgentMediaImportRuntime.cpp`, `apps/agent/main.cpp`,
+  `SuiteBridgeSvdrpTransport.cpp`). Keine zweite Refresh-Implementierung
+  und keine Manipulation des root-eigenen Markers. Fehlende Marker-ACL
+  wird separat diagnostiziert; tatsächlicher Import und VDR-Readback
+  bleiben offen.
+- PERM.16/17: Bei EOPNOTSUPP wird ausschließlich der bereits vorhandene
+  direkte DAC-/Namespace-Pfad genutzt und `DIRECT_DAC_NO_ACL` gemeldet,
+  wenn er Erfolg hat. Ohne direkte Berechtigung bleibt ACL_UNSUPPORTED
+  sichtbar. Keine Mode-/Owner-Änderung, kein neuer Grant und keine
+  Lockerung der ACL-Elternprüfung. Die Diagnose unterscheidet den
+  optionalen ACL-/Markerpfad von tatsächlichen Dienstzugriffsfehlern.
+  Abnahme: Helmut importiert einen Film, prüft die VDR-Aufnahmeliste
+  (unabhängiger Readback) und ggf. Löschung einer vorhandenen Quelle.
+
+Quellregression: `python3 -B tools/test_packaging_backend_agent_autostart.py`
+(89 Tests, 79 PASS, 10 umgebungsbedingt übersprungen; keine Root-/MLD-Abnahme).
+Shell- und eingebettete Python-Syntax der V3-Diagnose PASS. Kein C++-Build.

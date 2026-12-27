@@ -450,6 +450,21 @@ class AutostartTests(unittest.TestCase):
             read.return_value = legacy.replace(" --enable-media-import", " --unexpected")
             self.assertFalse(subject.reviewed_media_dropins(unit, allow_legacy=True))
 
+    def test_native_marker_acl_unsupported_does_not_block_writable_recording_root(self):
+        import errno
+        account = Mock(pw_uid=42, pw_gid=42, pw_name="vdr")
+        output = io.StringIO()
+        with (patch.object(subject, "native_account_writable", return_value=True),
+              patch.object(subject, "media_directory",
+                           side_effect=lambda *a, **k: os.open("/", os.O_RDONLY)),
+              patch.object(subject, "apply_recording_marker_acl",
+                           side_effect=OSError(errno.EOPNOTSUPP, "no ACL")),
+              patch.object(subject, "apply_directory_acl") as acl,
+              redirect_stderr(output)):
+            self.assertTrue(subject.prepare_native_recording_namespace("/data/tv", account, True))
+            acl.assert_not_called()
+        self.assertIn("MEDIA_REFRESH_ACL=ACL_UNSUPPORTED", output.getvalue())
+
     def test_recording_marker_acl_does_not_grant_execute(self):
         import struct
         acl = subject.directory_acl(None, 0o644, 12345, grant=6)
@@ -1918,6 +1933,34 @@ class MldGrantProtocolTest(unittest.TestCase):
     def run_grants(self, *sources):
         return subject.mld_data_source_acls(
             [str(p) for p in sources], str(self.video), self.account, True)
+
+    def test_unsupported_acl_uses_only_existing_direct_dac_admission(self):
+        import errno
+        for direct, registered in ((True, False), (False, True), (False, False)):
+            with self.subTest(direct=direct, registered=registered):
+                output, errors = io.StringIO(), io.StringIO()
+                with (patch.object(subject, "open_below_data",
+                                   side_effect=OSError(errno.EOPNOTSUPP, "no ACL")),
+                      patch.object(subject, "automatic_source_writable", return_value=direct),
+                      patch.object(subject, "registered_source_writable", return_value=registered),
+                      redirect_stdout(output), redirect_stderr(errors)):
+                    self.assertEqual(self.run_grants(self.source),
+                                     {str(self.source)} if direct or registered else set())
+                self.assertIn("DIRECT_DAC_NO_ACL" if direct or registered else "ACL_UNSUPPORTED",
+                              output.getvalue() + errors.getvalue())
+                self.assertFalse(self.record.exists())
+        self.set_acl.assert_not_called()
+
+    def test_other_acl_errors_do_not_claim_direct_dac(self):
+        import errno
+        with (patch.object(subject, "open_below_data",
+                           side_effect=OSError(errno.EIO, "io")),
+              patch.object(subject, "automatic_source_writable") as direct,
+              patch.object(subject, "registered_source_writable") as registered):
+            self.assertEqual(self.run_grants(self.source), set())
+            direct.assert_not_called()
+            registered.assert_not_called()
+        self.set_acl.assert_not_called()
 
     def test_descriptor_swap_between_scan_and_grant(self):
         original = subject.video_folders

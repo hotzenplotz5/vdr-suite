@@ -190,6 +190,16 @@ zwei Altaufträge blieben `outcome_unknown`. Hinweis: Der Core-Test
   `worker_failed`, Freigabe der `pre_publication_*`-Fehler (nicht auf main).
 
 
+**Emma53, MLD 6.6 (27.12.):** Agent und VDR haben direkten Aufnahmezugriff,
+der root-eigene Marker (0644) ist für den Agent nicht beschreibbar;
+beide Importquellen bestehen direkte Tests, ACL-Prüfungen liefern EOPNOTSUPP.
+Der vorhandene native UPDR-Pfad bleibt maßgeblich; kein chmod/chown des
+Markers, keine zweite Refresh-Queue. Der Helper unterscheidet erfolgreich
+vorhandenes DAC (`DIRECT_DAC_NO_ACL`) von fehlender ACL-Unterstützung ohne
+direkten Zugriff. Die Diagnose bewertet optionale ACL-/Markerpfade getrennt.
+[Details und reale Abnahme](../../docs/planning/media-path-permissions.md).
+Import/Readback auf diesem Host noch NOT_VERIFIED.
+
 ## MT.REC10 (V8.2a/b) – Identitätsgebundene automatische Recovery
 
 - Die bestehende `scan_`-Quell-ID bleibt bytegleich. Neu wird ausschließlich

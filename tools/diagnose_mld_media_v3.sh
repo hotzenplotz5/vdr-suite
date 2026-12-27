@@ -1,5 +1,5 @@
 python3 -I -B - <<'PY'
-import ctypes, importlib.machinery, importlib.util, json, os, pwd, secrets, select, signal, subprocess, time
+import ctypes, errno, importlib.machinery, importlib.util, json, os, pwd, secrets, select, signal, subprocess, time
 from pathlib import Path
 UNIT = "vdr-suite-backend-agent.service"
 HELPER = "/usr/sbin/vdr-suite-backend-agent-autostart"
@@ -84,7 +84,7 @@ def rights(label, ident, path):
     if not ident:
         for k in ("lesen", "schreiben", "loeschen"):
             report("UNTESTED", f"{label} {k} {path}", "Dienst laeuft nicht")
-        return
+        return False
     name = os.path.join(path, f".vdr-suite-diagnose-{secrets.token_hex(8)}")
     def action():
         out = {"lesen": attempt(lambda: os.listdir(path))}
@@ -110,6 +110,8 @@ def rights(label, ident, path):
         report(state, f"{label} {k} {path}", reason)
     if "error" in out or out.get("loeschen", ["UNTESTED"])[0] != "PASS" and out.get("schreiben", ["UNTESTED"])[0] == "PASS":
         print("  Falls vorhanden, Testdatei manuell pruefen:", name)
+    return all(out.get(k, ["UNTESTED"])[0] == "PASS"
+               for k in ("lesen", "schreiben", "loeschen"))
 
 def mount_of(pid, path):
     best = None
@@ -184,7 +186,8 @@ for ledger in sorted(SOURCES_DIR.glob("*.tsv")):
     except (OSError, UnicodeError) as e:
         report("FAIL", f"Inventar {ledger.name}", why(e)); continue
     if not rows:
-        report("FAIL", f"Inventar {ledger.name}", "leer")
+        report("INFO" if ledger.name != "media-import.tsv" else "UNTESTED",
+               f"Inventar {ledger.name}", "leer")
     for n, row in enumerate(rows, 1):
         c = row.split("\t")
         if len(c) < 5 or not c[2].startswith("/") or not c[3].startswith("/"):
@@ -220,7 +223,7 @@ for path in recroots + list(dict.fromkeys(sources)):
 for path in recroots:
     print(f"== Aufnahmezugriff {path} ==")
     rights("VDR Aufnahme", vdr, path)
-    rights("Agent Aufnahme", agent, path)
+    agent_writable = rights("Agent Aufnahme", agent, path)
     if vdr:
         out = in_service(vdr, lambda: recordings(path))
         if "error" in out:
@@ -233,12 +236,18 @@ for path in recroots:
         i = os.lstat(marker)
         print(f"  .update {i.st_mode:o} {i.st_uid}:{i.st_gid} groesse={i.st_size}")
         ok = in_service(agent, lambda: {"ok": os.access(marker, os.W_OK)})
-        report("UNTESTED" if "error" in ok else ("PASS" if ok.get("ok") else "FAIL"), f"Agent darf VDR-Marker setzen {path}", ok.get("error", ""))
+        # No write to the real marker: native UPDR is an independent refresh
+        # path. A writable recording directory is not a writable marker.
+        state = ("UNTESTED" if "error" in ok else
+                 ("PASS" if ok.get("ok") else ("INFO" if agent_writable else "FAIL")))
+        report(state, f"Agent darf VDR-Marker setzen {path}",
+               ok.get("error", "") or ("" if ok.get("ok") else
+               "Marker nicht beschreibbar; nativer UPDR/Import-Readback separat zu pruefen"))
     else:
         report("UNTESTED", f"Agent darf VDR-Marker setzen {path}", "kein Marker oder Agent gestoppt")
 
-for path in dict.fromkeys(sources):
-    rights("Agent Quelle", agent, path)
+source_dac = {path: rights("Agent Quelle", agent, path)
+              for path in dict.fromkeys(sources)}
 report("UNTESTED", "Loeschrecht fuer vorhandene Importdateien", "produktive Dateien werden nicht angefasst")
 report("UNTESTED", "Aufnahmeliste ueber SVDRP/API und Testimport")
 
@@ -261,7 +270,14 @@ if h:
             fd = h.open_below_data(source, data, agent["uid"])
             report("PASS", f"MLD-Elternpruefung {source}")
         except BaseException as e:
-            report("FAIL", f"MLD-Elternpruefung {source}", why(e)); continue
+            # This strict inspection authorizes new ACLs, not ordinary
+            # access under the existing service identity.
+            if isinstance(e, OSError) and e.errno == errno.EOPNOTSUPP and source_dac.get(source):
+                report("INFO", f"MLD-Elternpruefung {source}",
+                       "ACL nicht unterstuetzt; direkter Zugriff getestet, keine neue ACL")
+            else:
+                report("FAIL", f"MLD-Elternpruefung {source}", why(e))
+            continue
         helper(f"Videos gefunden {source}", lambda: bool(h.video_folders(fd, agent["uid"])))
         helper(f"Dateisystem-UUID {source}", lambda: h.filesystem_identity(fd))
         os.close(fd)
@@ -271,7 +287,7 @@ print("== Journal ==")
 log = run("journalctl", "-b", "-u", "vdr-suite-first-run.service", "--no-pager")
 print("\n".join(l[l.index("MEDIA_"):] for l in log.splitlines() if "MEDIA_" in l)[-3000:])
 print("== ZUSAMMENFASSUNG ==")
-print(" ".join(f"{s}={results.count(s)}" for s in ("PASS", "FAIL", "UNTESTED")))
+print(" ".join(f"{s}={results.count(s)}" for s in ("PASS", "FAIL", "UNTESTED", "INFO")))
 PY
 rc=$?; [ "$rc" = 0 ] || echo "UNTESTED Diagnose vorzeitig beendet (Exit $rc)"
 exit "$rc"
