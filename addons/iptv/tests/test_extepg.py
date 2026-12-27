@@ -138,6 +138,66 @@ class GuideTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extepg.combine_epgd([first, second])
 
+    def test_epgd_update_plan(self):
+        mapping, body = extepg.plan(GUIDE, {ID: 'One.de'}, {}, 0)
+        first = extepg.project_epgd('local', SOURCE, mapping, body, {ID: 1})
+        second = extepg.project_epgd('local', SOURCE, mapping, body, {ID: 2})
+        foreign = b'<tv><channel id="foreign"><display-name>Other</display-name></channel></tv>'
+        prefix = b'// manual notes\r\n' + f'vdr:0:0 = {ID}\r\n'.encode()
+        suffix = b'xmltv:foreign:3:y = C-1-2-3 / retain VPS\r\n'
+        original = prefix + suffix
+        old_xml = foreign
+        plan = extepg.prepare_epgd_update('owner-A', original, old_xml, foreign, [first])
+        self.assertEqual(plan['map'], original + first[1].encode() + b'\n')
+        self.assertEqual(plan['expected_map_sha256'], hashlib.sha256(original).hexdigest())
+        self.assertEqual(plan['expected_xml_sha256'], hashlib.sha256(old_xml).hexdigest())
+        self.assertTrue(plan['map_changed'] and plan['xml_changed'])
+        self.assertFalse(plan['hash_reimport_required'])
+
+        # An unchanged row stays exactly where the owner put it, including CRLF.
+        applied = prefix + first[1].encode() + b'\r\n' + suffix
+        same = extepg.prepare_epgd_update('owner-A', applied, plan['xml'], foreign,
+                                        [first], previous_fragment=first[1])
+        self.assertEqual(same['map'], applied)
+        self.assertFalse(same['map_changed'] or same['xml_changed'] or same['hash_reimport_required'])
+        change = extepg.prepare_epgd_update('owner-A', applied, plan['xml'], foreign,
+                                          [second], previous_fragment=first[1])
+        self.assertEqual(change['map'], original + second[1].encode() + b'\n')
+        self.assertTrue(change['map_changed'] and change['hash_reimport_required'])
+        self.assertFalse(change['xml_changed'])
+        self.assertNotEqual(change['fingerprint'], same['fingerprint'])
+        different_target = extepg.prepare_epgd_update('owner-B', applied, plan['xml'], foreign,
+                                                     [second], previous_fragment=first[1])
+        self.assertNotEqual(change['fingerprint'], different_target['fingerprint'])
+        self.assertNotEqual(change['fingerprint'], extepg.prepare_epgd_update(
+            'owner-A', applied + b'// new comment\n', plan['xml'], foreign,
+            [second], previous_fragment=first[1])['fingerprint'])
+        removed = extepg.prepare_epgd_update('owner-A', applied, plan['xml'], foreign,
+                                            [], previous_fragment=first[1])
+        self.assertEqual(removed['map'], original)
+
+    def test_epgd_update_conflicts(self):
+        mapping, body = extepg.plan(GUIDE, {ID: 'One.de'}, {}, 0)
+        first = extepg.project_epgd('local', SOURCE, mapping, body, {ID: 1})
+        row = first[1].encode()
+        external = first[1].split(':')[1]
+        for foreign_map, previous in [
+                # No inferred ownership based on the generated ID prefix.
+                (row + b'\n', ''),
+                (f'xmltv:{external.upper()}:1 = C-1-2-3\n'.encode(), ''),
+                (f'tvm:foreign:2 = {ID},C-1-2-3\n'.encode(), ''),
+                # Owner's previously committed row missing, edited, or duplicated.
+                (b'', first[1]),
+                (row + b' / manual edit\n', first[1]),
+                (row + b'\n' + row + b'\n', first[1]),
+                (b'xmltv:other:9 = C-1-2-3\n', ''),
+                (b'not a map line', ''),
+                (b'xmltv:foreign:1 = C-1-2-3\n', 'xmltv:foreign:1 = C-1-2-3')]:
+            with self.subTest(foreign_map=foreign_map, previous=previous):
+                with self.assertRaises(ValueError):
+                    extepg.prepare_epgd_update('owner-A', foreign_map, b'<tv/>', None,
+                                              [first], previous_fragment=previous)
+
     def test_coverage(self):
         old = {'x': [[0, 20], [30, 40]]}
         self.assertTrue(extepg.preserves(old, {'x': [[10, 20], [30, 50]]}, 10))

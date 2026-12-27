@@ -318,6 +318,91 @@ def combine_epgd(projections, foreign_body=None, reserved_ids=()):
     return body, '\n'.join(fragments)
 
 
+
+def epgd_map_row(line):
+    """Conservative subset of epgd 1.4.42's channelmapfile parser."""
+    text = re.sub(rb'[ \f\n\r\t\v]', b'', line).split(b'/', 1)[0].decode('utf-8')
+    if not text:
+        return None
+    check(text.count('=') == 1)
+    left, right = text.split('=')
+    fields = left.split(':')
+    natives = right.split(',')
+    check(2 <= len(fields) <= 4 and all(fields))
+    check(len(fields) < 3 or fields[2] in ('0', '1', '2', '3'))
+    check(len(fields) < 4 or fields[3] in ('0', '1', 'y', 'Y', 'n', 'N'))
+    check(all(re.fullmatch(r'[A-Za-z][A-Za-z0-9.]*(-[0-9]+){3,4}', n)
+              for n in natives))
+    return fields[0], fields[1], natives
+
+
+def epgd_owned_rows(fragment):
+    """Only exact generated Suite rows may be claimed by the map owner."""
+    rows = fragment.encode('ascii').splitlines()
+    check(len(rows) == len(set(rows)))
+    for row in rows:
+        check(re.fullmatch(rb'xmltv:s[a-z2-7]{9}:[0-3] = I-1-[0-9]+-1(?:,I-1-[0-9]+-1)*', row))
+    return set(rows)
+
+
+def prepare_epgd_update(target, current_map, current_xml, foreign_xml, projections,
+                        previous_fragment=''):
+    """Build a conditional update for the existing, authoritative epgd owner.
+
+    previous_fragment is the owner's exact last committed Suite fragment,
+    not a heuristic ID-prefix lookup. current_xml is the decompressed input
+    snapshot; foreign_xml is the separately maintained foreign feed.
+    No files, hashes, signal handlers, scheduler or privileges are changed.
+    """
+    check(isinstance(target, str) and target)
+    check(len(current_map) <= 4 << 20 and b'\0' not in current_map)
+    check(len(current_xml) <= LIMIT)
+    previous = epgd_owned_rows(previous_fragment)
+    # epgd uses getline with LF (not Python's broader splitlines).
+    pieces = current_map.split(b'\n')
+    lines = [piece + b'\n' for piece in pieces[:-1]]
+    if pieces[-1]:
+        lines.append(pieces[-1])
+    names = [line.removesuffix(b'\n').removesuffix(b'\r') for line in lines]
+    counts = Counter(names)
+    check(all(counts[row] == 1 for row in previous))
+    reserved, foreign_targets = set(), set()
+    for line, name in zip(lines, names):
+        row = epgd_map_row(line)
+        if row is None or name in previous:
+            continue
+        source, external, natives = row
+        if source.casefold() == 'xmltv':
+            reserved.add(external)
+        # Native vdr/EIT entries are deliberately allowed to coexist.
+        # Other external assignments require an explicit owner merge policy.
+        if source.casefold() != 'vdr':
+            foreign_targets.update(natives)
+    body, fragment = combine_epgd(projections, foreign_xml, reserved)
+    desired = epgd_owned_rows(fragment)
+    for row in desired:
+        check(not foreign_targets.intersection(epgd_map_row(row)[2]))
+    # Preserve every unowned byte and unchanged owned rows in their original
+    # position. Remove only explicitly owned, obsolete rows.
+    updated = b''.join(line for line, name in zip(lines, names)
+                       if name not in previous or name in desired)
+    added = [row for row in fragment.encode('ascii').splitlines() if row not in previous]
+    if added:
+        if updated and not updated.endswith(b'\n'):
+            updated += b'\n'
+        updated += b'\n'.join(added) + b'\n'
+    check(len(updated) <= 4 << 20)
+    old_hashes = tuple(hashlib.sha256(value).hexdigest() for value in (current_map, current_xml))
+    new_hashes = tuple(hashlib.sha256(value).hexdigest() for value in (updated, body))
+    fingerprint = hashlib.sha256(json.dumps([target, old_hashes, new_hashes],
+                                           separators=(',', ':')).encode()).hexdigest()
+    map_changed, xml_changed = (old != new for old, new in zip(old_hashes, new_hashes))
+    return dict(target=target, map=updated, xml=body, fragment=fragment,
+                expected_map_sha256=old_hashes[0], expected_xml_sha256=old_hashes[1],
+                fingerprint=fingerprint, map_changed=map_changed, xml_changed=xml_changed,
+                hash_reimport_required=map_changed and not xml_changed)
+
+
 def settings(db, args, rev):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='iptv_guide'").fetchone():
         check(not args.scheduled)

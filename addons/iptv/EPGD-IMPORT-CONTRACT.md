@@ -195,3 +195,49 @@ order, confirm their results, and read back native events. Foreign mapping
 preservation, concurrent updates, failure recovery and real MLD/yaVDR
 acceptance remain NOT_VERIFIED. No host files, services or signals are
 changed by this slice.
+
+## 8. Conditional owner-side change preparation (IPTV.6j)
+
+The inspected upstream [channelmapfile.c at 87cb189](https://github.com/horchi/vdr-epg-daemon/blob/87cb1899c478c2a4e7a99c810117b6cf751407d0/channelmapfile.c)
+uses LF-delimited lines, removes ASCII whitespace and slash comments,
+and parses source, external ID, optional merge and VPS, and comma-separated
+native channels. Its web store resolves symlinks, preserves a backup and
+atomically renames a temporary map. This does not provide a coordinated
+external publication API, nor a transaction with the XMLTV acquisition
+owner.
+
+`prepare_epgd_update()` is a pure, conditional proposal for that existing
+owner, not a second map writer. It takes the authoritative target identity,
+current map bytes and decompressed XML snapshot, separately maintained
+foreign XML, complete desired Suite projections and the owner's exact
+previously committed Suite fragment. It never infers ownership from the
+generated ID prefix. A claimed prior row must exist exactly once and match
+the generated format; missing, edited or duplicated rows fail closed.
+Unchanged owned and all unowned lines retain order and bytes, including
+manual comments, merge values and VPS. A separator newline is added only
+if needed to append new rows. Unrecognized or invalid mapping syntax is
+rejected conservatively rather than "fixed." XMLTV external IDs from the
+foreign map are reserved even when not in the current XML. Conflicting
+non-VDR external native targets are rejected until the owner supplies an
+explicit conflict policy. Native VDR/EIT mappings remain untouched.
+
+The proposal returns full candidate XML and map, exact new owned fragment,
+expected SHA-256 of both snapshots, change flags and a fingerprint covering
+target plus both old and new SHA-256 pairs. It identifies unchanged input
+with a changed map as requiring targeted hash/reimport handling; it does
+not remove the importer hash or guarantee import. Snapshot verification
+must be performed by the owner at commit time, within its actual
+serialization boundary: a preflight hash alone does not close a race.
+If both map and XML change, the owner must still confirm map application
+before relying on importer results (reload can itself schedule an update).
+Do not repurpose the existing ExtEPG checkpoint or clear any epgd hash
+outside this verified owner workflow. For an installed owner unable to
+serialize its writers and acquisition, the publication remains unavailable.
+
+Eight focused tests PASS, including unchanged snapshots, explicit removal,
+mapping-only updates, manual/VPS preservation, reserved IDs, conflicting
+native targets, stale/duplicated prior rows, target/snapshot-sensitive
+fingerprints and original ExtEPG CLI handoff. No installed map or input
+was written, no signal sent, no service/permission changed. Real atomic
+publication, owner-specific serialization/recovery and readback remain
+NOT_VERIFIED; the proposal is not wired into the live scheduler.
