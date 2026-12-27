@@ -403,7 +403,14 @@ async function test() {
     {path: '/srv/video/Filme', name: 'Filme'}
   ]);
   assert(managed.elements.some(e =>
-    e.textContent.includes('Gespeichert. Die Suite prüft den Zugriff automatisch.')));
+    e.textContent.includes('Gespeichert. Die Suite prüft den Zugriff automatisch.') &&
+    e.textContent.includes('„Aktivieren“')));
+  assert(!managed.elements.some(e => e.textContent.startsWith('Gespeichert.') &&
+    e.textContent.includes('Verzeichnis scannen')),
+    'disabled Media Tools must not recommend scanning');
+  assert(!save.disabled, 'disabled Media Tools must still permit source setup');
+  assert.equal(managed.requests.filter(r => r.url === '/api/v1/addons/rectools/activation' &&
+    r.options.method === 'POST').length, 0, 'saving sources does not activate the addon');
   assert(!managed.elements.some(e => e.type === 'checkbox' &&
     rows.children.some(row => row.children.some(label => label.children.includes(e)))));
   const sent = managed.requests.find(r => r.url === '/api/v1/addons/rectools/sources' &&
@@ -511,10 +518,40 @@ async function test() {
   assert.equal(firstStore.initialSetup, false);
   assert.deepEqual(firstStore.sources, [{path: '/data/import', name: 'Import'}]);
   assert(first.elements.some(e => e.textContent.includes('Gespeichert.') &&
+    e.textContent.includes('„Aktivieren“')));
+  assert(!first.elements.some(e => e.textContent.startsWith('Gespeichert.') &&
     e.textContent.includes('Verzeichnis scannen')));
   first.elements.find(e => e.textContent === 'Status aktualisieren').handlers.click();
   await flush();
   assert.equal(setupHelp.open, false, 'configured sources keep guidance compact');
+
+  // Use the actual, current activation snapshot, not an earlier desired
+  // state or the fact that source saving succeeded.
+  for (const [activation, hint] of [
+    [{desiredEnabled: true, providerVerified: true, agentReady: true,
+      activationBoundToProvider: true}, 'Verzeichnis scannen'],
+    [{desiredEnabled: true, providerVerified: true, agentReady: false,
+      activationBoundToProvider: false}, 'Betriebsbereitschaft'],
+    [{desiredEnabled: true, providerVerified: true, agentReady: true,
+      activationBoundToProvider: false}, 'Betriebsbereitschaft'],
+    [{desiredEnabled: true, providerVerified: false, agentReady: true,
+      activationBoundToProvider: true}, 'Betriebsbereitschaft']
+  ]) {
+    const view = harness(() => response(200, {
+      backendId: 'default', revision: 1, installationState: 'present', ...activation
+    }), {count: 0});
+    view.window.VdrSuiteAddonSettings.render(view.parent, 'default');
+    await flush();
+    const save = view.elements.find(e => e.textContent === 'Speichern');
+    assert(!save.disabled);
+    save.handlers.click();
+    await flush();
+    const message = view.elements.find(e => e.textContent.startsWith('Gespeichert.'));
+    assert(message && message.textContent.includes(hint));
+    assert.equal(message.textContent.includes('Verzeichnis scannen'),
+      hint === 'Verzeichnis scannen');
+    assert.equal(view.requests.filter(r => r.options.method === 'POST').length, 1);
+  }
 
   // Absence of a trustworthy VDR video root must stay visible to admin.
   // Never silently substitute the Ubuntu default or a browser-defined root.

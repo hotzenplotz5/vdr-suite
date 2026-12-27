@@ -213,7 +213,7 @@
     return [reason, identity, mount, ...rights].join(' · ');
   }
 
-  function appendSourceEditor(card, backendId) {
+  function appendSourceEditor(card, backendId, getActivation) {
     const section = node('section');
     section.hidden = true;
     section.className = 'settings-media-import-source-editor';
@@ -541,8 +541,22 @@
         firstRootInput.value = '';
         showDestination(result.videoRoot);
         renderRows();
-        status.textContent = 'Gespeichert. Die Suite prüft den Zugriff automatisch. ' +
-          'Du kannst jetzt in „Media Tools“ auf „Verzeichnis scannen“ klicken.';
+        const activation = getActivation();
+        const saved = 'Gespeichert. Die Suite prüft den Zugriff automatisch. ';
+        if (!activation) {
+          status.textContent = saved + 'Bitte den Aktivierungsstatus aktualisieren.';
+        } else if (activation.installationState === 'absent') {
+          status.textContent = saved + 'Bitte zuerst Media Tools installieren und aktivieren.';
+        } else if (!activation.desiredEnabled) {
+          status.textContent = saved + 'Bitte oben auf „Aktivieren“ klicken, um Media Tools zu nutzen.';
+        } else if (activation.providerVerified !== true || activation.agentReady !== true ||
+                   activation.activationBoundToProvider !== true) {
+          status.textContent = saved + 'Media Tools sind aktiviert. ' +
+            'Bitte zuerst die Betriebsbereitschaft oben prüfen.';
+        } else {
+          status.textContent = saved +
+            'Du kannst jetzt in „Media Tools“ auf „Verzeichnis scannen“ klicken.';
+        }
       }).catch(function (error) {
         status.textContent = 'Nicht gespeichert: ' + error.message;
       }).finally(function () {
@@ -583,7 +597,9 @@
     card.appendChild(refresh);
     card.appendChild(toggle);
     card.appendChild(renew);
-    const sourceEditor = appendSourceEditor(card, backendId);
+    let current = null;
+    let busy = false;
+    const sourceEditor = appendSourceEditor(card, backendId, function () { return current; });
     parent.appendChild(card);
     if (typeof backendId !== 'string' ||
         !/^[a-zA-Z0-9_.:-]{1,128}$/.test(backendId) ||
@@ -594,8 +610,6 @@
       return card;
     }
 
-    let current = null;
-    let busy = false;
     function controls() {
       refresh.disabled = busy;
       // The admin enable/disable preference must remain usable while the
