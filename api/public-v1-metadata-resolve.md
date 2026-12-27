@@ -162,3 +162,7 @@ Status: Quellcode-Slice; produktive Laufzeitabnahme ausstehend.
 ## MP.9 – optionale Film-Facetten
 
 `includeFacets: 1` fordert nach eindeutigem Film-Match die Genres und Sammlung beim vorhandenen TMDb-Provider an. Ein erfolgreicher Detailabruf liefert im Filmobjekt `genres` (Liste lokalisierter Namen), `collectionId` und `collectionName` (leer bei keiner Sammlung). Fehlende Felder bedeuten nicht verfügbar, nicht „keine Genres“. Der Match bleibt bei einem Detailfehler gültig. Ohne Parameter keine neue Provider-Abfrage; der bestätigte Film-Matching-Cache kann die bereits vorhandenen Facetten mitliefern. Keine neue Route, Rolle oder Metadatenmutation.
+
+## MP.10b – optionale Staffelmetadaten
+
+Bei einer bestätigten Serienepisode fordert `includeSeason: 1` zusätzlich optional `season` (bestehender Kandidatentyp `season`, Namespace `tv-season`) an. Nur dieselbe Serien-ID und exakte Staffelnummer sind zulässig; ein fehlender, mehrdeutiger oder nicht erreichbarer Staffelabruf lässt das bestätigte Episodenergebnis unberührt. Es gilt das vorhandene Providerlimit von 20 Staffeln; andernfalls Serienposter verwenden. Ohne Flag keine zusätzliche Providerabfrage. Keine Änderung an Grants, Matching, Speicherung oder bestehenden Clients. Artwork verwendet unverändert `/metadata/artwork` mit der bestätigten Kandidatenreferenz.

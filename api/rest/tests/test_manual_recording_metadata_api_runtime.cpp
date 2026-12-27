@@ -27,6 +27,8 @@ public:
     int lastLimit = 0;
     int creditCalls = 0;
     int facetCalls = 0;
+    int seasonCalls = 0;
+    bool wrongSeasonParent = false;
     bool movieFacets(RecordingMetadataCandidate& movie) override {
         ++facetCalls; movie.facetsAvailable = true; movie.genres = {"Drama"};
         movie.collectionId = "42"; movie.collectionName = "Test Collection"; return true;
@@ -175,6 +177,7 @@ public:
         const std::string& seriesExternalId,
         int limit) override
     {
+        ++seasonCalls;
         lastSeriesId = seriesExternalId;
         lastLimit = limit;
         RecordingMetadataCandidate candidate;
@@ -182,7 +185,7 @@ public:
         candidate.providerId = "tmdb";
         candidate.externalNamespace = "tv-season";
         candidate.externalId = "3624";
-        candidate.parentExternalId = seriesExternalId;
+        candidate.parentExternalId = wrongSeasonParent ? "999999" : seriesExternalId;
         candidate.title = "Staffel 1";
         candidate.posterReference = "/season.jpg";
         candidate.seasonNumber = 1;
@@ -505,6 +508,19 @@ int main()
         assert(response.body.find("\"series\":") != std::string::npos);
         assert(response.body.find("\"episode\":") != std::string::npos);
         assert(response.body.find("Ein Fall von Pink") != std::string::npos);
+        assert(response.body.find("\"season\":") == std::string::npos);
+        assert(provider.seasonCalls == 0);
+        const auto request = R"({"title":"Sherlock","kind":"series","seasonNumber":1,"episodeNumber":1,"includeSeason":1})";
+        assert(runtime.resolveReadOnly("living-room", request, "user:test-admin", response));
+        assert(response.statusCode == 200 && provider.seasonCalls == 1);
+        assert(response.body.find("\"season\":") != std::string::npos);
+        assert(response.body.find("/season.jpg") != std::string::npos);
+        provider.wrongSeasonParent = true;
+        assert(runtime.resolveReadOnly("living-room", request, "user:test-admin", response));
+        assert(response.statusCode == 200 && provider.seasonCalls == 2);
+        assert(response.body.find("\"status\":\"matched\"") != std::string::npos);
+        assert(response.body.find("\"season\":") == std::string::npos);
+        provider.wrongSeasonParent = false;
         assert(nativeUpdateCalls == 0);
     }
     {

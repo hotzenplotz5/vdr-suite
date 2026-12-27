@@ -415,7 +415,7 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     int episodeNumber,
     int releaseYear,
     const std::string& episodeTitle,
-    bool includeCast, bool includeFacets)
+    bool includeCast, bool includeFacets, bool includeSeason)
 {
     auto outcome = [](const char* status) {
         ApiResponse response;
@@ -675,7 +675,25 @@ ApiResponse MetadataController::resolveRecordingMetadata(
     }
     response.body = "{\"status\":\"matched\",\"mediaType\":\"episode\","
         "\"series\":" + serializeCandidate(found) +
-        ",\"episode\":" + serializeCandidate(selectedEpisode) + "}";
+        ",\"episode\":" + serializeCandidate(selectedEpisode);
+    // Optional season artwork for an already confirmed episode/series.
+    // The existing provider allows at most 20 seasons per page; a missing
+    // or ambiguous season is not a failure of the verified episode match.
+    if (includeSeason)
+    {
+        const auto page = provider.seasons(found.externalId, 20);
+        std::map<std::string, RecordingMetadataCandidate> matches;
+        if (page.providerAvailable && page.error.empty())
+            for (const auto& season : page.candidates)
+                if (season.valid() &&
+                    season.kind == RecordingMetadataCandidateKind::Season &&
+                    season.parentExternalId == found.externalId &&
+                    season.seasonNumber == seasonNumber)
+                    matches.emplace(season.externalId, season);
+        if (matches.size() == 1U)
+            response.body += ",\"season\":" + serializeCandidate(matches.begin()->second);
+    }
+    response.body += "}";
     return response;
 }
 
