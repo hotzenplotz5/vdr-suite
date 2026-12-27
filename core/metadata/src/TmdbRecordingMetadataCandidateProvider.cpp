@@ -233,6 +233,18 @@ TmdbRecordingMetadataCandidateProvider::episodes(
         limit);
 }
 
+bool TmdbRecordingMetadataCandidateProvider::movieFacets(RecordingMetadataCandidate& movie)
+{
+    if (!configurationValid(config_) || movie.kind != RecordingMetadataCandidateKind::Movie ||
+        movie.providerId != "tmdb" || movie.externalNamespace != "movie" ||
+        !digits(movie.externalId)) return false;
+    const auto response = performJsonRequest(transport_, config_, sleeper_,
+        std::string(ApiBase) + "/movie/" + movie.externalId +
+        "?language=" + config_.language);
+    return jsonReady(response) &&
+        parseTmdbRecordingMovieFacets(response.body, config_.maximumJsonBytes, movie);
+}
+
 RecordingMetadataCastPage
 TmdbRecordingMetadataCandidateProvider::movieCredits(
     const std::string& movieExternalId,

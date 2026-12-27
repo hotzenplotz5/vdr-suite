@@ -32,6 +32,10 @@ struct RecordingMetadataCandidate
     int episodeNumber = 0;
     double rating = 0.0;
 
+    bool facetsAvailable = false;
+    std::vector<std::string> genres;
+    std::string collectionId, collectionName;
+
     bool valid() const;
 };
 
@@ -107,6 +111,9 @@ public:
         const std::string& seriesExternalId,
         int seasonNumber,
         int limit) = 0;
+
+    // Optional detail lookup, only after an exact movie match.
+    virtual bool movieFacets(RecordingMetadataCandidate&) { return false; }
 
     virtual RecordingMetadataCastPage movieCredits(
         const std::string&,

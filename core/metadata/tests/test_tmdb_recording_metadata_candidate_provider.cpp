@@ -104,6 +104,20 @@ int main()
 
     {
         FakeTransport transport;
+        transport.responses.push_back(jsonResponse(R"({"id":13,"genres":[{"id":28,"name":"Action"},{"id":18,"name":"Drama"}],"belongs_to_collection":{"id":42,"name":"Filmreihe"}})"));
+        transport.responses.push_back(jsonResponse(R"({"id":99,"genres":[],"belongs_to_collection":null})"));
+        TmdbRecordingMetadataCandidateProvider provider(transport, config());
+        RecordingMetadataCandidate movie;
+        movie.providerId = "tmdb"; movie.externalNamespace = "movie"; movie.externalId = "13";
+        assert(provider.movieFacets(movie));
+        assert(movie.facetsAvailable && movie.genres.size() == 2 && movie.collectionId == "42");
+        assert(movie.collectionName == "Filmreihe");
+        assert(transport.requests.front().url.find("/movie/13?language=de-DE") != std::string::npos);
+        assert(!provider.movieFacets(movie)); // cannot accept another identity
+        assert(movie.collectionId == "42");
+    }
+    {
+        FakeTransport transport;
         transport.responses.push_back(jsonResponse(R"json({
           "results": [
             {

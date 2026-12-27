@@ -26,6 +26,13 @@ public:
     int lastSeason = 0;
     int lastLimit = 0;
     int creditCalls = 0;
+    int facetCalls = 0;
+    int seasonCalls = 0;
+    bool wrongSeasonParent = false;
+    bool movieFacets(RecordingMetadataCandidate& movie) override {
+        ++facetCalls; movie.facetsAvailable = true; movie.genres = {"Drama"};
+        movie.collectionId = "42"; movie.collectionName = "Test Collection"; return true;
+    }
     int searchCalls = 0;
     bool emptyCredits = false;
     bool ambiguousResolve = false;
@@ -170,6 +177,7 @@ public:
         const std::string& seriesExternalId,
         int limit) override
     {
+        ++seasonCalls;
         lastSeriesId = seriesExternalId;
         lastLimit = limit;
         RecordingMetadataCandidate candidate;
@@ -177,7 +185,7 @@ public:
         candidate.providerId = "tmdb";
         candidate.externalNamespace = "tv-season";
         candidate.externalId = "3624";
-        candidate.parentExternalId = seriesExternalId;
+        candidate.parentExternalId = wrongSeasonParent ? "999999" : seriesExternalId;
         candidate.title = "Staffel 1";
         candidate.posterReference = "/season.jpg";
         candidate.seasonNumber = 1;
@@ -358,7 +366,13 @@ static void testMovieMatchCache()
     std::get<4>(foreign) = 2025;
     assert(!cache.get(foreign, read, now));
     assert(cache.get(key, read, now + Cache::Lifetime - std::chrono::seconds(1)));
-    cache.put(key, original, now + std::chrono::seconds(30));
+    auto enriched = original;
+    enriched.facetsAvailable = true;
+    enriched.genres = {"Drama"};
+    enriched.collectionId = "77";
+    cache.put(key, enriched, now + std::chrono::seconds(30));
+    assert(cache.get(key, read, now + std::chrono::seconds(31)));
+    assert(read.facetsAvailable && read.collectionId == "77");
     assert(!cache.get(key, read, now + Cache::Lifetime));
 
     Cache bounded;
@@ -468,6 +482,19 @@ int main()
         assert(provider.creditCalls == 0);
     }
 
+    {
+        ApiResponse response;
+        assert(runtime.resolveReadOnly("facet-test", R"({"title":"Forrest Gump","kind":"movie"})", "user:test-admin", response));
+        assert(response.statusCode == 200 && provider.facetCalls == 0);
+        const int beforeFacetSearch = provider.searchCalls;
+        const std::string request = R"({"title":"Forrest Gump","kind":"movie","includeFacets":1})";
+        assert(runtime.resolveReadOnly("facet-test", request, "user:test-admin", response));
+        assert(response.statusCode == 200);
+        assert(response.body.find("\"genres\":[\"Drama\"]") != std::string::npos);
+        assert(response.body.find("\"collectionId\":\"42\"") != std::string::npos);
+        assert(runtime.resolveReadOnly("facet-test", request, "user:test-admin", response));
+        assert(provider.facetCalls == 1 && provider.searchCalls == beforeFacetSearch);
+    }
     // CORE1: one deterministic, read-only TMDb resolution shared by all
     // frontends. No metadata assignment, native writer or video import.
     {
@@ -481,6 +508,19 @@ int main()
         assert(response.body.find("\"series\":") != std::string::npos);
         assert(response.body.find("\"episode\":") != std::string::npos);
         assert(response.body.find("Ein Fall von Pink") != std::string::npos);
+        assert(response.body.find("\"season\":") == std::string::npos);
+        assert(provider.seasonCalls == 0);
+        const auto request = R"({"title":"Sherlock","kind":"series","seasonNumber":1,"episodeNumber":1,"includeSeason":1})";
+        assert(runtime.resolveReadOnly("living-room", request, "user:test-admin", response));
+        assert(response.statusCode == 200 && provider.seasonCalls == 1);
+        assert(response.body.find("\"season\":") != std::string::npos);
+        assert(response.body.find("/season.jpg") != std::string::npos);
+        provider.wrongSeasonParent = true;
+        assert(runtime.resolveReadOnly("living-room", request, "user:test-admin", response));
+        assert(response.statusCode == 200 && provider.seasonCalls == 2);
+        assert(response.body.find("\"status\":\"matched\"") != std::string::npos);
+        assert(response.body.find("\"season\":") == std::string::npos);
+        provider.wrongSeasonParent = false;
         assert(nativeUpdateCalls == 0);
     }
     {

@@ -31,6 +31,9 @@ bool parseTmdbRecordingCandidateEpisodes(
     std::vector<RecordingMetadataCandidate>& candidates,
     bool& truncated);
 
+bool parseTmdbRecordingMovieFacets(const std::string& body,
+    std::size_t maximumBytes, RecordingMetadataCandidate& movie);
+
 bool parseTmdbRecordingMovieCredits(
     const std::string& body,
     std::size_t maximumBytes,

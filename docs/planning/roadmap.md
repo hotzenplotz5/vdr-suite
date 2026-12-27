@@ -25,6 +25,8 @@ Work on a proven gap in existing code and deliver the smallest coherent product 
 
 | Implemented scope | Remaining verification owner |
 | --- | --- |
+| MP.10b (native Serienbibliothek) | Optionaler Staffel-Kandidat im bestehenden lesenden Serien-/Episodenresolver; keine neuen Grants, keine Schemaänderung. SuiteOSD nutzt Titel, Episoden- und Staffelkoordinaten, bestehende private Artwork-Caches und lokalen Fallback. Native yaVDR-/TV-Abnahme bleibt MP.13. [Vertrag](../../api/public-v1-metadata-resolve.md). |
+| MP.9 (native Videothek) | Optional film facets on the existing metadata resolver, no schema migration in MP.9 changes; provider and API runtime regression targets passed on yaVDR. Candidate `3e47a8b00eda3a5487861ea587c3ec7090035f08` built and installed, SQLite backup verified (27.12.2026). SuiteOSD `1ccf6f37f3ea` package and smoke test passed; actual genre/collection and subtree/TV performance acceptance deferred by maintainer to MP.13 (insufficient test data/no subdirectories). No merge or rebuild implied. [Contract](../../api/public-v1-metadata-resolve.md) · [SuiteOSD roadmap](https://github.com/hotzenplotz5/vdr-plugin-suiteosd/blob/work/mediaplayer-library/docs/roadmap.md). |
 | Public API v1 | [F8 delta acceptance](../development/public-v1-final-hardware-acceptance.md), not a development phase. |
 | Multiuser / Device | MU.8A and MU.10C1–E3 actual runtime verification. [Workstream](../development/post-phase69-multiuser-workstream.md). |
 | Image Gallery | Local source merged; remaining browser/CEF/device and package acceptance. [Gallery](../../addons/image-gallery/ROADMAP.md). |
