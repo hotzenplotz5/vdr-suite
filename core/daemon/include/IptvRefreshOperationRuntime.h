@@ -36,6 +36,9 @@ public:
     void schedule(std::string backend,Check check);
     void runDue(const std::string& backend,const Check& check);
     void stop();
+    // Loads the optional catalog on the schedule thread, never on the refresh
+    // worker. loaded is called when the catalog state changed.
+    void requestCatalog();
 private:
     using Operation=operations::MutationOperation;
     using State=operations::MutationOperationState;
@@ -53,6 +56,7 @@ private:
     std::thread worker_,timer_;
     std::mutex timerMutex_;
     std::condition_variable wake_;
+    bool catalogRequested_=false;
     std::atomic<bool> stopping_{false},running_{false};
     bool available_=false;
 };

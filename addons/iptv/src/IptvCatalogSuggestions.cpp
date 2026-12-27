@@ -3,6 +3,8 @@
 #include "CurlExternalArtworkHttpTransport.h"
 #include "OsdJsonCursor.h"
 
+#include <algorithm>
+
 namespace vdrsuite::iptv {
 namespace {
 std::string quote(const std::string& value) {
@@ -17,6 +19,14 @@ std::string quote(const std::string& value) {
     return out + '"';
 }
 // Public catalog data only: never the playlist hint or the manual key.
+std::string json(const CatalogCandidate& c) {
+    return "{\"channelId\":" + quote(c.channel->id) + ",\"name\":" + quote(c.channel->name) +
+        ",\"country\":" + quote(c.channel->country) +
+        ",\"feedId\":" + quote(c.feed ? c.feed->id : std::string{}) +
+        ",\"feedName\":" + quote(c.feed ? c.feed->name : std::string{}) +
+        ",\"byXmltvId\":" + (c.byXmltvId ? "true" : "false") +
+        ",\"byName\":" + (c.byName ? "true" : "false") + '}';
+}
 std::string json(const CatalogMatch& match) {
     static const char* states[] = {"manual", "strong", "suggested", "weak", "ambiguous", "none"};
     std::string out = std::string("{\"match\":\"") + states[static_cast<int>(match.state)] +
@@ -25,12 +35,7 @@ std::string json(const CatalogMatch& match) {
     for (const auto& c : match.candidates) {
         if (!first) out += ',';
         first = false;
-        out += "{\"channelId\":" + quote(c.channel->id) + ",\"name\":" + quote(c.channel->name) +
-            ",\"country\":" + quote(c.channel->country) +
-            ",\"feedId\":" + quote(c.feed ? c.feed->id : std::string{}) +
-            ",\"feedName\":" + quote(c.feed ? c.feed->name : std::string{}) +
-            ",\"byXmltvId\":" + (c.byXmltvId ? "true" : "false") +
-            ",\"byName\":" + (c.byName ? "true" : "false") + '}';
+        out += json(c);
     }
     return out + "]}";
 }
@@ -50,61 +55,115 @@ private:
 };
 }  // namespace
 
-CatalogSuggestions::CatalogSuggestions(OrgReader reader, std::set<std::string> countries,
-                                       Clock clock)
+CatalogSuggestions::CatalogSuggestions(OrgReader reader, Clock clock)
     : reader_(std::move(reader)),
-      clock_(clock ? std::move(clock) : Clock([] { return std::chrono::steady_clock::now(); })) {
-    options_.countries = std::move(countries);
-    options_.logos = options_.streams = false;  // matching needs neither
+      clock_(clock ? std::move(clock) : Clock([] { return std::chrono::steady_clock::now(); })) {}
+
+void CatalogSuggestions::configure(bool enabled, const std::string& countries) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (enabled == enabled_ && countries == countries_) return;
+    enabled_ = enabled;
+    countries_ = countries;
+    ++config_;
+    failed_ = false;
+    matcher_.reset();
+    next_ = {};
 }
 
 void CatalogSuggestions::refreshIfStale(const OrgCancellation& cancellation) {
+    OrgOptions options;
+    options.logos = options.streams = false;  // matching needs neither
+    std::uint64_t config = 0;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto now = clock_();
-        if (now < next_) return;
+        if (!enabled_ || now < next_) return;
         next_ = now + std::chrono::hours(1);
+        config = config_;
+        std::string code;
+        for (const char c : countries_ + ',') {
+            if (c != ',') code += c;
+            else {
+                if (!code.empty()) options.countries.insert(code == "GB" ? "UK" : code);
+                code.clear();
+            }
+        }
     }
-    if (catalog_.refresh(reader_, options_, cancellation) != OrgRefreshResult::published) return;
-    auto matcher = std::make_shared<const CatalogMatcher>(catalog_.snapshot());
+    const auto changed = [&] {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return config != config_;
+    };
+    // The matcher is the last good copy; a failed load leaves it in place.
+    OrgCatalog catalog;
+    const auto result = catalog.refresh(reader_, options, [&] {
+        return changed() || (cancellation && cancellation());
+    });
+    std::shared_ptr<const CatalogMatcher> next;
+    if (result == OrgRefreshResult::published)
+        next = std::make_shared<const CatalogMatcher>(catalog.snapshot());
     std::lock_guard<std::mutex> lock(mutex_);
-    matcher_ = std::move(matcher);
-    next_ = clock_() + std::chrono::hours(24);
+    if (config != config_) return;
+    failed_ = !next;
+    if (next) {
+        matcher_ = std::move(next);
+        next_ = clock_() + std::chrono::hours(24);
+    }
+}
+
+std::string CatalogSuggestions::state() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!enabled_) return "disabled";
+    if (matcher_) return "ready";
+    return failed_ ? "unavailable" : "loading";
+}
+
+std::shared_ptr<const CatalogMatcher> CatalogSuggestions::matcher() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return matcher_;
 }
 
 std::optional<std::vector<std::string>> CatalogSuggestions::suggest(
     const std::vector<CatalogMatchInput>& inputs) const {
-    std::shared_ptr<const CatalogMatcher> matcher;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        matcher = matcher_;
-    }
-    if (!matcher) return {};
+    const auto current = matcher();
+    if (!current) return {};
     std::vector<std::string> out;
     out.reserve(inputs.size());
-    for (const auto& input : inputs) out.push_back(json(matcher->match(input)));
+    for (const auto& input : inputs) out.push_back(json(current->match(input)));
     return out;
 }
 
-std::shared_ptr<ICatalogSuggestions> makeIptvCatalogSuggestions(
-    const std::string& baseUrl, const std::string& countries) {
-    constexpr std::string_view scheme = "https://";
-    if (baseUrl.rfind(scheme, 0) != 0) return {};
-    auto host = baseUrl.substr(scheme.size(), baseUrl.find('/', scheme.size()) - scheme.size());
-    for (auto& c : host)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
-    if (host.empty()) return {};
-    std::set<std::string> codes;
-    std::string code;
-    for (const char c : countries + ',') {
-        if (c >= 'a' && c <= 'z') code += static_cast<char>(c - 32);
-        else if (c >= 'A' && c <= 'Z') code += c;
-        else if (c == ',') {
-            if (code.size() == 2) codes.insert(code == "GB" ? "UK" : code);
-            code.clear();
-        }
+std::optional<CatalogName> CatalogSuggestions::lookup(const std::string& id) const {
+    const auto current = matcher();
+    if (!current) return {};
+    const auto found = current->snapshot().xmltv(id);
+    if (!found.channel || found.unknownFeed || found.ambiguousFeed) return {};
+    return CatalogName{found.channel->name, found.feed ? found.feed->name : std::string{}};
+}
+
+std::string CatalogSuggestions::search(const std::string& query) const {
+    const auto current = matcher();
+    const auto key = catalogNameKey(query, true);
+    if (!current || key.size() < 2) return "[]";
+    // Exact and regional name matches first, then names containing the text.
+    auto found = current->match({query, {}, {}, {}}).candidates;
+    for (const auto& channel : current->snapshot().channels()) {
+        if (found.size() >= 20) break;
+        if (catalogNameKey(channel.name, true).find(key) == std::string::npos) continue;
+        if (std::none_of(found.begin(), found.end(), [&](const CatalogCandidate& c) {
+                return c.channel == &channel;
+            }))
+            found.push_back({&channel, nullptr, false, true});
     }
-    return std::make_shared<CatalogSuggestions>(HttpsReader(host, baseUrl), std::move(codes));
+    std::string out = "[";
+    for (const auto& candidate : found) {
+        if (out.size() > 1) out += ',';
+        out += json(candidate);
+    }
+    return out + ']';
+}
+
+std::shared_ptr<ICatalogSuggestions> makeIptvCatalogSuggestions() {
+    return std::make_shared<CatalogSuggestions>(HttpsReader("iptv-org.github.io", iptvOrgApiUrl));
 }
 
 }  // namespace vdrsuite::iptv

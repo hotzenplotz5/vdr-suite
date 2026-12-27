@@ -44,6 +44,8 @@ class CatalogMatcher final {
 public:
     explicit CatalogMatcher(std::shared_ptr<const OrgSnapshot> snapshot);
     CatalogMatch match(const CatalogMatchInput& input) const;
+    // Only valid on a matcher built from a snapshot.
+    const OrgSnapshot& snapshot() const { return *snapshot_; }
 
 private:
     struct Ref {

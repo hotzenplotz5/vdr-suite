@@ -47,12 +47,30 @@ void IptvRefreshOperationRuntime::schedule(std::string backend,Check check) {
     if(!available_||backend.empty()||timer_.joinable())return;
     timer_=std::thread([this,backend=std::move(backend),check=std::move(check)] {
         std::unique_lock<std::mutex> lock(timerMutex_);
-        while(!wake_.wait_for(lock,std::chrono::minutes(1),[this]{return stopping_.load();})) {
+        while(true) {
+            wake_.wait_for(lock,std::chrono::minutes(1),[this]{return stopping_.load()||catalogRequested_;});
+            if(stopping_)break;
+            const bool load=std::exchange(catalogRequested_,false);
             lock.unlock();
             try {runDue(backend,check);} catch (...) { /* Retry admission on the next tick. */ }
+            auto* catalog=sourceRuntime_.catalog();
+            if(load&&catalog) {
+                try {
+                    const auto before=catalog->state();
+                    catalog->refreshIfStale([this]{return stopping_.load();});
+                    if(catalog->state()!=before&&catalogChanged_)catalogChanged_();
+                } catch (...) { /* The last good catalog stays. */ }
+            }
             lock.lock();
         }
     });
+}
+void IptvRefreshOperationRuntime::requestCatalog() {
+    {
+        std::lock_guard<std::mutex> lock(timerMutex_);
+        catalogRequested_=true;
+    }
+    wake_.notify_all();
 }
 void IptvRefreshOperationRuntime::stop() {
     {
@@ -200,9 +218,10 @@ void IptvRefreshOperationRuntime::execute(Operation op,const SourceMetadata& sou
         advance(op,State::succeeded,result.publishedGeneration);
     else advance(op,State::outcomeUnknown,"iptv_refresh_readback_changed");
     // Optional catalog, only after the playlist result is durable. It never
-    // changes that result and keeps its last good data on any failure.
-    if(auto* catalog=sourceRuntime_.catalog()) {
-        try {catalog->refreshIfStale([this]{return stopping_.load();});} catch (...) {}
-    }
+    // changes that result; the download happens on the schedule thread.
+    try {
+        sourceRuntime_.syncCatalog(source.backendId);
+        requestCatalog();
+    } catch (...) {}
 }
 }

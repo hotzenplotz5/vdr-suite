@@ -35,6 +35,18 @@ struct PlaylistSchedule {
     std::string source,actor;
     std::int64_t revision=0,activation=0,version=0,due=0,hours=0;
 };
+// Optional public channel catalog, per backend. countries: "" is all.
+struct IptvCatalogConfig {
+    bool enabled=false;
+    std::string countries;
+    std::int64_t version=0;
+};
+// A user's channel mapping. Keyed by what survives refreshes and source edits
+// (not by entry ID or URL); hintKey is a digest, the raw tvg-id is not stored.
+struct IptvCatalogMapping {
+    std::string name,group,kind,hintKey;
+    std::string channelId,feedId,channelName;
+};
 struct IptvSelection {
     PlaylistSchedule schedule;
     std::string choices="*|*|*";
@@ -51,6 +63,11 @@ public:
     std::optional<PlaylistSchedule> nextSchedule(const std::string& backend,std::int64_t time);
     bool scheduleCurrent(const std::string& backend,const PlaylistSchedule&);
     void deferSchedule(const std::string& backend,const PlaylistSchedule&,std::int64_t next);
+    IptvCatalogConfig catalogConfig(const std::string& backend);
+    bool saveCatalogConfig(const std::string& backend,std::int64_t version,bool enabled,const std::string& countries);
+    std::vector<IptvCatalogMapping> catalogMappings(const SourceMetadata& source);
+    // An empty channelId removes the mapping of that key.
+    bool saveCatalogMapping(const SourceMetadata& source,const IptvCatalogMapping& mapping);
     bool saveGuide(const SourceMetadata&, std::int64_t version, const std::string& settings);
     std::optional<IptvSelection> selection(const SourceMetadata& source);
     bool saveSelection(const SourceMetadata& expected, std::int64_t version,

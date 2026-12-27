@@ -7600,14 +7600,10 @@ bool DaemonRuntime::initialize()
                 iptvCatalogRepository_.reset();
             }
         }
-        // Optional channel catalog: unset means no catalog and no request.
-        if (iptvSourceRuntime_) {
-            const char* url = std::getenv("VDR_SUITE_IPTV_CATALOG_URL");
-            const char* countries = std::getenv("VDR_SUITE_IPTV_CATALOG_COUNTRIES");
-            if (url)
-                iptvSourceRuntime_->setCatalog(vdrsuite::iptv::makeIptvCatalogSuggestions(
-                    url, countries ? countries : ""));
-        }
+        // Optional channel catalog: nothing is requested until the user
+        // enables it in the settings.
+        if (iptvSourceRuntime_)
+            iptvSourceRuntime_->setCatalog(vdrsuite::iptv::makeIptvCatalogSuggestions());
         if (!iptvSourceRuntime_)
             std::cerr << "IPTV private state unavailable" << std::endl;
     }
@@ -8117,6 +8113,20 @@ bool DaemonRuntime::initialize()
             const auto access=backendAccessPolicy_->canWriteToBackend(*backendRegistryService_,q.backendId);
             if (!access.backendFound || !access.allowed || access.readOnly)
                 return browse_detail::error(403,"iptv_backend_write_denied");
+            const auto requestCatalog=[this]{
+                if (iptvRefreshOperations_) iptvRefreshOperations_->requestCatalog();
+            };
+            if (q.kind=="catalog") {
+                const auto colon=q.input.find(':');
+                if (!enabled || !repository->saveCatalogConfig(q.backendId,q.version,q.input!="off",
+                        colon==std::string::npos?std::string{}:q.input.substr(colon+1)))
+                    return browse_detail::error(409,"iptv_catalog_conflict");
+                const auto status=iptvSourceRuntime_->catalogStatus(q.backendId);
+                requestCatalog();
+                recordingCompletionWakeup_.notifyPending(iptvCatalogChangedHint_);
+                return browse_detail::json(200,"{\"backendId\":"+browse_detail::quote(q.backendId)+
+                    ",\"catalog\":"+status+"}");
+            }
             // Only persist the private definition. Acquisition is a distinct
             // worker operation, never implicit in an administrative save.
             std::optional<SourceMetadata> saved;
@@ -8127,7 +8137,19 @@ bool DaemonRuntime::initialize()
                 if (!existing) return browse_detail::error(404,"iptv_source_unavailable");
                 if (existing->revision!=q.expectedRevision)
                     return browse_detail::error(409,"iptv_source_revision_conflict");
-                if(q.kind=="schedule") {
+                if(q.kind=="mapping") {
+                    if(!enabled||existing->activeGeneration!=q.generation)
+                        return browse_detail::error(409,"iptv_mapping_conflict");
+                    using Result=M3uSourceRuntime::MappingResult;
+                    const auto result=iptvSourceRuntime_->saveMapping(*existing,q.entryId,q.input);
+                    if(result==Result::unknownEntry)return browse_detail::error(404,"iptv_entry_unavailable");
+                    if(result==Result::unknownChannel){
+                        requestCatalog();
+                        return browse_detail::error(422,"iptv_catalog_channel_unknown");
+                    }
+                    if(result!=Result::saved)return browse_detail::error(409,"iptv_mapping_conflict");
+                    saved=existing;
+                } else if(q.kind=="schedule") {
                     PlaylistSchedule plan;
                     plan.activation=activationRevision;
                     plan.actor=actor.actor.actorId;
@@ -8171,15 +8193,22 @@ bool DaemonRuntime::initialize()
             if (auto failure=iptvAdmission(q,enabled,revision,repository)) return *failure;
             if (!repository || (!enabled && !inventory)) return browseApi(q,enabled,repository);
             const auto* accounts=inventory && enabled && iptvSourceRuntime_ ? &iptvSourceRuntime_->accounts() : nullptr;
-            const auto acquire=[q,enabled,repository,accounts,runtime=iptvSourceRuntime_.get()]{
+            const auto acquire=[q,enabled,repository,accounts,runtime=iptvSourceRuntime_.get(),
+                    worker=iptvRefreshOperations_.get()]{
                 CatalogSuggest suggest;
                 if (q.matches && runtime && runtime->catalog())
-                    suggest=[runtime](const SourceMetadata& source,const std::vector<CatalogRow>& rows){
-                        return runtime->suggest(source,rows);
+                    suggest=[runtime,worker](const SourceMetadata& source,const std::vector<CatalogRow>& rows,
+                            const std::string& query){
+                        auto view=runtime->suggest(source,rows,query);
+                        if (worker && view.state!="ready" && view.state!="disabled") worker->requestCatalog();
+                        return view;
                     };
+                CatalogStatus status;
+                if (runtime && runtime->catalog() && enabled)
+                    status=[runtime](const std::string& backend){return runtime->catalogStatus(backend);};
                 return browseApi(q,enabled,repository,accounts,[runtime](const std::string& id,std::int64_t rev){
                     return runtime?runtime->guideStatus(id,rev):std::string{};
-                },suggest);
+                },suggest,status);
             };
             // Reuse the existing foreground backend read lane for potentially
             // large group/search queries, rather than doing provider work on HTTP.

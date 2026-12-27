@@ -921,7 +921,7 @@
     if(!query||typeof query!=='object'||Array.isArray(query)) throw new Error('Invalid IPTV query');
     const paged=resource==='groups'||resource==='channels';
     const selection=resource==='sources'&&Object.keys(query).length>0;
-    const allowed=selection?['sourceId','generation']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches']:[])]:[];
+    const allowed=selection?['sourceId','generation']:paged?['sourceId','generation','search','limit','after',...(resource==='channels'?['group','entries','matches','catalogQuery']:[])]:[];
     if(Object.keys(query).some(key=>!allowed.includes(key))) throw new Error('Unknown IPTV query field');
     const pairs=['backendId='+options.backendId];
     if(paged||selection) {
@@ -929,7 +929,7 @@
         if(typeof query[field]!=='string'||!/^[0-9a-f]{32}$/.test(query[field])) throw new Error('Invalid IPTV identity');
         pairs.push(field+'='+query[field]);
       }
-      for(const key of ['search','group','limit','after','entries','matches']) {
+      for(const key of ['search','group','limit','after','entries','matches','catalogQuery']) {
         if(!Object.prototype.hasOwnProperty.call(query,key)) continue;
         const value=query[key];
         if(key==='entries'&&(typeof value!=='string'||value.length>3299||!/^[a-f0-9]{32}(,[a-f0-9]{32}){0,99}$/.test(value)))
@@ -947,6 +947,21 @@
   }
   function iptvSourcePayload(options,body) {
     iptvPath(options,'sources');
+    if(body&&body.kind==='mapping'){
+      const {generation,entryId,...fields}=body;
+      if(!fields.sourceId||typeof generation!=='string'||!/^[0-9a-f]{32}$/.test(generation)||
+         typeof entryId!=='string'||!/^iptv_[0-9a-f]{32}$/.test(entryId)||
+         typeof fields.input!=='string'||!/^[A-Za-z0-9._@-]{1,256}$/.test(fields.input))throw new Error('Invalid IPTV mapping');
+      const base=iptvSourcePayload(options,{...fields,kind:'m3u-url'});
+      return {...base,kind:'mapping',generation,entryId};
+    }
+    if(body&&body.kind==='catalog'){
+      const {version,...fields}=body;
+      if(fields.sourceId!==''||!Number.isSafeInteger(version)||version<0||
+         typeof fields.input!=='string'||!/^(off|on|on:[A-Z,]{0,256})$/.test(fields.input))throw new Error('Invalid IPTV catalog setting');
+      const base=iptvSourcePayload(options,{...fields,kind:'m3u-url'});
+      return {...base,kind:'catalog',version};
+    }
     if(body&&body.kind==='schedule'){
       const {generation,version,...fields}=body;
       if(!fields.sourceId||typeof generation!=='string'||!/^[0-9a-f]{32}$/.test(generation)||

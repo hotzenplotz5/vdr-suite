@@ -54,6 +54,7 @@ struct SourceMutationRequest {
     std::int64_t version=0;
     std::vector<std::pair<std::string,std::string>> corrections;
     std::int64_t expectedRevision = 0;
+    std::string entryId;
 };
 // Only configuration; no provider network request on the HTTP thread.
 // First public slice accepts URL definitions. File upload needs the existing
@@ -71,6 +72,18 @@ inline bool parseSourceMutation(const std::string& body, SourceMutationRequest& 
     if(q.kind=="guide"||q.kind=="schedule") {
         if(q.sourceId.empty()||!c.consume(',')||!c.key("generation")||!c.string(q.generation,32)||q.generation.size()!=32||
             !c.consume(',')||!c.key("version")||!c.signedInteger(q.version)||q.version<0)return false;
+    }
+    if(q.kind=="mapping") {
+        if(q.sourceId.empty()||!c.consume(',')||!c.key("generation")||!c.string(q.generation,32)||q.generation.size()!=32||
+            !c.consume(',')||!c.key("entryId")||!c.string(q.entryId,37)||q.entryId.size()!=37||q.entryId.rfind("iptv_",0)!=0||
+            q.entryId.find_first_not_of("0123456789abcdef",5)!=std::string::npos||q.input.size()>256||
+            q.input.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._@-")!=std::string::npos)return false;
+    }
+    if(q.kind=="catalog") {
+        // input: "off", "on" or "on:DE,AT"
+        if(!q.sourceId.empty()||!c.consume(',')||!c.key("version")||!c.signedInteger(q.version)||q.version<0||
+            !(q.input=="off"||q.input=="on"||(q.input.rfind("on:",0)==0&&q.input.size()<=259&&
+              q.input.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ,",3)==std::string::npos)))return false;
     }
     if(q.kind=="selection") {
         if(q.sourceId.empty()||!c.consume(',')||!c.key("generation")||!c.string(q.generation,32)||q.generation.size()!=32||
@@ -95,7 +108,7 @@ inline bool parseSourceMutation(const std::string& body, SourceMutationRequest& 
         if(q.expectedRevision!=0) return false;
     } else if (q.expectedRevision<=0 || q.sourceId.size()!=32 ||
         !std::all_of(q.sourceId.begin(),q.sourceId.end(),[](char ch){return (ch>='0'&&ch<='9')||(ch>='a'&&ch<='f');})) return false;
-    if ((q.kind!="m3u-url" && q.kind!="xtream" && q.kind!="xtream-live" && q.kind!="selection" && q.kind!="guide" && q.kind!="schedule") || q.name.empty() || q.input.empty() ||
+    if ((q.kind!="m3u-url" && q.kind!="xtream" && q.kind!="xtream-live" && q.kind!="selection" && q.kind!="guide" && q.kind!="schedule" && q.kind!="mapping" && q.kind!="catalog") || q.name.empty() || q.input.empty() ||
         std::any_of(q.name.begin(),q.name.end(),[](unsigned char ch){return ch<0x20||ch==0x7f;}) ||
         std::any_of(q.input.begin(),q.input.end(),[](unsigned char ch){return ch<=0x20||ch==0x7f;})) return false;
     if(q.kind=="schedule"&&q.input!="0"&&q.input!="6"&&q.input!="12"&&q.input!="24")return false;

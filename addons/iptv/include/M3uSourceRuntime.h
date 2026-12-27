@@ -29,9 +29,16 @@ public:
     // Optional catalog, set once before workers start.
     void setCatalog(std::shared_ptr<ICatalogSuggestions> catalog) { suggestions_=std::move(catalog); }
     ICatalogSuggestions* catalog() const { return suggestions_.get(); }
-    // Read-only, one JSON object per row. Hints and manual keys stay here.
-    std::optional<std::vector<std::string>> suggest(const SourceMetadata& source,
-        const std::vector<CatalogRow>& rows);
+    // Applies the stored configuration of the backend to the catalog.
+    void syncCatalog(const std::string& backend);
+    // Stored mappings first, then suggestions. Hints and manual keys stay here.
+    CatalogView suggest(const SourceMetadata& source,const std::vector<CatalogRow>& rows,
+        const std::string& query={});
+    // target: "Channel.cc[@Feed]", or "-" to remove the user's mapping.
+    enum class MappingResult { saved, unknownEntry, unknownChannel, conflict };
+    MappingResult saveMapping(const SourceMetadata& source,const std::string& entryId,const std::string& target);
+    // JSON object for the settings view.
+    std::string catalogStatus(const std::string& backend);
 private:
     std::shared_ptr<ICatalogSuggestions> suggestions_;
     IptvCatalogRepository& repository_;

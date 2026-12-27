@@ -66,6 +66,11 @@ bool IptvCatalogRepository::ensureSchema() {
         "revision INTEGER NOT NULL,active_revision INTEGER NOT NULL DEFAULT 0,"
         "active_generation TEXT NOT NULL DEFAULT '',pending_generation TEXT NOT NULL DEFAULT '',"
         "PRIMARY KEY(backend_id,source_id));"
+        "CREATE TABLE IF NOT EXISTS iptv_catalog_config (backend_id TEXT PRIMARY KEY,enabled INTEGER NOT NULL,"
+        "countries TEXT NOT NULL,version INTEGER NOT NULL);"
+        "CREATE TABLE IF NOT EXISTS iptv_catalog_mapping (backend_id TEXT,source_id TEXT,name TEXT,grp TEXT,"
+        "kind TEXT,hint_key TEXT,channel_id TEXT NOT NULL,feed_id TEXT NOT NULL,channel_name TEXT NOT NULL,"
+        "PRIMARY KEY(backend_id,source_id,name,grp,kind,hint_key));"
         "CREATE TABLE IF NOT EXISTS iptv_schedule (backend_id TEXT,source_id TEXT,revision INTEGER NOT NULL,"
         "actor TEXT NOT NULL,activation INTEGER NOT NULL,version INTEGER NOT NULL,hours INTEGER NOT NULL,"
         "due INTEGER NOT NULL,PRIMARY KEY(backend_id,source_id));"
@@ -346,6 +351,47 @@ bool IptvCatalogRepository::scheduleCurrent(const std::string& backend,const Pla
         "WHERE c.backend_id=?1 AND c.source_id=?2 AND c.generation=?4 AND c.entry_id=b.entry AND c.kind='live') LIMIT 1");
     return lost.text(1,backend)&&lost.text(2,p.source)&&lost.number(3,p.revision)&&lost.text(4,pending)&&
         lost.step()==SQLITE_DONE;
+}
+IptvCatalogConfig IptvCatalogRepository::catalogConfig(const std::string& backend) {
+    auto lease=db_.acquireTransactionLease();
+    Statement s(db_,"SELECT enabled,countries,version FROM iptv_catalog_config WHERE backend_id=?1");
+    if(!s.text(1,backend)||s.step()!=SQLITE_ROW)return {};
+    return {s.integer(0)!=0,s.value(1),s.integer(2)};
+}
+bool IptvCatalogRepository::saveCatalogConfig(const std::string& backend,std::int64_t version,
+    bool enabled,const std::string& countries) {
+    if(backend.empty()||version<0||version==INT64_MAX||countries.size()>256||
+       countries.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ,")!=countries.npos)return false;
+    auto lease=db_.acquireTransactionLease();
+    Transaction tx(db_);
+    if(!tx.active()||catalogConfig(backend).version!=version)return false;
+    Statement s(db_,"INSERT OR REPLACE INTO iptv_catalog_config VALUES(?1,?2,?3,?4)");
+    return s.text(1,backend)&&s.number(2,enabled?1:0)&&s.text(3,countries)&&s.number(4,version+1)&&
+        changed(db_,s)&&tx.commit();
+}
+std::vector<IptvCatalogMapping> IptvCatalogRepository::catalogMappings(const SourceMetadata& e) {
+    auto lease=db_.acquireTransactionLease();
+    std::vector<IptvCatalogMapping> out;
+    Statement s(db_,"SELECT name,grp,kind,hint_key,channel_id,feed_id,channel_name "
+        "FROM iptv_catalog_mapping WHERE backend_id=?1 AND source_id=?2");
+    if(!key(s,e))return out;
+    while(s.step()==SQLITE_ROW)
+        out.push_back({s.value(0),s.value(1),s.value(2),s.value(3),s.value(4),s.value(5),s.value(6)});
+    return out;
+}
+bool IptvCatalogRepository::saveCatalogMapping(const SourceMetadata& e,const IptvCatalogMapping& m) {
+    auto lease=db_.acquireTransactionLease();
+    Transaction tx(db_);
+    if(!tx.active())return false;
+    const auto current=read(e.backendId,e.sourceId);
+    if(!current||current->revision!=e.revision||current->activeGeneration!=e.activeGeneration)return false;
+    const bool remove=m.channelId.empty();
+    Statement s(db_,remove?"DELETE FROM iptv_catalog_mapping WHERE backend_id=?1 AND source_id=?2 "
+        "AND name=?3 AND grp=?4 AND kind=?5 AND hint_key=?6":
+        "INSERT OR REPLACE INTO iptv_catalog_mapping VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)");
+    if(!key(s,e)||!s.text(3,m.name)||!s.text(4,m.group)||!s.text(5,m.kind)||!s.text(6,m.hintKey))return false;
+    if(!remove&&(!s.text(7,m.channelId)||!s.text(8,m.feedId)||!s.text(9,m.channelName)))return false;
+    return s.step()==SQLITE_DONE&&tx.commit();
 }
 bool IptvCatalogRepository::saveGuide(const SourceMetadata& e,std::int64_t version,const std::string& settings) {
     if(version<0||version==INT64_MAX||settings.size()>32768||e.activeGeneration.empty())return false;

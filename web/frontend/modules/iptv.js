@@ -46,6 +46,7 @@
     }).join(' · ');
   }
   function matchText(match){
+    if(!match)return 'Noch kein Vorschlag';
     const labels={manual:'Manuell zugeordnet',strong:'Treffer',suggested:'Vorschlag',
       weak:'Unsicher, nur Name',ambiguous:'Mehrdeutig',none:'Kein Katalogtreffer'};
     const names=match.candidates.map(c=>c.name+(c.feedName?' · '+c.feedName:'')+' ('+c.channelId+')');
@@ -302,8 +303,55 @@
     // Off by default: suggestions are requested only while this is pressed.
     const matchButton=button(doc,'Senderzuordnung',()=>{
       showMatches=!showMatches;matchButton.setAttribute('aria-pressed',String(showMatches));
-      resetChannels();void loadChannels(null);
+      void showAssignments();
     });
+    // Only an administrator receives the inventory; others see suggestions only.
+    let writable=null;
+    async function showAssignments(){
+      writable=null;
+      if(showMatches)try{
+        const data=await api.getIptvSources(clientOptions(options));
+        writable=new Map(data.sources.map(item=>[item.sourceId,item.revision]));
+      }catch(_){}
+      if(!current()||!selected)return;
+      resetChannels();void loadChannels(null);
+    }
+    function assignment(selection,item){
+      const host=element(doc,'div');host.className='iptv-match';
+      host.appendChild(element(doc,'small',matchText(item.catalog)));
+      const revision=writable&&writable.get(selection.sourceId);
+      if(!revision)return host;
+      async function save(input){
+        try{
+          await api.saveIptvSource({...clientOptions(options),headers:options.mutationHeaders?options.mutationHeaders():{}},
+            {sourceId:selection.sourceId,expectedRevision:revision,name:'mapping',kind:'mapping',input,
+              generation:selection.generation,entryId:item.entryId});
+          if(!current())return;
+          resetChannels();void loadChannels(null);
+        }catch(error){if(current())status.textContent='Zuordnung nicht gespeichert. '+message(error);}
+      }
+      const target=c=>c.channelId+(c.feedId?'@'+c.feedId:'');
+      const label=c=>c.name+(c.feedName?' · '+c.feedName:'')+' ('+c.channelId+')';
+      if(item.catalog&&item.catalog.mapped){
+        host.appendChild(button(doc,'Zuordnung aufheben',()=>save('-')));
+      }else for(const c of item.catalog?item.catalog.candidates:[])
+        host.appendChild(button(doc,'Übernehmen: '+label(c),()=>save(target(c))));
+      const input=element(doc,'input'),results=element(doc,'div');
+      input.maxLength=64;input.placeholder='Sendername im Katalog';input.setAttribute('aria-label','Sender suchen für '+item.name);
+      host.appendChild(input);
+      host.appendChild(button(doc,'Anderen Sender suchen',async()=>{
+        const query=(input.value||'').trim();if(!query)return;
+        try{
+          const data=await api.getIptvChannels({...clientOptions(options),query:{sourceId:selection.sourceId,
+            generation:selection.generation,limit:1,matches:'1',catalogQuery:query}});
+          if(!current())return;
+          results.replaceChildren(...(data.catalogResults||[]).map(c=>button(doc,'Zuordnen: '+label(c),()=>save(target(c)))));
+          if(!results.children.length)results.appendChild(element(doc,'small','Kein Sender gefunden.'));
+        }catch(error){if(current())status.textContent=message(error);}
+      }));
+      host.appendChild(results);
+      return host;
+    }
     matchButton.setAttribute('aria-pressed','false');
     for(const node of [layoutButton,recentButton,clearHistory,matchButton])views.appendChild(node);
     layout();root.appendChild(views);
@@ -763,17 +811,16 @@
           if(item.group&&item.group.toLowerCase()!=='undefined')meta.appendChild(element(doc,'span',groupLabel(item.group)));
           for(const tag of details)meta.appendChild(element(doc,'span',tag));
           if(meta.children.length)row.appendChild(meta);
-          if(item.catalog){
-            const info=element(doc,'small',matchText(item.catalog));info.className='iptv-match';row.appendChild(info);
-          }
+          if(showMatches&&(item.catalog||writable))row.appendChild(assignment(selection,item));
           if(onlyFavorites&&data.items.length>1)reorder(row,item,data.items,index,valid);
           addGuide(row,item,valid);
           return row;
         }));
         counter.textContent=data.items.length?channelPages.length+(total===null?'':' / '+(onlyFavorites?1:Math.ceil(total/50))):'';
         channelCursor=total!==null&&channelPages.length*50>=total?null:data.nextAfter;
-        const catalogNote=data.catalogState==='disabled'?'Senderkatalog ist nicht eingerichtet. ':
-          data.catalogState==='unavailable'?'Senderkatalog noch nicht geladen. Playlist aktualisieren. ':'';
+        const catalogNote=data.catalogState==='disabled'?'Senderkatalog ist ausgeschaltet (Add-on-Einstellungen). ':
+          data.catalogState==='loading'?'Senderkatalog wird geladen … ':
+          data.catalogState==='unavailable'?'Senderkatalog derzeit nicht erreichbar. ':'';
         status.textContent=catalogNote+(selection.catalogCurrent?'':'Bisheriger Katalog – Aktualisierung erforderlich. ')+
           (data.items.length?'Seite '+channelPages.length+(total===null?' · '+data.items.length:' von '+(onlyFavorites?1:Math.ceil(total/50))+' · '+total)+' Sender':
           onlyRecent?'Keine passenden zuletzt gesehenen Sender.':onlyFavorites?'Keine passenden Favoriten. Suche und Gruppe prüfen.':'Keine Sender auf dieser Seite');
@@ -1143,6 +1190,31 @@
     }
     const guide=element(doc,'details'),guidePanel=element(doc,'fieldset');
     guide.hidden=true;
+    const catalogPanel=element(doc,'fieldset');catalogPanel.hidden=true;
+    function showCatalog(config){
+      catalogPanel.hidden=!config;catalogPanel.replaceChildren();
+      if(!config)return;
+      const enabled=element(doc,'input'),countries=element(doc,'input');
+      enabled.type='checkbox';enabled.checked=config.enabled;countries.maxLength=256;countries.value=config.countries;
+      countries.placeholder='DE,AT,CH (leer = alle)';
+      const states={disabled:'Ausgeschaltet.',loading:'Wird geladen …',ready:'Geladen.',unavailable:'Derzeit nicht erreichbar.'};
+      const note=element(doc,'p',states[config.state]||'');
+      const apply=button(doc,'Senderkatalog speichern',async()=>{
+        if(!current()||busy)return;
+        const list=countries.value.toUpperCase().split(/[\s,;]+/).filter(Boolean);
+        if(list.some(code=>!/^[A-Z]{2}$/.test(code))){note.textContent='Länder als zweistellige Kürzel angeben.';return;}
+        busy=true;controls();
+        try{
+          const result=await api.saveIptvSource({...clientOptions(options),headers:headers()},{sourceId:'',expectedRevision:0,
+            name:'catalog',kind:'catalog',input:enabled.checked?(list.length?'on:'+list.join(','):'on'):'off',version:config.version});
+          if(current())showCatalog(result.catalog);
+        }catch(error){if(current())note.textContent='Nicht gespeichert. Bitte Quellen neu laden.';}
+        finally{busy=false;if(current())controls();}
+      });
+      for(const node of [element(doc,'h4','Senderkatalog (IPTV-org)'),
+        element(doc,'p','Optional. Lädt öffentliche Senderdaten von iptv-org.github.io, um Zuordnungen vorzuschlagen. Deine Playlist wird nicht übertragen.'),
+        field(doc,'IPTV-org verwenden',enabled),field(doc,'Länder',countries),apply,note])catalogPanel.appendChild(node);
+    }
     guide.appendChild(element(doc,'summary','Fernsehprogramm (XMLTV)'));
     guide.appendChild(guidePanel);
     function showGuide(data,item,valid){
@@ -1189,7 +1261,7 @@
     }
     let filterEpoch=0;
     const account=element(doc,'p');account.setAttribute('role','status');
-    for(const node of [title,activate,status,field(doc,'Quelle',picker),account,field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus,schedule,filters,guide])parent.appendChild(node);
+    for(const node of [title,activate,status,field(doc,'Quelle',picker),account,field(doc,'Name',name),field(doc,'Eingabe',mode),direct,xtream,save,refresh,reloadButton,opStatus,schedule,filters,guide,catalogPanel])parent.appendChild(node);
     let activation=options.activation,sources=[],selected=null,busy=false,operationId='',operationStream=null,disposed=false,epoch=0;
     const current=()=>!disposed&&parent.isConnected!==false;
     let importing=false;
@@ -1235,6 +1307,7 @@
     function select(id,open=false){selected=sources.find(item=>item.sourceId===id)||null;name.value=selected?selected.name:'';mode.value=selected&&['xtream','xtream-live'].includes(selected.kind)?selected.kind:'m3u';
       account.textContent=accountSummary(selected);account.hidden=!account.textContent;switchMode();controls();void readSelection(selected,open);}
     async function reload(preferred,open=false){const request=++epoch;try{const data=await api.getIptvSources(clientOptions(options));if(!current()||request!==epoch||data.backendId!==options.backendId)return;
+      showCatalog(data.catalog);
       sources=data.sources;picker.replaceChildren(option(doc,'','Neue Quelle'),...sources.map(item=>option(doc,item.sourceId,item.name+(item.catalogCurrent?'':' – nicht aktuell'))));
       picker.value=preferred||'';select(picker.value,open);status.textContent=sources.length+' Quellen';
     }catch(error){if(current()&&request===epoch)status.textContent=message(error);}}

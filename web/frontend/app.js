@@ -4649,6 +4649,8 @@ function renderSelectedModule(data) {
       iptvMount=window.VdrSuiteIptv.mount(detailDataElement,{api:iptvClient,backendId:iptvBackend,
         initialFavorite:iptvTab.initialFavorite,
         programmeDetail:iptvProgrammeDetail,
+        mutationHeaders:()=>{const session=window.VdrSuiteBrowserSession;
+          return session&&typeof session.csrfHeaders==='function'?session.csrfHeaders():{};},
         openModule:name=>{
           if(selectedModule==='iptv'&&['timers','searchtimers','recordings2'].includes(name)){
             const tab=document.querySelector('.module-tab[data-module="'+name+'"]');

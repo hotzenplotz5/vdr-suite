@@ -23,11 +23,19 @@ int main() {
     const std::string m3u="#EXTM3U\n#EXTINF:-1,News\nhttps://example.test/stream?token=fixture\n";
     const auto source=runtime.create("backend","Source","m3u-file",m3u);
     assert(source);
-    // The optional catalog is loaded on this worker after a published refresh.
+    // A hanging catalog download must not occupy the refresh worker.
     struct Catalog final : ICatalogSuggestions {
         std::atomic<int> loads{0};
-        void refreshIfStale(const OrgCancellation&) override {++loads;throw 1;}
+        std::atomic<bool> release{false};
+        void configure(bool,const std::string&) override {}
+        void refreshIfStale(const OrgCancellation& cancelled) override {
+            ++loads;
+            while(!release&&!(cancelled&&cancelled()))std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        std::string state() const override {return release?"ready":"loading";}
         std::optional<std::vector<std::string>> suggest(const std::vector<CatalogMatchInput>&) const override {return {};}
+        std::optional<CatalogName> lookup(const std::string&) const override {return {};}
+        std::string search(const std::string&) const override {return "[]";}
     };
     const auto catalog=std::make_shared<Catalog>();
     runtime.setCatalog(catalog);
@@ -50,8 +58,6 @@ int main() {
     assert(start.statusCode==202&&!start.operation.operationId.empty());
     const auto done=wait(start.operation.operationId);
     assert(done.state==MutationOperationState::succeeded);
-    for(int i=0;i<1000&&!catalog->loads;++i)std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    assert(catalog->loads==1);  // its failure leaves the playlist result intact
     const auto active=repository.read("backend",source->sourceId);
     assert(active&&active->activeGeneration==done.resultReference);
     assert(repository.page(*active,{})->size()==1);
@@ -102,7 +108,19 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     assert(repository.read("backend",source->sourceId)->activeGeneration!=before.activeGeneration);
     worker.schedule("backend",allow);
-    worker.stop();
+    // The requested load now hangs on the schedule thread; refreshing still works.
+    for(int i=0;i<1000&&!catalog->loads;++i)std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    assert(catalog->loads==1&&!catalog->release);
+    RefreshSubmission during;
+    for(int i=0;i<200;++i) {
+        during=worker.start("backend","actor",source->sourceId,1,1,"during-load",[]{return true;});
+        if(during.statusCode==202)break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    assert(during.statusCode==202);
+    assert(wait(during.operation.operationId).state==MutationOperationState::succeeded);
+    assert(!catalog->release);
+    worker.stop();  // cancels the hanging load
     assert(notifications>=5);
     assert(worker.start("backend","actor",source->sourceId,1,1,"third",[]{return true;}).statusCode==503);
     db.close();std::filesystem::remove_all(root);

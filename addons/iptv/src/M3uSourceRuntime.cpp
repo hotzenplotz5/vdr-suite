@@ -1,3 +1,4 @@
+#include <tuple>
 #include "M3uSourceRuntime.h"
 #include <algorithm>
 #include <cerrno>
@@ -171,40 +172,108 @@ PersistentRefreshResult M3uSourceRuntime::refresh(const SourceMetadata& expected
     std::istringstream stream(std::move(*input));
     return catalog_.refreshStream(*current,stream,limits,cancellation,mayPublish);
 }
-std::optional<std::vector<std::string>> M3uSourceRuntime::suggest(const SourceMetadata& source,
-    const std::vector<CatalogRow>& rows) {
-    if(!suggestions_)return {};
-    // Existing manual guide mappings ("hours|minutes|channelId=key,...").
-    std::map<std::string,std::string> manual;
+namespace {
+std::string hintKey(const std::string& hint) {  // FNV-1a; identity, not secrecy
+    std::uint64_t value=1469598103934665603ULL;
+    for(const unsigned char c:hint) { value^=c; value*=1099511628211ULL; }
+    return std::to_string(value);
+}
+std::string jsonText(const std::string& value) {
+    std::string out="\"";
+    for(const unsigned char c:value) {
+        if(c=='"'||c=='\\') { out+='\\'; out+=static_cast<char>(c); }
+        else if(c>=32)out+=static_cast<char>(c);
+    }
+    return out+'"';
+}
+}
+void M3uSourceRuntime::syncCatalog(const std::string& backend) {
+    if(!suggestions_)return;
+    const auto config=repository_.catalogConfig(backend);
+    suggestions_->configure(config.enabled,config.countries);
+}
+std::string M3uSourceRuntime::catalogStatus(const std::string& backend) {
+    syncCatalog(backend);
+    const auto config=repository_.catalogConfig(backend);
+    return std::string("{\"enabled\":")+(config.enabled?"true":"false")+",\"countries\":"+
+        jsonText(config.countries)+",\"version\":"+std::to_string(config.version)+",\"state\":"+
+        jsonText(suggestions_?suggestions_->state():"disabled")+'}';
+}
+CatalogView M3uSourceRuntime::suggest(const SourceMetadata& source,
+    const std::vector<CatalogRow>& rows,const std::string& query) {
+    CatalogView view;
+    syncCatalog(source.backendId);
+    if(suggestions_)view.state=suggestions_->state();
+    std::map<std::tuple<std::string,std::string,std::string,std::string>,IptvCatalogMapping> mappings;
+    for(auto& m:repository_.catalogMappings(source))
+        mappings[{m.name,m.group,m.kind,m.hintKey}]=m;
     // selection() also aggregates the whole catalog, so ask only when a row can
-    // actually carry a manual mapping.
-    const bool mapped=std::any_of(rows.begin(),rows.end(),[](const CatalogRow& r){return r.verifiedTid!=0;});
-    if(const auto view=mapped?repository_.selection(source):std::nullopt) {
-        const auto at=view->guide.find('|',view->guide.find('|')+1);
+    // actually carry a manual guide mapping ("hours|minutes|channelId=key,...").
+    std::map<std::string,std::string> guide;
+    const bool verified=std::any_of(rows.begin(),rows.end(),[](const CatalogRow& r){return r.verifiedTid!=0;});
+    if(const auto selection=verified?repository_.selection(source):std::nullopt) {
+        const auto at=selection->guide.find('|',selection->guide.find('|')+1);
         if(at!=std::string::npos) {
-            std::istringstream pairs(view->guide.substr(at+1));
+            std::istringstream pairs(selection->guide.substr(at+1));
             for(std::string pair;std::getline(pairs,pair,',');) {
                 const auto eq=pair.find('=');
-                if(eq!=std::string::npos)manual[pair.substr(0,eq)]=pair.substr(eq+1);
+                if(eq!=std::string::npos)guide[pair.substr(0,eq)]=pair.substr(eq+1);
             }
         }
     }
+    view.rows.resize(rows.size());
     std::vector<CatalogMatchInput> inputs;
-    inputs.reserve(rows.size());
-    for(const auto& row:rows) {
-        CatalogMatchInput input{row.name,{},row.classification.substr(0,2),{}};
+    std::vector<std::size_t> open;
+    for(std::size_t i=0;i<rows.size();++i) {
+        const auto& row=rows[i];
+        std::string hint;
         if(row.position>=0) {
             const auto locator=locators_.read(source.sourceId,source.activeGeneration,
                 static_cast<std::size_t>(row.position));
-            if(locator)input.hint=locator->hint;
+            if(locator)hint=locator->hint;
         }
+        const auto own=mappings.find({row.name,row.group,row.kind,hintKey(hint)});
+        if(own!=mappings.end()) {
+            const auto& m=own->second;
+            view.rows[i]="{\"match\":\"manual\",\"mapped\":true,\"total\":1,\"candidates\":[{\"channelId\":"+
+                jsonText(m.channelId)+",\"name\":"+jsonText(m.channelName)+",\"feedId\":"+jsonText(m.feedId)+
+                ",\"feedName\":"+jsonText(m.feedId)+"}]}";
+            continue;
+        }
+        CatalogMatchInput input{row.name,hint,row.classification.substr(0,2),{}};
         if(row.verifiedTid) {
-            const auto it=manual.find("I-1-"+std::to_string(row.verifiedTid)+"-1");
-            if(it!=manual.end())input.explicitKey=it->second;
+            const auto it=guide.find("I-1-"+std::to_string(row.verifiedTid)+"-1");
+            if(it!=guide.end())input.explicitKey=it->second;
         }
         inputs.push_back(std::move(input));
+        open.push_back(i);
     }
-    return suggestions_->suggest(inputs);
+    if(suggestions_) {
+        if(const auto found=suggestions_->suggest(inputs))
+            for(std::size_t i=0;i<open.size()&&i<found->size();++i)view.rows[open[i]]=(*found)[i];
+        if(!query.empty())view.results=suggestions_->search(query);
+    }
+    return view;
+}
+M3uSourceRuntime::MappingResult M3uSourceRuntime::saveMapping(const SourceMetadata& source,
+    const std::string& entryId,const std::string& target) {
+    const auto row=repository_.resolveActive(source,entryId);
+    if(!row||row->position<0)return MappingResult::unknownEntry;
+    const auto locator=locators_.read(source.sourceId,source.activeGeneration,
+        static_cast<std::size_t>(row->position));
+    if(!locator)return MappingResult::unknownEntry;
+    IptvCatalogMapping mapping{row->name,row->group,row->kind,hintKey(locator->hint),{},{},{}};
+    if(target!="-") {
+        // Only channels of the loaded catalog can be chosen.
+        syncCatalog(source.backendId);
+        const auto name=suggestions_?suggestions_->lookup(target):std::nullopt;
+        if(!name)return MappingResult::unknownChannel;
+        const auto at=target.find('@');
+        mapping.channelId=target.substr(0,at);
+        if(at!=std::string::npos)mapping.feedId=target.substr(at+1);
+        mapping.channelName=name->channel;
+    }
+    return repository_.saveCatalogMapping(source,mapping)?MappingResult::saved:MappingResult::conflict;
 }
 std::optional<std::string> M3uSourceRuntime::resolve(const SourceMetadata& expected,const std::string& entryId) {
     return catalog_.resolve(expected,entryId);

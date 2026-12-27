@@ -251,16 +251,19 @@ async function run(){
   const orderKey='vdr-suite.iptv.favorites.v1.local.'+sourceId;
   const stations=Array.from({length:51},(_,i)=>({name:'Sender '+i,kind:'live',
     entryId:'iptv_'+i.toString(16).padStart(32,'0')}));
-  const sortedApi={...api,getIptvChannels:async({query})=>{
+  let mapped=false,readOnly=false;
+  const sortedApi={...api,getIptvSources:async o=>{if(readOnly&&!o.query)throw new Error('403');return api.getIptvSources(o);},getIptvChannels:async({query})=>{
     const ids=query.entries?.split(',');
     assert(!ids||ids.length<=50);
     const items=stations.filter(x=>!ids||ids.includes(x.entryId.slice(5))).slice(0,50);
-    const catalog={match:'ambiguous',total:2,candidates:[{channelId:'A.de',name:'<A>',feedName:''},{channelId:'B.de',name:'B',feedName:'Nord'}]};
-    return {sourceId,generation,items:query.matches?items.map(x=>({...x,catalog})):items,
+    const catalog={match:'ambiguous',total:2,candidates:[{channelId:'A.de',name:'<A>',feedName:''},{channelId:'B.de',name:'B',feedId:'Nord',feedName:'Nord'}]};
+    const view=mapped?{match:'manual',mapped:true,candidates:catalog.candidates.slice(0,1)}:catalog;
+    return {sourceId,generation,items:query.matches?items.map(x=>({...x,catalog:view})):items,
+      ...(query.catalogQuery?{catalogResults:[{channelId:'WDR.de',name:'WDR'}]}:{}),
       total:items.length,nextAfter:null,...(query.matches?{catalogState:'ready'}:{})};
   }};
   store.set(orderKey,JSON.stringify(stations.map(x=>x.entryId).reverse()));
-  browser=window.VdrSuiteIptv.mount(parent,{api:sortedApi,backendId:'local'});await flush();
+  browser=window.VdrSuiteIptv.mount(parent,{api:sortedApi,backendId:'local',mutationHeaders:()=>({'X-CSRF-Token':'admin'})});await flush();
   await click('Listenansicht');await click('Favoriten (51)');
   const stationList=()=>parent.find(e=>e.className==='iptv-stations');
   assert.equal(stationList()['data-compact'],'true');
@@ -273,11 +276,29 @@ async function run(){
   await window.VdrSuiteIptv.homeFavorites(rail,{api:sortedApi,backendId:'local',current:()=>true},()=>{});
   assert.equal(rail.children.length,51);
   assert(rail.children[0].find(e=>e.textContent==='Sender 49'));
-  assert(!stationList().find(e=>e.className==='iptv-match'));
+  const matchBox=()=>stationList().find(e=>e.className==='iptv-match');
+  assert(!matchBox());
   await click('Senderzuordnung');
-  assert.equal(stationList().find(e=>e.className==='iptv-match').textContent,'Mehrdeutig: <A> (A.de), B · Nord (B.de)');
-  await click('Senderzuordnung');
-  assert(!stationList().find(e=>e.className==='iptv-match'));
+  assert.equal(matchBox().children[0].textContent,'Mehrdeutig: <A> (A.de), B · Nord (B.de)');
+  // Accept, then correct through the catalog search; both write the mapping route.
+  const act=async(text)=>{matchBox().find(e=>e.textContent===text).emit('click');await flush();await flush();};
+  const written=writes.length;
+  await act('Übernehmen: B · Nord (B.de)');
+  assert.deepEqual(writes[written].b.input,'B.de@Nord');
+  assert.deepEqual([writes[written].b.kind,writes[written].b.expectedRevision,writes[written].b.generation],['mapping',1,generation]);
+  assert.equal(writes[written].o.headers['X-CSRF-Token'],'admin');
+  matchBox().find(e=>e.tagName==='input').value=' wdr ';
+  await act('Anderen Sender suchen');
+  await act('Zuordnen: WDR (WDR.de)');
+  assert.equal(writes[written+1].b.input,'WDR.de');
+  mapped=true;await click('Senderzuordnung');await click('Senderzuordnung');
+  await act('Zuordnung aufheben');
+  assert.equal(writes[written+2].b.input,'-');
+  // Without the admin inventory the suggestions are read-only.
+  mapped=false;readOnly=true;await click('Senderzuordnung');await click('Senderzuordnung');
+  assert.equal(matchBox().children.length,1);
+  await click('Senderzuordnung');assert(!matchBox());
+  writes.length=written;
   await click('Sender 49');
   assert(byName('Zuletzt gesehen (0)').disabled);
   const played=plays.at(-1).video;played.emit('playing');
@@ -350,6 +371,23 @@ async function run(){
   state='dispatching';
   assert.equal(writes.length,0);planner.dispose();
 
+  {
+    const host=doc.createElement('article'),saved=[];
+    let catalog={enabled:false,countries:'',version:0,state:'disabled'};
+    const owner=window.VdrSuiteIptv.renderSettings(host,{backendId:'local',activation:{desiredEnabled:true,revision:1},
+      api:{...api,getIptvSources:async()=>({backendId:'local',sources:[],catalog}),
+        saveIptvSource:async(o,b)=>{saved.push(b);catalog={enabled:b.input!=='off',countries:'DE,AT',version:b.version+1,
+          state:b.input==='off'?'disabled':'loading'};return {backendId:'local',catalog};}}});
+    await flush();
+    const box=()=>host.find(e=>e.type==='checkbox');
+    const apply=async()=>{host.find(e=>e.textContent==='Senderkatalog speichern').emit('click');await flush();};
+    box().checked=true;host.find(e=>e.placeholder==='DE,AT,CH (leer = alle)').value='de, at';await apply();
+    assert.deepEqual([saved[0].kind,saved[0].input,saved[0].version,saved[0].sourceId],['catalog','on:DE,AT',0,'']);
+    assert(host.find(e=>e.textContent==='Wird geladen …'));
+    box().checked=false;await apply();
+    assert.deepEqual([saved[1].input,saved[1].version],['off',1]);
+    owner.dispose();
+  }
   const card=doc.createElement('article');const owner=window.VdrSuiteIptv.renderSettings(card,{api,backendId:'local',activation:{desiredEnabled:true,revision:1},mutationHeaders:()=>({'X-CSRF-Token':'fixture'}),createOperationSource:()=>opStream});await flush();
   const picker=card.find(e=>e.tagName==='select');picker.value=sourceId;picker.emit('change');
   const url=card.find(e=>e.type==='password');assert.equal(url.value,'');url.value='https://example.test/playlist?token=fixture';

@@ -2,6 +2,7 @@
 #pragma once
 #include "DashboardController.h"
 #include "IptvCatalogRepository.h"
+#include "IptvCatalogSuggestions.h"
 #include "OsdJsonCursor.h"
 #include "XtreamStatus.h"
 #include <algorithm>
@@ -19,9 +20,11 @@ struct BrowseRequest {
     std::optional<std::string> group, afterGroup;
     std::int64_t after = -1, limit = 50;
     bool matches = false;
+    std::string catalogQuery;
 };
-using CatalogSuggest = std::function<std::optional<std::vector<std::string>>(
-    const SourceMetadata&, const std::vector<CatalogRow>&)>;
+using CatalogSuggest = std::function<CatalogView(
+    const SourceMetadata&, const std::vector<CatalogRow>&, const std::string&)>;
+using CatalogStatus = std::function<std::string(const std::string& backend)>;
 namespace browse_detail {
 inline bool token(const std::string& value, std::size_t maximum) {
     return !value.empty() && value.size()<=maximum && value!="." && value!=".." &&
@@ -139,6 +142,9 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
         if(q.endpoint!=BrowseEndpoint::Channels||value!="1")return false;
         q.matches=true;
     }
+    if(take("catalogQuery",value)) {
+        if(!q.matches||!decode(value,q.catalogQuery,128)||q.catalogQuery.empty())return false;
+    }
     if(!args.empty())return false;
     out=std::move(q);return true;
 }
@@ -147,7 +153,7 @@ inline bool parseBrowseRequest(const std::string& uri,BrowseRequest& out) {
 inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepository* repository,
     const XtreamStatus* accounts=nullptr,
     const std::function<std::string(const std::string&,std::int64_t)>& guideStatus={},
-    const CatalogSuggest& suggest={}) {
+    const CatalogSuggest& suggest={},const CatalogStatus& catalogStatus={}) {
     using namespace browse_detail;
     const bool inventory=q.endpoint==BrowseEndpoint::Sources;
     if(!enabled&&!inventory) {
@@ -191,7 +197,9 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
                 body+=",\"account\":"+accounts->json(source);
             body+='}';
         }
-        return json(200,body+"]}");
+        body+=']';
+        if(inventory&&catalogStatus)body+=",\"catalog\":"+catalogStatus(q.backendId);
+        return json(200,body+"}");
     }
     const auto source=repository->read(q.backendId,q.sourceId);
     if(!source)return error(404,"iptv_source_unavailable");
@@ -217,10 +225,11 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
             q.entryIds,q.after<0?&total:nullptr);
         if(q.after<0)totals=",\"total\":"+std::to_string(total);
         if(!rows)return error(409,"iptv_catalog_read_failed");
-        std::optional<std::vector<std::string>> suggestions;
+        CatalogView view;
         if(q.matches) {
-            if(suggest)suggestions=suggest(*source,*rows);
-            totals+=std::string(",\"catalogState\":\"")+(!suggest?"disabled":suggestions?"ready":"unavailable")+'"';
+            if(suggest)view=suggest(*source,*rows,q.catalogQuery);
+            totals+=",\"catalogState\":"+quote(view.state);
+            if(!q.catalogQuery.empty())totals+=",\"catalogResults\":"+view.results;
         }
         std::size_t index=0;
         for(const auto& row:*rows) {
@@ -229,7 +238,7 @@ inline ApiResponse browseApi(const BrowseRequest& q,bool enabled,IptvCatalogRepo
             body+="{\"entryId\":"+quote(row.entryId)+",\"name\":"+quote(row.name)+",\"group\":"+quote(row.group)+
                 ",\"kind\":"+quote(row.kind)+",\"position\":"+std::to_string(row.position);
             if(row.verifiedTid)body+=",\"nativeChannelId\":"+quote("I-1-"+std::to_string(row.verifiedTid)+"-1");
-            if(suggestions&&index<suggestions->size())body+=",\"catalog\":"+(*suggestions)[index];
+            if(index<view.rows.size()&&!view.rows[index].empty())body+=",\"catalog\":"+view.rows[index];
             ++index;
             body+='}';
         }

@@ -80,6 +80,16 @@ async function run(){
   const count=calls.length;
   await assert.rejects(api.saveIptvSource(options,{...body,sourceId,expectedRevision:1}),e=>e.status===409);
   assert.equal(calls.length,count+1);
+  status=200;
+  const entryId='iptv_'+'d'.repeat(32);
+  const mapping={sourceId,expectedRevision:1,name:'mapping',kind:'mapping',input:'ZDF.de@HD',generation,entryId};
+  await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},mapping);
+  assert.throws(()=>api.saveIptvSource(options,{...mapping,input:'a b'}));
+  assert.throws(()=>api.saveIptvSource(options,{...mapping,entryId:'x'}));
+  const catalog={sourceId:'',expectedRevision:0,name:'catalog',kind:'catalog',input:'on:DE,AT',version:0};
+  await api.saveIptvSource({...options,headers:{'X-CSRF-Token':'fixture'}},catalog);
+  assert.throws(()=>api.saveIptvSource(options,{...catalog,input:'https://x.invalid'}));
+  await api.getIptvChannels({...options,query:{sourceId,generation,matches:'1',catalogQuery:'WDR Köln'}});
   console.log('IPTV public v1 client: PASS');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

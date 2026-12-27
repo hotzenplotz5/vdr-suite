@@ -2,6 +2,7 @@
 // Synthetic fixtures only, no network.
 #include "IptvBrowseApi.h"
 #include "M3uSourceRuntime.h"
+#include "IptvSourceMutation.h"
 #include "Database.h"
 
 #include <cstdlib>
@@ -118,100 +119,196 @@ void matching() {
 void lifecycle() {
     Source source;
     auto now = std::chrono::steady_clock::now();
-    CatalogSuggestions catalog(source.reader(), {}, [&] { return now; });
+    CatalogSuggestions catalog(source.reader(), [&] { return now; });
     const std::vector<CatalogMatchInput> zdf{{"ZDF", "ZDF.de", "DE", ""}};
-    CHECK(!catalog.suggest(zdf) && source.calls == 0);  // nothing without a refresh
+    catalog.refreshIfStale({});
+    CHECK(catalog.state() == "disabled" && source.calls == 0);  // off until enabled
+    catalog.configure(true, "");
+    CHECK(catalog.state() == "loading" && !catalog.suggest(zdf) && source.calls == 0);
     source.channelJson = "<html>";
     catalog.refreshIfStale({});
-    CHECK(!catalog.suggest(zdf) && source.calls == 1);
+    CHECK(catalog.state() == "unavailable" && source.calls == 1);
     catalog.refreshIfStale({});
     CHECK(source.calls == 1);  // no retry within an hour
     now += std::chrono::hours(2);
     source.channelJson = channels;
     catalog.refreshIfStale({});
     const auto good = catalog.suggest(zdf);
-    CHECK(good && good->at(0).find("\"match\":\"strong\"") != std::string::npos);
+    CHECK(catalog.state() == "ready" && good->at(0).find("\"match\":\"strong\"") != std::string::npos);
     const int loaded = source.calls;
-    for (int i = 0; i < 3; ++i) catalog.refreshIfStale({});
+    catalog.configure(true, "");  // unchanged configuration keeps the data
+    catalog.refreshIfStale({});
     CHECK(source.calls == loaded);  // fresh for 24 h
     now += std::chrono::hours(25);
     source.channelJson = "[{}]";
     catalog.refreshIfStale({});
     CHECK(source.calls > loaded && catalog.suggest(zdf) == good);  // last good kept
-    now += std::chrono::hours(2);
+    CHECK(catalog.lookup("ZDF.de@HD")->feed == "HD" && !catalog.lookup("No.de"));
+    CHECK(!catalog.lookup("ZDF.de@No") && !catalog.lookup("DasErste.de@Dup"));
+    CHECK(catalog.search("WDR K\xc3\xb6ln").find("\"feedId\":\"Koln\"") != std::string::npos);
+    CHECK(catalog.search("port").find("SportUHD.de") != std::string::npos);
+    CHECK(catalog.search("x") == "[]" && catalog.search("nothing here") == "[]");
+    catalog.configure(false, "");
+    CHECK(catalog.state() == "disabled" && !catalog.suggest(zdf) && !catalog.lookup("ZDF.de"));
+    // Country change reloads with the filter; a result for an old setting is dropped.
     source.channelJson = channels;
+    catalog.configure(true, "AT");
     catalog.refreshIfStale({});
-    CHECK(catalog.suggest(zdf) == good);  // repeated refresh is stable
-    CHECK(!makeIptvCatalogSuggestions("", ""));
-    CHECK(!makeIptvCatalogSuggestions("http://catalog.invalid", ""));
-    CHECK(!makeIptvCatalogSuggestions("https://", ""));
-    CHECK(makeIptvCatalogSuggestions("https://catalog.invalid/api", "de, gb"));
+    CHECK(catalog.lookup("News.at") && !catalog.lookup("ZDF.de"));
+    CatalogSuggestions* self = nullptr;
+    CatalogSuggestions racing([&](OrgDocument, std::string& body) {
+        self->configure(false, "");
+        body = channels;
+        return R::published;
+    });
+    self = &racing;
+    racing.configure(true, "");
+    racing.refreshIfStale({});
+    CHECK(racing.state() == "disabled" && !racing.lookup("ZDF.de"));
+    CHECK(makeIptvCatalogSuggestions()->state() == "disabled");
 }
 
-// Real source owner, repository and browse projection around the catalog.
+void requests() {
+    SourceMutationRequest q;
+    const std::string head = "{\"backendId\":\"a\",\"sourceId\":\"" + std::string(32, 'a') +
+        "\",\"expectedRevision\":1,\"name\":\"mapping\",\"kind\":\"mapping\",\"input\":";
+    const std::string tail = ",\"generation\":\"" + std::string(32, 'b') + "\",\"entryId\":\"iptv_" +
+        std::string(32, 'c') + "\"}";
+    CHECK(parseSourceMutation(head + "\"ZDF.de@HD\"" + tail, q) && q.entryId.size() == 37);
+    CHECK(parseSourceMutation(head + "\"-\"" + tail, q));
+    CHECK(!parseSourceMutation(head + "\"a/b\"" + tail, q));
+    CHECK(!parseSourceMutation(head + "\"ZDF.de\"}", q));
+    const auto config = [&](const std::string& input, const std::string& source = "") {
+        return parseSourceMutation("{\"backendId\":\"a\",\"sourceId\":\"" + source +
+            "\",\"expectedRevision\":0,\"name\":\"catalog\",\"kind\":\"catalog\",\"input\":\"" +
+            input + "\",\"version\":0}", q);
+    };
+    CHECK(config("off") && config("on") && config("on:DE,AT"));
+    CHECK(!config("on:de") && !config("https://x.invalid") && !config("on", std::string(32, 'a')));
+}
+
+// Real source owner, repository and browse projection, including a restart.
 void composition() {
     auto root = (std::filesystem::temp_directory_path() / "iptv-match-XXXXXX").string();
     CHECK(mkdtemp(root.data()));
     const auto privateDir = root + "/private";
     CHECK(mkdir(privateDir.c_str(), 0700) == 0);
+    const auto list = [](const std::string& token, const std::string& first) {
+        return "#EXTM3U\n#EXTINF:-1 tvg-type=\"live\" tvg-id=\"ZDF.de\" tvg-country=\"DE\"," + first +
+            "\nhttps://example.invalid/a?token=" + token +
+            "\n#EXTINF:-1 tvg-type=\"live\" tvg-country=\"DE\",News One\nhttps://example.invalid/b?" + token + "\n";
+    };
+    Source upstream;
+    const auto mapped = [](const CatalogView& view, std::size_t row) {
+        return view.rows.at(row).find("\"mapped\":true") != std::string::npos;
+    };
+    std::string sourceId, entry;
+    {
+        Database db;
+        CHECK(db.open(root + "/fixture.db"));
+        IptvCatalogRepository repository(db);
+        M3uSourceRuntime owner(repository, privateDir);
+        CHECK(owner.initialize());
+        auto catalog = std::make_shared<CatalogSuggestions>(upstream.reader());
+        owner.setCatalog(catalog);
+        const auto created = owner.create("a", "List", "m3u-file", list("one", "ZDF HD"));
+        CHECK(created && owner.refresh(*created).state == PersistentRefreshState::published);
+        sourceId = created->sourceId;
+        const auto source = *repository.read("a", sourceId);
+        BrowseRequest request;
+        const auto uri = "/api/v1/addons/iptv/channels?backendId=a&sourceId=" + sourceId +
+            "&generation=" + source.activeGeneration;
+        CHECK(parseBrowseRequest(uri, request) && !request.matches);
+        CHECK(browseApi(request, true, &repository).body.find("catalog") == std::string::npos);
+        CHECK(!parseBrowseRequest(uri + "&matches=0", request));
+        CHECK(!parseBrowseRequest(uri + "&catalogQuery=zdf", request));
+        CHECK(parseBrowseRequest(uri + "&matches=1&catalogQuery=WDR%20Aachen", request));
+        const CatalogSuggest suggest = [&](const SourceMetadata& s, const std::vector<CatalogRow>& rows,
+                                           const std::string& query) {
+            return owner.suggest(s, rows, query);
+        };
+        const auto body = [&] { return browseApi(request, true, &repository, nullptr, {}, suggest).body; };
+        CHECK(body().find("\"catalogState\":\"disabled\"") != std::string::npos);
+        CHECK(!repository.catalogConfig("a").enabled);
+        CHECK(repository.saveCatalogConfig("a", 0, true, "DE"));
+        CHECK(!repository.saveCatalogConfig("a", 0, false, ""));  // stale version
+        CHECK(!repository.saveCatalogConfig("a", 1, true, "de;"));
+        CHECK(body().find("\"catalogState\":\"loading\"") != std::string::npos);
+        CHECK(owner.catalogStatus("a") ==
+            "{\"enabled\":true,\"countries\":\"DE\",\"version\":1,\"state\":\"loading\"}");
+        catalog->refreshIfStale({});
+        const auto ready = body();
+        CHECK(ready.find("\"catalogState\":\"ready\"") != std::string::npos);
+        CHECK(ready.find("\"match\":\"strong\"") != std::string::npos);
+        CHECK(ready.find("\"match\":\"ambiguous\"") != std::string::npos);
+        if (ready.find("catalogResults\":[{") == std::string::npos) std::cerr << ready << "\n";
+    CHECK(ready.find("\"catalogResults\":[{\"channelId\":\"WDR.de\"") != std::string::npos);
+        CHECK(ready.find("example.invalid") == std::string::npos);
+        BrowseRequest inventory;
+        CHECK(parseBrowseRequest("/api/v1/addons/iptv/sources?backendId=a", inventory));
+        CHECK(browseApi(inventory, true, &repository, nullptr, {}, {},
+            [&](const std::string& b) { return owner.catalogStatus(b); }).body.find(
+                "\"catalog\":{\"enabled\":true") != std::string::npos);
+
+        using M = M3uSourceRuntime::MappingResult;
+        auto rows = *repository.page(source, {});
+        entry = rows[1].entryId;  // no tvg-id: the entry ID changes on refresh
+        CHECK(owner.saveMapping(source, entry, "No.de") == M::unknownChannel);
+        CHECK(owner.saveMapping(source, "iptv_" + std::string(32, '0'), "NewsA.de") == M::unknownEntry);
+        CHECK(owner.saveMapping(source, entry, "NewsA.de") == M::saved);
+        CHECK(owner.saveMapping(source, entry, "NewsB.de") == M::saved);  // correction
+        CHECK(owner.saveMapping(source, rows[0].entryId, "DasErste.de") == M::saved);
+        auto view = owner.suggest(source, rows);
+        CHECK(mapped(view, 0) && mapped(view, 1));
+        CHECK(view.rows[0].find("DasErste.de") != std::string::npos);  // beats the tvg-id
+        CHECK(view.rows[1].find("NewsB.de") != std::string::npos);
+        CHECK(repository.catalogMappings(source).size() == 2);
+        db.close();
+    }
+    // Restart: new owner objects, no catalog loaded, then a changed source URL.
     Database db;
     CHECK(db.open(root + "/fixture.db"));
     IptvCatalogRepository repository(db);
     M3uSourceRuntime owner(repository, privateDir);
     CHECK(owner.initialize());
-    const auto created = owner.create("a", "List", "m3u-file",
-        "#EXTM3U\n#EXTINF:-1 tvg-type=\"live\" tvg-id=\"ZDF.de\" tvg-country=\"DE\",ZDF HD\nhttps://example.invalid/a.ts?token=x\n"
-        "#EXTINF:-1 tvg-id=\"private-hint\" tvg-country=\"DE\",News One\nhttps://example.invalid/b.ts\n");
-    CHECK(created && owner.refresh(*created).state == PersistentRefreshState::published);
-    const auto source = *repository.read("a", created->sourceId);
-    BrowseRequest request;
-    const auto uri = "/api/v1/addons/iptv/channels?backendId=a&sourceId=" + source.sourceId +
-        "&generation=" + source.activeGeneration;
-    CHECK(parseBrowseRequest(uri, request) && !request.matches);
-    const auto plain = browseApi(request, true, &repository);
-    CHECK(plain.body.find("catalog") == std::string::npos);
-    CHECK(!parseBrowseRequest(uri + "&matches=0", request));
-    CHECK(parseBrowseRequest(uri + "&matches=1", request) && request.matches);
-    const CatalogSuggest suggest = [&](const SourceMetadata& s, const std::vector<CatalogRow>& rows) {
-        return owner.suggest(s, rows);
-    };
-    const auto body = [&](const CatalogSuggest& with) {
-        return browseApi(request, true, &repository, nullptr, {}, with).body;
-    };
-    CHECK(body({}).find("\"catalogState\":\"disabled\"") != std::string::npos);
-    Source upstream;
-    auto catalog = std::make_shared<CatalogSuggestions>(upstream.reader(), std::set<std::string>{});
-    owner.setCatalog(catalog);
-    CHECK(body(suggest).find("\"catalogState\":\"unavailable\"") != std::string::npos);
-    catalog->refreshIfStale({});
-    const auto ready = body(suggest);
-    CHECK(ready.find("\"catalogState\":\"ready\"") != std::string::npos);
-    CHECK(ready.find("\"match\":\"strong\"") != std::string::npos);
-    CHECK(ready.find("\"match\":\"ambiguous\"") != std::string::npos);
-    CHECK(ready.find("private-hint") == std::string::npos);
-    CHECK(ready.find("example.invalid") == std::string::npos);
-    CHECK(body(suggest) == ready);
-
-    // Existing manual guide mapping of a verified channel.
-    const std::string mapping = "6|0|I-1-10001-1=DasErste.de";
+    owner.setCatalog(std::make_shared<CatalogSuggestions>(upstream.reader()));
+    auto source = *repository.read("a", sourceId);
+    auto view = owner.suggest(source, *repository.page(source, {}));
+    CHECK(view.state == "loading" && mapped(view, 0) && mapped(view, 1));
+    CHECK(owner.refresh(source).state == PersistentRefreshState::published);
+    CHECK(owner.update(*repository.read("a", sourceId), "List", "m3u-file", list("two", "ZDF HD")));
+    CHECK(owner.refresh(*repository.read("a", sourceId)).state == PersistentRefreshState::published);
+    source = *repository.read("a", sourceId);
     auto rows = *repository.page(source, {});
-    // The binding table as the native import owner creates it.
+    CHECK(source.revision == 2 && rows[1].entryId != entry);
+    view = owner.suggest(source, rows);
+    CHECK(mapped(view, 0) && mapped(view, 1));
+    CHECK(owner.saveMapping(source, rows[1].entryId, "-") == M3uSourceRuntime::MappingResult::saved);
+    CHECK(!mapped(owner.suggest(source, rows), 1));
+    // A renamed entry is a different entry: nothing is guessed.
+    CHECK(owner.update(source, "List", "m3u-file", list("two", "Other")));
+    CHECK(owner.refresh(*repository.read("a", sourceId)).state == PersistentRefreshState::published);
+    source = *repository.read("a", sourceId);
+    CHECK(!mapped(owner.suggest(source, *repository.page(source, {})), 0));
+    CHECK(repository.saveCatalogConfig("a", 1, false, ""));
+    CHECK(owner.suggest(source, *repository.page(source, {})).state == "disabled");
+
+    // Existing manual guide mapping of a verified channel still wins.
+    CHECK(repository.saveCatalogConfig("a", 2, true, ""));
+    rows = *repository.page(source, {});
     CHECK(db.execute("CREATE TABLE iptv_native_binding(backend TEXT,source TEXT,entry TEXT,"
         "revision INTEGER,tid INTEGER,verified INTEGER)"));
-    CHECK(db.execute("INSERT INTO iptv_native_binding VALUES('a','" + source.sourceId + "','" +
+    CHECK(db.execute("INSERT INTO iptv_native_binding VALUES('a','" + sourceId + "','" +
         rows[0].entryId + "'," + std::to_string(source.revision) + ",10001,1)"));
-    CHECK(repository.saveGuide(source, 0, mapping));
+    const std::string guide = "6|0|I-1-10001-1=DasErste.de";
+    CHECK(repository.saveGuide(source, 0, guide));
     rows = *repository.page(source, {}, -1, 50, {}, true);
-    CHECK(rows[0].verifiedTid == 10001);
-    const auto manual = owner.suggest(source, rows);
-    CHECK(manual && manual->at(0).find("\"match\":\"manual\"") != std::string::npos);
-    CHECK(manual->at(0).find("DasErste.de") != std::string::npos);
-    CHECK(repository.selection(source)->guide == mapping);
-    // A playlist refresh leaves both the mapping and the entry identity.
-    CHECK(owner.refresh(source).state == PersistentRefreshState::published);
-    const auto next = *repository.read("a", source.sourceId);
-    CHECK(repository.selection(next)->guide == mapping);
-    CHECK(repository.page(next, {})->at(0).entryId == rows[0].entryId);
+    owner.syncCatalog("a");
+    owner.catalog()->refreshIfStale({});
+    view = owner.suggest(source, rows);
+    CHECK(view.rows[0].find("\"match\":\"manual\"") != std::string::npos);
+    CHECK(view.rows[0].find("DasErste.de") != std::string::npos && !mapped(view, 0));
+    CHECK(repository.selection(source)->guide == guide);
     db.close();
     std::filesystem::remove_all(root);
 }
@@ -220,6 +317,7 @@ void composition() {
 int main() {
     matching();
     lifecycle();
+    requests();
     composition();
     std::cout << "IPTV catalog matching: PASS\n";
 }
