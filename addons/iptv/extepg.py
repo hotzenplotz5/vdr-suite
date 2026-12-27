@@ -196,6 +196,109 @@ def send(port, src, body):
         conn.close()
 
 
+
+def local_probe_json(port, path, limit):
+    """Read only fixed loopback discovery endpoints; no redirect or upload."""
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
+    try:
+        conn.request('GET', path, headers={'Accept': 'application/json',
+                                           'Connection': 'close'})
+        response = conn.getresponse()
+        check(response.status == 200)
+        data = response.read(limit + 1)
+        check(len(data) <= limit)
+        result = json.loads(data)
+        check(isinstance(result, dict))
+        return result
+    finally:
+        conn.close()
+
+
+def probe_extepg(port):
+    """API evidence is not evidence that any programme was imported."""
+    check(1 <= port <= 65535)
+    result = dict(state='not_verified', importVerified=False)
+    try:
+        spec = local_probe_json(port, '/q/openapi?format=json', 512 << 10)
+        check(isinstance(spec.get('paths'), dict))
+        route = spec['paths'].get('/extepg/insertxmltvepg')
+        check(isinstance(route, dict) and isinstance(route.get('post'), dict))
+        result['state'] = 'api_detected'
+        health = local_probe_json(port, '/q/health/ready', 32 << 10)
+        if health.get('status') == 'UP':
+            result['state'] = 'api_ready'
+        elif health.get('status') == 'DOWN':
+            result['state'] = 'api_not_ready'
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        pass
+    return result
+
+
+def probe_read(path, limit):
+    # procfs files report zero length. Never block on a FIFO or read
+    # arbitrarily large content, and don't follow final-component symlinks.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as f:
+        check(stat.S_ISREG(os.fstat(f.fileno()).st_mode))
+        data = f.read(limit + 1)
+        check(len(data) <= limit)
+        return data
+
+
+def probe_epgd(proc=Path('/proc')):
+    """Observe running instances and loaded XMLTV library, not installation."""
+    result = dict(state='not_observed', xmltvPlugin='not_verified',
+                  publication='owner_integration_required', importVerified=False)
+    instances = []
+    try:
+        with os.scandir(proc) as entries:
+            for index, entry in enumerate(entries):
+                check(index < 32768)
+                if not entry.name.isascii() or not entry.name.isdecimal():
+                    continue
+                try:
+                    if probe_read(Path(entry.path) / 'comm', 256).strip() == b'epgd':
+                        instances.append(Path(entry.path))
+                except (OSError, ValueError):
+                    # Process exit, hidepid or permissions: absence is not proof.
+                    continue
+                if len(instances) > 1:
+                    result['state'] = 'ambiguous'
+                    return result
+    except (OSError, ValueError):
+        result['state'] = 'not_verified'
+        return result
+    if not instances:
+        return result
+    result['state'] = 'running_observed'
+    try:
+        maps = probe_read(instances[0] / 'maps', 2 << 20)
+        # Recheck the process name after the maps snapshot. Deleted libraries
+        # and similarly named files must not count as a loaded plugin.
+        check(probe_read(instances[0] / 'comm', 256).strip() == b'epgd')
+        result['xmltvPlugin'] = (
+            'observed' if re.search(rb'^[0-9a-f]+-[0-9a-f]+ r.x[ps] [^\n]*/libepgd-xmltv\.so(?:\.[0-9]+)*$', maps, re.M)
+            else 'not_observed')
+    except (OSError, ValueError):
+        pass
+    return result
+
+
+def discover_backends(port, proc=Path('/proc')):
+    # Advisory only. Never change configured routing (even if ExtEPG is
+    # unavailable) and never offer epgd as a fallback before owner integration.
+    return dict(existingPublicationBackend='extepg', automaticSwitch=False,
+                extepg=probe_extepg(port), epgd=probe_epgd(proc))
+
+
+def discovery_main(argv):
+    parser = argparse.ArgumentParser(description='Read-only local EPG backend diagnosis')
+    parser.add_argument('--port', type=int, default=8080)
+    args = parser.parse_args(argv)
+    check(1 <= args.port <= 65535)
+    print(json.dumps(discover_backends(args.port), sort_keys=True))
+    return 0
+
+
 class ExtEpgPublication:
     """Backend projection of a validated, source-scoped XMLTV plan.
 
@@ -616,6 +719,8 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
 
 if __name__ == '__main__':
     try:
+        if sys.argv[1:2] == ['--discover-backends']:
+            sys.exit(discovery_main(sys.argv[2:]))
         sys.exit(main())
     except (EOFError, zlib.error, ValueError, KeyError, TypeError, RecursionError, OSError, sqlite3.Error, ET.ParseError, struct.error,
             OverflowError, http.client.HTTPException):

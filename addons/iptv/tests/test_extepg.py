@@ -198,6 +198,87 @@ class GuideTest(unittest.TestCase):
                     extepg.prepare_epgd_update('owner-A', foreign_map, b'<tv/>', None,
                                               [first], previous_fragment=previous)
 
+    def test_backend_discovery_http(self):
+        requests = []
+        replies = {}
+
+        class Probe(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                requests.append(self.path)
+                code, payload = replies[self.path]
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(payload)
+
+        openapi = '/q/openapi?format=json'
+        health = '/q/health/ready'
+        spec = b'{"paths":{"/extepg/insertxmltvepg":{"post":{}}}}'
+        with http.server.HTTPServer(('127.0.0.1', 0), Probe) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                port = server.server_port
+                replies.update({openapi: (200, spec), health: (200, b'{"status":"UP"}')})
+                self.assertEqual(extepg.probe_extepg(port)['state'], 'api_ready')
+                self.assertEqual(requests, [openapi, health])
+                replies[health] = (200, b'{"status":"DOWN"}')
+                self.assertEqual(extepg.probe_extepg(port)['state'], 'api_not_ready')
+                replies[health] = (404, b'')
+                self.assertEqual(extepg.probe_extepg(port)['state'], 'api_detected')
+                for reply in [(302, spec), (200, b'{"paths":{}}'),
+                              (200, b'not JSON'), (200, b' ' * (512 << 10) + spec)]:
+                    requests.clear()
+                    replies[openapi] = reply
+                    self.assertEqual(extepg.probe_extepg(port)['state'], 'not_verified')
+                    self.assertEqual(requests, [openapi])
+                replies.update({openapi: (200, spec), health: (200, b'{"status":"UP"}')})
+                result = subprocess.run([sys.executable, '-I', '-B', extepg.__file__,
+                                         '--discover-backends', '--port', str(port)],
+                                        capture_output=True, text=True, timeout=10, check=True)
+                report = json.loads(result.stdout)
+                self.assertEqual(report['existingPublicationBackend'], 'extepg')
+                self.assertFalse(report['automaticSwitch'])
+                self.assertEqual(report['extepg']['state'], 'api_ready')
+                self.assertFalse(report['extepg']['importVerified'])
+                self.assertEqual(report['epgd']['publication'], 'owner_integration_required')
+                self.assertFalse(report['epgd']['importVerified'])
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_backend_discovery_epgd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(extepg.probe_epgd(root)['state'], 'not_observed')
+            instance = root / '123'
+            instance.mkdir()
+            (instance / 'comm').write_bytes(b'epgd\n')
+            self.assertEqual(extepg.probe_epgd(root)['xmltvPlugin'], 'not_verified')
+            self.assertEqual(extepg.probe_epgd(root)['state'], 'running_observed')
+            maps = instance / 'maps'
+            for data, expected in [
+                    (b'1000-2000 r-xp 0 00:01 1 /usr/lib/libepgd-xmltv.so.1\n', 'observed'),
+                    (b'1000-2000 r-xp 0 00:01 1 /usr/lib/libepgd-xmltv.so (deleted)\n', 'not_observed'),
+                    (b'1000-2000 r--p 0 00:01 1 /usr/lib/libepgd-xmltv.so\n', 'not_observed'),
+                    (b'1000-2000 r-xp 0 00:01 1 /usr/lib/not-libepgd-xmltv.so\n', 'not_observed')]:
+                maps.write_bytes(data)
+                result = extepg.probe_epgd(root)
+                self.assertEqual(result['xmltvPlugin'], expected)
+                self.assertEqual(result['publication'], 'owner_integration_required')
+                self.assertFalse(result['importVerified'])
+            second = root / '124'
+            second.mkdir()
+            (second / 'comm').write_bytes(b'epgd\n')
+            self.assertEqual(extepg.probe_epgd(root)['state'], 'ambiguous')
+            self.assertEqual(extepg.probe_epgd(root / 'missing')['state'], 'not_verified')
+            with patch.object(extepg, 'probe_extepg', return_value={'state': 'not_verified'}):
+                result = extepg.discover_backends(8080, root)
+                self.assertEqual(result['existingPublicationBackend'], 'extepg')
+                self.assertFalse(result['automaticSwitch'])
+
     def test_coverage(self):
         old = {'x': [[0, 20], [30, 40]]}
         self.assertTrue(extepg.preserves(old, {'x': [[10, 20], [30, 50]]}, 10))

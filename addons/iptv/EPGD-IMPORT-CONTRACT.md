@@ -241,3 +241,51 @@ fingerprints and original ExtEPG CLI handoff. No installed map or input
 was written, no signal sent, no service/permission changed. Real atomic
 publication, owner-specific serialization/recovery and readback remain
 NOT_VERIFIED; the proposal is not wired into the live scheduler.
+
+## 9. Read-only backend discovery (IPTV.6k)
+
+The existing helper can now be invoked separately from any source/database:
+
+```sh
+python3 -I -B addons/iptv/extepg.py --discover-backends
+```
+
+Run on the actual EPG host as an existing authorized user, optionally with
+`--port PORT` for the configured ExtEPG loopback endpoint. No installation,
+privilege expansion, configuration write, import or service activation.
+The legacy preview, publish and scheduled CLI arguments remain unchanged.
+
+The pinned ExtEPG [README](https://github.com/hotzenplotz5/extepg-server/blob/b4b5ac6b5df53a9ab00c0e732ef01cd297f4b79d/README.md)
+documents its OpenAPI endpoint, and
+[build.gradle](https://github.com/hotzenplotz5/extepg-server/blob/b4b5ac6b5df53a9ab00c0e732ef01cd297f4b79d/build.gradle)
+includes SmallRye OpenAPI and Health. The diagnosis makes bounded, timed
+loopback GET requests only. It requires the exact documented XMLTV POST
+operation in JSON OpenAPI before querying readiness; a generic health
+response alone is not ExtEPG evidence. Disabled endpoints, inaccessible
+services, malformed/oversized responses or redirects do not authorize a
+backend. Readiness is API evidence, never proof of a successful import.
+
+For epgd, a bounded one-shot procfs observation looks for running `epgd`
+instances and a mapped executable `libepgd-xmltv.so` (including versioned
+names). Multiple instances are ambiguous; deleted mappings are excluded.
+Restricted procfs visibility, process exits and permission errors can make
+the observation incomplete: not observed does not mean not installed.
+No process environment, configuration credentials, filesystem paths
+or HTTP response bodies are emitted. Package presence, plugin observation
+or process existence alone cannot confirm effective input, acquisition
+owner, schema, reload capability or import. The result always indicates
+that owner integration is required for epgd publication.
+
+The JSON output is advisory and identifies the existing publication
+implementation (ExtEPG), not a newly inferred per-source configuration.
+No automatic fallback or selection is initiated, even with both services
+observed. It does not impose a new health gate on the legacy upload or
+scheduler. Integrating a selectable backend into existing source
+settings/status/SSE must follow owner-approved epgd publication (6j);
+this first discovery slice is not the finished 6k UI.
+
+Ten focused tests PASS: the original ExtEPG handoff and epgd preparation,
+loopback HTTP success/down/missing/invalid/oversize/redirect cases,
+isolated CLI invocation, synthetic procfs plugin/ambiguity cases and
+no automatic switching. Actual installed MLD/yaVDR probes and native
+import are NOT_VERIFIED.
