@@ -45,6 +45,7 @@ SearchTimerCreateAdmissionRequest input()
     item.payload.avoidRepeats = true;
     item.payload.allowedRepeats = 2;
     item.payload.useSeriesRecording = true;
+    item.payload.blacklistMode = 1;
     item.payload.blacklistIds = "4,5";
     item.payload.useExtendedEpgInfo = true;
     item.payload.extendedEpgInfo = "genre=movie";
@@ -196,7 +197,8 @@ struct Rig
     Source source;
     std::string id;
     explicit Rig(bool historicalActive = false,
-        int matchMode = 1, int matchTolerance = 0, bool independentRepeat = false)
+        int matchMode = 1, int matchTolerance = 0, bool independentRepeat = false,
+        bool disabledOptions = false, bool singleChannel = false)
         : storage(database), admission(storage), dispatch(storage, generation)
     {
         assert(database.open(":memory:"));
@@ -212,6 +214,18 @@ struct Rig
             admissionRequest.payload.repeatCompareTitle = false;
             admissionRequest.payload.repeatCompareSubtitle = true;
             admissionRequest.payload.repeatCompareSummary = false;
+        }
+        if (disabledOptions)
+        {
+            admissionRequest.payload.blacklistMode = 2;
+            admissionRequest.payload.avoidRepeats = false;
+            admissionRequest.payload.useExtendedEpgInfo = false;
+        }
+        if (singleChannel)
+        {
+            admissionRequest.payload.useChannel = 1;
+            admissionRequest.payload.channelMin = "S19.2E-1-1019-10301";
+            admissionRequest.payload.channelMax = admissionRequest.payload.channelMin;
         }
         const auto made = admission.admit(admissionRequest);
         assert(made.status == SearchTimerCreateAdmissionStatus::prepared);
@@ -291,7 +305,7 @@ void assertRestfulApiBooleanReadback()
         "use_description":true,"margin_start":2,"margin_stop":10,"priority":50,
         "use_channel":2,"channels":"ARD","use_time":true,"start_time":930,
         "stop_time":1130,"avoid_repeats":true,"allowed_repeats":2,
-        "use_series_recording":true,"blacklist_ids":["4","5"],
+        "use_series_recording":true,"blacklist_mode":1,"blacklist_ids":["4","5"],
         "use_ext_epg_info":true,"ext_epg_info":["genre=movie"]}],
         "count":1,"total":1})";
     Rig r;
@@ -349,6 +363,35 @@ void assertRestfulApiBooleanReadback()
     assert(uncertain.status == SearchTimerCreateDispatchStatus::outcomeUnknown);
     assert(uncertain.operation.state == MutationOperationState::outcomeUnknown);
     assert(mismatch.executor.creates == 1);
+}
+
+void assertNativeConditionalReadback()
+{
+    // Real RESTfulAPI drops disabled lists and repeat count rather than
+    // persisting their hidden editor values. This is not a failed creation.
+    for (const bool active : {false, true})
+    {
+        Rig r(active, 1, 0, false, true);
+        auto& actual = r.source.finalItems.front();
+        actual.blacklistOptions().setBlacklistIds("");
+        actual.repeatOptions().setAllowedRepeats(0);
+        actual.extendedEpgOptions().setExtendedEpgInfo("");
+        assert(r.dispatch.dispatchOnce(r.request(), r.executor, r.source).status ==
+            SearchTimerCreateDispatchStatus::verified);
+        assert(r.executor.creates == 1);
+        assert(r.dispatch.dispatchOnce(r.request(), r.executor, r.source).status ==
+            SearchTimerCreateDispatchStatus::conflict);
+        assert(r.executor.creates == 1);
+    }
+    Rig single(false, 1, 0, false, false, true);
+    single.source.finalItems.front().channelOptions().setChannelMaxId("-0-0-0");
+    assert(single.dispatch.dispatchOnce(single.request(), single.executor, single.source).status ==
+        SearchTimerCreateDispatchStatus::verified);
+    Rig wrong(false, 1, 0, false, false, true);
+    wrong.source.finalItems.front().channelOptions().setChannelMaxId("S19.2E-1-1019-10302");
+    assert(wrong.dispatch.dispatchOnce(wrong.request(), wrong.executor, wrong.source).status ==
+        SearchTimerCreateDispatchStatus::outcomeUnknown);
+    assert(wrong.executor.creates == 1);
 }
 
 void assertGuards()
@@ -643,6 +686,7 @@ int main()
     assertHappyPathAndNoRetry();
     assertHttpAcceptedWithoutIdUsesSingleInventory();
     assertRestfulApiBooleanReadback();
+    assertNativeConditionalReadback();
     assertGuards();
     assertBackendRestartCannotDispatch();
     assertLeaseExpiryCannotBeMaskedByRequestTimestamp();

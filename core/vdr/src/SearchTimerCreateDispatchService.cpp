@@ -103,18 +103,28 @@ bool matchesRequested(
         (!(request.useDayOfWeek) || (timer.filterOptions().dayOfWeek() == request.dayOfWeek)) &&
         (!(request.useChannel == 2) || (timer.channelOptions().channels() == request.channels)) &&
         (!(request.useChannel == 1) || (timer.channelOptions().channelMinId() == request.channelMin)) &&
-        (!(request.useChannel == 1) || (timer.channelOptions().channelMaxId() == request.channelMax)) &&
+        // RESTfulAPI serializes an interval with equal endpoints as a single
+        // channel ID. The native readback then has no valid upper endpoint.
+        (!(request.useChannel == 1) || (timer.channelOptions().channelMaxId() == request.channelMax) ||
+            (request.channelMin == request.channelMax &&
+             (timer.channelOptions().channelMaxId().empty() ||
+              timer.channelOptions().channelMaxId() == "-0-0-0"))) &&
         (timer.repeatOptions().avoidRepeats() == request.avoidRepeats) &&
-        (timer.repeatOptions().allowedRepeats() == request.allowedRepeats) &&
+        // RESTfulAPI only persists allowed_repeats while avoidance is enabled.
+        (!request.avoidRepeats || timer.repeatOptions().allowedRepeats() == request.allowedRepeats) &&
         (timer.repeatOptions().repeatsWithinDays() == request.repeatsWithinDays) &&
         (timer.seriesOptions().useSeriesRecording() == request.useSeriesRecording) &&
         (timer.seriesOptions().keepRecordings() == request.keepRecordings) &&
         (timer.seriesOptions().deleteMode() == request.deleteMode) &&
         (timer.seriesOptions().searchTimerAction() == request.searchTimerAction) &&
         (timer.blacklistOptions().blacklistMode() == request.blacklistMode) &&
-        (normalizedList(timer.blacklistOptions().blacklistIds()) == normalizedList(request.blacklistIds)) &&
+        // Native search settings serialize IDs only for explicit selection.
+        (request.blacklistMode != 1 ||
+            normalizedList(timer.blacklistOptions().blacklistIds()) == normalizedList(request.blacklistIds)) &&
         (timer.extendedEpgOptions().useExtendedEpgInfo() == request.useExtendedEpgInfo) &&
-        (normalizedList(timer.extendedEpgOptions().extendedEpgInfo()) == normalizedList(request.extendedEpgInfo)) &&
+        // Disabled extended EPG lists are omitted by the native serializer.
+        (!request.useExtendedEpgInfo ||
+            normalizedList(timer.extendedEpgOptions().extendedEpgInfo()) == normalizedList(request.extendedEpgInfo)) &&
         (timer.extendedEpgOptions().ignoreMissingEpgCategories() == request.ignoreMissingEpgCategories) &&
         (timer.extendedEpgOptions().contentDescriptors() == request.contentDescriptors) &&
         (timer.validityOptions().useInFavorites() == request.useInFavorites) &&

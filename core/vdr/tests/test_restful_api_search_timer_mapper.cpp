@@ -190,6 +190,11 @@ int main()
     assert(realRestfulApiTimers.at(0).extendedEpgOptions().extendedEpgInfo().empty());
     assert(realRestfulApiTimers.at(0).validityOptions().activeFrom().empty());
     assert(realRestfulApiTimers.at(0).validityOptions().activeUntil().empty());
+    const auto validity = RestfulApiSearchTimerMapper::parseSearchTimers("mld-vdr",
+        R"({"searchtimers":[{"id":99,"search":"validity","use_as_searchtimer":2,"use_as_searchtimer_from":2147483648,"use_as_searchtimer_til":2147483649}]})");
+    assert(validity.size() == 1);
+    assert(validity.front().validityOptions().activeFrom() == "2147483648");
+    assert(validity.front().validityOptions().activeUntil() == "2147483649");
     assert(realRestfulApiTimers.at(0).actionOptions().switchMinutesBefore() == 0);
     assert(realRestfulApiTimers.at(0).matchOptions().mode() == 1);
     assert(realRestfulApiTimers.at(0).matchOptions().tolerance() == 1);

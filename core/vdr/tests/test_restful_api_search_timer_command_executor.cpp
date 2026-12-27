@@ -248,6 +248,22 @@ void createMapsSubtitleAndSummarySearchFieldsToRestfulApiBody()
     assert(body.find("\"compare_summary\":1") != std::string::npos);
 }
 
+void createFtaSuppliesNativePlaceholder()
+{
+    HttpResponse response;
+    response.statusCode = 200;
+    response.body = "OK, Id: 89";
+    SequencedHttpClient client({response});
+    RestfulApiSearchTimerCommandExecutor executor(client);
+    auto request = makeCreateRequest("FTA");
+    request.useChannel = 3;
+    request.channels.clear();
+    assert(executor.create(request).success);
+    assert(client.requests().size() == 1);
+    assert(client.requests()[0].body.find("\"use_channel\":3") != std::string::npos);
+    assert(client.requests()[0].body.find("\"channels\":\"0\"") != std::string::npos);
+}
+
 void createSerializesStructuredSearchTimerOptionListsAsJsonArrays()
 {
     HttpResponse createResponse;
@@ -376,6 +392,7 @@ int main()
     createMapsTitleOnlySearchFieldsToRestfulApiBody();
     independentRepeatFieldsAreWrittenSeparately();
     createMapsSubtitleAndSummarySearchFieldsToRestfulApiBody();
+    createFtaSuppliesNativePlaceholder();
     createSerializesStructuredSearchTimerOptionListsAsJsonArrays();
     updateSerializesLegacySearchTimerOptionListsAsJsonArrays();
     updateUsesRestfulApiPostContractWithNumericIdInBody();

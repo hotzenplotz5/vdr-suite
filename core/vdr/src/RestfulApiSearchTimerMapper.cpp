@@ -150,6 +150,31 @@ std::string getStringField(const std::string& objectText, const std::string& fie
     return "";
 }
 
+// Native RESTfulAPI emits time_t as a JSON number; legacy providers can
+// supply a string. Preserve the digits without an int32 narrowing and keep
+// zero (no bound) equivalent to an absent value.
+std::string getValidityField(const std::string& objectText, const std::string& name)
+{
+    const std::string key = "\"" + name + "\"";
+    const auto keyPos = objectText.find(key);
+    if (keyPos == std::string::npos) return "";
+    const auto colon = objectText.find(':', keyPos + key.size());
+    if (colon == std::string::npos) return "";
+    const auto start = skipWhitespace(objectText, colon + 1);
+    if (start == objectText.size()) return "";
+    if (objectText[start] == '"') {
+        const auto value = getStringField(objectText, name);
+        return value == "0" ? "" : value;
+    }
+    auto end = start;
+    while (end < objectText.size() && std::isdigit(static_cast<unsigned char>(objectText[end]))) ++end;
+    if (end == start) return "";
+    const auto tail = skipWhitespace(objectText, end);
+    if (tail < objectText.size() && objectText[tail] != ',' && objectText[tail] != '}') return "";
+    const auto value = objectText.substr(start, end - start);
+    return value == "0" ? "" : value;
+}
+
 // RESTfulAPI transports blacklist_ids and ext_epg_info as JSON arrays.
 // Older provider snapshots may still use delimited strings.
 std::string getListField(
@@ -486,9 +511,9 @@ std::vector<SearchTimer> RestfulApiSearchTimerMapper::parseSearchTimers(
         timer.validityOptions().setUseInFavorites(
             getBoolField(objectText, "use_in_favorites", false));
         timer.validityOptions().setActiveFrom(
-            getStringField(objectText, "use_as_searchtimer_from"));
+            getValidityField(objectText, "use_as_searchtimer_from"));
         timer.validityOptions().setActiveUntil(
-            getStringField(objectText, "use_as_searchtimer_til"));
+            getValidityField(objectText, "use_as_searchtimer_til"));
 
         timer.actionOptions().setPauseOnRecordings(
             getBoolField(objectText, "pause_on_recs", false));

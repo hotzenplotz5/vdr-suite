@@ -51,7 +51,10 @@ std::string buildSearchTimerBody(
     addBool(body, "use_subtitle", request.compareSubtitle);
     addBool(body, "use_description", request.compareSummary);
     addInt(body, "use_channel", request.useChannel);
-    addString(body, "channels", request.channels);
+    // Stock RESTfulAPI checks that channels is nonempty for FTA mode too,
+    // although epgsearch serializes the channel selection as 0 in that mode.
+    addString(body, "channels", request.useChannel == 3 && request.channels.empty()
+        ? "0" : request.channels);
     addString(body, "channel_min", request.channelMin);
     addString(body, "channel_max", request.channelMax);
     addBool(body, "use_time", request.useTime);
