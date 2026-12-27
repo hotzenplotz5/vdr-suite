@@ -1679,8 +1679,8 @@
     view.duplicateReviewPending = false;
     view.batchReviewList.replaceChildren();
     view.batchSummary.textContent = '';
-    view.batchButton.textContent = 'Alle sichtbaren Filme prüfen';
-    view.selectedBatchButton.textContent = 'Ausgewählte Filme prüfen';
+    view.batchButton.textContent = 'Alle sichtbaren Importfilme vorbereiten';
+    view.selectedBatchButton.textContent = 'Ausgewählte Filme vorbereiten';
     view.batchConfirmButton.hidden = true;
     view.batchConfirmButton.disabled = true;
   }
@@ -1859,6 +1859,15 @@
         }
         if (!validMediaImportPreview(data, view.backendId, sourceId))
           throw new Error('Ungültige Importdiagnose');
+        // Ordinary GET reuses the authorized Core observation (no force).
+        // Keep completed results for the background reader, too, so it
+        // does not request the same already reviewed film again.
+        if (data.status === 'ready' || data.status === 'insufficient') {
+          view.previewCache.set(sourceId, data);
+          view.backgroundStates.delete(sourceId);
+        } else {
+          view.previewCache.delete(sourceId);
+        }
         if (data.status === 'duplicate') return {state: 'duplicate', title: data.title};
         if (data.status === 'unavailable') return {state: 'unavailable', title: data.title,
           failureLabel: previewFailureLabel(data)};
@@ -1898,7 +1907,7 @@
       view.releaseButton.disabled = true;
       view.releaseButton.hidden = true;
       view.sourceDetails.textContent = 'Auswahl-ID: ' + ids[0];
-      refreshSelectedPreview(view, true);
+      refreshSelectedPreview(view);
       setMobilePane(view, 'details');
       return Promise.resolve();
     }
@@ -1977,11 +1986,12 @@
     }).finally(function () {
       if (!isCurrent(view) || generation !== view.reviewGeneration) return;
       view.inspectingBatch = false;
-      view.batchButton.textContent = 'Alle sichtbaren Filme prüfen';
-      view.selectedBatchButton.textContent = 'Ausgewählte Filme prüfen';
+      view.batchButton.textContent = 'Alle sichtbaren Importfilme vorbereiten';
+      view.selectedBatchButton.textContent = 'Ausgewählte Filme vorbereiten';
       view.seasonFilter.disabled = Boolean(view.batch) || Boolean(view.attempt);
       view.batchButton.disabled = importableSourceIds(view).length < 2;
       updateSelectionCount(view);
+      updateBackgroundDisplay(view);
       if (view.duplicateReviewPending) nextConfirmedDuplicate(view);
       resumeBackgroundChecks(view);
     });
@@ -3662,10 +3672,19 @@
     const deleteCount = duplicates.filter(function (id) {
       return view.checkedDuplicateIds.has(id);
     }).length;
-    view.selectionCount.textContent = count + ' von ' +
-      eligible.length + ' noch nicht importierten Filmen zur Prüfung ausgewählt. ' +
-      deleteCount + ' von ' + duplicates.length +
-      ' Dubletten zur Löschung ausgewählt.';
+    view.selectionCount.textContent = 'Importauswahl: ' + count + ' von ' +
+      eligible.length + ' · Löschauswahl (Dubletten): ' + deleteCount + ' von ' +
+      duplicates.length;
+    view.selectAllVisibleButton.textContent = count > 0 && count === eligible.length
+      ? 'Importauswahl aufheben' : 'Alle sichtbaren Importfilme auswählen';
+    if (!view.inspectingBatch) {
+      view.selectedBatchButton.textContent = count === 1 ? 'Ausgewählten Film öffnen'
+        : count > 1 ? count + ' Filme zum Import vorbereiten'
+        : 'Ausgewählte Filme vorbereiten';
+      view.selectedDeleteButton.textContent = deleteCount === 1 ? 'Ausgewählte Dublette löschen'
+        : deleteCount > 1 ? deleteCount + ' Dubletten löschen'
+        : 'Ausgewählte Dubletten löschen';
+    }
     view.selectedDeleteButton.disabled = deleteCount === 0 || Boolean(view.batch) ||
       Boolean(view.attempt && !terminalState(view.attempt.state) &&
         !mayBrowseWithUnknownOutcome(view)) || view.submitting || view.inspectingBatch;
@@ -4228,7 +4247,7 @@
       view.startButton.disabled = true;
       view.sourceDetails.textContent = '';
       view.preview.textContent = normal.length
-        ? 'Folge in der Episodenliste anklicken. Die technische Vorschau startet automatisch.'
+        ? 'Filmtitel anklicken, um Details und Einzelaktionen zu öffnen.'
         : 'In diesem Ordner wurden keine passenden Filme gefunden. Anderen Ordner wählen oder Suche zurücksetzen.';
       renderPreviewCard(view, null, null);
       view.localReencode.checked = false;
@@ -4251,8 +4270,9 @@
         ? view.checkedDuplicateIds.has(item.sourceId)
         : view.checkedSourceIds.has(item.sourceId);
       checkbox.disabled = sourceSelectionBlocked(view, item.sourceId);
+      checkbox.title = item.recordingPresent ? 'Für Löschauswahl' : 'Für Importauswahl';
       checkbox.setAttribute('aria-label', (item.recordingPresent
-        ? 'Dublette zur Löschung auswählen: ' : 'Für Stapel auswählen: ') + item.label);
+        ? 'Dublette zur Löschung auswählen: ' : 'Zum Import auswählen: ') + item.label);
       checkbox.addEventListener('change', function () {
         if (!isCurrent(view) || sourceSelectionBlocked(view, item.sourceId)) return;
         const selection = item.recordingPresent
@@ -4264,6 +4284,7 @@
       const open = element('button', 'media-import-episode-open',
         readableMediaTitle(item.label));
       open.type = 'button';
+      open.title = 'Details und Einzelaktionen öffnen';
       open.addEventListener('click', function () {
         if (!isCurrent(view) || ((view.batch || view.attempt) &&
             !mayBrowseDuringOperation(view))) return;
@@ -4381,6 +4402,7 @@
       if (marker === 'duplicate') {
         const checkbox = element('input', 'media-import-episode-check');
         checkbox.type = 'checkbox';
+        checkbox.title = 'Für Löschauswahl';
         checkbox.setAttribute('aria-label', 'Dublette zur Löschung auswählen: ' + item.label);
         checkbox.checked = view.checkedDuplicateIds.has(item.sourceId);
         checkbox.disabled = sourceSelectionBlocked(view, item.sourceId);
@@ -5992,18 +6014,19 @@
     const refreshButton = element('button', 'media-import-refresh', 'Vorgang prüfen');
     refreshButton.type = 'button';
     refreshButton.hidden = true;
-    root.appendChild(element('h4', '', 'Mehrfachauswahl'));
+
     const selectAllVisibleButton = element('button', 'media-import-select-all',
-      'Alle sichtbaren Filme auswählen');
+      'Alle sichtbaren Importfilme auswählen');
     selectAllVisibleButton.type = 'button';
     selectAllVisibleButton.disabled = true;
     root.appendChild(selectAllVisibleButton);
     const selectionRows = element('div', 'media-import-selection');
     root.appendChild(selectionRows);
     const selectionCount = element('p', 'media-import-selection-count');
+    selectionCount.setAttribute('role', 'status');
     root.appendChild(selectionCount);
     const selectedBatchButton = element('button', 'media-import-batch-selected',
-      'Ausgewählte Filme prüfen');
+      'Ausgewählte Filme vorbereiten');
     selectedBatchButton.type = 'button';
     selectedBatchButton.disabled = true;
     root.appendChild(selectedBatchButton);
@@ -6017,7 +6040,7 @@
     deleteBatchResults.setAttribute('role', 'status');
     root.appendChild(deleteBatchResults);
     const batchButton = element('button', 'media-import-batch',
-      'Alle sichtbaren Filme prüfen');
+      'Alle sichtbaren Importfilme vorbereiten');
     batchButton.type = 'button';
     batchButton.disabled = true;
     root.appendChild(batchButton);
@@ -6099,11 +6122,15 @@
     label.className = 'media-import-select-label';
     episodes.appendChild(label);
     episodes.appendChild(element('p', 'media-import-multi-select-hint',
-      'Filmtitel anklicken für die Einzelprüfung. Für „Ausgewählte Filme prüfen“ einen oder mehrere Filme anhaken. Bei bereits importierten Filmen wählt der Haken die Quelldatei zum Löschen aus. Import und Löschen erfordern jeweils eine separate Bestätigung.'));
+      'Titel anklicken: Details und Einzelaktionen. Haken setzen: Importauswahl. ' +
+      'Bei Dubletten wählt der Haken die Quelldatei zum Löschen aus. ' +
+      'Filme werden automatisch technisch geprüft; die Importvorbereitung nutzt diese Ergebnisse. ' +
+      'Import und Löschen erst nach Bestätigung.'));
     episodes.appendChild(selectionRows);
     // Keep the existing batch controls next to their selection. On phones
     // the old footer below all panes was not visible while picking movies.
     const batchActions = element('section', 'media-import-batch-actions');
+    batchActions.appendChild(element('h4', '', 'Sammelaktionen'));
     batchActions.appendChild(selectionCount);
     batchActions.appendChild(selectAllVisibleButton);
     batchActions.appendChild(selectedBatchButton);
@@ -6295,10 +6322,22 @@
     });
     selectAllVisibleButton.addEventListener('click', function () {
       if (!isCurrent(view) || batchSelectionBlocked(view)) return;
-      importableSourceIds(view).forEach(function (id) {
-        view.checkedSourceIds.add(id);
+      const ids = importableSourceIds(view);
+      const allSelected = ids.length > 0 && ids.every(function (id) {
+        return view.checkedSourceIds.has(id);
       });
-      filterVisibleSources(view);
+      ids.forEach(function (id) {
+        if (allSelected) view.checkedSourceIds.delete(id);
+        else view.checkedSourceIds.add(id);
+      });
+      // Only the visible import selection changes; duplicate selection and
+      // opened individual details are independent.
+      Array.from(view.selectionRows.children).forEach(function (row) {
+        if (!ids.includes(row.dataset.sourceId)) return;
+        const checkbox = row.querySelector('.media-import-episode-check');
+        if (checkbox) checkbox.checked = !allSelected;
+      });
+      updateSelectionCount(view);
     });
     selectedBatchButton.addEventListener('click', function () {
       return startBatch(view, true);

@@ -2666,7 +2666,11 @@ function renderHevcHomeActivity() {}
   assert(selectedBatch.disabled);
   checkRows.children[1].children[0].checked = true;
   checkRows.children[1].children[0].listeners.change();
-  assert.strictEqual(selectedBatch.disabled, false, 'one selected film can be checked');
+  assert.strictEqual(selectedBatch.disabled, false, 'one selected film can be opened');
+  assert.strictEqual(selectedBatch.textContent, 'Ausgewählten Film öffnen');
+  assert.strictEqual(checkRows.children[1].children[0].title, 'Für Importauswahl');
+  assert.strictEqual(findClass(mount, 'media-import-source').value, '',
+    'checking a film does not open its individual details');
   const singleCheckPosts = submits;
   const singleCheckedId = checkRows.children[1].dataset.sourceId;
   await selectedBatch.listeners.click();
@@ -2676,6 +2680,7 @@ function renderHevcHomeActivity() {}
   checkRows.children[2].children[0].checked = true;
   checkRows.children[2].children[0].listeners.change();
   assert.strictEqual(selectedBatch.disabled, false);
+  assert.strictEqual(selectedBatch.textContent, '2 Filme zum Import vorbereiten');
   const singleFilmDecision = findClass(mount, 'media-import-decision');
   const singleFilmEncode = findClass(mount, 'media-import-local-reencode');
   singleFilmDecision.value = 'desktop';
@@ -2687,8 +2692,16 @@ function renderHevcHomeActivity() {}
   singleFilmDecision.value = 'import';
   confirmLocal = false;
   const beforeSelectionConfirmation = confirmCalls;
+  const beforeBatchPreviewReads = requests.length;
   await selectedBatch.listeners.click();
   await settle();
+  const reviewReads = requests.slice(beforeBatchPreviewReads).filter(r =>
+    r.path.includes('/media-import-sources/') && r.path.includes('/preview'));
+  assert(reviewReads.length > 0 && reviewReads.every(r => r.path.endsWith('/preview')),
+    'batch preparation reuses normal Core preview observations, never forces a recheck');
+  assert(checkRows.children.slice(1, 3).every(row =>
+    findClass(row, 'media-import-episode-meta').textContent.includes('Technisch geprüft')),
+    'completed batch results are also visible in the automatic technical status');
   assert.strictEqual(confirmCalls, beforeSelectionConfirmation,
     'selection diagnosis is strictly read-only');
   assert.strictEqual(findClass(mount, 'media-import-batch-review').children.length, 2);
@@ -2705,8 +2718,15 @@ function renderHevcHomeActivity() {}
   search.listeners.input();
   selectAllVisible.listeners.click();
   assert.strictEqual(findClass(mount, 'media-import-selection-count').textContent,
-    '70 von 70 noch nicht importierten Filmen zur Prüfung ausgewählt. ' +
-    '0 von 0 Dubletten zur Löschung ausgewählt.');
+    'Importauswahl: 70 von 70 · Löschauswahl (Dubletten): 0 von 0');
+  assert.strictEqual(selectAllVisible.textContent, 'Importauswahl aufheben');
+  assert.strictEqual(selectedBatch.textContent, '70 Filme zum Import vorbereiten');
+  selectAllVisible.listeners.click();
+  assert.strictEqual(selectedBatch.disabled, true);
+  assert.strictEqual(selectAllVisible.textContent, 'Alle sichtbaren Importfilme auswählen');
+  assert(checkRows.children.every(row => !row.children[0].checked));
+  selectAllVisible.listeners.click();
+  assert.strictEqual(selectedBatch.disabled, false);
   // The requested product boundary: exactly 100 films are offered.
   context.resetMediaImportVisibility(true);
   pagedSourceIds = Array.from({length: 100}, function (_, i) {
