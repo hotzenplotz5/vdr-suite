@@ -198,7 +198,7 @@ struct Rig
     std::string id;
     explicit Rig(bool historicalActive = false,
         int matchMode = 1, int matchTolerance = 0, bool independentRepeat = false,
-        bool disabledOptions = false, bool singleChannel = false)
+        bool disabledOptions = false, bool singleChannel = false, bool boundedActive = false)
         : storage(database), admission(storage), dispatch(storage, generation)
     {
         assert(database.open(":memory:"));
@@ -226,6 +226,11 @@ struct Rig
             admissionRequest.payload.useChannel = 1;
             admissionRequest.payload.channelMin = "S19.2E-1-1019-10301";
             admissionRequest.payload.channelMax = admissionRequest.payload.channelMin;
+        }
+        if (boundedActive)
+        {
+            admissionRequest.payload.activeFrom = "01795046400";
+            admissionRequest.payload.activeUntil = "0";
         }
         const auto made = admission.admit(admissionRequest);
         assert(made.status == SearchTimerCreateAdmissionStatus::prepared);
@@ -383,6 +388,15 @@ void assertNativeConditionalReadback()
             SearchTimerCreateDispatchStatus::conflict);
         assert(r.executor.creates == 1);
     }
+    Rig bounded(true, 1, 0, false, false, false, true);
+    bounded.source.finalItems.front().validityOptions().setActiveFrom("1795046400");
+    bounded.source.finalItems.front().validityOptions().setActiveUntil("");
+    assert(bounded.dispatch.dispatchOnce(bounded.request(), bounded.executor, bounded.source).status ==
+        SearchTimerCreateDispatchStatus::verified);
+    Rig wrongBound(true, 1, 0, false, false, false, true);
+    wrongBound.source.finalItems.front().validityOptions().setActiveFrom("1795046401");
+    assert(wrongBound.dispatch.dispatchOnce(wrongBound.request(), wrongBound.executor, wrongBound.source).status ==
+        SearchTimerCreateDispatchStatus::outcomeUnknown);
     Rig single(false, 1, 0, false, false, true);
     single.source.finalItems.front().channelOptions().setChannelMaxId("-0-0-0");
     assert(single.dispatch.dispatchOnce(single.request(), single.executor, single.source).status ==

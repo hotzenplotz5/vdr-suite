@@ -13,6 +13,8 @@
 
 #include <cctype>
 #include <cstdlib>
+#include <limits>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>

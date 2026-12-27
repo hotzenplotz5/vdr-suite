@@ -248,6 +248,32 @@ void createMapsSubtitleAndSummarySearchFieldsToRestfulApiBody()
     assert(body.find("\"compare_summary\":1") != std::string::npos);
 }
 
+void createTransmitsNativeBoundedActivation()
+{
+    HttpResponse response;
+    response.statusCode = 200;
+    response.body = "OK, Id: 91";
+    SequencedHttpClient client({response, response, response});
+    RestfulApiSearchTimerCommandExecutor executor(client);
+    auto request = makeCreateRequest("From date");
+    request.active = true;
+    request.activeFrom = "01795046400";
+    request.activeUntil = "1795132800";
+    assert(executor.create(request).success);
+    request.activeUntil.clear();
+    assert(executor.create(request).success);
+    request.active = false;
+    assert(executor.create(request).success);
+    assert(client.requests().size() == 3);
+    const auto& first = client.requests()[0].body;
+    assert(first.find("\"use_as_searchtimer\":2") != std::string::npos);
+    assert(first.find("\"use_as_searchtimer_from\":1795046400") != std::string::npos);
+    assert(first.find("\"use_as_searchtimer_til\":1795132800") != std::string::npos);
+    assert(client.requests()[1].body.find("\"use_as_searchtimer\":2") != std::string::npos);
+    assert(client.requests()[1].body.find("\"use_as_searchtimer_til\":0") != std::string::npos);
+    assert(client.requests()[2].body.find("\"use_as_searchtimer\":0") != std::string::npos);
+}
+
 void createFtaSuppliesNativePlaceholder()
 {
     HttpResponse response;
@@ -392,6 +418,7 @@ int main()
     createMapsTitleOnlySearchFieldsToRestfulApiBody();
     independentRepeatFieldsAreWrittenSeparately();
     createMapsSubtitleAndSummarySearchFieldsToRestfulApiBody();
+    createTransmitsNativeBoundedActivation();
     createFtaSuppliesNativePlaceholder();
     createSerializesStructuredSearchTimerOptionListsAsJsonArrays();
     updateSerializesLegacySearchTimerOptionListsAsJsonArrays();

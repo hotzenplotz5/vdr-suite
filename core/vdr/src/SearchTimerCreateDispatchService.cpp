@@ -61,6 +61,16 @@ std::string normalizedList(const std::string& text)
     return output;
 }
 
+// Native readback represents zero as an absent bound, and numeric strings
+// can lose leading zeroes when RESTfulAPI converts them to time_t.
+std::string normalizedValidity(const std::string& value)
+{
+    if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos)
+        return value;
+    const auto first = value.find_first_not_of('0');
+    return first == std::string::npos ? std::string{} : value.substr(first);
+}
+
 bool matchesRequested(
     const SearchTimer& timer, const SearchTimerCreateRequest& request)
 {
@@ -128,8 +138,8 @@ bool matchesRequested(
         (timer.extendedEpgOptions().ignoreMissingEpgCategories() == request.ignoreMissingEpgCategories) &&
         (timer.extendedEpgOptions().contentDescriptors() == request.contentDescriptors) &&
         (timer.validityOptions().useInFavorites() == request.useInFavorites) &&
-        (timer.validityOptions().activeFrom() == request.activeFrom) &&
-        (timer.validityOptions().activeUntil() == request.activeUntil) &&
+        (normalizedValidity(timer.validityOptions().activeFrom()) == normalizedValidity(request.activeFrom)) &&
+        (normalizedValidity(timer.validityOptions().activeUntil()) == normalizedValidity(request.activeUntil)) &&
         (timer.actionOptions().pauseOnRecordings() == request.pauseOnRecordings) &&
         (timer.actionOptions().switchMinutesBefore() == request.switchMinutesBefore) &&
         (timer.actionOptions().unmuteSoundOnSwitch() == request.unmuteSoundOnSwitch) &&

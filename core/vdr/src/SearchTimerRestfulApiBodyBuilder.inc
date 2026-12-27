@@ -33,6 +33,24 @@ void addStringArray(
     body << "],";
 }
 
+// Stock RESTfulAPI exposes the bounded active mode using getBodyAsInt.
+// Reuse that exact Unix-seconds contract for representable numeric values.
+// Do not guess a timezone for legacy calendar-date strings.
+std::optional<int> providerEpoch(const std::string& value)
+{
+    if (value.empty()) return 0;
+    int result = 0;
+    for (char c : value)
+    {
+        if (c < '0' || c > '9') return std::nullopt;
+        const int digit = c - '0';
+        if (result > (std::numeric_limits<int>::max() - digit) / 10)
+            return std::nullopt;
+        result = result * 10 + digit;
+    }
+    return result;
+}
+
 template <typename Request>
 std::string buildSearchTimerBody(
     const Request& request,
@@ -97,8 +115,16 @@ std::string buildSearchTimerBody(
     addBool(body, "ignore_missing_epg_cats", request.ignoreMissingEpgCategories);
     addString(body, "content_descriptors", request.contentDescriptors);
     addBool(body, "use_in_favorites", request.useInFavorites);
-    addString(body, "use_as_searchtimer_from", request.activeFrom);
-    addString(body, "use_as_searchtimer_til", request.activeUntil);
+    const auto from = providerEpoch(request.activeFrom);
+    const auto until = providerEpoch(request.activeUntil);
+    const bool boundedActive = request.active && from && *from > 0 && until;
+    if (boundedActive) {
+        addInt(body, "use_as_searchtimer_from", *from);
+        addInt(body, "use_as_searchtimer_til", *until);
+    } else {
+        addString(body, "use_as_searchtimer_from", request.activeFrom);
+        addString(body, "use_as_searchtimer_til", request.activeUntil);
+    }
     addBool(body, "pause_on_recs", request.pauseOnRecordings);
     addInt(body, "switch_min_before", request.switchMinutesBefore);
     addBool(body, "unmute_sound_on_switch", request.unmuteSoundOnSwitch);
@@ -111,7 +137,7 @@ std::string buildSearchTimerBody(
     addInt(body, "margin_start", request.marginStartMinutes);
     addInt(body, "margin_stop", request.marginStopMinutes);
     addBool(body, "use_vps", request.useVps);
-    body << "\"use_as_searchtimer\":" << (request.active ? "1" : "0") << "}";
+    body << "\"use_as_searchtimer\":" << (boundedActive ? "2" : request.active ? "1" : "0") << "}";
 
     return body.str();
 }
