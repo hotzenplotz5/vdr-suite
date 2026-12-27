@@ -171,6 +171,19 @@ CatalogMatch CatalogMatcher::match(const CatalogMatchInput& input) const {
                 if (!byId.feed && !found.ambiguousFeed) byId.feed = candidate.feed;
             }
         if (found.ambiguousFeed) return finish(CatalogMatchState::ambiguous, {byId});
+        // A matching channel ID confirms no region: when the title designates
+        // other feeds than the ID does, both stay unresolved.
+        std::map<std::string, const OrgFeed*> titled;  // by feed ID, stable order
+        const auto range = names_.equal_range(catalogNameKey(input.name, true));
+        for (auto it = range.first; it != range.second; ++it)
+            if (it->second.channel == found.channel && it->second.feed)
+                titled.emplace(it->second.feed->id, it->second.feed);
+        if (found.feed && !titled.empty() && !titled.count(found.feed->id)) {
+            std::vector<CatalogCandidate> both{{found.channel, found.feed, true, false}};
+            for (const auto& [id, feed] : titled)
+                both.push_back({found.channel, feed, false, true});
+            return finish(CatalogMatchState::ambiguous, std::move(both));
+        }
         if (!byId.byName && !named.empty()) {  // ID and title point elsewhere
             std::vector<CatalogCandidate> both{byId};
             for (const auto& candidate : named)

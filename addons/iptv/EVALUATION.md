@@ -276,7 +276,7 @@ iptvdb adds name alignment between the repositories. No code or data of it or of
 | strong | exact-case XMLTV ID, title agrees, country does not conflict |
 | suggested | one candidate with weaker or partly conflicting evidence, or unique name in a known country |
 | weak | unique name only, country unknown |
-| ambiguous | several candidates, ID against title, or ambiguous feed ID |
+| ambiguous | several candidates, ID against title (channel or regional feed), or ambiguous feed ID |
 | none | no candidate |
 
 Titles ignore country prefixes, stream status tags, separators, umlaut spelling and HD/SD/UHD unless a catalog channel carries that quality in its name; `+1` and regional words remain. A region selects a feed, quality never does.

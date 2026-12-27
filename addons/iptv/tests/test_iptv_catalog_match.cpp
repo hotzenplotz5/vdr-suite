@@ -35,6 +35,8 @@ const std::string channels = R"([
 const std::string feeds = R"([
  {"channel":"ZDF.de","id":"SD","name":"SD"},{"channel":"ZDF.de","id":"HD","name":"HD"},
  {"channel":"WDR.de","id":"Koln","name":"K\u00f6ln"},{"channel":"WDR.de","id":"Aachen","name":"Aachen"},
+ {"channel":"WDR.de","id":"SD","name":"SD"},
+ {"channel":"WDR.de","id":"Twin","name":"x"},{"channel":"WDR.de","id":"Twin","name":"y"},
  {"channel":"Arte.fr","id":"German","name":"German","broadcast_area":["c/DE"]},
  {"channel":"DasErste.de","id":"Dup","name":"a"},{"channel":"DasErste.de","id":"Dup","name":"b"}])";
 
@@ -101,6 +103,29 @@ void matching() {
     CHECK(run("WDR Fernsehen Aachen").candidates[0].feed->id == "Aachen");
     CHECK(!run("WDR").candidates[0].feed);
     CHECK(run("WDR Bonn").state == S::none);
+    // The ID and the title naming different feeds is never resolved by either.
+    for (const char* hint : {"WDR.de@Aachen", "wdr.de@Aachen", "WDR.de@SD"}) {
+        const auto clash = run("WDR K\xc3\xb6ln", hint);
+        CHECK(clash.state == S::ambiguous && clash.total == 2);
+        CHECK(clash.candidates[0].channel->id == "WDR.de" && clash.candidates[1].channel->id == "WDR.de");
+        CHECK(clash.candidates[0].byXmltvId && !clash.candidates[0].byName);
+        CHECK(clash.candidates[1].byName && !clash.candidates[1].byXmltvId);
+        CHECK(clash.candidates[1].feed->id == "Koln");
+    }
+    CHECK(run("WDR K\xc3\xb6ln", "WDR.de@Aachen").candidates[0].feed->id == "Aachen");
+    // Agreement, and a title or ID without a region, stay resolved.
+    CHECK(is(run("WDR K\xc3\xb6ln", "WDR.de@Koln"), S::strong, "WDR.de"));
+    CHECK(run("WDR K\xc3\xb6ln", "WDR.de").candidates[0].feed->id == "Koln");
+    CHECK(run("WDR", "WDR.de@Aachen").state == S::strong);
+    // Unknown feed: never strong; only the feed named by the title is offered.
+    const auto unknown = run("WDR K\xc3\xb6ln", "WDR.de@Bonn");
+    CHECK(is(unknown, S::suggested, "WDR.de") && unknown.candidates[0].feed->id == "Koln");
+    // Ambiguous upstream feed ID: unresolved and without any feed.
+    const auto twin = run("WDR K\xc3\xb6ln", "WDR.de@Twin");
+    CHECK(is(twin, S::ambiguous, "WDR.de") && !twin.candidates[0].feed);
+    // A manual mapping still wins over the contradiction.
+    const auto kept = run("WDR K\xc3\xb6ln", "WDR.de@Aachen", "DE", "WDR.de@Koln");
+    CHECK(is(kept, S::manual, "WDR.de") && kept.candidates[0].feed->id == "Koln");
     CHECK(is(run("Arte"), S::suggested, "Arte.fr"));  // broadcast area
     CHECK(is(run("BBC One", "", "GB"), S::suggested, "BBCOne.uk"));
     // Missing catalog data and closed channels.
