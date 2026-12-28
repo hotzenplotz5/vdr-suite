@@ -56,6 +56,23 @@ H.264/AAC-MP4-Remux, Codec-Fallback, Untertitel und Shrink-Smoke PASS
 Die root-gebundene Pinned-Agent-Ausführung, SQLite/Core-Daemon-Linkage und
 echtes VDR-Produktions-Readback bleiben NOT_VERIFIED in dieser Umgebung.
 
+Weitere Rückmeldung Emma53 (28.12., abends): „Direktimport möglich“ grün,
+„Diesen Film importieren“ ausgegraut; frühere Importe am 14./15.12. laut Tester
+erfolgreich. Zwei Frontend-Quellfehler belegt: Die technische Vorschau zeigte
+auch bei gesperrter Aktion Grün; der nach nachgewiesenem Fehlschlag wieder
+freigegebene Einzelimport blieb in der Vorschau verborgen. Die Vorschau
+unterscheidet jetzt Eignung von tatsächlicher Freigabe und nennt den
+Blockierungsgrund; der freigegebene Einzelimport einschließlich
+Encoding-Entscheidung wird wieder sichtbar. Am betroffenen Film erscheint
+auch der bestehende kontrollierte Wiederholungsweg, ausschließlich mit
+Core-Revisionsfreigabe. Statusprüfung liest diese über die vorhandene
+Auftragshistorie, ohne automatischen POST oder neue Polling-Schleife.
+Quellenisolation, Sicherheitsprüfung und Duplikat-/Staging-Schutz bleiben
+unverändert. Der konkrete Stargate-Workerfehler und die installierten
+Komponentenversionen sind dadurch weiterhin nicht nachgewiesen; die
+eingefügten Shell-Zeilen enthalten Markdown-Begrenzer und liefern kein
+verwertbares neues Journal.
+
 REAL-MLD/yaVDR für diese Änderungen: **NOT_VERIFIED**. Kodi/Plex bieten
 Bibliotheksimport, aber deren spezifische VDR-Import-/Recovery-Fehleranzeige
 ist hier nicht verifiziert; kein fremder Workflow wird portiert.

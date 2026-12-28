@@ -1499,7 +1499,8 @@ function renderHevcHomeActivity() {}
   nextFilm.listeners.change();
   await settle();
   assert(findClass(mount, 'media-import-preview-state').textContent.includes(
-    'Direktimport möglich'), 'film B preview works while film A imports');
+    'Technisch geeignet'), 'film B preview remains visible without promising a second import');
+  assert(findClass(mount, 'media-import-preview-error').textContent.includes('anderer Auftrag'));
   assert(findClass(mount, 'media-import-start').disabled,
     'film B inspection does not dispatch another import');
   assert.strictEqual(submits, 1, 'preview of film B never repeats import A');
@@ -4076,12 +4077,21 @@ function renderHevcHomeActivity() {}
   const lockCheck = findClass(mount, 'media-import-lock-check');
   assert(lockCheck, 'locked import offers its status check at the button');
   assert(startNew.hidden || startNew.disabled);
-  state = 'failed_verified';
+  assert(!findClass(mount, 'media-import-lock-retry'), 'no retry without Core revision');
+  recentImports = [{operationId: OP, sourceId: SOURCE, backendId: 'backend-a',
+    state: 'outcome_unknown', videoDecision: 'local', historicalRetry: OP + ':4'}];
   await lockCheck.listeners.click();
+  await settle();
+  assert(findClass(mount, 'media-import-lock-retry'), 'manual GET discovers Core retry offer');
+  assert.strictEqual(submits, beforeImport + 1, 'discovering the offer does not submit');
+  recentImports = [];
+  state = 'failed_verified';
+  await findClass(mount, 'media-import-lock-check').listeners.click();
   await settle();
   assert.strictEqual(submits, beforeImport + 1, 'status check never submits');
   assert(!findClass(mount, 'media-import-lock-check'));
-  assert(!startNew.disabled, 'verified failure releases the import button');
+  assert(!startNew.disabled && !startNew.hidden,
+    'verified failure releases AND displays the import button');
   await startNew.listeners.click();
   await settle();
   assert.strictEqual(submits, beforeImport + 2);
@@ -5170,6 +5180,8 @@ function renderHevcHomeActivity() {}
   await settle();
   assert(findClass(mount, 'media-import-start').disabled,
     'same source cannot import twice');
+  assert(findClass(mount, 'media-import-preview-state').textContent.includes('Technisch geeignet'));
+  assert(findClass(mount, 'media-import-lock-reason').textContent.includes('frühere Import'));
   assert(findClass(mount, 'media-import-skip').disabled,
     'same source cannot be marked while result is unknown');
   const mldStream = sourceStreams[sourceStreams.length - 1];
@@ -5215,7 +5227,12 @@ function renderHevcHomeActivity() {}
   assert(findClass(mount, 'media-import-unresolved-technical-text').textContent.includes('FFmpeg meldet fehlende Zugriffsrechte'));
   assert(findClass(mount, 'media-import-unresolved-diagnostic').textContent.includes('FFmpeg meldet fehlende Zugriffsrechte'));
   operationFailureCode = undefined;
-  historicalButton = findClass(mount, 'media-import-historical-retry');
+  const historicalPick = findClass(mount, 'media-import-source');
+  historicalPick.value = SOURCE;
+  await historicalPick.listeners.change();
+  await settle();
+  historicalButton = findClass(mount, 'media-import-lock-retry');
+  assert(historicalButton && !historicalButton.disabled, 'controlled retry visible at affected film');
   assert.strictEqual(submits, beforeHistorical);
   confirmLocal = false;
   await historicalButton.listeners.click();

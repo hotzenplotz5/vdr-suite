@@ -492,6 +492,7 @@
           };
         });
         renderUnresolvedAttempts(view);
+        updatePreview(view);
         if (rejoinDurableBatch(valid)) return;
         const running = valid.find(function (item) {
           return ['accepted','queued','dispatching',
@@ -753,14 +754,25 @@
       !view.batch);
   }
 
+  function importActionWaitReason(view, sourceId) {
+    if (sourceUnresolved(view, sourceId))
+      return 'Ein früherer Auftrag für diesen Film ist noch ungeklärt.';
+    if (view.batch) return 'Ein Sammelauftrag läuft noch.';
+    if (view.submitting) return 'Eine Importanfrage wird gerade übermittelt.';
+    if (view.attempt && !canRetryImport(view, sourceId))
+      return view.attempt.sourceId === sourceId
+        ? 'Der bestehende Auftrag wird im Vorgangsstatus angezeigt.'
+        : 'Ein anderer Auftrag ist noch geöffnet. Sein Status wird im Vorgangsbereich angezeigt.';
+    return '';
+  }
+
   // Lock reason and the existing GET-only status read, next to the button.
   function importLockNotice(view, sourceId) {
     const notice = element('div', 'media-import-lock');
     notice.appendChild(element('p', 'media-import-lock-reason',
-      'Import gesperrt: Ein früherer Auftrag für diese Datei ist ungeklärt. ' +
-      'Die technische Eignung ist davon unabhängig. Freigegeben wird nur, ' +
-      'wenn der Abbruch vor der Veröffentlichung nachweisbar ist; sonst ' +
-      'bleibt die Sperre bestehen.'));
+      'Der frühere Import für diese Datei ist noch ungeklärt. ' +
+      'Andere Filme können unabhängig importiert werden. Bitte den vorhandenen Vorgang prüfen; ' +
+      'eine kontrollierte Wiederholung wird angeboten, sobald Core sie zulässt.'));
     const check = element('button', 'media-import-lock-check',
       'Diesen Vorgang prüfen');
     check.type = 'button';
@@ -771,6 +783,22 @@
       return readOperation(view, true);
     });
     notice.appendChild(check);
+    const attempt = view.attempt && view.attempt.sourceId === sourceId
+      ? view.attempt : unresolvedAttempts[unresolvedKey(view, sourceId)];
+    if (eligibleHistoricalReference(view, attempt) && !view.batch &&
+        !view.submitting && !view.inspectingBatch &&
+        (!view.attempt || view.attempt === attempt) &&
+        view.allOrdinary.some(item => item.sourceId === sourceId && !item.recordingPresent)) {
+      const retry = element('button', 'media-import-lock-retry', 'Import kontrolliert wiederholen');
+      retry.type = 'button';
+      retry.addEventListener('click', function () {
+        if (!isCurrent(view) || !eligibleHistoricalReference(view, attempt) ||
+            view.submitting || view.batch || (view.attempt && view.attempt !== attempt)) return;
+        if (view.attempt === attempt) pinUnknownOnSourceChange(view, '');
+        return startImport(view, false, 'import', false, attempt);
+      });
+      notice.appendChild(retry);
+    }
     return notice;
   }
 
@@ -1117,6 +1145,7 @@
         report(view, 'Früherer Auftrag weiterhin ' +
           operationLabel(operation.state, attempt.videoDecision) +
           '. Kein erneuter Auftrag für diese Quelle.');
+        return refreshHistoricalRetryOffer(view, attempt);
       }
     }).catch(function (error) {
       if (isCurrent(view) && unresolvedAttempts[key] === attempt) {
@@ -1136,6 +1165,29 @@
           return readUnresolvedAttempt(view, key, attempt, false);
       }
     });
+  }
+
+  // The operation GET reports the result, while the existing actor-scoped
+  // ledger carries Core's historical retry revision. Refresh only on an
+  // explicit status check or first transition to unknown.
+  function refreshHistoricalRetryOffer(view, attempt) {
+    if (!isRecordingImport(attempt) || attempt.state !== 'outcome_unknown' ||
+        typeof publicClient().getRecentMediaImports !== 'function') return Promise.resolve();
+    return publicClient().getRecentMediaImports(readOptions(view.backendId)).then(function (response) {
+      if (!isCurrent(view) || attempt.state !== 'outcome_unknown' ||
+          (view.attempt !== attempt &&
+           unresolvedAttempts[unresolvedKey(view, attempt.sourceId)] !== attempt) ||
+          !response || !Array.isArray(response.items)) return;
+      const records = response.items.filter(item => item &&
+        item.backendId === view.backendId && item.sourceId === attempt.sourceId &&
+        (item.operationId === attempt.operationId || item.historicalRetryOf === attempt.operationId));
+      if (!records.some(item => item.operationId === attempt.operationId &&
+          item.state === 'outcome_unknown')) return;
+      view.recentImportRecords = (view.recentImportRecords || []).filter(item =>
+        !records.some(fresh => fresh.operationId === item.operationId)).concat(records);
+      renderUnresolvedAttempts(view);
+      updatePreview(view);
+    }).catch(function () {}); // Retry admission remains Core-authoritative.
   }
 
   function eligibleHistoricalReference(view, attempt) {
@@ -2255,6 +2307,7 @@
           typeof operation.state !== 'string') {
         throw new Error('Ungültige Operationsantwort');
       }
+      const previousState = view.attempt.state;
       view.attempt.state = operation.state;
       rememberRecentImportResult(view, checkedAttempt, operation);
       updateInlineDeleteAvailability(view);
@@ -2274,7 +2327,7 @@
       // Lock reason, status check and button follow an unresolved or
       // verified-failed result immediately.
       if (operation.state === 'outcome_unknown' ||
-          operation.state === 'failed_verified') updatePreview(view);
+          ['failed_verified', 'failed_before_dispatch'].includes(operation.state)) updatePreview(view);
       const recordingConfirmed = operation.state === 'succeeded' &&
         (!view.attempt.videoDecision || view.attempt.videoDecision === 'local');
       if (recordingConfirmed && !view.batch &&
@@ -2454,6 +2507,9 @@
       // The verified Core readback is final, even after a six-hour encode.
       if (terminalState(operation.state) && !awaitingCleanup)
         closeOperationEvents(view);
+      if (operation.state === 'outcome_unknown' && !view.batch &&
+          (manual || previousState !== 'outcome_unknown'))
+        return refreshHistoricalRetryOffer(view, checkedAttempt);
       if (refreshImportedSources) {
         checkedAttempt.inventoryRefreshReport = view.message.textContent;
         // The Agent catalog may lag Core success. Use its already established
@@ -5173,7 +5229,9 @@
     // starts this source's operation the operation card owns the status.
     const operationForSource = Boolean(view.attempt &&
       view.attempt.sourceId === (source && source.sourceId || view.select.value));
-    const operationActive = operationForSource || Boolean(view.submitting);
+    const operationActive = (operationForSource &&
+      !canRetryImport(view, view.select.value)) || Boolean(view.submitting);
+    const waitReason = importActionWaitReason(view, view.select.value);
     const state = !selected ? 'idle' :
       !plan ? (view.previewFailed ? 'failed' : 'pending') : plan.status;
     const stateText = state === 'ready'
@@ -5189,8 +5247,13 @@
       : 'Folge aus der Liste auswählen';
     const actions = element('div', 'media-import-preview-actions');
     if (!operationActive)
-      actions.appendChild(element('div', 'media-import-preview-state is-' + state,
-        stateText));
+      actions.appendChild(element('div', 'media-import-preview-state is-' +
+        (state === 'ready' && waitReason ? 'pending' : state),
+        state === 'ready' && waitReason
+          ? 'Technisch geeignet – Import derzeit nicht verfügbar' : stateText));
+    if (!operationActive && state === 'ready' && waitReason &&
+        !sourceUnresolved(view, view.select.value))
+      actions.appendChild(element('p', 'media-import-preview-error', waitReason));
     if (state === 'failed' && view.previewStatus)
       actions.appendChild(element('p', 'media-import-preview-error',
         view.previewStatus));
@@ -5401,6 +5464,7 @@
     view.previewRetryButton.disabled = Boolean(view.batch &&
       !mayBrowseDuringOperation(view));
     const ready = Boolean(plan && plan.status === 'ready');
+    const attemptBlocksImport = Boolean(view.attempt && !canRetryImport(view, id));
     // A space shortage blocks local import, not a PC-only marker decision.
     const needsEncode = Boolean(plan && plan.videoReencodeRequired &&
       (plan.status === 'ready' || plan.status === 'insufficient'));
@@ -5412,13 +5476,13 @@
     if (!needsEncode && !optionalHevcEncode) view.localReencode.checked = false;
     view.choiceLabel.hidden = !needsEncode;
     view.decision.disabled = !needsEncode || view.submitting ||
-      Boolean(view.attempt) || Boolean(view.batch) || sourceUnresolved(view, id);
+      attemptBlocksImport || Boolean(view.batch) || sourceUnresolved(view, id);
     view.encodeLabel.hidden = !needsEncode && !optionalHevcEncode;
     view.encodeCaption.textContent = optionalHevcEncode
       ? 'Optional: HEVC auf dem VDR in H.264 umkodieren (Original bleibt erhalten)'
       : 'Lokale H.264-Umkodierung nur nach ausdrücklicher Zustimmung';
     view.localReencode.disabled = !(needsEncode || optionalHevcEncode) ||
-      view.submitting || Boolean(view.attempt) || Boolean(view.batch) ||
+      view.submitting || attemptBlocksImport || Boolean(view.batch) ||
       sourceUnresolved(view, id) || (needsEncode && view.decision.value !== 'import');
     // Skip is a separate Rectools action, not an encoding technique.
     view.skipButton.hidden = !plan || !['ready', 'insufficient'].includes(plan.status);
@@ -5498,11 +5562,9 @@
           '. ' + outcome;
       }
     }
-    const nextStep = sourceUnresolved(view, id)
-      ? 'Import gesperrt, bis der frühere Auftrag geklärt ist.'
-      : view.attempt && view.attempt.sourceId === id && !canRetryImport(view, id)
-      ? 'Der bestehende Auftrag wird im Vorgangsstatus angezeigt.'
-      : view.submitting ? 'Die Import-Anfrage wird übermittelt.'
+    const waitReason = importActionWaitReason(view, id);
+    const nextStep = waitReason
+      ? waitReason
       : !plan
       ? 'Bitte das Ergebnis der automatischen Prüfung abwarten.'
       : ready && optionalHevcEncode && view.localReencode.checked
@@ -6414,7 +6476,8 @@
       setMobilePane(view, view.sources.includes(select.value) ? 'details' : 'media');
     });
     decision.addEventListener('change', function () {
-      if (!isCurrent(view) || view.batch || view.attempt ||
+      if (!isCurrent(view) || view.batch ||
+          (view.attempt && !canRetryImport(view, view.select.value)) ||
           !view.previewResult ||
           !['ready', 'insufficient'].includes(view.previewResult.status) ||
           !view.previewResult.videoReencodeRequired) return;
@@ -6426,7 +6489,8 @@
       updatePreview(view);
     });
     localReencode.addEventListener('change', function () {
-      if (!isCurrent(view) || view.submitting || view.attempt || view.batch) return;
+      if (!isCurrent(view) || view.submitting ||
+          (view.attempt && !canRetryImport(view, view.select.value)) || view.batch) return;
       updateSelectionCount(view);
       updatePreview(view);
     });
