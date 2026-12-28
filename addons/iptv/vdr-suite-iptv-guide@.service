@@ -5,7 +5,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 EnvironmentFile=%h/.config/vdr-suite/iptv-guide-%i.env
-ExecStart=/usr/bin/python3 -I -B ${GUIDE_SCRIPT} ${SUITE_DB} ${BACKEND_ID} %i --provider --scheduled --port ${EXTEPG_PORT}
+ExecStart=/usr/bin/python3 -I -B ${GUIDE_SCRIPT} ${SUITE_DB} ${BACKEND_ID} %i --provider --scheduled --port ${EXTEPG_PORT} $GUIDE_EXTRA_ARGS
 TimeoutStartSec=3min
 UMask=0077
 NoNewPrivileges=yes

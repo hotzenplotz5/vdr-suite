@@ -452,3 +452,81 @@ file cannot authorize creation, and no observed alias does not prove that
 paths are independent. Publication remains `owner_integration_required`
 and `importVerified=false`. Collect this evidence from real MLD/yaVDR
 before implementing the coordinated owner adapter.
+
+## 14. Publication without a channelmap writer (third candidate, 28.12.2026)
+
+Evidence: UNIT/CONTRACT and CLI composition with synthetic files. PRODUCTION-INTEGRATION,
+REAL-VDR and MLD: NOT_VERIFIED. The MLD script was not retrieved again; the
+statements about it rest on section 4.
+
+**Findings of the first candidate, addressed by design**
+
+| Finding | Now |
+| --- | --- |
+| `unchanged()` resumed a write through recovery | no journal or recovery; `unchanged()` only compares |
+| any configured `*.hash` could be deleted | no hash file is opened or removed |
+| second unlocked map writer | the channelmap is only read |
+| signals sent by process name | no signal |
+| new state directory and lock | existing private state directory and source lock; an additional per-target registry and lock |
+
+**Files** (`--epgd-xml`, `--epgd-fragment`, `--epgd-map`, optional `--epgd-foreign`).
+XML and fragment are created empty by the administrator; the Suite never creates
+them and so never chooses owner, group or mode. Replacement requires the
+publisher's UID and primary GID, one link, no special mode bits and no extended
+attributes (therefore no ACL). Each file is replaced atomically; the pair is not
+a transaction.
+
+**Order:** fragment first. The XML is written only when the channelmap file
+carries every wanted row, and it names the rows (`vdr-suite-map`), so a mapping
+change also changes the content epgd hashes. Until then the status is `pending`.
+The map file carrying a row does not prove that epgd reloaded it.
+
+**Recovery** is a new explicit `--publish` with a fresh preview digest, which is
+bound to source generation and revision, configuration, mapping and all paths.
+Source snapshot, provider and digest are rechecked inside the target lock before
+output mutation. A pending checkpoint blocks scheduled runs.
+
+**Ownership and several sources (V3, storage approved by the maintainer):**
+all Suite sources of one epgd share the XML and fragment. A target is the private
+Suite directory plus XML, map and fragment paths; XML root and fragment header
+carry its ID. `epgd-<id>.sources` beside the existing guide checkpoints holds, per
+source, the wanted and last applied projection, plus the shared foreign XML path, written
+with the existing atomic private-state helper. A lock file per target serializes
+its writers (bounded wait, no global lock). Another target's files, a foreign XML
+or fragment and manual non-vdr rows for the same channel fail closed.
+
+Every input, including the foreign feed, is validated and both outputs are
+computed before the first output write. An omitted foreign path inherits the
+shared configuration; conflicting explicit paths are rejected. The configuration
+is persisted before output mutation, without advancing applied state. Only the
+currently approved source may advance its projection when its rows are present.
+Other sources retain their last applied projections even if their rows are
+temporarily missing. The applied registry is written last. A new approved
+publication of the same source can recover interrupted output writes; no read-only
+operation resumes a write. Removal is scoped to the matching target, preserves
+other sources and foreign XML, and can be repeated after interruption.
+
+**Backend switch:** ExtEPG to epgd needs `--publish --switch-backend`. Leaving
+epgd, or moving to another epgd target, needs `--epgd-remove` first; registry
+membership is checked even without a checkpoint; a wrong-target removal cannot
+clear another target’s checkpoint. Events already imported by the
+previous backend remain until they expire; nothing is deleted there.
+
+The read-only owner inventory (section 13) and reconciliation primitives
+(section 12) are unchanged and are not used by this path.
+
+**Proposal for MLD (separate, not applied):**
+[`proposals/mld-channelmap-fragment.sh`](proposals/mld-channelmap-fragment.sh) is a
+filter for `epgd-channelmap-update`. The script stays the only writer and pipes
+its generated map through it, so first-N selection and manual rows are kept and
+Suite rows are added after them. Without a fragment the generated map is
+unchanged. Only Suite-shaped rows inside a complete block are ever removed;
+unterminated blocks and hand edits stay. Call site, from the section 4 findings:
+where the script writes its result by shell redirection, pipe that content
+through `suite_channelmap_fragment "$FRAGMENT"` into a temporary file and rename
+it over the map, before the script's default `epg-daemon` restart. The script
+text itself was not available for this candidate, so this is **not** an applied or
+verified integration. MLD maintainers must decide the fragment path, the call site, atomic
+writing and the reload trigger. Without this hook MLD does not apply the rows and
+the Suite publishes no XML there; nothing in MLD has to be disabled. On other
+systems the map's administrator adds the fragment rows.

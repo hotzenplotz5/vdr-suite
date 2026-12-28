@@ -3,6 +3,7 @@
 import argparse
 import base64
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import fcntl
 from functools import partial
@@ -497,6 +498,274 @@ def owner_inspection_main(argv):
     return 0
 
 
+def owner_file(path, limit):
+    """An output the administrator created for epgd. The Suite never creates it,
+    so owner, group and mode stay the administrator's decision. Anything an
+    atomic replacement could not keep is refused instead of silently dropped."""
+    path = os.path.realpath(path)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+        info = os.fstat(f.fileno())
+        check(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+              and info.st_gid == os.getegid() and info.st_nlink == 1
+              and not info.st_mode & 0o7000 and info.st_size <= limit
+              and not os.listxattr(f.fileno()))  # ACLs and labels are xattrs
+        data = f.read(limit + 1)
+        check(len(data) == info.st_size)
+    return data, stat.S_IMODE(info.st_mode)
+
+
+def replace_owner_file(path, data, mode):
+    path = Path(os.path.realpath(path))
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name + '.')
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            out.write(data)
+            out.flush()
+            os.fchmod(out.fileno(), mode)  # the mode it already had
+            check(os.fstat(out.fileno()).st_gid == os.getegid() and not os.listxattr(out.fileno()))
+            os.fsync(out.fileno())
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    directory = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def map_lines(data):
+    return [line.rstrip(b'\r') for line in data.split(b'\n')]
+
+
+def pack(projection):
+    body, fragment = projection
+    return [base64.b64encode(zlib.compress(body)).decode('ascii'), fragment]
+
+
+def unpack(value):
+    stream = zlib.decompressobj()
+    body = stream.decompress(base64.b64decode(value[0], validate=True), LIMIT + 1)
+    check(stream.eof and len(body) <= LIMIT)
+    return body, value[1]
+
+
+def epgd_registry(path):
+    """One target's shared foreign-feed configuration and source projections."""
+    try:
+        value = json.loads(private(path, 16 << 20))
+    except FileNotFoundError:
+        return {'foreign': None, 'sources': {}}
+    check(isinstance(value, dict) and isinstance(value['sources'], dict)
+          and (value['foreign'] is None or isinstance(value['foreign'], str)))
+    return value
+
+
+def epgd_memberships(root, key):
+    return {path for path in root.glob('epgd-*.sources')
+            if key in epgd_registry(path)['sources']}
+
+
+class EpgdPublication:
+    """Publish IPTV sources to one epgd without ever writing the channelmap.
+
+    The Suite owns two files the administrator created: the XMLTV input and a
+    fragment naming the wanted map rows, both for all sources of this target.
+    The channelmap owner applies the fragment. A source enters the XML only once
+    the map carries its rows and the source's own current request is validated.
+    Other sources contribute only their last applied projection. Everything is
+    validated before the first file is changed.
+    """
+    name = 'epgd'
+
+    def __init__(self, paths, root, backend, source, mapping, body, wait=30):
+        self.xml_path, self.map_path, self.fragment_path, self.foreign_path = paths
+        names = [os.path.realpath(n) for n in paths if n is not None]
+        check(len(set(names)) == len(names))
+        self.target = json.dumps([str(root)] + [os.path.realpath(n) for n in paths[:3]])
+        self.set_id = hashlib.sha256(self.target.encode()).hexdigest()[:32]
+        self.registry = root / f'epgd-{self.set_id}.sources'
+        self.lock_path = root / f'epgd-{self.set_id}.lock'
+        self.header = ('// vdr-suite set/' + self.set_id).encode('ascii')
+        self.key = backend + '/' + source
+        self.body = body
+        self.wait = wait
+        self.projection = (project_epgd(backend, source, mapping, body,
+                                        dict.fromkeys(mapping, 1)) if mapping else None)
+        self.fragment = self.projection[1] if self.projection else ''
+        self.status = 'sent'
+
+    def effective_foreign(self, target):
+        configured = target['foreign']
+        requested = os.path.realpath(self.foreign_path) if self.foreign_path else None
+        # A source omitting the target's foreign feed must not erase it.
+        # Conflicting paths are a configuration error, not a second feed.
+        check(configured is None or requested is None or configured == requested)
+        effective = configured or requested
+        if effective:
+            check(effective not in {os.path.realpath(p) for p in
+                                     (self.xml_path, self.map_path, self.fragment_path)})
+        return effective
+
+    def preview_digest(self, generation, revision, activation, version, provider):
+        foreign = self.effective_foreign(epgd_registry(self.registry))
+        prefix = (f'epgd/{self.xml_path}/{self.map_path}/{self.fragment_path}/{foreign}/'
+                  f'{generation}/{revision}/{activation}/{version}/{provider}/{self.fragment}\n')
+        return hashlib.sha256(prefix.encode() + self.body).hexdigest()
+
+    def scope_digest(self, backend, revision, activation, offset):
+        # Omitted foreign input means inherit the target's shared configuration.
+        # This source's schedule is not invalidated when another source adds it.
+        foreign = os.path.realpath(self.foreign_path) if self.foreign_path else None
+        scope = (f'epgd/{backend}/{self.xml_path}/{self.map_path}/{self.fragment_path}/'
+                 f'{foreign}/{revision}/{activation}/{offset}/{self.fragment}')
+        return hashlib.sha256(scope.encode()).hexdigest()
+
+    @contextmanager
+    def locked(self):
+        """One writer per target; bounded wait for another source's timer."""
+        fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            deadline = time.monotonic() + self.wait
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    check(time.monotonic() < deadline)
+                    time.sleep(0.1)
+            yield
+        finally:
+            os.close(fd)
+
+    def read_outputs(self):
+        """Current files, refused unless empty or written for this target."""
+        fragment, fragment_mode = owner_file(self.fragment_path, 4 << 20)
+        check(not fragment or map_lines(fragment)[0] == self.header)
+        xml, xml_mode = owner_file(self.xml_path, LIMIT)
+        if xml:
+            check(b'<!DOCTYPE' not in xml and b'\0' not in xml)
+            check(ET.fromstring(xml).get('vdr-suite-source') in (self.set_id, 'released'))
+        return fragment, fragment_mode, xml, xml_mode
+
+    def plan(self, target, wanted, previous_fragment, *, advance=False):
+        """Build outputs; only this source may advance its applied projection."""
+        committed = target['sources']
+        current_map = owned_or_public_read(self.map_path, 4 << 20)
+        foreign_path = self.effective_foreign(target)
+        foreign = owned_or_public_read(foreign_path, LIMIT) if foreign_path else None
+        projections = {key: unpack(entry['wanted']) for key, entry in sorted(wanted.items())}
+        rows = [row for _, fragment in projections.values()
+                for row in fragment.encode('ascii').split(b'\n')]
+        ours = set(rows) | (set(map_lines(previous_fragment)[1:]) - {b''})
+        for entry in committed.values():
+            for value in (entry['wanted'], entry['applied']):
+                if value:
+                    ours.update(value[1].encode('ascii').split(b'\n'))
+        present = set(map_lines(current_map))
+        others = b'\n'.join(line for line in map_lines(current_map) if line not in ours)
+        if projections:
+            prepare_epgd_update(str(self.xml_path), others, b'', foreign, list(projections.values()))
+        registry, included, applied_rows = {}, [], []
+        ready = False
+        for key in sorted(wanted):
+            entry = dict(wanted[key])
+            if key == self.key:
+                ready = all(row in present for row in entry['wanted'][1].encode('ascii').split(b'\n'))
+                if advance and ready:
+                    entry['applied'] = entry['wanted']
+            # Preserve the last applied EPG even when the map owner temporarily
+            # removes its rows. Never advance another source's pending order.
+            if entry['applied']:
+                body, fragment = unpack(entry['applied'])
+                included.append((body, fragment))
+                applied_rows.extend(fragment.encode('ascii').split(b'\n'))
+            registry[key] = entry
+        root = ET.fromstring(combine_epgd(included, foreign)[0])
+        root.set('vdr-suite-source', self.set_id if wanted else 'released')
+        root.set('vdr-suite-map', hashlib.sha256(b'\n'.join(applied_rows)).hexdigest())
+        fragment = self.header + b'\n' + b'\n'.join(rows) + b'\n' if rows else b''
+        state = dict(foreign=foreign_path, sources=registry)
+        check(len(json.dumps(state, separators=(',', ':'))) <= 16 << 20)
+        return dict(fragment=fragment, xml=ET.tostring(root, encoding='utf-8'),
+                    included=len(included), ready=ready, registry=state)
+
+    def with_source(self, committed):
+        applied = committed.get(self.key, {}).get('applied')
+        return {**committed, self.key: dict(wanted=pack(self.projection), applied=applied)}
+
+    def unchanged(self):
+        """Read only: takes no lock, writes nothing, completes nothing."""
+        check(self.projection)
+        target = epgd_registry(self.registry)
+        committed = target['sources']
+        entry = committed.get(self.key)
+        if not entry or entry['applied'] != entry['wanted']:
+            return False
+        if unpack(entry['wanted']) != tuple(self.projection):
+            return False
+        fragment, _, xml, _ = self.read_outputs()
+        plan = self.plan(target, committed, fragment)
+        return (plan['ready'] and fragment == plan['fragment'] and xml == plan['xml']
+                and target == plan['registry'])
+
+    def publish(self, validate=None):
+        check(self.projection)
+        with self.locked():
+            target = epgd_registry(self.registry)
+            fragment, fragment_mode, xml, xml_mode = self.read_outputs()
+            plan = self.plan(target, self.with_source(target['sources']), fragment, advance=True)
+            write_xml = bool(plan['included'] or xml)
+            # The target lock may have been contended. Recheck the caller's
+            # approved source/provider/target scope after planning, before writes.
+            if validate is not None:
+                validate()
+            # Persist the shared configuration before the first output write,
+            # without advancing any source. A crash after XML replacement but
+            # before saving applied state must not forget the foreign feed.
+            if target['foreign'] != plan['registry']['foreign']:
+                save_state(self.registry, dict(foreign=plan['registry']['foreign'],
+                                               sources=target['sources']))
+            if fragment != plan['fragment']:
+                replace_owner_file(self.fragment_path, plan['fragment'], fragment_mode)
+            if write_xml and xml != plan['xml']:
+                replace_owner_file(self.xml_path, plan['xml'], xml_mode)
+            save_state(self.registry, plan['registry'])
+        if not write_xml or not plan['ready']:
+            self.status = 'pending'
+            return ('epgd: Fragment bereitgestellt. XMLTV folgt erst, wenn der '
+                    'Channelmap-Owner die Zeilen übernommen hat.')
+        return 'epgd: XMLTV veröffentlicht. Reload und Import sind nicht bestätigt.'
+
+    def remove(self, *, allow_unrecorded=False):
+        """Withdraw only this source; retain the others' last applied guide."""
+        with self.locked():
+            target = epgd_registry(self.registry)
+            committed = target['sources']
+            if self.key not in committed and not allow_unrecorded:
+                return
+            fragment, fragment_mode, xml, xml_mode = self.read_outputs()
+            if not committed and not fragment and not xml:
+                return
+            wanted = {key: value for key, value in committed.items() if key != self.key}
+            plan = self.plan(target, wanted, fragment)
+            if xml != plan['xml'] and (xml or plan['included']):
+                replace_owner_file(self.xml_path, plan['xml'], xml_mode)
+            if fragment != plan['fragment']:
+                replace_owner_file(self.fragment_path, plan['fragment'], fragment_mode)
+            save_state(self.registry, plan['registry'])
+
+
+def owned_or_public_read(path, limit):
+    """Read-only input of another owner (channelmap, foreign feed)."""
+    with os.fdopen(os.open(os.path.realpath(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+        info = os.fstat(f.fileno())
+        check(stat.S_ISREG(info.st_mode) and info.st_size <= limit)
+        data = f.read(limit + 1)
+        check(len(data) == info.st_size)
+        return data
+
+
 class ExtEpgPublication:
     """Backend projection of a validated, source-scoped XMLTV plan.
 
@@ -523,6 +792,12 @@ class ExtEpgPublication:
     def scope_digest(self, backend, revision, activation, offset):
         scope = f'{backend}/{self.port}/{revision}/{activation}/{offset}/{self.fragment}'
         return hashlib.sha256(scope.encode()).hexdigest()
+
+    name = 'extepg'
+    status = 'sent'
+
+    def unchanged(self):
+        return True  # the server keeps what it accepted
 
     def publish(self):
         send(self.port, self.source, self.body)
@@ -861,6 +1136,14 @@ def main():
     parser.add_argument('--expected-guide-version', type=int)
     parser.add_argument('--preview-native-id', action='append', default=[],
                         help='Limit mapping preview to requested current native IDs (max 100)')
+    action.add_argument('--epgd-remove', action='store_true',
+                        help='Withdraw this source from its epgd files')
+    parser.add_argument('--epgd-xml', type=Path, help='XMLTV input of epgd, created by you')
+    parser.add_argument('--epgd-fragment', type=Path, help='Wanted map rows, created by you')
+    parser.add_argument('--epgd-map', type=Path, help='Effective channelmap, only read')
+    parser.add_argument('--epgd-foreign', type=Path, help='Other XMLTV feed to keep')
+    parser.add_argument('--switch-backend', action='store_true',
+                        help='Accept that events of the previous backend remain until they expire')
     args = parser.parse_args()
     expected = (args.expected_revision, args.expected_generation, args.expected_guide_version)
     if any(v is not None for v in expected) or args.preview_native_id:
@@ -870,10 +1153,18 @@ def main():
               and len(args.preview_native_id) <= 100
               and len(set(args.preview_native_id)) == len(args.preview_native_id)
               and all(re.fullmatch('I-1-[0-9]{5}-1', native) for native in args.preview_native_id))
-    check(1 <= args.port <= 65535 and args.provider == (args.xmltv is None))
-    publication_factory = partial(ExtEpgPublication, args.port)
+    check(1 <= args.port <= 65535 and (args.epgd_remove or args.provider == (args.xmltv is None)))
+    paths = (args.epgd_xml, args.epgd_map, args.epgd_fragment, args.epgd_foreign)
+    epgd = any(value is not None for value in paths)
+    if epgd:
+        check(all(value is not None and value.is_absolute() for value in paths[:3]))
+        check(not args.epgd_preview and not args.mapping_preview)
+    else:
+        check(not args.epgd_remove)
     dbpath = args.database.resolve(strict=True)
     root = dbpath.parent / 'secrets' / 'iptv'
+    publication_factory = (partial(EpgdPublication, paths, root, args.backend) if epgd
+                           else partial(ExtEpgPublication, args.port))
     check(re.fullmatch('[a-f0-9]{32}', args.source))
     if args.scheduled:
         # Avoid opening large locator files when the source has no due work.
@@ -891,11 +1182,27 @@ def main():
           and stat.S_IMODE(info.st_mode) == 0o700)
     state_path = root / (args.source + '.guide-state')
     now = int(time.time())
-    if args.scheduled or args.publish:
+    if args.scheduled or args.publish or args.epgd_remove:
         lock = os.open(root / (args.source + '.guide-lock'),
                        os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if args.epgd_remove:
+                publication = EpgdPublication(paths, root, args.backend, args.source, {}, b'')
+                members = epgd_memberships(root, publication.key)
+                recorded = json.loads(private(state_path, 16 << 20)) if state_path.exists() else {}
+                # Removing the wrong target must not erase the active checkpoint.
+                check(members <= {publication.registry})
+                active = recorded.get('backend') == 'epgd'
+                if active:
+                    check(recorded.get('target') == publication.set_id)
+                if members or active:
+                    publication.remove(allow_unrecorded=active)
+                    if active:
+                        state_path.unlink(missing_ok=True)
+                print('Quelle aus den epgd-Dateien entfernt. Importierte Ereignisse bleiben.',
+                      file=sys.stderr)
+                return 0
             interval = int(row[0].split('|')[0]) if args.scheduled else 0
             args.status = 'failed'
             try:
@@ -993,16 +1300,27 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
                          ensure_ascii=True, separators=(',', ':')))
         return 0 if mapping and len(mapping) == len(channels) else 2
     publication = publication_factory(args.source, mapping, body)
+    # One publisher per source, judged by the existing checkpoint only.
+    if (args.publish or args.scheduled) and state_path.exists():
+        recorded = json.loads(private(state_path, 16 << 20))
+        # ExtEPG to epgd needs the explicit switch. Leaving epgd needs
+        # --epgd-remove, otherwise the source would be published twice.
+        check(recorded.get('backend', 'extepg') == publication.name
+              or (publication.name == 'epgd' and args.publish and args.switch_backend))
+    if args.publish or args.scheduled:
+        own = {publication.registry} if publication.name == 'epgd' else set()
+        check(epgd_memberships(root, args.backend + '/' + args.source) <= own)
+    marker = dict(backend='epgd', target=publication.set_id) if publication.name == 'epgd' else {}
     digest = publication.preview_digest(gen, rev, activation, version, provider)
     if args.publish or args.scheduled:
         check(mapping and len(mapping) == len(channels))
         scope = publication.scope_digest(args.backend, rev, activation, offset)
         state = dict(provider=provider, scope=scope, checked=now, content=hashlib.sha256(body).hexdigest(),
-                     coverage=coverage(body))
+                     coverage=coverage(body), **marker)
         if args.scheduled:
             check(previous['scope'] == scope)
             check(preserves(previous['coverage'], state['coverage'], now))
-            if previous['content'] == state['content']:
+            if previous['content'] == state['content'] and publication.unchanged():
                 check(snapshot(dbpath, root, args) == initial)
                 check_provider()
                 save_state(state_path, state)
@@ -1012,12 +1330,20 @@ def process(args, root, dbpath, state_path, now, interval=0, *, publication_fact
             check(args.publish == digest)
         check(snapshot(dbpath, root, args) == initial)
         check_provider()
-        save_state(state_path, {'pending': True})
+        save_state(state_path, dict(pending=True, **marker))
+
         args.status = 'pending'
         save_state(root / (args.source + '.guide-status'), f'{rev}|pending|{now}')
-        accepted_message = publication.publish()
+        if publication.name == 'epgd':
+            def validate_epgd():
+                check(snapshot(dbpath, root, args) == initial)
+                check_provider()
+                check(publication.preview_digest(gen, rev, activation, version, provider) == digest)
+            accepted_message = publication.publish(validate_epgd)
+        else:
+            accepted_message = publication.publish()
         save_state(state_path, state)
-        args.status = 'sent'
+        args.status = publication.status
         print(accepted_message, file=sys.stderr)
     else:
         if publication.fragment:

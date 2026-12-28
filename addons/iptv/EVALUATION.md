@@ -470,3 +470,15 @@ map, hash, configuration and updater bytes unchanged and no updater execution.
 No installed service, real configuration, actual MLD coordination, effective
 service access, live publication, reload or native readback tested. No
 change to ExtEPG, scheduler, IPTV.2, services or permissions.
+
+## IPTV.6 epgd publication, corrected V3 integration — 28.12.2026
+
+[Contract section 14](EPGD-IMPORT-CONTRACT.md#14-publication-without-a-channelmap-writer-third-candidate-28122026). UNIT/CONTRACT: `test_extepg.py` (15, unchanged) and `test_epgd_publication.py` (20, including invalid foreign feed, unterminated block, multiple sources, retention when another source loses map rows, shared foreign input and conflicts, interrupted foreign configuration, lock-scoped revalidation, pending-source isolation and wrong-target removal; MLD filter fixture). `test_check_recording.py` (2). Total 37 focused tests passed. Patch and bundle candidate trees matched before corrections; no production installation or speculative permission changes. PRODUCTION-INTEGRATION, REAL-VDR, MLD: NOT_VERIFIED.
+
+Review environment (Debian 13): add-on manifest validation, nine add-on
+contract tests, documentation link/index/reachability/entrypoint checks and
+IPTV public-v1 client and mount/settings fixtures passed. The aggregate
+`make test-docs` is blocked by an unrelated Media Tools OS guard assertion,
+reproduced on the unchanged base 5b247e7. The C++ IPTV aggregate is blocked
+by missing development headers (sqlite3.h); its full regression run is
+not verified in this environment. No IPTV.2 source changes.
